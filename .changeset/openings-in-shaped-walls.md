@@ -1,0 +1,15 @@
+---
+"@ifc-lite/create": major
+"@ifc-lite/viewer": patch
+---
+
+A door, window or opening placed in an L-shaped, T-shaped, stepped or curved wall now goes into the wall at that spot. Before, the middle and the thickness of the box around the whole wall were used: the door stood beside the wall, and its opening was cut as deep as the box. The preview in the Model workspace follows the same rule. Plain, mitred and layered walls keep their results.
+
+Breaking are these refusals of `addOpeningToStore`, `addHostedDoorToStore`, `addHostedWindowToStore` and `addHostedElementInStore`, which now throw:
+
+- The opening lies on a corner, leg or step of the wall, where the wall has no single thickness.
+- Another part of the same wall lies in line with the opening, as in a C-shaped wall, so the cut would have to stop between the two.
+
+`editHostedElementInStore` refuses to move or widen an opening to such a place, if the opening cut its wall cleanly before.
+
+The refusals need the wall's outline in plan. `resolveHostAnchor` reads it from bodies that are extruded upwards and returns it as the new optional `hostOutlines`. For other walls, such as meshes, the box around the wall is used as before.

@@ -66,8 +66,10 @@ export function resolveHostAnchor(
   const anchor = resolveSpatialAnchor(store, storeyId, view);
 
   const shapeId = refId(named(host, 'Representation', 6));
-  const hostBounds = shapeId === null ? null : bodyBounds(reader, shapeId);
-  return { ...anchor, hostId: hostExpressId, hostKind, hostPlacementId, hostBounds, ...(roofId === undefined ? {} : { roofId }) };
+  const outlines: PlanOutlines = { rings: [], complete: true };
+  const hostBounds = shapeId === null ? null : bodyBounds(reader, shapeId, outlines);
+  const hostOutlines = hostKind === 'wall' && hostBounds && outlines.complete ? outlines.rings : undefined;
+  return { ...anchor, hostId: hostExpressId, hostKind, hostPlacementId, hostBounds, ...(hostOutlines && { hostOutlines }), ...(roofId === undefined ? {} : { roofId }) };
 }
 
 /**
@@ -129,12 +131,15 @@ function containingStorey(reader: AnchorEntityReader, hostId: number): number | 
 // Body bounds
 // ---------------------------------------------------------------------------
 
-function bodyBounds(reader: AnchorEntityReader, productShapeId: number): HostBounds | null {
-  const points = bodyPoints(reader, productShapeId);
+/** The plan outlines met while reading a body; not `complete` once a part of it has none. */
+interface PlanOutlines { rings: [number, number][][]; complete: boolean }
+
+function bodyBounds(reader: AnchorEntityReader, productShapeId: number, outlines?: PlanOutlines): HostBounds | null {
+  const points = bodyPoints(reader, productShapeId, outlines);
   return points && boundsOf(points);
 }
 
-function bodyPoints(reader: AnchorEntityReader, productShapeId: number): Vec3[] | null {
+function bodyPoints(reader: AnchorEntityReader, productShapeId: number, outlines?: PlanOutlines): Vec3[] | null {
   const shape = reader.entity(productShapeId);
   const reps = shape ? shape.attributes[2] : null;
   if (!Array.isArray(reps)) return null;
@@ -153,7 +158,7 @@ function bodyPoints(reader: AnchorEntityReader, productShapeId: number): Vec3[] 
     if (!Array.isArray(items) || items.length === 0) return null;
     for (const item of items) {
       const itemId = refId(item);
-      if (itemId === null || !collectItemPoints(reader, itemId, points)) return null;
+      if (itemId === null || !collectItemPoints(reader, itemId, points, outlines)) return null;
     }
   }
   return points.length === 0 ? null : points;
@@ -178,7 +183,7 @@ function boundsOf(points: readonly Vec3[]): HostBounds {
  * canonical Rust renderer. An iterative path set preserves two real instances of one map,
  * while a work/point budget also bounds acyclic fan-out (#6232 D5).
  */
-function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3[]): boolean {
+function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3[], outlines?: PlanOutlines): boolean {
   const identity: Frame3 = { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
   const stack = [{ id: itemId, frame: identity, exit: false }];
   const path = new Set<number>();
@@ -223,13 +228,25 @@ function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3
       leaves.set(task.id, points);
     }
     if (points.length === 0 || out.length + points.length > 100_000) return false;
+    const first = out.length;
     for (const p of points) {
       const placed = applyFrame(task.frame, p);
       if (!placed.every(Number.isFinite)) return false;
       out.push(placed);
     }
+    if (outlines) addOutline(outlines, type === 'IFCEXTRUDEDAREASOLID' ? out.slice(first) : []);
   }
   return true;
+}
+
+/** Add the outline of one solid whose `points` are `extrudedPoints`: each profile point at the bottom, then at the top. */
+function addOutline(outlines: PlanOutlines, points: readonly Vec3[]): void {
+  const upright = points.length > 0 && points.every((p, i) => {
+    const q = points[i ^ 1];
+    return Math.hypot(p[0] - q[0], p[1] - q[1]) <= 1e-6 * Math.abs(p[2] - q[2]);
+  }) && points.every((p, i) => Math.abs(p[2] - points[i % 2][2]) <= 1e-6 * Math.abs(points[0][2] - points[1][2]));
+  if (upright) outlines.rings.push(points.filter((_, i) => i % 2 === 0).map(([x, y]) => [x, y]));
+  else outlines.complete = false;
 }
 
 /** `MappingTarget · MappingOrigin` of one IfcMappedItem and the mapped representation's items. */

@@ -21,7 +21,8 @@
  * whole commit; on its own the action does it, for undo and redo too.
  */
 
-import { failedEdit, refusalFrom, refused, type FailedEdit, type Refused, refusal, type Refusal } from '@/lib/refusal';
+import { failedEdit, refused, type FailedEdit, type Refused, refusal, type Refusal } from '@/lib/refusal';
+import { hostedRefusalFrom } from '@/lib/wall-section-refusal';
 import {
   editHostedElementInStore,
   readHostedFill,
@@ -79,7 +80,7 @@ export function addHostedFillIn(
       return methods.addOpening(modelId, hostExpressId, spec.params).expressId;
     });
   } catch (error) {
-    return failedEdit(refusalFrom(error));
+    return failedEdit(hostedRefusalFrom(error));
   }
 
   const state = get();
@@ -135,6 +136,6 @@ export function editHostedFillIn(store: ModellingStore, modelId: string, express
     const read = recordModellingEdit(store, modelId, (_methods, draft) => editHostedElementInStore(target.dataStore, draft, expressId, patch));
     return { ok: true, remesh: [read.openingId, ...(read.fillingId === null ? [] : [read.fillingId]), read.hostId] };
   } catch (error) {
-    return refused(refusalFrom(error));
+    return refused(hostedRefusalFrom(error));
   }
 }

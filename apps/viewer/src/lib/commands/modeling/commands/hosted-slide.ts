@@ -28,7 +28,7 @@ import { prismGhostMesh } from '../ghost-shapes.js';
 import { commitCommand, getCommandRuntime } from '../runtime.js';
 import type { CommandContext, ModelingCommand } from '../types.js';
 import { planeZ } from './placement-shared.js';
-import { fromHostLocal, readHost, toHostLocal, type HostHit } from './hosted-host.js';
+import { fromHostLocal, readHost, sectionOf, toHostLocal, type HostHit } from './hosted-host.js';
 
 /** Where a hosted element sits in its host and how far it may slide; metres, the host's frame. */
 export interface HostedSlideTarget {
@@ -83,7 +83,9 @@ export function slideOffset(target: HostedSlideTarget, cursor: Vec2): number {
 /** The cut's centre on the wall's axis line, storey-local: where the plan draws the slide handle. */
 export function slideHandlePoint(target: HostedSlideTarget, offset = target.offset): Vec2 {
   const { host, along } = target;
-  return fromHostLocal(host, [offset + (along[0] + along[1]) / 2, (host.y[0] + host.y[1]) / 2]);
+  const section = sectionOf(host, offset + along[0], offset + along[1]);
+  const [y0, y1] = typeof section === 'string' ? host.y : section;
+  return fromHostLocal(host, [offset + (along[0] + along[1]) / 2, (y0 + y1) / 2]);
 }
 
 /** Below this a slide is no slide (metres). */
@@ -121,8 +123,10 @@ export const HOSTED_SLIDE: ModelingCommand<HostedSlideGesture> = {
     if (!target || offset === null || !ctx.workplane) return [];
     const { host, along, up } = target;
     // Through the wall's body and a hair beyond, as the placing commands draw it.
-    const y0 = host.y[0] - 0.01, y1 = host.y[1] + 0.01;
     const a = offset + along[0], b = offset + along[1];
+    const section = sectionOf(host, a, b);
+    const [lo, hi] = typeof section === 'string' ? host.y : section;
+    const y0 = lo - 0.01, y1 = hi + 0.01;
     const outline = ([[a, y0], [b, y0], [b, y1], [a, y1]] as Vec2[]).map((p) => fromHostLocal(host, p));
     const base = host.origin[2] - planeZ(ctx.workplane);
     const mesh = prismGhostMesh(ctx.workplane, outline, base + up[0], base + up[1], commandGhostId(ctx.get()));

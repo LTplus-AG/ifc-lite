@@ -198,6 +198,8 @@ export const pack21De = {
   "hostedPlace.field.sill": "Brüstungshöhe",
   "hostedPlace.noHost": "Auf eine Wand in diesem Geschoss zeigen; reine Öffnungen sind auch in horizontalen Decken möglich",
   "hostedPlace.outsideHost": "Es passt nicht in dieses Bauteil: Position oder Größe ändern",
+  "hostedPlace.unevenWall": "Diese Wand hat hier eine Ecke, einen Schenkel oder einen Absatz: auf ein gerades Stück zeigen",
+  "hostedPlace.splitWall": "Ein anderer Teil dieser Wand liegt in derselben Flucht: daneben zeigen",
   "commandPalette.tool.opening.label": "Öffnungen schneiden",
   "commandPalette.tool.door.label": "Türen platzieren",
   "commandPalette.tool.window.label": "Fenster platzieren",

@@ -7,11 +7,12 @@
  * Placement, movement and resize share one conservative fit/overlap decision. */
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
-import { fromNativeLength, toNativeLength, type HostBounds } from './anchor.js';
+import { fromNativeLength, toNativeLength, type HostAnchor, type HostBounds } from './anchor.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { localBodyExtent, placedBodyExtent, resolveHostAnchor } from './resolve-host.js';
 import { readHostedFill, type HostedFillRead } from './hosted-fill-read.js';
 import { validateWallOpeningBounds } from './hosted-element.js';
+import { hostSection, SECTION_REFUSAL } from './wall-section.js';
 import { scaleHostedShape } from './hosted-shape-edit.js';
 import { moveHostedOpeningPlacement } from './hosted-placement-edit.js';
 import { placementInAncestor, refId, transformBounds, type Frame3, type Vec3 } from './host-geometry-frame.js';
@@ -81,6 +82,14 @@ export function readHostedElementSize(store: IfcDataStore, id: number, view?: Mu
   return geometry(store, new AnchorEntityReader(store, view), id, view)?.size ?? null;
 }
 
+/** Why `cut` does not open its wall cleanly, or null when it does. */
+function sectionRefusal(host: HostAnchor, cut: HostBounds): string | null {
+  const section = hostSection(host, cut.min[0], cut.max[0]), eps = toNativeLength(host, 1e-6);
+  if (section === null) return null;
+  if (typeof section === 'string') return SECTION_REFUSAL[section];
+  return cut.min[1] <= section[0] + eps && cut.max[1] >= section[1] - eps ? null : SECTION_REFUSAL.uneven;
+}
+
 /** Atomic params-to-commit operation. Affine resizing is centred across the
  * existing cut and held at its bottom; host thickness stays unchanged. Only
  * the occurrence's Representation/placement/dimensions change, never its type
@@ -111,6 +120,9 @@ export function editHostedElementInStore(store: IfcDataStore, editor: StoreEdito
       max: [anchor[0] + (cut.max[0] - anchor[0]) * widthScale + dx, cut.max[1], cut.min[2] + (cut.max[2] - cut.min[2]) * heightScale + dz],
     };
     validateWallOpeningBounds(store, view, host, proposed, read.openingId);
+    // A cut that opens the wall where it is must still do so where it goes; one that never did stays editable.
+    const now = sectionRefusal(host, cut), then = sectionRefusal(host, proposed);
+    if (now === null && then !== null) throw new Error(then);
     if (widthScale !== 1 || heightScale !== 1) {
       scaleHostedShape(store, reader, draft, read.openingId, current.openingFrame, anchor, widthScale, heightScale);
       if (read.fillingId !== null && current.fillingFrame) {

@@ -1,0 +1,116 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #15251: in an L-, T- or C-shaped or stepped wall, the door goes into the wall
+ * at the pointer. It used to take the middle of the box around the whole wall,
+ * so an L-shaped wall's door stood about 1 m beside it, in the room.
+ *
+ * An interior wall of AC20-FZK-Haus, 0.24 m thick, gets each outline.
+ */
+
+import '@/test/setup-dom.js';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { act } from 'react';
+import { placedBodyExtent } from '@ifc-lite/create';
+import { useViewerStore } from '@/store';
+import { addHostedFillIn, editHostedFillIn } from '@/store/slices/mutation-hosted-fill';
+import { cleanup } from '@/test/render.js';
+import { MODEL_ID, seedModelingSession } from '@/test/modeling-session-fixture';
+import type { SnapResult } from '@/lib/snap/types';
+import '../builtin.js';
+import { commandPointerDown, commandPointerMove, getCommandRuntime } from '../runtime.js';
+import { setRequestRemesh } from '../transaction.js';
+import type { CommandContext } from '../types.js';
+import { DOOR_PLACE, type HostedPlaceGesture } from './hosted-place.js';
+import { readHostedSlide, slideHandlePoint } from './hosted-slide.js';
+
+const FZK = readFileSync(new URL('../../../../../public/_fixtures/AC20-FZK-Haus.ifc', import.meta.url), 'latin1');
+const GROUND = 479;
+/** Interior wall from x = 0.30 to 7.41 m; its body starts at y = 5.75 m on the storey. */
+const WALL = 18698, WALL_Y = 5.75, MIDDLE = WALL_Y + 0.12;
+type P = [number, number];
+const L: P[] = [[0.3, 0], [7.41, 0], [7.41, 0.24], [0.54, 0.24], [0.54, 2.25], [0.3, 2.25]];
+const C: P[] = [[0.3, 0], [7.41, 0], [7.41, 0.24], [0.54, 0.24], [0.54, 2], [6, 2], [6, 2.24], [0.3, 2.24]];
+
+const s = () => useViewerStore.getState();
+const at = (x: number, y: number): SnapResult => ({ local: [x, y], winner: null, guides: [], locked: false });
+const move = (x: number) => act(() => { commandPointerMove(at(x, MIDDLE)); });
+const click = (x: number) => act(() => { commandPointerMove(at(x, MIDDLE)); commandPointerDown(at(x, MIDDLE)); });
+const gesture = () => getCommandRuntime().gesture as HostedPlaceGesture;
+const ctx = () => getCommandRuntime().ctx as CommandContext;
+const doors = () => (s().mutationViews.get(MODEL_ID)?.getNewEntities() ?? []).filter((e) => e.type.toUpperCase() === 'IFCDOOR');
+const near = (actual: number, expected: number, message: string) => assert.ok(Math.abs(actual - expected) < 1e-3, `${message}: ${actual}, expected ${expected}`);
+
+async function openWall(outline: P[]): Promise<void> {
+  const step = FZK.replace(/^#18660=[^;]*;/m, () => `#18660= IFCPOLYLINE((${[...outline, outline[0]].map((_, i) => `#${99990001 + (i % outline.length)}`).join(',')}));\n`
+    + outline.map(([x, y], i) => `#${99990001 + i}= IFCCARTESIANPOINT((${x.toFixed(4)},${y.toFixed(4)}));`).join('\n'));
+  assert.notEqual(step, FZK);
+  await seedModelingSession({ step });
+  assert.ok(s().enterModelWorkspace({ modelId: MODEL_ID, storeyId: GROUND }));
+  s().startCommand('door.place');
+}
+/** The depth of the preview across the wall, which runs along the storey's x. */
+function previewDepth(): number {
+  const [mesh] = DOOR_PLACE.ghost!(gesture(), ctx());
+  assert.ok(mesh, 'there is a preview');
+  const ys = Array.from({ length: mesh.positions.length / 3 }, (_, i) => mesh.positions[3 * i + 2]);
+  return Math.max(...ys) - Math.min(...ys);
+}
+
+let restoreRemesh: () => void = () => {};
+beforeEach(() => { restoreRemesh = setRequestRemesh(() => {}); });
+afterEach(() => {
+  restoreRemesh();
+  s().exitModelWorkspace();
+  cleanup();
+});
+
+describe('hosted placement in a wall that is not a box (#15251)', () => {
+  it('an L-shaped wall: preview, cut and slide handle are in the wall at the pointer', async () => {
+    await openWall(L);
+    move(3.1);
+    assert.deepEqual(DOOR_PLACE.validate!(gesture(), ctx()), { ok: true });
+    near(previewDepth(), 0.26, 'the preview is as deep as the wall and 1 cm per side');
+    click(3.1);
+    assert.equal(doors().length, 1);
+    const slide = readHostedSlide(s(), MODEL_ID, doors()[0].expressId)!;
+    near(slideHandlePoint(slide)[1], MIDDLE, 'the handle lies in the wall');
+    const store = s().models.get(MODEL_ID)!.ifcDataStore!, view = s().mutationViews.get(MODEL_ID)!;
+    const opening = view.getNewEntities().find((e) => e.type.toUpperCase() === 'IFCOPENINGELEMENT')!;
+    const cut = placedBodyExtent(store, opening.expressId, view)!;
+    near(cut.min[1], -0.05, 'the cut starts 5 cm before the wall');
+    near(cut.max[1], 0.29, 'the cut ends 5 cm behind the wall');
+  });
+
+  for (const [name, outline, x, reasonKey] of [
+    ['on the leg of an L-shaped wall', L, 0.8, 'hostedPlace.unevenWall'],
+    ['where a second leg lies in line', C, 3.1, 'hostedPlace.splitWall'],
+  ] as const) {
+    it(`${name}: says why, previews nothing and places nothing`, async () => {
+      await openWall(outline);
+      move(x);
+      assert.equal(gesture().host?.expressId, WALL);
+      assert.deepEqual(DOOR_PLACE.validate!(gesture(), ctx()), { ok: false, reasonKey });
+      assert.deepEqual(DOOR_PLACE.ghost!(gesture(), ctx()), []);
+      click(x);
+      assert.deepEqual(doors(), []);
+      // The same through the store, as the inspector and scripts do it: with a message to translate.
+      const params = { Offset: x, Width: 0.9, Height: 2 };
+      const placed = addHostedFillIn(useViewerStore, MODEL_ID, WALL, { kind: 'door', params });
+      assert.ok('error' in placed);
+      assert.deepEqual(placed.message, { labelKey: reasonKey });
+    });
+  }
+
+  it('a door cannot be moved onto the leg, with a message to translate', async () => {
+    await openWall(L);
+    click(3.1);
+    const moved = editHostedFillIn(useViewerStore, MODEL_ID, doors()[0].expressId, { Offset: 0.8 });
+    assert.ok(!moved.ok);
+    assert.deepEqual(moved.message, { labelKey: 'hostedPlace.unevenWall' });
+  });
+});

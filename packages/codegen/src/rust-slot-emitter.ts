@@ -36,6 +36,7 @@
 import type { EntityDefinition, ExpressSchema } from './generator-schema.js';
 import { getAllAttributes } from './generator-schema.js';
 import { AttributeKindResolver, KIND } from './rust-attribute-flags.js';
+import { categorizeEntities } from './rust-entity-categories.js';
 import { slotSpellings, type RenameTable } from './rust-slot-renames.js';
 
 /** Mirrors `SchemaVersion` (declaration order) in rust/core/src/generated/schema_registry.rs. */
@@ -245,7 +246,15 @@ function assertUnique(entity: string, version: SlotSchema, names: readonly strin
   }
 }
 
-function slotsSource(entities: readonly SlotEntity[], canonicalName: string): string {
+function slotsSource(
+  entities: readonly SlotEntity[],
+  knownSchemaMasks: readonly number[],
+  canonicalName: string,
+): string {
+  const maskRows: string[] = [];
+  for (let i = 0; i < knownSchemaMasks.length; i += 24) {
+    maskRows.push(`    ${knownSchemaMasks.slice(i, i + 24).join(', ')},`);
+  }
   const header = `// This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -268,6 +277,13 @@ use crate::generated::IfcType;
 #[allow(unused_imports)]
 use crate::slot::kind::{Binary, Enum, Int, List, Logical, Real, Ref, RefList, Select, Text};
 use crate::slot::{SchemaSlot, Slot, ABSENT};
+
+/// Per-\`IfcType\` 5-bit schema-declaration mask, indexed by \`IfcType::known_tag()\`.
+/// Bit \`i\` is set iff the \`i\`-th bundled \`SchemaVersion\` declares the entity
+/// (\`Ifc2x3=0, Ifc4=1, Ifc4x1=2, Ifc4x2=3, Ifc4x3=4\`).
+pub(crate) const KNOWN_SCHEMA_MASKS: [u8; ${knownSchemaMasks.length}] = [
+${maskRows.join('\n')}
+];
 
 `;
   const body = entities
@@ -353,10 +369,28 @@ export function generateSlots(
   typeUniverse: readonly EntityDefinition[],
   table: RenameTable,
 ): GeneratedSlots {
-  const inUniverse = new Set(typeUniverse.map((e) => e.name));
-  const entities = classifySlots(canonical, others, table, (name) => inUniverse.has(name));
+  const seen = new Set<string>();
+  const uniqueUniverse: EntityDefinition[] = [];
+  for (const entity of typeUniverse) {
+    if (!seen.has(entity.name)) {
+      seen.add(entity.name);
+      uniqueUniverse.push(entity);
+    }
+  }
+  const entities = classifySlots(canonical, others, table, (name) => seen.has(name));
+  const maskByName = new Map(entities.map((e) => [e.name, e.declaredMask ?? 0b1_1111]));
+  const ordered = Object.values(
+    categorizeEntities({
+      name: canonical.schema.name,
+      entities: uniqueUniverse,
+      types: [],
+      enums: [],
+      selects: [],
+    }),
+  ).flat();
+  const knownSchemaMasks = ordered.map((e) => maskByName.get(e.name) ?? 0);
   return {
-    slots: slotsSource(entities, canonical.schema.name),
+    slots: slotsSource(entities, knownSchemaMasks, canonical.schema.name),
     table: tableSource(entities, canonical.schema.name),
   };
 }

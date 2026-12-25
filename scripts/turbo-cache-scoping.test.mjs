@@ -3,17 +3,18 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Behavioral invariants for Turbo build cache scoping (`turbo.json`) and the
- * guarded root test launcher (`scripts/test-cache.mjs`).
+ * Behavioral invariants for Turbo build cache scoping (`turbo.json`) and
+ * compatibility with `scripts/test-cache.mjs` and `scripts/lib/wasm-build-inputs.mjs`.
  *
- * Run: node --test scripts/test-cache.test.mjs
+ * Run: node --test scripts/turbo-cache-scoping.test.mjs
  */
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { contextInputs } from './lib/wasm-build-inputs.mjs';
 import { CACHE_SUITES, cachePlan } from './test-cache.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -76,12 +77,6 @@ test('Rust and WASM build inputs are scoped to @ifc-lite/wasm, @ifc-lite/ifcx, a
     assert.ok(!globalFiles.includes(scoped), `${scoped} must not be a globalDependency`);
   }
 
-  // Unrelated PyO3 wheel crate must not invalidate any TS package build.
-  const pythonConsumers = [...tasks.entries()]
-    .filter(([, task]) => hasInputSuffix(task, 'rust/python/src/lib.rs'))
-    .map(([pkg]) => pkg);
-  assert.deepEqual(pythonConsumers, []);
-
   // @ifc-lite/wasm#build tracks workspace Rust/WASM inputs, excluding unrelated crates.
   const wasmTask = tasks.get('@ifc-lite/wasm');
   assert.ok(wasmTask, '@ifc-lite/wasm#build must exist');
@@ -100,14 +95,29 @@ test('Rust and WASM build inputs are scoped to @ifc-lite/wasm, @ifc-lite/ifcx, a
     assert.ok(!hasInputSuffix(wasmTask, excluded), `@ifc-lite/wasm#build must not track ${excluded}`);
   }
 
-  // @ifc-lite/tiles3d#build tracks rust/context and rust/city-model plan_check only.
+  // @ifc-lite/tiles3d#build must track every path hashed by contextSourcesHash()
+  // so copy-metadata-wasm.mjs can never restore a dist/ with a mismatched build record.
   const tilesTask = tasks.get('@ifc-lite/tiles3d');
   assert.ok(tilesTask, '@ifc-lite/tiles3d#build must exist');
-  for (const required of ['rust/context/src/lib.rs', 'rust/city-model/src/plan_check.rs', 'Cargo.toml', 'Cargo.lock', 'scripts/lib/wasm-build-inputs.mjs']) {
-    assert.ok(hasInputSuffix(tilesTask, required), `@ifc-lite/tiles3d#build must track ${required}`);
+  const tilesDir = join(ROOT, 'packages', 'tiles3d');
+  const tilesInputFiles = Object.keys(tilesTask.inputs ?? {}).map((file) =>
+    relative(ROOT, resolve(tilesDir, file)).split('\\').join('/'),
+  );
+  for (const inputPath of contextInputs(ROOT)) {
+    const covered = tilesInputFiles.some(
+      (file) => file === inputPath || file.startsWith(`${inputPath}/`),
+    );
+    assert.ok(covered, `@ifc-lite/tiles3d#build must cover contextInputs() entry ${inputPath}`);
   }
-  for (const excluded of ['rust/core/src/lib.rs', 'rust/python/src/lib.rs']) {
-    assert.ok(!hasInputSuffix(tilesTask, excluded), `@ifc-lite/tiles3d#build must not track ${excluded}`);
+  for (const required of [
+    'rust/context/src/lib.rs',
+    'rust/city-model/src/plan_check.rs',
+    'rust/core/src/lib.rs',
+    'Cargo.toml',
+    'Cargo.lock',
+    'scripts/lib/wasm-build-inputs.mjs',
+  ]) {
+    assert.ok(hasInputSuffix(tilesTask, required), `@ifc-lite/tiles3d#build must track ${required}`);
   }
 
   // @ifc-lite/ifcx#build tracks rust/imported-geometry and its generator scripts only.

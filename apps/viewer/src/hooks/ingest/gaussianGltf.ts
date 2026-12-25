@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { array, GltfSplatError, isIndex, isObject, list, refuse, shown, type Json } from './gaussianGltfJson.js';
+import { isGlbHead } from './gaussianCandidate.js';
 import { instanceTransform } from './gaussianGltfNodes.js';
 
 /**
@@ -76,14 +77,6 @@ export type GltfSplatProbe =
   | { kind: 'none' }
   | { kind: 'invalid'; reason: string }
   | { kind: 'splat'; layout: GltfSplatLayout };
-
-/** GLB framing: the `glTF` magic and container version 2. The magic alone is not enough: a headerless
- * `.splat` whose first X coordinate has those bits (and whose Y is not 2's bits) stays a `.splat`. */
-export function isGlbHead(head: ArrayBuffer | Uint8Array): boolean {
-  const bytes = head instanceof Uint8Array ? head : new Uint8Array(head);
-  return bytes.length >= 8 && bytes[0] === 0x67 && bytes[1] === 0x6c && bytes[2] === 0x54 && bytes[3] === 0x46
-    && new DataView(bytes.buffer, bytes.byteOffset, 8).getUint32(4, true) === 2;
-}
 
 function containsAscii(bytes: Uint8Array, needle: string): boolean {
   const first = needle.charCodeAt(0);

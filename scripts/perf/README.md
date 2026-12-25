@@ -9049,6 +9049,12 @@ WASM contract suite. The capped build reproduced the viewer meshes, placements
 and audited STEP sections. Applying size optimization to the entire bindings
 crate increased the full engine size.
 
+## BCF archives: one pass over the listing (#15272)
+
+Reading an archive walked the whole listing again for every topic, and every automatic save encoded all snapshots again. The viewpoint files of all topics are now collected in one pass, and the encoded text of an image is kept as long as the image, checked by its length and two checksums.
+
+**Rejected:** yielding to the event loop during the read. The longest pause did not get shorter, because one large archive entry is one step. A second copy of the project format that skips the check on read-back was also dropped: it saved little and could keep a damaged project.
+
 ## Authored IFC finish in glTF (#12436)
 
 The exporters opt into the native finish join when they read IFC bytes.

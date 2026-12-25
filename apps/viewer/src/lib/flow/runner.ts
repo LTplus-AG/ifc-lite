@@ -55,6 +55,9 @@ export function ensureFlowAiNodes(): Promise<void> {
   aiNodesLoaded ??= import('@ifc-lite/flow-nodes/ai').then(({ aiNodes }) => {
     const registry = flowRegistry();
     for (const def of aiNodes) if (!registry.has(def.type)) registry.register(def);
+  }).catch((error: unknown) => {
+    aiNodesLoaded = undefined;
+    throw error;
   });
   return aiNodesLoaded;
 }

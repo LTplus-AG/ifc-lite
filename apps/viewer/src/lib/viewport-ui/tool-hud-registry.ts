@@ -12,6 +12,7 @@ export { loadSectionTool } from './lazy-section-tool';
 export { loadCommandHud } from './lazy-command-hud';
 const measure = lazyToolComponent(() =>
   import('@/components/viewer/tools/MeasurePanel').then((m) => m.MeasureOverlay),
+  'MeasurePanel',
 );
 export const loadMeasureTool = measure.ready;
 import { SelectEditSceneHost } from './lazy-select-edit-scene';

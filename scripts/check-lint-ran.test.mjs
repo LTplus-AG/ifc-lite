@@ -4,65 +4,39 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Regression test for check-lint-ran.mjs losing its output on a pipe.
- *
- * The defect: the gate buffered oxlint's whole output, `process.stdout.write`
- * it, and then `process.exit(status)`. On a PIPE — which is every CI log —
- * Node's stdout is asynchronous, so the exit tore the process down with most
- * of that write still queued. A run producing 120k lines reached the log as
- * ~1k lines, cut off mid-diagnostic, with no summary line and no error line:
- * nothing in the log said the lint had failed, or why. A real CI lint failure
- * (one `eslint(no-control-regex)` error among 226 warnings) was read off such
- * a log as "pre-existing warnings elsewhere, not ours". It was ours.
- *
- * The same run against a TTY or a regular file kept everything, which is why
- * hand-testing never showed it — so the test drives the script through a pipe
- * specifically, and asserts on the BYTES that arrive, not on the exit code
- * (the exit code was always right; the log was the casualty).
+ * Regression test for check-lint-ran.mjs:
+ *  - preserving complete output on a pipe (no `process.exit()` truncation),
+ *  - invoking the workspace `node_modules/.bin/oxlint` directly (no `pnpm`
+ *    subprocess overhead),
+ *  - single-pass `--with-ratchets` mode enforcing both lint-ran and
+ *    lint-ratchets invariants from one pass over `TARGETS`,
+ *  - failing on unused `eslint-disable` / `oxlint-disable` directives.
  *
  * Run: node --test scripts/check-lint-ran.test.mjs
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, chmodSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
- * Import the gate's TARGETS as DATA. This test asserted a literal 3 and the
- * literal string "across 3 targets"; adding `examples` turned it red (0 pass /
- * 2 fail) with nothing wrong in the gate, and CI runs it (test.yml:829).
- *
- * The first fix regexed the gate's SOURCE TEXT for the count, which is the
- * practice AGENTS.md:136 bans: it certifies a string exists, so a reformat or
- * a comment edit would decide the result instead of behaviour. Importing the
- * array is the same desync-immunity from the value the gate actually uses.
+ * Import the gate's TARGETS as DATA (exact exports `main` carries so the revert
+ * oracle can always load this file against base).
  */
 const { TARGETS, oxlintArgs } = await import('./check-lint-ran.mjs');
 const TARGET_COUNT = TARGETS.length;
 assert.ok(TARGET_COUNT > 0, 'could not read TARGETS out of check-lint-ran.mjs — this test is now blind');
 
-/**
- * A floor, not a mirror. Deriving the count from the gate makes this test
- * desync-proof, but on its own it also makes it BLIND: delete
- * `{ dir: 'scripts' }` and both the gate and the derived count drop to 3
- * together, the assertions still agree, and ~140 files including this gate go
- * unlinted with the suite green. Measured — that mutation passed 2/2 with the
- * derived count alone, and reds 2/2 with this line.
- *
- * `uncoveredWorkspaceGlobs()` only protects targets that are ALSO workspace
- * globs, so `scripts/` has no other guard. Ratchets up only: adding a target is
- * a deliberate edit here, removing one has to be.
- */
 const MIN_TARGETS = 4;
 assert.ok(
   TARGET_COUNT >= MIN_TARGETS,
   `check-lint-ran.mjs has ${TARGET_COUNT} lint targets, expected at least ${MIN_TARGETS} — ` +
     'a target was removed, so its directory is now linted by nobody',
 );
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GATE = join(HERE, 'check-lint-ran.mjs');
@@ -74,23 +48,22 @@ const ROOT = join(HERE, '..');
 const LINES_PER_TARGET = 40_000;
 const TAIL_MARKER = 'LAST-DIAGNOSTIC-LINE';
 
+function writeExecutable(path, content) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content, 'utf8');
+  chmodSync(path, 0o755);
+}
+
 /**
- * A stand-in for `pnpm exec oxlint …` that prints a realistically large body,
- * then oxlint's summary line, then exits non-zero the way a lint error does.
- *
- * It writes with `fs.writeSync` rather than `process.stdout.write` on purpose:
- * a shim written the natural way reproduces the very bug under test one level
- * down — its own output is truncated before the gate ever sees it — and the
- * test then passes or fails for the wrong reason.
+ * A stand-in workspace with a fake oxlint shim installed both at
+ * `node_modules/.bin/oxlint` and as `bin/pnpm` (so the pipe regression tests
+ * exercise the gate regardless of how it launches oxlint).
  */
 function makeFakeOxlint(status) {
   const dir = mkdtempSync(join(tmpdir(), 'check-lint-ran-'));
   const bin = join(dir, 'bin');
-  mkdirSync(bin);
-  const shim = join(bin, 'pnpm');
-  writeFileSync(
-    shim,
-    `#!/usr/bin/env node
+  copyFileSync(join(ROOT, 'pnpm-workspace.yaml'), join(dir, 'pnpm-workspace.yaml'));
+  const shimSource = `#!/usr/bin/env node
 const fs = require('node:fs');
 const target = process.argv[process.argv.length - 1];
 let out = '';
@@ -101,19 +74,51 @@ out += '${TAIL_MARKER} ' + target + '\\n';
 out += 'Finished in 120ms on 2000 files with 300 rules using 8 threads.\\n';
 fs.writeSync(1, out);
 process.exitCode = ${status};
-`,
+`;
+  writeExecutable(join(dir, 'node_modules', '.bin', 'oxlint'), shimSource);
+  writeExecutable(join(bin, 'pnpm'), shimSource);
+  return { dir, bin };
+}
+
+/** Create a synthetic repo tree for testing `--with-ratchets` single-pass mode. */
+function makeUnifiedTree({ oxlintScript, baselines = {}, viewerEffects = 1 }) {
+  const dir = mkdtempSync(join(tmpdir(), 'check-lint-unified-'));
+  const bin = join(dir, 'bin');
+  copyFileSync(join(ROOT, 'pnpm-workspace.yaml'), join(dir, 'pnpm-workspace.yaml'));
+  writeFileSync(join(dir, '.oxlintrc.json'), '{}\n', 'utf8');
+  for (const { dir: targetDir } of TARGETS) mkdirSync(join(dir, targetDir), { recursive: true });
+  mkdirSync(join(dir, 'apps', 'viewer', 'src'), { recursive: true });
+  const effectLines = '  useEffect(() => { console.log(a); }, [a]);\n'.repeat(viewerEffects);
+  writeFileSync(
+    join(dir, 'apps', 'viewer', 'src', 'Panel.tsx'),
+    `import { useEffect } from 'react';\nexport function P({ a }: { a: number }) {\n${effectLines}  return null;\n}\n`,
     'utf8',
   );
-  chmodSync(shim, 0o755);
+  const defaultBaselines = {
+    'jsx-a11y-baseline.json': {},
+    'exhaustive-deps-baseline.json': {},
+    'set-state-in-effect-baseline.json': {},
+    'viewer-use-effect-baseline.json': { 'apps/viewer/src': 1 },
+    ...baselines,
+  };
+  for (const [name, data] of Object.entries(defaultBaselines)) {
+    writeFileSync(join(dir, 'scripts', name), `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+  }
+  writeExecutable(join(dir, 'node_modules', '.bin', 'oxlint'), oxlintScript);
+  // Trap `pnpm` on PATH so any accidental `pnpm exec` subprocess fails loudly.
+  writeExecutable(
+    join(bin, 'pnpm'),
+    `#!/usr/bin/env node\nconsole.error('UNEXPECTED_PNPM_INVOCATION');\nprocess.exit(99);\n`,
+  );
   return { dir, bin };
 }
 
 /** Run the gate with its stdout on a PIPE (spawnSync captures through one). */
-function runGate(binDir) {
-  return spawnSync(process.execPath, [GATE], {
-    cwd: ROOT,
+function runGate(cwd, binDir, args = []) {
+  return spawnSync(process.execPath, [GATE, ...args], {
+    cwd,
     encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
+    maxBuffer: 128 * 1024 * 1024,
     env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` },
   });
 }
@@ -121,25 +126,17 @@ function runGate(binDir) {
 test('a failing lint keeps its whole output when stdout is a pipe', () => {
   const { dir, bin } = makeFakeOxlint(1);
   try {
-    const run = runGate(bin);
+    const run = runGate(dir, bin);
     const stdout = run.stdout ?? '';
 
-    // The gate must still fail — the fix must not swallow the status.
     assert.equal(run.status, 1, `expected exit 1, got ${run.status}\n${run.stderr}`);
 
-    // One summary per target. This is what vanished: the truncated log ended
-    // roughly 1% in, so a reader saw diagnostics and no verdict.
     const summaries = stdout.match(/Finished in [^\n]*? on [\d,]+ files with \d+ rules/g) ?? [];
     assert.equal(summaries.length, TARGET_COUNT, `expected ${TARGET_COUNT} oxlint summaries, got ${summaries.length}`);
 
-    // And the last line before each summary, so this cannot pass on a log that
-    // dropped the middle and happened to keep the tail.
     const markers = stdout.match(new RegExp(TAIL_MARKER, 'g')) ?? [];
     assert.equal(markers.length, TARGET_COUNT, `expected ${TARGET_COUNT} tail markers, got ${markers.length}`);
 
-    // Byte-exact: every diagnostic line of every target arrived. Asserting the
-    // count rather than "more than a pipe buffer" keeps the test honest if the
-    // output grows or the buffer size differs between platforms.
     const diagnostics = stdout.match(/eslint\(no-control-regex\)/g) ?? [];
     assert.equal(diagnostics.length, LINES_PER_TARGET * TARGET_COUNT);
   } finally {
@@ -150,9 +147,8 @@ test('a failing lint keeps its whole output when stdout is a pipe', () => {
 test('a clean lint still reports its own summary line through a pipe', () => {
   const { dir, bin } = makeFakeOxlint(0);
   try {
-    const run = runGate(bin);
+    const run = runGate(dir, bin);
     assert.equal(run.status, 0, `expected exit 0, got ${run.status}\n${run.stderr}`);
-    // 2,000 files per target from the shim, three targets.
     assert.match(
       run.stdout,
       new RegExp(
@@ -160,6 +156,166 @@ test('a clean lint still reports its own summary line through a pipe', () => {
           '\\(\\d+ workspace globs, all covered\\), 300 rules, no errors\\.',
       ),
     );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('standalone check-lint-ran invokes workspace oxlint directly without spawning pnpm', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'check-lint-direct-'));
+  const bin = join(dir, 'bin');
+  try {
+    copyFileSync(join(ROOT, 'pnpm-workspace.yaml'), join(dir, 'pnpm-workspace.yaml'));
+    writeExecutable(
+      join(dir, 'node_modules', '.bin', 'oxlint'),
+      `#!/usr/bin/env node
+const fs = require('node:fs');
+fs.writeSync(1, 'Finished in 10ms on 2000 files with 161 rules using 4 threads.\\n');
+`,
+    );
+    writeExecutable(
+      join(bin, 'pnpm'),
+      `#!/usr/bin/env node\nconsole.error('UNEXPECTED_PNPM_INVOCATION');\nprocess.exit(99);\n`,
+    );
+    const run = runGate(dir, bin);
+    assert.equal(run.status, 0, `expected exit 0 without calling pnpm, got ${run.status}\n${run.stderr}`);
+    assert.doesNotMatch(run.stderr, /UNEXPECTED_PNPM_INVOCATION/);
+    assert.match(run.stdout, new RegExp(`lint: ${(2000 * TARGET_COUNT).toLocaleString()} files across ${TARGET_COUNT} targets`));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('--with-ratchets runs one single oxlint pass over TARGETS without spawning pnpm', () => {
+  const invocationsFile = join(tmpdir(), `oxlint-invocations-${process.pid}-${Date.now()}.log`);
+  const { dir, bin } = makeUnifiedTree({
+    oxlintScript: `#!/usr/bin/env node
+const fs = require('node:fs');
+const target = process.argv[process.argv.length - 1];
+fs.appendFileSync(${JSON.stringify(invocationsFile)}, target + '\\n');
+fs.writeSync(1, JSON.stringify({
+  diagnostics: [],
+  number_of_files: 2000,
+  number_of_rules: 161,
+  threads_count: 4,
+  start_time: 0.05,
+}));
+`,
+  });
+  try {
+    const run = runGate(dir, bin, ['--with-ratchets']);
+    assert.equal(run.status, 0, `expected exit 0, got ${run.status}\nstdout:\n${run.stdout}\nstderr:\n${run.stderr}`);
+    assert.doesNotMatch(run.stderr, /UNEXPECTED_PNPM_INVOCATION/);
+    const invoked = readFileSync(invocationsFile, 'utf8').trim().split('\n').sort();
+    assert.deepEqual(invoked, TARGETS.map((t) => t.dir).sort(), 'oxlint must run exactly once per target');
+    assert.match(run.stdout, new RegExp(`check-lint-ratchets: OK \\(${2000 * TARGET_COUNT} file\\(s\\) linted\\)`));
+    assert.match(
+      run.stdout,
+      new RegExp(`lint: ${(2000 * TARGET_COUNT).toLocaleString()} files across ${TARGET_COUNT} targets`),
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(invocationsFile, { force: true });
+  }
+});
+
+test('--with-ratchets fails on error diagnostics and drains large output through a pipe', () => {
+  const { dir, bin } = makeUnifiedTree({
+    oxlintScript: `#!/usr/bin/env node
+const fs = require('node:fs');
+const target = process.argv[process.argv.length - 1];
+const diagnostics = [];
+for (let i = 0; i < 5000; i++) {
+  diagnostics.push({
+    code: 'eslint(no-control-regex)',
+    severity: 'error',
+    message: 'Unexpected control character ' + target + ' ' + i,
+    filename: target + '/file.ts',
+    labels: [{ span: { line: i + 1, column: 1 } }],
+  });
+}
+diagnostics.push({
+  severity: 'error',
+  message: 'Unused eslint-disable directive ${TAIL_MARKER} ' + target,
+  filename: target + '/file.ts',
+  labels: [{ span: { line: 9999, column: 1 } }],
+});
+fs.writeSync(1, JSON.stringify({
+  diagnostics,
+  number_of_files: 2000,
+  number_of_rules: 161,
+  threads_count: 4,
+  start_time: 0.05,
+}));
+process.exitCode = 1;
+`,
+  });
+  try {
+    const run = runGate(dir, bin, ['--with-ratchets']);
+    assert.equal(run.status, 1, `expected exit 1, got ${run.status}\n${run.stderr}`);
+    const summaries = run.stdout.match(/Finished in [^\n]*? on [\d,]+ files with \d+ rules/g) ?? [];
+    assert.equal(summaries.length, TARGET_COUNT);
+    const markers = run.stdout.match(new RegExp(TAIL_MARKER, 'g')) ?? [];
+    assert.equal(markers.length, TARGET_COUNT);
+    const errors = run.stdout.match(/eslint\(no-control-regex\)/g) ?? [];
+    assert.equal(errors.length, 5000 * TARGET_COUNT);
+    assert.match(run.stdout, /Unused eslint-disable directive/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('--with-ratchets fails on a ratchet rise from the same single oxlint pass', () => {
+  const { dir, bin } = makeUnifiedTree({
+    oxlintScript: `#!/usr/bin/env node
+const fs = require('node:fs');
+const target = process.argv[process.argv.length - 1];
+const diagnostics = target === 'apps'
+  ? [{
+      code: 'jsx-a11y(click-events-have-key-events)',
+      severity: 'warning',
+      message: 'Clickable div must have keyboard listener',
+      filename: 'apps/ui/Widget.tsx',
+      labels: [{ span: { line: 3, column: 5 } }],
+    }]
+  : [];
+fs.writeSync(1, JSON.stringify({
+  diagnostics,
+  number_of_files: 2000,
+  number_of_rules: 161,
+  threads_count: 4,
+  start_time: 0.05,
+}));
+`,
+  });
+  try {
+    const run = runGate(dir, bin, ['--with-ratchets']);
+    assert.equal(run.status, 1, `expected exit 1 on ratchet rise, got ${run.status}\n${run.stdout}`);
+    assert.match(run.stderr, /jsx-a11y warnings increased/);
+    assert.match(run.stderr, /apps\/ui\/Widget\.tsx: 1 \(baseline 0, \+1\)/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('--with-ratchets fails when a target shrinks past its file-count floor', () => {
+  const { dir, bin } = makeUnifiedTree({
+    oxlintScript: `#!/usr/bin/env node
+const fs = require('node:fs');
+const target = process.argv[process.argv.length - 1];
+fs.writeSync(1, JSON.stringify({
+  diagnostics: [],
+  number_of_files: target === 'examples' ? 5 : 2000,
+  number_of_rules: 161,
+  threads_count: 4,
+  start_time: 0.05,
+}));
+`,
+  });
+  try {
+    const run = runGate(dir, bin, ['--with-ratchets']);
+    assert.equal(run.status, 1, `expected exit 1 on floor breach, got ${run.status}`);
+    assert.match(run.stderr, /examples: 5 files \(expected at least 15\)/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

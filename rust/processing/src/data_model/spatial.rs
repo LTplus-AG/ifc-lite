@@ -148,7 +148,7 @@ pub(super) fn build_spatial_hierarchy(
 // build_spatial_nodes_recursive's blind children_ids walk - only the orphan fill
 // (SpatialMaps::rescue_orphans) and the containment promotion added by #3965
 // (SpatialMaps::split, mirrored in build_element_lookups) depend on this list.
-fn is_spatial_type(type_name: &str) -> bool {
+pub(super) fn is_spatial_type(type_name: &str) -> bool {
     matches!(
         type_name.to_uppercase().as_str(),
         "IFCPROJECT"

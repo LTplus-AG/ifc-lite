@@ -208,7 +208,24 @@ describe('clearing the geometry cache (#14851)', () => {
     assert.equal(kept2?.buffer instanceof Blob ? kept2.buffer.size : kept2?.buffer.byteLength, 4 * KB, 'same-ms legacy replacement stays');
     mock2.mock.restore();
 
-    // 3. Unreplaced legacy entry with known lock still clears cleanly.
+    // 3. Warm measure -> same-ms replacement -> clear twice: first clear protects the replacement and invalidates the stale remembered row, second clear removes it.
+    await clearCache();
+    localStorage.clear();
+    await storeOldRecord(K1, 5 * KB, T);
+    const rWarm = await takeStoredModel(locks, K1);
+    await getCached(K1);
+    rWarm?.();
+    await setImmediate();
+    assert.deepEqual(await measureIfcCache(locks), { used: 5 * KB, free: 5 * KB, inUse: 0, unchecked: 0 });
+    const rReplace = await takeStoredModel(locks, K1);
+    await setCached(K1, new ArrayBuffer(4 * KB), 'a-warm-replaced.ifc', KB);
+    rReplace?.();
+    await setImmediate();
+    assert.deepEqual(await clearIfcCache(locks), { freed: 0, inUse: 1, unchecked: 0, failed: 0 }, 'first clear rejects stale remembered writeId');
+    assert.deepEqual(await clearIfcCache(locks), { freed: 4 * KB, inUse: 0, unchecked: 0, failed: 0 }, 'retry re-reads fresh writeId and clears');
+    assert.equal(await getCached(K1), null);
+
+    // 4. Unreplaced legacy entry with known lock still clears cleanly.
     await clearCache();
     localStorage.clear();
     await storeOldRecord(K2, 5 * KB, T);

@@ -345,6 +345,29 @@ describe('ifc-cache LRU eviction correctness (blocker #2)', () => {
     useLocks();
     assert.equal(await evictToFree(db, 2 * KB, '__none__'), true);
     assert.equal(await getCached('a'), null, 'unreplaced legacy entry evicts');
+
+    // 4. Without crypto.randomUUID (e.g. non-secure context), fallback writeId still carries random entropy so two tabs cannot collide on `${T}-1`.
+    await clearCache();
+    const origCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    t.after(() => { if (origCrypto) Object.defineProperty(globalThis, 'crypto', origCrypto); });
+    Object.defineProperty(globalThis, 'crypto', {
+      configurable: true,
+      value: { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) },
+    });
+    now = T;
+    await setCached('a', patterned(2 * KB, 30), 'a.ifc', 2 * KB);
+    await setCached('b', patterned(2 * KB, 31), 'b.ifc', 2 * KB);
+    const rawRead = (key: string) => new Promise<{ writeId?: string } | undefined>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME_FOR_TEST, 'readonly');
+      const req = tx.objectStore(STORE_NAME_FOR_TEST).get(key);
+      req.onsuccess = () => resolve(req.result as { writeId?: string } | undefined);
+      req.onerror = () => reject(req.error);
+    });
+    const wA = (await rawRead('a'))?.writeId;
+    const wB = (await rawRead('b'))?.writeId;
+    assert.ok(wA && wB && wA !== wB, 'fallback writeIds are unique');
+    assert.match(wA, new RegExp(`^${T}-\\d+-[0-9a-f]{32}$`), 'fallback writeId includes 128-bit random hex entropy across tabs');
+    assert.match(wB, new RegExp(`^${T}-\\d+-[0-9a-f]{32}$`), 'fallback writeId includes 128-bit random hex entropy across tabs');
   });
 
   it('#14851 removes the notes of the entries it deletes, and only those', async t => {

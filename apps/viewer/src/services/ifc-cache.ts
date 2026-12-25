@@ -107,8 +107,12 @@ export async function getCached(key: string): Promise<CacheResult | null> {
   }
 }
 
-const writeIdFor = (createdAt: number) => globalThis.crypto?.randomUUID?.() ?? `${createdAt}-${++writeSeq}`;
 let writeSeq = 0;
+const randomToken = () => {
+  const bytes = globalThis.crypto?.getRandomValues?.(new Uint8Array(16));
+  return bytes ? Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('') : `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+};
+const writeIdFor = (createdAt: number) => globalThis.crypto?.randomUUID?.() ?? `${createdAt}-${++writeSeq}-${randomToken()}`;
 
 /**
  * Store a model in the cache

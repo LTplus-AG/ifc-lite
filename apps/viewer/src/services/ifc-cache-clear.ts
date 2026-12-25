@@ -84,7 +84,11 @@ export async function clearIfcCache(locks: LockManager | undefined): Promise<Cle
       const outcome = await whenUnused(locks, [storedModelLock(row.key)], async () => {
         if (!isLockKnown(row.key, row.createdAt)) return { kind: 'unchecked' as const };
         const deleted = await runCacheWorker({ kind: 'delete', key: row.key, createdAt: row.createdAt, writeId: row.writeId });
-        return deleted.removed ? { kind: 'removed' as const, freed: deleted.freed } : { kind: 'inUse' as const };
+        if (!deleted.removed) {
+          remembered.delete(row.key);
+          return { kind: 'inUse' as const };
+        }
+        return { kind: 'removed' as const, freed: deleted.freed };
       }) ?? { kind: 'inUse' as const };
       if (outcome.kind !== 'removed') { result[outcome.kind]++; continue; }
       forgetLockedUse(row.key);

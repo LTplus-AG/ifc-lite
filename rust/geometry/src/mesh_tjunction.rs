@@ -105,10 +105,27 @@ impl Mesh {
             self.positions.truncate(positions);
             self.normals.truncate(normals);
             edges.truncate(positions / 3);
-            // At the limit the whole patch stays, but no other.
-            let whole_patch = round >= MAX_REPEAT_PASSES || !opened.needed.contains(&true);
-            for (i, &k) in slivers.iter().enumerate() {
-                stay[k as usize] = opened.needed[i] || (whole_patch && opened.patch_needed[i]);
+            let at_limit = round >= MAX_REPEAT_PASSES;
+            let selected = if at_limit || !opened.needed.contains(&true) {
+                opened.patch_needed
+            } else {
+                opened.needed
+            };
+            // Restoring a real face can let a neighbour split at a collinear
+            // corner on the next pass. At the limit keep the whole patch.
+            let mut restored = false;
+            for (&k, &needed) in slivers.iter().zip(&selected) {
+                if needed && (at_limit || !exact_collinear(self.triangle(k).map(|v| pos_of(self, v)))) {
+                    stay[k as usize] = true;
+                    restored = true;
+                }
+            }
+            // Only collinear bridges were selected. Splitting alone left
+            // edges open, so keep those bridges and make progress.
+            if !restored {
+                for (&k, needed) in slivers.iter().zip(selected) {
+                    stay[k as usize] = needed;
+                }
             }
             slivers.retain(|&k| !stay[k as usize]);
             round += 1;

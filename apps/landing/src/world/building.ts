@@ -3,63 +3,37 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Every shader that is built in the background is built here. One rule for all of them: nothing is freed while a build
- * of it is running. The browser itself still has a question open for each such program, and a program that is gone by
- * the time it asks is an error on the graphics card.
+ * Every shader is built here, one after another. A driver may build only one at a time whatever it is handed, and the
+ * browser needs shaders of its own while the page scrolls. Those would wait behind all of ours, and the page with them.
+ *
+ * One rule for all of them: nothing is freed while a build of it is running. The browser itself still has a question
+ * open for each such program, and a program that is gone by the time it asks is an error on the graphics card.
  */
-import type { Camera, Material, Mesh, Object3D, WebGLRenderer, WebGLRenderTarget } from 'three';
+import type { Camera, Material, Object3D, Scene, WebGLRenderer, WebGLRenderTarget } from 'three';
 
 export type Card = Pick<WebGLRenderer, 'compile' | 'getRenderTarget' | 'setRenderTarget' | 'properties'>;
 
-/** Milliseconds a build is waited for. A shader that never says it is done must not keep a level from being shown. */
+/** When something gets its turn. */
+export interface Turn {
+  /** The smallest number goes first; it is asked for anew before every shader. Infinity: not now, the visitor is elsewhere. */
+  rank(): number;
+  /** Nobody needs it any more: what is not begun by then stays undone. */
+  signal?: AbortSignal;
+}
+const NOW: Turn = { rank: () => 0 };
+
+/** Milliseconds a shader holds up the others. Then they go on beside it, and only what needs it still waits. */
+export const PATIENCE = 10_000;
+/** Milliseconds after which a shader is given up, and with it whatever needs it. */
 export const LONGEST = 60_000;
-
-const running = new Map<object, Promise<unknown>>();
-
-const isReady = (program: object): boolean => !('isReady' in program) || typeof program.isReady !== 'function' || program.isReady() !== false;
-
-/**
- * Every shader of these materials, and no others: another level may be building too. three's own `compileAsync` waits
- * for one variant of each material only, but glass drawn from both sides has two, and it waits without a limit. The
- * limit here is real time, because a hidden tab runs its timers once a second.
- */
-async function settled({ properties }: Card, materials: Iterable<Material>): Promise<void> {
-  const programs = [...materials].flatMap((material) => {
-    const { programs: made } = properties.get(material) as { programs?: Map<string, object> };
-    return made ? [...made.values()] : [];
-  });
-  const end = performance.now() + LONGEST;
-  while (!programs.every(isReady) && performance.now() < end) await new Promise((resolve) => { setTimeout(resolve, 10); });
-}
-
-/** For shaders that somebody else hands to three: `start` does so and tells the materials, `key` stands for them until they are done. */
-export function buildBy(renderer: Card, key: object, target: WebGLRenderTarget, start: () => Iterable<Material>): Promise<void> {
-  const build = async (): Promise<void> => {
-    const before = renderer.getRenderTarget();
-    renderer.setRenderTarget(target);
-    let materials: Iterable<Material>;
-    try {
-      materials = start();
-    } finally {
-      renderer.setRenderTarget(before);
-    }
-    await settled(renderer, materials);
-  };
-  const built = build().finally(() => {
-    if (running.get(key) === built) running.delete(key);
-  });
-  running.set(key, built);
-  return built;
-}
-
-/** Builds the shaders `scene` needs to be drawn into a target like this one. */
-export function build(renderer: Card, scene: Object3D, camera: Camera, target: WebGLRenderTarget): Promise<void> {
-  return buildBy(renderer, scene, target, () => renderer.compile(scene, camera));
-}
+/** A shader that took longer than this many milliseconds was new to the card. */
+const NEW = 20;
+/** The browser gets this long for shaders of its own before the next of ours. */
+const ROOM = 40;
 
 /** One thing as it will be drawn: what, in which material, seen by which camera, and into which target. */
 export interface Step {
-  object: Mesh;
+  object: Object3D & { material?: Material | Material[] };
   material: Material;
   /** Its lights and its fog belong to the shader. */
   scene: Object3D;
@@ -67,7 +41,145 @@ export interface Step {
   target: WebGLRenderTarget | null;
 }
 
-const isMesh = (object: Object3D): object is Mesh => 'isMesh' in object;
+const pause = (milliseconds: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, milliseconds); });
+const isReady = (program: object): boolean => !('isReady' in program) || typeof program.isReady !== 'function' || program.isReady() !== false;
+
+/** Hands the shaders of one thing to the driver. Returns those that are not ready yet: glass seen from both sides has two. */
+function hand(renderer: Card, { object, material, scene, camera, target }: Step): object[] {
+  const [before, own, children] = [renderer.getRenderTarget(), object.material, object.children];
+  renderer.setRenderTarget(target);
+  // three builds for everything below an object, and with all of its materials. This is about one thing only. (No light
+  // hangs below a mesh here: it would be missed.)
+  Object.assign(object, { material, children: [] });
+  try {
+    renderer.compile(object, camera, scene as Scene); // A pass draws a mesh alone, and three takes that as well.
+  } finally {
+    Object.assign(object, { material: own, children });
+    renderer.setRenderTarget(before);
+  }
+  const { programs } = renderer.properties.get(material) as { programs?: Map<string, object> };
+  return [...programs?.values() ?? []].filter((program) => !isReady(program));
+}
+
+interface Job {
+  key: object;
+  turn: Turn;
+  steps: readonly Step[];
+  begun: number;
+  /** What the driver has been handed. Each fails when it takes too long. */
+  handed: Promise<void>[];
+  /** Resolves the job, or fails it, once nothing of it is being built any more. */
+  end(error?: unknown): void;
+}
+
+class Line {
+  private jobs: Job[] = [];
+  /** What is being built, with how many shaders. */
+  readonly open = new Map<object, number>();
+  private busy = false;
+
+  constructor(private readonly renderer: Card) {}
+
+  add(key: object, steps: readonly Step[], turn: Turn): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const job: Job = {
+        key, turn, steps, begun: 0, handed: [],
+        end: (error) => {
+          if (!this.jobs.includes(job)) return;
+          this.jobs = this.jobs.filter((other) => other !== job);
+          void Promise.allSettled(job.handed).then((all) => {
+            const failed = all.find((one) => one.status === 'rejected');
+            if (error === undefined && !failed) resolve();
+            else reject(error ?? failed?.reason);
+          });
+        },
+      };
+      this.jobs.push(job);
+      const { signal } = turn;
+      signal?.addEventListener('abort', () => job.end(signal.reason), { once: true });
+      if (signal?.aborted) job.end(signal.reason);
+      else if (steps.length === 0) job.end();
+      else void this.run();
+    });
+  }
+
+  /** Goes on, if it stood still because nobody was waiting. */
+  async run(): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      for (let job = this.next(); job; job = this.next()) if (await this.step(job)) await pause(ROOM);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** Has one shader built. Returns whether it was new to the card. */
+  private step(job: Job): Promise<boolean> | false {
+    let programs: object[] = [];
+    try {
+      programs = hand(this.renderer, job.steps[job.begun]);
+    } catch (error) {
+      job.end(error);
+    }
+    job.begun += 1;
+    const followed = programs.length > 0 && this.follow(job, programs);
+    if (job.begun >= job.steps.length) job.end();
+    return followed;
+  }
+
+  /** Waits until these are ready, though not for ever. Returns whether they were new to the card. */
+  private async follow(job: Job, programs: readonly object[]): Promise<boolean> {
+    const begun = performance.now();
+    const within = async (limit: number): Promise<boolean> => {
+      while (!programs.every(isReady)) {
+        const waited = performance.now() - begun;
+        if (waited >= limit) return false;
+        await pause(waited < PATIENCE ? 4 : 250);
+      }
+      return true;
+    };
+    this.open.set(job.key, (this.open.get(job.key) ?? 0) + 1);
+    const inTime = within(PATIENCE);
+    const all = inTime.then(async (ready) => {
+      if (!ready && !(await within(LONGEST))) throw new Error('A shader was not ready in time.');
+    }).finally(() => {
+      const left = (this.open.get(job.key) ?? 1) - 1;
+      if (left > 0) this.open.set(job.key, left);
+      else this.open.delete(job.key);
+    });
+    job.handed.push(all);
+    all.catch((error: unknown) => job.end(error));
+    await inTime;
+    return performance.now() - begun > NEW;
+  }
+
+  private next(): Job | undefined {
+    let first: Job | undefined;
+    let least = Infinity;
+    for (const job of this.jobs) {
+      const rank = job.turn.rank();
+      if (rank < least) [first, least] = [job, rank];
+    }
+    return first;
+  }
+
+  get idle(): boolean {
+    return this.jobs.length === 0 && this.open.size === 0;
+  }
+
+  async close(): Promise<void> {
+    for (const job of this.jobs) job.end(new DOMException('The page is closed.', 'AbortError'));
+    while (this.open.size > 0) await pause(10);
+  }
+}
+
+const lines = new WeakMap<Card, Line>();
+function lineOf(renderer: Card): Line {
+  let line = lines.get(renderer);
+  if (!line) lines.set(renderer, (line = new Line(renderer)));
+  return line;
+}
 
 /**
  * What `draw` would draw, without drawing it. The passes build their shaders with this: a stand-in that differs from the
@@ -77,14 +189,7 @@ export function rehearse(renderer: WebGLRenderer, draw: (stand: WebGLRenderer) =
   const steps: Step[] = [];
   const stand: WebGLRenderer = Object.create(renderer, {
     clear: { value: () => undefined },
-    render: {
-      value: (scene: Object3D, camera: Camera) => {
-        const target = renderer.getRenderTarget();
-        scene.traverseVisible((object) => {
-          if (isMesh(object)) for (const material of [object.material].flat()) steps.push({ object, material, scene, camera, target });
-        });
-      },
-    },
+    render: { value: (scene: Object3D, camera: Camera) => { steps.push(...stepsOf(scene, camera, renderer.getRenderTarget())); } },
   });
   const before = renderer.getRenderTarget();
   try {
@@ -95,13 +200,45 @@ export function rehearse(renderer: WebGLRenderer, draw: (stand: WebGLRenderer) =
   return steps;
 }
 
-export function isBuilding(scene: Object3D | undefined): boolean {
-  return scene !== undefined && running.has(scene);
+/** Everything in `scene`, also what is hidden now: it may be shown later. */
+function stepsOf(scene: Object3D, camera: Camera, target: WebGLRenderTarget | null): Step[] {
+  const steps: Step[] = [];
+  scene.traverse((object: Step['object']) => {
+    for (const material of [object.material ?? []].flat()) steps.push({ object, material, scene, camera, target });
+  });
+  return steps;
 }
 
-/** For the end of it all: resolves when no build is running any more, failed ones included. */
-export async function allBuilt(): Promise<void> {
-  while (running.size > 0) await Promise.allSettled(running.values());
+/**
+ * Builds the shaders of these steps when their turn comes. `key` stands for them until they are done. Fails when one is
+ * not ready in time: what needs it is then not to be drawn.
+ */
+export function buildSteps(renderer: Card, key: object, steps: readonly Step[], turn: Turn = NOW): Promise<void> {
+  return lineOf(renderer).add(key, steps, turn);
+}
+
+/** Builds the shaders `scene` needs to be drawn into a target like this one. */
+export function build(renderer: Card, scene: Object3D, camera: Camera, target: WebGLRenderTarget, turn?: Turn): Promise<void> {
+  return buildSteps(renderer, scene, stepsOf(scene, camera, target), turn);
+}
+
+export function isBuilding(renderer: Card, scene: Object3D | undefined): boolean {
+  return scene !== undefined && lineOf(renderer).open.has(scene);
+}
+
+/** Whether nothing is being built, and nothing waits for its turn either. */
+export function isIdle(renderer: Card): boolean {
+  return lineOf(renderer).idle;
+}
+
+/** The visitor has moved on, so somebody else may be first now. */
+export function carryOn(renderer: Card): void {
+  void lineOf(renderer).run();
+}
+
+/** For the end of it all: nothing more is begun. Resolves when no build is running any more, failed ones included. */
+export function allBuilt(renderer: Card): Promise<void> {
+  return lineOf(renderer).close();
 }
 
 /** Levels the visitor has left. They stay as they are until it is their turn to be freed, so one can be taken back. */

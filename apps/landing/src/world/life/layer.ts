@@ -96,14 +96,15 @@ export class LifeLayer {
   }
 
   /** Has the shaders built in the background; until then the picture stands as it is. */
-  private prepare(renderer: WebGLRenderer, life: Life, { camera }: LevelScene): void {
+  private prepare(renderer: WebGLRenderer, life: Life, { camera, turn }: LevelScene): void {
     this.ages.set(life, -1);
-    build(renderer, life.scene, camera, this.target).then(
+    // After the level itself, and before the next one.
+    build(renderer, life.scene, camera, this.target, turn && { rank: () => turn.rank() + 0.5, signal: turn.signal }).then(
       () => {
         this.ages.set(life, 0);
         this.ready();
       },
-      (error: unknown) => console.warn('[life] shaders failed, the picture stays still', error),
+      (error: unknown) => { if (!turn?.signal?.aborted) console.warn('[life] shaders failed, the picture stays still', error); },
     );
   }
 

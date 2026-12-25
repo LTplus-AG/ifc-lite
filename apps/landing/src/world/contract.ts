@@ -5,6 +5,7 @@
 /** What a level hands the engine, and what the engine hands a level. See world/README.md. */
 import type { Box3, Color, Group, Object3D, Texture, WebGLRenderer } from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import type { Turn } from './building.js';
 import type { Life } from './life/types.js';
 
 /** `low` is a phone or an integrated GPU that missed its frame budget; assets have a smaller variant for it. */
@@ -119,6 +120,8 @@ export interface LevelContext {
   /** Draws again soon; levels never run their own animation loop. */
   invalidate(): void;
   signal: AbortSignal;
+  /** For shaders the level has built while it loads. */
+  turn?: Turn;
 }
 
 export type LoadLevel = (context: LevelContext) => Promise<Level>;

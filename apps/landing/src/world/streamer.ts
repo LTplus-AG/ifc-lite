@@ -4,10 +4,11 @@
 
 /** Keeps the levels around the visitor loaded: nearest first, then ahead. Everything else is let go. */
 import type { WebGLRenderer, WebGLRenderTarget } from 'three';
-import { build, isBuilding, Leaving } from './building.js';
+import { build, carryOn, isBuilding, Leaving, type Turn } from './building.js';
 import { createContext } from './context.js';
 import type { Quality } from './contract.js';
 import { Lost, wantedAt } from './nearby.js';
+import { RANK } from './ready.js';
 import { loadLevel } from './registry.js';
 import { poseIn, wrap } from './route.js';
 import { LevelScene } from './scene.js';
@@ -27,10 +28,14 @@ interface Slot {
 
 /** Loads running side by side. More would only slow the one the visitor is waiting for. */
 const PARALLEL = 2;
+/** When the shaders of the nearest level get their turn, and those of the next ones. */
+const TURNS = [RANK.here, RANK.near, RANK.ahead] as const;
 
 export class Streamer {
   private readonly slots = new Map<number, Slot>();
-  private readonly leaving = new Leaving<Slot>(({ layer }) => isBuilding(layer?.scene) || isBuilding(layer?.level.life?.scene));
+  private readonly leaving = new Leaving<Slot>(({ layer }) => isBuilding(this.renderer, layer?.scene) || isBuilding(this.renderer, layer?.level.life?.scene));
+  /** Levels the visitor needs now, the nearest first. */
+  private wanted: readonly number[] = [];
   private readonly lost = new Lost();
   quality: Quality;
 
@@ -75,6 +80,10 @@ export class Streamer {
   /** `goal` is where a flight ends; what lies in between is only loaded if there is time. */
   update(p: number, heading: number, goal: number | null): void {
     const wanted = this.lost.among(wantedAt(p, heading, goal));
+    if (wanted.join() !== this.wanted.join()) {
+      this.wanted = wanted;
+      carryOn(this.renderer);
+    }
     for (const [index, slot] of this.slots) {
       const spare = !slot.ready || this.slots.size > 3;
       if (!wanted.includes(index) && spare) this.drop(slot);
@@ -118,10 +127,13 @@ export class Streamer {
       return;
     }
     const abort = new AbortController();
+    // Shaders of a level the visitor is not near any more are not begun.
+    const turn: Turn = { rank: () => TURNS[this.wanted.indexOf(index)] ?? Infinity, signal: abort.signal };
     const context = createContext({
       renderer: this.renderer,
       quality: this.quality,
       signal: abort.signal,
+      turn,
       invalidate: this.invalidate,
       onFile: (finished) => {
         if (finished) slot.done += 1;
@@ -133,14 +145,14 @@ export class Streamer {
     this.slots.set(index, slot);
     loadLevel(index, context)
       .then(async ({ level, standIn }) => {
-        slot.layer = new LevelScene(level);
+        slot.layer = new LevelScene(level, turn);
         slot.standIn = standIn !== undefined;
         if (abort.signal.aborted) {
           this.leaving.add(slot);
           return;
         }
         slot.layer.aim(poseIn(index, index), 16 / 9);
-        await build(this.renderer, slot.layer.scene, slot.layer.camera, this.target);
+        await build(this.renderer, slot.layer.scene, slot.layer.camera, this.target, turn);
         if (!abort.signal.aborted) slot.steps = warm(this.renderer, slot.layer);
         this.invalidate();
       })
@@ -151,7 +163,7 @@ export class Streamer {
           return;
         }
         if (this.slots.get(index) === slot) this.slots.delete(index);
-        const left = abort.signal.aborted;
+        const left = abort.signal.aborted || (error instanceof DOMException && error.name === 'AbortError');
         // Whatever this load has put on the graphics card already goes with it.
         this.free(slot);
         if (left) return;

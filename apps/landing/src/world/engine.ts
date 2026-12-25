@@ -391,7 +391,7 @@ export class Engine implements World {
     this.resize.disconnect();
     this.scroll?.dispose();
     this.hand.dispose();
-    void allBuilt().then(() => {
+    void allBuilt(this.renderer).then(() => {
       this.parts.dispose();
       this.renderer.dispose();
     });

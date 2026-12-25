@@ -69,6 +69,7 @@ export class StoreEditor {
   constructor(store: IfcDataStore, view: MutablePropertyView) {
     this.store = store;
     this.view = view;
+    this.view.setAttributeSource(store);
     this.maxExistingId = highestExistingExpressId(this.store);
     this.view.setExpressIdWatermark(this.maxExistingId);
   }

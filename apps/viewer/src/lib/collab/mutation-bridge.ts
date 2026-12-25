@@ -205,13 +205,12 @@ export function applyRemoteAttribute(
   attrName: string,
   value: unknown,
 ): string | null {
+  view.setAttributeSource(store);
   const plainName = attrName.startsWith('bsi::ifc::prop::')
     ? attrName.slice('bsi::ifc::prop::'.length)
     : attrName;
   const sourceType = store.entities.getTypeName(entityId);
-  const entityType = sourceType && sourceType !== 'Unknown'
-    ? sourceType
-    : view.getNewEntity(entityId)?.type ?? sourceType;
+  const entityType = view.getEntityTypeMutation(entityId)?.newType ?? view.getNewEntityType(entityId) ?? sourceType;
   const index = attributeNamesForStore(store, entityType).indexOf(plainName);
   if (index >= 0) {
     const decoded = decodeRoomAttributeValue(store, value);

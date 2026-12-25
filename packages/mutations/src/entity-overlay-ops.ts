@@ -17,7 +17,7 @@ import type { NewEntityMap } from './new-entity-map.js';
 import type { ShapelessEdit } from './overlay-revisions.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 import {
-  generateMutationId, type AttributeMutation, type EntityTypeMutation, type IfcAttributeValue,
+  attributeKey, generateMutationId, type AttributeMutation, type EntityTypeMutation, type IfcAttributeValue,
   type Mutation, type NewEntity, type PropertyMutation, type PropertyValue, type QuantityMutation,
 } from './types.js';
 
@@ -69,11 +69,13 @@ export function writePositionalAttributeOverlay(
   entityId: number,
   index: number,
   value: IfcAttributeValue,
-  skipHistory: boolean,
+  skipHistory: boolean, name?: string,
 ): Mutation {
   if (!Number.isInteger(index) || index < 0) {
     throw new Error(`setPositionalAttribute: index must be a non-negative integer, got ${index}`);
   }
+  const displaced = name === undefined ? undefined : ctx.attributeMutations.get(attributeKey(entityId, name));
+  if (name !== undefined && displaced) ctx.deleteAttributeMutation(entityId, attributeKey(entityId, name));
   let entityMap = ctx.positionalAttrMutations.get(entityId);
   if (!entityMap) {
     entityMap = new Map();
@@ -99,6 +101,7 @@ export function writePositionalAttributeOverlay(
     oldValue: snapshotAttributeValue(oldValue) as PropertyValue,
     newValue: snapshotAttributeValue(stored) as PropertyValue,
     ...(wasCleared ? { oldValueCleared: true as const } : {}),
+    ...(name !== undefined && displaced ? { displacedAttribute: { name, value: snapshotAttributeValue(displaced.value) } } : {}),
   });
   if (!skipHistory) ctx.mutationHistory.push(record());
   return record();

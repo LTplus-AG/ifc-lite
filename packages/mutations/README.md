@@ -36,6 +36,11 @@ view.getPropertyValue(wallExpressId, 'Pset_WallCommon', 'FireRating'); // 'REI 1
 
 ### Store-level edits
 
+`StoreEditor` binds the model schema and entity index to its mutation view.
+If you use a `MutablePropertyView` directly, call `view.setAttributeSource(dataStore)`
+before editing or importing a journal that addresses IFC attributes by both
+name and STEP slot. The latest successful write to the same attribute wins.
+
 For raw STEP edits — adding entities, deleting them, overriding positional
 arguments on entities without symbolic attribute names — pair the view with
 a `StoreEditor`:

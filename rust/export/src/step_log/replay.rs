@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
+use super::attrs::attr_index;
 use super::base::{qty, BaseSets, QSet, Quantity};
 use super::jsval::{js_to_number, json_number, json_to_js_string};
 use super::overlay::{Op, Overlay, QuantMut};
@@ -221,6 +222,16 @@ pub(crate) fn replay(
             },
             MutationKind::UpdateAttribute => {
                 if let (Some(attr), Some(value)) = (m.attribute_name.as_deref().filter(|a| !a.is_empty()), m.new_value.as_ref()) {
+                    let index = o.positional.contains_key(&e)
+                        .then(|| base.attribute_class(&o, e))
+                        .flatten()
+                        .and_then(|(kind, schema)| attr_index(&kind, attr, schema));
+                    if let (Some(index), Some(slots)) = (index, o.positional.get_mut(&e)) {
+                        slots.retain(|(slot, _)| *slot != index);
+                        if slots.is_empty() {
+                            o.positional.remove(&e);
+                        }
+                    }
                     o.set_attribute(e, attr, json_to_js_string(value));
                 }
             }
@@ -237,7 +248,16 @@ pub(crate) fn replay(
                     continue;
                 }
                 if let Some(value) = m.new_value.as_ref() {
-                    o.set_positional(e, index as usize, value.clone());
+                    let index = index as usize;
+                    let named_class = o.attributes.contains_key(&e)
+                        .then(|| base.attribute_class(&o, e)).flatten();
+                    if let (Some((kind, schema)), Some(names)) = (named_class, o.attributes.get_mut(&e)) {
+                        names.retain(|(name, _)| attr_index(&kind, name, schema) != Some(index));
+                        if names.is_empty() {
+                            o.attributes.remove(&e);
+                        }
+                    }
+                    o.set_positional(e, index, value.clone());
                 }
             }
             MutationKind::UpdateEntityType => {

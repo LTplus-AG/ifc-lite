@@ -8,6 +8,9 @@
  * is a large dispatcher. Narrow callbacks handle private overlay state.
  */
 
+import { detachSet, type DetachContext } from './detached-sets.js';
+import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
+import { overlayRowKey } from './overlay-row-key.js';
 import type { QuantityType } from '@ifc-lite/data';
 import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
@@ -16,7 +19,7 @@ import { historyRow } from './indexed-mutation-history.js';
 import { recordedSetOverlay, replaySetOverlay, type SetReplayTarget } from './set-overlay-replay.js';
 import { propertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
-import { quantityKey, type IfcAttributeValue, type PropertyValue, type PropertyPath, type Mutation, type NewEntity } from './types.js';
+import type { IfcAttributeValue, PropertyValue, PropertyPath, Mutation, NewEntity } from './types.js';
 
 /**
  * The subset of `MutablePropertyView`'s public API `applyMutationsBatch`
@@ -244,7 +247,7 @@ export function applyMutationsBatch(
           );
           const after = recordedAfter(applied); // The no-op path records the marker itself.
           if (after?.kind === 'quantity') {
-            const key = quantityKey(mutation.entityId, mutation.psetName, mutation.propName);
+            const key = overlayRowKey(mutation.entityId, mutation.psetName, mutation.propName);
             after.entries = [...after.entries.filter(([name]) => name !== key), [key, { operation: 'DELETE' }]];
           }
         }
@@ -362,4 +365,26 @@ export function recordRestoredCreation(history: Mutation[], mutation: Mutation, 
       entityId: entity.expressId, attributeName: entity.type });
   }
   return true;
+}
+
+/** Replay a journal inside an overlay draft, taking each prior value from that draft. */
+export function replayOverlayMutations(
+  target: MutationApplyTarget,
+  context: () => DetachContext & EntityOverlayStateRefs,
+  mutations: Mutation[],
+  ensureQuantityDeletion: Parameters<typeof applyMutationsBatch>[4],
+): void {
+  const revision = context().markOverlayChanged;
+  for (const mutation of mutations) revision(mutation.entityId);
+  applyMutationsBatch(target, mutations,
+    id => context().newEntities.has(id),
+    (id, name) => context().deletedQsets.add(`${id}:${name}`),
+    ensureQuantityDeletion,
+    // A read-only set stays visible whatever a selector names (#14584).
+    (id, kind, name, guid, record) => detachSet({ ...context(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),
+    mutation => {
+      const { mutationHistory, modelId, newEntities } = context();
+      return recordRestoredCreation(mutationHistory, mutation, newEntities.peek(mutation.entityId), modelId);
+    },
+  );
 }

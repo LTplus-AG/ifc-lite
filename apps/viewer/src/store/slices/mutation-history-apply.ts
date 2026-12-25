@@ -116,7 +116,10 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     replayQuantityMutation(view, mutation, 'undo', true);
   } else if (mutation.type === 'UPDATE_ATTRIBUTE') {
     if (mutation.attributeName) {
-      if (mutation.oldValue !== undefined && mutation.oldValue !== null) {
+      const displaced = mutation.displacedAttribute;
+      if (displaced && 'index' in displaced) {
+        view.setPositionalAttribute(mutation.entityId, displaced.index, displaced.value, true);
+      } else if (mutation.oldValue !== undefined && mutation.oldValue !== null) {
         view.setAttribute(mutation.entityId, mutation.attributeName, String(mutation.oldValue), undefined, true);
       } else {
         view.removeAttributeMutation(mutation.entityId, mutation.attributeName);
@@ -128,7 +131,10 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     const index = positionalIndex(mutation.attributeName);
     if (index !== null) {
       // A slot that had been cleared goes back to cleared, not to the value the file gives it.
-      if ((mutation.oldValue === null || mutation.oldValue === undefined) && !mutation.oldValueCleared) {
+      const displaced = mutation.displacedAttribute;
+      if (displaced && 'name' in displaced) {
+        view.setAttribute(mutation.entityId, displaced.name, displaced.value, undefined, true);
+      } else if ((mutation.oldValue === null || mutation.oldValue === undefined) && !mutation.oldValueCleared) {
         view.removePositionalMutation(mutation.entityId, index);
       } else {
         view.setPositionalAttribute(mutation.entityId, index, (mutation.oldValue ?? null) as IfcAttributeValue, true);

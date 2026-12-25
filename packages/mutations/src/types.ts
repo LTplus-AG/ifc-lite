@@ -67,6 +67,8 @@ export interface Mutation {
   /** The edited property's own explicit dataType before an UPDATE_PROPERTY, for undo; absent when it had none. */
   oldDataType?: string;
   oldValueCleared?: true; // The positional slot had been cleared: its `oldValue` null is a value, not "never edited".
+  /** The same IFC slot's previous override, when written with the other spelling. */
+  displacedAttribute?: { name: string; value: string } | { index: number; value: IfcAttributeValue };
   /** Quantity type (Length, Area, Volume, etc.) — for CREATE/UPDATE_QUANTITY */
   quantityType?: number;
   /** Previous quantity class; absent in older history entries. */ oldQuantityType?: number;
@@ -360,7 +362,7 @@ export interface MutationStoreShape {
    * the first overlay entity is handed express id 1, which the base store
    * already owns (#5008).
    */
-  entities?: { expressId: ArrayLike<number> };
+  entities?: { expressId: ArrayLike<number>; getTypeName?(expressId: number): string };
 }
 
 /**

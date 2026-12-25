@@ -2,8 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** Mutable overlay over immutable or on-demand properties; changes apply on reads. */
-
 import { attached, deletesByName, detachSet, liveJournal, type DetachContext, type DetachedSets, type PropertySetDeletion } from './detached-sets.js';
 import { batchOverlayChanges, registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
@@ -22,11 +20,11 @@ import { normalizeExtractedSets, predefinedSetRefusal, type PropertyExtractor, t
 import { PARAMETER_VALUES_SET, refuseDerivedParameterValues } from './parameter-values-set.js';
 import { encodeNonFiniteNumbers, decodeNonFiniteNumbers } from './nonfinite-json.js';
 import { overlayRowKey } from './overlay-row-key.js';
-import { attributeKey, generateMutationId, type IfcAttributeValue, type PropertyValue, type PropertyMutation, type PropertyPath, type EntityTypeMutation, type Mutation, type NewEntity, type EffectiveChange, type SetOverlaySnapshot } from './types.js';
+import { attributeKey, generateMutationId, type IfcAttributeValue, type PropertyValue, type PropertyMutation, type PropertyPath, type EntityTypeMutation, type Mutation, type NewEntity, type EffectiveChange, type SetOverlaySnapshot, type MutationStoreShape } from './types.js';
 import { EffectiveDetaches, predefinedNames, withPredefined, type ListedSets, type PredefinedSetLookup } from './effective-detaches.js';
 import { changesForEntity, editedIds, writeGroupsWithoutDetaches } from './effective-entity-changes.js';
 import { collectEffectiveChanges, type AttributeExtractor } from './effective-changes.js';
-import { applyMutationsBatch, recordRestoredCreation } from './apply-mutations.js';
+import { replayOverlayMutations } from './apply-mutations.js';
 import { MutableOverlayState } from './mutable-overlay-state.js';
 import {
   createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity,
@@ -42,7 +40,7 @@ import {
   restoreEntityRecord, writeEntityTypeOverlay, writePositionalAttributeOverlay,
   type EntityOverlayStateRefs,
 } from './entity-overlay-ops.js';
-import { removePositionalAttributeOverlay, writeAttributeOverlay } from './attribute-overlay-ops.js';
+import { attributeLayout, removePositionalAttributeOverlay, writeAttributeOverlay } from './attribute-overlay-ops.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 import { draftExpressIdLimit, giveExpressId, type DraftPurpose } from './express-id-watermark.js';
 import type { RecordedUnit } from './quantity-unit-size.js';
@@ -56,6 +54,7 @@ export class MutablePropertyView extends MutableOverlayState {
   private quantityExtractor: QuantityExtractor | null = null;
   private quantityBaseRevisions: ((view: MutablePropertyView) => Iterable<QuantityBaseRevision>) | null = null;
   private attributeExtractor: AttributeExtractor | null = null;
+  private attributeSource: MutationStoreShape | undefined;
   private predefinedSetNames: PredefinedSetLookup | undefined;
   private readonly detaches = new EffectiveDetaches();
   protected override hasGlobalId(id: number): boolean { return this.createdHasGlobalId(id) ?? Boolean(this.attributeExtractor?.(id, 'GlobalId')); }
@@ -94,6 +93,7 @@ export class MutablePropertyView extends MutableOverlayState {
     snapshot.quantityExtractor = this.quantityExtractor;
     snapshot.quantityBaseRevisions = this.quantityBaseRevisions;
     snapshot.attributeExtractor = this.attributeExtractor;
+    snapshot.attributeSource = this.attributeSource;
     snapshot.predefinedSetNames = this.predefinedSetNames;
     snapshot.restoreOverlayState(state, this);
     return snapshot;
@@ -231,10 +231,21 @@ export class MutablePropertyView extends MutableOverlayState {
   }
   removeQuantityMutation(entityId: number, qsetName: string, quantName?: string): void { this.write(true, entityId, ['quantity', qsetName, quantName], () => removeQuantityMutationOverlay(this.overlayContext(), entityId, qsetName, quantName), quantName ? undefined : 'forgets'); }
   // --- Attributes, Positional & Retype ---
-  setAttribute(entityId: number, attrName: string, value: string, oldValue?: string, skipHistory: boolean = false): Mutation {
-    return this.write(skipHistory, entityId, ['attribute', attrName], () => writeAttributeOverlay(this.overlayContext(), entityId, attrName, value, oldValue, skipHistory));
+  /** Bind the source schema and entity index before editing attributes by both name and slot. */
+  setAttributeSource(store: MutationStoreShape): void { this.attributeSource = store; }
+  private attributeLayout(id: number): readonly string[] | undefined {
+    return attributeLayout(this.attributeSource, id, this.typeMutations.get(id)?.newType ?? this.getNewEntityType(id));
   }
-  setPositionalAttribute(entityId: number, index: number, value: IfcAttributeValue, skipHistory: boolean = false): Mutation { return this.write(skipHistory, entityId, ['attribute', `@${index}`], () => writePositionalAttributeOverlay(this.overlayContext(), entityId, index, value, skipHistory)); }
+  setAttribute(entityId: number, attrName: string, value: string, oldValue?: string, skipHistory: boolean = false): Mutation {
+    const index = this.positionalAttrMutations.has(entityId) ? this.attributeLayout(entityId)?.indexOf(attrName) ?? -1 : -1;
+    return this.write(skipHistory, entityId, ['attribute', attrName], () => batchOverlayChanges(this,
+      () => writeAttributeOverlay(this.overlayContext(), entityId, attrName, value, oldValue, skipHistory, index < 0 ? undefined : index)));
+  }
+  setPositionalAttribute(entityId: number, index: number, value: IfcAttributeValue, skipHistory: boolean = false): Mutation {
+    const name = this.attributeKeysByEntity.has(entityId) ? this.attributeLayout(entityId)?.[index] : undefined;
+    return this.write(skipHistory, entityId, ['attribute', `@${index}`], () => batchOverlayChanges(this,
+      () => writePositionalAttributeOverlay(this.overlayContext(), entityId, index, value, skipHistory, name)));
+  }
   getPositionalMutationsForEntity(entityId: number): Map<number, IfcAttributeValue> | null { return this.positionalAttrMutations.get(entityId) ?? null; }
   removePositionalMutation(entityId: number, index: number): void { this.write(true, entityId, ['attribute', `@${index}`], () => removePositionalAttributeOverlay(this.overlayContext(), entityId, index)); }
   setEntityType(entityId: number, newType: string, predefinedType?: string | null, oldType?: string, skipHistory: boolean = false): Mutation {
@@ -331,16 +342,9 @@ export class MutablePropertyView extends MutableOverlayState {
   }
   clear(): void { clearAllOverlayState(this.overlayContext()); }
   applyMutations(mutations: Mutation[]): void {
-    this.runAtomic(draft => { // A rejected rename leaves no earlier record applied.
-      draft.replaying.id = ''; // It restores recorded sets, which undoes nothing.
-      for (const mutation of mutations) draft.markOverlayChanged(mutation.entityId);
-      applyMutationsBatch(draft, mutations,
-        entityId => draft.newEntities.has(entityId),
-        (entityId, qsetName) => draft.deletedQsets.add(`${entityId}:${qsetName}`),
-        (mutation, qsetName, quantName, retainHistory) => draft.replayQuantityDeletion(mutation, qsetName, quantName, retainHistory),
-        // A read-only set stays visible whatever a selector names; refusing it would drop the whole journal (#14584).
-        (id, kind, name, guid, record) => detachSet({ ...draft.overlayContext(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),
-        mutation => recordRestoredCreation(draft.mutationHistory, mutation, draft.newEntities.peek(mutation.entityId), draft.modelId));
+    this.runAtomic(draft => {
+      draft.replaying.id = ''; // Restore recorded edits without undo inference.
+      replayOverlayMutations(draft, () => draft.overlayContext(), mutations, draft.replayQuantityDeletion.bind(draft));
     });
   }
   exportMutations(): string {

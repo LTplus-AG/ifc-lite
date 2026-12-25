@@ -16,7 +16,7 @@
 import { localModelPath } from '../model-input.js';
 import { writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { loadIfcFile } from '../loader.js';
+import { createHeadlessContext } from '../loader.js';
 import { getFlag, hasFlag, fatal, printJson, routeConsoleDiagnosticsToStderr, positionals } from '../output.js';
 import { GeometryProcessor, type CoordinateInfo, type MeshData } from '@ifc-lite/geometry';
 import { renderFrameWorldOffset } from '@ifc-lite/geometry/world-frame';
@@ -258,7 +258,7 @@ export async function clashCommand(args: string[]): Promise<void> {
   const bcfStatus = getFlag(args, '--bcf-status');
   const maxTopics = parseNumberFlag(getFlag(args, '--max-topics'), '--max-topics');
 
-  const store = await loadIfcFile(filePath);
+  const { store } = await createHeadlessContext(filePath);
 
   // `getProcessor()` (called from `meshModel` below) lazily creates and caches
   // `sharedProcessor` at module scope, session-scoped for this one `clash`

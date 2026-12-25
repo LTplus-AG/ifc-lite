@@ -4451,7 +4451,6 @@
     "getGeometryRef: function",
     "getModelSlot: function",
     "getPlacementBaseline: function",
-    "getPlacementPoint: function",
     "getPropertyValue: function",
     "getQuantityValue: function",
     "getRelationship: function",
@@ -4519,7 +4518,6 @@
     "setGeometryRef: function",
     "setInherit: function",
     "setPlacementBaseline: function",
-    "setPlacementPoint: function",
     "setPropertyValue: function",
     "setQuantityValue: function",
     "slotIdOfPath: function",
@@ -11962,18 +11960,12 @@
     "runDeliveryRecipe: function"
   ],
   "@ifc-lite/sdk/headless/read": [
-    "GeoreferencingState: interface",
     "HeadlessReadBim: interface",
-    "HeadlessReadBimOptions: interface",
-    "ModelStatsBim: type",
     "ValidationIssue: interface",
     "computeModelStats: function",
     "computeValidationIssuesAsync: function",
     "createHeadlessReadBim: function",
-    "createQueryAdapter: function",
-    "expandTypes: function",
     "filterBuildingElements: function",
-    "isProductType: const",
     "readGeoreferencing: function"
   ],
   "@ifc-lite/sdk/review": [

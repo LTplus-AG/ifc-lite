@@ -1080,24 +1080,23 @@ The untraced sizing expected −95..−130 ms. It assumed the worker decode over
 
 **Lesson:** moving work to another thread pays only if something on the critical path was waiting for that thread's time. Check from untraced spans that the main thread is busy, not idle, in the window before moving work out of it. Size the overlap from the same main the PR will be timed against.
 
-## Deferring heavy SDK, authoring, export, and OCI imports on CLI start-up
+## Read-only CLI commands load only what they read
 
-**Shipped: read-only CLI commands (`info`, `props`, `query`, `stats`, `validate`, `export --format json`, `ask`) load only the parser, data, query, and narrow read-only headless helpers instead of the full SDK graph.**
+**Shipped: `info`, `props`, `query`, `stats`, `validate`, `ask` and `schedule` no longer load the authoring, export, geometry, rules and registry packages.**
 
-Every CLI invocation previously pulled in `@ifc-lite/sdk`, `@ifc-lite/create`, `@ifc-lite/export`, `@ifc-lite/geometry`, `@ifc-lite/ids`, `@ifc-lite/mutations`, `@ifc-lite/rules`, `@ifc-lite/clash`, `@ifc-lite/lists`, `@ifc-lite/oci`, and (for `validate` / `export`) `@ifc-lite/cache` and `@ifc-lite/rhino3dm` before running even a single-file read command. Four root edges drove the whole fan-out:
+On a small file most of a command's time was loading modules, not reading the model. Four static imports pulled nearly every package into each command:
 
-1. `packages/cli/src/loader.ts` and `model-input.ts` statically imported `@ifc-lite/sdk`, `HeadlessBackend`, `streaming-viewer`, and `@ifc-lite/oci/node-model`, even for local-file reads that only needed `loadIfcFile`.
-2. Read-only commands (`props`, `query`, `stats`, `export`, `schedule`, `ask`) constructed a full `BimContext` + `HeadlessBackend` (or imported `@ifc-lite/sdk/headless` / `@ifc-lite/sdk/headless/delivery`) whose barrels re-exported synchronous authoring/export/validation classes. A narrow `@ifc-lite/sdk/headless/read` entry point now exposes the existing read query adapter, `QueryCore`, `computeModelStats`, `readGeoreferencing`, and async structural validation (deferring `@ifc-lite/create` unless the model contains an `IfcStructuralCurveMember*`), while `validate-references.ts` reads `stepArgumentListOpenInBytes` from `@ifc-lite/export/step-records` and `backend-query.ts` uses `iterateEffectiveEntities` from `@ifc-lite/data` directly.
-3. `packages/cli/src/commands/export.ts` eagerly imported every format backend (`export-3dm`, `export-rust-formats`, `export-cityjson`, `export-geoparquet`, `export-retained`, `@ifc-lite/export`) regardless of `--format`; each backend now loads only when its format or flag is requested.
-4. `@ifc-lite/ifcx` imported the single string constant `PARAMETER_VALUES_SET` from `@ifc-lite/mutations`, dragging the entire mutations package into `@ifc-lite/parser` on every STEP command; hosting that constant in `@ifc-lite/data` (re-exported from `@ifc-lite/mutations`) broke the transitive edge.
-
-Outputs, exit codes, and error ordering stay identical across all offline CLI commands on valid and damaged inputs, verified byte-for-byte. Measurements live in the pull request (`Refs #15259`).
+1. The CLI loader and the model reader imported the SDK, the headless backend, the streaming viewer and the OCI client. They now load where they are used.
+2. The query commands built the full SDK context to ask read-only questions. `@ifc-lite/sdk/headless/read` offers the same query code without the rest.
+3. `validate` imported the authoring package for one structural check. It now loads only for a model that has structural curve members.
+4. `@ifc-lite/ifcx` read one string constant from `@ifc-lite/mutations`, so the parser loaded that whole package. The constant now lives in `@ifc-lite/data`.
 
 Lessons:
 
-- **Shared barrel exports defeat lazy command dispatch.** Dynamic `import()` at the top-level CLI `switch` saves nothing when the command's own loader or SDK barrel statically imports every sibling domain package.
-- **Check transitive leaf constants.** A single string constant imported from a heavy package (`PARAMETER_VALUES_SET` from `@ifc-lite/mutations` via `@ifc-lite/ifcx`, or `storageForSchema`/`degreesOf` sitting next to `@ifc-lite/export` imports) quietly pulls dozens of unrelated modules onto the critical startup path of every command.
-- **Guard startup budgets with a clock-free module-load test.** Recording loaded URLs via a child-process `node:module` `registerHooks` loader catches import regressions deterministically without flaky wall-clock thresholds.
+- A dynamic `import()` per command saves nothing while the command's own loader or a package's index file statically imports its siblings.
+- Look for leaf constants and small helpers that sit next to heavy imports. One string can pull in a package.
+- Guard this with a test that lists the loaded modules. It needs no clock.
+- `export` was left alone: #15285 already restructures it.
 
 ## Snapshot read during renderer start-up and cache key from file slices (#9826, #9827, closed)
 

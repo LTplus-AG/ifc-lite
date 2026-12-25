@@ -91,7 +91,6 @@ function clean(n: number): number {
   return Math.abs(n) < 1e-15 ? 0 : n;
 }
 
-
 /**
  * The rotation to write, from an angle, an XAxisAbscissa/XAxisOrdinate
  * vector, or both. Both must agree; one vector component alone is refused,

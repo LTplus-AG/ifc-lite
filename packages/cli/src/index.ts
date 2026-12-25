@@ -173,7 +173,7 @@ async function main(): Promise<void> {
       await (await import('./commands/rekey.js')).rekeyCommand(commandArgs);
       break;
     case 'validate':
-      await (await import('./commands/validate-command.js')).validateCommand(commandArgs);
+      await (await import('./commands/validate.js')).validateCommand(commandArgs);
       break;
     case 'bsdd':
       await (await import('./commands/bsdd.js')).bsddCommand(commandArgs);

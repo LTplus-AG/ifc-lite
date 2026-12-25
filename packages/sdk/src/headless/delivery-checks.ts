@@ -33,7 +33,8 @@ import { basename } from 'node:path';
 import { createHash } from 'node:crypto';
 import { IfcParser, assertParsedEntities, unwrapIfcZipView, type IfcDataStore } from '@ifc-lite/parser';
 import { readTextFile, type ReadText } from './delivery-recipe.js';
-import { computeValidationIssues, type ValidationIssue } from './validation-issues.js';
+import { computeValidationIssues } from './compute-validation-issues.js';
+import type { ValidationIssue } from './validation-issues.js';
 
 export type CheckStatus = 'pass' | 'fail' | 'error';
 

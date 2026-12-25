@@ -11,25 +11,21 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { ValidationIssue } from './validation-issues-core.js';
+import { needsPhysicalAxes, validationIssuesWith, type ValidationIssue } from './validation-issues.js';
 
-export { createHeadlessReadBim, type HeadlessReadBim, type HeadlessReadBimOptions } from './read-context.js';
-export { createQueryAdapter, expandTypes, isProductType } from './backend-query.js';
-export { computeModelStats, type ModelStatsBim } from './model-stats.js';
+export { createHeadlessReadBim, type HeadlessReadBim } from './read-context.js';
+export { computeModelStats } from './model-stats.js';
 export { filterBuildingElements } from './stats-aggregation.js';
 export { readGeoreferencing } from '../georef/read.js';
-export type { GeoreferencingState } from '../georef/types.js';
-export type { ValidationIssue } from './validation-issues-core.js';
+export type { ValidationIssue };
 
 /**
- * Async structural validation: runs the exact same checks as
- * `computeValidationIssues`, deferring `@ifc-lite/create` unless the model
- * actually declares an `IfcStructuralCurveMember*`.
+ * `computeValidationIssues` of `@ifc-lite/sdk/headless/delivery`, loading
+ * `@ifc-lite/create` only for a model whose structural members need it.
  */
 export async function computeValidationIssuesAsync(store: IfcDataStore): Promise<ValidationIssue[]> {
-  const { computeValidationIssuesCore, hasStructuralCurveMember } = await import('./validation-issues-core.js');
-  const resolvePhysicalAxes = hasStructuralCurveMember(store) && store.schemaVersion !== 'IFC5'
-    ? (await import('@ifc-lite/create')).structuralPhysicalAxes
-    : undefined;
-  return computeValidationIssuesCore(store, resolvePhysicalAxes);
+  return validationIssuesWith(
+    store,
+    needsPhysicalAxes(store) ? (await import('@ifc-lite/create')).structuralPhysicalAxes : undefined,
+  );
 }

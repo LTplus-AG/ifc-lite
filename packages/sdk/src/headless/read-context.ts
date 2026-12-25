@@ -11,7 +11,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { QueryCore, type QueryBuilder } from '../namespaces/query-core.js';
+import { QueryReader, type QueryBuilder } from '../namespaces/query.js';
 import type {
   ClassificationData,
   DocumentData,
@@ -59,7 +59,7 @@ export function createHeadlessReadBim(
   options: HeadlessReadBimOptions = {},
 ): HeadlessReadBim {
   const queryAdapter = createQueryAdapter(store, modelId, () => null, () => null, options);
-  const core = new QueryCore({ query: queryAdapter });
+  const core = new QueryReader({ query: queryAdapter });
   return {
     query: () => core.create(),
     matchingActiveFilter: () => core.matchingActiveFilter(),

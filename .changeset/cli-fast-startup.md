@@ -2,4 +2,4 @@
 "@ifc-lite/cli": patch
 ---
 
-Speed up `ifc-lite` startup for read, query, statistics, validation, and JSON export commands by deferring authoring, geometry, and OCI registry modules until a command actually uses them.
+Start `info`, `props`, `query`, `stats`, `validate`, `ask` and `schedule` faster: they no longer load the authoring, export, geometry and OCI registry modules unless they need them.

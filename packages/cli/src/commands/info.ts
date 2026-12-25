@@ -10,10 +10,10 @@
 
 import { loadIfcFile } from '../loader.js';
 import { printJson, formatCount, formatTable, hasFlag, fatal } from '../output.js';
+import { EntityNode } from '@ifc-lite/query';
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import {
   extractGeoreferencingOnDemand,
-  extractRootAttributesFromEntity,
   type ClassCensusEntry,
 } from '@ifc-lite/parser';
 import { georeferencingSummary } from './georef-format.js';
@@ -52,12 +52,8 @@ export async function infoCommand(args: string[]): Promise<void> {
   // @raw-entity-enumeration-ok the same file-only info command has no mutation view
   const storeyIds = store.entityIndex.byType.get('IFCBUILDINGSTOREY') ?? [];
   const storeys = storeyIds.map(id => {
-    const stored = store.entities.getName(id);
-    const name = stored || (() => {
-      const entity = store.getEntity(id);
-      return entity ? extractRootAttributesFromEntity(entity).name : '';
-    })();
-    return { name, expressId: id };
+    const node = new EntityNode(store, id);
+    return { name: node.name, expressId: id };
   });
 
   // Semantic drop census (#4208): report honestly whether it ran, distinct

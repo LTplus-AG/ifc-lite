@@ -110,7 +110,6 @@ export interface GeorefModelFacts {
   unknown: string[];
 }
 
-
 /**
  * Collect the facts from the session's effective view (`view` is null for a session that has never written):
  * source plus created minus deleted, edits applied where a fact depends on an attribute.

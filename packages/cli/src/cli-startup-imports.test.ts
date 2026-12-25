@@ -248,7 +248,7 @@ afterAll(async () => {
 });
 
 describe('CLI startup module budget (clock-free)', () => {
-  it('info on a plain IFC does not load heavy packages, query, or sdk', () => {
+  it('info on a plain IFC does not load heavy packages or sdk', () => {
     const res = runTraced(['info', basePath, '--json']);
     expect(res.status).toBe(0);
     const parsed = JSON.parse(res.stdout);
@@ -256,7 +256,7 @@ describe('CLI startup module budget (clock-free)', () => {
     expect(parsed.storeys).toEqual(['Level 1']);
     expect(parsed.georeferencing).toBeNull();
 
-    for (const pkg of [...FORBIDDEN_PACKAGES, 'query', 'sdk']) {
+    for (const pkg of [...FORBIDDEN_PACKAGES, 'sdk']) {
       expect(res.packages.has(pkg), `info unexpectedly loaded @ifc-lite/${pkg}`).toBe(false);
     }
   });

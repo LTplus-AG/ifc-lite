@@ -5,8 +5,7 @@
 import { useMemo } from 'react';
 import { useTranslation } from '@/i18n';
 import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
-import { keepsFlatMeshesStored, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
-import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
+import { keepsFlatMeshesStored } from '@/lib/geometry-backing/stored-flat-meshes';
 import { placementFor } from '@/lib/model-placement/state';
 import { useViewerStore, type ViewerState } from '@/store';
 import { resolveScheduleSourceModelId } from '@/store/slices/schedule-edit-helpers';
@@ -20,7 +19,6 @@ type ScheduleGeometryState = Pick<
 
 export interface ScheduleGeometryAvailability {
   readonly hasGeometry: boolean;
-  readonly unavailableReason?: string;
 }
 
 const NO_SCHEDULE_GEOMETRY: ScheduleGeometryAvailability = { hasGeometry: false };
@@ -36,12 +34,6 @@ export function scheduleGeometryAvailabilityForModel(
   if (!model) return NO_SCHEDULE_GEOMETRY;
   const meshes = model.geometryResult?.meshes ?? [];
   if (keepsFlatMeshesStored(model)) {
-    if (storedShapesDisplaced(state, model)) {
-      return {
-        hasGeometry: false,
-        unavailableReason: new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced').message,
-      };
-    }
     if (meshes.length > 0) return { hasGeometry: true };
     for (const { renderBox } of storedFlatElements(state, model)) {
       if (renderBox) return { hasGeometry: true };
@@ -53,9 +45,7 @@ export function scheduleGeometryAvailabilityForModel(
 
 /**
  * Geometry context for the `IfcElement` height-slice strategy on one model.
- * Includes stored flat elements when the model was reopened from OPFS (#14770),
- * and reports a refusal reason instead of returning partial geometry when those
- * stored shapes are displaced (e.g. while the model is turned).
+ * Includes stored flat elements when the model was reopened from OPFS (#14770).
  */
 export function scheduleGeometryContextForModel(
   state: ScheduleGeometryState,
@@ -65,13 +55,6 @@ export function scheduleGeometryContextForModel(
   const meshes = model.geometryResult?.meshes ?? [];
   const idOffset = model.idOffset ?? 0;
   if (keepsFlatMeshesStored(model)) {
-    if (storedShapesDisplaced(state, model)) {
-      return {
-        meshes: [],
-        idOffset,
-        geometryUnavailableReason: new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced').message,
-      };
-    }
     const storedElements: StoredElementHeightBand[] = [];
     for (const { globalId, renderBox } of storedFlatElements(state, model)) {
       if (!renderBox) continue;

@@ -24,8 +24,6 @@ export function collectIdsBcfEntityBounds(
   toViewerGlobalId: (modelId: string, expressId: number) => number | undefined,
   sceneBounds: (id: number) => EntityBoundsInput | null | undefined,
   resolveHighlightIds?: (ids: number[]) => number[],
-  /** A part whose place is not known: the element gets no bounds, rather than those of its other parts (#14770). */
-  outOfPlace?: (id: number) => boolean,
 ): Map<string, EntityBoundsInput> {
   const result = new Map<string, EntityBoundsInput>();
   const seen = new Set<string>();
@@ -54,7 +52,6 @@ export function collectIdsBcfEntityBounds(
       // Keep direct spatial geometry; otherwise the exporter supplies model context.
       const presentationIds = isSpatialStructureTypeName(entity.entityType)
         ? [id] : resolvePresentationIds(resolveHighlightIds, [id]);
-      if (outOfPlace && presentationIds.some(outOfPlace)) continue;
       for (const presentationId of presentationIds) {
         let bounds = sceneBounds(presentationId);
         if (!bounds && geometry) {

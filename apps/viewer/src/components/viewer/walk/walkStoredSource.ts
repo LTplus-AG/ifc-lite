@@ -8,7 +8,7 @@
  * from the GPU snapshot, so `Scene` only has their GPU-instanced occurrences
  * on the CPU. Reading the flat meshes through the canonical stored-shape path
  * (`stored-flat-meshes.ts`) lets the walker stand on ordinary floors and
- * collide with ordinary walls, while refusing unreadable or displaced copies
+ * collide with ordinary walls, while refusing unreadable copies
  * rather than spawning onto a partial world.
  */
 
@@ -113,11 +113,6 @@ function placedMeshBounds(mesh: MeshData): WalkBounds | null {
   return minX <= maxX ? { min: { x: minX, y: minY, z: minZ }, max: { x: maxX, y: maxY, z: maxZ } } : null;
 }
 
-function sceneModelRotated(scene: object, modelIndex: number): boolean {
-  if (!('getModelRotation' in scene) || typeof scene.getModelRotation !== 'function') return false;
-  return scene.getModelRotation(modelIndex) !== null;
-}
-
 /**
  * Read and place every visible reopened model's stored flat meshes for Walk mode.
  * Returns null when no visible model keeps flat meshes stored.
@@ -157,9 +152,6 @@ export async function loadStoredWalkMeshes(scene: SceneContents): Promise<Loaded
     const modelIndex = indices.get(modelId) ?? 0;
     const storedOnlyCount = merged.length - resident.length;
     if (storedOnlyCount === 0) continue;
-    if (sceneModelRotated(scene, modelIndex)) {
-      throw new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced');
-    }
     const place = scene.placeAppearanceSource?.bind(scene);
     if (!place) {
       throw new ModelShapesUnreadableError(model, new Error('Renderer cannot place stored walk geometry'));

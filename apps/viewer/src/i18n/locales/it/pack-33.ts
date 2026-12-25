@@ -111,7 +111,6 @@ export const pack33It = {
   },
   "modelLoad.partUnreadable": "Una parte di “{model}” non è stata letta e manca nella vista 3D. Prova ad aprire di nuovo il file.",
   "modelLoad.shapesChanged": "Il modello è cambiato durante la preparazione del risultato, quindi non c’è un risultato. Riprova.",
-  "modelLoad.shapesDisplaced": "“{model}” è stato ruotato o allineato a un altro modello dopo l’apertura dalla copia salvata in questo browser. Le sue forme sarebbero nel posto sbagliato, quindi non c’è un risultato. Apri di nuovo il file da solo, lascia l’orientamento a 0 e riprova.",
   "modelLoad.noDaylight": "L’illuminazione non ha luce diurna. {reason}",
   "modelLoad.shapesUnreadable": "Alcune forme di “{model}” non sono state lette, quindi non c’è un risultato completo. Se è aperta un’anteprima dell’aspetto, prima applicala o annullala. Altrimenti apri di nuovo il file e riprova.",
   "modelLoad.storedGeometryUnavailable": "Impossibile leggere la geometria salvata del modello. Prova ad aprire di nuovo il file.",

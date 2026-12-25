@@ -9,7 +9,6 @@ import { invalidateSpatialIndex, buildSpatialIndexForModel } from '@/utils/loadi
 import { instancedEntityBoxes, withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport';
 import { modelIndices } from './model-indices';
 import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
-import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
 import type { FederatedModel } from '@/store/types';
 import { displayedTranslation } from './state';
 import { suppressedInstanceBoxes } from './suppressed-boxes';
@@ -42,7 +41,6 @@ export function buildPlacedSpatialIndex(asked: ViewerState, modelId: string): Pr
     // It can outlive a move too: take the placement now, in the same tick as the snapshot the builder compares before it publishes.
     const state = useViewerStore.getState(), model = state.models.get(modelId);
     if (!model || model.geometryResult !== geometryResult) return Promise.resolve(false);
-    if (storedShapesDisplaced(state, model)) return Promise.resolve(false); // no index rather than one without the stored elements (#14770)
     return tracePhaseOnce(modelLoadTrace(modelId), 'bvh.build').span('bvh.build', () => {
     const range = { modelId, idOffset: model.idOffset, maxExpressId: model.maxExpressId, rendererModelIndex: modelIndices(state.models).get(modelId) };
     // Instanced and GPU-tessellated entities go in as the scene's world boxes; only those it cannot answer for are materialized.
@@ -80,8 +78,7 @@ export function createPlacementIndexSync() {
     return !!model?.ifcDataStore && !!model.geometryResult
       && (model.loadState === undefined || model.loadState === 'complete')
       && !hasPendingInstancedShards(id)
-      && !hasPendingGpuParametricBlobs(id)
-      && !storedShapesDisplaced(state, model);
+      && !hasPendingGpuParametricBlobs(id);
   };
   const signature = (state: ViewerState, id: string) => {
     const model = state.models.get(id)!;
@@ -138,8 +135,6 @@ export function createPlacementIndexSync() {
   };
   const refresh = (state: ViewerState, reset = false) => {
     for (const [id, model] of state.models) {
-      // Turned or moved to a shared frame: the index is from before that, and there is no other until the shapes are in place (#14770).
-      if (model.ifcDataStore && storedShapesDisplaced(state, model) && (indexed.delete(id) || model.ifcDataStore.spatialIndex)) invalidateSpatialIndex(model.ifcDataStore);
       if (!ready(state, id)) continue;
       const next = signature(state, id);
       if (!same(indexed.get(id), next)) {

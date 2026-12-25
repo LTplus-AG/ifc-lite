@@ -288,7 +288,7 @@ export function addStoredModel(id: string, meshes: MeshData[] | null, visible = 
   const ifcDataStore = { ...store }, idOffset = federationRegistry.registerModel(id, 7);
   const geometryResult: GeometryResult = { meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: 0 };
   seedSharedMeshedIds(geometryResult, new Set((meshes ?? [wall(1, 0, [1, 0, 0, 1])]).map((mesh) => mesh.expressId + idOffset)));
-  setOpfsAnalysisBacking(ifcDataStore, { flatEvidence: meshes ?? [{ expressId: 1 }], coordinateInfo,
+  setOpfsAnalysisBacking(ifcDataStore, { flatEvidence: meshes ?? [{ expressId: 1 }],
     readMeshes: async () => { if (!meshes) throw new Error('no copy'); return meshes; } });
   const model = { ...fixtureModel(id, { idOffset }), ifcDataStore, maxExpressId: 7, visible, geometryResult };
   useViewerStore.setState(({ models }) => ({ models: new Map(models).set(id, model) }));

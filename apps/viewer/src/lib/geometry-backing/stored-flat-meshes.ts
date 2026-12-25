@@ -27,13 +27,12 @@ import type { FederatedModel, ViewerState } from '@/store';
 import { instancedPartMissing, storedOccurrenceOwners } from '@/store/instancedShardQueue';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import { partitionResidentSharedMesh, remapStoredEntityIds, splitLiveSharedMesh, type SharedMeshState } from './shared-mesh-partition';
-import { storedShapesDisplaced } from './stored-shapes-frame';
 
 export { liveFlatMeshesForCpu, remapStoredEntityIds } from './shared-mesh-partition';
 
 type Model = Pick<FederatedModel, 'id' | 'name' | 'ifcDataStore' | 'geometryResult'>;
 
-type Refusal = 'modelLoad.shapesUnreadable' | 'modelLoad.shapesDisplaced' | 'modelLoad.shapesChanged';
+type Refusal = 'modelLoad.shapesUnreadable' | 'modelLoad.shapesChanged';
 
 /** Shapes the model has could not be read. The message is for the user and names the model: never send it to telemetry. */
 export class ModelShapesUnreadableError extends Error {
@@ -103,7 +102,6 @@ export async function readStoredFlatMeshes(model: Model, options?: StoredReadOpt
  * `stored` and the meshes in memory as one list in global ids, with the model's index of now: a stored one has the
  * index the model had when it was saved, which may be another model's by now (#14811). A re-mesh publishes all pieces
  * of an entity at once, so resident meshes replace that entity's stored ones as a group.
- * Every reader comes through here, so here a model whose stored meshes are out of place is refused.
  *
  * When `preserveSharedForRenderer` is `true` (hydration into live store geometry), colour-merged meshes remain intact
  * so the renderer hides deleted owners via `hiddenEntities` and can restore them on undo. Otherwise (CPU analysis
@@ -112,12 +110,10 @@ export async function readStoredFlatMeshes(model: Model, options?: StoredReadOpt
  * primary host is deleted.
  */
 export function mergeStoredFlatMeshes(
-  state: SharedMeshState & Pick<ViewerState, 'modelPlacement'>, modelId: string,
+  state: SharedMeshState, modelId: string,
   stored: readonly MeshData[], resident: readonly MeshData[],
   preserveSharedForRenderer = false,
 ): MeshData[] {
-  const model = state.models.get(modelId);
-  if (model && storedShapesDisplaced(state, model)) throw new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced');
   const edited = new Set(resident.map((mesh) => mesh.expressId));
   const edits = state.getMutationView(modelId), modelIndex = modelIndices(state.models).get(modelId);
   const merged: MeshData[] = [];
@@ -246,7 +242,6 @@ export function assertBoundInPlace(bound: StoredBinding | undefined, only?: stri
   for (const entry of bound?.values() ?? []) {
     if (only !== undefined && entry.model.id !== only) continue;
     assertStillBound(entry);
-    if (storedShapesDisplaced(state, entry.model)) throw new ModelShapesUnreadableError(entry.model, undefined, 'modelLoad.shapesDisplaced');
     if (state.models.get(entry.model.id)?.geometryResult?.coordinateInfo !== entry.frame
       || !placementSnapshotIsCurrent(entry.place, state)) throw new ModelShapesChangedError(entry.model);
   }

@@ -7,8 +7,8 @@
  * browser's stored copy (#14770).
  *
  * Uses PR #14831's canonical stored-flat-meshes reader: never writes the
- * read-back meshes into `model.geometryResult.meshes`, refuses displaced or
- * unreadable models with `ModelShapesUnreadableError`, and only caches the
+ * read-back meshes into `model.geometryResult.meshes`, refuses unreadable
+ * models with `ModelShapesUnreadableError`, and only caches the
  * wall/space subset for the interactive Room tool while its store lives.
  */
 
@@ -29,7 +29,6 @@ import {
   storedSceneReadRevision,
   subscribeStoredSceneRead,
 } from '@/lib/geometry-backing/stored-scene-read';
-import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { isZeroRotation, workspacePointToModelFrame } from '@/lib/model-placement/rotation';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
@@ -245,8 +244,8 @@ export type StoredRoomMeshesResult =
 /**
  * On-demand stored wall/space lookup for synchronous Room tool reads (`storeyRooms`).
  * Starts OPFS readback only when called on a reopened model, never at reopen time.
- * Only immutable OPFS read errors are cached; transient displacement or appearance
- * previews are checked live so turning back to heading 0 or cancelling a preview recovers.
+ * Only immutable OPFS read errors are cached; appearance previews are checked
+ * live, so cancelling one recovers.
  */
 export function resolveStoredRoomMeshes(state: ViewerState, modelId: string): StoredRoomMeshesResult {
   const model = state.models.get(modelId);
@@ -266,9 +265,6 @@ export function resolveStoredRoomMeshes(state: ViewerState, modelId: string): St
     const edited = state.pendingMeshEdits?.ids, meshedAgain = new Set(edited && resident.map((mesh) => mesh.expressId).filter((id) => edited.has(id)));
     const instanced = instancedRoomMeshes(state, modelId, meshedAgain);
     return instanced.length > 0 ? { status: 'ready', meshes: [...resident, ...instanced] } : { status: 'resident' };
-  }
-  if (storedShapesDisplaced(state, model)) {
-    return { status: 'unavailable', reason: new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced').message };
   }
   const store = model.ifcDataStore;
   if (!store) return { status: 'unavailable', reason: new ModelShapesUnreadableError(model).message };

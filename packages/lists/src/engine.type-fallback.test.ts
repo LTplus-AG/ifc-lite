@@ -91,6 +91,18 @@ describe('type-property fallback (#1745)', () => {
     const wide = walls([...columns, ...['A', 'B', 'C'].map(name => ({ ...columns[0], id: name, psetName: name }))]);
     expect(executeList(wide, provider).rows).toEqual(executeList(wide, base).rows);
     expect(names).toEqual([]);
+
+    const fullReads: number[] = [];
+    const partial = {
+      ...provider,
+      getPropertySetsByName: (id: number, name: string) => name === 'Other' ? undefined : provider.getPropertySetsByName(id, name),
+      getPropertySets(id: number) {
+        fullReads.push(id);
+        return base.getPropertySets(id);
+      },
+    };
+    expect(executeList(walls(columns), partial).rows).toEqual(rows);
+    expect(fullReads).toEqual([1, 2]);
   });
 
   it('resolves a type-only property on every instance row', () => {

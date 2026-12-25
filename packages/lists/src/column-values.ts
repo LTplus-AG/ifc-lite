@@ -126,7 +126,7 @@ function columnSetReader<T>(
   columns: ColumnDefinition[],
   source: 'property' | 'quantity',
   readAll: (id: number) => T[],
-  readNamed: ((id: number, name: string) => T[]) | undefined,
+  readNamed: ((id: number, name: string) => T[] | undefined) | undefined,
 ): ColumnSetReader<T> | undefined {
   const names = new Set(columns.filter(column => column.source === source).map(column => column.psetName ?? ''));
   if (names.size === 0) return undefined;
@@ -138,7 +138,14 @@ function columnSetReader<T>(
   };
   return id => {
     const sets = new Map<string, T[]>();
-    for (const name of names) sets.set(name, readNamed(id, name));
+    for (const name of names) {
+      const found = readNamed(id, name);
+      if (found === undefined) {
+        const all = readAll(id);
+        return () => all;
+      }
+      sets.set(name, found);
+    }
     return name => sets.get(name) ?? [];
   };
 }

@@ -203,10 +203,10 @@ describe('serializeStepToken', () => {
     const view = new MutablePropertyView(store.properties, 'm');
     const editor = new StoreEditor(store, view);
     const wall = addWallToStore(editor, resolveSpatialAnchor(store, 41, view), {
-      start: [0, 0, 0], end: [3, 0, 0], height: 2.8, thickness: 0.2,
+      Start: [0, 0, 0], End: [3, 0, 0], Height: 2.8, Thickness: 0.2,
       Name: '#12', Description: '$', ObjectType: '*', Tag: '.A.',
     });
-    const tokens = (view.getNewEntity(wall.expressId)!.attributes as IfcAttributeValue[]).map(serializeStepToken);
+    const tokens = (view.getNewEntity(wall.wallId)!.attributes as IfcAttributeValue[]).map(serializeStepToken);
     assert.strictEqual(tokens[2], "'#12'");
     assert.strictEqual(tokens[3], "'$'");
     assert.strictEqual(tokens[4], "'*'");

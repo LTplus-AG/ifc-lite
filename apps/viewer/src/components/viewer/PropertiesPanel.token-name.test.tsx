@@ -86,13 +86,13 @@ describe('PropertiesPanel & RawStepCard with { literal } created attributes (#14
 
     // Real builder path end-to-end.
     const built = addWallToStore(editor, resolveSpatialAnchor(store, 41, view), {
-      start: [0, 0, 0], end: [3, 0, 0], height: 2.8, thickness: 0.2,
+      Start: [0, 0, 0], End: [3, 0, 0], Height: 2.8, Thickness: 0.2,
       Name: '#12', Description: '$', ObjectType: '*', Tag: '.A.',
     });
 
     const loadedAttrNames = extractAllEntityAttributes(store, 48).map((a) => a.name);
 
-    for (const expressId of [explicit.expressId, built.expressId]) {
+    for (const expressId of [explicit.expressId, built.wallId]) {
       useViewerStore.setState({
         ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
         ifcDataStore: store,

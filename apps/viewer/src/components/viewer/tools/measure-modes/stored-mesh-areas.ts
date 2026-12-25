@@ -18,8 +18,8 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { resolve as resolveI18n } from '@/i18n/registry';
 import { geometryVolumesSurviveAlignment } from '@/lib/compare/alignmentTrust';
 import { isSeededSnapshot, sharedMeshedIds } from '@/lib/object-count';
-import { keepsFlatMeshesStored, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
-import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
+import { keepsFlatMeshesStored, ModelShapesUnreadableError, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneRead, storedSceneReadRevision, subscribeStoredSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import {
   getOpfsAnalysisBacking,
   hasOpfsFlatEntity,
@@ -40,24 +40,57 @@ export interface ResidentModelMeshAreas {
 }
 
 interface CachedAreas {
-  readonly backing: OpfsAnalysisBacking;
+  readonly backing: OpfsAnalysisBacking | undefined;
   readonly areas: ReadonlyMap<number, MeshAreaEntry>;
 }
 
-interface PendingRead {
-  readonly backing: OpfsAnalysisBacking;
-  readonly promise: Promise<ReadonlyMap<number, MeshAreaEntry>>;
+interface CachedError {
+  readonly backing: OpfsAnalysisBacking | undefined;
+  readonly reason: string;
 }
 
-const storedAreasByStore = new WeakMap<IfcDataStore, CachedAreas>();
-const inFlightByStore = new WeakMap<IfcDataStore, PendingRead>();
+interface PendingRead {
+  readonly backing: OpfsAnalysisBacking | undefined;
+}
+
+const storedAreasByKey = new WeakMap<object, CachedAreas>();
+const storedErrorsByKey = new WeakMap<object, CachedError>();
+const inFlightByKey = new WeakMap<object, PendingRead>();
+const listeners = new Set<() => void>();
+let revision = 0;
+
+function notify(): void {
+  revision += 1;
+  for (const listener of listeners) listener();
+}
+
+export function subscribeStoredMeshAreas(listener: () => void): () => void {
+  listeners.add(listener);
+  const unsubRead = subscribeStoredSceneRead(listener);
+  return () => {
+    listeners.delete(listener);
+    unsubRead();
+  };
+}
+
+export function storedMeshAreasRevision(): number {
+  return revision + storedSceneReadRevision();
+}
+
+const cacheKeyFor = (model: StoredAreaModel): object | null =>
+  (model.ifcDataStore as IfcDataStore | null | undefined) ?? model.geometryResult ?? null;
+
+const backingFor = (model: StoredAreaModel): OpfsAnalysisBacking | undefined => {
+  const store = model.ifcDataStore as IfcDataStore | null | undefined;
+  return store ? getOpfsAnalysisBacking(store) : undefined;
+};
 
 /**
  * Whether `localId` has a flat mesh stored in `model`'s OPFS copy (or is a
  * meshed element on a seeded snapshot whose backing is missing, so readback
  * surfaces an honest unreadable error instead of silently claiming no mesh).
  */
-export function hasStoredFlatMesh(
+function hasStoredFlatMesh(
   model: StoredAreaModel,
   localId: number,
   globalId: number,
@@ -74,55 +107,53 @@ export function hasStoredFlatMesh(
 }
 
 /** Synchronously return the cached local-id area map if already computed for this store/backing. */
-export function getCachedStoredMeshAreas(
+function getCachedStoredMeshAreas(
   model: StoredAreaModel,
 ): ReadonlyMap<number, MeshAreaEntry> | undefined {
-  const store = model.ifcDataStore as IfcDataStore | null | undefined;
-  if (!store) return undefined;
-  const backing = getOpfsAnalysisBacking(store);
-  if (!backing) return undefined;
-  const cached = storedAreasByStore.get(store);
+  const key = cacheKeyFor(model);
+  if (!key) return undefined;
+  const backing = backingFor(model);
+  const cached = storedAreasByKey.get(key);
   return cached && cached.backing === backing ? cached.areas : undefined;
 }
 
+function getCachedStoredMeshAreaError(model: StoredAreaModel): string | undefined {
+  const key = cacheKeyFor(model);
+  if (!key) return undefined;
+  const backing = backingFor(model);
+  const cached = storedErrorsByKey.get(key);
+  return cached && cached.backing === backing ? cached.reason : undefined;
+}
+
 /**
- * Read `model`'s stored flat meshes once, compute per-entity surface areas,
- * drop the `MeshData[]` immediately, and cache only the area map on the store.
- * Concurrent calls for the same `(store, backing)` share one readback.
+ * Start a single-flight on-demand readback for `model`'s stored flat meshes,
+ * sum per-entity areas, drop `MeshData[]` immediately, and notify subscribers.
  */
-export function loadStoredMeshAreas(
-  model: StoredAreaModel,
-): Promise<ReadonlyMap<number, MeshAreaEntry>> {
-  const cached = getCachedStoredMeshAreas(model);
-  if (cached) return Promise.resolve(cached);
+function requestStoredMeshAreas(model: StoredAreaModel): void {
+  const key = cacheKeyFor(model);
+  if (!key) return;
+  const backing = backingFor(model);
+  const existing = inFlightByKey.get(key);
+  if (existing && existing.backing === backing) return;
 
-  const store = model.ifcDataStore as IfcDataStore | null | undefined;
-  const backing = store ? getOpfsAnalysisBacking(store) : undefined;
-  if (store && backing) {
-    const existing = inFlightByStore.get(store);
-    if (existing && existing.backing === backing) return existing.promise;
-  }
-
-  const promise = (async (): Promise<ReadonlyMap<number, MeshAreaEntry>> => {
-    const meshes = await readStoredFlatMeshes(model);
-    if (!meshes) return new Map();
-    const areas = collectMeshAreas([meshes]);
-    if (store && backing) {
-      storedAreasByStore.set(store, { backing, areas });
+  const entry: PendingRead = { backing };
+  inFlightByKey.set(key, entry);
+  void (async (): Promise<void> => {
+    try {
+      const meshes = await readStoredFlatMeshes(model);
+      const areas = meshes ? collectMeshAreas([meshes]) : new Map<number, MeshAreaEntry>();
+      storedErrorsByKey.delete(key);
+      storedAreasByKey.set(key, { backing, areas });
+    } catch (err) {
+      const reason = err instanceof ModelShapesUnreadableError
+        ? err.message
+        : new ModelShapesUnreadableError(model, err).message;
+      storedErrorsByKey.set(key, { backing, reason });
+    } finally {
+      if (inFlightByKey.get(key) === entry) inFlightByKey.delete(key);
+      notify();
     }
-    return areas;
   })();
-
-  if (store && backing) {
-    const entry: PendingRead = { backing, promise };
-    inFlightByStore.set(store, entry);
-    void promise.then(
-      () => { if (inFlightByStore.get(store) === entry) inFlightByStore.delete(store); },
-      () => { if (inFlightByStore.get(store) === entry) inFlightByStore.delete(store); },
-    );
-  }
-
-  return promise;
 }
 
 interface StoredAreaLookupContext {
@@ -135,34 +166,6 @@ interface StoredAreaLookupContext {
 
 const modelKeyFor = (models: ReadonlyMap<string, FederatedModel>, ref: EntityRef): string =>
   (models.size === 0 || ref.modelId === 'legacy' ? '__legacy__' : ref.modelId);
-
-/**
- * Identify reopened models whose OPFS flat meshes are needed for `refs` and not
- * yet cached on their store. Skips resident, deleted, instanced-only, and
- * federation-alignment-rescaled models.
- */
-export function planStoredMeshAreaTargets({
-  refs,
-  models,
-  legacyModel,
-  residentByModel,
-  mutationViews,
-}: StoredAreaLookupContext): Map<string, StoredAreaModel> {
-  const targets = new Map<string, StoredAreaModel>();
-  for (const ref of refs) {
-    const modelKey = modelKeyFor(models, ref);
-    const globalId = toGlobalIdFromModels(models, ref.modelId, ref.expressId);
-    if (residentByModel.get(modelKey)?.residentIds.has(globalId)) continue;
-    const model: StoredAreaModel | undefined = models.size === 0 ? legacyModel : models.get(modelKey);
-    if (!model || targets.has(modelKey)) continue;
-    if (mutationViews.get(modelKey)?.isDeleted(ref.expressId)) continue;
-    if (!hasStoredFlatMesh(model, ref.expressId, globalId)) continue;
-    if (!geometryVolumesSurviveAlignment(model.federationAlignmentStatus)) continue;
-    if (getCachedStoredMeshAreas(model)) continue;
-    targets.set(modelKey, model);
-  }
-  return targets;
-}
 
 export interface SelectionMeshAreaResolution {
   readonly meshAreas: Array<number | undefined>;
@@ -185,11 +188,9 @@ export interface SelectionMeshAreaResolution {
 export function resolveSelectionMeshAreas(
   context: StoredAreaLookupContext & {
     readonly meshAreasByModel: ReadonlyMap<string, ResidentModelMeshAreas>;
-    readonly storedSettled: boolean;
-    readonly storedErrors: ReadonlyMap<string, string>;
   },
 ): SelectionMeshAreaResolution {
-  const { refs, models, legacyModel, meshAreasByModel, mutationViews, storedSettled, storedErrors } = context;
+  const { refs, models, legacyModel, meshAreasByModel, mutationViews } = context;
   let meshAreaIncomplete = 0;
   let meshAreaLoading = 0;
   let meshAreaUnreadable = 0;
@@ -239,16 +240,15 @@ export function resolveSelectionMeshAreas(
         }
         continue;
       }
-      const errorReason = storedErrors.get(modelKey);
+      const errorReason = getCachedStoredMeshAreaError(model);
       if (errorReason) {
         meshAreaUnreadable += 1;
         meshAreaUnreadableReasons.add(errorReason);
         continue;
       }
-      if (!storedSettled) {
-        meshAreaLoading += 1;
-        continue;
-      }
+      requestStoredMeshAreas(model);
+      meshAreaLoading += 1;
+      continue;
     }
 
     meshAreas.push(undefined);

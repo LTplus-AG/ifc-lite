@@ -67,6 +67,13 @@ export const REMOVAL_FLOOR = 40;
 const REMOVE = new Set(['rm', 'rmSync', 'rmdir', 'rmdirSync']);
 const HOOKS = new Set(['after', 'afterEach']);
 const TEARDOWN = new Set(['after', 'afterEach', 'afterAll']);
+// Sound pre-filters derived from REMOVE and HOOKS/TEARDOWN: every rule (R1/R2
+// and R3) requires at least one REMOVE call AND at least one HOOKS/TEARDOWN
+// call. Every name is ASCII letters, so an unescaped occurrence sits on word
+// boundaries and a Unicode-escaped ASCII identifier matches ASCII_UNICODE_ESCAPE_RE.
+const REMOVE_RE = new RegExp(`\\b(?:${[...REMOVE].join('|')})\\b`);
+const TEARDOWN_RE = new RegExp(`\\b(?:${[...new Set([...HOOKS, ...TEARDOWN])].join('|')})\\b`);
+const ASCII_UNICODE_ESCAPE_RE = /\\u(?:00[2-7][0-9a-fA-F]|\{0*[2-7][0-9a-fA-F]\})/;
 
 const calleeName = (c) => (ts.isIdentifier(c) ? c.text : ts.isPropertyAccessExpression(c) ? c.name.text : '');
 
@@ -172,6 +179,9 @@ function loadsNodeTest(root) {
 
 /** Every violation in one file: `{ path, line, rule, message }`; `removals` counts what was seen. */
 export function scanSource(path, src) {
+  if (!ASCII_UNICODE_ESCAPE_RE.test(src) && (!REMOVE_RE.test(src) || !TEARDOWN_RE.test(src))) {
+    return { violations: [], removals: 0 };
+  }
   const kind = path.endsWith('.tsx') ? ts.ScriptKind.TSX : /\.[mc]?ts$/.test(path) ? ts.ScriptKind.TS : ts.ScriptKind.JS;
   const sf = ts.createSourceFile(path, src, ts.ScriptTarget.Latest, true, kind);
   const nodeTest = sf.statements.some((s) => ts.isImportDeclaration(s)

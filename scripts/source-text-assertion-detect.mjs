@@ -146,7 +146,7 @@
 import ts from 'typescript';
 import { isModuleSpecifierLiteral } from './source-text-assertion-module-specifier.mjs';
 import { enclosingStatement, valueIdentifiers, walk } from './source-text-assertion-ast.mjs';
-import { computeTainted, performsRead } from './source-text-assertion-taint.mjs';
+import { READ_NAMES, computeTainted, performsRead } from './source-text-assertion-taint.mjs';
 
 /**
  * Names a SOURCE file as a literal. Fixture formats (.ifc, .json, .csv, …) are
@@ -173,7 +173,11 @@ const PREDICATE_METHODS = new Set([
 ]);
 
 /** `@source-text-assertion-ok <reason>` — see the docblock. */
+const MARKER_TOKEN = '@source-text-assertion-ok';
 const MARKER = /@source-text-assertion-ok\b[ \t]*(\S[^\n]*)?/;
+const READ_NAME_LIST = [...READ_NAMES];
+/** Matches any JS Unicode escape for printable ASCII (0x20–0x7F, covering all ASCII identifier chars). */
+const ASCII_UNICODE_ESCAPE_RE = /\\u(?:00[2-7][0-9a-fA-F]|\{0*[2-7][0-9a-fA-F]\})/;
 
 /**
  * `@source-text-assertion-ok` markers, by the line the marker text sits on.
@@ -247,6 +251,20 @@ function namesASourceFile(sourceFile) {
  *             unusedMarkers: number[] }}
  */
 export function analyze(original, fileName = 'source.tsx') {
+  // Sound pre-filter before paying for `ts.createSourceFile`:
+  // - `markersByLine` matches only raw comment slices containing `MARKER_TOKEN`
+  //   (comments have no escape decoding).
+  // - `performsRead` matches only AST `Identifier` nodes whose `.text` is in
+  //   `READ_NAMES`. An identifier can spell one of those names only if its
+  //   literal text appears in `original` or it uses a Unicode escape (`\u`).
+  // When neither can exist, `analyze` is guaranteed to return an empty result.
+  const hasMarkerToken = original.includes(MARKER_TOKEN);
+  const mayPerformRead =
+    READ_NAME_LIST.some((name) => original.includes(name)) || ASCII_UNICODE_ESCAPE_RE.test(original);
+  if (!hasMarkerToken && !mayPerformRead) {
+    return { flagged: false, hits: [], marked: [], unusedMarkers: [] };
+  }
+
   // `createSourceFile`, NOT `createScanner`. TypeScript resolves regex versus
   // division in the PARSER, by calling `reScanSlashToken` when the grammar says
   // a regex is allowed; the scanner on its own never makes that call and gets
@@ -259,15 +277,18 @@ export function analyze(original, fileName = 'source.tsx') {
     fileName.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
 
-  const markers = markersByLine(sourceFile, original);
-  const rawLines = original.split('\n');
-  const lineOf = (pos) => sourceFile.getLineAndCharacterOfPosition(pos).line + 1;
+  // `markersByLine` calls `node.getChildren(sourceFile)` across the whole tree
+  // to inspect comment trivia; skip it whenever no marker token is present.
+  const markers = hasMarkerToken ? markersByLine(sourceFile, original) : new Map();
 
   // `performsRead` over the whole file is the same question as "does this
   // file read anything at all", so it is the same function.
   if (!performsRead(sourceFile) || !namesASourceFile(sourceFile)) {
     return { flagged: false, hits: [], marked: [], unusedMarkers: [...markers.keys()] };
   }
+
+  const rawLines = original.split('\n');
+  const lineOf = (pos) => sourceFile.getLineAndCharacterOfPosition(pos).line + 1;
 
   const tainted = computeTainted(sourceFile);
   const hits = [];

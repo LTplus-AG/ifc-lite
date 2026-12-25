@@ -12,6 +12,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import { runCheck, scanSource } from './check-test-teardown-order.mjs';
 
 const rules = (src, path = 'x.test.ts') => scanSource(path, src).violations.map((v) => `${v.rule}:${v.line}`);
@@ -209,4 +210,86 @@ test('counts removals so a broken detector cannot report a clean tree', () => {
   assert.deepEqual(ok.errors, []);
   const bad = runCheck('.', { files, read: () => RETAINED_ENGINE_BEFORE, fileFloor: 1, removalFloor: 1 });
   assert.deepEqual(bad.violations.map((v) => `${v.path}:${v.line}:${v.rule}`), ['a.test.ts:5:R2']);
+});
+
+test('pre-filter skips ts.createSourceFile when removal or teardown tokens are absent, and still catches every violation form', async () => {
+  const spyKey = '__tdTsSpyCalls';
+  const calls = { createSourceFile: 0 };
+  globalThis[spyKey] = calls;
+  let realTsUrl = null;
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === 'typescript' && context.parentURL?.includes('td-ts-spy=1')) {
+        realTsUrl = nextResolve(specifier, context).url;
+        return { url: `${realTsUrl}?td-ts-spy-proxy=1`, shortCircuit: true };
+      }
+      return nextResolve(specifier, context);
+    },
+    load(url, context, nextLoad) {
+      if (url.endsWith('?td-ts-spy-proxy=1')) {
+        return {
+          format: 'module',
+          shortCircuit: true,
+          source: `
+            import ts from ${JSON.stringify(realTsUrl)};
+            export default new Proxy(ts, {
+              get(target, prop, receiver) {
+                const val = Reflect.get(target, prop, receiver);
+                if (prop === 'createSourceFile') {
+                  return (...args) => { globalThis[${JSON.stringify(spyKey)}].createSourceFile++; return val.apply(target, args); };
+                }
+                return val;
+              },
+            });
+          `,
+        };
+      }
+      return nextLoad(url, context);
+    },
+  });
+
+  try {
+    const tdUrl = new URL('./check-test-teardown-order.mjs?td-ts-spy=1', import.meta.url).href;
+    const { scanSource: spiedScanSource } = await import(tdUrl);
+
+    // Files missing either removal tokens or teardown tokens (including non-ASCII/control \u escapes) skip AST parsing.
+    for (const [name, src] of [
+      ['plain.test.ts', `import test from 'node:test';\ntest('x', () => { const s = '\\u001b[0m\\u2014'; assert.ok(s); });`],
+      ['rm-only.test.ts', `import { rmSync } from 'node:fs';\nrmSync(dir, { recursive: true });`],
+      ['after-only.test.ts', `import test from 'node:test';\ntest('x', (t) => { t.after(() => server.close()); });`],
+      ['substring-only.test.ts', `const format = 'hereafter';\nconst norm = normalise(format);`],
+    ]) {
+      assert.deepEqual(spiedScanSource(name, src), { violations: [], removals: 0 }, name);
+    }
+    assert.equal(calls.createSourceFile, 0, 'files without both removal and teardown tokens must skip ts.createSourceFile');
+
+    // A real violation parses once and flags accurately.
+    const real = spiedScanSource('real.test.ts', RETAINED_ENGINE_BEFORE);
+    assert.equal(calls.createSourceFile, 1);
+    assert.deepEqual(real.violations.map((v) => `${v.rule}:${v.line}`), ['R2:5']);
+    assert.equal(real.removals, 1);
+
+    // R3 under afterAll and Unicode-escaped removal / hook identifiers still parse and flag.
+    const r3AfterAll = `const cleanup = [];
+afterAll(async () => { for (const d of cleanup.splice(0)) await d(); });
+it('x', () => { cleanup.push(() => rmdir(dir), () => server.close()); });`;
+    assert.deepEqual(spiedScanSource('r3.test.ts', r3AfterAll).violations.map((v) => `${v.rule}:${v.line}`), ['R3:3']);
+
+    const escapedRm = `import test from 'node:test';
+test('x', (t) => {
+  t.after(() => r\\u006d(root, { recursive: true }));
+  t.after(() => server.close());
+});`;
+    assert.deepEqual(spiedScanSource('esc-rm.test.ts', escapedRm).violations.map((v) => `${v.rule}:${v.line}`), ['R1:3']);
+
+    const escapedAfter = `import test from 'node:test';
+test('x', (t) => {
+  t.aft\\u{65}r(() => rmSync(root, { recursive: true }));
+  t.aft\\u{65}r(() => server.close());
+});`;
+    assert.deepEqual(spiedScanSource('esc-after.test.ts', escapedAfter).violations.map((v) => `${v.rule}:${v.line}`), ['R1:3']);
+  } finally {
+    hooks.deregister();
+    delete globalThis[spyKey];
+  }
 });

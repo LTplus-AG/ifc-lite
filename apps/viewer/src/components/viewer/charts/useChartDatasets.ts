@@ -40,10 +40,13 @@ export function useChartDatasets(scope: ChartScope, elementFields: readonly Elem
   const visibility = useViewerStore(useShallow((s) => (visible
     ? { hidden: s.hiddenEntities, isolated: s.isolatedEntities, classFilter: s.classFilter, lensHidden: s.lensHiddenIds, storeys: s.selectedStoreys, types: s.typeVisibility, structuralViewMode: s.structuralViewMode, owned: s.chartVisibilityOwned }
     : null)));
+  // Chart saves and report text edits recreate the bindings array. Its full
+  // ordered JSON determines the columns, including units and value kinds.
+  const elementFieldsKey = JSON.stringify(elementFields);
   const elements = useMemo(
     () => buildElementsDataset(scope, elementFields, { models, activeModelId, pinboardEntities, mutationViews, mutationVersion, unitDisplayOverrides }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the builder reads the visibility channels from the store
-    [scope, elementFields, models, activeModelId, pinboardEntities, visibility, mutationViews, mutationVersion, unitDisplayOverrides],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- elementFieldsKey captures the bindings; the builder reads visibility from the store
+    [scope, elementFieldsKey, models, activeModelId, pinboardEntities, visibility, mutationViews, mutationVersion, unitDisplayOverrides],
   );
 
   const clashInputs = useViewerStore(useShallow((s) => ({ clashResult: s.clashResult, clashReviews: s.clashReviews, clashGroups: s.clashGroups, clashRunSeq: s.clashRunSeq, resolveGlobalIdInModel: s.resolveGlobalIdInModel })));

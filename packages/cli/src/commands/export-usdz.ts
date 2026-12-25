@@ -14,6 +14,7 @@ import {
   type UsdzUpAxis,
 } from '@ifc-lite/export';
 import { unwrapIfcZipWithResources, type IfcDataStore } from '@ifc-lite/parser';
+import { retainedArchiveResources } from '../loader.js';
 import { logger } from '../logger.js';
 import { readModelInput } from '../model-input.js';
 import { fatal, getFlag, hasFlag } from '../output.js';
@@ -48,16 +49,12 @@ export async function exportUsdzCli(
   }
 
   const options = parseUsdzCliOptions(args);
-  let resources: ReadonlyMap<string, Uint8Array> | undefined;
-  if (/\.ifczip$/i.test(filePath)) {
+  let resources = retainedArchiveResources(store);
+  if (!resources && /\.ifczip$/i.test(filePath)) {
     const raw = await readModelInput(filePath);
-    const buf =
-      raw.bytes.buffer instanceof ArrayBuffer &&
-      raw.bytes.byteOffset === 0 &&
-      raw.bytes.byteLength === raw.bytes.buffer.byteLength
-        ? raw.bytes.buffer
-        : raw.bytes.slice().buffer;
-    const unwrapped = await unwrapIfcZipWithResources(buf);
+    const exact = new Uint8Array(raw.bytes.byteLength);
+    exact.set(raw.bytes);
+    const unwrapped = await unwrapIfcZipWithResources(exact.buffer);
     if (unwrapped.resources.size > 0) resources = unwrapped.resources;
   }
   const bytes = store.source.materialize();

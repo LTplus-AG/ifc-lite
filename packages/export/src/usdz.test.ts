@@ -314,6 +314,18 @@ describe('USDZ phone-ready archive export', () => {
     expect(detectImageExtension(pngEntry!.data)).toBe('png');
     expect(detectImageExtension(jpgEntry!.data)).toBe('jpg');
     expect(Array.from(jpgEntry!.data)).toEqual(Array.from(MINIMAL_JPEG));
+
+    // Mixed-case basename key ('Wood.PNG') resolves before lowercase fallback for 'Textures/Wood.PNG' (r5057758277).
+    const mixedCaseMesh = texturedQuadMesh(403, { textureRefUrl: 'Textures/Wood.PNG' });
+    const mixedCaseRes = exportMeshesToUsdz([mixedCaseMesh], {
+      resources: new Map([['Wood.PNG', MINIMAL_JPEG]]),
+    });
+    expect(mixedCaseRes.textureCount).toBe(1);
+    expect(mixedCaseRes.warnings).toEqual([]);
+    const lowerFallbackRes = exportMeshesToUsdz([mixedCaseMesh], {
+      resources: new Map([['wood.png', MINIMAL_JPEG]]),
+    });
+    expect(lowerFallbackRes.textureCount).toBe(1);
   });
 
   it('refuses invalid options, unsafe texture paths, corrupt textures, empty geometry, and archive limits', () => {

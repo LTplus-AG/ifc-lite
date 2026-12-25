@@ -6,6 +6,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { exportEnergyArtifact, exportUsdzFromIfc, StepExporter, type UsdzExportOptions } from '@ifc-lite/export';
 import { logger } from './logger.js';
+import { retainedArchiveResources } from './loader.js';
 
 async function withEffectiveBytes<T>(
   store: IfcDataStore,
@@ -57,8 +58,13 @@ export function exportUsdz(
   mutationView: MutablePropertyView | null,
   options: UsdzExportOptions,
 ): Promise<Uint8Array> {
+  const retained = retainedArchiveResources(store);
+  const mergedResources = retained && retained.size > 0
+    ? (options.resources ? new Map<string, Uint8Array>([...retained, ...options.resources]) : retained)
+    : options.resources;
+  const effectiveOptions = mergedResources ? { ...options, resources: mergedResources } : options;
   return withEffectiveBytes(store, mutationView, async (bytes) => {
-    const result = await exportUsdzFromIfc(bytes, options);
+    const result = await exportUsdzFromIfc(bytes, effectiveOptions);
     for (const warning of result.warnings) logger.warn(warning);
     return result.bytes;
   });

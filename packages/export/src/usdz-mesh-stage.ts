@@ -46,8 +46,14 @@ function resolveResourceBytes(
   const normalized = trimmed.replace(/\\/g, '/').replace(/^\.\//, '');
   const byNorm = resources.get(normalized);
   if (byNorm) return byNorm;
-  const base = normalized.split('/').pop()?.toLowerCase();
-  return base ? resources.get(base) : undefined;
+  const rawBase = normalized.split('/').pop();
+  if (rawBase) {
+    const byRawBase = resources.get(rawBase);
+    if (byRawBase) return byRawBase;
+    const lowerBase = rawBase.toLowerCase();
+    if (lowerBase !== rawBase) return resources.get(lowerBase);
+  }
+  return undefined;
 }
 
 function rgbaHasTransparency(rgba: Uint8Array): boolean {

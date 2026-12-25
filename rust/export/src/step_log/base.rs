@@ -179,11 +179,6 @@ impl<'s, 'a> BaseSets<'s, 'a> {
         out
     }
 
-    /// Raw source entity lookup for set-rename warning checks.
-    pub(crate) fn raw_entity(&self, id: u32) -> Option<(String, Vec<JsVal>)> {
-        self.src.entity(id)
-    }
-
     /// The viewer's property base for `id`, as the view `o` reads it now.
     pub(crate) fn psets(&mut self, o: &Overlay, id: u32) -> Vec<PSet> {
         self.current(o, id).psets.clone()
@@ -286,28 +281,26 @@ impl<'s, 'a> BaseSets<'s, 'a> {
             for item in items {
                 let JsVal::Num(n) = item else { continue };
                 let Some((qty_type, qattrs)) = self.src.entity(*n as u32) else { continue };
-                if qty_type == "IFCPHYSICALCOMPLEXQUANTITY" {
-                    continue;
-                }
-                let qname = qattrs.first().and_then(JsVal::as_str).unwrap_or("");
-                if qname.is_empty() {
-                    continue;
-                }
-                // `collectQuantitiesFromRefs` drops a measure the double range
-                // cannot hold (an overflow or malformed literal, kept as raw
-                // text by the tokenizer, D13) rather than writing a fabricated
-                // `0.` (#7770). Anything else non-numeric, `$` included, reads
-                // as `0` there, so it does here.
-                let raw = qattrs.get(quantity_value_slot(&qty_type));
-                if raw.is_some_and(is_unrepresentable_numeric) {
-                    continue;
-                }
-                let value = raw.and_then(JsVal::as_num).unwrap_or(0.0);
+                let Some((qname, value)) = readable_quantity(&qty_type, &qattrs) else { continue };
                 quantities.push(Quantity { name: qname.to_string(), ty: quantity_type_of(&qty_type), value });
             }
         }
         (!quantities.is_empty()).then_some(QSet { name, source: Some(qid), quantities })
     }
+}
+
+/// The name and value `collectQuantitiesFromRefs` exposes. Complex groups and
+/// unrepresentable measures have no flat row. An absent value reads as zero.
+pub(super) fn readable_quantity<'a>(ty: &str, attrs: &'a [JsVal]) -> Option<(&'a str, f64)> {
+    if ty == "IFCPHYSICALCOMPLEXQUANTITY" {
+        return None;
+    }
+    let name = attrs.first().and_then(JsVal::as_str).filter(|name| !name.is_empty())?;
+    let raw = attrs.get(quantity_value_slot(ty));
+    if raw.is_some_and(is_unrepresentable_numeric) {
+        return None;
+    }
+    Some((name, raw.and_then(JsVal::as_num).unwrap_or(0.0)))
 }
 
 fn quantity_value_slot(upper: &str) -> usize {

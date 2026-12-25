@@ -1504,6 +1504,31 @@
    "#4=IFCIMAGETEXTURE(.T.,.T.,'DIFFUSE',$,('u'),'a.png');",
    "ENDSEC;",
    "END-ISO-10303-21;"
+  ],
+  "rename-empty-set-ownership": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPROJECT('1AAAAAAAAAAAAAAAAAA001',$,'P',$,$,$,$,$,$);",
+   "#8=IFCWALL('1AAAAAAAAAAAAAAAAAA008',$,'W',$,$,$,$,$,$);",
+   "#50=IFCPROPERTYSET('1AAAAAAAAAAAAAAAAAA050',$,'Dup',$,());",
+   "#51=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA051',$,$,$,(#8),#50);",
+   "#55=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('keep'),$);",
+   "#60=IFCPROPERTYSET('1AAAAAAAAAAAAAAAAAA060',$,'Dup',$,(#55));",
+   "#61=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA061',$,$,$,(#8),#60);",
+   "#63=IFCQUANTITYLENGTH('Child',$,$,1.,$);",
+   "#64=IFCPHYSICALCOMPLEXQUANTITY('Group',$,(#63),'PART',$,$);",
+   "#70=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA070',$,'DupQ',$,$,(#64));",
+   "#71=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA071',$,$,$,(#8),#70);",
+   "#75=IFCQUANTITYLENGTH('Length',$,$,2.,$);",
+   "#80=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA080',$,'DupQ',$,$,(#75));",
+   "#81=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA081',$,$,$,(#8),#80);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
   ]
  },
  "cases": [
@@ -17952,6 +17977,140 @@
    ],
    "renameWarnings": [
     "Renamed set \"Dup\" (#34) to \"DupRenamed\", leaving pending edits (A) on #19 under \"Dup\"."
+   ]
+  }
+ ],
+ "renameWarningCases": [
+  {
+   "name": "rename-empty-property-set-beside-namesake",
+   "why": "#15089: an empty set supplies no visible owner for a pending member. The empty quantity set contains only a complex quantity.",
+   "source": "rename-empty-set-ownership",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "CREATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 8,
+      "psetName": "Dup",
+      "propName": "X",
+      "newValue": "edited",
+      "valueType": 0
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 50,
+      "attributeName": "Name",
+      "newValue": "R"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "renameWarnings": []
+  },
+  {
+   "name": "rename-filled-property-set-beside-namesake",
+   "why": "#15089: an empty set supplies no visible owner for a pending member. The empty quantity set contains only a complex quantity.",
+   "source": "rename-empty-set-ownership",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "CREATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 8,
+      "psetName": "Dup",
+      "propName": "X",
+      "newValue": "edited",
+      "valueType": 0
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 60,
+      "attributeName": "Name",
+      "newValue": "R"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "renameWarnings": [
+    "Renamed set \"Dup\" (#60) to \"R\", leaving pending edits (X) on #8 under \"Dup\"."
+   ]
+  },
+  {
+   "name": "rename-empty-quantity-set-beside-namesake",
+   "why": "#15089: an empty set supplies no visible owner for a pending member. The empty quantity set contains only a complex quantity.",
+   "source": "rename-empty-set-ownership",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "CREATE_QUANTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 8,
+      "psetName": "DupQ",
+      "propName": "X",
+      "newValue": 7,
+      "quantityType": 0
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 70,
+      "attributeName": "Name",
+      "newValue": "R"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "renameWarnings": []
+  },
+  {
+   "name": "rename-filled-quantity-set-beside-namesake",
+   "why": "#15089: an empty set supplies no visible owner for a pending member. The empty quantity set contains only a complex quantity.",
+   "source": "rename-empty-set-ownership",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "CREATE_QUANTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 8,
+      "psetName": "DupQ",
+      "propName": "X",
+      "newValue": 7,
+      "quantityType": 0
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 80,
+      "attributeName": "Name",
+      "newValue": "R"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "renameWarnings": [
+    "Renamed set \"DupQ\" (#80) to \"R\", leaving pending edits (X) on #8 under \"DupQ\"."
    ]
   }
  ],

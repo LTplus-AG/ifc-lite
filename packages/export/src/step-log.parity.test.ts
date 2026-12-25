@@ -76,6 +76,7 @@ const fixture: {
   timeStamp: string;
   sources: Record<string, string[]>;
   cases: Case[];
+  renameWarningCases: Array<Pick<Case, 'name' | 'why' | 'source' | 'log'> & { renameWarnings: string[] }>;
   mergedCases: MergedCase[];
   refusedCases: RefusedCase[];
   refusedByBothCases: Array<{ name: string; why: string; source: string; error: string; log: Case['log'] }>;
@@ -139,6 +140,17 @@ describe('mutation-log STEP export parity with the Rust writer (#5941)', () => {
       if (c.renameWarnings) {
         expect(result.stats.warnings.filter(w => w.startsWith('Renamed set '))).toEqual(c.renameWarnings);
       }
+    });
+  }
+
+  for (const c of fixture.renameWarningCases) {
+    it(c.name, async () => {
+      const store = await parse(`${fixture.sources[c.source].join('\n')}\n`);
+      const view = new MutablePropertyView(null, 'model');
+      configure(view, store);
+      view.importMutations(JSON.stringify(c.log));
+      const { stats } = new StepExporter(store, view).export({ schema: 'IFC4', timeStamp: fixture.timeStamp });
+      expect(stats.warnings.filter(w => w.startsWith('Renamed set '))).toEqual(c.renameWarnings);
     });
   }
 

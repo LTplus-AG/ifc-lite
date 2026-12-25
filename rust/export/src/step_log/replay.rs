@@ -295,38 +295,42 @@ fn pending_members_for_set(o: &Overlay, entity: u32, quantity: bool, set: &str) 
     names
 }
 
-fn live_set_name(base: &BaseSets<'_, '_>, o: &Overlay, record: u32) -> Option<(bool, String)> {
-    let (ty, attrs) = base.raw_entity(record)?;
-    let quantity = match ty.as_str() { "IFCPROPERTYSET" => false, "IFCELEMENTQUANTITY" => true, _ => return None };
-    let slot = ifc_lite_core::slot::IfcPropertySet::NAME.index();
-    let file_name = attrs.get(slot).and_then(super::jsval::JsVal::as_str).unwrap_or("");
-    let name = if let Some((_, val)) = o.positionals(record).iter().find(|(s, _)| *s == slot) {
-        val.as_str().map_or_else(String::new, |s| {
-            let t = s.trim();
-            let is_ref = t.strip_prefix('#').is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()));
-            let is_enum = t.len() >= 3 && t.starts_with('.') && t.ends_with('.') && t[1..t.len() - 1].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-            if t == "$" || t == "*" || is_ref || is_enum { String::new() } else { s.to_string() }
-        })
-    } else if let Some((_, val)) = o.attributes.get(&record).and_then(|a| a.iter().find(|(n, _)| n == "Name")) {
-        if val == "$" { String::new() } else { val.clone() }
-    } else { file_name.to_string() };
-    Some((quantity, name))
+/// Sets with no readable rows are absent from the TypeScript view. They
+/// cannot own an edit or supply a rename warning (#15089).
+fn live_rename_set(base: &BaseSets<'_, '_>, o: &Overlay, record: u32) -> Option<(bool, String, Vec<String>)> {
+    use ifc_lite_core::slot;
+    use super::jsval::JsVal;
+
+    let (ty, attrs) = base.live(o, record)?;
+    let (quantity, list_slot) = match ty.as_str() {
+        "IFCPROPERTYSET" => (false, slot::IfcPropertySet::HAS_PROPERTIES.index()),
+        "IFCELEMENTQUANTITY" => (true, slot::IfcElementQuantity::QUANTITIES.index()),
+        _ => return None,
+    };
+    let members: Vec<_> = super::base::refs(attrs.get(list_slot)).into_iter().filter_map(|id| {
+        let (ty, attrs) = base.live(o, id)?;
+        let name = if quantity {
+            super::base::readable_quantity(&ty, &attrs)?.0
+        } else {
+            attrs.first().and_then(JsVal::as_str).filter(|name| !name.is_empty())?
+        };
+        Some(name.to_string())
+    }).collect();
+    let name = attrs.get(slot::IfcPropertySet::NAME.index()).and_then(JsVal::as_str).unwrap_or_default();
+    (!members.is_empty()).then(|| (quantity, name.to_string(), members))
 }
 
 fn filter_claimed(base: &BaseSets<'_, '_>, o: &Overlay, entity: u32, quantity: bool, set_name: &str, record: u32, pending: Vec<String>) -> Vec<String> {
-    let list_slot = if quantity { ifc_lite_core::slot::IfcElementQuantity::QUANTITIES.index() } else { ifc_lite_core::slot::IfcPropertySet::HAS_PROPERTIES.index() };
-    let (mut first_id, mut owner_of, mut record_members) = (None, std::collections::HashMap::<String, u32>::new(), HashSet::<String>::new());
+    let (mut first_id, mut owner_of) = (None, std::collections::HashMap::<String, u32>::new());
     for sid in base.attached_set_ids(entity) {
-        if o.tombstones.contains(&sid) || !live_set_name(base, o, sid).is_some_and(|(q, n)| q == quantity && n == set_name) { continue; }
+        let Some((kind, name, members)) = live_rename_set(base, o, sid) else { continue };
+        if kind != quantity || name != set_name { continue; }
         first_id.get_or_insert(sid);
-        let Some(super::jsval::JsVal::Arr(items)) = base.raw_entity(sid).and_then(|(_, a)| a.into_iter().nth(list_slot)) else { continue };
-        for id in items.iter().filter_map(|i| i.as_num().map(|n| n as u32)).filter(|id| !o.tombstones.contains(id)) {
-            let Some(m) = base.raw_entity(id).and_then(|(_, a)| a.first()?.as_str().filter(|s| !s.is_empty()).map(str::to_string)) else { continue };
-            if sid == record { record_members.insert(m.clone()); }
-            owner_of.entry(m).or_insert(sid);
+        for member in members {
+            owner_of.entry(member).or_insert(sid);
         }
     }
-    pending.into_iter().filter(|m| owner_of.get(m).map_or_else(|| record_members.contains(m) || first_id == Some(record), |&own| own == record)).collect()
+    pending.into_iter().filter(|m| owner_of.get(m).copied().or(first_id) == Some(record)).collect()
 }
 
 /// Emit the exact same warning string as TS `formatRenameWarning` when a replayed set rename leaves pending edits.
@@ -334,7 +338,7 @@ fn warn_set_rename(o: &mut Overlay, base: &BaseSets<'_, '_>, record: u32, warnin
     if o.tombstones.contains(&record) || (o.prop_keys.is_empty() && o.quant_keys.is_empty() && o.new_psets.is_empty() && o.new_qsets.is_empty() && o.deleted_psets.is_empty() && o.deleted_qsets.is_empty()) {
         edit(o); return;
     }
-    let Some((quantity, before)) = live_set_name(base, o, record) else { edit(o); return; };
+    let Some((quantity, before, _)) = live_rename_set(base, o, record) else { edit(o); return; };
     let mut entities: Vec<u32> = o.prop_keys.keys().chain(o.quant_keys.keys()).chain(o.new_psets.keys()).chain(o.new_qsets.keys()).copied()
         .chain(o.deleted_psets.iter().chain(&o.deleted_qsets).map(|(e, _)| *e)).collect();
     entities.sort_unstable();
@@ -342,7 +346,7 @@ fn warn_set_rename(o: &mut Overlay, base: &BaseSets<'_, '_>, record: u32, warnin
     let owners: Vec<(u32, Vec<String>)> = entities.into_iter().filter(|&e| base.attached_set_ids(e).contains(&record))
         .map(|e| { let p = pending_members_for_set(o, e, quantity, &before); (e, filter_claimed(base, o, e, quantity, &before, record, p)) }).collect();
     edit(o);
-    let Some((_, after)) = (!owners.is_empty()).then(|| live_set_name(base, o, record)).flatten() else { return };
+    let Some((_, after, _)) = (!owners.is_empty()).then(|| live_rename_set(base, o, record)).flatten() else { return };
     if after == before { return; }
     let target = if after.is_empty() { "\"\"".to_string() } else { format!("\"{after}\"") };
     let deleted = if quantity { &o.deleted_qsets } else { &o.deleted_psets };

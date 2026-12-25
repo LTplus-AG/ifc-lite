@@ -123,21 +123,26 @@ export function useCesiumPlacementController({
 
   const handleApply = useCallback(() => {
     if (!canEdit || !dirty || !canMutate(useViewerStore.getState(), modelId)) return;
+    // Preserve prior origin on unchanged draft fields so a horizontal-only nudge does not confirm an unstated 0 height (#15192).
+    const movedE = Math.abs(deltaE) > 1e-6;
+    const movedN = Math.abs(deltaN) > 1e-6;
+    const movedH = Math.abs(deltaH) > 1e-6;
+    const turned = Math.abs(deltaAngle) > 1e-6;
     setGeorefFields(modelId, 'mapConversion', [
-      { field: 'eastings', value: activeDraft.eastings, oldValue: baseMapConversion.eastings },
-      { field: 'northings', value: activeDraft.northings, oldValue: baseMapConversion.northings },
-      { field: 'orthogonalHeight', value: activeDraft.orthogonalHeight, oldValue: baseMapConversion.orthogonalHeight },
+      { field: 'eastings', value: activeDraft.eastings, oldValue: baseMapConversion.eastings, explicit: movedE },
+      { field: 'northings', value: activeDraft.northings, oldValue: baseMapConversion.northings, explicit: movedN },
+      { field: 'orthogonalHeight', value: activeDraft.orthogonalHeight, oldValue: baseMapConversion.orthogonalHeight, explicit: movedH },
       // MapConversion's cos/sin pair is optional in the IFC schema. A value the file does not state is recorded as
       // missing, so that undo removes it and leaves no axis value behind that the file does not state (#14814).
       // Written only when the model was turned: a move alone states no rotation the file does not (#14849).
-      ...(Math.abs(deltaAngle) > 1e-6 ? [
-        { field: 'xAxisAbscissa', value: activeDraft.xAxisAbscissa, oldValue: baseMapConversion.xAxisAbscissa },
-        { field: 'xAxisOrdinate', value: activeDraft.xAxisOrdinate, oldValue: baseMapConversion.xAxisOrdinate },
+      ...(turned ? [
+        { field: 'xAxisAbscissa', value: activeDraft.xAxisAbscissa, oldValue: baseMapConversion.xAxisAbscissa, explicit: true },
+        { field: 'xAxisOrdinate', value: activeDraft.xAxisOrdinate, oldValue: baseMapConversion.xAxisOrdinate, explicit: true },
       ] : []),
     ]);
     resetDraft();
     toast.success(t('cesiumGeo.placement.toastApplied'));
-  }, [activeDraft, baseMapConversion, canEdit, deltaAngle, dirty, modelId, resetDraft, setGeorefFields, t]);
+  }, [activeDraft, baseMapConversion, canEdit, deltaAngle, deltaE, deltaH, deltaN, dirty, modelId, resetDraft, setGeorefFields, t]);
 
   const nudge = useCallback((eastDelta: number, northDelta: number) => {
     updateDraft({

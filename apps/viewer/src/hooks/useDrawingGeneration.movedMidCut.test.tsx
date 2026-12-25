@@ -18,7 +18,7 @@ import { act } from 'react';
 import { contiguousSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 import type { Drawing2D } from '@ifc-lite/drawing-2d';
 import type { GeometryResult } from '@ifc-lite/geometry';
-import { cleanup, render } from '@/test/render.js';
+import { cleanup, render, waitFor } from '@/test/render.js';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { __setOverlayWorkerFactoryForTest } from '@/lib/overlay-parse';
 import { createEmptyFlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
@@ -94,7 +94,7 @@ function places(drawing: Drawing2D | null) {
 const AT_START = { wall: [0, 2], annotation: 10 };
 const MOVED = { wall: [25, 27], annotation: 35 };
 
-beforeEach(() => {
+beforeEach(async () => {
   const geometry = wallGeometry();
   const flat = annotationLine();
   previousWorker = __setOverlayWorkerFactoryForTest(() => {
@@ -114,11 +114,14 @@ beforeEach(() => {
     useViewerStore.setState({
       models: new Map([['b', model]]), activeModelId: 'b', ifcDataStore: null, geometryResult: null, loading: false, activeTool: 'select',
       sectionPlane: { ...initialState.sectionPlane, axis: 'down', position: 50, flipped: false, custom: undefined },
-      drawing2DDisplayOptions: { ...initialState.drawing2DDisplayOptions, useSymbolicRepresentations: true, showConstructionProjection: false, show3DOverlay: false },
+      drawing2DDisplayOptions: { ...initialState.drawing2DDisplayOptions, useSymbolicRepresentations: true },
     });
     useViewerStore.getState().clearDrawing2D();
   });
   render(<DrawingRuntimeHost mergedGeometry={geometry} />);
+  // The host gives a model that becomes active its own display options, here the defaults, as soon as its lazy part has loaded.
+  await waitFor(() => !useViewerStore.getState().drawing2DDisplayOptions.useSymbolicRepresentations, 'the display options of the model');
+  act(() => useViewerStore.getState().updateDrawing2DDisplayOptions({ useSymbolicRepresentations: true, showConstructionProjection: false, show3DOverlay: false }));
   // act holds renders back until it ends, and a cut that starts again needs the render the move causes.
   actEnvironment.IS_REACT_ACT_ENVIRONMENT = false;
 });

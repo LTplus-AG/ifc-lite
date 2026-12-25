@@ -3,13 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import { appearanceSourceTriangle } from './appearance-uvs.js';
 import { reportableItemId } from './pick-resolve.js';
-import {
-  TRIANGLE_BVH_THRESHOLD,
-  buildIntersection,
-  intersectTriangleScalar,
-  type RaycastTriangleIndex,
-} from './raycast-triangle-bvh.js';
 
 export interface Ray {
   origin: { x: number; y: number; z: number };
@@ -38,119 +33,42 @@ export interface Intersection {
   barycentricCoord: { u: number; v: number; w: number };
 }
 
-const EPSILON = 0.0000001;
-
-/**
- * Package-internal mesh raycast supporting an optional revision-scoped triangle
- * index (`RaycastEngine`). Standalone `Raycaster` instances pass `undefined`
- * so external in-place mesh edits can never observe cached geometry.
- */
-export function raycastMeshes(
-  ray: Ray,
-  meshes: MeshData[],
-  accept?: (intersection: Intersection, mesh: MeshData) => boolean,
-  triangleIndex?: RaycastTriangleIndex,
-): Intersection | null {
-  let closestIntersection: Intersection | null = null;
-  let closestDistance = Infinity;
-
-  for (let meshIndex = 0; meshIndex < meshes.length; meshIndex++) {
-    const mesh = meshes[meshIndex];
-    const intersection = raycastSingleMesh(ray, mesh, meshIndex, EPSILON, accept, triangleIndex);
-    if (intersection && intersection.distance < closestDistance) {
-      closestDistance = intersection.distance;
-      closestIntersection = intersection;
-    }
-  }
-
-  return closestIntersection;
-}
-
-function raycastSingleMesh(
-  ray: Ray,
+function buildIntersection(
+  t: number, u: number, v: number,
+  px: number, py: number, pz: number,
+  nx: number, ny: number, nz: number,
   mesh: MeshData,
   meshIndex: number,
-  epsilon: number,
-  accept?: (intersection: Intersection, mesh: MeshData) => boolean,
-  triangleIndex?: RaycastTriangleIndex,
-): Intersection | null {
-  const positions = mesh.positions;
-  const indices = mesh.indices;
-
-  if (!indices || indices.length === 0 || !positions || positions.length === 0) {
-    return null;
-  }
-
-  // Positions are in the element's local frame (world = origin + position).
-  const o = mesh.origin;
-  const localRay: Ray = o
-    ? {
-        origin: { x: ray.origin.x - o[0], y: ray.origin.y - o[1], z: ray.origin.z - o[2] },
-        direction: ray.direction,
-      }
-    : ray;
-
-  if (indices.length % 3 !== 0) {
-    console.warn(`Invalid index count for mesh ${mesh.expressId}: ${indices.length}`);
-    return null;
-  }
-
-  const ox = localRay.origin.x, oy = localRay.origin.y, oz = localRay.origin.z;
-  const dx = localRay.direction.x, dy = localRay.direction.y, dz = localRay.direction.z;
-  if (
-    !Number.isFinite(ox) || !Number.isFinite(oy) || !Number.isFinite(oz) ||
-    !Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dz)
-  ) {
-    return null;
-  }
-
-  if (triangleIndex && indices.length / 3 >= TRIANGLE_BVH_THRESHOLD) {
-    const indexed = triangleIndex.raycastMesh(localRay, mesh, meshIndex, epsilon, accept);
-    if (indexed !== undefined) return indexed;
-  }
-
-  let closestIntersection: Intersection | null = null;
-  let closestDistance = Infinity;
-  const maxIndex = positions.length / 3 - 1;
-  const geometryItemId = reportableItemId(mesh, mesh.expressId);
-
-  for (let i = 0; i < indices.length; i += 3) {
-    const idx0 = indices[i];
-    const idx1 = indices[i + 1];
-    const idx2 = indices[i + 2];
-
-    if (!(idx0 >= 0 && idx0 <= maxIndex && idx1 >= 0 && idx1 <= maxIndex && idx2 >= 0 && idx2 <= maxIndex)) {
-      continue;
-    }
-
-    const i0 = idx0 * 3, i1 = idx1 * 3, i2 = idx2 * 3;
-    if (
-      !Number.isFinite(positions[i0]) || !Number.isFinite(positions[i0 + 1]) || !Number.isFinite(positions[i0 + 2]) ||
-      !Number.isFinite(positions[i1]) || !Number.isFinite(positions[i1 + 1]) || !Number.isFinite(positions[i1 + 2]) ||
-      !Number.isFinite(positions[i2]) || !Number.isFinite(positions[i2 + 1]) || !Number.isFinite(positions[i2 + 2])
-    ) {
-      continue;
-    }
-
-    const triIdx = i / 3;
-    const hit = intersectTriangleScalar(
-      ox, oy, oz, dx, dy, dz,
-      positions, idx0, idx1, idx2,
-      epsilon, closestDistance, triIdx, -1,
-    );
-    if (hit) {
-      const exact = buildIntersection(hit, mesh, meshIndex, triIdx, o, geometryItemId);
-      if (!accept || accept(exact, mesh)) {
-        closestDistance = exact.distance;
-        closestIntersection = exact;
-      }
-    }
-  }
-
-  return closestIntersection;
+  triangleIndex: number,
+  origin: readonly [number, number, number] | undefined,
+  geometryItemId: number | undefined,
+): Intersection {
+  const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+  const worldPoint: Vec3 = origin
+    ? { x: px + origin[0], y: py + origin[1], z: pz + origin[2] }
+    : { x: px, y: py, z: pz };
+  const sourceTriangleIndex = geometryItemId === undefined ? undefined : appearanceSourceTriangle(mesh, triangleIndex);
+  return {
+    point: worldPoint,
+    normal: {
+      x: len === 0 ? 0 : nx / len,
+      y: len === 0 ? 0 : ny / len,
+      z: len === 0 ? 1 : nz / len,
+    },
+    distance: t,
+    meshIndex,
+    triangleIndex,
+    expressId: mesh.expressId,
+    modelIndex: mesh.modelIndex ?? 0,
+    ...(geometryItemId === undefined ? {} : { geometryItemId }),
+    ...(sourceTriangleIndex === undefined ? {} : { sourceTriangleIndex }),
+    barycentricCoord: { u, v, w: 1.0 - u - v },
+  };
 }
 
 export class Raycaster {
+  private epsilon = 0.0000001;
+
   /**
    * Cast a ray through all meshes and return the closest intersection
    */
@@ -159,7 +77,133 @@ export class Raycaster {
     meshes: MeshData[],
     accept?: (intersection: Intersection, mesh: MeshData) => boolean,
   ): Intersection | null {
-    return raycastMeshes(ray, meshes, accept);
+    let closestIntersection: Intersection | null = null;
+    let closestDistance = Infinity;
+
+    for (let meshIndex = 0; meshIndex < meshes.length; meshIndex++) {
+      const mesh = meshes[meshIndex];
+      const intersection = this.raycastMesh(ray, mesh, meshIndex, accept);
+
+      if (intersection && intersection.distance < closestDistance) {
+        closestDistance = intersection.distance;
+        closestIntersection = intersection;
+      }
+    }
+
+    return closestIntersection;
+  }
+
+  /**
+   * Cast ray through a single mesh using allocation-free scalar Möller–Trumbore
+   * in the original floating-point evaluation order.
+   */
+  private raycastMesh(
+    ray: Ray,
+    mesh: MeshData,
+    meshIndex: number,
+    accept?: (intersection: Intersection, mesh: MeshData) => boolean,
+  ): Intersection | null {
+    const positions = mesh.positions;
+    const indices = mesh.indices;
+
+    if (!indices || indices.length === 0 || !positions || positions.length === 0) {
+      return null;
+    }
+
+    // Positions are in the element's local frame (world = origin + position).
+    // Shift the ray ONCE into that local frame; distance t and normal are unaffected.
+    const o = mesh.origin;
+    const ox = o ? ray.origin.x - o[0] : ray.origin.x;
+    const oy = o ? ray.origin.y - o[1] : ray.origin.y;
+    const oz = o ? ray.origin.z - o[2] : ray.origin.z;
+    const dx = ray.direction.x, dy = ray.direction.y, dz = ray.direction.z;
+
+    if (indices.length % 3 !== 0) {
+      console.warn(`Invalid index count for mesh ${mesh.expressId}: ${indices.length}`);
+      return null;
+    }
+
+    if (
+      !Number.isFinite(ox) || !Number.isFinite(oy) || !Number.isFinite(oz) ||
+      !Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dz)
+    ) {
+      return null;
+    }
+
+    let closestIntersection: Intersection | null = null;
+    let closestDistance = Infinity;
+    const epsilon = this.epsilon;
+    const maxIndex = positions.length / 3 - 1;
+    let geometryItemId: number | undefined;
+    let resolvedItemId = false;
+
+    for (let i = 0; i < indices.length; i += 3) {
+      const idx0 = indices[i];
+      const idx1 = indices[i + 1];
+      const idx2 = indices[i + 2];
+
+      if (!(idx0 >= 0 && idx0 <= maxIndex && idx1 >= 0 && idx1 <= maxIndex && idx2 >= 0 && idx2 <= maxIndex)) {
+        continue;
+      }
+
+      const i0 = idx0 * 3, i1 = idx1 * 3, i2 = idx2 * 3;
+      const v0x = positions[i0], v0y = positions[i0 + 1], v0z = positions[i0 + 2];
+      const v1x = positions[i1], v1y = positions[i1 + 1], v1z = positions[i1 + 2];
+      const v2x = positions[i2], v2y = positions[i2 + 1], v2z = positions[i2 + 2];
+
+      const e1x = v1x - v0x, e1y = v1y - v0y, e1z = v1z - v0z;
+      const e2x = v2x - v0x, e2y = v2y - v0y, e2z = v2z - v0z;
+
+      const hx = dy * e2z - dz * e2y;
+      const hy = dz * e2x - dx * e2z;
+      const hz = dx * e2y - dy * e2x;
+      const det = e1x * hx + e1y * hy + e1z * hz;
+      if (Math.abs(det) < epsilon) continue;
+
+      const invDet = 1.0 / det;
+      const sx = ox - v0x, sy = oy - v0y, sz = oz - v0z;
+      const u = invDet * (sx * hx + sy * hy + sz * hz);
+      if (u < 0.0 || u > 1.0) continue;
+
+      const qx = sy * e1z - sz * e1y;
+      const qy = sz * e1x - sx * e1z;
+      const qz = sx * e1y - sy * e1x;
+      const v = invDet * (dx * qx + dy * qy + dz * qz);
+      if (v < 0.0 || u + v > 1.0) continue;
+
+      const t = invDet * (e2x * qx + e2y * qy + e2z * qz);
+      if (t < epsilon || !(t < closestDistance)) continue;
+
+      // Reject triangles with any non-finite vertex coordinate (NaN already fails t < closestDistance;
+      // this post-check also catches any ±Infinity vertex without taxing missed triangles).
+      if (
+        !Number.isFinite(v0x) || !Number.isFinite(v0y) || !Number.isFinite(v0z) ||
+        !Number.isFinite(v1x) || !Number.isFinite(v1y) || !Number.isFinite(v1z) ||
+        !Number.isFinite(v2x) || !Number.isFinite(v2y) || !Number.isFinite(v2z)
+      ) {
+        continue;
+      }
+
+      if (!resolvedItemId) {
+        geometryItemId = reportableItemId(mesh, mesh.expressId);
+        resolvedItemId = true;
+      }
+
+      const exact = buildIntersection(
+        t, u, v,
+        ox + dx * t, oy + dy * t, oz + dz * t,
+        e1y * e2z - e1z * e2y,
+        e1z * e2x - e1x * e2z,
+        e1x * e2y - e1y * e2x,
+        mesh, meshIndex, i / 3, o, geometryItemId,
+      );
+      if (!accept || accept(exact, mesh)) {
+        closestDistance = exact.distance;
+        closestIntersection = exact;
+      }
+    }
+
+    return closestIntersection;
   }
 
   /**

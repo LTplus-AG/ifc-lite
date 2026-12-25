@@ -8,38 +8,43 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
-## Raycast spatial indexes for instanced parts and large meshes (Refs #15259)
+## Raycast spatial index for instanced parts and scalar triangle scan (Refs #15259)
 
-**Shipped: flat typed-array BVHs (reusing `bvh.ts`) for GPU-instanced occurrences and dense meshes, built on the second use.**
+**Shipped: flat typed-array BVH (reusing `bvh.ts`) for GPU-instanced occurrences plus allocation-free scalar Möller–Trumbore in `Raycaster`.**
 `RaycastInstancedIndex` indexes instanced entity world AABBs above the BVH
 threshold using `bvh.ts`'s outward-rounded `Float32Array` median-split tree,
 keyed on both `getPickGeometryRevision()` and `getInstancedEntityRevision()`,
-method identity, and count (plain scalar scan below threshold or without
-revisions), sorting hit ordinals back into scan order before materializing
-pieces so equal-distance tie-breaking matches the linear scan. `Raycaster`
-switches to a stateless zero-allocation scalar Möller–Trumbore scan for all
-public callers; `RaycastEngine` attaches a revision-scoped `RaycastTriangleIndex`
-that builds a per-mesh triangle BVH (also reusing `bvh.ts`, discarding
-per-triangle AABBs after build) above the triangle threshold when
-`getPickGeometryRevision()` is defined. Both indexes build on the **second**
-ray at the same revision (per `MeshData` object for triangles), so streaming
-loads, drags, and per-ray materialized instanced pieces stay on the scalar scan
-with zero throwaway builds. Output hashes match across real IFC models and
-synthetic edge cases.
+method identity, and count (plain scalar scan below threshold, without
+revisions, or when nearly all boxes are non-finite/invalid). It counts scanned
+parts at an unchanged revision (no clock) and builds the tree only once plain
+scans have paid for the build, so streaming loads, drags, and a single
+`raycastSceneMagnetic` call per revision change never trigger a throwaway build.
+Hit ordinals are sorted back into scan order before materializing pieces so
+equal-distance tie-breaking matches the linear scan. `Raycaster.raycastMesh`
+replaces per-triangle `Vec3` allocations with a stateless scalar
+Möller–Trumbore scan. Output hashes match across real IFC models and synthetic
+edge cases.
 
-Lesson:
+**Rejected: lazy per-mesh triangle BVH inside `Raycaster` / `RaycastEngine`.**
+A per-mesh triangle BVH built on the second ray was tried and dropped: on a
+dense mesh it blocks a single pointer move for a noticeable stall during the
+build, while on real architectural/structural models (where per-ray time is
+dominated by the flat-scene broad phase and most meshes are modest in size) it
+added only a small gain over the allocation-free scalar scan.
 
-- **Build lazy raycast indexes on the second use and keep public `Raycaster` stateless.**
-  Building on the first ray penalises streaming loads, gizmo drags (where the
-  revision moves every frame), and dense instanced templates (whose
-  `getVisibleInstancedMeshDataPieces` returns a fresh `MeshData` per ray).
-  Deferring index construction to the second hit at an unchanged revision keeps
-  single-use paths faster than a linear scan with object allocations, while
-  scoping triangle caching strictly to `RaycastEngine`'s `pickGeometryRevision`
-  prevents stale hits from external in-place edits without heuristic sampling.
-  Key instanced freshness on both `pickGeometryRevision` (transforms, pass
-  visibility) and `instancedEntityRevision` (suppression), and sort per-ray
-  hits by scan ordinal to preserve equal-distance tie-breaking.
+Lessons:
+
+- **Pay for a lazy index with scanned work before building it.** Counting
+  scanned parts at one revision (no clock) keeps single-ray and single
+  `raycastSceneMagnetic` revision churn strictly faster than `main` while still
+  building automatically once interactive hovering pays off. Any future
+  per-mesh triangle index would likewise need to be paid for by prior triangle
+  scans before blocking a pointer move.
+- **Key instanced freshness on both revision channels and keep tie-break order explicit.**
+  Suppression moves `instancedEntityRevision` without `pickGeometryRevision`,
+  while transforms and pass visibility move `pickGeometryRevision` without
+  `instancedEntityRevision`; sorting the small per-ray hit set by scan ordinal
+  preserves equal-distance winners at negligible cost.
 
 ## Detaching the five-schema attribute registries from core WASM
 

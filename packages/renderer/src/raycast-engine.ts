@@ -11,7 +11,7 @@ import { entityClip } from './section-exclusions.js';
 import { Camera } from './camera.js';
 import { BVH } from './bvh.js';
 import { isEntityVisible } from './entity-visibility.js';
-import { Raycaster, raycastMeshes, type Intersection, type Ray } from './raycaster.js';
+import { Raycaster, type Intersection, type Ray } from './raycaster.js';
 import { SnapDetector, type SnapTarget, type SnapOptions, type EdgeLockInput, type MagneticSnapResult } from './snap-detector.js';
 import { RaycastFlatIndex, type RaycastScene } from './raycast-flat-index.js';
 import type { MeshData } from '@ifc-lite/geometry';
@@ -27,7 +27,6 @@ import type { PointCloudRayProvider } from './raycast-point-cloud-query.js';
 import { releasedEdgeLock } from './snap-magnetic.js';
 import { withPointCloudSnap } from './raycast-point-cloud-snap.js';
 import { RaycastInstancedIndex } from './raycast-instanced-pieces.js';
-import { RaycastTriangleIndex } from './raycast-triangle-bvh.js';
 export type { PointCloudRayProvider } from './raycast-point-cloud-query.js';
 /** Below this many flat pieces a BVH costs more than testing them all. */
 const BVH_THRESHOLD = 100;
@@ -40,7 +39,6 @@ export class RaycastEngine {
     private snapDetector: SnapDetector;
     private flatIndex: RaycastFlatIndex;
     private instancedIndex: RaycastInstancedIndex;
-    private triangleIndex = new RaycastTriangleIndex();
     readonly cornerMarkers = new CornerMarkerChannel();
     private readonly unsubscribeEviction: (() => void) | void;
     private screenCorners = new ScreenCornerIndex();
@@ -88,7 +86,6 @@ export class RaycastEngine {
         if (!unchanged) {
             this.readbackBvh.clear();
             this.readbackBvhPieces = null;
-            this.triangleIndex.clear();
         }
         this.readbackMeshes = next;
         this.readbackCoverage = meshes && at ? { x: at.x, y: at.y, view: this.readbackViewKey() } : null;
@@ -125,7 +122,6 @@ export class RaycastEngine {
 
     /** Flat candidates near the ray, plus ray-culled instanced occurrences. */
     private meshesForRay(options: PickOptions | undefined, ray: Ray, at?: { x: number; y: number }): MeshData[] {
-        this.triangleIndex.syncRevision(this.scene.getPickGeometryRevision?.());
         const allMeshData = this.flatIndex.query(ray, this.visibilityFilter(options));
         const readback = this.readbackForRay(at);
         if (readback.length > BVH_THRESHOLD) {
@@ -184,9 +180,8 @@ export class RaycastEngine {
             }
 
             // Perform raycasting
-            const intersection = raycastMeshes(ray, meshesToTest,
-                hit => !pointClipped(entityClip(clip, hit.expressId), hit.point.x, hit.point.y, hit.point.z),
-                this.triangleIndex);
+            const intersection = this.raycaster.raycast(ray, meshesToTest,
+                hit => !pointClipped(entityClip(clip, hit.expressId), hit.point.x, hit.point.y, hit.point.z));
 
             if (!intersection) {
                 return null;
@@ -264,7 +259,7 @@ export class RaycastEngine {
 
             if (meshesToTest.length > 0) {
                 // Same clip policy as raycastScene: what the section removed cannot be hit (#8659).
-                intersection = raycastMeshes(ray, meshesToTest, unclipped, this.triangleIndex);
+                intersection = this.raycaster.raycast(ray, meshesToTest, unclipped);
 
                 // Use magnetic snap detection
                 magneticResult = this.snapDetector.detectMagneticSnap(
@@ -285,7 +280,7 @@ export class RaycastEngine {
                   snapOccurrences: this.scene.snapOccurrences?.bind(this.scene), getPieces: () => this.piecesForCorners(x, y), snapDetector: this.snapDetector,
                   // Released geometry read back for the cursor ray alone cannot answer another ray: unknown, not a resident-only hit.
                   probe: visibilityProbe(this.camera, viewport, (probeRay, at) => this.readbackCoverage !== null && !this.readbackCovers(at.x, at.y) ? null
-                      : raycastMeshes(probeRay, this.meshesForRay(options, probeRay, at), unclipped, this.triangleIndex)?.distance ?? null) },
+                      : this.raycaster.raycast(probeRay, this.meshesForRay(options, probeRay, at), unclipped)?.distance ?? null) },
                 magneticResult, x, y, ray, viewport, options, clip, intersection);
 
             const source = querySourceCurves(this.sourceSnapCurves, magneticResult.snapTarget,
@@ -332,14 +327,13 @@ export class RaycastEngine {
 
     private invalidateRayIndex(): void {
         this.cornerInventory = null; this.readbackBvh.clear(); this.readbackBvhPieces = null;
-        this.flatIndex.invalidate(); this.instancedIndex.invalidate(); this.triangleIndex.clear();
+        this.flatIndex.invalidate(); this.instancedIndex.invalidate();
     }
 
     /** Diagnostic (#10264): CPU geometry the raycast index and its BVH still reference. */
     visitCpuGeometry(visit: CpuGeometryVisitor): void {
         this.flatIndex.visitCpuGeometry(visit);
         this.instancedIndex.visitCpuGeometry(visit);
-        this.triangleIndex.visitCpuGeometry(visit);
     }
 
     /** True when the flat index is warm; instances can still materialize per ray. */

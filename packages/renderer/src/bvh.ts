@@ -32,7 +32,7 @@ export function f32Ceil(v: number): number {
   return F32[0];
 }
 
-/** Package-internal typed-array BVH storage shared by `BVH`, instanced and triangle indexes. */
+/** Package-internal typed-array BVH storage shared by `BVH` and `RaycastInstancedIndex`. */
 export interface FlatBvhState {
   meshAABBs: Float32Array | null;
   order: Int32Array | null;
@@ -40,7 +40,6 @@ export interface FlatBvhState {
   nodeLinks: Int32Array | null;
   nodeCount: number;
   stack: Int32Array;
-  inUse: boolean;
 }
 
 export function createFlatBvhState(): FlatBvhState {
@@ -51,7 +50,6 @@ export function createFlatBvhState(): FlatBvhState {
     nodeLinks: null,
     nodeCount: 0,
     stack: new Int32Array(64),
-    inUse: false,
   };
 }
 
@@ -65,54 +63,6 @@ export function visitFlatBvhArrays(state: FlatBvhState, visit: (array: ArrayBuff
   for (const array of [state.meshAABBs, state.order, state.nodeBounds, state.nodeLinks]) {
     if (array) visit(array);
   }
-}
-
-/**
- * Scalar slab ray-AABB test returning entry `tmin` on hit or `NaN` on miss.
- * Handles zero and subnormal ray components (#9512), empty/NaN boxes (`!(low <= high)`),
- * rays starting inside/on a face, flat boxes, and 1-ULP reciprocal rounding.
- */
-function slabEntryT(
-  ox: number, oy: number, oz: number,
-  dx: number, dy: number, dz: number,
-  px: boolean, py: boolean, pz: boolean,
-  ix: number, iy: number, iz: number,
-  finX: boolean, finY: boolean, finZ: boolean,
-  lx: number, ly: number, lz: number,
-  hx: number, hy: number, hz: number,
-): number {
-  if (!(lx <= hx && ly <= hy && lz <= hz)) return NaN;
-  let tmin = -Infinity, tmax = Infinity;
-  if (px) { if (ox < lx || ox > hx) return NaN; }
-  else {
-    let t0 = finX ? (lx - ox) * ix : (lx - ox) / dx;
-    let t1 = finX ? (hx - ox) * ix : (hx - ox) / dx;
-    if (t0 > t1) { const s = t0; t0 = t1; t1 = s; }
-    if (t0 > tmin) tmin = t0;
-    if (t1 < tmax) tmax = t1;
-  }
-  if (py) { if (oy < ly || oy > hy) return NaN; }
-  else {
-    let t0 = finY ? (ly - oy) * iy : (ly - oy) / dy;
-    let t1 = finY ? (hy - oy) * iy : (hy - oy) / dy;
-    if (t0 > t1) { const s = t0; t0 = t1; t1 = s; }
-    if (t0 > tmin) tmin = t0;
-    if (t1 < tmax) tmax = t1;
-  }
-  if (pz) { if (oz < lz || oz > hz) return NaN; }
-  else {
-    let t0 = finZ ? (lz - oz) * iz : (lz - oz) / dz;
-    let t1 = finZ ? (hz - oz) * iz : (hz - oz) / dz;
-    if (t0 > t1) { const s = t0; t0 = t1; t1 = s; }
-    if (t0 > tmin) tmin = t0;
-    if (t1 < tmax) tmax = t1;
-  }
-  if (tmax < 0 && !(Number.isFinite(tmax) && tmax >= -1e-12)) return NaN;
-  if (tmin > tmax) {
-    if (!Number.isFinite(tmin) || !Number.isFinite(tmax)) return NaN;
-    if (tmin > tmax + 1e-12 * (1 + Math.abs(tmin) + Math.abs(tmax))) return NaN;
-  }
-  return tmin;
 }
 
 /** Hoare quickselect: partitions order[lo..hi] around `target` by centroid on `axis`. */
@@ -139,17 +89,13 @@ function selectMedian(aabbs: Float32Array, order: Int32Array, lo: number, hi: nu
   }
 }
 
-/**
- * Build a flat median-split BVH in `state` from ready-made `aabbs` (6 floats per item).
- * When `retainAabbs` is false, `state.meshAABBs` is cleared after build to save memory.
- */
+/** Build a flat median-split BVH in `state` from ready-made `aabbs` (6 floats per item). */
 export function buildFlatBvhFromAabbs(
   state: FlatBvhState,
   aabbs: Float32Array,
   count: number,
   order?: Int32Array,
   maxLeaf = MAX_MESHES_PER_LEAF,
-  retainAabbs = true,
 ): void {
   state.nodeCount = 0;
   if (count === 0) {
@@ -158,6 +104,7 @@ export function buildFlatBvhFromAabbs(
   }
   const perm = order ?? new Int32Array(count);
   if (!order) for (let i = 0; i < count; i++) perm[i] = i;
+  // A median split stops at <= maxLeaf, so with count > maxLeaf every leaf holds >= maxLeaf/2 items.
   const capacity = 2 * Math.ceil(count / Math.max(1, maxLeaf >> 1)) + 1;
   let nodeBounds = new Float32Array(capacity * 6);
   let nodeLinks = new Int32Array(capacity * 2);
@@ -207,115 +154,79 @@ export function buildFlatBvhFromAabbs(
   };
 
   buildNode(0, count);
-  state.meshAABBs = retainAabbs ? aabbs : null;
+  state.meshAABBs = aabbs;
   state.order = perm;
   state.nodeBounds = state.nodeCount * 6 < nodeBounds.length ? nodeBounds.slice(0, state.nodeCount * 6) : nodeBounds;
   state.nodeLinks = state.nodeCount * 2 < nodeLinks.length ? nodeLinks.slice(0, state.nodeCount * 2) : nodeLinks;
 }
 
-/** Traverse every leaf whose node AABB the ray crosses. */
-export function queryFlatBvhLeaves(
+/** Push every item ordinal from leaves whose node AABB the ray crosses (exact BVH slab semantics, #9512). */
+export function queryFlatBvh(
   state: FlatBvhState,
   ray: Ray,
-  onLeaf: (order: Int32Array, start: number, end: number) => void,
+  out: number[],
 ): void {
   if (state.nodeCount === 0) return;
   const ox = ray.origin.x, oy = ray.origin.y, oz = ray.origin.z;
   const dx = ray.direction.x, dy = ray.direction.y, dz = ray.direction.z;
+  // A nonzero component can cross a slab even when its reciprocal overflows (#9512).
   const px = dx === 0, py = dy === 0, pz = dz === 0;
-  const ix = px ? 0 : 1 / dx, iy = py ? 0 : 1 / dy, iz = pz ? 0 : 1 / dz;
+  const ix = 1 / dx, iy = 1 / dy, iz = 1 / dz;
   const finX = Number.isFinite(ix), finY = Number.isFinite(iy), finZ = Number.isFinite(iz);
   const bounds = state.nodeBounds!, links = state.nodeLinks!, order = state.order!;
-  const owns = !state.inUse;
-  if (owns) state.inUse = true;
-  let stack = owns ? state.stack : new Int32Array(64);
+  let stack = state.stack;
   let top = 0;
   stack[top++] = 0;
-  try {
-    while (top > 0) {
-      const node = stack[--top], b = node * 6;
-      if (Number.isNaN(slabEntryT(
-        ox, oy, oz, dx, dy, dz, px, py, pz, ix, iy, iz, finX, finY, finZ,
-        bounds[b], bounds[b + 1], bounds[b + 2], bounds[b + 3], bounds[b + 4], bounds[b + 5],
-      ))) continue;
-      const a = links[node * 2], c = links[node * 2 + 1];
-      if (c < 0) {
-        onLeaf(order, a, a - c);
-        continue;
-      }
-      if (top + 2 > stack.length) {
-        const grown = new Int32Array(stack.length * 2);
-        grown.set(stack);
-        stack = grown;
-        if (owns) state.stack = grown;
-      }
-      stack[top++] = c;
-      stack[top++] = a;
+  while (top > 0) {
+    const node = stack[--top], b = node * 6;
+    const lx = bounds[b], hx = bounds[b + 3];
+    if (!(lx <= hx)) continue;
+    let tmin = -Infinity, tmax = Infinity;
+    if (px) { if (ox < lx || ox > hx) continue; }
+    else {
+      let t0 = finX ? (lx - ox) * ix : (lx - ox) / dx;
+      let t1 = finX ? (hx - ox) * ix : (hx - ox) / dx;
+      if (t0 > t1) { const s = t0; t0 = t1; t1 = s; }
+      if (t0 > tmin) tmin = t0;
+      if (t1 < tmax) tmax = t1;
+      if (tmin > tmax) continue;
     }
-  } finally {
-    if (owns) state.inUse = false;
-  }
-}
-
-/** Traverse leaves near-first, pruning subtrees farther than `getLimit()`. */
-export function queryFlatBvhNearFirst(
-  state: FlatBvhState,
-  ray: Ray,
-  getLimit: () => number,
-  onLeaf: (order: Int32Array, start: number, end: number) => void,
-): void {
-  if (state.nodeCount === 0) return;
-  const ox = ray.origin.x, oy = ray.origin.y, oz = ray.origin.z;
-  const dx = ray.direction.x, dy = ray.direction.y, dz = ray.direction.z;
-  const px = dx === 0, py = dy === 0, pz = dz === 0;
-  const ix = px ? 0 : 1 / dx, iy = py ? 0 : 1 / dy, iz = pz ? 0 : 1 / dz;
-  const finX = Number.isFinite(ix), finY = Number.isFinite(iy), finZ = Number.isFinite(iz);
-  const bounds = state.nodeBounds!, links = state.nodeLinks!, order = state.order!;
-  const hitBox = (node: number): number => {
-    const b = node * 6;
-    return slabEntryT(
-      ox, oy, oz, dx, dy, dz, px, py, pz, ix, iy, iz, finX, finY, finZ,
-      bounds[b], bounds[b + 1], bounds[b + 2], bounds[b + 3], bounds[b + 4], bounds[b + 5],
-    );
-  };
-  if (Number.isNaN(hitBox(0))) return;
-
-  const owns = !state.inUse;
-  if (owns) state.inUse = true;
-  let stack = owns ? state.stack : new Int32Array(64);
-  let top = 0;
-  stack[top++] = 0;
-  try {
-    while (top > 0) {
-      const node = stack[--top];
-      const a = links[node * 2], c = links[node * 2 + 1];
-      if (c < 0) {
-        onLeaf(order, a, a - c);
-        continue;
-      }
-      const dLeft = hitBox(a);
-      const dRight = hitBox(c);
-      const best = getLimit();
-      const limit = best < Infinity ? best + 1e-12 * (1 + best) : Infinity;
-      const keepLeft = dLeft <= limit;
-      const keepRight = dRight <= limit;
-      if (keepLeft && keepRight) {
-        if (top + 2 > stack.length) {
-          const grown = new Int32Array(stack.length * 2);
-          grown.set(stack);
-          stack = grown;
-          if (owns) state.stack = grown;
-        }
-        if (dLeft <= dRight) { stack[top++] = c; stack[top++] = a; }
-        else { stack[top++] = a; stack[top++] = c; }
-      } else if (keepLeft) {
-        stack[top++] = a;
-      } else if (keepRight) {
-        stack[top++] = c;
-      }
+    const ly = bounds[b + 1], hy = bounds[b + 4];
+    if (!(ly <= hy)) continue;
+    if (py) { if (oy < ly || oy > hy) continue; }
+    else {
+      let t0 = finY ? (ly - oy) * iy : (ly - oy) / dy;
+      let t1 = finY ? (hy - oy) * iy : (hy - oy) / dy;
+      if (t0 > t1) { const s = t0; t0 = t1; t1 = s; }
+      if (t0 > tmin) tmin = t0;
+      if (t1 < tmax) tmax = t1;
+      if (tmin > tmax) continue;
     }
-  } finally {
-    if (owns) state.inUse = false;
+    const lz = bounds[b + 2], hz = bounds[b + 5];
+    if (!(lz <= hz)) continue;
+    if (pz) { if (oz < lz || oz > hz) continue; }
+    else {
+      let t0 = finZ ? (lz - oz) * iz : (lz - oz) / dz;
+      let t1 = finZ ? (hz - oz) * iz : (hz - oz) / dz;
+      if (t0 > t1) { const s = t0; t0 = t1; t1 = s; }
+      if (t0 > tmin) tmin = t0;
+      if (t1 < tmax) tmax = t1;
+      if (tmin > tmax) continue;
+    }
+    if (tmax < 0) continue; // box entirely behind the ray origin
+
+    const a = links[node * 2], c = links[node * 2 + 1];
+    if (c < 0) {
+      for (let i = a, end = a - c; i < end; i++) out.push(order[i]);
+      continue;
+    }
+    if (top + 2 > stack.length) {
+      const grown = new Int32Array(stack.length * 2);
+      grown.set(stack);
+      stack = state.stack = grown;
+    }
+    stack[top++] = c;
+    stack[top++] = a;
   }
 }
 
@@ -383,9 +294,7 @@ export class BVH {
   getMeshesForRay(ray: Ray, meshes: readonly MeshData[]): number[] {
     if (this.tree.nodeCount === 0) return meshes.map((_, i) => i);
     const result: number[] = [];
-    queryFlatBvhLeaves(this.tree, ray, (order, start, end) => {
-      for (let i = start; i < end; i++) result.push(order[i]);
-    });
+    queryFlatBvh(this.tree, ray, result);
     return result;
   }
 }

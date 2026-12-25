@@ -22,6 +22,7 @@ import { canUseGpuCompute } from './gpu-codec-loader.js';
 import { readEphemeralConsolidateScope, type EphemeralConsolidateScope } from './scene-replay-host.js';
 import {
   buildConsolidationPlans, mergeFragmentBounds, mergeFragmentMetadata, partitionConsolidationWaves,
+  type FragmentEntry,
 } from './scene-ephemeral-plan.js';
 import type { MeshUniformSlot } from './mesh-uniform-arena.js';
 import type { Scene } from './scene.js';
@@ -39,7 +40,7 @@ interface StagedBatch {
   readonly batch: BatchedMesh;
   readonly modelIndex: number;
   readonly first: BatchedMesh;
-  readonly sources: readonly BatchedMesh[];
+  readonly entries: readonly FragmentEntry[];
 }
 
 const ERROR_SCOPES = ['out-of-memory', 'validation', 'internal'] as const;
@@ -70,7 +71,7 @@ export async function consolidateEphemeralFragments(
   setGpuComputeCheck(canUseGpuCompute);
   const scope: EphemeralConsolidateScope | undefined = readEphemeralConsolidateScope(scene);
   const initialLive = new Set(scene.batchedMeshes);
-  const plans = buildConsolidationPlans(scene, device, initialLive, scope?.allowed);
+  const plans = buildConsolidationPlans(scene, device, initialLive, scope?.allowed, waveBudgetBytes);
   if (plans.length === 0) return 0;
 
   // Release GPU codec dictionaries before allocating consolidated targets.
@@ -160,7 +161,7 @@ export async function consolidateEphemeralFragments(
             ? { quantized: { min: [first.quantized.min[0], first.quantized.min[1], first.quantized.min[2]], step: first.quantized.step } }
             : {}),
         };
-        staged.push({ batch, modelIndex: plan.modelIndex, first, sources: plan.entries.map((e) => e.fragment) });
+        staged.push({ batch, modelIndex: plan.modelIndex, first, entries: plan.entries });
       }
       device.queue.submit([encoder.finish()]);
       popAll();
@@ -200,17 +201,29 @@ export async function consolidateEphemeralFragments(
     const replacements = new Map<BatchedMesh, BatchedMesh>();
     const retired = new Set<BatchedMesh>();
     for (const item of staged) {
-      const sourcesLive = item.sources.every((s) => liveAfter.has(s) && (!scope || scope.allowed.has(s)));
-      if (!sourcesLive) {
+      const sources = item.entries.map((e) => e.fragment);
+      const liveOrigin = item.first.origin;
+      const sourcesValid = liveOrigin !== undefined
+        && sources.every((s) => {
+          const o = s.origin;
+          return liveAfter.has(s) && (!scope || scope.allowed.has(s))
+            && o !== undefined && o[0] === liveOrigin[0] && o[1] === liveOrigin[1] && o[2] === liveOrigin[2];
+        });
+      if (!sourcesValid) {
         item.batch.uniformSlot?.release();
         disposeBuffers([item.batch.vertexBuffer, item.batch.indexBuffer], 'stale item');
         continue;
       }
+      // Refresh origin and bounds from live sources in case a model translated while popErrorScope was pending.
+      item.batch.origin = [liveOrigin[0], liveOrigin[1], liveOrigin[2]];
+      const liveBounds = mergeFragmentBounds(item.entries);
+      if (liveBounds) item.batch.bounds = liveBounds;
+      else delete item.batch.bounds;
       item.batch.id = scene.nextBatchId++;
       scene.modelTranslations.registerDrawable(item.batch, item.modelIndex);
       replacements.set(item.first, item.batch);
-      for (const source of item.sources) retired.add(source);
-      scope?.onReplaced(item.sources, item.batch);
+      for (const source of sources) retired.add(source);
+      scope?.onReplaced(sources, item.batch);
       totalConsolidated++;
     }
     if (replacements.size > 0) {

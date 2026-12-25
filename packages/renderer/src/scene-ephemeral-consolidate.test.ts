@@ -592,34 +592,106 @@ describe('Ephemeral streaming replay consolidates fragments into bucket batches 
     }
   });
 
-  it('consolidates large models in bounded-VRAM waves, freeing wave 0 originals before wave 1 allocates', async () => {
-    // 2 buckets x 2 slices, each fragment ~5.2 MiB (170,000 verts x 28 B + 170,000 indices x 4 B = 5.44 MiB).
-    // Each bucket merges to ~10.88 MiB, so 2 buckets = 21.76 MiB > 16 MiB wave budget -> 2 waves!
-    // Without waves, peak would be ~2x = 43.5 MiB; with waves, wave 0 frees its 10.88 MiB originals before wave 1 allocates -> peak ~32.6 MiB!
-    const h = makeHarness();
-    const bigMesh = (id: number, color: [number, number, number, number]): MeshData => {
-      const vc = 170_000;
+  it('refreshes consolidated origin and bounds when a model translates while popErrorScope is pending', async () => {
+    let releaseScope!: () => void;
+    let scopePaused!: () => void;
+    const paused = new Promise<void>((resolve) => { scopePaused = resolve; });
+    const h = makeHarness({
+      onPopErrorScope: (_kind, popIndex) => {
+        if (popIndex !== 1) return Promise.resolve(null);
+        scopePaused();
+        return new Promise<GPUError | null>((resolve) => { releaseScope = () => resolve(null); });
+      },
+    });
+    const slices: MeshData[][] = [
+      [triangleMesh(1, PALETTE[0]!, [0, 0, 0])],
+      [triangleMesh(2, PALETTE[0]!, [4, 0, 0])],
+    ];
+    const replayPromise = replayReleasedGeometry(h.adapter, asBatches(slices));
+    await paused;
+
+    // Move model 0 while consolidation awaits WebGPU error scopes.
+    assert.equal(h.scene.setModelTranslation(0, [10, 20, 30]), true);
+    releaseScope();
+    const result = await replayPromise;
+    assert.equal(result.status, 'complete');
+
+    const batches = h.scene.getBatchedMeshes();
+    assert.equal(batches.length, 1);
+    const merged = batches[0]!;
+    assert.deepEqual(merged.origin, [10, 20, 30], 'consolidated batch must reflect live post-move origin');
+    assert.deepEqual(merged.bounds?.min, [10, 20, 30], 'consolidated batch must reflect live post-move min bounds');
+    assert.deepEqual(merged.bounds?.max, [15, 21, 30], 'consolidated batch must reflect live post-move max bounds');
+
+    // Moving back to [0, 0, 0] proves registerDrawable stored the exact base placement with no baked-in offset error.
+    assert.equal(h.scene.setModelTranslation(0, [0, 0, 0]), true);
+    assert.deepEqual(merged.origin, [0, 0, 0]);
+    assert.deepEqual(merged.bounds?.min, [0, 0, 0]);
+    assert.deepEqual(merged.bounds?.max, [5, 1, 0]);
+  });
+
+  it('enforces the 16 MiB V+I wave budget even within a single colour and leaves oversized singletons unmerged', async () => {
+    const bigMesh = (id: number, vc: number, color: [number, number, number, number]): MeshData => {
       const positions = new Float32Array(vc * 3);
-      positions[3] = 1; positions[7] = 1; // non-degenerate first triangle
+      positions[3] = 1; positions[7] = 1;
       const normals = new Float32Array(vc * 3);
       normals[2] = 1; normals[5] = 1; normals[8] = 1;
       const indices = new Uint32Array(vc);
       indices[1] = 1; indices[2] = 2;
       return { expressId: id, positions, normals, indices, color };
     };
-    const slices: MeshData[][] = [
-      [bigMesh(1, PALETTE[0]!), bigMesh(2, PALETTE[1]!)],
-      [bigMesh(3, PALETTE[0]!), bigMesh(4, PALETTE[1]!)],
+
+    // Case 1: four 170k-vertex slices (5.44 MB each = 21.76 MB total > 16 MiB) of ONE colour.
+    // Must cap each merged plan at <= 16 MiB (first 3 slices = 16.32 MB merged, 4th stays separate -> 2 batches, peak <= final + 16 MiB).
+    const h = makeHarness();
+    const singleColorSlices: MeshData[][] = [
+      [bigMesh(1, 170_000, PALETTE[0]!)],
+      [bigMesh(2, 170_000, PALETTE[0]!)],
+      [bigMesh(3, 170_000, PALETTE[0]!)],
+      [bigMesh(4, 170_000, PALETTE[0]!)],
     ];
-    const result = await replayReleasedGeometry(h.adapter, asBatches(slices));
-    assert.equal(result.status, 'complete');
-    assert.equal(h.scene.getBatchedMeshes().length, 2);
-    assert.equal(h.submits, 2, '2 buckets totalling ~21.8 MiB (> 16 MiB wave budget) must submit in 2 waves');
-    const finalBytes = h.liveGeomBytes;
+    const r1 = await replayReleasedGeometry(h.adapter, asBatches(singleColorSlices));
+    assert.equal(r1.status, 'complete');
+    const batches = h.scene.getBatchedMeshes();
+    assert.equal(batches.length, 2, 'four 5.44 MB slices of one colour must split at 16 MiB (3 merged + 1)');
+    assert.equal(batches.reduce((sum, b) => sum + b.indexCount, 0), 4 * 170_000);
+    for (const b of batches) {
+      const bytes = (b.vertexBuffer as unknown as MockBuffer).size + (b.indexBuffer as unknown as MockBuffer).size;
+      assert.ok(bytes <= 16 * 1024 * 1024, `batch ${b.id} (${bytes} B) must not exceed 16 MiB`);
+    }
     assert.ok(
-      h.peakGeomBytes < finalBytes * 1.75,
-      `wave-by-wave consolidation must keep peak VRAM (${h.peakGeomBytes}) well below 2x total (${finalBytes * 2})`,
+      h.peakGeomBytes <= h.liveGeomBytes + 16 * 1024 * 1024,
+      `peak VRAM (${h.peakGeomBytes}) must stay within final (${h.liveGeomBytes}) + 16 MiB`,
     );
+
+    // Case 2: two 2-slice buckets totalling > 16 MiB submit in 2 bounded waves.
+    const h2 = makeHarness();
+    const twoBucketSlices: MeshData[][] = [
+      [bigMesh(1, 170_000, PALETTE[0]!), bigMesh(2, 170_000, PALETTE[1]!)],
+      [bigMesh(3, 170_000, PALETTE[0]!), bigMesh(4, 170_000, PALETTE[1]!)],
+    ];
+    const r2 = await replayReleasedGeometry(h2.adapter, asBatches(twoBucketSlices));
+    assert.equal(r2.status, 'complete');
+    assert.equal(h2.scene.getBatchedMeshes().length, 2);
+    assert.equal(h2.submits, 2, '2 buckets totalling ~21.8 MiB (> 16 MiB wave budget) must submit in 2 waves');
+    assert.ok(h2.peakGeomBytes <= h2.liveGeomBytes + 16 * 1024 * 1024);
+
+    // Case 3: an oversized singleton fragment (> 16 MiB, four 170k-vertex meshes in one slice = 21.76 MB)
+    // stays unmerged alongside another fragment of the same colour.
+    const h3 = makeHarness();
+    const oversizedSlices: MeshData[][] = [
+      [
+        bigMesh(1, 170_000, PALETTE[0]!),
+        bigMesh(2, 170_000, PALETTE[0]!),
+        bigMesh(3, 170_000, PALETTE[0]!),
+        bigMesh(4, 170_000, PALETTE[0]!),
+      ],
+      [triangleMesh(5, PALETTE[0]!, [2, 0, 0])],
+    ];
+    const r3 = await replayReleasedGeometry(h3.adapter, asBatches(oversizedSlices));
+    assert.equal(r3.status, 'complete');
+    assert.equal(h3.scene.getBatchedMeshes().length, 2);
+    assert.equal(h3.submits, 0, 'oversized singleton must stay unmerged without GPU copy');
   });
 
   it('gates extra COPY_SRC/STORAGE buffer flags strictly to consolidatable replays', async () => {

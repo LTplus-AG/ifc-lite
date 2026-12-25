@@ -30,12 +30,16 @@ export function finishEphemeralStreamingInScene(scene: SceneBatchLayer, bridge: 
   bridge.setStreamingFragmentIndexBudget(scene, Number.POSITIVE_INFINITY);
   scene.modelTranslations.forgetPlacements(); // before the early return: a rolled-back pass placed meshes too
   if (scene.streamingFragments.length === 0) {
-    // Prune empty bucket shells created by a rolled-back ephemeral pass without touching retained buckets.
+    // Prune empty bucket shells created by a rolled-back ephemeral pass in one linear pass without touching retained buckets.
+    const removed = new Set<string>();
     for (const [key, bucket] of scene.buckets) {
       if (bucket.meshData.length === 0 && bucket.batchedMesh === null) {
         scene.buckets.delete(key);
-        for (const [base, active] of scene.activeBucketKey) if (active === key) scene.activeBucketKey.delete(base);
+        removed.add(key);
       }
+    }
+    if (removed.size > 0) {
+      for (const [base, active] of scene.activeBucketKey) if (removed.has(active)) scene.activeBucketKey.delete(base);
     }
     scene.ephemeralStreamingMode = false;
     scene.ephemeralConsolidate = false;

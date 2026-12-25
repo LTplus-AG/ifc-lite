@@ -90,12 +90,13 @@ const canCopyIndexSource = (fragment: BatchedMesh): boolean =>
   typeof fragment.indexBuffer.usage === 'number'
   && (fragment.indexBuffer.usage & GPUBufferUsage.COPY_SRC) !== 0;
 
-/** Group eligible ephemeral fragments into GPU-assemblable consolidation plans. */
+/** Group eligible ephemeral fragments into GPU-assemblable consolidation plans bounded by `maxPlanBytes`. */
 export function buildConsolidationPlans(
   scene: EphemeralPlanScene,
   device: GPUDevice,
   liveBatches: ReadonlySet<BatchedMesh>,
   allowed: ReadonlySet<BatchedMesh> | undefined,
+  maxPlanBytes: number = Number.POSITIVE_INFINITY,
 ): ConsolidationPlan[] {
   const seen = new Set<BatchedMesh>();
   const groups = new Map<string, FragmentEntry[]>();
@@ -164,18 +165,25 @@ export function buildConsolidationPlans(
     };
 
     for (const entry of list) {
+      const entryTotalBytes = entry.vertexBytes + entry.indexCount * 4;
       const mergedSpan = chunk.length > 0 ? combineEntitySpans(chunkSpan, entry.span) : entry.span;
       const fitsExisting = chunk.length > 0
         && mergedSpan !== null
         && vBytes + entry.vertexBytes <= maxBufferSize
         && (iCount + entry.indexCount) * 4 <= maxIndexBytes
+        && (vBytes + entry.vertexBytes) + (iCount + entry.indexCount) * 4 <= maxPlanBytes
         && vCount + entry.vertexCount <= 0xffffffff
         && chunk.length <= maxRebaseRuns
         && canRebaseSource(entry.fragment, maxStorage);
 
       if (!fitsExisting) {
         flush();
-        if (!canCopyIndexSource(entry.fragment) || entry.vertexBytes > maxBufferSize || entry.indexCount * 4 > maxIndexBytes) {
+        if (
+          !canCopyIndexSource(entry.fragment)
+          || entry.vertexBytes > maxBufferSize
+          || entry.indexCount * 4 > maxIndexBytes
+          || entryTotalBytes > maxPlanBytes
+        ) {
           continue;
         }
       }

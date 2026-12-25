@@ -362,10 +362,14 @@ describe('caught chunk load failures report once and use outdated-file recovery 
     // Suppress React's expected error-boundary console noise during the test.
     t.mock.method(console, 'error', () => {});
 
-    const tool = lazyToolComponent(
-      () => Promise.reject(new TypeError('Importing a module script failed.')),
-      'SectionToolbar',
-    );
+    let attempts = 0;
+    const UnexpectedRetry: ComponentType = () => <div data-testid="unexpected-retry" />;
+    const tool = lazyToolComponent(() => {
+      attempts += 1;
+      if (attempts === 1) return Promise.reject(new TypeError('Importing a module script failed.'));
+      // Return a sentinel on any unexpected second attempt so an unfixed boundary retry loop fails immediately instead of hanging.
+      return Promise.resolve(UnexpectedRetry);
+    }, 'SectionToolbar');
 
     const ui = render(
       <ChunkErrorBoundary label="Site panel">
@@ -376,6 +380,8 @@ describe('caught chunk load failures report once and use outdated-file recovery 
     );
     await settle();
 
+    assert.equal(attempts, 1, 'must not loop inside ChunkErrorBoundary');
+    assert.equal(ui.querySelector('[data-testid="unexpected-retry"]'), null, 'must not render sentinel retry');
     assert.ok(ui.querySelector('[role="alert"]'), 'ChunkErrorBoundary renders its fallback');
     assert.equal(captured.length, 1, 'reported once');
     assert.equal(captured[0].props?.context, 'lazy_chunk_boundary');

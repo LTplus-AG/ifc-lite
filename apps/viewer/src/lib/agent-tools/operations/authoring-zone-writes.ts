@@ -76,8 +76,9 @@ export const zoneWriteOperations = [
     ]);
     assertToolActive(c);
     try {
-      await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
+      await awaitZoneSceneReady(recomputeZoneAssignmentsNow, c.signal);
     } catch (err) {
+      assertToolActive(c);
       if (err instanceof ModelShapesChangedError) throw stale(err.message);
       if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
       throw err;
@@ -92,8 +93,9 @@ export const zoneWriteOperations = [
       const beforeRev = zoneSetRevision(initialSet);
       const beforeAssignSig = zoneAssignmentSignature(before.zoneAssignments, initialSet.id);
       try {
-        await ensureZoneApportionmentAsync(initialSet);
+        await ensureZoneApportionmentAsync(initialSet, c.signal);
       } catch (err) {
+        assertToolActive(c);
         if (err instanceof ModelShapesChangedError) throw stale(err.message);
         if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
         throw err;
@@ -133,8 +135,9 @@ export const zoneWriteOperations = [
       const liveSet = findZoneSet(candidate.setId);
       if (!liveSet) throw stale(WRITEBACK_STALE);
       try {
-        await ensureZoneApportionmentAsync(liveSet);
+        await ensureZoneApportionmentAsync(liveSet, c.signal);
       } catch (err) {
+        assertToolActive(c);
         if (err instanceof ModelShapesChangedError) throw stale(err.message);
         if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
         throw err;
@@ -159,8 +162,9 @@ export const zoneWriteOperations = [
       import('@/hooks/useZoneGeometrySplit'), import('@/lib/zones/zone-stored-meshes'), import('@/hooks/useZoneAssignmentSync'),
     ]); assertToolActive(c);
     try {
-      await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
+      await awaitZoneSceneReady(recomputeZoneAssignmentsNow, c.signal);
     } catch (err) {
+      assertToolActive(c);
       if (err instanceof ModelShapesChangedError) throw stale(err.message);
       if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
       throw err;
@@ -170,12 +174,13 @@ export const zoneWriteOperations = [
     const { current, release } = captureZoneExportInputs(set);
     try {
       let captured: { bytes: Uint8Array; filename: string } | undefined;
-      const result = await exportZoneGeometry(set, index, { emit: (bytes, filename) => { captured = { bytes, filename }; } });
+      const result = await exportZoneGeometry(set, index, { emit: (bytes, filename) => { captured = { bytes, filename }; }, signal: c.signal });
       assertToolActive(c);
       if (!current()) throw stale('Geometry or zones changed during native export. Discarded result.');
       if (!result.ok || !captured) return out({ result, artifact: null });
       const artifact = await c.artifacts.create({ filename: captured.filename, mimeType: 'model/gltf-binary', data: captured.bytes }); return out({ result, artifact });
     } catch (err) {
+      assertToolActive(c);
       if (err instanceof ModelShapesChangedError) throw stale(err.message);
       if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
       throw err;

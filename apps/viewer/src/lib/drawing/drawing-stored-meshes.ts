@@ -13,6 +13,7 @@ import {
   assertBoundInPlace,
   assertModelShapesComplete,
   bindStoredModels,
+  liveFlatMeshesForCpu,
   mergeStoredFlatMeshes,
   readStoredModels,
   type StoredBinding,
@@ -48,31 +49,36 @@ function stampAndPlace(mesh: MeshData, modelIndex: number, translation: ReturnTy
 export async function readDrawingStoredMeshes(
   residentMeshes: readonly MeshData[],
   isCurrent: () => boolean,
+  signal?: AbortSignal,
 ): Promise<DrawingStoredMeshes | null> {
-  await awaitStoredSceneRead();
-  if (!isCurrent()) return null;
+  await awaitStoredSceneRead(signal);
+  if (!isCurrent() || signal?.aborted) return null;
   const initial = useViewerStore.getState();
   const visibleIds = [...initial.models].filter(([, model]) => model.visible !== false).map(([id]) => id);
   const bound = bindStoredModels(visibleIds);
   if (!bound) return null;
 
-  const stored = await readStoredModels(bound);
-  if (!isCurrent()) return null;
+  const stored = await readStoredModels(bound, () => !isCurrent() || Boolean(signal?.aborted));
+  if (!isCurrent() || signal?.aborted) return null;
   assertBoundInPlace(bound);
 
   const state = useViewerStore.getState();
   const indices = modelIndices(state.models);
+  // Partition any resident colour-merged meshes once before the loop so every
+  // element in `residentPartitioned` is single-owner and `mergeStoredFlatMeshes`
+  // appends it 1:1 after this model's stored meshes.
+  const residentPartitioned = liveFlatMeshesForCpu(state, residentMeshes);
   const storedPlaced: MeshData[] = [];
   for (const [modelId, read] of stored.flat) {
-    const merged = mergeStoredFlatMeshes(state, modelId, read, residentMeshes);
-    const storedCount = merged.length - residentMeshes.length;
+    const merged = mergeStoredFlatMeshes(state, modelId, read, residentPartitioned);
+    const storedCount = merged.length - residentPartitioned.length;
     const modelIndex = indices.get(modelId) ?? 0;
     const translation = displayedTranslation(state.modelPlacement, modelId);
     for (let i = 0; i < storedCount; i++) {
       storedPlaced.push(stampAndPlace(merged[i], modelIndex, translation));
     }
   }
-  const meshes = [...storedPlaced, ...residentMeshes];
+  const meshes = [...storedPlaced, ...residentPartitioned];
   const loaded: DrawingStoredMeshes = { bound, stored, meshes };
   verifyDrawingStoredMeshes(loaded);
   return loaded;

@@ -1248,4 +1248,82 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
       cleanup();
     }
   });
+
+  it('zones.apportion honors AbortSignal cancellation during storedSceneRead without waiting for read completion', async () => {
+    const apportionOp = zoneOperations.find((op) => op.id === 'zones.apportion');
+    assert.ok(apportionOp);
+    await firstOpening([]);
+    await reopen();
+    const reopenedModel = useViewerStore.getState().models.get(MODEL)!;
+    useViewerStore.setState({
+      models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+      ifcDataStore: null,
+      geometryResult: null,
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    const controller = new AbortController();
+    const ctx: OperationExecutionContext = {
+      host: {} as OperationExecutionContext['host'],
+      signal: controller.signal,
+      model: { id: MODEL, name: MODEL, expressIdOffset: 0, maxExpressId: 7 } as unknown as OperationExecutionContext['model'],
+      commit: (fn) => fn(),
+      commitAsync: async (fn) => fn(),
+      artifacts: { create: async () => ({ artifact_id: 'a', filename: 'a', mime_type: 'application/octet-stream', bytes: 0 }) } as unknown as OperationExecutionContext['artifacts'],
+      ownGeometry: async (work) => work(),
+      retain: () => {},
+    };
+    const endRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+    let pending: Promise<unknown> | null = null;
+    try {
+      let settled = false;
+      pending = Promise.resolve(apportionOp.execute({ set_id: ZONE_SET.id }, ctx))
+        .finally(() => { settled = true; });
+      // Wait for dynamic imports to settle so execution is genuinely paused in awaitZoneSceneReady.
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      assert.equal(settled, false, 'zones.apportion is suspended waiting on storedSceneRead');
+      controller.abort();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const outcome = await Promise.race([
+        pending.then(
+          (value) => ({ status: 'resolved' as const, value }),
+          (reason: unknown) => ({ status: 'rejected' as const, reason }),
+        ),
+        new Promise<{ status: 'pending' }>((resolve) => {
+          timer = setTimeout(() => resolve({ status: 'pending' }), 50);
+        }),
+      ]).finally(() => { if (timer !== undefined) clearTimeout(timer); });
+      assert.equal(outcome.status, 'rejected', 'aborting during storedSceneRead must reject immediately');
+      assert.ok(
+        outcome.reason instanceof ToolExecutionError && outcome.reason.code === ToolErrorCode.CANCELLED,
+        `expected CANCELLED ToolExecutionError, got ${String(outcome.reason)}`,
+      );
+      assert.equal(useViewerStore.getState().zoneApportionment.size, 0);
+    } finally {
+      endRead(true);
+      await pending?.catch(() => { /* swallow-ok: rejected cancellation already asserted above */ });
+    }
+  });
+
+  it('usePlanCut is not blocked by an unrelated peer model storedSceneRead', async () => {
+    await firstOpening([]);
+    await reopen();
+    const endPeer = storedSceneDrawn({ id: 'unrelated-peer', name: 'unrelated-peer' });
+    try {
+      let latest: PlanCutResult | null = null;
+      function Harness(): null {
+        latest = usePlanCut(MODEL, 1, PLAN_WORKPLANE);
+        return null;
+      }
+      render(<Harness />);
+      await waitFor(() => Boolean(latest?.settled && !latest.loading), 'plan cut settles while peer storedSceneRead is pending', 3000);
+      assert.equal(latest!.failed, false);
+      const cutIds = [...new Set(latest!.polygons.map((p) => p.entityId))].sort((a, b) => a - b);
+      assert.deepEqual(cutIds, [1, 2, 5]);
+    } finally {
+      endPeer(true);
+      cleanup();
+    }
+  });
 });

@@ -74,10 +74,12 @@ export function assertNoUnreadStoredModels(state: ViewerState, globalIds: Iterab
 }
 
 /** Wait for any in-flight early-draw stored-scene read and refresh zone assignments if we waited. */
-export async function awaitZoneSceneReady(refreshAssignments?: () => void): Promise<void> {
-  const pending = storedSceneRead();
+export async function awaitZoneSceneReady(refreshAssignments?: () => void, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  const pending = storedSceneRead(signal);
   if (!pending) return;
   await pending;
+  signal?.throwIfAborted();
   refreshAssignments?.();
 }
 
@@ -136,8 +138,11 @@ export function assertZoneInputsCurrent(zoneSet: ZoneSet, before: ZoneInputsSnap
  * in `globalIds`. Refuses immediately if any loaded reopened model is displaced.
  * Returns `null` when none of the targeted models keep flat meshes in OPFS.
  */
-export async function readZoneStoredPieces(globalIds: Iterable<number>): Promise<ZoneStoredPieces | null> {
-  await awaitZoneSceneReady();
+export async function readZoneStoredPieces(
+  globalIds: Iterable<number>,
+  signal?: AbortSignal,
+): Promise<ZoneStoredPieces | null> {
+  await awaitZoneSceneReady(undefined, signal);
   const initial = useViewerStore.getState();
   assertNoDisplacedStoredModels(initial);
   const modelIds = zoneModelIdsForElements(initial, globalIds);
@@ -145,7 +150,8 @@ export async function readZoneStoredPieces(globalIds: Iterable<number>): Promise
   const bound = bindStoredModels(modelIds);
   if (!bound) return null;
 
-  const stored = await readStoredModels(bound);
+  const stored = await readStoredModels(bound, () => Boolean(signal?.aborted));
+  signal?.throwIfAborted();
   assertBoundInPlace(bound);
 
   const state = useViewerStore.getState();
@@ -188,7 +194,16 @@ export function verifyZoneStoredPieces(loaded: ZoneStoredPieces): void {
  */
 export function resolveZoneMeshPieces(globalId: number, loaded: ZoneStoredPieces | null): MeshData[] | null {
   const scene = getGlobalRenderer()?.getScene();
-  const flat = loaded?.piecesByGlobalId.get(globalId) ?? scene?.getMeshDataPieces(globalId);
+  let flat: MeshData[] | undefined;
+  if (loaded) {
+    const state = useViewerStore.getState();
+    const ref = state.resolveGlobalIdFromModels(globalId) ?? resolveEntityRef(globalId);
+    flat = ref?.modelId && loaded.flatMeshesByModel.has(ref.modelId)
+      ? loaded.piecesByGlobalId.get(globalId)
+      : scene?.getMeshDataPieces(globalId);
+  } else {
+    flat = scene?.getMeshDataPieces(globalId);
+  }
   const instanced = scene?.getInstancedMeshDataPieces?.(globalId);
   const hasFlat = Boolean(flat && flat.length > 0);
   const hasInstanced = Boolean(instanced && instanced.length > 0);

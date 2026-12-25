@@ -274,12 +274,12 @@ export function ensureZoneApportionment(zoneSet: ZoneSet) {
 }
 
 /** Async sibling of {@link ensureZoneApportionment} that waits for storedSceneRead and reads OPFS-stored meshes first (#14770). */
-export async function ensureZoneApportionmentAsync(zoneSet: ZoneSet) {
-  await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
+export async function ensureZoneApportionmentAsync(zoneSet: ZoneSet, signal?: AbortSignal) {
+  await awaitZoneSceneReady(recomputeZoneAssignmentsNow, signal);
   const state = useViewerStore.getState();
   assertNoDisplacedStoredModels(state);
   const liveSet = state.zoneSets.find((s) => s.id === zoneSet.id) ?? zoneSet;
-  return freshZoneApportionmentEntry(state, liveSet) ?? computeZoneApportionmentAsync(liveSet);
+  return freshZoneApportionmentEntry(state, liveSet) ?? computeZoneApportionmentAsync(liveSet, signal);
 }
 
 /**

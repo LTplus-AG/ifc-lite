@@ -16,21 +16,18 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { Drawing2DGenerator, ProfileEntry } from '@ifc-lite/drawing-2d';
+import type { Drawing2DGenerator } from '@ifc-lite/drawing-2d';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import { useDrawingRequests } from './useDrawingRequests.js';
-import { getWholeSourceForWorker, parseProfilesFlat } from '@/lib/overlay-parse/index.js';
 import { ShapesMovedError } from '@/lib/geometry-backing/shapes-moved';
 import { captureDrawingTrueNorth } from '@/lib/drawing/sheet-north-arrow';
 import { placedConstructionProfiles } from '@/lib/model-placement/construction-profiles';
-import { buildProfileEntries, warnAboutSkippedProfiles } from '@/lib/overlay-parse/profile-entries.js';
 import { useViewerStore } from '@/store';
 import { saveGeneratedSectionConfig, useRestoredSectionPlane } from './useDrawing2DPersistence.js';
 import { buildModelViewIdFilter, modelMeshGate } from '@/lib/type-view-visibility';
 import { useRetypedClasses } from './useViewerSelectors.js';
 import { useMaterialJoinMutationKey } from './useMaterialJoinMutationKey.js';
-import { drawingRenderShift } from './drawingRenderShift.js';
 import { useDrawingRtcContext } from './useDrawingRtcContext.js';
 import { usePlanOpeningMetadataSync } from './usePlanOpeningMetadataSync.js';
 import { constructionProjectionEnabled } from '@/lib/drawing/construction-projection';
@@ -50,6 +47,7 @@ import {
 import { ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import {
+  resolveCachedProfiles,
   resolveCachedSymbolicLines,
   type DrawingProfileCacheEntry,
   type DrawingStoreyFloorsCacheEntry,
@@ -148,13 +146,12 @@ export function useDrawingGeneration({
 
     let storedMeshes: DrawingStoredMeshes | null = null;
     try {
-      storedMeshes = await readDrawingStoredMeshes(geometryResult.meshes, isCurrent);
+      storedMeshes = await readDrawingStoredMeshes(geometryResult.meshes, isCurrent, signal);
     } catch (error) {
+      if (!isCurrent()) return;
       console.error('Drawing generation failed:', error);
-      if (isCurrent()) {
-        if (error instanceof ModelShapesUnreadableError) setDrawing(null);
-        setDrawingError(error instanceof Error ? error.message : 'Generation failed');
-      }
+      if (error instanceof ModelShapesUnreadableError) setDrawing(null);
+      setDrawingError(error instanceof Error ? error.message : 'Generation failed');
       return;
     }
     if (!isCurrent()) return;
@@ -191,44 +188,19 @@ export function useDrawingGeneration({
       && (!boundedProjection || manualDepth > 0);
 
     // ── Construction projection profiles (issue #979) ────────────────────────
-    const profilesNeeded = projectionOn && !boundedProjection && sectionPlane.axis === 'down';
-    let profiles: ProfileEntry[] = [];
-    if (profilesNeeded && ifcDataStore?.source && modelCacheKey !== null) {
-      const pcache = profileCacheRef.current;
-      if (pcache && pcache.sourceId === modelCacheKey) {
-        profiles = pcache.profiles;
-      } else {
-        if (!isRegenerate) {
-          setDrawingProgress(10, 'Extracting profiles...');
-        }
-        try {
-          const flat = await parseProfilesFlat(getWholeSourceForWorker(ifcDataStore));
-
-          // Profiles come back in UNSHIFTED WebGL world space, but the meshes
-          // and the section position live in the render frame (issue #945 RTC /
-          // large-coordinate shift). Subtract the same shift so projection lines
-          // land on the cut geometry for georeferenced models — a no-op for
-          // small-coordinate models (AC20). The WASM mesh path subtracts the RTC
-          // offset in IFC Z-up then converts to Y-up via (x,y,z)→(x,z,−y), so
-          // the Y-up shift is (rtc.x, rtc.z, −rtc.y); the TS path instead
-          // subtracts `originShift`, already in Y-up. It stays main-side because
-          // `coordinateInfo` is main-thread state the worker cannot see.
-          const ci = geometryResult.coordinateInfo;
-          const shift = drawingRenderShift(ci);
-          profiles = buildProfileEntries(flat, shift, 0);
-          profileCacheRef.current = { profiles, sourceId: modelCacheKey };
-          warnAboutSkippedProfiles(flat); // #3691-class silent-drop signal, one layer over
-        } catch (error) {
-          // Degrade gracefully: the drawing still renders without projection.
-          console.warn('Profile extraction failed:', error);
-          profiles = [];
-        }
-      }
-    } else if (!projectionOn && profileCacheRef.current) {
-      profileCacheRef.current = null;
-    }
-
-    profiles = placedConstructionProfiles(profiles, ifcDataStore);
+    const profiles = placedConstructionProfiles(
+      await resolveCachedProfiles({
+        profileCacheRef,
+        profilesNeeded: projectionOn && !boundedProjection && sectionPlane.axis === 'down',
+        projectionOn,
+        ifcDataStore,
+        modelCacheKey,
+        coordinateInfo: geometryResult.coordinateInfo,
+        isRegenerate,
+        setDrawingProgress,
+      }),
+      ifcDataStore,
+    );
 
     let generator: Drawing2DGenerator | null = null;
     try {

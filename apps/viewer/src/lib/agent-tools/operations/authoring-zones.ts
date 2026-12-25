@@ -151,8 +151,9 @@ export const zoneOperations = [
     ]);
     assertToolActive(c); if (!getGlobalRenderer()?.getScene()) throw unavailable('A mounted native renderer is required for zone evaluation.');
     try {
-      await awaitZoneSceneReady();
+      await awaitZoneSceneReady(undefined, c.signal);
     } catch (err) {
+      assertToolActive(c);
       if (err instanceof ModelShapesChangedError) throw stale(err.message);
       if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
       throw err;
@@ -177,15 +178,16 @@ export const zoneOperations = [
     let loaded: Awaited<ReturnType<typeof readZoneStoredPieces>>;
     let liveSet: ZoneSet;
     try {
-      await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
+      await awaitZoneSceneReady(recomputeZoneAssignmentsNow, c.signal);
       assertToolActive(c);
       const targetSet = set(i.set_id);
       const before = captureZoneInputsSnapshot(targetSet);
-      loaded = await readZoneStoredPieces(straddlerIdsFor(targetSet.id));
+      loaded = await readZoneStoredPieces(straddlerIdsFor(targetSet.id), c.signal);
       assertToolActive(c);
       if (loaded) verifyZoneStoredPieces(loaded);
       liveSet = assertZoneInputsCurrent(targetSet, before, true);
     } catch (err) {
+      assertToolActive(c);
       if (err instanceof ModelShapesChangedError) throw stale(err.message);
       if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
       throw err;
@@ -206,8 +208,9 @@ export const zoneOperations = [
     ]);
     assertToolActive(c);
     try {
-      await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
+      await awaitZoneSceneReady(recomputeZoneAssignmentsNow, c.signal);
     } catch (err) {
+      assertToolActive(c);
       if (err instanceof ModelShapesChangedError) throw stale(err.message);
       if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
       throw err;
@@ -216,7 +219,7 @@ export const zoneOperations = [
     const zoneSet = set(i.set_id), { current, release } = captureZoneExportInputs(zoneSet);
     try {
       // The table normally fills a cold cache itself. Capture the exact entry it will read.
-      const apportionment = await ensureZoneApportionmentAsync(zoneSet);
+      const apportionment = await ensureZoneApportionmentAsync(zoneSet, c.signal);
       assertToolActive(c);
       let captured: { bytes: Uint8Array; filename: string; mime: string } | undefined;
       const result = await exportZoneTable(zoneSet, i.basis, i.format, (bytes, filename, mime) => { captured = { bytes, filename, mime }; });
@@ -225,6 +228,7 @@ export const zoneOperations = [
         throw stale('Zone inputs changed during export. Discarded result.');
       if (!captured) return out({ result, artifact: null }); const artifact = await c.artifacts.create({ filename: captured.filename, mimeType: captured.mime, data: captured.bytes }); return out({ result, artifact });
     } catch (err) {
+      assertToolActive(c);
       if (err instanceof ModelShapesChangedError) throw stale(err.message);
       if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
       throw err;

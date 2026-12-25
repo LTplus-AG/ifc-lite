@@ -11,7 +11,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { needsPhysicalAxes, validationIssuesWith, type ValidationIssue } from './validation-issues.js';
+import type { ValidationIssue } from './validation-issues.js';
 
 export { createHeadlessReadBim, type HeadlessReadBim } from './read-context.js';
 export { computeModelStats } from './model-stats.js';
@@ -21,9 +21,11 @@ export type { ValidationIssue };
 
 /**
  * `computeValidationIssues` of `@ifc-lite/sdk/headless/delivery`, loading
- * `@ifc-lite/create` only for a model whose structural members need it.
+ * the checks on first use and `@ifc-lite/create` only for a model whose
+ * structural members need it.
  */
 export async function computeValidationIssuesAsync(store: IfcDataStore): Promise<ValidationIssue[]> {
+  const { needsPhysicalAxes, validationIssuesWith } = await import('./validation-issues.js');
   return validationIssuesWith(
     store,
     needsPhysicalAxes(store) ? (await import('@ifc-lite/create')).structuralPhysicalAxes : undefined,

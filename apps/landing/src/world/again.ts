@@ -48,19 +48,28 @@ export async function again<T>(work: (attempt: number) => Promise<T>, { signal, 
 /** Milliseconds in which nothing at all may come before a try counts as failed. A slow connection still brings a little. */
 export const STALL = 20_000;
 
-/** One try for a file, however long it takes as long as it moves. */
+/**
+ * Every file that is on its way, each with what puts its limit off. News of one is news for all: a server sends many
+ * files one after the other, so on a slow line most of them get nothing for a long time and are only waiting their turn.
+ */
+const coming = new Set<() => void>();
+const news = (): void => { for (const putOff of coming) putOff(); };
+
+/** One try for a file, however long it takes as long as the connection brings something. */
 async function take(url: string, cache: RequestCache, wanted?: AbortSignal): Promise<Blob> {
   const stop = new AbortController();
   const leave = (): void => stop.abort(wanted?.reason);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const moved = (): void => {
+  const putOff = (): void => {
     clearTimeout(timer);
     timer = setTimeout(() => stop.abort(new Error(`${url}: nothing came for ${STALL / 1000} s`)), STALL);
   };
   wanted?.addEventListener('abort', leave, { once: true });
+  coming.add(putOff);
   try {
-    moved();
+    putOff();
     const response = await fetch(url, { signal: stop.signal, cache });
+    news();
     const problem = `${url}: ${response.status}`;
     // After a release the files of the one before are gone for good.
     if (response.status === 404 || response.status === 410) throw new LostFile(problem);
@@ -69,10 +78,11 @@ async function take(url: string, cache: RequestCache, wanted?: AbortSignal): Pro
     const reader = response.body?.getReader();
     for (let next = await reader?.read(); reader && next && !next.done; next = await reader.read()) {
       parts.push(next.value);
-      moved();
+      news();
     }
     return new Blob(parts, { type: response.headers.get('content-type') ?? '' });
   } finally {
+    coming.delete(putOff);
     clearTimeout(timer);
     wanted?.removeEventListener('abort', leave);
   }

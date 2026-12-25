@@ -94,6 +94,32 @@ test('a slow file is not given up as long as something of it comes', async () =>
   assert.equal(asked.length, 1);
 });
 
+test('a file that only waits its turn on a slow line is not given up, but once nothing comes at all it is', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const asked = slow();
+  const [first, second] = [fetchFile('a.avif', { waits: [1, 1] }), fetchFile('b.avif', { waits: [1, 1] })];
+  await settle();
+  asked[0].open();
+  for (let i = 0; i < 6; i += 1) {
+    asked[0].send();
+    await settle();
+    mock.timers.tick(STALL - 1);
+    await settle();
+  }
+  asked[0].end();
+  assert.equal((await first).size, 6);
+  assert.equal(asked.length, 2, 'the second one was asked for again although the line was busy');
+  mock.timers.tick(1);
+  await settle();
+  mock.timers.tick(1);
+  await settle();
+  assert.equal(asked.length, 3, 'now the line is silent');
+  asked[2].open();
+  asked[2].send();
+  asked[2].end();
+  assert.equal((await second).size, 1);
+});
+
 test('after three tries the file is given up, and what needed it is not tried again', async () => {
   const asked = serve(503, 'broken', 502, 200);
   const level = again(() => fetchFile('a.avif', { waits: quick }), { waits: quick });

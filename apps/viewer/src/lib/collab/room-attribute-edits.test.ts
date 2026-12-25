@@ -191,4 +191,28 @@ describe('an element of the file whose delete is undone in a shared room (#14773
     assert.equal(model.spatialHierarchy?.elementToStorey.get(id), entityForPath(model, path(STOREY)));
     assert.equal(model.getProperties(id).find(({ name }) => name === 'Pset_Own')?.properties[0]?.value, 'New');
   });
+
+  it('re-uploads stashed geometry on undo only when the deleted room record lacked geometry', async () => {
+    const room = await join({ owner: true });
+    const wallId = room.id(WALL), wallPath = path(WALL);
+    const meshes = [{ expressId: wallId }] as unknown as import('@ifc-lite/geometry').MeshData[];
+    const uploads: unknown[][] = [];
+    const origGeom = state().mirrorEntityGeometry;
+    useViewerStore.setState({ mirrorEntityGeometry: (...args: unknown[]) => { uploads.push(args); } });
+    try {
+      // Case 1: room record had no geometryRef before delete -> undo must re-upload stashed meshes.
+      collab.clearGeometryRef(room.doc, wallPath);
+      state().mirrorEntityRemove(room.modelId, wallId);
+      assert.equal(state().mirrorEntityRestore(room.modelId, wallId, meshes), true);
+      assert.equal(uploads.length, 1);
+      // Case 2: room record already had geometryRef before delete -> undo keeps it without re-uploading.
+      collab.setGeometryRef(room.doc, wallPath, { geomIds: ['g1'] });
+      state().mirrorEntityRemove(room.modelId, wallId);
+      assert.equal(state().mirrorEntityRestore(room.modelId, wallId, meshes), true);
+      assert.equal(uploads.length, 1);
+      assert.deepEqual(collab.getGeometryRef(room.doc, wallPath), { geomIds: ['g1'] });
+    } finally {
+      useViewerStore.setState({ mirrorEntityGeometry: origGeom });
+    }
+  });
 });

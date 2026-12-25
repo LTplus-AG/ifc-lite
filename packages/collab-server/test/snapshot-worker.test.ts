@@ -122,6 +122,11 @@ describe('SnapshotWorker', () => {
     const { attributes } = JSON.parse(fs.readFileSync(filePath, 'utf8')).data.find((node: { path: string }) => node.path === 'wall');
     expect(attributes['bsi::ifc::prop::Name']).toBe('Renamed');
     expect(attributes).not.toHaveProperty('Name');
+    setAttribute(doc, 'wall', 'bsi::ifc::prop::Name', 'Current');
+    const [{ filePath: nextFile }] = await new SnapshotWorker({ roomManager: mgr, outputDir: tmpDir, includeIdle: true }).runOnce();
+    const { attributes: nextAttrs } = JSON.parse(fs.readFileSync(nextFile, 'utf8')).data.find((node: { path: string }) => node.path === 'wall');
+    expect(nextAttrs['bsi::ifc::prop::Name']).toBe('Current');
+    expect(nextAttrs).not.toHaveProperty('Name');
     await mgr.unloadAll();
   });
 

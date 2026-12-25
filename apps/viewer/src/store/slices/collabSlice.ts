@@ -339,10 +339,12 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     attempt.placementAppliedYaw.delete(globalId);
   },
 
-  mirrorEntityRestore: (modelId, entityId) => {
+  mirrorEntityRestore: (modelId, entityId, meshes) => {
     const session = get().collabSession, store = roomStoreFor(get(), modelId), attempt = liveCollabAttempt(), apis = attempt?.apis, rt = collabSessionRuntime;
     if (!session || !store || !attempt || !apis || !rt || !get().canCollabEdit()) return false;
-    if (!rt.runMirrorEntityRestore({ session, store, attempt, apis, rt, models: get().models, modelId, entityId })) return false;
+    const restored = rt.runMirrorEntityRestore({ session, store, attempt, apis, rt, models: get().models, modelId, entityId });
+    if (!restored) return false;
+    if (restored === 'without-geometry' && meshes?.length) get().mirrorEntityGeometry(modelId, entityId, meshes);
     took(get, modelId, store, entityId, { kind: 'record' });
     return true;
   },

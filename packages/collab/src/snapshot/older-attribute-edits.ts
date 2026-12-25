@@ -30,27 +30,46 @@ function isText(attributes: Record<string, unknown>, name: string): boolean {
     && (['IFC4X3', 'IFC4', 'IFC2X3'] as const).some((schema) => getAttributeXsdTypes(schema, code, name)?.includes('xs:string'));
 }
 
+const NUMERIC_XSD = new Set(['xs:double', 'xs:float', 'xs:decimal', 'xs:integer', 'xs:int', 'xs:long', 'xs:short']);
+
+/** Whether the attribute is numeric in the schema (and not text in any schema). */
+function isNumeric(attributes: Record<string, unknown>, name: string): boolean {
+  const { code } = attributes['bsi::ifc::class'] as { code?: unknown };
+  if (typeof code !== 'string') return false;
+  let numeric = false;
+  for (const schema of ['IFC4X3', 'IFC4', 'IFC2X3'] as const) {
+    const types = getAttributeXsdTypes(schema, code, name);
+    if (!types) continue;
+    if (types.includes('xs:string')) return false;
+    if (types.some((t) => NUMERIC_XSD.has(t))) numeric = true;
+  }
+  return numeric;
+}
+
 /** Anywhere else it is the record of that number in the sender's file, which says nothing in another model (#14773). */
 const isForeignRecord = (attributes: Record<string, unknown>, name: string, value: string): boolean =>
   RECORD.test(value) && !isText(attributes, name);
 
-/** The value such an edit stands for: it is text, with `$` for no value. */
-function editedValue(text: string, before: unknown): unknown {
+/** Whether `name`/`value` on `attributes` is a plain-name attribute edit from an older viewer (#14822). */
+export function isOlderAttributeEdit(attributes: Record<string, unknown>, name: string, value: unknown): value is string {
+  return typeof value === 'string' && ATTRIBUTE_NAME.test(name) && !isForeignRecord(attributes, name, value);
+}
+
+/** The value such an edit stands for: it is text, with `$` for no value, or a number where the schema or prior value is numeric. */
+function editedValue(text: string, before: unknown, attributes: Record<string, unknown>, name: string): unknown {
   if (text === '$') return null;
-  return typeof before === 'number' && text.trim() !== '' && Number.isFinite(Number(text)) ? Number(text) : text;
+  const expectNumber = typeof before === 'number' || (before === undefined && isNumeric(attributes, name));
+  return expectNumber && text.trim() !== '' && Number.isFinite(Number(text)) ? Number(text) : text;
 }
 
 /** The attributes of an entity, with older edits in the place readers look at. `null` is an attribute without a value. */
 export function withOlderAttributeEdits(attributes: Record<string, unknown>): Record<string, unknown> {
   if (!attributes['bsi::ifc::class']) return attributes;
-  const edits = Object.keys(attributes).filter((name) => {
-    const value = attributes[name];
-    return typeof value === 'string' && ATTRIBUTE_NAME.test(name) && !isForeignRecord(attributes, name, value);
-  });
+  const edits = Object.keys(attributes).filter((name) => isOlderAttributeEdit(attributes, name, attributes[name]));
   if (edits.length === 0) return attributes;
   const current = { ...attributes };
   for (const name of edits) {
-    current[PROPERTY + name] = editedValue(current[name] as string, current[PROPERTY + name]);
+    current[PROPERTY + name] = editedValue(current[name] as string, current[PROPERTY + name], attributes, name);
     delete current[name];
   }
   return current;

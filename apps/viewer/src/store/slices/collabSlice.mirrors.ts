@@ -130,7 +130,8 @@ export function applyCollabRotateEntity(params: {
   return true;
 }
 
-/** Give the room back an element deleted here, as it was. False when nothing is noted of it. */
+/** Give the room back an element deleted here, as it was. Reports whether the restored record already carries geometry,
+ *  or false when nothing is noted of it. */
 export function runMirrorEntityRestore(params: {
   session: CollabSession;
   store: IfcDataStore;
@@ -140,14 +141,14 @@ export function runMirrorEntityRestore(params: {
   models: Map<string, FederatedModel>;
   modelId: string;
   entityId: number;
-}): boolean {
+}): 'with-geometry' | 'without-geometry' | false {
   const { session, store, attempt, apis, rt, models, modelId, entityId } = params;
   const path = pathForEntity(store, entityId), before = path && deletedRoomEntity(session.doc, path);
   if (!path || !before) return false;
   session.transact(() => apis.doc.createEntity(session.doc, path, { ...before, stampCreatedAt: false }));
   noteAppliedPlacement(attempt, rt, toGlobalIdFromModels(models, modelId, entityId),
     apis.placement.getPlacementBaseline(session.doc, path), apis.placement.getEntityPlacement(session.doc, path));
-  return true;
+  return before.geometryRef?.geomIds?.length ? 'with-geometry' : 'without-geometry';
 }
 export function runMirrorEntityGeometry(params: {
   session: CollabSession;

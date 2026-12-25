@@ -47,7 +47,7 @@ export function mirrorCreateEntityRedo(
 ): void {
   const store = state.models.get(modelId)?.ifcDataStore ?? state.ifcDataStore;
   if (!store) throw new Error('the model is not loaded');
-  if (state.mirrorEntityRestore(modelId, entity.expressId)) return;
+  if (state.mirrorEntityRestore(modelId, entity.expressId, meshes)) return;
   const view = state.mutationViews.get(modelId);
   if (view && !pathForEntity(store, entity.expressId) && !costEntityRoomKeys.has(entity)) {
     // Added before the model was shared: the room has no name for it yet, nor for all it refers to.
@@ -85,7 +85,7 @@ export function mirrorSourceEntityRestore(
 ): void {
   const store = state.models.get(modelId)?.ifcDataStore ?? state.ifcDataStore;
   if (!store) return;
-  if (state.mirrorEntityRestore(modelId, entityId)) return;
+  if (state.mirrorEntityRestore(modelId, entityId, meshes)) return;
   const entity = store.getEntity?.(entityId);
   if (!entity) return;
   // Deleted before the model was shared: the room gets what its seed would have. References are not among that.

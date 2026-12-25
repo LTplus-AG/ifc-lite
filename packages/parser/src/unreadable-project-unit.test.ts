@@ -164,4 +164,10 @@ describe('a unit of the file by its name (#14926)', () => {
     expect(fileUnitByName(store, 'ft')).toBeNull();
     expect(fileUnitByName(store, 'yd')).toBeNull();
   });
+
+  it('treats absent and zero offsets as the same unit', async () => {
+    const withZeroOffset = `#60=IFCCONVERSIONBASEDUNITWITHOFFSET(#20,.LENGTHUNIT.,'YARD',#61,0.);\n#61=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.9144),#3);`;
+    const store = await model('#3', `${yard(50, 0.9144)}\n${withZeroOffset}`);
+    expect(fileUnitByName(store, 'yd')?.siScale).toBe(0.9144);
+  });
 });

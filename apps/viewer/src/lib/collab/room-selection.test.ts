@@ -78,14 +78,17 @@ describe('what a person in a shared room chose, after someone else deletes an el
     state().setSelectedEntity({ modelId: room.modelId, expressId: room.local('B') });
     state().setSelectedEntityIds([b, c]);
     state().hideEntities([c]);
-    state().registerOverlayLayer({ id: 'by-hand', priority: 50, colorOverrides: new Map([[b, red]]), hiddenIds: null });
+    state().registerOverlayLayer({ id: 'by-hand', priority: 50, colorOverrides: new Map([[b, red], [c, red]]), hiddenIds: new Set([b, c]) });
     await room.change((doc, path) => collab.deleteEntity(doc, path('A')));
     assert.deepEqual(names(state().selectedEntityIds), ['B', 'C']);
     assert.deepEqual(names(state().hiddenEntities), ['C']);
-    assert.deepEqual(names(state().overlayLayers.get('by-hand')!.colorOverrides!.keys()), ['B']);
+    assert.deepEqual(names(state().overlayLayers.get('by-hand')!.colorOverrides!.keys()), ['B', 'C']);
+    assert.deepEqual(names(state().overlayLayers.get('by-hand')!.hiddenIds!), ['B', 'C']);
     state().isolateEntities([c, d]);
     await room.change((doc, path) => collab.deleteEntity(doc, path('B')));
     assert.deepEqual(names(state().isolatedEntities ?? []), ['C', 'D']);
+    assert.deepEqual(names(state().overlayLayers.get('by-hand')!.colorOverrides!.keys()), ['C']);
+    assert.deepEqual(names(state().overlayLayers.get('by-hand')!.hiddenIds!), ['C']);
   });
 
   it('is let go for the deleted one, also when that was all of it', async () => {

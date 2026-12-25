@@ -9,8 +9,8 @@ import { addRelationChildren, relationChildren } from './relation-children.js';
 function withCurrentAttributes(node: IfcxNode): IfcxNode {
   if (!node.attributes) return node;
   const current = withOlderAttributeEdits(node.attributes);
-  if (current === node.attributes) return node;
-  return { ...node, attributes: Object.fromEntries(Object.entries(current).filter(([, value]) => value !== null)) };
+  // Keep null entries intact: IFCX composition consumes them as attribute-removal masks.
+  return current === node.attributes ? node : { ...node, attributes: current };
 }
 
 /**

@@ -15,6 +15,7 @@ import { pathForEntity } from '@/lib/collab/entity-paths.js';
 import type { ViewerState } from '../index.js';
 import { composeTeardown } from '../teardown.js';
 import { stringToEntityRef, type EntityRef } from '../types.js';
+import type { OverlayLayer } from './overlaySlice.js';
 import { pinboardTeardown } from './pinboardSlice.teardown.js';
 import { selectionTeardown } from './selectionSlice.teardown.js';
 import { visibilityTeardown } from './visibilitySlice.teardown.js';
@@ -38,6 +39,20 @@ export function forgetGoneElements(api: StoreApi<ViewerState>, modelId: string):
     for (const key of ['selectedEntitiesSet', 'pinboardEntities', 'hierarchyBasketSelection'] as const) {
       const kept = keep(state[key]);
       if (kept.size !== state[key].size) patch[key] = kept;
+    }
+    if (state.overlayLayers.size > 0) {
+      let layers: Map<string, OverlayLayer> | null = null;
+      const stale = (id: number) => isGone(state.resolveGlobalIdFromModels(id));
+      for (const [id, layer] of state.overlayLayers) {
+        const colors = layer.colorOverrides && [...layer.colorOverrides.keys()].some(stale)
+          ? new Map([...layer.colorOverrides].filter(([gid]) => !stale(gid))) : layer.colorOverrides;
+        const hidden = layer.hiddenIds && [...layer.hiddenIds].some(stale)
+          ? new Set([...layer.hiddenIds].filter((gid) => !stale(gid))) : layer.hiddenIds;
+        if (colors !== layer.colorOverrides || hidden !== layer.hiddenIds) {
+          (layers ??= new Map(state.overlayLayers)).set(id, { ...layer, colorOverrides: colors, hiddenIds: hidden });
+        }
+      }
+      if (layers) patch.overlayLayers = layers;
     }
     if (patch.selectedEntity === null || patch.selectedEntities || patch.selectedEntitiesSet) patch.selectionRevision = state.selectionRevision + 1;
     return patch;

@@ -31,8 +31,9 @@ function readUnits(store: IfcDataStore): ReadonlyMap<string, ResolvedUnit | null
       const entry = resolveUnitByRef(extractor, store.entityIndex, id);
       if (!entry || entry.monetary) continue;
       const { symbol, siScale, siOffset } = entry.resolved, known = units.get(symbol);
-      const same = known === undefined || (known?.siScale === siScale && known?.siOffset === siOffset);
-      units.set(symbol, same ? entry.resolved : null);
+      const normalized = siOffset === 0 ? { symbol, siScale } : entry.resolved;
+      const same = known === undefined || (known?.siScale === siScale && (known?.siOffset ?? 0) === (siOffset ?? 0));
+      units.set(symbol, same ? normalized : null);
     }
   }
   return units;

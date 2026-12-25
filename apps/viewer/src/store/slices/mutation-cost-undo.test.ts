@@ -140,4 +140,20 @@ describe('cost entity collaboration redo identity', () => {
     assert.deepEqual(geometry, [['m1', 7, meshes]]);
     assert.deepEqual(edits, [['m1', 7, 'bsi::ifc::prop::Name', 'Wall']], 'under the name readers look for');
   });
+
+  it('forwards stashed meshes to mirrorEntityRestore so geometry-less deletes still re-upload them', () => {
+    const entity = { expressId: 42, type: 'IFCWALL', attributes: ['wall-guid'] } as NewEntity;
+    const meshes = [{ expressId: 42 }] as MeshData[];
+    const restores: unknown[][] = [];
+    const baseState = {
+      models: new Map([['m1', { ifcDataStore: { schemaVersion: 'IFC4' } }]]), mutationViews: new Map(),
+      mirrorEntityRestore: (...args: unknown[]) => { restores.push(args); return true; },
+      mirrorEntityCreate: () => { throw new Error('should not fall back to create'); },
+      mirrorEntityGeometry: () => { throw new Error('restore handles missing geometry'); },
+      mirrorAttributeEdit: () => {},
+    } as unknown as import('../index.js').ViewerState;
+    mirrorCreateEntityRedo(baseState, 'm1', entity, meshes);
+    mirrorSourceEntityRestore(baseState, 'm1', 42, meshes);
+    assert.deepEqual(restores, [['m1', 42, meshes], ['m1', 42, meshes]]);
+  });
 });

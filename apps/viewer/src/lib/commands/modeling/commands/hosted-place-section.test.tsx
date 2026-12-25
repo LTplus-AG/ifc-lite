@@ -18,6 +18,9 @@ import { act } from 'react';
 import { placedBodyExtent } from '@ifc-lite/create';
 import { useViewerStore } from '@/store';
 import { addHostedFillIn, editHostedFillIn } from '@/store/slices/mutation-hosted-fill';
+import { toGlobalIdFromModels } from '@/store/globalId';
+import { dismiss, getToasts } from '@/components/ui/toast-store';
+import { resolve as translate } from '@/i18n/registry';
 import { cleanup } from '@/test/render.js';
 import { MODEL_ID, seedModelingSession } from '@/test/modeling-session-fixture';
 import type { SnapResult } from '@/lib/snap/types';
@@ -26,7 +29,7 @@ import { commandPointerDown, commandPointerMove, getCommandRuntime } from '../ru
 import { setRequestRemesh } from '../transaction.js';
 import type { CommandContext } from '../types.js';
 import { DOOR_PLACE, type HostedPlaceGesture } from './hosted-place.js';
-import { HOSTED_SLIDE, readHostedSlide, slideHandlePoint } from './hosted-slide.js';
+import { beginHostedSlide, HOSTED_SLIDE, readHostedSlide, slideHandlePoint } from './hosted-slide.js';
 
 const FZK = readFileSync(new URL('../../../../../public/_fixtures/AC20-FZK-Haus.ifc', import.meta.url), 'latin1');
 const GROUND = 479;
@@ -63,11 +66,14 @@ function previewDepth(meshes = DOOR_PLACE.ghost!(gesture(), ctx())): number {
   return Math.max(...ys) - Math.min(...ys);
 }
 
+const notices = () => getToasts().map((shown) => shown.message);
+
 let restoreRemesh: () => void = () => {};
 beforeEach(() => { restoreRemesh = setRequestRemesh(() => {}); });
 afterEach(() => {
   restoreRemesh();
   s().exitModelWorkspace();
+  for (const { id } of getToasts()) dismiss(id);
   cleanup();
 });
 
@@ -121,6 +127,42 @@ describe('hosted placement in a wall that is not a box (#15251)', () => {
       const moved = editHostedFillIn(useViewerStore, MODEL_ID, doors()[0].expressId, { Offset: x });
       assert.ok(!moved.ok);
       assert.deepEqual(moved.message, { labelKey: reasonKey }, `the commit gives the same reason, not: ${moved.reason}`);
+      s().exitModelWorkspace();
+    }
+  });
+
+  it('a slide released where the door cannot go puts it back and still says why, until the next command', async () => {
+    for (const [outline, x, reasonKey] of [[L, 0.8, 'hostedPlace.unevenWall'], [STEP, 4.6, 'hostedPlace.shallowCut']] as const) {
+      await openWall(outline);
+      click(3.1);
+      const door = doors()[0].expressId;
+      const undo = () => s().undoStacks.get(MODEL_ID) ?? [];
+      const slideTo = (to: number) => {
+        act(() => s().setSelectedEntityId(toGlobalIdFromModels(s().models, MODEL_ID, door)));
+        act(() => beginHostedSlide());
+        assert.deepEqual(notices(), [], 'a new command starts without the notice of the one before');
+        move(to);
+        act(() => { window.dispatchEvent(new window.PointerEvent('pointerup')); });
+        assert.equal(getCommandRuntime().command, null, 'the release ended the command');
+      };
+      const start = readHostedSlide(s(), MODEL_ID, door)!.offset;
+      const written = s().mutationViews.get(MODEL_ID)!.getMutations().length, steps = undo().length;
+
+      slideTo(x);
+      assert.equal(readHostedSlide(s(), MODEL_ID, door)!.offset, start, 'the door is where it was');
+      assert.equal(s().mutationViews.get(MODEL_ID)!.getMutations().length, written, 'nothing was written');
+      assert.equal(undo().length, steps, 'there is nothing to undo');
+      assert.deepEqual(notices(), [translate(reasonKey)], 'the reason is still on screen');
+
+      slideTo(3.4);
+      near(readHostedSlide(s(), MODEL_ID, door)!.offset - start, 0.3, 'the next slide moved it');
+      assert.ok(undo().length > steps);
+      assert.deepEqual(notices(), [], 'a slide that succeeds says nothing');
+
+      slideTo(x);
+      assert.deepEqual(notices(), [translate(reasonKey)]);
+      act(() => { s().startCommand('door.place'); });
+      assert.deepEqual(notices(), [], 'the next command, whichever it is, clears it');
       s().exitModelWorkspace();
     }
   });

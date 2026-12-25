@@ -25,7 +25,7 @@ import { getModelLengthUnitScale } from '@/lib/length-unit-scale';
 import type { Vec2 } from '@/lib/snap/types';
 import { commandGhostId } from '../ghost.js';
 import { prismGhostMesh } from '../ghost-shapes.js';
-import { commitCommand, getCommandRuntime } from '../runtime.js';
+import { getCommandRuntime, releaseCommandDrag } from '../runtime.js';
 import type { CommandContext, ModelingCommand } from '../types.js';
 import { cutRefusal, type SectionRefusal } from '../../../../../../../packages/create/src/in-store/wall-section.js';
 import { SECTION_REASON } from '@/lib/wall-section-refusal';
@@ -154,7 +154,6 @@ export function beginHostedSlide(): void {
     if (runtime.command?.id !== HOSTED_SLIDE.id) return; // cancelled with Escape
     const g = runtime.gesture as HostedSlideGesture;
     // A press without a drag, or a drag back to where it was, writes nothing.
-    if (g.target && g.offset !== null && Math.abs(g.offset - g.target.offset) > MIN_SLIDE) commitCommand();
-    if (getCommandRuntime().command?.id === HOSTED_SLIDE.id) useViewerStore.getState().endCommand('cancel');
+    releaseCommandDrag(!!g.target && g.offset !== null && Math.abs(g.offset - g.target.offset) > MIN_SLIDE);
   }, { once: true });
 }

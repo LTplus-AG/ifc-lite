@@ -21,6 +21,8 @@ import { readHostedFill } from '@ifc-lite/create';
 import type { Mutation } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
+import { dismiss, getToasts } from '@/components/ui/toast-store';
+import { resolve as translate } from '@/i18n/registry';
 import { cleanup, render } from '@/test/render.js';
 import { MODEL_ID, STOREY, seedModelingSession } from '@/test/modeling-session-fixture';
 import '@/lib/commands/modeling/builtin';
@@ -40,6 +42,7 @@ await loadDrawing2DHeavy();
 const wait = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
 const settle = () => wait(PLAN_CUT_DEBOUNCE_MS + 250);
 const undoStack = () => useViewerStore.getState().undoStacks.get(MODEL_ID) ?? [];
+const notices = () => getToasts().map((shown) => shown.message);
 const round = (v: number) => +v.toFixed(6);
 
 let wallId = 0;
@@ -126,6 +129,7 @@ beforeEach(async () => {
 afterEach(() => {
   restoreRemesh();
   useViewerStore.getState().exitModelWorkspace();
+  for (const { id } of getToasts()) dismiss(id);
   cleanup();
 });
 
@@ -204,6 +208,21 @@ describe('plan wall end handles (#6232 B3)', () => {
   });
 });
 
+describe('a plan drag that is refused (#15251)', () => {
+  it('a wall end dropped on the other end stays where it was and says why', async () => {
+    const { svg } = await mountPlan();
+    select(wallId);
+    const before = undoStack().length;
+    planDrag(svg, [4, 0], [0, 0]);
+    assert.deepEqual(useViewerStore.getState().readWallEndpoints(MODEL_ID, wallId)!.end.map(round), [4, 0, 0]);
+    assert.equal(undoStack().length, before, 'nothing to undo');
+    assert.equal(useViewerStore.getState().activeTool, 'select', 'the command ended with the release');
+    assert.deepEqual(notices(), [translate('modelingCommand.wall.tooShort')]);
+    planDrag(svg, [4, 0], [5, 0]);
+    assert.deepEqual(notices(), [], 'the next drag clears it, and says nothing when it succeeds');
+  });
+});
+
 describe('plan slide handle (#6232 B3)', () => {
   let windowId = 0;
   beforeEach(() => {
@@ -229,6 +248,21 @@ describe('plan slide handle (#6232 B3)', () => {
     assert.equal(new Set(added.map((m) => useViewerStore.getState().mutationBatchTags.get(m.id))).size, 1, 'one undo step');
     act(() => useViewerStore.getState().undo(MODEL_ID));
     assert.equal(round(offset()), 2, 'one undo puts it back');
+  });
+
+  it('dropped on another window it stays where it was and says why', async () => {
+    const other = useViewerStore.getState().addHostedFill(MODEL_ID, wallId, { kind: 'window', params: { Offset: 0.6, Sill: 0.9, Width: 1, Height: 1.2 } });
+    assert.ok(!('error' in other), 'error' in other ? other.error : '');
+    const { svg } = await mountPlan();
+    select(windowId);
+    const before = undoStack().length;
+    planDrag(svg, [2, 0], [1, 0]);
+    assert.equal(round(offset()), 2);
+    assert.equal(undoStack().length, before, 'nothing to undo');
+    assert.equal(notices().length, 1, 'the reason is still on screen after the release');
+    planDrag(svg, [2, 0], [2.5, 0]);
+    assert.equal(round(offset()), 2.5);
+    assert.deepEqual(notices(), []);
   });
 
   it('is clamped inside the wall at both ends', async () => {

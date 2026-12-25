@@ -69,12 +69,15 @@ const listeners = new Set<() => void>();
 const openRefusals = new Set<() => void>();
 /** How long a refusal stays up while the command keeps running. */
 const REFUSAL_MS = 6000;
+/** Set while a drag that was refused ends its command: the reason has only just appeared. */
+let keepRefusals = false;
 
 /**
  * Report why the running command refused a gesture. The notice is about that
  * gesture, so it is transient and scoped to the command (#6233): it
  * auto-dismisses, and ending the command (Esc, K, a tool switch, another
  * command) clears it — a stale "Couldn't split" must not outlive the tool.
+ * Only `releaseCommandDrag` lets it stay after the end.
  */
 export function notifyCommandRefusal(message: string): void {
   openRefusals.add(toast.transientError(message, REFUSAL_MS));
@@ -141,7 +144,7 @@ export function rebindCommandContext(ctx: CommandContext): void {
 
 /** Drop the active command's gesture and key bindings. Never calls `onExit`. */
 export function endCommandRuntime(): void {
-  dismissCommandRefusals();
+  if (!keepRefusals) dismissCommandRefusals();
   unbindKeys?.();
   unbindKeys = null;
   store = null;
@@ -287,6 +290,24 @@ export function commitCommand(): boolean {
   publish({ gesture: next, dirty: command.afterCommit !== undefined, fieldRequest: null, activeField: null });
   hooks.onPhase(state.dirty ? 'gesture' : 'idle');
   return true;
+}
+
+/**
+ * The release of a handle whose command is the drag itself: commit it when it
+ * changed something, and end the command. If the commit was refused, the
+ * element is back in its place and only the notice says why, so the notice
+ * stays until its time is up or the next command starts.
+ */
+export function releaseCommandDrag(changed: boolean): void {
+  const { command } = state;
+  if (changed) commitCommand();
+  if (!command || state.command !== command) return; // committed: it ended itself
+  keepRefusals = true;
+  try {
+    hooks?.onExit();
+  } finally {
+    keepRefusals = false;
+  }
 }
 
 /** Escape: reset a progressed gesture; on an untouched one, end the command. */

@@ -27,6 +27,7 @@ import type { StoreApi } from 'zustand';
 import type { ViewerState } from '@/store';
 import { mutationRefusal } from '@/store/mutation-permission';
 import { toGlobalIdFromModels } from '@/store/globalId';
+import { assertHistoryComplete } from '@/store/slices/mutation-held-history';
 import { mutationsSince, newMutationBatchId, undoStackLengths } from '@/store/slices/mutation-batch-tags';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import type { RemeshCause } from '@/lib/remesh/affected-set';
@@ -70,16 +71,7 @@ export function runTransaction(
   g: unknown,
   ctx: CommandContext,
 ): TransactionOutcome {
-  // The steps below find the commit's edits in the undo stacks, so none may still wait in an `editTogether` around it.
-  return store.getState().editSeparately(() => transact(store, cmd, g, ctx));
-}
-
-function transact(
-  store: TransactionStore,
-  cmd: ModelingCommand,
-  g: unknown,
-  ctx: CommandContext,
-): TransactionOutcome {
+  assertHistoryComplete();
   const { modelId, storeyId, workplane } = ctx;
   const get = store.getState;
   const denial = mutationRefusal(get(), modelId);

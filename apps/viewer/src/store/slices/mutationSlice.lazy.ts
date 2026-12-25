@@ -295,7 +295,6 @@ export const createMutationSlice: StateCreator<ViewerState, [], [], MutationSlic
     pushCreateEntityUndo: coldWrite('pushCreateEntityUndo'),
     markCostRelationshipMutation: coldWrite('markCostRelationshipMutation'),
     editTogether: (action) => action(),
-    editSeparately: (action) => action(),
     setGeorefField: coldWrite('setGeorefField'),
     setGeorefFields: coldWrite('setGeorefFields'),
     setProperty: coldWrite('setProperty'),

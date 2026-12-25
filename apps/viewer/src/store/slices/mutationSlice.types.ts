@@ -229,12 +229,11 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
    * Run `action`, which edits many elements, with one store update instead of
    * one per edit. It has to be synchronous and edit through `setProperty`,
    * `deleteProperty`, `setQuantity` and `setAttribute` only: other actions
-   * enter history at once, ahead of the edits waiting here. Undo steps stay
+   * enter history at once, ahead of the edits waiting here. A transaction or
+   * another `editTogether` inside it throws before it writes. Undo steps stay
    * as they are; `tagMutationBatch` joins them.
    */
   editTogether: <T>(action: () => T) => T;
-  /** Run `action` with one store update per edit again, also inside `editTogether`: for code that reads history as it goes. */
-  editSeparately: <T>(action: () => T) => T;
   /** Tag already-recorded mutations as one undo batch (SDK `bim.mutate.batch`). */
   tagMutationBatch: (mutationIds: readonly string[], batchId: string) => void;
   /**

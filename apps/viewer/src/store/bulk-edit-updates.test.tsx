@@ -439,39 +439,42 @@ describe('same result as one store update per edit', () => {
     }, [MODEL_ID, OTHER_ID]);
   });
 
-  it('reviewed changes inside another held action', async () => {
-    const { dataStore, entities } = await buildSyntheticStore(4);
-    const commit = (value: string, quantity?: number) => {
-      const changes = entities.slice(1).map((e): ModelChange => ({ op: 'property.set', target: { globalId: e.globalId, modelId: MODEL_ID }, pset: 'Pset_WallCommon', name: 'FireRating', expected: 'EI30', value }));
-      if (quantity !== undefined) changes.push({ op: 'quantity.set', target: { globalId: entities[1].globalId, modelId: MODEL_ID }, qset: 'Qto_WallBaseQuantities', name: 'NetVolume', expected: 10, value: quantity });
-      const preview = previewModelChanges(useViewerStore.getState(), { version: 1, kind: 'model.changes', title: 'Nested', changes });
-      return commitModelChanges(useViewerStore, preview, new Set(preview.rows.map((r) => r.index)), 'test');
-    };
-    const setOwn = (name: string) => useViewerStore.getState().setProperty(MODEL_ID, entities[0].expressId, 'Pset_Own', name, 'x', PropertyValueType.Label);
-    assertSameAsOneByOne(() => { installStore(dataStore); return dataStore; }, () => {
-      useViewerStore.getState().editTogether(() => {
-        setOwn('Before');
-        assert.ok(commit('EI60').ok, 'the inner transaction finds its own edits');
-        setOwn('After');
-        setOwn('Last');
-      });
+  it('reviewed changes and projections refuse to run inside a held action, before they write', async () => {
+    const { dataStore, entities } = await buildSyntheticStore(3);
+    const view = installStore(dataStore);
+    const changes = entities.map((e): ModelChange => ({ op: 'property.set', target: { globalId: e.globalId, modelId: MODEL_ID }, pset: 'Pset_WallCommon', name: 'FireRating', expected: 'EI30', value: 'EI60' }));
+    const preview = previewModelChanges(useViewerStore.getState(), { version: 1, kind: 'model.changes', title: 'Nested', changes });
+    const { rows, revisions } = previewWallProjections(entities.map((e) => ({ ...e, modelId: MODEL_ID })));
+    const plans = rows.map((row) => { if (row.status !== 'ready') throw new Error(row.reason); return row.plan; });
+
+    useViewerStore.getState().editTogether(() => {
+      useViewerStore.getState().setProperty(MODEL_ID, entities[0].expressId, 'Pset_Own', 'Outer', 'x', PropertyValueType.Label);
+      assert.throws(() => commitModelChanges(useViewerStore, preview, new Set([0, 1, 2]), 'test'), /cannot run inside editTogether/);
+      assert.throws(() => applyProjections(plans, revisions), /cannot run inside editTogether/);
     });
-    assertSameAsOneByOne(() => { installStore(dataStore); return dataStore; }, () => {
-      const view = useViewerStore.getState().mutationViews.get(MODEL_ID)!;
-      useViewerStore.getState().editTogether(() => {
-        setOwn('Before');
-        setOwn('Kept');
-        // The quantity is there for both previews and gone when the last row is written.
-        const read = view.getQuantitiesForEntity.bind(view);
-        let calls = 0;
-        view.getQuantitiesForEntity = (id: number) => (++calls > 2 ? [] : read(id));
-        const outcome = commit('EI60', 99);
-        view.getQuantitiesForEntity = read;
-        assert.equal(outcome.ok, false);
-        for (const e of entities) assert.equal(view.getPropertyValue(e.expressId, 'Pset_WallCommon', 'FireRating'), 'EI30', 'the failed transaction is rolled back');
-        assert.equal(view.getPropertyValue(entities[0].expressId, 'Pset_Own', 'Before'), 'x', 'and only that one');
-      });
-    });
+
+    const { undo, ops } = snapshotState();
+    assert.deepEqual(undo.map((m) => `${m.psetName}.${m.propName}`), ['Pset_Own.Outer'], 'only the outer edit is written');
+    assert.equal(undo[0].batchGroup, null, 'and it belongs to no other step');
+    assert.equal(ops.length, 1);
+    assert.equal(view.getPropertyValue(entities[0].expressId, 'Pset_WallCommon', 'FireRating'), 'EI30');
+    assert.ok(commitModelChanges(useViewerStore, previewModelChanges(useViewerStore.getState(), preview.batch), new Set([0, 1, 2]), 'test').ok, 'after the held action it runs');
+  });
+
+  it('an error in a subscriber or in the action leaves every written edit undoable', async () => {
+    const { dataStore, entities } = await buildSyntheticStore(2);
+    installTwoModels(dataStore);
+    const edit = (modelId: string, name: string) => useViewerStore.getState().setProperty(modelId, entities[0].expressId, 'Pset_Own', name, 'x', PropertyValueType.Label);
+    const off = useViewerStore.subscribe(() => { throw new Error('subscriber'); });
+    try {
+      assert.throws(() => useViewerStore.getState().editTogether(() => { edit(MODEL_ID, 'A'); edit(OTHER_ID, 'B'); }), /subscriber/);
+    } finally {
+      off();
+    }
+    assert.throws(() => useViewerStore.getState().editTogether(() => { edit(OTHER_ID, 'C'); throw new Error('action'); }), /action/);
+    assert.deepEqual(snapshotState(MODEL_ID).undo.map((m) => m.propName), ['A']);
+    assert.deepEqual(snapshotState(OTHER_ID).undo.map((m) => m.propName), ['B', 'C']);
+    assert.ok(snapshotState(OTHER_ID).dirty);
   });
 });
 

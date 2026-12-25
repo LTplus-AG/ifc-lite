@@ -142,7 +142,7 @@ async function filter(renderer: WebGLRenderer, raw: Uint16Array): Promise<Surrou
 }
 
 /** They stay as long as the renderer does. A lost context takes their contents along, so the next visit makes them anew. */
-function surroundingsFor(renderer: WebGLRenderer, raw: Uint16Array): Promise<Surroundings> {
+export function surroundingsFor(renderer: WebGLRenderer, raw: Uint16Array): Promise<Surroundings> {
   const kept = surroundings.get(renderer);
   if (kept) return kept;
   const made = filter(renderer, raw);

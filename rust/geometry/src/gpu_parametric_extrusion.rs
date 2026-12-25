@@ -59,15 +59,29 @@ pub(super) fn same_sampled_contours(cpu: &Profile2D, gpu: &Profile2D) -> bool {
         && cpu_holes.zip(&gpu.holes).all(|(cpu, gpu)| same_ring(cpu, gpu))
 }
 
+/// A profile longer than this many times its width always gets the CPU closure
+/// probe. Such profiles are rare: a 12 m wall of 115 mm is at 100 to 1.
+const ELONGATED_PROFILE_RATIO: f64 = 1000.0;
+
 /// Whether source hygiene may drop whole faces of this extrusion on the CPU.
 ///
 /// Hygiene removes triangles lower than [`SNAP_GRID`] metres; the shader keeps
-/// every triangle. `thinnest` is the smallest feature of the profile and
-/// `depth` the sweep length, both in file units; `rise` is the sweep's
-/// component normal to the profile. A side `a` by `b` leaning by `rise` has
-/// triangles at least `rise * min(a, b) / 2` high, hence the factor 2.
-pub(super) fn cpu_may_drop_faces(thinnest: f64, depth: f64, rise: f64, unit_scale: f64) -> bool {
-    !(thinnest.min(depth) * rise.abs() * unit_scale >= 2.0 * SNAP_GRID)
+/// every triangle. `thinnest` is the narrowest width of the profile, `extents`
+/// its bounding box and `depth` the sweep length, all in file units; `rise` is
+/// the sweep's component normal to the profile. A side `a` by `b` leaning by
+/// `rise` has triangles at least `rise * min(a, b) / 2` high, hence the
+/// factor 2.
+///
+/// A width does not bound the chords of a fillet or an arc. An elongated
+/// profile is therefore always probed, whatever its widths (#15210). Compact
+/// ones with tiny arcs are not: the CPU opens those solids (#14344).
+pub(super) fn cpu_may_drop_faces(
+    thinnest: f64, extents: [f64; 2], depth: f64, rise: f64, unit_scale: f64,
+) -> bool {
+    let [x, y] = extents;
+    let wide_enough = thinnest.min(depth) * rise.abs() * unit_scale >= 2.0 * SNAP_GRID;
+    let compact = x.max(y) <= ELONGATED_PROFILE_RATIO * x.min(y);
+    !(wide_enough && compact)
 }
 
 /// Whether the CPU mesh of this extrusion stays closed after source hygiene.

@@ -842,6 +842,41 @@ fn a_solid_that_loses_faces_to_cpu_cleanup_stays_on_the_cpu_15210() {
     }
 }
 
+/// Profiles over 10000:1 were never GPU records while the CPU left out their
+/// caps. Each may be one now only if its CPU mesh is closed. Widths alone do
+/// not show that: the fillets of the 0.1 strip have 2.6 micrometre chords.
+#[test]
+fn elongated_profiles_reach_the_gpu_only_with_a_closed_cpu_mesh_15210() {
+    let filleted = "IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,$,1200.,0.1,0.01)";
+    let (admitted, mesh) = extrusion_admission(filleted, [0.; 2], 0., 1., 100., 0.);
+    assert!(!crate::exact_topology::strict_closed_mesh(&mesh), "CPU cleanup opens the fillets");
+    assert!(!admitted);
+
+    let (mut on_gpu, mut opened) = (0, 0);
+    for t in [0.02, 0.05, 0.1, 0.5, 1., 2., 5.] {
+        let long = 12_000. * t;
+        for profile in [
+            format!("IFCRECTANGLEPROFILEDEF(.AREA.,$,$,{long:?},{t:?})"),
+            format!("IFCRECTANGLEPROFILEDEF(.AREA.,$,$,{t:?},{long:?})"),
+            format!("IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,$,{long:?},{t:?},{:?})", t * 0.1),
+            format!("IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,$,{t:?},{long:?},{:?})", t * 0.4),
+            format!("IFCRECTANGLEHOLLOWPROFILEDEF(.AREA.,$,$,{long:?},{t:?},{:?},$,$)", t * 0.2),
+            format!("IFCISHAPEPROFILEDEF(.AREA.,$,$,{t:?},{long:?},{:?},{:?},$)", t * 0.2, t * 0.2),
+            format!("IFCLSHAPEPROFILEDEF(.AREA.,$,$,{long:?},{t:?},{:?},$,$,$)", t * 0.2),
+            format!("IFCUSHAPEPROFILEDEF(.AREA.,$,$,{long:?},{t:?},{:?},{:?},$,$,$)", t * 0.2, t * 0.2),
+            format!("IFCTSHAPEPROFILEDEF(.AREA.,$,$,{long:?},{t:?},{:?},{:?},$,$,$,$,$)", t * 0.2, t * 0.2),
+            format!("IFCCSHAPEPROFILEDEF(.AREA.,$,$,{long:?},{t:?},{:?},{:?},$)", t * 0.2, t * 0.3),
+        ] {
+            let (admitted, mesh) = extrusion_admission(&profile, [0.; 2], 0., 1., 100., 0.);
+            let closed = crate::exact_topology::strict_closed_mesh(&mesh);
+            assert!(closed || !admitted, "{profile}: closed on the GPU, open on the CPU");
+            on_gpu += usize::from(admitted);
+            opened += usize::from(!closed);
+        }
+    }
+    assert!(on_gpu > 0 && opened > 0, "both outcomes must occur: {on_gpu} on the GPU, {opened} opened");
+}
+
 #[test]
 fn near_equal_volume_does_not_hide_cpu_item_rounding_shift_12952() {
     for profile in [

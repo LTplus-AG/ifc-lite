@@ -1,133 +1,13 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-
 /** The whole engine on a card that takes its time: nothing may be drawn with a shader that is not ready. */
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, mock, test } from 'node:test';
-import { BoxGeometry, Color, Group, type Material, Mesh, MeshBasicMaterial, type Object3D, Scene, Texture, type WebGLRenderer } from 'three';
+import { test } from 'node:test';
 import { isBusy } from './building.js';
-import type { Level, LevelContext } from './contract.js';
 import { STOPS } from './journey.js';
-import { testPage, withoutVite } from './test-page.js';
-
-/** Milliseconds the files of a level take, by its name. */
-const FILES = new Map<string, number>();
-const level = (id: string) => async (): Promise<{ load(context: LevelContext): Promise<Level> }> => ({
-  load: async () => {
-    const wait = FILES.get(id);
-    if (wait) await new Promise((resolve) => { setTimeout(resolve, wait); });
-    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ name: id, map: new Texture({ width: 1, height: 1 }) }));
-    // Another set of attributes is another shader, also for the passes that draw a level's shapes in their own material.
-    if (id === STOPS[2].id) mesh.geometry.deleteAttribute('uv');
-    const alive = new Scene().add(new Mesh(new BoxGeometry(), new MeshBasicMaterial({ name: `life of ${id}` })));
-    return {
-      root: new Group().add(mesh, new Mesh(mesh.geometry, new MeshBasicMaterial({ name: `more of ${id}` }))), look: { exposure: 1, background: new Color(0), ink: 'light', bloom: 1, focus: { distance: 1, strength: 1 } },
-      life: { scene: alive, update: () => undefined, dispose: () => undefined }, update: () => undefined, dispose: () => undefined,
-    };
-  },
-});
-withoutVite(STOPS.map(({ id }) => `${id}/plate.avif`), Object.fromEntries(STOPS.map(({ id }) => [id, level(id)])));
-const { Engine } = await import('./engine.js');
-
-/** Milliseconds a new shader takes. */
-let takes = 100;
-/** Whether the driver builds side by side what it is handed. */
-let sideBySide = false;
-let now = 0;
-
-/** Gives the test card a driver: a shader is ready a while after it was handed over, or never. Drawing with one before is written down. */
-function slow(renderer: WebGLRenderer, never: (name: string) => boolean = () => false) {
-  const ready = new Map<string, number>();
-  const books = new Map<Material, Map<string, object>>();
-  const [early, drawn, handed]: [string[], Set<string>, string[]] = [[], new Set(), []];
-  /** How many were on their way whenever one more was handed over. */
-  const together: number[] = [];
-  /** What was drawn where nobody sees it: with a shader for the first time, and into how many samples. */
-  const firsts: { name: string; at: number; samples: number }[] = [];
-  const used = new Set<string>();
-  const nameOf = (material: Material): string => material.name || (Reflect.get(material, 'fragmentShader') ?? material.type);
-  const keyOf = (object: Mesh, material: Material): string => `${material.uuid} ${Object.keys(object.geometry.attributes).sort().join()}`;
-  const each = (scene: Object3D, visit: (mesh: Mesh, material: Material) => void, all: 'traverse' | 'traverseVisible'): void =>
-    scene[all]((object) => { if (object instanceof Mesh) for (const material of [object.material].flat()) visit(object, material); });
-  let busy = 0;
-  const draw = renderer.render.bind(renderer);
-  Object.assign(renderer, {
-    xr: { enabled: false },
-    initRenderTarget: () => undefined,
-    initTexture: () => undefined,
-    properties: { get: (material: Material) => ({ programs: books.get(material) }) },
-    compile(scene: Object3D) {
-      each(scene, (mesh, material) => {
-        const key = keyOf(mesh, material);
-        if (ready.has(key)) return;
-        handed.push(nameOf(material));
-        // Most drivers build one at a time, however many they are handed.
-        busy = (sideBySide ? now : Math.max(busy, now)) + takes;
-        together.push([...ready.values()].filter((at) => at > now).length + 1);
-        ready.set(key, never(nameOf(material)) ? Infinity : busy);
-        const programs = books.get(material) ?? new Map<string, object>();
-        books.set(material, programs.set(key, { isReady: () => now >= (ready.get(key) ?? Infinity) }));
-      }, 'traverse');
-      return new Set();
-    },
-    render(scene: Object3D, camera: Parameters<WebGLRenderer['render']>[1]) {
-      const into = renderer.getRenderTarget();
-      const unseen = into?.width === 8;
-      each(scene, (mesh, material) => {
-        if (!mesh.layers.test(camera.layers)) return;
-        const key = keyOf(mesh, material);
-        if (now < (ready.get(key) ?? Infinity)) early.push(nameOf(material).slice(0, 200));
-        if (unseen && !used.has(key)) firsts.push({ name: nameOf(material), at: now, samples: into.samples });
-        used.add(key);
-        if (!unseen) drawn.add(nameOf(material));
-      }, 'traverseVisible');
-      draw(scene, camera);
-    },
-  });
-  return { early, drawn, handed, firsts, together, forget: () => { ready.clear(); books.clear(); used.clear(); } };
-}
-
-const failures = { warn: mock.fn(), error: mock.fn() };
-beforeEach(() => {
-  FILES.clear();
-  takes = 100;
-  sideBySide = false;
-  now = 1000;
-  mock.timers.enable({ apis: ['setTimeout'] });
-  mock.method(performance, 'now', () => now);
-  mock.method(console, 'warn', failures.warn);
-  mock.method(console, 'error', failures.error);
-  globalThis.fetch = async () => new Response('a still');
-});
-afterEach(() => {
-  mock.timers.reset();
-  mock.restoreAll();
-  const broken = failures.error.mock.calls.map((call) => String(call.arguments)).filter((said) => said.includes('a frame broke'));
-  failures.warn.mock.resetCalls();
-  failures.error.mock.resetCalls();
-  assert.deepEqual(broken, []);
-});
-
-/** Lets time go by, a frame every 20 milliseconds or whatever `gap` says. */
-async function pass(frame: () => void, milliseconds: number, each: () => void = () => undefined, gap = 20): Promise<void> {
-  for (const end = now + milliseconds; now < end;) {
-    now += gap;
-    mock.timers.tick(gap);
-    each();
-    frame();
-    await new Promise((resolve) => { setImmediate(resolve); });
-  }
-}
-
-function appleCard(): ReturnType<typeof testPage> {
-  const page = testPage();
-  const gl = { ...page.renderer.getContext(), getParameter: () => 'Apple GPU' };
-  Object.assign(page.renderer, { getContext: () => gl });
-  return page;
-}
-
-const drew = (drawn: Set<string>, word: string): boolean => [...drawn].some((name) => name.includes(word));
+import { testPage } from './test-page.js';
+import { appleCard, drew, driver, Engine, FILES, pass, slow } from './test-slow.js';
 
 test('from the start through two levels and all modes nothing is drawn before its shader is ready', async () => {
   const { canvas, renderer, frame } = testPage();
@@ -191,7 +71,7 @@ test('what the picture lacks now is built before the next levels', async () => {
 });
 
 test('while a slow card builds the shaders of the first picture, the page hears that it goes on', async () => {
-  takes = 3000;
+  driver.takes = 3000;
   const { canvas, renderer, frame } = testPage();
   const card = slow(renderer);
   const engine = new Engine(canvas, renderer, { start: 1, quality: 'high' });
@@ -313,7 +193,7 @@ test('while shaders are built a slow pace costs no pixels; later on it does', as
   Object.assign(renderer, { setSize: (width: number) => { widths.push(width); } });
   const engine = new Engine(canvas, renderer, { start: 0 });
   let building = 0;
-  const each = (): void => { if (isBusy(renderer, now)) building += 1; };
+  const each = (): void => { if (isBusy(renderer, driver.now)) building += 1; };
   for (const goal of [1, 2, 3]) {
     void engine.flyTo(goal, { seconds: 1.4 });
     await pass(frame, 1400, each, 40);
@@ -331,7 +211,7 @@ test('while shaders are built a slow pace costs no pixels; later on it does', as
 
 test('every new shader is used once out of sight before it is needed, and those of a level each in a picture of its own', async () => {
   // Both shaders of the level are ready at the same time.
-  sideBySide = true;
+  driver.sideBySide = true;
   const { canvas, renderer, frame } = appleCard();
   const card = slow(renderer);
   const engine = new Engine(canvas, renderer, { start: 1, quality: 'high' });
@@ -351,7 +231,7 @@ test('every new shader is used once out of sight before it is needed, and those 
 });
 
 test('shaders the card knows already cost a level no picture', async () => {
-  takes = 5;
+  driver.takes = 5;
   const { canvas, renderer, frame } = testPage();
   const card = slow(renderer);
   const engine = new Engine(canvas, renderer, { start: 1, quality: 'high' });
@@ -363,11 +243,11 @@ test('shaders the card knows already cost a level no picture', async () => {
 });
 
 test('the textures of a level go to the card while its shaders are built', async () => {
-  takes = 500;
+  driver.takes = 500;
   const { canvas, renderer, frame } = testPage();
   const card = slow(renderer);
   const sent: { at: number; handed: number }[] = [];
-  Object.assign(renderer, { initTexture: () => { sent.push({ at: now, handed: card.handed.indexOf('more of city') }); } });
+  Object.assign(renderer, { initTexture: () => { sent.push({ at: driver.now, handed: card.handed.indexOf('more of city') }); } });
   const engine = new Engine(canvas, renderer, { start: 1, quality: 'high' });
   await pass(frame, 9000);
   assert.ok(card.drawn.has('city'));
@@ -377,15 +257,15 @@ test('the textures of a level go to the card while its shaders are built', async
 });
 
 test('on an Apple card four are built at once, and the levels are there sooner', async () => {
-  sideBySide = true;
+  driver.sideBySide = true;
   const there: number[] = [];
   for (const most of [1, 4]) {
     const { canvas, renderer, frame } = most > 1 ? appleCard() : testPage();
     const card = slow(renderer);
     const engine = new Engine(canvas, renderer, { start: 1, quality: 'high' });
-    const begun = now;
-    while (!card.drawn.has('city') && now < begun + 9000) await pass(frame, 20);
-    there.push(now - begun);
+    const begun = driver.now;
+    while (!card.drawn.has('city') && driver.now < begun + 9000) await pass(frame, 20);
+    there.push(driver.now - begun);
     await pass(frame, 5000);
     assert.equal(Math.max(...card.together), most);
     assert.deepEqual(card.early, []);
@@ -393,4 +273,16 @@ test('on an Apple card four are built at once, and the levels are there sooner',
     await pass(frame, 1000);
   }
   assert.ok(there[1] < there[0] * 0.6, `the level was there after ${there.join(' and ')} milliseconds`);
+});
+
+test('a shader that is ready wakes the page, also when nothing on it moves', async () => {
+  driver.takes = 2000;
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer);
+  const engine = new Engine(canvas, renderer, { start: 1, quality: 'high', reducedMotion: true });
+  const next = STOPS[2].id;
+  for (let i = 0; i < 5000 && !card.firsts.some(({ name }) => name === `more of ${next}`); i += 1) await pass(frame, 20);
+  const at = (name: string): number => card.firsts.find((first) => first.name === name)?.at ?? Number.NaN;
+  assert.ok(at(`more of ${next}`) - at(next) > 1500, `one first drawn at ${at(next)}, the other at ${at(`more of ${next}`)}: it waited for both`);
+  engine.dispose();
 });

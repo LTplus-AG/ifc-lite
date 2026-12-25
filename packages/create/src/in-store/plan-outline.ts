@@ -16,8 +16,8 @@ export type Point2 = [number, number];
 /** The outlines met while reading a body; not `complete` once a part of it has none. */
 export interface PlanOutlines { rings: Point2[][]; complete: boolean }
 
-/** The most an arc turns between two points of its outline. */
-const ARC_STEP = Math.PI / 36;
+/** The most an arc turns between two points of its outline, and leaves their chord, as a part of its size. */
+const ARC_STEP = Math.PI / 36, ARC_SAG = 1e-4;
 
 /** Points after `a` up to `c` on the circle through `a`, `b` and `c`. */
 function arcPoints(a: Point2, b: Point2, c: Point2): Point2[] {
@@ -29,7 +29,8 @@ function arcPoints(a: Point2, b: Point2, c: Point2): Point2[] {
   const angle = (p: Point2) => Math.atan2(p[1] - o[1], p[0] - o[0]);
   const full = 2 * Math.PI, start = angle(a), sense = d > 0 ? 1 : -1;
   const sweep = ((sense * (angle(c) - start)) % full + full) % full;
-  const steps = Math.max(1, Math.ceil(sweep / ARC_STEP));
+  const sag = ARC_SAG * Math.sqrt(Math.max(bb, cc));
+  const steps = Math.max(2, Math.ceil(sweep / Math.min(ARC_STEP, 2 * Math.acos(Math.max(0, 1 - sag / radius)))));
   return Array.from({ length: steps }, (_, i): Point2 => {
     if (i === steps - 1) return c;
     const at = start + (sense * sweep * (i + 1)) / steps;
@@ -41,9 +42,12 @@ function arcPoints(a: Point2, b: Point2, c: Point2): Point2[] {
 function alongSegments(points: readonly Point2[], segments: readonly unknown[]): Point2[] | null {
   const ring: Point2[] = [];
   for (const segment of segments) {
-    if (!Array.isArray(segment) || typeof segment[0] !== 'string' || !Array.isArray(segment[1])) return null;
-    const type = segment[0].toUpperCase();
-    const at = segment[1].map((index) => { const i = num(index); return i === null ? undefined : points[i - 1]; });
+    // Read from a file as [type, indices], written in this session as { typed: { type, value } }.
+    const typed = (segment as { typed?: { type?: unknown; value?: unknown } } | null)?.typed;
+    const [name, indices] = Array.isArray(segment) ? segment : [typed?.type, typed?.value];
+    if (typeof name !== 'string' || !Array.isArray(indices)) return null;
+    const type = name.toUpperCase();
+    const at = indices.map((index) => { const i = num(index); return i === null ? undefined : points[i - 1]; });
     if (at.length < 2 || at.some((p) => p === undefined)) return null;
     const own = at as Point2[];
     if (ring.length === 0) ring.push(own[0]);

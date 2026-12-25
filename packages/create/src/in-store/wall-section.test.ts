@@ -17,6 +17,8 @@ const box = (x0: number, y0: number, x1: number, y1: number): P[] => [[x0, y0], 
 const scaled = (rings: readonly PlanRing[], k: number): P[][] => rings.map((ring) => ring.map(([x, y]) => [x * k, y * k]));
 const arc = (y0: number): P[] => Array.from({ length: 21 }, (_, i) => [i / 2, y0 + 1.2 * Math.sin((Math.PI * i) / 20)]);
 
+const half = (r: number): P[] => Array.from({ length: 61 }, (_, i) => [-r * Math.cos((Math.PI * i) / 60), r * Math.sin((Math.PI * i) / 60)]);
+
 /** Walls 10 m long and 0.2 m thick, y 0 to 0.2, unless their name says otherwise. */
 const PLAIN = box(0, 0, 10, 0.2);
 const L: P[] = [[0, 0], [10, 0], [10, 0.2], [0.2, 0.2], [0.2, 2], [0, 2]];
@@ -57,6 +59,12 @@ describe('wallSectionAcross (#15251)', () => {
     // Corners and steps without a jump at one point of the length.
     ['a 135 degree corner', [[[0, 2], [2, 0], [10, 0], [10, 0.2], [2.08284, 0.2], [0.14142, 2.14142]]], 1.5, 2.5, 'uneven'],
     ['a 135 degree corner, clear of it', [[[0, 2], [2, 0], [10, 0], [10, 0.2], [2.08284, 0.2], [0.14142, 2.14142]]], 3, 4, [0, 0.2]],
+    ['a leg at 45 degrees', [[[0, 2], [2, 0], [10, 0], [10, 0.2], [2.08284, 0.2], [0.14142, 2.14142]]], 0.5, 1.4, 'uneven'],
+    ['the steep side of a half circle', [[...half(5), ...half(5.2).reverse()]], -4.5, -3.6, 'uneven'],
+    ['a step, after 6 m that widen by 2 mm', [[[0, 0], [10, 0], [10, 0.4], [6, 0.4], [6, 0.202], [0, 0.2]]], 5.5, 6.5, 'uneven'],
+    ['two offset solids, the first widening by 2 mm', [[[0, 0], [5, 0], [5, 0.202], [0, 0.2]], box(5.001, 0.5, 10, 0.7)], 4.5, 5.5, 'uneven'],
+    ['a mitre that ends at a step', [[[0, 0], [10, 0], [10, 0.6], [0.2, 0.6], [0.2, 0.2]]], 0.05, 0.95, 'uneven'],
+    ['a C whose second leg has a point every 4 mm', [[[0, 0], [10, 0], [10, 0.2], [0.2, 0.2], [0.2, 1.2], [8, 1.2], [8, 1.4], ...Array.from({ length: 751 }, (_, i): P => [5 - i * 0.004, 1.4]), [0, 1.4]]], 2.5, 3.4, 'split'],
     ['a chamfered step', [[[0, 0], [10, 0], [10, 0.4], [6.01, 0.4], [6, 0.2], [0, 0.2]]], 5.6, 6.6, 'uneven'],
     // Solids one after another, with a seam between them.
     ['two offset solids in a row', [box(0, 0, 5, 0.2), box(5.00001, 0.5, 10, 0.7)], 4.5, 5.5, 'uneven'],
@@ -182,6 +190,24 @@ describe('doors, windows and openings in walls that are not a box (#15251)', () 
     const face = (x: number) => Math.sqrt(13 ** 2 - (x - 5) ** 2) - 12;
     expect(cut.min[1]).toBeCloseTo(face(2.05) - 0.05, 2);
     expect(cut.max[1]).toBeCloseTo(face(2.95) + 0.25, 2);
+  });
+
+  it('follows an arc so flat that it hardly turns', async () => {
+    // Radius 120 m: 10.4 cm in the middle of 10 m, over a turn of less than 5 degrees.
+    const s = await session([[0, 0], [5, 0.104212], [10, 0], [10, 0.2], [5, 0.304212], [0, 0.2]], (step) => step
+      .replace(POLYCURVE, '#1253=IFCINDEXEDPOLYCURVE(#1252,(IFCARCINDEX((1,2,3)),IFCLINEINDEX((3,4)),IFCARCINDEX((4,5,6)),IFCLINEINDEX((6,1))),.F.);'));
+    const cut = placedBodyExtent(s.store, place(s, 'door', 5).openingId, s.view)!;
+    expect(cut.min[1]).toBeGreaterThan(0.048);
+    expect(cut.min[1]).toBeLessThan(0.055);
+    expect(cut.max[1]).toBeGreaterThan(0.352);
+    expect(cut.max[1]).toBeLessThan(0.356);
+  });
+
+  it('follows segments that were written in this session', async () => {
+    const s = await session([[0, 0], [0, 0.2], [10, 0], [10, 0.2]]);
+    s.editor.setPositionalAttribute(1253, 1, [{ typed: { type: 'IFCLINEINDEX', value: [1, 3, 4, 2, 1] } }] as never);
+    expect(resolveHostAnchor(s.store, WALL, s.view).hostOutlines).toHaveLength(1);
+    expect(placedBodyExtent(s.store, place(s, 'door', 3).openingId, s.view)!.max[1]).toBeCloseTo(0.25, 6);
   });
 
   it('has no outline for a profile with a hole, or for a union of which one part is read', async () => {

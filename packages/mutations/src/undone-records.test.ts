@@ -328,6 +328,209 @@ describe('a record that is undone or redone out of order', () => {
     expectReplay(view);
   });
 
+  it('redoing an older edit of a renamed property after a deletion keeps the file unit in exported journals (#14989)', () => {
+    // Exact 6-step example from #14989: Gap = 20 MILLIMETRE (IFCLENGTHMEASURE).
+    const view = open();
+    view.renameProperty([WALL], { psetName: PSET, propName: 'Gap' }, { psetName: PSET, propName: 'Moved' });
+    const deletion = view.deleteProperty(WALL, PSET, 'Moved')!;
+    property(view, deletion, 'undo');
+    const edit = view.setProperty(WALL, PSET, 'Moved', 5, Real);
+    expect(edit).toMatchObject({ unit: 'MILLIMETRE', unitFromFile: true, dataType: 'IFCLENGTHMEASURE' });
+    expect(view.getPropertyMutation(WALL, PSET, 'Moved')).toMatchObject({ unit: undefined });
+    expect(view.getPropertyMutation(WALL, PSET, 'Moved')?.renamedFrom?.unitChanged).toBe(false);
+    // Normal replay (before redoing deletion) preserves renamedFrom.unitChanged === false (keeps source unit reuse).
+    const normal = open();
+    normal.importMutations(view.exportMutations());
+    expect(normal.getPropertyMutation(WALL, PSET, 'Moved')).toMatchObject({ unit: undefined });
+    expect(normal.getPropertyMutation(WALL, PSET, 'Moved')?.renamedFrom?.unitChanged).toBe(false);
+    expectReplay(view, 'before redoing deletion');
+
+    // Steps 4-6: redo deletion, redo edit, export & import into a fresh view.
+    property(view, deletion, 'redo');
+    property(view, edit, 'redo');
+    expect(view.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved')).toMatchObject({ value: 5, unit: 'MILLIMETRE', dataType: 'IFCLENGTHMEASURE' });
+    expectReplay(view, 'after redoing deletion then edit');
+
+    // Undo in the replayed view after a later unit edit restores 5 MILLIMETRE cleanly.
+    const imported = open();
+    imported.importMutations(view.exportMutations());
+    const later = imported.setProperty(WALL, PSET, 'Moved', 8, Real, 'METRE');
+    property(imported, later, 'undo');
+    expect(imported.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved')).toMatchObject({ value: 5, unit: 'MILLIMETRE', dataType: 'IFCLENGTHMEASURE' });
+
+    // Whole-set rename (Pset_A -> Pset_B) follows the same rule.
+    const setView = open();
+    setView.renameProperty([WALL], { psetName: PSET }, { psetName: 'Pset_B' });
+    const setDel = setView.deleteProperty(WALL, 'Pset_B', 'Gap')!;
+    property(setView, setDel, 'undo');
+    const setEdit = setView.setProperty(WALL, 'Pset_B', 'Gap', 5, Real);
+    expect(setEdit).toMatchObject({ unit: 'MILLIMETRE', unitFromFile: true });
+    property(setView, setDel, 'redo');
+    property(setView, setEdit, 'redo');
+    expectReplay(setView, 'whole-set rename after redoing deletion then edit');
+
+    // Replaying `edit` via replayPropertyMutation without `rows` after deletion also uses the recorded file unit.
+    const stripped = open();
+    stripped.renameProperty([WALL], { psetName: PSET, propName: 'Gap' }, { psetName: PSET, propName: 'Moved' });
+    stripped.deleteProperty(WALL, PSET, 'Moved');
+    const { rows: _rows, ...exportedEdit } = edit;
+    replayPropertyMutation(stripped, exportedEdit, 'redo', true);
+    expect(stripped.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved')).toMatchObject({ value: 5, unit: 'MILLIMETRE', dataType: 'IFCLENGTHMEASURE' });
+  });
+
+  it('keeps the file unit for a renamed property in a colon-named set Q:X without colliding with Q.X:Moved (#14989 x #14841)', () => {
+    const openColon = () => {
+      const view = new MutablePropertyView(null, 'm');
+      view.setExpressIdWatermark(10);
+      view.setOnDemandExtractor(id => id !== WALL ? [] : [
+        { name: 'Q:X', globalId: 'qx', properties: [{ name: 'Gap', type: Real, value: 20, unit: 'MILLIMETRE', dataType: 'IFCLENGTHMEASURE', expressId: 201 }] },
+        { name: 'Q', globalId: 'q', properties: [{ name: 'Src', type: Real, value: 99, unit: 'METRE', dataType: 'IFCLENGTHMEASURE', expressId: 202 }] },
+      ]);
+      return view;
+    };
+    const read = (view: MutablePropertyView, set: string, prop: string) =>
+      view.getForEntity(WALL).find(s => s.name === set)?.properties.find(p => p.name === prop);
+    const view = openColon();
+    // Give Q.X:Moved a renamed row with unitChanged === true to ensure Q:X.Moved looks up its own row (#14841).
+    view.renameProperty([WALL], { psetName: 'Q', propName: 'Src' }, { psetName: 'Q', propName: 'X:Moved' });
+    view.setProperty(WALL, 'Q', 'X:Moved', 88, Real, 'CENTIMETRE');
+    view.renameProperty([WALL], { psetName: 'Q:X', propName: 'Gap' }, { psetName: 'Q:X', propName: 'Moved' });
+    const deletion = view.deleteProperty(WALL, 'Q:X', 'Moved')!;
+    property(view, deletion, 'undo');
+    const edit = view.setProperty(WALL, 'Q:X', 'Moved', 5, Real);
+    expect(edit).toMatchObject({ unit: 'MILLIMETRE', unitFromFile: true, dataType: 'IFCLENGTHMEASURE' });
+
+    const beforeRedo = openColon();
+    beforeRedo.importMutations(view.exportMutations());
+    expect(read(beforeRedo, 'Q:X', 'Moved')).toMatchObject({ value: 5, unit: 'MILLIMETRE', dataType: 'IFCLENGTHMEASURE' });
+    expect(beforeRedo.getPropertyMutation(WALL, 'Q:X', 'Moved')?.renamedFrom?.unitChanged).toBe(false);
+    expect(read(beforeRedo, 'Q', 'X:Moved')).toMatchObject({ value: 88, unit: 'CENTIMETRE', dataType: 'IFCLENGTHMEASURE' });
+    expect(beforeRedo.getPropertyMutation(WALL, 'Q', 'X:Moved')?.renamedFrom?.unitChanged).toBe(true);
+
+    property(view, deletion, 'redo');
+    property(view, edit, 'redo');
+    const afterRedo = openColon();
+    afterRedo.importMutations(view.exportMutations());
+    expect(read(afterRedo, 'Q:X', 'Moved')).toMatchObject({ value: 5, unit: 'MILLIMETRE', dataType: 'IFCLENGTHMEASURE' });
+    expect(read(afterRedo, 'Q', 'X:Moved')).toMatchObject({ value: 88, unit: 'CENTIMETRE', dataType: 'IFCLENGTHMEASURE' });
+  });
+
+  it('redoing an older file-unit edit after a unit-changing edit keeps the file unit without marking unitChanged (#14989)', () => {
+    const view = open();
+    view.renameProperty([WALL], { psetName: PSET, propName: 'Gap' }, { psetName: PSET, propName: 'Moved' });
+    const metre = view.setProperty(WALL, PSET, 'Moved', 1, Real, 'METRE');
+    property(view, metre, 'undo');
+    const fileEdit = view.setProperty(WALL, PSET, 'Moved', 5, Real);
+    expect(fileEdit).toMatchObject({ unit: 'MILLIMETRE', unitFromFile: true });
+    // Undo and redo in stack order keep the file unit and replay identically.
+    property(view, fileEdit, 'undo');
+    expect([view.getPropertyValue(WALL, PSET, 'Moved'), unit(view)]).toEqual([20, 'MILLIMETRE']);
+    expectReplay(view, 'after undoing file-unit edit');
+    property(view, fileEdit, 'redo');
+    expect([view.getPropertyValue(WALL, PSET, 'Moved'), unit(view)]).toEqual([5, 'MILLIMETRE']);
+    expectReplay(view, 'after redoing file-unit edit');
+    // Redoing metre then redoing fileEdit restores MILLIMETRE without marking unitChanged.
+    property(view, metre, 'redo');
+    property(view, fileEdit, 'redo');
+    expect(unit(view)).toBe('MILLIMETRE');
+    expectReplay(view, 'after redoing metre then file-unit edit');
+    const imported = open();
+    imported.importMutations(view.exportMutations());
+    expect(imported.getPropertyMutation(WALL, PSET, 'Moved')).toMatchObject({ unit: undefined });
+    expect(imported.getPropertyMutation(WALL, PSET, 'Moved')?.renamedFrom?.unitChanged).toBe(false);
+    const later = imported.setProperty(WALL, PSET, 'Moved', 9, Real, 'CENTIMETRE');
+    property(imported, later, 'undo');
+    expect([imported.getPropertyValue(WALL, PSET, 'Moved'), unit(imported)]).toEqual([5, 'MILLIMETRE']);
+    expect(imported.getPropertyMutation(WALL, PSET, 'Moved')?.renamedFrom?.unitChanged).toBe(false);
+  });
+
+  it('keeps explicitly unitless edits unitless and restores file units when unitRemoved drops an edited unit (#14989)', () => {
+    // 1. Renamed property whose file source has NO unit (Note): edit to METRE then explicitly null -> unitless, no unitFromFile.
+    const unitless = open();
+    unitless.renameProperty([WALL], { psetName: PSET, propName: 'Note' }, { psetName: PSET, propName: 'Moved' });
+    const delNote = unitless.deleteProperty(WALL, PSET, 'Moved')!;
+    property(unitless, delNote, 'undo');
+    unitless.setProperty(WALL, PSET, 'Moved', 'with-unit', Label, 'METRE');
+    const clearUnit = unitless.setProperty(WALL, PSET, 'Moved', 'plain', Label, null);
+    expect(clearUnit.unitRemoved).toBe(true);
+    expect(clearUnit.unit).toBeUndefined();
+    expect(clearUnit.unitFromFile).toBeUndefined();
+    expectReplay(unitless, 'explicitly unitless before delete redo');
+    property(unitless, delNote, 'redo');
+    property(unitless, clearUnit, 'redo');
+    expect(unit(unitless)).toBeUndefined();
+    expectReplay(unitless, 'explicitly unitless after delete redo');
+
+    // 2. Renamed property whose file source HAS MILLIMETRE (Gap): null drops METRE back to file unit, survives delete redo too.
+    const restoreFile = open();
+    restoreFile.renameProperty([WALL], { psetName: PSET, propName: 'Gap' }, { psetName: PSET, propName: 'Moved' });
+    const delGap = restoreFile.deleteProperty(WALL, PSET, 'Moved')!;
+    property(restoreFile, delGap, 'undo');
+    restoreFile.setProperty(WALL, PSET, 'Moved', 1, Real, 'METRE');
+    const backToFile = restoreFile.setProperty(WALL, PSET, 'Moved', 5, Real, null);
+    expect(backToFile).toMatchObject({ unit: 'MILLIMETRE', unitFromFile: true, unitRemoved: true });
+    expectReplay(restoreFile, 'null back to file unit before delete redo');
+    property(restoreFile, delGap, 'redo');
+    property(restoreFile, backToFile, 'redo');
+    expect(unit(restoreFile)).toBe('MILLIMETRE');
+    expectReplay(restoreFile, 'null back to file unit after delete redo');
+
+    // 3. Unrenamed property with explicit null unit stays unitless and sets no unitFromFile.
+    const plain = open();
+    plain.setProperty(WALL, PSET, 'Note', 'a', Label, 'METRE');
+    const plainClear = plain.setProperty(WALL, PSET, 'Note', 'b', Label, null);
+    expect(plainClear.unitRemoved).toBe(true);
+    expect(plainClear.unit).toBeUndefined();
+    expect(plainClear.unitFromFile).toBeUndefined();
+    expectReplay(plain, 'unrenamed explicit null unit');
+  });
+
+  it('replays older-version journals without unitFromFile identically to before (#14989)', () => {
+    const base = { timestamp: 1, modelId: 'm', entityId: WALL };
+    const renamedPath = { from: { psetName: PSET, propName: 'Gap' }, to: { psetName: PSET, propName: 'Moved' }, operation: 'op' };
+    const renamePair: Mutation[] = [
+      { ...base, id: 'r1', type: 'CREATE_PROPERTY', psetName: PSET, propName: 'Moved', propertyRename: true, oldValue: null, newValue: 20, valueType: Real, unit: 'MILLIMETRE', dataType: 'IFCLENGTHMEASURE', renamedPath },
+      { ...base, id: 'r2', type: 'DELETE_PROPERTY', psetName: PSET, propName: 'Gap', renameRemoval: 'member', oldValue: 20, newValue: null, valueType: Real, unit: 'MILLIMETRE', dataType: 'IFCLENGTHMEASURE', renamedPath },
+    ];
+    // 1. Old journal: rename + edit without unit or unitFromFile -> inherits MILLIMETRE with unitChanged === false.
+    const v1 = open();
+    v1.importMutations(JSON.stringify({ modelId: 'm', exportedAt: 1, mutations: [
+      ...renamePair,
+      { ...base, id: 'e1', type: 'UPDATE_PROPERTY', psetName: PSET, propName: 'Moved', propertyRename: true, oldValue: 20, newValue: 5, valueType: Real, dataType: 'IFCLENGTHMEASURE' },
+    ] }));
+    expect(v1.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved')).toMatchObject({ value: 5, unit: 'MILLIMETRE', dataType: 'IFCLENGTHMEASURE' });
+    expect(v1.getPropertyMutation(WALL, PSET, 'Moved')?.renamedFrom?.unitChanged).toBe(false);
+
+    // 2. Old journal: rename + delete + edit without unit or unitFromFile -> 5 with no unit (exact prior behaviour).
+    const v2 = open();
+    v2.importMutations(JSON.stringify({ modelId: 'm', exportedAt: 1, mutations: [
+      ...renamePair,
+      { ...base, id: 'd1', type: 'DELETE_PROPERTY', psetName: PSET, propName: 'Moved', oldValue: 20, newValue: null, valueType: Real, unit: 'MILLIMETRE', dataType: 'IFCLENGTHMEASURE' },
+      { ...base, id: 'e2', type: 'UPDATE_PROPERTY', psetName: PSET, propName: 'Moved', propertyRename: true, oldValue: 20, newValue: 5, valueType: Real, dataType: 'IFCLENGTHMEASURE' },
+    ] }));
+    const moved2 = v2.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved');
+    expect(moved2).toMatchObject({ value: 5, dataType: 'IFCLENGTHMEASURE' });
+    expect(moved2?.unit).toBeUndefined();
+
+    // 3. Old journal: rename + METRE + unitRemoved without unitFromFile -> drops METRE back to file's MILLIMETRE.
+    const v3 = open();
+    v3.importMutations(JSON.stringify({ modelId: 'm', exportedAt: 1, mutations: [
+      ...renamePair,
+      { ...base, id: 'e3', type: 'UPDATE_PROPERTY', psetName: PSET, propName: 'Moved', propertyRename: true, oldValue: 20, newValue: 1, valueType: Real, unit: 'METRE', dataType: 'IFCLENGTHMEASURE' },
+      { ...base, id: 'e4', type: 'UPDATE_PROPERTY', psetName: PSET, propName: 'Moved', propertyRename: true, oldValue: 1, newValue: 5, valueType: Real, unitRemoved: true, dataType: 'IFCLENGTHMEASURE' },
+    ] }));
+    expect(v3.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved')).toMatchObject({ value: 5, unit: 'MILLIMETRE', dataType: 'IFCLENGTHMEASURE' });
+    expect(v3.getPropertyMutation(WALL, PSET, 'Moved')?.renamedFrom?.unitChanged).toBe(false);
+
+    // 4. Old journal: unrenamed property with unitRemoved -> unitless.
+    const v4 = open();
+    v4.importMutations(JSON.stringify({ modelId: 'm', exportedAt: 1, mutations: [
+      { ...base, id: 'n1', type: 'UPDATE_PROPERTY', psetName: PSET, propName: 'Note', oldValue: 'good', newValue: 'x', valueType: Label, unit: 'METRE' },
+      { ...base, id: 'n2', type: 'UPDATE_PROPERTY', psetName: PSET, propName: 'Note', oldValue: 'x', newValue: 'y', valueType: Label, unitRemoved: true },
+    ] }));
+    expect(v4.getForEntity(WALL)[0].properties.find(p => p.name === 'Note')).toMatchObject({ value: 'y', unit: undefined });
+  });
+
   it('brings back every edit that the undo of a set deletion shows again', () => {
     const view = open();
     view.setProperty(WALL, PSET, 'Note', 'first', Label);

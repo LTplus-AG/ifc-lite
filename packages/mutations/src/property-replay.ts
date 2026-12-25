@@ -5,16 +5,33 @@
 import { PropertyValueType } from '@ifc-lite/data';
 import { removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext } from './property-overlay-ops.js';
 import { overlayRowKey } from './overlay-row-key.js';
-import type { Mutation, PropertyValue } from './types.js';
+import type { Mutation, PropertyMutation, PropertyValue } from './types.js';
 
 type PropertyReplayTarget = {
   setProperty(entityId: number, psetName: string, propName: string, value: PropertyValue,
     valueType?: PropertyValueType, unit?: string | null, skipHistory?: boolean, dataType?: string): unknown;
   deleteProperty(entityId: number, psetName: string, propName: string, skipHistory?: boolean): unknown;
+  getPropertyMutation?(entityId: number, psetName: string, propName: string): Readonly<PropertyMutation> | undefined;
   removePropertyMutation?(entityId: number, psetName: string, propName: string): unknown;
   restoreRenamedRow?(mutation: Mutation, side: 'before' | 'after'): unknown;
   replayRecord?(record: Mutation, direction: 'undo' | 'redo', write: () => void): void;
 };
+
+/** Unit argument for replaying a property write: when the record inherited a file unit (`unitFromFile`),
+ * preserve live `renamedFrom` provenance if still attached, otherwise write the recorded unit (#14989). */
+export function replayedPropertyUnit(
+  target: Pick<PropertyReplayTarget, 'getPropertyMutation'>,
+  mutation: Mutation,
+): string | null | undefined {
+  if (mutation.unitFromFile === true) {
+    const origin = mutation.psetName && mutation.propName
+      ? target.getPropertyMutation?.(mutation.entityId, mutation.psetName, mutation.propName)?.renamedFrom
+      : undefined;
+    if (origin) return mutation.unitRemoved || origin.unitChanged ? null : undefined;
+    return mutation.unit ?? (mutation.unitRemoved ? null : undefined);
+  }
+  return mutation.unitRemoved ? null : mutation.unit;
+}
 
 /** Undo or redo a single property edit with the type and unit its record names (#14668). */
 export function replayPropertyMutation(
@@ -52,7 +69,7 @@ function writeReplayed(target: PropertyReplayTarget, mutation: Mutation, directi
     target.setProperty(entityId, psetName, propName, value, mutation.oldValueType ?? mutation.valueType, mutation.oldUnit, skipHistory, mutation.oldDataType);
   } else {
     target.setProperty(entityId, psetName, propName, value, mutation.valueType,
-      undo && mutation.oldUnit !== undefined ? mutation.oldUnit : mutation.unitRemoved ? null : mutation.unit, skipHistory, mutation.dataType);
+      undo && mutation.oldUnit !== undefined ? mutation.oldUnit : replayedPropertyUnit(target, mutation), skipHistory, mutation.dataType);
   }
 }
 

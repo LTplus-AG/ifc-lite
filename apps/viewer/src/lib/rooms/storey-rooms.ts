@@ -36,7 +36,8 @@ import { clearRoomLayouts, DEFAULT_MIN_AREA, DEFAULT_WELD, layoutFaces, layoutVe
 import { floorToFloorHeight } from './floor-height';
 import { modelStoreys } from '@/lib/commands/modeling/workspace-storeys';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
-import { modelPointToWorkspacePoint } from '@/lib/model-placement/rotation';
+import { isZeroRotation, modelPointToWorkspacePoint } from '@/lib/model-placement/rotation';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import { fromRenderTranslation, toRenderTranslation } from '@/lib/model-placement/translation';
 import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
 import { appearancePreviewEnds } from '@/lib/appearance/preview-end';
@@ -79,6 +80,11 @@ function roomFrameToLocal(s: ViewerState, modelId: string, plane: Workplane, mes
     const local = plane.renderToLocal(shown);
     return [local[0], local[1]];
   };
+}
+
+/** A mesh in the room frame. A turned model's own meshes hold its turn already, which {@link roomFrameToLocal} applies as well (#14787). */
+function inRoomFrame(s: ViewerState, modelId: string): (mesh: MeshData) => MeshData {
+  return isZeroRotation(placementFor(s.modelPlacement, modelId).rotation) ? (mesh) => mesh : (mesh) => modelRotationBaker.inModelFrame(mesh);
 }
 
 /** Whether `mesh` belongs to an element that is still in the model. */
@@ -190,7 +196,7 @@ function deriveStoreyWalls(s: ViewerState, modelId: string, storeyId: number, pl
   const at = storeyPlan(s, modelId, storeyId, plane, meshesOverride);
   if (!at) return [];
   const live = liveMesh(s, modelId);
-  const walls = at.meshes.filter((m) => m.ifcType !== undefined && WALL_TYPES.has(m.ifcType) && live(m));
+  const walls = at.meshes.filter((m) => m.ifcType !== undefined && WALL_TYPES.has(m.ifcType) && live(m)).map(inRoomFrame(s, modelId));
   return wallRectsFromMeshes(walls, at.coord, at.elevation, at.floorToFloor).map((rect) => ({
     corners: rect.corners.map(at.toLocal),
     centreline: [at.toLocal(rect.centreline[0]), at.toLocal(rect.centreline[1])],
@@ -213,7 +219,8 @@ export function storeyOccupancy(s: ViewerState, modelId: string, storeyId: numbe
   const at = storeyPlan(s, modelId, storeyId, plane, meshes);
   if (!at) return () => false;
   const { cx, cy } = roomFramePlanOffsets(at.coord);
-  const triangles = spaceMeshTriangles(at.meshes, at.band, (x, _y, z) => at.toLocal([x + cx, cy - z]), liveMesh(s, modelId));
+  const spaces = at.meshes.filter((mesh) => mesh.ifcType === 'IfcSpace').map(inRoomFrame(s, modelId));
+  const triangles = spaceMeshTriangles(spaces, at.band, (x, _y, z) => at.toLocal([x + cx, cy - z]), liveMesh(s, modelId));
   return occupancyTest(storeySpaceFootprints(s, modelId, storeyId), triangles);
 }
 

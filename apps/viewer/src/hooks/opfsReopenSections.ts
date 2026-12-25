@@ -26,6 +26,7 @@ import { decodeOpfsSource } from '../services/opfs-cache/opfs-source-codec.js';
 import { restoreInstancedEvidence } from '../services/opfs-cache/opfs-analysis-evidence.js';
 import { setOpfsAnalysisBacking } from '../services/opfs-cache/opfs-analysis-backing.js';
 import { decodeOpfsMeta, type DecodedOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
+import { isOutOfMemory } from '../services/opfs-cache/out-of-memory.js';
 
 export type OpfsSections = DecodedOpfsMeta & { analysis: NonNullable<DecodedOpfsMeta['analysis']> };
 
@@ -83,16 +84,19 @@ export function backOpfsAnalysis(dataStore: IfcDataStore, { analysis, geometry }
   setOpfsAnalysisBacking(dataStore, {
     flatEvidence: analysis.flat,
     coordinateInfo: geometry.coordinateInfo,
-    async readMeshes() {
+    async readMeshes(options) {
       const codec = await importOptionalChunk(() => import('../services/opfs-cache/opfs-cpu-geometry.js'), error => {
         console.warn('[OPFS Cache] CPU geometry reader unavailable:', error);
       });
       if (!codec) throw new Error('The cached CPU geometry reader is unavailable.');
       try {
         const buffer = await readOpfsCpuFile(entry);
+        options?.signal?.throwIfAborted();
         if (!buffer) throw new Error('Missing or corrupt CPU geometry frame');
-        return await codec.decodeOpfsCpuGeometry(buffer, geometry.meshCount);
+        return await codec.decodeOpfsCpuGeometry(buffer, geometry.meshCount, options);
       } catch (error) {
+        if (options?.signal?.aborted) throw options.signal.reason; // cancelled, not broken: the stored copy stays
+        if (isOutOfMemory(error)) throw error; // nor is the copy when memory ran out
         await deleteOpfsSnapshotEntry(entry.key, entry.dirName);
         throw new Error('The cached CPU geometry could not be restored. Reopen the IFC to rebuild it.', { cause: error });
       }

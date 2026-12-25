@@ -253,7 +253,13 @@ export function resolveStoredRoomMeshes(state: ViewerState, modelId: string): St
   if (storedSceneReadFor(modelId) && (!model || !model.ifcDataStore || !model.geometryResult)) {
     return { status: 'loading' };
   }
-  if (!model || !keepsFlatMeshesStored(model)) return { status: 'resident' };
+  if (!model) return { status: 'resident' };
+  if (!keepsFlatMeshesStored(model)) {
+    // Repeated walls and rooms are only in the scene, also when the ordinary ones are in memory (#14787).
+    const resident = model.geometryResult?.meshes ?? [];
+    const instanced = instancedRoomMeshes(state, modelId, new Set(resident.map((mesh) => mesh.expressId)));
+    return instanced.length > 0 ? { status: 'ready', meshes: [...resident, ...instanced] } : { status: 'resident' };
+  }
   if (storedShapesDisplaced(state, model)) {
     return { status: 'unavailable', reason: new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced').message };
   }

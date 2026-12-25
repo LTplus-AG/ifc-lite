@@ -28,6 +28,7 @@ import { buildStoreyWorkplane } from '../lib/commands/modeling/workplane.js';
 import { assertBoundInPlace, bindStoredModels, ModelShapesChangedError } from '../lib/geometry-backing/stored-flat-meshes.js';
 import { storedSceneDrawn } from '../lib/geometry-backing/stored-scene-read.js';
 import { endGeometryRestore } from '../lib/geometry-restore-gate.js';
+import { modelRotationBaker } from '../lib/model-placement/rotation-bake.js';
 import { emptyPlacementState, importPlacements } from '../lib/model-placement/state.js';
 import { toRenderTranslation } from '../lib/model-placement/translation.js';
 import { setRemeshClientFactory } from '../lib/remesh/remesh-service.js';
@@ -45,6 +46,7 @@ import { resolveLoadTessellationTier } from '../store/constants.js';
 import { useViewerStore } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
 import { BOX, corners, ensureRoomWasm, wallMesh } from '../test/room-walls-fixture.js';
+import { turnModel } from '../test/reopened-model-control.js';
 import { fixtureModel, fixtureModels } from '../test/store-fixture.js';
 import { configureMutationView } from '../utils/configureMutationView.js';
 
@@ -333,6 +335,25 @@ it('#14770 assistant rooms refuse a turned or unreadable reopened model, and inv
   disk.files.set('cpu.bin', new ArrayBuffer(64));
   await reopenFromOpfs();
   await assert.rejects(prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND), /“rooms-reopen” could not be read/);
+});
+
+it('#14787 the Room tool finds the rooms of a turned model', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  await ensureSpaceWasm();
+  await openFirstTime();
+  const found = () => {
+    clearStoreyRoomsCache();
+    const plane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+    assert.ok(!('refused' in plane));
+    const rooms = storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane);
+    assert.equal(rooms.status, 'ready');
+    return rooms.rooms.map(({ inner }) => corners(inner));
+  };
+  const before = found();
+  assert.equal(before.length, 1);
+  await turnModel(MODEL, Math.PI / 2);
+  assert.deepEqual(found(), before, 'in the storey\'s own plan a turn changes nothing');
+  modelRotationBaker.clear();
 });
 
 it('#14770 interactive storeyRooms reads reopened walls on demand and reports loading/unavailable honestly', async (t) => {

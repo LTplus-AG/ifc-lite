@@ -46,14 +46,14 @@ import { fixtureModel, fixtureModels } from './store-fixture.js';
 
 Object.assign(globalThis, { GPUBufferUsage: { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 } });
 
-const device = {
+export const device = {
   limits: { maxBufferSize: 1 << 28, maxStorageBufferBindingSize: 1 << 28 },
   createBuffer: ({ size }: GPUBufferDescriptor) => ({ size, destroy() {} }),
   createBindGroup: () => ({}),
   createCommandEncoder: () => ({ copyBufferToBuffer() {}, finish: () => ({}) }),
   queue: { writeBuffer() {}, submit() {} },
 } as unknown as GPUDevice;
-const pipeline = { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline;
+export const pipeline = { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline;
 
 export const MODEL = 'house';
 const BOUNDS = { min: { x: 0, y: 0, z: 0 }, max: { x: 9, y: 2, z: 2 } };
@@ -119,7 +119,7 @@ function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult): vo
 }
 
 export let file: File;
-/** Open the model the first time and store its copy, as the writer lays it out. */
+/** Open the model the first time and store its copy, as the writer lays it out. Without `occurrences` it has no instanced shapes at all. */
 export async function firstOpening(occurrences = OCCURRENCES, more: MeshData[] = []): Promise<Scene> {
   const text = `ISO-10303-21;
 HEADER;

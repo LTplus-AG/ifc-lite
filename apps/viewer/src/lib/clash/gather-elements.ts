@@ -4,6 +4,7 @@
 
 import { useViewerStore, type ViewerState } from '@/store';
 import { assertModelShapesComplete, mergeStoredFlatMeshes, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedModelChangesSettled } from '@/lib/geometry-backing/stored-model-residency';
 import { elementsFromStep } from '@ifc-lite/clash/step';
 import type { ClashElement, ExclusionSet } from '@ifc-lite/clash';
 import { withInstancedMeshes, type ReleasedExportContext } from '@/utils/instancedExport';
@@ -20,9 +21,11 @@ import { withAppliedLift, withPendingInstanceMoves, withPendingMoves } from './p
  * `prepared` was read back. Its instanced shapes stand where the models were then and the flat ones are placed here, so
  * a move in between would put the two kinds at different places in one run (#14850).
  */
-export async function gatherClashElements(modelIds?: ReadonlySet<string>, prepared?: ReleasedExportContext, begun?: ViewerState): Promise<{
+export async function gatherClashElements(modelIds?: ReadonlySet<string>, prepared?: ReleasedExportContext, begun?: ViewerState, signal?: AbortSignal): Promise<{
   elements: ClashElement[]; exclusions: ExclusionSet; federationIdentity: ClashFederationIdentity;
 }> {
+    const settling = storedModelChangesSettled(modelIds, signal); // a turn or shift that waits for a reopened model's shapes comes first (#14787)
+    if (settling) await settling;
     const state = useViewerStore.getState(), context = withAppliedLift(prepared, state);
     if (begun) assertUnchanged(begun, state);
     const elements: ClashElement[] = [];
@@ -35,7 +38,7 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, prepar
       const store = model.ifcDataStore;
       const geometryResult = model.geometryResult;
       if (!store || !geometryResult) continue;
-      const flat = await readStoredFlatMeshes(model);
+      const flat = await readStoredFlatMeshes(model, { signal });
       const current = useViewerStore.getState();
       const live = current.models.get(modelId);
       if (live?.geometryResult !== geometryResult || live.ifcDataStore !== store || live.maxExpressId !== model.maxExpressId

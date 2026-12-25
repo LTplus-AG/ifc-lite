@@ -26,6 +26,7 @@ import { recordGatheredModel } from '@/lib/federation/federation-identity';
 import type { GeometryOwnerScene } from '@/lib/geometry-backing/geometry-owner-residency';
 import { assertModelShapesComplete, keepsFlatMeshesStored, mergeStoredFlatMeshes, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
 import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
+import { storedModelChangesSettled } from '@/lib/geometry-backing/stored-model-residency';
 import { withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportContext } from '@/utils/instancedExport';
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { ClashFederationIdentity } from './federation-identity';
@@ -72,11 +73,13 @@ export async function buildClashCatalog(
 ): Promise<ClashCatalog> {
   const unread = storedSceneRead(signal);
   if (unread) await unread; // a drawn scene has no data yet, so its model would be left out (#14752)
+  const settling = storedModelChangesSettled(modelIds, signal); // a turn or shift that waits for a reopened model's shapes comes first (#14787)
+  if (settling) await settling;
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   const begun = useViewerStore.getState();
   const hidden = hiddenInstances(); // once for all models, before the first wait: a preview that starts later takes no shape out of the run (#14813)
   const reopened = [...begun.models.values()].filter((model) => (!modelIds || modelIds.has(model.id)) && keepsFlatMeshesStored(model));
-  const stored: StoredModels = reopened.length > 0 ? await readStoredModels(reopened) : new Map(); // no wait for models in memory: a release meanwhile would change what is read
+  const stored: StoredModels = reopened.length > 0 ? await readStoredModels(reopened, signal) : new Map(); // no wait for models in memory: a release meanwhile would change what is read
   const readBack = modelsToReadBack(modelIds); // fixed before the read: a model released while the others are read is not among them
   if (readBack.size > 0) {
     return withReleasedExportGeometry((ctx) => buildClashCatalogInner(signal, modelIds, ctx, stored, begun, readBack, hidden), modelIds, undefined, { stored: 'skip', once: true });
@@ -87,10 +90,10 @@ export async function buildClashCatalog(
 type StoredModels = ReadonlyMap<GeometryResult, readonly MeshData[]>;
 
 /** Flat meshes of the models reopened from a stored copy (#14760), read before the catalog fixes the state it is built from. */
-async function readStoredModels(reopened: readonly FederatedModel[]): Promise<StoredModels> {
+async function readStoredModels(reopened: readonly FederatedModel[], signal?: AbortSignal): Promise<StoredModels> {
   const stored = new Map<GeometryResult, readonly MeshData[]>();
   for (const model of reopened) {
-    const meshes = await readStoredFlatMeshes(model);
+    const meshes = await readStoredFlatMeshes(model, { signal });
     if (meshes && model.geometryResult) stored.set(model.geometryResult, meshes);
   }
   return stored;

@@ -22,7 +22,7 @@ import { isSeededSnapshot, sharedMeshedIds } from '@/lib/object-count';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { placementSnapshot, placementSnapshotIsCurrent } from '@/lib/model-placement/placement-snapshot';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
-import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
+import { getOpfsAnalysisBacking, type StoredReadOptions } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { FederatedModel, ViewerState } from '@/store';
 import { instancedPartMissing, storedOccurrenceOwners } from '@/store/instancedShardQueue';
 import { getViewerState } from '@/store/viewerStoreHandle';
@@ -38,10 +38,12 @@ type Refusal = 'modelLoad.shapesUnreadable' | 'modelLoad.shapesDisplaced' | 'mod
 /** Shapes the model has could not be read. The message is for the user and names the model: never send it to telemetry. */
 export class ModelShapesUnreadableError extends Error {
   readonly modelId: string;
+  readonly modelName: string;
   constructor(model: Pick<Model, 'id' | 'name'>, cause?: unknown, reason: Refusal = 'modelLoad.shapesUnreadable') {
     super(t(reason, { model: model.name }), { cause });
     this.name = 'ModelShapesUnreadableError';
     this.modelId = model.id;
+    this.modelName = model.name;
   }
 }
 
@@ -76,7 +78,7 @@ export function keepsFlatMeshesStored({ ifcDataStore: store, geometryResult }: M
 }
 
 /** The model's stored flat meshes, in its local ids; null when it keeps its meshes in memory. Throws rather than return a part of them. */
-export async function readStoredFlatMeshes(model: Model): Promise<MeshData[] | null> {
+export async function readStoredFlatMeshes(model: Model, options?: StoredReadOptions): Promise<MeshData[] | null> {
   const { ifcDataStore: store, geometryResult } = model;
   const backing = store ? getOpfsAnalysisBacking(store) : undefined;
   if (!backing) {
@@ -85,8 +87,9 @@ export async function readStoredFlatMeshes(model: Model): Promise<MeshData[] | n
   }
   let meshes: MeshData[];
   try {
-    meshes = await backing.readMeshes();
+    meshes = await backing.readMeshes(options);
   } catch (error) {
+    if (options?.signal?.aborted) throw options.signal.reason;
     throw new ModelShapesUnreadableError(model, error);
   }
   const read = new Set(meshes.map((mesh) => mesh.expressId));

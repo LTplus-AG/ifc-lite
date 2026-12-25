@@ -5,7 +5,7 @@
 /**
  * Promote a reopened model's OPFS-stored flat meshes into live store geometry
  * before geometry editing (re-meshing or appearance editing) mutates individual
- * entities (#14770).
+ * entities (#14770), or the model is turned or moved to a shared frame (#14787).
  *
  * A direct-snapshot reopen draws flat shapes from immutable GPU snapshot
  * buffers and keeps `geometryResult.meshes` empty. Editing or replacing a
@@ -25,13 +25,14 @@ import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { toast } from '@/components/ui/toast';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
-import { clearOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
+import { clearOpfsAnalysisBacking, getOpfsAnalysisBacking, type StoredReadOptions } from '@/services/opfs-cache/opfs-analysis-backing';
+import type { clearDirectSnapshotOwner as ClearDirectSnapshotOwner } from '@/components/viewer/sceneSnapshotOwnership';
 import type { FederatedModel } from '@/store/types';
 import type { ViewerState } from '@/store';
 import { getViewerState, peekViewerStore } from '@/store/viewerStoreHandle';
-import type { RemovedMeshStash } from '@/store/slices/mutation-mesh-stash';
 import {
   assertBoundInPlace,
+  assertModelShapesComplete,
   bindStoredModels,
   keepsFlatMeshesStored,
   mergeStoredFlatMeshes,
@@ -50,95 +51,129 @@ export function wasHydratedFromStored(store: IfcDataStore | null | undefined): b
   return Boolean(store && hydratedStores.has(store));
 }
 
-async function hydrateNow(modelId: string): Promise<boolean> {
-  const initial = getViewerState();
-  const model = initial.models.get(modelId);
-  const store = model?.ifcDataStore;
-  if (!model || !store || !model.geometryResult || !keepsFlatMeshesStored(model)) return false;
+/** A reopened model with its stored flat meshes at hand, and what is needed to make them the model's own without waiting again. */
+export interface ReadModel {
+  readonly model: FederatedModel;
+  readonly stored: readonly MeshData[];
+  readonly clearDirectSnapshotOwner: typeof ClearDirectSnapshotOwner;
+}
 
-  // Edits may already be in the mutation view before remesh starts, so ignore
-  // shapeEdits here while still checking model identity, placement, and displacement.
-  const bound = bindStoredModels([modelId], true);
-  assertBoundInPlace(bound);
-  const stored = await readStoredFlatMeshes(model);
+/** Read the stored flat meshes of `model`; null when it keeps its meshes in memory. */
+export async function readForHydration(model: FederatedModel, options?: StoredReadOptions): Promise<ReadModel | null> {
+  const stored = await readStoredFlatMeshes(model, options);
   // Lazy-imported so remesh-service -> hydrate-stored-model never creates a
   // static ESM cycle with sceneSnapshotOwnership -> @/store (store/index.ts).
   const { clearDirectSnapshotOwner } = await import('@/components/viewer/sceneSnapshotOwnership');
-  assertBoundInPlace(bound);
-  if (!stored) return false;
+  return stored && { model, stored, clearDirectSnapshotOwner };
+}
 
-  const state = getViewerState();
-  const current = state.models.get(modelId);
-  if (!current || current.ifcDataStore !== store || !current.geometryResult) {
-    throw new ModelShapesChangedError(model);
+/** The stored geometry does not repeat what was measured per element; the copy keeps it beside the meshes. */
+function withMeasuredEvidence(store: IfcDataStore, stored: readonly MeshData[]): void {
+  const measured = new Map([...getOpfsAnalysisBacking(store)?.flatEvidence ?? []].map((row) => [row.expressId, row]));
+  for (const mesh of stored) {
+    const row = measured.get(mesh.expressId);
+    if (row?.geometryHash !== undefined) mesh.geometryHash ??= row.geometryHash;
+    if (row?.geometryAabb) mesh.geometryAabb ??= row.geometryAabb;
+    if (row?.geometryVolume !== undefined) mesh.geometryVolume ??= row.geometryVolume;
   }
-  const merged = mergeStoredFlatMeshes(state, modelId, stored, current.geometryResult.meshes, true);
-  let totalTriangles = 0;
-  let totalVertices = 0;
-  for (let i = 0; i < merged.length; i++) {
-    totalTriangles += meshTriangleCount(merged[i]);
-    totalVertices += meshVertexCount(merged[i]);
-  }
-  const nextGeometry: GeometryResult = {
-    ...current.geometryResult,
-    meshes: merged,
-    totalTriangles,
-    totalVertices,
-  };
+}
 
-  // Elements deleted while the model was still OPFS-backed had no resident mesh
-  // for `stashAndPruneEntityMesh` to save. Stash their stored flat meshes now
-  // (global ids, pristine unrotated frame) before clearing the backing so undo
-  // can still restore them, without keeping them in `geometryResult.meshes`.
+/**
+ * Elements deleted while the model was still OPFS-backed had no resident mesh
+ * for `stashAndPruneEntityMesh` to save. Stash their stored flat meshes now
+ * (global ids, pristine unrotated frame) before clearing the backing so undo
+ * can still restore them, without keeping them in `geometryResult.meshes`.
+ */
+function deletedMeshes(state: ViewerState, modelId: string, stored: readonly MeshData[]): Map<string, MeshData[]> {
+  const deletedByKey = new Map<string, MeshData[]>();
   const edits = state.getMutationView(modelId);
-  let nextRemovedMeshes: Map<string, RemovedMeshStash> | undefined;
-  if (edits) {
-    const deletedByKey = new Map<string, MeshData[]>();
-    const modelIndex = modelIndices(state.models).get(modelId);
-    for (const mesh of stored) {
-      const localId = mesh.expressId;
-      if (!edits.isDeleted(localId) || hostsOtherEntities(mesh)) continue;
-      const key = `${modelId}:${localId}`;
-      if (state.removedMeshes.get(key)?.meshes.length) continue;
-      const globalId = state.toGlobalId(modelId, localId);
-      const indexStale = modelIndex !== undefined && mesh.modelIndex !== modelIndex;
-      const mappedEntityIds = remapStoredEntityIds(state, modelId, mesh.entityIds);
-      const idsChanged = mappedEntityIds !== mesh.entityIds;
-      let globalMesh = mesh;
-      if (globalId !== localId || indexStale || idsChanged) {
-        globalMesh = copyMeshShell(mesh);
-        globalMesh.expressId = globalId;
-        if (idsChanged) globalMesh.entityIds = mappedEntityIds;
-        if (modelIndex !== undefined) globalMesh.modelIndex = modelIndex;
-      }
-      const pristine = modelRotationBaker.inModelFrame(globalMesh);
-      const list = deletedByKey.get(key);
-      if (list) list.push(pristine);
-      else deletedByKey.set(key, [pristine]);
+  if (!edits) return deletedByKey;
+  const modelIndex = modelIndices(state.models).get(modelId);
+  for (const mesh of stored) {
+    const localId = mesh.expressId;
+    if (!edits.isDeleted(localId) || hostsOtherEntities(mesh)) continue;
+    const key = `${modelId}:${localId}`;
+    if (state.removedMeshes.get(key)?.meshes.length) continue;
+    const globalId = state.toGlobalId(modelId, localId);
+    const indexStale = modelIndex !== undefined && mesh.modelIndex !== modelIndex;
+    const mappedEntityIds = remapStoredEntityIds(state, modelId, mesh.entityIds);
+    const idsChanged = mappedEntityIds !== mesh.entityIds;
+    let globalMesh = mesh;
+    if (globalId !== localId || indexStale || idsChanged) {
+      globalMesh = copyMeshShell(mesh);
+      globalMesh.expressId = globalId;
+      if (idsChanged) globalMesh.entityIds = mappedEntityIds;
+      if (modelIndex !== undefined) globalMesh.modelIndex = modelIndex;
     }
-    if (deletedByKey.size > 0) {
-      nextRemovedMeshes = new Map(state.removedMeshes);
-      for (const [key, meshes] of deletedByKey) nextRemovedMeshes.set(key, { meshes });
-    }
+    const pristine = modelRotationBaker.inModelFrame(globalMesh);
+    const list = deletedByKey.get(key);
+    if (list) list.push(pristine);
+    else deletedByKey.set(key, [pristine]);
   }
+  return deletedByKey;
+}
 
-  clearOpfsAnalysisBacking(store);
-  hydratedStores.add(store);
-  clearDirectSnapshotOwner({ modelId, keepInstanced: true, preserveCamera: true });
-
-  const nextModels = new Map(state.models);
-  nextModels.set(modelId, { ...current, geometryResult: nextGeometry });
-  const mirrorsActive = state.activeModelId === modelId
-    || (state.models.size === 1 && state.geometryResult === current.geometryResult);
+/**
+ * Get ready to make the read shapes the models' own: the returned function does it, in one store update. Everything that
+ * can fail happens before that, with nothing changed; with `complete` also when a shape of a model is missing. Each model
+ * has to be the one that is open and still keep its shapes stored, and nothing may wait between the two steps.
+ */
+export function prepareReadModels(reads: readonly ReadModel[], complete = false): () => void {
   const viewerStore = peekViewerStore();
   if (!viewerStore) throw new Error("viewer store read before '@/store' was imported");
-  viewerStore.setState({
-    models: nextModels,
-    ...(mirrorsActive ? { geometryResult: nextGeometry } : {}),
-    ...(nextRemovedMeshes ? { removedMeshes: nextRemovedMeshes } : {}),
-    geometryUpdateTick: state.geometryUpdateTick + 1,
-    geometryContentVersion: state.geometryContentVersion + 1,
-  });
+  const state = getViewerState(), models = new Map(state.models), removedMeshes = new Map(state.removedMeshes);
+  let active: GeometryResult | undefined;
+  for (const { model: { id }, stored } of reads) {
+    const model = state.models.get(id), before = model?.geometryResult, store = model?.ifcDataStore;
+    if (!model || !before || !store) throw new ModelShapesChangedError(model ?? { id, name: '' });
+    withMeasuredEvidence(store, stored);
+    const meshes = mergeStoredFlatMeshes(state, id, stored, before.meshes, true);
+    if (complete) assertModelShapesComplete(state, model, meshes, meshes.length);
+    let totalTriangles = 0;
+    let totalVertices = 0;
+    for (const mesh of meshes) {
+      totalTriangles += meshTriangleCount(mesh);
+      totalVertices += meshVertexCount(mesh);
+    }
+    const geometryResult: GeometryResult = { ...before, meshes, totalTriangles, totalVertices };
+    models.set(id, { ...model, geometryResult });
+    for (const [key, deleted] of deletedMeshes(state, id, stored)) removedMeshes.set(key, { meshes: deleted });
+    if (state.activeModelId === id || (state.models.size === 1 && state.geometryResult === before)) active = geometryResult;
+  }
+  return () => {
+    // Before the update: whoever it wakes sees ordinary models.
+    for (const { model: { id }, clearDirectSnapshotOwner } of reads) {
+      const store = state.models.get(id)?.ifcDataStore;
+      if (!store) continue;
+      clearOpfsAnalysisBacking(store);
+      hydratedStores.add(store);
+      clearDirectSnapshotOwner({ modelId: id, keepInstanced: true, preserveCamera: true });
+    }
+    viewerStore.setState({
+      models,
+      ...(active ? { geometryResult: active } : {}),
+      ...(removedMeshes.size !== state.removedMeshes.size ? { removedMeshes } : {}),
+      geometryUpdateTick: state.geometryUpdateTick + 1,
+      geometryContentVersion: state.geometryContentVersion + 1,
+    });
+  };
+}
+
+async function hydrateNow(modelId: string): Promise<boolean> {
+  const model = getViewerState().models.get(modelId);
+  if (!model?.ifcDataStore || !model.geometryResult || !keepsFlatMeshesStored(model)) return false;
+
+  // Edits may already be in the mutation view before remesh starts, so ignore
+  // shapeEdits here while still checking model identity and placement.
+  const bound = bindStoredModels([modelId], true);
+  assertBoundInPlace(bound);
+  const read = await readForHydration(model);
+  const now = getViewerState().models.get(modelId);
+  // A turn or a move that waited for the same shapes has brought them in meanwhile (#14787).
+  if (now?.ifcDataStore === model.ifcDataStore && !keepsFlatMeshesStored(now)) return true;
+  assertBoundInPlace(bound);
+  if (!read) return false;
+  prepareReadModels([read])();
   return true;
 }
 
@@ -146,7 +181,7 @@ async function hydrateNow(modelId: string): Promise<boolean> {
  * Hydrate a reopened model's stored flat meshes into `geometryResult.meshes`.
  * Returns `true` if hydration ran, `false` if the model was already resident.
  * Throws `ModelShapesUnreadableError` / `ModelShapesChangedError` if the stored
- * shapes cannot be read, are displaced, or the model changed while reading.
+ * shapes cannot be read, or the model changed while reading.
  */
 export async function hydrateStoredModelMeshes(modelId: string, signal?: AbortSignal): Promise<boolean> {
   const wait = storedSceneReadFor(modelId, signal);

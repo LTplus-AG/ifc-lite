@@ -1082,7 +1082,7 @@ The untraced sizing expected −95..−130 ms. It assumed the worker decode over
 
 ## Read-only CLI commands load only what they read
 
-**Shipped: `info`, `props`, `query`, `stats`, `validate`, `ask` and `schedule` no longer load the authoring, export, geometry, rules and registry packages.**
+**Shipped: `info`, `props`, `query`, `stats`, `validate` and `ask` no longer load the authoring, export, geometry, rules and registry packages.**
 
 On a small file most of a command's time was loading modules, not reading the model. Four static imports pulled nearly every package into each command:
 
@@ -1096,7 +1096,7 @@ Lessons:
 - A dynamic `import()` per command saves nothing while the command's own loader or a package's index file statically imports its siblings.
 - Look for leaf constants and small helpers that sit next to heavy imports. One string can pull in a package.
 - Guard this with a test that lists the loaded modules. It needs no clock.
-- `export` was left alone: #15285 already restructures it.
+- `export` was left alone, and `schedule` with it, which imports from it: #15285 already restructures it.
 
 ## Snapshot read during renderer start-up and cache key from file slices (#9826, #9827, closed)
 

@@ -116,6 +116,9 @@ ENDSEC;
 END-ISO-10303-21;
 `;
 
+/** A CRS without a name and without a conversion: `hasGeoreference` is false, yet the text output names it. */
+const UNNAMED_CRS_IFC = BASE_IFC.replace("#20=IFCPROJECT(", "#19=IFCPROJECTEDCRS($,$,$,$,$,$,$);\n#20=IFCPROJECT(");
+
 const INVALID_AND_DUPLICATES_IFC = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
@@ -173,6 +176,7 @@ let hookPath = '';
 let basePath = '';
 let georefPath = '';
 let badPath = '';
+let unnamedCrsPath = '';
 let structPath = '';
 let emptyPath = '';
 let damagedPath = '';
@@ -229,6 +233,7 @@ beforeAll(async () => {
   basePath = join(workDir, 'base.ifc');
   georefPath = join(workDir, 'georef.ifc');
   badPath = join(workDir, 'bad.ifc');
+  unnamedCrsPath = join(workDir, 'unnamed-crs.ifc');
   structPath = join(workDir, 'struct.ifc');
   emptyPath = join(workDir, 'empty.ifc');
   damagedPath = join(workDir, 'damaged.ifc');
@@ -237,6 +242,7 @@ beforeAll(async () => {
     writeFile(basePath, BASE_IFC),
     writeFile(georefPath, GEOREF_IFC),
     writeFile(badPath, INVALID_AND_DUPLICATES_IFC),
+    writeFile(unnamedCrsPath, UNNAMED_CRS_IFC),
     writeFile(structPath, STRUCTURAL_CURVE_IFC),
     writeFile(emptyPath, ''),
     writeFile(damagedPath, 'NOT AN IFC FILE AT ALL\n'),
@@ -289,15 +295,31 @@ describe('CLI startup module budget (clock-free)', () => {
     expect(res.roots.has('sdk')).toBe(false);
   });
 
-  it('query avoids heavy packages and sdk root while supporting --type, --where, and --sum', () => {
+  it('query avoids heavy packages and sdk root with --type, --where and --sum', () => {
     const res = runTraced(['query', basePath, '--type', 'IfcWall', '--where', 'Pset_WallCommon.FireRating=REI60', '--json']);
     expect(res.status).toBe(0);
     const rows = JSON.parse(res.stdout);
     expect(rows).toHaveLength(1);
     expect(rows[0].name).toBe('Wall A');
+    const sum = runTraced(['query', basePath, '--type', 'IfcWall', '--sum', 'GrossVolume', '--json']);
+    expect(sum.status).toBe(0);
+    expect(JSON.parse(sum.stdout).total).toBe(2.5);
+
+    for (const run of [res, sum]) {
+      for (const pkg of FORBIDDEN_PACKAGES) {
+        expect(run.packages.has(pkg), `query unexpectedly loaded @ifc-lite/${pkg}`).toBe(false);
+      }
+      expect(run.roots.has('sdk')).toBe(false);
+    }
+  });
+
+  it('ask avoids heavy packages and sdk root while answering a question', () => {
+    const res = runTraced(['ask', basePath, 'how many walls', '--json']);
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain('1');
 
     for (const pkg of FORBIDDEN_PACKAGES) {
-      expect(res.packages.has(pkg), `query unexpectedly loaded @ifc-lite/${pkg}`).toBe(false);
+      expect(res.packages.has(pkg), `ask unexpectedly loaded @ifc-lite/${pkg}`).toBe(false);
     }
     expect(res.roots.has('sdk')).toBe(false);
   });
@@ -333,6 +355,12 @@ describe('CLI startup module budget (clock-free)', () => {
 });
 
 describe('CLI edge-case and error equivalence', () => {
+  it('info names a CRS that has neither a name nor a conversion', () => {
+    const res = runTraced(['info', unnamedCrsPath]);
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain('Georef:   (unnamed CRS) (IfcProjectedCRS)');
+  });
+
   it('validate reports duplicate GlobalIds, dangling refs, missing required entities, and unnamed elements', () => {
     const res = runTraced(['validate', badPath, '--json']);
     expect(res.status).toBe(1);

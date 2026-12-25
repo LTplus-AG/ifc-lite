@@ -20,6 +20,9 @@ import type {
   ComparisonOp,
 } from '../types.js';
 
+/** All that queries need of a backend. The union keeps a whole backend written as a literal valid. */
+type QueryBackend = BimBackend | Pick<BimBackend, 'query'>;
+
 /**
  * Chainable query builder — collects filters, executes on terminal call.
  *
@@ -28,9 +31,9 @@ import type {
  */
 export class QueryBuilder {
   private descriptor: QueryDescriptor = {};
-  private backend: Pick<BimBackend, 'query'>;
+  private backend: QueryBackend;
 
-  constructor(backend: Pick<BimBackend, 'query'>) {
+  constructor(backend: QueryBackend) {
     this.backend = backend;
   }
 
@@ -138,7 +141,7 @@ export class QueryBuilder {
  * need `@ifc-lite/lists`, which a read-only command should not have to load.
  */
 export class QueryReader {
-  constructor(protected readonly backend: Pick<BimBackend, 'query'>) {}
+  constructor(protected readonly backend: QueryBackend) {}
 
   /** Start a new query chain */
   create(): QueryBuilder {

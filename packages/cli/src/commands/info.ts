@@ -84,7 +84,9 @@ export async function infoCommand(args: string[]): Promise<void> {
 
   // The same read `ifc-lite georef show --json` reports; `null` when the
   // model declares none, so a JSON consumer never confuses "none" with "not read".
-  const georef = extractGeoreferencingOnDemand(store)?.hasGeoreference
+  // A CRS alone is no georeference, but the text output names it.
+  const found = extractGeoreferencingOnDemand(store);
+  const georef = found?.hasGeoreference || found?.projectedCRS || found?.mapConversion
     ? (await import('@ifc-lite/sdk/headless/read')).readGeoreferencing(store)
     : null;
   const summary = {

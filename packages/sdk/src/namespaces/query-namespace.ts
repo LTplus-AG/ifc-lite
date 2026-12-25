@@ -3,11 +3,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { compileNameMatcher } from '@ifc-lite/lists';
-import type { EntityRef } from '../types.js';
+import type { BimBackend, EntityRef } from '../types.js';
 import { QueryReader } from './query.js';
 
 /** bim.query — Chainable entity queries + entity data access */
 export class QueryNamespace extends QueryReader {
+  constructor(backend: BimBackend) {
+    super(backend);
+  }
+
   /**
    * Get a single property value. `psetName` / `propName` accept Bonsai-style
    * `/regex/` patterns (e.g. `/Pset_.*Common/`), so one call can read across

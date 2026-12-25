@@ -10,6 +10,7 @@ import {
   hasPendingGpuParametricBlobs,
 } from '@/store/gpuParametricQueue';
 import { featureRefusal } from '@/lib/feature-refusals';
+import { terrainRefusalError } from '@/lib/terrain-refusals';
 import { RefusalError } from '@/lib/refusal';
 import { loadRtcFrame, toRenderFrame } from '@/lib/remesh/render-frame';
 import type { AnalysisEvidence } from '@/services/opfs-cache/opfs-analysis-evidence';
@@ -60,7 +61,7 @@ export async function gpuMeshEvidenceForCompare(
       // Re-measure the tight bounds from aligned CPU vertices, like the eager load.
       const framed = await toRenderFrame(meshes, model, store, useViewerStore.getState().georefMutations.get(model.id));
       signal?.throwIfAborted();
-      if (!framed.ok) throw new Error('The model alignment is unavailable for comparing GPU geometry.');
+      if (!framed.ok) throw terrainRefusalError('compare.alignmentUnavailable');
       return framed.meshes.flatMap(({ expressId, geometryHash, geometryAabb, geometryVolume }) => {
         const localId = localIdInParseRange(model, expressId);
         return localId === null ? [] : [{ expressId: localId, geometryHash, geometryAabb, geometryVolume }];

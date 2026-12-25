@@ -4,6 +4,7 @@
 /** Draws a level's life into a layer over its picture, and says when the next picture is due. */
 import { HalfFloatType, LinearFilter, Color, NoColorSpace, type Texture, type Vector2, type WebGLRenderer, WebGLRenderTarget } from 'three';
 import { build } from '../building.js';
+import { drawFirst } from '../first-draw.js';
 import type { LevelScene } from '../scene.js';
 import { LifeClock, presence } from './clock.js';
 import { PICTURE } from './overlay.js';
@@ -99,7 +100,7 @@ export class LifeLayer {
   private prepare(renderer: WebGLRenderer, life: Life, { camera, turn }: LevelScene): void {
     this.ages.set(life, -1);
     // After the level itself, and before the next one.
-    build(renderer, life.scene, camera, this.target, turn && { rank: () => turn.rank() + 0.5, signal: turn.signal }).then(
+    build(renderer, life.scene, camera, this.target, { rank: () => (turn?.rank() ?? 0) + 0.5, signal: turn?.signal, onBuilt: (step) => drawFirst(renderer, step) }).then(
       () => {
         this.ages.set(life, 0);
         this.ready();

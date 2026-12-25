@@ -19,8 +19,8 @@ export interface Turn {
   rank(): number;
   /** Nobody needs it any more: what is not begun by then stays undone. */
   signal?: AbortSignal;
-  /** Called with every shader that is done. */
-  onBuilt?(): void;
+  /** Called with every new shader once it is ready: what it is for. */
+  onBuilt?(step: Step): void;
 }
 const NOW: Turn = { rank: () => 0 };
 
@@ -125,20 +125,21 @@ class Line {
 
   /** Has one shader built. Returns whether it was new to the card. */
   private step(job: Job): Promise<boolean> | false {
+    const step = job.steps[job.begun];
     let programs: object[] = [];
     try {
-      programs = hand(this.renderer, job.steps[job.begun]);
+      programs = hand(this.renderer, step);
     } catch (error) {
       job.end(error);
     }
     job.begun += 1;
-    const followed = programs.length > 0 && this.follow(job, programs);
+    const followed = programs.length > 0 && this.follow(job, step, programs);
     if (job.begun >= job.steps.length) job.end();
     return followed;
   }
 
   /** Waits until these are ready, though not for ever. Returns whether they were new to the card. */
-  private async follow(job: Job, programs: readonly object[]): Promise<boolean> {
+  private async follow(job: Job, step: Step, programs: readonly object[]): Promise<boolean> {
     const begun = performance.now();
     const within = async (limit: number): Promise<boolean> => {
       while (!programs.every(isReady)) {
@@ -157,8 +158,9 @@ class Line {
       if (left > 0) this.open.set(job.key, left);
       else this.open.delete(job.key);
       this.done += 1;
-      job.turn.onBuilt?.();
       if (performance.now() - begun > NEW) this.last = performance.now();
+    }).then(() => {
+      if (performance.now() - begun > NEW && !job.turn.signal?.aborted) job.turn.onBuilt?.(step);
     });
     job.handed.push(all);
     all.catch((error: unknown) => job.end(error));

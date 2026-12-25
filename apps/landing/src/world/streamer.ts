@@ -4,7 +4,7 @@
 
 /** Keeps the levels around the visitor loaded: nearest first, then ahead. Everything else is let go. */
 import type { WebGLRenderer, WebGLRenderTarget } from 'three';
-import { build, builtShare, carryOn, isBuilding, Leaving, type Turn } from './building.js';
+import { build, builtShare, carryOn, isBuilding, Leaving, type Step, type Turn } from './building.js';
 import { createContext } from './context.js';
 import type { Quality } from './contract.js';
 import { Lost, wantedAt } from './nearby.js';
@@ -12,14 +12,15 @@ import { RANK } from './ready.js';
 import { loadLevel } from './registry.js';
 import { poseIn, wrap } from './route.js';
 import { LevelScene } from './scene.js';
-import { materialsOf, warm } from './warm.js';
+import { materialsOf, type News, warm } from './warm.js';
 
 interface Slot {
   index: number;
   abort: AbortController;
   release(): void;
   layer: LevelScene | null;
-  steps: Generator<void> | null;
+  steps: ReturnType<typeof warm> | null;
+  news: News;
   ready: boolean;
   standIn: boolean;
   done: number;
@@ -103,15 +104,18 @@ export class Streamer {
     let more = false;
     for (const slot of this.slots.values()) {
       if (!slot.steps || slot.ready) continue;
-      while (performance.now() < until) {
-        if (slot.steps.next().done) {
-          slot.ready = true;
-          slot.steps = null;
-          this.invalidate();
-          break;
-        }
+      let waits = false;
+      while (!waits && performance.now() < until) {
+        const { done, value } = slot.steps.next();
+        if (value === 'next picture') return true;
+        waits = value === 'news';
+        if (!done) continue;
+        slot.ready = true;
+        slot.steps = null;
+        this.invalidate();
+        break;
       }
-      more ||= !slot.ready;
+      more ||= !slot.ready && !waits;
     }
     if (!more && performance.now() < until) {
       const slot = this.leaving.next();
@@ -127,8 +131,13 @@ export class Streamer {
       return;
     }
     const abort = new AbortController();
+    const onBuilt = (step: Step): void => {
+      // A level also has shaders that paint something for it. Those are used at once.
+      if (step.scene === slot.layer?.scene) slot.news.fresh.push(step);
+      this.invalidate();
+    };
     // Shaders of a level the visitor is not near any more are not begun.
-    const turn: Turn = { rank: () => TURNS[this.wanted.indexOf(index)] ?? Infinity, signal: abort.signal, onBuilt: this.invalidate };
+    const turn: Turn = { rank: () => TURNS[this.wanted.indexOf(index)] ?? Infinity, signal: abort.signal, onBuilt };
     const context = createContext({
       renderer: this.renderer,
       quality: this.quality,
@@ -141,7 +150,7 @@ export class Streamer {
         this.invalidate();
       },
     });
-    const slot: Slot = { index, abort, release: context.release, layer: null, steps: null, ready: false, standIn: false, done: 0, asked: 0 };
+    const slot: Slot = { index, abort, release: context.release, layer: null, steps: null, news: { fresh: [], complete: false }, ready: false, standIn: false, done: 0, asked: 0 };
     this.slots.set(index, slot);
     loadLevel(index, context)
       .then(async ({ level, standIn }) => {
@@ -152,8 +161,11 @@ export class Streamer {
           return;
         }
         slot.layer.aim(poseIn(index, index), 16 / 9);
+        // Its textures go to the card while the shaders are built.
+        slot.steps = warm(this.renderer, slot.layer, this.target, slot.news);
+        this.invalidate();
         await build(this.renderer, slot.layer.scene, slot.layer.camera, this.target, turn);
-        if (!abort.signal.aborted) slot.steps = warm(this.renderer, slot.layer);
+        slot.news.complete = true;
         this.invalidate();
       })
       .catch((error: unknown) => {

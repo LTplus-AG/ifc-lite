@@ -5,6 +5,7 @@
 /** Nothing is drawn with a shader that is not ready. Whoever wants to draw asks here first. */
 import type { WebGLRenderer } from 'three';
 import { buildSteps, rehearse, type Step } from './building.js';
+import { drawFirst } from './first-draw.js';
 
 /** Who goes first: what every picture needs, the level the visitor is at, what its picture lacks now, then the way to the next one. */
 export const RANK = { picture: 0, here: 1, lacking: 1.9, merge: 2, bloom: 2.1, steady: 2.2, occlusion: 2.3, near: 3, ahead: 4, lens: 5, drawing: 6 } as const;
@@ -30,7 +31,11 @@ export class Ready {
     const made: { state: 'building' | 'ready' | 'failed'; rank: number } = { state: 'building', rank };
     this.parts.set(part, made);
     const steps = (): Step[] => rehearse(this.renderer, draw);
-    const built = async (): Promise<void> => buildSteps(this.renderer, part, steps(), { rank: () => made.rank, signal: this.closed.signal, onBuilt: this.again });
+    const onBuilt = (step: Step): void => {
+      drawFirst(this.renderer, step);
+      this.again();
+    };
+    const built = async (): Promise<void> => buildSteps(this.renderer, part, steps(), { rank: () => made.rank, signal: this.closed.signal, onBuilt });
     built().then(() => {
       made.state = 'ready';
       this.again();

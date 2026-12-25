@@ -5,7 +5,7 @@
 /** The whole engine on a card that takes its time: nothing may be drawn with a shader that is not ready. */
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
-import { BoxGeometry, Color, Group, type Material, Mesh, MeshBasicMaterial, type Object3D, Scene, type WebGLRenderer } from 'three';
+import { BoxGeometry, Color, Group, type Material, Mesh, MeshBasicMaterial, type Object3D, Scene, Texture, type WebGLRenderer } from 'three';
 import { isBusy } from './building.js';
 import type { Level, LevelContext } from './contract.js';
 import { STOPS } from './journey.js';
@@ -17,7 +17,7 @@ const level = (id: string) => async (): Promise<{ load(context: LevelContext): P
   load: async () => {
     const wait = FILES.get(id);
     if (wait) await new Promise((resolve) => { setTimeout(resolve, wait); });
-    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ name: id }));
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ name: id, map: new Texture({ width: 1, height: 1 }) }));
     // Another set of attributes is another shader, also for the passes that draw a level's shapes in their own material.
     if (id === STOPS[2].id) mesh.geometry.deleteAttribute('uv');
     const alive = new Scene().add(new Mesh(new BoxGeometry(), new MeshBasicMaterial({ name: `life of ${id}` })));
@@ -39,6 +39,9 @@ function slow(renderer: WebGLRenderer, never: (name: string) => boolean = () => 
   const ready = new Map<string, number>();
   const books = new Map<Material, Map<string, object>>();
   const [early, drawn, handed]: [string[], Set<string>, string[]] = [[], new Set(), []];
+  /** What was drawn where nobody sees it: with a shader for the first time, and into how many samples. */
+  const firsts: { name: string; at: number; samples: number }[] = [];
+  const used = new Set<string>();
   const nameOf = (material: Material): string => material.name || (Reflect.get(material, 'fragmentShader') ?? material.type);
   const keyOf = (object: Mesh, material: Material): string => `${material.uuid} ${Object.keys(object.geometry.attributes).sort().join()}`;
   const each = (scene: Object3D, visit: (mesh: Mesh, material: Material) => void, all: 'traverse' | 'traverseVisible'): void =>
@@ -48,6 +51,7 @@ function slow(renderer: WebGLRenderer, never: (name: string) => boolean = () => 
   Object.assign(renderer, {
     xr: { enabled: false },
     initRenderTarget: () => undefined,
+    initTexture: () => undefined,
     properties: { get: (material: Material) => ({ programs: books.get(material) }) },
     compile(scene: Object3D) {
       each(scene, (mesh, material) => {
@@ -63,14 +67,20 @@ function slow(renderer: WebGLRenderer, never: (name: string) => boolean = () => 
       return new Set();
     },
     render(scene: Object3D, camera: Parameters<WebGLRenderer['render']>[1]) {
+      const into = renderer.getRenderTarget();
+      const unseen = into?.width === 8;
       each(scene, (mesh, material) => {
-        drawn.add(nameOf(material));
-        if (now < (ready.get(keyOf(mesh, material)) ?? Infinity)) early.push(nameOf(material).slice(0, 200));
+        if (!mesh.layers.test(camera.layers)) return;
+        const key = keyOf(mesh, material);
+        if (now < (ready.get(key) ?? Infinity)) early.push(nameOf(material).slice(0, 200));
+        if (unseen && !used.has(key)) firsts.push({ name: nameOf(material), at: now, samples: into.samples });
+        used.add(key);
+        if (!unseen) drawn.add(nameOf(material));
       }, 'traverseVisible');
       draw(scene, camera);
     },
   });
-  return { early, drawn, handed, forget: () => { ready.clear(); books.clear(); } };
+  return { early, drawn, handed, firsts, forget: () => { ready.clear(); books.clear(); used.clear(); } };
 }
 
 const failures = { warn: mock.fn(), error: mock.fn() };
@@ -303,5 +313,52 @@ test('while shaders are built a slow pace costs no pixels; later on it does', as
     await pass(frame, 2000, undefined, 40);
   }
   assert.ok(Math.min(...widths) < 900, 'the pace never counts');
+  engine.dispose();
+});
+
+test('every new shader is used once out of sight before it is needed, and those of a level each in a picture of its own', async () => {
+  // Faster than the pictures come, so several are ready at the next one.
+  takes = 21;
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer);
+  const engine = new Engine(canvas, renderer, { start: 1, quality: 'high' });
+  const missing = new Set<string>();
+  await pass(frame, 6000, () => {
+    for (const name of card.drawn) if (!card.firsts.some((first) => first.name === name)) missing.add(name.slice(0, 200));
+  }, 80);
+  assert.ok(card.drawn.has('city') && card.drawn.has('life of city'));
+  // The last step goes to the canvas itself, which has no such rehearsal.
+  assert.deepEqual([...missing].filter((name) => !name.includes('SMAANeighborhoodBlendingPS')), []);
+  const level = card.firsts.filter(({ name }) => ['city', 'more of city'].includes(name));
+  assert.equal(level.length, 2);
+  assert.notEqual(level[0].at, level[1].at, 'both in one picture');
+  assert.deepEqual(level.map(({ samples }) => samples), [4, 4], 'not the kind of target a level is drawn into');
+  assert.deepEqual(card.early, []);
+  engine.dispose();
+});
+
+test('shaders the card knows already cost a level no picture', async () => {
+  takes = 5;
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer);
+  const engine = new Engine(canvas, renderer, { start: 1, quality: 'high' });
+  await pass(frame, 3000);
+  const level = card.firsts.filter(({ name }) => ['city', 'more of city'].includes(name));
+  assert.equal(level.length, 2);
+  assert.equal(level[0].at, level[1].at);
+  engine.dispose();
+});
+
+test('the textures of a level go to the card while its shaders are built', async () => {
+  takes = 500;
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer);
+  const sent: { at: number; handed: number }[] = [];
+  Object.assign(renderer, { initTexture: () => { sent.push({ at: now, handed: card.handed.indexOf('more of city') }); } });
+  const engine = new Engine(canvas, renderer, { start: 1, quality: 'high' });
+  await pass(frame, 9000);
+  assert.ok(card.drawn.has('city'));
+  assert.ok(sent.length > 0);
+  assert.equal(sent[0].handed, -1, 'they waited for the shaders');
   engine.dispose();
 });

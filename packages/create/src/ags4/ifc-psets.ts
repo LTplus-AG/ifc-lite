@@ -206,7 +206,7 @@ export function buildStratumGeologyPset(
 /** Build `AGS4_Samples` property set (used on both boreholes and matched strata). */
 export function buildSamplesPset(
   samples: readonly Ags4Sample[],
-  stratumGlobalIdByIndex: ReadonlyMap<number, string>,
+  stratumGlobalIdByIndex?: ReadonlyMap<number, string>,
 ): PropertySetDef | null {
   if (samples.length === 0) return null;
   const props: PropertyDef[] = [
@@ -226,9 +226,11 @@ export function buildSamplesPset(
     if (s.condition) props.push(textProp(`${prefix}_Condition`, s.condition));
     if (s.diameterMeters !== undefined) props.push(lengthProp(`${prefix}_Diameter`, s.diameterMeters));
     if (s.remarks) props.push(textProp(`${prefix}_Remarks`, s.remarks));
-    const linkedStrata = s.matchedStratumIndices
-      .map((idx) => stratumGlobalIdByIndex.get(idx))
-      .filter((id): id is string => id !== undefined);
+    const linkedStrata = stratumGlobalIdByIndex
+      ? s.matchedStratumIndices
+          .map((idx) => stratumGlobalIdByIndex.get(idx))
+          .filter((id): id is string => id !== undefined)
+      : [];
     if (linkedStrata.length > 0) {
       props.push(textProp(`${prefix}_StratumGlobalIds`, linkedStrata.join(', ')));
     }
@@ -239,7 +241,7 @@ export function buildSamplesPset(
 /** Build `AGS4_Tests_<GROUP>` property sets grouped by AGS 4 test group name. */
 export function buildTestPsets(
   tests: readonly Ags4TestRecord[],
-  stratumGlobalIdByIndex: ReadonlyMap<number, string>,
+  stratumGlobalIdByIndex?: ReadonlyMap<number, string>,
 ): PropertySetDef[] {
   if (tests.length === 0) return [];
   const byGroup = new Map<string, Ags4TestRecord[]>();
@@ -267,9 +269,11 @@ export function buildTestPsets(
           props.push(textProp(`${prefix}_${v.heading}_Unit`, v.unit.trim()));
         }
       }
-      const linkedStrata = rec.matchedStratumIndices
-        .map((idx) => stratumGlobalIdByIndex.get(idx))
-        .filter((id): id is string => id !== undefined);
+      const linkedStrata = stratumGlobalIdByIndex
+        ? rec.matchedStratumIndices
+            .map((idx) => stratumGlobalIdByIndex.get(idx))
+            .filter((id): id is string => id !== undefined)
+        : [];
       if (linkedStrata.length > 0) {
         props.push(textProp(`${prefix}_StratumGlobalIds`, linkedStrata.join(', ')));
       }
@@ -283,7 +287,7 @@ export function buildTestPsets(
 export function buildWaterLevelsPset(
   strikes: readonly Ags4WaterStrike[],
   monitoring: readonly Ags4WaterMonitoring[],
-  stratumGlobalIdByIndex: ReadonlyMap<number, string>,
+  stratumGlobalIdByIndex?: ReadonlyMap<number, string>,
   pipes: readonly Ags4MonitoringPipe[] = [],
 ): PropertySetDef | null {
   if (strikes.length === 0 && monitoring.length === 0 && pipes.length === 0) return null;
@@ -313,9 +317,11 @@ export function buildWaterLevelsPset(
     if (s.dateTime) props.push(textProp(`${prefix}_DateTime`, s.dateTime));
     if (s.casingDepth !== undefined) props.push(lengthProp(`${prefix}_CasingDepth`, s.casingDepth));
     if (s.remarks) props.push(textProp(`${prefix}_Remarks`, s.remarks));
-    const linkedStrata = s.matchedStratumIndices
-      .map((idx) => stratumGlobalIdByIndex.get(idx))
-      .filter((id): id is string => id !== undefined);
+    const linkedStrata = stratumGlobalIdByIndex
+      ? s.matchedStratumIndices
+          .map((idx) => stratumGlobalIdByIndex.get(idx))
+          .filter((id): id is string => id !== undefined)
+      : [];
     if (linkedStrata.length > 0) {
       props.push(textProp(`${prefix}_StratumGlobalIds`, linkedStrata.join(', ')));
     }
@@ -329,9 +335,11 @@ export function buildWaterLevelsPset(
     if (p.pipeType) props.push(textProp(`${prefix}_Type`, p.pipeType));
     if (p.topDepth !== undefined) props.push(lengthProp(`${prefix}_TopDepth`, p.topDepth));
     if (p.baseDepth !== undefined) props.push(lengthProp(`${prefix}_BaseDepth`, p.baseDepth));
-    const linkedStrata = p.matchedStratumIndices
-      .map((idx) => stratumGlobalIdByIndex.get(idx))
-      .filter((id): id is string => id !== undefined);
+    const linkedStrata = stratumGlobalIdByIndex
+      ? p.matchedStratumIndices
+          .map((idx) => stratumGlobalIdByIndex.get(idx))
+          .filter((id): id is string => id !== undefined)
+      : [];
     if (linkedStrata.length > 0) {
       props.push(textProp(`${prefix}_StratumGlobalIds`, linkedStrata.join(', ')));
     }
@@ -354,9 +362,11 @@ export function buildWaterLevelsPset(
     if (m.pipeTopDepth !== undefined) props.push(lengthProp(`${prefix}_PipeTopDepth`, m.pipeTopDepth));
     if (m.pipeBaseDepth !== undefined) props.push(lengthProp(`${prefix}_PipeBaseDepth`, m.pipeBaseDepth));
     if (m.remarks) props.push(textProp(`${prefix}_Remarks`, m.remarks));
-    const linkedStrata = m.matchedStratumIndices
-      .map((idx) => stratumGlobalIdByIndex.get(idx))
-      .filter((id): id is string => id !== undefined);
+    const linkedStrata = stratumGlobalIdByIndex
+      ? m.matchedStratumIndices
+          .map((idx) => stratumGlobalIdByIndex.get(idx))
+          .filter((id): id is string => id !== undefined)
+      : [];
     if (linkedStrata.length > 0) {
       props.push(textProp(`${prefix}_StratumGlobalIds`, linkedStrata.join(', ')));
     }

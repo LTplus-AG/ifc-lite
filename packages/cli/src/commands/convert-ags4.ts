@@ -19,6 +19,18 @@ import {
 } from '@ifc-lite/create';
 import { fatal, printJson } from '../output.js';
 
+/** Escape C0/DEL/C1 terminal control characters before writing untrusted AGS 4 strings to stderr. */
+function sanitizeTerminalText(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/[\x00-\x1f\x7f-\x9f]/g, (ch) => {
+    const code = ch.charCodeAt(0);
+    if (code === 0x0a) return '\\n';
+    if (code === 0x0d) return '\\r';
+    if (code === 0x09) return '\\t';
+    return `\\x${code.toString(16).padStart(2, '0')}`;
+  });
+}
+
 /** True when a path ends with `.ags` (case-insensitive). */
 export function hasAgsExtension(filePath: string): boolean {
   return /\.ags$/i.test(filePath.trim());
@@ -107,9 +119,9 @@ export async function runAgs4Convert(params: RunAgs4ConvertParams): Promise<void
     result = ags4ToIfc(params.bytes, options);
   } catch (err) {
     if (err instanceof Ags4Error) {
-      fatal(`Cannot convert AGS 4 file "${params.sourceFileName}" [${err.code}]: ${err.message}`);
+      fatal(`Cannot convert AGS 4 file "${sanitizeTerminalText(params.sourceFileName)}" [${err.code}]: ${sanitizeTerminalText(err.message)}`);
     }
-    fatal(`Cannot convert AGS 4 file "${params.sourceFileName}": ${err instanceof Error ? err.message : String(err)}`);
+    fatal(`Cannot convert AGS 4 file "${sanitizeTerminalText(params.sourceFileName)}": ${sanitizeTerminalText(err instanceof Error ? err.message : String(err))}`);
   }
 
   const outBytes = Buffer.from(result.content, 'utf-8');
@@ -138,14 +150,14 @@ export async function runAgs4Convert(params: RunAgs4ConvertParams): Promise<void
   );
   if (result.crs) {
     process.stderr.write(
-      `CRS: ${result.crs.Name} (origin E=${result.crs.Eastings}, N=${result.crs.Northings}, H=${result.crs.OrthogonalHeight})\n`,
+      `CRS: ${sanitizeTerminalText(result.crs.Name)} (origin E=${result.crs.Eastings}, N=${result.crs.Northings}, H=${result.crs.OrthogonalHeight})\n`,
     );
   }
   for (const unused of result.unusedGroups) {
-    process.stderr.write(`Unused group: ${unused.group} (${unused.rowCount} row(s)) — ${unused.reason}\n`);
+    process.stderr.write(`Unused group: ${sanitizeTerminalText(unused.group)} (${unused.rowCount} row(s)) — ${sanitizeTerminalText(unused.reason)}\n`);
   }
   for (const warning of result.warnings) {
     if (warning.code === 'AGS4_UNUSED_GROUPS') continue;
-    process.stderr.write(`Warning [${warning.code}]: ${warning.message}\n`);
+    process.stderr.write(`Warning [${warning.code}]: ${sanitizeTerminalText(warning.message)}\n`);
   }
 }

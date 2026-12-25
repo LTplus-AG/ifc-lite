@@ -55,6 +55,7 @@ describe('parseAgs4', () => {
     expect(() => parseAgs4('')).toThrowError(Ags4Error);
     try {
       parseAgs4('   \n  ');
+      expect.unreachable('Expected Ags4Error(EMPTY_INPUT)');
     } catch (err) {
       expect((err as Ags4Error).code).toBe('EMPTY_INPUT');
     }
@@ -304,10 +305,15 @@ describe('ags4ToIfc — IFC4X3 round-trip, geometry, units, CRS, links, and unus
       .find((p) => p.name === 'Pset_GeotechnicalStratumCommon')!;
     expect(topStratumCommon.properties.find((p) => p.name === 'IsTopographic')?.value).toBe(true);
 
-    // Geometry entities emitted cleanly: 2 axis polylines + 6 circular stratum extrusions.
+    // Geometry entities emitted cleanly: 2 axis polylines + 6 circular stratum extrusions,
+    // with verified circle radius, extrusion depth, and direction attributes.
     expect(store.entityIndex.byType.get('IFCPOLYLINE')?.length).toBe(2);
-    expect(store.entityIndex.byType.get('IFCCIRCLEPROFILEDEF')?.length).toBe(6);
-    expect(store.entityIndex.byType.get('IFCEXTRUDEDAREASOLID')?.length).toBe(6);
+    const profiles = store.entityIndex.byType.get('IFCCIRCLEPROFILEDEF') ?? [];
+    const extrusions = store.entityIndex.byType.get('IFCEXTRUDEDAREASOLID') ?? [];
+    expect(profiles).toHaveLength(6);
+    expect(extrusions).toHaveLength(6);
+    expect(result.content).toMatch(/IFCCIRCLEPROFILEDEF\(\.AREA\.,\$,#\d+,0\.1\)/);
+    expect(result.content).toMatch(/IFCEXTRUDEDAREASOLID\(#\d+,#\d+,#\d+,7\.8\)/);
   });
 
   it('converts non-metre units (ft, mm) to SI metres and leaves local coordinates unshifted when no CRS is declared', async () => {
@@ -575,6 +581,8 @@ describe('ags4ToIfc — IFC4X3 round-trip, geometry, units, CRS, links, and unus
     const store = await reopenIfc(result.content);
     expect(store.entityIndex.byType.get('IFCBOREHOLE')?.length).toBe(1);
     expect(store.entityIndex.byType.get('IFCEXTRUDEDAREASOLID')?.length).toBe(1);
+    expect(result.content).toMatch(/IFCCIRCLEPROFILEDEF\(\.AREA\.,\$,#\d+,0\.1\)/);
+    expect(result.content).toMatch(/IFCEXTRUDEDAREASOLID\(#\d+,#\d+,#\d+,8\.\)/);
   });
 
   it('refuses invalid ground data with specific named Ags4Error codes', () => {
@@ -720,5 +728,133 @@ describe('ags4ToIfc — IFC4X3 round-trip, geometry, units, CRS, links, and unus
     const ifc4 = new IfcCreator({ Name: 'IFC4 Project', Schema: 'IFC4' });
     expect(() => ifc4.geotechnical().addBorehole({ Name: 'BH1', Location: [0, 0, 0] }))
       .toThrow(/IFC4X3/);
+  });
+
+  it('warns on filled unwritten columns and skipped rows with missing required values (r5056278965)', () => {
+    const ags = [
+      '"GROUP","PROJ"',
+      '"HEADING","PROJ_ID","PROJ_NAME","PROJ_MEMO"',
+      '"UNIT","","",""',
+      '"TYPE","ID","X","X"',
+      '"DATA","P1","Site","Important memo not written to IFC"',
+      '"GROUP","LOCA"',
+      '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GL","LOCA_CUSTOM"',
+      '"UNIT","","m","m","m",""',
+      '"TYPE","ID","2DP","2DP","2DP","X"',
+      '"DATA","BH1","10","20","5","extra-value"',
+      '"GROUP","SAMP"',
+      '"HEADING","LOCA_ID","SAMP_TOP","SAMP_REF"',
+      '"UNIT","","m",""',
+      '"TYPE","ID","2DP","X"',
+      '"DATA","BH1","","S-NO-TOP"',
+      '"GROUP","WSTG"',
+      '"HEADING","LOCA_ID","WSTG_DPTH"',
+      '"UNIT","","m"',
+      '"TYPE","ID","2DP"',
+      '"DATA","BH1",""',
+    ].join('\n');
+
+    const result = ags4ToIfc(ags, { timestampMs: 1_700_000_000_000 });
+    const unwritten = result.warnings.filter((w) => w.code === 'AGS4_UNWRITTEN_COLUMNS');
+    expect(unwritten.some((w) => w.group === 'PROJ' && w.message.includes('PROJ_MEMO'))).toBe(true);
+    expect(unwritten.some((w) => w.group === 'LOCA' && w.message.includes('LOCA_CUSTOM'))).toBe(true);
+
+    const skipped = result.warnings.filter((w) => w.code === 'AGS4_SKIPPED_ROWS');
+    expect(skipped.some((w) => w.group === 'SAMP' && w.message.includes('SAMP_TOP') && w.message.includes('1 row'))).toBe(true);
+    expect(skipped.some((w) => w.group === 'WSTG' && w.message.includes('WSTG_DPTH') && w.message.includes('1 row'))).toBe(true);
+  });
+
+  it('includes the source line number in numeric/empty layer errors (r5056278977)', () => {
+    const ags = [
+      '"GROUP","LOCA"',
+      '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GL"',
+      '"UNIT","","m","m","m"',
+      '"TYPE","ID","2DP","2DP","2DP"',
+      '"DATA","BH1","10","20","5"',
+      '"GROUP","GEOL"',
+      '"HEADING","LOCA_ID","GEOL_TOP","GEOL_BASE"',
+      '"UNIT","","m","m"',
+      '"TYPE","ID","2DP","2DP"',
+      '"DATA","BH1","0.0",""',
+    ].join('\n');
+
+    try {
+      ags4ToIfc(ags);
+      expect.unreachable('Expected Ags4Error(INVALID_NUMBER)');
+    } catch (err) {
+      expect(err).toBeInstanceOf(Ags4Error);
+      const agsErr = err as Ags4Error;
+      expect(agsErr.code).toBe('INVALID_NUMBER');
+      expect(agsErr.line).toBe(10);
+      expect(agsErr.message).toContain('line 10');
+    }
+  });
+
+  it('resolves SAMP_ID-only lab tests without LOCA_ID, classifies NO RECOVERY as NOTDEFINED, skips bad orphan HDIA, and avoids repeating StratumGlobalIds across strata', async () => {
+    const ags = [
+      '"GROUP","LOCA"',
+      '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GL"',
+      '"UNIT","","m","m","m"',
+      '"TYPE","ID","2DP","2DP","2DP"',
+      '"DATA","BH1","10","20","5"',
+      '"GROUP","HDIA"',
+      '"HEADING","LOCA_ID","HDIA_DIAM"',
+      '"UNIT","","mm"',
+      '"TYPE","ID","0DP"',
+      '"DATA","BH1","200"',
+      '"DATA","ORPHAN","-5"',
+      '"GROUP","GEOL"',
+      '"HEADING","LOCA_ID","GEOL_TOP","GEOL_BASE","GEOL_GEOL","GEOL_DESC"',
+      '"UNIT","","m","m","",""',
+      '"TYPE","ID","2DP","2DP","PA","X"',
+      '"DATA","BH1","0.0","2.0","LC","CLAY; no recovery"',
+      '"DATA","BH1","2.0","4.0","LC","Stiff CLAY"',
+      '"GROUP","SAMP"',
+      '"HEADING","LOCA_ID","SAMP_TOP","SAMP_BASE","SAMP_ID"',
+      '"UNIT","","m","m",""',
+      '"TYPE","ID","2DP","2DP","ID"',
+      '"DATA","BH1","0.5","3.5","BH1-S1"',
+      '"GROUP","LNMC"',
+      '"HEADING","LOCA_ID","SAMP_ID","LNMC_MC"',
+      '"UNIT","","","%"',
+      '"TYPE","ID","ID","0DP"',
+      '"DATA","","BH1-S1","24"',
+    ].join('\n');
+
+    const result = ags4ToIfc(ags, { timestampMs: 1_700_000_000_000 });
+    expect(result.boreholes[0].strata[0].predefinedType).toBe('NOTDEFINED');
+    expect(result.coverage.tests).toBe(1);
+    expect(result.warnings.some((w) => w.code === 'AGS4_ORPHAN_ROW' && w.group === 'HDIA')).toBe(true);
+
+    const store = await reopenIfc(result.content);
+    const bhProps = extractPropertiesOnDemand(store, result.boreholes[0].expressId);
+    const bhSamples = bhProps.find((p) => p.name === 'AGS4_Samples')!;
+    expect(bhSamples.properties.find((p) => p.name === 'Sample_1_StratumGlobalIds')?.value).toContain(result.boreholes[0].strata[0].globalId);
+    expect(bhProps.find((p) => p.name === 'AGS4_Tests_LNMC')?.properties.find((p) => p.name === 'Test_1_LNMC_MC')?.value).toBe(24);
+    // Stratum-level AGS4_Samples does not repeat the full _StratumGlobalIds list (avoids O(samples * strata^2)).
+    const s0Samples = extractPropertiesOnDemand(store, result.boreholes[0].strata[0].expressId)
+      .find((p) => p.name === 'AGS4_Samples')!;
+    expect(s0Samples.properties.some((p) => p.name === 'Sample_1_StratumGlobalIds')).toBe(false);
+  });
+
+  it('validates and reserves explicit GlobalIds in geotechnical creator emitters', () => {
+    const dupGuid = '0000000000000000000BH1';
+    let calls = 0;
+    const creator = new IfcCreator({
+      Name: 'Geo GUID Check',
+      Schema: 'IFC4X3',
+      GuidSource: () => {
+        calls += 1;
+        return calls <= 8 ? `0000000000000000000A${String(calls).padStart(2, '0')}` : (calls === 9 ? dupGuid : `0000000000000000000B${String(calls).padStart(2, '0')}`);
+      },
+    });
+    const geo = creator.geotechnical();
+    expect(() => geo.addBorehole({ Name: 'Bad', GlobalId: 'BH1', Location: [0, 0, 0] })).toThrow(/invalid explicit GlobalId/i);
+    const first = geo.addBorehole({ Name: 'BH1', GlobalId: dupGuid, Location: [0, 0, 0] });
+    expect(first.globalId).toBe(dupGuid);
+    expect(() => geo.addBorehole({ Name: 'BH2', GlobalId: dupGuid, Location: [1, 0, 0] })).toThrow(/duplicate GlobalId/i);
+    // Next auto-generated borehole skips `dupGuid` when GuidSource returns it.
+    const auto = geo.addBorehole({ Name: 'BH3', Location: [2, 0, 0] });
+    expect(auto.globalId).not.toBe(dupGuid);
   });
 });

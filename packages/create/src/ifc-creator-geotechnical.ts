@@ -105,6 +105,7 @@ export interface GeotechnicalStratumResult {
 export interface GeotechnicalContext {
   emit: (type: string, attrs: string) => number;
   newGlobalId: () => string;
+  resolveGlobalId: (explicit?: string) => string;
   ownerRef: string;
   sitePlacementId: number;
   geometryContext: GeometryContext;
@@ -164,6 +165,7 @@ function emitBorehole(
     assertPositiveFinite({ Diameter: diameter }, 'addBorehole');
   }
 
+  const globalId = ctx.resolveGlobalId(params.GlobalId);
   const placementId = emitLocalPlacement(ctx.emit, ctx.sitePlacementId, {
     Location: [params.Location[0], params.Location[1], params.Location[2]],
   });
@@ -191,7 +193,6 @@ function emitBorehole(
   }
 
   const shapeRef = repIds.length > 0 ? `#${emitProductDefinitionShape(ctx.emit, repIds)}` : '$';
-  const globalId = params.GlobalId ?? ctx.newGlobalId();
 
   // IFC4X3 IfcBorehole: GlobalId, OwnerHistory, Name, Description, ObjectType,
   // ObjectPlacement, Representation, Tag (8 attributes).
@@ -228,6 +229,7 @@ function emitStratum(
     throw new Error('addStratum: ObjectType is required when PredefinedType is USERDEFINED (CorrectPredefinedType)');
   }
 
+  const globalId = ctx.resolveGlobalId(params.GlobalId);
   const thickness = params.BaseDepth - params.TopDepth;
   const placementId = emitLocalPlacement(ctx.emit, boreholePlacementId, {
     Location: [0, 0, -params.BaseDepth],
@@ -236,7 +238,6 @@ function emitStratum(
   const profileId = emitCircleProfile(ctx.emit, params.Diameter / 2);
   const solidId = emitExtrudedAreaSolid(ctx.geometryContext, profileId, thickness);
   const shapeId = emitBodyProductShape(ctx.geometryContext, [solidId]);
-  const globalId = params.GlobalId ?? ctx.newGlobalId();
 
   // IFC4X3 IfcGeotechnicalStratum: GlobalId, OwnerHistory, Name, Description,
   // ObjectType, ObjectPlacement, Representation, Tag, PredefinedType (9 attributes).

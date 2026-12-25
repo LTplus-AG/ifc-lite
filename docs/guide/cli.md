@@ -1248,9 +1248,9 @@ Handles entity type mapping automatically (e.g., `IfcWallStandardCase` → `IfcW
 | `--out <file>` | Output file (required) |
 | `--json` | Output conversion stats as JSON |
 
-AGS 4 ground investigation inputs (`.ags` or `"GROUP",`-prefixed text) convert directly to IFC4X3 (`IfcBorehole` contained in `IfcSite`, aggregating `IfcGeotechnicalStratum` cylinder layers with materials, property sets for location/geology/samples/tests/water levels, base quantities, and `IfcProjectedCRS` + `IfcMapConversion` when a CRS is declared or passed via `--crs`). Every AGS 4 group present in the input that is not mapped is listed in `unusedGroups` (and stderr). Input size and cardinality limits are enforced with named `Ags4Error` failures.
+AGS 4 ground investigation inputs (`.ags` or `"GROUP",`-prefixed text) convert directly to IFC4X3 (`IfcBorehole` contained in `IfcSite`, aggregating `IfcGeotechnicalStratum` cylinder layers with materials, property sets for location/geology/samples/tests/water levels, base quantities, and `IfcProjectedCRS` + `IfcMapConversion` when a CRS is declared or passed via `--crs`). Every AGS 4 group present in the input that is not mapped is listed in `unusedGroups` (and stderr). Input size and cardinality limits are enforced with named `Ags4Error` failures. With `--json`, an AGS 4 conversion writes `file`, `sourceFormat` (`"AGS4"`), `targetSchema` (`"IFC4X3"`), `fileSize`, `coverage`, `crs`, `unusedGroups`, and `warnings` to stdout.
 
-With `--json`, stdout contains `file`, `sourceSchema`, `targetSchema`, `fileSize`,
+For IFC/IFCX conversions, `--json` writes `file`, `sourceSchema`, `targetSchema`, `fileSize`,
 and a `lossReport` array. Each entry keeps its summary fields: `type`,
 `targetType`, `kind`, `count`, `expressIds`, and `droppedAttributes`. When records
 of one type have different conversion outcomes, the entry also includes
@@ -2165,7 +2165,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `run` | Execute a script against model |
 | `schema` | Dump SDK API schema (for LLM tools) |
 | `merge` | Merge multiple IFC files |
-| `convert` | Convert between IFC schemas or AGS 4 ground investigation -> IFC4X3 |
+| `convert` | Convert between IFC schemas (--schema required for IFC/IFCX) |
 | `diff` | Compare two IFC files |
 | `rekey` | Carry a table keyed on old element keys across a revision |
 | `validate` | Structural validation checks (--express: IFC EXPRESS schema rules) |

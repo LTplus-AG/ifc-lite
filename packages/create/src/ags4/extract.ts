@@ -10,6 +10,7 @@
 
 import { resolveAgs4Limits } from './limits.js';
 import { extractLocaCrsAndDatum } from './crs.js';
+import { collectUnusedGroups, reportHdiaOrphansAndSkips, warnUnwrittenFilledColumns } from './extract-coverage.js';
 import { convertLengthToMeters } from './units.js';
 import { selectGroundLevelHeading } from './ground-level.js';
 import { extractStrata } from './extract-strata.js';
@@ -28,7 +29,6 @@ import {
   type Ags4ProjectInfo,
   type Ags4ToIfcOptions,
   type Ags4TransmissionInfo,
-  type Ags4UnusedGroup,
   type Ags4Warning,
 } from './types.js';
 
@@ -123,6 +123,7 @@ function extractTransmission(doc: Ags4Document, warnings: Ags4Warning[]): Ags4Tr
 
 function extractHoleDiameters(
   doc: Ags4Document,
+  knownLocaIds: ReadonlySet<string>,
   warnings: Ags4Warning[],
   warnedUnits: Set<string>,
 ): Map<string, number> {
@@ -136,7 +137,7 @@ function extractHoleDiameters(
     const line = hdia.rowLines[i];
     const locaId = nonEmpty(row['LOCA_ID']);
     const rawDiam = nonEmpty(row['HDIA_DIAM']);
-    if (!locaId || !rawDiam) continue;
+    if (!locaId || !knownLocaIds.has(locaId) || !rawDiam) continue;
     const diamMeters = convertLengthToMeters(
       rawDiam,
       diamUnit,
@@ -197,7 +198,12 @@ export function extractAgs4GroundData(
     );
   }
 
-  const hdiaDiameters = extractHoleDiameters(doc, warnings, warnedUnits);
+  const knownLocaIds = new Set<string>();
+  for (const row of locaGroup.rows) {
+    const id = nonEmpty(row['LOCA_ID']);
+    if (id) knownLocaIds.add(id);
+  }
+  const hdiaDiameters = extractHoleDiameters(doc, knownLocaIds, warnings, warnedUnits);
   const boreholes: Ags4Borehole[] = [];
   const boreholesById = new Map<string, Ags4Borehole>();
 
@@ -334,47 +340,14 @@ export function extractAgs4GroundData(
     boreholesById.set(locaId, bh);
   }
 
-  // Report orphan HDIA rows that do not match any LOCA borehole.
-  const hdiaGroup = doc.groups.get('HDIA');
-  if (hdiaGroup) {
-    for (let i = 0; i < hdiaGroup.rows.length; i += 1) {
-      const id = nonEmpty(hdiaGroup.rows[i]['LOCA_ID']);
-      if (!id || !boreholesById.has(id)) {
-        warnings.push({
-          code: 'AGS4_ORPHAN_ROW',
-          group: 'HDIA',
-          line: hdiaGroup.rowLines[i],
-          message: `HDIA row at line ${hdiaGroup.rowLines[i]} references unknown LOCA_ID "${id ?? ''}" and was skipped.`,
-        });
-      }
-    }
-  }
+  reportHdiaOrphansAndSkips(doc, boreholesById, warnings);
 
   const { strata, strataByBorehole } = extractStrata(doc, boreholes, boreholesById, warnings, warnedUnits);
   const samples = extractSamples(doc, boreholesById, strataByBorehole, warnings, warnedUnits);
   const tests = extractTests(doc, boreholesById, strataByBorehole, samples, warnings, warnedUnits);
   const { waterStrikes, waterPipes, waterMonitoring } = extractWaterLevels(doc, boreholesById, strataByBorehole, warnings, warnedUnits);
-
-  const unusedGroups: Ags4UnusedGroup[] = [];
-  for (const groupName of doc.groupOrder) {
-    if (USED_AGS4_GROUPS.has(groupName)) continue;
-    const g = doc.groups.get(groupName);
-    if (!g) continue;
-    unusedGroups.push({
-      group: groupName,
-      rowCount: g.rows.length,
-      headings: g.headings,
-      reason: `AGS 4 group "${groupName}" is not mapped to IFC4X3 by this converter`,
-    });
-  }
-  if (unusedGroups.length > 0) {
-    warnings.push({
-      code: 'AGS4_UNUSED_GROUPS',
-      message:
-        `Unused AGS 4 groups (${unusedGroups.length}): `
-        + unusedGroups.map((u) => `${u.group} (${u.rowCount} rows)`).join(', '),
-    });
-  }
+  warnUnwrittenFilledColumns(doc, elevHeading, warnings);
+  const unusedGroups = collectUnusedGroups(doc, USED_AGS4_GROUPS, warnings);
 
   return {
     project,

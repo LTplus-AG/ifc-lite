@@ -728,7 +728,4 @@ const result = ags4ToIfc(agsText, {
 console.log(result.coverage.boreholes, result.coverage.strata, result.unusedGroups);
 ```
 
-The same conversion is available on `bim.create.fromAgs4(input, options)` and
-`bim.create.parseAgs4(input, options)`. Invalid syntax, unsupported length
-units, inverted depth intervals, conflicting CRS declarations, and inputs
-exceeding `DEFAULT_AGS4_LIMITS` throw a named `Ags4Error` with a `.code`.
+In the direct `@ifc-lite/sdk` (Node, headless scripts, or bundled TypeScript — not the viewer's sandboxed script console), the same IFC4X3 conversion is available on `bim.create.fromAgs4(input, options)`, and raw AGS 4 parsing into an `Ags4Document` is available on `bim.create.parseAgs4(input, options)`. Invalid syntax, unsupported length units, inverted depth intervals, conflicting CRS declarations, and inputs exceeding `DEFAULT_AGS4_LIMITS` throw a named `Ags4Error` with a `.code`.

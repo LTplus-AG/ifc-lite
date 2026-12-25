@@ -85,9 +85,10 @@ export async function convertCommand(rawArgs: string[]): Promise<void> {
   const local = localModelPath(filePath) !== undefined;
   const ags4Input = local ? await isLocalAgs4File(filePath) : hasAgsExtension(filePath);
 
+  const hasSchemaFlag = hasFlag(args, '--schema');
   const targetSchema = getFlag(args, '--schema');
   let resolvedTarget: ResolvedStepTargetSchema | undefined;
-  if (targetSchema !== undefined) {
+  if (targetSchema) {
     try {
       resolvedTarget = validateStepTargetSchema(targetSchema);
     } catch (err) {
@@ -95,6 +96,8 @@ export async function convertCommand(rawArgs: string[]): Promise<void> {
     }
   } else if (!ags4Input) {
     fatal('--schema is required (IFC2X3, IFC4, IFC4X3, IFC5)');
+  } else if (hasSchemaFlag) {
+    fatal('--schema requires a value (IFC4X3)');
   }
 
   const outPath = getFlag(args, '--out');

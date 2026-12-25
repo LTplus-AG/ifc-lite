@@ -9,6 +9,7 @@
  */
 
 import { convertLengthToMeters } from './units.js';
+import { reportSkippedRows } from './extract-coverage.js';
 import {
   Ags4Error,
   type Ags4Borehole,
@@ -113,6 +114,8 @@ export function extractSamples(
   // AGS 4 names are SAMP_SDIA and SAMP_DTIM; files also carry the older SAMP_DIA and SAMP_DATE.
   const diaHeading = group.headings.includes('SAMP_SDIA') ? 'SAMP_SDIA' : 'SAMP_DIA';
   const diaUnit = unitOf(group, diaHeading);
+  let skippedMissingTop = 0;
+  let firstSkippedTopLine: number | undefined;
 
   for (let i = 0; i < group.rows.length; i += 1) {
     const row = group.rows[i];
@@ -129,7 +132,11 @@ export function extractSamples(
     }
 
     const rawTop = nonEmpty(row['SAMP_TOP']);
-    if (!rawTop) continue;
+    if (!rawTop) {
+      skippedMissingTop += 1;
+      if (firstSkippedTopLine === undefined) firstSkippedTopLine = line;
+      continue;
+    }
     const topDepth = convertLengthToMeters(rawTop, topUnit, { group: 'SAMP', heading: 'SAMP_TOP', line }, warnings, warnedUnits);
     if (topDepth < 0) {
       throw new Ags4Error('INVALID_DEPTH', `SAMP row for "${locaId}" at line ${line} has negative SAMP_TOP (${rawTop})`, { group: 'SAMP', line });
@@ -179,17 +186,21 @@ export function extractSamples(
       lineNumber: line,
     });
   }
+  reportSkippedRows('SAMP', 'SAMP_TOP', skippedMissingTop, firstSkippedTopLine, warnings);
   return samples;
 }
 
 interface SampleLookupIndex {
   readonly byBorehole: Map<string, Ags4Sample[]>;
   readonly byBoreholeAndId: Map<string, Ags4Sample>;
+  /** Global `SAMP_ID` lookup for AGS 4.1.1 §5.4 lab rows that omit `LOCA_ID`; `null` marks ambiguity. */
+  readonly byGlobalId: Map<string, Ags4Sample | null>;
 }
 
 function buildSampleIndex(samples: readonly Ags4Sample[]): SampleLookupIndex {
   const byBorehole = new Map<string, Ags4Sample[]>();
   const byBoreholeAndId = new Map<string, Ags4Sample>();
+  const byGlobalId = new Map<string, Ags4Sample | null>();
   for (const sample of samples) {
     const list = byBorehole.get(sample.locaId);
     if (list) list.push(sample);
@@ -197,9 +208,12 @@ function buildSampleIndex(samples: readonly Ags4Sample[]): SampleLookupIndex {
     if (sample.sampleId) {
       const key = `${sample.locaId}\0${sample.sampleId}`;
       if (!byBoreholeAndId.has(key)) byBoreholeAndId.set(key, sample);
+      const prev = byGlobalId.get(sample.sampleId);
+      if (prev === undefined) byGlobalId.set(sample.sampleId, sample);
+      else if (prev !== null && prev.locaId !== sample.locaId) byGlobalId.set(sample.sampleId, null);
     }
   }
-  return { byBorehole, byBoreholeAndId };
+  return { byBorehole, byBoreholeAndId, byGlobalId };
 }
 
 function findMatchingSample(
@@ -247,13 +261,24 @@ export function extractTests(
     for (let i = 0; i < group.rows.length; i += 1) {
       const row = group.rows[i];
       const line = group.rowLines[i];
-      const locaId = nonEmpty(row['LOCA_ID']);
+      const sampleId = nonEmpty(row['SAMP_ID']);
+      let locaId = nonEmpty(row['LOCA_ID']);
+      let sampleByIdOnly: Ags4Sample | undefined;
+      if (!locaId && sampleId) {
+        const resolved = sampleIndex.byGlobalId.get(sampleId);
+        if (resolved) {
+          locaId = resolved.locaId;
+          sampleByIdOnly = resolved;
+        }
+      }
       if (!locaId || !boreholesById.has(locaId)) {
         warnings.push({
           code: 'AGS4_ORPHAN_ROW',
           group: groupName,
           line,
-          message: `${groupName} row at line ${line} references unknown LOCA_ID "${locaId ?? ''}" and was skipped.`,
+          message: sampleId && sampleIndex.byGlobalId.get(sampleId) === null
+            ? `${groupName} row at line ${line} omits LOCA_ID and SAMP_ID "${sampleId}" matches multiple boreholes; row was skipped.`
+            : `${groupName} row at line ${line} references unknown LOCA_ID "${locaId ?? ''}" and was skipped.`,
         });
         continue;
       }
@@ -290,9 +315,8 @@ export function extractTests(
       }
       const sampleRef = nonEmpty(row['SAMP_REF']);
       const sampleType = nonEmpty(row['SAMP_TYPE']);
-      const sampleId = nonEmpty(row['SAMP_ID']);
 
-      const matchedSample = findMatchingSample(sampleIndex, locaId, sampleId, sampleRef, sampleType, sampleTopDepth);
+      const matchedSample = sampleByIdOnly ?? findMatchingSample(sampleIndex, locaId, sampleId, sampleRef, sampleType, sampleTopDepth);
       const effectiveDepth = depth ?? matchedSample?.topDepth;
       const matchedStratumIndices = effectiveDepth !== undefined
         ? matchStrataByDepth(strataByBorehole.get(locaId) ?? [], effectiveDepth)

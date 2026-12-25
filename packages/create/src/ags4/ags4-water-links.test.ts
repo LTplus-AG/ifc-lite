@@ -224,4 +224,17 @@ describe('AGS 4 monitoring pipes and unmatched rows', () => {
     expect(orphans[0].group).toBe('HDIA');
     expect(orphans[0].message).toContain('BH99');
   });
+
+  it('does not mix a blank MOND_TYPE reading in m OD with local LOCA_LOCZ levels (r5056278972)', async () => {
+    const localDatum = BASE.map((line) => line
+      .replace('"LOCA_NATE","LOCA_NATN","LOCA_GL"', '"LOCA_LOCX","LOCA_LOCY","LOCA_LOCZ"'));
+    const result = ags4ToIfc([...localDatum, ...readings(['', '', '', '3.50', 'm OD'])].join('\n'));
+    const props = await waterProperties(result.content, result.boreholes[0].expressId);
+    expect(props.get('Monitoring_1_ReadingMeters')).toBeCloseTo(3.5, 6);
+    expect(props.has('Monitoring_1_WaterElevation')).toBe(false);
+    expect(props.has('Monitoring_1_StratumGlobalIds')).toBe(false);
+    const w = result.warnings.find((item) => item.code === 'AGS4_NO_WATER_ELEVATION');
+    expect(w?.message).toContain('LOCA_LOCZ');
+    expect(w?.message).not.toContain('undefined');
+  });
 });

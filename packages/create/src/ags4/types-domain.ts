@@ -21,6 +21,8 @@ export type Ags4WarningCode =
   | 'AGS4_UNMATCHED_PIPE'
   | 'AGS4_NO_WATER_ELEVATION'
   | 'AGS4_LEGACY_LOCAL_DATUM'
+  | 'AGS4_SKIPPED_ROWS'
+  | 'AGS4_UNWRITTEN_COLUMNS'
   | 'AGS4_UNUSED_GROUPS';
 
 /** Non-fatal diagnostic reported alongside a successful conversion. */

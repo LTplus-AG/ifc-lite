@@ -9,6 +9,7 @@
  */
 
 import { convertLengthToMeters, lengthUnitToMetersFactor, parseAgs4Number } from './units.js';
+import { reportSkippedRows } from './extract-coverage.js';
 import { matchStrataByDepth } from './extract-samples-tests.js';
 import {
   Ags4Error,
@@ -55,6 +56,9 @@ function waterElevationOf(
   const isDepthUnit = unitNorm.includes('bgl') || unitNorm.includes('below ground');
   switch (type?.toUpperCase()) {
     case undefined:
+      if (isElevationUnit && bh.groundLevelSource === 'LOCA_LOCZ') {
+        return { reason: `it uses elevation unit "${unit}", but the borehole levels use the local datum (LOCA_LOCZ)` };
+      }
       return { elevation: isElevationUnit ? readingMeters : bh.groundLevel - readingMeters };
     case 'WDEP':
       if (isElevationUnit) return { reason: `it is a depth, but the unit "${unit}" is an elevation` };
@@ -90,6 +94,8 @@ export function extractWaterLevels(
     const postHeading = groupName === 'WSTG' ? 'WSTG_POST' : 'WSTD_POST';
     const postUnit = unitOf(group, postHeading);
     const casUnit = unitOf(group, 'WSTG_CAS');
+    let skippedMissingDepth = 0;
+    let firstSkippedDepthLine: number | undefined;
 
     for (let i = 0; i < group.rows.length; i += 1) {
       const row = group.rows[i];
@@ -107,7 +113,11 @@ export function extractWaterLevels(
       }
 
       const rawDepth = nonEmpty(row['WSTG_DPTH']);
-      if (!rawDepth) continue;
+      if (!rawDepth) {
+        skippedMissingDepth += 1;
+        if (firstSkippedDepthLine === undefined) firstSkippedDepthLine = line;
+        continue;
+      }
       const strikeDepth = convertLengthToMeters(rawDepth, depthUnit, { group: groupName, heading: 'WSTG_DPTH', line }, warnings, warnedUnits);
       if (strikeDepth < 0) {
         throw new Ags4Error(
@@ -160,6 +170,7 @@ export function extractWaterLevels(
         lineNumber: line,
       });
     }
+    reportSkippedRows(groupName, 'WSTG_DPTH', skippedMissingDepth, firstSkippedDepthLine, warnings);
   }
 
   // MOND points to a MONG row by LOCA_ID + MONG_ID + MONG_DIS.
@@ -248,6 +259,8 @@ export function extractWaterLevels(
     const distanceUnit = unitOf(mond, 'MONG_DIS');
     const reportedReasons = new Set<string>();
     const candidatesByKey = new Map<string, readonly Ags4MonitoringPipe[]>();
+    let skippedMissingReading = 0;
+    let firstSkippedReadingLine: number | undefined;
     for (let i = 0; i < mond.rows.length; i += 1) {
       const row = mond.rows[i];
       const line = mond.rowLines[i];
@@ -263,7 +276,11 @@ export function extractWaterLevels(
         continue;
       }
       const readingValue = nonEmpty(row['MOND_RDNG']);
-      if (!readingValue) continue;
+      if (!readingValue) {
+        skippedMissingReading += 1;
+        if (firstSkippedReadingLine === undefined) firstSkippedReadingLine = line;
+        continue;
+      }
       const pipeId = nonEmpty(row['MONG_ID']);
       const unit = nonEmpty(row['MOND_UNIT']) ?? colUnit.trim();
       const parsedNum = Number(readingValue);
@@ -276,13 +293,14 @@ export function extractWaterLevels(
         const water = waterElevationOf(readingType, readingMeters, unit, bh);
         if ('elevation' in water) {
           waterElevation = water.elevation;
-        } else if (!reportedReasons.has(`${readingType}\0${water.reason}`)) {
-          reportedReasons.add(`${readingType}\0${water.reason}`);
+        } else if (!reportedReasons.has(`${readingType ?? ''}\0${water.reason}`)) {
+          reportedReasons.add(`${readingType ?? ''}\0${water.reason}`);
+          const typeLabel = readingType ? `of type "${readingType}"` : 'without MOND_TYPE';
           warnings.push({
             code: 'AGS4_NO_WATER_ELEVATION',
             group: 'MOND',
             line,
-            message: `MOND readings of type "${readingType}" (first at line ${line}) are written without a water elevation: ${water.reason}.`,
+            message: `MOND readings ${typeLabel} (first at line ${line}) are written without a water elevation: ${water.reason}.`,
           });
         }
       }
@@ -337,6 +355,7 @@ export function extractWaterLevels(
         lineNumber: line,
       });
     }
+    reportSkippedRows('MOND', 'MOND_RDNG', skippedMissingReading, firstSkippedReadingLine, warnings);
   }
 
   return { waterStrikes, waterPipes, waterMonitoring };

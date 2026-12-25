@@ -78,11 +78,12 @@ export function parseAgs4Number(
   rawValue: string,
   context: { group: string; heading: string; line?: number },
 ): number {
+  const atLine = context.line !== undefined ? ` at line ${context.line}` : '';
   const trimmed = rawValue.trim();
   if (trimmed === '') {
     throw new Ags4Error(
       'INVALID_NUMBER',
-      `${context.group}.${context.heading} is empty where a number was required`,
+      `${context.group}.${context.heading}${atLine} is empty where a number was required`,
       { group: context.group, line: context.line },
     );
   }
@@ -90,7 +91,7 @@ export function parseAgs4Number(
   if (!Number.isFinite(value)) {
     throw new Ags4Error(
       'INVALID_NUMBER',
-      `${context.group}.${context.heading} value "${rawValue}" is not a finite number`,
+      `${context.group}.${context.heading}${atLine} value "${rawValue}" is not a finite number`,
       { group: context.group, line: context.line },
     );
   }
@@ -129,9 +130,10 @@ export function convertLengthToMeters(
   }
   const factor = lengthUnitToMetersFactor(trimmedUnit);
   if (factor === null) {
+    const atLine = context.line !== undefined ? ` at line ${context.line}` : '';
     throw new Ags4Error(
       'UNSUPPORTED_UNIT',
-      `${context.group}.${context.heading} declares unsupported length unit "${unit}"`,
+      `${context.group}.${context.heading}${atLine} declares unsupported length unit "${unit}"`,
       { group: context.group, line: context.line },
     );
   }

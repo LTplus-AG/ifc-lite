@@ -120,6 +120,19 @@ export class IfcCreatorState {
     throw new Error('IfcCreator: could not generate a unique GlobalId after 100 attempts - the GuidSource is repeating already-used values');
   }
 
+  /** Validate and reserve an explicitly supplied GlobalId, or generate a fresh unique one. */
+  resolveGlobalId(explicit?: string): string {
+    if (explicit === undefined) return this.newGlobalId();
+    if (!isValidIfcGuid(explicit)) {
+      throw new Error(`IfcCreator: invalid explicit GlobalId '${explicit}' (must be 22 characters of the IFC base64 alphabet)`);
+    }
+    if (this.usedGlobalIds.has(explicit)) {
+      throw new Error(`IfcCreator: duplicate GlobalId '${explicit}' is already in use`);
+    }
+    this.usedGlobalIds.add(explicit);
+    return explicit;
+  }
+
   readonly emitEntity = (type: string, attrs: string): number => {
     const entityId = this.nextId++;
     this.lines.push(stepLine(entityId, type, attrs));
@@ -204,6 +217,7 @@ export class IfcCreatorState {
     const ctx: GeotechnicalContext = {
       emit: this.emitEntity,
       newGlobalId: () => this.newGlobalId(),
+      resolveGlobalId: (explicit?: string) => this.resolveGlobalId(explicit),
       ownerRef: this.ownerRef,
       sitePlacementId: this.worldPlacementId,
       geometryContext: this.geometryContext(),

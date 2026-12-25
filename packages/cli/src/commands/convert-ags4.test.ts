@@ -3,9 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, rm, stat, truncate, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseStep } from '@ifc-lite/export';
 import { createBimContext, readGeoreferencing } from '@ifc-lite/sdk';
 import { loadIfcFile } from '../loader.js';
 import { HeadlessBackend } from '../headless-backend.js';
@@ -152,6 +153,12 @@ describe('convertCommand — AGS 4 ground investigation', () => {
     const bim = createBimContext({ backend: new HeadlessBackend(store, 'custom.ifc') });
     const bh = bim.query().byType('IfcBorehole').toArray()[0];
     expect(bim.property(bh.ref, 'AGS4_Location', 'Diameter')).toBeCloseTo(0.25, 6);
+    // Verify `--no-rebase` kept the authored coordinates unshifted in the written STEP file.
+    const parsed = parseStep(await readFile(out, 'utf-8'));
+    const hasUnshiftedPoint = [...parsed.instances.values()].some(
+      (rec) => rec.type === 'IFCCARTESIANPOINT' && rec.body.includes('531000.') && rec.body.includes('181000.'),
+    );
+    expect(hasUnshiftedPoint).toBe(true);
   });
 
   it('refuses non-IFC4X3 --schema, invalid --diameter, and malformed AGS 4 input without writing --out', async () => {
@@ -204,5 +211,21 @@ describe('convertCommand — AGS 4 ground investigation', () => {
     expect(stderrBuf).toContain(`exceeds limit of ${AGS4_MAX_BYTES} bytes`);
     expect(stderrBuf).not.toContain('Loading');
     await expect(stat(out)).rejects.toThrow();
+  });
+
+  it('escapes terminal control characters in CLI warnings and CRS stderr output', async () => {
+    stubIoAndExit();
+    const injected = [
+      '"GROUP","LOCA"',
+      '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GL","LOCA_GREF"',
+      '"UNIT","","m","m","m",""',
+      '"TYPE","ID","2DP","2DP","2DP","X"',
+      '"DATA","BH\u001b[31m1","10","20","","EPSG:27700"',
+    ].join('\n');
+    const { dir, src } = await makeAgsInput('ctrl.ags', injected);
+    const out = join(dir, 'ctrl.ifc');
+    await convertCommand([src, '--out', out]);
+    expect(stderrBuf).not.toContain('\u001b');
+    expect(stderrBuf).toContain('\\x1b[31m');
   });
 });

@@ -42,11 +42,14 @@ function classifyStratumType(
 ): GeotechnicalStratumPredefinedType {
   const code = (geologyCode ?? '').trim().toUpperCase();
   const desc = (description ?? '').trim().toUpperCase();
-  if (code === 'VOID' || code === 'CAVITY' || /\bVOID\b|\bCAVITY\b|\bNO RECOVERY\b/.test(desc)) {
+  if (code === 'VOID' || code === 'CAVITY' || /\bVOID\b|\bCAVITY\b/.test(desc)) {
     return 'VOID';
   }
   if (code === 'WATER' || /^\s*WATER\b/.test(desc)) {
     return 'WATER';
+  }
+  if (/\bNO RECOVERY\b/.test(desc)) {
+    return 'NOTDEFINED';
   }
   return 'SOLID';
 }

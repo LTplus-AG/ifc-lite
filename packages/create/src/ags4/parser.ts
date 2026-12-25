@@ -108,22 +108,35 @@ export function parseAgs4(
 ): Ags4Document {
   const limits = resolveAgs4Limits(options.limits);
   const { text, byteLength } = decodeAgs4Input(input, limits);
-  const rawLines = text.split(/\r\n|\n|\r/);
-  if (rawLines.length > limits.maxLines) {
-    throw new Ags4Error(
-      'LIMIT_EXCEEDED',
-      `AGS 4 input has ${rawLines.length} lines, exceeding limit of ${limits.maxLines} lines`,
-    );
-  }
 
   const groups = new Map<string, Ags4GroupData>();
   const groupOrder: string[] = [];
   let current: GroupBuilder | null = null;
   let totalDataRows = 0;
+  let lineCount = 0;
+  let cursor = 0;
 
-  for (let i = 0; i < rawLines.length; i += 1) {
-    const lineNumber = i + 1;
-    const rawLine = rawLines[i];
+  while (cursor <= text.length) {
+    lineCount += 1;
+    if (lineCount > limits.maxLines) {
+      throw new Ags4Error(
+        'LIMIT_EXCEEDED',
+        `AGS 4 input exceeds limit of ${limits.maxLines} lines`,
+      );
+    }
+    const lineNumber = lineCount;
+    let end = cursor;
+    while (end < text.length && text.charCodeAt(end) !== 0x0a && text.charCodeAt(end) !== 0x0d) {
+      end += 1;
+    }
+    const rawLine = text.slice(cursor, end);
+    if (end >= text.length) {
+      cursor = text.length + 1;
+    } else if (text.charCodeAt(end) === 0x0d && text.charCodeAt(end + 1) === 0x0a) {
+      cursor = end + 2;
+    } else {
+      cursor = end + 1;
+    }
     if (rawLine.trim() === '') continue;
 
     const fields = parseAgs4Line(rawLine, lineNumber, limits);
@@ -327,7 +340,7 @@ export function parseAgs4(
     typeDefinitions,
     stats: {
       byteLength,
-      lineCount: rawLines.length,
+      lineCount,
       groupCount: groups.size,
       totalDataRows,
     },

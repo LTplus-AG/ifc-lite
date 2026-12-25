@@ -295,18 +295,19 @@ export function ags4ToIfc(
       });
 
       const sSamples = samplesByStratum.get(stratum.index) ?? [];
-      const sSamplesPset = buildSamplesPset(sSamples, stratumGlobalIdByIndex);
+      // Emit `_StratumGlobalIds` once on the parent borehole, not repeated across every matched stratum.
+      const sSamplesPset = buildSamplesPset(sSamples);
       if (sSamplesPset) creator.addIfcPropertySet(emittedStratum.stratumId, sSamplesPset);
 
       const sTests = testsByStratum.get(stratum.index) ?? [];
-      for (const testPset of buildTestPsets(sTests, stratumGlobalIdByIndex)) {
+      for (const testPset of buildTestPsets(sTests)) {
         creator.addIfcPropertySet(emittedStratum.stratumId, testPset);
       }
 
       const sStrikes = strikesByStratum.get(stratum.index) ?? [];
       const sPipes = pipesByStratum.get(stratum.index) ?? [];
       const sMonitoring = monitoringByStratum.get(stratum.index) ?? [];
-      const sWaterPset = buildWaterLevelsPset(sStrikes, sMonitoring, stratumGlobalIdByIndex, sPipes);
+      const sWaterPset = buildWaterLevelsPset(sStrikes, sMonitoring, undefined, sPipes);
       if (sWaterPset) creator.addIfcPropertySet(emittedStratum.stratumId, sWaterPset);
 
       stratumIds.push(emittedStratum.stratumId);

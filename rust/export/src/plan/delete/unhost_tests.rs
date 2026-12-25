@@ -13,6 +13,9 @@ const HOST: u32 = 10;
 const OTHER_WALL: u32 = 11;
 const FEATURE: u32 = 70;
 const REL: u32 = 72;
+/// A point nothing else names, and one that the placement of `#10` uses.
+const LOOSE_POINT: u32 = 80;
+const PLACEMENT_POINT: u32 = 22;
 const HOST_RELATIONSHIPS: [&str; 3] = ["IFCRELVOIDSELEMENT", "IFCRELPROJECTSELEMENT", "IFCRELADHERESTOELEMENT"];
 
 /// The wall `#10` hosts, through one `rel_type`, the records `named`; `#70`
@@ -30,7 +33,7 @@ fn host_with(schema: &str, rel_type: &str, named: &str) -> Option<Vec<u8>> {
     let feature = build_record(schema, FEATURE, class, &[("GlobalId", guid(FEATURE))]);
     let rel = build_record(schema, REL, rel_type, &[("GlobalId", guid(REL)), (host_attr, format!("#{HOST}")), (feature_attr, named.into())]);
     let content = String::from_utf8(two_walls_sharing_a_pset(schema)).unwrap();
-    Some(content.replacen("ENDSEC;\nEND-ISO", &format!("{feature}\n{rel}\nENDSEC;\nEND-ISO"), 1).into_bytes())
+    Some(content.replacen("ENDSEC;\nEND-ISO", &format!("{feature}\n{rel}\n#{LOOSE_POINT}=IFCCARTESIANPOINT((0.,0.,0.));\nENDSEC;\nEND-ISO"), 1).into_bytes())
 }
 
 fn delete(content: &[u8], schema: &str, id: u32) -> DeleteResult {
@@ -72,6 +75,21 @@ fn a_wall_named_as_a_feature_stays() {
         },
     );
     assert_eq!(declared, 7, "voids and projects in three schemas, adheres in IFC4X3");
+}
+
+/// Unlike a wall, a point is a record that goes once nothing refers to it.
+#[test]
+fn a_point_named_as_a_feature_stays() {
+    for point in [LOOSE_POINT, PLACEMENT_POINT] {
+        let declared = each_delete(
+            |rel_type| slot_value(rel_type, &[point]),
+            |result, context| {
+                assert!(!result.removed.contains(&point), "{context}: the point #{point} is no feature");
+                assert!(result.unhosted.is_empty(), "{context}");
+            },
+        );
+        assert_eq!(declared, 7);
+    }
 }
 
 #[test]

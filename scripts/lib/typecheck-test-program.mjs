@@ -14,10 +14,11 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { ts7Env, ts7Executable } from '../tsc7.mjs';
 
 const execFileAsync = promisify(execFile);
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const TSC = path.join(REPO_ROOT, 'scripts', 'tsc7.mjs'); // TypeScript 7
+let cachedTs7Path = null;
 /** The CLI's file name, as its usage text and the audit's messages print it. */
 export const SCRIPT_NAME = 'typecheck-tests.mjs';
 export const TEST_FILE_RE = /\.test\.(ts|tsx|mts|cts)$/;
@@ -137,12 +138,14 @@ export function writeTestProgram(pkgDir) {
 
 export async function tsc(args) {
   try {
-    const { stdout } = await execFileAsync(process.execPath, [TSC, ...args], {
+    cachedTs7Path ??= ts7Executable();
+    const { stdout } = await execFileAsync(cachedTs7Path, ['--checkers', '2', ...args], {
       cwd: REPO_ROOT,
       maxBuffer: 256 * 1024 * 1024,
+      env: ts7Env(),
     });
     return { ok: true, output: stdout };
   } catch (err) {
-    return { ok: false, output: `${err.stdout ?? ''}${err.stderr ?? ''}` };
+    return { ok: false, output: `${err.stdout ?? ''}${err.stderr ?? ''}` || err.message };
   }
 }

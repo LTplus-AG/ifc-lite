@@ -8,6 +8,32 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Raycast spatial indexes for instanced parts and large meshes (Refs #15259)
+
+**Shipped: flat typed-array BVHs for GPU-instanced occurrences and dense meshes.**
+`RaycastInstancedIndex` indexes instanced entity world AABBs above the BVH
+threshold using the same revision-gated freshness rules as `RaycastFlatIndex`
+(keyed on both `getPickGeometryRevision()` and `getInstancedEntityRevision()`,
+method identity, and count; plain scan below threshold or without revisions)
+and sorts hit ordinals back into scan order before materializing pieces so
+equal-distance tie-breaking matches the linear scan. `Raycaster.raycastMesh`
+switches to scalar Möller–Trumbore on small meshes and builds a lazy per-mesh
+triangle BVH above the triangle threshold, discarding per-triangle AABBs after
+construction and dropping cached trees on `pickGeometryRevision` changes, buffer
+swaps, in-place vertex edits, and geometry release. Output hashes match across
+real IFC models and synthetic edge cases.
+
+Lesson:
+
+- **Key every raycast index on every revision channel that moves its inputs, and
+  keep tie-break order explicit.** Instanced suppression moves
+  `instancedEntityRevision` without moving `pickGeometryRevision`, while
+  transforms and pass visibility move `pickGeometryRevision` without moving
+  `instancedEntityRevision`; a triangle BVH also faces in-place vertex mutation
+  and buffer swaps on the same `MeshData`. Sorting the small per-ray hit set by
+  scan ordinal and keeping strict tie-break comparisons (`t < best || (t === best && idx < bestIdx)`)
+  preserves identical winners at negligible cost.
+
 ## Detaching the five-schema attribute registries from core WASM
 
 **Shipped: remove the last two core-WASM roots reaching `SchemaVersion::attribute_layout` / `attribute_names`.**

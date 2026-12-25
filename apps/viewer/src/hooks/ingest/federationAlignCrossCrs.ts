@@ -3,11 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Cross-CRS reprojection alignment and shared bounds helpers for federation.
+ * Cross-CRS reprojection alignment. Only models in different map systems need it, so `federationAlign.ts` loads it on demand.
  */
 
-import type { CoordinateInfo, ModelSpatialReference } from '@ifc-lite/geometry';
-import type { FederatedModel } from '../../store/index.js';
 import { atLoadedHeight, copyLiftedPositions, replacePositions } from '../../lib/held-lift.js';
 import { totalYupOffset } from '../../lib/geo/coordinate-frame.js';
 import { alignNormals, linearMapAt } from './alignment-normals.js';
@@ -21,6 +19,7 @@ import {
   type EntityBoundsAccumulator,
 } from './federationAlignAabb.js';
 import { growBounds, type InstanceAlignmentPass } from '../../lib/geo/instance-alignment.js';
+import { emptyBounds, updateBounds, type FederatedGeometryResult, type ModelSpatialPlacement } from './federationBounds.js';
 import { emptyAlignedCoordinateInfo } from './federationEmptyFrame.js';
 import {
   captureInlineClouds,
@@ -28,39 +27,6 @@ import {
   restoreInlineClouds,
   stageInlineClouds,
 } from './federationAlignClouds.js';
-
-export type FederatedGeometryResult = NonNullable<FederatedModel['geometryResult']>;
-
-/** One format-neutral model placement record used by every federation path. */
-export interface ModelSpatialPlacement {
-  spatialReference: ModelSpatialReference;
-  coordinateInfo?: CoordinateInfo;
-}
-
-export function emptyBounds() {
-  return {
-    min: { x: Infinity, y: Infinity, z: Infinity },
-    max: { x: -Infinity, y: -Infinity, z: -Infinity },
-  };
-}
-
-export function zeroBounds() {
-  return {
-    min: { x: 0, y: 0, z: 0 },
-    max: { x: 0, y: 0, z: 0 },
-  };
-}
-
-export function updateBounds(bounds: ReturnType<typeof emptyBounds>, x: number, y: number, z: number): boolean {
-  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return false;
-  bounds.min.x = Math.min(bounds.min.x, x);
-  bounds.min.y = Math.min(bounds.min.y, y);
-  bounds.min.z = Math.min(bounds.min.z, z);
-  bounds.max.x = Math.max(bounds.max.x, x);
-  bounds.max.y = Math.max(bounds.max.y, y);
-  bounds.max.z = Math.max(bounds.max.z, z);
-  return true;
-}
 
 /**
  * Reproject every vertex from a source model's georeference into the reference

@@ -13,6 +13,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ExportFormat, ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
 import { ifcxElementNotes, lostPropertyCollisionsNote, roundedIntegersNote, unrepresentedPsetsNote } from '@/lib/export/changed-model-export';
+import { ifcxScheduleRefusalForModel } from '@/lib/export/model-changes';
 import { exportableModels } from '@/lib/export/capture-export';
 import { downloadFile, modelExportFilename } from '@/lib/export/download';
 import { landXmlIfcExportOutcome, type LandXmlIfcDownloadInput } from '@/lib/export/landXmlIfcDownload.js';
@@ -287,9 +288,8 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       }
       const state = useViewerStore.getState(), idOffset = federatedModel?.idOffset ?? 0, georefEdits = state.georefMutations.get(selectedModelId);
       const scheduleLeftOut = (changesOnly || applyMutations)
-        ? pendingScheduleRefusal(selectedModelId, 'IFC5', selectedModel.ifcDataStore, { ...state, loadedModelCount: state.models.size }, mutationView) : null;
+        ? (pendingScheduleRefusal(selectedModelId, 'IFC5', selectedModel.ifcDataStore, { ...state, loadedModelCount: state.models.size }, mutationView) ?? ifcxScheduleRefusalForModel(selectedModelId, state)) : null;
 
-      // When changesOnly, restrict to mutated entities and force applyMutations
       let localHidden: Set<number> | undefined, localIsolated: Set<number> | undefined;
       let effectiveVisibleOnly = visibleOnly, effectiveApplyMutations = applyMutations;
 

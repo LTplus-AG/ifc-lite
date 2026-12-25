@@ -40,6 +40,7 @@ import { preferredExportModelId } from './export-model-default';
 import { canExportRoomAsStep } from '@/lib/collab/room-step-export';
 import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
 import { hasScheduleChangesForModel, mergedScheduleRefusal, pendingScheduleRefusal } from '@/sdk/adapters/export-schedule-splice';
+import { ifcxScheduleRefusalForModel } from '@/lib/export/model-changes';
 import { scheduleRefusalNotice, scheduleStopsIfc2x3 } from '@/sdk/adapters/schedule-refusal';
 import { canWriteIfcFromStores, listExportModels, resolveExportModel, stepSkipReason } from './export-model-selection';
 import { mergedModels, mergeSkipNotice, statedMergeSkips } from './export-merge-inputs';
@@ -260,7 +261,8 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
     ? (selectedModel && hasScheduleChangesForModel(selectedModelId, scheduleState, scheduleSources[0]?.dataStore, scheduleSources[0]?.mutationView) ? 'notices.export.scheduleNotInChangesJson' : null)
     : schema === 'IFC2X3' && scheduleSources.some(({ dataStore, mutationView }) => dataStore && scheduleStopsIfc2x3(dataStore, mutationView)) ? null
       : exportScope === 'merged' ? mergedScheduleRefusal(scheduleSources, schema, scheduleState)
-        : pendingScheduleRefusal(selectedModelId, schema, scheduleSources[0]?.dataStore, scheduleState, scheduleSources[0]?.mutationView);
+        : pendingScheduleRefusal(selectedModelId, schema, scheduleSources[0]?.dataStore, scheduleState, scheduleSources[0]?.mutationView)
+          ?? (isIfc5 && includeScheduleRefusal ? ifcxScheduleRefusalForModel(selectedModelId, useViewerStore.getState()) : null);
   const scheduleNote = scheduleRefusal ? (changesOnly && modifiedCount === 0 ? t(scheduleRefusal) : scheduleRefusalNotice(scheduleRefusal)) : '';
   const leftOutNote = [mergeSkipNote, scheduleNote].filter(Boolean).join(' ');
   const stepContainer = landXmlSource ? landXmlExportExtension(landXmlSource.document, landXmlSource.imagery)

@@ -215,4 +215,48 @@ describe('export dialog with schedule changes that cannot be written', () => {
     assert.equal(getToasts().some((item) => item.type === 'info'), true);
     assert.equal(getToasts().some((item) => item.type === 'success'), false);
   });
+
+  it('unowned schedule with two IFC5 models names only the first model in ExportDialog (#14804)', async () => {
+    const ifcDataStore = { ...await parseFixtureModel(), schemaVersion: 'IFC5' as const };
+    const twoModels = [
+      { ...fixtureModel('house.ifc'), ifcDataStore, schemaVersion: 'IFC5' as const, geometryResult: noMeshes },
+      { ...fixtureModel('annex.ifc', { idOffset: 1_000_000 }), ifcDataStore, schemaVersion: 'IFC5' as const, geometryResult: noMeshes },
+    ];
+    useViewerStore.setState({
+      ...fixtureModels(...twoModels),
+      activeModelId: 'house.ifc',
+      dirtyModels: new Set(),
+      scheduleData: schedule,
+      scheduleIsEdited: false,
+      scheduleSourceModelId: null,
+    });
+
+    // First IFC5 model (changes-only): shows reason before export and refuses with it.
+    openExportDialog(render(<ExportDialog surface="ribbon" initialChangesOnly />), 'Export IFC');
+    assert.ok(shellText().includes(IFCX_REASON), shellText());
+    assert.doesNotMatch(shellText(), /been modified/);
+    click(exportButton());
+    const nothing = resolve('exportChangesReviewDialog.noPendingChanges');
+    await waitFor(() => shellText().includes(nothing), 'changes-only IFCX did not refuse on first model');
+    assert.ok(shellText().includes(`${nothing} ${IFCX_REASON}`), shellText());
+    assert.equal(downloadedNames().length, 0);
+    cleanup(); clearDownloads(); getToasts().forEach((item) => dismiss(item.id));
+
+    // First IFC5 model (full): shows note before export and warns after export.
+    openExportDialog(render(<ExportDialog surface="ribbon" />), 'Export IFC');
+    assert.match(shellText(), IFCX_NOTE);
+    click(exportButton());
+    await waitFor(() => shellText().includes(resolve('exportDialog.resultSuccessTitle')), 'full IFCX did not finish on first model');
+    assert.equal(shellText().split(IFCX_REASON).length - 1, 2, 'shown before export and in result warnings');
+    assert.equal(getToasts().some((item) => item.type === 'info'), true);
+    cleanup(); clearDownloads(); getToasts().forEach((item) => dismiss(item.id));
+
+    // Second IFC5 model: does not carry the note (first model owns the unattributed schedule).
+    useViewerStore.setState({ activeModelId: 'annex.ifc' });
+    openExportDialog(render(<ExportDialog surface="ribbon" initialChangesOnly />), 'Export IFC');
+    assert.equal(shellText().includes(IFCX_REASON), false, shellText());
+    click(exportButton());
+    await waitFor(() => shellText().includes(nothing), 'changes-only IFCX did not refuse on second model');
+    assert.equal(shellText().includes(IFCX_REASON), false, shellText());
+  });
 });

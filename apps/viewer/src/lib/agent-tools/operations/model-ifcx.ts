@@ -15,6 +15,7 @@ import { operation, viewerOperation, emptySchema } from './contract';
 import { exportCheckpoint, exportMetadata } from './exports-common';
 import { exportGuard } from './export-native-runtime';
 import { ifcxGeorefEdits, pendingGeoreferencing } from '@/lib/geo/georef-in-file';
+import { ifcxScheduleRefusalForModel } from '@/lib/export/model-changes';
 import { hasScheduleChangesForModel, pendingScheduleRefusal } from '@/sdk/adapters/export-schedule-splice';
 import { normalizeMutationModelId } from '@/sdk/adapters/mutation-view';
 import { invalidInput, unavailable } from './refusals';
@@ -38,7 +39,8 @@ export const ifcxExportOperations = [
     const changedIds = i.changes_only ? changedEntityIds(id, view, useViewerStore) : undefined;
     const georefEdits = state.georefMutations.get(id), georef = pendingGeoreferencing('IFC5', c.model.store, georefEdits, view);
     const scheduleRefused = (i.changes_only || i.apply_mutations)
-      ? pendingScheduleRefusal(id, 'IFC5', c.model.store, { ...state, loadedModelCount: state.models.size }, view)
+      ? (pendingScheduleRefusal(id, 'IFC5', c.model.store, { ...state, loadedModelCount: state.models.size }, view)
+        ?? ifcxScheduleRefusalForModel(id, state))
       : null;
     if (changedIds?.size === 0 && !georef.written) {
       const reasons = [georef.leftOut && t(georef.leftOut), scheduleRefused && t(scheduleRefused)].filter(Boolean);

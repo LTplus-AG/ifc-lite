@@ -258,6 +258,20 @@ export function ifcxLeftOutSchedule(
 }
 
 /**
+ * Whether `modelId` is the IFC5 model carrying a left-out schedule for Export
+ * dialog and `exports.modelIfcx` (#14804). Uses the same rule as Export
+ * modified IFC ({@link ifcxLeftOutSchedule}), including an unowned schedule
+ * when only IFC5 models are loaded (first IFC5 model gets the note).
+ */
+export function ifcxScheduleRefusalForModel(
+  modelId: string,
+  state: ChangesExportState,
+): ScheduleRefusal | null {
+  const target = resolveScheduleTarget(state, candidateModelIds(state));
+  return ifcxLeftOutSchedule(state, target)?.id === modelId ? 'notices.export.scheduleNotInIfcx' : null;
+}
+
+/**
  * Whether Export modified IFC has edits to write or a left-out IFCX schedule to
  * explain (#14804). Used by every entry point (ribbon host, Changes panel,
  * menus, command palette, and the button itself) while numeric counts stay 0

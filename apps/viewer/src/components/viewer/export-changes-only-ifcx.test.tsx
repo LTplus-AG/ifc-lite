@@ -311,4 +311,39 @@ describe('schedule and georeferencing edits in exports.modelIfcx (#14804)', () =
     assert.equal(diag.mutations, 0);
     assert.equal(diag.schedule_refused, resolve('notices.export.scheduleNotInChangesJson'));
   });
+
+  it('unowned schedule with two IFC5 models reports schedule_refused only on the first model in exports.modelIfcx (#14804)', async () => {
+    const bytes = new TextEncoder().encode(SOURCE);
+    seed([
+      model('A', await parseStep(bytes), { schemaVersion: 'IFC5' }),
+      model('B', await parseStep(bytes), { schemaVersion: 'IFC5' }),
+    ]);
+    step(() => useViewerStore.setState({
+      scheduleIsEdited: true,
+      scheduleSourceModelId: null,
+      scheduleData: {
+        hasSchedule: true, workCalendars: [], workSchedules: [], sequences: [],
+        tasks: [{ expressId: 0, globalId: 'gen-task-1', name: 'Pour slab', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] }],
+      },
+    }));
+    const runFor = (modelId: 'A' | 'B', changesOnly: boolean) => dispatchMainViewerTool(viewerHost(), 'viewer_operation_execute', {
+      model_id: modelId,
+      operation_id: 'exports.modelIfcx',
+      input: { changes_only: changesOnly, include_geometry: false, apply_mutations: true, visible_only: false, only_known_properties: false },
+    }, { canEdit: () => true });
+
+    const aRefused = await runFor('A', true);
+    assert.equal(aRefused.isError, true, aRefused.text);
+    assert.ok(aRefused.text.includes(SCHEDULE_NOTE), aRefused.text);
+    const aFull = await runFor('A', false);
+    assert.equal(aFull.isError, false, aFull.text);
+    assert.equal(JSON.parse((aFull.structured as { result: { diagnostics_json: string } }).result.diagnostics_json).schedule_refused, SCHEDULE_NOTE);
+
+    const bRefused = await runFor('B', true);
+    assert.equal(bRefused.isError, true, bRefused.text);
+    assert.equal(bRefused.text.includes(SCHEDULE_NOTE), false, bRefused.text);
+    const bFull = await runFor('B', false);
+    assert.equal(bFull.isError, false, bFull.text);
+    assert.equal(JSON.parse((bFull.structured as { result: { diagnostics_json: string } }).result.diagnostics_json).schedule_refused, null);
+  });
 });

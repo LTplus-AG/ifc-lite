@@ -10,17 +10,33 @@
  *
  * Imports only pre-existing modules at top level for revert-oracle compatibility.
  */
+import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { describe, it } from 'node:test';
+import { createElement } from 'react';
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
+import type { MeshData } from '@ifc-lite/geometry';
 import {
   createSyntheticDataStore,
   getInheritanceChainAcrossSchemas,
   getSchemaRegistryForVersion,
+  type EffectiveRelationshipOverlay,
+  type IfcDataStore,
 } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
+import {
+  FIXTURE_REL_CONTAINED_1,
+  FIXTURE_REL_CONTAINED_2,
+  FIXTURE_STOREY_2,
+  FIXTURE_WALL_A,
+  FIXTURE_WALL_B,
+  FIXTURE_WALL_C,
+  parseFixtureModel,
+} from '@/components/viewer/anonymized-export/anonymized-export-fixture.test-support';
+import { levelTargetOf } from '@/lib/level-targets';
 import { fixtureModel } from '@/test/store-fixture';
+import { cleanup, render } from '@/test/render.js';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { resolveEntityRefGlobalIdFromState } from '@/store/resolveEntityRef';
 import { isPhysicalObjectType } from '@/lib/physical-objects';
@@ -161,13 +177,24 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
     assert.deepEqual(physicalMismatches, [], 'Physical object classification drifted from schema inheritance');
   });
 
-  it('hydrates remaining .lazy facades (level-targets, authored-grid-meshes, mutationRuntimeBridge) cleanly', async () => {
+  it('hydrates remaining .lazy facades (level-targets, authored-grid-meshes, mutationRuntimeBridge) and reflects moved-wall storey offsets after hydration', async () => {
+    const store = await parseFixtureModel();
+    const view = new MutablePropertyView(store.properties ?? null, 'm');
+    // Move Wall A from Storey 1 (#4, z=0) to Storey 2 (#5, z=3).
+    view.setPositionalAttribute(FIXTURE_REL_CONTAINED_1, 4, []);
+    view.setPositionalAttribute(FIXTURE_REL_CONTAINED_2, 4, [FIXTURE_WALL_A, FIXTURE_WALL_B, FIXTURE_WALL_C]);
+
     const lazyBridge = await importOptionalLazy<{
       isMutationRuntimeBridgeLoaded: () => boolean;
       hydrateMutationRuntimeBridge: () => Promise<void>;
       onMutationRuntimeBridgeHydrated?: (listener: () => void) => () => void;
+      readEffectiveMutationRelationships: (dataStore: IfcDataStore, mv: MutablePropertyView) => EffectiveRelationshipOverlay;
     }>('../../store/slices/mutationRuntimeBridge.lazy.js');
     if (lazyBridge) {
+      assert.equal(lazyBridge.isMutationRuntimeBridgeLoaded(), false, 'bridge starts unloaded on cold boot');
+      const before = lazyBridge.readEffectiveMutationRelationships(store, view);
+      assert.equal(before.relationships.length, 0, 'cold read returns empty overlay before hydration');
+
       let notified = 0;
       lazyBridge.onMutationRuntimeBridgeHydrated?.(() => { notified += 1; });
       await lazyBridge.hydrateMutationRuntimeBridge();
@@ -177,24 +204,103 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
         lazyBridge.onMutationRuntimeBridgeHydrated(() => { notified += 1; });
         assert.equal(notified, 2, 'subscribing after hydration must fire immediately');
       }
+
+      const after = lazyBridge.readEffectiveMutationRelationships(store, view);
+      assert.ok(after.supersededSourceIds.has(FIXTURE_REL_CONTAINED_1), 'old storey 1 containment is superseded');
+      assert.ok(after.supersededSourceIds.has(FIXTURE_REL_CONTAINED_2), 'old storey 2 containment is superseded');
+      const storey2Rel = after.relationships.find(
+        (rel) => rel.relationshipType === 'IfcRelContainedInSpatialStructure' && rel.relating.includes(FIXTURE_STOREY_2),
+      );
+      assert.ok(storey2Rel?.related.includes(FIXTURE_WALL_A), 'moved wall appears under Storey 2 after bridge hydration');
     }
+
+    // Verify levelTargetOf reflects the moved wall's Storey 2 Exploded offset.
+    const makeMesh = (expressId: number): MeshData => ({
+      expressId,
+      ifcType: 'IfcWall',
+      positions: new Float32Array(9),
+      normals: new Float32Array(9),
+      indices: new Uint32Array([0, 1, 2]),
+      color: [1, 1, 1, 1],
+    });
+    const zeroBounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
+    const model = {
+      ...fixtureModel('m', { idOffset: 0 }),
+      ifcDataStore: store,
+      maxExpressId: 88,
+      geometryResult: {
+        meshes: [makeMesh(FIXTURE_WALL_A), makeMesh(FIXTURE_WALL_B)],
+        totalTriangles: 2,
+        totalVertices: 6,
+        coordinateInfo: {
+          originShift: { x: 0, y: 0, z: 0 },
+          originalBounds: zeroBounds,
+          shiftedBounds: zeroBounds,
+          hasLargeCoordinates: false,
+        },
+      },
+    };
+    const models = new Map([['m', model]]);
+    const baseOffsets = levelTargetOf('m', models, 5, undefined, undefined)!.entry!.offsets;
+    assert.equal(baseOffsets.get(FIXTURE_WALL_A), 0, 'unmoved Wall A stays on Storey 1 (lift 0)');
+    assert.equal(baseOffsets.get(FIXTURE_WALL_B), 5, 'Wall B lifts on Storey 2 (lift 5)');
+    const movedOffsets = levelTargetOf('m', models, 5, view, undefined)!.entry!.offsets;
+    assert.equal(movedOffsets.get(FIXTURE_WALL_A), 5, 'moved Wall A adopts Storey 2 Exploded lift (5)');
+
+    // Call both .lazy loaders and wait for their subscribed hooks to return non-null modules.
+    const waitUntil = async (predicate: () => boolean, getError: () => unknown, label: string): Promise<void> => {
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline) {
+        const err = getError();
+        if (err !== null && err !== undefined) throw new Error(`${label} failed to load: ${String(err)}`);
+        if (predicate()) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.fail(`${label} did not hydrate within 3000ms`);
+    };
 
     const lazyLevel = await importOptionalLazy<{
       ensureLevelTargetsLoaded: () => void;
+      useLevelTargetsModule: () => { levelTargetOf?: unknown; sameLevelEntry?: unknown } | null;
       getLevelTargetsLoadError?: () => unknown;
     }>('../level-targets.lazy.js');
     if (lazyLevel) {
-      assert.equal(typeof lazyLevel.ensureLevelTargetsLoaded, 'function');
-      if (lazyLevel.getLevelTargetsLoadError) assert.equal(lazyLevel.getLevelTargetsLoadError(), null);
+      let hydratedLevel: { levelTargetOf?: unknown; sameLevelEntry?: unknown } | null = null;
+      function LevelProbe() {
+        hydratedLevel = lazyLevel!.useLevelTargetsModule();
+        return null;
+      }
+      render(createElement(LevelProbe));
+      try {
+        lazyLevel.ensureLevelTargetsLoaded();
+        await waitUntil(() => hydratedLevel !== null, () => lazyLevel.getLevelTargetsLoadError?.() ?? null, 'level-targets.lazy');
+        assert.equal(typeof hydratedLevel!.levelTargetOf, 'function');
+        assert.equal(typeof hydratedLevel!.sameLevelEntry, 'function');
+      } finally {
+        cleanup();
+      }
     }
 
     const lazyGrids = await importOptionalLazy<{
       ensureAuthoredGridModuleLoaded: () => void;
+      useAuthoredGridModule: () => { authoredGridMeshes?: unknown; gridMeshesKey?: unknown } | null;
       getAuthoredGridLoadError?: () => unknown;
     }>('../grids/authored-grid-meshes.lazy.js');
     if (lazyGrids) {
-      assert.equal(typeof lazyGrids.ensureAuthoredGridModuleLoaded, 'function');
-      if (lazyGrids.getAuthoredGridLoadError) assert.equal(lazyGrids.getAuthoredGridLoadError(), null);
+      let hydratedGrids: { authoredGridMeshes?: unknown; gridMeshesKey?: unknown } | null = null;
+      function GridProbe() {
+        hydratedGrids = lazyGrids!.useAuthoredGridModule();
+        return null;
+      }
+      render(createElement(GridProbe));
+      try {
+        lazyGrids.ensureAuthoredGridModuleLoaded();
+        await waitUntil(() => hydratedGrids !== null, () => lazyGrids.getAuthoredGridLoadError?.() ?? null, 'authored-grid-meshes.lazy');
+        assert.equal(typeof hydratedGrids!.authoredGridMeshes, 'function');
+        assert.equal(typeof hydratedGrids!.gridMeshesKey, 'function');
+      } finally {
+        cleanup();
+      }
     }
   });
 });

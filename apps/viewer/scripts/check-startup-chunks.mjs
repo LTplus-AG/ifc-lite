@@ -29,6 +29,7 @@
 
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { isMainEntry } from '../../../scripts/lib/is-main-entry.mjs';
 import { eagerJsFiles, resolveAsset } from '../../../scripts/perf-ratchet/measure-bundle.mjs';
 import { findRecursionCycles } from '../../../scripts/lib/refwalk-cycles.mjs';
@@ -37,9 +38,6 @@ import { chunkImports, lazyChunks, readIndexHtml, startupChunks } from './startu
 /** A stock build needs 6 and a hosted build 15; raise it only for a reason. */
 export const MAX_EAGER_JS_FILES = 16;
 
-const STATIC_IMPORT_BINDINGS_RE = /(?:^|[;\n}])\s*import(?:\s+|(?=[{*]))([^;]*?)\bfrom\s*["']([^"']+)["']/g;
-const CLASS_EXTENDS_RE = /\bclass(?:\s+[A-Za-z0-9_$]+)?\s+extends\s+([A-Za-z0-9_$]+)(?:\.[A-Za-z0-9_$]+)*/g;
-
 /** Startup chunks (paths relative to `directory`) that sit on an import cycle, one array per cycle. */
 function startupCycles(directory, chunks) {
   const graph = new Map([...chunks].map(([file, code]) => [file, new Set(chunkImports(directory, file, code))]));
@@ -47,39 +45,150 @@ function startupCycles(directory, chunks) {
   return [...new Set(findRecursionCycles(graph).values())].map((cycle) => cycle.map((file) => relative(directory, file)).sort());
 }
 
-/** Local identifiers imported by `file` from any chunk inside `targetSet`. */
-function importedIdsFromTargets(directory, file, code, targetSet) {
+/** Local identifiers imported by `sourceFile` from any chunk inside `targetSet`. */
+function importedIdsFromTargets(directory, file, sourceFile, targetSet) {
   const ids = new Set();
-  for (const match of code.matchAll(STATIC_IMPORT_BINDINGS_RE)) {
-    const specifier = match[2];
+  for (const stmt of sourceFile.statements) {
+    if (!ts.isImportDeclaration(stmt) || !stmt.importClause || !ts.isStringLiteral(stmt.moduleSpecifier)) continue;
+    const specifier = stmt.moduleSpecifier.text;
     if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(specifier)) continue;
     const target = specifier.startsWith('/')
       ? resolveAsset(directory, specifier)
       : resolveAsset(directory, `/${relative(directory, resolve(dirname(file), specifier))}`);
     if (!targetSet.has(target)) continue;
-    const clause = match[1].trim();
-    const nsMatch = clause.match(/^\*\s*as\s+([A-Za-z0-9_$]+)$/);
-    if (nsMatch) { ids.add(nsMatch[1]); continue; }
-    const braceStart = clause.indexOf('{');
-    const braceEnd = clause.lastIndexOf('}');
-    if (braceStart >= 0 && braceEnd > braceStart) {
-      const beforeBrace = clause.slice(0, braceStart).replace(/,\s*$/, '').trim();
-      if (/^[A-Za-z0-9_$]+$/.test(beforeBrace)) ids.add(beforeBrace);
-      for (const spec of clause.slice(braceStart + 1, braceEnd).split(',')) {
-        const local = spec.trim().match(/(?:^|\bas\s+)([A-Za-z0-9_$]+)$/)?.[1];
-        if (local) ids.add(local);
+    const { name, namedBindings } = stmt.importClause;
+    if (name) ids.add(name.text);
+    if (namedBindings) {
+      if (ts.isNamespaceImport(namedBindings)) {
+        ids.add(namedBindings.name.text);
+      } else if (ts.isNamedImports(namedBindings)) {
+        for (const el of namedBindings.elements) ids.add(el.name.text);
       }
-    } else if (/^[A-Za-z0-9_$]+$/.test(clause)) {
-      ids.add(clause);
     }
   }
   return ids;
 }
 
+/** Root identifier of a superclass expression (`Base` in `Base` or `ns.Base`). */
+function rootIdentifierName(expr) {
+  let current = expr;
+  while (ts.isParenthesizedExpression(current)) current = current.expression;
+  while (ts.isPropertyAccessExpression(current)) current = current.expression;
+  return ts.isIdentifier(current) ? current.text : null;
+}
+
+/** Collect binding names introduced by a declaration name (identifier or destructuring pattern). */
+function collectBindingNames(binding, into) {
+  if (ts.isIdentifier(binding)) {
+    into.add(binding.text);
+  } else if (ts.isObjectBindingPattern(binding) || ts.isArrayBindingPattern(binding)) {
+    for (const el of binding.elements) {
+      if (ts.isBindingElement(el)) collectBindingNames(el.name, into);
+    }
+  }
+}
+
+/** Unwrap parens to check if an expression is an immediately invoked function expression. */
+function unwrapFunctionLike(expr) {
+  let current = expr;
+  while (ts.isParenthesizedExpression(current)) current = current.expression;
+  return ts.isFunctionExpression(current) || ts.isArrowFunction(current) ? current : null;
+}
+
+/**
+ * Find imported identifiers referenced in `class ... extends <Base>` clauses
+ * evaluated synchronously during module initialization (excluding deferred
+ * class expressions inside non-invoked function/method/accessor bodies).
+ */
+function eagerClassExtendsBases(sourceFile, importedFromCycle) {
+  const bases = new Set();
+
+  const inspectClass = (node, shadowed) => {
+    if (node.heritageClauses) {
+      for (const clause of node.heritageClauses) {
+        if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue;
+        for (const typeNode of clause.types) {
+          const root = rootIdentifierName(typeNode.expression);
+          if (root && importedFromCycle.has(root) && !shadowed.has(root)) bases.add(root);
+        }
+      }
+    }
+    // Computed property names, static field initializers, and static blocks run during class evaluation.
+    for (const member of node.members) {
+      if (member.name && ts.isComputedPropertyName(member.name)) visit(member.name.expression, shadowed);
+      if (ts.isClassStaticBlockDeclaration(member)) {
+        visitBlock(member.body, shadowed);
+      } else if (ts.isPropertyDeclaration(member) && member.initializer) {
+        const isStatic = member.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword);
+        if (isStatic) visit(member.initializer, shadowed);
+      }
+    }
+  };
+
+  const collectScopeShadowing = (statements, parentShadowed) => {
+    const next = new Set(parentShadowed);
+    for (const stmt of statements) {
+      if (ts.isVariableStatement(stmt)) {
+        for (const decl of stmt.declarationList.declarations) collectBindingNames(decl.name, next);
+      } else if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) && stmt.name) {
+        next.add(stmt.name.text);
+      }
+    }
+    return next;
+  };
+
+  const visitBlock = (block, parentShadowed) => {
+    const blockShadowed = collectScopeShadowing(block.statements, parentShadowed);
+    for (const stmt of block.statements) visit(stmt, blockShadowed);
+  };
+
+  const visit = (node, shadowed) => {
+    if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
+      inspectClass(node, shadowed);
+      return;
+    }
+    // Non-invoked functions/methods/accessors defer execution past module initialization.
+    if (
+      ts.isFunctionDeclaration(node)
+      || ts.isFunctionExpression(node)
+      || ts.isArrowFunction(node)
+      || ts.isMethodDeclaration(node)
+      || ts.isGetAccessorDeclaration(node)
+      || ts.isSetAccessorDeclaration(node)
+      || ts.isConstructorDeclaration(node)
+    ) {
+      return;
+    }
+    if (ts.isBlock(node)) {
+      visitBlock(node, shadowed);
+      return;
+    }
+    if (ts.isCallExpression(node)) {
+      for (const arg of node.arguments) visit(arg, shadowed);
+      const iife = unwrapFunctionLike(node.expression);
+      if (iife) {
+        const fnShadowed = new Set(shadowed);
+        if (ts.isFunctionExpression(iife) && iife.name) fnShadowed.add(iife.name.text);
+        for (const param of iife.parameters) collectBindingNames(param.name, fnShadowed);
+        if (ts.isBlock(iife.body)) visitBlock(iife.body, fnShadowed);
+        else visit(iife.body, fnShadowed);
+        return;
+      }
+      visit(node.expression, shadowed);
+      return;
+    }
+    ts.forEachChild(node, (child) => visit(child, shadowed));
+  };
+
+  const topShadowed = new Set();
+  for (const stmt of sourceFile.statements) visit(stmt, topShadowed);
+  return bases;
+}
+
 /**
  * Multi-chunk SCCs across all built JS files where any chunk executes
- * `class ... extends <Base>` referencing a binding imported from another chunk
- * in the same SCC (real cross-chunk TDZ evaluation hazard).
+ * `class ... extends <Base>` during module initialization referencing a binding
+ * imported from another chunk in the same SCC (real cross-chunk TDZ hazard).
  */
 function crossChunkExtendsHazards(directory, allChunks) {
   const graph = new Map([...allChunks].map(([file, code]) => [file, new Set(chunkImports(directory, file, code))]));
@@ -89,12 +198,10 @@ function crossChunkExtendsHazards(directory, allChunks) {
     const cycleSet = new Set(cycle);
     for (const file of cycle) {
       const code = allChunks.get(file) ?? '';
-      const importedFromCycle = importedIdsFromTargets(directory, file, code, cycleSet);
+      const sourceFile = ts.createSourceFile(file, code, ts.ScriptTarget.ESNext, false, ts.ScriptKind.JS);
+      const importedFromCycle = importedIdsFromTargets(directory, file, sourceFile, cycleSet);
       if (importedFromCycle.size === 0) continue;
-      const bases = new Set();
-      for (const match of code.matchAll(CLASS_EXTENDS_RE)) {
-        if (importedFromCycle.has(match[1])) bases.add(match[1]);
-      }
+      const bases = eagerClassExtendsBases(sourceFile, importedFromCycle);
       if (bases.size > 0) {
         const members = cycle.map((member) => relative(directory, member)).sort();
         hazards.push(

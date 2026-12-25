@@ -31,12 +31,14 @@ export function launchModelCommand(id: CommandId, opts: { drawsOnWorkplane?: boo
   if (drawsOnWorkplane && !hasWorkplaneResolver()) {
     const entry = now.session?.entry;
     if (entry === undefined || !now.session?.workplane) return false;
+    const initialTool = now.activeTool;
     const generation = ++pendingWorkplaneLaunchGeneration;
     void import('./builtin-resolvers.js').then(
       () => {
         if (generation !== pendingWorkplaneLaunchGeneration || !hasWorkplaneResolver()) return;
         const latest = useViewerStore.getState();
         if (latest.workspaceMode !== 'model' || latest.session?.entry !== entry) return;
+        if (latest.activeTool !== initialTool) return;
         if (latest.session.activeCommandId !== null || latest.activeTool === 'command') return;
         launchModelCommand(id, opts);
       },

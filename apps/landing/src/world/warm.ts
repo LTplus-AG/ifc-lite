@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Gets a loaded level onto the GPU in small steps, so the first frame that shows it costs nothing extra. */
-import { Material, Mesh, Object3D, Scene, Texture, type WebGLRenderer, type WebGLRenderTarget } from 'three';
+import { Light, Material, Mesh, Object3D, Scene, Texture, type WebGLRenderer, type WebGLRenderTarget } from 'three';
 import type { Step } from './building.js';
 import { drawAlone, drawFirst } from './first-draw.js';
 import { indexTriangles } from './picking.js';
@@ -69,4 +69,8 @@ export function* warm(renderer: WebGLRenderer, { scene, camera, level }: LevelSc
     drawAlone(renderer, scene, camera, drawn.slice(i, i + CHUNK), target);
     yield 'at once';
   }
+  // Shadows come last, when everything that throws one can be drawn: some are drawn once and then kept.
+  let casts = false;
+  scene.traverse((object) => { casts ||= object instanceof Light && object.castShadow; });
+  if (casts) drawAlone(renderer, scene, camera, drawn, target, true);
 }

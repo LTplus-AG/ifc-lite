@@ -26,23 +26,33 @@ function patchOf(target: WebGLRenderTarget): WebGLRenderTarget {
   return patch;
 }
 
-/** Draws these objects of `scene` and nothing else of it, whether the camera sees them or not. */
-export function drawAlone(renderer: WebGLRenderer, scene: Object3D, camera: Camera, objects: readonly Object3D[], target: WebGLRenderTarget): void {
+/**
+ * Draws these objects of `scene` and nothing else of it, whether the camera sees them or not. Shadows are left as they
+ * are unless `shadows` says otherwise: one that is drawn once only would keep nothing but these objects, and be drawn
+ * with a shader that may not be ready yet.
+ */
+export function drawAlone(renderer: WebGLRenderer, scene: Object3D, camera: Camera, objects: readonly Object3D[], target: WebGLRenderTarget, shadows = false): void {
   scene.traverse((object) => { if (object instanceof Light) object.layers.enable(LAYER); });
-  const [before, { mask }] = [renderer.getRenderTarget(), camera.layers];
+  const { shadowMap } = renderer;
+  const [before, { mask }, { autoUpdate }] = [renderer.getRenderTarget(), camera.layers, shadowMap];
   const culled = objects.map((object) => object.frustumCulled);
   for (const object of objects) {
     object.layers.enable(LAYER);
     object.frustumCulled = false;
   }
   camera.layers.set(LAYER);
+  shadowMap.autoUpdate = shadows && autoUpdate;
   try {
     renderer.setRenderTarget(patchOf(target));
     renderer.clear();
     renderer.render(scene as Scene, camera); // A pass draws a mesh alone, and three takes that as well.
+  } catch (error) {
+    // Nobody misses this picture. What it was to get ready is made when the thing is shown.
+    console.warn('[world] something could not be drawn out of sight', error);
   } finally {
     renderer.setRenderTarget(before);
     camera.layers.mask = mask;
+    shadowMap.autoUpdate = autoUpdate;
     objects.forEach((object, n) => {
       object.layers.disable(LAYER);
       object.frustumCulled = culled[n];

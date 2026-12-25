@@ -230,6 +230,27 @@ test('every new shader is used once out of sight before it is needed, and those 
   engine.dispose();
 });
 
+test('a rehearsal that goes wrong does no harm: every part of the picture is there, and no level comes too early', async () => {
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer);
+  const draw = renderer.render.bind(renderer);
+  let broken = 0;
+  renderer.render = (scene, camera) => {
+    draw(scene, camera);
+    if (renderer.getRenderTarget()?.width !== 8) return;
+    broken += 1;
+    throw new Error('no picture');
+  };
+  const failed: string[] = [];
+  const engine = new Engine(canvas, renderer, { start: 1, quality: 'high', onFail: (reason) => failed.push(reason), onLost: (stop) => failed.push(`level ${stop}`) });
+  await pass(frame, 9000);
+  assert.ok(broken > 10);
+  assert.deepEqual(failed, []);
+  for (const part of ['city', 'life of city', 'plateFeather', 'uniform bool first', 'exposureBefore']) assert.ok(drew(card.drawn, part), `${part} is missing`);
+  assert.deepEqual(card.early, []);
+  engine.dispose();
+});
+
 test('shaders the card knows already cost a level no picture', async () => {
   driver.takes = 5;
   const { canvas, renderer, frame } = testPage();

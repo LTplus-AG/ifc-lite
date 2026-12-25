@@ -6,12 +6,32 @@
  * Project length, area and volume units for viewer `bim.model.units()`.
  */
 
-import { declaredProjectUnits, projectUnitSiScale, ProjectUnits, readCurrentProjectUnits } from '@ifc-lite/parser';
+import {
+  declaredProjectUnits,
+  projectUnitSiScale,
+  ProjectUnits,
+  readCurrentProjectUnits,
+  type CurrentProjectUnitResult,
+  type IfcDataStore,
+} from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { ProjectUnitData, ProjectUnitsData } from '@ifc-lite/sdk';
 import { currentProjectUnitContext } from '../../lib/units/current-project-unit-context.js';
 import type { StoreApi } from './types.js';
 import { getModelForRef, LEGACY_MODEL_ID } from './model-compat.js';
 import { getMutationViewForModel } from './mutation-view.js';
+
+const LENGTH_UNIT_TYPES = new Set(['LENGTHUNIT']);
+const AREA_UNIT_TYPES = new Set(['AREAUNIT']);
+const VOLUME_UNIT_TYPES = new Set(['VOLUMEUNIT']);
+
+function allUnresolved(): ProjectUnitsData {
+  return {
+    length: { unresolved: true },
+    area: { unresolved: true },
+    volume: { unresolved: true },
+  };
+}
 
 function resolveDimension(
   units: ProjectUnits,
@@ -29,6 +49,42 @@ function resolveDimension(
   return { symbol: unitType === 'AREAUNIT' ? 'm²' : 'm³', siScale: 1 };
 }
 
+function resolveAllDimensions(units: ProjectUnits): ProjectUnitsData {
+  return {
+    length: resolveDimension(units, 'LENGTHUNIT'),
+    area: resolveDimension(units, 'AREAUNIT'),
+    volume: resolveDimension(units, 'VOLUMEUNIT'),
+  };
+}
+
+function resolveDerivedCurrentDimension(
+  store: IfcDataStore,
+  view: MutablePropertyView,
+  unitType: 'AREAUNIT' | 'VOLUMEUNIT',
+  unitTypes: ReadonlySet<string>,
+  lengthCurrent: CurrentProjectUnitResult,
+): ProjectUnitData {
+  const current = readCurrentProjectUnits(store, view, undefined, unitTypes);
+  if (current.status !== 'available' || !current.value) return { unresolved: true };
+  if (current.value.resolvedForUnitType(unitType) !== undefined) {
+    return resolveDimension(current.value, unitType);
+  }
+  return lengthCurrent.status === 'available' && lengthCurrent.value
+    ? resolveDimension(lengthCurrent.value, unitType)
+    : { unresolved: true };
+}
+
+function resolveCurrentByDimension(store: IfcDataStore, view: MutablePropertyView): ProjectUnitsData {
+  const lengthCurrent = readCurrentProjectUnits(store, view, undefined, LENGTH_UNIT_TYPES);
+  return {
+    length: lengthCurrent.status === 'available' && lengthCurrent.value
+      ? resolveDimension(lengthCurrent.value, 'LENGTHUNIT')
+      : { unresolved: true },
+    area: resolveDerivedCurrentDimension(store, view, 'AREAUNIT', AREA_UNIT_TYPES, lengthCurrent),
+    volume: resolveDerivedCurrentDimension(store, view, 'VOLUMEUNIT', VOLUME_UNIT_TYPES, lengthCurrent),
+  };
+}
+
 export function readModelUnits(store: StoreApi, modelId?: string): ProjectUnitsData | null {
   const state = store.getState();
   const resolvedId = modelId ?? state.activeModelId ?? (state.models.size === 0 && state.ifcDataStore ? LEGACY_MODEL_ID : null);
@@ -39,25 +95,23 @@ export function readModelUnits(store: StoreApi, modelId?: string): ProjectUnitsD
   const view = getMutationViewForModel(store, resolvedId);
   const stated = declaredProjectUnits(dataStore.entityIndex);
   // Preserve stored declarations (including IFC5 shared rooms) and check live edits before SI default.
-  const current = stated
-    ? (view?.hasPendingChanges()
-      ? readCurrentProjectUnits(dataStore, view)
-      : { status: 'available' as const, value: stated })
-    : dataStore.schemaVersion === 'IFC5'
-      ? { status: 'available' as const, value: ProjectUnits.empty() }
-      : view?.hasPendingChanges()
-        ? readCurrentProjectUnits(dataStore, view)
-        : currentProjectUnitContext(dataStore, null);
-  if (current.status !== 'available' || !current.value) {
-    return {
-      length: { unresolved: true },
-      area: { unresolved: true },
-      volume: { unresolved: true },
-    };
+  if (stated) {
+    if (view?.hasPendingChanges()) {
+      const current = readCurrentProjectUnits(dataStore, view);
+      return current.status === 'available' && current.value
+        ? resolveAllDimensions(current.value)
+        : allUnresolved();
+    }
+    return resolveAllDimensions(stated);
   }
-  return {
-    length: resolveDimension(current.value, 'LENGTHUNIT'),
-    area: resolveDimension(current.value, 'AREAUNIT'),
-    volume: resolveDimension(current.value, 'VOLUMEUNIT'),
-  };
+  if (dataStore.schemaVersion === 'IFC5') {
+    return resolveAllDimensions(ProjectUnits.empty());
+  }
+  if (view?.hasPendingChanges()) {
+    return resolveCurrentByDimension(dataStore, view);
+  }
+  const current = currentProjectUnitContext(dataStore, null);
+  return current.status === 'available' && current.value
+    ? resolveAllDimensions(current.value)
+    : allUnresolved();
 }

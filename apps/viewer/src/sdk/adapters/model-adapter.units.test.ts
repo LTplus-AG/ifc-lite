@@ -307,4 +307,97 @@ describe('viewer model.units and quantity explicit units (#15257)', () => {
       volume: { unresolved: true },
     });
   });
+
+  it('preserves readable project dimensions after an unrelated edit when another assigned unit is unreadable', async () => {
+    // IMPERIAL_FIXTURE has readable feet (#20) and an unreadable volume unit (#14).
+    // An unrelated edit (renaming space #50) must not hide length or derived area.
+    const viewerStore = await parse(IMPERIAL_FIXTURE);
+    const viewerModel = { ...fixtureModel('m-imp-edit'), ifcDataStore: viewerStore } as unknown as FederatedModel;
+    const view = new MutablePropertyView(viewerStore.properties || null, 'm-imp-edit');
+    configureMutationView(view, viewerStore);
+    view.setAttribute(50, 'Name', 'Renamed Room');
+    useViewerStore.setState({
+      ...fixtureModels(viewerModel),
+      activeModelId: 'm-imp-edit',
+      mutationViews: new Map([['m-imp-edit', view]]),
+    });
+    const viewerBim = createBimContext({
+      backend: { model: createModelAdapter(useViewerStore) } as never,
+    });
+    const viewerUnits = viewerBim.model.units('m-imp-edit');
+    assert.ok(viewerUnits);
+    assert.deepEqual(viewerUnits.length, { symbol: 'ft', siScale: 0.3048 });
+    assert.equal(viewerUnits.area.unresolved, undefined);
+    assert.equal(viewerUnits.area.symbol, 'ft²');
+    assert.ok(Math.abs((viewerUnits.area.siScale ?? 0) - 0.3048 ** 2) < 1e-12);
+    assert.deepEqual(viewerUnits.volume, { unresolved: true });
+
+    const headlessStore = await parse(IMPERIAL_FIXTURE);
+    const backend = new HeadlessLikeBackend(headlessStore, 'imp.ifc', 'm-imp-edit');
+    backend.getOrCreateMutationView().setAttribute(50, 'Name', 'Renamed Room');
+    const headlessBim = createBimContext({ backend });
+    const headlessUnits = headlessBim.model.units('m-imp-edit');
+    assert.ok(headlessUnits);
+    assert.deepEqual(headlessUnits.length, { symbol: 'ft', siScale: 0.3048 });
+    assert.equal(headlessUnits.area.unresolved, undefined);
+    assert.equal(headlessUnits.area.symbol, 'ft²');
+    assert.ok(Math.abs((headlessUnits.area.siScale ?? 0) - 0.3048 ** 2) < 1e-12);
+    assert.deepEqual(headlessUnits.volume, { unresolved: true });
+
+    // Unreadable length + readable explicit area: area survives an unrelated edit,
+    // while length and undeclared (length-derived) volume stay unresolved.
+    const badLengthFixture = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('badlen.ifc','2026-12-25T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0ProjBadLen00000000001',$,'BadLen',$,$,$,$,$,#30);
+#10=IFCCONTEXTDEPENDENTUNIT($,.LENGTHUNIT.,'cubit');
+#11=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+#30=IFCUNITASSIGNMENT((#10,#11));
+#50=IFCSPACE('0SpaceBadLen0000000001',$,'1',$,$,$,$,'Room',.ELEMENT.,.INTERNAL.,$);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const badLenViewerStore = await parse(badLengthFixture);
+    const badLenModel = { ...fixtureModel('m-bad-len'), ifcDataStore: badLenViewerStore } as unknown as FederatedModel;
+    const badLenView = new MutablePropertyView(badLenViewerStore.properties || null, 'm-bad-len');
+    configureMutationView(badLenView, badLenViewerStore);
+    badLenView.setAttribute(50, 'Name', 'Renamed');
+    useViewerStore.setState({
+      ...fixtureModels(badLenModel),
+      activeModelId: 'm-bad-len',
+      mutationViews: new Map([['m-bad-len', badLenView]]),
+    });
+    assert.deepEqual(viewerBim.model.units('m-bad-len'), {
+      length: { unresolved: true },
+      area: { symbol: 'm²', siScale: 1 },
+      volume: { unresolved: true },
+    });
+
+    const badLenHeadlessStore = await parse(badLengthFixture);
+    const badLenBackend = new HeadlessLikeBackend(badLenHeadlessStore, 'badlen.ifc', 'm-bad-len');
+    badLenBackend.getOrCreateMutationView().setAttribute(50, 'Name', 'Renamed');
+    assert.deepEqual(createBimContext({ backend: badLenBackend }).model.units('m-bad-len'), {
+      length: { unresolved: true },
+      area: { symbol: 'm²', siScale: 1 },
+      volume: { unresolved: true },
+    });
+
+    // Editing UnitsInContext to unset still refuses every dimension.
+    badLenView.setPositionalAttribute(1, 8, null);
+    assert.deepEqual(viewerBim.model.units('m-bad-len'), {
+      length: { unresolved: true },
+      area: { unresolved: true },
+      volume: { unresolved: true },
+    });
+    badLenBackend.getOrCreateMutationView().setPositionalAttribute(1, 8, null);
+    assert.deepEqual(createBimContext({ backend: badLenBackend }).model.units('m-bad-len'), {
+      length: { unresolved: true },
+      area: { unresolved: true },
+      volume: { unresolved: true },
+    });
+  });
 });

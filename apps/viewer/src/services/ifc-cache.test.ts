@@ -284,6 +284,69 @@ describe('ifc-cache LRU eviction correctness (blocker #2)', () => {
     assert.deepEqual(stored, ['a'], 'b was gone when its lock was given back');
   });
 
+  it('#14851 does not evict a same-millisecond replacement (new or legacy), while an unreplaced legacy entry still evicts', async t => {
+    const db = await openDatabase();
+    const putLegacy = async (key: string, createdAt: number) => {
+      const tx = db.transaction(STORE_NAME_FOR_TEST, 'readwrite');
+      await new Promise<void>((resolve, reject) => {
+        tx.objectStore(STORE_NAME_FOR_TEST).put({ key, buffer: new ArrayBuffer(2 * KB), fileName: 'old.ifc', fileSize: 2 * KB, createdAt });
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+    };
+    const T = 1_700_000_000_000;
+    let now = T;
+    t.mock.method(Date, 'now', () => now);
+
+    // 1. New entry replaced by another new write in the exact same millisecond.
+    await clearCache();
+    now = T;
+    await setCached('a', patterned(2 * KB, 10), 'a.ifc', 2 * KB);
+    now = T + 1;
+    await setCached('b', patterned(2 * KB, 11), 'b.ifc', 2 * KB);
+    let replaced = false;
+    const locks1 = useLocks({
+      given: async name => {
+        if (name !== storedModelLock('a') || replaced) return;
+        replaced = true;
+        now = T;
+        await setCached('a', patterned(2 * KB, 20), 'new.ifc', 2 * KB);
+        void locks1.open('a');
+      },
+    });
+    assert.equal(await evictToFree(db, 2 * KB, '__none__'), true);
+    const kept1 = await getCached('a');
+    assert.ok(kept1 && await bytesEqual(kept1.buffer, patterned(2 * KB, 20)), 'same-ms replacement stays');
+    assert.equal(await getCached('b'), null, 'next oldest evicted instead');
+
+    // 2. Legacy entry (no writeId) replaced by a new write in the exact same millisecond.
+    await clearCache();
+    await putLegacy('a', T);
+    now = T + 1;
+    await setCached('b', patterned(2 * KB, 11), 'b.ifc', 2 * KB);
+    replaced = false;
+    const locks2 = useLocks({
+      given: async name => {
+        if (name !== storedModelLock('a') || replaced) return;
+        replaced = true;
+        now = T;
+        await setCached('a', patterned(2 * KB, 21), 'new2.ifc', 2 * KB);
+        void locks2.open('a');
+      },
+    });
+    assert.equal(await evictToFree(db, 2 * KB, '__none__'), true);
+    const kept2 = await getCached('a');
+    assert.ok(kept2 && await bytesEqual(kept2.buffer, patterned(2 * KB, 21)), 'legacy same-ms replacement stays');
+    assert.equal(await getCached('b'), null, 'next oldest evicted instead');
+
+    // 3. Unreplaced legacy entry (no writeId) still evicts cleanly.
+    await clearCache();
+    await putLegacy('a', T);
+    useLocks();
+    assert.equal(await evictToFree(db, 2 * KB, '__none__'), true);
+    assert.equal(await getCached('a'), null, 'unreplaced legacy entry evicts');
+  });
+
   it('#14851 removes the notes of the entries it deletes, and only those', async t => {
     const notes = new Map(['a', 'b', 'c'].map(key => [`ifc-lite:stored-model-lock:${key}`, '1']));
     const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');

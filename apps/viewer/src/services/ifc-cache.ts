@@ -107,6 +107,9 @@ export async function getCached(key: string): Promise<CacheResult | null> {
   }
 }
 
+const writeIdFor = (createdAt: number) => globalThis.crypto?.randomUUID?.() ?? `${createdAt}-${++writeSeq}`;
+let writeSeq = 0;
+
 /**
  * Store a model in the cache
  */
@@ -167,6 +170,7 @@ export async function setCached(
         fileName,
         fileSize,
         createdAt,
+        writeId: writeIdFor(createdAt),
         lastModified: meta?.lastModified,
         fullSourceHash: meta?.fullSourceHash,
         sourceContentKey: meta?.sourceContentKey,

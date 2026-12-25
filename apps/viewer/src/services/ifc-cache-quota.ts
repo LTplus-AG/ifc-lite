@@ -19,6 +19,8 @@ export interface CacheEntry {
   fileName: string;
   fileSize: number;
   createdAt: number;
+  /** Per-write token so a same-millisecond replacement never matches a planned eviction or clear (#14851). Absent on legacy entries. */
+  writeId?: string;
   /**
    * The source File's `lastModified` (ms epoch) at write. On a mesh-only hit,
    * a differing fresh mtime means the on-disk file changed → treat as a miss.
@@ -117,7 +119,7 @@ export async function evictToFree(db: IDBDatabase, targetBytes: number, keepKey:
 }
 
 const EVICTION_ROUNDS = 3;
-interface Victim { key: string; createdAt: number }
+interface Victim { key: string; createdAt: number; writeId?: string }
 
 /** The oldest entries that together have `targetBytes`, or null when all that may go have less. */
 function planEviction(db: IDBDatabase, targetBytes: number, mayGo: (key: string) => boolean): Promise<Victim[] | null> {
@@ -129,10 +131,10 @@ function planEviction(db: IDBDatabase, targetBytes: number, mayGo: (key: string)
     cursorReq.onsuccess = () => {
       const cursor = cursorReq.result;
       if (!cursor || bytes >= targetBytes) return;
-      const { key, createdAt, buffer, sourceBuffer, sceneSnapshot } = cursor.value as CacheEntry;
+      const { key, createdAt, writeId, buffer, sourceBuffer, sceneSnapshot } = cursor.value as CacheEntry;
       if (mayGo(key)) {
         bytes += entryBytes(buffer, sourceBuffer, sceneSnapshot);
-        victims.push({ key, createdAt });
+        victims.push({ key, createdAt, writeId });
       }
       cursor.continue();
     };
@@ -148,11 +150,11 @@ function deleteVictims(db: IDBDatabase, victims: readonly Victim[], targetBytes:
     const tx = db.transaction(STORE_NAME, 'readwrite');
     const store = tx.objectStore(STORE_NAME);
     let bytes = 0, seen = 0, same = 0, deleted = false;
-    for (const { key, createdAt } of victims) {
+    for (const { key, createdAt, writeId } of victims) {
       const read = store.get(key);
       read.onsuccess = () => {
         const entry = read.result as CacheEntry | undefined;
-        if (entry?.createdAt === createdAt) {
+        if (entry?.createdAt === createdAt && entry.writeId === writeId) {
           same++;
           bytes += entryBytes(entry.buffer, entry.sourceBuffer, entry.sceneSnapshot);
         }

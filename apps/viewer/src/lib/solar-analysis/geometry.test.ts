@@ -14,7 +14,9 @@ import { startGeometryBacking, stopGeometryBacking } from '@/lib/geometry-backin
 import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { modelIndices } from '@/lib/model-placement/model-indices';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
+import { configureMutationView } from '@/utils/configureMutationView';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { toGlobalIdFromModels, useViewerStore } from '@/store';
@@ -274,6 +276,74 @@ END-ISO-10303-21;`);
     ]);
   } finally {
     if (tap) await stopGeometryBacking(tap);
+    if (previousKeyRange) Object.defineProperty(globalThis, 'IDBKeyRange', previousKeyRange);
+    else Reflect.deleteProperty(globalThis, 'IDBKeyRange');
+  }
+});
+
+it('#14770 keeps live sibling of a CPU-released shared colour-merged mesh as a solar blocker when host is deleted', async () => {
+  const bytes = new TextEncoder().encode(`ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCROOF('0000000000000000000001',$,'Roof',$,$,$,$,.FLAT_ROOF.);
+#2=IFCWALL('0000000000000000000002',$,'Deleted Host Wall',$,$,$,$,$,.STANDARD.);
+#3=IFCWALL('0000000000000000000003',$,'Live Sibling Wall',$,$,$,$,$,.STANDARD.);
+ENDSEC;
+END-ISO-10303-21;`);
+  const ifcDataStore = await new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true });
+  const base = { ...fixtureModel('released-shared'), maxExpressId: 3, ifcDataStore };
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 3, y: 2, z: 2 } };
+  const roof: MeshData = {
+    expressId: 1, origin: [0, 0, 0],
+    positions: new Float32Array([0, 0, 0, 0, 0, 1, 1, 0, 0]),
+    normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1], ifcType: 'IfcRoof',
+  };
+  const sharedWalls: MeshData = {
+    expressId: 2, origin: [0, 0, 0],
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 0, 3, 0, 0, 2, 1, 0]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    indices: new Uint32Array([0, 1, 2, 3, 4, 5]), color: [0.6, 0.6, 0.6, 1], ifcType: 'IfcWall',
+    entityIds: new Uint32Array([2, 2, 2, 3, 3, 3]),
+  };
+  const geometryResult: GeometryResult = {
+    meshes: [roof, sharedWalls], totalTriangles: 3, totalVertices: 9,
+    coordinateInfo: { originShift: bounds.min, shiftedBounds: bounds, originalBounds: bounds, hasLargeCoordinates: false },
+  };
+  const view = new MutablePropertyView(null, base.id);
+  configureMutationView(view, ifcDataStore);
+  assert.equal(view.deleteEntity(2), true);
+  useViewerStore.setState({
+    ...fixtureModels({ ...base, geometryResult }),
+    mutationViews: new Map([[base.id, view]]),
+    modelPlacement: emptyPlacementState(),
+    pendingMeshTranslations: new Map(),
+  });
+  const previousKeyRange = Object.getOwnPropertyDescriptor(globalThis, 'IDBKeyRange');
+  let tap: Awaited<ReturnType<typeof startGeometryBacking>> | undefined;
+  try {
+    Object.defineProperty(globalThis, 'IDBKeyRange', { configurable: true, value: IDBKeyRange });
+    tap = await startGeometryBacking(useViewerStore, {
+      chunkBytes: 64, queueBytes: 4096,
+      database: { name: `solar-released-shared-${process.pid}`, factory: new IDBFactory(), locks: null },
+    });
+    await tap.seal();
+    releaseCpuMeshBuffers([roof, sharedWalls]);
+    assert.equal(meshIsResident(sharedWalls), false);
+    assert.equal(sharedWalls.indices.length, 0);
+
+    const sources = await collectSources([], new AbortController().signal, [base.id]);
+    assert.deepEqual(
+      sources.map((s) => [s.id, s.receiver]),
+      [[1, true], [3, false]],
+      'deleted host wall 2 is excluded while live sibling wall 3 survives CPU release as a solar blocker',
+    );
+    assert.equal(sources.find((s) => s.id === 3)?.triangles.length, 9);
+  } finally {
+    if (tap) await stopGeometryBacking(tap);
+    useViewerStore.setState({ mutationViews: new Map() });
     if (previousKeyRange) Object.defineProperty(globalThis, 'IDBKeyRange', previousKeyRange);
     else Reflect.deleteProperty(globalThis, 'IDBKeyRange');
   }

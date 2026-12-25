@@ -27,6 +27,7 @@ import { atLoadedHeight } from '../held-lift.js';
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import type { BlobStore, CollabSession } from '@ifc-lite/collab';
 import { encodeMesh } from './mesh-codec';
+import { collabNotice } from './collab-notices';
 import { texturedMeshDecoder, textureUploader } from './room-texture';
 import {
   DEFAULT_UPLOAD_MAX_FAILURES,
@@ -312,7 +313,7 @@ export async function hydrateGeometryFromRoom(
     }
   };
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
-  if (failures) opts.onFailure?.(`${failures} shared surface(s) could not load their geometry or textures. Reconnect to retry.`);
+  if (failures) opts.onFailure?.(collabNotice.surfacesNotLoaded(failures));
   if (opts.onProgress) opts.onProgress(out);
   return out;
 }

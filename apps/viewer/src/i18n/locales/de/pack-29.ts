@@ -94,6 +94,8 @@ export const pack29De = {
   'unboundedStreaming.frame.noGeometry': 'Die Auswahl hat keine eigene Geometrie, auf die gezoomt werden kann',
   'unboundedStreaming.frame.incomplete': 'Nicht alle ausgewählten Bauteile konnten vermessen werden, einige können außerhalb der Ansicht liegen',
   'unboundedStreaming.frame.failed': 'Die Position der Auswahl im Modell konnte nicht ermittelt werden',
+  'unboundedStreaming.warning.notStored': 'Ein Teil dieses großen IFC-Modells konnte nicht gespeichert werden. Speicherplatz freigeben und die Datei erneut laden.',
+  'unboundedStreaming.warning.lookupFailed': 'Die Teile der Bauteile, auf die gezoomt wurde, konnten nicht nachgeschlagen werden. Die Ansicht bewegen oder es erneut versuchen.',
   'unboundedStreaming.frame.ended': 'Dieses Modell kann nicht mehr gelesen werden. Zum Zoomen auf Bauteile bitte die Datei erneut laden',
   'unboundedStreaming.unshown.heading': 'Das Modell wird möglicherweise nicht vollständig angezeigt',
   'unboundedStreaming.unshown.uncertain': 'Einige Objekte fehlen möglicherweise, weil diese Datei auf Daten verweist, die sie nicht enthält.',

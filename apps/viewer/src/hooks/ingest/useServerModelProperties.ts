@@ -12,6 +12,7 @@ import { federationRegistry, ModelRangeExtensionRefusedError } from '@ifc-lite/r
 import { withDeferredOverlayCapacity } from '@/store/overlay-capacity';
 import { discardOverlappingRetainedEdits } from '@/utils/mutation-view-bookkeeping';
 import { getMaxExpressId } from './viewerModelIngest.js';
+import { fileOpeningText } from '@/lib/file-opening-text';
 
 /** The geometry finalizer may still overwrite its placeholder with null. */
 function waitForCompletion(modelId: string, signal: AbortSignal): Promise<void> {
@@ -115,7 +116,7 @@ function start(modelId: string | null, isStale: (() => boolean) | undefined,
         supersession.signal.removeEventListener('abort', supersede);
       };
     },
-  }, { begin: () => ({ kind: 'load', title: 'activityTray.job.load', phase: 'Server properties (geometry remains available)' }) });
+  }, { begin: () => ({ kind: 'load', title: 'activityTray.job.load', phase: fileOpeningText('phase.serverProperties') }) });
   void slot.run(owner, async lease => {
     let ownershipMayHaveChanged = false;
     try {

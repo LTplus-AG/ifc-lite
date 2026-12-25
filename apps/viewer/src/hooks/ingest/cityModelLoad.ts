@@ -9,6 +9,7 @@ import { regionalContextRequest } from './regionalContextDescriptor.js';
 import { prepareRegionalContextFile } from './regionalContextClient.js';
 import { readCityModelInWorker } from './cityModelClient.js';
 import { loadSiteContextModel, type SiteContextLoadOptions } from './siteContextLoad.js';
+import { loadPhase } from '@/lib/file-opening-text';
 
 type Options = Omit<SiteContextLoadOptions, 'buffer' | 'document'> & { file: File; signal: AbortSignal; contentKind: 'cityjson' | 'citygml' | 'context-source' };
 
@@ -47,14 +48,14 @@ export async function loadCityModel(options: Options): Promise<void> {
         const raw = await options.file.text();
         if (stale()) return null;
         const request = regionalContextRequest(JSON.parse(raw));
-        options.setProgress({ phase: 'Reading regional context', percent: 10 });
+        options.setProgress({ ...loadPhase('regionalContext'), percent: 10 });
         return prepareRegionalContextFile(request, signal);
       },
       (buffer, isStale) => loadSiteContextModel({ ...options, isStale, buffer, encodeCategorySource: true }),
     );
     return;
   }
-  options.setProgress({ phase: /\.gml$/i.test(options.file.name) ? 'Reading CityGML' : 'Reading CityJSON', percent: 10 });
+  options.setProgress({ ...loadPhase(/\.gml$/i.test(options.file.name) ? 'cityGml' : 'cityJson'), percent: 10 });
   const { snapshot, source } = await readCityModelInWorker(options.file, options.signal);
   if (options.isStale()) return;
   await loadSiteContextModel({ ...options, buffer: source, encodeCategorySource: true, document: { ...snapshot.frame, layers: snapshot.layers, snapshot } });

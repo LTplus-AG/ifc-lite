@@ -22,7 +22,7 @@ import ts from 'typescript';
 import { isAllowlistedLiteral } from './i18n-literals-scan.mjs';
 
 /** Which argument is the message. Add a helper here when it hands a finished text to a toast. */
-const NOTICE_HELPERS = new Map([['notifyCommandRefusal', 0], ['notifyDeviceHealth', 1]]);
+const NOTICE_HELPERS = new Map([['notifyCommandRefusal', 0], ['notifyDeviceHealth', 1], ['showLoadError', 0], ['reportFederationError', 0]]);
 
 /** Whether `source` can hold a notice at all; a cheap check before it is parsed. */
 export const mayHoldNotice = (source) => source.includes('toast') || [...NOTICE_HELPERS.keys()].some((name) => source.includes(name));

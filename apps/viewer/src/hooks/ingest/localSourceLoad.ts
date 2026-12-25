@@ -53,6 +53,7 @@ import type { localStreamingMode } from './unboundedEligibility.js';
 import { loadWasmModel } from './wasmModelLoad.js';
 import type { LoadTarget } from '../useIfcLoader.js';
 import type { useIfcCache } from '../useIfcCache.js';
+import { fileOpeningText } from '@/lib/file-opening-text';
 
 export type LoadFormat = ReturnType<typeof detectFormat> | NonNullable<ReturnType<typeof detectPointCloudFormat>> | 'landxml' | 'cityjson' | 'citygml';
 export type LoadStage = 'read-file' | 'cache-lookup' | 'server-fetch' | 'engine-init' | 'parse' | 'geometry-stream' | 'finalize';
@@ -221,7 +222,7 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
       onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel,
       onError: (message, error) => {
         updateModel(modelId, { loadState: 'error', loadError: message });
-        showLoadError(`LandXML parsing failed: ${message}`, 'landxml_parse_failed');
+        showLoadError(fileOpeningText('error.parsing', { format: 'LandXML', reason: message }), 'landxml_parse_failed');
         // A units (#5175) or georef-assumption prompt, only for the failure its choice can fix.
         publishLandXmlRefusalPrompts(message, error, file.name, (retry) => { void loadFileRef.current?.(file, target, { ...options, replacedScene: undefined, supersessionExempt: undefined, freedBefore: undefined, ...retry }); }); // the user's choice starts a fresh load, as Retry does
       },

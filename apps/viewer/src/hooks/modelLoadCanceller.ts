@@ -27,6 +27,7 @@ import { getViewerStoreApi } from '@/store';
 import { selectActiveLoadProgress, selectLoadCanceller } from '@/store/slices/loadingSlice';
 import { beginActivity, discardActivity, finishActivity, updateActivity } from '@/lib/activity/activity-journal';
 import type { TranslationKey } from '@/i18n';
+import { loadPhase, shownPhase } from '@/lib/file-opening-text';
 
 type LoadOutcome = { outcome: 'completed' | 'failed' | 'cancelled'; detail?: string; detailKey?: TranslationKey };
 
@@ -93,7 +94,7 @@ export async function handOffToRetry(
 type LoadProgress = ReturnType<typeof selectActiveLoadProgress>;
 
 /** The terminal progress of a load that ran to its end (#1570: picking reads `percent < 100`). */
-export const LOAD_COMPLETE: NonNullable<LoadProgress> = { phase: 'Complete', percent: 100 };
+export const LOAD_COMPLETE: NonNullable<LoadProgress> = { ...loadPhase('complete'), percent: 100 };
 
 /**
  * End the shared load UI for a path that holds no canceller of its own: a
@@ -281,7 +282,8 @@ export function installModelLoadCanceller(
       // Shared status-bar progress belongs only to its current owner. Another
       // federated run must never overwrite this file's phase or finish it.
       if (state.activeLoadCanceller === cancel && jobId) {
-        updateActivity(jobId, { phase: selectActiveLoadProgress(state)?.phase });
+        const progress = selectActiveLoadProgress(state);
+        updateActivity(jobId, { phase: progress ? shownPhase(progress) : undefined });
       }
     });
   }

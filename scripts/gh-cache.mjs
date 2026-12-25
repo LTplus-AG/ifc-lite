@@ -6,60 +6,105 @@
 /**
  * Local ETag read-through GitHub API cache (CLI + library).
  *
+ * - Confines authenticated requests to the trusted GitHub HTTPS origin (`https://api.github.com`).
+ * - Isolates cached entries by authentication context (including `--no-auth`) before TTL lookup.
  * - Within `--ttl <seconds>` (default 30s): serves from disk with 0 network calls.
- * - After TTL: sends `If-None-Match`; `304 Not Modified` costs 0 rate-limit points,
- *   keeps the cached body, and refreshes `verifiedAt`.
- * - On `200`: atomically replaces the cache entry (unique temp file + rename).
- * - On `403`/`429`: falls back to stale cache if present, else throws/exits cleanly.
- * - Never logs or persists auth tokens.
+ * - After TTL: sends `If-None-Match`; `304 Not Modified` costs 0 rate-limit points.
+ * - Enforces private permissions (`0700` dirs, `0600` files) and never logs or persists tokens.
  */
 
 import { execFileSync } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
-import {
-  closeSync, existsSync, mkdirSync, openSync, readFileSync,
-  renameSync, rmSync, statSync, unlinkSync, writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import {
+  atomicWriteFile,
+  clearCache,
+  ensurePrivateDir,
+  readEntry,
+  readStats,
+  recordStat,
+  redactSecrets,
+  resolveCacheDir,
+} from './lib/gh-cache-store.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 
+export { atomicWriteFile, clearCache, readStats, redactSecrets, resolveCacheDir };
+
 const DEFAULT_API_BASE = 'https://api.github.com';
+const TRUSTED_GITHUB_ORIGIN = 'https://api.github.com';
 const DEFAULT_TTL_SECONDS = 30;
 const DEFAULT_ACCEPT = 'application/vnd.github+json';
-const LOCK_STALE_MS = 5000;
-const LOCK_MAX_WAIT_MS = 1000;
 
 let cachedGhToken;
 
-/** Resolve the persistent disk cache directory. */
-export function resolveCacheDir(explicitDir, env = process.env) {
-  if (explicitDir) return explicitDir;
-  if (env.IFC_GH_CACHE_DIR) return env.IFC_GH_CACHE_DIR;
-  if (env.XDG_CACHE_HOME) return join(env.XDG_CACHE_HOME, 'ifc-gh-cache');
-  const uid = typeof process.getuid === 'function' ? String(process.getuid()) : 'user';
-  return join(process.platform === 'win32' ? tmpdir() : '/tmp', `ifc-gh-cache-${uid}`);
+/** Return true only for the trusted HTTPS GitHub API origin without userinfo or non-default port. */
+export function isTrustedGitHubApiOrigin(urlString) {
+  let parsed;
+  try {
+    parsed = new URL(urlString);
+  } catch {
+    return false;
+  }
+  return parsed.origin === TRUSTED_GITHUB_ORIGIN
+    && parsed.protocol === 'https:'
+    && parsed.hostname.toLowerCase() === 'api.github.com'
+    && parsed.port === ''
+    && !parsed.username
+    && !parsed.password;
 }
 
-/** Normalize a GitHub API path or full URL against the configured API base. */
+/** Assert that an authenticated request only targets a trusted HTTPS GitHub API origin. */
+export function assertTrustedAuthOrigin(urlString, { allowUntrustedAuthOriginForTests = false } = {}) {
+  let parsed;
+  try {
+    parsed = new URL(urlString);
+  } catch {
+    throw new Error(`Invalid GitHub API URL "${redactSecrets(urlString)}"`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Refusing GitHub API URL containing embedded credentials');
+  }
+  if (!allowUntrustedAuthOriginForTests && !isTrustedGitHubApiOrigin(parsed.href)) {
+    throw new Error(
+      `Refusing to send GitHub credentials to untrusted origin "${parsed.origin}" (expected ${TRUSTED_GITHUB_ORIGIN}; use --no-auth for non-GitHub endpoints)`,
+    );
+  }
+}
+
+/** Normalize a GitHub API path or URL and reject cross-origin URL escapes. */
 export function resolveEndpointUrl(endpoint, apiBase = DEFAULT_API_BASE) {
   if (!endpoint || typeof endpoint !== 'string') throw new Error('Endpoint must be a non-empty string');
   const trimmed = endpoint.trim();
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  const baseUrl = new URL(apiBase);
+  if (baseUrl.username || baseUrl.password) {
+    throw new Error('Refusing API base URL containing embedded credentials');
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
+    const parsed = new URL(trimmed);
+    if (parsed.username || parsed.password) {
+      throw new Error('Refusing endpoint URL containing embedded credentials');
+    }
+    if (parsed.origin !== baseUrl.origin) {
+      throw new Error(`Refusing cross-origin endpoint "${parsed.origin}" (API base is "${baseUrl.origin}")`);
+    }
+    return parsed.href;
+  }
   return `${apiBase.replace(/\/+$/, '')}/${trimmed.replace(/^\/+/, '')}`;
 }
 
-/** Compute a deterministic filesystem-safe cache key. */
-export function cacheKeyFor(url, method = 'GET', accept = DEFAULT_ACCEPT) {
-  return createHash('sha256').update(`${method.toUpperCase()}\0${url}\0${accept}`).digest('hex');
+/** Derive a non-reversible cache isolation tag for the active auth context (never stores raw tokens). */
+export function authContextKeyFor(token, noAuth = false) {
+  if (noAuth || !token) return 'no-auth';
+  const digest = createHash('sha256').update(`gh-cache-auth-v1\0${token}`).digest('hex').slice(0, 24);
+  return `auth:${digest}`;
 }
 
-/** Scrub known token values and GitHub token prefixes before logging or throwing. */
-export function redactSecrets(text, token) {
-  let out = String(text ?? '');
-  if (token && token.length >= 4) out = out.split(token).join('[REDACTED]');
-  return out.replace(/\b(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b/g, '[REDACTED]');
+/** Compute a deterministic filesystem-safe cache key isolated by auth context. */
+export function cacheKeyFor(url, method = 'GET', accept = DEFAULT_ACCEPT, authContext = 'no-auth') {
+  return createHash('sha256')
+    .update(`${method.toUpperCase()}\0${authContext}\0${url}\0${accept}`)
+    .digest('hex');
 }
 
 /** Resolve GitHub token from option, env, or `gh auth token` (kept in-memory only). */
@@ -80,89 +125,6 @@ export function resolveAuthToken({ token, noAuth = false, env = process.env } = 
   return cachedGhToken;
 }
 
-/** Write a file atomically via unique temp file + rename (0600 permissions). */
-export function atomicWriteFile(filePath, content) {
-  mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
-  const tmpPath = `${filePath}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
-  writeFileSync(tmpPath, content, { encoding: 'utf8', mode: 0o600 });
-  renameSync(tmpPath, filePath);
-}
-
-const emptyStats = () => ({ hits: 0, revalidated304: 0, fetched200: 0, rateLimited403: 0, errors: 0 });
-const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-
-function withStatsLock(cacheDir, fn) {
-  mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
-  const lockPath = join(cacheDir, 'stats.lock');
-  const deadline = Date.now() + LOCK_MAX_WAIT_MS;
-  let acquired = false;
-  while (!acquired) {
-    try {
-      closeSync(openSync(lockPath, 'wx', 0o600));
-      acquired = true;
-    } catch (err) {
-      if (err?.code !== 'EEXIST') throw err;
-      try {
-        if (Date.now() - statSync(lockPath).mtimeMs > LOCK_STALE_MS) {
-          unlinkSync(lockPath);
-          continue;
-        }
-      } catch (statErr) {
-        if (statErr?.code === 'ENOENT') continue;
-      }
-      if (Date.now() >= deadline) break;
-      sleepSync(5);
-    }
-  }
-  try {
-    return fn();
-  } finally {
-    if (acquired) {
-      try {
-        unlinkSync(lockPath);
-      } catch (err) {
-        if (err?.code !== 'ENOENT') console.error(`gh-cache: failed to release lock: ${err.message}`);
-      }
-    }
-  }
-}
-
-/** Read persistent cache stats (`hits`, `revalidated304`, `fetched200`, `rateLimited403`, `errors`). */
-export function readStats(cacheDir = resolveCacheDir()) {
-  const statsPath = join(cacheDir, 'stats.json');
-  if (!existsSync(statsPath)) return emptyStats();
-  try {
-    return { ...emptyStats(), ...JSON.parse(readFileSync(statsPath, 'utf8')) };
-  } catch (err) {
-    console.error(`gh-cache: ignoring unreadable stats file (${err.message})`);
-    return emptyStats();
-  }
-}
-
-function recordStat(cacheDir, field) {
-  withStatsLock(cacheDir, () => {
-    const stats = readStats(cacheDir);
-    stats[field] = (stats[field] || 0) + 1;
-    atomicWriteFile(join(cacheDir, 'stats.json'), JSON.stringify(stats, null, 2) + '\n');
-  });
-}
-
-/** Clear all cached entries and reset stats in `cacheDir`. */
-export function clearCache(cacheDir = resolveCacheDir()) {
-  if (existsSync(cacheDir)) rmSync(cacheDir, { recursive: true, force: true });
-}
-
-function readEntry(entryPath) {
-  if (!existsSync(entryPath)) return null;
-  try {
-    const parsed = JSON.parse(readFileSync(entryPath, 'utf8'));
-    return parsed && typeof parsed.body === 'string' && typeof parsed.verifiedAt === 'number' ? parsed : null;
-  } catch (err) {
-    if (err?.code !== 'ENOENT') console.error(`gh-cache: treating unreadable entry as miss (${err.message})`);
-    return null;
-  }
-}
-
 function extractRateLimit(headers) {
   const num = (name) => (headers.get(name) !== null ? Number(headers.get(name)) : null);
   return {
@@ -173,7 +135,7 @@ function extractRateLimit(headers) {
   };
 }
 
-/** Perform a cached GitHub API GET request with TTL short-circuiting and ETag revalidation. */
+/** Perform a cached GitHub API GET request with auth isolation, origin checks, TTL, and ETag revalidation. */
 export async function cachedGhApi(endpoint, options = {}) {
   const {
     ttl = DEFAULT_TTL_SECONDS,
@@ -183,6 +145,7 @@ export async function cachedGhApi(endpoint, options = {}) {
     token: explicitToken,
     noAuth = false,
     allowStaleOnRateLimit = true,
+    allowUntrustedAuthOriginForTests = false,
     fetchImpl = globalThis.fetch,
     now = () => Date.now(),
   } = options;
@@ -192,11 +155,18 @@ export async function cachedGhApi(endpoint, options = {}) {
   }
 
   const url = resolveEndpointUrl(endpoint, apiBase);
-  const key = cacheKeyFor(url, 'GET', accept);
+  const resolvedToken = resolveAuthToken({ token: explicitToken, noAuth });
+  if (resolvedToken) {
+    assertTrustedAuthOrigin(url, { allowUntrustedAuthOriginForTests });
+  }
+
+  const authContext = authContextKeyFor(resolvedToken, noAuth);
+  const key = cacheKeyFor(url, 'GET', accept, authContext);
+  ensurePrivateDir(cacheDir);
   const entryPath = join(cacheDir, 'entries', `${key}.json`);
   const cached = readEntry(entryPath);
 
-  if (cached && ttl > 0 && now() - cached.verifiedAt < ttl * 1000) {
+  if (cached && cached.authContext === authContext && ttl > 0 && now() - cached.verifiedAt < ttl * 1000) {
     recordStat(cacheDir, 'hits');
     return {
       status: cached.status ?? 200, body: cached.body, etag: cached.etag ?? null,
@@ -204,11 +174,11 @@ export async function cachedGhApi(endpoint, options = {}) {
     };
   }
 
-  const resolvedToken = resolveAuthToken({ token: explicitToken, noAuth });
   const headers = { Accept: accept, 'User-Agent': 'ifc-lite-gh-cache', 'X-GitHub-Api-Version': '2022-11-28' };
   if (resolvedToken) headers.Authorization = `Bearer ${resolvedToken}`;
-  if (cached?.etag) headers['If-None-Match'] = cached.etag;
-  else if (cached?.lastModified) headers['If-Modified-Since'] = cached.lastModified;
+  const usableCached = cached && cached.authContext === authContext ? cached : null;
+  if (usableCached?.etag) headers['If-None-Match'] = usableCached.etag;
+  else if (usableCached?.lastModified) headers['If-Modified-Since'] = usableCached.lastModified;
 
   let res;
   try {
@@ -220,11 +190,11 @@ export async function cachedGhApi(endpoint, options = {}) {
 
   const rateLimit = extractRateLimit(res.headers);
 
-  if (res.status === 304 && cached) {
+  if (res.status === 304 && usableCached) {
     const refreshed = {
-      ...cached,
-      etag: res.headers.get('etag') || cached.etag || null,
-      lastModified: res.headers.get('last-modified') || cached.lastModified || null,
+      ...usableCached,
+      etag: res.headers.get('etag') || usableCached.etag || null,
+      lastModified: res.headers.get('last-modified') || usableCached.lastModified || null,
       verifiedAt: now(),
     };
     atomicWriteFile(entryPath, JSON.stringify(refreshed));
@@ -239,9 +209,15 @@ export async function cachedGhApi(endpoint, options = {}) {
     recordStat(cacheDir, 'rateLimited403');
     const resetIso = rateLimit.reset ? new Date(rateLimit.reset * 1000).toISOString() : 'unknown';
     const warning = `GitHub API rate limit (${res.status}) for ${url} (remaining=${rateLimit.remaining ?? 'unknown'}, reset=${resetIso})`;
-    if (cached && allowStaleOnRateLimit) {
+    if (usableCached && allowStaleOnRateLimit) {
+      if (typeof res.body?.cancel === 'function') {
+        await res.body.cancel().catch((cancelErr) => {
+          // swallow-ok: releasing unused 403/429 body stream before returning stale cache
+          void cancelErr;
+        });
+      }
       return {
-        status: res.status, body: cached.body, etag: cached.etag ?? null,
+        status: res.status, body: usableCached.body, etag: usableCached.etag ?? null,
         source: 'stale-on-403', stale: true, warning, rateLimit, cacheKey: key,
       };
     }
@@ -266,7 +242,7 @@ export async function cachedGhApi(endpoint, options = {}) {
   const lastModified = res.headers.get('last-modified') || null;
   const stamp = now();
   atomicWriteFile(entryPath, JSON.stringify({
-    url, status: res.status, etag, lastModified,
+    url, authContext, status: res.status, etag, lastModified,
     contentType: res.headers.get('content-type') || 'application/json',
     body, storedAt: stamp, verifiedAt: stamp,
   }));
@@ -329,7 +305,7 @@ export async function runCli(argv = process.argv.slice(2), io = { out: process.s
     noAuth: values['no-auth'],
     allowStaleOnRateLimit: !values['no-stale'],
   });
-  if (result.warning) io.err.write(`WARNING: ${result.warning}\n`);
+  if (result.warning) io.err.write(`WARNING: ${redactSecrets(result.warning)}\n`);
   if (values.meta) {
     io.out.write(JSON.stringify({
       status: result.status, source: result.source, stale: result.stale, etag: result.etag, body: result.body,

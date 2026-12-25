@@ -6,10 +6,11 @@
 /**
  * Decoupled GitHub Actions cloud job dispatcher CLI (`ifc-cloud`).
  *
- * Force-pushes `<sha>` to `refs/heads/cloud-run/<lane>` (or dispatches
- * `.github/workflows/cloud-check.yml`), automatically superseding prior runs
- * on that lane, records state in `~/.t3/cloud-runs/state.json`, and polls via
- * `scripts/gh-cache.mjs` (ETag `If-None-Match` cached).
+ * Modes:
+ *  - `push`: lease-pushes `<sha>` to `refs/heads/cloud-run/<lane>` (runs committed `.cloud-run.json`
+ *    or commit trailers / diff inference; rejects runtime-only overrides).
+ *  - `dispatch`: triggers `cloud-check.yml` with pinned 40-char commit SHA, verified config digest,
+ *    and unique `invocation_id` for exact run correlation.
  */
 
 import { execFileSync } from 'node:child_process';
@@ -33,6 +34,7 @@ import {
 export { fetchLatestLaneRun };
 
 const SUBCOMMANDS = new Set(['run', 'status', 'cancel', 'cleanup']);
+const TRACKED_RUNTIME_FLAGS = ['preset', 'crates', 'filter', 'base'];
 
 function usage() {
   return [
@@ -41,14 +43,16 @@ function usage() {
     'Options:',
     '  --backend <github>           Execution backend (default: github)',
     '  --lane <name>                Lane identifier (maps to cloud-run/<lane>)',
-    '  --sha <commit>               Commit/ref to run (default: HEAD)',
-    '  --preset <ts|rust|wasm|full> Check preset (default: ts)',
-    `  --crates <list>              Space-separated Rust crates (default: "${DEFAULT_CRATES}")`,
-    '  --filter <filter>            Optional pnpm/test package filter',
-    '  --base <sha>                 Optional base SHA for pre-handoff / revert-oracle',
+    '  --sha <commit>               Commit/ref to resolve and run (default: HEAD)',
     '  --mode <push|dispatch>       GitHub trigger mode (default: push)',
-    '  --wait                       Poll run completion via gh-cache.mjs (ETag cached)',
-    '  --cleanup                    Delete remote cloud-run/<lane> after --wait finishes',
+    '  --workflow-ref <branch>      Branch hosting cloud-check.yml for dispatch (default: main)',
+    '  --preset <ts|rust|wasm|full> Check preset (--mode dispatch only; default: ts)',
+    `  --crates <list>              Space-separated Rust crates (--mode dispatch only; default: "${DEFAULT_CRATES}")`,
+    '  --filter <filter>            Optional Turbo --filter selector (--mode dispatch only)',
+    '  --base <sha>                 Optional base SHA for pre-handoff (--mode dispatch only)',
+    '  --takeover                   Allow lease-claiming an existing unowned remote cloud-run/<lane>',
+    '  --wait                       Poll exact invocation via gh-cache.mjs',
+    '  --cleanup                    Lease-delete owned cloud-run/<lane> after --mode push --wait',
     '  --dry-run                    Print exact plan without pushing or mutating remote',
     '  --state-file <path>          Override state file (default: ~/.t3/cloud-runs/state.json)',
     '  --cache-dir <path>           Override gh-cache directory',
@@ -58,8 +62,21 @@ function usage() {
   ].join('\n');
 }
 
+function collectExplicitOptions(argv) {
+  const explicit = new Set();
+  for (const arg of argv) {
+    if (arg === '--') break;
+    if (!arg.startsWith('--')) continue;
+    const eq = arg.indexOf('=');
+    const name = (eq === -1 ? arg.slice(2) : arg.slice(2, eq)).trim();
+    if (TRACKED_RUNTIME_FLAGS.includes(name)) explicit.add(name);
+  }
+  return explicit;
+}
+
 /** Parse and validate CLI arguments. Exported for unit tests. */
 export function parseCloudRunArgs(argv = process.argv.slice(2)) {
+  const explicitOptions = collectExplicitOptions(argv);
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -72,8 +89,10 @@ export function parseCloudRunArgs(argv = process.argv.slice(2)) {
       filter: { type: 'string', default: '' },
       base: { type: 'string', default: '' },
       mode: { type: 'string', default: 'push' },
+      'workflow-ref': { type: 'string', default: 'main' },
       remote: { type: 'string', default: 'origin' },
       repo: { type: 'string' },
+      takeover: { type: 'boolean', default: false },
       wait: { type: 'boolean', default: false },
       cleanup: { type: 'boolean', default: false },
       'dry-run': { type: 'boolean', default: false },
@@ -124,8 +143,10 @@ export function parseCloudRunArgs(argv = process.argv.slice(2)) {
     filter: values.filter.trim(),
     baseSha: values.base.trim(),
     mode,
+    workflowRef: values['workflow-ref'].trim(),
     remote: values.remote.trim(),
     repo: values.repo ? values.repo.trim() : null,
+    takeover: values.takeover,
     wait: values.wait,
     cleanup: values.cleanup,
     dryRun: values['dry-run'],
@@ -136,6 +157,7 @@ export function parseCloudRunArgs(argv = process.argv.slice(2)) {
     stateFile: values['state-file'] || defaultStatePath(),
     cacheDir: values['cache-dir'],
     apiBase: values['api-base'],
+    explicitOptions,
     help: values.help,
   };
 }
@@ -153,6 +175,7 @@ export async function runCloudCli(argv = process.argv.slice(2), injected = {}) {
     execFileSync: injected.execFileSync || execFileSync,
     fetchImpl: injected.fetchImpl || globalThis.fetch,
     noAuth: injected.noAuth ?? false,
+    allowUntrustedAuthOriginForTests: injected.allowUntrustedAuthOriginForTests ?? false,
     sleep: injected.sleep,
   };
   const opts = parseCloudRunArgs(argv);

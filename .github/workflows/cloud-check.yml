@@ -8,6 +8,8 @@
 
 name: Cloud Check
 
+run-name: "Cloud Check [${{ github.event_name == 'workflow_dispatch' && format('dispatch lane={0} preset={1} ref={2} id={3}', inputs.lane || github.ref_name, inputs.preset || 'ts', inputs.ref || 'main', inputs.invocation_id || github.run_attempt) || format('push lane={0} sha={1}', github.ref_name, github.sha) }}]"
+
 on:
   push:
     branches:
@@ -15,12 +17,17 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Git ref or SHA to check out'
+        description: 'Immutable 40-char commit SHA (or git ref) to check out'
         required: false
         default: 'main'
         type: string
       lane:
         description: 'Optional lane identifier used for concurrency cancellation'
+        required: false
+        default: ''
+        type: string
+      invocation_id:
+        description: 'Optional invocation ID (cr-<nonce>-<cfg8>) for exact run correlation and config verification'
         required: false
         default: ''
         type: string
@@ -51,7 +58,7 @@ on:
         type: string
 
 concurrency:
-  group: cloud-check-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', inputs.lane || github.ref_name) || github.ref }}
+  group: cloud-check-${{ github.event_name == 'workflow_dispatch' && format('cloud-run/{0}', inputs.lane || github.ref_name) || github.ref_name }}
   cancel-in-progress: true
 
 permissions:
@@ -75,7 +82,8 @@ jobs:
       filter: ${{ steps.resolve.outputs.filter }}
       base_sha: ${{ steps.resolve.outputs.base_sha }}
       lane: ${{ steps.resolve.outputs.lane }}
-      checkout_ref: ${{ steps.resolve.outputs.checkout_ref }}
+      invocation_id: ${{ steps.resolve.outputs.invocation_id }}
+      checkout_sha: ${{ steps.resolve.outputs.checkout_sha }}
       run_ts: ${{ steps.resolve.outputs.run_ts }}
       run_rust: ${{ steps.resolve.outputs.run_rust }}
       run_wasm: ${{ steps.resolve.outputs.run_wasm }}
@@ -96,12 +104,14 @@ jobs:
           GITHUB_SHA_VAL: ${{ github.sha }}
           INPUT_REF: ${{ inputs.ref }}
           INPUT_LANE: ${{ inputs.lane }}
+          INPUT_INVOCATION_ID: ${{ inputs.invocation_id }}
           INPUT_PRESET: ${{ inputs.preset }}
           INPUT_CRATES: ${{ inputs.crates }}
           INPUT_FILTER: ${{ inputs.filter }}
           INPUT_BASE_SHA: ${{ inputs.base_sha }}
         run: |
           node -e '
+            const crypto = require("node:crypto");
             const fs = require("node:fs");
             const { execFileSync } = require("node:child_process");
 
@@ -114,6 +124,7 @@ jobs:
             let filter = "";
             let baseSha = "";
             let lane = "";
+            const invocationId = isDispatch ? (process.env.INPUT_INVOCATION_ID || "").trim() : "";
 
             if (isDispatch) {
               preset = (process.env.INPUT_PRESET || "ts").trim();
@@ -165,16 +176,53 @@ jobs:
               console.error(`Invalid crates value "${crates}".`);
               process.exit(1);
             }
-            if (filter && !/^[A-Za-z0-9_@./:,* -]+$/.test(filter)) {
-              console.error(`Invalid filter value "${filter}".`);
-              process.exit(1);
+            if (filter) {
+              if (!/^[A-Za-z0-9_@./:,* -]+$/.test(filter)) {
+                console.error(`Invalid filter value "${filter}".`);
+                process.exit(1);
+              }
+              for (const tok of filter.split(/\s+/).filter(Boolean)) {
+                if (tok.startsWith("-")) {
+                  console.error(`Invalid filter token "${tok}": must not start with "-".`);
+                  process.exit(1);
+                }
+              }
             }
             if (baseSha && !/^[0-9a-fA-F]{7,40}$/.test(baseSha)) {
               console.error(`Invalid base_sha value "${baseSha}".`);
               process.exit(1);
             }
+            if (invocationId && !/^[A-Za-z0-9._-]{1,64}$/.test(invocationId)) {
+              console.error(`Invalid invocation_id "${invocationId}".`);
+              process.exit(1);
+            }
 
-            const checkoutRef = isDispatch ? (process.env.INPUT_REF || "main").trim() : process.env.GITHUB_SHA_VAL;
+            // Pin to the immutable 40-char HEAD SHA so downstream jobs never race on a mutable ref.
+            const checkoutSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim().toLowerCase();
+            if (!/^[0-9a-f]{40}$/.test(checkoutSha)) {
+              console.error(`Failed to resolve 40-char checkout SHA (got "${checkoutSha}").`);
+              process.exit(1);
+            }
+            if (isDispatch) {
+              const requestedRef = (process.env.INPUT_REF || "").trim().toLowerCase();
+              if (/^[0-9a-f]{40}$/.test(requestedRef) && checkoutSha !== requestedRef) {
+                console.error(`Checked-out SHA ${checkoutSha} does not match requested ref ${requestedRef}.`);
+                process.exit(1);
+              }
+              const idMatch = /^cr-[0-9a-f]{8}-([0-9a-f]{8})$/.exec(invocationId);
+              if (idMatch) {
+                const actualDigest = crypto
+                  .createHash("sha256")
+                  .update(`${preset}\0${crates}\0${filter}\0${baseSha}`)
+                  .digest("hex")
+                  .slice(0, 8);
+                if (actualDigest !== idMatch[1]) {
+                  console.error(`Resolved config digest ${actualDigest} does not match invocation_id digest ${idMatch[1]}.`);
+                  process.exit(1);
+                }
+              }
+            }
+
             const runTs = preset === "ts" || preset === "full";
             const runRust = preset === "rust" || preset === "full";
             const runWasm = preset === "wasm" || preset === "full";
@@ -185,7 +233,8 @@ jobs:
               `filter=${filter}`,
               `base_sha=${baseSha}`,
               `lane=${lane}`,
-              `checkout_ref=${checkoutRef}`,
+              `invocation_id=${invocationId}`,
+              `checkout_sha=${checkoutSha}`,
               `run_ts=${runTs}`,
               `run_rust=${runRust}`,
               `run_wasm=${runWasm}`,
@@ -201,13 +250,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - name: Checkout target ref
+      - name: Checkout target commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.plan.outputs.checkout_ref }}
-          fetch-depth: ${{ needs.plan.outputs.base_sha != '' && 0 || 1 }}
+          ref: ${{ needs.plan.outputs.checkout_sha }}
+          fetch-depth: ${{ needs.plan.outputs.base_sha != '' && '0' || '1' }}
           lfs: false
           persist-credentials: false
+
+      - name: Verify pinned commit SHA
+        env:
+          EXPECTED_SHA: ${{ needs.plan.outputs.checkout_sha }}
+        run: |
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Checked out $actual, expected $EXPECTED_SHA"
+            exit 1
+          fi
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -250,13 +309,48 @@ jobs:
           pnpm typecheck || status=$?
           if [ "$status" -eq 0 ]; then
             if [ -n "$CHECK_FILTER" ]; then
-              pnpm --filter "$CHECK_FILTER" test || status=$?
+              filter_args=()
+              for tok in $CHECK_FILTER; do
+                case "$tok" in
+                  -*)
+                    echo "::error::Invalid filter token '$tok'"
+                    status=1
+                    break
+                    ;;
+                esac
+                filter_args+=("--filter=$tok")
+              done
+              if [ "$status" -eq 0 ]; then
+                dry_json="$(pnpm test "${filter_args[@]}" --dry-run=json)" || status=$?
+                if [ "$status" -eq 0 ]; then
+                  selected_count="$(printf '%s' "$dry_json" | node -e '
+                    const raw = require("node:fs").readFileSync(0, "utf8");
+                    const idx = raw.indexOf("{");
+                    if (idx === -1) process.exit(1);
+                    const parsed = JSON.parse(raw.slice(idx));
+                    const tasks = Array.isArray(parsed.tasks) ? parsed.tasks : [];
+                    const realTests = tasks.filter((t) => t.task === "test" && t.command && t.command !== "<NONEXISTENT>");
+                    process.stdout.write(String(realTests.length));
+                  ')" || status=$?
+                  if [ "$status" -eq 0 ] && [ "${selected_count:-0}" -lt 1 ]; then
+                    echo "::error::Turbo filter '$CHECK_FILTER' matched 0 test tasks"
+                    status=1
+                  fi
+                fi
+              fi
+              if [ "$status" -eq 0 ]; then
+                pnpm test "${filter_args[@]}" || status=$?
+              fi
             else
-              pnpm test || status=$?
+              # Exclude the 20-shard browser viewer suite from the default single-job TS preset;
+              # pass `--filter @ifc-lite/viewer` explicitly when viewer tests are requested.
+              pnpm test --filter='!@ifc-lite/viewer' || status=$?
             fi
           fi
           if [ "$status" -eq 0 ] && [ -n "$CHECK_BASE_SHA" ]; then
-            git fetch --no-tags --depth=1 origin "$CHECK_BASE_SHA" || true
+            if ! git cat-file -e "${CHECK_BASE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --no-tags --unshallow origin || git fetch --no-tags origin "$CHECK_BASE_SHA" || true
+            fi
             node scripts/pre-handoff.mjs --base "$CHECK_BASE_SHA" || status=$?
           fi
 
@@ -287,13 +381,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
-      - name: Checkout target ref
+      - name: Checkout target commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.plan.outputs.checkout_ref }}
+          ref: ${{ needs.plan.outputs.checkout_sha }}
           fetch-depth: 1
           lfs: false
           persist-credentials: false
+
+      - name: Verify pinned commit SHA
+        env:
+          EXPECTED_SHA: ${{ needs.plan.outputs.checkout_sha }}
+        run: |
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Checked out $actual, expected $EXPECTED_SHA"
+            exit 1
+          fi
 
       - name: Setup Rust toolchain and Cargo cache
         uses: ./.github/actions/setup-wasm-build
@@ -373,13 +477,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
-      - name: Checkout target ref
+      - name: Checkout target commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.plan.outputs.checkout_ref }}
+          ref: ${{ needs.plan.outputs.checkout_sha }}
           fetch-depth: 1
           lfs: false
           persist-credentials: false
+
+      - name: Verify pinned commit SHA
+        env:
+          EXPECTED_SHA: ${{ needs.plan.outputs.checkout_sha }}
+        run: |
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Checked out $actual, expected $EXPECTED_SHA"
+            exit 1
+          fi
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -426,6 +540,9 @@ jobs:
 
           pnpm build:wasm || status=$?
           if [ "$status" -eq 0 ]; then
+            pnpm build --filter=@ifc-lite/renderer || status=$?
+          fi
+          if [ "$status" -eq 0 ]; then
             pnpm test:wasm-contract || status=$?
           fi
 
@@ -468,7 +585,11 @@ jobs:
           OUT_DIR: ${{ runner.temp }}/cloud-check-summary
           LANE: ${{ needs.plan.outputs.lane }}
           PRESET: ${{ needs.plan.outputs.preset }}
-          CHECKOUT_REF: ${{ needs.plan.outputs.checkout_ref }}
+          CRATES: ${{ needs.plan.outputs.crates }}
+          FILTER: ${{ needs.plan.outputs.filter }}
+          BASE_SHA: ${{ needs.plan.outputs.base_sha }}
+          INVOCATION_ID: ${{ needs.plan.outputs.invocation_id }}
+          CHECKOUT_SHA: ${{ needs.plan.outputs.checkout_sha }}
           PLAN_RESULT: ${{ needs.plan.result }}
           TS_RESULT: ${{ needs.ts.result }}
           RUST_RESULT: ${{ needs.rust.result }}
@@ -509,8 +630,12 @@ jobs:
             const summary = {
               runId: process.env.RUN_ID,
               lane: process.env.LANE || "unknown",
+              invocationId: process.env.INVOCATION_ID || null,
               preset: process.env.PRESET || "unknown",
-              ref: process.env.CHECKOUT_REF || process.env.GITHUB_SHA_VAL,
+              crates: process.env.CRATES || "",
+              filter: process.env.FILTER || "",
+              baseSha: process.env.BASE_SHA || "",
+              checkoutSha: process.env.CHECKOUT_SHA || process.env.GITHUB_SHA_VAL,
               verdict: failed.length === 0 ? "pass" : "fail",
               failedJobs: failed,
               results,
@@ -529,8 +654,9 @@ jobs:
               `## Cloud Check Summary (${summary.verdict.toUpperCase()})`,
               "",
               `- **Lane:** \`${summary.lane}\``,
+              `- **Invocation:** \`${summary.invocationId || "-"}\``,
               `- **Preset:** \`${summary.preset}\``,
-              `- **Ref:** \`${summary.ref}\``,
+              `- **Checkout SHA:** \`${summary.checkoutSha}\``,
               "",
               "| Job | Result | Duration |",
               "| --- | --- | --- |",

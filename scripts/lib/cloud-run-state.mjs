@@ -3,13 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Lane sanitization, GitHub ref helpers, and atomic state tracking for `cloud-run.mjs`.
+ * Lane sanitization, GitHub ref/lease helpers, and atomic state tracking for `cloud-run.mjs`.
  */
 
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { atomicWriteFile } from '../gh-cache.mjs';
+import { atomicWriteFile, withFileLock } from './gh-cache-store.mjs';
 
 export const CLOUD_RUN_BRANCH_PREFIX = 'cloud-run/';
 export const VALID_PRESETS = new Set(['ts', 'rust', 'wasm', 'full']);
@@ -55,12 +56,35 @@ export function cloudRunRefFor(lane) {
   return `refs/heads/${cloudRunBranchFor(lane)}`;
 }
 
-/** Build the force-push refspec `<sha>:refs/heads/cloud-run/<lane>` that auto-supersedes prior runs. */
+/** Build the push refspec `<sha>:refs/heads/cloud-run/<lane>` for a strict 7-40 hex commit SHA. */
 export function buildSupersedeRefspec(sha, lane) {
   if (typeof sha !== 'string' || !/^[0-9a-fA-F]{7,40}$/.test(sha.trim())) {
     throw new Error(`Invalid commit SHA "${sha}": expected 7-40 hex characters`);
   }
   return `${sha.trim()}:${cloudRunRefFor(lane)}`;
+}
+
+/** Build a git `--force-with-lease=<ref>:<expectedSha>` argument (empty expectedSha asserts ref is absent). */
+export function buildLeaseArg(lane, expectedRemoteSha = '') {
+  const ref = cloudRunRefFor(lane);
+  if (expectedRemoteSha && !/^[0-9a-fA-F]{40}$/.test(expectedRemoteSha)) {
+    throw new Error(`Invalid lease SHA "${expectedRemoteSha}": expected 40 hex characters or empty string`);
+  }
+  return `--force-with-lease=${ref}:${expectedRemoteSha || ''}`;
+}
+
+/** Compute an 8-hex digest of the requested dispatch configuration so workflow `plan` can verify it. */
+export function computeConfigDigest({ preset, crates = '', filter = '', baseSha = '' }) {
+  return createHash('sha256')
+    .update(`${preset}\0${crates}\0${filter}\0${baseSha}`)
+    .digest('hex')
+    .slice(0, 8);
+}
+
+/** Generate a unique invocation ID embedding the configuration digest (`cr-<8hex>-<cfg8>`). */
+export function newInvocationId(config) {
+  const nonce = randomBytes(4).toString('hex');
+  return config ? `cr-${nonce}-${computeConfigDigest(config)}` : `cr-${nonce}`;
 }
 
 /** Extract `owner/repo` from a GitHub HTTPS or SSH git remote URL. */
@@ -90,10 +114,13 @@ export function loadState(statePath = defaultStatePath()) {
   if (!existsSync(statePath)) return emptyState();
   try {
     const parsed = JSON.parse(readFileSync(statePath, 'utf8'));
-    if (parsed && typeof parsed === 'object' && parsed.lanes && typeof parsed.lanes === 'object') {
+    if (
+      parsed && typeof parsed === 'object'
+      && parsed.lanes && typeof parsed.lanes === 'object' && !Array.isArray(parsed.lanes)
+    ) {
       return { version: 1, lanes: parsed.lanes };
     }
-    return emptyState();
+    throw new Error('expected top-level object with plain object "lanes" map');
   } catch (err) {
     throw new Error(`Failed to parse cloud-run state at ${statePath}: ${err.message}`);
   }
@@ -105,43 +132,61 @@ export function saveState(statePath, state) {
   atomicWriteFile(statePath, payload);
 }
 
-/** Record a newly dispatched/pushed run for a lane and append previous entry to history. */
+/** Record a newly dispatched/pushed run for a lane under an exclusive file lock. */
 export function recordLaneRun(statePath, record) {
   const lane = sanitizeLane(record.lane);
-  const state = loadState(statePath);
-  const prev = state.lanes[lane];
-  const history = Array.isArray(prev?.history) ? [...prev.history] : [];
-  if (prev?.sha) {
-    history.unshift({
-      sha: prev.sha,
-      preset: prev.preset,
-      runId: prev.runId ?? null,
-      status: prev.status ?? 'superseded',
-      updatedAt: prev.updatedAt,
-    });
-  }
-  const nowIso = new Date().toISOString();
-  state.lanes[lane] = {
-    ...record,
-    lane,
-    updatedAt: record.updatedAt || nowIso,
-    history: history.slice(0, MAX_HISTORY_PER_LANE),
-  };
-  saveState(statePath, state);
-  return state.lanes[lane];
+  return withFileLock(`${statePath}.lock`, () => {
+    const state = loadState(statePath);
+    const prev = state.lanes[lane];
+    const history = Array.isArray(prev?.history) ? [...prev.history] : [];
+    if (prev?.sha) {
+      history.unshift({
+        generation: prev.generation ?? 1,
+        invocationId: prev.invocationId ?? null,
+        mode: prev.mode ?? null,
+        sha: prev.sha,
+        preset: prev.preset,
+        runId: prev.runId ?? null,
+        status: prev.status ?? 'superseded',
+        updatedAt: prev.updatedAt,
+      });
+    }
+    const nowIso = new Date().toISOString();
+    const generation = (typeof prev?.generation === 'number' ? prev.generation : 0) + 1;
+    state.lanes[lane] = {
+      ...record,
+      lane,
+      generation,
+      invocationId: record.invocationId || newInvocationId(),
+      ownsRemoteBranch: Boolean(record.ownsRemoteBranch),
+      updatedAt: record.updatedAt || nowIso,
+      history: history.slice(0, MAX_HISTORY_PER_LANE),
+    };
+    saveState(statePath, state);
+    return state.lanes[lane];
+  });
 }
 
-/** Merge status/runId updates onto an existing lane record. */
-export function updateLaneRun(statePath, lane, patch) {
+/**
+ * Merge status/runId updates onto an existing lane record under an exclusive file lock.
+ * When `expectedInvocationId` is provided, skips writing if a newer invocation owns the lane.
+ */
+export function updateLaneRun(statePath, lane, patch, { expectedInvocationId } = {}) {
   const safeLane = sanitizeLane(lane);
-  const state = loadState(statePath);
-  const existing = state.lanes[safeLane] || { lane: safeLane, history: [] };
-  state.lanes[safeLane] = {
-    ...existing,
-    ...patch,
-    lane: safeLane,
-    updatedAt: new Date().toISOString(),
-  };
-  saveState(statePath, state);
-  return state.lanes[safeLane];
+  return withFileLock(`${statePath}.lock`, () => {
+    const state = loadState(statePath);
+    const existing = state.lanes[safeLane];
+    if (expectedInvocationId && existing && existing.invocationId !== expectedInvocationId) {
+      return existing;
+    }
+    const base = existing || { lane: safeLane, generation: 1, history: [] };
+    state.lanes[safeLane] = {
+      ...base,
+      ...patch,
+      lane: safeLane,
+      updatedAt: new Date().toISOString(),
+    };
+    saveState(statePath, state);
+    return state.lanes[safeLane];
+  });
 }

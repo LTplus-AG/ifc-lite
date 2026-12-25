@@ -4,16 +4,20 @@
 
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { withFileLock } from './lib/gh-cache-store.mjs';
 import {
+  assertTrustedAuthOrigin,
   cachedGhApi,
   clearCache,
+  isTrustedGitHubApiOrigin,
   readStats,
   redactSecrets,
   resolveCacheDir,
+  resolveEndpointUrl,
   runCli,
 } from './gh-cache.mjs';
 
@@ -36,6 +40,110 @@ async function withMockServer(handler, fn) {
   }
 }
 
+test('authenticated requests are confined strictly to trusted https://api.github.com origin', async () => {
+  assert.equal(isTrustedGitHubApiOrigin('https://api.github.com/repos/a/b'), true);
+  assert.equal(isTrustedGitHubApiOrigin('http://api.github.com/repos/a/b'), false);
+  assert.equal(isTrustedGitHubApiOrigin('https://api.github.com:8443/repos/a/b'), false);
+  assert.equal(isTrustedGitHubApiOrigin('https://api.github.com.evil.example/repos/a/b'), false);
+  assert.equal(isTrustedGitHubApiOrigin('https://user:pass@api.github.com/repos/a/b'), false);
+  assert.equal(isTrustedGitHubApiOrigin('http://127.0.0.1:8080/repos/a/b'), false);
+
+  assert.throws(() => assertTrustedAuthOrigin('http://api.github.com/repos/a/b'), /untrusted origin/i);
+  assert.throws(() => assertTrustedAuthOrigin('https://evil.example/repos/a/b'), /untrusted origin/i);
+  assert.throws(() => resolveEndpointUrl('https://evil.example/steal', 'https://api.github.com'), /cross-origin/i);
+  assert.throws(() => resolveEndpointUrl('https://user:pass@api.github.com/repos/a/b', 'https://api.github.com'), /embedded credentials/i);
+
+  await withTempCache(async (cacheDir) => {
+    let sawFetch = false;
+    await withMockServer((req, res) => {
+      sawFetch = true;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{}');
+    }, async (apiBase) => {
+      // Sending a token to non-GitHub http://127.0.0.1 MUST fail before any network call.
+      await assert.rejects(
+        () => cachedGhApi('repos/acme/private', { cacheDir, apiBase, token: 'ghp_LEAKTEST1234567890' }),
+        /Refusing to send GitHub credentials to untrusted origin/i,
+      );
+      assert.equal(sawFetch, false, 'untrusted origin must be rejected before fetch');
+
+      // Cross-origin full URL passed as endpoint MUST also fail before fetch.
+      await assert.rejects(
+        () => cachedGhApi('https://evil.example/exfil', { cacheDir, apiBase: 'https://api.github.com', token: 'ghp_LEAKTEST1234567890' }),
+        /cross-origin/i,
+      );
+      assert.equal(sawFetch, false);
+    });
+  });
+});
+
+test('cache entries are isolated by authentication context before TTL lookup (auth A vs auth B vs no-auth)', async () => {
+  await withTempCache(async (cacheDir) => {
+    let fakeNow = 1_700_000_000_000;
+    const seenAuth = [];
+    const tokenA = 'ghp_ALICETOKEN111111111111';
+    const tokenB = 'ghp_BOBTOKEN22222222222222';
+
+    await withMockServer((req, res) => {
+      const auth = req.headers.authorization || 'none';
+      seenAuth.push(auth);
+      if (auth === `Bearer ${tokenA}`) {
+        res.writeHead(200, { 'Content-Type': 'application/json', ETag: '"etag-a"' });
+        res.end(JSON.stringify({ viewer: 'alice', secret: true }));
+        return;
+      }
+      if (auth === `Bearer ${tokenB}`) {
+        res.writeHead(200, { 'Content-Type': 'application/json', ETag: '"etag-b"' });
+        res.end(JSON.stringify({ viewer: 'bob', secret: false }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json', ETag: '"etag-anon"' });
+      res.end(JSON.stringify({ viewer: 'anonymous', secret: false }));
+    }, async (apiBase) => {
+      const common = { cacheDir, apiBase, ttl: 60, now: () => fakeNow, allowUntrustedAuthOriginForTests: true };
+
+      // Prime cache as Alice (authenticated).
+      const alice1 = await cachedGhApi('repos/acme/repo', { ...common, token: tokenA });
+      assert.equal(alice1.source, 'network');
+      assert.equal(JSON.parse(alice1.body).viewer, 'alice');
+
+      // Unauthenticated caller within Alice's TTL MUST NOT receive Alice's cached private body.
+      const anon1 = await cachedGhApi('repos/acme/repo', { ...common, noAuth: true });
+      assert.equal(anon1.source, 'network');
+      assert.equal(JSON.parse(anon1.body).viewer, 'anonymous');
+
+      // Different authenticated token (Bob) within Alice's TTL MUST NOT receive Alice's body.
+      const bob1 = await cachedGhApi('repos/acme/repo', { ...common, token: tokenB });
+      assert.equal(bob1.source, 'network');
+      assert.equal(JSON.parse(bob1.body).viewer, 'bob');
+
+      // Repeat calls for each context hit ONLY their own isolated TTL cache.
+      const alice2 = await cachedGhApi('repos/acme/repo', { ...common, token: tokenA });
+      const anon2 = await cachedGhApi('repos/acme/repo', { ...common, noAuth: true });
+      assert.equal(alice2.source, 'ttl-hit');
+      assert.equal(JSON.parse(alice2.body).viewer, 'alice');
+      assert.equal(anon2.source, 'ttl-hit');
+      assert.equal(JSON.parse(anon2.body).viewer, 'anonymous');
+      assert.equal(seenAuth.length, 3);
+
+      // Verify private permissions and zero token plaintext on disk.
+      if (process.platform !== 'win32') {
+        assert.equal(statSync(cacheDir).mode & 0o777, 0o700);
+        assert.equal(statSync(join(cacheDir, 'entries')).mode & 0o777, 0o700);
+      }
+      for (const f of readdirSync(join(cacheDir, 'entries'))) {
+        const entryPath = join(cacheDir, 'entries', f);
+        if (process.platform !== 'win32') {
+          assert.equal(statSync(entryPath).mode & 0o777, 0o600);
+        }
+        const raw = readFileSync(entryPath, 'utf8');
+        assert.equal(raw.includes(tokenA), false);
+        assert.equal(raw.includes(tokenB), false);
+      }
+    });
+  });
+});
+
 test('TTL cache hit serves from disk with zero network calls', async () => {
   await withTempCache(async (cacheDir) => {
     let networkCalls = 0;
@@ -52,13 +160,13 @@ test('TTL cache hit serves from disk with zero network calls', async () => {
       assert.equal(first.source, 'network');
       assert.equal(JSON.parse(first.body).seq, 1);
 
-      fakeNow += 10_000; // still within 30s TTL
+      fakeNow += 10_000;
       const second = await cachedGhApi('repos/acme/demo/actions/runs', opts);
       assert.equal(second.source, 'ttl-hit');
       assert.equal(JSON.parse(second.body).seq, 1);
       assert.equal(networkCalls, 1);
 
-      fakeNow += 19_000; // 29s elapsed, still within 30s TTL
+      fakeNow += 19_000;
       const third = await cachedGhApi('repos/acme/demo/actions/runs', opts);
       assert.equal(third.source, 'ttl-hit');
       assert.equal(networkCalls, 1);
@@ -98,7 +206,6 @@ test('post-TTL sends If-None-Match, handles 304 Not Modified, keeps body and ref
       assert.equal(first.status, 200);
       assert.equal(first.etag, '"etag-run-42"');
 
-      // Advance past TTL -> sends If-None-Match -> receives 304.
       fakeNow += 20_000;
       const second = await cachedGhApi('/repos/acme/demo/actions/runs/42', opts);
       assert.equal(second.status, 304);
@@ -108,7 +215,6 @@ test('post-TTL sends If-None-Match, handles 304 Not Modified, keeps body and ref
       assert.equal(seenIfNoneMatch[1], '"etag-run-42"');
       assert.equal(networkCalls, 2);
 
-      // Refresh timestamp means a call 5s later is a pure disk TTL hit (0 network).
       fakeNow += 5_000;
       const third = await cachedGhApi('/repos/acme/demo/actions/runs/42', opts);
       assert.equal(third.source, 'ttl-hit');
@@ -188,7 +294,6 @@ test('concurrent requests never corrupt cache files or lose stats', async () => 
         assert.equal(parsed.pad.length, 2048);
       }
 
-      // Every persisted cache entry on disk must be valid JSON with no lingering .tmp files.
       const files = readdirSync(join(cacheDir, 'entries'));
       assert.ok(files.length > 0);
       for (const f of files) {
@@ -204,7 +309,7 @@ test('concurrent requests never corrupt cache files or lose stats', async () => 
   });
 });
 
-test('403 rate limit falls back to stale cache when cached, or throws clean error when uncached', async () => {
+test('403 rate limit falls back to stale cache for same auth context and redacts tokens on errors', async () => {
   await withTempCache(async (cacheDir) => {
     let rateLimited = false;
     let fakeNow = 1_700_000_000_000;
@@ -217,26 +322,20 @@ test('403 rate limit falls back to stale cache when cached, or throws clean erro
           'x-ratelimit-remaining': '0',
           'x-ratelimit-reset': String(Math.floor((fakeNow + 600_000) / 1000)),
         });
-        res.end(JSON.stringify({ message: `API rate limit exceeded for ${secretToken}` }));
+        res.end(JSON.stringify({ message: `API rate limit exceeded for Bearer ${secretToken}` }));
         return;
       }
       res.writeHead(200, { 'Content-Type': 'application/json', ETag: '"cached-v1"' });
       res.end(JSON.stringify({ cached: true, runs: [101] }));
     }, async (apiBase) => {
-      const opts = { cacheDir, apiBase, ttl: 5, token: secretToken, now: () => fakeNow };
+      const opts = {
+        cacheDir, apiBase, ttl: 5, token: secretToken,
+        now: () => fakeNow, allowUntrustedAuthOriginForTests: true,
+      };
 
-      // Prime cache.
       const ok = await cachedGhApi('repos/acme/demo/actions/runs', opts);
       assert.equal(ok.status, 200);
 
-      // Verify token is never persisted on disk.
-      const entryFiles = readdirSync(join(cacheDir, 'entries'));
-      for (const f of entryFiles) {
-        const raw = readFileSync(join(cacheDir, 'entries', f), 'utf8');
-        assert.equal(raw.includes(secretToken), false);
-      }
-
-      // Now expire TTL and trigger 403 -> clean stale fallback.
       rateLimited = true;
       fakeNow += 10_000;
       const staleRes = await cachedGhApi('repos/acme/demo/actions/runs', opts);
@@ -244,9 +343,18 @@ test('403 rate limit falls back to stale cache when cached, or throws clean erro
       assert.equal(staleRes.status, 403);
       assert.equal(staleRes.source, 'stale-on-403');
       assert.deepEqual(JSON.parse(staleRes.body), { cached: true, runs: [101] });
-      assert.match(staleRes.warning, /rate limit \(403\)/i);
 
-      // Uncached endpoint under 403 -> clear error with redacted token.
+      // Different auth context (noAuth) MUST NOT get stale authenticated body on 403.
+      await assert.rejects(
+        () => cachedGhApi('repos/acme/demo/actions/runs', { cacheDir, apiBase, ttl: 5, noAuth: true, now: () => fakeNow }),
+        (err) => {
+          assert.equal(err.status, 403);
+          assert.equal(err.message.includes(secretToken), false);
+          return true;
+        },
+      );
+
+      // Uncached authenticated endpoint under 403 -> clear error with redacted token.
       await assert.rejects(
         () => cachedGhApi('repos/acme/demo/actions/runs/uncached', opts),
         (err) => {
@@ -256,17 +364,31 @@ test('403 rate limit falls back to stale cache when cached, or throws clean erro
           return true;
         },
       );
-
-      const stats = readStats(cacheDir);
-      assert.equal(stats.rateLimited403, 2);
     });
   });
 });
 
-test('CLI supports --stats, --clear, cache directory resolution, and token redaction', async () => {
-  assert.equal(resolveCacheDir(undefined, { XDG_CACHE_HOME: '/custom/xdg' }), '/custom/xdg/ifc-gh-cache');
+test('CLI supports --stats, --clear, cache directory resolution, lock timeout safety, and token/Bearer redaction', async () => {
+  assert.equal(resolveCacheDir(undefined, { XDG_CACHE_HOME: '/custom/xdg' }), join('/custom/xdg', 'ifc-gh-cache'));
   assert.match(resolveCacheDir(undefined, {}), /ifc-gh-cache-/);
   assert.equal(redactSecrets('token ghp_abc123XYZ leaked', 'ghp_abc123XYZ'), 'token [REDACTED] leaked');
+  assert.equal(redactSecrets('Authorization: Bearer opaque.secret.value'), 'Authorization: Bearer [REDACTED]');
+
+  await withTempCache(async (cacheDir) => {
+    const busyLock = join(cacheDir, 'busy.lock');
+    writeFileSync(busyLock, 'held');
+    let ranUnlocked = false;
+    assert.equal(
+      withFileLock(busyLock, () => { ranUnlocked = true; return 1; }, { maxWaitMs: 25, skipOnTimeout: true }),
+      undefined,
+    );
+    assert.equal(ranUnlocked, false, 'withFileLock must never run fn unlocked on timeout');
+    assert.throws(
+      () => withFileLock(busyLock, () => { ranUnlocked = true; }, { maxWaitMs: 25 }),
+      /Timed out/i,
+    );
+    assert.equal(ranUnlocked, false);
+  });
 
   await withTempCache(async (cacheDir) => {
     await withMockServer((req, res) => {

@@ -30,7 +30,9 @@ import { buildChangedArtifacts } from '../lib/export/model-changes.js';
 import { spatialReferenceFromIfc } from '../lib/geo/ifc-spatial-reference.js';
 import { ModelShapesChangedError } from '../lib/geometry-backing/stored-flat-meshes.js';
 import { storedSceneDrawn } from '../lib/geometry-backing/stored-scene-read.js';
+import { moveElementMesh } from '../lib/model-placement/move-element.js';
 import { modelRotationBaker } from '../lib/model-placement/rotation-bake.js';
+import { settleQueuedMoves } from '../lib/model-placement/settle-moves.js';
 import { emptyPlacementState, importPlacements } from '../lib/model-placement/state.js';
 import { requestRemesh } from '../lib/remesh/remesh-service.js';
 import { getGlobalRenderer } from '../lib/renderer-ref.js';
@@ -740,4 +742,63 @@ it('#14770/#14752 site-context, appearance and remesh stop cleanly when storedSc
   } finally {
     endRead(false);
   }
+});
+
+it('#14770/#15112 moved elements in a reopened model stay moved when another element is re-meshed', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  attachWasmRtcFrame();
+  useViewerStore.setState({ editEnabled: true });
+  editable();
+
+  // Move instanced wall 3 and settle it into the live scene before hydration;
+  // also queue moves on instanced wall 4 and flat wall 1 before hydration.
+  moveElementMesh(state(), MODEL, 3, [5, 0, 0]);
+  settleQueuedMoves(MODEL);
+  const wall3Moved = scene.getEntityBoundingBox(3);
+  assert.ok(wall3Moved);
+  assert.equal(Math.round(wall3Moved.min.x), 5, 'instanced wall 3 moved to x=5 before sibling remesh');
+  assert.equal(Math.round(wall3Moved.max.x), 6);
+
+  moveElementMesh(state(), MODEL, 4, [3, 0, 0]);
+  moveElementMesh(state(), MODEL, 1, [4, 0, 0]);
+
+  const mesher = installScriptedMesher((request) =>
+    [...request.targets].map((id) => ({ ...triangleFor(id), ifcType: 'IfcWall' })));
+  try {
+    const outcome = await requestRemesh(useViewerStore.getState, MODEL, [2], 'shape');
+    assert.equal(outcome.status, 'applied', 'sibling wall 2 re-mesh succeeds and hydrates flat shapes');
+  } finally {
+    mesher.restore();
+  }
+
+  assert.equal(scene.hasDirectSnapshot(), false, 'direct snapshot flat batches were retired on hydration');
+  assert.deepEqual(
+    model().geometryResult.meshes.map((mesh) => mesh.expressId).sort((a, b) => a - b),
+    [1, 2, 5],
+    'all flat walls are hydrated in live geometryResult.meshes',
+  );
+
+  // Settled instanced wall 3 must stay at [5..6] across OPFS hydration.
+  const wall3After = scene.getEntityBoundingBox(3);
+  assert.ok(wall3After);
+  assert.equal(Math.round(wall3After.min.x), 5, 'moved instanced wall 3 stays at x=5 after hydration');
+  assert.equal(Math.round(wall3After.max.x), 6);
+
+  // Queued moves on sibling wall 4 (instanced) and wall 1 (flat) must survive wall 2's remesh and settle cleanly.
+  assert.ok(state().pendingElementMoves?.has(4), 'queued move on instanced wall 4 was not dropped by wall 2 remesh');
+  assert.ok(state().pendingElementMoves?.has(1), 'queued move on flat wall 1 was not dropped by wall 2 remesh');
+  settleQueuedMoves(MODEL);
+  const wall4After = scene.getEntityBoundingBox(4);
+  assert.ok(wall4After);
+  assert.equal(Math.round(wall4After.min.x), 9, 'queued move on instanced wall 4 settled from x=6 to x=9');
+  assert.equal(Math.round(wall4After.max.x), 10);
+  const wall1Mesh = model().geometryResult.meshes.find((mesh) => mesh.expressId === 1);
+  assert.ok(wall1Mesh);
+  let wall1MinX = Infinity;
+  for (let i = 0; i < wall1Mesh.positions.length; i += 3) {
+    if (wall1Mesh.positions[i] < wall1MinX) wall1MinX = wall1Mesh.positions[i];
+  }
+  assert.equal(Math.round(wall1MinX), 4, 'queued move on flat wall 1 landed on hydrated wall 1 mesh at x=4');
+  state().clearPendingMeshTranslations();
 });

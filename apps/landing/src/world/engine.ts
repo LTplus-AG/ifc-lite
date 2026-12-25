@@ -54,7 +54,6 @@ export class Engine implements World {
   private last = 0;
   private gap = 0;
   private time = 0;
-  private heading = 1;
   private wanted = true;
   private covered = false;
   private lost = false;
@@ -165,7 +164,7 @@ export class Engine implements World {
     const { streamer, plates } = this.parts;
     const p = this.position;
     const goal = this.flight?.goal ?? null;
-    streamer.update(this.still ? Math.round(p) : p, this.heading, goal);
+    streamer.update(this.still ? Math.round(p) : p, this.follow.heading, goal);
     plates.aspect = this.size.width / this.size.height;
     plates.plan(p, streamer, this.flight ? 0 : this.still ? 1 : this.settle);
     // Time runs on through the short wait before settling, so the water has to run on with it, or it would jump.
@@ -250,8 +249,7 @@ export class Engine implements World {
     this.refine = refine;
     this.time += this.still ? 0 : dt;
     // Not that of the position: it is drawn to the nearest stop, and falls back from it when the visitor goes on.
-    const change = follow.value - from;
-    if (Math.abs(change) > 1e-7) this.heading = Math.sign(change);
+    follow.went(follow.value - from);
     return busy || this.position !== before;
   }
 

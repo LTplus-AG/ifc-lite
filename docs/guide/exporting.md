@@ -1266,6 +1266,12 @@ const restored = exportIfcxToStep(result.content);
 await saveFile('restored.ifc', restored.content);
 ```
 
+By default `onlyTreeEntities` is `true`, so IFC5 export writes elements and
+spatial tree entities only; type objects (`IfcTypeObject` subtypes) and their
+own `HasPropertySets` property and quantity sets are omitted unless
+`onlyTreeEntities: false` is set (edited or explicitly isolated types are
+reported in `result.stats.leftOutElements`).
+
 By default the file has the properties and quantities the official IFC5 schema
 has a name for. `onlyKnownProperties: false` also writes the others, with their
 set, type and unit. What IFCX cannot state is left out and named in the result,

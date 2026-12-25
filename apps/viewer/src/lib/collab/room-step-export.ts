@@ -11,14 +11,14 @@ import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutat
 import { roomSymbolicSource } from './room-symbolic-source';
 import { holdsFileUnits, inUnitOfFile, quantityInRoom, roomUnitsOf } from './room-units';
 import { propertyValueTypeFor } from './mutation-bridge';
-import { asExpressIdRef, readAttributes, resolvePlacementChain } from '@/lib/placement-core';
-import { resolveRotationState } from '@/lib/placement-rotate';
-import '@/lib/placement-edit.boot';
+import { placementIntoSource, turnedAncestorPlacements } from './placement-into-file';
 
 export interface RoomStepExportSource {
   dataStore: IfcDataStore;
   mutationView?: MutablePropertyView;
   toSourceIds(ids: ReadonlySet<number> | null | undefined): Set<number> | null | undefined;
+  /** Elements that stand where they were when the model was shared, because their place is not certain. */
+  omittedPlacements?: readonly string[];
   resources?: { modelPath?: string; resources: ReadonlyMap<string, Uint8Array> };
 }
 
@@ -51,9 +51,11 @@ function snapshotView(
   roomStore: IfcDataStore,
   portable: NonNullable<ReturnType<typeof roomSymbolicSource>>,
   modelId: string,
+  unplaced: string[],
 ): MutablePropertyView {
   const view = createModelMutationView(portable.dataStore, modelId), units = roomUnitsOf(portable.dataStore);
   const editor = new StoreEditor(portable.dataStore, view);
+  const turnedAncestors = turnedAncestorPlacements(portable, view, editor);
   const attrs = [
     ['Name', (id: number) => portable.dataStore.entities.getName(id)],
     ['Description', (id: number) => portable.dataStore.entities.getDescription(id)],
@@ -143,15 +145,9 @@ function snapshotView(
     }
 
     const placement = portable.placements.get(sourceId);
-    if (!placement) continue;
-    const chain = resolvePlacementChain(portable.dataStore, view, editor, sourceId);
-    if (chain) editor.setPositionalAttribute(chain.cartesianPointId, 0, placement.location);
-    const axisAttrs = chain ? readAttributes(portable.dataStore, view, editor, chain.axisPlacementId) : null;
-    const axisId = asExpressIdRef(axisAttrs?.[1]);
-    if (axisId && placement.axis) editor.setPositionalAttribute(axisId, 0, placement.axis);
-    const rotation = resolveRotationState(portable.dataStore, view, editor, sourceId);
-    if (rotation?.refDirectionId && placement.refDirection) {
-      editor.setPositionalAttribute(rotation.refDirectionId, 0, placement.refDirection);
+    if (placement && !placementIntoSource(portable, view, editor, sourceId, placement, portable.baselines.get(sourceId), portable.points?.has(sourceId) === true, turnedAncestors)) {
+      const name = roomAttributes['bsi::ifc::prop::Name'] ?? portable.dataStore.entities.getName(sourceId);
+      unplaced.push(typeof name === 'string' && name ? `${name} (#${sourceId})` : `#${sourceId}`);
     }
   }
   return view;
@@ -186,8 +182,10 @@ export function roomStepExportSource(
   roomView: MutablePropertyView | undefined,
   modelId: string,
 ): RoomStepExportSource | null {
-  const portable = roomSymbolicSource(roomStore);
-  if (!portable || !canExportRoomAsStep(roomStore, roomView)) return null;
+  const known = roomSymbolicSource(roomStore);
+  if (!known || !canExportRoomAsStep(roomStore, roomView)) return null;
+  const portable = known.current ? known.current() : known;
+  if (!portable) return null;
 
   const sourceIdByRoomId = new Map<number, number>();
   for (const [sourceId, roomId] of portable.ownerIds) sourceIdByRoomId.set(roomId, sourceId);
@@ -201,7 +199,8 @@ export function roomStepExportSource(
     }
     return out;
   };
-  const view = snapshotView(roomStore, portable, modelId);
+  const omittedPlacements: string[] = [];
+  const view = snapshotView(roomStore, portable, modelId, omittedPlacements);
   const units = roomUnitsOf(portable.dataStore);
   /** An edit nobody was sent names no unit, because the room's model has none for the quantity. In the file it can have one. */
   const inFileUnit = (mutation: Mutation): Mutation[] => {
@@ -224,6 +223,7 @@ export function roomStepExportSource(
     dataStore: portable.dataStore,
     mutationView: view.hasPendingChanges() ? view : undefined,
     toSourceIds,
+    omittedPlacements,
     resources: portable.resources,
   };
 }

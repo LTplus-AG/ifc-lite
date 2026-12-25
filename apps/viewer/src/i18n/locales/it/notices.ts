@@ -33,6 +33,7 @@ export const noticesIt = {
   'notices.edit.undoNotWhole': 'Impossibile annullare questa modifica, e una parte non è stata rimessa a posto nella stanza condivisa. Ricarica la stanza per vedere ciò che vedono gli altri.',
   'notices.edit.redoNotWhole': 'Impossibile ripristinare questa modifica, e una parte non è stata rimessa a posto nella stanza condivisa. Ricarica la stanza per vedere ciò che vedono gli altri.',
   'notices.collab.editsNotShared': 'Alcune delle tue modifiche sono solo su questo dispositivo e non sono state inviate alla stanza.',
+  'notices.collab.placementNotInFile': 'Qualcun altro ha spostato o ruotato «{name}». Qui si vede, ma non è stato possibile scriverlo nel tuo file: lì l’elemento resta al vecchio posto.',
   'notices.collab.editsDropped': { one: '{count} modifica non condivisa non è stata mantenuta dopo un cambiamento nella stanza: {edits}', many: '{count} modifiche non condivise non sono state mantenute dopo un cambiamento nella stanza: {edits}', other: '{count} modifiche non condivise non sono state mantenute dopo un cambiamento nella stanza: {edits}' },
   'notices.collab.changesNotShown': 'Impossibile mostrare le ultime modifiche in questa stanza: {reason}. Si riproverà alla prossima modifica.',
   'notices.collab.modelNotShown': 'Impossibile mostrare il modello di questa stanza: {reason}. Si riproverà alla prossima modifica nella stanza.',

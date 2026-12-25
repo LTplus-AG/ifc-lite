@@ -39,6 +39,7 @@ import { toast } from '@/components/ui/toast';
 import { resolve } from '@/i18n/registry';
 import type { TranslationKey } from '@/i18n';
 import { movesInFile } from '@/lib/model-placement/move-element';
+import { snapshotFilePlacements } from '@/lib/collab/session-attempt';
 import { expandAffectedSet, type RemeshCause } from './affected-set';
 import { withAuthoredStyles } from './authored-style-wire';
 import { alignLoadFrame, applyLoadFrame, loadRtcFrame, sameAlignment, sameLoadFrame, sourceCoordinateInfo, type RenderFrameResult } from './render-frame';
@@ -321,7 +322,7 @@ async function remeshHeld(
   const epoch = disposals;
 
   try {
-    const dropMeshedMoves = movesInFile(get, modelId), sub = serializeEntitySubgraph(store, view, { targets });
+    const dropMeshedMoves = movesInFile(get, modelId), bakedPlacements = snapshotFilePlacements(store, targets), sub = serializeEntitySubgraph(store, view, { targets });
     if (sub.unreadable.length > 0) return refuse(modelId, 'unreadable');
     const walked = performance.now();
     // Awaited only while the worker or the wire is still starting, so a warm
@@ -366,7 +367,7 @@ async function remeshHeld(
     get().replaceEntityMeshes(modelId, byGlobalId, preAligned);
     for (const id of targets) {
       const meshes = byGlobalId.get(toGlobalIdFromModels(get().models, modelId, id));
-      if (meshes?.length) get().mirrorEntityGeometry(modelId, id, meshes);
+      if (meshes?.length) get().mirrorEntityGeometry(modelId, id, meshes, bakedPlacements);
     }
     for (const key of noticed) if (key.startsWith(`${modelId}:`)) noticed.delete(key);
     const producedGlobalIds = [...byGlobalId.entries()].filter(([, m]) => m.length > 0).map(([id]) => id);

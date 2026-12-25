@@ -21,6 +21,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { EphemeralIdentity } from '@/lib/collab/identity';
 import type { CollabSeedInput } from '@/lib/collab/owner-seed';
 import type { CollabSeedPhase, CollabSeedProgress } from '@/lib/collab/seed-phase';
+import type { BakedFilePlacement } from '@/lib/collab/session-attempt';
 import type { Annotation } from '@/store/slices/annotationsSlice';
 
 export type CollabSessionRuntime = typeof import('@/lib/collab/collab-session-runtime');
@@ -273,7 +274,7 @@ export interface CollabSlice {
    * baseline to identity for the new blob. No-op without a session, edit
    * rights or meshes.
    */
-  mirrorEntityGeometry: (modelId: string, entityId: number, meshes: readonly MeshData[]) => void;
+  mirrorEntityGeometry: (modelId: string, entityId: number, meshes: readonly MeshData[], bakedPlacement?: BakedFilePlacement) => void;
   // ── Annotation mirror (collab markup) — called by annotationsSlice after a
   //    local create/edit/delete. No-ops without a session or comment permission.
   mirrorAnnotationUpsert: (annotation: Annotation) => void;

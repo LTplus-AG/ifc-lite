@@ -7,6 +7,7 @@ import type { DataSlice } from './dataSlice.js';
 type Queues = Pick<DataSlice, 'pendingMeshTranslations' | 'pendingElementMoves'>;
 /** With nothing left to draw, the scene holds the lifts that are recorded. */
 type Dropped = Queues & Partial<Pick<DataSlice, 'levelOffsetsBeforePending'>>;
+type Turns = Pick<DataSlice, 'pendingMeshRotations'>;
 type Delta = [number, number, number];
 /**
  * The edit a queued translation shows: which model it is in, and the move in that model's own axes. `wait` keeps the
@@ -18,18 +19,22 @@ export interface ElementEdit { modelId: string; move: readonly [number, number, 
  * Accumulate deltas across calls: a single drag frame may bump translateEntity
  * many times before the streaming hook drains, and the renderer sees one
  * combined translation per entity. With `edit` they also count as moves of
- * that model's elements.
+ * that model's elements. A move is drawn before a turn that waits, so the point
+ * of such a turn moves too (#14949).
  */
-export function queueTranslationsPatch(state: Queues, updates: ReadonlyMap<number, Delta>, edit?: ElementEdit): Partial<Queues> {
+export function queueTranslationsPatch(state: Queues & Partial<Turns>, updates: ReadonlyMap<number, Delta>, edit?: ElementEdit): Partial<Queues & Turns> {
   const merged = new Map(state.pendingMeshTranslations ?? []);
   for (const [id, delta] of updates) merged.set(id, sum(merged.get(id), delta));
-  if (!edit) return { pendingMeshTranslations: merged };
+  const turns = new Map(state.pendingMeshRotations ?? []), turned = [...updates].filter(([id]) => turns.has(id));
+  for (const [id, delta] of turned) turns.set(id, { angle: turns.get(id)!.angle, pivot: sum(turns.get(id)!.pivot, delta) });
+  const patch = { pendingMeshTranslations: merged, ...(turned.length > 0 ? { pendingMeshRotations: turns } : {}) };
+  if (!edit) return patch;
   const moves = new Map(state.pendingElementMoves ?? []);
   for (const [id, delta] of updates) {
     const queued = moves.get(id);
     moves.set(id, { modelId: edit.modelId, delta: sum(queued?.delta, delta), inModel: sum(queued?.inModel, edit.move), wait: queued?.wait ?? edit.wait ?? {} });
   }
-  return { pendingMeshTranslations: merged, pendingElementMoves: moves };
+  return { ...patch, pendingElementMoves: moves };
 }
 
 /** Take the moves of these elements out of both queues; an Exploded lift of the same element stays. */

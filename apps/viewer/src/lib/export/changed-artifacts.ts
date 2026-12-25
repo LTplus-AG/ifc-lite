@@ -15,12 +15,12 @@ import type { GeometryResult } from '@ifc-lite/geometry';
 import type { FederatedModel } from '@/store/types';
 import type { GeorefMutationData } from '@/store/slices/mutationSlice';
 import type { ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
-import { hasScheduleChanges, scheduleRefusal, type ScheduleRefusal } from '@/sdk/adapters/schedule-refusal';
+import { scheduleRefusal, type ScheduleRefusal } from '@/sdk/adapters/schedule-refusal';
 import { pendingGeoreferencing } from '@/lib/geo/georef-in-file';
 import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
 import { sanitizeFilename, stripExtension } from './download.js';
 import { mapStepSchema, uniqueArtifactBase } from './artifact-naming.js';
-import { collectChangedModels, LEGACY_MODEL_ID, scheduleChangeCount, type ChangedModelEntry, type ChangedModelsResult, type ChangesExportState } from './model-changes.js';
+import { collectChangedModels, ifcxLeftOutSchedule, LEGACY_MODEL_ID, scheduleChangeCount, type ChangedModelEntry, type ChangedModelsResult, type ChangesExportState } from './model-changes.js';
 
 export interface ExportableModel extends ChangedModelEntry {
   /** The note on georeferencing edits that the model's file does not hold, or not all of (#14804). */
@@ -32,41 +32,6 @@ export interface ExportableModel extends ChangedModelEntry {
 }
 
 export interface ExportableModelsResult extends ChangedModelsResult { models: ExportableModel[] }
-
-/** An IFC5 model whose pending schedule changes cannot be written by Export modified IFC (#14804). */
-function ifcxLeftOutSchedule(
-  state: ChangesExportState,
-  scheduleTargetModelId: string | null,
-): { id: string; name: string; ifcDataStore: IfcDataStore; refusal: ScheduleRefusal } | null {
-  if (scheduleTargetModelId !== null || scheduleChangeCount(state) === 0) return null;
-  const resolveIfc5 = (id: string) => {
-    if (id === LEGACY_MODEL_ID) {
-      return state.ifcDataStore?.schemaVersion === 'IFC5' ? { id, name: 'model', ifcDataStore: state.ifcDataStore } : null;
-    }
-    const model = state.models.get(id);
-    return model?.schemaVersion === 'IFC5' && model.ifcDataStore ? { id, name: model.name, ifcDataStore: model.ifcDataStore } : null;
-  };
-  const src = state.scheduleSourceModelId;
-  if (src !== null) {
-    const owner = resolveIfc5(src);
-    if (!owner || !hasScheduleChanges(state.scheduleData, state.scheduleIsEdited === true, owner.ifcDataStore, state.mutationViews.get(src))) return null;
-    return { ...owner, refusal: 'notices.export.scheduleNotInIfcx' };
-  }
-  // An emptied schedule without an owner matches only the legacy single-model store (same rule as `resolveScheduleTarget`).
-  if (!state.scheduleData?.tasks.length) {
-    if (state.models.size > 0) return null;
-    const legacy = resolveIfc5(LEGACY_MODEL_ID);
-    return legacy && hasScheduleChanges(state.scheduleData, true, legacy.ifcDataStore, state.mutationViews.get(LEGACY_MODEL_ID))
-      ? { ...legacy, refusal: 'notices.export.scheduleNotInIfcx' }
-      : null;
-  }
-  const candidates = state.models.size > 0 ? Array.from(state.models.keys()) : state.ifcDataStore ? [LEGACY_MODEL_ID] : [];
-  for (const id of candidates) {
-    const owner = resolveIfc5(id);
-    if (owner) return { ...owner, refusal: 'notices.export.scheduleNotInIfcx' };
-  }
-  return null;
-}
 
 /** The changed models with what their files make of the georeferencing and schedule edits. */
 export function withGeorefNotes(changed: ChangedModelsResult, state: ChangesExportState): ExportableModelsResult {

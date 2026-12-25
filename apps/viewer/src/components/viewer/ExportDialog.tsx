@@ -39,7 +39,7 @@ import { landXmlExportExtension } from '@/lib/export/landXmlIfcImagery.js';
 import { preferredExportModelId } from './export-model-default';
 import { canExportRoomAsStep } from '@/lib/collab/room-step-export';
 import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
-import { mergedScheduleRefusal, pendingScheduleRefusal } from '@/sdk/adapters/export-schedule-splice';
+import { hasScheduleChangesForModel, mergedScheduleRefusal, pendingScheduleRefusal } from '@/sdk/adapters/export-schedule-splice';
 import { scheduleRefusalNotice, scheduleStopsIfc2x3 } from '@/sdk/adapters/schedule-refusal';
 import { canWriteIfcFromStores, listExportModels, resolveExportModel, stepSkipReason } from './export-model-selection';
 import { mergedModels, mergeSkipNotice, statedMergeSkips } from './export-merge-inputs';
@@ -251,14 +251,17 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
   // Still offered (`exportModelStep` refuses it by name, #10099); said before the click.
   const noRecordsNote = !isIfc5 && !changesOnly && exportScope === 'single' && !landXmlSource && selectedModel && stepSkipReason(selectedModel.ifcDataStore) === 'noRecords' ? t('exportDialog.stepRecords.noRecords', { model: selectedModel.name }) : '';
   // An export that a schedule in the file stops writes nothing, so nothing is said about its changes.
-  const includeScheduleRefusal = !landXmlSource && (isIfc5 ? (applyMutations || changesOnly) : (!changesOnly && applyMutations));
+  const isJsonDelta = changesOnly && !isIfc5;
+  const includeScheduleRefusal = isJsonDelta || (!landXmlSource && (isIfc5 ? (applyMutations || changesOnly) : (!changesOnly && applyMutations)));
   const scheduleSources = !includeScheduleRefusal ? []
-    : (exportScope === 'merged' ? mergedModels(models) : selectedModel ? [selectedModel] : []).map(({ id, ifcDataStore }) => ({ id, dataStore: ifcDataStore, mutationView: getMutationView(id) }));
+    : (exportScope === 'merged' && !isJsonDelta ? mergedModels(models) : selectedModel ? [selectedModel] : []).map(({ id, ifcDataStore }) => ({ id, dataStore: ifcDataStore, mutationView: getMutationView(id) }));
   const scheduleState = { scheduleData, scheduleIsEdited, scheduleSourceModelId, loadedModelCount: models.size };
-  const scheduleRefusal = schema === 'IFC2X3' && scheduleSources.some(({ dataStore, mutationView }) => dataStore && scheduleStopsIfc2x3(dataStore, mutationView)) ? null
-    : exportScope === 'merged' ? mergedScheduleRefusal(scheduleSources, schema, scheduleState)
-      : pendingScheduleRefusal(selectedModelId, schema, scheduleSources[0]?.dataStore, scheduleState, scheduleSources[0]?.mutationView);
-  const scheduleNote = scheduleRefusal ? (isIfc5 && changesOnly && modifiedCount === 0 ? t(scheduleRefusal) : scheduleRefusalNotice(scheduleRefusal)) : '';
+  const scheduleRefusal = isJsonDelta
+    ? (selectedModel && hasScheduleChangesForModel(selectedModelId, scheduleState, scheduleSources[0]?.dataStore, scheduleSources[0]?.mutationView) ? 'notices.export.scheduleNotInChangesJson' : null)
+    : schema === 'IFC2X3' && scheduleSources.some(({ dataStore, mutationView }) => dataStore && scheduleStopsIfc2x3(dataStore, mutationView)) ? null
+      : exportScope === 'merged' ? mergedScheduleRefusal(scheduleSources, schema, scheduleState)
+        : pendingScheduleRefusal(selectedModelId, schema, scheduleSources[0]?.dataStore, scheduleState, scheduleSources[0]?.mutationView);
+  const scheduleNote = scheduleRefusal ? (changesOnly && modifiedCount === 0 ? t(scheduleRefusal) : scheduleRefusalNotice(scheduleRefusal)) : '';
   const leftOutNote = [mergeSkipNote, scheduleNote].filter(Boolean).join(' ');
   const stepContainer = landXmlSource ? landXmlExportExtension(landXmlSource.document, landXmlSource.imagery)
     : exportScope === 'single' && modelAppearanceAssets.hasResources(selectedModelId) ? '.ifczip' : '.ifc';

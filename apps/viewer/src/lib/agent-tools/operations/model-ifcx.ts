@@ -15,7 +15,7 @@ import { operation, viewerOperation, emptySchema } from './contract';
 import { exportCheckpoint, exportMetadata } from './exports-common';
 import { exportGuard } from './export-native-runtime';
 import { ifcxGeorefEdits, pendingGeoreferencing } from '@/lib/geo/georef-in-file';
-import { pendingScheduleRefusal } from '@/sdk/adapters/export-schedule-splice';
+import { hasScheduleChangesForModel, pendingScheduleRefusal } from '@/sdk/adapters/export-schedule-splice';
 import { normalizeMutationModelId } from '@/sdk/adapters/mutation-view';
 import { invalidInput, unavailable } from './refusals';
 export const ifcxExportOperations = [
@@ -71,9 +71,12 @@ export const ifcxExportOperations = [
     const model = resolveExportModel(state.models, i.target_model_id, state.ifcDataStore, state.geometryResult);
     if (!model || ('gaussianSplat' in model && model.gaussianSplat)) throw invalidInput('unknown-target', 'Unknown native Export dialog model ID.');
     if (('isUnboundedStreaming' in model && model.isUnboundedStreaming) || hasUnboundedStreamingModel(state.models)) throw unavailable('Model export is unavailable in read-only unbounded streaming mode.');
-    const mutations = activeChangesJsonMutations(i.target_model_id, state.getMutationView(i.target_model_id)?.getMutations() ?? [], useViewerStore);
+    const view = state.getMutationView(i.target_model_id);
+    const mutations = activeChangesJsonMutations(i.target_model_id, view?.getMutations() ?? [], useViewerStore);
+    const scheduleRefused = hasScheduleChangesForModel(i.target_model_id, { ...state, loadedModelCount: state.models.size }, model.ifcDataStore, view)
+      ? t('notices.export.scheduleNotInChangesJson') : null;
     const file = buildChangesJson(i.target_model_id, model.name, mutations);
     current();
-    return { artifact: await c.artifacts.create({ data: file.content, filename: file.filename, mimeType: file.mime }), diagnostics_json: JSON.stringify({ mutations: mutations.length }) };
+    return { artifact: await c.artifacts.create({ data: file.content, filename: file.filename, mimeType: file.mime }), diagnostics_json: JSON.stringify({ mutations: mutations.length, schedule_refused: scheduleRefused }) };
   }),
 ];

@@ -27,7 +27,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { FederatedModel, SchemaVersion } from '@/store/types';
 import type { GeorefMutationData } from '@/store/slices/mutationSlice';
-import { hasScheduleChanges } from '@/sdk/adapters/schedule-refusal';
+import { hasScheduleChanges, type ScheduleRefusal } from '@/sdk/adapters/schedule-refusal';
 import { checkEditsGeoreferencing } from '@/store/slices/mutationRuntimeBridge.entry';
 // Import from the pure helpers module (not the slice) so this stays free of the
 // slice's runtime graph — keeps the module and its tests hermetic.
@@ -210,4 +210,59 @@ export function collectChangedModels(state: ChangesExportState): ChangedModelsRe
 /** Total pending changes across all changed models: what the user can lose. */
 export function totalChangeCount(result: ChangedModelsResult): number {
   return result.models.reduce((n, m) => n + m.changeCount, 0);
+}
+
+/** An IFC5 model whose pending schedule changes cannot be written by Export modified IFC (#14804). */
+export interface LeftOutIfcxSchedule {
+  id: string;
+  name: string;
+  ifcDataStore: IfcDataStore;
+  refusal: ScheduleRefusal;
+}
+
+/**
+ * Resolve the IFC5 model whose pending schedule changes Export modified IFC
+ * cannot write. Mirrors {@link resolveScheduleTarget}'s candidate checks so
+ * `__legacy__` is ignored while `models` is populated, and an emptied schedule
+ * without an owner only matches the legacy single-model store.
+ */
+export function ifcxLeftOutSchedule(
+  state: ChangesExportState,
+  scheduleTargetModelId: string | null,
+): LeftOutIfcxSchedule | null {
+  if (scheduleTargetModelId !== null || scheduleChangeCount(state) === 0) return null;
+  const candidates = candidateModelIds(state);
+  const resolveIfc5 = (id: string) => {
+    const m = resolveModel(state, id);
+    return m?.schemaVersion === 'IFC5' && m.ifcDataStore ? { id, name: m.name, ifcDataStore: m.ifcDataStore } : null;
+  };
+  const src = state.scheduleSourceModelId;
+  if (src !== null) {
+    if (!candidates.includes(src)) return null;
+    const owner = resolveIfc5(src);
+    if (!owner || !hasScheduleChanges(state.scheduleData, state.scheduleIsEdited === true, owner.ifcDataStore, state.mutationViews.get(src))) return null;
+    return { ...owner, refusal: 'notices.export.scheduleNotInIfcx' };
+  }
+  if (!state.scheduleData?.tasks.length) {
+    if (state.models.size > 0) return null;
+    const legacy = resolveIfc5(LEGACY_MODEL_ID);
+    return legacy && hasScheduleChanges(state.scheduleData, true, legacy.ifcDataStore, state.mutationViews.get(LEGACY_MODEL_ID))
+      ? { ...legacy, refusal: 'notices.export.scheduleNotInIfcx' }
+      : null;
+  }
+  for (const id of candidates) {
+    const owner = resolveIfc5(id);
+    if (owner) return { ...owner, refusal: 'notices.export.scheduleNotInIfcx' };
+  }
+  return null;
+}
+
+/**
+ * Whether Export modified IFC has edits to write or a left-out IFCX schedule to
+ * explain (#14804). Used by every entry point (ribbon host, Changes panel,
+ * menus, command palette, and the button itself) while numeric counts stay 0
+ * when nothing is exportable.
+ */
+export function hasChangesToReview(changed: ChangedModelsResult, state: ChangesExportState): boolean {
+  return totalChangeCount(changed) > 0 || ifcxLeftOutSchedule(state, changed.scheduleTargetModelId) !== null;
 }

@@ -23,7 +23,13 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { StepExporter } from '@/lib/export/step-export-runtime';
 import { parseIfcx } from '@ifc-lite/ifcx';
 import { useViewerStore } from '@/store';
+import { collectChangedModels, totalChangeCount } from '@/lib/export/model-changes.js';
+import { ChangesPanel } from './ChangesPanel.js';
 import { ExportChangesButton } from './ExportChangesButton.js';
+import { ExportChangesButtonHost } from './ExportChangesButtonHost.js';
+import { paletteExportAvailability } from './palette-export-availability.js';
+import { EXPORT_COMMANDS } from './toolbar/export-commands.js';
+import { useExportCommands } from './toolbar/useExportCommands.js';
 
 const NOTE = 'The IFCX file gets no georeferencing: the name of the coordinate reference system must contain one EPSG code.';
 const NOT_WRITTEN = 'Not all georeferencing edits can be written to the file.';
@@ -411,5 +417,51 @@ describe('Export modified IFC with schedule edits of an IFC5 model (#14804)', ()
     assert.deepEqual(payload.skipped, [{ name: 'A', reason: SCHEDULE_NOTE }]);
     assert.equal(payload.schedule_spliced, false);
     assert.equal(payload.schedule_refused, SCHEDULE_NOTE);
+  });
+
+  it('reaches Export modified IFC from ribbon host, Changes panel, menu hook and command palette on a fresh session with only an IFC5 schedule edit (#14804)', async () => {
+    await open('IFC5');
+    setSchedule('A');
+    assert.equal(totalChangeCount(collectChangedModels(store())), 0, 'numeric count stays 0');
+
+    // 1. Ribbon lazy host activates and opens the review with the schedule note.
+    render(<TooltipProvider><ExportChangesButtonHost surface="ribbon" /></TooltipProvider>);
+    const label = resolve('exportChangesButton.buttonLabel');
+    await waitFor(() => [...document.querySelectorAll('button')].some((node) => node.textContent?.trim().startsWith(label)), 'ribbon host did not mount ExportChangesButton');
+    const ribbonButton = button(label);
+    assert.doesNotMatch(ribbonButton.textContent ?? '', /\d/, 'no numeric badge on ribbon button');
+    click(ribbonButton);
+    assert.ok(shell().includes(SCHEDULE_NOTE), shell());
+    assert.equal(confirm().disabled, true);
+    cleanup();
+
+    // 2. Changes panel enables the Export modified IFC trigger and opens the review with the note.
+    render(<TooltipProvider><ChangesPanel /></TooltipProvider>);
+    const panelButton = button(label);
+    assert.equal(panelButton.disabled, false, 'Changes panel trigger is enabled');
+    click(panelButton);
+    assert.ok(shell().includes(SCHEDULE_NOTE), shell());
+    cleanup();
+
+    // 3. Menu command hook enables modified-ifc.
+    let menuCommands: ReturnType<typeof useExportCommands> | undefined;
+    function MenuHarness() {
+      menuCommands = useExportCommands('file_menu');
+      return null;
+    }
+    render(<MenuHarness />);
+    const modifiedIfc = menuCommands?.commands.find(({ command }) => command.id === 'modified-ifc');
+    assert.ok(modifiedIfc, 'modified-ifc command is registered');
+    assert.equal(modifiedIfc.disabled, false, 'menu entry is enabled');
+    cleanup();
+
+    // 4. Command palette availability reports available.
+    const paletteCommand = EXPORT_COMMANDS.find((command) => command.id === 'modified-ifc');
+    assert.ok(paletteCommand, 'palette command exists');
+    assert.deepEqual(paletteExportAvailability(paletteCommand), { status: 'available' });
+
+    // Guard: stale __legacy__ schedule owner is ignored while models map is populated.
+    setSchedule('__legacy__');
+    assert.equal(paletteExportAvailability(paletteCommand).status, 'disabled');
   });
 });

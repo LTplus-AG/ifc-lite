@@ -28,7 +28,7 @@ import { useReplaceableTimeout } from '@/hooks/useReplaceableTimeout';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
 import { buildExportFilename, downloadFile } from '@/lib/export/download';
-import { totalChangeCount } from '@/lib/export/model-changes';
+import { hasChangesToReview } from '@/lib/export/model-changes';
 import { buildChangedArtifacts, collectExportableModels, exportableChangeCount, withGeorefNotes, type ExportableModelsResult } from '@/lib/export/changed-artifacts';
 import { defaultBuildArtifactsDeps, leftOutNote, skipReason } from '@/lib/export/changed-model-export';
 import { reportChangesExport } from './ExportChangesWarnings';
@@ -334,7 +334,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
   }
 
   // No pending edits. Keep rendering during an export: a mid-export clear must not drop the button's state.
-  if (totalChangeCount(changed) === 0 && !changed.models.some((model) => model.scheduleLeftOut) && !isExporting) {
+  if (!hasChangesToReview(pending, useViewerStore.getState()) && !isExporting) {
     return null;
   }
 

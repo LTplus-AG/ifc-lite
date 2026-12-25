@@ -15,7 +15,7 @@ import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/m
 import type { IfcDataStore, ScheduleExtraction } from '@ifc-lite/parser';
 
 /** Text keys, so that the reason and what the person reads cannot differ. */
-export type ScheduleRefusal = 'notices.export.scheduleNotInIfc2x3' | 'notices.export.scheduleNotInIfcx' | 'notices.export.scheduleDatesFromIfc2x3' | 'notices.export.scheduleNotInMerged';
+export type ScheduleRefusal = 'notices.export.scheduleNotInIfc2x3' | 'notices.export.scheduleNotInIfcx' | 'notices.export.scheduleNotInChangesJson' | 'notices.export.scheduleDatesFromIfc2x3' | 'notices.export.scheduleNotInMerged';
 
 /** The edits of the model that the export applies: a script can have added or deleted records of the schedule. */
 export type ExportView = MutablePropertyView | null | undefined;

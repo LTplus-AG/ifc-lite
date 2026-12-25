@@ -23,6 +23,8 @@ import { ExportDialog } from './ExportDialog';
 const NOTE = /Schedule changes are not exported, because a schedule cannot be written to an IFC2X3 file\. Everything else is exported\./;
 const IFCX_REASON = resolve('notices.export.scheduleNotInIfcx');
 const IFCX_NOTE = new RegExp(`${IFCX_REASON.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} Everything else is exported\\.`);
+const JSON_REASON = resolve('notices.export.scheduleNotInChangesJson');
+const JSON_NOTE = new RegExp(`${JSON_REASON.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} Everything else is exported\\.`);
 
 const schedule: ScheduleExtraction = {
   hasSchedule: true, workSchedules: [], sequences: [], workCalendars: [],
@@ -35,7 +37,7 @@ const origin = { x: 0, y: 0, z: 0 }, point = { min: origin, max: origin };
 const noMeshes: GeometryResult = { meshes: [], totalTriangles: 0, totalVertices: 0,
   coordinateInfo: { originShift: origin, originalBounds: point, shiftedBounds: point, hasLargeCoordinates: false } };
 
-async function openWith(schemaVersion: 'IFC2X3' | 'IFC4' | 'IFC5', scheduleData: ScheduleExtraction | null, onItsOwn = false, initialChangesOnly = false): Promise<void> {
+async function openWith(schemaVersion: 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5', scheduleData: ScheduleExtraction | null, onItsOwn = false, initialChangesOnly = false): Promise<void> {
   const ifcDataStore = { ...await parseFixtureModel(), schemaVersion };
   useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('house.ifc'), ifcDataStore, schemaVersion, geometryResult: noMeshes }),
     dirtyModels: new Set(), scheduleData, scheduleIsEdited: false, scheduleSourceModelId: scheduleData ? 'house.ifc' : null });
@@ -69,6 +71,12 @@ describe('export dialog with schedule changes that cannot be written', () => {
 
   it('says nothing for IFC4 and counts them', async () => {
     await openWith('IFC4', schedule);
+    assert.doesNotMatch(shellText(), /Schedule changes are not exported/);
+    assert.match(shellText(), /been modified/);
+  });
+
+  it('says nothing for IFC4X3 as STEP and counts them (#14804)', async () => {
+    await openWith('IFC4X3', schedule);
     assert.doesNotMatch(shellText(), /Schedule changes are not exported/);
     assert.match(shellText(), /been modified/);
   });
@@ -177,5 +185,34 @@ describe('export dialog with schedule changes that cannot be written', () => {
     click(toggle);
     await advance(10);
     assert.doesNotMatch(shellText(), /Schedule changes are not exported/);
+  });
+
+  it('says before and after a changes JSON export (IFC4) that schedule changes are left out, without counting them (#14804)', async () => {
+    await openWith('IFC4', schedule, false, true);
+    assert.ok(shellText().includes(JSON_REASON), shellText());
+    assert.doesNotMatch(shellText(), /Everything else is exported/);
+    assert.doesNotMatch(shellText(), /been modified/);
+    click(exportButton());
+    await waitFor(() => shellText().includes(resolve('exportDialog.resultSuccessTitle')), 'the changes JSON export did not finish');
+    assert.equal(downloadedNames().length, 1);
+    assert.match(downloadedNames()[0], /_changes\.json$/);
+    assert.equal(shellText().split(JSON_REASON).length - 1, 2, 'shown before export and in the result warnings');
+    assert.equal(getToasts().some((item) => item.type === 'info'), true);
+    assert.equal(getToasts().some((item) => item.type === 'success'), false);
+  });
+
+  it('counts only the element edit and warns about schedule changes in a changes JSON export (IFC4) (#14804)', async () => {
+    await openWith('IFC4', schedule, false, true);
+    act(() => { useViewerStore.getState().setProperty('house.ifc', FIXTURE_WALL_A, 'Pset_Test', 'Code', 'Edited'); });
+    await advance(10);
+    assert.ok(shellText().includes(resolve('exportDialog.pendingChangesDescription', { count: 1, countDisplay: 1 })), shellText());
+    assert.match(shellText(), JSON_NOTE);
+    click(exportButton());
+    await waitFor(() => shellText().includes(resolve('exportDialog.resultSuccessTitle')), 'the changes JSON export did not finish');
+    assert.equal(downloadedNames().length, 1);
+    assert.match(downloadedNames()[0], /_changes\.json$/);
+    assert.equal(shellText().split(JSON_REASON).length - 1, 2, 'shown before export and in the result warnings');
+    assert.equal(getToasts().some((item) => item.type === 'info'), true);
+    assert.equal(getToasts().some((item) => item.type === 'success'), false);
   });
 });

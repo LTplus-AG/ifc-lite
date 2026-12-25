@@ -28,7 +28,7 @@ import { ifcxGeorefEdits, pendingGeoreferencing } from '@/lib/geo/georef-in-file
 import type { UseTranslationResult } from '@/i18n';
 import { ensureModelExportReady } from '@/services/desktop-export';
 import type { ExtensionHostService } from '@/services/extensions/host.js';
-import { pendingScheduleRefusal, reportMergedScheduleRefusal, writesScheduleChanges } from '@/sdk/adapters/export-schedule-splice';
+import { hasScheduleChangesForModel, pendingScheduleRefusal, reportMergedScheduleRefusal, writesScheduleChanges } from '@/sdk/adapters/export-schedule-splice';
 import { countGeneratedTasks, useViewerStore } from '@/store';
 import { hasRetainedSectionExport, hasRetainedShapeOnlyModel, RETAINED_EXACT_ONLY_REASON, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
@@ -259,15 +259,15 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
     const mutationView = getMutationView(selectedModelId);
 
     // ── Changes only (pre-IFC5) → JSON ───────────────────────────────
-    // Built from the mutation view alone, which is why it runs BEFORE the
-    // data-store guard: a LandXML model has no data store, and this delta
-    // never needed one (#5310 review).
+    // Runs before the data-store guard so LandXML models without a store can export (#5310).
     if (changesOnly && !isIfc5) {
-      const jsonMsg = exportChangesJson(selectedModelId, selectedModel.name,
+      const state = useViewerStore.getState(), jsonMsg = exportChangesJson(selectedModelId, selectedModel.name,
         activeChangesJsonMutations(selectedModelId, mutationView?.getMutations() || [], useViewerStore));
       exportedFormat = 'json';
-      toast.success(jsonMsg);
-      return { success: true, message: jsonMsg };
+      if (hasScheduleChangesForModel(selectedModelId, { ...state, loadedModelCount: state.models.size }, selectedModel.ifcDataStore, mutationView)) {
+        return stepExportResult(jsonMsg, [t('notices.export.scheduleNotInChangesJson')], t);
+      }
+      toast.success(jsonMsg); return { success: true, message: jsonMsg };
     }
 
     // Every remaining branch needs a parsed data store + geometry.

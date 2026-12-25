@@ -295,4 +295,20 @@ describe('schedule and georeferencing edits in exports.modelIfcx (#14804)', () =
     assert.equal(diag.georeferencingLeftOut.some((item) => item.reason === 'epsgCode'), true, JSON.stringify(diag.georeferencingLeftOut));
     assert.equal(diag.schedule_refused, null);
   });
+
+  it('exports.changesJson reports schedule_refused in diagnostics_json when a schedule edit is pending (#14804)', async () => {
+    seed([model('A', await parseStep(new TextEncoder().encode(SOURCE)), { schemaVersion: 'IFC4' })]);
+    addScheduleTask();
+    const res = await dispatchMainViewerTool(viewerHost(), 'viewer_operation_execute', {
+      operation_id: 'exports.changesJson',
+      input: { target_model_id: 'A' },
+    }, { canEdit: () => true });
+    assert.equal(res.isError, false, res.text);
+    const diag = JSON.parse((res.structured as { result: { diagnostics_json: string } }).result.diagnostics_json) as {
+      mutations: number;
+      schedule_refused: string | null;
+    };
+    assert.equal(diag.mutations, 0);
+    assert.equal(diag.schedule_refused, resolve('notices.export.scheduleNotInChangesJson'));
+  });
 });

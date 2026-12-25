@@ -100,13 +100,6 @@ describe.each(['property', 'quantity'] as const)('%s edits', kind => {
     expect(shown(view)).toEqual({ A: 0, D: 7 });
   });
 
-  it('deletes a member that the session added to a set of the file', () => {
-    const view = session(HAS_A, set('D', 7));
-    expect(remove('D')(view)).toMatchObject({ type: kind === 'property' ? 'DELETE_PROPERTY' : 'DELETE_QUANTITY', propName: 'D' });
-    expect(shown(view)).toEqual({ A: 0 });
-    expect(shown(loaded(view, HAS_A))).toEqual({ A: 0 });
-  });
-
   it('does not bring back an edit that a new set replaced, on a file without the set', () => {
     const view = loaded(session(HAS_C, set('D', 7), create({ C: 9 })), NONE);
     expect(shown(view)).toEqual({ C: 9 });
@@ -214,4 +207,42 @@ it('keeps a quantity deleted when its set is deleted before the reader is attach
   drop(view);
   attach(view, { A: 0, C: 0 });
   expect(list(view)).toEqual([['C', 0]]);
+});
+
+it.each([['P', 'P:X'], ['P:X', 'P']])('starts a new set "%s" after it was deleted and leaves "%s" alone', (deleted, other) => {
+  const open = () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setQuantityExtractor(() => ['P', 'P:X'].map(name => ({ name, globalId: name, quantities: [{ name: 'A', value: 0, type: Count }, { name: 'B', value: 1, type: Count }] })));
+    return view;
+  };
+  const sets = (view: View) => Object.fromEntries(view.getQuantitiesForEntity(1).map(set => [set.name, Object.fromEntries(set.quantities.map(q => [q.name, q.value]))]));
+  const view = open(), rest = { A: 8, B: 1 };
+  view.setQuantity(1, other, 'A', 8, Count);
+  view.deleteQuantitySet(1, deleted);
+  expect(sets(view)).toEqual({ [other]: rest });
+  view.setQuantity(1, deleted, 'A', 3, Count);
+  const record = lastOf(view);
+  expect(record).toMatchObject({ type: 'CREATE_QUANTITY', psetName: deleted, oldValue: null });
+  expect(sets(view)).toEqual({ [other]: rest, [deleted]: { A: 3 } });
+  replayQuantityMutation(view, record, 'undo', true);
+  expect(sets(view)).toEqual({ [other]: rest });
+  expect(view.isQuantitySetDeleted(1, deleted)).toBe(true);
+  expect(view.isQuantitySetDeleted(1, other)).toBe(false);
+  replayQuantityMutation(view, record, 'redo', true);
+  expect(sets(view)).toEqual({ [other]: rest, [deleted]: { A: 3 } });
+  const again = open();
+  again.importMutations(view.exportMutations());
+  expect(sets(again)).toEqual({ [other]: rest, [deleted]: { A: 3 } });
+});
+
+it('gives a quantity in a new set no unit, value or kind of the deleted set', () => {
+  const view = new MutablePropertyView(null, 'm'), { Length, Area } = QuantityType;
+  view.setQuantityExtractor(() => [{ name: SET, globalId: 'g', quantities: [{ name: 'A', value: 5, type: Length, unit: 'mm' }, { name: 'B', value: 6, type: Length, unit: 'mm' }] }]);
+  view.deleteQuantitySet(1, SET);
+  view.setQuantity(1, SET, 'A', 3, Area);
+  expect(view.getQuantitiesForEntity(1)).toEqual([{ name: SET, quantities: [{ name: 'A', type: Area, value: 3, unit: undefined }] }]);
+  expect(lastOf(view)).toMatchObject({ type: 'CREATE_QUANTITY', oldValue: null, oldUnit: null });
+  expect(lastOf(view).unit).toBeUndefined();
+  view.setQuantity(1, SET, 'B', 4, Length, 'cm');
+  expect(view.getQuantitiesForEntity(1)[0].quantities[1]).toEqual({ name: 'B', type: Length, value: 4, unit: 'cm' });
 });

@@ -225,7 +225,7 @@ export function writeQuantityOverlay(
 
   const before = quantityHistoryBefore(
     existing,
-    baseQsets,
+    setMasked ? [] : baseQsets, // A new set takes nothing from the deleted one, no unit either (#14827).
     ctx.newQsets.get(entityId)?.get(qsetName)?.quantities.find(q => q.name === quantName),
     qsetName,
     quantName,

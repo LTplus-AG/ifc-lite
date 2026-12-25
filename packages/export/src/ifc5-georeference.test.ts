@@ -155,6 +155,17 @@ describe('an IFCX file keeps the place of the model on the map (#14805)', () => 
   });
 });
 
+describe('a rotation of which only one value is stated (#14849)', () => {
+  it.each([{ xAxisAbscissa: -1 }, { xAxisAbscissa: 0.6 }, { xAxisOrdinate: 1 }])('%j is no rotation, and an edit of the other value completes it', async (axis) => {
+    const store = await load({ operation: conversion({ ...swiss, ...axis }) });
+    expect((await read(write(store).content))?.mapConversion).toMatchObject({ ...swiss, xAxisAbscissa: 1, xAxisOrdinate: 0 });
+    const other = axis.xAxisOrdinate === undefined ? { xAxisOrdinate: 0.8 } : { xAxisAbscissa: 0 };
+    const map = (await read(write(store, { georefMutations: { mapConversion: other } }).content))!.mapConversion!;
+    const stated = { xAxisAbscissa: 0, xAxisOrdinate: 0, ...axis, ...other };
+    expect(Math.atan2(map.xAxisOrdinate!, map.xAxisAbscissa!)).toBeCloseTo(Math.atan2(stated.xAxisOrdinate, stated.xAxisAbscissa), 12);
+  });
+});
+
 describe('edits are merged over the source (#14805)', () => {
   const georefMutations = { projectedCRS: { name: 'EPSG:25832' }, mapConversion: { eastings: 500000 } };
   it('writes the edited values beside the ones of the source', async () => {

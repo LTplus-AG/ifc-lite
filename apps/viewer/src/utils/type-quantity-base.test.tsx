@@ -11,7 +11,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, describe, test } from 'node:test';
 import { QuantityType } from '@ifc-lite/data';
-import { extractTypeEntityOwnQuantities, extractTypeQuantitiesOnDemand, readCurrentTypeQuantities, type IfcDataStore } from '@ifc-lite/parser';
+import { extractTypeEntityOwnQuantities, extractTypeQuantitiesOnDemand, OccurrenceQuantityReadError, readCurrentTypeQuantities, type IfcDataStore } from '@ifc-lite/parser';
 import { refreshedBaseQuantitySets } from '@ifc-lite/create';
 import { quantitySetsFor as ruleSets } from '@ifc-lite/rules';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
@@ -147,6 +147,18 @@ describe("undo of an edit of a type's own quantity (#15006)", () => {
   test('an edit of the record in the file is the value an undo gives back', async () => {
     const { store, view } = await open();
     view.setPositionalAttribute(22, 3, 31);
+    edit(35); undo();
+    assert.equal(await width(store), 'Qto_Type: Width=31 mm, NetVolume=8');
+  });
+
+  test('refuses an edit instead of recording stale file values when a sibling record is unavailable', async () => {
+    const { store, view } = await open();
+    view.setPositionalAttribute(22, 3, 31);
+    view.deleteEntity(23);
+    assert.throws(() => edit(35), OccurrenceQuantityReadError);
+    // Restoring the sibling leaves the earlier record edit (31) intact, not overridden by stale 30.
+    view.restoreFromTombstone(23);
+    assert.equal(await width(store), 'Qto_Type: Width=31 mm, NetVolume=8');
     edit(35); undo();
     assert.equal(await width(store), 'Qto_Type: Width=31 mm, NetVolume=8');
   });

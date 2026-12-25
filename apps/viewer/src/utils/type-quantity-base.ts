@@ -4,7 +4,7 @@
 
 import type { QuantitySet } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { extractQuantitiesOnDemand, extractTypeEntityOwnQuantities, getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
+import { extractQuantitiesOnDemand, extractTypeEntityOwnQuantities, getInheritanceChainAcrossSchemas, OccurrenceQuantityReadError, type IfcDataStore } from '@ifc-lite/parser';
 
 /**
  * The quantity sets a type object has in the file, its own (`HasPropertySets`)
@@ -26,9 +26,11 @@ export function typeQuantityReader(store: IfcDataStore): (id: number, view: Muta
     try {
       return extractTypeEntityOwnQuantities(store, id, view);
     } catch (error) {
-      // The current records are read strictly. The file's are not, so one bad member does not hide the rest.
-      console.warn(`[quantities] The quantity sets of type #${id} are read from the file, without edits of their records`, error);
-      return extractTypeEntityOwnQuantities(store, id);
+      // Refuse rather than fall back to the unedited file, which would hide
+      // earlier record edits and record stale values for undo.
+      throw error instanceof OccurrenceQuantityReadError
+        ? error
+        : new OccurrenceQuantityReadError(error instanceof Error ? error.message : String(error));
     }
   };
   return (id, view) => {

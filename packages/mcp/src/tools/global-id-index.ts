@@ -10,30 +10,31 @@
  * - Held in a WeakMap keyed on `IfcDataStore`, so unloading/reloading a model
  *   drops the index with the store.
  * - Validated against the store's source, entityIndex, deferredEntityIndex,
- *   entities table, counts, and (for tabular stores) `typeRevision`. Any
- *   in-place replacement or growth rebuilds the index; unversioned retypeable
- *   tabular tables are not cached (mirroring `@ifc-lite/data`'s `bucketsOf`).
- * - Mutation overlays (creates, tombstones, retypes, undo) are never baked into
- *   the index: queued creates are checked first and tombstones are filtered
- *   live on every lookup.
+ *   entities table, counts, and (for tabular stores) `typeRevision`. Replacing
+ *   those objects or changing their sizes rebuilds the index; unversioned
+ *   retypeable tabular tables are not cached (mirroring `bucketsOf`). Note:
+ *   `entityIndex.byType` is assumed not to be reordered in place at the same
+ *   size — no production code in the repository mutates `byType` after parse.
+ * - Mutation overlays (creates, tombstones, retypes, undo) are applied live on
+ *   every lookup rather than baked into the index.
+ * - Records whose full read returned `null` during index build (e.g., a
+ *   transient read failure) are remembered in `unresolved` and re-read at each
+ *   lookup with their original rank so an element is never hidden permanently.
  */
 
-import {
-  extractRootAttributesFromEntity,
-  getAttributeNames,
-  type IfcDataStore,
-} from '@ifc-lite/parser';
+import { extractRootAttributesFromEntity, type IfcDataStore } from '@ifc-lite/parser';
 import { EntityNode } from '@ifc-lite/query';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { PendingOverlay } from '@ifc-lite/sdk/headless';
 import type { LoadedModel } from '../context.js';
+import { fastExtractAttr0, getGlobalIdSlot, hasRepeatedRecordIds, type GlobalIdSlot } from './step-global-id-scan.js';
 
 const PACK_STRIDE = 0x1_0000_0000;
 const MAX_PACKED_RANK = 0x1f_ffff; // 2^21 - 1: keeps rank * 2^32 + uint32 <= Number.MAX_SAFE_INTEGER
 
 interface MultiCarrierEntry { readonly ids: number[]; readonly ranks: number[] }
 type CarrierEntry = number | MultiCarrierEntry;
-interface GlobalIdSlot { readonly known: boolean; readonly index: number }
+interface UnresolvedEntry { readonly expressId: number; readonly rank: number }
 
 const unpackId = (packed: number): number => packed >>> 0;
 const unpackRank = (packed: number): number => Math.floor(packed / PACK_STRIDE);
@@ -54,22 +55,12 @@ interface StoreSnapshot {
 
 interface StoreGlobalIdIndex extends StoreSnapshot {
   readonly isTabular: boolean;
+  readonly hasDuplicates: boolean;
   readonly byGlobalId: Map<string, CarrierEntry>;
+  readonly unresolved: readonly UnresolvedEntry[];
 }
 
 const storeIndexCache = new WeakMap<IfcDataStore, StoreGlobalIdIndex>();
-const globalIdSlotCache = new Map<string, GlobalIdSlot>();
-const utf8Decoder = new TextDecoder('utf-8');
-
-function getGlobalIdSlot(typeUpper: string): GlobalIdSlot {
-  let slot = globalIdSlotCache.get(typeUpper);
-  if (!slot) {
-    const names = getAttributeNames(typeUpper);
-    slot = { known: names.length > 0, index: names.indexOf('GlobalId') };
-    globalIdSlotCache.set(typeUpper, slot);
-  }
-  return slot;
-}
 
 function isTabularDomain(store: IfcDataStore): boolean {
   // @raw-entity-enumeration-ok mirrors effective-entities.ts tabularDomain check for index domain selection
@@ -80,98 +71,20 @@ function isTabularDomain(store: IfcDataStore): boolean {
   return tabular && Boolean(store.entities?.expressId);
 }
 
-function asciiFromBytes(buf: Uint8Array, s: number, e: number): string {
-  const len = e - s;
-  if (len === 0) return '';
-  if (len === 22) {
-    return String.fromCharCode(
-      buf[s], buf[s + 1], buf[s + 2], buf[s + 3], buf[s + 4], buf[s + 5], buf[s + 6], buf[s + 7],
-      buf[s + 8], buf[s + 9], buf[s + 10], buf[s + 11], buf[s + 12], buf[s + 13], buf[s + 14],
-      buf[s + 15], buf[s + 16], buf[s + 17], buf[s + 18], buf[s + 19], buf[s + 20], buf[s + 21],
-    );
-  }
-  return utf8Decoder.decode(buf.subarray(s, e));
-}
-
-const isSpace = (b: number): boolean => b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d;
-
-/**
- * Extract plain printable-ASCII attribute 0 from a STEP record when proven
- * identical to `EntityExtractor.extractEntity` + `extractRootAttributesFromEntity`.
- * Returns `undefined` to request the `store.getEntity` fallback on any comment,
- * escape, non-ASCII byte, non-string token, wide or malformed record.
- */
-function fastExtractAttr0(
-  buf: Uint8Array, offset: number, length: number, expectedId: number, expectedTypeUpper: string,
-): string | undefined {
-  if (length === 0 || length >= 65536) return undefined;
-  const end = offset + length;
-  let i = offset;
-  if (buf[i++] !== 0x23) return undefined;
-  let id = 0, digits = 0;
-  while (i < end && buf[i] >= 0x30 && buf[i] <= 0x39) { id = id * 10 + (buf[i++] - 0x30); digits++; }
-  if (digits === 0 || id !== expectedId || id <= 0 || id > 0xffffffff) return undefined;
-  while (i < end && isSpace(buf[i])) i++;
-  if (i >= end || buf[i++] !== 0x3d) return undefined;
-  while (i < end && isSpace(buf[i])) i++;
-  const typeLen = expectedTypeUpper.length;
-  if (i + typeLen > end) return undefined;
-  for (let k = 0; k < typeLen; k++) {
-    let b = buf[i + k];
-    if (b >= 0x61 && b <= 0x7a) b -= 32;
-    if (b !== expectedTypeUpper.charCodeAt(k)) return undefined;
-  }
-  i += typeLen;
-  while (i < end && isSpace(buf[i])) i++;
-  if (i >= end || buf[i++] !== 0x28) return undefined;
-  while (i < end && isSpace(buf[i])) i++;
-  if (i >= end || buf[i] !== 0x27) return undefined;
-  const strStart = ++i;
-  while (i < end && buf[i] !== 0x27) {
-    const b = buf[i++];
-    if (b === 0x5c || b < 0x20 || b > 0x7e) return undefined;
-  }
-  if (i >= end) return undefined;
-  const strEnd = i++;
-  if (i < end && buf[i] === 0x27) return undefined;
-  while (i < end && isSpace(buf[i])) i++;
-  if (i >= end || (buf[i] !== 0x2c && buf[i] !== 0x29)) return undefined;
-
-  let depth = 1, topCommas = 0;
-  while (i < end) {
-    const b = buf[i];
-    if (b === 0x27) {
-      for (i++; i < end; i++) {
-        if (buf[i] === 0x5c) return undefined;
-        if (buf[i] === 0x27) {
-          if (i + 1 < end && buf[i + 1] === 0x27) { i++; continue; }
-          break;
-        }
-      }
-      if (i >= end) return undefined;
-      i++;
-      continue;
-    }
-    if (b === 0x2f && i + 1 < end && buf[i + 1] === 0x2a) return undefined;
-    if (b === 0x28) depth++;
-    else if (b === 0x29) { if (--depth === 0) return asciiFromBytes(buf, strStart, strEnd); }
-    else if (b === 0x2c && depth === 1 && ++topCommas >= 255) return undefined;
-    i++;
-  }
-  return undefined;
-}
-
-function recordCarrier(map: Map<string, CarrierEntry>, globalId: string, expressId: number, rank: number): void {
+function recordCarrier(map: Map<string, CarrierEntry>, globalId: string, expressId: number, rank: number): boolean {
   const existing = map.get(globalId);
   if (existing === undefined) {
     if (rank <= MAX_PACKED_RANK) map.set(globalId, rank * PACK_STRIDE + expressId);
     else map.set(globalId, { ids: [expressId], ranks: [rank] });
-  } else if (typeof existing === 'number') {
+    return false;
+  }
+  if (typeof existing === 'number') {
     map.set(globalId, { ids: [unpackId(existing), expressId], ranks: [unpackRank(existing), rank] });
   } else {
     existing.ids.push(expressId);
     existing.ranks.push(rank);
   }
+  return true;
 }
 
 function findTableNonRootTypes(store: IfcDataStore): Set<string> | null {
@@ -192,9 +105,10 @@ function findTableNonRootTypes(store: IfcDataStore): Set<string> | null {
   return nonRootTypes;
 }
 
+/** Returns string GlobalId, or `null` when the full reader returned `null` for an existing record. */
 function readOnDemandGlobalId(
   store: IfcDataStore, residentBytes: Uint8Array | null, expressId: number, typeUpper: string, slot: GlobalIdSlot,
-): string {
+): string | null {
   if ((!slot.known || slot.index === 0) && store.source && store.source.byteLength > 0) {
     // @raw-entity-enumeration-ok point lookup of one source byte range while building the per-store GlobalId index
     const ref = store.entityIndex.byId.get(expressId) ?? store.deferredEntityIndex?.get(expressId);
@@ -205,7 +119,7 @@ function readOnDemandGlobalId(
     }
   }
   const entity = store.getEntity(expressId);
-  return entity ? extractRootAttributesFromEntity(entity).globalId : '';
+  return entity ? extractRootAttributesFromEntity(entity).globalId : null;
 }
 
 function storeSnapshot(store: IfcDataStore): StoreSnapshot {
@@ -226,10 +140,26 @@ function storeSnapshot(store: IfcDataStore): StoreSnapshot {
 
 function buildStoreGlobalIdIndex(store: IfcDataStore, isTabular: boolean): StoreGlobalIdIndex {
   const byGlobalId = new Map<string, CarrierEntry>();
+  const unresolved: UnresolvedEntry[] = [];
   const snap = storeSnapshot(store);
   const { entities, byId, byType, deferredEntityIndex: deferred } = snap;
-
   let rank = 0;
+  let hasDuplicates = false;
+
+  const indexFullRecord = (expressId: number): void => {
+    const currentRank = rank++;
+    const stored = entities.getGlobalId(expressId);
+    if (stored) {
+      if (recordCarrier(byGlobalId, stored, expressId, currentRank)) hasDuplicates = true;
+      return;
+    }
+    const entity = store.getEntity(expressId);
+    if (entity === null) unresolved.push({ expressId, rank: currentRank });
+    else {
+      const gid = extractRootAttributesFromEntity(entity).globalId;
+      if (gid && recordCarrier(byGlobalId, gid, expressId, currentRank)) hasDuplicates = true;
+    }
+  };
 
   if (isTabular) {
     const ids = entities.expressId;
@@ -238,12 +168,13 @@ function buildStoreGlobalIdIndex(store: IfcDataStore, isTabular: boolean): Store
       if (expressId === 0) continue;
       const sourceType = (byId.get(expressId) ?? deferred?.get(expressId))?.type ?? entities.getTypeName(expressId);
       if (!sourceType || sourceType === 'Unknown') continue;
-      let gid = entities.getGlobalId(expressId);
-      if (!gid) {
-        const entity = store.getEntity(expressId);
-        gid = entity ? extractRootAttributesFromEntity(entity).globalId : '';
+      indexFullRecord(expressId);
+    }
+  } else if (hasRepeatedRecordIds(byType, byId, deferred)) {
+    for (const [, ids] of byType) {
+      for (let i = 0; i < ids.length; i++) {
+        if (ids[i] !== 0) indexFullRecord(ids[i]);
       }
-      if (gid) recordCarrier(byGlobalId, gid, expressId, rank++);
     }
   } else {
     const tableNonRootTypes = findTableNonRootTypes(store);
@@ -257,19 +188,23 @@ function buildStoreGlobalIdIndex(store: IfcDataStore, isTabular: boolean): Store
       for (let i = 0; i < ids.length; i++) {
         const expressId = ids[i];
         if (expressId === 0) continue;
-        let gid = entities.getGlobalId(expressId);
-        if (!gid && !skipOnDemand) {
-          gid = readOnDemandGlobalId(store, residentBytes, expressId, type, slot);
+        const currentRank = rank++;
+        const stored = entities.getGlobalId(expressId);
+        if (stored) {
+          if (recordCarrier(byGlobalId, stored, expressId, currentRank)) hasDuplicates = true;
+        } else if (!skipOnDemand) {
+          const gid = readOnDemandGlobalId(store, residentBytes, expressId, type, slot);
+          if (gid === null) unresolved.push({ expressId, rank: currentRank });
+          else if (gid && recordCarrier(byGlobalId, gid, expressId, currentRank)) hasDuplicates = true;
         }
-        if (gid) recordCarrier(byGlobalId, gid, expressId, rank++);
       }
     }
   }
 
-  return { ...snap, isTabular, byGlobalId };
+  return { ...snap, isTabular, hasDuplicates, byGlobalId, unresolved };
 }
 
-function getStoreGlobalIdIndex(store: IfcDataStore): StoreGlobalIdIndex {
+function getStoreGlobalIdIndex(store: IfcDataStore): { index: StoreGlobalIdIndex; freshlyBuilt: boolean } {
   const isTabular = isTabularDomain(store);
   const { entities } = store;
   const cacheable = !isTabular || entities.typeRevision !== undefined || !('setTypeOverride' in entities);
@@ -285,13 +220,13 @@ function getStoreGlobalIdIndex(store: IfcDataStore): StoreGlobalIdIndex {
         && cached.entities === snap.entities && cached.entityCount === snap.entityCount
         && cached.typeRevision === snap.typeRevision && cached.isTabular === isTabular
       ) {
-        return cached;
+        return { index: cached, freshlyBuilt: false };
       }
     }
   }
   const built = buildStoreGlobalIdIndex(store, isTabular);
   if (cacheable) storeIndexCache.set(store, built);
-  return built;
+  return { index: built, freshlyBuilt: true };
 }
 
 function isLiveStoreCarrier(expressId: number, isTabular: boolean, view: MutablePropertyView | null | undefined): boolean {
@@ -311,17 +246,33 @@ export function findStoreExpressIdByGlobalId(model: LoadedModel, globalId: strin
     }
     return null;
   }
-  const index = getStoreGlobalIdIndex(model.store);
+  const { index, freshlyBuilt } = getStoreGlobalIdIndex(model.store);
+  let bestId: number | null = null;
+  let bestRank = Infinity;
   const entry = index.byGlobalId.get(globalId);
-  if (entry === undefined) return null;
-  if (typeof entry === 'number') {
-    const id = unpackId(entry);
-    return isLiveStoreCarrier(id, index.isTabular, view) ? id : null;
+  if (entry !== undefined) {
+    if (typeof entry === 'number') {
+      const id = unpackId(entry);
+      if (isLiveStoreCarrier(id, index.isTabular, view)) { bestId = id; bestRank = unpackRank(entry); }
+    } else {
+      for (let i = 0; i < entry.ids.length; i++) {
+        if (isLiveStoreCarrier(entry.ids[i], index.isTabular, view)) {
+          bestId = entry.ids[i];
+          bestRank = entry.ranks[i];
+          break;
+        }
+      }
+    }
   }
-  for (let i = 0; i < entry.ids.length; i++) {
-    if (isLiveStoreCarrier(entry.ids[i], index.isTabular, view)) return entry.ids[i];
+  if (!freshlyBuilt) {
+    for (let i = 0; i < index.unresolved.length; i++) {
+      const item = index.unresolved[i];
+      if (item.rank >= bestRank) break;
+      if (!isLiveStoreCarrier(item.expressId, index.isTabular, view)) continue;
+      if (new EntityNode(model.store, item.expressId).globalId === globalId) return item.expressId;
+    }
   }
-  return null;
+  return bestId;
 }
 
 /** Append live store carriers for `wanted` GlobalIds into `carriers`, in source order. */
@@ -337,53 +288,88 @@ export function collectStoreCarriersByGlobalIds(
     }
     return;
   }
-  const index = getStoreGlobalIdIndex(model.store);
-  const hits: Array<{ gid: string; rank: number; ids: number[] }> = [];
+  const { index, freshlyBuilt } = getStoreGlobalIdIndex(model.store);
+  const hitsByGid = new Map<string, Array<{ id: number; rank: number }>>();
   for (const gid of wanted) {
     const entry = index.byGlobalId.get(gid);
     if (entry === undefined) continue;
     if (typeof entry === 'number') {
       const id = unpackId(entry);
-      if (isLiveStoreCarrier(id, index.isTabular, view)) hits.push({ gid, rank: unpackRank(entry), ids: [id] });
+      if (isLiveStoreCarrier(id, index.isTabular, view)) hitsByGid.set(gid, [{ id, rank: unpackRank(entry) }]);
     } else {
-      let firstRank = -1;
-      const liveIds: number[] = [];
+      const list: Array<{ id: number; rank: number }> = [];
       for (let i = 0; i < entry.ids.length; i++) {
-        if (!isLiveStoreCarrier(entry.ids[i], index.isTabular, view)) continue;
-        if (firstRank < 0) firstRank = entry.ranks[i];
-        liveIds.push(entry.ids[i]);
+        if (isLiveStoreCarrier(entry.ids[i], index.isTabular, view)) list.push({ id: entry.ids[i], rank: entry.ranks[i] });
       }
-      if (liveIds.length > 0) hits.push({ gid, rank: firstRank, ids: liveIds });
+      if (list.length > 0) hitsByGid.set(gid, list);
     }
   }
-  if (hits.length > 1) hits.sort((a, b) => a.rank - b.rank);
-  for (let i = 0; i < hits.length; i++) {
-    for (let j = 0; j < hits[i].ids.length; j++) note(hits[i].gid, hits[i].ids[j]);
+  if (!freshlyBuilt && index.unresolved.length > 0) {
+    const touched = new Set<string>();
+    for (let i = 0; i < index.unresolved.length; i++) {
+      const item = index.unresolved[i];
+      if (!isLiveStoreCarrier(item.expressId, index.isTabular, view)) continue;
+      const gid = new EntityNode(model.store, item.expressId).globalId;
+      if (!gid || !wanted.has(gid)) continue;
+      let list = hitsByGid.get(gid);
+      if (!list) { list = []; hitsByGid.set(gid, list); }
+      list.push({ id: item.expressId, rank: item.rank });
+      touched.add(gid);
+    }
+    for (const gid of touched) hitsByGid.get(gid)!.sort((a, b) => a.rank - b.rank);
+  }
+  const ordered = [...hitsByGid.entries()];
+  if (ordered.length > 1) ordered.sort((a, b) => a[1][0].rank - b[1][0].rank);
+  for (let i = 0; i < ordered.length; i++) {
+    const [gid, carriers] = ordered[i];
+    for (let j = 0; j < carriers.length; j++) note(gid, carriers[j].id);
   }
 }
 
-/** Every live GlobalId in the session (queued creates and tombstones applied). */
+/** Every live GlobalId in the session (queued creates and tombstones applied), in source order. */
 export function collectEffectiveGlobalIds(model: LoadedModel, overlay: PendingOverlay | null): Set<string> {
   const view = model.backend.getMutationView();
-  const index = getStoreGlobalIdIndex(model.store);
+  const { index, freshlyBuilt } = getStoreGlobalIdIndex(model.store);
+  const retryUnresolved = !freshlyBuilt && index.unresolved.length > 0;
   const gids = new Set<string>();
   const needsFilter = Boolean(view) && (
     !view!.getTombstones
     || view!.getTombstones().size > 0
     || (index.isTabular && (overlay?.createdAll.length ?? 0) > 0)
   );
-  if (!needsFilter) {
+  if (!needsFilter && !retryUnresolved) {
     for (const gid of index.byGlobalId.keys()) gids.add(gid);
-  } else {
+  } else if (!index.hasDuplicates && !retryUnresolved) {
     for (const [gid, entry] of index.byGlobalId) {
       if (typeof entry === 'number') {
         if (isLiveStoreCarrier(unpackId(entry), index.isTabular, view)) gids.add(gid);
+      } else if (isLiveStoreCarrier(entry.ids[0], index.isTabular, view)) {
+        gids.add(gid);
+      }
+    }
+  } else {
+    const firstRankByGid = new Map<string, number>();
+    for (const [gid, entry] of index.byGlobalId) {
+      if (typeof entry === 'number') {
+        if (isLiveStoreCarrier(unpackId(entry), index.isTabular, view)) firstRankByGid.set(gid, unpackRank(entry));
       } else {
         for (let i = 0; i < entry.ids.length; i++) {
-          if (isLiveStoreCarrier(entry.ids[i], index.isTabular, view)) { gids.add(gid); break; }
+          if (isLiveStoreCarrier(entry.ids[i], index.isTabular, view)) { firstRankByGid.set(gid, entry.ranks[i]); break; }
         }
       }
     }
+    if (retryUnresolved) {
+      for (let i = 0; i < index.unresolved.length; i++) {
+        const item = index.unresolved[i];
+        if (!isLiveStoreCarrier(item.expressId, index.isTabular, view)) continue;
+        const gid = new EntityNode(model.store, item.expressId).globalId;
+        if (!gid) continue;
+        const prev = firstRankByGid.get(gid);
+        if (prev === undefined || item.rank < prev) firstRankByGid.set(gid, item.rank);
+      }
+    }
+    const ordered = [...firstRankByGid.entries()].sort((a, b) => a[1] - b[1]);
+    for (let i = 0; i < ordered.length; i++) gids.add(ordered[i][0]);
   }
   for (const entity of overlay?.created ?? []) gids.add(entity.globalId);
   return gids;

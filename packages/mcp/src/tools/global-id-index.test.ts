@@ -470,4 +470,212 @@ describe('GlobalId index regression and differential parity', () => {
       ifcx.backend.dispose();
     }
   });
+
+  it('matches main when STEP record ids repeat with another class or the same class', async () => {
+    const otherClassBody = [
+      `#1=IFCMATERIAL('m',$,$);`,
+      `#2=IFCWALL('000000000000000000000A',$,'W',$,$,$,$,$,.STANDARD.);`,
+      `#1=IFCPROPERTYSET('000000000000000000000A',$,'P',$,());`,
+    ].join('\n');
+    const sameClassBody = [
+      `#5=IFCWALL('000000000000000000000B',$,'First',$,$,$,$,$,.STANDARD.);`,
+      `#6=IFCWALL('000000000000000000000C',$,'Mid',$,$,$,$,$,.STANDARD.);`,
+      `#5=IFCWALL('000000000000000000000C',$,'Second',$,$,$,$,$,.STANDARD.);`,
+    ].join('\n');
+    const m1 = await loadIfcModelFromBytes(makeStep(otherClassBody), 'repeat-other.ifc');
+    const m2 = await loadIfcModelFromBytes(makeStep(sameClassBody), 'repeat-same.ifc');
+    try {
+      assertDifferentialParity(m1, ['000000000000000000000A', 'm', 'missing']);
+      expect(findByGlobalId(m1, '000000000000000000000A')).toBe(1);
+      expect(resolveGlobalIds(m1, ['000000000000000000000A']).get('000000000000000000000A')).toEqual([1, 2, 1]);
+      assertDifferentialParity(m2, ['000000000000000000000B', '000000000000000000000C', 'missing']);
+    } finally {
+      m1.backend.dispose();
+      m2.backend.dispose();
+    }
+  });
+
+  it('preserves model_diff GlobalId order after deleting the first carrier of a duplicate', async () => {
+    const body = [
+      `#1=IFCWALL('000000000000000000000A',$,'A1',$,$,$,$,$,.STANDARD.);`,
+      `#2=IFCWALL('000000000000000000000B',$,'B1',$,$,$,$,$,.STANDARD.);`,
+      `#3=IFCWALL('000000000000000000000A',$,'A2',$,$,$,$,$,.STANDARD.);`,
+    ].join('\n');
+    const left = await loadIfcModelFromBytes(makeStep(body), 'dup-del.ifc', 'left');
+    const empty = makeModelFromStore(createSyntheticDataStore({ schemaVersion: 'IFC4', fileSize: 0, entities: [] }), 'empty');
+    try {
+      // Warm index before deletion, then tombstone the first carrier of A (#1).
+      expect(findByGlobalId(left, '000000000000000000000A')).toBe(1);
+      left.backend.ensureEditor();
+      left.backend.getMutationView()!.deleteEntity(1);
+
+      const modelDiffTool = diffTools.find((t) => t.name === 'model_diff')!;
+      const res = await modelDiffTool.handler(
+        { a: 'left', b: 'empty', by_entity: true, by_content: false },
+        makeCtx([left, empty]),
+      );
+      const removed = (res.structuredContent as { entityDiff: { removed: string[] } }).entityDiff.removed;
+      expect(removed).toEqual([...referenceCollectGlobalIds(left)]);
+      expect(removed).toEqual(['000000000000000000000B', '000000000000000000000A']);
+    } finally {
+      left.backend.dispose();
+      empty.backend.dispose();
+    }
+  });
+
+  it('falls back to the full reader on unusual quotes so refused wide records are not accepted', async () => {
+    const body = [
+      `#1=IFCPROPERTYSET('000000000000000000000A',x'${','.repeat(257)}');`,
+      `#2=IFCPROPERTYSET('000000000000000000000B',x'a,b',$,$,());`,
+      `#3=IFCPROPERTYSET('000000000000000000000C',$,'ok',$,(#10));`,
+    ].join('\n');
+    const model = await loadIfcModelFromBytes(makeStep(body), 'unusual-quotes.ifc');
+    try {
+      const queries = ['000000000000000000000A', '000000000000000000000B', '000000000000000000000C'];
+      assertDifferentialParity(model, queries);
+      expect(findByGlobalId(model, '000000000000000000000A')).toBeNull();
+      expect(findByGlobalId(model, '000000000000000000000C')).toBe(3);
+    } finally {
+      model.backend.dispose();
+    }
+  });
+
+  it('retries records whose full read returned null once instead of hiding them forever', async () => {
+    const body = [
+      `#1=IFCPROPERTYSET(/* force full reader */ '000000000000000000000A',$,'P1',$,());`,
+      `#2=IFCWALL('000000000000000000000A',$,'W2',$,$,$,$,$,.STANDARD.);`,
+      `#3=IFCPROPERTYSET(/* force full reader */ '000000000000000000000Z',$,'P3',$,());`,
+    ].join('\n');
+    const model = await loadIfcModelFromBytes(makeStep(body), 'transient-null.ifc', 'm');
+    const empty = makeModelFromStore(createSyntheticDataStore({ schemaVersion: 'IFC4', fileSize: 0, entities: [] }), 'empty');
+    try {
+      const origGetEntity = model.store.getEntity.bind(model.store);
+      const failedOnce = new Set<number>();
+      vi.spyOn(model.store, 'getEntity').mockImplementation((id: number) => {
+        if ((id === 1 || id === 3) && !failedOnce.has(id)) {
+          failedOnce.add(id);
+          return null;
+        }
+        return origGetEntity(id);
+      });
+
+      // First lookup hits transient nulls on #1 and #3 (building the index while failing).
+      expect(findByGlobalId(model, '000000000000000000000A')).toBe(2);
+      // Next lookups (after transient nulls cleared) must see recovered #1 (before #2!) and #3.
+      expect(findByGlobalId(model, '000000000000000000000Z')).toBe(3);
+      expect(findByGlobalId(model, '000000000000000000000A')).toBe(1);
+      expect(resolveGlobalIds(model, ['000000000000000000000Z', '000000000000000000000A'])).toEqual(
+        new Map([
+          ['000000000000000000000A', [1, 2]],
+          ['000000000000000000000Z', [3]],
+        ]),
+      );
+      const modelDiffTool = diffTools.find((t) => t.name === 'model_diff')!;
+      const diffRes = await modelDiffTool.handler(
+        { a: 'm', b: 'empty', by_entity: true, by_content: false },
+        makeCtx([model, empty]),
+      );
+      expect((diffRes.structuredContent as { entityDiff: { removed: string[] } }).entityDiff.removed).toEqual([
+        '000000000000000000000A',
+        '000000000000000000000Z',
+      ]);
+    } finally {
+      model.backend.dispose();
+      empty.backend.dispose();
+    }
+  });
+
+  it('matches the reference scan over seeded generated models combining repeated ids, unusual quotes, duplicates, deletes, creates, and transient nulls', async () => {
+    const modelDiffTool = diffTools.find((t) => t.name === 'model_diff')!;
+    const empty = makeModelFromStore(createSyntheticDataStore({ schemaVersion: 'IFC4', fileSize: 0, entities: [] }), 'empty');
+    const makeRng = (seed: number) => () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const guids = [
+      '000000000000000000000A',
+      '000000000000000000000B',
+      '000000000000000000000C',
+      "O''Brien\\X2\\00FC\\X0\\",
+      '',
+    ];
+    try {
+      for (let seed = 1; seed <= 25; seed++) {
+        const next = makeRng(seed * 9973);
+        const lines: string[] = [];
+        const usedIds: number[] = [];
+        const count = 8 + Math.floor(next() * 10);
+        for (let i = 0; i < count; i++) {
+          const reuseId = usedIds.length > 0 && next() < 0.25;
+          const id = reuseId ? usedIds[Math.floor(next() * usedIds.length)] : i + 1;
+          usedIds.push(id);
+          const g = guids[Math.floor(next() * guids.length)];
+          const shape = next();
+          if (shape < 0.16) {
+            lines.push(`#${id}=IFCMATERIAL('${g || 'mat'}',$,$);`);
+          } else if (shape < 0.36) {
+            lines.push(`#${id}=IFCWALL(${g === '' ? '$' : `'${g}'`},$,'W${i}',$,$,$,$,$,.STANDARD.);`);
+          } else if (shape < 0.54) {
+            lines.push(`#${id}=IFCPROPERTYSET('${g}',$,'P${i}',$,());`);
+          } else if (shape < 0.68) {
+            lines.push(`#${id}=IFCPROPERTYSET(/* c */ '${g}',$,'C${i}',$,());`);
+          } else if (shape < 0.8) {
+            lines.push(`#${id}=IFCPROPERTYSET('${g}',x'${','.repeat(next() < 0.5 ? 3 : 257)}');`);
+          } else if (shape < 0.9) {
+            lines.push(`#${id}=IFCVENDORWIDGET('${g}',$,'V${i}');`);
+          } else {
+            lines.push(`#${id}=IFCCARTESIANPOINT((${i}.,0.,0.));`);
+          }
+        }
+        const model = await loadIfcModelFromBytes(makeStep(lines.join('\n')), `gen-${seed}.ifc`, `g${seed}`);
+        try {
+          const queries = [...guids, "O'Brienü", 'mat', 'missing'];
+          const origGetEntity = model.store.getEntity.bind(model.store);
+          const transientId = usedIds[Math.floor(next() * usedIds.length)];
+          let failedOnce = false;
+          if (seed % 3 === 0) {
+            vi.spyOn(model.store, 'getEntity').mockImplementation((id: number) => {
+              if (id === transientId && !failedOnce) {
+                failedOnce = true;
+                return null;
+              }
+              return origGetEntity(id);
+            });
+            // Warm while transient null is active, then verify recovered parity below.
+            findByGlobalId(model, queries[0]);
+          }
+          assertDifferentialParity(model, queries);
+
+          model.backend.ensureEditor();
+          const view = model.backend.getMutationView()!;
+          for (let step = 0; step < 3; step++) {
+            const op = next();
+            if (op < 0.45) {
+              view.deleteEntity(usedIds[Math.floor(next() * usedIds.length)]);
+            } else if (op < 0.75) {
+              model.backend.store.addEntity(model.id, {
+                type: 'IfcWall',
+                attributes: [`'${guids[Math.floor(next() * 3)]}'`, null, `'Created${step}'`],
+              });
+            } else {
+              view.setEntityType(usedIds[Math.floor(next() * usedIds.length)], 'IfcSlab');
+            }
+            assertDifferentialParity(model, queries);
+            const diffRes = await modelDiffTool.handler(
+              { a: model.id, b: 'empty', by_entity: true, by_content: false },
+              makeCtx([model, empty]),
+            );
+            const removed = (diffRes.structuredContent as { entityDiff: { removed: string[] } }).entityDiff.removed;
+            expect(removed).toEqual([...referenceCollectGlobalIds(model)]);
+          }
+        } finally {
+          model.backend.dispose();
+        }
+      }
+    } finally {
+      empty.backend.dispose();
+    }
+  }, 30_000);
 });

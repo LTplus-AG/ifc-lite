@@ -25,7 +25,7 @@ import { withCutGeometry } from '@/lib/geometry-backing/cut-readback';
 import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import { releasedGeometryMetadataVersion } from '@/lib/geometry-backing/released-geometry-metadata';
 import { keepsFlatMeshesStored, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
-import { storedSceneRead, storedSceneReadRevision, subscribeStoredSceneRead } from '@/lib/geometry-backing/stored-scene-read';
+import { storedSceneReadFor, storedSceneReadRevision, subscribeStoredSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { resolvePlanCutMeshes, verifyPlanCutStored } from './plan-cut-stored';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
@@ -244,7 +244,7 @@ export function usePlanCutDrawing(request: PlanCutRequest | null): PlanCutResult
           await gen.initialize();
           if (cancelled) return;
           const config = createSectionConfig('y', req.cutY, SECTION_DEPTHS);
-          const resolved = await resolvePlanCutMeshes(req.modelId, req.meshes);
+          const resolved = await resolvePlanCutMeshes(req.modelId, req.meshes, controller.signal);
           if (cancelled || controller.signal.aborted) return;
           if (req.meshLimit !== undefined && resolved.meshes.length > req.meshLimit) {
             setResult({ ...EMPTY_KEYED, simplified: true, key: req.key, scope: req.scope });
@@ -356,7 +356,7 @@ export function usePlanCut(modelId: string | null, storeyId: number | null, plan
   const placements = useViewerStore((s) => s.modelPlacement);
   const sceneReadRev = useSyncExternalStore(subscribeStoredSceneRead, storedSceneReadRevision);
   const offset = plane?.spec.kind === 'storey' ? plane.spec.offset : 0;
-  const waitingSceneRead = Boolean(modelId && storeyId !== null && plane && !geometry?.meshes && storedSceneRead());
+  const waitingSceneRead = Boolean(modelId && storeyId !== null && plane && !geometry?.meshes && storedSceneReadFor(modelId));
 
   const request = useMemo<PlanCutRequest | null>(() => {
     if (!modelId || storeyId === null || !plane || !geometry?.meshes) return null;

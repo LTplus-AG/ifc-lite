@@ -167,6 +167,8 @@ export interface ZoneGeometryDeps {
   batch?: ZoneSplitBatchFn;
   /** Reported per element as the batch advances. */
   onProgress?: ZoneSplitProgress;
+  /** Optional cancellation signal checked while waiting on stored-scene reads. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -199,7 +201,7 @@ export async function exportZoneGeometry(
   exportInFlight = true;
   try {
     return await recordZoneGeometryExport(`${zoneSet.name} — ${zone.name}`, (progress) =>
-      runExport(zoneSet, zone, zoneIndex, { customPieces, meshPieces, emit, batch, onProgress: (done, total) => {
+      runExport(zoneSet, zone, zoneIndex, { customPieces, meshPieces, emit, batch, signal: deps.signal, onProgress: (done, total) => {
         progress(done, total);
         deps.onProgress?.(done, total);
       } }));
@@ -216,22 +218,23 @@ interface ResolvedDeps {
   emit: (bytes: Uint8Array, filename: string) => void;
   batch: ZoneSplitBatchFn;
   onProgress?: ZoneSplitProgress;
+  signal?: AbortSignal;
 }
 
 async function runExport(
   zoneSet: ZoneSet,
   zone: Zone,
   zoneIndex: number,
-  { customPieces, meshPieces, emit, batch, onProgress }: ResolvedDeps,
+  { customPieces, meshPieces, emit, batch, onProgress, signal }: ResolvedDeps,
 ): Promise<ZoneGeometryExportResult> {
-  if (!customPieces) await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
+  if (!customPieces) await awaitZoneSceneReady(recomputeZoneAssignmentsNow, signal);
   const t0 = performance.now();
   const state = useViewerStore.getState();
   const touchedIds: number[] = [];
   for (const [globalId, record] of state.zoneAssignments) {
     if (record[zoneSet.id]?.touchedZoneIds.includes(zone.id)) touchedIds.push(globalId);
   }
-  const stored = customPieces ? null : await readZoneStoredPieces(touchedIds);
+  const stored = customPieces ? null : await readZoneStoredPieces(touchedIds, signal);
   const resolvePieces = customPieces ? meshPieces : (globalId: number) => resolveZoneMeshPieces(globalId, stored);
   const proved = gatherProvedVolumes();
   const meshes: MeshData[] = [];

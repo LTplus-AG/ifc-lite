@@ -197,11 +197,14 @@ export function computeZoneApportionmentNow(
 }
 
 /** Read any OPFS-stored flat meshes first, then apportion every straddler of `zoneSet`. */
-export async function computeZoneApportionmentAsync(zoneSet: ZoneSet): Promise<ZoneApportionmentEntry> {
-  await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
+export async function computeZoneApportionmentAsync(
+  zoneSet: ZoneSet,
+  signal?: AbortSignal,
+): Promise<ZoneApportionmentEntry> {
+  await awaitZoneSceneReady(recomputeZoneAssignmentsNow, signal);
   const snapshot = captureZoneInputsSnapshot(zoneSet);
   const ids = straddlerIdsFor(zoneSet.id);
-  const loaded = await readZoneStoredPieces(ids);
+  const loaded = await readZoneStoredPieces(ids, signal);
   const liveSet = assertZoneInputsCurrent(zoneSet, snapshot);
   return computeZoneApportionmentNow(liveSet, loaded);
 }

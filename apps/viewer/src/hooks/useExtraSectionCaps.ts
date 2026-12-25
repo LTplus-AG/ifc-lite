@@ -85,13 +85,19 @@ export function useExtraSectionCaps(
     if (geometryHeld) return cancel;
     if (wanted.length === 0 || !geometryResult || stale.length === 0) return cancel;
 
-    void queue.request(async (isCurrent) => {
+    void queue.request(async (isCurrent, signal) => {
       const { Drawing2DGenerator } = await loadDrawing2DHeavy();
       if (!isCurrent()) return;
       const generator = new Drawing2DGenerator();
       await generator.initialize();
       if (!isCurrent()) return;
-      const storedMeshes = await readDrawingStoredMeshes(geometryResult.meshes, isCurrent);
+      let storedMeshes: Awaited<ReturnType<typeof readDrawingStoredMeshes>>;
+      try {
+        storedMeshes = await readDrawingStoredMeshes(geometryResult.meshes, isCurrent, signal);
+      } catch (error) {
+        if (!isCurrent()) return;
+        throw error;
+      }
       if (!isCurrent()) return;
       const sourceMeshes = storedMeshes ? storedMeshes.meshes : geometryResult.meshes;
       const meshes = visibleCutMeshes(sourceMeshes, {

@@ -82,6 +82,19 @@ export class Composer {
     return this.shown.every((layer) => this.can.shows(layer, mode));
   }
 
+  /**
+   * Whether a level that has its place in the picture at p is left out of it, because it can never be drawn in this
+   * mode. Only looks: nothing is put in the line for it.
+   */
+  lacks(p: number, mode: Mode): boolean {
+    const base = Math.floor(p);
+    const [outer, inner] = [this.streamer.layer(base), this.streamer.layer(base + 1)];
+    const [outerFails, innerFails] = [outer, inner].map((layer) => layer !== null && this.can.fails(layer, mode));
+    if (!outerFails && !innerFails) return false;
+    const { parentWeight, childWeight } = this.pair(outer, inner, wrap(base + 1) === 0, p - base);
+    return (outerFails && parentWeight > 0) || (innerFails && childWeight > 0);
+  }
+
   pose(k: number, view: View): Pose {
     const pose = poseIn(k, view.p, view.aspect);
     pose.azimuth += view.orbit.azimuth;

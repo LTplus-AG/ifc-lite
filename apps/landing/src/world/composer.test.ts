@@ -56,6 +56,17 @@ test('until two levels can be joined, the nearer one is in the picture', () => {
   }
 });
 
+test('a level is missing from the picture only where it would be seen, and looking for it asks for no shaders', () => {
+  const [one, two] = [layerWith({}), layerWith({})];
+  const streamer = { layer: (k: number) => ({ 5: one, 6: two })[k] ?? null };
+  const lacks = (failed: LevelScene, p: number): boolean => new Composer(streamer, { get: () => null, view: () => null }, {
+    shows: () => { throw new Error('this puts shaders in the line'); }, fails: (layer, mode) => layer === failed && mode === 'mesh', canJoin: true,
+  }).lacks(p, 'mesh');
+  // The next level is loaded long before it opens over this one, and what is left of this one goes before the next stop.
+  assert.deepEqual([4.5, 5, 5.2, 5.4, 5.8, 6, 6.5].map((p) => lacks(two, p)), [false, false, false, true, true, true, true]);
+  assert.deepEqual([4.2, 4.5, 5, 5.5, 5.95, 6, 6.5].map((p) => lacks(one, p)), [true, true, true, true, false, false, false]);
+});
+
 /** Whether p counts as a picture when only these stills and levels are there. */
 const pictured = (p: number, stills: number[], levels: number[] = []): boolean => {
   const streamer = { layer: (k: number) => (levels.includes(k) ? layerWith({}) : null) };

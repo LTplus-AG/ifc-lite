@@ -40,7 +40,7 @@ export const driver = {
 };
 
 /** Gives the test card a driver: a shader is ready a while after it was handed over, or never. Drawing with one before is written down. */
-export function slow(renderer: WebGLRenderer, never: (name: string) => boolean = () => false) {
+export function slow(renderer: WebGLRenderer, never: (name: string, attributes: readonly string[]) => boolean = () => false) {
   const ready = new Map<string, number>();
   const books = new Map<Material, Map<string, object>>();
   const [early, drawn, handed]: [string[], Set<string>, string[]] = [[], new Set(), []];
@@ -68,7 +68,7 @@ export function slow(renderer: WebGLRenderer, never: (name: string) => boolean =
         // Most drivers build one at a time, however many they are handed.
         busy = (driver.sideBySide ? driver.now : Math.max(busy, driver.now)) + driver.takes;
         together.push([...ready.values()].filter((at) => at > driver.now).length + 1);
-        ready.set(key, never(nameOf(material)) ? Infinity : busy);
+        ready.set(key, never(nameOf(material), Object.keys(mesh.geometry.attributes)) ? Infinity : busy);
         const programs = books.get(material) ?? new Map<string, object>();
         books.set(material, programs.set(key, { isReady: () => driver.now >= (ready.get(key) ?? Infinity) }));
       }, 'traverse');

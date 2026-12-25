@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import JSZip from 'jszip';
 import { readBCF } from './reader.js';
+import { indexTopicViewpointPaths } from './reader-archive-root.js';
 import { writeBCF } from './writer.js';
 import type { BCFProject, BCFTopic } from './types.js';
 
@@ -166,5 +167,32 @@ describe('readBCF on archives with many topics', () => {
     const project = await readBCF(bytes);
 
     expect(project.topics.get(guid)?.viewpoints.map(v => v.guid)).toEqual([makeUuid(2)]);
+  });
+
+  it('cuts a viewpoint path once per folder length, not once per segment', () => {
+    const zip = new JSZip();
+    const inside = 't1/a.bcfv';
+    zip.file(inside, '');
+    zip.file(`${'x/'.repeat(12_000)}v.bcfv`, '', { createFolders: false });
+    let cut = 0;
+    const slice = String.prototype.slice;
+    const substring = String.prototype.substring;
+    vi.spyOn(String.prototype, 'slice').mockImplementation(function (this: string, from, to) {
+      const part = slice.call(this, from, to);
+      cut += part.length;
+      return part;
+    });
+    vi.spyOn(String.prototype, 'substring').mockImplementation(function (this: string, from, to) {
+      const part = substring.call(this, from, to);
+      cut += part.length;
+      return part;
+    });
+
+    const paths = indexTopicViewpointPaths(zip, ['t1', 't2']);
+    vi.restoreAllMocks();
+
+    expect([...paths]).toEqual([['t1', [inside]], ['t2', []]]);
+    // JSZip cuts each path once itself. A cut per segment adds up to 144 million characters.
+    expect(cut).toBeLessThan(100_000);
   });
 });

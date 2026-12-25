@@ -8,6 +8,7 @@
 
 import type { ComponentAttributes, ComponentKey, MergeConflict, MergeOp } from './types.js';
 import { componentEntries, snapshotOf, type EntityState, type StackState } from './component-state.js';
+import { cloneComponentMap } from './layer-equality.js';
 
 function componentsOf(entity: EntityState | undefined): Map<ComponentKey, ComponentAttributes> {
   return entity ? componentEntries(entity) : new Map();
@@ -58,19 +59,47 @@ export function escalateShadowedConflicts(
     }
     return parents;
   };
+  const rootCaches = new Map<StackState, Map<string, string | null>>();
   const rootIn = (state: StackState, path: string): string | undefined => {
     // Nearest ancestor (via the state's children graph) whose death is
-    // explicit on its own path.
+    // explicit on its own path. Memoized per state so deep trees stay O(N)
+    // instead of O(depth^2); `parents` is functional (out-degree <= 1) and no
+    // node pushed onto `trail` is `explicitDeleted`, so cycle resolution to
+    // `null` is exact for every node in `trail`.
+    let cache = rootCaches.get(state);
+    if (!cache) {
+      cache = new Map();
+      rootCaches.set(state, cache);
+    }
+    const cached = cache.get(path);
+    if (cached !== undefined) return cached ?? undefined;
+
     const parents = parentsOf(state);
-    const seen = new Set<string>([path]);
+    const trail: string[] = [path];
+    const inTrail = new Set<string>([path]);
     let current = parents.get(path);
-    while (current !== undefined && !seen.has(current)) {
+    let resolved: string | null = null;
+    while (current !== undefined) {
+      if (inTrail.has(current)) {
+        resolved = null;
+        break;
+      }
       const entity = state.get(current);
-      if (entity?.explicitDeleted) return current;
-      seen.add(current);
+      if (entity?.explicitDeleted) {
+        resolved = current;
+        break;
+      }
+      const hit = cache.get(current);
+      if (hit !== undefined) {
+        resolved = hit;
+        break;
+      }
+      trail.push(current);
+      inTrail.add(current);
       current = parents.get(current);
     }
-    return undefined;
+    for (const node of trail) cache.set(node, resolved);
+    return resolved ?? undefined;
   };
 
   const keptConflicts: MergeConflict[] = [];
@@ -129,9 +158,9 @@ export function escalateShadowedConflicts(
     const added: MergeConflict = {
       kind: 'modify-vs-delete',
       path: root,
-      ours: snapshotOf(Object.fromEntries(componentsOf(oEntity).entries())),
+      ours: snapshotOf(cloneComponentMap(componentsOf(oEntity))),
       ...(aEntity && !aEntity.deleted
-        ? { base: snapshotOf(Object.fromEntries(componentsOf(aEntity).entries())) }
+        ? { base: snapshotOf(cloneComponentMap(componentsOf(aEntity))) }
         : {}),
       subtree: subtree.sort(),
     };
@@ -150,10 +179,10 @@ export function escalateShadowedConflicts(
     const added: MergeConflict = {
       kind: 'delete-vs-modify',
       path: root,
-      theirs: snapshotOf(Object.fromEntries(componentsOf(tEntity).entries())),
-      ours: snapshotOf(Object.fromEntries(componentsOf(oEntity).entries())),
+      theirs: snapshotOf(cloneComponentMap(componentsOf(tEntity))),
+      ours: snapshotOf(cloneComponentMap(componentsOf(oEntity))),
       ...(aEntity && !aEntity.deleted
-        ? { base: snapshotOf(Object.fromEntries(componentsOf(aEntity).entries())) }
+        ? { base: snapshotOf(cloneComponentMap(componentsOf(aEntity))) }
         : {}),
       subtree: subtree.sort(),
     };

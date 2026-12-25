@@ -13,7 +13,7 @@
 import { initDiff } from '@ifc-lite/diff';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { IfcxFile, IfcxNode } from '@ifc-lite/ifcx';
-import { IFCLITE_ATTR } from '@ifc-lite/ifcx';
+import { IFCLITE_ATTR, computeLayerId, createProvenanceManifest, setProvenance } from '@ifc-lite/ifcx';
 import { planFromStates, planThreeWayMerge } from './three-way.js';
 import { planRebase } from './rebase.js';
 import { diffLayerStacks, diffStackStates } from './state-diff.js';
@@ -38,6 +38,40 @@ function layer(data: IfcxNode[], id: string): IfcxFile {
     schemas: {},
     data,
   };
+}
+
+/** Build a layer with a real content-addressed blake3 id via `computeLayerId`. */
+function contentAddressedLayer(data: IfcxNode[]): IfcxFile {
+  const bare = layer(data, '');
+  const id = computeLayerId(bare);
+  return { ...bare, header: { ...bare.header, id } };
+}
+
+/** Build the full reference revert layer (ops + file + layerId) using extractStackState. */
+function referenceRevertLayer(base: readonly IfcxFile[], target: IfcxFile) {
+  const ops = buildInverseOps(extractStackState(base), extractStackState([...base, target]));
+  const manifest = createProvenanceManifest({
+    author: AUTHOR,
+    intent: `Revert layer ${target.header.id}`,
+    base: null,
+    created: '2026-06-10T00:00:00Z',
+    parents: [],
+  });
+  const bare: IfcxFile = {
+    header: {
+      id: '',
+      ifcxVersion: target.header.ifcxVersion,
+      dataVersion: target.header.dataVersion,
+      author: manifest.author.principal,
+      timestamp: manifest.created,
+    },
+    imports: [],
+    schemas: {},
+    data: opsToNodes(ops),
+  };
+  const withManifest = setProvenance(bare, manifest);
+  const layerId = computeLayerId(withManifest);
+  return { file: { ...withManifest, header: { ...withManifest.header, id: layerId } }, layerId, ops };
 }
 
 function lcg(seed: number) {
@@ -273,12 +307,12 @@ describe('fast path ≡ reference (differential fuzz)', () => {
         diffStackStates(extractStackState(ours), extractStackState(theirs))
       );
 
-      // 5) buildRevertLayer (exact ops order + layerId)
+      // 5) buildRevertLayer (exact ops, file, and content-addressed layerId)
       const layerToRevert = oursSuffix[oursSuffix.length - 1];
       const revBase = [...ancestor, ...oursSuffix.slice(0, -1)];
       const fastRev = buildRevertLayer({ base: revBase, layer: layerToRevert, author: AUTHOR, created: '2026-06-10T00:00:00Z' });
-      const refRevOps = buildInverseOps(extractStackState(revBase), extractStackState([...revBase, layerToRevert]));
-      expect(fastRev.ops, `revert seed ${seed}`).toEqual(refRevOps);
+      const refRev = referenceRevertLayer(revBase, layerToRevert);
+      expect(fastRev, `revert full result seed ${seed}`).toEqual(refRev);
     }
   });
 
@@ -412,14 +446,11 @@ describe('fast path ≡ reference (differential fuzz)', () => {
 
   it('blake3-id prefix equality enables the fast path across separately loaded documents (including with tombstones)', () => {
     const mk = () =>
-      layer(
-        [
-          { path: 'w', attributes: { [CLASS]: { code: 'IfcWall', uri: 'u' }, [FIRE]: 'REI60' } },
-          { path: 'dead', attributes: { [IFCLITE_ATTR.DELETED]: true } },
-        ],
-        'blake3:abc123'
-      );
-    const edit = layer([{ path: 'w', attributes: { [FIRE]: 'REI90' } }], 'delta');
+      contentAddressedLayer([
+        { path: 'w', attributes: { [CLASS]: { code: 'IfcWall', uri: 'u' }, [FIRE]: 'REI60' } },
+        { path: 'dead', attributes: { [IFCLITE_ATTR.DELETED]: true } },
+      ]);
+    const edit = contentAddressedLayer([{ path: 'w', attributes: { [FIRE]: 'REI90' } }]);
     const fast = planThreeWayMerge({ ancestor: [mk()], ours: [mk()], theirs: [mk(), edit] });
     const reference = referencePlan([mk()], [mk()], [mk(), edit]);
     expect(fast).toEqual(reference);
@@ -427,5 +458,250 @@ describe('fast path ≡ reference (differential fuzz)', () => {
     expect(diffLayerStacks([mk()], [mk(), edit])).toEqual(
       diffStackStates(extractStackState([mk()]), extractStackState([mk(), edit]))
     );
+  });
+
+  it('equal computeLayerId with different node order, NFC path variants, or derived tombstones does not treat layers as identical', () => {
+    // 1) Reordered nodes (same computeLayerId, different parent insertion order)
+    const pAnc = contentAddressedLayer([
+      { path: 'A', children: { C: 'c' } },
+      { path: 'B', children: { C: 'c' } },
+      { path: 'c', attributes: { [FIRE]: '0' } },
+    ]);
+    const pTheirsReordered = contentAddressedLayer([
+      { path: 'B', children: { C: 'c' } },
+      { path: 'A', children: { C: 'c' } },
+      { path: 'c', attributes: { [FIRE]: '0' } },
+    ]);
+    expect(pAnc.header.id).toBe(pTheirsReordered.header.id);
+    const oursEdit = contentAddressedLayer([{ path: 'c', attributes: { [FIRE]: '1' } }]);
+    const theirsDel = contentAddressedLayer([
+      { path: 'A', attributes: { [IFCLITE_ATTR.DELETED]: true } },
+      { path: 'B', attributes: { [IFCLITE_ATTR.DELETED]: true } },
+    ]);
+    const reorderedPlan = planThreeWayMerge({
+      ancestor: [pAnc],
+      ours: [pAnc, oursEdit],
+      theirs: [pTheirsReordered, theirsDel],
+    });
+    expect(reorderedPlan).toEqual(referencePlan([pAnc], [pAnc, oursEdit], [pTheirsReordered, theirsDel]));
+
+    // 2) NFC-equivalent paths (same computeLayerId, distinct raw UTF-16 keys)
+    const nfc = contentAddressedLayer([{ path: '\u00e9', attributes: { [FIRE]: 'REI60' } }]);
+    const nfd = contentAddressedLayer([{ path: 'e\u0301', attributes: { [FIRE]: 'REI60' } }]);
+    expect(nfc.header.id).toBe(nfd.header.id);
+    expect(diffLayerStacks([nfc], [nfd])).toEqual(
+      diffStackStates(extractStackState([nfc]), extractStackState([nfd]))
+    );
+    expect(diffLayerStacks([nfc], [nfd])).toEqual({
+      added: ['e\u0301'],
+      deleted: ['\u00e9'],
+      modified: [],
+    });
+
+    // 3) Derived node carrying a tombstone (computeLayerId strips derived nodes)
+    const baseWall = contentAddressedLayer([{ path: 'w', attributes: { [FIRE]: 'REI60' } }]);
+    const withDerivedDel = contentAddressedLayer([
+      { path: 'w', attributes: { [FIRE]: 'REI60' } },
+      { path: 'w', attributes: { [IFCLITE_ATTR.DERIVED]: true, [IFCLITE_ATTR.DELETED]: true } },
+    ]);
+    expect(baseWall.header.id).toBe(withDerivedDel.header.id);
+    expect(
+      planThreeWayMerge({ ancestor: [baseWall], ours: [baseWall], theirs: [withDerivedDel] })
+    ).toEqual(referencePlan([baseWall], [baseWall], [withDerivedDel]));
+    expect(diffLayerStacks([baseWall], [withDerivedDel])).toEqual(
+      diffStackStates(extractStackState([baseWall]), extractStackState([withDerivedDel]))
+    );
+  });
+
+  it('handles attributes: null, children: null, __proto__ paths, unrelated stacks, deep-tree shadow escalation, conflict non-aliasing, and invalid values', () => {
+    // 1) null attributes / children in prefix (with and without deletes)
+    const nullishBase = layer(
+      [
+        JSON.parse('{"path":"a","attributes":null,"children":null}') as IfcxNode,
+        { path: 'b', attributes: { [FIRE]: 'REI60' } },
+      ],
+      'nullish'
+    );
+    const bEdit = layer([{ path: 'b', attributes: { [FIRE]: 'REI90' } }], 'b-edit');
+    const bDel = layer([{ path: 'b', attributes: { [IFCLITE_ATTR.DELETED]: true } }], 'b-del');
+    expect(planThreeWayMerge({ ancestor: [nullishBase], ours: [nullishBase], theirs: [nullishBase, bEdit] })).toEqual(
+      referencePlan([nullishBase], [nullishBase], [nullishBase, bEdit])
+    );
+    expect(planThreeWayMerge({ ancestor: [nullishBase], ours: [nullishBase], theirs: [nullishBase, bDel] })).toEqual(
+      referencePlan([nullishBase], [nullishBase], [nullishBase, bDel])
+    );
+
+    // 2) __proto__ as entity path and child target
+    const protoBase = contentAddressedLayer([
+      { path: 'parent', children: { P: '__proto__' } },
+      { path: '__proto__', attributes: { [FIRE]: 'REI60' } },
+    ]);
+    const protoOurs = contentAddressedLayer([{ path: '__proto__', attributes: { [FIRE]: 'REI90' } }]);
+    const protoTheirs = contentAddressedLayer([{ path: 'parent', attributes: { [IFCLITE_ATTR.DELETED]: true } }]);
+    expect(
+      planThreeWayMerge({ ancestor: [protoBase], ours: [protoBase, protoOurs], theirs: [protoBase, protoTheirs] })
+    ).toEqual(referencePlan([protoBase], [protoBase, protoOurs], [protoBase, protoTheirs]));
+    expect(
+      buildRevertLayer({ base: [protoBase], layer: protoTheirs, author: AUTHOR, created: '2026-06-10T00:00:00Z' })
+    ).toEqual(referenceRevertLayer([protoBase], protoTheirs));
+
+    // 3) Unrelated stacks (no common prefix -> fallback to full extraction)
+    const uA = contentAddressedLayer([{ path: 'x', attributes: { [FIRE]: 'A' } }]);
+    const uO = contentAddressedLayer([{ path: 'x', attributes: { [FIRE]: 'O' } }]);
+    const uT = contentAddressedLayer([{ path: 'x', attributes: { [FIRE]: 'T' } }]);
+    expect(planThreeWayMerge({ ancestor: [uA], ours: [uO], theirs: [uT] })).toEqual(
+      referencePlan([uA], [uO], [uT])
+    );
+    expect(diffLayerStacks([uA], [uO])).toEqual(diffStackStates(extractStackState([uA]), extractStackState([uO])));
+
+    // 4) Deep tree (400 descendants) + cycle in shadow escalation matches full extraction
+    const depth = 400;
+    const chainNodes: IfcxNode[] = [];
+    const chainEdits: IfcxNode[] = [];
+    for (let i = 0; i <= depth; i++) {
+      chainNodes.push({
+        path: `d-${i}`,
+        attributes: { [FIRE]: 'REI60' },
+        ...(i < depth ? { children: { Next: `d-${i + 1}` } } : {}),
+      });
+      if (i > 0) chainEdits.push({ path: `d-${i}`, attributes: { [FIRE]: `O-${i}` } });
+    }
+    const chainBase = layer(chainNodes, 'chain-base');
+    const chainDel = layer([{ path: 'd-0', attributes: { [IFCLITE_ATTR.DELETED]: true } }], 'chain-del');
+    const chainOurs = layer(chainEdits, 'chain-ours');
+    const chainPlan = planThreeWayMerge({
+      ancestor: [chainBase],
+      ours: [chainBase, chainOurs],
+      theirs: [chainBase, chainDel],
+    });
+    expect(chainPlan).toEqual(referencePlan([chainBase], [chainBase, chainOurs], [chainBase, chainDel]));
+    expect(chainPlan.conflicts).toHaveLength(1);
+    expect(chainPlan.conflicts[0]?.subtree).toHaveLength(depth);
+
+    // 5) Conflict records do not alias component objects across base/ours/theirs
+    const aliasBase = layer(
+      [{ path: 'w', attributes: { [CLASS]: { code: 'IfcWall', uri: 'u' }, [FIRE]: 'REI60' } }],
+      'alias-base'
+    );
+    const aliasOurs = layer([{ path: 'w', attributes: { [ACOUSTIC]: 'S30' } }], 'alias-ours');
+    const aliasTheirs = layer([{ path: 'w', attributes: { [IFCLITE_ATTR.DELETED]: true } }], 'alias-theirs');
+    const aliasPlan = planThreeWayMerge({
+      ancestor: [aliasBase],
+      ours: [aliasBase, aliasOurs],
+      theirs: [aliasBase, aliasTheirs],
+    });
+    expect(aliasPlan.conflicts).toHaveLength(1);
+    const conflict = aliasPlan.conflicts[0];
+    const oursFire = conflict?.ours?.attributes['pset:Pset_FireSafety'] as Record<string, unknown>;
+    const baseFire = conflict?.base?.attributes['pset:Pset_FireSafety'] as Record<string, unknown>;
+    expect(oursFire).not.toBe(baseFire);
+    oursFire[FIRE] = 'MUTATED';
+    expect(baseFire[FIRE]).toBe('REI60');
+
+    // 6) Invalid values (Infinity, >512 nested arrays): untouched prefix element
+    // does not throw, but touching or deleting that element MUST throw.
+    let deepArr: unknown = 1;
+    for (let i = 0; i < 520; i++) deepArr = [deepArr];
+    const badBase = layer(
+      [
+        { path: 'bad-inf', attributes: { [FIRE]: Infinity } },
+        { path: 'bad-deep', attributes: { [FIRE]: deepArr } },
+        { path: 'good', attributes: { [FIRE]: 'REI60' } },
+      ],
+      'bad-base'
+    );
+    const goodDel = layer([{ path: 'good', attributes: { [IFCLITE_ATTR.DELETED]: true } }], 'good-del');
+    expect(() =>
+      planThreeWayMerge({ ancestor: [badBase], ours: [badBase], theirs: [badBase, goodDel] })
+    ).not.toThrow();
+
+    const delInf = layer([{ path: 'bad-inf', attributes: { [IFCLITE_ATTR.DELETED]: true } }], 'del-inf');
+    const touchInf = layer([{ path: 'bad-inf', attributes: { [ACOUSTIC]: 'S30' } }], 'touch-inf');
+    const delDeep = layer([{ path: 'bad-deep', attributes: { [IFCLITE_ATTR.DELETED]: true } }], 'del-deep');
+    expect(() =>
+      planThreeWayMerge({ ancestor: [badBase], ours: [badBase], theirs: [badBase, delInf] })
+    ).toThrow();
+    expect(() =>
+      planThreeWayMerge({ ancestor: [badBase], ours: [badBase], theirs: [badBase, touchInf] })
+    ).toThrow();
+    expect(() =>
+      planThreeWayMerge({ ancestor: [badBase], ours: [badBase], theirs: [badBase, delDeep] })
+    ).toThrow();
+    expect(() => diffLayerStacks([badBase], [badBase, touchInf])).toThrow();
+    expect(() =>
+      buildRevertLayer({ base: [badBase], layer: delInf, author: AUTHOR, created: '2026-06-10T00:00:00Z' })
+    ).toThrow();
+    expect(() =>
+      buildRevertLayer({ base: [badBase], layer: touchInf, author: AUTHOR, created: '2026-06-10T00:00:00Z' })
+    ).toThrow();
+    expect(() =>
+      buildRevertLayer({ base: [badBase], layer: delDeep, author: AUTHOR, created: '2026-06-10T00:00:00Z' })
+    ).toThrow();
+  });
+
+  it('content-addressed fuzz with real computeLayerId: reordered equal-id prefixes, NFC paths, derived nodes, null fields, __proto__, and unrelated stacks', () => {
+    const specialPaths = ['e-0', 'e-1', 'e-2', '\u00e9', 'e\u0301', '__proto__'];
+    for (let seed = 101; seed <= 130; seed++) {
+      const rand = lcg(seed);
+      const baseNodes: IfcxNode[] = [];
+      for (const path of specialPaths) {
+        const roll = rand();
+        if (roll < 0.15) {
+          baseNodes.push(JSON.parse(JSON.stringify({ path, attributes: null, children: null })) as IfcxNode);
+          continue;
+        }
+        const n: IfcxNode = {
+          path,
+          attributes: {
+            [FIRE]: rand() < 0.25 ? null : `b-${seed}`,
+            ...(rand() < 0.2 ? { [IFCLITE_ATTR.DELETED]: rand() < 0.6 ? true : false } : {}),
+          },
+        };
+        if (rand() < 0.45) {
+          n.children = { C: specialPaths[Math.floor(rand() * specialPaths.length)] };
+        }
+        baseNodes.push(n);
+      }
+      const ancBase = contentAddressedLayer(baseNodes);
+      // Optionally reorder nodes or add a derived node on theirs (same computeLayerId!)
+      let theirsBaseNodes = [...baseNodes];
+      if (rand() < 0.5) theirsBaseNodes = [...baseNodes].reverse();
+      if (rand() < 0.4) {
+        theirsBaseNodes.push({
+          path: specialPaths[Math.floor(rand() * specialPaths.length)],
+          attributes: { [IFCLITE_ATTR.DERIVED]: true, [IFCLITE_ATTR.DELETED]: true },
+        });
+      }
+      const theirsBase = contentAddressedLayer(theirsBaseNodes);
+      const oursDelta = contentAddressedLayer([
+        {
+          path: specialPaths[Math.floor(rand() * specialPaths.length)],
+          attributes: { [FIRE]: `o-${seed}` },
+        },
+      ]);
+      const theirsDelta = contentAddressedLayer([
+        {
+          path: specialPaths[Math.floor(rand() * specialPaths.length)],
+          attributes: { [IFCLITE_ATTR.DELETED]: rand() < 0.5 ? true : false, [ACOUSTIC]: `t-${seed}` },
+        },
+      ]);
+
+      // Mix shared-prefix, reordered-equal-id-prefix, and no-common-prefix stacks
+      const noCommon = rand() < 0.2;
+      const ancestor = [ancBase];
+      const ours = noCommon ? [oursDelta] : [ancBase, oursDelta];
+      const theirs = [theirsBase, theirsDelta];
+
+      expect(planThreeWayMerge({ ancestor, ours, theirs }), `ca plan seed ${seed}`).toEqual(
+        referencePlan(ancestor, ours, theirs)
+      );
+      expect(diffLayerStacks(ours, theirs), `ca diff seed ${seed}`).toEqual(
+        diffStackStates(extractStackState(ours), extractStackState(theirs))
+      );
+      expect(
+        buildRevertLayer({ base: ancestor, layer: oursDelta, author: AUTHOR, created: '2026-06-10T00:00:00Z' }),
+        `ca revert seed ${seed}`
+      ).toEqual(referenceRevertLayer(ancestor, oursDelta));
+    }
   });
 });

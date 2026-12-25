@@ -34,37 +34,10 @@ export interface ProjectedStates {
   t: StackState;
 }
 
-/**
- * True when two layers are identical: same document by reference, or by
- * content address (equal blake3 ids imply identical canonical bytes;
- * non-blake3 test ids only count when reference-equal).
- */
-export function layersEqual(a: IfcxFile, b: IfcxFile): boolean {
-  if (a === b) return true;
-  const id = a.header.id;
-  return id.startsWith('blake3:') && b.header.id === id;
-}
+export { commonPrefixLength, commonPrefixLength3, layersEqual } from './layer-equality.js';
 
-export function commonPrefixLength(a: readonly IfcxFile[], b: readonly IfcxFile[]): number {
-  const n = Math.min(a.length, b.length);
-  let i = 0;
-  while (i < n && layersEqual(a[i], b[i])) i++;
-  return i;
-}
-
-export function commonPrefixLength3(
-  a: readonly IfcxFile[],
-  b: readonly IfcxFile[],
-  c: readonly IfcxFile[]
-): number {
-  const n = Math.min(a.length, b.length, c.length);
-  let i = 0;
-  while (i < n && layersEqual(a[i], b[i]) && layersEqual(a[i], c[i])) i++;
-  return i;
-}
-
-function hasDeletedAttr(attrs: Record<string, unknown> | undefined): boolean {
-  return attrs !== undefined && Object.prototype.hasOwnProperty.call(attrs, IFCLITE_ATTR.DELETED);
+function hasDeletedAttr(attrs: Record<string, unknown> | null | undefined): boolean {
+  return attrs !== undefined && attrs !== null && Object.prototype.hasOwnProperty.call(attrs, IFCLITE_ATTR.DELETED);
 }
 
 function foldPrefixTouched(prefix: readonly IfcxFile[], touched: ReadonlySet<string>): StackState {

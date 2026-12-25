@@ -11,6 +11,7 @@
  */
 
 import type { IfcxFile } from '@ifc-lite/ifcx';
+import { canonicalStringify } from '@ifc-lite/ifcx';
 import {
   attributesContentEqual,
   componentEntries,
@@ -19,6 +20,7 @@ import {
 } from './component-state.js';
 import type { StackState } from './component-state.js';
 import { commonPrefixLength, projectStacks } from './prefix-projection.js';
+import { compareRelationPseudo } from './layer-equality.js';
 
 export interface ModifiedEntity {
   path: string;
@@ -68,7 +70,19 @@ export function diffStackStates(from: StackState, to: StackState): StackDiff {
     for (const key of keys) {
       const a = fromComponents.get(key);
       const b = toComponents.get(key);
-      if (a === b) continue;
+      if (a === b) {
+        // Validate unchanged real components on a suffix-touched entity so
+        // invalid values (Infinity, >512 nested arrays) still throw.
+        if (a !== undefined && !key.startsWith('child:') && !key.startsWith('inherit:')) {
+          canonicalStringify(a);
+        }
+        continue;
+      }
+      const rel = compareRelationPseudo(key, a, b);
+      if (rel !== undefined) {
+        if (!rel) changed.push(key);
+        continue;
+      }
       const aHash = a === undefined ? undefined : snapshotOf(a).hash;
       const bHash = b === undefined ? undefined : snapshotOf(b).hash;
       // Hash equality alone would trust a `stableHash` collision as "no

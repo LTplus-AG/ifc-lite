@@ -170,31 +170,98 @@ describe('tombstone-aware fast path work bounds (no full-model extraction or has
     expect(calls).toBeLessThan(30);
   });
 
-  it('adding a child to a live parent with 500 children does not pull the whole subtree when an unrelated entity is deleted', () => {
-    const addChild = makeLayer(
+  it('adding a child to a live parent with 500 children avoids hashing all children in every direction (ours, theirs, both, diff, revert)', () => {
+    const addChildOurs = makeLayer(
       [
-        { path: 'storey-0', children: { NewWall: 'e-new' } },
-        { path: 'e-new', attributes: { [CLASS]: { code: 'IfcWall', uri: 'u' }, [FIRE]: 'REI60' } },
+        { path: 'storey-0', children: { NewWallOurs: 'e-new-o' } },
+        { path: 'e-new-o', attributes: { [CLASS]: { code: 'IfcWall', uri: 'u' }, [FIRE]: 'REI60' } },
       ],
-      'add-child'
+      'add-child-ours'
     );
-    const projected = projectStackStates(fixture.ancestor, [addChild], [fixture.theirsEdit]);
+    const addChildTheirs = makeLayer(
+      [
+        { path: 'storey-0', children: { NewWallTheirs: 'e-new-t' } },
+        { path: 'e-new-t', attributes: { [CLASS]: { code: 'IfcWall', uri: 'u' }, [FIRE]: 'REI60' } },
+      ],
+      'add-child-theirs'
+    );
+    const projected = projectStackStates(fixture.ancestor, [addChildOurs], [fixture.theirsEdit]);
     expect(projected).not.toBeNull();
     expect(projected?.a.size).toBeLessThanOrEqual(5);
 
+    // 1) ours adds a child
     hashCalls = 0;
-    const plan = planThreeWayMerge({
+    const planOurs = planThreeWayMerge({
       ancestor: fixture.ancestor,
-      ours: [...fixture.ancestor, addChild],
+      ours: [...fixture.ancestor, addChildOurs],
       theirs: fixture.theirs,
     });
-    const calls = hashCalls;
-    const ref = planFromStates(
-      extractStackState(fixture.ancestor),
-      extractStackState([...fixture.ancestor, addChild]),
-      extractStackState(fixture.theirs)
+    const oursCalls = hashCalls;
+    expect(planOurs).toEqual(
+      planFromStates(
+        extractStackState(fixture.ancestor),
+        extractStackState([...fixture.ancestor, addChildOurs]),
+        extractStackState(fixture.theirs)
+      )
     );
-    expect(plan).toEqual(ref);
-    expect(calls).toBeLessThan(30);
+    expect(oursCalls).toBeLessThan(30);
+
+    // 2) theirs adds a child
+    hashCalls = 0;
+    const planTheirs = planThreeWayMerge({
+      ancestor: fixture.ancestor,
+      ours: fixture.ours,
+      theirs: [...fixture.ancestor, addChildTheirs],
+    });
+    const theirsCalls = hashCalls;
+    expect(planTheirs).toEqual(
+      planFromStates(
+        extractStackState(fixture.ancestor),
+        extractStackState(fixture.ours),
+        extractStackState([...fixture.ancestor, addChildTheirs])
+      )
+    );
+    expect(theirsCalls).toBeLessThan(30);
+
+    // 3) both ours and theirs add different children on the same 500-child parent
+    hashCalls = 0;
+    const planBoth = planThreeWayMerge({
+      ancestor: fixture.ancestor,
+      ours: [...fixture.ancestor, addChildOurs],
+      theirs: [...fixture.ancestor, addChildTheirs],
+    });
+    const bothCalls = hashCalls;
+    expect(planBoth).toEqual(
+      planFromStates(
+        extractStackState(fixture.ancestor),
+        extractStackState([...fixture.ancestor, addChildOurs]),
+        extractStackState([...fixture.ancestor, addChildTheirs])
+      )
+    );
+    expect(bothCalls).toBeLessThan(30);
+
+    // 4) diffLayerStacks adds a child
+    hashCalls = 0;
+    const diff = diffLayerStacks(fixture.ancestor, [...fixture.ancestor, addChildOurs]);
+    const diffCalls = hashCalls;
+    expect(diff).toEqual(
+      diffStackStates(extractStackState(fixture.ancestor), extractStackState([...fixture.ancestor, addChildOurs]))
+    );
+    expect(diffCalls).toBeLessThan(30);
+
+    // 5) buildRevertLayer reverts adding a child
+    const author = { kind: 'human' as const, principal: 'tester' };
+    hashCalls = 0;
+    const rev = buildRevertLayer({
+      base: fixture.ancestor,
+      layer: addChildOurs,
+      author,
+      created: '2026-06-10T00:00:00Z',
+    });
+    const revCalls = hashCalls;
+    expect(rev.ops).toEqual(
+      buildInverseOps(extractStackState(fixture.ancestor), extractStackState([...fixture.ancestor, addChildOurs]))
+    );
+    expect(revCalls).toBeLessThan(30);
   });
 });

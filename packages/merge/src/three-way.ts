@@ -25,6 +25,7 @@
  */
 
 import type { IfcxFile } from '@ifc-lite/ifcx';
+import { canonicalStringify } from '@ifc-lite/ifcx';
 import type {
   ComponentAttributes,
   ComponentKey,
@@ -41,6 +42,7 @@ import {
   snapshotOf,
 } from './component-state.js';
 import { commonPrefixLength3, projectStacks } from './prefix-projection.js';
+import { cloneComponentMap, compareRelationPseudo } from './layer-equality.js';
 import { opsForComponentChange } from './component-ops.js';
 import { escalateShadowedConflicts } from './shadow-escalation.js';
 
@@ -169,9 +171,20 @@ function componentsEqual(
     const other = y.get(key);
     if (!other) return false;
     if (other === attrs) continue;
+    const rel = compareRelationPseudo(key, other, attrs);
+    if (rel !== undefined) {
+      if (!rel) return false;
+      continue;
+    }
     if (!attrsEqual(other, attrs, hashOf)) return false;
   }
   return true;
+}
+
+/** Validate real attribute components on a suffix-deleted/resurrected entity so invalid values still throw. */
+function validateEntityComponents(entity: EntityState | undefined): void {
+  if (!entity) return;
+  for (const attrs of entity.components.values()) canonicalStringify(attrs);
 }
 
 function mergeEntity(
@@ -202,6 +215,13 @@ function mergeEntity(
   // components alone would silently drop it (or worse, re-delete it).
   const oChanged = oEntity !== aEntity && (oAlive !== aAlive || !componentsEqual(aComponents, oComponents, hashOf));
   const tChanged = tEntity !== aEntity && (tAlive !== aAlive || !componentsEqual(aComponents, tComponents, hashOf));
+
+  // Validate real components on any suffix-touched/deleted entity (at least one
+  // side differs from ancestor by ref) so invalid values (Infinity, >512 nested
+  // arrays) still throw instead of being masked by CoW component sharing.
+  validateEntityComponents(aEntity);
+  if (oEntity !== aEntity) validateEntityComponents(oEntity);
+  if (tEntity !== aEntity && tEntity !== oEntity) validateEntityComponents(tEntity);
 
   // Theirs didn't touch it (same alive-state, same components as the
   // ancestor): whatever ours did stands. Covers ours-only adds, edits,
@@ -254,11 +274,11 @@ function mergeEntity(
         {
           kind: 'delete-vs-modify',
           path,
-          theirs: snapshotOf(Object.fromEntries(tComponents.entries())),
+          theirs: snapshotOf(cloneComponentMap(tComponents)),
           // Ours' opinions stay in the stack under the tombstone and become
           // visible again on resurrect — resolutions need them to null out.
-          ours: snapshotOf(Object.fromEntries(oComponents.entries())),
-          ...(aAlive ? { base: snapshotOf(Object.fromEntries(aComponents.entries())) } : {}),
+          ours: snapshotOf(cloneComponentMap(oComponents)),
+          ...(aAlive ? { base: snapshotOf(cloneComponentMap(aComponents)) } : {}),
         },
       ],
       touched: 1,
@@ -273,8 +293,8 @@ function mergeEntity(
         {
           kind: 'modify-vs-delete',
           path,
-          ours: snapshotOf(Object.fromEntries(oComponents.entries())),
-          ...(aAlive ? { base: snapshotOf(Object.fromEntries(aComponents.entries())) } : {}),
+          ours: snapshotOf(cloneComponentMap(oComponents)),
+          ...(aAlive ? { base: snapshotOf(cloneComponentMap(aComponents)) } : {}),
           // A shell-strip (no tombstone) records an empty theirs state so
           // a theirs-resolution emits removal opinions, not a tombstone
           // that would shadow-kill children theirs kept alive.
@@ -302,27 +322,31 @@ function mergeEntity(
     // Reference equality first (shared objects from the projection fast
     // path); only genuinely diverging references pay for hashing.
     if (aAttrs === oAttrs && aAttrs === tAttrs) continue;
-    const oChanged = aAttrs === oAttrs ? false : !attrsEqual(aAttrs, oAttrs, hashOf);
-    const tChanged = aAttrs === tAttrs ? false : !attrsEqual(aAttrs, tAttrs, hashOf);
+    const oRel = compareRelationPseudo(key, aAttrs, oAttrs);
+    const tRel = compareRelationPseudo(key, aAttrs, tAttrs);
+    const oChanged = aAttrs === oAttrs ? false : oRel !== undefined ? !oRel : !attrsEqual(aAttrs, oAttrs, hashOf);
+    const tChanged = aAttrs === tAttrs ? false : tRel !== undefined ? !tRel : !attrsEqual(aAttrs, tAttrs, hashOf);
     if (!oChanged && !tChanged) continue;
     touched += 1;
 
     if (oChanged && !tChanged) continue; // keep ours
-    if (oChanged && tChanged && (oAttrs === tAttrs || attrsEqual(oAttrs, tAttrs, hashOf))) continue; // fold
+    const otRel = compareRelationPseudo(key, oAttrs, tAttrs);
+    if (oChanged && tChanged && (oAttrs === tAttrs || (otRel !== undefined ? otRel : attrsEqual(oAttrs, tAttrs, hashOf)))) continue; // fold
 
     if (!oChanged && tChanged) {
       ops.push(...opsForComponentChange(path, key, aAttrs, tAttrs, oAttrs));
       continue;
     }
 
-    // Both changed, different values.
+    // Both changed, different values. Shallow-clone component records so
+    // conflict snapshots never alias across sides.
     conflicts.push({
       kind: key.startsWith('child:') || key.startsWith('inherit:') ? 'hierarchy' : 'concurrent-edit',
       path,
       componentKey: key,
-      ...(aAttrs ? { base: snapshotOf(aAttrs) } : {}),
-      ...(oAttrs ? { ours: snapshotOf(oAttrs) } : {}),
-      ...(tAttrs ? { theirs: snapshotOf(tAttrs) } : {}),
+      ...(aAttrs ? { base: snapshotOf({ ...aAttrs }) } : {}),
+      ...(oAttrs ? { ours: snapshotOf({ ...oAttrs }) } : {}),
+      ...(tAttrs ? { theirs: snapshotOf({ ...tAttrs }) } : {}),
     });
   }
 
@@ -347,7 +371,9 @@ function opsForComponentDelta(
     const aAttrs = ancestor.get(key);
     const tAttrs = theirs.get(key);
     if (aAttrs === tAttrs) continue;
-    if (aAttrs !== undefined && tAttrs !== undefined && attrsEqual(aAttrs, tAttrs, hashOf)) continue;
+    const rel = compareRelationPseudo(key, aAttrs, tAttrs);
+    if (rel === true) continue;
+    if (rel === undefined && aAttrs !== undefined && tAttrs !== undefined && attrsEqual(aAttrs, tAttrs, hashOf)) continue;
     ops.push(...opsForComponentChange(path, key, aAttrs, tAttrs, ours.get(key)));
   }
   return ops;

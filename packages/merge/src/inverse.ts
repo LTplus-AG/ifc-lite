@@ -10,7 +10,7 @@
  */
 
 import type { IfcxFile, ProvenanceAuthor } from '@ifc-lite/ifcx';
-import { computeLayerId, createProvenanceManifest, setProvenance } from '@ifc-lite/ifcx';
+import { canonicalStringify, computeLayerId, createProvenanceManifest, setProvenance } from '@ifc-lite/ifcx';
 import type { ComponentAttributes, MergeOp } from './types.js';
 import type { StackState } from './component-state.js';
 import {
@@ -20,6 +20,7 @@ import {
   snapshotOf,
 } from './component-state.js';
 import { projectStacks } from './prefix-projection.js';
+import { compareRelationPseudo } from './layer-equality.js';
 import { opsForComponentChange } from './component-ops.js';
 import { opsToNodes } from './merge-layer.js';
 
@@ -65,7 +66,21 @@ export function buildInverseOps(before: StackState, after: StackState): MergeOp[
     for (const key of keys) {
       const beforeAttrs = beforeComponents.get(key);
       const afterAttrs = afterComponents.get(key);
-      if (beforeAttrs === afterAttrs) continue;
+      if (beforeAttrs === afterAttrs) {
+        // Validate unchanged real components on a suffix-touched/deleted entity
+        // so invalid values (Infinity, >512 nested arrays) still throw instead
+        // of silently emitting resurrect-entity.
+        if (beforeAttrs !== undefined && !key.startsWith('child:') && !key.startsWith('inherit:')) {
+          canonicalStringify(beforeAttrs);
+        }
+        continue;
+      }
+      const rel = compareRelationPseudo(key, beforeAttrs, afterAttrs);
+      if (rel === true) continue;
+      if (rel === false) {
+        ops.push(...opsForComponentChange(path, key, afterAttrs, beforeAttrs));
+        continue;
+      }
       const beforeHash = beforeAttrs ? snapshotOf(beforeAttrs).hash : undefined;
       const afterHash = afterAttrs ? snapshotOf(afterAttrs).hash : undefined;
       // A `stableHash` collision here would skip reverting a component that

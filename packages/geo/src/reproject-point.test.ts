@@ -20,7 +20,6 @@ import {
   computeGridPointFactors,
   projectedDefinitionInMetres,
 } from './proj4.js';
-import { createPointReprojector } from './reproject-point.js';
 
 const UTM32_WKT =
   'PROJCRS["Site grid",BASEGEOGCRS["WGS 84",DATUM["World Geodetic System 1984",'
@@ -209,20 +208,28 @@ function constantShiftGrid(latSeconds: number, lonSeconds: number): ArrayBuffer 
 
 describe('compiled point projection: datum grids', () => {
   for (const [kind, prefix] of [['required', ''], ['optional', '@']] as const) {
-    it(`uses a ${kind} datum grid that is loaded after the first point`, () => {
+    it(`uses a datum grid (${kind}) that is loaded after the first point`, async () => {
+      const crs = await resolveCrs({ wkt: UTM32_WKT });
+      assert.ok(crs);
       const key = `late-${kind}-grid`;
-      const definition = `+proj=longlat +ellps=bessel +nadgrids=${prefix}${key} +no_defs`;
-      const reprojector = createPointReprojector(definition);
+      const metreKey = projectedDefinitionInMetres(crs.definition);
+      const originalDef = proj4.defs(metreKey);
       const previous = configureCrsDiagnostics(() => {});
       try {
-        assert.equal(reprojector.toLatLon(8, 47), null);
+        proj4.defs(metreKey, `+proj=utm +zone=32 +ellps=bessel +nadgrids=${prefix}${key} +units=m +no_defs`);
+        assert.equal(crs.toWgs84([500000, 5246000]), null);
+        assert.equal(crs.fromWgs84([9, 47]), null);
         Reflect.apply(Reflect.get(proj4, 'nadgrid'), proj4, [key, constantShiftGrid(30, 0)]);
-        const after = reprojector.toLatLon(8, 47);
-        assert.ok(after);
-        const [lon, lat] = proj4(definition, 'WGS84', [8, 47]);
-        assert.deepEqual(after, { lat, lon });
-        assert.ok(Math.abs(lat - 47) > 0.005, `the 30 second shift is applied, got ${lat}`);
+        const shifted = crs.toWgs84([500000, 5246000]);
+        assert.ok(shifted);
+        assert.deepEqual(shifted, proj4(metreKey, 'WGS84', [500000, 5246000]));
+        assert.deepEqual(crs.fromWgs84([9, 47]), proj4('WGS84', metreKey, [9, 47]));
+        proj4.defs(metreKey, '+proj=utm +zone=32 +ellps=bessel +units=m +no_defs');
+        const plain = crs.toWgs84([500000, 5246000]);
+        assert.ok(plain);
+        assert.ok(Math.abs(shifted[1] - plain[1] - 30 / 3600) < 1e-6, 'the 30 second shift is applied');
       } finally {
+        proj4.defs(metreKey, originalDef);
         configureCrsDiagnostics(previous);
       }
     });

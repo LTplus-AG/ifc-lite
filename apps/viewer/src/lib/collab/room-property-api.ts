@@ -12,6 +12,10 @@ export function bindRoomPropertyApi<T extends PropertyApi>(runtime: T): T {
   return runtime;
 }
 
+export function hasRoomPropertyApi(): boolean {
+  return api !== null;
+}
+
 export function roomPropertyApi(): PropertyApi {
   if (!api) throw new Error('Collaboration property runtime is not loaded');
   return api;

@@ -71,6 +71,7 @@ export function collabAttemptApis(collab: CollabModule): CollabAttemptApis {
         if (!xform || !Array.isArray(xform.transform)) return null;
         return collab.matrixToPlacement(xform.transform);
       },
+      declaredQuantity: collab.declaredQuantity,
       PROPERTY_TYPE_NAMES: collab.PROPERTY_TYPE_NAMES,
     },
     tree: { setChild: collab.setChild, removeChild: collab.removeChild },

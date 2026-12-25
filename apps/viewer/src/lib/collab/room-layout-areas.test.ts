@@ -1,0 +1,855 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #14971: splitting or merging a room in a shared room must send the new
+ * areas, volume, perimeters and planned areas — in the right unit — alongside
+ * the new outline, and keep them consistent across undo, redo, live peers and
+ * late joiners.
+ */
+
+import '@/test/setup-dom.js';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as collab from '@ifc-lite/collab';
+import { PropertyValueType, QuantityType, type Quantity } from '@ifc-lite/data';
+import { StepExporter } from '@ifc-lite/export';
+import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { createRoomsInStore, roomChainInStore } from '../../../../../packages/create/src/in-store/room-store.js';
+import type { RoomCandidate } from '@/lib/rooms/storey-rooms.js';
+import type { LayoutFace } from '@/lib/rooms/room-layout.js';
+import type { Pt } from '@/lib/rooms/plate-geometry.js';
+import { syncLayoutEdit } from '@/lib/rooms/room-layout-sync.js';
+import { updateRoomOutline } from '@/lib/rooms/room-writes.js';
+import { exportModelStep } from '@/lib/export/model-step-export.js';
+import { pickElementQuantities } from '@/components/viewer/tools/measure-modes/quantities.js';
+import { siConverterFor } from '@/components/viewer/tools/measure-modes/quantity-source.js';
+import { currentProjectUnitContext } from '@/lib/units/current-project-unit-context.js';
+import { useViewerStore } from '@/store';
+import { runMirrorEntityCreate, runMirrorEntityRestore } from '@/store/slices/collabSlice.mirrors.js';
+import { createModelMutationView } from '@/utils/model-mutation-view.js';
+import { fakeSession, joiner, localIdOf, ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
+import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import * as collabRuntime from './collab-session-runtime.js';
+import { entityForPath, pathForEntity, registerStoreSlot } from './entity-paths.js';
+import { roomSlotRef } from './model-slot-ref.js';
+import {
+  applyRemoteAttribute, attachRemoteApply, mirrorAttribute, mirrorEntityDelete,
+  mirrorProperty, mirrorPropertyDelete, type CollabDocApi,
+} from './mutation-bridge.js';
+import { mirrorPropertySet } from './property-set-send.js';
+import { createRemoteOverlayEntity, deleteRemoteOverlayEntity } from './remote-entity-create.js';
+import { bindRoomPropertyApi } from './room-property-api.js';
+import { roomUnitsOf } from './room-units.js';
+import { collabAttemptApis, type CollabAttempt } from './session-attempt.js';
+import { noteSent, unsentEdits } from './sent-edits.js';
+
+const MODEL = 'owner-model';
+const ROOM_ID = 'room-14971';
+const STOREY = 42;
+const SLOT = roomSlotRef(0);
+const FT2 = 0.09290304;
+const FT3 = 0.028316846592;
+const sqft = (m2: number) => Number((m2 / FT2).toFixed(5));
+const cuft = (m3: number) => Number((m3 / FT3).toFixed(5));
+const round5 = (n: number | undefined) => (n === undefined ? undefined : Number(n.toFixed(5)));
+
+const BASE_STEP = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [DesignTransferView]'),'2;1');
+FILE_NAME('rooms.ifc','2026-12-25T00:00:00',(''),(''),'t','t','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('1CCCCCCCCCCCCCCCCCCCC1',$,'P',$,$,$,$,(#5),#2);
+#2=IFCUNITASSIGNMENT((#3,#4));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);
+#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#7,$);
+#6=IFCCARTESIANPOINT((0.,0.,0.));
+#7=IFCAXIS2PLACEMENT3D(#6,$,$);
+#8=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#5,$,.MODEL_VIEW.,$);
+#10=IFCLOCALPLACEMENT($,#7);
+#11=IFCSITE('1CCCCCCCCCCCCCCCCCCC11',$,'Site',$,$,#10,$,$,.ELEMENT.,$,$,$,$,$);
+#12=IFCLOCALPLACEMENT(#10,#7);
+#13=IFCBUILDING('1CCCCCCCCCCCCCCCCCCC13',$,'Building',$,$,#12,$,$,.ELEMENT.,$,$,$);
+#14=IFCLOCALPLACEMENT(#12,#7);
+#42=IFCBUILDINGSTOREY('1CCCCCCCCCCCCCCCCCCC42',$,'Storey',$,$,#14,$,$,.ELEMENT.,0.);
+#43=IFCRELAGGREGATES('1CCCCCCCCCCCCCCCCCCC43',$,$,$,#1,(#11));
+#44=IFCRELAGGREGATES('1CCCCCCCCCCCCCCCCCCC44',$,$,$,#11,(#13));
+#45=IFCRELAGGREGATES('1CCCCCCCCCCCCCCCCCCC45',$,$,$,#13,(#42));
+#50=IFCPERSON($,'Tester',$,$,$,$,$,$);
+#51=IFCORGANIZATION($,'Tests',$,$,$);
+#52=IFCPERSONANDORGANIZATION(#50,#51,$);
+#53=IFCAPPLICATION(#51,'1','Tests','tests');
+#54=IFCOWNERHISTORY(#52,#53,$,.ADDED.,$,$,$,1700000000);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+const FEET_STEP = BASE_STEP
+  .replace('((#3,#4))', '((#3,#4,#60,#70))')
+  .replace('ENDSEC;\nEND-ISO', [
+    `#60=IFCCONVERSIONBASEDUNIT(#61,.AREAUNIT.,'SQUARE FOOT',#62);`,
+    '#61=IFCDIMENSIONALEXPONENTS(2,0,0,0,0,0,0);',
+    `#62=IFCMEASUREWITHUNIT(IFCAREAMEASURE(${FT2}),#63);`,
+    '#63=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);',
+    `#70=IFCCONVERSIONBASEDUNIT(#71,.VOLUMEUNIT.,'CUBIC FOOT',#72);`,
+    '#71=IFCDIMENSIONALEXPONENTS(3,0,0,0,0,0,0);',
+    `#72=IFCMEASUREWITHUNIT(IFCVOLUMEMEASURE(${FT3}),#73);`,
+    '#73=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);',
+    'ENDSEC;\nEND-ISO',
+  ].join('\n'));
+
+function box(x0: number, x1: number, y0 = 20, y1 = 23): Pt[] {
+  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+}
+
+function layoutFace(id: number, x0: number, x1: number): LayoutFace {
+  const ring = box(x0, x1);
+  return { face: id, centre: ring, inner: ring, outer: ring };
+}
+
+function candidateFor(id: number, x0: number, x1: number, expressId: number): RoomCandidate {
+  const ring = box(x0, x1);
+  const area = (x1 - x0) * 3;
+  return {
+    face: id,
+    centre: ring,
+    inner: ring,
+    outer: ring,
+    interior: [(x0 + x1) / 2, 21.5],
+    grossArea: area,
+    netArea: area,
+    taken: true,
+    room: { expressId, boundary: 'inner' },
+  };
+}
+
+function polygonArea2D(pts: readonly Pt[]): number {
+  let sum = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x0, y0] = pts[i]!;
+    const [x1, y1] = pts[(i + 1) % pts.length]!;
+    sum += x0 * y1 - x1 * y0;
+  }
+  return Math.abs(sum) / 2;
+}
+
+/** Build a STEP file with one or two rooms (in metres or feet), as another tool would save it. */
+async function buildRoomStep(
+  rooms: ReadonlyArray<{ x0: number; x1: number; name: string }>,
+  options: { feet?: boolean; rewrite?: (text: string) => string } = {},
+): Promise<{ text: string; roomIds: number[] }> {
+  const base = options.feet ? FEET_STEP : BASE_STEP;
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(base).buffer as ArrayBuffer, { disableWorkerScan: true });
+  const view = createModelMutationView(store, 'seed');
+  const editor = new StoreEditor(store, view);
+  const roomIds = createRoomsInStore(store, editor, STOREY, rooms.map(({ x0, x1, name }) => {
+    const area = (x1 - x0) * 3;
+    return { outline: box(x0, x1), height: 3, z: 0, Name: name, grossArea: area, netArea: area, derived: false };
+  }));
+  let text = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+  if (options.feet) {
+    // Convert initial room areas/volumes/planned areas into ft² / ft³ to mirror a real feet-unit file.
+    text = text
+      .replace(/(IFCQUANTITYAREA\('\w+',\$,\$,)([^,)]+)/g, (_m, p, v) => `${p}${Number(v) / FT2}`)
+      .replace(/(IFCQUANTITYVOLUME\('\w+',\$,\$,)([^,)]+)/g, (_m, p, v) => `${p}${Number(v) / FT3}`)
+      .replace(/(PlannedArea',\$,IFCREAL\()([^)]+)/g, (_m, p, v) => `${p}${Number(v) / FT2}`);
+  }
+  if (options.rewrite) text = options.rewrite(text);
+  return { text, roomIds };
+}
+
+/** Read a room's effective Qto_SpaceBaseQuantities + Pset_SpaceCommon from a viewer store + view. */
+function readRoomNumbers(store: IfcDataStore, view: MutablePropertyView | null, id: number) {
+  const qsets = view ? view.getQuantitiesForEntity(id) : store.quantities.getForEntity(id);
+  const psets = view ? view.getForEntity(id) : store.properties.getForEntity(id);
+  const qto = new Map<string, Quantity>(
+    qsets.filter((s) => s.name === 'Qto_SpaceBaseQuantities').flatMap((s) => s.quantities).map((q) => [q.name, q]),
+  );
+  const pset = new Map<string, unknown>(
+    psets.filter((s) => s.name === 'Pset_SpaceCommon').flatMap((s) => s.properties).map((p) => [p.name, p.value]),
+  );
+  return {
+    qto,
+    pset,
+    summary: {
+      GrossFloorArea: round5(qto.get('GrossFloorArea')?.value),
+      NetFloorArea: round5(qto.get('NetFloorArea')?.value),
+      GrossVolume: round5(qto.get('GrossVolume')?.value),
+      GrossPerimeter: round5(qto.get('GrossPerimeter')?.value),
+      NetPerimeter: round5(qto.get('NetPerimeter')?.value),
+      GrossPlannedArea: typeof pset.get('GrossPlannedArea') === 'number' ? round5(pset.get('GrossPlannedArea') as number) : undefined,
+      NetPlannedArea: typeof pset.get('NetPlannedArea') === 'number' ? round5(pset.get('NetPlannedArea') as number) : undefined,
+    },
+  };
+}
+
+/** Follow an entity's Representation → ExtrudedAreaSolid → ArbitraryClosedProfileDef → Polyline in the room doc. */
+function roomDocOutlineArea(doc: RoomDoc, spacePath: string): number | null {
+  const prop = (p: string, name: string) => collab.getAttribute(doc, p, `bsi::ifc::prop::${name}`);
+  const refPath = (v: unknown): string | null => (v && typeof v === 'object' && 'ifc-lite::entityPath' in v
+    ? String((v as { 'ifc-lite::entityPath': string })['ifc-lite::entityPath']) : null);
+  const repShape = refPath(prop(spacePath, 'Representation'));
+  if (!repShape) return null;
+  const reps = prop(repShape, 'Representations');
+  const firstRep = Array.isArray(reps) ? refPath(reps[0]) : null;
+  if (!firstRep) return null;
+  const items = prop(firstRep, 'Items');
+  const solid = Array.isArray(items) ? refPath(items[0]) : null;
+  if (!solid) return null;
+  const profile = refPath(prop(solid, 'SweptArea'));
+  if (!profile) return null;
+  const curve = refPath(prop(profile, 'OuterCurve'));
+  if (!curve) return null;
+  const points = prop(curve, 'Points');
+  if (!Array.isArray(points)) return null;
+  const coords: Pt[] = [];
+  for (const ptRef of points) {
+    const ptPath = refPath(ptRef);
+    if (!ptPath) continue;
+    const c = prop(ptPath, 'Coordinates');
+    if (Array.isArray(c) && typeof c[0] === 'number' && typeof c[1] === 'number') coords.push([c[0], c[1]]);
+  }
+  return coords.length >= 3 ? Number(polygonArea2D(coords).toFixed(5)) : null;
+}
+
+/** Set up a shared room with two real participants: an editor (real viewer store) + a live peer & late joiners. */
+async function setupSharedRoom(
+  rooms: ReadonlyArray<{ x0: number; x1: number; name: string }>,
+  options: { feet?: boolean; rewrite?: (text: string) => string } = {},
+) {
+  bindRoomPropertyApi(collab);
+  const { text } = await buildRoomStep(rooms, options);
+  const bytes = new TextEncoder().encode(text);
+  const ownerStore = await new IfcParser().parseColumnar(bytes.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
+  registerStoreSlot(ownerStore, SLOT);
+  const ownerView = createModelMutationView(ownerStore, MODEL);
+
+  const ownerDoc = collab.createCollabDoc();
+  const blobs = new collab.MemoryBlobStore();
+  await ownerShare(ownerDoc, blobs, [{
+    modelId: MODEL, name: 'rooms.ifc', store: ownerStore, isIfcx: false, meshes: [], idOffset: 0,
+    schemaVersion: 'IFC4', fileName: 'rooms.ifc', portableStepSource: bytes,
+  }], new Map([[MODEL, SLOT]]));
+
+  const session = fakeSession(ownerDoc);
+  const apis = collabAttemptApis(collab);
+  const docApi: CollabDocApi = apis.doc;
+  const attempt = {
+    roomId: ROOM_ID,
+    live: true,
+    apis,
+    placementAppliedLoc: new Map(),
+    placementAppliedYaw: new Map(),
+    placementsFor: () => ({ file: new Map(), loc: new Map(), yaw: new Map() }),
+    hasBlobStore: () => false,
+  } as unknown as CollabAttempt;
+
+  useViewerStore.setState({
+    ...fixtureModels({ ...fixtureModel(MODEL), ifcDataStore: ownerStore, geometryResult: null }),
+    editEnabled: true,
+    collabRoomId: ROOM_ID,
+    collabSession: session,
+    collabRoomModels: new Map([[MODEL, SLOT]]),
+    canCollabEdit: () => true,
+    mutationViews: new Map([[MODEL, ownerView]]),
+    storeEditors: new Map([[MODEL, new StoreEditor(ownerStore, ownerView)]]),
+    undoStacks: new Map(),
+    redoStacks: new Map(),
+    mutationBatchTags: new Map(),
+    removedNewEntities: new Map(),
+    removedMeshes: new Map(),
+    mutationVersion: 0,
+    mirrorEntityCreate: (_model, entityId, ifcType, guid, _mesh, initialAttributes, sourceExpressId) => {
+      runMirrorEntityCreate({
+        session, store: ownerStore, attempt, apis, getRuntime: () => null, setGeometryNotice: () => {},
+        entityId, ifcType, guid, mesh: null, point: null, initialAttributes, sourceExpressId,
+      });
+      if (pathForEntity(ownerStore, entityId)) noteSent(() => useViewerStore.getState().getMutationView(MODEL), ownerStore, entityId, { kind: 'record' });
+    },
+    mirrorAttributeEdit: (_model, entityId, name, value) => {
+      const ok = mirrorAttribute(docApi, session, ownerStore, entityId, name, value);
+      if (ok) noteSent(() => useViewerStore.getState().getMutationView(MODEL), ownerStore, entityId, { kind: 'attribute', name });
+      return ok;
+    },
+    mirrorPropertyEdit: (_model, entityId, pset, propName, value, valueType, dataType) => {
+      const ok = mirrorProperty(docApi, session, ownerStore, entityId, pset, propName, value, valueType, dataType);
+      if (ok) noteSent(() => useViewerStore.getState().getMutationView(MODEL), ownerStore, entityId, { kind: 'property', set: pset, name: propName });
+      return ok;
+    },
+    mirrorPropertyDelete: (_model, entityId, pset, propName) => {
+      const ok = mirrorPropertyDelete(docApi, session, ownerStore, entityId, pset, propName);
+      if (ok) noteSent(() => useViewerStore.getState().getMutationView(MODEL), ownerStore, entityId, { kind: 'property', set: pset, name: propName });
+      return ok;
+    },
+    mirrorPropertySet: (_model, entityId, psetName) => {
+      const sets = useViewerStore.getState().getMutationView(MODEL)?.getForEntity(entityId).filter(({ name }) => name === psetName);
+      if (sets && mirrorPropertySet(docApi, session, ownerStore, entityId, psetName, sets)) {
+        noteSent(() => useViewerStore.getState().getMutationView(MODEL), ownerStore, entityId, { kind: 'property-set', set: psetName });
+      }
+    },
+    mirrorEntityRemove: (_model, entityId) => {
+      mirrorEntityDelete(docApi, session, ownerStore, entityId);
+      noteSent(() => useViewerStore.getState().getMutationView(MODEL), ownerStore, entityId, { kind: 'record' });
+    },
+    mirrorEntityRestore: (_model, entityId) => {
+      const restored = runMirrorEntityRestore({
+        session, store: ownerStore, attempt, apis, rt: {} as never,
+        models: useViewerStore.getState().models, modelId: MODEL, entityId,
+      });
+      if (restored) noteSent(() => useViewerStore.getState().getMutationView(MODEL), ownerStore, entityId, { kind: 'record' });
+      return Boolean(restored);
+    },
+    mirrorEntityGeometry: () => {},
+  });
+
+  // Participant 2: a real peer with its own Y.Doc synced via Yjs updates.
+  const peerDoc = collab.createCollabDoc();
+  roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(ownerDoc));
+  const syncToPeer = () => roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(ownerDoc));
+
+  // Peer A: a live viewer holding the model via `attachRemoteApply` (same path a room owner uses when a peer edits).
+  const livePeerStore = await new IfcParser().parseColumnar(bytes.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
+  registerStoreSlot(livePeerStore, SLOT);
+  const livePeerView = createModelMutationView(livePeerStore, 'live-peer');
+  const livePeerRejected: string[] = [];
+  const detachLivePeer = attachRemoteApply(docApi, fakeSession(peerDoc), () => ({ modelId: 'live-peer', store: livePeerStore }), {
+    isLocallyDeleted: (_m, id) => livePeerView.isDeleted(id),
+    onRejectedWrite: (reason) => livePeerRejected.push(reason),
+    onEntityCreate: (target, path, ifcClass, attributes, source) =>
+      createRemoteOverlayEntity(target.store, livePeerView, path, ifcClass, attributes, (r) => livePeerRejected.push(r), source),
+    onProperty: (_m, id, pset, propName, value, type, dataType) => {
+      livePeerView.setProperty(id, pset, propName, value, type, undefined, false, dataType);
+    },
+    onPropertyDelete: (_m, id, pset, propName) => { livePeerView.deleteProperty(id, pset, propName); },
+    onPsetDelete: (_m, id, pset) => { livePeerView.deletePropertySet(id, pset); },
+    onQuantity: (_m, id, qset, qty, value, declaration) => {
+      const apply = Reflect.get(collabRuntime, 'applyRemoteQuantity') as
+        ((v: MutablePropertyView, s: IfcDataStore, e: number, qs: string, q: string, val: number, d?: collab.QuantityDeclaration) => string | null) | undefined;
+      const reason = apply?.(livePeerView, livePeerStore, id, qset, qty, value, declaration);
+      if (reason) livePeerRejected.push(reason);
+    },
+    onQuantityDelete: (_m, id, qset, qty) => { livePeerView.deleteQuantity(id, qset, qty); },
+    onQsetDelete: (_m, id, qset) => { livePeerView.deleteQuantitySet(id, qset); },
+    onAttribute: (_m, id, attrName, value) => {
+      const reason = applyRemoteAttribute(livePeerView, livePeerStore, id, attrName, value);
+      if (reason) livePeerRejected.push(reason);
+    },
+    onEntityDelete: (_m, id) => { deleteRemoteOverlayEntity(livePeerStore, livePeerView, id); },
+  });
+
+  // Peer B: a persistent joiner running `createRoomReconstructor`.
+  const peerJoiner = joiner(peerDoc, blobs, ROOM_ID);
+  await peerJoiner.reconstructor.reconstruct();
+
+  // Discover the IfcSpace expressIds in ownerStore.
+  const spaceIds = [...ownerStore.entities.expressId].filter((id) => ownerStore.entities.getTypeName(id) === 'IfcSpace');
+
+  return {
+    ownerStore,
+    ownerView,
+    ownerDoc,
+    peerDoc,
+    blobs,
+    spaceIds,
+    livePeerStore,
+    livePeerView,
+    livePeerRejected,
+    peerJoiner,
+    syncToPeer,
+    cleanup: () => detachLivePeer(),
+    async joinFresh() {
+      syncToPeer();
+      const late = joiner(peerDoc, blobs, ROOM_ID);
+      await late.reconstructor.reconstruct();
+      const [model] = late.store.get().models.values();
+      return { model: model!, notices: late.notices };
+    },
+    async refreshPeer() {
+      syncToPeer();
+      await peerJoiner.reconstructor.reconstruct();
+      const [model] = peerJoiner.store.get().models.values();
+      return model!;
+    },
+  };
+}
+
+let mesher: ReturnType<typeof installScriptedMesher>;
+const initial = useViewerStore.getState();
+beforeEach(() => { mesher = installScriptedMesher(); });
+afterEach(async () => { await settleRemesh(); mesher.restore(); useViewerStore.setState(initial, true); });
+
+describe('splitting a room in a shared room (#14971)', () => {
+  it('sends the new outline, areas, volume, perimeters and planned areas to live peer, reconstructed peer and late joiner, and restores them on undo/redo', async () => {
+    const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Room A' }]);
+    try {
+      const [roomA] = room.spaceIds;
+      const roomAPath = pathForEntity(room.ownerStore, roomA)!;
+      assert.ok(roomAPath);
+
+      // Split 12 m² (0..4) into 7.5 m² (0..2.5) + 4.5 m² (2.5..4).
+      const sync = syncLayoutEdit(
+        useViewerStore, MODEL,
+        [candidateFor(1, 0, 4, roomA)],
+        [layoutFace(1, 0, 2.5), layoutFace(2, 2.5, 4)],
+        STOREY,
+      );
+      assert.equal(sync.created.length, 1);
+      const roomB = sync.created[0]!;
+      const roomBPath = pathForEntity(room.ownerStore, roomB)!;
+      assert.ok(roomBPath);
+      assert.deepEqual(unsentEdits(room.ownerView, new Set()), [], 'every room edit is marked sent');
+
+      const peerModel = await room.refreshPeer();
+      const late = await room.joinFresh();
+      assert.deepEqual(room.livePeerRejected, []);
+      assert.deepEqual(late.notices, []);
+
+      const expectedA = {
+        GrossFloorArea: 7.5, NetFloorArea: 7.5, GrossVolume: 22.5,
+        GrossPerimeter: 11, NetPerimeter: 11, GrossPlannedArea: 7.5, NetPlannedArea: 7.5,
+      };
+      const expectedB = {
+        GrossFloorArea: 4.5, NetFloorArea: 4.5, GrossVolume: 13.5,
+        GrossPerimeter: 9, NetPerimeter: 9, GrossPlannedArea: 4.5, NetPlannedArea: 4.5,
+      };
+
+      // Check new split room outline in the room doc (and both rooms on live peer below).
+      assert.equal(roomDocOutlineArea(room.peerDoc, roomBPath), 4.5);
+
+      // Check reconstructed peer AND late joiner.
+      for (const [label, model] of [['reconstructed peer', peerModel], ['late joiner', late.model]] as const) {
+        const peerA = localIdOf(model, roomAPath);
+        const peerB = localIdOf(model, roomBPath);
+        const resA = readRoomNumbers(model.ifcDataStore!, null, peerA);
+        const resB = readRoomNumbers(model.ifcDataStore!, null, peerB);
+        assert.deepEqual(resA.summary, expectedA, `${label} Room A summary`);
+        assert.deepEqual(resB.summary, expectedB, `${label} Room B summary`);
+        assert.equal(resA.qto.get('GrossFloorArea')?.type, QuantityType.Area, `${label} Room A area type`);
+        assert.equal(resA.qto.get('GrossVolume')?.type, QuantityType.Volume, `${label} Room A volume type`);
+        assert.equal(resA.qto.get('GrossPerimeter')?.type, QuantityType.Length, `${label} Room A perimeter type`);
+        assert.equal(resB.qto.get('GrossFloorArea')?.type, QuantityType.Area, `${label} Room B area type`);
+        assert.equal(resB.qto.get('GrossVolume')?.type, QuantityType.Volume, `${label} Room B volume type`);
+      }
+
+      // Check live peer (the path a room owner relies on when a joiner splits).
+      const liveA = entityForPath(room.livePeerStore, roomAPath)!;
+      const liveB = entityForPath(room.livePeerStore, roomBPath)!;
+      assert.ok(liveA && liveB);
+      const chainA = roomChainInStore(room.livePeerStore, new StoreEditor(room.livePeerStore, room.livePeerView), liveA);
+      const chainB = roomChainInStore(room.livePeerStore, new StoreEditor(room.livePeerStore, room.livePeerView), liveB);
+      assert.ok(chainA.ok && chainB.ok);
+      assert.equal(round5(polygonArea2D(chainA.chain.footprint)), 7.5);
+      assert.equal(round5(polygonArea2D(chainB.chain.footprint)), 4.5);
+      assert.deepEqual(readRoomNumbers(room.livePeerStore, room.livePeerView, liveA).summary, expectedA, 'live peer Room A');
+      assert.deepEqual(readRoomNumbers(room.livePeerStore, room.livePeerView, liveB).summary, expectedB, 'live peer Room B');
+
+      // Undo the split: Room A returns to 12 m² / 36 m³ / 14 m, Room B vanishes.
+      useViewerStore.getState().undo(MODEL);
+      const peerAfterUndo = await room.refreshPeer();
+      const lateAfterUndo = await room.joinFresh();
+      const expectedOriginal = {
+        GrossFloorArea: 12, NetFloorArea: 12, GrossVolume: 36,
+        GrossPerimeter: 14, NetPerimeter: 14, GrossPlannedArea: 12, NetPlannedArea: 12,
+      };
+      assert.equal(collab.hasEntity(room.peerDoc, roomBPath), false);
+      const chainUndo = roomChainInStore(room.livePeerStore, new StoreEditor(room.livePeerStore, room.livePeerView), liveA);
+      assert.ok(chainUndo.ok);
+      assert.equal(round5(polygonArea2D(chainUndo.chain.footprint)), 12);
+      for (const [label, model] of [['peer after undo', peerAfterUndo], ['late joiner after undo', lateAfterUndo.model]] as const) {
+        const peerA = localIdOf(model, roomAPath);
+        assert.deepEqual(readRoomNumbers(model.ifcDataStore!, null, peerA).summary, expectedOriginal, label);
+      }
+      assert.deepEqual(readRoomNumbers(room.livePeerStore, room.livePeerView, liveA).summary, expectedOriginal, 'live peer after undo');
+      assert.equal(room.livePeerView.isDeleted(liveB), true);
+
+      // Redo the split: 7.5 m² + 4.5 m² return everywhere.
+      useViewerStore.getState().redo(MODEL);
+      const peerAfterRedo = await room.refreshPeer();
+      const lateAfterRedo = await room.joinFresh();
+      assert.equal(roomDocOutlineArea(room.peerDoc, roomBPath), 4.5);
+      const chainRedoA = roomChainInStore(room.livePeerStore, new StoreEditor(room.livePeerStore, room.livePeerView), liveA);
+      assert.ok(chainRedoA.ok);
+      assert.equal(round5(polygonArea2D(chainRedoA.chain.footprint)), 7.5);
+      for (const [label, model] of [['peer after redo', peerAfterRedo], ['late joiner after redo', lateAfterRedo.model]] as const) {
+        assert.deepEqual(readRoomNumbers(model.ifcDataStore!, null, localIdOf(model, roomAPath)).summary, expectedA, `${label} A`);
+        assert.deepEqual(readRoomNumbers(model.ifcDataStore!, null, localIdOf(model, roomBPath)).summary, expectedB, `${label} B`);
+      }
+      const liveBRedo = entityForPath(room.livePeerStore, roomBPath)!;
+      assert.deepEqual(readRoomNumbers(room.livePeerStore, room.livePeerView, liveA).summary, expectedA, 'live peer A after redo');
+      assert.deepEqual(readRoomNumbers(room.livePeerStore, room.livePeerView, liveBRedo).summary, expectedB, 'live peer B after redo');
+    } finally {
+      room.cleanup();
+    }
+  });
+
+  it('keeps non-SI project units (square feet & cubic feet over metres) across split, undo and peer STEP export', async () => {
+    const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Room FT' }], { feet: true });
+    try {
+      const [roomA] = room.spaceIds;
+      const roomAPath = pathForEntity(room.ownerStore, roomA)!;
+      const sync = syncLayoutEdit(
+        useViewerStore, MODEL,
+        [candidateFor(1, 0, 4, roomA)],
+        [layoutFace(1, 0, 2.5), layoutFace(2, 2.5, 4)],
+        STOREY,
+      );
+      const roomB = sync.created[0]!;
+      const roomBPath = pathForEntity(room.ownerStore, roomB)!;
+
+      const peerModel = await room.refreshPeer();
+      const late = await room.joinFresh();
+      const units = roomUnitsOf(late.model.ifcDataStore!);
+      assert.equal(units?.AREAUNIT?.symbol, 'SQUARE FOOT');
+      assert.equal(units?.VOLUMEUNIT?.symbol, 'CUBIC FOOT');
+
+      const expectedA = {
+        GrossFloorArea: sqft(7.5), NetFloorArea: sqft(7.5), GrossVolume: cuft(22.5),
+        GrossPerimeter: 11, NetPerimeter: 11, GrossPlannedArea: sqft(7.5), NetPlannedArea: sqft(7.5),
+      };
+      const expectedB = {
+        GrossFloorArea: sqft(4.5), NetFloorArea: sqft(4.5), GrossVolume: cuft(13.5),
+        GrossPerimeter: 9, NetPerimeter: 9, GrossPlannedArea: sqft(4.5), NetPlannedArea: sqft(4.5),
+      };
+
+      for (const [label, model] of [['reconstructed peer', peerModel], ['late joiner', late.model]] as const) {
+        const resA = readRoomNumbers(model.ifcDataStore!, null, localIdOf(model, roomAPath));
+        const resB = readRoomNumbers(model.ifcDataStore!, null, localIdOf(model, roomBPath));
+        assert.deepEqual(resA.summary, expectedA, `${label} A`);
+        assert.deepEqual(resB.summary, expectedB, `${label} B`);
+        // In project units: no stale explicit unit override.
+        assert.equal(resA.qto.get('GrossFloorArea')?.explicitUnit, undefined);
+        assert.equal(resB.qto.get('GrossFloorArea')?.explicitUnit, undefined);
+        assert.equal(resA.qto.get('GrossVolume')?.explicitUnit, undefined);
+      }
+
+      // Reconstructed peer's unit context converts ft² / ft³ back to exact SI m² / m³.
+      const peerStore = late.model.ifcDataStore!;
+      const toSi = siConverterFor(currentProjectUnitContext(peerStore, null).value!);
+      const pickedA = pickElementQuantities(peerStore.quantities.getForEntity(localIdOf(late.model, roomAPath)), toSi);
+      assert.equal(pickedA.unreadable, 0);
+      assert.equal(round5(pickedA.picked.find((q) => q.quantityType === QuantityType.Area)?.value), 7.5);
+      assert.equal(round5(pickedA.picked.find((q) => q.quantityType === QuantityType.Volume)?.value), 22.5);
+
+      // Live peer (holding the STEP file, e.g. owner receiving a joiner's split) exports valid STEP in ft² / ft³ with 0 warnings.
+      const exported = await exportModelStep({
+        modelId: 'live-peer',
+        dataStore: room.livePeerStore,
+        mutationView: room.livePeerView,
+        scheduleState: null,
+        options: { schema: 'IFC4', applyMutations: true, includeGeometry: true },
+      });
+      assert.deepEqual(exported.stats.warnings.filter((w) => w.includes('quantity value')), []);
+      const exportedText = typeof exported.content === 'string' ? exported.content : new TextDecoder().decode(exported.content);
+      const exportedGrossAreas = [...exportedText.matchAll(/IFCQUANTITYAREA\('GrossFloorArea',\$,\$,([^,)]+)/g)]
+        .map(([, v]) => round5(Number(v)))
+        .sort((a, b) => (a ?? 0) - (b ?? 0));
+      assert.deepEqual(exportedGrossAreas, [sqft(4.5), sqft(7.5)]);
+      const exportedGrossVols = [...exportedText.matchAll(/IFCQUANTITYVOLUME\('GrossVolume',\$,\$,([^,)]+)/g)]
+        .map(([, v]) => round5(Number(v)))
+        .sort((a, b) => (a ?? 0) - (b ?? 0));
+      assert.deepEqual(exportedGrossVols, [cuft(13.5), cuft(22.5)]);
+
+      // Undo restores 12 m² in ft² and 36 m³ in ft³.
+      useViewerStore.getState().undo(MODEL);
+      const lateAfterUndo = await room.joinFresh();
+      assert.deepEqual(readRoomNumbers(lateAfterUndo.model.ifcDataStore!, null, localIdOf(lateAfterUndo.model, roomAPath)).summary, {
+        GrossFloorArea: sqft(12), NetFloorArea: sqft(12), GrossVolume: cuft(36),
+        GrossPerimeter: 14, NetPerimeter: 14, GrossPlannedArea: sqft(12), NetPlannedArea: sqft(12),
+      });
+    } finally {
+      room.cleanup();
+    }
+  });
+});
+
+describe('merging two rooms in a shared room (#14971)', () => {
+  it('sends the merged outline and combined areas/volume, and undo restores both rooms with their quantity types and units', async () => {
+    const room = await setupSharedRoom([
+      { x0: 0, x1: 2.5, name: 'Left' },
+      { x0: 2.5, x1: 4, name: 'Right' },
+    ], { feet: true });
+    try {
+      const [leftId, rightId] = room.spaceIds;
+      const leftPath = pathForEntity(room.ownerStore, leftId)!;
+      const rightPath = pathForEntity(room.ownerStore, rightId)!;
+      // Add a non-guessable quantity declaration on Right so undo proves TOP.QUANTITY_TYPES restoration too.
+      room.ownerDoc.transact(() => {
+        collab.setQuantityValue(room.ownerDoc, rightPath, 'Qto_SpaceBaseQuantities', 'CustomSlot', 12, { type: 'IfcQuantityTime' });
+      });
+      const liveLeft = entityForPath(room.livePeerStore, leftPath)!;
+      const liveRight = entityForPath(room.livePeerStore, rightPath)!;
+      assert.ok(liveLeft && liveRight);
+
+      // Merge Left (7.5 m²) + Right (4.5 m²) into 12 m².
+      const sync = syncLayoutEdit(
+        useViewerStore, MODEL,
+        [candidateFor(1, 0, 2.5, leftId), candidateFor(2, 2.5, 4, rightId)],
+        [layoutFace(1, 0, 4)],
+        STOREY,
+      );
+      assert.deepEqual(sync.deleted, [rightId]);
+
+      const peerModel = await room.refreshPeer();
+      const late = await room.joinFresh();
+      const expectedMerged = {
+        GrossFloorArea: sqft(12), NetFloorArea: sqft(12), GrossVolume: cuft(36),
+        GrossPerimeter: 14, NetPerimeter: 14, GrossPlannedArea: sqft(12), NetPlannedArea: sqft(12),
+      };
+      assert.equal(collab.hasEntity(room.peerDoc, rightPath), false);
+      const chainMerged = roomChainInStore(room.livePeerStore, new StoreEditor(room.livePeerStore, room.livePeerView), liveLeft);
+      assert.ok(chainMerged.ok);
+      assert.equal(round5(polygonArea2D(chainMerged.chain.footprint)), 12);
+      for (const [label, model] of [['peer', peerModel], ['late joiner', late.model]] as const) {
+        assert.deepEqual(readRoomNumbers(model.ifcDataStore!, null, localIdOf(model, leftPath)).summary, expectedMerged, label);
+      }
+      assert.deepEqual(readRoomNumbers(room.livePeerStore, room.livePeerView, liveLeft).summary, expectedMerged, 'live peer merged');
+      assert.equal(room.livePeerView.isDeleted(liveRight), true);
+
+      // Undo merge: Left returns to 7.5 m² (ft²/ft³) AND Right comes back with 4.5 m² (ft²/ft³) + declarations.
+      useViewerStore.getState().undo(MODEL);
+      const peerUndo = await room.refreshPeer();
+      const lateUndo = await room.joinFresh();
+      const expectedLeft = {
+        GrossFloorArea: sqft(7.5), NetFloorArea: sqft(7.5), GrossVolume: cuft(22.5),
+        GrossPerimeter: 11, NetPerimeter: 11, GrossPlannedArea: sqft(7.5), NetPlannedArea: sqft(7.5),
+      };
+      const expectedRight = {
+        GrossFloorArea: sqft(4.5), NetFloorArea: sqft(4.5), GrossVolume: cuft(13.5),
+        GrossPerimeter: 9, NetPerimeter: 9, GrossPlannedArea: sqft(4.5), NetPlannedArea: sqft(4.5),
+      };
+      assert.equal(collab.hasEntity(room.peerDoc, rightPath), true);
+      const chainUndoLeft = roomChainInStore(room.livePeerStore, new StoreEditor(room.livePeerStore, room.livePeerView), liveLeft);
+      assert.ok(chainUndoLeft.ok);
+      assert.equal(round5(polygonArea2D(chainUndoLeft.chain.footprint)), 7.5);
+      for (const [label, model] of [['peer undo', peerUndo], ['late joiner undo', lateUndo.model]] as const) {
+        const resL = readRoomNumbers(model.ifcDataStore!, null, localIdOf(model, leftPath));
+        const resR = readRoomNumbers(model.ifcDataStore!, null, localIdOf(model, rightPath));
+        assert.deepEqual(resL.summary, expectedLeft, `${label} Left`);
+        assert.deepEqual(resR.summary, expectedRight, `${label} Right`);
+        assert.equal(resR.qto.get('GrossFloorArea')?.type, QuantityType.Area, `${label} Right area type`);
+        assert.equal(resR.qto.get('GrossVolume')?.type, QuantityType.Volume, `${label} Right volume type`);
+        assert.equal(resR.qto.get('CustomSlot')?.type, QuantityType.Time, `${label} Right custom declaration restored`);
+      }
+
+      // Redo merge: back to 12 m² and Right removed again.
+      useViewerStore.getState().redo(MODEL);
+      const lateRedo = await room.joinFresh();
+      assert.equal(collab.hasEntity(room.peerDoc, rightPath), false);
+      assert.deepEqual(readRoomNumbers(lateRedo.model.ifcDataStore!, null, localIdOf(lateRedo.model, leftPath)).summary, expectedMerged);
+    } finally {
+      room.cleanup();
+    }
+  });
+});
+
+describe('room outline updates and unit edge cases in a shared room (#14971)', () => {
+  it('replaces an own-unit quantity with the project unit and preserves a custom planned area', async () => {
+    const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Room Custom' }], {
+      feet: true,
+      // Give GrossFloorArea its own unit (#63 = m²) while project unit is ft².
+      rewrite: (text) => text.replace(/(IFCQUANTITYAREA\('GrossFloorArea',\$,)\$,[^,)]+/, '$1#63,12.'),
+    });
+    try {
+      const [roomA] = room.spaceIds;
+      const roomAPath = pathForEntity(room.ownerStore, roomA)!;
+      // Enter a manual planned area (200 ft²) and mirror it.
+      room.ownerView.setProperty(roomA, 'Pset_SpaceCommon', 'GrossPlannedArea', 200, PropertyValueType.Real);
+      useViewerStore.getState().mirrorPropertyEdit(MODEL, roomA, 'Pset_SpaceCommon', 'GrossPlannedArea', 200, PropertyValueType.Real);
+
+      // Resize room from 12 m² to 7.5 m² via updateRoomOutline.
+      const res = updateRoomOutline(useViewerStore, MODEL, roomA, 'inner', () => [candidateFor(1, 0, 2.5, roomA)]);
+      assert.equal(res.ok, true);
+
+      const late = await room.joinFresh();
+      const peerA = readRoomNumbers(late.model.ifcDataStore!, null, localIdOf(late.model, roomAPath));
+      assert.equal(peerA.summary.GrossFloorArea, sqft(7.5));
+      assert.equal(peerA.qto.get('GrossFloorArea')?.explicitUnit, undefined, 'explicit own unit cleared in project unit');
+      assert.equal(peerA.summary.GrossPlannedArea, 200, 'manual planned area kept');
+      assert.equal(peerA.summary.NetPlannedArea, sqft(7.5), 'unmodified net planned area follows');
+    } finally {
+      room.cleanup();
+    }
+  });
+
+  it('when the project area unit cannot be read, keeps the old room areas and omits unreadable areas on the new piece', async () => {
+    const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Room Unreadable' }], {
+      feet: true,
+      rewrite: (text) => text.replace("'SQUARE FOOT',#62)", "'SQUARE FOOT',#999)"),
+    });
+    try {
+      const [roomA] = room.spaceIds;
+      const roomAPath = pathForEntity(room.ownerStore, roomA)!;
+      const sync = syncLayoutEdit(
+        useViewerStore, MODEL,
+        [candidateFor(1, 0, 4, roomA)],
+        [layoutFace(1, 0, 2.5), layoutFace(2, 2.5, 4)],
+        STOREY,
+      );
+      const roomB = sync.created[0]!;
+      const roomBPath = pathForEntity(room.ownerStore, roomB)!;
+
+      const late = await room.joinFresh();
+      const resA = readRoomNumbers(late.model.ifcDataStore!, null, localIdOf(late.model, roomAPath));
+      const resB = readRoomNumbers(late.model.ifcDataStore!, null, localIdOf(late.model, roomBPath));
+      // Room A keeps its original areas; volume & perimeter update.
+      assert.equal(resA.summary.GrossFloorArea, sqft(12));
+      assert.equal(resA.summary.GrossVolume, cuft(22.5));
+      assert.equal(resA.summary.GrossPerimeter, 11);
+      // New Room B omits unreadable areas & planned areas, while sending volume & perimeter.
+      assert.equal(resB.summary.GrossFloorArea, undefined);
+      assert.equal(resB.summary.NetFloorArea, undefined);
+      assert.equal(resB.summary.GrossPlannedArea, undefined);
+      assert.equal(resB.summary.NetPlannedArea, undefined);
+      assert.equal(resB.summary.GrossVolume, cuft(13.5));
+      assert.equal(resB.summary.GrossPerimeter, 9);
+    } finally {
+      room.cleanup();
+    }
+  });
+
+  it('rolls back room quantities and properties cleanly when publication fails mid-edit', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Room Rollback' }]);
+    try {
+      const [roomA] = room.spaceIds;
+      const roomAPath = pathForEntity(room.ownerStore, roomA)!;
+      const beforeArea = collab.getQuantityValue(room.ownerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea');
+      const beforePlanned = collab.getPropertyValue(room.ownerDoc, roomAPath, 'Pset_SpaceCommon', 'GrossPlannedArea');
+      const mirrorAttr = useViewerStore.getState().mirrorAttributeEdit;
+      let calls = 0;
+      useViewerStore.setState({
+        mirrorAttributeEdit: (...args) => {
+          if (++calls === 4) throw new Error('offline');
+          return mirrorAttr(...args);
+        },
+      });
+      assert.throws(() => syncLayoutEdit(
+        useViewerStore, MODEL,
+        [candidateFor(1, 0, 4, roomA)],
+        [layoutFace(1, 0, 2.5), layoutFace(2, 2.5, 4)],
+        STOREY,
+      ));
+      assert.equal(collab.getQuantityValue(room.ownerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea'), beforeArea);
+      assert.deepEqual(collab.getPropertyValue(room.ownerDoc, roomAPath, 'Pset_SpaceCommon', 'GrossPlannedArea'), beforePlanned);
+      assert.equal(readRoomNumbers(room.ownerStore, room.ownerView, roomA).summary.GrossFloorArea, 12);
+    } finally {
+      room.cleanup();
+    }
+  });
+
+  it('rolls back already-written room quantities and properties when entity removal fails after metadata sync', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    const room = await setupSharedRoom([
+      { x0: 0, x1: 2.5, name: 'Left' },
+      { x0: 2.5, x1: 4, name: 'Right' },
+    ]);
+    try {
+      const [leftId, rightId] = room.spaceIds;
+      const leftPath = pathForEntity(room.ownerStore, leftId)!;
+      const rightPath = pathForEntity(room.ownerStore, rightId)!;
+      const beforeArea = collab.getQuantityValue(room.ownerDoc, leftPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea');
+      const beforeDecl = collab.declaredQuantity(room.ownerDoc, leftPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea', beforeArea!);
+      const beforePlanned = collab.getPropertyValue(room.ownerDoc, leftPath, 'Pset_SpaceCommon', 'GrossPlannedArea');
+      // Fail AFTER mirrorOverlayMetadataDelta has already written Left's new 12 m² area & planned area.
+      useViewerStore.setState({ mirrorEntityRemove: () => { throw new Error('remove rejected'); } });
+      assert.throws(() => syncLayoutEdit(
+        useViewerStore, MODEL,
+        [candidateFor(1, 0, 2.5, leftId), candidateFor(2, 2.5, 4, rightId)],
+        [layoutFace(1, 0, 4)],
+        STOREY,
+      ));
+      assert.equal(collab.getQuantityValue(room.ownerDoc, leftPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea'), beforeArea);
+      assert.deepEqual(collab.declaredQuantity(room.ownerDoc, leftPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea', beforeArea!), beforeDecl);
+      assert.deepEqual(collab.getPropertyValue(room.ownerDoc, leftPath, 'Pset_SpaceCommon', 'GrossPlannedArea'), beforePlanned);
+      assert.equal(collab.hasEntity(room.ownerDoc, rightPath), true);
+      assert.equal(readRoomNumbers(room.ownerStore, room.ownerView, leftId).summary.GrossFloorArea, 7.5);
+    } finally {
+      room.cleanup();
+    }
+  });
+
+  it('refuses unreadable or non-finite remote quantities and tombstoned targets without silently overwriting local state', async () => {
+    const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Room Guard' }]);
+    try {
+      const [roomA] = room.spaceIds;
+      const roomAPath = pathForEntity(room.ownerStore, roomA)!;
+      const liveA = entityForPath(room.livePeerStore, roomAPath)!;
+      const before = readRoomNumbers(room.livePeerStore, room.livePeerView, liveA).summary.GrossFloorArea;
+      assert.equal(before, 12);
+
+      // 1. Unknown quantity type (`type: null`) and unreadable unit (`unit: null`) are rejected with notice.
+      room.ownerDoc.transact(() => {
+        collab.setQuantityValue(room.ownerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea', 99, { type: null });
+      });
+      room.syncToPeer();
+      assert.equal(readRoomNumbers(room.livePeerStore, room.livePeerView, liveA).summary.GrossFloorArea, 12);
+      assert.ok(room.livePeerRejected.some((r) => r.includes('unknown IFC quantity type')));
+
+      room.ownerDoc.transact(() => {
+        collab.setQuantityValue(room.ownerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea', 88, { type: 'IfcQuantityArea', unit: null });
+      });
+      room.syncToPeer();
+      assert.equal(readRoomNumbers(room.livePeerStore, room.livePeerView, liveA).summary.GrossFloorArea, 12);
+      assert.ok(room.livePeerRejected.some((r) => r.includes('unreadable unit')));
+
+      // 2. Standalone TOP.QUANTITY_TYPES update (without rewriting quantities) updates live peer when valid.
+      room.ownerDoc.transact(() => {
+        room.ownerDoc.getMap(collab.TOP.QUANTITY_TYPES).set(
+          JSON.stringify([roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea']),
+          { value: 88, type: 'IfcQuantityArea' },
+        );
+      });
+      room.syncToPeer();
+      assert.equal(readRoomNumbers(room.livePeerStore, room.livePeerView, liveA).summary.GrossFloorArea, 88);
+
+      // 3. Locally tombstoned entity refuses inbound remote quantity writes via guardTombstonedWrites.
+      room.livePeerView.deleteEntity(liveA);
+      const rejectedBefore = room.livePeerRejected.length;
+      room.ownerDoc.transact(() => {
+        collab.setQuantityValue(room.ownerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea', 77, { type: 'IfcQuantityArea' });
+      });
+      room.syncToPeer();
+      assert.ok(room.livePeerRejected.length > rejectedBefore, 'tombstoned entity rejects remote quantity write');
+      room.livePeerView.restoreFromTombstone(liveA);
+      assert.equal(readRoomNumbers(room.livePeerStore, room.livePeerView, liveA).summary.GrossFloorArea, 88, 'refused write never resurrected');
+    } finally {
+      room.cleanup();
+    }
+  });
+
+  it('does not publish undo/redo metadata changes when role is viewer or after switching sessions', async () => {
+    const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Room Role' }]);
+    try {
+      const [roomA] = room.spaceIds;
+      const roomAPath = pathForEntity(room.ownerStore, roomA)!;
+      syncLayoutEdit(
+        useViewerStore, MODEL,
+        [candidateFor(1, 0, 4, roomA)],
+        [layoutFace(1, 0, 2.5), layoutFace(2, 2.5, 4)],
+        STOREY,
+      );
+      assert.equal(collab.getQuantityValue(room.ownerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea'), 7.5);
+
+      // Demote to viewer: local undo runs, room doc keeps 7.5.
+      useViewerStore.setState({ canCollabEdit: () => false });
+      useViewerStore.getState().undo(MODEL);
+      assert.equal(readRoomNumbers(room.ownerStore, room.ownerView, roomA).summary.GrossFloorArea, 12);
+      assert.equal(collab.getQuantityValue(room.ownerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea'), 7.5);
+
+      // Switch to a fresh session (rejoin): redo stays local and never pushes stale session's metadata into the new doc.
+      const freshDoc = collab.createCollabDoc();
+      collab.createEntity(freshDoc, roomAPath, { ifcClass: 'IfcSpace', quantities: { Qto_SpaceBaseQuantities: { GrossFloorArea: 999 } } });
+      useViewerStore.setState({ collabSession: fakeSession(freshDoc), canCollabEdit: () => true });
+      useViewerStore.getState().redo(MODEL);
+      assert.equal(collab.getQuantityValue(freshDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea'), 999);
+    } finally {
+      room.cleanup();
+    }
+  });
+});

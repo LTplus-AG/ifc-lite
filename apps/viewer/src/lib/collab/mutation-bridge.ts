@@ -19,13 +19,12 @@
  * collab code eagerly.
  */
 
-import { propertyValueTypeFor } from './property-type';
 export { propertyValueTypeFor } from './property-type';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import type { CollabSession, CreateEntityOptions, LocalPlacement } from '@ifc-lite/collab';
+import type { CollabSession, CreateEntityOptions, LocalPlacement, QuantityDeclaration } from '@ifc-lite/collab';
 import { noteDeletedRoomEntity } from './deleted-room-entities';
 import { entityForPath, pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
@@ -33,6 +32,7 @@ import { attributeNamesForStore } from './schema-attribute-names';
 import { decodeRoomAttributeValue } from './entity-reference-wire';
 import { roomAttributeEdit } from './attribute-edit-wire';
 import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
+import { attachQuantityTypesObserver, dispatchNewEntitySets, dispatchSetEvent, hasEntitySets } from './remote-apply-sets';
 
 /** The slice of the collab runtime this bridge needs (injected, never eager-imported). */
 export interface CollabDocApi {
@@ -57,6 +57,8 @@ export interface CollabDocApi {
   XFORMOP_KEY: string;
   /** Decode a `usd::xformop` attribute value back to a normalized placement (null if malformed). */
   placementFromXformOp(value: unknown): LocalPlacement | null;
+  /** Read the room's type/unit declaration for a quantity at its current value, if any. */
+  declaredQuantity?(doc: CollabSession['doc'], path: string, set: string, name: string, value: number): QuantityDeclaration | undefined;
   PROPERTY_TYPE_NAMES: Record<number, string>;
 }
 // ── value conversion ─────────────────────────────────────────────────────────
@@ -211,7 +213,7 @@ export function applyRemoteAttribute(
   const sourceType = store.entities.getTypeName(entityId);
   const entityType = sourceType && sourceType !== 'Unknown'
     ? sourceType
-    : view.getNewEntity(entityId)?.type ?? sourceType;
+    : view.getNewEntity(entityId)?.type ?? store.getEntity?.(entityId)?.type ?? sourceType;
   const index = attributeNamesForStore(store, entityType).indexOf(plainName);
   if (index >= 0) {
     const decoded = decodeRoomAttributeValue(store, value);
@@ -254,6 +256,12 @@ export interface RemoteApplyHandlers extends TombstoneGuardHandlers {
    *  detaches the map before the event is observed, so `forEach` yields 0
    *  entries. The consumer drops the entire set for (entityId, pset). */
   onPsetDelete?(modelId: string, entityId: number, pset: string): void;
+  /** Apply a remote quantity write with its room declaration, if any (#14971). */
+  onQuantity?(modelId: string, entityId: number, qset: string, qty: string, value: number, declaration?: QuantityDeclaration): void;
+  /** Apply a remote quantity deletion (#14971). */
+  onQuantityDelete?(modelId: string, entityId: number, qset: string, qty: string): void;
+  /** The whole quantity set vanished (#14971). */
+  onQsetDelete?(modelId: string, entityId: number, qset: string): void;
 }
 
 /** The model an inbound room path resolved to: its viewer id and its store. */
@@ -288,14 +296,14 @@ export function attachRemoteApply(
   const handlers = guardTombstonedWrites(unguardedHandlers); // #5187: refuse writes to local tombstones
   // `entities` is inferred as Y.Map<unknown>; deriving the observer type from
   // its method signature avoids importing yjs (not a direct viewer dep).
-  const applyProperty = (modelId: string, entityId: number, pset: string, prop: string, value: ScalarValue, dataType: string) => {
-    let declaration: ReturnType<typeof validatePropertyDataType>;
-    try { declaration = validatePropertyDataType(value, dataType); }
-    catch { console.warn('Rejected remote property with an invalid IFC declaration'); return; }
-    handlers.onProperty(modelId, entityId, pset, prop, value, dataType === 'IfcLogical' ? declaration.valueType : propertyValueTypeFor(dataType), declaration.dataType);
-  };
   const entities = session.doc.getMap('entities');
   type DeepObserver = Parameters<typeof entities.observeDeep>[0];
+  let dispatchedQuantitiesInTxn: Set<string> | null = null;
+  let lastTxn: unknown = null;
+  const noteDispatched = (txn: unknown, entityPath: string, qset: string, qty: string) => {
+    if (txn !== lastTxn) { lastTxn = txn; dispatchedQuantitiesInTxn = new Set(); }
+    dispatchedQuantitiesInTxn!.add(JSON.stringify([entityPath, qset, qty]));
+  };
 
   const observer: DeepObserver = (events, txn) => {
     if (txn.local) return; // ignore our own writes (seed + outbound mirror)
@@ -303,7 +311,7 @@ export function attachRemoteApply(
       const path = ev.path;
       // Handle top-level entity adds (two-pass so sibling refs resolve) and deletes on the `entities` root.
       if (path.length === 0) {
-        const fill: Array<[string, () => void]> = [];
+        const fill: Array<[RoomEntityTarget, string, () => void]> = [];
         for (const [entityPath, change] of ev.changes.keys) {
           const hit = resolve(entityPath);
           if (!hit) continue;
@@ -312,7 +320,7 @@ export function attachRemoteApply(
               const definition = remoteEntityDefinition(entities.get(entityPath));
               const write = definition && handlers.onEntityCreate?.(hit, entityPath, definition.ifcClass,
                 definition.attributes, definition.sourceExpressId);
-              if (write) fill.push([entityPath, write]);
+              if (write) fill.push([hit, entityPath, write]);
             });
             continue;
           }
@@ -320,7 +328,15 @@ export function attachRemoteApply(
           const id = entityForPath(hit.store, entityPath);
           if (id !== null) handlers.onEntityDelete(hit.modelId, id);
         }
-        for (const [entityPath, write] of fill) attemptNewElement(handlers, entityPath, write);
+        for (const [hit, entityPath, write] of fill) {
+          attemptNewElement(handlers, entityPath, () => {
+            write();
+            const entity = entities.get(entityPath);
+            if (!hasEntitySets(entity)) return;
+            const id = entityForPath(hit.store, entityPath);
+            if (id !== null) dispatchNewEntitySets(api, session.doc, handlers, entity, hit.modelId, id, entityPath);
+          });
+        }
         continue;
       }
       const entityPath = typeof path[0] === 'string' ? path[0] : undefined;
@@ -335,62 +351,25 @@ export function attachRemoteApply(
       if (path[1] === 'attributes' && path.length === 2) {
         for (const [attrName, change] of ev.changes.keys) {
           if (change.action === 'delete') continue;
-          // Placement (`usd::xformop`) is a structured matrix, not a scalar
-          // attribute — route it to the dedicated placement handler so the
-          // mesh moves, and skip the generic stringifying attribute path.
           if (attrName === api.XFORMOP_KEY) {
             const placement = api.placementFromXformOp(target.get(attrName));
             if (placement && handlers.onPlacement) handlers.onPlacement(modelId, entityId, placement);
             continue;
           }
-          // Preserve structured IFC values; the mutation view validates them against the schema.
           handlers.onAttribute(modelId, entityId, attrName, target.get(attrName));
         }
-      } else if (path[1] === 'psets' && path.length === 3 && typeof path[2] === 'string') {
-        const psetName = path[2];
-        for (const [prop, change] of ev.changes.keys) {
-          if (change.action === 'delete') {
-            handlers.onPropertyDelete(modelId, entityId, psetName, prop);
-            continue;
-          }
-          const pv = target.get(prop) as { type?: string; value?: ScalarValue } | undefined;
-          if (!pv) continue;
-          applyProperty(modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel');
-        }
-      } else if (path[1] === 'psets' && path.length === 2) {
-        // A pset appearing (or vanishing) wholesale. When a remote peer writes
-        // the FIRST property of a brand-new pset, Yjs reports it as a single
-        // `add` on the `psets` map itself — the nested pset map does not exist
-        // yet when the transaction is observed, so no `path.length === 3`
-        // event is ever emitted. Without this branch that first property lands
-        // in the Y.Doc but never reaches the live view until a full
-        // reconstruct.
-        //
-        // The mirror case — deleting a pset's LAST property, which cascades to
-        // removing the pset entry — reports as a single `delete` here too. By
-        // the time the event is observed the removed map is already detached
-        // — `oldValue.forEach` yields nothing, `size` is 0 and `toJSON()` is
-        // `{}` — so the property names are unrecoverable. `onPsetDelete` tells
-        // the consumer to drop the whole set for (entityId, pset) rather than
-        // trying to replay per-property deletes it has no names for.
-        for (const [psetName, change] of ev.changes.keys) {
-          if (change.action === 'delete') {
-            if (handlers.onPsetDelete) handlers.onPsetDelete(modelId, entityId, psetName);
-            continue;
-          }
-          const added = target.get(psetName) as
-            | { forEach?(fn: (v: unknown, k: string) => void): void }
-            | undefined;
-          added?.forEach?.((v, prop) => {
-            const pv = v as { type?: string; value?: ScalarValue } | undefined;
-            if (!pv) return;
-            applyProperty(modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel');
-          });
-        }
+      } else if (path[1] === 'psets' || path[1] === 'quantities') {
+        dispatchSetEvent(api, session.doc, handlers, path, target, ev.changes, modelId, entityId, entityPath,
+          (ep, qset, qty) => noteDispatched(txn, ep, qset, qty));
       }
     }
   };
 
   entities.observeDeep(observer);
-  return () => entities.unobserveDeep(observer);
+  const detachQuantityTypes = attachQuantityTypesObserver(api, session.doc, resolve, handlers,
+    (txn, key) => txn === lastTxn && Boolean(dispatchedQuantitiesInTxn?.has(key)));
+  return () => {
+    entities.unobserveDeep(observer);
+    detachQuantityTypes();
+  };
 }

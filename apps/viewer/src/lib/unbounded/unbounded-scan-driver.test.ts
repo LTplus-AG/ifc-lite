@@ -33,7 +33,7 @@ async function startScan(cleanupError?: Error) {
   };
   const opfs: Options['opfs'] = {
     deferAbortForRollback() { return undefined; },
-    async beginCold(key) { calls.push('begin ' + key); },
+    async beginCold(key) { calls.push('begin ' + key); return {}; },
     appendScan(batch, transfer) {
       structuredClone(batch, { transfer });
       return new Promise<void>((ack, reject) => { writes.push({ ack, reject }); });
@@ -79,10 +79,42 @@ async function startScan(cleanupError?: Error) {
       ...overrides,
     } });
   }
-  return { promise, writes, calls, commits, batch, complete, controller, worker };
+  return { promise, writes, calls, commits, batch, complete, controller, worker, send };
 }
 
 describe('cold scan publication (#13165)', () => {
+  it('terminates and rolls back when duplicate scratch storage stops answering (#14979)', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const h = await startScan();
+    h.batch();
+    h.writes[0]!.ack();
+    h.send({ kind: 'scanAlive', limitMs: 30_000 });
+    const rejected = assert.rejects(h.promise, /30.*s/);
+    t.mock.timers.tick(30_000);
+    await rejected;
+    assert.equal(h.commits.length, 0);
+    assert.deepEqual(h.calls.slice(-2), ['terminate', 'invalidate test']);
+  });
+
+  it('drains tentative writes before replay and rejects cancellation before commit (#14979)', async () => {
+    const h = await startScan();
+    h.batch();
+    h.send({ kind: 'scanReplay' });
+    assert.equal(h.writes.length, 2, 'the reset is queued behind the first scan’s batch');
+    h.writes[0]!.ack();
+    await Promise.resolve();
+    assert.equal(h.calls.includes('replayReady'), false);
+    h.writes[1]!.ack();
+    await Promise.resolve();
+    assert.equal(h.calls.at(-1), 'replayReady');
+    h.batch(1);
+    h.controller.abort();
+    await assert.rejects(h.promise, { name: 'AbortError' });
+    assert.equal(h.commits.length, 0);
+    assert.deepEqual(h.calls.slice(-2), ['terminate', 'invalidate test']);
+    h.writes[2]!.ack();
+  });
+
   it('returns credit only on ACK and drains final writes before transferring the v2 payload', async () => {
     const h = await startScan();
     assert.equal(h.batch(4, true), 0);
@@ -114,6 +146,24 @@ describe('cold scan publication (#13165)', () => {
     assert.equal(saved.manifestBase.tileCount, 1);
     assert.deepEqual(deserializeTilesMeta(saved.tilesMetaBuf), [tile]);
     assert.deepEqual(deserializeSpatialTree(saved.spatialTreeBuf!), result.spatialTree);
+  });
+
+  it('saves final unit scales and reports in the warm manifest after replay (#14979, #14664)', async () => {
+    const h = await startScan();
+    h.batch();
+    h.send({ kind: 'scanReplay' });
+    h.writes[0]!.ack();
+    h.writes[1]!.ack();
+    await Promise.resolve();
+    assert.equal(h.calls.at(-1), 'replayReady');
+
+    h.batch();
+    const replayUnits = { lengthScale: 0.006, planeAngleToRadians: Math.PI / 180, unitReports: [] };
+    h.complete({ shadowedRecords: new File([new Uint8Array(16)], 'shadowed.bin'), replayUnits });
+    h.writes[2]!.ack();
+    await h.promise;
+    const { lengthScale, planeAngleToRadians, unitReports } = h.commits[0]!.manifestBase;
+    assert.deepEqual({ lengthScale, planeAngleToRadians, unitReports }, replayUnits);
   });
 
   it('rejects missing or partial input before any warm publication (#13165 r4906046522)', async () => {

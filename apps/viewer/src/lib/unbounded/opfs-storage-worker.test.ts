@@ -265,6 +265,62 @@ describe('storage worker while tiles load (#14653)', () => {
     await first.client.beginCold(STREAMED.key);
   });
 
+  it('keeps a cold scan’s duplicate mask when a second cold open loses the writer lock (#14979)', async t => {
+    const opfs = new MemoryOpfs();
+    const first = tab(opfs), second = tab(opfs);
+    t.after(() => { first.client.dispose(); second.client.dispose(); });
+    await first.client.beginCold(STREAMED.key);
+    const mask = Uint8Array.of(10, 20);
+    opfs.files.set('shadowed.bin', mask);
+    const refused = await second.client.beginCold(STREAMED.key).catch((error: unknown) => error);
+    assert.equal(storageFailure(refused)?.code, 'unbounded_already_open', String(refused));
+    assert.deepEqual(opfs.files.get('shadowed.bin'), mask);
+  });
+
+  it('keeps ownership until a failed cold open has finished removing sidecars (#14979, #14916)', async t => {
+    const opfs = new MemoryOpfs();
+    const folder = opfs.folder.bind(opfs);
+    let removingMask!: () => void, finishRemoval!: () => void;
+    const started = new Promise<void>(resolve => { removingMask = resolve; });
+    const release = new Promise<void>(resolve => { finishRemoval = resolve; });
+    opfs.folder = owner => {
+      const dir = folder(owner);
+      const remove = dir.removeEntry.bind(dir);
+      return Object.assign(dir, {
+        async removeEntry(name: string) {
+          if (name === 'hlod.bin') throw new Error('cannot remove HLOD');
+          if (name === 'shadowed.bin') { removingMask(); await release; }
+          await remove(name);
+        },
+      });
+    };
+    const first = tab(opfs), second = tab(opfs);
+    t.after(() => { first.client.dispose(); second.client.dispose(); });
+    const opening = assert.rejects(first.client.beginCold(STREAMED.key), /cannot remove HLOD/);
+    try {
+      await Promise.race([started, opening.then(() => assert.fail('open ended before removing its mask'))]);
+      await setImmediate();
+      assert.equal(await second.client.isInUse(STREAMED.key), true, 'the first tab is still removing its mask');
+    } finally {
+      finishRemoval();
+      await opening;
+    }
+    assert.equal(await second.client.isInUse(STREAMED.key), false);
+  });
+
+  it('invalidates a saved index before clearing its tile segments during a cold open (#14979)', async t => {
+    const opfs = new MemoryOpfs();
+    const first = tab(opfs), restart = tab(opfs), reopenTab = tab(opfs);
+    t.after(() => { restart.client.dispose(); reopenTab.client.dispose(); });
+    await indexStreamed(first.client, 3);
+    await first.client.writeCachedTile(1, tile(1), true);
+    first.client.dispose();
+    opfs.onOpen = name => { if (name === 'tiles_cache_1.bin') throw new Error('cannot open the next segment'); };
+    await assert.rejects(restart.client.beginCold(STREAMED.key), /cannot open the next segment/);
+    opfs.onOpen = undefined;
+    assert.equal((await reopen(reopenTab.client)).hit, false);
+  });
+
   for (const dropped of ['normal', 'private'] as const) {
     it(`says that the storage is lost, and does not hang, when the browser drops it while a file is indexed in a ${dropped} window (#14704)`, async () => {
       const opfs = new MemoryOpfs();

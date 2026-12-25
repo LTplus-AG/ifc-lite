@@ -20,6 +20,7 @@ type Replies = {
   probeSyncAccessHandle: Result<'probeSyncAccessHandle'>;
   checkWarm: Omit<WarmCheckResult, 'transfers'>;
   isInUse: { inUse: boolean };
+  beginCold: Result<'beginCold'>;
   lookupGuid: { ids: number[] };
   lookupEntityRels: Result<'lookupEntityRels'>;
   readTileProducts: { productIds: Uint32Array };
@@ -296,8 +297,8 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
       if (!this.failure) console.warn('[opfs-storage] old folders not removed:', error);
     });
   }
-  async beginCold(key: string): Promise<void> {
-    await this.opening(key, this.request({ kind: 'beginCold', key, requiredBytes: this.requiredBytes }), () => true);
+  beginCold(key: string) {
+    return this.opening(key, this.request({ kind: 'beginCold', key, requiredBytes: this.requiredBytes }), () => true);
   }
   /** Noted from the request on: the worker holds the folder before it answers. */
   private async opening<T>(key: string, request: Promise<T>, opened: (reply: T) => boolean): Promise<T> {

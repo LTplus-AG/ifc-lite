@@ -13,6 +13,8 @@ export interface ScanFrame {
   lengthScale: number;
   rtcZup: Point;
   needsShift: boolean;
+  /** The scout could not establish a usable scale. A duplicate may replace that unit in the full scan. */
+  lengthUnitRefused?: true;
 }
 
 export interface ScoutResult extends ScanFrame {
@@ -34,6 +36,7 @@ export interface ScoutResult extends ScanFrame {
   typeVals: Uint32Array;
   window0BoundsMin: Point;
   window0BoundsMax: Point;
+  shadowedRecords?: Blob;
 }
 
 export interface ScanCompletePayload {
@@ -50,6 +53,9 @@ export interface ScanCompletePayload {
   spatialTree: UnboundedSpatialTreeData;
   /** Set when the heights of storeys are looked up. */
   unreadStoreys?: number;
+  shadowedRecords?: File;
+  joinedBlocks?: boolean;
+  replayUnits?: Pick<ScoutResult, 'lengthScale' | 'planeAngleToRadians' | 'unitReports'>;
 }
 
 // The hot tables live in OPFS. Bound the remaining resident metadata too,
@@ -62,12 +68,15 @@ export const MAX_TILES = 2 ** 19;
 export const SCAN_CREDITS = 4;
 export type ScanRequest =
   | { kind: 'scout'; file: File; wasmModule: WebAssembly.Module | null }
-  | { kind: 'scanFull'; file: File; frame: ScanFrame }
+  | { kind: 'scanFull'; file: File; frame: ScanFrame; directory?: FileSystemDirectoryHandle }
+  | { kind: 'replayReady' }
   | { kind: 'credit' };
 
 export type ScanReply =
   | { kind: 'scoutDone'; scout: ScoutResult }
   | { kind: 'scanBatch'; batch: AppendScanPayload; bytesScanned: number; totalEntities: number }
+  | { kind: 'scanAlive'; limitMs: number }
+  | { kind: 'scanReplay' }
   | { kind: 'scanComplete'; result: ScanCompletePayload }
   | { kind: 'error'; error: string; lengthUnitRefused?: true };
 

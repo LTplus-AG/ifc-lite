@@ -241,8 +241,14 @@ test.describe('narrowest sidebar', () => {
     await page.setViewportSize({ width: 900, height: 800 });
     await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setSidebarWidthPct(0));
     await expect(row).toBeVisible();
-    const narrowExt = await page.evaluate(readControls);
-    expect(narrowExt.hidden).toEqual([]);
+    await expect(async () => {
+      const rootWidth = await row.evaluate((item) => item.closest('[data-detach-root]')?.getBoundingClientRect().width ?? 0);
+      expect(rootWidth).toBeGreaterThan(0);
+      expect(rootWidth).toBeLessThanOrEqual(127);
+      const narrowExt = await page.evaluate(readControls);
+      expect(narrowExt.count).toBeGreaterThanOrEqual(4);
+      expect(narrowExt.hidden).toEqual([]);
+    }).toPass({ timeout: 10_000 });
     const narrowActionsReachable = await row.evaluate((item) => {
       const root = item.closest('[data-detach-root]')!.getBoundingClientRect();
       return [...item.querySelectorAll<HTMLElement>('button, [role=switch]')].map((el) => {

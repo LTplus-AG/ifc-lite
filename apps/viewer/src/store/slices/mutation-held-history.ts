@@ -7,8 +7,8 @@ import { recordHistories, recordHistory, type HistoryEdit } from './mutation-his
 import type { MutationGet, MutationSet } from './mutationSlice.editor.js';
 import type { MutationSlice } from './mutationSlice.types.js';
 
-/** Edits written by the running `editTogether` that are not in history yet. Module-wide: the viewer has one store. */
-let held: HistoryEdit[] | null = null;
+/** The running `editTogether`: its store, and the edits it wrote that are not in history yet. */
+let held: { get: MutationGet; edits: HistoryEdit[] } | null = null;
 
 /**
  * Refuse to start code that reads history as it goes while edits wait outside
@@ -29,14 +29,15 @@ export function historyRecorder(set: MutationSet, get: MutationGet): Pick<Mutati
 } {
   return {
     record: (modelId, mutation) => {
-      if (held) held.push({ modelId, mutation });
+      if (held?.get === get) held.edits.push({ modelId, mutation });
       else set((state) => recordHistory(state, modelId, [mutation]));
     },
     editTogether: (action) => {
       assertHistoryComplete();
       // In a shared room each edit is sent as it is made, and what sends it may read the history.
       if (get().collabSession) return action();
-      const edits: HistoryEdit[] = held = [];
+      const edits: HistoryEdit[] = [];
+      held = { get, edits };
       try {
         return action();
       } finally {

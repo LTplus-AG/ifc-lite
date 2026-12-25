@@ -10,6 +10,7 @@ import { getModelForRef } from '@/sdk/adapters/model-compat';
 import { mutationPermission } from '@/store/mutation-permission';
 import { createQueryAdapter } from '@/sdk/adapters/query-adapter';
 import { createMutateAdapter } from '@/sdk/adapters/mutate-adapter';
+import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { trackBackendWrite } from '@/sdk/adapters/backend-write-capture';
 import { liveEntities } from './viewer';
 import { resolveResource } from './resolver';
@@ -97,6 +98,8 @@ export function applyProjections(plans: readonly ProjectionPlan[], revisions: Re
   const mutation = createMutateAdapter(useViewerStore); const label = 'Semantic property projection';
   mutation.batchBegin(label);
   try {
+    // A model's first write registers its view, which updates the store. Do that before edits wait for their history.
+    for (const plan of plans) if (!plan.skip) getOrCreateMutationView(useViewerStore, plan.ref.modelId);
     trackBackendWrite(useViewerStore, () => useViewerStore.getState().editTogether(() => {
     for (const plan of plans) {
       if (plan.skip) continue;

@@ -439,6 +439,28 @@ describe('same result as one store update per edit', () => {
     }, [MODEL_ID, OTHER_ID]);
   });
 
+  it('projections onto two models without a view yet never show an edit that is not in history', async () => {
+    const { dataStore, entities } = await buildSyntheticStore(4);
+    installTwoModels(dataStore);
+    useViewerStore.setState({ mutationViews: new Map() });
+    const { rows, revisions } = previewWallProjections(entities.map((e, i) => ({ ...e, modelId: i % 2 === 0 ? MODEL_ID : OTHER_ID })));
+    assert.equal(useViewerStore.getState().mutationViews.size, 0, 'the preview registers no view');
+    let updates = 0;
+    const off = useViewerStore.subscribe((state) => {
+      updates++;
+      for (const [id, view] of state.mutationViews) {
+        if (view.getEffectiveChanges().length > 0) assert.ok(state.undoStacks.get(id)?.length && state.dirtyModels.has(id), `${id} shows an edit without history`);
+      }
+    });
+    try {
+      applyRows(rows, revisions);
+    } finally {
+      off();
+    }
+    assert.ok(updates > 0);
+    assert.equal(useViewerStore.getState().mutationViews.size, 2);
+  });
+
   it('reviewed changes and projections refuse to run inside a held action, before they write', async () => {
     const { dataStore, entities } = await buildSyntheticStore(3);
     const view = installStore(dataStore);

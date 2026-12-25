@@ -234,6 +234,26 @@ describe('storage worker while tiles load (#14653)', () => {
     assert.equal(await second.client.isInUse(STREAMED.key), false, 'and it is free afterwards');
   });
 
+  for (const [what, act] of [
+    ['discards', async () => {}],
+    ['replaces', (client: OpfsStorageClient) => indexStreamed(client, 5)],
+  ] as const) it(`does not open an index that another tab ${what} after it was read (#14916)`, async () => {
+    const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs);
+    await indexStreamed(first.client, 3);
+    // The manifest has been read by now, and no table is open yet.
+    opfs.onRead = async name => {
+      if (name !== 'blocks.bin') return;
+      opfs.onRead = undefined;
+      await first.client.invalidate(STREAMED.key);
+      await act(first.client);
+      first.client.dispose();
+    };
+    const { hit, inUse } = await reopen(second.client);
+    assert.deepEqual([hit, inUse], [false, false]);
+    assert.equal(await second.client.isInUse(STREAMED.key), false, 'nothing stays open');
+    await indexStreamed(second.client, 4);
+  });
+
   it('frees every file when a new index cannot replace the old one (#14916)', async () => {
     const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs), folder = opfs.folder.bind(opfs);
     opfs.folder = owner => Object.assign(folder(owner), {

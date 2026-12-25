@@ -1886,7 +1886,7 @@ for (const [why, prepare, says] of [
   ['it is open already', async () => {
     const opfs = new MemoryOpfs();
     // Not through a client: that would count as this tab.
-    const other = new MemoryStorageWorker(opfs), opened = new Promise<void>((done) => { other.onmessage = () => done(); });
+    const other = new MemoryStorageWorker(opfs), opened = new Promise<void>((done) => { other.onmessage = ({ data }) => { if (data.id === 1) done(); }; });
     other.postMessage({ id: 1, kind: 'beginCold', key: 'any key: the storage in memory has one folder', requiredBytes: 0 }, []);
     await opened;
     serveRoom({ quota: 80 * GIB, usage: 0 }, opfs);

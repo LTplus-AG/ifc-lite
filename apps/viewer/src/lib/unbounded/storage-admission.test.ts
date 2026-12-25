@@ -19,7 +19,15 @@ import { streamingFileKey } from './unbounded-warm-index.js';
 
 const GIB = 1024 ** 3;
 const storage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+/** Ended after each test, also after a failed one: a request that waits keeps the process alive. */
+const clients: OpfsStorageClient[] = [];
+function open(worker: MemoryStorageWorker): OpfsStorageClient {
+  const client = new OpfsStorageClient(undefined, worker);
+  clients.push(client);
+  return client;
+}
 afterEach(() => {
+  for (const client of clients.splice(0)) client.dispose();
   if (storage) Object.defineProperty(navigator, 'storage', storage);
   else Reflect.deleteProperty(navigator, 'storage');
 });
@@ -33,8 +41,8 @@ const reasonOf = (error: unknown) => (error instanceof UnboundedPreAdmissionErro
 for (const taken of [false, true]) {
   it(`${taken ? 'refuses a file that another tab took' : 'waits for a file that is not free yet'} just after this tab closed it (#14916)`, async () => {
     room(80 * GIB);
-    const opfs = new MemoryOpfs(), storage = new MemoryStorageWorker(opfs), client = new OpfsStorageClient(undefined, storage);
-    const holder = new OpfsStorageClient(undefined, new MemoryStorageWorker(opfs));
+    const opfs = new MemoryOpfs(), storage = new MemoryStorageWorker(opfs), client = open(storage);
+    const holder = open(new MemoryStorageWorker(opfs));
     await holder.beginCold('any key: the storage in memory has one folder');
     const file = new File([`ISO-10303-21; closed ${taken}`], 'closed.ifc', { lastModified: 1 }), key = await streamingFileKey(file);
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
@@ -54,44 +62,38 @@ for (const taken of [false, true]) {
       assert.ok(waited > 200 && waited < (taken ? 6000 : 1000), `after ${waited} ms`);
     } finally {
       mock.timers.reset();
-      holder.dispose();
-      client.dispose();
     }
   });
 }
 
 it('lets a file in again while the session of this tab is still opening it (#14916)', async () => {
   room(80 * GIB);
-  const opfs = new MemoryOpfs(), first = new OpfsStorageClient(undefined, new MemoryStorageWorker(opfs)), second = new OpfsStorageClient(undefined, new MemoryStorageWorker(opfs));
+  const opfs = new MemoryOpfs(), first = open(new MemoryStorageWorker(opfs)), second = open(new MemoryStorageWorker(opfs));
   const file = new File(['ISO-10303-21; again'], 'again.ifc', { lastModified: 1 }), key = await streamingFileKey(file);
   let reached = false;
   opfs.onOpen = name => { if (name === 'types.sst' && !reached) { reached = true; return new Promise(() => {}); } };
   const opening = first.beginCold(key).catch((error: unknown) => error);
   while (!reached) await setImmediate();
-  const { open } = await admit(second, file);
+  const admission = await admit(second, file);
   first.dispose();
   await opening;
-  assert.equal((await open()).hit, false, 'the first session has freed it');
+  assert.equal((await admission.open()).hit, false, 'the first session has freed it');
   assert.equal(openHere(key), false);
-  second.dispose();
 });
 
 it('does not count a file as open here when another tab has it (#14916)', async () => {
-  const opfs = new MemoryOpfs(), other = new MemoryStorageWorker(opfs), client = new OpfsStorageClient(undefined, new MemoryStorageWorker(opfs));
+  const opfs = new MemoryOpfs(), other = new MemoryStorageWorker(opfs), client = open(new MemoryStorageWorker(opfs));
   other.postMessage({ id: 1, kind: 'beginCold', key: 'theirs', requiredBytes: 0 }, []);
   await assert.rejects(client.beginCold('theirs'), { name: 'NoModificationAllowedError' });
   assert.equal(openHere('theirs'), false);
-  client.dispose();
 });
 
 it('says that a file is open already, not that space is missing, when this tab has it open (#14916)', async () => {
   room(0.9 * GIB, 0.7 * GIB);
-  const opfs = new MemoryOpfs(), first = new OpfsStorageClient(undefined, new MemoryStorageWorker(opfs)), second = new OpfsStorageClient(undefined, new MemoryStorageWorker(opfs));
+  const opfs = new MemoryOpfs(), first = open(new MemoryStorageWorker(opfs)), second = open(new MemoryStorageWorker(opfs));
   const file = new File(['ISO-10303-21; full'], 'full.ifc', { lastModified: 1 });
   await first.beginCold(await streamingFileKey(file));
   assert.equal(reasonOf(await admit(second, file).catch((error: unknown) => error)), 'already-open');
-  first.dispose();
-  second.dispose();
 });
 
 /** A worker that is lost when it is asked whether the file is open. */
@@ -105,7 +107,7 @@ class LostWorker extends MemoryStorageWorker {
 
 it('refuses while the open model is still there when the storage worker is lost meanwhile (#14916)', async () => {
   room(80 * GIB);
-  const client = new OpfsStorageClient(undefined, new LostWorker(new ErrorEvent('error', { message: 'crashed' })));
+  const client = open(new LostWorker(new ErrorEvent('error', { message: 'crashed' })));
   assert.equal(reasonOf(await admit(client, new File(['ISO-10303-21; lost'], 'lost.ifc')).catch((error: unknown) => error)), 'storage-failed');
 });
 
@@ -113,6 +115,6 @@ it('says that the script of the worker is missing, also when space is missing to
   t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 503 }));
   t.after(__resetStaleDeploymentForTests);
   room(0.9 * GIB, 0.7 * GIB);
-  const client = new OpfsStorageClient(undefined, new LostWorker(new Event('error')));
+  const client = open(new LostWorker(new Event('error')));
   await assert.rejects(admit(client, new File(['ISO-10303-21; missing'], 'missing.ifc')), MissingWorkerScriptError);
 });

@@ -21,6 +21,7 @@ import { RING_SEGMENT_COUNT, SegmentedTileCacheRing } from './tile-cache-ring.js
 import {
   isOpfsNotFoundError,
   isValidUnboundedManifest,
+  holdsContent,
   replaceContent,
   UNBOUNDED_MANIFEST_VERSION,
   type AppendScanPayload,
@@ -119,9 +120,10 @@ export class OpfsStorageController {
     }
   }
 
-  private async openManifestFile(s: ActiveSession): Promise<void> {
-    s.manifestFile = await s.dir.openSync('manifest.json');
-    s.handles.push(s.manifestFile);
+  private async openManifestFile(s: ActiveSession): Promise<SyncAccessHandleLike> {
+    const file = s.manifestFile = await s.dir.openSync('manifest.json');
+    s.handles.push(file);
+    return file;
   }
 
   private saveManifest(s: ActiveSession): void {
@@ -172,7 +174,8 @@ export class OpfsStorageController {
       s.tileProducts.loadExisting(tf.tileProducts.count, Uint32Array.from(tf.tileProducts.fences));
       s.guid.loadExisting(tf.guid.count, Uint32Array.from(tf.guid.fenceHi), Uint32Array.from(tf.guid.fenceLo));
       s.tileRing.restore(parsed.tileRing);
-      await this.openManifestFile(s);
+      // All of it was read before the folder was ours. Another tab may have discarded or replaced the index since.
+      if (!holdsContent(await this.openManifestFile(s), manifestBuf)) throw new Error('the stored index changed while it was opened');
       s.manifest = parsed;
       this.session = s;
     } catch (err) {

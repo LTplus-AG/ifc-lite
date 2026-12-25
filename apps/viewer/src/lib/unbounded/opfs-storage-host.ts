@@ -145,6 +145,13 @@ export function replaceContent(h: SyncAccessHandleLike, name: string, data: Arra
   h.flush();
 }
 
+/** Whether an open file holds exactly these bytes. */
+export function holdsContent(h: SyncAccessHandleLike, data: ArrayBuffer): boolean {
+  if (h.getSize() !== data.byteLength) return false;
+  const stored = new Uint8Array(data.byteLength), wanted = new Uint8Array(data);
+  return h.read(stored, { at: 0 }) === wanted.length && stored.every((byte, i) => byte === wanted[i]);
+}
+
 /**
  * Called before each step that can stop for good, such as closing a file the browser has dropped (#14704). The step, or
  * the next sign of life, is due within `limitMs`.

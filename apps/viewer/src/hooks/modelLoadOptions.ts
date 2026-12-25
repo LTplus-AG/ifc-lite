@@ -83,11 +83,15 @@ export interface ModelLoadOptions {
   siteContextArrival?: SiteContextArrival;
 }
 
-/** Structured detail when a valid footprint preview has zero 3D geometry solely because source heights/ground omitted all footprints. */
+/** Structured detail when a valid footprint preview has zero 3D geometry (missing source heights, empty area, or underground buildings only). */
 export interface EmptyFootprintPreviewDetail {
   kind: 'buildings';
+  /** Why no buildings were placed; defaults to `'source-heights'` when omitted. */
+  reason?: 'source-heights' | 'no-buildings' | 'underground-only';
   unplacedCount: number;
   totalCount: number;
+  /** Number of underground buildings omitted when `reason === 'underground-only'`. */
+  undergroundCount?: number;
   message: string;
   issues: readonly SiteContextIssue[];
   attribution: readonly Attribution[];
@@ -105,7 +109,7 @@ export interface SiteContextArrival {
   worldwideAnchor?: WorldwideAnchor;
   /** False once the run was cancelled, replaced or detached: its model is then not adopted. */
   isCurrent(): boolean;
-  /** Panel-owned handler when a valid footprint preview yields 0/N placed 3D buildings in source-heights mode. Return true if handled inline so global load-error UI is not shown. */
+  /** Panel-owned handler when a valid footprint preview yields zero buildings (empty area, underground-only, or 0/N placed in source-heights mode). Return true if handled inline so global load-error UI is not shown. */
   onEmptyFootprintPreview?: (detail: EmptyFootprintPreviewDetail) => boolean;
 }
 

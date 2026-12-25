@@ -697,6 +697,19 @@ explicit warning instead of placing buildings at Z=0 while retaining any
 existing placed layers, and Flat 2D plan mode remains available), and preserving
 ODbL 1.0 attribution and source records.
 
+When an area contains no above-ground Overture buildings, `readOvertureFootprints`
+resolves with an explicit empty `context-footprint-intermediate-v1` result
+(`features: []`, `complete: true`) carrying a structured diagnostic —
+`overture-buildings-empty` when no buildings exist in the query box, or
+`overture-buildings-underground-only` (with a positive integer `count`) when only
+underground buildings were omitted — rather than throwing an exception. In the
+viewer, the Worldwide panel shows a localized inline notice scoped to the
+requesting model without error reporting or hiding any retained buildings layer,
+and skips terrain lookup when there are no footprints to seat; standalone
+dropped empty `.context.glb` files still fail with `no-geometry` instead of
+loading an empty model. Real Overture failures (network/HTTP errors, missing or
+duplicate IDs, unreadable geometry, or request/row caps) still fail and report.
+
 An `IfcLiteContextSource` descriptor can also target an operator's bounded local
 GeoParquet preparation service when the host configures
 `VITE_FOOTPRINT_SERVICE_URL` (`/api/context/footprints` for a same-origin route):

@@ -91,13 +91,12 @@ export function formatGitMergeConflicts(result: GitMergeResult): string {
   for (const warning of result.warnings) {
     lines.push(`Warning: ${s(warning)}`);
   }
-  lines.push(
-    result.verificationFailed
-      ? 'Post-merge verification detected an unexplained discrepancy; output file was NOT written.'
-      : 'Non-conflicting edits were applied and conflicting components kept ours so the IFC file remains valid.',
-  );
-  lines.push(
-    'Re-run with `--resolve ours` or `--resolve theirs`, or edit the model and run `git add` to resolve.',
-  );
+  if (result.verificationFailed) {
+    lines.push('Post-merge verification detected an unexplained discrepancy; output file was NOT written.');
+    lines.push('Merge manually and run `git add` once resolved.');
+  } else {
+    lines.push('Non-conflicting edits were applied and conflicting components kept ours so the IFC file remains valid.');
+    lines.push('Re-run with `--resolve ours` or `--resolve theirs`, or edit the model and run `git add` to resolve.');
+  }
   return lines.join('\n') + '\n';
 }

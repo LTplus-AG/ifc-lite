@@ -150,6 +150,13 @@ export function referencedIds(records: ReadonlyMap<number, Pick<StepRecord, 'id'
   return referenced;
 }
 
+const SHARED_GEOM_PRIMITIVES: ReadonlySet<string> = new Set([
+  'IFCAXIS2PLACEMENT3D',
+  'IFCAXIS2PLACEMENT2D',
+  'IFCCARTESIANPOINT',
+  'IFCDIRECTION',
+]);
+
 /** Index every attachment of one model. `anchors` holds the elements, placements and contexts. */
 export function buildModelAttachments(
   parsed: ParsedStep,
@@ -181,7 +188,10 @@ export function buildModelAttachments(
       push(byTarget, targets.ids[0], record.id);
     } else if (isHead) {
       for (const ref of new Set(refsInStepText(record.body))) {
-        if (!anchors.has(ref)) push(byTarget, ref, record.id);
+        const refRec = parsed.instances.get(ref);
+        if (!anchors.has(ref) && (!refRec || !SHARED_GEOM_PRIMITIVES.has(refRec.type))) {
+          push(byTarget, ref, record.id);
+        }
       }
     }
   }

@@ -69,7 +69,7 @@ function classifyLooseRecords(ctx: MergeModelContext): { free: Map<string, Loose
     else if (ctx.keyByExpressId.has(record.id) || record.type.startsWith('IFCREL')) seeds.push(record.id);
   }
   const covered = collectForwardClosure(seeds, records, { stopIds, maxNodes });
-  for (const id of [...covered]) {
+  for (const id of covered) {
     // Rooted records are compared attribute by attribute; what hangs on the record itself is not.
     if (ctx.anchors.has(id) || isRooted(records.get(id)!.type)) covered.delete(id);
   }
@@ -90,7 +90,10 @@ function classifyLooseRecords(ctx: MergeModelContext): { free: Map<string, Loose
       group.signatures.push(`${ctx.attachments.signatureByList.get(id)}[${outside.map(hash).sort().join(',')}]`);
       continue;
     }
-    const refs = targets ? targets.ids : refsInStepText(record.body);
+    const refs = targets ? targets.ids : refsInStepText(record.body).filter((ref) => {
+      const refType = records.get(ref)?.type;
+      return refType !== 'IFCAXIS2PLACEMENT3D' && refType !== 'IFCAXIS2PLACEMENT2D' && refType !== 'IFCCARTESIANPOINT' && refType !== 'IFCDIRECTION';
+    });
     if (refs.some((ref) => covered.has(ref))) continue;
     const group = groupOf(refs.some((ref) => indirectly.has(ref)) ? bound : free, record.type);
     group.ids.push(id);

@@ -101,8 +101,17 @@ export interface EntityMergeMeta {
   readonly properties: Map<ComponentKey, PropertyMemberHandle>;
   readonly quantities: Map<ComponentKey, QuantityMemberHandle>;
   readonly setHeaders: Map<string, SetHeaderHandle>;
+  /** All attached `IfcPropertySet` / `IfcElementQuantity` definitions in encounter order (for verbatim copy on added entities). */
+  readonly setDefs: Array<{
+    readonly setType: 'IFCPROPERTYSET' | 'IFCELEMENTQUANTITY';
+    readonly defId: number;
+    readonly relId: number | null;
+    readonly setName: string;
+  }>;
   /** Sets where multiple same-named or unnamed definitions exist on this entity (`B6`). */
   readonly ambiguousSets: Set<string>;
+  /** Sets containing duplicate property/quantity names within a single set (`H1`). */
+  readonly duplicateMemberSets: Set<string>;
   /** Predefined property sets (door linings, window panels, ...): `psetdef:<TYPE>` -> record ids. */
   readonly definitions: Map<ComponentKey, number[]>;
   typeRel?: { readonly relId: number; readonly typeId: number; readonly typeKey: string };
@@ -112,6 +121,8 @@ export interface EntityMergeMeta {
   readonly classifications: Map<ComponentKey, { readonly relId: number; readonly classRefId: number; readonly label: string }>;
   /** Independent spatial parent edges (`B3`): containment, aggregation, and nesting never overwrite each other. */
   readonly spatialRels: Map<SpatialRelType, { readonly relId: number; readonly relType: SpatialRelType; readonly parentId: number; readonly parentKey: string }>;
+  /** Invalid multi-parent spatial relations of the same `SpatialRelType` encountered on this entity (`X1`). */
+  readonly duplicateSpatialRels: Map<SpatialRelType, string[]>;
   /** Ordered canonical child keys for `IFCRELNESTS` (`B1`, ordered LIST). */
   nestedChildren?: readonly string[];
   /** Host of an opening or projection, which is invalid without one. */
@@ -304,11 +315,14 @@ export function buildMergeModelContext(
       properties: new Map(),
       quantities: new Map(),
       setHeaders: new Map(),
+      setDefs: [],
       ambiguousSets: new Set(),
+      duplicateMemberSets: new Set(),
       definitions: new Map(),
       materialRels: [],
       classifications: new Map(),
       spatialRels: new Map(),
+      duplicateSpatialRels: new Map(),
     };
     metaByKey.set(canonicalKey, meta);
 

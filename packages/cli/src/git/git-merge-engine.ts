@@ -286,6 +286,12 @@ export async function runGitMerge(input: GitMergeInput): Promise<GitMergeResult>
   const oursCtx = buildMergeModelContext(ours, oursKeyMap);
   const theirsCtx = buildMergeModelContext(theirs, theirsKeyMap);
 
+  for (const [key, meta] of theirsCtx.metaByKey) {
+    for (const [relType, parents] of meta.duplicateSpatialRels) {
+      warnings.push(`theirs places ${key} in multiple ${relType} parents (${parents.join(', ')}); keeping ${parents[parents.length - 1]}.`);
+    }
+  }
+
   insertShadowAwareTombstones(baseCtx, oursCtx);
   insertShadowAwareTombstones(baseCtx, theirsCtx);
 
@@ -348,16 +354,8 @@ export async function runGitMerge(input: GitMergeInput): Promise<GitMergeResult>
     else theirsGuidAliases.set(a.sideGlobalId, a.baseGlobalId);
   }
   const violations = verifyMergeResult({
-    base: base.parsed,
-    ours: ours.parsed,
-    theirs: theirs.parsed,
-    mergedStep: materialized.text,
-    conflicts,
-    resolvedConflicts: resolvedReports,
-    resolve: input.resolve,
-    warnings,
-    oursGuidAliases,
-    theirsGuidAliases,
+    base: base.parsed, ours: ours.parsed, theirs: theirs.parsed, mergedStep: materialized.text,
+    conflicts, resolvedConflicts: resolvedReports, resolve: input.resolve, warnings, oursGuidAliases, theirsGuidAliases,
   });
   if (violations.length > 0) {
     const verifyConflicts: GitMergeConflictReport[] = violations.map((v) => ({
@@ -368,30 +366,16 @@ export async function runGitMerge(input: GitMergeInput): Promise<GitMergeResult>
       theirs: v.detail,
     }));
     return {
-      status: 'conflict',
-      exitCode: 1,
-      path: displayPath,
-      mergedStep: '',
-      encoding: outputEncoding,
+      status: 'conflict', exitCode: 1, path: displayPath, mergedStep: '', encoding: outputEncoding,
       entityCount: materialized.entityCount,
       stats: { ...plan.stats, conflicting: conflicts.length + verifyConflicts.length },
-      conflicts: [...conflicts, ...verifyConflicts],
-      contentAlignments,
-      warnings,
-      verificationFailed: true,
+      conflicts: [...conflicts, ...verifyConflicts], contentAlignments, warnings, verificationFailed: true,
     };
   }
 
   return {
-    status: conflicts.length > 0 ? 'conflict' : 'clean',
-    exitCode: conflicts.length > 0 ? 1 : 0,
-    path: displayPath,
-    mergedStep: materialized.text,
-    encoding: outputEncoding,
-    entityCount: materialized.entityCount,
-    stats: plan.stats,
-    conflicts,
-    contentAlignments,
-    warnings,
+    status: conflicts.length > 0 ? 'conflict' : 'clean', exitCode: conflicts.length > 0 ? 1 : 0,
+    path: displayPath, mergedStep: materialized.text, encoding: outputEncoding,
+    entityCount: materialized.entityCount, stats: plan.stats, conflicts, contentAlignments, warnings,
   };
 }

@@ -29,7 +29,7 @@ import {
 import { attachDefinitions } from './step-merge-definitions.js';
 import { pruneAndRenumberStep } from './step-merge-prune.js';
 import { readRelMetaAttrs } from './step-merge-rel-attrs.js';
-import { upsertSetMember, type StepMutationWorkspace } from './step-merge-relations.js';
+import type { StepMutationWorkspace } from './step-merge-relations.js';
 import {
   attachSimpleRel,
   reorderNestsRelation,
@@ -288,19 +288,17 @@ function attachAddedEntityMetadata(
   allocateId: () => number,
 ): void {
   if (!theirsMeta.isTypeObject) {
-    for (const handle of theirsMeta.properties.values()) {
-      upsertSetMember(
-        ws, mergedId, theirsMeta.ifcType, false, 'IFCPROPERTYSET',
-        handle.psetName, handle.propName, handle.propId, key,
-        theirsMeta.setHeaders.get(`pset:${handle.psetName}`),
-      );
-    }
-    for (const handle of theirsMeta.quantities.values()) {
-      upsertSetMember(
-        ws, mergedId, theirsMeta.ifcType, false, 'IFCELEMENTQUANTITY',
-        handle.qsetName, handle.qtyName, handle.qtyId, key,
-        theirsMeta.setHeaders.get(`qset:${handle.qsetName}`),
-      );
+    const ohSet = ours.primaryOwnerHistoryId !== null ? `#${ours.primaryOwnerHistoryId}` : '$';
+    for (const def of theirsMeta.setDefs) {
+      const copiedSetId = copyFromTheirs(def.defId, true);
+      const relId = allocateId();
+      const relGuid = deterministicGlobalId(`git-merge:add-set:${key}:${def.setName}:${relId}`);
+      const attrs = readRelMetaAttrs(theirs, def.relId ?? undefined);
+      records.set(relId, {
+        id: relId,
+        type: 'IFCRELDEFINESBYPROPERTIES',
+        body: `'${relGuid}',${ohSet},${attrs?.nameToken ?? '$'},${attrs?.descToken ?? '$'},(#${mergedId}),#${copiedSetId}`,
+      });
     }
     const owner = { id: mergedId, ifcType: theirsMeta.ifcType, isTypeObject: false, seedTag: key };
     for (const definitionIds of theirsMeta.definitions.values()) attachDefinitions(ws, owner, definitionIds);

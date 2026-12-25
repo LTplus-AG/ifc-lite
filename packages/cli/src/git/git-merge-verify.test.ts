@@ -293,6 +293,77 @@ describe('verifyMergeResult catches every known merge silent-loss case with fixe
     const gDelTheirs = gDelBase.replace("'PS',$", "'PS','EditedDesc'");
     expect(verifyMergeResult({ base: parseStep(gDelBase), ours: parseStep(gDelOurs), theirs: parseStep(gDelTheirs), mergedStep: gDelOurs, conflicts: [] }).some((x) => x.code === 'missing-set-change')).toBe(true);
   });
+
+  it('closes H3 & H4 verifier gaps: added elements, convergent edits, unindexed rels, styles/layers/georef/mat-props, trimmed curves, predefined sets, duplicates, exact hints, and resolved conflicts', () => {
+    const W = `#70= IFCWALL('${guid('WALA')}',$,'W',$,$,#50,$,$,$);`;
+    const C1 = `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70),#41);`;
+    const base = model([...INFRA2, W, C1]);
+    const pset = (id: number, nm: string, props: Array<[string, string]>, rel: string, t = 'P1') => [
+      ...props.map(([n, v], i) => `#${id + i}= IFCPROPERTYSINGLEVALUE('${n}',$,IFCLABEL('${v}'),$);`),
+      `#${id + 8}= IFCPROPERTYSET('${guid(t)}',$,'${nm}',$,(${props.map((_, i) => `#${id + i}`).join(',')}));`,
+      `#${id + 9}= IFCRELDEFINESBYPROPERTIES('${guid('R' + t)}',$,$,$,(${rel}),#${id + 8});`,
+    ];
+
+    // H3 #1a/1b/1c: added-by-one-side wall loses pset/material or has corrupted name
+    const addedBase = [`#80= IFCWALL('${guid('NEWW')}',$,'W',$,$,#50,$,$,$);`, `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70,#80),#41);`];
+    const addedFull = [...addedBase, ...pset(90, 'Pset_X', [['Fire', '1']], '#80'), "#110= IFCMATERIAL('Concrete',$,$);", `#111= IFCRELASSOCIATESMATERIAL('${guid('RM')}',$,$,$,(#80),#110);`];
+    expect(verifyMergeResult({ base: parseStep(base), ours: parseStep(base), theirs: parseStep(model([...INFRA2, W, ...addedFull])), mergedStep: model([...INFRA2, W, ...addedBase]), conflicts: [] }).length).toBeGreaterThan(0);
+    expect(verifyMergeResult({ base: parseStep(base), ours: parseStep(base), theirs: parseStep(model([...INFRA2, W, ...addedBase])), mergedStep: model([...INFRA2, W, `#80= IFCWALL('${guid('NEWW')}',$,'WRONG',$,$,#50,$,$,$);`, addedBase[1]]), conflicts: [] }).length).toBeGreaterThan(0);
+    const renW = `#70= IFCWALL('${guid('WALA')}',$,'Ren',$,$,#50,$,$,$);`;
+    expect(verifyMergeResult({ base: parseStep(base), ours: parseStep(model([...INFRA2, W, ...addedFull])), theirs: parseStep(model([...INFRA2, renW, C1])), mergedStep: model([...INFRA2, renW, ...addedBase]), conflicts: [] }).length).toBeGreaterThan(0);
+
+    // H3 #2: convergent edit on both sides lost
+    const ren = model([...INFRA2, `#70= IFCWALL('${guid('WALA')}',$,'New',$,$,#50,$,$,$);`, C1]);
+    expect(verifyMergeResult({ base: parseStep(base), ours: parseStep(ren), theirs: parseStep(ren), mergedStep: base, conflicts: [] }).some((v) => v.detail.includes('convergent'))).toBe(true);
+
+    // H3 #3a/3b: concurrent unindexed rels unreported; unchanged unindexed rel dropped
+    const doc = (id: number, t: string) => [`#${id}= IFCDOCUMENTINFORMATION('${t}','S',$,$,$,$,$,$,$,$,$,$,$,$,$,$,$);`, `#${id + 1}= IFCRELASSOCIATESDOCUMENT('${guid(t)}',$,$,$,(#70),#${id});`];
+    expect(verifyMergeResult({ base: parseStep(base), ours: parseStep(model([...INFRA2, W, C1, ...doc(80, 'DO')])), theirs: parseStep(model([...INFRA2, W, C1, ...doc(90, 'DT')])), mergedStep: model([...INFRA2, W, C1, ...doc(80, 'DO')]), conflicts: [] }).length).toBeGreaterThan(0);
+    expect(verifyMergeResult({ base: parseStep(model([...INFRA2, W, C1, ...doc(80, 'DO')])), ours: parseStep(model([...INFRA2, W, C1, ...doc(80, 'DO')])), theirs: parseStep(model([...INFRA2, renW, C1, ...doc(80, 'DO')])), mergedStep: model([...INFRA2, renW, C1]), conflicts: [] }).length).toBeGreaterThan(0);
+
+    // H3 #4a/4b/4c/4d/4e: style colour, style removal, layer rename, map conversion, material properties
+    const geo = ['#60= IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));', '#61= IFCTRIANGULATEDFACESET(#60,$,$,((1,2,3)),$);', "#62= IFCSHAPEREPRESENTATION(#20,'Body','Tessellation',(#61));", '#63= IFCPRODUCTDEFINITIONSHAPE($,$,(#62));'];
+    const sty = (c: string) => [`#64= IFCCOLOURRGB($,${c},0.,0.);`, '#65= IFCSURFACESTYLERENDERING(#64,0.,$,$,$,$,$,$,.FLAT.);', "#66= IFCSURFACESTYLE('S',.BOTH.,(#65));", '#67= IFCSTYLEDITEM(#61,(#66),$);'];
+    const wg = `#70= IFCWALL('${guid('WALA')}',$,'W',$,$,#50,#63,$,$);`;
+    const g = (c: string | null) => model([...INFRA2, ...geo, ...(c ? sty(c) : []), wg, C1]);
+    expect(verifyMergeResult({ base: parseStep(g('1.')), ours: parseStep(g('1.')), theirs: parseStep(g('0.5')), mergedStep: g('1.'), conflicts: [] }).length).toBeGreaterThan(0);
+    expect(verifyMergeResult({ base: parseStep(g('1.')), ours: parseStep(g('1.')), theirs: parseStep(g('1.')), mergedStep: g(null), conflicts: [] }).length).toBeGreaterThan(0);
+    const lay = (n: string) => model([...INFRA2, ...geo, `#68= IFCPRESENTATIONLAYERASSIGNMENT('${n}',$,(#62),$);`, wg, C1]);
+    expect(verifyMergeResult({ base: parseStep(lay('A')), ours: parseStep(lay('A')), theirs: parseStep(lay('B')), mergedStep: lay('A'), conflicts: [] }).length).toBeGreaterThan(0);
+    const mc = (e: string) => model([...INFRA2, "#24= IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);", `#25= IFCMAPCONVERSION(#20,#24,${e},0.,0.,1.,0.,1.);`, W, C1]);
+    expect(verifyMergeResult({ base: parseStep(mc('100.')), ours: parseStep(mc('100.')), theirs: parseStep(mc('900.')), mergedStep: mc('100.'), conflicts: [] }).length).toBeGreaterThan(0);
+    const mp = (v: string) => model([...INFRA2, W, C1, "#110= IFCMATERIAL('Concrete',$,$);", `#111= IFCRELASSOCIATESMATERIAL('${guid('RM')}',$,$,$,(#70),#110);`, `#112= IFCPROPERTYSINGLEVALUE('Density',$,IFCREAL(${v}),$);`, "#113= IFCMATERIALPROPERTIES('Pset_MaterialCommon',$,(#112),#110);"]);
+    expect(verifyMergeResult({ base: parseStep(mp('1.')), ours: parseStep(mp('1.')), theirs: parseStep(mp('2.')), mergedStep: mp('1.'), conflicts: [] }).length).toBeGreaterThan(0);
+
+    // H3 #5a: mixed ref+scalar slot (IfcTrimmedCurve trim parameter)
+    const trim = (v: string) => model([...INFRA2, '#100= IFCCIRCLE(#101,1.);', '#101= IFCAXIS2PLACEMENT2D(#102,$);', '#102= IFCCARTESIANPOINT((0.,0.));', '#103= IFCCARTESIANPOINT((1.,0.));', `#104= IFCTRIMMEDCURVE(#100,(#103,IFCPARAMETERVALUE(0.)),(#102,IFCPARAMETERVALUE(${v})),.T.,.PARAMETER.);`, "#105= IFCSHAPEREPRESENTATION(#20,'Axis','Curve2D',(#104));", '#106= IFCPRODUCTDEFINITIONSHAPE($,$,(#105));', `#70= IFCWALL('${guid('WALA')}',$,'W',$,$,#50,#106,$,$);`, C1]);
+    expect(verifyMergeResult({ base: parseStep(trim('1.57')), ours: parseStep(trim('1.57')), theirs: parseStep(trim('3.14')), mergedStep: trim('1.57'), conflicts: [] }).length).toBeGreaterThan(0);
+
+    // H3 #6: predefined property set (IfcDoorLiningProperties)
+    const door = (d: string) => model([...INFRA2, W, C1, `#80= IFCDOORLININGPROPERTIES('${guid('DL')}',$,'Lin',$,${d},$,$,$,$,$,$,$,$,$,$,$,$);`, `#81= IFCDOORTYPE('${guid('DT')}',$,'T',$,$,(#80),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);`]);
+    expect(verifyMergeResult({ base: parseStep(door('0.1')), ours: parseStep(door('0.1')), theirs: parseStep(door('0.2')), mergedStep: door('0.1'), conflicts: [] }).length).toBeGreaterThan(0);
+
+    // H3 #7a/7b/7c: wall in two storeys; old+new same-named set; invented element
+    const c2 = `#72= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C2')}',$,$,$,(#70),#42);`;
+    expect(verifyMergeResult({ base: parseStep(base), ours: parseStep(base), theirs: parseStep(model([...INFRA2, W, c2])), mergedStep: model([...INFRA2, W, C1, c2]), conflicts: [] }).some((v) => v.code === 'invalid-relation')).toBe(true);
+    const ps = (v: string) => model([...INFRA2, W, C1, ...pset(80, 'PS', [['A', v]], '#70')]);
+    expect(verifyMergeResult({ base: parseStep(ps('1')), ours: parseStep(ps('1')), theirs: parseStep(ps('2')), mergedStep: model([...INFRA2, W, C1, ...pset(80, 'PS', [['A', '1']], '#70'), ...pset(100, 'PS', [['A', '2']], '#70', 'P2')]), conflicts: [] }).length).toBeGreaterThan(0);
+    expect(verifyMergeResult({ base: parseStep(base), ours: parseStep(ren), theirs: parseStep(base), mergedStep: model([...INFRA2, `#70= IFCWALL('${guid('WALA')}',$,'New',$,$,#50,$,$,$);`, `#80= IFCWALL('${guid('GHOST')}',$,'Ghost',$,$,#50,$,$,$);`, `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70,#80),#41);`]), conflicts: [] }).some((v) => v.entityKey === guid('GHOST'))).toBe(true);
+
+    // H4 #8a/8b/8c/8d: placement conflict != Name; Width2 != Width; context conflict != wall geometry; resolvedConflicts must match chosen side
+    expect(verifyMergeResult({ base: parseStep(base), ours: parseStep(base), theirs: parseStep(ren), mergedStep: base, conflicts: [{ kind: 'concurrent-edit', globalId: guid('WALA'), ifcType: 'IfcWall', componentKey: 'placement' }] }).length).toBeGreaterThan(0);
+    const twoW = (w1: string, w2: string) => model([...INFRA2, W, C1, ...pset(80, 'PS', [['Width', w1], ['Width2', w2]], '#70')]);
+    expect(verifyMergeResult({ base: parseStep(twoW('1', '1')), ours: parseStep(twoW('1', '2')), theirs: parseStep(twoW('9', '3')), mergedStep: twoW('1', '2'), conflicts: [{ kind: 'concurrent-edit', globalId: guid('WALA'), ifcType: 'IfcWall', componentKey: 'pset:PS:Width2' }] }).length).toBeGreaterThan(0);
+    const twoGeo = (rep: string) => model([...INFRA2, `#70= IFCWALL('${guid('WALA')}',$,'W',$,$,#50,${rep},$,$);`, C1, ...geo, '#160= IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(9.,0.,0.),(0.,1.,0.)));', '#161= IFCTRIANGULATEDFACESET(#160,$,$,((1,2,3)),$);', "#162= IFCSHAPEREPRESENTATION(#20,'Body','Tessellation',(#161));", '#163= IFCPRODUCTDEFINITIONSHAPE($,$,(#162));']);
+    expect(verifyMergeResult({ base: parseStep(twoGeo('#63')), ours: parseStep(twoGeo('#63')), theirs: parseStep(twoGeo('#163')), mergedStep: twoGeo('#63'), conflicts: [{ kind: 'concurrent-edit', globalId: guid('PROJ'), ifcType: 'IfcProject', componentKey: 'context:ctx:Model|' }] }).length).toBeGreaterThan(0);
+    const oWall = model([...INFRA2, `#70= IFCWALL('${guid('WALA')}',$,'O',$,$,#50,$,$,$);`, C1]);
+    const tWall = model([...INFRA2, `#70= IFCWALL('${guid('WALA')}',$,'T',$,$,#50,$,$,$);`, C1]);
+    expect(verifyMergeResult({ base: parseStep(base), ours: parseStep(oWall), theirs: parseStep(tWall), mergedStep: oWall, conflicts: [], resolve: 'theirs', resolvedConflicts: [{ kind: 'concurrent-edit', globalId: guid('WALA'), ifcType: 'IfcWall', componentKey: 'attr:Name' }] }).length).toBeGreaterThan(0);
+
+    // H3 #9: ours indexed relation Name edit lost
+    const rm = (n: string) => model([...INFRA2, W, C1, "#110= IFCMATERIAL('C',$,$);", `#111= IFCRELASSOCIATESMATERIAL('${guid('RM')}',$,'${n}',$,(#70),#110);`]);
+    expect(verifyMergeResult({ base: parseStep(rm('A')), ours: parseStep(rm('B')), theirs: parseStep(rm('A')), mergedStep: rm('A'), conflicts: [] }).some((v) => v.code === 'missing-rel-attr-change')).toBe(true);
+  });
 });
 
 describe('randomized 3-way edit generation fuzzing against verifyMergeResult', () => {
@@ -394,17 +465,37 @@ describe('randomized 3-way edit generation fuzzing against verifyMergeResult', (
 
       if (res.exitCode === 0) {
         cleanCount += 1;
-        // Inject a deliberate silent drop (replace mergedStep with untouched oursTxt when theirs actually changed something)
-        if (theirsTxt !== baseTxt && res.mergedStep !== oursTxt) {
-          const v = verifyMergeResult({
-            base: parseStep(baseTxt),
-            ours: parseStep(oursTxt),
-            theirs: parseStep(theirsTxt),
-            mergedStep: oursTxt,
-            conflicts: [],
-          });
-          if (v.length > 0) caughtInjectedDrops += 1;
+        // Inject single-value / single-record drops one at a time (including on added elements, H5).
+        const mutations: string[] = [];
+        // 1. Corrupt ONE wall Name (prefer an added wall if present, else Wall A).
+        const addedWall = [...oursWalls, ...theirsWalls].find((w) => w.guid.startsWith('N'));
+        if (addedWall && res.mergedStep.includes(`'${addedWall.name}'`)) {
+          mutations.push(res.mergedStep.replace(`'${addedWall.name}'`, "'CorruptedAddedName'"));
+        } else if (res.mergedStep.includes(`'${theirsWalls[0].name}'`)) {
+          mutations.push(res.mergedStep.replace(`'${theirsWalls[0].name}'`, "'CorruptedSingleName'"));
         }
+        // 2. Drop ONE single FireRating property value (corrupting it to a bogus rating).
+        const fireMatch = /IFCPROPERTYSINGLEVALUE\('FireRating',\$,IFCLABEL\('([^']+)'\),\$\);/.exec(res.mergedStep);
+        if (fireMatch) {
+          mutations.push(res.mergedStep.replace(fireMatch[0], "IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('WRONG_RATING'),$);"));
+        }
+        // 3. Drop ONE IfcRelDefinesByProperties line (a single pset attachment).
+        const relPropLine = res.mergedStep.split('\n').find((l) => l.includes('IFCRELDEFINESBYPROPERTIES('));
+        if (relPropLine) {
+          mutations.push(res.mergedStep.replace(`${relPropLine}\n`, ''));
+        }
+        expect(mutations.length).toBeGreaterThan(0);
+        const allCaught = mutations.every(
+          (mutated) =>
+            verifyMergeResult({
+              base: parseStep(baseTxt),
+              ours: parseStep(oursTxt),
+              theirs: parseStep(theirsTxt),
+              mergedStep: mutated,
+              conflicts: [],
+            }).length > 0,
+        );
+        if (allCaught) caughtInjectedDrops += 1;
       }
     }
 

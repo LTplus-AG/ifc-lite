@@ -29,6 +29,7 @@ import {
   slotRefList,
   type MutableStepRecord,
 } from './step-graph.js';
+import { referencedEntityKeys } from './step-merge-conflict-guards.js';
 import type { MergeResolveStrategy } from './step-merge-copy.js';
 import { applyContexts, planContexts, type ContextPlan } from './step-merge-contexts.js';
 import { planLooseRecords, type LooseRecordPlan } from './step-merge-loose.js';
@@ -198,6 +199,10 @@ export function planExtraRelationsAndGeoref(
   for (const op of plan.autoOps) {
     if (op.op === 'tombstone-entity') deletedByTheirs.add(op.path);
   }
+  const allTheirsDeleted = new Set<string>(deletedByTheirs);
+  for (const [key, entity] of theirsCtx.state) {
+    if (entity.deleted && baseCtx.state.has(key)) allTheirsDeleted.add(key);
+  }
   const resurrectedOnResolveTheirs = new Set<string>();
   for (const conflict of plan.conflicts) {
     if (conflict.kind === 'delete-vs-modify' && conflict.componentKey === undefined) {
@@ -214,13 +219,20 @@ export function planExtraRelationsAndGeoref(
     const oSig = unindexedRelSignature(oursCtx, relType, oursCtx.anchors);
     const tSig = unindexedRelSignature(theirsCtx, relType, theirsCtx.anchors);
     // Fix B4: symmetry — if `ours` added/edited `relType` referencing an entity `theirs` deletes,
-    // rescue the entity and emit a conflict instead of silently dropping both!
+    // rescue the entity (and its deleted parent chain) and emit a conflict instead of silently dropping both!
     if (oSig.hash !== bSig.hash) {
-      const hitByTheirsDelete = [...oSig.referencedKeys].filter((k) => deletedByTheirs.has(k));
+      const hitByTheirsDelete = [...oSig.referencedKeys].filter((k) => allTheirsDeleted.has(k));
       if (hitByTheirsDelete.length > 0) {
-        for (const k of hitByTheirsDelete) rescuedDeleteKeys.add(k);
+        const rescueWalk = [...hitByTheirsDelete];
+        while (rescueWalk.length > 0) {
+          const cur = rescueWalk.pop()!;
+          if (rescuedDeleteKeys.has(cur)) continue;
+          rescuedDeleteKeys.add(cur);
+          for (const parent of referencedEntityKeys(cur, oursCtx)) {
+            if (allTheirsDeleted.has(parent)) rescueWalk.push(parent);
+          }
+        }
         const componentKey = `rel:${relType}`;
-        manualRelKeys.add(componentKey);
         conflicts.push({
           kind: 'modify-vs-delete',
           path: hitByTheirsDelete[0],
@@ -311,7 +323,7 @@ export function applyExtraRelationsAndGeoref(
 
   const shouldTakeGeoref = extraPlan.takeTheirsGeoref || (resolve === 'theirs' && extraPlan.georefConflicted);
   if (shouldTakeGeoref) {
-    for (const [id, rec] of [...records.entries()]) {
+    for (const [id, rec] of records) {
       if (GEOREF_TYPES.has(rec.type)) records.delete(id);
     }
     for (const rec of theirs.model.parsed.instances.values()) {
@@ -325,7 +337,7 @@ export function applyExtraRelationsAndGeoref(
   }
 
   for (const relType of relTypesToTake) {
-    for (const [id, rec] of [...records.entries()]) {
+    for (const [id, rec] of records) {
       if (rec.type === relType && isUnindexedRelRecord(rec, ours)) records.delete(id);
     }
     for (const rec of theirs.model.parsed.instances.values()) {

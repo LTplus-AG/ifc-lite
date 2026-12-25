@@ -23,54 +23,19 @@ import {
   type AttachmentIndex,
 } from './step-graph.js';
 import type { EntityMergeMeta, SpatialRelType } from './step-merge-state.js';
+import {
+  formatComponentKeyForDisplay,
+  makeSetComponentKey,
+  parsePropertyDefinitionTargets,
+  parseSetComponentKey,
+} from './step-merge-set-keys.js';
 
-/** Encode a property/quantity/set-attribute component key as an injective tuple (collision-free on `:`). */
-export function makeSetComponentKey(
-  prefix: 'pset' | 'qset' | 'pset-attr' | 'qset-attr',
-  setName: string,
-  memberName: string,
-): string {
-  return `${prefix}:${JSON.stringify([setName, memberName])}`;
-}
-
-/** Decode a structured set component key created by {@link makeSetComponentKey}. */
-export function parseSetComponentKey(
-  compKey: string,
-): { prefix: 'pset' | 'qset' | 'pset-attr' | 'qset-attr'; setName: string; memberName: string } | null {
-  const colon = compKey.indexOf(':');
-  if (colon <= 0) return null;
-  const prefix = compKey.slice(0, colon);
-  if (prefix !== 'pset' && prefix !== 'qset' && prefix !== 'pset-attr' && prefix !== 'qset-attr') return null;
-  try {
-    const parsed: unknown = JSON.parse(compKey.slice(colon + 1));
-    if (Array.isArray(parsed) && parsed.length === 2 && typeof parsed[0] === 'string' && typeof parsed[1] === 'string') {
-      return { prefix, setName: parsed[0], memberName: parsed[1] };
-    }
-  } catch {
-    // swallow-ok: non-structured component keys return null
-  }
-  return null;
-}
-
-/** Format a component key for human-readable conflict output. */
-export function formatComponentKeyForDisplay(compKey: string | undefined): string | undefined {
-  if (!compKey) return undefined;
-  const parsed = parseSetComponentKey(compKey);
-  return parsed ? `${parsed.prefix}:${parsed.setName}:${parsed.memberName}` : compKey;
-}
-
-/** Extract target property-set IDs from `IfcRelDefinesByProperties.RelatingPropertyDefinition`. */
-export function parsePropertyDefinitionTargets(slot: string): number[] {
-  const single = slotRefId(slot);
-  if (single !== null) return [single];
-  const trimmed = stripSlotTrivia(slot);
-  const upper = trimmed.toUpperCase();
-  if (upper.startsWith('IFCPROPERTYSETDEFINITIONSET(') && trimmed.endsWith(')')) {
-    const inner = trimmed.slice('IFCPROPERTYSETDEFINITIONSET('.length, -1);
-    return slotRefList(inner) ?? [];
-  }
-  return slotRefList(trimmed) ?? [];
-}
+export {
+  formatComponentKeyForDisplay,
+  makeSetComponentKey,
+  parsePropertyDefinitionTargets,
+  parseSetComponentKey,
+};
 
 function summarizePropertyDisplay(record: StepRecord): string {
   const slots = parseStepRecordSlots(record);
@@ -134,6 +99,7 @@ export function attachPropertyDefinition(
 
   if (defRec.type === 'IFCPROPERTYSET') {
     const headerKey = `pset:${setName}`;
+    meta.setDefs.push({ setType: 'IFCPROPERTYSET', defId, relId, setName });
     if (decodedName === null || meta.setHeaders.has(headerKey)) {
       meta.ambiguousSets.add(headerKey);
       entityState.components.set(makeSetComponentKey('pset-attr', setName, '__ambiguous__'), {
@@ -158,11 +124,21 @@ export function attachPropertyDefinition(
       display: decodeSlotString(descRaw) ?? descNorm,
     });
     const propIds = slotRefList(defSlots[4] ?? '') ?? [];
+    const seenPropNames = new Set<string>();
     for (const propId of propIds) {
       const propRec = parsed.instances.get(propId);
       if (!propRec) continue;
       const propSlots = parseStepRecordSlots(propRec);
       const propName = decodeSlotString(propSlots[0] ?? '') ?? `#${propId}`;
+      if (seenPropNames.has(propName)) {
+        meta.duplicateMemberSets.add(headerKey);
+        meta.ambiguousSets.add(headerKey);
+        entityState.components.set(makeSetComponentKey('pset-attr', setName, '__dup_member__'), {
+          token: canonicalSubgraphHash([defId], parsed, anchors, attachments),
+          display: `duplicate property "${propName}" in ${setName}`,
+        });
+      }
+      seenPropNames.add(propName);
       const compKey = makeSetComponentKey('pset', setName, propName);
       const hash = canonicalSubgraphHash([propId], parsed, anchors, attachments);
       const display = summarizePropertyDisplay(propRec);
@@ -171,6 +147,7 @@ export function attachPropertyDefinition(
     }
   } else if (defRec.type === 'IFCELEMENTQUANTITY') {
     const headerKey = `qset:${setName}`;
+    meta.setDefs.push({ setType: 'IFCELEMENTQUANTITY', defId, relId, setName });
     if (decodedName === null || meta.setHeaders.has(headerKey)) {
       meta.ambiguousSets.add(headerKey);
       entityState.components.set(makeSetComponentKey('qset-attr', setName, '__ambiguous__'), {
@@ -200,11 +177,21 @@ export function attachPropertyDefinition(
       display: decodeSlotString(methodRaw) ?? methodNorm,
     });
     const qtyIds = slotRefList(defSlots[5] ?? '') ?? [];
+    const seenQtyNames = new Set<string>();
     for (const qtyId of qtyIds) {
       const qtyRec = parsed.instances.get(qtyId);
       if (!qtyRec) continue;
       const qtySlots = parseStepRecordSlots(qtyRec);
       const qtyName = decodeSlotString(qtySlots[0] ?? '') ?? `#${qtyId}`;
+      if (seenQtyNames.has(qtyName)) {
+        meta.duplicateMemberSets.add(headerKey);
+        meta.ambiguousSets.add(headerKey);
+        entityState.components.set(makeSetComponentKey('qset-attr', setName, '__dup_member__'), {
+          token: canonicalSubgraphHash([defId], parsed, anchors, attachments),
+          display: `duplicate quantity "${qtyName}" in ${setName}`,
+        });
+      }
+      seenQtyNames.add(qtyName);
       const compKey = makeSetComponentKey('qset', setName, qtyName);
       const hash = canonicalSubgraphHash([qtyId], parsed, anchors, attachments);
       const display = summarizePropertyDisplay(qtyRec);
@@ -273,7 +260,15 @@ function wireSpatialEdges(
     const childState = state.get(childKey);
     if (childState) childState.inherits.set(role, parentKey);
     const childMeta = metaByKey.get(childKey);
-    if (childMeta) childMeta.spatialRels.set(relType, { relId, relType, parentId, parentKey });
+    if (childMeta) {
+      const prev = childMeta.spatialRels.get(relType);
+      if (prev && prev.parentKey !== parentKey) {
+        const list: string[] = childMeta.duplicateSpatialRels.get(relType) ?? [prev.parentKey];
+        if (!list.includes(parentKey)) list.push(parentKey);
+        childMeta.duplicateSpatialRels.set(relType, list);
+      }
+      childMeta.spatialRels.set(relType, { relId, relType, parentId, parentKey });
+    }
   }
   if (relType === 'IFCRELNESTS' && orderedChildKeys.length > 0) {
     const parentMeta = metaByKey.get(parentKey);

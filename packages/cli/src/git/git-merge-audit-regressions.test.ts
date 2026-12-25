@@ -591,7 +591,7 @@ describe('git-merge cross-family audit regressions (A1–A4, B1–B9, C, D)', ()
     expect(matRel.body).toContain("'Added by exporter'");
   });
 
-  it('C-warnings: formatGitMergeConflicts includes sanitized warnings even when conflicts remain', () => {
+  it('C-warnings: formatGitMergeConflicts includes sanitized warnings and omits --resolve advice when verificationFailed', () => {
     const formatted = formatGitMergeConflicts({
       status: 'conflict',
       exitCode: 1,
@@ -608,5 +608,152 @@ describe('git-merge cross-family audit regressions (A1–A4, B1–B9, C, D)', ()
     expect(formatted).not.toContain('\x07');
     expect(formatted).toContain('Warning:');
     expect(formatted).toContain('deleted');
+    expect(formatted).toContain('--resolve ours');
+
+    const failedFormatted = formatGitMergeConflicts({
+      status: 'conflict',
+      exitCode: 1,
+      path: 'model.ifc',
+      mergedStep: '',
+      encoding: 'utf-8',
+      entityCount: 0,
+      stats: { touched: 1, autoMerged: 0, conflicting: 1 },
+      conflicts: [{ kind: 'concurrent-edit', globalId: guid('WALA'), ifcType: 'IfcWall', componentKey: 'verification:missing-attribute-change' }],
+      contentAlignments: [],
+      warnings: [],
+      verificationFailed: true,
+    });
+    expect(failedFormatted).toContain('NOT written');
+    expect(failedFormatted).not.toContain('--resolve ours');
+  });
+
+  it('H1: reports conflict when a single property set contains duplicate property names (new wall, added set, and edited first duplicate)', async () => {
+    const W = `#70= IFCWALL('${guid('WALA')}',$,'W',$,$,#50,$,$,$);`;
+    const C1 = `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70),#41);`;
+    const base = model([...INFRA_ONE_STOREY, W, C1]);
+    const ours = model([...INFRA_ONE_STOREY, `#70= IFCWALL('${guid('WALA')}',$,'N',$,$,#50,$,$,$);`, C1]);
+
+    // A3: newly added wall with duplicate property name 'A' in one set
+    const theirsA3 = model([
+      ...INFRA_ONE_STOREY, W, `#80= IFCWALL('${guid('NEWW')}',$,'NW',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70,#80),#41);`,
+      "#90= IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('v1'),$);",
+      "#94= IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('v2'),$);",
+      `#91= IFCPROPERTYSET('${guid('P1')}',$,'S',$,(#90,#94));`,
+      `#92= IFCRELDEFINESBYPROPERTIES('${guid('RP1')}',$,$,$,(#80),#91);`,
+    ]);
+    const resA3 = await mergeThree(base, ours, theirsA3);
+    expect(resA3.exitCode).toBe(1);
+    expect(resA3.verificationFailed).toBeFalsy();
+    expect(resA3.conflicts.some((c) => c.globalId === guid('NEWW') && c.componentKey?.includes('__dup_member__'))).toBe(true);
+
+    // A4: existing wall where theirs adds a set with duplicate property name 'A'
+    const theirsA4 = model([
+      ...INFRA_ONE_STOREY, W, C1,
+      "#90= IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('v1'),$);",
+      "#94= IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('v2'),$);",
+      `#91= IFCPROPERTYSET('${guid('P1')}',$,'S',$,(#90,#94));`,
+      `#92= IFCRELDEFINESBYPROPERTIES('${guid('RP1')}',$,$,$,(#70),#91);`,
+    ]);
+    const resA4 = await mergeThree(base, ours, theirsA4);
+    expect(resA4.exitCode).toBe(1);
+    expect(resA4.verificationFailed).toBeFalsy();
+    expect(resA4.conflicts.some((c) => c.globalId === guid('WALA') && c.componentKey?.includes('__dup_member__'))).toBe(true);
+
+    // A6: existing set with duplicate 'A'='1' and 'A'='2', theirs edits the FIRST 'A' to '99'
+    const baseA6 = model([
+      ...INFRA_ONE_STOREY, W, C1,
+      "#90= IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('1'),$);",
+      "#94= IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('2'),$);",
+      `#91= IFCPROPERTYSET('${guid('P1')}',$,'S',$,(#90,#94));`,
+      `#92= IFCRELDEFINESBYPROPERTIES('${guid('RP1')}',$,$,$,(#70),#91);`,
+    ]);
+    const resA6 = await mergeThree(
+      baseA6,
+      baseA6.replace("'W'", "'N'"),
+      baseA6.replace("IFCLABEL('1')", "IFCLABEL('99')"),
+    );
+    expect(resA6.exitCode).toBe(1);
+    expect(resA6.verificationFailed).toBeFalsy();
+    expect(resA6.conflicts.some((c) => c.globalId === guid('WALA') && c.componentKey?.includes('__dup_member__'))).toBe(true);
+  });
+
+  it('H2: completes cleanly when ours or theirs re-GUIDs a content-matched element (including --resolve ours)', async () => {
+    const base = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCWALL('${guid('WALA')}',$,'Alpha',$,$,#50,$,$,$);`,
+      `#80= IFCWALL('${guid('WALB')}',$,'Beta',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70,#80),#41);`,
+    ]);
+    // G1: ours re-GUIDs Wall A, theirs renames Wall B
+    const resG1 = await mergeThree(base, base.replace(guid('WALA'), guid('WALX')), base.replace("'Beta'", "'Beta2'"));
+    expect(resG1.exitCode).toBe(0);
+    expect(resG1.verificationFailed).toBeFalsy();
+    expect(resG1.mergedStep).toContain(guid('WALX'));
+    expect(resG1.mergedStep).toContain("'Beta2'");
+
+    // G2: theirs re-GUIDs Wall A, ours renames Wall B
+    const resG2 = await mergeThree(base, base.replace("'Beta'", "'Beta2'"), base.replace(guid('WALA'), guid('WALX')));
+    expect(resG2.exitCode).toBe(0);
+    expect(resG2.verificationFailed).toBeFalsy();
+    expect(resG2.mergedStep).toContain(guid('WALA'));
+    expect(resG2.mergedStep).toContain("'Beta2'");
+
+    // O1: ours re-GUIDs Wall A and theirs edits Wall A's Name (both default and --resolve ours)
+    const baseSingle = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCWALL('${guid('WALA')}',$,'Alpha',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70),#41);`,
+    ]);
+    for (const opts of [{}, { resolve: 'ours' as const }]) {
+      const resO1 = await mergeThree(
+        baseSingle,
+        baseSingle.replace(guid('WALA'), guid('WALX')),
+        baseSingle.replace("'Alpha'", "'Alpha2'"),
+        opts,
+      );
+      expect(resO1.exitCode).toBe(0);
+      expect(resO1.verificationFailed).toBeFalsy();
+      expect(resO1.mergedStep).toContain(guid('WALX'));
+      expect(resO1.mergedStep).toContain("'Alpha2'");
+    }
+  });
+
+  it('should-fix #2 & #4: copies multi-set/multi-material on brand-new wall cleanly and warns on duplicate spatial containers', async () => {
+    const W = `#70= IFCWALL('${guid('WALA')}',$,'W',$,$,#50,$,$,$);`;
+    const C1 = `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70),#41);`;
+    const base = model([...INFRA_TWO_STOREYS, W, C1]);
+    const ours = model([...INFRA_TWO_STOREYS, `#70= IFCWALL('${guid('WALA')}',$,'N',$,$,#50,$,$,$);`, C1]);
+
+    // A1 + A5: brand-new wall with two same-named sets AND two materials merges cleanly
+    const theirsMulti = model([
+      ...INFRA_TWO_STOREYS, W,
+      `#80= IFCWALL('${guid('NEWW')}',$,'NW',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70,#80),#41);`,
+      "#90= IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('v1'),$);",
+      `#91= IFCPROPERTYSET('${guid('P1')}',$,'Dup',$,(#90));`,
+      `#92= IFCRELDEFINESBYPROPERTIES('${guid('RP1')}',$,$,$,(#80),#91);`,
+      "#94= IFCPROPERTYSINGLEVALUE('B',$,IFCLABEL('v2'),$);",
+      `#95= IFCPROPERTYSET('${guid('P2')}',$,'Dup',$,(#94));`,
+      `#96= IFCRELDEFINESBYPROPERTIES('${guid('RP2')}',$,$,$,(#80),#95);`,
+      "#110= IFCMATERIAL('Ma',$,$);", `#111= IFCRELASSOCIATESMATERIAL('${guid('M1')}',$,$,$,(#80),#110);`,
+      "#112= IFCMATERIAL('Mb',$,$);", `#113= IFCRELASSOCIATESMATERIAL('${guid('M2')}',$,$,$,(#80),#112);`,
+    ]);
+    const resMulti = await mergeThree(base, ours, theirsMulti);
+    expect(resMulti.exitCode).toBe(0);
+    expect(resMulti.conflicts).toHaveLength(0);
+    expect(resMulti.mergedStep).toContain("'v1'");
+    expect(resMulti.mergedStep).toContain("'v2'");
+    expect(resMulti.mergedStep).toContain("'Ma'");
+    expect(resMulti.mergedStep).toContain("'Mb'");
+
+    // X1: theirs puts Wall A into TWO storeys -> emits a clear warning
+    const theirsTwoStoreys = model([
+      ...INFRA_TWO_STOREYS, W, C1,
+      `#72= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C2')}',$,$,$,(#70),#42);`,
+    ]);
+    const resX1 = await mergeThree(base, ours, theirsTwoStoreys);
+    expect(resX1.exitCode).toBe(0);
+    expect(resX1.warnings.some((w) => w.includes(guid('WALA')) && w.includes('IFCRELCONTAINEDINSPATIALSTRUCTURE'))).toBe(true);
   });
 });

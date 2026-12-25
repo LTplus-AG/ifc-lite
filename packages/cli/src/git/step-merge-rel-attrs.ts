@@ -193,6 +193,7 @@ export function applyIndexedRelAttrs(
   updates: readonly IndexedRelAttrUpdate[],
   mergedAnchors?: ReadonlyMap<number, string>,
 ): void {
+  if (updates.length === 0) return;
   const applyTo = (rec: MutableStepRecord, upd: IndexedRelAttrUpdate): void => {
     const slots = parseStepRecordSlots(rec);
     if (slots.length >= 4) {
@@ -201,41 +202,53 @@ export function applyIndexedRelAttrs(
       rec.body = slots.join(',');
     }
   };
-  const mergedParsed: ParsedStep | null = mergedAnchors
-    ? {
-        header: '',
-        instances: new Map(
-          [...records.entries()].map(([id, r]) => [id, { id: r.id, type: r.type, body: r.body, full: `#${r.id}= ${r.type}(${r.body});` }]),
-        ),
-        guidToId: new Map(),
-      }
-    : null;
+  const fallbackUpdates: IndexedRelAttrUpdate[] = [];
   for (const upd of updates) {
     const direct = upd.oursRelId !== null ? records.get(upd.oursRelId) : undefined;
-    if (direct) {
-      applyTo(direct, upd);
-      continue;
-    }
-    if (!mergedParsed || !mergedAnchors) continue;
-    // Match recreated single-member relations by canonical endpoint key (`A4`, `D`).
-    for (const rec of records.values()) {
-      if (rec.type !== upd.relType) continue;
-      const slots = parseStepRecordSlots(rec);
-      if (slots.length < 6) continue;
-      const parts = slots.slice(4).map((slot) => {
-        const refs = refsInStepText(slot);
-        if (refs.length === 0) return normalizeStepToken(slot);
-        const refHashes = refs.map((id) => {
-          const anchor = mergedAnchors.get(id);
-          return anchor !== undefined ? `@anchor:${anchor}` : canonicalSubgraphHash([id], mergedParsed, mergedAnchors, new Map());
-        });
-        const trimmed = normalizeStepToken(slot);
-        return trimmed.startsWith('(') && trimmed.endsWith(')') ? `SET(${[...refHashes].sort().join(',')})` : refHashes.join(',');
+    if (direct) applyTo(direct, upd);
+    else fallbackUpdates.push(upd);
+  }
+  if (fallbackUpdates.length === 0 || !mergedAnchors) return;
+
+  // Build one O(N) lookup table by endpoint key for only the rel types needed (`Should-fix #1`).
+  const neededTypes = new Set<string>(fallbackUpdates.map((u) => u.relType));
+  const mergedParsed: ParsedStep = {
+    header: '',
+    instances: new Map(
+      [...records.entries()].map(([id, r]) => [id, { id: r.id, type: r.type, body: r.body, full: `#${r.id}= ${r.type}(${r.body});` }]),
+    ),
+    guidToId: new Map(),
+  };
+  const hashCache = new Map<number, string>();
+  const emptyAttachments = new Map();
+  const byEndpointKey = new Map<string, MutableStepRecord[]>();
+  for (const rec of records.values()) {
+    if (!neededTypes.has(rec.type)) continue;
+    const slots = parseStepRecordSlots(rec);
+    if (slots.length < 6) continue;
+    const parts = slots.slice(4).map((slot) => {
+      const refs = refsInStepText(slot);
+      if (refs.length === 0) return normalizeStepToken(slot);
+      const refHashes = refs.map((id) => {
+        const anchor = mergedAnchors.get(id);
+        if (anchor !== undefined) return `@anchor:${anchor}`;
+        let cached = hashCache.get(id);
+        if (cached === undefined) {
+          cached = canonicalSubgraphHash([id], mergedParsed, mergedAnchors, emptyAttachments);
+          hashCache.set(id, cached);
+        }
+        return cached;
       });
-      if (`${rec.type}(${parts.join('|')})` === upd.endpointKey) {
-        applyTo(rec, upd);
-        break;
-      }
-    }
+      const trimmed = normalizeStepToken(slot);
+      return trimmed.startsWith('(') && trimmed.endsWith(')') ? `SET(${[...refHashes].sort().join(',')})` : refHashes.join(',');
+    });
+    const epKey = `${rec.type}(${parts.join('|')})`;
+    const list = byEndpointKey.get(epKey);
+    if (list) list.push(rec);
+    else byEndpointKey.set(epKey, [rec]);
+  }
+  for (const upd of fallbackUpdates) {
+    const match = byEndpointKey.get(upd.endpointKey)?.[0];
+    if (match) applyTo(match, upd);
   }
 }

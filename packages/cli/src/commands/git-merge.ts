@@ -164,6 +164,7 @@ export async function gitMergeCommand(args: string[]): Promise<void> {
           {
             path: result.path,
             status: result.status,
+            verificationFailed: Boolean(result.verificationFailed),
             stats: result.stats,
             conflicts: result.conflicts,
             contentAlignments: result.contentAlignments,
@@ -179,9 +180,10 @@ export async function gitMergeCommand(args: string[]): Promise<void> {
     if (parsed.json) {
       printJson({
         path: result.path,
-        outputPath: parsed.outputPath,
+        ...(result.verificationFailed ? {} : { outputPath: parsed.outputPath }),
         status: result.status,
         exitCode: result.exitCode,
+        verificationFailed: Boolean(result.verificationFailed),
         entityCount: result.entityCount,
         stats: result.stats,
         conflicts: result.conflicts,

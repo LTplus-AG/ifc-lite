@@ -139,15 +139,21 @@ export function filterUnsafeAutoOps(
       const oursMeta = oursCtx.metaByKey.get(op.path);
       const theirsMeta = theirsCtx.metaByKey.get(op.path);
       const baseMeta = baseCtx.metaByKey.get(op.path);
+      const isNewInTheirs = !oursMeta && !baseMeta && theirsMeta !== undefined;
       const parsedSet = parseSetComponentKey(op.componentKey);
       if (parsedSet) {
         const hdrKey = `${parsedSet.prefix.startsWith('qset') ? 'qset' : 'pset'}:${parsedSet.setName}`;
-        if (oursMeta?.ambiguousSets.has(hdrKey) || theirsMeta?.ambiguousSets.has(hdrKey)) {
+        if (oursMeta?.duplicateMemberSets.has(hdrKey) || theirsMeta?.duplicateMemberSets.has(hdrKey)) {
+          escalateOp(op, true, `duplicate member name in set ${parsedSet.setName}`);
+          continue;
+        }
+        if (!isNewInTheirs && (oursMeta?.ambiguousSets.has(hdrKey) || theirsMeta?.ambiguousSets.has(hdrKey))) {
           escalateOp(op, true, `duplicate/unnamed set ${parsedSet.setName}`);
           continue;
         }
       }
       if (
+        !isNewInTheirs &&
         op.componentKey === 'material' &&
         ((oursMeta?.materialRels.length ?? 0) > 1 || (theirsMeta?.materialRels.length ?? 0) > 1)
       ) {

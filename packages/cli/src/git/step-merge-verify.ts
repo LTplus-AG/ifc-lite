@@ -5,41 +5,38 @@
 /**
  * Independent post-merge invariant verifier (`verifyMergeResult`).
  *
- * Re-parses the emitted STEP output from scratch and audits it against
- * `base`, `ours`, and `theirs` record by record and attribute by attribute
- * (including `IFCRELNESTS` LIST order, separate containment/aggregation/nesting
- * roles, property/quantity set headers & members, relation `Name`/`Description`,
- * unindexed relations, and referential/type integrity).
+ * Re-parses the emitted STEP output from scratch and audits it against `base`,
+ * `ours`, and `theirs` across:
+ *   - Entity presence, IFC class, and every positional attribute slot (except
+ *     `GlobalId`, `OwnerHistory`, `HasPropertySets`, `RepresentationContexts`,
+ *     and `UnitsInContext`), including slots mixing references and scalars.
+ *   - Property sets, quantity sets (headers, members, duplicate names/sets),
+ *     and predefined property sets (`IfcDoorLiningProperties`, etc.).
+ *   - Spatial/feature/type/material/classification relations, `IfcRelNests`
+ *     ordered LIST, unindexed `IfcRel*`, and indexed relation `Name`/`Description`.
+ *   - Reverse-attached presentation styles, layers, material properties,
+ *     georeferencing, representation contexts, and unreferenced loose records.
+ *   - Structural integrity (no new dangling `#id`s, duplicate GlobalIds,
+ *     multi-storey containment, broken relations, or orphaned features/additions).
+ *   - Resolved conflict fidelity (`--resolve ours` must match `ours`,
+ *     `--resolve theirs` must match `theirs`).
  *
- * Guarantee: if ANY change from either side was silently dropped or ANY
- * reference became broken/orphaned without a reported conflict, `verifyMergeResult`
- * returns non-empty violations so `runGitMerge` fails closed (exits 1 and writes
- * no result).
+ * Intentionally excluded: STEP `#id` numbering, `OwnerHistory`, `HEADER`
+ * metadata, and whitespace/comment formatting.
  */
 
 import { parseStep, type ParsedStep } from '@ifc-lite/export';
-import { parseStepRecordSlots, slotRefId, slotRefList } from './step-graph.js';
 import type { MergeResolveStrategy } from './step-merge-copy.js';
 import type { GitMergeConflictReport } from './step-merge-report.js';
-import { extractIndependentView, type IndependentModelView } from './step-merge-verify-model.js';
+import {
+  buildConflictCoverage,
+  checkStructuralIntegrity,
+  matchesConflictCoverage,
+  type MergeVerificationViolation,
+} from './step-merge-verify-checks.js';
+import { extractIndependentView } from './step-merge-verify-model.js';
 
-export interface MergeVerificationViolation {
-  readonly code:
-    | 'parse-error'
-    | 'dangling-ref'
-    | 'duplicate-guid'
-    | 'invalid-relation'
-    | 'orphan-feature'
-    | 'orphan-element'
-    | 'missing-entity-change'
-    | 'missing-attribute-change'
-    | 'missing-set-change'
-    | 'missing-relation-change'
-    | 'missing-list-order'
-    | 'missing-rel-attr-change';
-  readonly entityKey: string;
-  readonly detail: string;
-}
+export type { MergeVerificationViolation };
 
 export interface VerifyMergeInput {
   readonly base: ParsedStep;
@@ -54,83 +51,11 @@ export interface VerifyMergeInput {
   readonly theirsGuidAliases?: ReadonlyMap<string, string>;
 }
 
-const FEATURE_TYPES = new Set(['IFCOPENINGELEMENT', 'IFCPROJECTIONELEMENT']);
-
-function checkStructuralIntegrity(
-  merged: IndependentModelView,
-  ours: IndependentModelView,
-  theirs: IndependentModelView,
-  violations: MergeVerificationViolation[],
-): void {
-  if (merged.parsed.instances.size === 0) {
-    violations.push({ code: 'parse-error', entityKey: 'IfcProject', detail: 'merged STEP contains zero entity records' });
-    return;
-  }
-  const allowedDangling = ours.danglingRefs.size + theirs.danglingRefs.size;
-  if (merged.danglingRefs.size > allowedDangling) {
-    violations.push({
-      code: 'dangling-ref',
-      entityKey: 'IfcProject',
-      detail: `merged STEP introduces dangling reference(s): ${[...merged.danglingRefs].slice(0, 5).map((r) => `#${r}`).join(', ')}`,
-    });
-  }
-  for (const g of merged.duplicateGuids) {
-    violations.push({ code: 'duplicate-guid', entityKey: g, detail: `duplicate entity GlobalId ${g} in merged STEP` });
-  }
-
-  for (const rec of merged.parsed.instances.values()) {
-    if (!rec.type.startsWith('IFCREL')) continue;
-    const slots = parseStepRecordSlots(rec);
-    if (slots.length < 6) continue;
-    const checkTarget = (slotIdx: number, mustNotBeRel = true): void => {
-      const id = slotRefId(slots[slotIdx]);
-      if (id === null) {
-        violations.push({ code: 'invalid-relation', entityKey: `#${rec.id}`, detail: `${rec.type} #${rec.id} missing target in slot ${slotIdx}` });
-        return;
-      }
-      const target = merged.parsed.instances.get(id);
-      if (!target || (mustNotBeRel && target.type.startsWith('IFCREL'))) {
-        violations.push({ code: 'invalid-relation', entityKey: `#${rec.id}`, detail: `${rec.type} #${rec.id} points to invalid target #${id}` });
-      }
-    };
-    const checkNonEmptyList = (slotIdx: number): void => {
-      const ids = slotRefList(slots[slotIdx]);
-      if (!ids || ids.length === 0) {
-        violations.push({ code: 'invalid-relation', entityKey: `#${rec.id}`, detail: `${rec.type} #${rec.id} has empty list in slot ${slotIdx}` });
-        return;
-      }
-      for (const id of ids) {
-        if (!merged.parsed.instances.has(id)) {
-          violations.push({ code: 'invalid-relation', entityKey: `#${rec.id}`, detail: `${rec.type} #${rec.id} references missing #${id}` });
-        }
-      }
-    };
-    if (rec.type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE') { checkNonEmptyList(4); checkTarget(5); }
-    else if (rec.type === 'IFCRELAGGREGATES' || rec.type === 'IFCRELNESTS') { checkTarget(4); checkNonEmptyList(5); }
-    else if (rec.type === 'IFCRELDEFINESBYTYPE' || rec.type === 'IFCRELASSOCIATESMATERIAL' || rec.type === 'IFCRELASSOCIATESCLASSIFICATION') {
-      checkNonEmptyList(4); checkTarget(5);
-    } else if (rec.type === 'IFCRELVOIDSELEMENT' || rec.type === 'IFCRELPROJECTSELEMENT' || rec.type === 'IFCRELFILLSELEMENT') {
-      checkTarget(4); checkTarget(5);
-    }
-  }
-
-  for (const [key, ent] of merged.entities) {
-    if (FEATURE_TYPES.has(ent.type)) {
-      const hadHostInOurs = ours.voidsHost.has(key) || ours.projectsHost.has(key);
-      const hasHostNow = merged.voidsHost.has(key) || merged.projectsHost.has(key);
-      if (!hasHostNow && (hadHostInOurs || !ours.entities.has(key))) {
-        violations.push({ code: 'orphan-feature', entityKey: key, detail: `${ent.type} ${key} has no host relation in merged STEP` });
-      }
-    }
-    // Any newly-added element from `theirs` that had a spatial parent in `theirs` must not become uncontained in `merged`.
-    if (!ours.entities.has(key) && theirs.entities.has(key)) {
-      const hadParentInTheirs = theirs.containedIn.has(key) || theirs.aggregatedBy.has(key) || theirs.nestedIn.has(key);
-      const hasParentNow = merged.containedIn.has(key) || merged.aggregatedBy.has(key) || merged.nestedIn.has(key);
-      if (hadParentInTheirs && !hasParentNow) {
-        violations.push({ code: 'orphan-element', entityKey: key, detail: `added ${ent.type} ${key} lost its spatial parent in merged STEP` });
-      }
-    }
-  }
+function slotConflictHints(name: string): readonly string[] {
+  if (name === 'ObjectPlacement') return ['placement'];
+  if (name === 'Representation') return ['geometry:body'];
+  if (name === 'RepresentationMaps') return ['geometry:type-maps'];
+  return [`attr:${name}`, `ref:${name}`];
 }
 
 /** Independently verify `mergedStep` against `base`, `ours`, and `theirs`. */
@@ -143,42 +68,25 @@ export function verifyMergeResult(input: VerifyMergeInput): MergeVerificationVio
     return [{ code: 'parse-error', entityKey: 'IfcProject', detail: `merged STEP failed to parse: ${(err as Error).message}` }];
   }
 
+  const mergedAliases = new Map<string, string>([
+    ...(input.theirsGuidAliases ?? []),
+    ...(input.oursGuidAliases ?? []),
+  ]);
   const base = extractIndependentView(input.base);
   const ours = extractIndependentView(input.ours, input.oursGuidAliases);
   const theirs = extractIndependentView(input.theirs, input.theirsGuidAliases);
-  const merged = extractIndependentView(mergedParsed);
+  const merged = extractIndependentView(mergedParsed, mergedAliases);
 
   checkStructuralIntegrity(merged, ours, theirs, violations);
   if (violations.some((v) => v.code === 'parse-error')) return violations;
 
-  const allConflicts = [...input.conflicts, ...(input.resolvedConflicts ?? [])];
-  const conflictedEntities = new Set<string>();
-  const conflictedPairs = new Set<string>();
-  for (const c of allConflicts) {
-    if (!c.componentKey || c.kind === 'modify-vs-delete' || c.kind === 'delete-vs-modify') {
-      conflictedEntities.add(c.globalId);
-    }
-    if (c.componentKey) conflictedPairs.add(`${c.globalId}\0${c.componentKey}`);
-    for (const sub of c.subtree ?? []) conflictedEntities.add(sub);
-  }
+  const unresolved = buildConflictCoverage(input.conflicts);
+  const resolved = buildConflictCoverage(input.resolvedConflicts ?? []);
   const warnedKeys = new Set<string>();
   for (const w of input.warnings ?? []) {
     for (const k of theirs.entities.keys()) if (w.includes(k)) warnedKeys.add(k);
     for (const k of ours.entities.keys()) if (w.includes(k)) warnedKeys.add(k);
   }
-
-  const isCovered = (entityKey: string, compHints: readonly string[] = []): boolean => {
-    if (conflictedEntities.has(entityKey)) return true;
-    for (const hint of compHints) {
-      if (conflictedPairs.has(`${entityKey}\0${hint}`)) return true;
-      for (const pair of conflictedPairs) {
-        if (pair.startsWith(`${entityKey}\0${hint}`)) return true;
-      }
-    }
-    return false;
-  };
-  const isModelConflict = (prefix: string): boolean =>
-    allConflicts.some((c) => c.componentKey !== undefined && c.componentKey.startsWith(prefix));
 
   const checkThreeWay = (
     code: MergeVerificationViolation['code'],
@@ -189,16 +97,28 @@ export function verifyMergeResult(input: VerifyMergeInput): MergeVerificationVio
     t: string | undefined,
     m: string | undefined,
     hints: readonly string[],
+    opts: { readonly modelKeys?: readonly string[]; readonly matchClass?: boolean; readonly ignoreResolvedEntity?: boolean } = {},
   ): void => {
-    if (isCovered(entityKey, hints)) return;
-    if (o === b && t === b) {
-      if (m !== b) {
-        violations.push({ code, entityKey, detail: `unchanged ${label} was corrupted (expected ${b ?? '<absent>'}, got ${m ?? '<absent>'})` });
+    if (matchesConflictCoverage(unresolved, entityKey, hints, opts.modelKeys, opts.matchClass)) return;
+    if (!opts.ignoreResolvedEntity && matchesConflictCoverage(resolved, entityKey, hints, opts.modelKeys, opts.matchClass)) {
+      const expected = input.resolve === 'theirs' ? t : o;
+      if (m !== expected) {
+        violations.push({
+          code,
+          entityKey,
+          detail: `--resolve ${input.resolve ?? 'ours'} mismatch on ${label} (expected ${expected ?? '<absent>'}, got ${m ?? '<absent>'})`,
+        });
       }
+      return;
+    }
+    if (o === b && t === b) {
+      if (m !== b) violations.push({ code, entityKey, detail: `unchanged ${label} was corrupted (expected ${b ?? '<absent>'}, got ${m ?? '<absent>'})` });
     } else if (o !== b && t === b) {
       if (m !== o) violations.push({ code, entityKey, detail: `ours edit to ${label} lost (expected ${o ?? '<absent>'}, got ${m ?? '<absent>'})` });
     } else if (t !== b && o === b) {
       if (m !== t) violations.push({ code, entityKey, detail: `theirs edit to ${label} lost (expected ${t ?? '<absent>'}, got ${m ?? '<absent>'})` });
+    } else if (o !== b && o === t) {
+      if (m !== o) violations.push({ code, entityKey, detail: `convergent edit to ${label} lost (expected ${o ?? '<absent>'}, got ${m ?? '<absent>'})` });
     } else if (o !== b && t !== b && o !== t) {
       if (input.resolve === 'ours' && m !== o) {
         violations.push({ code, entityKey, detail: `--resolve ours mismatch on ${label}` });
@@ -210,18 +130,32 @@ export function verifyMergeResult(input: VerifyMergeInput): MergeVerificationVio
     }
   };
 
-  // 1. Entity presence, type, and every positional attribute slot.
-  const allKeys = new Set([...base.entities.keys(), ...ours.entities.keys(), ...theirs.entities.keys()]);
+  const jArr = (arr: readonly string[] | undefined) => (arr && arr.length > 0 ? JSON.stringify(arr) : undefined);
+
+  // 1. Entity presence, type, and every positional attribute slot (including added & invented entities).
+  const allKeys = new Set([
+    ...base.entities.keys(),
+    ...ours.entities.keys(),
+    ...theirs.entities.keys(),
+    ...merged.entities.keys(),
+  ]);
   for (const key of allKeys) {
     const [bE, oE, tE, mE] = [base.entities.get(key), ours.entities.get(key), theirs.entities.get(key), merged.entities.get(key)];
     if (!bE && !oE && tE && warnedKeys.has(key) && input.resolve === 'ours') continue;
-    checkThreeWay('missing-entity-change', key, `entity presence`, bE ? '1' : undefined, oE ? '1' : undefined, tE ? '1' : undefined, mE ? '1' : undefined, []);
+    // Under `--resolve theirs`, an ours-only addition whose host was deleted is deleted with a warning,
+    // while an ours-only addition referencing a deleted type/opening is kept with a warning (its broken link scrubbed).
+    const warnedOursOnlyOnResolveTheirs = input.resolve === 'theirs' && !bE && oE !== undefined && !tE && warnedKeys.has(key);
+    if (warnedOursOnlyOnResolveTheirs && !mE) continue;
+    if (!warnedOursOnlyOnResolveTheirs) {
+      checkThreeWay('missing-entity-change', key, 'entity presence', bE ? '1' : undefined, oE ? '1' : undefined, tE ? '1' : undefined, mE ? '1' : undefined, []);
+    }
     if (!mE) continue;
-    if (!oE || !tE) continue;
-    checkThreeWay('missing-attribute-change', key, 'IfcType', bE?.type, oE.type, tE.type, mE.type, ['attr:IfcType']);
-    if (mE.type !== oE.type || mE.type !== tE.type) {
-      // Fix B9 audit: when one side retypes an entity, any attribute edited by the other side must survive or conflict.
-      if (!isCovered(key, ['attr:IfcType'])) {
+    const entOpts = warnedOursOnlyOnResolveTheirs ? { ignoreResolvedEntity: true } : {};
+
+    checkThreeWay('missing-attribute-change', key, 'IfcType', bE?.type, oE?.type, tE?.type, mE.type, ['attr:IfcType'], entOpts);
+    const retyped = (oE !== undefined && mE.type !== oE.type) || (tE !== undefined && mE.type !== tE.type);
+    if (retyped && oE && tE) {
+      if (!matchesConflictCoverage(unresolved, key, ['attr:IfcType']) && !matchesConflictCoverage(resolved, key, ['attr:IfcType'])) {
         const byName = (e: typeof bE) => {
           const map = new Map<string, string>();
           if (!e) return map;
@@ -238,75 +172,134 @@ export function verifyMergeResult(input: VerifyMergeInput): MergeVerificationVio
         }
       }
     } else {
-      const slotIndices = new Set([...(bE?.slots.keys() ?? []), ...oE.slots.keys(), ...tE.slots.keys()]);
+      const slotIndices = new Set([
+        ...(bE?.slots.keys() ?? []),
+        ...(oE?.slots.keys() ?? []),
+        ...(tE?.slots.keys() ?? []),
+        ...mE.slots.keys(),
+      ]);
       for (const idx of slotIndices) {
-        const name = oE.slotNames.get(idx) ?? tE.slotNames.get(idx) ?? `Slot${idx}`;
-        if ((name === 'Representation' || name === 'RepresentationMaps') && isModelConflict('context:')) continue;
-        const hints = [`attr:${name}`, `ref:${name}`, 'placement', 'geometry:body', 'geometry:type-maps'];
-        checkThreeWay('missing-attribute-change', key, `${mE.type}.${name}`, bE?.slots.get(idx), oE.slots.get(idx), tE.slots.get(idx), mE.slots.get(idx), hints);
+        const name = mE.slotNames.get(idx) ?? oE?.slotNames.get(idx) ?? tE?.slotNames.get(idx) ?? `Slot${idx}`;
+        checkThreeWay('missing-attribute-change', key, `${mE.type}.${name}`, bE?.slots.get(idx), oE?.slots.get(idx), tE?.slots.get(idx), mE.slots.get(idx), slotConflictHints(name), entOpts);
       }
     }
 
-    // 2. Property sets & quantity sets (headers + every member).
-    const setKeys = new Set([...(base.sets.get(key)?.keys() ?? []), ...(ours.sets.get(key)?.keys() ?? []), ...(theirs.sets.get(key)?.keys() ?? [])]);
+    // 2. Property sets & quantity sets (headers, members, duplicates, and extra merged sets).
+    const setKeys = new Set([
+      ...(base.sets.get(key)?.keys() ?? []),
+      ...(ours.sets.get(key)?.keys() ?? []),
+      ...(theirs.sets.get(key)?.keys() ?? []),
+      ...(merged.sets.get(key)?.keys() ?? []),
+    ]);
     for (const setKey of setKeys) {
       const [bS, oS, tS, mS] = [base.sets.get(key)?.get(setKey), ours.sets.get(key)?.get(setKey), theirs.sets.get(key)?.get(setKey), merged.sets.get(key)?.get(setKey)];
       const [prefix, setName] = [setKey.slice(0, 4), setKey.slice(5)];
-      if (oS?.duplicateOrUnnamed || tS?.duplicateOrUnnamed) {
-        if (!isCovered(key, [`${prefix}-attr:${setName}`, `${prefix}:${setName}`]) && (tS?.desc !== bS?.desc || JSON.stringify([...(tS?.members ?? [])]) !== JSON.stringify([...(bS?.members ?? [])]))) {
-          violations.push({ code: 'missing-set-change', entityKey: key, detail: `unreported edit on duplicate/unnamed set ${setKey}` });
-        }
+      if (mS && mS.rawCount > 1 && (oS?.rawCount ?? 0) <= 1 && (tS?.rawCount ?? 0) <= 1) {
+        violations.push({ code: 'missing-set-change', entityKey: key, detail: `merged carries ${mS.rawCount} sets named ${setKey}` });
         continue;
       }
-      checkThreeWay('missing-set-change', key, `${setKey}.Description`, bS?.desc, oS?.desc, tS?.desc, mS?.desc, [`${prefix}-attr:${setName}:Description`]);
-      if (prefix === 'qset') {
-        checkThreeWay('missing-set-change', key, `${setKey}.MethodOfMeasurement`, bS?.method, oS?.method, tS?.method, mS?.method, [`${prefix}-attr:${setName}:MethodOfMeasurement`]);
+      if (oS?.duplicateOrUnnamed || tS?.duplicateOrUnnamed || oS?.duplicateMemberNames || tS?.duplicateMemberNames) {
+        const dupHints = [`${prefix}-attr:${setName}:__ambiguous__`, `${prefix}-attr:${setName}:__dup_member__`, `${prefix}-attr:${setName}:Description`];
+        checkThreeWay('missing-set-change', key, `ambiguous/duplicate set ${setKey}`, jArr(bS?.rawHashes), jArr(oS?.rawHashes), jArr(tS?.rawHashes), jArr(mS?.rawHashes), dupHints, entOpts);
+        continue;
       }
-      const memberNames = new Set([...(bS?.members.keys() ?? []), ...(oS?.members.keys() ?? []), ...(tS?.members.keys() ?? [])]);
+      checkThreeWay('missing-set-change', key, `${setKey}.Description`, bS?.desc, oS?.desc, tS?.desc, mS?.desc, [`${prefix}-attr:${setName}:Description`], entOpts);
+      if (prefix === 'qset') {
+        checkThreeWay('missing-set-change', key, `${setKey}.MethodOfMeasurement`, bS?.method, oS?.method, tS?.method, mS?.method, [`${prefix}-attr:${setName}:MethodOfMeasurement`], entOpts);
+      }
+      const memberNames = new Set([
+        ...(bS?.members.keys() ?? []),
+        ...(oS?.members.keys() ?? []),
+        ...(tS?.members.keys() ?? []),
+        ...(mS?.members.keys() ?? []),
+      ]);
       const setDeletedByOneSide = !oS || !tS;
       for (const mName of memberNames) {
-        const hints = setDeletedByOneSide ? [`${prefix}:${setName}:${mName}`, `${prefix}-attr:${setName}:`] : [`${prefix}:${setName}:${mName}`];
-        checkThreeWay('missing-set-change', key, `${setKey}.${mName}`, bS?.members.get(mName), oS?.members.get(mName), tS?.members.get(mName), mS?.members.get(mName), hints);
+        const hints = setDeletedByOneSide
+          ? [`${prefix}:${setName}:${mName}`, `${prefix}-attr:${setName}:Description`, `${prefix}-attr:${setName}:MethodOfMeasurement`]
+          : [`${prefix}:${setName}:${mName}`];
+        checkThreeWay('missing-set-change', key, `${setKey}.${mName}`, bS?.members.get(mName), oS?.members.get(mName), tS?.members.get(mName), mS?.members.get(mName), hints, entOpts);
       }
+    }
+
+    // 2b. Predefined property sets (`IfcDoorLiningProperties`, etc.).
+    const predTypes = new Set([
+      ...(base.predefinedSets.get(key)?.keys() ?? []),
+      ...(ours.predefinedSets.get(key)?.keys() ?? []),
+      ...(theirs.predefinedSets.get(key)?.keys() ?? []),
+      ...(merged.predefinedSets.get(key)?.keys() ?? []),
+    ]);
+    for (const defType of predTypes) {
+      checkThreeWay(
+        'missing-set-change', key, `predefined ${defType}`,
+        jArr(base.predefinedSets.get(key)?.get(defType)), jArr(ours.predefinedSets.get(key)?.get(defType)),
+        jArr(theirs.predefinedSets.get(key)?.get(defType)), jArr(merged.predefinedSets.get(key)?.get(defType)),
+        [`psetdef:${defType}`], entOpts,
+      );
     }
 
     // 3. Spatial/feature/type/material/classification relations separately + IFCRELNESTS LIST order.
-    checkThreeWay('missing-relation-change', key, 'containedIn', base.containedIn.get(key), ours.containedIn.get(key), theirs.containedIn.get(key), merged.containedIn.get(key), ['inherit:containedIn']);
-    checkThreeWay('missing-relation-change', key, 'aggregatedBy', base.aggregatedBy.get(key), ours.aggregatedBy.get(key), theirs.aggregatedBy.get(key), merged.aggregatedBy.get(key), ['inherit:aggregatedBy']);
-    checkThreeWay('missing-relation-change', key, 'nestedIn', base.nestedIn.get(key), ours.nestedIn.get(key), theirs.nestedIn.get(key), merged.nestedIn.get(key), ['inherit:nestedIn']);
-    checkThreeWay('missing-relation-change', key, 'voidsHost', base.voidsHost.get(key), ours.voidsHost.get(key), theirs.voidsHost.get(key), merged.voidsHost.get(key), ['inherit:voidsHost']);
-    checkThreeWay('missing-relation-change', key, 'projectsHost', base.projectsHost.get(key), ours.projectsHost.get(key), theirs.projectsHost.get(key), merged.projectsHost.get(key), ['inherit:projectsHost']);
-    checkThreeWay('missing-relation-change', key, 'fillsOpening', base.fillsOpening.get(key), ours.fillsOpening.get(key), theirs.fillsOpening.get(key), merged.fillsOpening.get(key), ['inherit:fillsOpening']);
-    checkThreeWay('missing-relation-change', key, 'typeOf', base.typeOf.get(key), ours.typeOf.get(key), theirs.typeOf.get(key), merged.typeOf.get(key), ['type-assignment']);
-    const jArr = (arr: readonly string[] | undefined) => (arr && arr.length > 0 ? JSON.stringify(arr) : undefined);
-    checkThreeWay('missing-relation-change', key, 'materials', jArr(base.materials.get(key)), jArr(ours.materials.get(key)), jArr(theirs.materials.get(key)), jArr(merged.materials.get(key)), ['material']);
-    checkThreeWay('missing-relation-change', key, 'classifications', jArr(base.classifications.get(key)), jArr(ours.classifications.get(key)), jArr(theirs.classifications.get(key)), jArr(merged.classifications.get(key)), ['classification:']);
-    if (base.nestedOrder.has(key) || ours.nestedOrder.has(key) || theirs.nestedOrder.has(key)) {
-      checkThreeWay('missing-list-order', key, 'IfcRelNests.RelatedObjects order', jArr(base.nestedOrder.get(key)), jArr(ours.nestedOrder.get(key)), jArr(theirs.nestedOrder.get(key)), jArr(merged.nestedOrder.get(key)), ['nested-order']);
+    const checkLink = (label: string, bV: string | undefined, oV: string | undefined, tV: string | undefined, mV: string | undefined, hint: string) => {
+      if (warnedOursOnlyOnResolveTheirs && oV !== undefined && !merged.entities.has(oV) && mV === undefined) return;
+      checkThreeWay('missing-relation-change', key, label, bV, oV, tV, mV, [hint], entOpts);
+    };
+    checkLink('containedIn', base.containedIn.get(key), ours.containedIn.get(key), theirs.containedIn.get(key), merged.containedIn.get(key), 'inherit:containedIn');
+    checkLink('aggregatedBy', base.aggregatedBy.get(key), ours.aggregatedBy.get(key), theirs.aggregatedBy.get(key), merged.aggregatedBy.get(key), 'inherit:aggregatedBy');
+    checkLink('nestedIn', base.nestedIn.get(key), ours.nestedIn.get(key), theirs.nestedIn.get(key), merged.nestedIn.get(key), 'inherit:nestedIn');
+    checkLink('voidsHost', base.voidsHost.get(key), ours.voidsHost.get(key), theirs.voidsHost.get(key), merged.voidsHost.get(key), 'inherit:voidsHost');
+    checkLink('projectsHost', base.projectsHost.get(key), ours.projectsHost.get(key), theirs.projectsHost.get(key), merged.projectsHost.get(key), 'inherit:projectsHost');
+    checkLink('fillsOpening', base.fillsOpening.get(key), ours.fillsOpening.get(key), theirs.fillsOpening.get(key), merged.fillsOpening.get(key), 'inherit:fillsOpening');
+    checkLink('typeOf', base.typeOf.get(key), ours.typeOf.get(key), theirs.typeOf.get(key), merged.typeOf.get(key), 'type-assignment');
+    checkThreeWay('missing-relation-change', key, 'materials', jArr(base.materials.get(key)), jArr(ours.materials.get(key)), jArr(theirs.materials.get(key)), jArr(merged.materials.get(key)), ['material'], entOpts);
+    checkThreeWay('missing-relation-change', key, 'classifications', jArr(base.classifications.get(key)), jArr(ours.classifications.get(key)), jArr(theirs.classifications.get(key)), jArr(merged.classifications.get(key)), [], { ...entOpts, matchClass: true });
+    if (base.nestedOrder.has(key) || ours.nestedOrder.has(key) || theirs.nestedOrder.has(key) || merged.nestedOrder.has(key)) {
+      const [bN, oN, tN, mN] = [base.nestedOrder.get(key), ours.nestedOrder.get(key), theirs.nestedOrder.get(key), merged.nestedOrder.get(key)];
+      if (matchesConflictCoverage(resolved, key, ['nested-order']) && !matchesConflictCoverage(unresolved, key, ['nested-order'])) {
+        const chosen = input.resolve === 'theirs' ? (tN ?? []) : (oN ?? []);
+        const actual = mN ?? [];
+        const [actualSet, chosenSet] = [new Set(actual), new Set(chosen)];
+        if (JSON.stringify(actual.filter((k) => chosenSet.has(k))) !== JSON.stringify(chosen.filter((k) => actualSet.has(k)))) {
+          violations.push({ code: 'missing-list-order', entityKey: key, detail: `--resolve ${input.resolve ?? 'ours'} relative order mismatch on IfcRelNests.RelatedObjects` });
+        }
+      } else {
+        checkThreeWay('missing-list-order', key, 'IfcRelNests.RelatedObjects order', jArr(bN), jArr(oN), jArr(tN), jArr(mN), ['nested-order'], entOpts);
+      }
     }
   }
 
-  // 4. Unindexed `IFCREL*` (including classifications on property sets) and indexed rel `Name`/`Description`.
-  const allUnindexedTypes = new Set([...base.unindexedRels.keys(), ...ours.unindexedRels.keys(), ...theirs.unindexedRels.keys()]);
-  for (const relType of allUnindexedTypes) {
-    if (isModelConflict(`rel:${relType}`) || allConflicts.some((c) => c.componentKey === `rel:${relType}`)) continue;
-    const j = (m: IndependentModelView) => JSON.stringify(m.unindexedRels.get(relType) ?? []);
-    const [b, o, t, m] = [j(base), j(ours), j(theirs), j(merged)];
-    if (o !== b && t === b && m !== o) violations.push({ code: 'missing-relation-change', entityKey: relType, detail: `ours ${relType} edit lost` });
-    else if (t !== b && o === b && m !== t) violations.push({ code: 'missing-relation-change', entityKey: relType, detail: `theirs ${relType} edit lost` });
+  // 4. Unindexed `IFCREL*`, indexed rel `Name`/`Description`, georef, contexts, and loose records.
+  for (const relType of new Set([...base.unindexedRels.keys(), ...ours.unindexedRels.keys(), ...theirs.unindexedRels.keys(), ...merged.unindexedRels.keys()])) {
+    checkThreeWay('missing-relation-change', relType, relType, jArr(base.unindexedRels.get(relType)), jArr(ours.unindexedRels.get(relType)), jArr(theirs.unindexedRels.get(relType)), jArr(merged.unindexedRels.get(relType)), [], { modelKeys: [`rel:${relType}`] });
   }
-  const allIndexedEps = new Set([...base.indexedRelAttrs.keys(), ...ours.indexedRelAttrs.keys(), ...theirs.indexedRelAttrs.keys()]);
-  for (const ep of allIndexedEps) {
+  const checkedEndpointsByGuid = new Set<string>();
+  for (const [relGuid, mEntry] of merged.indexedRelAttrsByGuid) {
+    const [bEntry, oEntry, tEntry] = [base.indexedRelAttrsByGuid.get(relGuid), ours.indexedRelAttrsByGuid.get(relGuid), theirs.indexedRelAttrsByGuid.get(relGuid)];
+    if (!bEntry && !oEntry && !tEntry) continue;
+    checkedEndpointsByGuid.add(mEntry.endpointKey);
+    const bA = bEntry?.attrs;
+    checkThreeWay('missing-rel-attr-change', mEntry.relType, `${mEntry.relType}(${relGuid}) Name/Description`, bA, oEntry?.attrs ?? bA, tEntry?.attrs ?? bA, mEntry.attrs, [], { modelKeys: [`rel-attr:${mEntry.relType}`] });
+  }
+  for (const [ep, mAttrs] of merged.indexedRelAttrs) {
+    if (checkedEndpointsByGuid.has(ep)) continue;
     const relType = ep.slice(0, ep.indexOf('('));
-    if (isModelConflict(`rel-attr:${relType}`)) continue;
-    const [b, o, t, m] = [base.indexedRelAttrs.get(ep), ours.indexedRelAttrs.get(ep), theirs.indexedRelAttrs.get(ep), merged.indexedRelAttrs.get(ep)];
-    const [bs, os, ts, ms] = [b ? JSON.stringify(b) : undefined, o ? JSON.stringify(o) : undefined, t ? JSON.stringify(t) : undefined, m ? JSON.stringify(m) : undefined];
-    if (ts !== bs && os === bs && ts !== undefined && ms !== ts) {
-      // Only flag when the endpoints themselves still exist in `merged` (an edited relation whose endpoints survived).
-      if (m !== undefined) {
-        violations.push({ code: 'missing-rel-attr-change', entityKey: relType, detail: `${ep} Name/Description lost (expected ${ts}, got ${ms})` });
-      }
+    const [bAttrs, oAttrs, tAttrs] = [base.indexedRelAttrs.get(ep), ours.indexedRelAttrs.get(ep), theirs.indexedRelAttrs.get(ep)];
+    const tNonDefault = tAttrs?.some((a) => a !== '$|$') ?? false;
+    const oNonDefault = oAttrs?.some((a) => a !== '$|$') ?? false;
+    if (!tNonDefault && !oNonDefault) continue;
+    if (bAttrs && oAttrs && tAttrs) {
+      checkThreeWay('missing-rel-attr-change', relType, `${ep} Name/Description`, jArr(bAttrs), jArr(oAttrs), jArr(tAttrs), jArr(mAttrs), [], { modelKeys: [`rel-attr:${relType}`] });
+    } else if (!bAttrs && !oAttrs && tAttrs && tNonDefault) {
+      checkThreeWay('missing-rel-attr-change', relType, `${ep} Name/Description`, undefined, undefined, jArr(tAttrs), jArr(mAttrs), [], { modelKeys: [`rel-attr:${relType}`] });
+    } else if (!bAttrs && oAttrs && !tAttrs && oNonDefault) {
+      checkThreeWay('missing-rel-attr-change', relType, `${ep} Name/Description`, undefined, jArr(oAttrs), undefined, jArr(mAttrs), [], { modelKeys: [`rel-attr:${relType}`] });
     }
+  }
+  checkThreeWay('missing-relation-change', 'IfcProject', 'georeferencing', jArr(base.georef), jArr(ours.georef), jArr(theirs.georef), jArr(merged.georef), [], { modelKeys: ['georef'] });
+  for (const ctxKey of new Set([...base.contexts.keys(), ...ours.contexts.keys(), ...theirs.contexts.keys(), ...merged.contexts.keys()])) {
+    checkThreeWay('missing-attribute-change', 'IfcProject', `context:${ctxKey}`, jArr(base.contexts.get(ctxKey)), jArr(ours.contexts.get(ctxKey)), jArr(theirs.contexts.get(ctxKey)), jArr(merged.contexts.get(ctxKey)), [], { modelKeys: [`context:${ctxKey}`] });
+  }
+  for (const looseType of new Set([...base.looseRecords.keys(), ...ours.looseRecords.keys(), ...theirs.looseRecords.keys(), ...merged.looseRecords.keys()])) {
+    checkThreeWay('missing-attribute-change', 'IfcProject', `loose ${looseType}`, jArr(base.looseRecords.get(looseType)), jArr(ours.looseRecords.get(looseType)), jArr(theirs.looseRecords.get(looseType)), jArr(merged.looseRecords.get(looseType)), [], { modelKeys: [`records:${looseType}`, `attached:${looseType}`] });
   }
 
   return violations;

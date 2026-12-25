@@ -37,6 +37,7 @@ import type { PreAlignmentMeshBaseline } from '@/store/slices/data-mesh-prealign
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { movesInFile } from '@/lib/model-placement/move-element';
 import { snapshotFilePlacements } from '@/lib/collab/session-attempt';
+import { placementGraph } from '@/lib/model-placement/placement-dependents';
 import { expandAffectedSet, type RemeshCause } from './affected-set';
 import { withAuthoredStyles } from './authored-style-wire';
 import { forgetNotices, notice, refuse, type RemeshRefusal } from './remesh-notices';
@@ -306,7 +307,9 @@ async function remeshHeld(
   const epoch = disposals;
 
   try {
-    const dropMeshedMoves = movesInFile(get, modelId), bakedPlacements = snapshotFilePlacements(store, targets), sub = serializeEntitySubgraph(store, view, { targets });
+    const dropMeshedMoves = movesInFile(get, modelId);
+    const bakedPlacements = snapshotFilePlacements(store, targets, placementGraph(store, view).carriers);
+    const sub = serializeEntitySubgraph(store, view, { targets });
     if (sub.unreadable.length > 0) return refuse(modelId, 'unreadable', turned);
     const revision = view?.getMutationRevision(), sent = contentStamp(sub.bytes); // the bytes go to the worker
     const walked = performance.now();
@@ -371,7 +374,7 @@ async function remeshHeld(
       forgetNotices(modelId);
       for (const key of storedNoticed) if (key.startsWith(`${modelId}:`)) storedNoticed.delete(key);
     }
-    if (drawnMissing) notice(modelId, 'remesh.refused.unreadable', undefined, true);
+    if (drawnMissing && merged.length === 0) notice(modelId, 'remesh.refused.unreadable', undefined, true);
     const end = performance.now();
     return {
       status: 'applied',

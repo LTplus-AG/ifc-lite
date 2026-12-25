@@ -107,16 +107,27 @@ export function standsAt(state: MoveState, modelId: string, globalId: number): M
  * draws it first. While a re-alignment runs, the move waits for its end.
  */
 export function moveElementMesh(state: MoveState, modelId: string, globalId: number, move: Move): void {
-  if (holding) { held.push({ modelId, globalId, move }); return; }
+  moveElementMeshes(state, modelId, [globalId], move);
+}
+
+/** One model-space translation for every product carried by a changed placement. */
+export function moveElementMeshes(state: MoveState, modelId: string, ids: readonly number[], move: Move): void {
+  if (holding) {
+    for (const globalId of ids) held.push({ modelId, globalId, move });
+    return;
+  }
   const model = state.models?.get(modelId), stored = model?.preAlignment;
-  const at = standsAt(state, modelId, globalId), aligned = alignedMove(state, modelId, move, at);
+  const origins = new Map(ids.map((id) => [id, standsAt(state, modelId, id)]));
   // Most models have no copies, and a shared session can move thousands of elements at once.
   if (stored || modelRotationBaker.holdsCopies(modelId)) model?.geometryResult?.meshes.forEach((mesh, i) => {
     // The renderer leaves a mesh alone that also holds other elements.
-    if (mesh.expressId !== globalId || hostsOtherEntities(mesh)) return;
+    const at = origins.get(mesh.expressId);
+    if (at === undefined || hostsOtherEntities(mesh)) return;
     if (stored?.positions[i]) stored.geometryAabbs[i] = moveStoredCopy(stored.positions[i], stored.geometryAabbs[i], move);
     const unturned = modelRotationBaker.storedCopy(mesh);
-    if (unturned) unturned.geometryAabb = moveStoredCopy(unturned.positions, unturned.geometryAabb, aligned);
+    if (unturned) unturned.geometryAabb = moveStoredCopy(unturned.positions, unturned.geometryAabb, alignedMove(state, modelId, move, at));
   });
-  state.setPendingMeshTranslations(new Map([[globalId, displayedMove(state, modelId, move, at)]]), { modelId, move });
+  const updates = new Map<number, [number, number, number]>();
+  for (const [id, at] of origins) updates.set(id, displayedMove(state, modelId, move, at));
+  state.setPendingMeshTranslations(updates, { modelId, move });
 }

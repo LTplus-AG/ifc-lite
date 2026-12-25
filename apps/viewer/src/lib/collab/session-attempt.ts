@@ -125,11 +125,25 @@ export interface StoreRoomPlacements {
   yaw: Map<number, number>;
 }
 
-/** Snapshot of file placements captured when a remesh reads the IFC store. */
-export type BakedFilePlacement = (roomId: string, entityId: number) => FilePlacement;
+/** The baked model-space move includes its inherited part. Room bookkeeping still records each edit only on its owner. */
+type BakedPlacement = FilePlacement & { ownMove: FilePlacement['move'] };
+export type BakedFilePlacement = (roomId: string, entityId: number) => BakedPlacement;
 
 const ZERO_FILE_PLACEMENT: FilePlacement = { move: [0, 0, 0], yaw: 0 };
 const rememberedByStore = new WeakMap<IfcDataStore, Map<string, StoreRoomPlacements>>();
+
+/** Own room placement plus translations inherited through the file's placement chain. */
+export function filePlacementWithCarriedMove(
+  file: ReadonlyMap<number, FilePlacement>, id: number, carriers: (id: number) => Iterable<number>,
+): BakedPlacement {
+  const own = file.get(id) ?? ZERO_FILE_PLACEMENT;
+  const move: FilePlacement['move'] = [...own.move];
+  if (file.size > 0) for (const parent of carriers(id)) {
+    const carried = file.get(parent)?.move;
+    if (carried) for (let axis = 0; axis < 3; axis++) move[axis] += carried[axis];
+  }
+  return { move, yaw: own.yaw, ownMove: [...own.move] };
+}
 
 /**
  * Snapshot what room moves are currently in `store`'s file for `entityIds` so
@@ -139,22 +153,21 @@ const rememberedByStore = new WeakMap<IfcDataStore, Map<string, StoreRoomPlaceme
 export function snapshotFilePlacements(
   store: IfcDataStore,
   entityIds: Iterable<number>,
+  carriers: (id: number) => Iterable<number>,
 ): BakedFilePlacement {
   const rooms = rememberedByStore.get(store);
-  if (!rooms || rooms.size === 0) return () => ({ move: [0, 0, 0], yaw: 0 });
+  const empty = (): BakedPlacement => ({ move: [0, 0, 0], yaw: 0, ownMove: [0, 0, 0] });
+  if (!rooms || rooms.size === 0) return empty;
   const ids = [...entityIds];
-  const captured = new Map<string, Map<number, FilePlacement>>();
+  const captured = new Map<string, Map<number, BakedPlacement>>();
   for (const [roomId, entry] of rooms) {
-    const map = new Map<number, FilePlacement>();
-    for (const id of ids) {
-      const current = entry.file.get(id);
-      if (current) map.set(id, { move: [...current.move], yaw: current.yaw });
-    }
+    const map = new Map<number, BakedPlacement>();
+    for (const id of ids) map.set(id, filePlacementWithCarriedMove(entry.file, id, carriers));
     if (map.size > 0) captured.set(roomId, map);
   }
   return (roomId, entityId) => {
     const found = captured.get(roomId)?.get(entityId);
-    return found ? { move: [...found.move], yaw: found.yaw } : { move: [...ZERO_FILE_PLACEMENT.move], yaw: 0 };
+    return found ? { move: [...found.move], yaw: found.yaw, ownMove: [...found.ownMove] } : empty();
   };
 }
 

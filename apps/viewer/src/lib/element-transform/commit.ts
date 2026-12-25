@@ -33,6 +33,7 @@ import { modelEditTarget, readModelEditTarget, recordModellingCommit } from '@/s
 import { mirrorElementsInStore, alignElementsInStore, type ElementAlignParams, type PlanBox } from '@ifc-lite/create';
 import type { Workplane } from '@/lib/commands/modeling/types';
 import { carryWallJoins } from './wall-join-carrier.js';
+import { placementGraph } from '@/lib/model-placement/placement-dependents';
 
 type Vec2 = [number, number];
 
@@ -96,6 +97,7 @@ export function commitElementTransform(
   const target = modelEditTarget(tx.store, modelId);
   if (!target) throw new Error('The model has no editable IFC data.');
   const planes = new Map<number, (p: Vec3) => Vec2>();
+  const carried = new Set<number>();
   const result = recordModellingCommit(tx.api, modelId, editor => transformElementsInStore({
     ...target, editor, view: editor.getMutationView(), selected,
     op: op.kind === 'move' ? { kind: 'move', delta: [0, 0] } : { kind: 'rotate', pivot: [0, 0], angle: op.angle },
@@ -105,9 +107,14 @@ export function commitElementTransform(
       return op.kind === 'move' ? { kind: 'move', delta: sub2(toLocal(op.to), toLocal(op.from)) }
         : { kind: 'rotate', pivot: toLocal(op.pivot), angle: op.angle };
     },
-    carryJoins: (plan, draft) => joinCarrier?.({ tx, modelId, plan, op, editor: draft }) ?? [],
+    carryJoins: (plan, draft) => {
+      const joined = joinCarrier?.({ tx, modelId, plan, op, editor: draft }) ?? [];
+      const graph = placementGraph(target.dataStore, draft.getMutationView());
+      for (const id of graph.dependents(plan.roots.map((root) => root.expressId))) carried.add(id);
+      return joined;
+    },
   }), tx.batchId);
-  return { modelId, created: [], deleted: [], remesh: result.remesh,
+  return { modelId, created: [], deleted: [], remesh: [...new Set([...result.remesh, ...carried])],
     ...(result.hostsChanged ? { remeshCause: 'hostsChanged' as const } : {}), select: [...selected] };
 }
 

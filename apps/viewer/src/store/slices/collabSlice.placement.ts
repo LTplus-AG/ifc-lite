@@ -9,11 +9,12 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import { hasOwnFile, placementIntoFile } from '@/lib/collab/placement-into-file';
 import { placementPoints, turnedWithModel, type Vec3 } from '@/lib/collab/placement-point';
+import { roomPlacementDependents } from '@/lib/collab/placement-dependents';
 import { placementChange } from '@/lib/collab/placement-sweep';
 import { roomEntityTargetForPath, roomMeshesFor } from '@/lib/collab/room-model-target';
 import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import { displayedMove } from '@/lib/model-placement/displayed-move';
-import { moveElementMesh, standsAt } from '@/lib/model-placement/move-element';
+import { moveElementMeshes, standsAt } from '@/lib/model-placement/move-element';
 import { moveInModelAxes } from '@/lib/model-placement/parent-axes';
 import { resolve as translate } from '@/i18n/registry';
 import { getEntityCenter } from '@/utils/viewportUtils';
@@ -78,7 +79,9 @@ export function reconcilePlacement(
   if (!change) return;
   const { target, targetYaw, move, yaw } = change;
   if (move.some((value) => value !== 0)) {
-    moveElementMesh(get(), modelId, globalId, move);
+    const state = get(), carried = roomPlacementDependents(store, state.getMutationView(modelId), entityId);
+    const ids = [globalId, ...Array.from(carried, (id) => toGlobalIdFromModels(state.models, modelId, id))];
+    moveElementMeshes(state, modelId, ids, move);
     appliedLoc.set(appliedKey, target);
   }
   if (yaw !== 0) {

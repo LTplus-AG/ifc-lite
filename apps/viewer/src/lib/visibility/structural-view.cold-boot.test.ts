@@ -14,7 +14,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { createElement } from 'react';
+import { act, createElement } from 'react';
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import type { MeshData } from '@ifc-lite/geometry';
 import {
@@ -243,9 +243,9 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
     const models = new Map([['m', model]]);
     const baseOffsets = levelTargetOf('m', models, 5, undefined, undefined)!.entry!.offsets;
     assert.equal(baseOffsets.get(FIXTURE_WALL_A), undefined, 'unmoved Wall A stays on Storey 1 (zero-lift omitted from offsets)');
-    assert.equal(baseOffsets.get(FIXTURE_WALL_B), 5, 'Wall B lifts on Storey 2 (lift 5)');
+    assert.equal(baseOffsets.get(FIXTURE_WALL_B), 2, 'Wall B lifts on Storey 2 (gap 5 - elevation 3 = 2)');
     const movedOffsets = levelTargetOf('m', models, 5, view, undefined)!.entry!.offsets;
-    assert.equal(movedOffsets.get(FIXTURE_WALL_A), 5, 'moved Wall A adopts Storey 2 Exploded lift (5)');
+    assert.equal(movedOffsets.get(FIXTURE_WALL_A), 2, 'moved Wall A adopts Storey 2 Exploded lift (2)');
 
     // Call both .lazy loaders and wait for their subscribed hooks to return non-null modules.
     const waitUntil = async (predicate: () => boolean, getError: () => unknown, label: string): Promise<void> => {
@@ -254,7 +254,9 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
         const err = getError();
         if (err !== null && err !== undefined) throw new Error(`${label} failed to load: ${String(err)}`);
         if (predicate()) return;
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        });
       }
       assert.fail(`${label} did not hydrate within 3000ms`);
     };

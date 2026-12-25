@@ -26,7 +26,7 @@ import { canonicalRendererPlacement } from '../hooks/ingest/federationCanonicalR
 import { ensureExactSourceGeometry } from '../lib/appearance/exact-source-geometry.js';
 import { appearanceOwners } from '../lib/appearance/scope.js';
 import { defaultBuildArtifactsDeps } from '../lib/export/changed-model-export.js';
-import { buildChangedArtifacts } from '../lib/export/model-changes.js';
+import { buildChangedArtifacts } from '../lib/export/changed-artifacts.js';
 import { spatialReferenceFromIfc } from '../lib/geo/ifc-spatial-reference.js';
 import { ModelShapesChangedError } from '../lib/geometry-backing/stored-flat-meshes.js';
 import { storedSceneDrawn } from '../lib/geometry-backing/stored-scene-read.js';
@@ -812,7 +812,7 @@ it('#14770/#14752 resident model A posts synchronously and applies despite early
   editable();
 
   let remeshPosts = 0;
-  let releaseWorker: (() => void) | null = null;
+  let releaseWorker: () => void = () => { throw new Error('remesh worker did not pause as expected'); };
   setRemeshClientFactory(async () => ({
     alive: true,
     setConfig: () => {},
@@ -838,7 +838,7 @@ it('#14770/#14752 resident model A posts synchronously and applies despite early
 
     const modelA = model();
     const earlyB = { ...fixtureModel('early-b', { idOffset: 100 }), ifcDataStore: null, geometryResult: null };
-    useViewerStore.setState({ models: new Map([[MODEL, modelA], ['early-b', earlyB]]) });
+    useViewerStore.setState({ models: new Map<string, FederatedModel>([[MODEL, modelA], ['early-b', earlyB]]) });
     const endB = storedSceneDrawn({ id: 'early-b', name: 'early-b' });
     try {
       const remeshA = requestRemesh(useViewerStore.getState, MODEL, [2], 'shape');
@@ -847,8 +847,7 @@ it('#14770/#14752 resident model A posts synchronously and applies despite early
 
       // Withdraw unrelated model B while A is in flight; A must still apply rather than returning stale.
       endB(false);
-      assert.ok(releaseWorker);
-      releaseWorker!();
+      releaseWorker();
       const outcomeA = await remeshA;
       assert.equal(outcomeA.status, 'applied', 'resident model A applied despite unrelated model B withdrawal');
 
@@ -868,6 +867,7 @@ it('#14770/#14752 resident model A posts synchronously and applies despite early
   }
 
   // Phase 2: target model A in early-draw waits past unrelated model B's withdrawal, then applies when A itself publishes.
+  useViewerStore.setState({ editEnabled: false });
   await firstOpening(OCCURRENCES, roomAndOpening());
   await reopen();
   attachWasmRtcFrame();

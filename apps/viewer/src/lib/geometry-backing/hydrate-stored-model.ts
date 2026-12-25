@@ -22,12 +22,12 @@ import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { copyMeshShell, meshTriangleCount, meshVertexCount } from '@ifc-lite/geometry/compact';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
-import { clearDirectSnapshotOwner } from '@/components/viewer/sceneSnapshotOwnership';
 import { toast } from '@/components/ui/toast';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import { clearOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { FederatedModel } from '@/store/types';
-import { useViewerStore, type ViewerState } from '@/store';
+import type { ViewerState } from '@/store';
+import { getViewerState, peekViewerStore } from '@/store/viewerStoreHandle';
 import type { RemovedMeshStash } from '@/store/slices/mutation-mesh-stash';
 import {
   assertBoundInPlace,
@@ -49,7 +49,7 @@ export function wasHydratedFromStored(store: IfcDataStore | null | undefined): b
 }
 
 async function hydrateNow(modelId: string): Promise<boolean> {
-  const initial = useViewerStore.getState();
+  const initial = getViewerState();
   const model = initial.models.get(modelId);
   const store = model?.ifcDataStore;
   if (!model || !store || !model.geometryResult || !keepsFlatMeshesStored(model)) return false;
@@ -59,10 +59,13 @@ async function hydrateNow(modelId: string): Promise<boolean> {
   const bound = bindStoredModels([modelId], true);
   assertBoundInPlace(bound);
   const stored = await readStoredFlatMeshes(model);
+  // Lazy-imported so remesh-service -> hydrate-stored-model never creates a
+  // static ESM cycle with sceneSnapshotOwnership -> @/store (store/index.ts).
+  const { clearDirectSnapshotOwner } = await import('@/components/viewer/sceneSnapshotOwnership');
   assertBoundInPlace(bound);
   if (!stored) return false;
 
-  const state = useViewerStore.getState();
+  const state = getViewerState();
   const current = state.models.get(modelId);
   if (!current || current.ifcDataStore !== store || !current.geometryResult) {
     throw new ModelShapesChangedError(model);
@@ -119,7 +122,9 @@ async function hydrateNow(modelId: string): Promise<boolean> {
   nextModels.set(modelId, { ...current, geometryResult: nextGeometry });
   const mirrorsActive = state.activeModelId === modelId
     || (state.models.size === 1 && state.geometryResult === current.geometryResult);
-  useViewerStore.setState({
+  const viewerStore = peekViewerStore();
+  if (!viewerStore) throw new Error("viewer store read before '@/store' was imported");
+  viewerStore.setState({
     models: nextModels,
     ...(mirrorsActive ? { geometryResult: nextGeometry } : {}),
     ...(nextRemovedMeshes ? { removedMeshes: nextRemovedMeshes } : {}),
@@ -138,7 +143,7 @@ async function hydrateNow(modelId: string): Promise<boolean> {
 export async function hydrateStoredModelMeshes(modelId: string, signal?: AbortSignal): Promise<boolean> {
   const wait = storedSceneReadFor(modelId, signal);
   if (wait) await wait;
-  const model = useViewerStore.getState().models.get(modelId);
+  const model = getViewerState().models.get(modelId);
   const store = model?.ifcDataStore;
   if (!model || !store || !keepsFlatMeshesStored(model)) return false;
   const existing = inFlight.get(store);

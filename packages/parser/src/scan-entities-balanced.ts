@@ -14,8 +14,6 @@
  * public entry point and delegates here.
  */
 
-import { safeUtf8Decode } from '@ifc-lite/data';
-
 import { isIndexableExpressId } from './express-id.js';
 import {
   countNewlines,
@@ -267,9 +265,12 @@ export class BalancedEntityScan {
 
     if (end === start) return null;
 
-    // Named in upper case, like scanEntitiesFast. Folded only when the file
-    // wrote a lowercase letter, so an upper-case file allocates nothing more.
-    const typeName = safeUtf8Decode(this.buffer, start, end);
+    // Named in upper case, like scanEntitiesFast. Every byte in [start, end)
+    // is ASCII [A-Za-z0-9_], so decode directly without pulling in @ifc-lite/data.
+    let typeName = '';
+    for (let i = start; i < end; i++) {
+      typeName += String.fromCharCode(this.buffer[i]);
+    }
     this.position = end;
     return hasLowercase ? typeName.toUpperCase() : typeName;
   }

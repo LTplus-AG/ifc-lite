@@ -13,22 +13,24 @@
  * refuse: an empty graph or `DATA;` section is a valid document, and the
  * count is how a caller that wants content tells. The shared vectors are
  * `rust/export/tests/fixtures/empty_export_vectors.json`.
- *
- * Both writers always return a syntactically valid, non-zero-byte document
- * even when every entity is filtered out: JSON-LD still carries its
- * `@context` around an empty `@graph`, and the STEP writer still regenerates
- * the ISO-10303-21 header around an empty `DATA;` section. So a byte-length
- * check cannot tell an empty export from a real one, exactly as it cannot for
- * a header-only OBJ. Node count and entity count are the content signals.
  */
+
+import { isValidUtf8Range } from './utf8-validate.js';
+
+const BYTE_LF = 0x0a;
+const BYTE_HASH = 0x23;
+const BYTE_EQ = 0x3d;
+const BYTE_0 = 0x30;
+const BYTE_9 = 0x39;
+const DEF_MESH_QUOTE = [0x64, 0x65, 0x66, 0x20, 0x4d, 0x65, 0x73, 0x68, 0x20, 0x22] as const; // 'def Mesh "'
+
+function isAsciiWs(b: number): boolean {
+  return b === 0x20 || b === 0x09 || b === 0x0d || b === 0x0b || b === 0x0c;
+}
 
 /**
  * Count the `@graph` nodes in an IFC-Lite-generated JSON-LD export. Zero means
  * the document describes no entities.
- *
- * The graph is parsed rather than pattern-matched: `"@id"` also appears on
- * nested property-set and quantity-set objects, so counting occurrences would
- * over-report and let an entity-free document look populated.
  */
 export function countJsonldNodes(jsonld: Uint8Array): number {
   let parsed: unknown;
@@ -45,49 +47,96 @@ export function countJsonldNodes(jsonld: Uint8Array): number {
   return Array.isArray(graph) ? graph.length : 0;
 }
 
+function scanStepEntities(step: Uint8Array, stopAtFirst: boolean): number {
+  const len = step.byteLength;
+  let count = 0;
+  let lineStart = 0;
+
+  while (lineStart < len) {
+    let lineEnd = lineStart;
+    while (lineEnd < len && step[lineEnd] !== BYTE_LF) lineEnd++;
+
+    if (!isValidUtf8Range(step, lineStart, lineEnd)) return 0;
+    if (lineStart < lineEnd && step[lineStart] === BYTE_HASH) {
+      let p = lineStart + 1;
+      const digitsStart = p;
+      while (p < lineEnd && step[p] >= BYTE_0 && step[p] <= BYTE_9) p++;
+      if (p > digitsStart) {
+        while (p < lineEnd && isAsciiWs(step[p])) p++;
+        let matched = p < lineEnd && step[p] === BYTE_EQ;
+        if (!matched && p < lineEnd && step[p] >= 0x80) {
+          const tail = new TextDecoder('utf-8').decode(step.subarray(p, lineEnd));
+          matched = /^\s*=/.test(tail);
+        }
+        if (matched) {
+          if (stopAtFirst) return 1;
+          count++;
+        }
+      }
+    }
+    lineStart = lineEnd + 1;
+  }
+  return count;
+}
+
 /**
- * Count the entity instances (`#123=...`) in a STEP/IFC export. Zero means the
- * `DATA;` section is empty — a header-only file that round-trips to nothing.
- *
- * The Rust STEP writer emits one instance per line, so an anchored per-line
- * match counts instances without a full STEP parse. A `#123` appearing as a
- * reference inside another instance's attribute list is never at the start of
- * a line, so it cannot inflate the count.
+ * Count the entity instances (`#123=...`) in a STEP/IFC export directly from
+ * UTF-8 bytes without decoding the whole buffer into a JS string. Zero means
+ * the `DATA;` section is empty — a header-only file that round-trips to nothing.
  */
 export function countStepEntities(step: Uint8Array): number {
-  let text: string;
-  try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(step);
-  } catch {
-    return 0;
+  return scanStepEntities(step, false);
+}
+
+/** Fast O(1) presence check for at least one STEP entity instance line. */
+export function hasStepEntity(step: Uint8Array): boolean {
+  return scanStepEntities(step, true) > 0;
+}
+
+function matchesDefMeshAt(bytes: Uint8Array, at: number, lineEnd: number): boolean {
+  if (at + DEF_MESH_QUOTE.length > lineEnd) return false;
+  for (let k = 0; k < DEF_MESH_QUOTE.length; k++) {
+    if (bytes[at + k] !== DEF_MESH_QUOTE[k]) return false;
   }
+  return true;
+}
+
+function scanUsdMeshes(usda: Uint8Array, stopAtFirst: boolean): number {
+  const len = usda.byteLength;
   let count = 0;
-  for (const line of text.split('\n')) {
-    if (/^#\d+\s*=/.test(line)) count++;
+  let lineStart = 0;
+
+  while (lineStart < len) {
+    let lineEnd = lineStart;
+    while (lineEnd < len && usda[lineEnd] !== BYTE_LF) lineEnd++;
+
+    if (!isValidUtf8Range(usda, lineStart, lineEnd)) return 0;
+    let p = lineStart;
+    while (p < lineEnd && isAsciiWs(usda[p])) p++;
+    let matched = matchesDefMeshAt(usda, p, lineEnd);
+    if (!matched && p < lineEnd && usda[p] >= 0x80) {
+      const line = new TextDecoder('utf-8').decode(usda.subarray(p, lineEnd));
+      matched = /^\s*def Mesh "/.test(line);
+    }
+    if (matched) {
+      if (stopAtFirst) return 1;
+      count++;
+    }
+    lineStart = lineEnd + 1;
   }
   return count;
 }
 
 /**
  * Count the meshes a viewer draws in an IFC-Lite-generated USDA stage: the
- * `def Mesh` prims, baked or instance occurrences. Prototypes (`class Mesh`)
- * are not drawn on their own, so they do not count. Zero means a stage with
- * nothing to look at, which the Rust exporter refuses since #7695.
- *
- * The exporter writes one prim header per line, so an anchored per-line match
- * counts them without a USDA parse; a `def Mesh` inside a string value is
- * never at the start of a line.
+ * `def Mesh` prims, baked or instance occurrences. Scans UTF-8 bytes directly
+ * without decoding the whole buffer into a JS string.
  */
 export function countUsdMeshes(usda: Uint8Array): number {
-  let text: string;
-  try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(usda);
-  } catch {
-    return 0;
-  }
-  let count = 0;
-  for (const line of text.split('\n')) {
-    if (/^\s*def Mesh "/.test(line)) count++;
-  }
-  return count;
+  return scanUsdMeshes(usda, false);
+}
+
+/** Fast O(1) presence check for at least one `def Mesh "` prim in a USDA stage. */
+export function hasUsdMesh(usda: Uint8Array): boolean {
+  return scanUsdMeshes(usda, true) > 0;
 }

@@ -3,15 +3,16 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { resolve } from '@/i18n/registry';
-import { getLocale, formatLocaleNumber } from '@/i18n';
+import { getLocale, formatLocaleNumber, localeCount } from '@/i18n';
 import type { CaptureFailureCode } from '@/lib/analytics-capture-events';
 import { captureValidationRefusal } from '@/lib/capture-validation-refusals';
-import { shownRefusal } from '@/lib/refusal';
+import type { LoadPhase } from '@/lib/file-opening-text';
+import { shownRefusal, type Refusal } from '@/lib/refusal';
 import {
-  formatGaussianFailure, GAUSSIAN_FAILURE, GaussianFailure,
+  formatGaussianFailure, GAUSSIAN_DECODE_FAILURE, GAUSSIAN_FAILURE, GaussianFailure,
   type GaussianCoreFailureCode, type GaussianDecodeFailureCode, type GaussianFailureCode, type GaussianFailureParams,
 } from './gaussianFailure.js';
-import { GltfSplatError, type GltfSplatFailureCode, type GltfSplatFailureParams } from './gaussianGltfFailure.js';
+import { GLTF_SPLAT_FAILURE, GltfSplatError, type GltfSplatFailureCode, type GltfSplatFailureParams } from './gaussianGltfFailure.js';
 import { GAUSSIAN_LAUNCH_LIMITS, type GaussianLimitBreach } from './gaussianLaunchLimits.js';
 
 /** A capture refused before decoding: the user's translated reason and its fixed diagnostic id. */
@@ -27,9 +28,17 @@ export type CaptureRefusalReason =
   | { kind: 'limit'; breach: GaussianLimitBreach }
   | { kind: 'scene'; total: number; limit: number };
 
+export type GaussianLoadPhaseKey = 'decodingSplat' | 'decodingPly' | 'decodingGltf' | 'uploading';
+
 const number = (value: number) => formatLocaleNumber(getLocale(), value);
 const megabytes = (bytes: number) => formatLocaleNumber(getLocale(), bytes / 1_000_000,
   { style: 'unit', unit: 'megabyte', maximumFractionDigits: 1 });
+
+/** Progress phase for Gaussian capture loading, kept in the lazy capture catalogue (#14777). */
+export function gaussianLoadPhase(key: GaussianLoadPhaseKey): LoadPhase {
+  const { reason, message } = captureValidationRefusal(`gaussian.${key}`);
+  return { phase: reason, message };
+}
 
 /** Resolved in the active locale at refusal time; the code never depends on it. */
 export function captureRefusal(reason: CaptureRefusalReason): CaptureRefusal {
@@ -57,12 +66,38 @@ export function captureRefusal(reason: CaptureRefusalReason): CaptureRefusal {
           code: 'gaussian_limit_capture_splats',
         };
         case 'sh-degree': return {
-          message: resolve('gaussianCapture.error.shDegree', { degree: breach.degree, limit: GAUSSIAN_LAUNCH_LIMITS.maxShDegree }),
+          message: resolve('gaussianCapture.error.shDegree', { degree: number(breach.degree), limit: number(GAUSSIAN_LAUNCH_LIMITS.maxShDegree) }),
           code: 'gaussian_limit_sh_degree',
         };
       }
     }
   }
+}
+
+const GROUPED_GLTF_NUMBERS = new Set(['declared', 'size', 'expected', 'row', 'index', 'degree']);
+
+function formatGltfParams(
+  code: GltfSplatFailureCode,
+  params?: GltfSplatFailureParams,
+): Readonly<Record<string, string | number | Refusal>> | undefined {
+  if (!params) return undefined;
+  const locale = getLocale();
+  const out: Record<string, string | number | Refusal> = {};
+  for (const [key, value] of Object.entries(params)) {
+    if (key === 'valueType' && typeof value === 'string') {
+      out.value = captureValidationRefusal('gltf.valueOfType', { type: value });
+    } else if (key === 'count' && typeof value === 'number') {
+      Object.assign(out, localeCount(locale, value));
+    } else if (typeof value === 'number' && GROUPED_GLTF_NUMBERS.has(key)) {
+      out[key] = formatLocaleNumber(locale, value);
+    } else {
+      out[key] = value;
+    }
+  }
+  if ((code === 'headerTooLarge' || code === 'headerBeforeJson') && typeof params.declared === 'number') {
+    out.count = params.declared;
+  }
+  return out;
 }
 
 /** What was wrong with the file: its code in the user's language, else the decoder's or renderer's own words. */
@@ -72,11 +107,8 @@ export function captureFailureText(
   gltfCode?: GltfSplatFailureCode,
   params?: GaussianFailureParams | GltfSplatFailureParams,
 ): string {
-  if (gltfCode) {
-    const resolved = params && typeof params.valueType === 'string'
-      ? { ...params, value: shownRefusal(captureValidationRefusal('gltf.valueOfType', { type: params.valueType })) }
-      : params;
-    return shownRefusal(captureValidationRefusal(`gltf.${gltfCode}`, resolved));
+  if (gltfCode && Object.hasOwn(GLTF_SPLAT_FAILURE, gltfCode)) {
+    return shownRefusal(captureValidationRefusal(`gltf.${gltfCode}`, formatGltfParams(gltfCode, params)));
   }
   if (!code) return reason;
   if (Object.hasOwn(GAUSSIAN_FAILURE, code)) {
@@ -85,7 +117,10 @@ export function captureFailureText(
       message: { labelKey: `featureRefusal.gaussian.${code as GaussianCoreFailureCode}` },
     });
   }
-  return shownRefusal(captureValidationRefusal(`gaussian.${code as GaussianDecodeFailureCode}`, params));
+  if (Object.hasOwn(GAUSSIAN_DECODE_FAILURE, code)) {
+    return shownRefusal(captureValidationRefusal(`gaussian.${code as GaussianDecodeFailureCode}`, params));
+  }
+  return reason;
 }
 
 /** A failure after decoding started. */

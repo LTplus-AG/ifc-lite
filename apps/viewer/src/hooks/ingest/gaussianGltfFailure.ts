@@ -81,8 +81,10 @@ export function gltfShownParam(value: unknown): { value: string | number } | { v
 
 export function formatGltfSplatFailure(code: GltfSplatFailureCode, params?: GltfSplatFailureParams): string {
   const body = GLTF_SPLAT_FAILURE[code].replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (match, name: string) => {
-    if (name === 'value' && params && typeof params.valueType === 'string') return `a value of type ${params.valueType}`;
-    const value = params?.[name];
+    if (name === 'value' && params && Object.hasOwn(params, 'valueType') && typeof params.valueType === 'string') {
+      return `a value of type ${params.valueType}`;
+    }
+    const value = params && Object.hasOwn(params, name) ? params[name] : undefined;
     return value === undefined ? match : String(value);
   });
   return `glTF Gaussian splats: ${body}`;

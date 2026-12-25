@@ -18,7 +18,7 @@ import { adoptGaussianAsset, forgetPendingGaussianAsset, uploadInGaussianFrame }
 import {
   gaussianModelShell, inMemoryGaussianCapture, prepareGaussianCapture, uploadGaussianCapture, type GaussianSplatModel, type GaussianUploadCapture,
 } from './gaussianIngest.js';
-import { captureFailureText, captureLoadFailure, captureRefusal, type CaptureRefusal } from './gaussianRefusals.js';
+import { captureFailureText, captureLoadFailure, captureRefusal, gaussianLoadPhase, type CaptureRefusal, type GaussianLoadPhaseKey } from './gaussianRefusals.js';
 import { reserveSceneSplats } from './gaussianSceneBudget.js';
 import { reportCaptureLoad } from './gaussianTelemetry.js';
 import { startedRenderer } from './rendererStart.js';
@@ -26,7 +26,11 @@ import { openGaussianCaptureRows, type decodeGaussianInWorker } from './gaussian
 import { LOAD_COMPLETE } from '../modelLoadCanceller.js';
 import { webGPUUnavailable } from '../useWebGPU.js';
 
-const FORMAT_LABEL: Readonly<Record<GaussianSplatModel['format'], string>> = { splat: '.splat', 'gaussian-ply': 'Gaussian PLY', 'gltf-splat': 'glTF Gaussian' };
+const DECODING_PHASE: Readonly<Record<GaussianSplatModel['format'], Exclude<GaussianLoadPhaseKey, 'uploading'>>> = {
+  splat: 'decodingSplat',
+  'gaussian-ply': 'decodingPly',
+  'gltf-splat': 'decodingGltf',
+};
 
 export interface GaussianLoadContext {
   file: File;
@@ -128,7 +132,7 @@ async function decodeAndPublish(
 ): Promise<GaussianLoadOutcome> {
   const store = useViewerStore.getState();
   const splats = renderer.gaussianSplats;
-  store.setProgress({ phase: `Decoding ${FORMAT_LABEL[format]} capture`, percent: 10 });
+  store.setProgress({ ...gaussianLoadPhase(DECODING_PHASE[format]), percent: 10 });
   let upload: Awaited<ReturnType<typeof uploadGaussianCapture>>;
   let closeCapture = () => {};
   try {
@@ -141,7 +145,7 @@ async function decodeAndPublish(
       capture = opened;
     }
     if (!ctx.isCurrent()) return 'cancelled';
-    store.setProgress({ phase: 'Uploading Gaussian capture', percent: 70 });
+    store.setProgress({ ...gaussianLoadPhase('uploading'), percent: 70 });
     upload = await uploadInGaussianFrame(splats, frame => uploadGaussianCapture({
       modelId: ctx.modelId, format, capture, splats, generation,
       currentGeneration: () => blockedGeneration(renderer), models: () => useViewerStore.getState().models,

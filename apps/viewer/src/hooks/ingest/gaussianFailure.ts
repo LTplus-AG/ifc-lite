@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { GltfSplatError, type GltfSplatFailureCode, type GltfSplatFailureParams } from './gaussianGltfFailure.js';
+import { GLTF_SPLAT_FAILURE, GltfSplatError, type GltfSplatFailureCode, type GltfSplatFailureParams } from './gaussianGltfFailure.js';
 
 /**
  * Why a Gaussian capture cannot be read, as a code that crosses the worker
@@ -67,12 +67,12 @@ export type GaussianFailureCode = GaussianCoreFailureCode | GaussianDecodeFailur
 export type GaussianFailureParams = Readonly<Record<string, string | number>>;
 
 export function formatGaussianFailure(code: GaussianFailureCode, params?: GaussianFailureParams): string {
-  const template = code in GAUSSIAN_FAILURE
+  const template = Object.hasOwn(GAUSSIAN_FAILURE, code)
     ? GAUSSIAN_FAILURE[code as GaussianCoreFailureCode]
     : GAUSSIAN_DECODE_FAILURE[code as GaussianDecodeFailureCode];
   if (!params) return template;
   return template.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (match, name: string) => {
-    const value = params[name];
+    const value = Object.hasOwn(params, name) ? params[name] : undefined;
     return value === undefined ? match : String(value);
   });
 }
@@ -105,7 +105,9 @@ export function gaussianFailureReply(error: unknown): GaussianFailureReply {
 
 /** The page's side: the reply as an error again. */
 export function gaussianReplyError({ reason, code, gltfCode, params }: GaussianFailureReply): Error {
-  if (code) return new GaussianFailure(code, params);
-  if (gltfCode) return new GltfSplatError(gltfCode, params);
+  if (code && (Object.hasOwn(GAUSSIAN_FAILURE, code) || Object.hasOwn(GAUSSIAN_DECODE_FAILURE, code))) {
+    return new GaussianFailure(code, params);
+  }
+  if (gltfCode && Object.hasOwn(GLTF_SPLAT_FAILURE, gltfCode)) return new GltfSplatError(gltfCode, params);
   return new Error(reason);
 }

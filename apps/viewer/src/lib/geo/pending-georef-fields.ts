@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { extractGeoreferencingOnDemand, type IfcDataStore, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
-import { getEffectiveGeoreference, type GeorefMutationDataLike } from './effective-georef.js';
+import { foreignPositionFields, getEffectiveGeoreference, type GeorefMutationDataLike } from './effective-georef.js';
 
 /** The georeference fields an edit can change. The others are record ids or follow from the file. */
 export const MAP_CONVERSION_FIELDS = [
@@ -75,6 +75,10 @@ export function pendingGeorefFields(
   const shown = dataStore ? extractGeoreferencingOnDemand(dataStore)?.mapConversion : undefined;
   const sourceUnstated = sourceGeoref?.mapConversion?.unstated;
   const isGeographicSource = sourceGeoref?.projectedCRS?.kind === 'geographic' || sourceGeoref?.source === 'siteLocation';
+  const effectiveCrs = pending.projectedCRS?.name !== undefined
+    ? { name: pending.projectedCRS.name }
+    : sourceGeoref?.projectedCRS;
+  const foreign = foreignPositionFields(sourceGeoref, effectiveCrs);
   const isExplicit = (field: string): boolean =>
     pending.explicitMapConversion?.includes(field as keyof MapConversion) === true;
   const isImplicit = (field: string): boolean =>
@@ -89,7 +93,7 @@ export function pendingGeorefFields(
     if (value === undefined) return [];
     if (entity === 'mapConversion') {
       if (isImplicit(field) && (isGeographicSource || isUnstatedInFile(field))) return [];
-      if (isExplicit(field) && (isGeographicSource || isUnstatedInFile(field))) return [{ entity, field, value, fileValue }];
+      if (isExplicit(field) && (foreign.includes(field) || isUnstatedInFile(field))) return [{ entity, field, value, fileValue }];
       if (isUnstated(field, value)) return [];
     }
     return value === fileValue ? [] : [{ entity, field, value, fileValue }];

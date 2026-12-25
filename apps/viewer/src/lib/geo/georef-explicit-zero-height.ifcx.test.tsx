@@ -16,6 +16,7 @@ import * as collab from '@ifc-lite/collab';
 import { Ifc5Exporter } from '@ifc-lite/export';
 import { parseIfcx } from '@ifc-lite/ifcx';
 import { buildIfcxDataStore, extractGeoreferencingOnDemand, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { activeChangesJsonMutations } from '@/components/viewer/export-changes-json';
 import { useCesiumPlacementController } from '@/components/viewer/placement/useCesiumPlacementController';
 import { GeorefRow } from '@/components/viewer/properties/georef-rows';
 import { resolve } from '@/i18n/registry.js';
@@ -27,6 +28,7 @@ import { attachRoomSpatialContextMirror } from '@/lib/collab/room-spatial-contex
 import { getEffectiveGeoreference } from '@/lib/geo/effective-georef';
 import { editsGeoreferencing } from '@/lib/geo/georef-changes';
 import { ifcxGeorefEdits, pendingGeoreferencing } from '@/lib/geo/georef-in-file';
+import { pendingGeorefFields } from '@/lib/geo/pending-georef-fields';
 import { useViewerStore } from '@/store';
 import { inverseMutationTargets } from '@/store/slices/mutation-inverse-registry';
 import { model, seed } from '@/test/agent-tools-fixture';
@@ -483,4 +485,49 @@ describe('IFCX export of explicit zero OrthogonalHeight vs undo (#15192)', () =>
       doc.destroy();
     }
   });
+
+  for (const [label, source, seedEdits] of [
+    ['IfcSite (GEO_SITE)', GEO_SITE, undefined],
+    ['ePSet_GeographicCRS (GEO_EPSET)', GEO_EPSET, { mapConversion: {} }],
+  ] as const) {
+    it(`live room mirror: peer rename followed by restoring original ${label} leaves no false pending edit`, async () => {
+      const dataStore = await open(source);
+      const slot = roomSlotRef(0);
+      const doc = collab.createCollabDoc();
+      const originalCtx = createRoomSpatialContext(dataStore, undefined, seedEdits);
+      doc.getMap('models').set(slot.slotId, { name: 'A', order: 0, spatialContext: originalCtx });
+      const session = await collab.createCollabSession({
+        roomId: 'unchanged-geo-room',
+        provider: 'memory',
+        doc,
+        user: { id: 'local', name: 'Local', color: '#123456' },
+      });
+      useViewerStore.setState({
+        collabRoomId: 'unchanged-geo-room',
+        collabSession: session,
+        collabRoomModels: new Map([[MODEL_ID, slot]]),
+      });
+      const detach = attachRoomSpatialContextMirror(useViewerStore, session);
+      try {
+        // Peer renames CRS, then undoes so the slot publishes the original facts again.
+        const renamedCtx = createRoomSpatialContext(await parse(source), undefined, {
+          ...seedEdits,
+          projectedCRS: { name: 'EPSG:2056' },
+        });
+        doc.getMap('models').set(slot.slotId, { name: 'A', order: 0, spatialContext: renamedCtx });
+        doc.getMap('models').set(slot.slotId, { name: 'A', order: 0, spatialContext: structuredClone(originalCtx) });
+
+        const edits = store().georefMutations.get(MODEL_ID);
+        assert.equal(editsGeoreferencing('IFC5', dataStore, edits, null), false);
+        assert.equal(ifcxGeorefEdits(dataStore, edits), undefined);
+        assert.deepEqual(pendingGeorefFields(dataStore, edits), []);
+        const jsonRecords = activeChangesJsonMutations(MODEL_ID, [], useViewerStore);
+        assert.deepEqual(jsonRecords.filter((m) => m.attributeName?.startsWith('georef.')), []);
+      } finally {
+        detach();
+        session.dispose();
+        doc.destroy();
+      }
+    });
+  }
 });

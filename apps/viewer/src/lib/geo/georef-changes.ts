@@ -15,7 +15,7 @@ import {
   computeAngleToGridNorth, EntityExtractor, extractGeoreferencingOnDemand, getAttributeNamesAcrossSchemas,
   type IfcDataStore, type MapConversion,
 } from '@ifc-lite/parser';
-import { getIfcLengthUnitScale, mergeMapConversion, mergeProjectedCRS, type GeorefMutationDataLike } from './effective-georef';
+import { foreignPositionFields, getIfcLengthUnitScale, mergeMapConversion, mergeProjectedCRS, type GeorefMutationDataLike } from './effective-georef';
 import { resolveMapAxisDirection } from './map-axis-direction';
 import { asInFile, editsOfFile, MAP_CONVERSION_FIELDS, PROJECTED_CRS_FIELDS } from './pending-georef-fields';
 
@@ -92,8 +92,10 @@ export function changesGeoreferencing(
   const sourceUnstated = file?.mapConversion?.unstated;
   const isUnstated = (field: string): boolean =>
     sourceUnstated?.includes(field as NonNullable<MapConversion['unstated']>[number]) === true;
+  const effectiveCrs = crsEdits?.name !== undefined ? { name: crsEdits.name } : file?.projectedCRS;
+  const foreign = foreignPositionFields(file, effectiveCrs);
   if (schemaVersion === 'IFC5' && edits.explicitMapConversion?.some((field) =>
-    edits.mapConversion?.[field] !== undefined && (isGeographicSource || isUnstated(field)))) {
+    edits.mapConversion?.[field] !== undefined && (foreign.includes(field) || isUnstated(field)))) {
     return true;
   }
   const others = schemaVersion === 'IFC5' && edits.implicitMapConversion?.length

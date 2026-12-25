@@ -185,7 +185,10 @@ export async function seedGeometryToRoom(
         list.push(hash);
         byPath.set(path, list);
       }
-      for (const [path, geomIds] of byPath) api.setGeometryRef(session.doc, path, { geomIds });
+      for (const [path, geomIds] of byPath) {
+        api.setGeometryRef(session.doc, path, { geomIds });
+        opts.onReplace?.(path);
+      }
     } else {
       for (const { path, hash } of refs) api.addGeometryRef(session.doc, path, hash);
     }

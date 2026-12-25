@@ -34,6 +34,8 @@ export class IdbLogStorage {
   private auditPending: AuditEvent[] = [];
   private actionTimer: ReturnType<typeof setTimeout> | null = null;
   private auditTimer: ReturnType<typeof setTimeout> | null = null;
+  private actionFlushInFlight: Promise<void> | null = null;
+  private auditFlushInFlight: Promise<void> | null = null;
 
   async loadActions(): Promise<ActionEvent[]> {
     return loadAll<ActionEvent>(STORE_ACTION);
@@ -48,6 +50,7 @@ export class IdbLogStorage {
     this.actionPending.push(event);
     if (this.actionTimer) clearTimeout(this.actionTimer);
     this.actionTimer = setTimeout(() => {
+      this.actionTimer = null;
       void this.flushActions();
     }, DEBOUNCE_MS);
   }
@@ -57,6 +60,7 @@ export class IdbLogStorage {
     this.auditPending.push(event);
     if (this.auditTimer) clearTimeout(this.auditTimer);
     this.auditTimer = setTimeout(() => {
+      this.auditTimer = null;
       void this.flushAudit();
     }, DEBOUNCE_MS);
   }
@@ -68,6 +72,7 @@ export class IdbLogStorage {
       this.actionTimer = null;
     }
     this.actionPending = [];
+    if (this.actionFlushInFlight) await this.actionFlushInFlight;
     const db = await openDatabase();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_ACTION, 'readwrite');
@@ -82,6 +87,7 @@ export class IdbLogStorage {
       this.auditTimer = null;
     }
     this.auditPending = [];
+    if (this.auditFlushInFlight) await this.auditFlushInFlight;
     const db = await openDatabase();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_AUDIT, 'readwrite');
@@ -102,37 +108,57 @@ export class IdbLogStorage {
     await Promise.all([this.flushActions(), this.flushAudit()]);
   }
 
-  private async flushActions(): Promise<void> {
-    if (this.actionPending.length === 0) return;
+  private flushActions(): Promise<void> {
+    const prev = this.actionFlushInFlight;
+    if (this.actionPending.length === 0) {
+      return prev ?? Promise.resolve();
+    }
     const batch = this.actionPending;
     this.actionPending = [];
-    try {
-      const db = await openDatabase();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE_ACTION, 'readwrite');
-        const store = tx.objectStore(STORE_ACTION);
-        for (const event of batch) store.put(event);
-        bindTx(tx, resolve, reject);
-      });
-    } catch (err) {
-      console.warn('[IdbLogStorage] action flush failed:', err);
-    }
+    const run = this.writeBatch(prev, STORE_ACTION, 'action', batch);
+    const tracked: Promise<void> = run.finally(() => {
+      if (this.actionFlushInFlight === tracked) {
+        this.actionFlushInFlight = null;
+      }
+    });
+    this.actionFlushInFlight = tracked;
+    return tracked;
   }
 
-  private async flushAudit(): Promise<void> {
-    if (this.auditPending.length === 0) return;
+  private flushAudit(): Promise<void> {
+    const prev = this.auditFlushInFlight;
+    if (this.auditPending.length === 0) {
+      return prev ?? Promise.resolve();
+    }
     const batch = this.auditPending;
     this.auditPending = [];
+    const run = this.writeBatch(prev, STORE_AUDIT, 'audit', batch);
+    const tracked: Promise<void> = run.finally(() => {
+      if (this.auditFlushInFlight === tracked) {
+        this.auditFlushInFlight = null;
+      }
+    });
+    this.auditFlushInFlight = tracked;
+    return tracked;
+  }
+
+  private async writeBatch(
+    prev: Promise<void> | null,
+    storeName: string,
+    label: string,
+    batch: Array<ActionEvent | AuditEvent>,
+  ): Promise<void> {
+    if (prev) await prev;
     try {
       const db = await openDatabase();
       await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE_AUDIT, 'readwrite');
-        const store = tx.objectStore(STORE_AUDIT);
+        const tx = db.transaction(storeName, 'readwrite');
+        const store = tx.objectStore(storeName);
         for (const event of batch) store.put(event);
         bindTx(tx, resolve, reject);
       });
     } catch (err) {
-      console.warn('[IdbLogStorage] audit flush failed:', err);
+      console.warn(`[IdbLogStorage] ${label} flush failed:`, err);
     }
   }
 }

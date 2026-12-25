@@ -8,6 +8,15 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Large-pack IDS linting (`perf/ids-lint-large-packs`)
+
+**Shipped: linear-time node sharing, candidate ranking, and cross-spec overlap checks in `@ifc-lite/ids-authoring`.**
+Linting large IDS packs spent quadratic time in four places: simulating quick fixes allocated a fresh `NodeIndex` and rebuilt the full document lookup map even when node ids and key order were unchanged (`reducer/edit.ts`, `reducer/value-ops.ts`), suggestion ranking re-lowercased, re-tokenized, and ran allocating Damerau-Levenshtein over all schema property-set names per specification (`gate/rank.ts`), `IDSL-SPEC-006` compared every earlier specification pair linearly (`lint/rules/spec-doc.ts`), and document-rule owner attribution and `IDSL-PSET-001` alternatives scanned linearly per finding (`lint/engine.ts`, `lint/rules/pset.ts`). Reusing unchanged node records when constraint ids and key order match, preparing candidate pools per array lifetime in a `WeakMap` (with per-slot value checks and never storing queries) plus reusable scratch buffers and an exact IEEE-754 length/token upper bound, and indexing `IDSL-SPEC-006` by applicability and required subject keep diagnostics, fixes, JSON serialization, and ordering byte-identical while removing the quadratic scaling.
+
+**Rejected:** Module-level string-keyed `PREPARED_CACHE` and per-pool query match caches (`markStaticPool` + freezing) kept entire IDS XML buffers alive through V8 sliced substrings, growing retained heap across dropped documents; `DELTA_CACHE` (`SpecDelta` in `document/node-index.ts`) brought no measurable lint gain over node sharing and risked missing in-place specification replacement by a host.
+
+**Lesson:** Never key a module-level cache on strings parsed from user documents (a short V8 substring retains its whole parent XML buffer), and reuse unchanged structural-sharing objects only when both values and key order match.
+
 ## Detaching the five-schema attribute registries from core WASM
 
 **Shipped: remove the last two core-WASM roots reaching `SchemaVersion::attribute_layout` / `attribute_names`.**

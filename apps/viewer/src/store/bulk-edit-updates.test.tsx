@@ -18,6 +18,7 @@ import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import type { ModelChange, ModelChangeBatch } from '@ifc-lite/ai/artifacts';
+import type { SemanticDocument } from '@ifc-lite/semantic';
 import type { IDSEntityResult, IDSRequirement, IDSSpecificationResult } from '@ifc-lite/ids';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
@@ -26,6 +27,7 @@ import { commitModelChanges } from '@/lib/actions/model-change-commit';
 import { IDSCorrectionDialog } from '@/components/viewer/IDSCorrectionDialog';
 import { MultiSelectionInspector } from '@/components/viewer/model-inspector/MultiSelectionInspector';
 import { applyProjections, previewProjection } from '@/lib/semantic/projection';
+import { applySemanticProjections, previewSemanticProjection, type ProjectionRow } from '@/lib/semantic/assist/projection-review';
 import { useSemanticSession } from '@/lib/semantic/session';
 import { changeOperations } from '@/lib/changes/change-operations';
 import { inverseMutationTargets } from '@/store/slices/mutation-inverse-registry';
@@ -34,6 +36,7 @@ import { editedModelBytes } from '@/lib/export/edited-model-bytes';
 import { LocalBackendCore } from '@/sdk/local-backend-core';
 
 const MODEL_ID = 'bulk-test-model';
+const OTHER_ID = 'bulk-other-model';
 const initial = useViewerStore.getState();
 const initialSemantic = useSemanticSession.getState();
 
@@ -133,6 +136,50 @@ function installStore(
   return view;
 }
 
+/** Two models over the same walls, so a plan can target either. */
+function installTwoModels(dataStore: IfcDataStore): void {
+  const first = installStore(dataStore, MODEL_ID);
+  const model = useViewerStore.getState().models.get(MODEL_ID)!;
+  const second = installStore(dataStore, OTHER_ID);
+  const other = useViewerStore.getState().models.get(OTHER_ID)!;
+  useViewerStore.setState({ ...fixtureModels(model, other), mutationViews: new Map([[MODEL_ID, first], [OTHER_ID, second]]) });
+}
+
+/** The review of an assistant proposal that projects a declared U-value onto each wall. */
+function previewWallProjections(walls: Array<{ expressId: number; name: string; globalId: string; modelId: string }>) {
+  const revisionOf = (modelId: string) => `https://example.org/rev/${modelId}`;
+  const revisions = new Map([MODEL_ID, OTHER_ID].map((id) => [revisionOf(id), id]));
+  const product = { id: 'https://example.org/prod/1', type: 'Product', label: 'Wall', thermalTransmittance: 300 };
+  const resources = walls.map((e) => ({ id: `https://example.org/inst/${e.expressId}`, type: 'Installation', label: e.name, GlobalId: e.globalId, productId: product.id, modelRevision: revisionOf(e.modelId) }));
+  const profile = useSemanticSession.getState().profile;
+  const rows = previewSemanticProjection({ version: 1, kind: 'semantic.projection', title: 'U-values',
+    projections: resources.map((r) => ({ resource: r.id, field: 'thermalTransmittance', policy: 'overwrite' as const })) },
+  { document: { source: 'https://example.org/src', resources: [...resources, product] } as unknown as SemanticDocument,
+    profile: { ...profile, fields: { ...profile.fields, thermalTransmittance: { ...profile.fields.thermalTransmittance, unit: 'mW/(m2.K)' } } },
+    revisions, retrievedAt: '2026-10-01T00:00:00Z' });
+  return { rows, revisions };
+}
+
+function applyRows(rows: readonly ProjectionRow[], revisions: ReadonlyMap<string, string>): void {
+  const plans = rows.map((row) => { if (row.status !== 'ready') throw new Error(row.reason); return row.plan; });
+  for (const { error } of applySemanticProjections(plans, revisions)) assert.equal(error, undefined);
+}
+
+/** An IDS result in which every wall fails `Pset_WallCommon.<property>`. */
+function failedOn(property: string, walls: Array<{ expressId: number; name: string }>): IDSSpecificationResult {
+  const requirement: IDSRequirement = { id: `req-${property}`, optionality: 'required', facet: { type: 'property',
+    propertySet: { type: 'simpleValue', value: 'Pset_WallCommon' }, baseName: { type: 'simpleValue', value: property } } };
+  const label = `Pset_WallCommon.${property}`;
+  return {
+    specification: { id: `s-${property}`, name: 'Walls', ifcVersions: ['IFC4'], applicability: { facets: [] }, requirements: [requirement] },
+    status: 'fail', applicableCount: walls.length, passedCount: 0, failedCount: walls.length, passRate: 0,
+    entityResults: walls.map((e): IDSEntityResult => ({
+      expressId: e.expressId, modelId: MODEL_ID, entityType: 'IfcWall', entityName: e.name, passed: false,
+      requirementResults: [{ requirement: { ...requirement, label }, status: 'fail', facetType: 'property', checkedDescription: label }],
+    })),
+  };
+}
+
 /** Normalize dynamic ids/timestamps so batched and one-by-one states compare structurally. */
 function snapshotState(modelId = MODEL_ID) {
   const s = useViewerStore.getState();
@@ -206,6 +253,42 @@ function countNotifications<T>(run: () => T): { result: T; notifications: number
   }
 }
 
+/**
+ * Runs `act` twice from the same start, as it is and with one store update per
+ * edit, and compares history, change sets and exported file after it, after
+ * undoing every step and after redoing every step.
+ */
+function assertSameAsOneByOne(start: () => IfcDataStore, act: () => void, modelIds = [MODEL_ID]): void {
+  const run = (oneByOne: boolean) => {
+    const dataStore = start();
+    const { editTogether } = useViewerStore.getState();
+    if (oneByOne) useViewerStore.setState({ editTogether: (action) => action() });
+    let notifications: number;
+    try {
+      ({ notifications } = countNotifications(act));
+    } finally {
+      useViewerStore.setState({ editTogether });
+    }
+    const look = () => modelIds.map((id) => ({ ...snapshotState(id),
+      file: normalizedStepHash(editedModelBytes(dataStore, useViewerStore.getState().mutationViews.get(id)!)) }));
+    const replay = (direction: 'undo' | 'redo') => {
+      for (const id of modelIds) {
+        const { undoStacks, redoStacks } = useViewerStore.getState();
+        for (let left = (direction === 'undo' ? undoStacks : redoStacks).get(id)?.length ?? 0; left > 0; left--) useViewerStore.getState()[direction](id);
+      }
+      return look();
+    };
+    const result = { applied: look(), undone: replay('undo'), redone: replay('redo') };
+    cleanup();
+    return { notifications, result };
+  };
+  const together = run(false);
+  const oneByOne = run(true);
+  assert.ok(together.result.applied[0].undo.length > 1, 'the action edits several elements');
+  assert.ok(oneByOne.notifications > together.notifications, 'the reference updates the store more often');
+  assert.deepEqual(together.result, oneByOne.result);
+}
+
 describe('bulk edit store notification regression (no wall clock)', () => {
   it('commitModelChanges updates the store once for 50 mixed changes', async () => {
     const { dataStore, entities } = await buildSyntheticStore(50);
@@ -232,36 +315,7 @@ describe('bulk edit store notification regression (no wall clock)', () => {
   it('IDSCorrectionDialog notifies once for 50 entities while keeping 50 individual undo steps', async () => {
     const { dataStore, entities } = await buildSyntheticStore(50);
     installStore(dataStore);
-    const requirement: IDSRequirement = {
-      id: 'req-fire',
-      optionality: 'required',
-      facet: {
-        type: 'property',
-        propertySet: { type: 'simpleValue', value: 'Pset_WallCommon' },
-        baseName: { type: 'simpleValue', value: 'FireRating' },
-      },
-    };
-    const specResult: IDSSpecificationResult = {
-      specification: { id: 's1', name: 'Walls', ifcVersions: ['IFC4'], applicability: { facets: [] }, requirements: [requirement] },
-      status: 'fail',
-      applicableCount: 50,
-      passedCount: 0,
-      failedCount: 50,
-      passRate: 0,
-      entityResults: entities.map((e): IDSEntityResult => ({
-        expressId: e.expressId,
-        modelId: MODEL_ID,
-        entityType: 'IfcWall',
-        entityName: e.name,
-        passed: false,
-        requirementResults: [{
-          requirement: { ...requirement, label: 'Pset_WallCommon.FireRating' },
-          status: 'fail',
-          facetType: 'property',
-          checkedDescription: 'Pset_WallCommon.FireRating',
-        }],
-      })),
-    };
+    const specResult = failedOn('FireRating', entities);
     render(<IDSCorrectionDialog open onOpenChange={() => {}} specResult={specResult} modelId={MODEL_ID} onRevalidate={async () => {}} />);
     await advance(0);
     const input = [...document.body.querySelectorAll('input')].find((i) => i.placeholder && i.type !== 'checkbox') as HTMLInputElement;
@@ -315,15 +369,8 @@ describe('bulk edit store notification regression (no wall clock)', () => {
       retrievedAt: '2026-10-01T00:00:00Z',
     }));
 
-    // Every plan is checked again first. That must not read the whole model once per plan.
-    const firstId = entities[0].expressId;
-    const readGlobalId = dataStore.entities.getGlobalId.bind(dataStore.entities);
-    let reads = 0;
-    dataStore.entities.getGlobalId = (id: number) => { if (id === firstId) reads++; return readGlobalId(id); };
-
     const { notifications, mutationEvents } = countNotifications(() => applyProjections(plans, revisions));
 
-    assert.ok(reads < plans.length, `expected the model to be read once for all ${plans.length} projections, an element was read ${reads} times`);
     assert.equal(notifications, 2, `expected one update for the edits and one for their undo step, for 170 projection writes, got ${notifications}`);
     assert.equal(mutationEvents, 1);
     const snap = snapshotState();
@@ -331,9 +378,104 @@ describe('bulk edit store notification regression (no wall clock)', () => {
     assert.equal(snap.ops.length, 1);
   });
 
+  it('reads the model once to preview and once to apply 10 projections', async () => {
+    const { dataStore, entities } = await buildSyntheticStore(11);
+    installStore(dataStore);
+    // Only reading all elements reads the one that no projection targets.
+    const bystander = entities[10].expressId;
+    const readGlobalId = dataStore.entities.getGlobalId.bind(dataStore.entities);
+    let reads = 0;
+    dataStore.entities.getGlobalId = (id: number) => { if (id === bystander) reads++; return readGlobalId(id); };
+
+    const { rows, revisions } = previewWallProjections(entities.slice(0, 10).map((e) => ({ ...e, modelId: MODEL_ID })));
+    assert.equal(reads, 1, `preview read the model ${reads} times`);
+    reads = 0;
+    applyRows(rows, revisions);
+    assert.equal(reads, 1, `apply read the model ${reads} times`);
+  });
 });
 
-describe('equivalence with one-by-one reference across edge cases and real models', () => {
+describe('same result as one store update per edit', () => {
+  it('rename of a selection', async () => {
+    const { dataStore, entities } = await buildSyntheticStore(5);
+    assertSameAsOneByOne(() => {
+      installStore(dataStore, MODEL_ID, { selectedIds: entities.map((e) => e.expressId) });
+      render(<MultiSelectionInspector />);
+      return dataStore;
+    }, () => {
+      const input = document.body.querySelector<HTMLInputElement>('[data-multi-selection-inspector] input')!;
+      act(() => { input.focus(); });
+      typeInto(input, 'Batch Renamed');
+      act(() => { input.blur(); });
+    });
+  });
+
+  it('IDS corrections', async () => {
+    const { dataStore, entities } = await buildSyntheticStore(5);
+    assertSameAsOneByOne(() => {
+      installStore(dataStore);
+      render(<IDSCorrectionDialog open onOpenChange={() => {}} specResult={failedOn('FireRating', entities)} modelId={MODEL_ID} onRevalidate={async () => {}} />);
+      return dataStore;
+    }, () => {
+      typeInto([...document.body.querySelectorAll('input')].find((i) => i.placeholder && i.type !== 'checkbox') as HTMLInputElement, 'EI90');
+      click([...document.body.querySelectorAll('button')].find((b) => b.textContent?.includes('Apply to'))!);
+    });
+  });
+
+  it('projections that alternate between two models', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-01T00:00:00Z') });
+    const { dataStore, entities } = await buildSyntheticStore(5);
+    // Both models hold the same walls; plans target them as A, B, A, B, A.
+    const targets = entities.map((e, i) => ({ ...e, modelId: i % 2 === 0 ? MODEL_ID : OTHER_ID }));
+    assertSameAsOneByOne(() => {
+      installTwoModels(dataStore);
+      return dataStore;
+    }, () => {
+      const { rows, revisions } = previewWallProjections(targets);
+      applyRows(rows, revisions);
+      const filed = [...useViewerStore.getState().changeSets.values()].flatMap((set) => set.mutations.map((m) => m.modelId));
+      const runs = filed.filter((id, i) => id !== filed[i - 1]);
+      assert.deepEqual(runs, targets.map((target) => target.modelId), 'the change set lists the edits in the order they were made');
+    }, [MODEL_ID, OTHER_ID]);
+  });
+
+  it('reviewed changes inside another held action', async () => {
+    const { dataStore, entities } = await buildSyntheticStore(4);
+    const commit = (value: string, quantity?: number) => {
+      const changes = entities.slice(1).map((e): ModelChange => ({ op: 'property.set', target: { globalId: e.globalId, modelId: MODEL_ID }, pset: 'Pset_WallCommon', name: 'FireRating', expected: 'EI30', value }));
+      if (quantity !== undefined) changes.push({ op: 'quantity.set', target: { globalId: entities[1].globalId, modelId: MODEL_ID }, qset: 'Qto_WallBaseQuantities', name: 'NetVolume', expected: 10, value: quantity });
+      const preview = previewModelChanges(useViewerStore.getState(), { version: 1, kind: 'model.changes', title: 'Nested', changes });
+      return commitModelChanges(useViewerStore, preview, new Set(preview.rows.map((r) => r.index)), 'test');
+    };
+    const setOwn = (name: string) => useViewerStore.getState().setProperty(MODEL_ID, entities[0].expressId, 'Pset_Own', name, 'x', PropertyValueType.Label);
+    assertSameAsOneByOne(() => { installStore(dataStore); return dataStore; }, () => {
+      useViewerStore.getState().editTogether(() => {
+        setOwn('Before');
+        assert.ok(commit('EI60').ok, 'the inner transaction finds its own edits');
+        setOwn('After');
+        setOwn('Last');
+      });
+    });
+    assertSameAsOneByOne(() => { installStore(dataStore); return dataStore; }, () => {
+      const view = useViewerStore.getState().mutationViews.get(MODEL_ID)!;
+      useViewerStore.getState().editTogether(() => {
+        setOwn('Before');
+        setOwn('Kept');
+        // The quantity is there for both previews and gone when the last row is written.
+        const read = view.getQuantitiesForEntity.bind(view);
+        let calls = 0;
+        view.getQuantitiesForEntity = (id: number) => (++calls > 2 ? [] : read(id));
+        const outcome = commit('EI60', 99);
+        view.getQuantitiesForEntity = read;
+        assert.equal(outcome.ok, false);
+        for (const e of entities) assert.equal(view.getPropertyValue(e.expressId, 'Pset_WallCommon', 'FireRating'), 'EI30', 'the failed transaction is rolled back');
+        assert.equal(view.getPropertyValue(entities[0].expressId, 'Pset_Own', 'Before'), 'x', 'and only that one');
+      });
+    });
+  });
+});
+
+describe('edge cases: mixed changes, failures halfway, undo order', () => {
   it('randomised mix of ops, repeated elements, undo and redo matches one-by-one reference bit-for-bit', async () => {
     const { dataStore, entities } = await buildSyntheticStore(40);
     // Deterministic seeded PRNG covering every op kind + repeated entities + boolean/number/string/delete/unset attribute
@@ -453,36 +595,7 @@ describe('equivalence with one-by-one reference across edge cases and real model
     const { dataStore, entities } = await buildSyntheticStore(6);
     // Entity #105 (id % 5 === 0) has AcousticRating as IfcReal; others lack it (defaults to String).
     // Passing "NOT_A_NUMBER" fails parse on #105 while succeeding on the other 5 entities!
-    const requirement: IDSRequirement = {
-      id: 'req-acoustic',
-      optionality: 'required',
-      facet: {
-        type: 'property',
-        propertySet: { type: 'simpleValue', value: 'Pset_WallCommon' },
-        baseName: { type: 'simpleValue', value: 'AcousticRating' },
-      },
-    };
-    const specResult: IDSSpecificationResult = {
-      specification: { id: 's-ac', name: 'Acoustic', ifcVersions: ['IFC4'], applicability: { facets: [] }, requirements: [requirement] },
-      status: 'fail',
-      applicableCount: 6,
-      passedCount: 0,
-      failedCount: 6,
-      passRate: 0,
-      entityResults: entities.map((e): IDSEntityResult => ({
-        expressId: e.expressId,
-        modelId: MODEL_ID,
-        entityType: 'IfcWall',
-        entityName: e.name,
-        passed: false,
-        requirementResults: [{
-          requirement: { ...requirement, label: 'Pset_WallCommon.AcousticRating' },
-          status: 'fail',
-          facetType: 'property',
-          checkedDescription: 'Pset_WallCommon.AcousticRating',
-        }],
-      })),
-    };
+    const specResult = failedOn('AcousticRating', entities);
 
     const view = installStore(dataStore);
     render(<IDSCorrectionDialog open onOpenChange={() => {}} specResult={specResult} modelId={MODEL_ID} onRevalidate={async () => {}} />);
@@ -518,36 +631,7 @@ describe('equivalence with one-by-one reference across edge cases and real model
     useViewerStore.getState().previewModelTranslation([1, 0, 0]);
     useViewerStore.getState().applyModelTranslation();
     // 2. Then, 4 untagged IDS corrections committed in ONE store update
-    const requirement: IDSRequirement = {
-      id: 'req-order',
-      optionality: 'required',
-      facet: {
-        type: 'property',
-        propertySet: { type: 'simpleValue', value: 'Pset_WallCommon' },
-        baseName: { type: 'simpleValue', value: 'FireRating' },
-      },
-    };
-    const specResult: IDSSpecificationResult = {
-      specification: { id: 's-ord', name: 'Order', ifcVersions: ['IFC4'], applicability: { facets: [] }, requirements: [requirement] },
-      status: 'fail',
-      applicableCount: 4,
-      passedCount: 0,
-      failedCount: 4,
-      passRate: 0,
-      entityResults: entities.map((e): IDSEntityResult => ({
-        expressId: e.expressId,
-        modelId: MODEL_ID,
-        entityType: 'IfcWall',
-        entityName: e.name,
-        passed: false,
-        requirementResults: [{
-          requirement: { ...requirement, label: 'Pset_WallCommon.FireRating' },
-          status: 'fail',
-          facetType: 'property',
-          checkedDescription: 'Pset_WallCommon.FireRating',
-        }],
-      })),
-    };
+    const specResult = failedOn('FireRating', entities);
     render(<IDSCorrectionDialog open onOpenChange={() => {}} specResult={specResult} modelId={MODEL_ID} onRevalidate={async () => {}} />);
     await advance(0);
     const input = [...document.body.querySelectorAll('input')].find((i) => i.placeholder && i.type !== 'checkbox') as HTMLInputElement;

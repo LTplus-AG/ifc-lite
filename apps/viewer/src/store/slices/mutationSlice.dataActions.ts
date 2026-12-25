@@ -31,7 +31,7 @@ import { getOrCreateStoreEditor, writeView, type MutationGet, type MutationSet }
 import type { GeorefMutationData, MutationSlice } from './mutationSlice.types.js';
 
 type DataActions = Pick<MutationSlice,
-  | 'editTogether' | 'setGeorefField' | 'setGeorefFields' | 'getGeorefMutations' | 'getMutationView' | 'registerMutationView'
+  | 'editTogether' | 'editSeparately' | 'setGeorefField' | 'setGeorefFields' | 'getGeorefMutations' | 'getMutationView' | 'registerMutationView'
   | 'clearMutationView' | 'setProperty' | 'deleteProperty' | 'createPropertySet' | 'deletePropertySet'
   | 'setQuantity' | 'createQuantitySet' | 'setAttribute' | 'setEntityType' | 'setPositionalAttribute'
   | 'setPositionalAttributesBatch' | 'recordMutationBatch' | 'tagMutationBatch'>;
@@ -43,8 +43,8 @@ function sharePropertySet(get: MutationGet, modelId: string, mutation: Mutation)
   if (session) rememberPublishedEdit(mutation, session);
 }
 
-export const createDataActions = (set: MutationSet, get: MutationGet, { record, editTogether } = historyRecorder(set, get)): DataActions => ({
-  editTogether,
+export const createDataActions = (set: MutationSet, get: MutationGet, { record, ...grouping } = historyRecorder(set, get)): DataActions => ({
+  ...grouping,
 
   // Georeferencing Mutations
   setGeorefField: (modelId, entity, field, value, oldValue) => {

@@ -233,6 +233,8 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
    * as they are; `tagMutationBatch` joins them.
    */
   editTogether: <T>(action: () => T) => T;
+  /** Run `action` with one store update per edit again, also inside `editTogether`: for code that reads history as it goes. */
+  editSeparately: <T>(action: () => T) => T;
   /** Tag already-recorded mutations as one undo batch (SDK `bim.mutate.batch`). */
   tagMutationBatch: (mutationIds: readonly string[], batchId: string) => void;
   /**

@@ -70,6 +70,16 @@ export function runTransaction(
   g: unknown,
   ctx: CommandContext,
 ): TransactionOutcome {
+  // The steps below find the commit's edits in the undo stacks, so none may still wait in an `editTogether` around it.
+  return store.getState().editSeparately(() => transact(store, cmd, g, ctx));
+}
+
+function transact(
+  store: TransactionStore,
+  cmd: ModelingCommand,
+  g: unknown,
+  ctx: CommandContext,
+): TransactionOutcome {
   const { modelId, storeyId, workplane } = ctx;
   const get = store.getState;
   const denial = mutationRefusal(get(), modelId);

@@ -24,6 +24,7 @@ import {
   WebGLRenderTarget,
 } from 'three';
 import { yieldForPaint } from '@ifc-lite/data/yield';
+import { fetchFile } from '../../again.js';
 import { buildBy } from '../../building.js';
 import type { LevelContext } from '../../contract.js';
 import type { Mood } from './mood.js';
@@ -145,7 +146,7 @@ export interface Steel {
  * in centimetres about the anchor whichever level draws.
  */
 export async function loadSteel(context: LevelContext, unit: number, shift: [number, number, number]): Promise<Steel> {
-  const [micro, grain, wrench, seal, finish, paint, relief, response] = await Promise.all([
+  const [micro, grain, wrench, seal, finish, paint, relief, env] = await Promise.all([
     context.texture('bolt/micro.avif', 'data'),
     context.texture('bolt/grain.avif', 'data'),
     context.texture('bolt/wrench.avif', 'data'),
@@ -153,10 +154,9 @@ export async function loadSteel(context: LevelContext, unit: number, shift: [num
     context.texture('bolt/finish.avif', 'data'),
     context.texture('bolt/paint.avif', 'data'),
     context.texture('bolt/relief.avif', 'data'),
-    fetch(context.asset('bolt/env.bin'), { signal: context.signal }),
+    fetchFile(context.asset('bolt/env.bin'), context),
   ]);
-  if (!response.ok) throw new Error(`bolt/env.bin: ${response.status}`);
-  const raw = new Uint16Array(await response.arrayBuffer());
+  const raw = new Uint16Array(await env.arrayBuffer());
   context.signal.throwIfAborted();
   const { room, studio } = await surroundingsFor(context.renderer, raw);
   const shared = {

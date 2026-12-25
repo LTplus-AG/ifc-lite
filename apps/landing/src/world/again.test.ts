@@ -3,12 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
-import { afterEach, test } from 'node:test';
-import { again, fetchFile, LostFile, WAITS } from './again.js';
+import { afterEach, mock, test } from 'node:test';
+import { again, fetchFile, LostFile, STALL, WAITS } from './again.js';
 
 const quick = [1, 3];
 const real = globalThis.fetch;
-afterEach(() => { globalThis.fetch = real; });
+afterEach(() => { globalThis.fetch = real; mock.timers.reset(); });
 
 /** Answers requests from a list, a status or a broken connection each, and keeps what was asked. */
 function serve(...answers: (number | 'broken' | 'half')[]): RequestInit[] {
@@ -33,6 +33,65 @@ test('a connection that breaks off half way counts as a failure', async () => {
   const asked = serve('half', 200);
   assert.equal(await (await fetchFile('a.avif', { waits: quick })).text(), 'stone');
   assert.equal(asked.length, 2);
+});
+
+/** Lets everything that waits for no clock go on. */
+const settle = async (): Promise<void> => { for (let i = 0; i < 20; i += 1) await new Promise((resolve) => { setImmediate(resolve); }); };
+
+/** Answers that come when the test says so: `open` starts one, `send` brings a byte of it, `end` its last. */
+function slow() {
+  const asked: { init: RequestInit; open(): void; send(): void; end(): void }[] = [];
+  globalThis.fetch = (_url, init = {}) => new Promise((resolve, reject) => {
+    let stream: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start: (controller) => { stream = controller; } });
+    init.signal?.addEventListener('abort', () => { reject(init.signal?.reason); stream.error(init.signal?.reason); });
+    asked.push({ init, open: () => resolve(new Response(body)), send: () => stream.enqueue(new Uint8Array(1)), end: () => stream.close() });
+  });
+  return asked;
+}
+
+test('a file that never answers, or falls silent half way, is asked for again', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const asked = slow();
+  const file = fetchFile('a.avif', { waits: [1, 1] });
+  await settle();
+  mock.timers.tick(STALL - 1);
+  await settle();
+  assert.equal(asked.length, 1);
+  mock.timers.tick(1);
+  await settle();
+  mock.timers.tick(1);
+  await settle();
+  assert.equal(asked.length, 2, 'no answer at all');
+  asked[1].open();
+  asked[1].send();
+  await settle();
+  mock.timers.tick(STALL);
+  await settle();
+  mock.timers.tick(1);
+  await settle();
+  assert.equal(asked.length, 3, 'silent half way');
+  asked[2].open();
+  asked[2].send();
+  asked[2].end();
+  assert.equal((await file).size, 1, 'nothing of the broken try is in the file');
+});
+
+test('a slow file is not given up as long as something of it comes', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const asked = slow();
+  const file = fetchFile('a.avif', { waits: [1, 1] });
+  await settle();
+  asked[0].open();
+  for (let i = 0; i < 6; i += 1) {
+    asked[0].send();
+    await settle();
+    mock.timers.tick(STALL - 1);
+    await settle();
+  }
+  asked[0].end();
+  assert.equal((await file).size, 6);
+  assert.equal(asked.length, 1);
 });
 
 test('after three tries the file is given up, and what needed it is not tried again', async () => {

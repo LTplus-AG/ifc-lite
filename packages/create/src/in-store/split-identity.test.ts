@@ -12,7 +12,6 @@ import { StepExporter } from '@ifc-lite/export';
 import { splitElementInStore, type ElementSplitCut } from './element-split.js';
 import { addOrdinaryElementInStore, type OrdinaryInStoreElement } from './ordinary-element.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
-import { readSplitSource } from './split-identity.js';
 
 async function open(bytes: Uint8Array) {
   const store = await new IfcParser().parseColumnar(new Uint8Array(bytes).buffer, { disableWorkerScan: true });
@@ -22,8 +21,13 @@ async function open(bytes: Uint8Array) {
 }
 /** What a fresh reader finds on `id` in the exported file. */
 async function described(file: Uint8Array, id: number) {
-  const { store, editor } = await open(file);
-  return readSplitSource(store, editor, id)?.identity;
+  const { store } = await open(file);
+  const entity = store.getEntity(id);
+  if (!entity) return undefined;
+  const slots = [['Name', 2], ['Description', 3], ['ObjectType', 4], [entity.type.toUpperCase() === 'IFCSPACE' ? 'LongName' : 'Tag', 7]] as const;
+  const out: Record<string, string> = {};
+  for (const [name, index] of slots) if (typeof entity.attributes[index] === 'string') out[name] = entity.attributes[index];
+  return out;
 }
 /** The record of `id` as the file holds it. */
 const recordText = (file: Uint8Array, id: number) => new TextDecoder().decode(file).split('\n').find(line => line.startsWith(`#${id}=`));

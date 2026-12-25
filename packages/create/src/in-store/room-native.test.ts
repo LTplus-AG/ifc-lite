@@ -12,7 +12,6 @@ import { roomCandidatesFromFaces, occupancyTest } from './room-candidates.js';
 import { existingSpaceFootprintEntriesByStorey } from './space-footprints.js';
 import { planRoomCreation } from './room-creation-plan.js';
 import { storeyFootprintFaceInStore } from './room-footprint-native.js';
-import { readSplitSource } from './split-identity.js';
 import { createRoomsInStore, syncRoomLayoutInStore, updateRoomOutlineInStore, roomChainInStore } from './room-store.js';
 
 // #6232 D5 invariant: a native DCEL rectangle split partitions its original
@@ -179,6 +178,16 @@ it.skipIf(!available)('native Auto/Pick/footprint policy preserves occupancy, na
   } finally { plate.free(); }
 });
 
+function spaceIdentity(store: Awaited<ReturnType<typeof session>>['store'], id: number) {
+  const entity = store.getEntity(id);
+  if (!entity) return undefined;
+  const out: Record<string, string> = {};
+  for (const [name, index] of [['Name', 2], ['Description', 3], ['ObjectType', 4], ['LongName', 7]] as const) {
+    if (typeof entity.attributes[index] === 'string') out[name] = entity.attributes[index];
+  }
+  return out;
+}
+
 it.skipIf(!available)('a split room carries its edited name, description, type and long name to the new room (#14568)', async () => {
   const { store, view, editor } = await session();
   const plate = fromRects(flattenRoomRects(rects), .05, Number.MIN_VALUE);
@@ -190,7 +199,8 @@ it.skipIf(!available)('a split room carries its edited name, description, type a
     const before = candidates(store, editor, plate);
     expect(applyLayoutOp(plate, { kind: 'split', a: [21, 20], b: [21, 23] }, .01)).toBe(true);
     const { created: [added] } = syncRoomLayoutInStore(store, editor, before, readFaces(plate));
-    for (const room of [id, added]) expect(readSplitSource(store, editor, room)?.identity).toEqual(now);
+    const saved = await session(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+    for (const room of [id, added]) expect(spaceIdentity(saved.store, room)).toEqual(now);
   } finally { plate.free(); }
 });
 
@@ -214,7 +224,7 @@ it.skipIf(!available).each(['#12', '.A.', '*', '$'].flatMap(text => (['file', 's
       }
       expect(rooms).toHaveLength(3);
       const file = exported(open), saved = await session(file), lines = new TextDecoder().decode(file).split('\n');
-      for (const room of rooms) expect(readSplitSource(saved.store, saved.editor, room)?.identity).toEqual(texts);
+      for (const room of rooms) expect(spaceIdentity(saved.store, room)).toEqual(texts);
       for (const room of rooms.slice(1)) expect(lines.find(line => line.startsWith(`#${room}=`))).toContain(`,'${text}','${text}','${text}',#`);
     } finally { plate.free(); }
   });

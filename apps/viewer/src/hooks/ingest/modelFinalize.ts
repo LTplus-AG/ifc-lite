@@ -137,6 +137,8 @@ export interface ModelFinalizerContext {
   registerModelOffset: ViewerState['registerModelOffset'];
   updateModel: ViewerState['updateModel'];
   live: LiveLoadFacts;
+  /** Test seam for lazy-loading `remesh-service` when streaming-time edits settle. */
+  loadRemesh?: () => Promise<Pick<typeof import('@/lib/remesh/remesh-service'), 'requestRemesh'>>;
 }
 
 export function createModelFinalizer(ctx: ModelFinalizerContext): RefusableFinalizeModel {
@@ -303,10 +305,15 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): RefusableFinal
       // The last parts may still be on their way to the scene, and they show the file as it was opened (#14913).
       // One request per edited element so one colour-merged/deleted/superseded element cannot drop the rest.
       if (edits.length > 0) void whenSceneSettled(isCurrent).then(async () => {
-        if (!isCurrent()) return;
-        const { requestRemesh } = await import('@/lib/remesh/remesh-service');
-        if (!isCurrent()) return;
+        if (!isCurrent() || useViewerStore.getState().models.get(modelId)?.ifcDataStore !== dataStore) return;
+        const { requestRemesh } = await (ctx.loadRemesh ? ctx.loadRemesh() : import('@/lib/remesh/remesh-service'));
+        if (!isCurrent() || useViewerStore.getState().models.get(modelId)?.ifcDataStore !== dataStore) return;
         for (const id of edits) void requestRemesh(useViewerStore.getState, modelId, [id], 'hostsChanged');
+      }).catch((error) => {
+        if (!isCurrent() || useViewerStore.getState().models.get(modelId)?.ifcDataStore !== dataStore) return;
+        const message = error instanceof Error ? error.message : String(error);
+        console.error('[remesh] failed:', error);
+        toast.error(translate('remesh.failed', { message }));
       });
       live.modelCompletion?.settleModel();
     };

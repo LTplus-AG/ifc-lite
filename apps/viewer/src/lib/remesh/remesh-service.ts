@@ -29,10 +29,12 @@ import { serializeEntitySubgraph } from '@ifc-lite/export';
 import { RemeshClient, filterStyleWire, type RemeshConfig, type RemeshRequest, type RemeshResult, type StyleWire } from '@ifc-lite/geometry/remesh';
 import type { ViewerState } from '@/store';
 import { holdSettledState } from '@/store/settled-store';
+import { getGpuParametricEntityIds } from '@/store/gpuParametricQueue';
 import type { FederatedModel } from '@/store/types';
 import { isIfcxDataStore } from '@/store/types';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import type { PreAlignmentMeshBaseline } from '@/store/slices/data-mesh-prealign';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { movesInFile } from '@/lib/model-placement/move-element';
 import { snapshotFilePlacements } from '@/lib/collab/session-attempt';
 import { expandAffectedSet, type RemeshCause } from './affected-set';
@@ -196,6 +198,15 @@ function currentTargets(get: Get, modelId: string, store: IfcDataStore, stamps: 
   return [...ids].filter((id) => generations.get(`${modelId}:${id}`) === stamps.get(`${modelId}:${id}`) && !tombstones?.has(id));
 }
 
+/** Whether any requested target had drawn geometry (flat non-opening mesh, instanced, or GPU-parametric) and received no replacement. */
+function hasMissingDrawnTarget(modelId: string, model: FederatedModel, globalIds: ReadonlySet<number>, byGlobalId: ReadonlyMap<number, readonly unknown[]>): boolean {
+  for (const m of model.geometryResult?.meshes ?? []) {
+    if (globalIds.has(m.expressId) && !/^IfcOpening(?:Element|StandardCase)$|^IfcVoidingFeature$/i.test(m.ifcType ?? '') && !byGlobalId.get(m.expressId)?.length) return true;
+  }
+  const scene = getGlobalRenderer()?.getScene(), instanced = model.geometryResult?.instancedGeometryAabbs, gpu = getGpuParametricEntityIds(modelId);
+  return [...globalIds].some((gid) => !byGlobalId.get(gid)?.length && Boolean(scene?.isInstancedEntity(gid) || instanced?.has(gid) || gpu?.has(gid)));
+}
+
 /** Requests still in flight per loaded model, by what they ask for and the edit state they asked it of. */
 const inFlight = new WeakMap<object, Map<string, Promise<RemeshOutcome>>>();
 /** What an edit did. A turn moves what a changed host moves, but nothing else draws it: a refusal always says so (#14913). */
@@ -346,6 +357,7 @@ async function remeshHeld(
     const preAligned = framed.preAligned
       ? groupByGlobalId<PreAlignmentMeshBaseline>(globalIds, framed.meshes, framed.preAligned)
       : undefined;
+    const drawnMissing = turned && hasMissingDrawnTarget(modelId, current, globalIds, byGlobalId);
     dropMeshedMoves(new Set(byGlobalId.keys()));
     get().replaceEntityMeshes(modelId, byGlobalId, preAligned);
     for (const id of targets) {
@@ -353,14 +365,11 @@ async function remeshHeld(
       if (meshes?.length) get().mirrorEntityGeometry(modelId, id, meshes, bakedPlacements);
     }
     const producedGlobalIds = [...byGlobalId.entries()].filter(([, m]) => m.length > 0).map(([id]) => id);
-    const drawnMissing = turned && (producedGlobalIds.length === 0
-      || (current.geometryResult?.meshes ?? []).some((m) => globalIds.has(m.expressId) && m.ifcType !== 'IfcOpeningElement' && !byGlobalId.get(m.expressId)?.length));
-    if (drawnMissing) {
-      notice(modelId, 'remesh.refused.unreadable', undefined, true);
-    } else {
+    if (producedGlobalIds.length > 0) {
       forgetNotices(modelId);
       for (const key of storedNoticed) if (key.startsWith(`${modelId}:`)) storedNoticed.delete(key);
     }
+    if (drawnMissing) notice(modelId, 'remesh.refused.unreadable', undefined, true);
     const end = performance.now();
     return {
       status: 'applied',

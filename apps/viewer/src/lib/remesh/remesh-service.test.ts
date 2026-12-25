@@ -18,6 +18,8 @@ import type { RemeshRequest, RemeshResult, StyleWire } from '@ifc-lite/geometry/
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { getToasts } from '@/components/ui/toast-store';
+import { setGlobalRendererRef } from '@/lib/renderer-ref';
+import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
@@ -687,7 +689,13 @@ describe('requestRemesh (#6232)', () => {
     assert.equal(wallMeshes(win)[0].positions[0], 0, 'missing window keeps existing mesh');
     assert.ok(latestSeq() > beforePartial, 'partial output missing a drawn turned neighbour posts a notice');
 
-    // Full output for drawn targets (wall + window; IfcOpeningElement has no mesh): no false-positive notice.
+    // Full output for drawn targets (wall + window; drawn IfcOpeningStandardCase has no replacement): no false-positive notice.
+    const openingId = useViewerStore.getState().mutationViews.get(MODEL_ID)?.getNewEntities().find((e) => e.type.toUpperCase().startsWith('IFCOPENING'))?.expressId;
+    assert.ok(openingId !== undefined, 'hosted fill created an opening entity');
+    const m = useViewerStore.getState().models.get(MODEL_ID)!;
+    const openingMesh = { ...mesh(openingId, 0), ifcType: 'IfcOpeningStandardCase' };
+    const geometryResult = { ...m.geometryResult!, meshes: [...m.geometryResult!.meshes, openingMesh] };
+    useViewerStore.setState({ models: new Map([[MODEL_ID, { ...m, geometryResult }]]), geometryResult });
     const beforeFull = latestSeq();
     assert.ok(useViewerStore.getState().rotateEntity(MODEL_ID, wall, 0.5).ok);
     await flush();
@@ -695,6 +703,92 @@ describe('requestRemesh (#6232)', () => {
     await flush();
     assert.equal(wallMeshes(wall)[0].positions[0], 18);
     assert.equal(wallMeshes(win)[0].positions[0], 18);
-    assert.equal(latestSeq(), beforeFull, 'opening with no drawn mesh does not trigger a false-positive notice');
+    assert.equal(latestSeq(), beforeFull, 'opening subtype mesh with no replacement does not trigger a false-positive notice');
+
+    // X1: hosted window is drawn only as an instanced entity in the scene (not in geometryResult.meshes); omitting it notifies.
+    const modelBeforeX1 = useViewerStore.getState().models.get(MODEL_ID)!;
+    const flatWithoutWin = { ...modelBeforeX1.geometryResult!, meshes: modelBeforeX1.geometryResult!.meshes.filter((m) => m.expressId !== win) };
+    useViewerStore.setState({ models: new Map([[MODEL_ID, { ...modelBeforeX1, geometryResult: flatWithoutWin }]]), geometryResult: flatWithoutWin });
+    setGlobalRendererRef({ current: { getScene: () => ({ isInstancedEntity: (id: number) => id === win }) } as unknown as Renderer });
+    try {
+      const beforeInstanced = latestSeq();
+      assert.ok(useViewerStore.getState().rotateEntity(MODEL_ID, wall, 0.5).ok);
+      await flush();
+      clients[0].calls.shift()!.resolve(answer([mesh(wall, 22)]));
+      await flush();
+      assert.equal(wallMeshes(wall)[0].positions[0], 22);
+      assert.ok(latestSeq() > beforeInstanced, 'omitting an instanced hosted window notifies');
+    } finally {
+      setGlobalRendererRef({ current: null });
+    }
+
+    // X2: element with no drawn 3D shape at all (not in meshes, scene instances, or GPU-parametric): empty output posts no notice.
+    const shapeless = await addWall();
+    const modelBeforeX2 = useViewerStore.getState().models.get(MODEL_ID)!;
+    const withoutShapeless = { ...modelBeforeX2.geometryResult!, meshes: modelBeforeX2.geometryResult!.meshes.filter((m) => m.expressId !== shapeless) };
+    useViewerStore.setState({ models: new Map([[MODEL_ID, { ...modelBeforeX2, geometryResult: withoutShapeless }]]), geometryResult: withoutShapeless });
+    const beforeShapeless = latestSeq();
+    assert.ok(useViewerStore.getState().rotateEntity(MODEL_ID, shapeless, 0.5).ok);
+    await flush();
+    clients[0].calls.shift()!.resolve(answer([]));
+    await flush();
+    assert.equal(latestSeq(), beforeShapeless, 'turning an element with no drawn 3D shape posts no false-positive error');
+  });
+
+  it('notifies once with no unhandled rejection if lazy-loading remesh fails after streaming edits, and stays silent if closed (#14913)', async () => {
+    const step = FIXTURE.replace('ENDSEC;\nEND-ISO-10303-21;', [
+      "#50=IFCWALL('1hQBAVPOr5VxhS3Jl0O47a',$,'A',$,$,#51,#55,$);",
+      '#51=IFCLOCALPLACEMENT(#41,#52);', '#52=IFCAXIS2PLACEMENT3D(#53,$,$);', '#53=IFCCARTESIANPOINT((0.,0.,0.));',
+      '#55=IFCPRODUCTDEFINITIONSHAPE($,$,(#56));', "#56=IFCSHAPEREPRESENTATION(#20,'Body','SweptSolid',(#57));",
+      '#57=IFCEXTRUDEDAREASOLID(#58,#52,#59,3.);', "#58=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,4.,0.2);", '#59=IFCDIRECTION((0.,0.,1.));',
+      "#71=IFCRELCONTAINEDINSPATIALSTRUCTURE('0kTvXnbbzCWw8lcMd1dR4p',$,$,$,(#50),#40);",
+      'ENDSEC;\nEND-ISO-10303-21;',
+    ].join('\n'));
+    const bytes = new TextEncoder().encode(step);
+    const dataStore = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    const geometryResult = {
+      ...useViewerStore.getState().models.get(MODEL_ID)!.geometryResult!,
+      meshes: [mesh(50, 0)],
+    };
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      for (const stillCurrent of [true, false]) {
+        const model = { ...fixtureModel(MODEL_ID), ifcDataStore: dataStore, geometryResult, loadState: 'streaming-geometry' as const, loadedAt: stillCurrent ? 101 : 102 } as unknown as FederatedModel;
+        useViewerStore.setState({
+          ...fixtureModels(model),
+          geometryResult,
+          mutationViews: new Map([[MODEL_ID, new MutablePropertyView(dataStore.properties ?? null, MODEL_ID)]]),
+          storeEditors: new Map(), undoStacks: new Map(), redoStacks: new Map(),
+        });
+        assert.ok(useViewerStore.getState().translateEntity(MODEL_ID, 50, [1, 0, 0]).ok);
+        let current = true;
+        const lastToast = Math.max(-1, ...getToasts().map(({ seq }) => seq));
+        const finalize = createModelFinalizer({
+          modelId: MODEL_ID, fileName: 'fixture.ifc', target: { kind: 'primary' }, options: undefined, processedModel: undefined, file: undefined,
+          trace: { span: (_name: string, run: () => unknown) => run() }, activity: {}, isStale: () => false, isCurrent: () => current, refusedBesideStreamed: () => false,
+          setProgress: () => undefined, registerModelOffset: () => 0, updateModel: useViewerStore.getState().updateModel,
+          live: { placementIdentity: Promise.resolve(undefined), modelSourceIdentity: MODEL_ID, loadedBufferByteLength: bytes.byteLength, loadDiagnostics: null, format: 'ifc', shardGeneration: instancedShardSupplyToken(MODEL_ID) },
+          loadRemesh: () => {
+            if (!stillCurrent) current = false;
+            return Promise.reject(new Error('chunk load failed'));
+          },
+        } as unknown as ModelFinalizerContext);
+        await finalize(dataStore, geometryResult, 'IFC4');
+        await whenSceneSettled();
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        const added = getToasts().filter(({ seq }) => seq > lastToast);
+        if (stillCurrent) {
+          assert.equal(added.length, 1, 'shows remesh.failed notice once when model is still current');
+          assert.match(added[0].message, /chunk load failed/);
+        } else {
+          assert.equal(added.length, 0, 'shows no notice when model was closed or superseded');
+        }
+      }
+      assert.deepEqual(unhandled, [], 'no unhandled promise rejection');
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });

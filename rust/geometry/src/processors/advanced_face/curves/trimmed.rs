@@ -4,10 +4,11 @@
 
 //! A B-spline under an `IfcTrimmedCurve`, sampled on its own.
 
-use super::super::bspline_span::SpanSurface;
+use super::super::bspline_budget::note_curve_capped;
+use super::nearest::{nearest_place, MAX_WORK};
 use super::{parse_bspline_curve, sample_between, BSplineCurve, Refused};
 use crate::curve_source::TrimBound;
-use crate::math::{aabb::Aabb3, tol};
+use crate::math::tol;
 use crate::{Point3, TessellationQuality};
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
 
@@ -75,111 +76,38 @@ fn extent(parsed: &BSplineCurve) -> f64 {
     parsed.control_points.iter().map(|p| (p - first).norm()).fold(0.0, f64::max)
 }
 
-/// Work units ([`SpanSurface::evaluation_work`]) one point search may take. It
-/// stops there with the nearest place found so far, so its cost stays small at any
-/// degree and count `parse_bspline_curve` admits. A cubic span takes about 2,500,
-/// so every cubic curve is searched whole.
-const MAX_SEARCH_WORK: u64 = 40_000_000;
-
 /// Where the curve passes `p`, or comes closest to it: the first of equally near
-/// places. Every knot span is searched on its own, however short, the nearest one
-/// first; a span lies within the box of its control points, so most are left out
-/// unseen.
-#[cfg_attr(target_arch = "wasm32", inline(never))]
+/// places. A search cut short reports the curve as capped.
 fn nearest_parameter(parsed: &BSplineCurve, p: &Point3<f64>) -> f64 {
     let (lo, _) = parsed.domain();
     let (degree, knots) = (parsed.degree, &parsed.knots);
     let count = knots.len() - degree - 1;
-    let near = tol::ARC_COINCIDENT_REL * 1e-3;
-    let same = (near * extent(parsed)).powi(2);
-    // A curve is a surface of one row, evaluated without its whole basis.
-    let curve = SpanSurface {
-        degrees: (0, degree),
-        control_points: std::slice::from_ref(&parsed.control_points),
-        columns: count,
-        knots: (&[0.0, 1.0], knots),
-        weights: parsed.weights.as_ref().map(std::slice::from_ref),
-    };
-
-    let spans = || (degree..count).filter(|&k| knots[k + 1] - knots[k] > tol::BASIS_EPS);
-    let bound = |k: usize| box_distance_squared(controls(parsed, k), p);
-    let Some((nearest, _)) = spans()
-        .map(|k| (k, bound(k)))
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-    else {
+    // A difference could be too large for a number: a quarter of it never is. Beside
+    // such coordinates the very smallest numbers (below 1e-307) are rounded.
+    let huge = parsed.control_points.iter().chain([p]).flat_map(|c| c.iter()).any(|c| c.abs() > f64::MAX / 4.0);
+    let scale = if huge { 0.25 } else { 1.0 };
+    let points: Vec<_> = (0..count)
+        .map(|i| {
+            // Knots without a point of their own add nothing to the sum, as in
+            // `evaluate_bspline_curve`: the origin, or no weight at all.
+            let weight = parsed.weights.as_ref().map_or(1.0, |w| w.get(i).copied().unwrap_or(0.0));
+            let own = parsed.control_points.get(i).copied().unwrap_or_else(Point3::origin);
+            ((own * scale - p * scale).into(), weight)
+        })
+        .collect();
+    // Shorter spans are empty to `evaluate_bspline_curve` too.
+    let spans: Vec<_> = (degree..count).filter(|&k| knots[k + 1] - knots[k] >= tol::BASIS_EPS).collect();
+    let Some((t, capped)) = nearest_place(degree, &points, knots, &spans, MAX_WORK) else {
         return lo;
     };
-    let samples = 2 * degree + 2;
-    let per_span = (samples + 2 + 2 * REFINEMENTS) as u64 * curve.evaluation_work();
-    let mut left = (MAX_SEARCH_WORK / per_span).max(1);
-    let mut best = (lo, f64::INFINITY);
-    // Seed the distance bound first, charging each searched span just once.
-    for k in std::iter::once(nearest).chain(spans().filter(|&k| k != nearest)) {
-        if left == 0 {
-            break;
-        }
-        if bound(k) > best.1 + same {
-            continue;
-        }
-        left -= 1;
-        let (t, distance) = nearest_in_span(&curve, (knots[k], knots[k + 1]), p, samples);
-        if distance < best.1 - same || (distance <= best.1 + same && t < best.0) {
-            best = (t, distance);
-        }
+    if capped {
+        note_curve_capped();
     }
     // The search includes the endpoints. Snapping again by parameter distance
     // alone can cross several short spans and move far in space (#14574).
-    best.0
+    t
 }
 
-/// Thirds a bracket is narrowed by, to about 1e-10 of its width.
-const REFINEMENTS: usize = 56;
-
-/// The nearest place to `p` within one knot span, and its squared distance.
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn nearest_in_span(
-    curve: &SpanSurface<'_>,
-    (from, to): (f64, f64),
-    p: &Point3<f64>,
-    samples: usize,
-) -> (f64, f64) {
-    let off = |t: f64| (curve.jet(0.5, t).point - p).norm_squared();
-    let grid = |i: usize| if i == samples { to } else { from + (to - from) * (i as f64 / samples as f64) };
-    let mut best = (0, f64::INFINITY);
-    for i in 0..=samples {
-        let distance = off(grid(i));
-        if distance < best.1 {
-            best = (i, distance);
-        }
-    }
-    let (mut a, mut b) = (grid(best.0.saturating_sub(1)), grid((best.0 + 1).min(samples)));
-    for _ in 0..REFINEMENTS {
-        let third = (b - a) / 3.0;
-        if off(a + third) <= off(b - third) {
-            b -= third;
-        } else {
-            a += third;
-        }
-    }
-    let t = 0.5 * (a + b);
-    let distance = off(t);
-    // A sample that is as good is exact: a trim point is often a knot.
-    if distance < best.1 {
-        (t, distance)
-    } else {
-        (grid(best.0), best.1)
-    }
-}
-
-/// The control points that shape the knot span `k`.
-fn controls(parsed: &BSplineCurve, k: usize) -> &[Point3<f64>] {
-    let count = parsed.control_points.len();
-    &parsed.control_points[(k - parsed.degree).min(count)..(k + 1).min(count)]
-}
-
-fn box_distance_squared(points: &[Point3<f64>], p: &Point3<f64>) -> f64 {
-    let bounds = Aabb3::from_points(points.iter().map(|c| c.coords.into()));
-    (0..3)
-        .map(|i| (bounds.min[i] - p[i]).max(p[i] - bounds.max[i]).max(0.0).powi(2))
-        .sum()
-}
+#[cfg(test)]
+#[path = "trimmed_tests.rs"]
+mod tests;

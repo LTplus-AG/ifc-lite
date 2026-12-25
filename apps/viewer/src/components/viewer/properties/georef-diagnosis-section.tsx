@@ -37,6 +37,7 @@ import { afterSceneSettled, isSceneSettled } from '@/lib/scene-settled';
 import { georefEditRefusal } from '@/lib/geo/georef-edit-refusal';
 import { shownRefusal } from '@/lib/refusal';
 import { writeSiteLocation } from '@/lib/geo/site-location-write';
+import { canMutate } from '@/store/mutation-permission';
 import { withGeorefMutationRuntime } from './georef-authoring';
 import { findingDetail } from './georef-finding-detail';
 import { areaOfUseText } from './epsg-area-of-use';
@@ -185,11 +186,17 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
     if (!item.fix) return;
     const { projectedCRS, mapConversion, site } = item.fix.writes;
     withGeorefMutationRuntime(modelId, t, () => {
-      const liveStore = useViewerStore.getState().models.get(modelId)?.ifcDataStore;
+      const state = useViewerStore.getState();
       // Before the site is written: one fix is applied whole or not at all.
-      const refused = projectedCRS.length || mapConversion.length ? georefEditRefusal(liveStore) : null;
+      const refused = projectedCRS.length || mapConversion.length
+        ? georefEditRefusal(state.models.get(modelId)?.ifcDataStore)
+        : null;
       if (refused) {
         toast.error(shownRefusal(refused, t));
+        return;
+      }
+      if ((projectedCRS.length || mapConversion.length) && !canMutate(state, modelId)) {
+        toast.error(t('properties.georef.changeNotSaved'));
         return;
       }
       const batch = newMutationBatchId();
@@ -197,9 +204,25 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
         toast.error(t('properties.georef.check.siteFixFailed'));
         return;
       }
-      const write = useViewerStore.getState().setGeorefFields;
-      if (projectedCRS.length) write(modelId, 'projectedCRS', projectedCRS, batch);
-      if (mapConversion.length) write(modelId, 'mapConversion', mapConversion, batch);
+      const liveEdits = state.georefMutations.get(modelId);
+      const write = state.setGeorefFields;
+      const liveField = (record: object | undefined, field: string): string | number | undefined => {
+        if (!record || !(field in record)) return undefined;
+        const value = Reflect.get(record, field);
+        return typeof value === 'string' || typeof value === 'number' ? value : undefined;
+      };
+      if (projectedCRS.length) {
+        write(modelId, 'projectedCRS', projectedCRS.map((entry) => ({
+          ...entry,
+          oldValue: liveField(liveEdits?.projectedCRS, entry.field) ?? entry.oldValue,
+        })), batch);
+      }
+      if (mapConversion.length) {
+        write(modelId, 'mapConversion', mapConversion.map((entry) => ({
+          ...entry,
+          oldValue: liveField(liveEdits?.mapConversion, entry.field) ?? entry.oldValue,
+        })), batch);
+      }
       posthog.capture('georeference_set', { method: 'diagnosis_fix', code: item.finding.code });
       toast.success(t('properties.georef.check.applied'));
     });

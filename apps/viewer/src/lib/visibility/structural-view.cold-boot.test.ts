@@ -256,7 +256,7 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
       assert.equal(coldTarget?.entry?.offsets.get(FIXTURE_WALL_A), undefined, 'pre-hydration read keeps Wall A on Storey 1 (zero-lift omitted)');
       assert.equal(coldTarget?.entry?.offsets.get(FIXTURE_WALL_B), 2, 'Wall B lifts on Storey 2 (gap 5 - elevation 3 = 2)');
 
-      // Cold effectiveSpatialProject must preserve parsed storeys without poisoning derivedState's cache.
+      // Cold effectiveSpatialProject must preserve parsed storeys without poisoning derivedState's cache (#15338).
       const coldProject = effectiveSpatialProject(store, view);
       assert.equal(coldProject, store.spatialHierarchy?.project, 'pre-hydration effectiveSpatialProject returns parsed project');
 

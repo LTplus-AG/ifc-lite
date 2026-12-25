@@ -57,14 +57,79 @@ const siteDrafts = new WeakMap<IfcDataStore, { id: number; drafts: Map<string, S
 let lastStoreId = 0;
 const listeners = new Set<() => void>();
 
+/** Active held drafts watched against store mutations so superseded coordinates are permanently pruned even when closed (#15338). */
+const watchedHeld = new Map<string, { store: IfcDataStore; modelId: string; siteKey: string }>();
+let stopStoreWatch: (() => void) | null = null;
+let lastObservedVersion = -1;
+let lastObservedModels: unknown = null;
+let lastObservedViews: unknown = null;
+
+function watchKey(store: IfcDataStore, siteKey: string): string {
+  return `${draftsOf(store).id}/${siteKey}`;
+}
+function ensureStoreWatch(): void {
+  if (watchedHeld.size === 0) {
+    stopStoreWatch?.();
+    stopStoreWatch = null;
+    lastObservedVersion = -1;
+    lastObservedModels = null;
+    lastObservedViews = null;
+    return;
+  }
+  if (stopStoreWatch) return;
+  const initial = useViewerStore.getState();
+  lastObservedVersion = initial.mutationVersion;
+  lastObservedModels = initial.models;
+  lastObservedViews = initial.mutationViews;
+  stopStoreWatch = useViewerStore.subscribe((state) => {
+    if (
+      state.mutationVersion === lastObservedVersion
+      && state.models === lastObservedModels
+      && state.mutationViews === lastObservedViews
+    ) {
+      return;
+    }
+    lastObservedVersion = state.mutationVersion;
+    lastObservedModels = state.models;
+    lastObservedViews = state.mutationViews;
+    let changed = false;
+    for (const [key, entry] of [...watchedHeld]) {
+      if (state.models.get(entry.modelId)?.ifcDataStore !== entry.store) {
+        watchedHeld.delete(key);
+        continue;
+      }
+      const current = readDraft(entry.store, entry.siteKey);
+      const heldKeys = Object.keys(current.held);
+      if (heldKeys.length === 0) {
+        watchedHeld.delete(key);
+        continue;
+      }
+      const live = readSiteLocation(entry.store, state.mutationViews.get(entry.modelId) ?? null)?.values;
+      const remaining = live ? heldFor(current, live) : {};
+      if (Object.keys(remaining).length < heldKeys.length) {
+        draftsOf(entry.store).drafts.set(entry.siteKey, { ...current, held: remaining });
+        if (Object.keys(remaining).length === 0) watchedHeld.delete(key);
+        changed = true;
+      }
+    }
+    if (watchedHeld.size === 0) ensureStoreWatch();
+    if (changed) for (const listener of listeners) listener();
+  });
+}
+
 function draftsOf(store: IfcDataStore) {
   let entry = siteDrafts.get(store);
   if (!entry) siteDrafts.set(store, entry = { id: ++lastStoreId, drafts: new Map() });
   return entry;
 }
 const readDraft = (store: IfcDataStore, key: string): SiteDraft => draftsOf(store).drafts.get(key) ?? NO_DRAFT;
-function updateDraft(store: IfcDataStore, key: string, next: Partial<SiteDraft>): void {
-  draftsOf(store).drafts.set(key, { ...readDraft(store, key), ...next });
+function updateDraft(store: IfcDataStore, modelId: string, key: string, next: Partial<SiteDraft>): void {
+  const merged = { ...readDraft(store, key), ...next };
+  draftsOf(store).drafts.set(key, merged);
+  const wk = watchKey(store, key);
+  if (Object.keys(merged.held).length > 0) watchedHeld.set(wk, { store, modelId, siteKey: key });
+  else watchedHeld.delete(wk);
+  ensureStoreWatch();
   for (const listener of listeners) listener();
 }
 function subscribeDrafts(listener: () => void): () => void {
@@ -91,11 +156,11 @@ export default function GeorefSiteSection({ modelId, editable }: GeorefSiteSecti
 
   const save = useCallback((attribute: SiteLocationAttribute, value: string | number) => {
     if (!store || !site || typeof value !== 'number') return;
-    updateDraft(store, siteKey, { waiting: [...readDraft(store, siteKey).waiting, { attribute, value }] });
+    updateDraft(store, modelId, siteKey, { waiting: [...readDraft(store, siteKey).waiting, { attribute, value }] });
     /** Take what waits for this site out of the draft. */
     const takeWaiting = () => {
       const { waiting } = readDraft(store, siteKey);
-      updateDraft(store, siteKey, { waiting: [] });
+      updateDraft(store, modelId, siteKey, { waiting: [] });
       return waiting;
     };
     withGeorefMutationRuntime(modelId, t, () => {
@@ -112,12 +177,12 @@ export default function GeorefSiteSection({ modelId, editable }: GeorefSiteSecti
       for (const entry of entries) values[entry.attribute] = entry.value;
       const outcome = writeSiteLocation(modelId, { siteId: site.siteId, ...values });
       if (outcome.ok) {
-        updateDraft(store, siteKey, { held: {} });
+        updateDraft(store, modelId, siteKey, { held: {} });
         for (const field of new Set(entries.map((entry) => entry.attribute))) {
           posthog.capture('georeference_set', { method: 'site_field', field });
         }
       } else if (outcome.code === 'MISSING_INPUT') {
-        updateDraft(store, siteKey, { held: values, base: live });
+        updateDraft(store, modelId, siteKey, { held: values, base: live });
         toast.info(t('properties.georef.site.needsBoth'));
       } else {
         toast.error(t('properties.georef.site.writeRefused', { message: shownRefusal(outcome.refusal, t) }));

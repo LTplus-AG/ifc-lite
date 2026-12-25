@@ -3,13 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The metadata decoder of an instant reopen is a chunk of its own. When it does
- * not load, the file is read instead, and the stored copy, which is good, stays.
+ * Regression test (#15338): the metadata decoder of an instant reopen is a chunk
+ * of its own. When it does not load, the file is read instead, and the stored
+ * copy, which is good, stays.
  */
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
+import { registerHooks, type ResolveHookSync } from 'node:module';
 import { it, type TestContext } from 'node:test';
 import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import { clearDirectSnapshotOwner, hasActiveDirectSnapshotOwner } from '../components/viewer/sceneSnapshotOwnership.js';
@@ -26,7 +27,7 @@ function replace(t: TestContext, target: object, key: PropertyKey, value: unknow
   t.after(() => { if (before) Object.defineProperty(target, key, before); else Reflect.deleteProperty(target, key); });
 }
 
-it('a decoder chunk that does not load is a miss that keeps the stored copy', async t => {
+it('a decoder chunk that does not load is a miss that keeps the stored copy (#15338)', async t => {
   replace(t, globalThis, 'Worker', SnapshotWorker);
   replace(t, navigator, 'gpu', {});
   replace(t, navigator, 'storage', { getDirectory() {} });
@@ -34,13 +35,18 @@ it('a decoder chunk that does not load is a miss that keeps the stored copy', as
     request: async (_name: string, options: object | (() => Promise<void>), callback?: () => Promise<void>) => (typeof options === 'function' ? options : callback!)(),
   });
   let failures = 0, offline = true;
-  const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+  function resolve(
+    specifier: string,
+    context: Parameters<ResolveHookSync>[1],
+    nextResolve: Parameters<ResolveHookSync>[2],
+  ) {
     if (offline && specifier.endsWith('/opfsReopenSections.js')) {
       failures++;
       throw new TypeError('Failed to fetch dynamically imported module');
     }
     return nextResolve(specifier, context);
-  } });
+  }
+  const hooks = registerHooks({ resolve });
   t.after(() => hooks.deregister());
   const unhandled: unknown[] = [];
   const onUnhandled = (reason: unknown) => { unhandled.push(reason); };

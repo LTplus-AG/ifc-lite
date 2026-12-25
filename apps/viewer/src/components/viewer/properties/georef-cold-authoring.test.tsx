@@ -46,6 +46,7 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
   return stubbed ? { url: STUB, format: 'module', shortCircuit: true } : nextResolve(specifier, context);
 } });
 const { GeoreferencingPanel } = await import('./GeoreferencingPanel');
+const { withGeorefMutationRuntime } = await import('./georef-authoring');
 const { default: GeorefSiteSection } = await import('./georef-site-section');
 hooks.deregister();
 
@@ -396,4 +397,145 @@ it('coordinates that waited are all refused when one of them is invalid', async 
   assert.match(row('RefLongitude').textContent ?? '', /7°/);
   assert.equal(messages().length, 1);
   assert.match(messages()[0], /The site location was not written/);
+});
+
+it('a held site coordinate stays discarded after Redo and a second Undo while the panel was closed (#15338)', async () => {
+  const { enter } = await openSite();
+  await arrive();
+  enter('RefLatitude', '46');
+  enter('RefLongitude', '7');
+  act(() => useViewerStore.getState().undo('m'));
+  await settle();
+  enter('RefLatitude', '47.5');
+  cleanup();
+  act(() => useViewerStore.getState().redo('m'));
+  act(() => useViewerStore.getState().undo('m'));
+  await settle();
+
+  const { row, enter: enterAgain } = showSite();
+  assert.doesNotMatch(row('RefLatitude').textContent ?? '', /47\.5/, 'superseded held latitude must not return');
+  enterAgain('RefLongitude', '8');
+  assert.deepEqual(siteEdits(), [], 'entering only longitude must not combine with discarded latitude');
+  assert.deepEqual(messages().slice(-1), [resolve('properties.georef.site.needsBoth')]);
+});
+
+it('a held elevation survives Redo and a second Undo while a superseded held coordinate stays discarded (#15338)', async () => {
+  const { enter } = await openSite();
+  await arrive();
+  enter('RefLatitude', '46');
+  enter('RefLongitude', '7');
+  act(() => useViewerStore.getState().undo('m'));
+  await settle();
+  enter('RefLatitude', '47.5');
+  enter('RefElevation', '123');
+  cleanup();
+  act(() => useViewerStore.getState().redo('m'));
+  act(() => useViewerStore.getState().undo('m'));
+  await settle();
+
+  const { row } = showSite();
+  assert.doesNotMatch(row('RefLatitude').textContent ?? '', /47\.5/, 'superseded latitude stays discarded');
+  assert.match(row('RefElevation').textContent ?? '', /123/, 'untouched elevation remains held');
+});
+
+async function openGeorefPanel(georef: Parameters<typeof GeoreferencingPanel>[0]['georef']) {
+  markMapWebglUnsupported('probe_no_context');
+  await seed();
+  const ui = render(<GeoreferencingPanel georef={georef} modelId="m" schemaVersion="IFC4" enableEditing lengthUnitScale={1} />);
+  const row = (label: string) => {
+    const found = [...ui.querySelectorAll('span')].find((s) => s.textContent === label)?.closest('div.flex');
+    assert.ok(found, label);
+    return found;
+  };
+  const enter = (label: string, value: string) => {
+    const btn = row(label).querySelector('button');
+    assert.ok(btn, `${label} edit button`);
+    click(btn);
+    const input = row(label).querySelector('input');
+    assert.ok(input, `${label} input`);
+    type(input, value);
+    press(input, 'Enter');
+  };
+  return { ui, row, enter };
+}
+
+const EXISTING_GEOREF = {
+  hasGeoreference: true as const,
+  projectedCRS: { id: 1, name: 'EPSG:2056', mapUnit: 'METRE', mapUnitScale: 1 },
+  mapConversion: {
+    id: 2, sourceCRS: 1, targetCRS: 1,
+    eastings: 0, northings: 0, orthogonalHeight: 0,
+    xAxisAbscissa: 1, xAxisOrdinate: 0, scale: 1,
+  },
+};
+
+it('two waiting edits to the same georeference field keep separate undo steps (#15338)', async () => {
+  const { enter } = await openGeorefPanel(EXISTING_GEOREF);
+  await choose(resolve('properties.georef.coordinateOperationHeading'));
+  enter('Eastings', '10');
+  enter('Eastings', '20');
+  assert.equal(useViewerStore.getState().georefMutations.size, 0, 'both edits wait for runtime');
+
+  await arrive();
+  assert.equal(useViewerStore.getState().georefMutations.get('m')?.mapConversion?.eastings, 20);
+  act(() => useViewerStore.getState().undo('m'));
+  assert.equal(useViewerStore.getState().georefMutations.get('m')?.mapConversion?.eastings, 10, 'first Undo restores the first waiting edit');
+  act(() => useViewerStore.getState().undo('m'));
+  assert.equal(useViewerStore.getState().georefMutations.get('m')?.mapConversion?.eastings ?? 0, 0, 'second Undo restores the original value');
+});
+
+it('two waiting grid-north angle edits keep separate undo steps (#15338)', async () => {
+  const { enter } = await openGeorefPanel(EXISTING_GEOREF);
+  await choose(resolve('properties.georef.coordinateOperationHeading'));
+  const angleLabel = resolve('properties.georef.angleToGridNorth');
+  enter(angleLabel, '30');
+  enter(angleLabel, '60');
+
+  await arrive();
+  const after = useViewerStore.getState().georefMutations.get('m')?.mapConversion;
+  assert.ok(after && Math.abs((after.xAxisOrdinate ?? 0) - Math.sin(Math.PI / 3)) < 1e-6);
+
+  act(() => useViewerStore.getState().undo('m'));
+  const middle = useViewerStore.getState().georefMutations.get('m')?.mapConversion;
+  assert.ok(middle && Math.abs((middle.xAxisOrdinate ?? 0) - Math.sin(Math.PI / 6)) < 1e-6, 'first Undo restores 30°');
+
+  act(() => useViewerStore.getState().undo('m'));
+  const original = useViewerStore.getState().georefMutations.get('m')?.mapConversion;
+  assert.ok(Math.abs((original?.xAxisOrdinate ?? 0) - 0) < 1e-6, 'second Undo restores 0°');
+});
+
+it('a waiting EPSG selection or Add Coordinates does not overwrite a position saved while loading (#15338)', async () => {
+  const crsOnly = {
+    hasGeoreference: true as const,
+    projectedCRS: { id: 1, name: 'EPSG:2056', mapUnit: 'METRE', mapUnitScale: 1 },
+  };
+  await openGeorefPanel(crsOnly);
+  // Queue a position write first (as a map pick arriving before EPSG / default init runs).
+  withGeorefMutationRuntime('m', ((k: string) => k) as never, () => {
+    const s = useViewerStore.getState();
+    s.enterModelWorkspace({ modelId: 'm', startIn3D: true });
+    s.setGeorefFields('m', 'mapConversion', [
+      { field: 'eastings', value: 500 },
+      { field: 'northings', value: 600 },
+    ]);
+  });
+  // Now select a CRS and click Add Coordinates while the runtime is still loading.
+  await choose(resolve('properties.georef.epsgButton'));
+  await choose('3857');
+  await choose(resolve('properties.georef.addCoordinates'));
+
+  await arrive();
+  const conv = useViewerStore.getState().georefMutations.get('m')?.mapConversion;
+  assert.equal(conv?.eastings, 500, 'saved eastings must not be overwritten with 0');
+  assert.equal(conv?.northings, 600, 'saved northings must not be overwritten with 0');
+  assert.equal(useViewerStore.getState().georefMutations.get('m')?.projectedCRS?.name, 'EPSG:3857');
+});
+
+it('a georeference panel edit reports an error when the authoring runtime fails to load (#15338)', async () => {
+  const { enter } = await openGeorefPanel(EXISTING_GEOREF);
+  await choose(resolve('properties.georef.coordinateOperationHeading'));
+  enter('Eastings', '10');
+  await failToLoad();
+  assert.deepEqual(messages(), [NOT_SAVED]);
+  assert.equal(useViewerStore.getState().georefMutations.size, 0);
 });

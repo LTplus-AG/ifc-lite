@@ -15,6 +15,7 @@
  * guidance to narrow it, rather than producing an unreviewable stack.
  */
 
+import type { RefusalMessage } from '@/lib/refusal';
 import { changeKey, MODEL_CHANGE_LIMIT, type ModelChange, type ModelChangeBatch } from '@ifc-lite/ai/artifacts';
 
 export const MODEL_CHANGE_PART_LIMIT = 20;
@@ -32,7 +33,9 @@ export interface ConversionIssue {
   column?: string;
   /** Element label (name or GlobalId) when known. */
   element?: string;
+  /** English, for the assistant; `message` is the same statement for the interface. */
   detail?: string;
+  message?: RefusalMessage;
 }
 
 export interface ChangeConversion {

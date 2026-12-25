@@ -14,6 +14,7 @@ import type {
   ModelLoadOptions,
 } from '../modelLoadOptions.js';
 import type { IfcxDataStore } from './federatedIfcxComposition.js';
+import { refusal, shownRefusal } from '@/lib/refusal';
 
 export type CanonicalLoadFile = (
   file: File,
@@ -44,9 +45,9 @@ const retryComposition = (run: () => Promise<unknown>): (() => void) => () => {
 // caller (a draft publish) from reading the refusal as a load and clearing edits.
 const refuseWhileWorkflowRuns = (retry: (() => Promise<unknown>) | null): void => {
   if (!isNativeWorkflowBusy()) return;
-  const message = 'A workflow is running; wait or cancel it first';
-  reportFederationError(message, 'workflow_busy', retry && retryComposition(retry));
-  throw new WorkflowBusy(message);
+  const busy = refusal('flowAssistant.preflightRunningWorkflow');
+  reportFederationError(shownRefusal(busy), 'workflow_busy', retry && retryComposition(retry));
+  throw new WorkflowBusy(busy.reason);
 };
 
 // The check loadFile runs where it commits to replacing the scene, after its own reads: a workflow may

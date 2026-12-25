@@ -8825,6 +8825,7 @@
     "ChangeSetOp: type",
     "ChangeSetOpsResult: interface",
     "CsvConnector: class",
+    "CsvImportFailure: interface",
     "CsvParseOptions: interface",
     "CsvRow: interface",
     "DataMapping: interface",

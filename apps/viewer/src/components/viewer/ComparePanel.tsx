@@ -14,6 +14,7 @@ import { lazyChunk } from '@/lib/lazy-chunk';
 import { GitCompareArrows, ChevronLeft } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
+import { shownRefusal } from '@/lib/refusal';
 import { useCompare } from '@/hooks/useCompare';
 import { useCompareOverlay } from '@/hooks/useCompareOverlay';
 import type { CompareRef } from '@/lib/compare/buildFingerprints';
@@ -250,7 +251,7 @@ export function ComparePanel({ onClose }: ComparePanelProps) {
         cancelLabel: t('comparePanel.runControls.cancel'),
       }}
       onClearResults={clearCompare}
-      error={bcfComposing ? null : error}
+      error={bcfComposing || !error ? null : shownRefusal(error, t)}
       progress={running ? { label: t('comparePanel.panel.comparing') } : null}
       staleFor={result}
     >

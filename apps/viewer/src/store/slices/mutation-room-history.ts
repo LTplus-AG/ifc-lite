@@ -18,6 +18,7 @@ import { PropertyValueType } from '@ifc-lite/data';
 import type { Mutation, MutablePropertyView } from '@ifc-lite/mutations';
 import { findPropertyInSets } from '@ifc-lite/query';
 import type { ViewerState } from '../index.js';
+import { resolve as translate } from '@/i18n/registry';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { noteOrigin } from '@/lib/collab/sent-edits.js';
 
@@ -148,5 +149,5 @@ export function mirrorHistoryStep(get: () => ViewerState, set: (patch: Partial<V
     console.error(`[collab] ${direction} of #${mutation.entityId} was not published to the room`, error);
     shared = false;
   }
-  if (!shared) set({ collabGeometryNotice: `Your ${direction} was applied locally, but could not be shared with the room.` });
+  if (!shared) set({ collabGeometryNotice: translate(direction === 'undo' ? 'notices.collab.undoNotShared' : 'notices.collab.redoNotShared') });
 }

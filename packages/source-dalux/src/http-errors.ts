@@ -25,7 +25,6 @@ export class DaluxHttpError extends Error {
   constructor(
     message: string,
     readonly status: number,
-    readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = 'DaluxHttpError';
@@ -45,18 +44,4 @@ export function rethrowTransportError(error: unknown): never {
 /** Whether the connection failed before the whole answer arrived. */
 export function isConnectionError(error: unknown): boolean {
   return error instanceof TypeError && connectionErrors.has(error);
-}
-
-/** Parse a `Retry-After` header (whole seconds or HTTP-date) into ms; undefined for anything else. */
-export function parseRetryAfterMs(headerValue: string | null): number | undefined {
-  if (!headerValue) return undefined;
-  const trimmed = headerValue.trim();
-  if (!trimmed) return undefined;
-  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
-  // `Date.parse` also reads "-1" and "junk 1" as dates. An HTTP-date is what `toUTCString` writes for a
-  // four-digit year: always 29 characters.
-  if (trimmed.length !== 29) return undefined;
-  const dateMs = Date.parse(trimmed);
-  if (Number.isNaN(dateMs) || new Date(dateMs).toUTCString() !== trimmed) return undefined;
-  return Math.max(0, dateMs - Date.now());
 }

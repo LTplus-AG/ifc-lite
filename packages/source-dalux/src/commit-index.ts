@@ -11,7 +11,7 @@ import { BrowserDaluxApiClient, DaluxHttpError, fetchAllPages } from './http-cli
 import { isConnectionError } from './http-errors.js';
 import { enc, nonEmptyString, unwrapDaluxEnvelope } from './mapping.js';
 import { getPinnedModels } from './version-set-browse.js';
-import { sweepWithBackoff, type Refusal } from './version-set-sweep.js';
+import { sweepWithBackoff } from './version-set-sweep.js';
 import { commitTimestamp, decodeVersionSet, type DaluxVersionSet } from './version-sets.js';
 
 /** Maximum sets whose files we will sweep. An oversized undated listing is
@@ -110,11 +110,8 @@ interface Accumulator {
 }
 
 /** A busy server (429, 503) or a dropped connection: worth another try. Every other error stays as it is. */
-function refusalOf(error: unknown): Refusal | undefined {
-  if (error instanceof DaluxHttpError) {
-    return error.status === 429 || error.status === 503 ? { retryAfterMs: error.retryAfterMs } : undefined;
-  }
-  return isConnectionError(error) ? {} : undefined;
+function isRefusal(error: unknown): boolean {
+  return error instanceof DaluxHttpError ? error.status === 429 || error.status === 503 : isConnectionError(error);
 }
 
 /**
@@ -126,7 +123,8 @@ function refusalOf(error: unknown): Refusal | undefined {
  * about and skipped, exactly as `watchRevisions` already treats a bad file
  * area — and marks the index `partial` (review on #8647), because unlike
  * `truncated` (a known, bounded cut) this is a set the sweep meant to read
- * and could not.
+ * and could not. A server that stays busy or out of reach is the exception:
+ * the sweep then stops, since no reader accepts a `partial` history.
  */
 async function buildCommitIndex(client: BrowserDaluxApiClient, projectId: string): Promise<DaluxCommitIndex> {
   const sets: DaluxVersionSet[] = [];
@@ -155,7 +153,7 @@ async function buildCommitIndex(client: BrowserDaluxApiClient, projectId: string
   const outcomes = await sweepWithBackoff(
     swept,
     (versionSet) => getPinnedModels(client, projectId, versionSet.versionSetId),
-    refusalOf,
+    isRefusal,
   );
 
   for (let sweepIndex = 0; sweepIndex < swept.length; sweepIndex++) {

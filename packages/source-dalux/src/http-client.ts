@@ -5,7 +5,7 @@
 import { readWithProgress, type DownloadOptions, type PluginContext } from '@ifc-lite/plugin-api';
 import { canonicalFieldNodeUrl } from './node-url.js';
 import { cacheIdentity } from './cache-identity.js';
-import { DaluxHttpError, DaluxPaginationError, parseRetryAfterMs, rethrowTransportError } from './http-errors.js';
+import { DaluxHttpError, DaluxPaginationError, rethrowTransportError } from './http-errors.js';
 export { DaluxHttpError, DaluxPaginationError } from './http-errors.js';
 
 export interface DaluxCredentials {
@@ -149,7 +149,6 @@ export class BrowserDaluxApiClient {
       throw new DaluxHttpError(
         `Dalux API ${response.status}: ${response.statusText} — ${truncate(body)}`,
         response.status,
-        parseRetryAfterMs(response.headers.get('Retry-After')),
       );
     }
 
@@ -194,7 +193,6 @@ export class BrowserDaluxApiClient {
       throw new DaluxHttpError(
         `Dalux API ${response.status}: ${response.statusText} — ${truncate(body)}`,
         response.status,
-        parseRetryAfterMs(response.headers.get('Retry-After')),
       );
     }
 

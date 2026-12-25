@@ -9,72 +9,69 @@ export type SweepOutcome<R> =
   | { readonly ok: true; readonly value: R }
   | { readonly ok: false; readonly error: unknown };
 
-/** What a failed request says about trying it again. */
-export interface Refusal {
-  /** The wait the server asked for. */
-  readonly retryAfterMs?: number;
-}
-
 const MAX_IN_FLIGHT = 4;
-/** Waits before a request is tried again when the server names none. */
+/** Waits before a refused request is tried again. The host has already waited as long as a `Retry-After` asked. */
 const BACKOFF_MS = [150, 300, 600];
-/** All waits of one sweep together. Without a limit, a server that refuses everything would hold up a long history for hours. */
-const MAX_TOTAL_WAIT_MS = 30_000;
+/** Once this much time has gone into trying again, the host's own waits included, no further try starts. */
+const MAX_RETRY_TIME_MS = 30_000;
 
 /**
  * Runs `request` for every item and returns the outcomes in the order of `items`.
  *
- * `refusalOf` returns undefined for an error that trying again cannot change.
- * Refused requests are tried again, one after another, until one of them has
- * used up its tries or the server asks for more time than is left. From then on
- * every remaining item gets one try, and what was refused stays failed.
+ * `isRefusal` tells the errors that trying again may change. Refused requests
+ * are tried again one after another. When one of them stays refused the sweep
+ * stops, and every item that has not run fails with the same error: the result
+ * is incomplete either way, and a busy server is left alone.
  */
 export async function sweepWithBackoff<T, R>(
   items: readonly T[],
   request: (item: T) => Promise<R>,
-  refusalOf: (error: unknown) => Refusal | undefined,
+  isRefusal: (error: unknown) => boolean,
 ): Promise<SweepOutcome<R>[]> {
   const outcomes = new Array<SweepOutcome<R>>(items.length);
-  const refused = new Map<number, Refusal>();
+  const refused: number[] = [];
   let next = 0;
 
-  const run = async (index: number): Promise<Refusal | undefined> => {
+  /** True when the request was refused. */
+  const run = async (index: number): Promise<boolean> => {
     try {
       outcomes[index] = { ok: true, value: await request(items[index]) };
-      return undefined;
+      return false;
     } catch (error) {
       outcomes[index] = { ok: false, error };
-      return refusalOf(error);
+      return isRefusal(error);
     }
   };
 
   const worker = async (): Promise<void> => {
-    while (next < items.length && refused.size === 0) {
+    while (next < items.length && refused.length === 0) {
       const index = next++;
-      const refusal = await run(index);
-      if (refusal) refused.set(index, refusal);
+      if (await run(index)) refused.push(index);
     }
   };
   await Promise.all(Array.from({ length: Math.min(MAX_IN_FLIGHT, items.length) }, worker));
 
-  let waitLeftMs = MAX_TOTAL_WAIT_MS;
-  const retry = async (index: number, first: Refusal): Promise<void> => {
-    let refusal: Refusal | undefined = first;
-    for (const backoffMs of BACKOFF_MS) {
-      const waitMs: number = refusal.retryAfterMs ?? backoffMs;
-      if (waitMs > waitLeftMs) break;
-      waitLeftMs -= waitMs;
+  let retryTimeMs = 0;
+  /** True when the request is still refused after its last try. */
+  const staysRefused = async (index: number): Promise<boolean> => {
+    for (const waitMs of BACKOFF_MS) {
+      if (retryTimeMs >= MAX_RETRY_TIME_MS) return true;
+      const start = performance.now();
       await new Promise((resolve) => setTimeout(resolve, waitMs));
-      refusal = await run(index);
-      if (!refusal) return;
+      const again = await run(index);
+      retryTimeMs += performance.now() - start;
+      if (!again) return false;
     }
-    waitLeftMs = -1;
+    return true;
   };
-  for (const [index, refusal] of [...refused].sort(([a], [b]) => a - b)) await retry(index, refusal);
+  const stopAt = (index: number): SweepOutcome<R>[] => outcomes.fill(outcomes[index], next);
+
+  for (const index of refused.sort((a, b) => a - b)) {
+    if (await staysRefused(index)) return stopAt(index);
+  }
   while (next < items.length) {
     const index = next++;
-    const refusal = await run(index);
-    if (refusal) await retry(index, refusal);
+    if (await run(index) && await staysRefused(index)) return stopAt(index);
   }
   return outcomes;
 }

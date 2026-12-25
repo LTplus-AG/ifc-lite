@@ -237,11 +237,13 @@ viewer. A small FZK-Haus smoke test alone cannot establish memory scaling.
 **Shipped.** The history of a Dalux model reads the file list of every version set of the project, one
 request after another before. Up to four lists are now read at once per history, and they are still merged
 in the order of the sets. After the first refusal (429, 503) or dropped connection, lists already being
-read are finished and the rest is read one at a time.
+read are finished and the rest is read one at a time. A list that stays refused ends the sweep, because
+an incomplete history is not shown anyway.
 
-**Lesson:** limit the retries of the whole action, not of each request. Three waits per request look
-bounded, but a server that refuses everything and asks for 30 seconds would hold up a history of 180
-sets for hours, where the serial code failed at once.
+**Lesson:** look for retries in the layers below before adding one. The source host already waits as long
+as a `Retry-After` header asks, up to 30 seconds for each request, so a second reading of that header only
+added time and mistakes. And limit the time of the whole action: with a server that refuses everything,
+180 lists that each wait 30 seconds take 90 minutes to report a failure that the first one already proves.
 
 **Not shipped:** the same for a Forma proposal import (up to four large meshes in memory at once, and no
 way to test against the service) and for the BCF server pull (already runs up to twelve requests at once).

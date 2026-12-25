@@ -532,6 +532,18 @@ await `initExtras()` before calling extras-backed entry points. The default
 initializer returns core WASM exports. Raw extras exports come from the
 secondary module.
 
+## Browser core source capture and stable sorting
+
+A constant opt-in check alone left the coefficient walker in the core engine.
+Curve extraction also calls the recorder on a default capture, so make the
+enabled check constant at that point too. Native and opt-in builds still
+consult the capture state on each visit.
+
+Identical closure bodies at separate call sites can produce separate copies
+of Rust’s stable sort in WASM. Reuse a closure or slice helper where both the
+element type and ordering match. Keep NaN-last and `total_cmp` separate and
+preserve insertion order for equal keys.
+
 ## Rust core WASM compaction and scoped `[profile.wasm-core]` (`perf/wasm-core-compaction`)
 
 Compacting generated `IfcType` dispatch tables (replacing per-variant match

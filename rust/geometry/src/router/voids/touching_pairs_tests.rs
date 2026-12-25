@@ -129,3 +129,34 @@ fn beyond_the_work_limit_no_opening_moves() {
     assert!(boxes.len() * (boxes.len() - 1) / 2 > MAX_COMPARISONS, "premise");
     assert_eq!(aligned(300.0, &boxes), boxes);
 }
+
+/// #14697: moving the host to a local origin must not erase the rounding of
+/// its world-stored cutters. A real turn against the wall still fails #14569's
+/// eight-corner test in both frames.
+#[test]
+fn a_world_stored_box_keeps_its_classification_in_the_host_frame() {
+    use crate::router::voids::{geom::box_in_frame, malformed_opening_repair::translate_cutter_mesh};
+    use crate::GeometryRouter;
+
+    let angle = 20.0_f64.to_radians();
+    let (sin, cos) = angle.sin_cos();
+    let axes = [Vector3::new(cos, sin, 0.0), Vector3::z(), Vector3::new(sin, -cos, 0.0)];
+    let origin = Vector3::new(300.0, 300.0, 0.0);
+    for (turn, aligned) in [(0.0_f64, true), (0.1, false)] {
+        let mut cutter = GeometryRouter::make_box_mesh(
+            Point3::new(0.4, 0.15, -0.015),
+            Point3::new(1.4, 0.6, 2.295),
+        );
+        let (s, c) = (angle + turn.to_radians()).sin_cos();
+        for p in cutter.positions.chunks_exact_mut(3) {
+            let (x, y) = (f64::from(p[0]), f64::from(p[1]));
+            p[0] = (origin.x + c * x - s * y) as f32;
+            p[1] = (origin.y + s * x + c * y) as f32;
+        }
+        let local = translate_cutter_mesh(&cutter, origin.into());
+        let world_box = box_in_frame(&cutter, &axes, origin, Vector3::zeros()).unwrap();
+        let local_box = box_in_frame(&local, &axes, Vector3::zeros(), origin).unwrap();
+        assert_eq!(world_box.2, aligned, "turn {turn} degrees");
+        assert_eq!(local_box, world_box, "turn {turn} degrees");
+    }
+}

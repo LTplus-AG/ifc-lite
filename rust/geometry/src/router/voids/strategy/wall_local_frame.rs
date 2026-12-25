@@ -61,7 +61,7 @@ impl Execution {
         );
         let host_local = mesh_to_frame(mesh, &axes, center);
 
-        let local_ctx = openings_in_frame(ctx, &axes, center, center + Vector3::from(openings_from))?;
+        let local_ctx = openings_in_frame(ctx, &axes, center, Vector3::from(openings_from))?;
         // The WORLD magnitude (a local-frame host's origin folded in), so
         // the tolerance does not depend on the vertex frame (#5739). For a
         // world-frame host these are its own bounds, as before.
@@ -285,13 +285,13 @@ fn off_axis(dir: &Vector3<f64>) -> f64 {
 
 /// The merged openings re-expressed in the wall frame `axes` around `center`,
 /// each reclassified there without changing its authored depth. `None` when
-/// an opening has no cutter mesh to carry into the frame. `stored_center` is
-/// `center` in the coordinates the openings were rounded in.
+/// an opening has no cutter mesh to carry into the frame. `openings_from` maps
+/// host-relative positions back to the coordinates the openings were rounded in.
 fn openings_in_frame(
     ctx: &VoidContext,
     axes: &[Vector3<f64>; 3],
     center: Vector3<f64>,
-    stored_center: Vector3<f64>,
+    openings_from: Vector3<f64>,
 ) -> Option<VoidContext> {
     let z = Vector3::new(0.0, 0.0, 1.0);
     let mut local_openings: Vec<CutterKind> = Vec::with_capacity(ctx.merged_openings.len());
@@ -299,7 +299,7 @@ fn openings_in_frame(
         let opening = op.cutter();
         // An AABB-only `Rectangular` opening has no mesh to carry into the frame.
         let cutter = opening.mesh()?;
-        let (lmn, lmx, fills_bounds) = box_in_frame(cutter, axes, center)?;
+        let (lmn, lmx, fills_bounds) = box_in_frame(cutter, axes, center, openings_from)?;
         let in_frame =
             |v: Vector3<f64>| Vector3::new(v.dot(&axes[0]), v.dot(&axes[1]), v.dot(&axes[2]));
         // The cutter's own penetration (depth) axis expressed in the wall
@@ -340,7 +340,7 @@ fn openings_in_frame(
             local_openings.push(CutterKind::NonRectangular(mesh_local, lmn, lmx, Some(dir)));
         }
     }
-    touching_pairs::align(&mut local_openings, axes, stored_center);
+    touching_pairs::align(&mut local_openings, axes, center + openings_from);
     Some(VoidContext {
         merged_openings: GeometryRouter::merge_rectangular_openings(&local_openings),
         openings: local_openings,

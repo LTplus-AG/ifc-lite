@@ -175,10 +175,14 @@ pub(in crate::router::voids) fn box_in_frame(
     mesh: &Mesh,
     axes: &[Vector3<f64>; 3],
     center: Vector3<f64>,
+    openings_from: Vector3<f64>,
 ) -> Option<(Point3<f64>, Point3<f64>, bool)> {
     let (min, max) = project_aabb_in_frame(mesh, axes, center)?;
     let (stored_min, stored_max) = mesh.bounds();
-    let stored = [stored_min.cast(), stored_max.cast()];
+    // A world-stored cutter was rounded before translation into the host
+    // frame (#14697). Restore that magnitude for the corner tolerance only.
+    // Project the actual box in the host frame, as before.
+    let stored = [stored_min, stored_max].map(|p| p.cast::<f64>() + openings_from);
     let tolerance = std::array::from_fn(|k| recess_face_tol(&stored, &axes[k], max[k] - min[k]));
     let points = mesh.positions.chunks_exact(3).map(|p| {
         let p = Vector3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2])) - center;

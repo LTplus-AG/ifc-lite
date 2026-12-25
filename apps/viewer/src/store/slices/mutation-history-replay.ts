@@ -225,7 +225,7 @@ function replayHistoryBatch(
 
   const start = get()[source].get(modelId) ?? [];
   const replay = startReplay(get, set, api, modelId, start[start.length - 1], createdByTop(api, start, get().mutationBatchTags));
-  let batchId: string | undefined, failed = false, complete = true;
+  let batchId: string | undefined, failed = false, complete = true, rolledBackWhole = true;
   const rollback = (applied: readonly Mutation[], error: unknown): void => {
     let whole = takeBack(replay, applied, direction);
     // Members of this batch that went to the other stack before it failed come back too.
@@ -236,6 +236,7 @@ function replayHistoryBatch(
     if (restoring) console.error(`could not bring back the rest of a failed step (${direction})`, error);
     else reportFailure(direction, error, whole);
     failed = true;
+    rolledBackWhole = whole;
   };
   for (let first = true; ; first = false) {
     const stack = get()[source].get(modelId) ?? [];
@@ -283,7 +284,8 @@ function replayHistoryBatch(
     // whole step (view, records and stack) together.
     try { afterSteps(); }
     catch (error) { rollback(moved.splice(0).reverse(), error); }
-  } else if (failed && afterSteps && !restoring) {
+  }
+  if (failed && !rolledBackWhole && afterSteps && !restoring) {
     // A step that failed and could only be taken back in part still left changes in the view; mirror what stayed.
     try { afterSteps(); }
     catch (error) { console.error('could not mirror remaining tree moves after a partial rollback', error); }

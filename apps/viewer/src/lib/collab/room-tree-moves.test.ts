@@ -551,6 +551,144 @@ describe('elements of the file that move to another storey in a shared room (#14
     await everyone('---', 'removed cleanly');
   });
 
+  it('keep walls in their storey when a joined participant adds, removes, undoes or redoes an assembly or nesting', async () => {
+    const room = await joinRoom(STEP);
+    const present = room.person(), script = createStoreAdapter(useViewerStore);
+    const everyone = async (expected: string, when: string) => {
+      assert.equal(storeys(await present.now()), expected, `${when}: already in the room`);
+      assert.equal(storeys(await room.late()), expected, `${when}: late joiner`);
+      assert.equal(olderViewer(room.doc), expected, `${when}: older viewer`);
+    };
+    const modelStore = state().models.get(room.modelId)!.ifcDataStore!;
+    const wallA = entityForPath(modelStore, roomPath(WALLS.A))!;
+    const wallB = entityForPath(modelStore, roomPath(WALLS.B))!;
+    const assemGuid = '0assem000000000000000';
+    const assembly = script.addEntity(room.modelId, {
+      type: 'IfcElementAssembly',
+      attributes: [assemGuid, null, 'Assembly', null, null, null, null, null, null, '.USERDEFINED.'],
+    });
+    const agg = script.addEntity(room.modelId, {
+      type: 'IfcRelAggregates',
+      attributes: ['0relassem0000000000000', null, null, null, `#${assembly.expressId}`, [`#${wallA}`]],
+    });
+    await everyone('000', 'assembly around A keeps A in its storey');
+
+    const nestId = recordModellingCommit(useViewerStore, room.modelId, (editor) => editor.addEntity('IfcRelNests', [
+      '0relnest00000000000000', null, null, null, `#${assembly.expressId}`, [`#${wallB}`],
+    ]).expressId);
+    await everyone('000', 'nesting around B keeps B in its storey');
+
+    assert.equal(state().undo(room.modelId), true);
+    await everyone('000', 'undoing nesting keeps B in its storey');
+    assert.equal(state().redo(room.modelId), true);
+    await everyone('000', 'redoing nesting keeps B in its storey');
+
+    assert.equal(script.removeEntity(agg), true);
+    await everyone('000', 'removing assembly keeps A in its storey');
+    assert.equal(state().undo(room.modelId), true);
+    await everyone('000', 'undoing assembly removal keeps A in its storey');
+    assert.equal(state().redo(room.modelId), true);
+    await everyone('000', 'redoing assembly removal keeps A in its storey');
+
+    assert.equal(script.removeEntity({ modelId: room.modelId, expressId: nestId }), true);
+    await everyone('000', 'removing nesting keeps B in its storey');
+  });
+
+  it('read hydrated room containment records through getEntitiesByType and respect view edits', async () => {
+    const room = await joinRoom(STEP, {
+      beforeJoin: (doc) => collab.createEntity(doc, RECORD, {
+        ifcClass: 'IfcRelContainedInSpatialStructure',
+        attributes: {
+          'bsi::ifc::class': { code: 'IfcRelContainedInSpatialStructure' },
+          'bsi::ifc::prop::RelatedElements': Object.values(WALLS).map((guid) => ({ 'ifc-lite::entityPath': roomPath(guid) })),
+          'bsi::ifc::prop::RelatingStructure': { 'ifc-lite::entityPath': roomPath(STOREYS['Level 0']) },
+        },
+      }),
+    });
+    const present = room.person(), script = createStoreAdapter(useViewerStore);
+    const everyone = async (expected: string, when: string) => {
+      assert.equal(storeys(await present.now()), expected, `${when}: already in the room`);
+      assert.equal(storeys(await room.late()), expected, `${when}: late joiner`);
+      assert.equal(olderViewer(room.doc), expected, `${when}: older viewer`);
+    };
+    const modelStore = state().models.get(room.modelId)!.ifcDataStore!;
+    const relId = entityForPath(modelStore, RECORD)!;
+    const wallA = entityForPath(modelStore, roomPath(WALLS.A))!;
+    const wallB = entityForPath(modelStore, roomPath(WALLS.B))!;
+    const wallC = entityForPath(modelStore, roomPath(WALLS.C))!;
+    const assemGuid = '1assem000000000000000';
+    const assembly = script.addEntity(room.modelId, {
+      type: 'IfcElementAssembly',
+      attributes: [assemGuid, null, 'Assembly', null, null, null, null, null, null, '.USERDEFINED.'],
+    });
+    const agg = script.addEntity(room.modelId, {
+      type: 'IfcRelAggregates',
+      attributes: ['1relassem0000000000000', null, null, null, `#${assembly.expressId}`, [`#${wallA}`]],
+    });
+    await everyone('000', 'hydrated containment record keeps A in its storey');
+    assert.equal(script.removeEntity(agg), true);
+    await everyone('000', 'removing assembly still keeps A in its storey');
+
+    // Editing the hydrated containment record to drop A removes A's containment in the view;
+    // adding an assembly afterwards moves the now-unplaced A under the assembly.
+    script.setPositionalAttribute({ modelId: room.modelId, expressId: relId }, 4, [`#${wallB}`, `#${wallC}`]);
+    await everyone('-00', 'editing hydrated containment record unplaces A');
+    script.addEntity(room.modelId, {
+      type: 'IfcRelAggregates',
+      attributes: ['2relassem0000000000000', null, null, null, `#${assembly.expressId}`, [`#${wallA}`]],
+    });
+    const assemChildren = collab.entityToJSON(collab.getEntity(room.doc, roomPath(assemGuid))!).children ?? {};
+    assert.ok(Object.values(assemChildren).includes(roomPath(WALLS.A)), 'unplaced A moves under the assembly once containment was edited away');
+  });
+
+  it('place an element on a new user move even when a peer already removed its old edge', async () => {
+    const { room, everyone } = await sharedRoom();
+    const lowerPath = roomPath(STOREYS['Level 0']), wallC = roomPath(WALLS.C);
+    const held = Object.entries(collab.entityToJSON(collab.getEntity(room.doc, lowerPath)!).children ?? {})
+      .find(([, child]) => child === wallC);
+    assert.ok(held, 'C starts under Level 0');
+    room.doc.transact(() => {
+      collab.setChild(room.doc, lowerPath, held[0], lowerPath);
+      collab.removeChild(room.doc, lowerPath, held[0]);
+    });
+    await everyone('00-', 'peer unplaced C');
+
+    recordModellingCommit(useViewerStore, room.modelId,
+      (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.C], LOWER, UPPER));
+    await everyone('001', 'new move places C on Level 1');
+  });
+
+  it('mirror leftover view placement when rollback after a failed undo tree move is only partial', async () => {
+    const { room, everyone } = await sharedRoom();
+    recordModellingCommit(useViewerStore, room.modelId,
+      (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], LOWER, UPPER));
+    await everyone('100', 'A moved to Level 1');
+
+    const tree = liveCollabAttempt()?.apis?.tree;
+    assert.ok(tree, 'room tree API is available');
+    const view = state().mutationViews.get(room.modelId)!;
+    const { setChild } = tree, restoreNewEntity = view.restoreNewEntity.bind(view);
+    let edgeFails = 0, restoreFails = 0;
+    tree.setChild = (...args) => {
+      if (edgeFails === 0) { edgeFails += 1; throw new Error('tree refused once'); }
+      return setChild(...args);
+    };
+    view.restoreNewEntity = (entity) => {
+      if (restoreFails === 0) { restoreFails += 1; throw new Error('cannot restore new relation'); }
+      return restoreNewEntity(entity);
+    };
+    try {
+      state().undo(room.modelId);
+    } finally {
+      tree.setChild = setChild;
+      view.restoreNewEntity = restoreNewEntity;
+    }
+    assert.equal(edgeFails, 1);
+    assert.equal(restoreFails, 1);
+    assert.equal(view.getNewEntities().length, 0, 'the new relation stayed deleted in the view');
+    await everyone('-00', 'room reconciles with the unplaced A left in the view');
+  });
+
   it('are not looked for when an element is added, which has no place to leave', async () => {
     const { room, everyone, script } = await sharedRoom(), entities = room.doc.getMap('entities');
     const each = entities.forEach.bind(entities);

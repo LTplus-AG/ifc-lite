@@ -87,8 +87,8 @@ export function mirrorTreeMoves(
   const due = moves.filter(({ child, from, to }) => {
     const held = holders.get(child) ?? [];
     if (held.length > 0) return (!replay && to !== null) || held.every(({ holder }) => holder === from);
-    // Without an edge it had no place, or one that is gone. Otherwise someone took it from there.
-    return to !== null && (from === null || !entities.get(from));
+    // Without an edge it had no place, or one that is gone. On replay, otherwise someone took it from there; a new move still places it.
+    return to !== null && (!replay || from === null || !entities.get(from));
   });
   // What went elsewhere while its parent was gone stays there, unless this step is what brings it back.
   const back = new Map(due.map(({ child, to }) => [child, to])), parents = new Set(restored.map(({ holder }) => holder));

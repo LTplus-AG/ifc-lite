@@ -8736,6 +8736,14 @@ acceptance source for end-to-end timing.
 
 **Lesson.** A traced profile inflates small, call-heavy JavaScript the most. The profiler more than doubled this path (63 vs 29.6 ms). Size every candidate from untraced spans, or from an untraced micro-benchmark of the real code, before ranking it. The same correction cut the expectation for the chunk-decode-on-workers step (#9925) from 150-200 ms traced to an untraced estimate of about 75-110 ms on Holter's reopens.
 
+## SDK queries: counts, pages and filters
+
+`bim.query()` walked every record of the file for a count or a page of rows, and a filter for one property set decoded all sets of every element. Classes that cannot be objects are now skipped, rows are built only for the asked page, and the name of a set is read before its members.
+
+**Lesson:** make the shared step cheap before adding a second way around it. A separate count and a separate storey lookup on the backend were faster still, by a few milliseconds, and gave other answers for a wrapped backend, for a record number declared twice and after a direct change of a table. Making the shared lookup of related elements read one direction only gave most of the gain without them.
+
+**Keep:** a host may replace `getProperties` and `getQuantities` on a store, so the reader by name is only used while both are the parser's own. After a class change the full walk stays, because it decides place and number of rows.
+
 ## Parser store publish gate after the geometry tail (#9830, closed)
 
 **Rejected: holding the parser worker's store publications until the geometry

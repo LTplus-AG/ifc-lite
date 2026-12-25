@@ -131,18 +131,29 @@ export interface IfcDataStore extends IfcStoreBase {
     sourceGeoreferencing?: GeoreferenceInfo | null;
 }
 
+/** The `getProperties` and `getQuantities` functions made here, with the map that decides what each one reads. */
+const parserReaders = new WeakMap<object, Map<number, number[]> | undefined>();
+
+/** Whether `reader` was made here for a store with this map: not a host's replacement, nor the reader of another store. */
+export function isParserReaderOf(reader: unknown, map: Map<number, number[]> | undefined): boolean {
+    return typeof reader === 'function' && parserReaders.has(reader) && parserReaders.get(reader) === map;
+}
+
 /** Attach main-thread on-demand property/quantity readers to a store built by `buildColumnarStore`. */
 export function attachOnDemandReadAccessors(store: IfcDataStore): IfcDataStore {
     // Same contract as before the split: the maps captured here decide, reads go through `this`.
     const { onDemandPropertyMap, onDemandQuantityMap } = store;
-    store.getProperties = function getProperties(this: IfcDataStore, expressId) {
+    const getProperties = function getProperties(this: IfcDataStore, expressId: number) {
         if (onDemandPropertyMap && onDemandPropertyMap.size > 0) return extractPropertiesOnDemand(this, expressId) as PropertySet[];
         return this.properties.getForEntity(expressId);
     };
-    store.getQuantities = function getQuantities(this: IfcDataStore, expressId) {
+    const getQuantities = function getQuantities(this: IfcDataStore, expressId: number) {
         if (onDemandQuantityMap && onDemandQuantityMap.size > 0) return extractQuantitiesOnDemand(this, expressId) as QuantitySet[];
         return this.quantities.getForEntity(expressId);
     };
+    parserReaders.set(getProperties, onDemandPropertyMap).set(getQuantities, onDemandQuantityMap);
+    store.getProperties = getProperties;
+    store.getQuantities = getQuantities;
     return store;
 }
 

@@ -198,7 +198,7 @@ export async function computeNativeDeviation(
   clipRange: number,
   onComputed?: (stage: { result: DeviationResult; revision: number; durationMs: number; stamp: AnalysisStamp }) => void,
 ): Promise<{ result: DeviationResult; read: DeviationRead; revision: number; durationMs: number; stamp: AnalysisStamp; placement: DeviationPlacement }> {
-  await awaitStoredSceneRead();
+  if (storedSceneRead()) await awaitStoredSceneRead();
   const initialState = useViewerStore.getState();
   const stamp = captureAnalysisStamp(true);
   for (const model of initialState.models.values()) {

@@ -38,3 +38,44 @@ test('lists a vector\'s components without a conjunction, never ambiguous with a
     assert.equal(formatLocaleValueList(locale, items), `${items[0]}; 0; -1`, locale);
   }
 });
+
+test('constructs one number formatter per locale and options, not one per number', (t) => {
+  const Original = Intl.NumberFormat;
+  let constructed = 0;
+  Intl.NumberFormat = new Proxy(Original, {
+    construct(target, args) { constructed += 1; return Reflect.construct(target, args); },
+  });
+  t.after(() => { Intl.NumberFormat = Original; });
+  // Fresh literals each time, as callers write them; 7 digits is used nowhere else.
+  for (let i = 0; i < 500; i += 1) formatLocaleNumber('de', i + 0.5, { minimumFractionDigits: 7 });
+  assert.equal(constructed, 1);
+});
+
+test('a stored formatter is only used for the same locale and all the same options', () => {
+  const locales = ['en', 'de', 'fr', 'de-CH', 'ar-EG', 'replaceable'];
+  const options: Array<Intl.NumberFormatOptions | undefined> = [
+    undefined, {}, { maximumFractionDigits: 0 }, { maximumFractionDigits: 1 }, { minimumFractionDigits: 1 },
+    { maximumFractionDigits: undefined }, { maximumSignificantDigits: 3 }, { useGrouping: false }, { useGrouping: true },
+    { style: 'percent' }, { style: 'percent', maximumFractionDigits: 2 }, { maximumFractionDigits: 2, style: 'percent' },
+    { style: 'unit', unit: 'meter' }, { style: 'unit', unit: 'millimeter' }, { style: 'currency', currency: 'EUR' },
+    { style: 'currency', currency: 'CHF' }, { notation: 'compact' },
+  ];
+  // Two rounds and more combinations than are kept, so hits, misses and evictions all occur.
+  for (let round = 0; round < 2; round += 1) {
+    for (const locale of locales) {
+      for (const option of options) {
+        for (const value of [0, -0, 1234567.891, -0.00042, Number.NaN, Number.POSITIVE_INFINITY]) {
+          const expected = new Intl.NumberFormat(locale === 'replaceable' ? 'en' : locale, option).format(value);
+          assert.equal(formatLocaleNumber(locale, value, option), expected, `${locale} ${JSON.stringify(option)} ${value}`);
+        }
+      }
+    }
+  }
+});
+
+test('invalid number options fail on every call, not only the first', () => {
+  for (let i = 0; i < 2; i += 1) {
+    assert.throws(() => formatLocaleNumber('en', 1, { maximumFractionDigits: 101 }), RangeError);
+    assert.throws(() => formatLocaleNumber('en', 1, { style: 'currency' }), TypeError);
+  }
+});

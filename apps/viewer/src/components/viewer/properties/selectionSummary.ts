@@ -18,6 +18,9 @@ import { effectiveElementData } from './effectiveElementData';
  */
 const SUMMARY_VALUE_LIMIT = 500;
 
+/** Element rows listed, and so named, before the rest collapse into "N more elements". */
+const ELEMENT_LIST_LIMIT = 50;
+
 /** One selected model as the summary reads it. */
 interface SummarySource {
   store: IfcDataStore | null;
@@ -35,6 +38,7 @@ interface SelectionSummary {
   compared: number;
   byClass: Array<{ label: string; count: number }>;
   byModel: Array<{ modelId: string; label: string; count: number }>;
+  /** The listed elements only: the first {@link ELEMENT_LIST_LIMIT} of the selection. */
   elements: SummaryElement[];
   attributes: SummaryRow[];
   properties: SummaryGroup[];
@@ -42,18 +46,41 @@ interface SelectionSummary {
   quantityUnavailable: Array<{ modelId: string; expressId: number; reason: string }>;
 }
 
-/** Rows present on every compared element, keyed `group\u0000name`, in first-seen order. */
-function sharedRows(perElement: Array<Map<string, string>>): Map<string, SummaryRow> {
-  const out = new Map<string, SummaryRow>();
-  const [first, ...rest] = perElement;
-  if (!first) return out;
-  for (const key of first.keys()) {
-    if (!rest.every((values) => values.has(key))) continue;
-    const distinct = new Set(perElement.map((values) => values.get(key)));
-    const name = key.slice(key.indexOf('\u0000') + 1);
-    out.set(key, { name, value: distinct.size === 1 ? first.get(key) ?? null : null, distinct: distinct.size });
+/** One element's values, keyed `group\u0000name`. Formatted on demand: most are not shared, so never shown. */
+type ElementValues = Map<string, () => string>;
+
+/**
+ * The rows every element added so far carries, in first-seen order. Values are
+ * formatted at the end and for these rows only; `empty` tells the caller that
+ * further elements cannot bring a row back, so their values need no reading.
+ */
+class SharedRows {
+  private shared: Map<string, Array<() => string>> | null = null;
+
+  get empty(): boolean { return this.shared?.size === 0; }
+
+  add(values: ElementValues): void {
+    if (!this.shared) {
+      this.shared = new Map([...values].map(([key, value]) => [key, [value]]));
+      return;
+    }
+    for (const [key, seen] of this.shared) {
+      const value = values.get(key);
+      if (value) seen.push(value);
+      else this.shared.delete(key);
+    }
   }
-  return out;
+
+  rows(): Map<string, SummaryRow> {
+    const out = new Map<string, SummaryRow>();
+    for (const [key, values] of this.shared ?? []) {
+      const distinct = new Set(values.map((value) => value()));
+      const [common] = distinct;
+      const name = key.slice(key.indexOf('\u0000') + 1);
+      out.set(key, { name, value: distinct.size === 1 && common !== undefined ? common : null, distinct: distinct.size });
+    }
+    return out;
+  }
 }
 
 function grouped(rows: Map<string, SummaryRow>): SummaryGroup[] {
@@ -102,59 +129,68 @@ export function summarizeSelection(
     return units.get(modelId)!;
   };
 
-  const elements: Array<SummaryElement & { modelLabel: string }> = refs.map((ref) => {
+  const elements = refs.map((ref) => {
     const source = sourceFor(ref.modelId);
     const className = effectiveSelectedClass(source?.store, source?.view, ref.expressId) ?? 'Unknown';
-    const name = queryFor(ref.modelId, source?.store ?? null)?.entity(ref.expressId).name;
-    return { ref, className, name: name || `${className} #${ref.expressId}`, modelLabel: source?.modelName ?? ref.modelId };
+    return { ref, className, modelLabel: source?.modelName ?? ref.modelId };
+  });
+  // A name can cost a read of the element's source record, so only listed elements get one.
+  const listed = elements.slice(0, ELEMENT_LIST_LIMIT).map(({ ref, className }): SummaryElement => {
+    const name = queryFor(ref.modelId, sourceFor(ref.modelId)?.store ?? null)?.entity(ref.expressId).name;
+    return { ref, name: name || `${className} #${ref.expressId}`, className };
   });
 
-  const attributeValues: Array<Map<string, string>> = [];
-  const propertyValues: Array<Map<string, string>> = [];
-  const quantityValues: Array<Map<string, string>> = [];
+  const sharedAttributes = new SharedRows();
+  const sharedProperties = new SharedRows();
+  const sharedQuantities = new SharedRows();
   const quantityUnavailable: Array<{ modelId: string; expressId: number; reason: string }> = [];
-  for (const { ref } of elements.slice(0, SUMMARY_VALUE_LIMIT)) {
+  const compared = elements.slice(0, SUMMARY_VALUE_LIMIT);
+  for (const { ref } of compared) {
     const source = sourceFor(ref.modelId);
     const store = source?.store ?? null;
-    const unitContext = unitsFor(ref.modelId, store, source?.view);
-    const projectUnits = unitContext.value;
-    const data = effectiveElementData(ref.expressId, queryFor(ref.modelId, store), source?.view);
+    // Asked for by a value being formatted: reading a model's units walks its source.
+    const unitContext = () => unitsFor(ref.modelId, store, source?.view);
+    const data = effectiveElementData(ref.expressId, queryFor(ref.modelId, store), source?.view, {
+      psets: !sharedProperties.empty,
+      // A session view can refuse a quantity read, and every refusal is reported below; a plain source read cannot.
+      qsets: !sharedQuantities.empty || source?.view !== undefined,
+    });
     if (data.quantityStatus === 'unavailable') quantityUnavailable.push({ modelId: ref.modelId, expressId: ref.expressId, reason: data.quantityReason ?? 'Unknown occurrence coverage' });
 
-    const attributes = new Map<string, string>();
-    for (const [name, value] of data.attributes) attributes.set(`\u0000${name}`, String(value));
-    attributeValues.push(attributes);
+    const attributes: ElementValues = new Map();
+    for (const [name, value] of data.attributes) attributes.set(`\u0000${name}`, () => String(value));
+    sharedAttributes.add(attributes);
 
-    const properties = new Map<string, string>();
+    const properties: ElementValues = new Map();
     for (const pset of data.psets) {
       for (const prop of pset.properties) {
-        properties.set(`${pset.name}\u0000${prop.name}`, propertyDisplayValue(prop, projectUnits, unitDisplayOverrides, unitContext.available, locale).full);
+        properties.set(`${pset.name}\u0000${prop.name}`, () => propertyDisplayValue(prop, unitContext().value, unitDisplayOverrides, unitContext().available, locale).full);
       }
     }
-    propertyValues.push(properties);
+    sharedProperties.add(properties);
 
-    const quantities = new Map<string, string>();
+    const quantities: ElementValues = new Map();
     for (const qset of data.qsets) {
       for (const q of qset.quantities) {
-        quantities.set(`${qset.name}\u0000${q.name}`, quantityDisplayValue(q, projectUnits, unitDisplayOverrides, locale, unitContext.available));
+        quantities.set(`${qset.name}\u0000${q.name}`, () => quantityDisplayValue(q, unitContext().value, unitDisplayOverrides, locale, unitContext().available));
       }
     }
-    quantityValues.push(quantities);
+    sharedQuantities.add(quantities);
   }
 
   const byModel = countBy(elements, (e) => e.ref.modelId);
   return {
     total: refs.length,
-    compared: attributeValues.length,
+    compared: compared.length,
     byClass: [...countBy(elements, (e) => e.className)]
       .map(([label, count]) => ({ label, count }))
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
     byModel: [...byModel].map(([modelId, count]) => ({
       modelId, count, label: elements.find((e) => e.ref.modelId === modelId)?.modelLabel ?? modelId,
     })),
-    elements: elements.map(({ ref, name, className }) => ({ ref, name, className })),
-    attributes: [...sharedRows(attributeValues).values()],
-    properties: grouped(sharedRows(propertyValues)),
-    quantities: grouped(sharedRows(quantityValues)), quantityUnavailable,
+    elements: listed,
+    attributes: [...sharedAttributes.rows().values()],
+    properties: grouped(sharedProperties.rows()),
+    quantities: grouped(sharedQuantities.rows()), quantityUnavailable,
   };
 }

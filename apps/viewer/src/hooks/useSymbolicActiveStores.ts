@@ -11,6 +11,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { InstancePointMap } from '@ifc-lite/renderer/core';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
+import { overlayAlignmentMap, overlaySourceCoordinateInfo } from '@/lib/model-placement/render-point-transform';
 import { ZERO_ROTATION, type ModelRotation } from '@/lib/model-placement/rotation';
 import type { Translation } from '@/lib/model-placement/translation';
 import { useViewerStore } from '@/store';
@@ -59,9 +60,8 @@ export function useSymbolicActiveStores(visibleOnly = false): SymbolicActiveStor
     if (models.size > 0) {
       for (const [modelId, model] of models) {
         if (!model.ifcDataStore || (visibleOnly && !model.visible) || loadHold.isHeld(modelId)) continue;
-        const sourceBounds = model.instanceAlignment
-          ? (model.instanceAlignment.sourceCoordinateInfo ?? model.preAlignment?.coordinateInfo)?.shiftedBounds
-          : undefined;
+        const alignmentMap = overlayAlignmentMap(model);
+        const sourceBounds = alignmentMap ? overlaySourceCoordinateInfo(model)?.shiftedBounds : undefined;
         const modelFallbackY = sourceBounds && Number.isFinite(sourceBounds.min.y) && Number.isFinite(sourceBounds.max.y)
           ? (sourceBounds.min.y + sourceBounds.max.y) * 0.5
           : undefined;
@@ -71,7 +71,7 @@ export function useSymbolicActiveStores(visibleOnly = false): SymbolicActiveStor
           modelId,
           idOffset: model.idOffset ?? 0,
           mutationView: mutationViews.get(modelId),
-          alignmentMap: model.instanceAlignment?.frame.map,
+          alignmentMap,
           ...(modelFallbackY !== undefined ? { fallbackY: modelFallbackY } : {}),
           rotation: placementFor(placement, modelId).rotation,
           translation: displayedTranslation(placement, modelId),

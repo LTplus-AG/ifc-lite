@@ -10,7 +10,7 @@ import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
-import { buildRenderPointTransform, type RenderPointTransform } from '@/lib/model-placement/render-point-transform';
+import { buildRenderPointTransform, overlayAlignmentMap, type RenderPointTransform } from '@/lib/model-placement/render-point-transform';
 
 /**
  * The model the symbolic stream was parsed from (`store`): its id, for the global ids the
@@ -28,7 +28,7 @@ function gridOwner(
         modelId,
         visible: model.visible !== false,
         transform: buildRenderPointTransform({
-          alignmentMap: model.instanceAlignment?.frame.map,
+          alignmentMap: overlayAlignmentMap(model),
           rotation: placementFor(modelPlacement, modelId).rotation,
           translation: displayedTranslation(modelPlacement, modelId),
         }),

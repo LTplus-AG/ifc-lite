@@ -17,6 +17,7 @@ import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { IfcCreator } from '@ifc-lite/create';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { emptyInstanceExtent } from '@ifc-lite/renderer/core';
@@ -29,10 +30,12 @@ import { overlayRtcContextFor } from '@/lib/overlay-parse/rtc-context.js';
 import { drawingWithGrid } from '@/lib/drawing/drawing-with-grid.js';
 import type { SymbolicDrawingLine } from '@/lib/overlay-parse/symbolic-drawing-lines.js';
 import { InstanceAlignmentPass } from '@/lib/geo/instance-alignment.js';
+import { alignedMove } from '@/lib/model-placement/displayed-move.js';
 import { toRenderTranslation, type Translation } from '@/lib/model-placement/translation.js';
 import type { ModelRotation } from '@/lib/model-placement/rotation.js';
 import { type RendererLineVertices } from '@/lib/renderer/line-overlay-rte.js';
 import { alignGeometryToReference, extractModelSpatialPlacement } from './ingest/federationAlign.js';
+import { realignFederationModels } from './ingest/federationRealign.js';
 import { convergeFederationRtcFrame } from './ingest/federationRtcRebase.js';
 import { elevationRebaseFor } from './symbolic-parse-cache-frame.js';
 import {
@@ -883,7 +886,8 @@ describe('aligned, turned and moved symbolic overlays and alignment lines (#1509
 
     // 2. Run convergeFederationRtcFrame: preAlignment moves onto the 2.68M anchor for mesh restore,
     // while overlay parsing MUST keep the model's small native frame (10, 20, 5) to avoid f32 quantization,
-    // and instanceAlignment.frame.map still maps native (0, 0, 0) -> (70, 12, -20).
+    // `instanceAlignment.frame.map` keeps accepting preAlignment coords (for standsAt/displayed-move),
+    // and overlays map native (0, 0, 0) -> (70, 12, -20).
     convergeFederationRtcFrame();
 
     const updated = useViewerStore.getState().models.get('added')!;
@@ -892,10 +896,37 @@ describe('aligned, turned and moved symbolic overlays and alignment lines (#1509
     assert.equal(rtcAfter.mode, 'explicit');
     assert.deepEqual(rtcAfter.frame, { x: 10, y: 20, z: 5, needsShift: true }, 'overlay parser must stay in native frame, never foreign 2.68M anchor');
     assert.deepEqual(elevationRebaseFor(addedStore), { primitive: 3, storeyTable: 8 });
-    assertPointClose(updated.instanceAlignment!.frame.map(0, 0, 0)!, [70, 12, -20], 'native parse point still maps to exact live aligned coord');
+    assertPointClose(
+      updated.instanceAlignment!.frame.map(-2_682_990, -395, 1_247_980)!,
+      [70, 12, -20],
+      'instanceAlignment.frame.map stays in preAlignment frame for standsAt/displayed-move',
+    );
+    const nativeGrid: SymbolicDrawingLine[] = [{
+      line: { start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
+      category: 'silhouette',
+      visibility: 'visible',
+      entityId: 30,
+      ifcType: 'IfcGridAxis',
+      modelIndex: 1,
+      depth: 0,
+      worldY: 0,
+      gridTag: 'A',
+    }];
+    const addedDrawing = drawingWithGrid(makeEmptyDrawing(), nativeGrid, {
+      axis: 'y',
+      position: 12,
+      flipped: false,
+      custom: false,
+      elevation: { min: 0, max: 20 },
+      hiddenIds: new Set(),
+      store: addedStore,
+    });
+    assertPoint2DClose([addedDrawing.gridSymbols![0].line.start.x, addedDrawing.gridSymbols![0].line.start.y], [70, -20], 'overlay maps native start to aligned live coord');
+    assertPoint2DClose([addedDrawing.gridSymbols![0].line.end.x, addedDrawing.gridSymbols![0].line.end.y], [80, -20], 'overlay maps native end to aligned live coord');
 
     // 3. When live geometryResult ITSELF moves onto the 2.68M anchor (from 2_682_000, 1_247_000, 380 -> liveDelta = (1000, 20, -1000) Y-up),
-    // sourceCoordinateInfo still stays at native (10, 20, 5) and instanceAlignment.frame.map shifts ONLY its output by -liveDelta.
+    // native overlay frame still stays at (10, 20, 5), instanceAlignment.frame.map tracks both deltas,
+    // and overlays map native (0, 0, 0) -> (-930, -8, 980).
     const bothStore = { source: { contentKey: 'both-rtc-15099', byteLength: 8 } } as unknown as IfcDataStore;
     const bothPreInfo = makeCoordinateInfo({ x: 0, y: 0, z: 0 }, { x: 10, y: 20, z: 5 });
     const bothLiveInfo: CoordinateInfo = {
@@ -941,7 +972,266 @@ describe('aligned, turned and moved symbolic overlays and alignment lines (#1509
     const bothRtc = overlayRtcContextFor(bothStore);
     assert.equal(bothRtc.mode, 'explicit');
     assert.deepEqual(bothRtc.frame, { x: 10, y: 20, z: 5, needsShift: true });
-    // Live mesh shifted by -liveDelta = (-1000, -20, +1000) -> (-930, -8, 980); input remains native (0, 0, 0).
-    assertPointClose(updatedBoth.instanceAlignment!.frame.map(0, 0, 0)!, [-930, -8, 980], 'rebased instanceAlignment shifts live output only');
+    assertPointClose(
+      updatedBoth.instanceAlignment!.frame.map(-2_682_990, -395, 1_247_980)!,
+      [-930, -8, 980],
+      'rebased instanceAlignment tracks both preDelta and liveDelta',
+    );
+    const bothDrawing = drawingWithGrid(makeEmptyDrawing(), nativeGrid, {
+      axis: 'y',
+      position: -8,
+      flipped: false,
+      custom: false,
+      elevation: { min: -20, max: 20 },
+      hiddenIds: new Set(),
+      store: bothStore,
+    });
+    assertPoint2DClose([bothDrawing.gridSymbols![0].line.start.x, bothDrawing.gridSymbols![0].line.start.y], [-930, 980], 'overlay maps native start to rebased live coord');
+    assertPoint2DClose([bothDrawing.gridSymbols![0].line.end.x, bothDrawing.gridSymbols![0].line.end.y], [-920, 980], 'overlay maps native end to rebased live coord');
+  });
+
+  it('preserves native overlay frame and exact coordinates across second and repeated realignments after distant RTC convergence (#15185 P1)', async () => {
+    const buildGeorefStore = async (
+      name: string,
+      east: number,
+      north: number,
+      height: number,
+      cosA: number,
+      sinA: number,
+    ): Promise<IfcDataStore> => {
+      const creator = new IfcCreator({ Name: name });
+      const storey = creator.addIfcBuildingStorey({ Name: 'Level 1', Elevation: 0 });
+      creator.addIfcWall(storey, { Start: [0, 0, 0], End: [6, 0, 0], Height: 3, Thickness: 0.2 });
+      const bytes = patchMapConversion(String(creator.toIfc().content), east, north, height, cosA, sinA);
+      return new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer);
+    };
+
+    const [storeA, storeB, storeC] = await Promise.all([
+      // Anchor A: survey-coordinate LV95 model whose IFC coordinates are already at (2_683_000, 1_248_000, 400).
+      buildGeorefStore('anchor-a', 0, 0, 0, 1, 0),
+      // Model B: small local-coordinate building placed at (2_683_070, 1_248_020, 412), turned 37 deg.
+      buildGeorefStore('local-b', 2_683_070, 1_248_020, 412, 0.8, 0.6),
+      // Anchor C: second local-coordinate building placed at (2_683_150, 1_248_060, 405), turned 90 deg.
+      buildGeorefStore('anchor-c', 2_683_150, 1_248_060, 405, 0, 1),
+    ]);
+    // Register overlay owner types on storeB so real hooks dispatch to the overlay worker.
+    storeB.entityIndex.byType.set('IFCGRIDAXIS', [30]);
+    storeB.entityIndex.byType.set('IFCALIGNMENT', [50]);
+
+    // Anchor A stands on a distant 2.68M LV95 RTC anchor (f32 ULP = 0.25 m).
+    // Model B and Anchor C are local-coordinate buildings with small native RTC offsets.
+    const infoA = makeCoordinateInfo({ x: 0, y: 0, z: 0 }, { x: 2_683_000, y: 1_248_000, z: 400 });
+    const infoC = makeCoordinateInfo({ x: 0, y: 0, z: 0 }, { x: 5, y: 5, z: 0 });
+    const nativeInfoB = makeCoordinateInfo({ x: 0, y: 0, z: 0 }, { x: 10, y: 20, z: 5 });
+
+    const geomA = makeProbeGeometry(1, [0, 0, 0], infoA);
+    const geomC = makeProbeGeometry(3, [0, 0, 0], infoC);
+    // Probe mesh on B whose first two vertices match a fine 0.05 m segment (0,0,-4) -> (0.05,0,-4)
+    // that would collapse to 0 m if quantized against a 2.68M anchor.
+    const geomB: GeometryResult = {
+      meshes: [{
+        expressId: 202,
+        positions: Float32Array.from([0, 0, -4, 0.05, 0, -4, 0, 1, -4]),
+        normals: Float32Array.from([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+        indices: Uint32Array.from([0, 1, 2]),
+        color: [0.8, 0.8, 0.8, 1],
+      }],
+      totalTriangles: 1,
+      totalVertices: 3,
+      coordinateInfo: structuredClone(nativeInfoB),
+    };
+    const preSnapshotB: PreAlignmentSnapshot = {
+      positions: geomB.meshes.map((m) => new Float32Array(m.positions)),
+      origins: geomB.meshes.map((m) => (m.origin ? [...m.origin] as [number, number, number] : undefined)),
+      normals: geomB.meshes.map((m) => new Float32Array(m.normals)),
+      geometryAabbs: geomB.meshes.map(() => undefined),
+      instancedGeometryAabbs: undefined,
+      coordinateInfo: structuredClone(nativeInfoB),
+    };
+
+    // Step 1: First alignment (B aligned to A at 2.68M RTC) + RTC convergence.
+    const refA = extractModelSpatialPlacement(storeA, geomA.coordinateInfo)!;
+    const srcB = extractModelSpatialPlacement(storeB, geomB.coordinateInfo)!;
+    const firstPass = new InstanceAlignmentPass(() => emptyInstanceExtent());
+    assert.equal(await alignGeometryToReference(geomB, srcB, refA, { instances: firstPass }), 'same-crs');
+
+    const fineFlat = createEmptyFlatSymbolic();
+    fineFlat.typeNames = ['IfcGridAxis'];
+    fineFlat.polyPoints = Float32Array.from([0, -4, 0.05, -4]);
+    fineFlat.polyStart = Uint32Array.from([0, 2]);
+    fineFlat.polyOwner = Uint32Array.from([30]);
+    fineFlat.polyWorldY = Float32Array.from([0]);
+    fineFlat.polyFlags = Uint8Array.from([0]);
+    fineFlat.polyType = Uint16Array.from([0]);
+
+    const fineAlignVerts = Float32Array.from([0, 0, -4, 0.05, 0, -4]);
+    const prevFactory = __setOverlayWorkerFactoryForTest(() => {
+      const w = {
+        postMessage(req: { id: number; kind: string }) {
+          setTimeout(() => {
+            if (req.kind === 'alignment-lines') {
+              w.onmessage?.({ data: { id: req.id, ok: true, verts: fineAlignVerts } });
+            } else {
+              w.onmessage?.({ data: { id: req.id, ok: true, flat: fineFlat } });
+            }
+          }, 0);
+        },
+        terminate() {},
+        onmessage: null as ((event: { data: unknown }) => void) | null,
+      };
+      return w as unknown as Worker;
+    });
+    restoreWorker = () => { __setOverlayWorkerFactoryForTest(prevFactory); };
+
+    const makeModel = (
+      id: string,
+      store: IfcDataStore,
+      geom: GeometryResult,
+      loadedAt: number,
+      extra: Partial<FederatedModel> = {},
+    ): FederatedModel => ({
+      id,
+      name: `${id}.ifc`,
+      ifcDataStore: store,
+      geometryResult: geom,
+      visible: true,
+      collapsed: false,
+      schemaVersion: 'IFC4',
+      loadedAt,
+      fileSize: 16,
+      idOffset: loadedAt * 1000,
+      maxExpressId: loadedAt * 1000 + 500,
+      loadState: 'complete',
+      ...extra,
+    });
+
+    useViewerStore.setState({
+      models: new Map([
+        ['a', makeModel('a', storeA, geomA, 1, { federationAlignmentStatus: 'anchor' })],
+        ['b', makeModel('b', storeB, geomB, 2, {
+          federationAlignmentStatus: 'same-crs',
+          preAlignment: preSnapshotB,
+          instanceAlignment: firstPass.record('same-crs'),
+        })],
+        ['c', makeModel('c', storeC, geomC, 3, { federationAlignmentStatus: 'none' })],
+      ]),
+      ifcDataStore: storeA,
+      geometryResult: geomA,
+      loading: false,
+      geometryStreamingActive: false,
+      typeVisibility: { ...useViewerStore.getState().typeVisibility, ifcGrid: true, ifcAnnotations: true },
+    } as never);
+
+    // Run RTC convergence: B.preAlignment rebases onto 2.68M anchor.
+    convergeFederationRtcFrame();
+    assert.deepEqual(
+      useViewerStore.getState().models.get('b')!.preAlignment!.coordinateInfo.wasmRtcOffset,
+      { x: 2_683_000, y: 1_248_000, z: 400 },
+    );
+
+    let gridOut: RendererLineVertices = new Float32Array(0);
+    let alignOut: RendererLineVertices = new Float32Array(0);
+    function Probe(): null {
+      gridOut = useSymbolicAnnotations({ enabled: false, gridEnabled: true, fallbackY: 0 }).grid;
+      alignOut = useAlignmentLines3D();
+      return null;
+    }
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root!.render(<Probe />); });
+    await waitForSymbolicParse(storeB);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 25)); });
+
+    const meshVerticesOfB = (): [Vec3Tuple, Vec3Tuple] => {
+      const m = useViewerStore.getState().models.get('b')!.geometryResult!.meshes[0];
+      const ox = m.origin?.[0] ?? 0, oy = m.origin?.[1] ?? 0, oz = m.origin?.[2] ?? 0;
+      return [
+        [m.positions[0] + ox, m.positions[1] + oy, m.positions[2] + oz],
+        [m.positions[3] + ox, m.positions[4] + oy, m.positions[5] + oz],
+      ];
+    };
+    const fineGridLine: SymbolicDrawingLine[] = [{
+      line: { start: { x: 0, y: -4 }, end: { x: 0.05, y: -4 } },
+      category: 'silhouette',
+      visibility: 'visible',
+      entityId: 30,
+      ifcType: 'IfcGridAxis',
+      modelIndex: 1,
+      depth: 0,
+      worldY: 0,
+      gridTag: 'F',
+    }];
+    const assertOverlaysMatchMeshB = (stageLabel: string): [Vec3Tuple, Vec3Tuple] => {
+      const rtcNow = overlayRtcContextFor(storeB);
+      assert.equal(rtcNow.mode, 'explicit', `${stageLabel}: explicit native RTC frame`);
+      assert.deepEqual(rtcNow.frame, { x: 10, y: 20, z: 5, needsShift: true }, `${stageLabel}: must preserve native (10,20,5) frame, never 2.68M anchor`);
+      assert.deepEqual(elevationRebaseFor(storeB), { primitive: 0, storeyTable: 5 }, `${stageLabel}: native elevation rebase preserved`);
+
+      const [meshStart, meshEnd] = meshVerticesOfB();
+      const gridVerts = unpackLineVertices(gridOut);
+      assert.equal(gridVerts.length, 2, `${stageLabel}: 3D grid segment present`);
+      assertPointClose(gridVerts[0], meshStart, `${stageLabel}: 3D grid start matches mesh`);
+      assertPointClose(gridVerts[1], meshEnd, `${stageLabel}: 3D grid end matches mesh`);
+      const gridLen = Math.hypot(gridVerts[1][0] - gridVerts[0][0], gridVerts[1][2] - gridVerts[0][2]);
+      assert.ok(Math.abs(gridLen - 0.05) < 1e-4, `${stageLabel}: fine 0.05 m grid segment preserved (got ${gridLen})`);
+
+      const alignVerts = unpackLineVertices(alignOut);
+      assert.equal(alignVerts.length, 2, `${stageLabel}: 3D alignment segment present`);
+      assertPointClose(alignVerts[0], meshStart, `${stageLabel}: 3D alignment start matches mesh`);
+      assertPointClose(alignVerts[1], meshEnd, `${stageLabel}: 3D alignment end matches mesh`);
+
+      const plan = drawingWithGrid(makeEmptyDrawing(), fineGridLine, {
+        axis: 'y',
+        position: meshStart[1],
+        flipped: false,
+        custom: false,
+        elevation: { min: meshStart[1] - 5, max: meshStart[1] + 5 },
+        hiddenIds: new Set(),
+        store: storeB,
+      });
+      assert.equal(plan.gridSymbols?.length, 1, `${stageLabel}: 2D drawing grid present`);
+      assertPoint2DClose([plan.gridSymbols![0].line.start.x, plan.gridSymbols![0].line.start.y], [meshStart[0], meshStart[2]], `${stageLabel}: 2D drawing grid start`);
+      assertPoint2DClose([plan.gridSymbols![0].line.end.x, plan.gridSymbols![0].line.end.y], [meshEnd[0], meshEnd[2]], `${stageLabel}: 2D drawing grid end`);
+      return [meshStart, meshEnd];
+    };
+
+    const realignTo = async (anchorId: string): Promise<void> => {
+      await act(async () => {
+        const result = await realignFederationModels({
+          models: () => [...useViewerStore.getState().models.entries()],
+          anchorModelId: anchorId,
+          anchorModel: useViewerStore.getState().models.get(anchorId)!,
+          resolveGeoref: (_id, m) => (m.ifcDataStore ? extractModelSpatialPlacement(m.ifcDataStore as IfcDataStore, m.geometryResult?.coordinateInfo) : null),
+          commit: (patches) => {
+            for (const [id, patch] of patches) useViewerStore.getState().updateModel(id, patch);
+          },
+        });
+        assert.equal(result.stale, false, `realignment to ${anchorId} must commit`);
+      });
+    };
+
+    // Stage 1: Aligned to A after distant RTC convergence.
+    const stage1InA = assertOverlaysMatchMeshB('stage 1 (aligned to A after RTC converge)');
+
+    // Stage 2 (Greptile P1): Second realignment after RTC convergence (A -> C, turned 90 deg).
+    await realignTo('c');
+    const stage2InC = assertOverlaysMatchMeshB('stage 2 (second realignment A -> C after RTC converge)');
+    assert.ok(Math.hypot(stage2InC[0][0] - stage1InA[0][0], stage2InC[0][2] - stage1InA[0][2]) > 50, 'B actually moved to C frame');
+    // Verify displayed-move (`alignedMove`) still agrees with C's turned frame.
+    const movedDir = alignedMove(useViewerStore.getState(), 'b', [1, 0, 0]);
+    assertPointClose(movedDir, [0.6, 0, 0.8], 'stage 2: alignedMove in C frame matches B->C rotation');
+
+    // Stage 3: Third realignment making B itself the anchor (C -> B).
+    await realignTo('b');
+    assert.equal(useViewerStore.getState().models.get('b')!.federationAlignmentStatus, 'anchor');
+    assertOverlaysMatchMeshB('stage 3 (third realignment C -> B as anchor)');
+
+    // Stage 4: Fourth realignment returning B back to A (B -> A) — must recover exact Stage 1 coordinates.
+    await realignTo('a');
+    const stage4InA = assertOverlaysMatchMeshB('stage 4 (fourth realignment B -> A)');
+    assertPointClose(stage4InA[0], stage1InA[0], 'stage 4 returns to exact stage 1 start');
+    assertPointClose(stage4InA[1], stage1InA[1], 'stage 4 returns to exact stage 1 end');
   });
 });

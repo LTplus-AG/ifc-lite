@@ -19,7 +19,7 @@
  */
 
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
-import { buildRenderPointTransform, type RenderPointTransform } from '@/lib/model-placement/render-point-transform';
+import { buildRenderPointTransform, overlayAlignmentMap, type RenderPointTransform } from '@/lib/model-placement/render-point-transform';
 import type { InstancePointMap } from '@ifc-lite/renderer/core';
 import { useEffect, useMemo, useState } from 'react';
 import { useViewerStore } from '@/store';
@@ -111,7 +111,7 @@ function useActiveStores(): { id: string; store: IfcDataStore; alignmentMap?: In
   return useMemo(() => {
     const out: { id: string; store: IfcDataStore; alignmentMap?: InstancePointMap }[] = [];
     if (models.size > 0) {
-      for (const [id, m] of models) if (m.ifcDataStore) out.push({ id, store: m.ifcDataStore, alignmentMap: m.instanceAlignment?.frame.map });
+      for (const [id, m] of models) if (m.ifcDataStore) out.push({ id, store: m.ifcDataStore, alignmentMap: overlayAlignmentMap(m) });
     } else if (ifcDataStore) {
       out.push({ id: '', store: ifcDataStore });
     }

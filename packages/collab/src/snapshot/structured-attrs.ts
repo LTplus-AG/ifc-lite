@@ -134,6 +134,8 @@ export interface FlattenOptions {
    * otherwise only the id travels.
    */
   geometryRecordFor?: (geomId: string) => Omit<GeometryRefCarrier, 'geomId'> | undefined;
+  /** Keep `{ literal }` STEP-quoting markers (internal layer merges only; file snapshots flatten to plain text). */
+  preserveLiteralText?: boolean;
 }
 
 /** Exactly `{ literal: <text> }`, as `stepString` makes it. */
@@ -165,10 +167,12 @@ export function flattenStructuredBranches(
   options: FlattenOptions = {},
 ): Record<string, unknown> {
   const out: Record<string, unknown> = { ...json.attributes };
-  // Every IFCX writer comes through here. `{ literal }` tells a STEP writer to quote the text (#9876);
-  // IFCX readers take such a value only as plain text (#14568). The document keeps the marker.
-  for (const [key, value] of Object.entries(out)) {
-    if (key.startsWith(ATTR.PROP_PREFIX) && isLiteralText(value)) out[key] = value.literal;
+  // Every IFCX file writer comes through here. `{ literal }` tells a STEP writer to quote the text (#9876);
+  // IFCX file readers take such a value only as plain text (#14568). Internal layer merges keep the marker.
+  if (!options.preserveLiteralText) {
+    for (const [key, value] of Object.entries(out)) {
+      if (key.startsWith(ATTR.PROP_PREFIX) && isLiteralText(value)) out[key] = value.literal;
+    }
   }
 
   for (const [setName, props] of Object.entries(json.psets)) {

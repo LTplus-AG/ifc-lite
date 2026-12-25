@@ -57,7 +57,12 @@ export function snapshotToIfcx(doc: Y.Doc, options: SnapshotOptions = {}): IfcxF
 }
 
 /** `snapshotToIfcx` with the given part of the child history. */
-export function writeSnapshot(doc: Y.Doc, options: SnapshotOptions, history: ChildHistory): IfcxFile {
+export function writeSnapshot(
+  doc: Y.Doc,
+  options: SnapshotOptions,
+  history: ChildHistory,
+  preserveLiteralText = false,
+): IfcxFile {
   const fileMeta = readIfcxFileMeta(metaMap(doc), options.slot);
   const seededHeader = fileMeta.header;
   const seededImports = fileMeta.imports ?? [];
@@ -99,7 +104,7 @@ export function writeSnapshot(doc: Y.Doc, options: SnapshotOptions, history: Chi
     // disagreeing with what this writer just produced. Match the
     // reader's contract on the way out instead of losing the key on
     // the next round-trip.
-    const flattened = flattenStructuredBranches(json, { geometryRecordFor });
+    const flattened = flattenStructuredBranches(json, { geometryRecordFor, preserveLiteralText });
     const attributes: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(flattened)) {
       if (value !== null) attributes[key] = value;

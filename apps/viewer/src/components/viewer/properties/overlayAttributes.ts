@@ -4,6 +4,7 @@
 
 import type { MutablePropertyView, NewEntity } from '@ifc-lite/mutations';
 import { getAttributeNames, getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
+import { authoredText } from '@/utils/spatialHierarchy';
 
 type DisplayAttribute = { name: string; value: string | number | boolean };
 
@@ -48,11 +49,12 @@ export function attributesFromOverlayEntity(
   const out: Array<{ name: string; value: string }> = [];
   const len = Math.min(names.length, entity.attributes.length);
   for (let i = 0; i < len; i++) {
-    const value = entity.attributes[i];
+    const raw = entity.attributes[i];
+    const value = authoredText(raw);
     let display: string;
     if (value === null || value === undefined) continue;
     if (typeof value === 'string') {
-      if (value === '$' || value.length === 0) continue;
+      if (value.length === 0 || (raw === value && value === '$')) continue;
       display = value;
     } else if (typeof value === 'number') {
       display = String(value);

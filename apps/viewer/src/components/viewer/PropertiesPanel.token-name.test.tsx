@@ -1,0 +1,125 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #14568: a created element whose Name / Description / ObjectType / Tag looks
+ * like a STEP token (`#12`, `$`, `*`, `.A.`) stores those values as
+ * `{ literal }`. The Properties header, Attributes card and Raw STEP tab must
+ * display the authored text rather than falling back to the IFC class or
+ * rendering `[object Object]`.
+ */
+
+import '@/test/setup-dom.js';
+
+import { afterEach, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { stepString } from '@ifc-lite/data';
+import { addWallToStore, resolveSpatialAnchor } from '@ifc-lite/create';
+import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { cleanup, render } from '@/test/render.js';
+import { useViewerStore } from '@/store';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { PropertiesPanel } from './PropertiesPanel.js';
+import { RawStepCard } from './properties/RawStepCard.js';
+
+const IFC = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('wall.ifc','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0Project0000000000000a',$,'Project',$,$,$,$,(#10),#20);
+#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#11,$);
+#11=IFCAXIS2PLACEMENT3D(#12,$,$);
+#12=IFCCARTESIANPOINT((0.,0.,0.));
+#20=IFCUNITASSIGNMENT((#21));
+#21=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#40=IFCLOCALPLACEMENT($,#43);
+#43=IFCAXIS2PLACEMENT3D(#12,$,$);
+#41=IFCBUILDINGSTOREY('0Storey000000000000041',$,'Level 0',$,$,#40,$,$,.ELEMENT.,0.);
+#45=IFCRELAGGREGATES('0RelProject00000000045',$,$,$,#1,(#41));
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+async function parse(): Promise<IfcDataStore> {
+  const bytes = new TextEncoder().encode(IFC);
+  return new IfcParser().parseColumnar(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+}
+
+let initialState: ReturnType<typeof useViewerStore.getState>;
+
+before(() => {
+  initialState = useViewerStore.getState();
+});
+
+afterEach(() => {
+  cleanup();
+  useViewerStore.setState(initialState, true);
+});
+
+describe('PropertiesPanel & RawStepCard with { literal } created attributes (#14568)', () => {
+  it('shows the authored Name in the header, keeps Attributes, and quotes tokens in Raw STEP', async () => {
+    const store = await parse();
+    const view = new MutablePropertyView(store.properties, 'm');
+    const editor = new StoreEditor(store, view);
+
+    // Explicit { literal } payload so revert-oracle catches regressions even if create is reverted.
+    const explicit = editor.addEntity('IfcWall', [
+      '0WallExplicit000000001',
+      null,
+      stepString('#12'),
+      stepString('$'),
+      stepString('*'),
+      null,
+      null,
+      stepString('.A.'),
+      '.STANDARD.',
+    ]);
+
+    // Real builder path end-to-end.
+    const built = addWallToStore(editor, resolveSpatialAnchor(store, 41, view), {
+      start: [0, 0, 0], end: [3, 0, 0], height: 2.8, thickness: 0.2,
+      Name: '#12', Description: '$', ObjectType: '*', Tag: '.A.',
+    });
+
+    for (const expressId of [explicit.expressId, built.expressId]) {
+      useViewerStore.setState({
+        ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+        ifcDataStore: store,
+        mutationViews: new Map([['m', view]]),
+        mutationVersion: 1,
+        activeModelId: 'm',
+        selectedEntity: { modelId: 'm', expressId },
+        selectedEntityId: expressId,
+      });
+
+      const panel = render(
+        <TooltipProvider>
+          <PropertiesPanel />
+        </TooltipProvider>,
+      );
+      const heading = panel.querySelector('h2');
+      assert.equal(heading?.textContent?.trim(), '#12', 'header must show the authored Name, not IfcWall');
+      assert.ok(panel.textContent?.includes('.A.'), 'Tag attribute must appear in Properties');
+      assert.ok(!panel.textContent?.includes('[object Object]'), 'Properties must never show [object Object]');
+      cleanup();
+
+      const raw = render(
+        <TooltipProvider>
+          <RawStepCard modelId="m" entityId={expressId} entityType="IfcWall" dataStore={store} enableEditing />
+        </TooltipProvider>,
+      );
+      assert.ok(raw.textContent?.includes("'#12'"), 'Raw STEP must show quoted Name');
+      assert.ok(raw.textContent?.includes("'.A.'"), 'Raw STEP must show quoted Tag');
+      assert.ok(raw.textContent?.includes("'$'"), 'Raw STEP must show quoted Description');
+      assert.ok(raw.textContent?.includes("'*'"), 'Raw STEP must show quoted ObjectType');
+      assert.ok(!raw.textContent?.includes('[object Object]'), 'Raw STEP must never show [object Object]');
+      cleanup();
+    }
+  });
+});

@@ -30,16 +30,18 @@ import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effe
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { useLoadWindowHold } from '@/hooks/loadWindow';
+import { authoredText } from '@/utils/spatialHierarchy';
 
 /** `IfcRoot.Name` is positional slot 2 across IFC2X3, IFC4, and IFC4X3. */
 const IFC_ROOT_NAME_SLOT = 2;
 
 function formatStoreyNameValue(value: unknown): string {
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'number') return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.?0+$/, '');
-  if (typeof value === 'boolean') return value ? 'true' : 'false';
-  if (Array.isArray(value)) return value.map(formatStoreyNameValue).join(', ');
-  return String(value);
+  const unwrapped = authoredText(value);
+  if (unwrapped === null || unwrapped === undefined) return '';
+  if (typeof unwrapped === 'number') return Number.isInteger(unwrapped) ? String(unwrapped) : unwrapped.toFixed(2).replace(/\.?0+$/, '');
+  if (typeof unwrapped === 'boolean') return unwrapped ? 'true' : 'false';
+  if (Array.isArray(unwrapped)) return unwrapped.map(formatStoreyNameValue).join(', ');
+  return String(unwrapped);
 }
 
 /** Direct live `Name` lookup for a storey, without pulling chart/schema field readers into startup. */

@@ -50,7 +50,8 @@ export const IFC2X3_GEOREF_REFUSAL = 'Georeferencing creation and editing requir
 
 /**
  * True when `error` is {@link StepExporter}'s refusal of `georefMutations` it cannot write (an IFC2X3 export, a
- * partial position), which a caller may answer by exporting without the edits. Any other error is a real failure.
+ * partial position, a CRS edit beside a conversion onto an IfcGeographicCRS), which a caller may answer by exporting
+ * without the edits. Any other error is a real failure.
  */
 export function isGeorefRefusal(error: unknown): error is Error {
   return error instanceof Error && error.message.startsWith('Georeferencing ');

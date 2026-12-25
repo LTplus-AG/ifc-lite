@@ -17,6 +17,7 @@ use crate::step_text::quoted;
 
 use super::jsval::{js_to_number, json_to_js_string, to_step_real, JsVal};
 use super::pass::Pass;
+use super::refs::{record_refs, Slot};
 use super::units::normalize_map_unit_name;
 use super::values::Unwritable;
 use super::wire::GeorefMutations;
@@ -24,6 +25,8 @@ use super::wire::GeorefMutations;
 const WITHOUT_CONTEXT: &str = "Cannot create IfcMapConversion: no IfcGeometricRepresentationContext is available to reference as SourceCRS. The IfcProjectedCRS is unaffected.";
 const WITHOUT_CRS: &str = "Cannot create IfcMapConversion: no IfcProjectedCRS was requested and none exists in the file to reference as TargetCRS. Nothing was written.";
 const UNPLANNED_REFUSAL: &str = "Georeferencing was not exported:";
+const CRS_BESIDE_ANOTHER_TARGET: &str = "Cannot write the IfcProjectedCRS edit: the file's IfcMapConversion targets another coordinate reference system (such as an IfcGeographicCRS), which this export cannot edit or replace. Nothing was written.";
+const SEVERAL_CRS_WITHOUT_TARGET: &str = "Cannot write the IfcProjectedCRS edit: the file's IfcMapConversion references no coordinate reference system that exists, and the file has several IfcProjectedCRS, so it is not known which one is meant. Nothing was written.";
 const INCOMPLETE_MAP_CONVERSION: &str = "Cannot create IfcMapConversion from a partial edit: Eastings, Northings and OrthogonalHeight are all required.";
 const PARTIAL_FACTORS: &str = "Cannot write IfcMapConversionScaled: FactorX, FactorY and FactorZ are all mandatory and must be finite numbers, and the triple given was not. The factors were not written.";
 const FACTORS_ON_UNSCALED: &str = "Cannot write FactorX/FactorY/FactorZ onto an existing IfcMapConversion: they exist only on IfcMapConversionScaled, and this edit does not change the class. The factors were not written.";
@@ -126,9 +129,10 @@ fn scaled_undeclared_warning(file_schema: &str) -> String {
     format!("Cannot write IfcMapConversionScaled into a file declaring FILE_SCHEMA {file_schema}: that schema does not declare it (only IFC4X3 / IFC4X3_ADD2 do). FactorX/FactorY/FactorZ were not written, and the IfcMapConversion was written without them.")
 }
 
-/// `requestedFactors`: the FactorX/Y/Z triple, `None` when none was asked
-/// for. A partial triple is reported and treated as none (all three are
-/// mandatory on `IfcMapConversionScaled`; 1.0 for a gap would be a guess).
+/// `requestedFactors` for a new record: the FactorX/Y/Z triple, `None` when
+/// none was asked for. A partial triple is reported and treated as none (all
+/// three are mandatory on `IfcMapConversionScaled`; 1.0 for a gap would be a
+/// guess).
 fn requested_factors<'a>(mc: &'a Map<String, Value>, warnings: &mut Vec<String>) -> Option<[&'a Value; 3]> {
     // A null is a factor nobody gave, as in the TypeScript writer.
     match ["factorX", "factorY", "factorZ"].map(|k| mc.get(k).filter(|v| !v.is_null())) {
@@ -139,6 +143,20 @@ fn requested_factors<'a>(mc: &'a Map<String, Value>, warnings: &mut Vec<String>)
             None
         }
     }
+}
+
+/// `requestedFactors` for a record that is already `IfcMapConversionScaled`:
+/// it states all three, so a part of them is written and the rest is kept
+/// (#14852). A factor that is not a finite number refuses all of them.
+fn factor_edits(mc: &Map<String, Value>, warnings: &mut Vec<String>) -> Vec<(String, String)> {
+    let mut given = mc.clone();
+    given.retain(|_, v| !v.is_null());
+    let factors = [("factorX", "FactorX"), ("factorY", "FactorY"), ("factorZ", "FactorZ")];
+    if factors.iter().filter_map(|(key, _)| given.get(*key)).any(|v| !js_to_number(v).is_finite()) {
+        warnings.push(PARTIAL_FACTORS.to_string());
+        return Vec::new();
+    }
+    named_edits(&given, &factors)
 }
 
 /// `mapConversionLine`: `IFCMAPCONVERSIONSCALED` when all three factors
@@ -183,6 +201,21 @@ fn edit_existing(pass: &mut Pass<'_, '_>, id: u32, edits: Vec<(String, String)>)
     if changed && pass.has_emittable_host_bytes(id) {
         pass.nominees.georeferencing.insert(id);
     }
+}
+
+/// `targetCrsOf`: the effective TargetCRS of a map conversion (positional edit, named edit, created payload, source).
+fn target_crs(pass: &Pass<'_, '_>, conversion: u32) -> Option<u32> {
+    let slot = slot::IfcCoordinateOperation::TARGET_CRS.index();
+    let value = if let Some((_, v)) = pass.overlay.positionals(conversion).iter().find(|(i, _)| *i == slot) {
+        Slot::Authored(v.clone())
+    } else if let Some((_, v)) = pass.attribute_edits(conversion).and_then(|e| e.iter().find(|(n, _)| n == "TargetCRS")) {
+        Slot::Authored(Value::String(v.clone()))
+    } else if let Some(created) = pass.overlay.created(conversion) {
+        Slot::Authored(created.attributes.get(slot)?.clone())
+    } else {
+        Slot::Source(pass.src.entity(conversion)?.1.get(slot)?.clone())
+    };
+    record_refs(&value).first().copied()
 }
 
 /// Named attribute edits for the keys `mc` or `crs` carries, in `pairs` order.
@@ -244,7 +277,21 @@ pub(crate) fn apply(pass: &mut Pass<'_, '_>, g: &GeorefMutations, file_schema: &
     let first_is_scaled = mc_ids.is_empty();
     mc_ids.extend(pass.of_type("IFCMAPCONVERSIONSCALED"));
 
-    if let (Some(crs), Some(&id)) = (&g.projected_crs, crs_ids.first()) {
+    // A CRS edit is about the CRS the conversion targets; else the file's first (no conversion), or its only one, which the conversion without a live target then takes.
+    let target = mc_ids.first().and_then(|&id| target_crs(pass, id));
+    let live_target = target.filter(|t| crs_ids.contains(t));
+    let edited_crs = live_target.or_else(|| crs_ids.first().copied());
+    // `refuseUnreachableCrsEdit`: the edit could only reach a CRS the conversion does not reference, or would have to guess which one belongs to it.
+    if g.projected_crs.is_some() && !mc_ids.is_empty() && live_target.is_none() {
+        if target.is_some_and(|t| pass.has(t)) {
+            return Err(Unwritable(format!("{UNPLANNED_REFUSAL} {CRS_BESIDE_ANOTHER_TARGET}")));
+        }
+        if crs_ids.len() > 1 {
+            return Err(Unwritable(format!("{UNPLANNED_REFUSAL} {SEVERAL_CRS_WITHOUT_TARGET}")));
+        }
+    }
+
+    if let (Some(crs), Some(id)) = (&g.projected_crs, edited_crs) {
         // Text is text (`$`, `*`, `#12` stay strings, as on the create path); only an empty value clears the slot.
         let raw = named_edits(
             crs,
@@ -263,6 +310,10 @@ pub(crate) fn apply(pass: &mut Pass<'_, '_>, g: &GeorefMutations, file_schema: &
         if let Some(unit) = crs.get("mapUnit") {
             let value = map_unit_token(pass, unit)?;
             edits.push(("MapUnit".to_string(), value));
+        }
+        // `linkConversionToCrs`: the edit belongs to the file's own conversion, which references no live CRS.
+        if let (false, None, Some(&mc_id)) = (edits.is_empty(), live_target, mc_ids.first()) {
+            edit_existing(pass, mc_id, vec![("TargetCRS".to_string(), format!("#{id}"))]);
         }
         edit_existing(pass, id, edits);
         // Text is text (`$`, `*`, `#12` stay quoted strings): carried as a decision of this writer, not inside the value.
@@ -283,12 +334,10 @@ pub(crate) fn apply(pass: &mut Pass<'_, '_>, g: &GeorefMutations, file_schema: &
                 ("scale", "Scale"),
             ],
         );
-        if requested_factors(mc, &mut pass.warnings).is_some() {
-            if first_is_scaled {
-                edits.extend(named_edits(mc, &[("factorX", "FactorX"), ("factorY", "FactorY"), ("factorZ", "FactorZ")]));
-            } else {
-                pass.warnings.push(FACTORS_ON_UNSCALED.to_string());
-            }
+        if first_is_scaled {
+            edits.extend(factor_edits(mc, &mut pass.warnings));
+        } else if requested_factors(mc, &mut pass.warnings).is_some() {
+            pass.warnings.push(FACTORS_ON_UNSCALED.to_string());
         }
         edit_existing(pass, id, edits);
     }
@@ -306,9 +355,12 @@ pub(crate) fn apply(pass: &mut Pass<'_, '_>, g: &GeorefMutations, file_schema: &
         };
         pass.georef_lines.push((crs_id, format!("#{crs_id}=IFCPROJECTEDCRS({},{unit_ref});", fields.join(","))));
         pass.new_entity_count += 1;
-        if let Some(mc) = &g.map_conversion {
+        if let Some(&mc_id) = mc_ids.first() {
+            // `linkConversionToCrs`: the file's own conversion has no live target here (refused above), so it takes the new CRS.
+            edit_existing(pass, mc_id, vec![("TargetCRS".to_string(), format!("#{crs_id}"))]);
+        } else if let Some(mc) = &g.map_conversion {
             create_map_conversion(pass, crs_id, mc, &g.source_crs, file_schema)?;
-        } else if mc_ids.is_empty() && g.source_crs.is_empty() {
+        } else if g.source_crs.is_empty() {
             return Err(Unwritable(format!("{UNPLANNED_REFUSAL} no position was given for the new IfcProjectedCRS.")));
         }
     } else if let (Some(mc), true, Some(&crs_id)) = (&g.map_conversion, mc_ids.is_empty(), crs_ids.first()) {

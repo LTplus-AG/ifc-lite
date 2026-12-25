@@ -6,6 +6,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { OTHER, parseStep } from '@/test/agent-tools-fixture';
 import { changesAxis, writesGeoreferencing } from './georef-changes';
 
@@ -48,4 +49,37 @@ it('a typed-back value of a record the session deleted counts for a STEP export,
   const edits = { projectedCRS: { name: 'EPSG:2056' } };
   assert.equal(writesGeoreferencing(file, edits, { isDeleted: () => false }), false);
   assert.equal(writesGeoreferencing(file, edits, { isDeleted: id => id === 35 }), true);
+});
+
+describe('a CRS edit is compared with the CRS the STEP export writes it to (#14602)', () => {
+  const OLD = "#34=IFCPROJECTEDCRS('EPSG:21781',$,$,$,$,$,$);\n", NEW = "#35=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);\n";
+  const conversion = (target: string) => `#36=IFCMAPCONVERSION(#20,${target},2600000.,1200000.,400.,1.,0.,0.001);\n`;
+  const parse = (records: string) => parseStep(new TextEncoder().encode(OTHER.replace('#40=', `${records}#40=`)));
+  const name = (value: string) => ({ projectedCRS: { name: value } });
+
+  it('the one the conversion targets, not the first', async () => {
+    const file = await parse(OLD + NEW + conversion('#35')), view = new MutablePropertyView(null, 'm');
+    assert.equal(writesGeoreferencing(file, name('EPSG:2056'), view), false, 'the name it has');
+    assert.equal(writesGeoreferencing(file, name('EPSG:21781'), view), true, 'the name of the other one');
+  });
+
+  it('the one an edit of TargetCRS points to, by name or by position', async () => {
+    const file = await parse(OLD + NEW + conversion('#35'));
+    const byName = new MutablePropertyView(null, 'm'), byPosition = new MutablePropertyView(null, 'm');
+    byName.setAttribute(36, 'TargetCRS', '#34');
+    byPosition.setPositionalAttribute(36, 1, '#34');
+    for (const view of [byName, byPosition]) {
+      assert.equal(writesGeoreferencing(file, name('EPSG:21781'), view), false, 'the name it has');
+      assert.equal(writesGeoreferencing(file, name('EPSG:2056'), view), true, 'the name of the other one');
+    }
+  });
+
+  it('a conversion without a TargetCRS that exists is linked to the only CRS, so typing its name counts', async () => {
+    const view = new MutablePropertyView(null, 'm');
+    for (const target of ['$', '#999']) {
+      const file = await parse(NEW + conversion(target));
+      assert.equal(writesGeoreferencing(file, name('EPSG:2056'), view), true, target);
+      assert.equal(writesGeoreferencing(file, { projectedCRS: {} }, view), false, `${target}, no edit`);
+    }
+  });
 });

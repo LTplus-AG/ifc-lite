@@ -15,6 +15,7 @@ import {
   computeAngleToGridNorth, EntityExtractor, extractGeoreferencingOnDemand, getAttributeNamesAcrossSchemas,
   type IfcDataStore, type MapConversion,
 } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { getIfcLengthUnitScale, mergeMapConversion, mergeProjectedCRS, type GeorefMutationDataLike } from './effective-georef';
 import { resolveMapAxisDirection } from './map-axis-direction';
 import { asInFile, editsOfFile, MAP_CONVERSION_FIELDS, PROJECTED_CRS_FIELDS } from './pending-georef-fields';
@@ -93,36 +94,60 @@ export function changesGeoreferencing(
     || differs(PROJECTED_CRS_FIELDS, crsEdits, shownCrs);
 }
 
-export type DeletedEntities = { isDeleted(id: number): boolean } | null | undefined;
+export type SessionEdits = (Pick<MutablePropertyView, 'isDeleted'>
+  & Partial<Pick<MutablePropertyView, 'getAttributeMutationsForEntity' | 'getPositionalMutationsForEntity'>>) | null | undefined;
 
 export const CONVERSIONS = ['IFCMAPCONVERSION', 'IFCMAPCONVERSIONSCALED'];
 export const FACTORS = ['factorX', 'factorY', 'factorZ'] as const;
 
-/** The file's first record of `types`. */
-export function firstRecord(dataStore: IfcDataStore | null | undefined, view: DeletedEntities, types: readonly string[]) {
+/** The file's record `preferred` when it is one of `types`, else its first of them. */
+export function editedRecord(dataStore: IfcDataStore | null | undefined, view: SessionEdits, types: readonly string[], preferred?: number) {
   // @raw-entity-enumeration-ok the record of the file that the STEP export edits in place; a deleted one is replaced by a new record
-  const id = types.flatMap(type => dataStore?.entityIndex?.byType.get(type) ?? []).find(candidate => !view?.isDeleted(candidate));
+  const ids = types.flatMap(type => dataStore?.entityIndex?.byType.get(type) ?? []).filter(candidate => !view?.isDeleted(candidate));
+  const id = ids.find(candidate => candidate === preferred) ?? ids[0];
   // @raw-entity-enumeration-ok point read of the record found above
   const ref = id === undefined ? undefined : dataStore?.entityIndex?.byId.get(id);
   return ref && dataStore?.source?.length ? new EntityExtractor(dataStore.source).extractEntity(ref) : null;
 }
 
-/** The STEP export writes the three factors together or not at all. */
-export const allFactors = (edited: Partial<MapConversion> | undefined): boolean => FACTORS.every(field => Number.isFinite(edited?.[field]));
+type EditedRecord = ReturnType<typeof editedRecord>;
 
-/** Whether writing `edited` over the file's first record of `types` changes it. Without a record a new one is written. */
-function changesRecord(
-  dataStore: IfcDataStore | null | undefined, view: DeletedEntities, types: readonly string[], edited: object | undefined,
-): boolean {
+/** The TargetCRS the STEP export reads from the file's conversion: an edit of that attribute wins, a positional one first. */
+function targetCrs(view: SessionEdits, conversion: EditedRecord): number | undefined {
+  if (!conversion) return undefined;
+  const slot = getAttributeNamesAcrossSchemas(conversion.type).indexOf('TargetCRS');
+  const positional = view?.getPositionalMutationsForEntity?.(conversion.expressId);
+  const named = view?.getAttributeMutationsForEntity?.(conversion.expressId).find(({ name }) => name === 'TargetCRS');
+  const source: unknown = conversion.attributes[slot];
+  if (!positional?.has(slot) && !named) return typeof source === 'number' ? source : undefined;
+  const id = Number(/^#(\d+)$/.exec(String(positional?.has(slot) ? positional.get(slot) : named?.value).trim())?.[1]);
+  return id > 0 ? id : undefined;
+}
+
+/** Whether a CRS edit also links the file's conversion: it has no TargetCRS that exists, and the file one IfcProjectedCRS (#14602). */
+function linksCrs(dataStore: IfcDataStore | null | undefined, view: SessionEdits, conversion: EditedRecord, target: number | undefined): boolean {
+  // @raw-entity-enumeration-ok point read: whether the TargetCRS is still a record of the file
+  if (!conversion || (target !== undefined && dataStore?.entityIndex?.byId.has(target) && !view?.isDeleted(target))) return false;
+  // @raw-entity-enumeration-ok the records the STEP export chooses from; deleted ones are left out
+  return dataStore?.entityIndex?.byType.get('IFCPROJECTEDCRS')?.filter(id => !view?.isDeleted(id)).length === 1;
+}
+
+export const isScaled = (record: EditedRecord): boolean => record?.type.toUpperCase() === 'IFCMAPCONVERSIONSCALED';
+
+/** Whether the STEP export takes the edited factors: a scaled record keeps the ones left out, a new one needs all three (#14852). */
+export const takesFactors = (record: EditedRecord, edited: Partial<MapConversion> | undefined): boolean =>
+  FACTORS.every(field => edited?.[field] === undefined ? isScaled(record) : Number.isFinite(edited[field]));
+
+/** Whether writing `edited` over the file's `record` changes it. Without a record a new one is written. */
+function changesRecord(record: EditedRecord, edited: object | undefined): boolean {
   const entries = Object.entries(edited ?? {}).filter(([, value]) => value !== undefined);
   if (entries.length === 0) return false;
-  const record = firstRecord(dataStore, view, types);
   if (!record) return true;
   const names = getAttributeNamesAcrossSchemas(record.type);
   return entries.some(([field, value]) => {
     const slot = names.indexOf(field.charAt(0).toUpperCase() + field.slice(1));
     if (slot < 0) return false; // no attribute of this record, so the export does not write it
-    if (FACTORS.some(factor => factor === field) && !allFactors(edited)) return false;
+    if (FACTORS.some(factor => factor === field) && !takesFactors(record, edited)) return false;
     if (field === 'mapUnit' && value !== '') return true; // the export always writes a unit as a new record
     return (value === '' ? null : value) !== (record.attributes[slot] ?? null);
   });
@@ -134,10 +159,15 @@ function changesRecord(
  * coordinate. `view` tells which records the session deleted.
  */
 export function writesGeoreferencing(
-  dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, view: DeletedEntities,
+  dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, view: SessionEdits,
 ): boolean {
-  return changesRecord(dataStore, view, CONVERSIONS, edits?.mapConversion)
-    || changesRecord(dataStore, view, ['IFCPROJECTEDCRS'], edits?.projectedCRS);
+  const conversion = editedRecord(dataStore, view, CONVERSIONS);
+  // The export edits the CRS the conversion targets, not the first in the file (#14602).
+  const target = targetCrs(view, conversion);
+  const editsCrs = Object.values(edits?.projectedCRS ?? {}).some(value => value !== undefined);
+  return changesRecord(conversion, edits?.mapConversion)
+    || (editsCrs && linksCrs(dataStore, view, conversion, target))
+    || changesRecord(editedRecord(dataStore, view, ['IFCPROJECTEDCRS'], target), edits?.projectedCRS);
 }
 
 /**
@@ -154,7 +184,7 @@ function clearedByRoom(dataStore: IfcDataStore | null | undefined): boolean {
 
 /** Whether a model has georeferencing edits that count as a change of its own file, held by that file or not. */
 export function editsGeoreferencing(
-  schemaVersion: string, dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, view: DeletedEntities,
+  schemaVersion: string, dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, view: SessionEdits,
 ): boolean {
   if (schemaVersion === 'IFC5') return changesGeoreferencing(dataStore, editsOfFile(dataStore, edits), 'IFC5') || clearedByRoom(dataStore);
   return writesGeoreferencing(dataStore, edits, view) || changesGeoreferencing(dataStore, edits);

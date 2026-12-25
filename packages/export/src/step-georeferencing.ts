@@ -26,6 +26,7 @@ import type { IfcDataStore, EntityExtractor } from '@ifc-lite/parser';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { escapeStepString, textEdit, toStepReal } from './step-serialization.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
+import { linkConversionToCrs, refuseUnreachableCrsEdit, targetCrsOf, UNPLANNED_REFUSAL } from './step-georef-target.js';
 import { reportMapUnitUnsupported, resolveMapUnitReference } from './step-map-unit.js';
 
 /**
@@ -115,9 +116,14 @@ export function applyGeoreferencingMutations(
     (typeName) => pass.effective.byType.get(typeName) ?? [],
   );
 
+  // A CRS edit is about the CRS the conversion targets; else the file's first (no conversion), or its only one, which the conversion without a live target then takes.
+  const targetCrsId = existingMcIds.length ? targetCrsOf(pass.effective, ctx, existingMcIds[0]) : undefined;
+  const editedCrsId = targetCrsId !== undefined && existingCrsIds?.includes(targetCrsId) ? targetCrsId : existingCrsIds?.[0];
+  if (gm.projectedCRS) refuseUnreachableCrsEdit(pass, existingMcIds.length > 0, targetCrsId, existingCrsIds);
+
   // Modify existing IfcProjectedCRS
-  if (gm.projectedCRS && existingCrsIds?.length) {
-    const entityId = existingCrsIds[0];
+  if (gm.projectedCRS && editedCrsId !== undefined) {
+    const entityId = editedCrsId;
     if (!pass.modifiedAttributes.has(entityId)) {
       pass.modifiedAttributes.set(entityId, new Map());
     }
@@ -145,6 +151,7 @@ export function applyGeoreferencingMutations(
       changed = true;
     }
     if (changed) {
+      if (existingMcIds.length && targetCrsId !== entityId) linkConversionToCrs(pass, ctx.deltaOnly, existingMcIds[0], entityId);
       pass.modifiedEntities.add(entityId);
       // Queued as attribute edits, which only the source-iteration pass
       // writes — so under `deltaOnly` this nominates and settle decides.
@@ -183,17 +190,14 @@ export function applyGeoreferencingMutations(
     // FactorX/Y/Z exist only on IFC4X3's IfcMapConversionScaled. Editing them
     // on a plain IfcMapConversion would need a class change this branch does
     // not make, so it is refused rather than silently dropped.
-    const factors = requestedFactors(mc, pass.warnings);
-    if (factors) {
-      if (pass.effective.byType.get('IFCMAPCONVERSIONSCALED')?.includes(entityId)) {
-        // Raw values, like the six attributes above (and the Rust twin).
-        attrMap.set('FactorX', String(mc.factorX));
-        attrMap.set('FactorY', String(mc.factorY));
-        attrMap.set('FactorZ', String(mc.factorZ));
-        changed = true;
-      } else {
-        reportGeorefWarning(pass.warnings, FACTORS_ON_UNSCALED_WARNING);
-      }
+    // The record states the factors an edit leaves out, so a part of the three is written and the rest is kept (#14852).
+    const scaled = pass.effective.byType.get('IFCMAPCONVERSIONSCALED')?.includes(entityId) === true;
+    const factors = requestedFactors(mc, pass.warnings, scaled);
+    if (factors && !scaled) reportGeorefWarning(pass.warnings, FACTORS_ON_UNSCALED_WARNING);
+    else if (factors) {
+      // Raw values, like the six attributes above (and the Rust twin).
+      (['FactorX', 'FactorY', 'FactorZ'] as const).forEach((name, i) => { if (factors[i] !== null) attrMap.set(name, String([mc.factorX, mc.factorY, mc.factorZ][i])); });
+      changed = true;
     }
     if (changed) {
       pass.modifiedEntities.add(entityId);
@@ -226,8 +230,9 @@ export function applyGeoreferencingMutations(
     pass.newGeorefLines.push(`#${crsId}=IFCPROJECTEDCRS(${name},${desc},${datum},${vDatum},${proj},${zone},${mapUnitRef});`);
     pass.newEntityCount++;
 
-    if (gm.mapConversion) createMapConversion(pass, ctx, crsId, gm.mapConversion, gm.sourceCrs);
-    else if (!existingMcIds?.length && !gm.sourceCrs?.length) throw new Error(`${UNPLANNED_REFUSAL} no position was given for the new IfcProjectedCRS.`);
+    if (existingMcIds.length) linkConversionToCrs(pass, ctx.deltaOnly, existingMcIds[0], crsId);
+    else if (gm.mapConversion) createMapConversion(pass, ctx, crsId, gm.mapConversion, gm.sourceCrs);
+    else if (!gm.sourceCrs?.length) throw new Error(`${UNPLANNED_REFUSAL} no position was given for the new IfcProjectedCRS.`);
   } else if (gm.mapConversion && !existingMcIds?.length && existingCrsIds?.length) {
     // CRS exists but no MapConversion — create just the conversion
     createMapConversion(pass, ctx, existingCrsIds[0], gm.mapConversion, gm.sourceCrs);
@@ -258,7 +263,7 @@ function scaledUndeclaredWarning(fileSchema: string): string {
   return `Cannot write IfcMapConversionScaled into a file declaring FILE_SCHEMA ${fileSchema}: that schema does not declare it (only IFC4X3 / IFC4X3_ADD2 do). FactorX/FactorY/FactorZ were not written, and the IfcMapConversion was written without them.`;
 }
 
-/** A partial factor triple: IfcMapConversionScaled declares all three as mandatory. */
+/** A factor that is not a number, or a partial triple for a new record: IfcMapConversionScaled declares all three as mandatory. */
 const PARTIAL_FACTORS_WARNING =
   'Cannot write IfcMapConversionScaled: FactorX, FactorY and FactorZ are all mandatory and must be finite numbers, and the triple given was not. The factors were not written.';
 
@@ -291,19 +296,24 @@ function createMapConversion(pass: ExportPass, ctx: GeorefContext, crsId: number
 }
 
 /**
- * The requested FactorX/Y/Z, or `null` when none was asked for. A partial
- * triple is reported and treated as none: IfcMapConversionScaled has no
- * optional factor, and filling the gap with 1.0 would be a guessed scale.
+ * The requested FactorX/Y/Z, or `null` when none was asked for. A record that
+ * is `scaled` already states all three, so an edit may give some of them (the
+ * others come back as null and stay as they are). Otherwise a partial triple
+ * is reported and treated as none: IfcMapConversionScaled has no optional
+ * factor, and filling the gap with 1.0 would be a guessed scale. A factor that
+ * is not a finite number refuses all of them, in both cases.
  */
-function requestedFactors(mc: MapConversionRequest, warnings?: string[]): [number, number, number] | null {
+function requestedFactors(mc: MapConversionRequest, warnings: string[], scaled: boolean): (number | null)[] | null;
+function requestedFactors(mc: MapConversionRequest, warnings: string[]): number[] | null;
+function requestedFactors(mc: MapConversionRequest, warnings: string[], scaled = false): (number | null)[] | null {
   const given = [mc.factorX, mc.factorY, mc.factorZ];
   // A null is a factor nobody gave (`Number(null)` is 0, a mandatory FactorX of 0).
   if (given.every((f) => f == null)) return null;
-  if (given.some((f) => f == null || !Number.isFinite(Number(f)))) {
-    if (warnings) reportGeorefWarning(warnings, PARTIAL_FACTORS_WARNING);
+  if (given.some((f) => (f == null ? !scaled : !Number.isFinite(Number(f))))) {
+    reportGeorefWarning(warnings, PARTIAL_FACTORS_WARNING);
     return null;
   }
-  return given.map(Number) as [number, number, number];
+  return given.map((f) => (f == null ? null : Number(f)));
 }
 
 /**
@@ -330,7 +340,6 @@ function mapConversionLine(id: number, contextId: number, crsId: number, mc: Map
     : `#${id}=IFCMAPCONVERSION(${head});`;
 }
 
-const UNPLANNED_REFUSAL = 'Georeferencing was not exported:';
 const MAP_CONVERSION_INCOMPLETE_WARNING = 'Cannot create IfcMapConversion from a partial edit: Eastings, Northings and OrthogonalHeight are all required.';
 
 function reportGeorefWarning(warnings: string[], message: string): void {

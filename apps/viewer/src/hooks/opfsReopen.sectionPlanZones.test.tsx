@@ -739,11 +739,11 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
 
       const planBox: { latest: PlanCutResult | null } = { latest: null };
       const computeRef: { fn: ReturnType<typeof useZoneApportionment>['computeSet'] | null } = { fn: null };
-      function Harness(): null {
+      const Harness = (): null => {
         planBox.latest = usePlanCut(MODEL, 1, PLAN_WORKPLANE);
         computeRef.fn = useZoneApportionment().computeSet;
         return null;
-      }
+      };
       render(<Harness />);
       assert.ok(computeRef.fn);
       assert.equal(planBox.latest?.loading, true, 'plan cut stays loading while storedSceneRead is active');
@@ -804,11 +804,11 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     try {
       const planBox: { latest: PlanCutResult | null } = { latest: null };
       const computeRef: { fn: ReturnType<typeof useZoneApportionment>['computeSet'] | null } = { fn: null };
-      function Harness(): null {
+      const Harness = (): null => {
         planBox.latest = usePlanCut(MODEL, 1, PLAN_WORKPLANE);
         computeRef.fn = useZoneApportionment().computeSet;
         return null;
-      }
+      };
       render(<Harness />);
       assert.ok(computeRef.fn);
       assert.equal(planBox.latest?.loading, true, 'plan cut stays loading while storedSceneRead is active');
@@ -1321,10 +1321,10 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     const endPeer = storedSceneDrawn({ id: 'unrelated-peer', name: 'unrelated-peer' });
     try {
       let latest: PlanCutResult | null = null;
-      function Harness(): null {
+      const Harness = (): null => {
         latest = usePlanCut(MODEL, 1, PLAN_WORKPLANE);
         return null;
-      }
+      };
       render(<Harness />);
       await waitFor(() => Boolean(latest?.settled && !latest.loading), 'plan cut settles while peer storedSceneRead is pending', 3000);
       assert.equal(latest!.failed, false);

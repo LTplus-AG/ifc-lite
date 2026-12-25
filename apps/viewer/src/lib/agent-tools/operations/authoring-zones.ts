@@ -10,11 +10,17 @@ import type { VolumeBasis } from '@/lib/zones/volume-basis';
 import { captureZoneExportInputs } from './zone-operation-inputs';
 import { validEntry, zoneSetRevision } from '@/lib/zones/apportionment-cache';
 import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { boundedPage, pageInput, type PageInput, type PageRequest } from './result-limit';
 import { assertRevision, revisionInput, stateRevision } from './state-revision';
 import { invalidInput, stale, unavailable } from './refusals';
 import { findZoneSet } from './authoring-zone-set';
 
+function capturePendingSceneRead(signal?: AbortSignal): Promise<unknown> | undefined {
+  const pending = storedSceneRead(signal);
+  pending?.catch(() => { /* swallow-ok: awaited right after dynamic imports */ });
+  return pending;
+}
 const jsonOutput = { type: 'object', properties: { native_json: { type: 'string' } }, required: ['native_json'], additionalProperties: false };
 const artifactOutput = { type: 'object', properties: { artifact_id: { type: 'string' }, filename: { type: 'string' }, mime_type: { type: 'string' }, bytes: { type: 'integer' } }, required: ['artifact_id', 'filename', 'mime_type', 'bytes'], additionalProperties: false };
 const out = (value: unknown) => ({ native_json: JSON.stringify(value ?? null, (_key, child: unknown) => child instanceof Map ? [...child] : child) });
@@ -146,12 +152,13 @@ export const zoneOperations = [
   }, async (i, c) => { const { generateZonesFromStoreys } = await import('@/hooks/useZoneStoreyGeneration'); assertToolActive(c); set(i.set_id); const result = generateZonesFromStoreys(); if (!result.ok) throw unavailable(result.error);
     return zoneWrite(c, i.expected_configuration, () => { useViewerStore.getState().replaceZonesInSet(i.set_id, result.zones); return { set_id: i.set_id, zone_count: set(i.set_id).zones.length }; }); }),
   operation(meta('zones.assign', 'Recompute native assignments using the live renderer’s canonical entity bounds; returns element_count (every element evaluated, assigned or not) and the timing (read the assignments with zones.read). Requires a mounted renderer; never fabricates an empty successful evaluation.', 'configuration'), emptySchema, async (_, c) => {
+    const pendingRead = capturePendingSceneRead(c.signal);
     const [{ getGlobalRenderer }, { recomputeZoneAssignmentsNow }, { assertNoDisplacedStoredModels, awaitZoneSceneReady }] = await Promise.all([
       import('@/hooks/useBCF'), import('@/hooks/useZoneAssignmentSync'), import('@/lib/zones/zone-stored-meshes'),
     ]);
     assertToolActive(c); if (!getGlobalRenderer()?.getScene()) throw unavailable('A mounted native renderer is required for zone evaluation.');
     try {
-      await awaitZoneSceneReady(undefined, c.signal);
+      await awaitZoneSceneReady(undefined, c.signal, pendingRead);
       assertToolActive(c);
       assertNoDisplacedStoredModels(useViewerStore.getState());
     } catch (err) {
@@ -174,6 +181,7 @@ export const zoneOperations = [
     // Selecting clears the user's selection first, so an unknown zone must be refused, not selected as empty (#10793).
     if (i.zone_id) zoneOf(i.set_id, i.zone_id); else set(i.set_id); return out(c.commit(() => ({ selected: selectElementsInZone(i.set_id, i.zone_id || null) }))); }),
   operation<{ set_id: string }>(meta('zones.apportion', 'Run native proved-solid volume apportionment for a current zone set. Returns apportioned_count, refused_count, refusals by reason (no-geometry, unproved-solid, ...) and timing; the per-element rows are stored and read through zones.read as apportioned and refused rows.', 'configuration'), idInput, async (i, c) => {
+    const pendingRead = capturePendingSceneRead(c.signal);
     const [{ computeZoneApportionmentNow, straddlerIdsFor }, { getGlobalRenderer }, { assertZoneInputsCurrent, awaitZoneSceneReady, captureZoneInputsSnapshot, readZoneStoredPieces, verifyZoneStoredPieces }, { recomputeZoneAssignmentsNow }] = await Promise.all([
       import('@/hooks/useZoneApportionment'), import('@/hooks/useBCF'), import('@/lib/zones/zone-stored-meshes'), import('@/hooks/useZoneAssignmentSync'),
     ]); assertToolActive(c);
@@ -181,7 +189,7 @@ export const zoneOperations = [
     let loaded: Awaited<ReturnType<typeof readZoneStoredPieces>>;
     let liveSet: ZoneSet;
     try {
-      await awaitZoneSceneReady(recomputeZoneAssignmentsNow, c.signal);
+      await awaitZoneSceneReady(recomputeZoneAssignmentsNow, c.signal, pendingRead);
       assertToolActive(c);
       const targetSet = set(i.set_id);
       const before = captureZoneInputsSnapshot(targetSet);
@@ -206,12 +214,13 @@ export const zoneOperations = [
   operation<{ set_id: string; basis: VolumeBasis; format: 'csv' | 'parquet' }>({ ...meta('zones.table.export', 'Export the canonical native per-element zone table as CSV or Parquet through the existing safe exporter.', 'artifact'), outputSchema: jsonOutput }, {
     type: 'object', properties: { ...idInput.properties, basis, format: { type: 'string', enum: ['csv', 'parquet'] } }, required: ['set_id', 'basis', 'format'], additionalProperties: false,
   }, async (i, c) => {
+    const pendingRead = capturePendingSceneRead(c.signal);
     const [{ exportZoneTable }, { ensureZoneApportionmentAsync }, { awaitZoneSceneReady }, { recomputeZoneAssignmentsNow }] = await Promise.all([
       import('@/hooks/useZoneTableExport'), import('@/hooks/zoneFacts'), import('@/lib/zones/zone-stored-meshes'), import('@/hooks/useZoneAssignmentSync'),
     ]);
     assertToolActive(c);
     try {
-      await awaitZoneSceneReady(recomputeZoneAssignmentsNow, c.signal);
+      await awaitZoneSceneReady(recomputeZoneAssignmentsNow, c.signal, pendingRead);
     } catch (err) {
       assertToolActive(c);
       if (err instanceof ModelShapesChangedError) throw stale(err.message);

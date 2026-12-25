@@ -315,7 +315,7 @@ export function ZonesPanel({ onClose }: ZonesPanelProps) {
             </div>
           )}
           {displacedModel && (
-            <div data-zones-displaced-warning className="text-amber-600 dark:text-amber-400">
+            <div data-zones-displaced-warning className="text-status-warn">
               {t('modelLoad.shapesDisplaced', { model: displacedModel.name })}
             </div>
           )}

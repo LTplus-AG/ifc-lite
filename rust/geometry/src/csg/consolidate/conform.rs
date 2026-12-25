@@ -24,12 +24,16 @@ mod emit;
 mod open_edges;
 mod raw;
 mod restore;
+mod retry;
 mod snap;
 
+#[cfg(test)]
 pub(super) use emit::emit_plans;
+pub(super) use emit::emit_plans_tracked;
 pub(super) use open_edges::{count_open_boundary_edges_at, open_edge_endpoints_at};
 use raw::conform_raw_triangles;
 use restore::restore_welded;
+pub(super) use retry::retry_conformed;
 use snap::snap_near_duplicates;
 
 use nalgebra::{Point3, Vector3};
@@ -112,57 +116,7 @@ pub(super) fn conform_ring(
     ring: &mut Vec<nalgebra::Point2<f64>>,
     cands: &[nalgebra::Point2<f64>],
 ) -> bool {
-    let n = ring.len();
-    if n < 3 || cands.is_empty() {
-        return false;
-    }
-    let mut out: Vec<nalgebra::Point2<f64>> = Vec::with_capacity(n + cands.len());
-    let mut inserted = false;
-    let mut hits: Vec<(f64, nalgebra::Point2<f64>)> = Vec::new();
-    for i in 0..n {
-        let a = ring[i];
-        let b = ring[(i + 1) % n];
-        out.push(a);
-        let (ex, ey) = (b.x - a.x, b.y - a.y);
-        let len2 = ex * ex + ey * ey;
-        if len2 <= 0.0 {
-            continue;
-        }
-        let len = len2.sqrt();
-        hits.clear();
-        for &q in cands {
-            let (dx, dy) = (q.x - a.x, q.y - a.y);
-            let t = (dx * ex + dy * ey) / len2;
-            // strictly interior — a candidate at an endpoint is already in the ring
-            if t * len <= CONFORM_TOL || (1.0 - t) * len <= CONFORM_TOL {
-                continue;
-            }
-            if (dx * ey - dy * ex).abs() / len > CONFORM_TOL {
-                continue;
-            }
-            hits.push((t, q));
-        }
-        if hits.is_empty() {
-            continue;
-        }
-        hits.sort_by(|x, y| x.0.total_cmp(&y.0));
-        let mut last_t = f64::NEG_INFINITY;
-        for &(t, q) in hits.iter() {
-            // Two seam verts can land in adjacent quantisation cells; inserting both
-            // would leave a sub-0.1 mm pair that the needle backstop then drops,
-            // re-opening the very edge we are conforming.
-            if (t - last_t) * len <= CONFORM_TOL {
-                continue;
-            }
-            out.push(q);
-            last_t = t;
-            inserted = true;
-        }
-    }
-    if inserted {
-        *ring = out;
-    }
-    inserted
+    retry::conform_ring_with_tol(ring, cands, CONFORM_TOL)
 }
 
 /// One union region of one plane bucket: simplified rings plus phase-B copies.
@@ -247,14 +201,11 @@ pub(super) fn build_seam_map(plans: &[PlanBucket]) -> SeamMap {
 /// bucket's plane survive it — so the per-bucket scan of `seam` stays cheap. That
 /// prefilter is what the earlier post-hoc conforming attempts (run outside the bucket
 /// structure, in `tris_to_mesh` and after consolidation) could not have.
-pub(super) fn conform_plans(plans: &mut [PlanBucket], seam: &SeamMap) -> bool {
-    let mut changed = false;
-    for plan in plans.iter_mut() {
-        crate::progress::tick();
-        if plan.regions.is_empty() && plan.raw.is_empty() {
-            continue;
-        }
-        let (mut minx, mut miny, mut maxx, mut maxy) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn bucket_bounds(plan: &PlanBucket, ulp_mode: bool) -> (f64, f64, f64, f64, [f64; 3], [f64; 3]) {
+    let (mut minx, mut miny, mut maxx, mut maxy) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+    if !ulp_mode {
         for tri in &plan.raw {
             for p in tri {
                 let d = *p - plan.origin;
@@ -263,38 +214,65 @@ pub(super) fn conform_plans(plans: &mut [PlanBucket], seam: &SeamMap) -> bool {
                 miny = miny.min(y);
                 maxx = maxx.max(x);
                 maxy = maxy.max(y);
-            }
-        }
-        for r in &plan.regions {
-            for p in r.outer.iter().chain(r.holes.iter().flatten()) {
-                minx = minx.min(p.x);
-                miny = miny.min(p.y);
-                maxx = maxx.max(p.x);
-                maxy = maxy.max(p.y);
-            }
-        }
-        // 3D AABB of this bucket's rings, so the grid query below only visits cells
-        // that can contain a candidate. Without it every bucket scanned the whole
-        // seam map — O(buckets x seam), which on a 300-bucket host was the bulk of a
-        // +61% geometry regression on ISSUE_129.
-        let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
-        for tri in &plan.raw {
-            for p in tri {
                 for k in 0..3 {
                     lo[k] = lo[k].min(p[k]);
                     hi[k] = hi[k].max(p[k]);
                 }
             }
         }
-        for r in &plan.regions {
-            for p in r.outer.iter().chain(r.holes.iter().flatten()) {
-                let w = plan.origin + plan.u_axis * p.x + plan.v_axis * p.y;
-                for k in 0..3 {
-                    lo[k] = lo[k].min(w[k]);
-                    hi[k] = hi[k].max(w[k]);
-                }
+    }
+    for r in &plan.regions {
+        let (outer, holes) = if ulp_mode {
+            (&r.outer_conformed, &r.holes_conformed)
+        } else {
+            (&r.outer, &r.holes)
+        };
+        for p in outer.iter().chain(holes.iter().flatten()) {
+            minx = minx.min(p.x);
+            miny = miny.min(p.y);
+            maxx = maxx.max(p.x);
+            maxy = maxy.max(p.y);
+            let w = plan.origin + plan.u_axis * p.x + plan.v_axis * p.y;
+            for k in 0..3 {
+                lo[k] = lo[k].min(w[k]);
+                hi[k] = hi[k].max(w[k]);
             }
         }
+    }
+    (minx, miny, maxx, maxy, lo, hi)
+}
+
+pub(super) fn conform_plans(plans: &mut [PlanBucket], seam: &SeamMap) -> bool {
+    conform_plans_inner(plans, seam, false)
+}
+
+pub(super) fn conform_plans_ulp(plans: &mut [PlanBucket], seam: &SeamMap) -> bool {
+    conform_plans_inner(plans, seam, true)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn conform_plans_inner(plans: &mut [PlanBucket], seam: &SeamMap, ulp_mode: bool) -> bool {
+    let mut changed = false;
+    for plan in plans.iter_mut() {
+        crate::progress::tick();
+        if ulp_mode {
+            if plan.regions.is_empty() {
+                continue;
+            }
+        } else if plan.regions.is_empty() && plan.raw.is_empty() {
+            continue;
+        }
+        let (minx, miny, maxx, maxy, lo, hi) = bucket_bounds(plan, ulp_mode);
+        let perp_tol = if ulp_mode {
+            let max_c = lo.iter().chain(hi.iter()).fold(0.0_f64, |m, &v| m.max(v.abs()));
+            let tol = (f32::EPSILON as f64) * max_c;
+            if tol <= CONFORM_TOL {
+                continue;
+            }
+            tol
+        } else {
+            CONFORM_TOL
+        };
         let mut cands: Vec<nalgebra::Point2<f64>> = Vec::new();
         let mut raw_cands: Vec<nalgebra::Point2<f64>> = Vec::new();
         let (klo, khi) = seam_bounds(lo, hi);
@@ -304,91 +282,86 @@ pub(super) fn conform_plans(plans: &mut [PlanBucket], seam: &SeamMap) -> bool {
                 continue;
             }
             let (x, y) = (d.dot(&plan.u_axis), d.dot(&plan.v_axis));
-            if x < minx - CONFORM_TOL
-                || x > maxx + CONFORM_TOL
-                || y < miny - CONFORM_TOL
-                || y > maxy + CONFORM_TOL
+            if x < minx - perp_tol
+                || x > maxx + perp_tol
+                || y < miny - perp_tol
+                || y > maxy + perp_tol
             {
                 continue;
             }
             let candidate = nalgebra::Point2::new(x, y);
-            if !plan.raw.is_empty() {
-                // A union-collapse fallback can leave several triangles in one
-                // raw bucket. Their own hard corners must split sibling edges;
-                // there is no neighbouring bucket to provide the asymmetry signal.
+            if !ulp_mode && !plan.raw.is_empty() {
                 raw_cands.push(candidate);
             }
-            // "kept by some bucket OTHER than this one" — the asymmetry signal
-            // remains mandatory for simplified union regions.
             if sv.buckets >= 2 || sv.first != plan.bid {
                 cands.push(candidate);
             }
         }
-        if conform_raw_triangles(plan, &raw_cands) {
+        if !ulp_mode && conform_raw_triangles(plan, &raw_cands) {
             changed = true;
         }
         if cands.is_empty() {
             continue;
         }
         for region in plan.regions.iter_mut() {
-            // Phase B0 — snap a ring vertex this region ALREADY carries (within
-            // CONFORM_TOL of a candidate) onto the candidate's exact position when
-            // the two are not already bit-identical. This is the residual gap the
-            // "already carries" filter below leaves: two buckets can land the SAME
-            // physical corner on floats a few µm apart, and the filter's OWN test
-            // (a ring vertex within CONFORM_TOL) reads that as "already shared" and
-            // drops the candidate, leaving the buckets disagreeing by that residual.
-            // Snapping — not inserting a second near-duplicate vertex, which the
-            // needle backstop would then drop — closes it without changing the
-            // vertex count, so it cannot fight the never-lose-triangles guard.
-            // Before it, put back what the rim weld took from farther than
-            // CONFORM_TOL: no snap or insertion below can reach that.
-            let mut this = restore_welded(&mut region.outer_conformed, &region.outer_welded, &cands);
-            for (hole, welded) in region.holes_conformed.iter_mut().zip(&region.holes_welded) {
-                this |= restore_welded(hole, welded, &cands);
-            }
-            this |= snap_near_duplicates(
-                &mut region.outer_conformed,
-                &cands,
-                plan.origin,
-                plan.u_axis,
-                plan.v_axis,
-            );
-            for hole in region.holes_conformed.iter_mut() {
-                crate::progress::tick();
-                this |= snap_near_duplicates(hole, &cands, plan.origin, plan.u_axis, plan.v_axis);
-            }
-            // A candidate this region ALREADY carries must not be re-inserted: a
-            // duplicate ring vertex fails the CDT and would drop the whole region.
-            // Each candidate scans every ring vertex, so a many-hole face can
-            // spend seconds here: report progress every 64 candidates.
-            let mut scanned = 0u32;
-            let local: Vec<nalgebra::Point2<f64>> = cands
-                .iter()
-                .copied()
-                .inspect(|_| crate::progress::tick_strided(&mut scanned, 0x3F))
-                .filter(|q| {
-                    !region
-                        .outer
-                        .iter()
-                        .chain(region.holes.iter().flatten())
-                        .any(|p| {
-                            (p.x - q.x).abs() <= CONFORM_TOL && (p.y - q.y).abs() <= CONFORM_TOL
-                        })
-                })
-                .collect();
-            if !local.is_empty() {
-                this |= conform_ring(&mut region.outer_conformed, &local);
-                for hole in region.holes_conformed.iter_mut() {
-                    crate::progress::tick();
-                    this |= conform_ring(hole, &local);
-                }
-            }
-            region.changed = this;
-            changed |= this;
+            changed |= conform_region(region, plan.origin, plan.u_axis, plan.v_axis, &cands, perp_tol, ulp_mode);
         }
     }
     changed
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn conform_region(
+    region: &mut PlanRegion,
+    origin: Point3<f64>,
+    u_axis: Vector3<f64>,
+    v_axis: Vector3<f64>,
+    cands: &[nalgebra::Point2<f64>],
+    perp_tol: f64,
+    ulp_mode: bool,
+) -> bool {
+    let mut this = false;
+    if !ulp_mode {
+        this = restore_welded(&mut region.outer_conformed, &region.outer_welded, cands);
+        for (hole, welded) in region.holes_conformed.iter_mut().zip(&region.holes_welded) {
+            this |= restore_welded(hole, welded, cands);
+        }
+        this |= snap_near_duplicates(&mut region.outer_conformed, cands, origin, u_axis, v_axis);
+        for hole in region.holes_conformed.iter_mut() {
+            crate::progress::tick();
+            this |= snap_near_duplicates(hole, cands, origin, u_axis, v_axis);
+        }
+    }
+    let (check_outer, check_holes) = if ulp_mode {
+        (&region.outer_conformed, &region.holes_conformed)
+    } else {
+        (&region.outer, &region.holes)
+    };
+    let mut scanned = 0u32;
+    let local: Vec<nalgebra::Point2<f64>> = cands
+        .iter()
+        .copied()
+        .inspect(|_| crate::progress::tick_strided(&mut scanned, 0x3F))
+        .filter(|q| {
+            !check_outer
+                .iter()
+                .chain(check_holes.iter().flatten())
+                .any(|p| (p.x - q.x).abs() <= CONFORM_TOL && (p.y - q.y).abs() <= CONFORM_TOL)
+        })
+        .collect();
+    if !local.is_empty() {
+        this |= retry::conform_ring_with_tol(&mut region.outer_conformed, &local, perp_tol);
+        for hole in region.holes_conformed.iter_mut() {
+            crate::progress::tick();
+            this |= retry::conform_ring_with_tol(hole, &local, perp_tol);
+        }
+    }
+    if ulp_mode {
+        region.changed |= this;
+    } else {
+        region.changed = this;
+    }
+    this
 }
 
 #[cfg(test)]

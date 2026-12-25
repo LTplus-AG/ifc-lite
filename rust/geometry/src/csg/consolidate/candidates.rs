@@ -6,7 +6,10 @@
 use super::{
     buckets::Buckets,
     complete_conformed_candidate,
-    conform::{build_seam_map, conform_plans, count_open_boundary_edges_at, emit_plans},
+    conform::{
+        build_seam_map, conform_plans, count_open_boundary_edges_at, emit_plans_tracked,
+        retry_conformed,
+    },
     count_open_boundary_edges, count_spike_triangles,
     plans::Planned,
     source_boundary,
@@ -35,9 +38,15 @@ use nalgebra::Vector3;
 // The seam map is built ONLY when today's output is torn. Recording every
 // bucket's kept corners unconditionally cost +61% geometry time on
 // ISSUE_129 (1014 -> 1634 ms) for a map that ~85% of hosts never consult.
-pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &supported_cells::Supported) -> Option<Mesh> {
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn emit(
+    planned: &mut Planned,
+    buckets: &Buckets,
+    supported: &supported_cells::Supported,
+    allow_needle_retry: bool,
+) -> Option<Mesh> {
     let Planned { plans, supported_bids, retained_cells } = planned;
-    let (mut output, base_complete) = emit_plans(plans, false);
+    let (mut output, base_complete, mut dropped_flags) = emit_plans_tracked(plans, false);
     supported_cells::append_mesh(&mut output, retained_cells);
     // A region that failed to triangulate is skipped, so an incomplete baseline
     // can be missing a whole closed component while still reading as watertight.
@@ -59,7 +68,8 @@ pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &support
             // the remainder still balances — so a watertight-LOOKING candidate
             // can be missing a whole surface. Reject unless every region landed.
             let raw_conformed = plans.iter().any(|plan| plan.raw_conformed.is_some());
-            let (mut candidate, complete) = emit_plans(plans, true);
+            let (mut candidate, complete, d) = emit_plans_tracked(plans, true);
+            dropped_flags |= d;
             supported_cells::append_mesh(&mut candidate, retained_cells);
             if let Some(candidate) =
                 complete_conformed_candidate(candidate, complete, raw_conformed)
@@ -74,7 +84,8 @@ pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &support
                 for plan in plans.iter_mut() {
                     plan.raw_conformed = None;
                 }
-                let (mut candidate, complete) = emit_plans(plans, true);
+                let (mut candidate, complete, d) = emit_plans_tracked(plans, true);
+                dropped_flags |= d;
                 supported_cells::append_mesh(&mut candidate, retained_cells);
                 if let Some(candidate) =
                     complete_conformed_candidate(candidate, complete, false)
@@ -82,6 +93,12 @@ pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &support
                     output = candidate;
                     accepted = true;
                 }
+            }
+        }
+        if !accepted && allow_needle_retry && supported_bids.is_empty() {
+            if let Some(candidate) = retry_conformed(plans, &seam, dropped_flags) {
+                output = candidate;
+                accepted = true;
             }
         }
         // The established retries keep their output. Only a failed conform

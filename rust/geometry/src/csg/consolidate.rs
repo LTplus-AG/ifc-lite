@@ -209,7 +209,7 @@ impl ClippingProcessor {
         let mut planned = plans::build_with_cache(
             buckets, &shared.merged_bucket_keys, &supported, length_unit_scale, usage, subs.baseline_plans(),
         );
-        let Some(output) = candidates::emit(&mut planned, buckets, &supported) else {
+        let Some(output) = candidates::emit(&mut planned, buckets, &supported, preserve_folds) else {
             return ConsolidationOutcome::established(mesh);
         };
         if output.is_empty() { return ConsolidationOutcome::established(mesh); }

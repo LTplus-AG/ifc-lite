@@ -113,7 +113,7 @@ fn retry_from_source(
     // cells in the shared emitter so an unrelated repair cannot drop a thin
     // source cell or conform away a certified fold.
     planned.plans = replacement;
-    let Some(candidate) = candidates::emit(&mut planned, buckets, supported) else {
+    let Some(candidate) = candidates::emit(&mut planned, buckets, supported, true) else {
         crate::diag::diag_debug!(
             { "remote-plane retry declined: incomplete triangulation" }
             else {

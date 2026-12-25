@@ -13,7 +13,7 @@
  * by writing a thin shim around their preferred storage client.
  *
  * Layout per room:
- *   - `s3://bucket/<prefix><safeRoomId>.snap`            ← compacted state (raw Yjs bytes) or 2B drop tombstone
+ *   - `s3://bucket/<prefix><safeRoomId>.snap`            ← compacted state (raw Yjs bytes) or 32B drop tombstone
  *   - `s3://bucket/<prefix><safeRoomId>.log/<ulid>.bin`  ← rolling log frames
  *   - `s3://bucket/<prefix><safeRoomId>.drop.<gen>`      ← transient manifest during `drop()`
  *
@@ -34,14 +34,15 @@ import { dropRoom, finishDropManifest } from './s3-drop.js';
 import { fetchAll, LoadSlots } from './s3-load-slots.js';
 import {
   hasHeaderIdentity,
+  isDropTombstoneBody,
   isNotFound,
-  isUnlabelledEmptyTombstone,
   MissingLogFrameError,
   parseSnapMeta,
   readS3Body,
   RELEASE_ROOM,
   snapChanged,
   toTrackedSnap,
+  unwrapSnapBody,
   type SnapMeta,
   type SnapObject,
 } from './s3-snap-meta.js';
@@ -129,6 +130,7 @@ export class S3Persistence implements Persistence {
     this.ops = {
       snapKey: (id) => this.snapKey(id),
       logPrefix: (id) => this.logPrefix(id),
+      dropManifestPrefix: (id) => `${this.prefix}${this.safeRoom(id)}.drop.`,
       dropManifestKey: (id, gen) => `${this.prefix}${this.safeRoom(id)}.drop.${gen}`,
       checkSnap: (id, ref) => this.checkSnap(id, ref),
       getSnapObject: (id) => this.getSnapObject(id),
@@ -197,7 +199,8 @@ export class S3Persistence implements Persistence {
       );
       const bytes = await readS3Body(res);
       if (bytes === null) return null;
-      return { ...parseSnapMeta(res), bytes };
+      const meta = parseSnapMeta(res);
+      return { ...meta, bytes: unwrapSnapBody(bytes, meta.gen) };
     } catch (err) {
       if (isNotFound(err)) return null;
       throw err;
@@ -292,7 +295,7 @@ export class S3Persistence implements Persistence {
       this.knownSnap.set(roomId, snap ? toTrackedSnap(snap) : null);
       this.trackLogKeys(roomId, keys);
 
-      const liveSnap = snap && !snap.dropped && !isUnlabelledEmptyTombstone(snap) ? snap.bytes : null;
+      const liveSnap = snap && !snap.dropped && !isDropTombstoneBody(snap.bytes) ? snap.bytes : null;
       const frames = liveSnap ? [liveSnap, ...log] : log;
       if (frames.length === 0) return null;
       return mergeUpdateFrames(frames);

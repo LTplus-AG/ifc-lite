@@ -29,6 +29,7 @@ import {
   RoomReplacedError,
   snapChanged,
   toTrackedSnap,
+  wrapSnapBody,
   type SnapMeta,
   type SnapObject,
 } from './s3-snap-meta.js';
@@ -51,11 +52,13 @@ export async function compactRoom(
   const toDelete = Array.from(knownLogKeys.get(roomId) ?? []);
   const hadLoadedSnap = knownSnap.has(roomId);
   let expected: SnapMeta | null = knownSnap.get(roomId) ?? null;
+  let mergedRemote = Boolean(expected?.mergedRemote);
   let written = false;
 
   for (let attempt = 0; attempt < MAX_COMPACT_ATTEMPTS; attempt++) {
     let stateToWrite = mergedState;
     let overwritingTombstone = false;
+    let afterDrop = expected?.afterDrop;
     const current = await host.checkSnap(roomId, expected);
 
     if (current?.dropped) {
@@ -69,12 +72,11 @@ export async function compactRoom(
         throw new RoomReplacedError(roomId);
       }
       await finishDropManifest(host, current);
-      // Note: all tombstones share the same 2-byte `[0, 0]` body (same MD5 ETag), so
-      // `IfMatch` below cannot distinguish a second drop landing between `checkSnap` and `PutObject`.
       expected = current;
+      afterDrop = current.gen;
       overwritingTombstone = true;
-    } else if (snapChanged(expected, current)) {
-      if (isDifferentRoomLife(expected, current)) throw new RoomReplacedError(roomId);
+    } else if (snapChanged(expected, current) || mergedRemote) {
+      if (isDifferentRoomLife(expected, current, hadLoadedSnap)) throw new RoomReplacedError(roomId);
       if (current === null) {
         throw new Error(
           `@ifc-lite/collab-server: S3 compact conflict for room "${roomId}": snapshot disappeared`,
@@ -82,11 +84,15 @@ export async function compactRoom(
       }
       const currentFull = await host.getSnapObject(roomId);
       if (!currentFull || currentFull.dropped) continue;
-      if (isDifferentRoomLife(expected, currentFull)) throw new RoomReplacedError(roomId);
+      if (isDifferentRoomLife(expected, currentFull, hadLoadedSnap)) throw new RoomReplacedError(roomId);
       // Always merge (even if `currentFull` is an unlabelled `[0, 0]` written by an older
       // server closing an empty room) so `expected.life === undefined` marks the new life adopted.
+      // Also record `mergedRemote` so later compactions from this server keep merging remote
+      // edits that are not in this server's local `Y.Doc`.
       stateToWrite = mergeUpdateFrames([currentFull.bytes, mergedState]);
       expected = toTrackedSnap(currentFull);
+      afterDrop = expected.afterDrop;
+      mergedRemote = true;
     }
 
     const adopted = Boolean(expected && !overwritingTombstone && (expected.adopted || expected.life === undefined));
@@ -100,12 +106,13 @@ export async function compactRoom(
     try {
       putRes = await host.putObject({
         Key: host.snapKey(roomId),
-        Body: Buffer.from(stateToWrite),
+        Body: Buffer.from(wrapSnapBody(stateToWrite, gen)),
         ContentType: 'application/octet-stream',
         Metadata: {
           'snap-life': life,
           'snap-gen': gen,
           ...(adopted ? { 'snap-adopted': '1' } : {}),
+          ...(afterDrop ? { 'snap-after-drop': afterDrop } : {}),
         },
         ...condition,
       });
@@ -118,6 +125,8 @@ export async function compactRoom(
     knownSnap.set(roomId, {
       life,
       adopted: adopted || undefined,
+      afterDrop,
+      mergedRemote: mergedRemote || undefined,
       gen,
       etag: resMeta.etag,
       versionId: resMeta.versionId,

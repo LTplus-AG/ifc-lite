@@ -9,10 +9,81 @@
 
 import { randomBytes } from 'node:crypto';
 import type { Persistence } from './persistence.js';
-import { mergeUpdateFrames } from './persistence.js';
 
-/** Valid empty Yjs state update (2 bytes). Safe for older servers to apply. */
-export const EMPTY_YJS_UPDATE: Uint8Array = mergeUpdateFrames([]);
+/**
+ * Prefix for drop tombstone `.snap` bodies: 2-byte empty Yjs update `[0, 0]`
+ * followed by an ASCII tag (`ifc-lite-drop:`, 14 bytes) and the 16-byte raw
+ * `dropGen` (32 bytes total). Older servers decode `[0, 0]` as an empty Yjs
+ * update and ignore the trailing bytes, while every drop generation produces
+ * a distinct body and MD5 ETag so `IfMatch` distinguishes consecutive drops.
+ */
+const TOMBSTONE_PREFIX = Uint8Array.from([
+  0, 0, 0x69, 0x66, 0x63, 0x2d, 0x6c, 0x69, 0x74, 0x65, 0x2d, 0x64, 0x72, 0x6f, 0x70, 0x3a,
+]);
+const TOMBSTONE_BYTES = TOMBSTONE_PREFIX.byteLength + 16;
+
+export function makeDropTombstoneBody(dropGen: string): Uint8Array {
+  const out = new Uint8Array(TOMBSTONE_BYTES);
+  out.set(TOMBSTONE_PREFIX, 0);
+  const genBytes = Buffer.from(dropGen, 'hex');
+  out.set(genBytes.subarray(0, 16), TOMBSTONE_PREFIX.byteLength);
+  return out;
+}
+
+/** True when `bytes` is a drop tombstone written by `makeDropTombstoneBody`. */
+export function isDropTombstoneBody(bytes: Uint8Array): boolean {
+  if (bytes.byteLength !== TOMBSTONE_BYTES) return false;
+  for (let i = 0; i < TOMBSTONE_PREFIX.byteLength; i++) {
+    if (bytes[i] !== TOMBSTONE_PREFIX[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * 16-byte footer appended after a 16-byte raw `snap-gen` token on live `.snap`
+ * bodies (`[...payload, ...16B gen, ...16B footer]`). Yjs v13's `applyUpdate`
+ * and `mergeUpdates` stop at the end of the update payload and ignore trailing
+ * bytes (so older servers read live snapshots unchanged), while every snapshot
+ * generation gets a unique body and MD5 ETag even when two rooms share
+ * identical Yjs bytes (e.g. empty `[0, 0]`).
+ */
+const SNAP_GEN_FOOTER = Uint8Array.from([
+  0, 0x69, 0x66, 0x63, 0x2d, 0x6c, 0x69, 0x74, 0x65, 0x2d, 0x67, 0x65, 0x6e, 0x3a, 0x76, 0x31,
+]);
+const SNAP_GEN_TRAILER_BYTES = 16 + SNAP_GEN_FOOTER.byteLength;
+const SNAP_GEN_HEX_RE = /^[0-9a-f]{32}$/i;
+
+export function wrapSnapBody(payload: Uint8Array, gen: string): Uint8Array {
+  const out = new Uint8Array(payload.byteLength + SNAP_GEN_TRAILER_BYTES);
+  out.set(payload, 0);
+  const genBytes = Buffer.from(gen, 'hex');
+  out.set(genBytes.subarray(0, 16), payload.byteLength);
+  out.set(SNAP_GEN_FOOTER, payload.byteLength + 16);
+  return out;
+}
+
+/**
+ * Strip the 32-byte generation trailer ONLY when BOTH the 16-byte `snap-gen`
+ * metadata token AND the 16-byte `SNAP_GEN_FOOTER` match the trailing bytes.
+ * When `expectedGen` is absent or mismatched (unwrapped legacy snapshot,
+ * `stripMetadata: true`, or a truncated trailer), return `bytes` untouched so
+ * an unwrapped payload is never sliced; Yjs v13 ignores trailing bytes after
+ * its DeleteSet.
+ */
+export function unwrapSnapBody(bytes: Uint8Array, expectedGen?: string): Uint8Array {
+  if (!expectedGen || !SNAP_GEN_HEX_RE.test(expectedGen)) return bytes;
+  if (bytes.byteLength < SNAP_GEN_TRAILER_BYTES) return bytes;
+  const footerStart = bytes.byteLength - SNAP_GEN_FOOTER.byteLength;
+  for (let i = 0; i < SNAP_GEN_FOOTER.byteLength; i++) {
+    if (bytes[footerStart + i] !== SNAP_GEN_FOOTER[i]) return bytes;
+  }
+  const genBytes = Buffer.from(expectedGen, 'hex');
+  const genStart = bytes.byteLength - SNAP_GEN_TRAILER_BYTES;
+  for (let i = 0; i < 16; i++) {
+    if (bytes[genStart + i] !== genBytes[i]) return bytes;
+  }
+  return bytes.subarray(0, genStart);
+}
 
 /** Internal hook so `Room` releases per-room S3 tracking on close without changing `Persistence`. */
 export const RELEASE_ROOM = Symbol('collab-server.releaseRoom');
@@ -58,6 +129,10 @@ export interface SnapMeta {
   life?: string;
   /** True when `life` was first assigned onto an existing unlabelled snapshot (older server). */
   adopted?: boolean;
+  /** Drop generation (`snap-gen` of the tombstone) that this room life was created after. */
+  afterDrop?: string;
+  /** True when this instance merged a remote snapshot whose edits are not in its local `Y.Doc`. */
+  mergedRemote?: boolean;
   gen?: string;
   dropped?: boolean;
   dropManifest?: string;
@@ -91,6 +166,7 @@ export function parseSnapMeta(res: unknown): SnapMeta {
   return {
     life: meta['snap-life'],
     adopted: meta['snap-adopted'] === '1' ? true : undefined,
+    afterDrop: meta['snap-after-drop'],
     gen: meta['snap-gen'],
     dropped: meta['snap-dropped'] === '1',
     dropManifest: meta['snap-drop-manifest'],
@@ -104,6 +180,7 @@ export function toTrackedSnap(snap: SnapObject): SnapMeta {
   return {
     life: snap.life,
     adopted: snap.adopted,
+    afterDrop: snap.afterDrop,
     gen: snap.gen,
     dropped: snap.dropped,
     dropManifest: snap.dropManifest,
@@ -123,16 +200,6 @@ export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
     if (a[i] !== b[i]) return false;
   }
   return true;
-}
-
-/** True when a store stripped metadata and only the 2-byte empty tombstone body remains. */
-export function isUnlabelledEmptyTombstone(snap: SnapObject): boolean {
-  return (
-    !snap.dropped &&
-    snap.life === undefined &&
-    snap.gen === undefined &&
-    bytesEqual(snap.bytes, EMPTY_YJS_UPDATE)
-  );
 }
 
 export function snapChanged(before: SnapMeta | null, after: SnapMeta | null): boolean {
@@ -155,20 +222,31 @@ export function snapChanged(before: SnapMeta | null, after: SnapMeta | null): bo
 }
 
 /**
- * True only when `current` carries a different, freshly-created (non-adopted)
- * `snap-life` than `expected`. A life first adopted from an unlabelled snapshot
- * (written by an older server during rolling upgrade) is NOT treated as a
- * replaced room so a live server's edits are merged rather than dropped.
+ * True when `current` proves the room was dropped and recreated elsewhere:
+ *  - `expected` and `current` have different, unadopted `snap-life` values, OR
+ *  - `current` carries an unadopted `snap-after-drop` mark and `expected` was
+ *    opened before that drop (append-only `null`, unlabelled legacy snapshot,
+ *    or an earlier drop tombstone).
+ *
+ * A life first adopted from an unlabelled snapshot (older server during rolling
+ * upgrade) is NOT treated as a replaced room so live edits are merged rather
+ * than dropped.
  */
-export function isDifferentRoomLife(expected: SnapMeta | null, current: SnapMeta | null): boolean {
-  return (
-    expected !== null &&
-    expected.life !== undefined &&
-    current !== null &&
-    current.life !== undefined &&
-    current.life !== expected.life &&
-    !current.adopted
-  );
+export function isDifferentRoomLife(
+  expected: SnapMeta | null,
+  current: SnapMeta | null,
+  hadLoadedSnap = false,
+): boolean {
+  if (current === null || current.adopted) return false;
+  if (expected !== null && expected.life !== undefined && current.life !== undefined) {
+    return current.life !== expected.life;
+  }
+  if (current.afterDrop !== undefined) {
+    if (expected === null) return hadLoadedSnap;
+    if (expected.dropped) return expected.gen !== current.afterDrop;
+    return expected.afterDrop !== current.afterDrop;
+  }
+  return false;
 }
 
 export function parseDropManifest(bytes: Uint8Array): string[] {

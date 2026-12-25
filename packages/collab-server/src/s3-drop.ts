@@ -6,7 +6,7 @@
  * Crash-recoverable, concurrent-safe `drop()` protocol for `S3Persistence`.
  *
  * A drop records the log keys that existed when it began in a transient
- * manifest, stamps `.snap` with an empty 2-byte tombstone (`snap-dropped: '1'`
+ * manifest, stamps `.snap` with an empty 32-byte tombstone (`snap-dropped: '1'`
  * and a fresh `snap-gen`) via conditional PUT, deletes only those recorded
  * keys, and deletes the manifest. `.snap` itself is NOT deleted at the end:
  * leaving the empty tombstone avoids conditional `DeleteObject` (which not
@@ -19,9 +19,10 @@
  */
 
 import {
-  EMPTY_YJS_UPDATE,
+  isDifferentRoomLife,
   isNotFound,
   isPreconditionFailed,
+  makeDropTombstoneBody,
   parseDropManifest,
   randomToken,
   swallowNotFound,
@@ -29,10 +30,21 @@ import {
 } from './s3-snap-meta.js';
 
 const MAX_DROP_ATTEMPTS = 4;
+const MANIFEST_GEN_RE = /^[0-9a-f]{32}$/;
+
+/**
+ * Only accept exact `<prefix><safeRoom>.drop.<32-hex>` manifest keys.
+ * Dots are not escaped by `encodeURIComponent`, so a bare prefix match on
+ * `site.drop.` would also match another room named `site.drop.zone2`!
+ */
+function isOwnDropManifest(prefix: string, key: string): boolean {
+  return key.startsWith(prefix) && MANIFEST_GEN_RE.test(key.slice(prefix.length));
+}
 
 export interface S3DropHost {
   snapKey(roomId: string): string;
   logPrefix(roomId: string): string;
+  dropManifestPrefix(roomId: string): string;
   dropManifestKey(roomId: string, dropGen: string): string;
   checkSnap(roomId: string, reference: SnapMeta | null): Promise<SnapMeta | null>;
   getObjectBytes(key: string): Promise<Uint8Array | null>;
@@ -115,13 +127,43 @@ export async function deleteTrackedLogKeys(
 }
 
 export async function dropRoom(host: S3DropHost, roomId: string): Promise<void> {
+  const manifestPrefix = host.dropManifestPrefix(roomId);
+  // Bind the room life we are asked to drop BEFORE any manifest or log LIST so a
+  // pause before the manifest LIST cannot adopt a newer drop's tombstone as initialSnap.
+  const initialSnap = await host.checkSnap(roomId, null);
   for (let attempt = 0; attempt < MAX_DROP_ATTEMPTS; attempt++) {
+    // List manifests BEFORE re-checking `beforeSnap` and BEFORE listing log keys:
+    //  1. Every manifest seen here predates `beforeSnap`, so it cannot belong to a
+    //     newer drop started after `beforeSnap` was replaced.
+    //  2. Every log key referenced by any manifest seen here already existed before
+    //     our log LIST below.
+    const existingManifests = (await host.listAllKeys(manifestPrefix)).filter((k) =>
+      isOwnDropManifest(manifestPrefix, k),
+    );
     const beforeSnap = await host.checkSnap(roomId, null);
+    if (
+      (beforeSnap?.dropped && beforeSnap.gen !== initialSnap?.gen) ||
+      isDifferentRoomLife(initialSnap, beforeSnap, true)
+    ) {
+      // Another drop (or drop + recreate) already superseded the room life we started dropping.
+      if (beforeSnap?.dropped) await finishDropManifest(host, beforeSnap);
+      return;
+    }
     if (beforeSnap?.dropped) {
       await finishDropManifest(host, beforeSnap);
     }
     const oldKeys = await host.listAllKeys(host.logPrefix(roomId));
-    if (oldKeys.length === 0 && (beforeSnap === null || beforeSnap.dropped)) return;
+    const orphanManifests = existingManifests.filter((k) => k !== beforeSnap?.dropManifest);
+    if (oldKeys.length === 0 && (beforeSnap === null || beforeSnap.dropped)) {
+      if (orphanManifests.length > 0) {
+        const recheck = await host.checkSnap(roomId, beforeSnap);
+        const safeOrphans = orphanManifests.filter((k) => k !== recheck?.dropManifest);
+        if (safeOrphans.length > 0) {
+          await Promise.all(safeOrphans.map((k) => host.deleteObject(k).catch(swallowNotFound)));
+        }
+      }
+      return;
+    }
 
     const dropGen = randomToken();
     const manifestKey = oldKeys.length > 0 ? host.dropManifestKey(roomId, dropGen) : undefined;
@@ -139,7 +181,7 @@ export async function dropRoom(host: S3DropHost, roomId: string): Promise<void> 
     try {
       await host.putObject({
         Key: host.snapKey(roomId),
-        Body: Buffer.from(EMPTY_YJS_UPDATE),
+        Body: Buffer.from(makeDropTombstoneBody(dropGen)),
         ContentType: 'application/octet-stream',
         Metadata: {
           'snap-gen': dropGen,
@@ -149,13 +191,45 @@ export async function dropRoom(host: S3DropHost, roomId: string): Promise<void> 
         ...condition,
       });
     } catch (err) {
-      if (isPreconditionFailed(err) || (beforeSnap !== null && isNotFound(err))) {
-        // If our own marker PUT succeeded before a lost reply triggered an SDK
-        // retry, `.snap` already carries `dropGen` — finish the drop instead of
-        // deleting our own manifest.
-        const current = await host.checkSnap(roomId, { gen: dropGen, dropped: true });
-        if (current?.dropped && current.gen === dropGen) {
-          await deleteOldKeysAndManifest(host, oldKeys, manifestKey);
+      const conflict = isPreconditionFailed(err) || (beforeSnap !== null && isNotFound(err));
+      // Check whether our tombstone PUT actually committed (e.g. lost reply followed by
+      // SDK retry 412 or timeout). Only delete our manifest on an explicit conflict
+      // where `.snap` already holds another generation; on every other error (including
+      // 503/SlowDown behind a proxy or SDK retry after a timed-out attempt 1), keep the
+      // manifest so a late-committing PUT still finds it and the next drop sweeps it.
+      let current: SnapMeta | null = null;
+      try {
+        current = await host.checkSnap(roomId, { gen: dropGen, dropped: true });
+      } catch {
+        // swallow-ok: S3 unreachable during error recovery; leave manifest for later drop sweep
+        throw err;
+      }
+      if (current?.dropped && current.gen === dropGen) {
+        await deleteOldKeysAndManifest(host, oldKeys, manifestKey);
+        if (orphanManifests.length > 0) {
+          await Promise.all(orphanManifests.map((k) => host.deleteObject(k).catch(swallowNotFound)));
+        }
+        return;
+      }
+      if (conflict) {
+        // If another drop already superseded this room life (newer tombstone, or a
+        // recreated post-drop snapshot), discard only our losing manifest (NEVER delete
+        // `oldKeys`, which may have been listed after the superseding drop), finish any
+        // pending manifest on `current`, and sweep only proven pre-existing orphans
+        // (recorded before `beforeSnap`, excluding `current.dropManifest`).
+        const supersededByDrop = current?.dropped && current.gen !== beforeSnap?.gen;
+        const supersededByRecreate = isDifferentRoomLife(beforeSnap, current, true);
+        if (supersededByDrop || supersededByRecreate) {
+          if (manifestKey) {
+            await host.deleteObject(manifestKey).catch(swallowNotFound);
+          }
+          if (current?.dropped) {
+            await finishDropManifest(host, current);
+          }
+          const safeOrphans = orphanManifests.filter((k) => k !== current?.dropManifest);
+          if (safeOrphans.length > 0) {
+            await Promise.all(safeOrphans.map((k) => host.deleteObject(k).catch(swallowNotFound)));
+          }
           return;
         }
         if (manifestKey) {
@@ -167,6 +241,9 @@ export async function dropRoom(host: S3DropHost, roomId: string): Promise<void> 
     }
 
     await deleteOldKeysAndManifest(host, oldKeys, manifestKey);
+    if (orphanManifests.length > 0) {
+      await Promise.all(orphanManifests.map((k) => host.deleteObject(k).catch(swallowNotFound)));
+    }
     return;
   }
 

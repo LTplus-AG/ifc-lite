@@ -155,6 +155,19 @@ export function buildBoreholeLocationPset(bh: Ags4Borehole): PropertySetDef {
   if (bh.gridReference) {
     props.push(textProp(bh.coordinateSource === 'National' ? 'LOCA_GREF' : 'LOCA_LREF', bh.gridReference));
   }
+  // D1 / D1b: preserve secondary/partial coordinate pairs, their own column units (when declared), and alternate grid ref.
+  const secondaryCoordHeadings = bh.coordinateSource === 'National'
+    ? (['LOCA_LOCX', 'LOCA_LOCY', 'LOCA_LREF'] as const)
+    : (['LOCA_NATE', 'LOCA_NATN', 'LOCA_GREF'] as const);
+  for (const h of secondaryCoordHeadings) {
+    const raw = bh.rawFields[h]?.trim();
+    if (!raw) continue;
+    props.push(textProp(h, raw));
+    if (h === 'LOCA_LOCX' || h === 'LOCA_LOCY' || h === 'LOCA_NATE' || h === 'LOCA_NATN') {
+      const unit = bh.rawFieldUnits?.[h]?.trim();
+      if (unit) props.push(textProp(`${h}_Unit`, unit));
+    }
+  }
   const natd = bh.rawFields['LOCA_NATD']?.trim();
   const datm = bh.rawFields['LOCA_DATM']?.trim();
   if (natd) props.push(textProp('LOCA_NATD', natd));
@@ -354,10 +367,12 @@ export function buildWaterLevelsPset(
     if (m.dateTime) props.push(textProp(`${prefix}_DateTime`, m.dateTime));
     if (m.readingMeters !== undefined) {
       props.push(lengthProp(`${prefix}_ReadingMeters`, m.readingMeters));
+      props.push(textProp(`${prefix}_Reading`, m.readingValue));
+      if (m.unit) props.push(textProp(`${prefix}_SourceUnit`, m.unit));
     } else {
       props.push(textProp(`${prefix}_Reading`, m.readingValue));
+      if (m.unit) props.push(textProp(`${prefix}_Unit`, m.unit));
     }
-    if (m.unit) props.push(textProp(`${prefix}_Unit`, m.unit));
     if (m.waterElevation !== undefined) props.push(lengthProp(`${prefix}_WaterElevation`, m.waterElevation));
     if (m.pipeTopDepth !== undefined) props.push(lengthProp(`${prefix}_PipeTopDepth`, m.pipeTopDepth));
     if (m.pipeBaseDepth !== undefined) props.push(lengthProp(`${prefix}_PipeBaseDepth`, m.pipeBaseDepth));

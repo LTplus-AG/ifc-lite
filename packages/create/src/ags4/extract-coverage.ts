@@ -70,7 +70,7 @@ export function collectUnusedGroups(
 }
 
 /** Headings whose values are written to IFC4X3 for each non-test mapped group. */
-const WRITTEN_HEADINGS_BY_GROUP: Readonly<Record<string, ReadonlySet<string>>> = {
+export const WRITTEN_HEADINGS_BY_GROUP: Readonly<Record<string, ReadonlySet<string>>> = {
   PROJ: new Set(['PROJ_ID', 'PROJ_NAME', 'PROJ_LOC', 'PROJ_CLNT', 'PROJ_CONT', 'PROJ_ENG']),
   TRAN: new Set(['TRAN_ISNO', 'TRAN_DATE', 'TRAN_PROD', 'TRAN_AGS']),
   LOCA: new Set([

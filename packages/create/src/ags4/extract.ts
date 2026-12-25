@@ -132,6 +132,8 @@ function extractHoleDiameters(
   if (!hdia) return diameters;
 
   const diamUnit = unitOf(hdia, 'HDIA_DIAM');
+  const distinctByLoca = new Map<string, Set<number>>();
+  const firstMultiLine = new Map<string, number>();
   for (let i = 0; i < hdia.rows.length; i += 1) {
     const row = hdia.rows[i];
     const line = hdia.rowLines[i];
@@ -152,9 +154,23 @@ function extractHoleDiameters(
         { group: 'HDIA', line },
       );
     }
+    let seen = distinctByLoca.get(locaId);
+    if (!seen) distinctByLoca.set(locaId, (seen = new Set()));
+    seen.add(Number(diamMeters.toFixed(6)));
+    if (seen.size === 2 && !firstMultiLine.has(locaId)) firstMultiLine.set(locaId, line);
     const existing = diameters.get(locaId);
     if (existing === undefined || diamMeters > existing) {
       diameters.set(locaId, diamMeters);
+    }
+  }
+  for (const [locaId, seen] of distinctByLoca) {
+    if (seen.size > 1) {
+      warnings.push({
+        code: 'AGS4_MULTIPLE_DIAMETERS',
+        group: 'HDIA',
+        line: firstMultiLine.get(locaId),
+        message: `HDIA for "${locaId}" declares ${seen.size} distinct borehole diameters; using the largest (${diameters.get(locaId)} m).`,
+      });
     }
   }
   return diameters;
@@ -214,6 +230,11 @@ export function extractAgs4GroundData(
   const elevHeading = selectGroundLevelHeading(locaGroup);
   const elevUnit = unitOf(locaGroup, elevHeading);
   const fdepUnit = unitOf(locaGroup, 'LOCA_FDEP');
+  const locaFieldUnits: Record<string, string> = {};
+  for (let hIdx = 0; hIdx < locaGroup.headings.length; hIdx += 1) {
+    const u = locaGroup.units[hIdx]?.trim();
+    if (u) locaFieldUnits[locaGroup.headings[hIdx]] = u;
+  }
 
   let declaredCoordSource: 'National' | 'Local' | undefined;
   let declaredGridRef: string | undefined;
@@ -335,6 +356,7 @@ export function extractAgs4GroundData(
       remarks: nonEmpty(row['LOCA_REM']),
       lineNumber: line,
       rawFields: row,
+      rawFieldUnits: locaFieldUnits,
     };
     boreholes.push(bh);
     boreholesById.set(locaId, bh);

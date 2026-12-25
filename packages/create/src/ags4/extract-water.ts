@@ -285,11 +285,11 @@ export function extractWaterLevels(
       const unit = nonEmpty(row['MOND_UNIT']) ?? colUnit.trim();
       const parsedNum = Number(readingValue);
       const lengthFactor = unit ? lengthUnitToMetersFactor(unit) : null;
+      const readingType = nonEmpty(row['MOND_TYPE']);
       let readingMeters: number | undefined;
       let waterElevation: number | undefined;
       if (Number.isFinite(parsedNum) && lengthFactor !== null) {
         readingMeters = parsedNum * lengthFactor;
-        const readingType = nonEmpty(row['MOND_TYPE']);
         const water = waterElevationOf(readingType, readingMeters, unit, bh);
         if ('elevation' in water) {
           waterElevation = water.elevation;
@@ -302,6 +302,21 @@ export function extractWaterLevels(
             line,
             message: `MOND readings ${typeLabel} (first at line ${line}) are written without a water elevation: ${water.reason}.`,
           });
+        }
+      } else if (Number.isFinite(parsedNum)) {
+        const upperType = readingType?.toUpperCase();
+        if (upperType === undefined || upperType === 'WDEP' || upperType === 'WLEV' || upperType === 'WHD') {
+          const reason = unit ? `unit "${unit}" is not a recognized length unit` : 'no unit was declared';
+          if (!reportedReasons.has(`${readingType ?? ''}\0${reason}`)) {
+            reportedReasons.add(`${readingType ?? ''}\0${reason}`);
+            const typeLabel = readingType ? `of type "${readingType}"` : 'without MOND_TYPE';
+            warnings.push({
+              code: 'AGS4_NO_WATER_ELEVATION',
+              group: 'MOND',
+              line,
+              message: `MOND readings ${typeLabel} (first at line ${line}) are written without a water elevation: ${reason}.`,
+            });
+          }
         }
       }
 

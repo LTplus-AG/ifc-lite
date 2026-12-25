@@ -112,8 +112,8 @@ export function extractSamples(
   const topUnit = unitOf(group, 'SAMP_TOP');
   const baseUnit = unitOf(group, 'SAMP_BASE');
   // AGS 4 names are SAMP_SDIA and SAMP_DTIM; files also carry the older SAMP_DIA and SAMP_DATE.
-  const diaHeading = group.headings.includes('SAMP_SDIA') ? 'SAMP_SDIA' : 'SAMP_DIA';
-  const diaUnit = unitOf(group, diaHeading);
+  const sdiaUnit = unitOf(group, 'SAMP_SDIA');
+  const diaUnit = unitOf(group, 'SAMP_DIA');
   let skippedMissingTop = 0;
   let firstSkippedTopLine: number | undefined;
 
@@ -152,16 +152,41 @@ export function extractSamples(
         { group: 'SAMP', line },
       );
     }
-    const rawDia = nonEmpty(row[diaHeading]);
-    const diameterMeters = rawDia
-      ? convertLengthToMeters(rawDia, diaUnit, { group: 'SAMP', heading: diaHeading, line }, warnings, warnedUnits)
+    const rawSdia = nonEmpty(row['SAMP_SDIA']);
+    const rawDia = nonEmpty(row['SAMP_DIA']);
+    const sdiaMeters = rawSdia
+      ? convertLengthToMeters(rawSdia, sdiaUnit, { group: 'SAMP', heading: 'SAMP_SDIA', line }, warnings, warnedUnits)
       : undefined;
-    if (diameterMeters !== undefined && diameterMeters <= 0) {
-      throw new Ags4Error(
-        'INVALID_NUMBER',
-        `SAMP row for "${locaId}" at line ${line} has non-positive ${diaHeading} (${rawDia})`,
-        { group: 'SAMP', line },
-      );
+    const diaMeters = rawDia
+      ? convertLengthToMeters(rawDia, diaUnit, { group: 'SAMP', heading: 'SAMP_DIA', line }, warnings, warnedUnits)
+      : undefined;
+    if (sdiaMeters !== undefined && sdiaMeters <= 0) {
+      throw new Ags4Error('INVALID_NUMBER', `SAMP row for "${locaId}" at line ${line} has non-positive SAMP_SDIA (${rawSdia})`, { group: 'SAMP', line });
+    }
+    if (diaMeters !== undefined && diaMeters <= 0) {
+      throw new Ags4Error('INVALID_NUMBER', `SAMP row for "${locaId}" at line ${line} has non-positive SAMP_DIA (${rawDia})`, { group: 'SAMP', line });
+    }
+    if (sdiaMeters !== undefined && diaMeters !== undefined && Math.abs(sdiaMeters - diaMeters) > 1e-6) {
+      const sdiaLabel = sdiaUnit.trim() ? `${rawSdia} ${sdiaUnit.trim()}` : rawSdia!;
+      const diaLabel = diaUnit.trim() ? `${rawDia} ${diaUnit.trim()}` : rawDia!;
+      warnings.push({
+        code: 'AGS4_DUPLICATE_FIELD',
+        group: 'SAMP',
+        line,
+        message: `SAMP row for "${locaId}" at line ${line} fills both SAMP_SDIA (${sdiaLabel}) and SAMP_DIA (${diaLabel}); using SAMP_SDIA.`,
+      });
+    }
+    const diameterMeters = sdiaMeters ?? diaMeters;
+
+    const rawDtim = nonEmpty(row['SAMP_DTIM']);
+    const rawDate = nonEmpty(row['SAMP_DATE']);
+    if (rawDtim && rawDate && rawDtim !== rawDate) {
+      warnings.push({
+        code: 'AGS4_DUPLICATE_FIELD',
+        group: 'SAMP',
+        line,
+        message: `SAMP row for "${locaId}" at line ${line} fills both SAMP_DTIM ("${rawDtim}") and SAMP_DATE ("${rawDate}"); using SAMP_DTIM.`,
+      });
     }
 
     const sampleType = nonEmpty(row['SAMP_TYPE']);
@@ -176,7 +201,7 @@ export function extractSamples(
       sampleType,
       sampleTypeDescription: abbrOf(doc, 'SAMP_TYPE', sampleType),
       sampleId: nonEmpty(row['SAMP_ID']),
-      date: nonEmpty(row['SAMP_DTIM']) ?? nonEmpty(row['SAMP_DATE']),
+      date: rawDtim ?? rawDate,
       description: nonEmpty(row['SAMP_DESC']),
       condition: nonEmpty(row['SAMP_COND']),
       diameterMeters,

@@ -23,6 +23,8 @@ export type Ags4WarningCode =
   | 'AGS4_LEGACY_LOCAL_DATUM'
   | 'AGS4_SKIPPED_ROWS'
   | 'AGS4_UNWRITTEN_COLUMNS'
+  | 'AGS4_DUPLICATE_FIELD'
+  | 'AGS4_MULTIPLE_DIAMETERS'
   | 'AGS4_UNUSED_GROUPS';
 
 /** Non-fatal diagnostic reported alongside a successful conversion. */
@@ -96,6 +98,8 @@ export interface Ags4Borehole {
   remarks?: string;
   lineNumber: number;
   rawFields: Readonly<Record<string, string>>;
+  /** Declared column units from the `LOCA` `UNIT` row for non-empty unit cells (never assumes metres). */
+  rawFieldUnits?: Readonly<Record<string, string>>;
 }
 
 /** Extracted geological stratum from `GEOL`. */

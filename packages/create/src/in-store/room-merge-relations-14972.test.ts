@@ -12,6 +12,8 @@ import { describe, expect, it } from 'vitest';
 import type { IfcAttributeValue } from '@ifc-lite/data';
 import { StoreEditor, recordCompoundMutation, undoRecordedMutationOperations } from '@ifc-lite/mutations';
 import { MODEL, STOREY, candidate, face, missingRefs, open, type Session } from './__test__/room-relations.oracle.js';
+import { moveSpaceBoundaries } from './edit/space-boundaries.js';
+import { removeProductRecorded } from './product-removal.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
 import { syncRoomLayoutInStore } from './room-store.js';
 import { addSpaceToStore } from './space.js';
@@ -353,6 +355,44 @@ describe.each([['metres', 1], ['millimetres', 1000]] as const)('#14972 surfaces 
     }, unit);
     const after = mergedFile(m);
     expect([between, west].map(id => after.has(id))).toEqual([false, true]);
+  });
+
+  describe('with rooms that are beside each other for a part of their edges', () => {
+    type Plan = [number, number][];
+    const wallAt = ({ s }: Model, from: number, to: number) => addWallToStore(s.editor, resolveSpatialAnchor(s.store, STOREY, s.view),
+      { Start: [24, from, 0], End: [24, to, 0], Thickness: 0.2, Height: 3 }).wallId;
+    /** Which of the boundaries are in the file after the small room became part of the large one. */
+    const left = ({ s, small, large }: Model, before: Plan[], after: Plan, ids: number[]) => {
+      moveSpaceBoundaries(s.store, s.editor, new Map([[small, { storeyId: STOREY, into: large, before, after }]]));
+      const records = read(s.save());
+      return ids.map(id => records.has(id));
+    };
+    const SMALL: Plan = [[20, 20], [24, 20], [24, 23], [20, 23]];
+
+    it('keep what is on the part that stays, also of a wall that is hardly on it', async () => {
+      let ids: number[] = [];
+      const m = await start('file', model => {
+        const wall = wallAt(model, 20, 23.15), at = (from: number, to: number) => model.boundary(model.large, wall, 'INTERNAL', surface(model, 'plane', [24.1, from], [24.1, to], [0, 0]));
+        ids = [at(20.1, 22.9), at(23.05, 23.15)];
+      }, unit);
+      expect(left(m, [SMALL, [[24, 20], [34, 20], [34, 26], [24, 26]]], [[20, 20], [34, 20], [34, 26], [24, 26], [24, 23], [20, 23]], ids)).toEqual([false, true]);
+    });
+
+    it('go with the wall on the part that is gone', async () => {
+      let ids: number[] = [];
+      const m = await start('file', model => { ids = [wallAt(model, 22, 23), wallAt(model, 20, 22), wallAt(model, 23, 26)].map((wall, i) => model.boundary(i < 2 ? model.small : model.large, wall)); }, unit);
+      expect(left(m, [SMALL, [[24, 22], [34, 22], [34, 26], [24, 26]]], [[20, 20], [24, 20], [24, 22], [34, 22], [34, 26], [24, 26], [24, 23], [20, 23]], ids)).toEqual([false, true, true]);
+    });
+
+    it('do not count a room that was deleted', async () => {
+      let ids: number[] = [];
+      const m = await start('file', model => {
+        const door = model.add('IfcDoor', ['0000000000000000D00000', ...Array<null>(12).fill(null)]);
+        ids = [model.small, model.large, model.next].map(room => model.boundary(room, door));
+      }, unit);
+      expect(removeProductRecorded(m.s.store, m.s.editor, m.next)).toBe(true);
+      expect(left(m, [SMALL, [[24, 20], [34, 20], [34, 23], [24, 23]]], [[20, 20], [34, 20], [34, 23], [20, 23]], ids.slice(0, 2))).toEqual([false, false]);
+    });
   });
 
   it('tell it by the segments of a curve, not by the other points in its list', async () => {

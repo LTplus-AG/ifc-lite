@@ -44,23 +44,32 @@ function distanceTo(edges: readonly Edge[], [x, y]: Pt): number {
     return Math.hypot(x - px, y - py);
   }));
 }
-/** The edges that the merge took away: they were an outline and are inside the new one. */
+/** `edge` cut at each of the `corners` that lies on it. */
+function cutAt(edge: Edge, corners: readonly Pt[]): Edge[] {
+  const [[ax, ay], [bx, by]] = edge, length = lengthOf(edge);
+  if (length < 1e-6) return [];
+  const stops = corners.filter(corner => distanceTo([edge], corner) < 1e-3)
+    .map(([x, y]) => ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / length).filter(at => at > 1e-3 && at < length - 1e-3);
+  const all = [0, ...stops.sort((a, b) => a - b), length].map(at => between(edge, at / length));
+  return all.slice(1).map((end, i): Edge => [all[i], end]);
+}
+/** What the merge took away of the edges: it was an outline and is inside the new one. An edge can stay in part. */
 function removedEdges({ before, after }: MergedArea): Edge[] {
   const outline = edgesOf(after);
-  return before.flatMap(edgesOf).filter(edge => {
+  return before.flatMap(edgesOf).flatMap(edge => cutAt(edge, after)).filter(edge => {
     const middle = between(edge, 0.5);
     return pointInPolygon(middle[0], middle[1], after) && distanceTo(outline, middle) > 1e-3;
   });
 }
-/** Whether a wall and one of the edges are on one line, beside each other. */
-function runsAlong(wall: Edge, edges: readonly Edge[]): boolean {
+/** Whether a wall and one of the edges are on one line, beside each other for more than `reach`. */
+function runsAlong(wall: Edge, edges: readonly Edge[], reach = AXIS_REACH): boolean {
   const length = lengthOf(wall);
   if (length < 1e-6) return false;
   const [x, y] = [(wall[1][0] - wall[0][0]) / length, (wall[1][1] - wall[0][1]) / length];
   return edges.some(edge => {
     const [from, to] = edge.map(p => ({ along: (p[0] - wall[0][0]) * x + (p[1] - wall[0][1]) * y, off: Math.abs((p[1] - wall[0][1]) * x - (p[0] - wall[0][0]) * y) }));
     const overlap = Math.min(length, Math.max(from.along, to.along)) - Math.max(0, Math.min(from.along, to.along));
-    return Math.max(from.off, to.off) <= AXIS_REACH && overlap > Math.min(AXIS_REACH, lengthOf(edge) / 2, length / 2);
+    return Math.max(from.off, to.off) <= AXIS_REACH && overlap > Math.min(reach, lengthOf(edge) / 2, length / 2);
   });
 }
 /** The line of a standing surface on the plan; null for a floor or a ceiling. */
@@ -89,7 +98,8 @@ export function moveSpaceBoundaries(dataStore: IfcDataStore, editor: StoreEditor
   const groups = new Map([...merged.values()].map(area => [area.into, area]));
   const all = new Map([...iterateEffectiveEntities(dataStore, view, BOUNDARIES)].flatMap(({ expressId: id, type }): [number, Boundary][] => {
     const attrs = readRelationAttributes(dataStore, view, editor, id), space = asRef(attrs?.[SPACE]);
-    return attrs && space !== null ? [[id, { id, type: type.toUpperCase(), attrs, space, element: asRef(attrs[ELEMENT]), group: merged.get(space) ?? groups.get(space) }]] : [];
+    // A deleted room can leave its boundaries behind. They say nothing about what is between the others.
+    return attrs && space !== null && !view.isDeleted(space) ? [[id, { id, type: type.toUpperCase(), attrs, space, element: asRef(attrs[ELEMENT]), group: merged.get(space) ?? groups.get(space) }]] : [];
   }));
   const touched = [...all.values()].filter(({ group }) => group);
   if (touched.length === 0) return;
@@ -122,8 +132,8 @@ export function moveSpaceBoundaries(dataStore: IfcDataStore, editor: StoreEditor
     const area = group!, lost = removed.get(area)!, kept = edgesOf(area.after);
     const at = element === null ? [] : [...spacesAt.get(element)!], ours = at.filter(id => id === area.into || merged.get(id) === area);
     const axis = element === null ? null : axisOf(element, area.storeyId), onAxis = axis !== null && runsAlong(axis, lost);
-    // A wall that is on no edge the room still has is between the rooms, however far its face is from the axis.
-    if (axis && onAxis && !runsAlong(axis, kept)) return true;
+    // A wall no part of which is on an edge the room still has is between the rooms, however far its face is from the axis.
+    if (axis && onAxis && !runsAlong(axis, kept, 1e-3)) return true;
     const connection = asRef(attrs[GEOMETRY]), points = connection === null ? null : connectionCorners(reader, connection);
     const frame = points && frameIn(space, reader.storeyPlacementId(area.storeyId));
     const divides = element === null || (axis === null && DIVIDERS.has(reader.entity(element)?.type.toUpperCase() ?? ''));
@@ -134,7 +144,7 @@ export function moveSpaceBoundaries(dataStore: IfcDataStore, editor: StoreEditor
         return distance <= FACE_REACH && distance < distanceTo(kept, point);
       });
     }
-    if (axis) return false;
+    if (axis) return onAxis && !runsAlong(axis, kept);
     return ours.length > 1 && ours.length === at.length && PASSAGES.has(reader.entity(element!)?.type.toUpperCase() ?? '')
       && String(attrs[SIDE]).includes('INTERNAL');
   };

@@ -289,7 +289,12 @@ export function readUsdzArchive(
       throw new UsdzExportError('INVALID_ARCHIVE', `Truncated Central Directory metadata at index ${i}.`);
     }
 
-    const name = decoder.decode(bytes.subarray(cdPos, cdPos + cdNameLen));
+    let name: string;
+    try {
+      name = decoder.decode(bytes.subarray(cdPos, cdPos + cdNameLen));
+    } catch {
+      throw new UsdzExportError('INVALID_ARCHIVE', `Invalid UTF-8 entry name at index ${i}.`);
+    }
     cdPos += cdNameLen + cdExtraLen + cdCommentLen;
 
     if (cdCompSize === 0xffffffff || cdUncompSize === 0xffffffff) {

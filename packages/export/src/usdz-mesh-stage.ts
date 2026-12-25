@@ -83,7 +83,6 @@ export function buildTexturedUsdaFromMeshes(
     mesh: MeshData;
     index: number;
     vCount: number;
-    pts: string[];
     extMin: [number, number, number];
     extMax: [number, number, number];
     validIndices: number[];
@@ -99,7 +98,6 @@ export function buildTexturedUsdaFromMeshes(
     const vCount = Math.floor(m.positions.length / 3);
     if (vCount < 3 || m.indices.length < 3) { skippedInvalidMeshes++; continue; }
 
-    const pts: string[] = [];
     const extMin: [number, number, number] = [Infinity, Infinity, Infinity];
     const extMax: [number, number, number] = [-Infinity, -Infinity, -Infinity];
     let badVert = false;
@@ -109,7 +107,6 @@ export function buildTexturedUsdaFromMeshes(
       if (px < extMin[0]) extMin[0] = px; if (px > extMax[0]) extMax[0] = px;
       if (py < extMin[1]) extMin[1] = py; if (py > extMax[1]) extMax[1] = py;
       if (pz < extMin[2]) extMin[2] = pz; if (pz > extMax[2]) extMax[2] = pz;
-      pts.push(`(${fmtUsdNum(px)}, ${fmtUsdNum(py)}, ${fmtUsdNum(pz)})`);
     }
     if (badVert) { warnings.push(`Skipped mesh #${m.expressId} containing non-finite vertices.`); continue; }
 
@@ -121,7 +118,7 @@ export function buildTexturedUsdaFromMeshes(
     }
     if (validIndices.length === 0) { skippedInvalidMeshes++; continue; }
 
-    validated.push({ mesh: m, index: mIdx, vCount, pts, extMin, extMax, validIndices, guide: isGuideMesh(m) });
+    validated.push({ mesh: m, index: mIdx, vCount, extMin, extMax, validIndices, guide: isGuideMesh(m) });
   }
 
   const computeBounds = (includeGuides: boolean) => {
@@ -249,12 +246,16 @@ export function buildTexturedUsdaFromMeshes(
   let texturedMeshes = 0;
 
   for (const item of validated) {
-    const { mesh: m, index: mIdx, vCount, pts, extMin, extMax, validIndices } = item;
+    const { mesh: m, index: mIdx, vCount, extMin, extMax, validIndices } = item;
 
     const { spec, hasUvs } = resolveMaterial(m);
     const ox = (m.origin ? m.origin[0] : 0) - centerOffset[0];
     const oy = (m.origin ? m.origin[1] : 0) - centerOffset[1];
     const oz = (m.origin ? m.origin[2] : 0) - centerOffset[2];
+    const pts: string[] = new Array<string>(vCount);
+    for (let i = 0; i < vCount; i++) {
+      pts[i] = `(${fmtUsdNum(m.positions[i * 3])}, ${fmtUsdNum(m.positions[i * 3 + 1])}, ${fmtUsdNum(m.positions[i * 3 + 2])})`;
+    }
 
     const faceCounts = new Array<string>(validIndices.length / 3).fill('3').join(', ');
     const ifcType = m.ifcType || (store ? store.entities.getTypeName(m.expressId) : 'IfcProduct');

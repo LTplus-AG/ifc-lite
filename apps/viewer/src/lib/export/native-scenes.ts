@@ -45,14 +45,25 @@ function normalizeRetainedResources(
 ): Map<string, Uint8Array> {
   const normalized = new Map<string, Uint8Array>();
   const modelDir = modelPath ? modelPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/[^/]*$/, '') : '';
+  const entries: Array<{ rawPath: string; clean: string; bytes: Uint8Array }> = [];
+  // Pass 1: record raw and normalized archive paths.
   for (const [rawPath, bytes] of retained) {
     const clean = rawPath.replace(/\\/g, '/').replace(/^\.\//, '');
+    entries.push({ rawPath, clean, bytes });
     normalized.set(rawPath, bytes);
     normalized.set(clean, bytes);
-    if (modelDir && clean.startsWith(modelDir)) {
-      const rel = clean.slice(modelDir.length);
-      if (rel) normalized.set(rel, bytes);
+  }
+  // Pass 2: model-relative paths always override root-level paths of the same name.
+  if (modelDir) {
+    for (const { clean, bytes } of entries) {
+      if (clean.startsWith(modelDir)) {
+        const rel = clean.slice(modelDir.length);
+        if (rel) normalized.set(rel, bytes);
+      }
     }
+  }
+  // Pass 3: lowercase basename fallback only when not already mapped.
+  for (const { clean, bytes } of entries) {
     const base = clean.split('/').pop()?.toLowerCase();
     if (base && !normalized.has(base)) normalized.set(base, bytes);
   }

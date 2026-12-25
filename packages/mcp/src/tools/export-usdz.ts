@@ -83,7 +83,9 @@ export const exportUsdzTool: Tool = {
       }
       let unchanged: () => boolean;
       do unchanged = await recheckReadFiles([{ path: canonical, source: model.filePath, opened }], ctx); while (!unchanged());
-      const unwrapped = await unwrapIfcZipWithResources(raw.slice().buffer);
+      const copied = new Uint8Array(raw.byteLength);
+      copied.set(raw);
+      const unwrapped = await unwrapIfcZipWithResources(copied.buffer);
       if (unwrapped.resources.size > 0) resources = unwrapped.resources;
     }
     const exported = await withIfcBytes(model, async (bytes, sourceWarnings) => {

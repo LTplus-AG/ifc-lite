@@ -820,6 +820,17 @@ def Xform "World"
       expect(err).toBeInstanceOf(UsdzExportError);
       expect((err as UsdzExportError).code).toBe('LIMIT_EXCEEDED');
     }
+
+    // Invalid UTF-8 bytes in an entry name throw UsdzExportError('INVALID_ARCHIVE'), not bare TypeError.
+    const badUtf8 = base.slice();
+    badUtf8[cdOffset + 46] = 0xff;
+    try {
+      readUsdzArchive(badUtf8);
+      expect.unreachable('invalid UTF-8 entry name must throw UsdzExportError');
+    } catch (err) {
+      expect(err).toBeInstanceOf(UsdzExportError);
+      expect((err as UsdzExportError).code).toBe('INVALID_ARCHIVE');
+    }
   });
 
   it('preserves authored tint color and opacity on textured materials via UsdUVTexture inputs:scale (r5057495191)', () => {

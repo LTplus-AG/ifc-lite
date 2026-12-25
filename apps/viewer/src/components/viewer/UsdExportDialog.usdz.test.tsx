@@ -115,13 +115,9 @@ it('locks the format and the model while the export runs', async () => {
   await waitFor(() => !locked().some(Boolean), 'both controls enabled again');
 });
 
-it('normalizes retained nested archive texture paths so produceNativeUsdz resolves Textures/Wood.PNG (r5057495184)', async () => {
-  const pngBytes = encodeRgbaToPng(new Uint8Array([255, 0, 0, 255]), 1, 1);
-  mock.method(modelAppearanceAssets, 'exportResources', () => ({
-    modelPath: 'nested/model.ifc',
-    resources: new Map<string, Uint8Array>([['nested/Textures/Wood.PNG', pngBytes]]),
-  }));
-
+it('normalizes retained nested archive texture paths so nested always beats root in both orders (r5057495184)', async () => {
+  const nestedPng = encodeRgbaToPng(new Uint8Array([255, 0, 0, 255]), 1, 1);
+  const rootPng = encodeRgbaToPng(new Uint8Array([0, 0, 255, 255]), 1, 1);
   const m = {
     ...fixtureModel('nested-model'),
     name: 'model.ifczip',
@@ -135,9 +131,27 @@ it('normalizes retained nested archive texture paths so produceNativeUsdz resolv
     textureRef: { textureId: 7, url: 'Textures/Wood.PNG', repeatS: true, repeatT: true },
   })]);
 
-  const { blob } = await produceNativeUsdz(m);
-  const { report } = readUsdzArchive(new Uint8Array(await blob.arrayBuffer()));
-  assert.equal(report.valid, true);
-  assert.equal(report.referencedAssets.length, 1);
-  assert.deepEqual(report.missingAssets, []);
+  const orders: Array<Array<[string, Uint8Array]>> = [
+    [['nested/Textures/Wood.PNG', nestedPng], ['Textures/Wood.PNG', rootPng]],
+    [['Textures/Wood.PNG', rootPng], ['nested/Textures/Wood.PNG', nestedPng]],
+  ];
+  for (const entries of orders) {
+    mock.restoreAll();
+    stubMeshing([wall(20, {
+      uvs: new Float32Array([0, 0, 1, 0, 0, 1]),
+      textureRef: { textureId: 7, url: 'Textures/Wood.PNG', repeatS: true, repeatT: true },
+    })]);
+    mock.method(modelAppearanceAssets, 'exportResources', () => ({
+      modelPath: 'nested/model.ifc',
+      resources: new Map<string, Uint8Array>(entries),
+    }));
+    const { blob } = await produceNativeUsdz(m);
+    const { entries: archiveEntries, report } = readUsdzArchive(new Uint8Array(await blob.arrayBuffer()));
+    assert.equal(report.valid, true);
+    assert.equal(report.referencedAssets.length, 1);
+    assert.deepEqual(report.missingAssets, []);
+    const tex = archiveEntries.find((e) => e.name.endsWith('.png'));
+    assert.ok(tex, 'embedded PNG present');
+    assert.deepEqual(Array.from(tex.data), Array.from(nestedPng), 'model-relative nested texture must win over root');
+  }
 });

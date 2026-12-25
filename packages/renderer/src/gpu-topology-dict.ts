@@ -3,10 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Device-scoped GPU topology dictionary and u16→u32 compute expander.
+ * Device-scoped GPU topology dictionary and u8/u16→u32 compute expander.
  *
  * Interns unique ordered local index sequences (max index ≤ 65535) once into a
- * growable device-local storage buffer packed as two u16s per u32 word. Flat
+ * growable device-local storage buffer packed as four u8s or two u16s per u32 word. Flat
  * batches, LOD1 buffers, and instanced templates upload only 16-byte descriptors
  * and expand bit-identical u32 index buffers on the GPU in one dispatch.
  */
@@ -106,20 +106,24 @@ function indicesEqual(a: Uint32Array, b: Uint32Array): boolean {
   return true;
 }
 
-function maxIndexWithinU16(indices: Uint32Array): boolean {
-  for (let i = 0; i < indices.length; i++) if (indices[i] > 65535) return false;
-  return true;
+// The dictionary is capped at 2^20 words. Reserve bit 31 of the descriptor
+// offset for byte indices. Pool growth and copy lengths always use real words.
+const BYTE_INDICES = 0x80000000;
+
+function indicesPerWord(indices: Uint32Array): 0 | 2 | 4 {
+  let used = 0;
+  for (let i = 0; i < indices.length; i++) used |= indices[i];
+  if (used >>> 16) return 0;
+  return used >>> 8 ? 2 : 4;
 }
 
-function packU16Words(indices: Uint32Array, dst: Uint32Array, wordOffset: number): number {
-  const n = indices.length;
-  const pairs = n >> 1;
-  let w = wordOffset;
-  for (let i = 0; i < pairs; i++) {
-    dst[w++] = (indices[i * 2] & 0xffff) | ((indices[i * 2 + 1] & 0xffff) << 16);
+function packIndices(indices: Uint32Array, dst: Uint32Array, offset: number, perWord: number): void {
+  const bits = 32 / perWord;
+  for (let i = 0; i < indices.length; i += perWord) {
+    let word = indices[i];
+    for (let j = 1; j < perWord && i + j < indices.length; j++) word |= indices[i + j] << (bits * j);
+    dst[offset++] = word;
   }
-  if ((n & 1) !== 0) dst[w++] = indices[n - 1] & 0xffff;
-  return w - wordOffset;
 }
 
 function ensurePoolCapacity(
@@ -136,7 +140,7 @@ function ensurePoolCapacity(
   while (nextWords < requiredWords) nextWords *= 2;
   nextWords = Math.min(nextWords, capWords);
   const nextPool = device.createBuffer({
-    label: 'topo-dict-u16',
+    label: 'topo-dict-packed',
     size: nextWords * 4,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
   });
@@ -191,7 +195,7 @@ function dispatchTopoExpand(
   pass.end();
 }
 
-/** Expand a flat batch's indices into `dstBuffer` (`STORAGE`) via the u16 dictionary. */
+/** Expand a flat batch's indices into `dstBuffer` (`STORAGE`) via the packed dictionary. */
 export function encodeExpandFlatIndices(
   device: GPUDevice,
   encoder: GPUCommandEncoder,
@@ -211,7 +215,7 @@ export function encodeExpandFlatIndices(
   const startUsedWords = dict.poolUsedWords;
   let pendingWords = 0;
   const MAX_BUCKET_SCAN = 16;
-  const newlyInterned: Array<{ key: string | null; indices: Uint32Array; wordOffset: number }> = [];
+  const newlyInterned: Array<{ key: string | null; indices: Uint32Array; wordOffset: number; perWord: number }> = [];
   const pendingByKey = new Map<string, Array<{ indices: Uint32Array; wordOffset: number }>>();
   const planned: Array<{ wordOffset: number; dstEnd: number; dstOff: number; baseVertex: number }> = [];
 
@@ -224,7 +228,8 @@ export function encodeExpandFlatIndices(
     const indices = meshes[m].indices, baseVertex = bases[m];
     const idxCount = indices.length;
     if (idxCount === 0) continue;
-    if (!maxIndexWithinU16(indices)) return false;
+    const perWord = indicesPerWord(indices);
+    if (!perWord) return false;
 
     const key = topologyKey(indices);
     let foundWordOff = -1;
@@ -244,14 +249,15 @@ export function encodeExpandFlatIndices(
     if (foundWordOff < 0) {
       const canIntern = (bucket?.length ?? 0) + (pBucket?.length ?? 0) < MAX_BUCKET_SCAN;
       foundWordOff = startUsedWords + pendingWords;
-      pendingWords += (idxCount + 1) >> 1;
-      newlyInterned.push({ key: canIntern ? key : null, indices, wordOffset: foundWordOff });
+      pendingWords += Math.ceil(idxCount / perWord);
+      newlyInterned.push({ key: canIntern ? key : null, indices, wordOffset: foundWordOff, perWord });
       if (canIntern) {
         if (pBucket) pBucket.push({ indices, wordOffset: foundWordOff });
         else pendingByKey.set(key, [{ indices, wordOffset: foundWordOff }]);
       }
     }
-    planned.push({ wordOffset: foundWordOff, dstEnd: dstOff + idxCount, dstOff, baseVertex });
+    const wordOffset = perWord === 4 ? foundWordOff + BYTE_INDICES : foundWordOff;
+    planned.push({ wordOffset, dstEnd: dstOff + idxCount, dstOff, baseVertex });
     dstOff += idxCount;
   }
 
@@ -262,10 +268,9 @@ export function encodeExpandFlatIndices(
   if (dict.pool) copyPendingPrefixes(encoder, dict.pool);
   if (pendingWords > 0) {
     const packed = new Uint32Array(pendingWords);
-    let cursor = 0;
     for (let k = 0; k < newlyInterned.length; k++) {
       const item = newlyInterned[k];
-      cursor += packU16Words(item.indices, packed, cursor);
+      packIndices(item.indices, packed, item.wordOffset - startUsedWords, item.perWord);
       if (item.key !== null) {
         let bucket = dict.map.get(item.key);
         if (!bucket) { bucket = []; dict.map.set(item.key, bucket); }
@@ -290,7 +295,7 @@ export function encodeExpandFlatIndices(
   return true;
 }
 
-/** Expand a single `Uint32Array` index buffer (instanced template IB or LOD1 IB) via u16. */
+/** Expand a single `Uint32Array` index buffer (instanced template IB or LOD1 IB) via u8 or u16. */
 export function encodeExpandSingleIndexArray(
   device: GPUDevice,
   encoder: GPUCommandEncoder,
@@ -299,23 +304,26 @@ export function encodeExpandSingleIndexArray(
   transientBuffers: GPUBuffer[],
 ): boolean {
   const n = indices.length;
-  const packedWords = Math.ceil(n / 2);
-  // One 16-byte uniform and one 16-byte descriptor are written per dispatch.
-  if (packedWords * 4 + 32 >= n * 4 || !hasGpuCompute(device)) return false;
+  // Keep the direct path for tiny inputs. A new dispatch for a handful of
+  // saved bytes costs more than leaving the original u32 upload alone.
+  if (!hasGpuCompute(device) || Math.ceil(n / 2) * 4 + 32 >= n * 4) return false;
   const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
-  if (n * 4 > maxStorage || !maxIndexWithinU16(indices)) return false;
+  if (n * 4 > maxStorage) return false;
+  const perWord = indicesPerWord(indices);
+  if (!perWord) return false;
+  const packedWords = Math.ceil(n / perWord);
 
   // An independently submitted shard must never depend on a prefix copy
   // recorded in another shard's encoder.
   const packed = new Uint32Array(packedWords);
-  packU16Words(indices, packed, 0);
+  packIndices(indices, packed, 0, perWord);
   const input = device.createBuffer({
-    label: 'topo-transient-u16',
+    label: 'topo-transient-packed',
     size: Math.max(4, packed.byteLength),
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   });
   transientBuffers.push(input);
   device.queue.writeBuffer(input, 0, packed);
-  dispatchTopoExpand(device, encoder, new Uint32Array([0, n, 0, 0]), 1, n, input, dstBuffer, transientBuffers);
+  dispatchTopoExpand(device, encoder, new Uint32Array([perWord === 4 ? BYTE_INDICES : 0, n, 0, 0]), 1, n, input, dstBuffer, transientBuffers);
   return true;
 }

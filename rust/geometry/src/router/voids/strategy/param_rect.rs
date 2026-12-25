@@ -140,11 +140,11 @@ impl Execution {
         let mut stats = crate::rect_fast::RectFastStats::default();
         let cut_f = crate::rect_fast::subtract_rect_openings(&host_f, &boxes, &mut stats)?;
         let merged = crate::csg::ClippingProcessor::consolidate_coplanar(cut_f);
-        // Emit as a local-frame mesh (small positions + origin), then run the SAME
-        // hygiene the production output applies — in the small frame, where it is
-        // precise — so the self-check sees exactly what downstream will keep.
+        // Emit as a local-frame mesh (small positions + origin), then clean it in
+        // that small frame, where it is precise. What passes the self-check is
+        // strictly closed, so downstream keeps exactly that.
         let mut out = rotate_mesh_from_frame(&merged, &host.r, &host.center);
-        hygiene::clean_void_output(&mut out);
+        hygiene::clean_cut_candidate(&mut out);
         // The cellular cut is outward in F. F's third axis is the sweep, so F is
         // left-handed for a downward sweep or a mirrored map (not for both).
         rewind_if_mirrored(&mut out.indices, &host.r.to_homogeneous());

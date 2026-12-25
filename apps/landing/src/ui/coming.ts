@@ -12,6 +12,8 @@ export const AFTER = 1000;
 export const LEAST = 500;
 /** Whoever moves less than this in that time, in stops, stands still. It need not be right at a stop: a scroll ends anywhere. */
 const STEP = 0.02;
+/** The same in screens the page was scrolled. */
+const SCROLL = 0.05;
 
 export type Waiting = Pick<WorldState, 'stop' | 't' | 'ready' | 'lost' | 'mode' | 'shown'>;
 
@@ -24,11 +26,15 @@ export class Coming {
   private since: number | null = null;
   /** Until it appears, or until it may go. */
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private look: number | undefined;
   /** Stops at which it was read out. */
   private readonly told = new Set<number>();
 
-  /** `show` gets the way of drawing that is on its way, or null. `say` is for those who listen, once for each stop. */
-  constructor(private readonly show: (mode: Mode | null) => void, private readonly say: (mode: Mode) => void) {}
+  /**
+   * `show` gets the way of drawing that is on its way, or null. `say` is for those who listen, once for each stop.
+   * `scrolled` is how far down the page is, in screens.
+   */
+  constructor(private readonly show: (mode: Mode | null) => void, private readonly say: (mode: Mode) => void, private readonly scrolled: () => number) {}
 
   /** With every picture. None may come for a long time, so whatever has to happen in between has a timer. */
   frame({ stop, t, ready, lost, mode, shown }: Waiting): void {
@@ -48,9 +54,21 @@ export class Coming {
       this.stopTimer();
       if (!same) this.show(mode);
     } else if (moves || !same || this.timer === undefined) {
-      this.stopTimer();
-      this.timer = setTimeout(() => this.appear(mode), AFTER);
+      this.begin(mode);
     }
+  }
+
+  private begin(mode: Mode): void {
+    this.stopTimer();
+    const from = this.scrolled();
+    this.timer = setTimeout(() => {
+      // While new shaders hold the page up no picture comes, and the visitor may have scrolled all the time. The browser
+      // knows how far with its next frame.
+      this.look = requestAnimationFrame(() => {
+        if (Math.abs(this.scrolled() - from) < SCROLL) this.appear(mode);
+        else this.begin(mode);
+      });
+    }, AFTER);
   }
 
   /** At once, whatever it was waiting for. */
@@ -62,7 +80,7 @@ export class Coming {
   }
 
   private appear(mode: Mode): void {
-    this.timer = undefined;
+    this.timer = this.look = undefined;
     this.since = performance.now();
     this.show(mode);
     if (this.told.has(this.stop)) return;
@@ -78,6 +96,7 @@ export class Coming {
 
   private stopTimer(): void {
     clearTimeout(this.timer);
-    this.timer = undefined;
+    if (this.look !== undefined) cancelAnimationFrame(this.look);
+    this.timer = this.look = undefined;
   }
 }

@@ -140,7 +140,7 @@ function listen(): void {
 
 async function open(): Promise<void> {
   const block = new TitleBlock(travel);
-  coming = new Coming((mode) => block.waitsFor(mode), (mode) => block.say(mode));
+  coming = new Coming((mode) => block.waitsFor(mode), (mode) => block.say(mode), () => scrollY / innerHeight);
   const ruler = new Ruler();
   const bar = new ScaleBar();
   const callout = new Callout();

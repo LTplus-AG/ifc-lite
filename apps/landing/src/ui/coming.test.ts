@@ -7,20 +7,33 @@ import { beforeEach, mock, test } from 'node:test';
 import { AFTER, Coming, LEAST, type Waiting } from './coming.ts';
 
 let now = 0;
+let scrolled = 0;
+/** What waits for the browser's next frame. While `held`, new shaders keep it from coming. */
+let frames = new Map<number, () => void>();
+let held = false;
+let asked = 0;
 mock.method(performance, 'now', () => now);
+Object.assign(globalThis, {
+  requestAnimationFrame: (next: () => void) => { frames.set(asked += 1, next); return asked; },
+  cancelAnimationFrame: (one: number) => { frames.delete(one); },
+});
 beforeEach(() => {
   now = 5000;
+  scrolled = 0;
+  frames = new Map();
+  held = false;
   mock.timers.reset();
   mock.timers.enable({ apis: ['setTimeout'] });
 });
-const pass = (ms: number): void => { for (let gone = 0; gone < ms; gone += 10) { now += 10; mock.timers.tick(10); } };
+const frame = (): void => { for (const [one, next] of [...frames]) if (frames.delete(one)) next(); };
+const pass = (ms: number): void => { for (let gone = 0; gone < ms; gone += 10) { now += 10; mock.timers.tick(10); if (!held) frame(); } };
 
 /** A visitor at a stop whose level is not there, and what the page shows and says. */
 function page() {
   const at: Waiting = { stop: 2, t: 0, ready: false, lost: false, mode: 'render', shown: 'render' };
   const seen: (string | null)[] = [];
   const heard: string[] = [];
-  const coming = new Coming((mode) => seen.push(mode), (mode) => heard.push(mode));
+  const coming = new Coming((mode) => seen.push(mode), (mode) => heard.push(mode), () => scrolled);
   const picture = (change: Partial<Waiting> = {}): void => coming.frame(Object.assign(at, change));
   return { seen, heard, coming, picture };
 }
@@ -73,6 +86,30 @@ test('a small scroll at the same sheet leaves it there', () => {
   for (let t = 0; t < 0.3; t += 0.03) { picture({ t }); pass(100); }
   pass(3000);
   assert.deepEqual(seen, ['render']);
+});
+
+test('a page that is held up while its visitor scrolls says nothing, though no picture tells that they move', () => {
+  const { seen, picture } = page();
+  picture();
+  held = true;
+  for (let i = 0; i < 25; i += 1) { scrolled += 0.09; pass(100); }
+  assert.deepEqual(seen, []);
+  held = false;
+  pass(AFTER);
+  assert.deepEqual(seen, [], 'the second begins again');
+  pass(20);
+  assert.deepEqual(seen, ['render']);
+});
+
+test('whatever ends the wait also ends the look at the scroll that follows it', () => {
+  const { seen, picture } = page();
+  picture();
+  held = true;
+  pass(AFTER + 50);
+  picture({ ready: true });
+  held = false;
+  pass(3000);
+  assert.deepEqual(seen, []);
 });
 
 test('once there it stays half a second, unless the visitor goes on to another sheet', () => {

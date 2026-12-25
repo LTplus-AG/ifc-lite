@@ -8662,6 +8662,22 @@ Lessons:
   and does not feed the GLB assembler. Staying byte-identical needs a new Rust shard/merge API,
   and that lands at ~4-6 s on Holter.
 
+## CLI export of whole models needs no TypeScript parse
+
+An unfiltered `ifc-lite export` parsed the model in TypeScript, listed all elements and started the core WASM module, and then passed the unchanged bytes to the Rust exporter. It now checks the bytes and passes them on.
+
+**Lesson:** the parse was also where a user heard about damaged records, a draft schema or a refused filter. Repeating those messages on the short path missed cases in every review round. The short path therefore takes only a model the parser would accept without a word, and gives every other model to the parser.
+
+## MCP lookups by GlobalId (#15260)
+
+Every tool call that names an element by GlobalId scanned all entities of the file. The session now keeps an index per model revision, and analysis results that were computed again for each page are kept with it.
+
+**Lesson:** a server that answers many small questions about one model pays for a scan each time, however cheap one scan is. What the index must keep is which of several elements with one GlobalId is found, and what session edits hide.
+
+## Merging layers with deleted elements (#15261)
+
+One deleted element in a layer's history turned the fast comparison of two layers off, so merge, compare and revert read every element. Deleted elements are now part of the fast path.
+
 ## Review the entry dominators before deferring more UI (#9742)
 
 **Measured: entry and complete eager JavaScript both shrink; boot observations pending.** Lists authoring/results, the Gantt schedule UI and Extensions management were static imports of the shared panel router. The entry-specific module graph exposed those three exclusive import subtrees; reusing the existing deferred-panel boundary removes their UI from the entry and complete HTML preload closure while the eager extension host and shared feature state retain their lifecycle. Pending authoring/deep-link requests survive until mount, and tours share the same asynchronous module factories.

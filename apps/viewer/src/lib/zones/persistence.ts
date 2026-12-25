@@ -10,12 +10,14 @@
  * this into the browser download/file-picker flow.
  */
 
+import { startupFailure } from '../startup-refusals.js';
+import type { FailedResult } from '../refusal.js';
 import { isConvexFootprint, normalizePrismBounds } from './prism.js';
 import { ZONE_SET_FILE_VERSION, type Zone, type ZoneSet, type ZoneSetFile } from './types.js';
 
 export type ParseZoneSetFileResult =
   | { ok: true; zoneSets: ZoneSet[] }
-  | { ok: false; error: string };
+  | FailedResult;
 
 function copyVec3(v: readonly [number, number, number]): [number, number, number] {
   return [v[0], v[1], v[2]];
@@ -102,17 +104,14 @@ function isValidZoneSet(v: unknown): v is ZoneSet {
  */
 export function parseZoneSetFile(json: unknown): ParseZoneSetFileResult {
   if (!json || typeof json !== 'object') {
-    return { ok: false, error: 'Not a zone-set file (expected a JSON object).' };
+    return startupFailure('zones.notFile');
   }
   const obj = json as Record<string, unknown>;
   if (obj.version !== ZONE_SET_FILE_VERSION) {
-    return {
-      ok: false,
-      error: `Unsupported zone-set file version ${String(obj.version)} (expected ${ZONE_SET_FILE_VERSION}).`,
-    };
+    return startupFailure('zones.version', { version: String(obj.version), expected: ZONE_SET_FILE_VERSION });
   }
   if (!Array.isArray(obj.zoneSets) || !obj.zoneSets.every(isValidZoneSet)) {
-    return { ok: false, error: 'Malformed zone-set file: `zoneSets` is missing or invalid.' };
+    return startupFailure('zones.invalid');
   }
   const zoneSets = obj.zoneSets as ZoneSet[];
   // Ids must be unique (set ids globally, zone ids within their set): the
@@ -122,13 +121,13 @@ export function parseZoneSetFile(json: unknown): ParseZoneSetFileResult {
   const setIds = new Set<string>();
   for (const zs of zoneSets) {
     if (setIds.has(zs.id)) {
-      return { ok: false, error: `Malformed zone-set file: duplicate zone-set id "${zs.id}".` };
+      return startupFailure('zones.duplicateSet', { id: zs.id });
     }
     setIds.add(zs.id);
     const zoneIds = new Set<string>();
     for (const zone of zs.zones) {
       if (zoneIds.has(zone.id)) {
-        return { ok: false, error: `Malformed zone-set file: duplicate zone id "${zone.id}" in set "${zs.name}".` };
+        return startupFailure('zones.duplicateZone', { id: zone.id, set: zs.name });
       }
       zoneIds.add(zone.id);
     }

@@ -30,6 +30,13 @@ export interface ModelInstanceAlignment {
   readonly frame: InstanceFrame;
   /** Express ids, the model's own, of elements with a part too large for one transform; they are re-meshed as ordinary meshes. */
   readonly oversized: ReadonlySet<number>;
+  /**
+   * The model's own pre-alignment coordinate frame that `frame.map` expects as input (#15099).
+   * Kept immutable across later `convergeFederationRtcFrame` rebases of `preAlignment` so
+   * symbolic and alignment overlay parsers stay in the model's native small-coordinate frame
+   * instead of quantizing local coordinates against a distant foreign RTC anchor.
+   */
+  readonly sourceCoordinateInfo?: CoordinateInfo;
 }
 
 type AlignedModel = Pick<FederatedModel, 'instanceAlignment' | 'idOffset' | 'maxExpressId'>;
@@ -53,10 +60,14 @@ export class InstanceAlignmentPass {
   constructor(private readonly measure: MeasureInstances) {}
 
   /** Measure the occurrences under `map`; null refuses the alignment because one has no place in the target frame. */
-  stage(map: InstancePointMap): InstanceExtent | null {
+  stage(map: InstancePointMap, sourceCoordinateInfo?: CoordinateInfo): InstanceExtent | null {
     const extent = this.measure(map);
     if (extent.unmapped > 0) return null;
-    this.aligned = { frame: { map }, oversized: extent.oversized };
+    this.aligned = {
+      frame: { map },
+      oversized: extent.oversized,
+      ...(sourceCoordinateInfo ? { sourceCoordinateInfo: structuredClone(sourceCoordinateInfo) } : {}),
+    };
     return extent;
   }
 

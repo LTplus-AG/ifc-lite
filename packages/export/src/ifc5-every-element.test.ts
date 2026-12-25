@@ -198,13 +198,13 @@ describe('IFC5 export writes or names every element (#14869)', () => {
   it('changes only: an edited opening and an edited type are named, other left out elements are not', async () => {
     const store = await everyPlace('IFC4');
     const options: Ifc5ExportOptions = { visibleOnly: true, isolatedEntityIds: new Set([31, 35]) };
+    const hostExcludedOpening = [{ ...OPENING[0], reason: 'host-excluded' as const }];
     const type = { entityId: 35, type: 'IFCWALLTYPE', name: 'wallType' };
-    expect(new Ifc5Exporter(store).export(options).stats.leftOutElements).toEqual([...OPENING, { ...type, reason: 'type' }]);
+    expect(new Ifc5Exporter(store).export(options).stats.leftOutElements).toEqual([...hostExcludedOpening, { ...type, reason: 'type' }]);
     const view = viewOf(store);
     view.setProperty(35, 'Pset_WallCommon', 'Reference', 'W-01');
-    for (const given of [options, {}]) {
-      expect(new Ifc5Exporter(store, null, view).export(given).stats.leftOutElements).toEqual([...OPENING, { ...type, reason: 'changed-type' }]);
-    }
+    expect(new Ifc5Exporter(store, null, view).export(options).stats.leftOutElements).toEqual([...hostExcludedOpening, { ...type, reason: 'changed-type' }]);
+    expect(new Ifc5Exporter(store, null, view).export({}).stats.leftOutElements).toEqual([...OPENING, { ...type, reason: 'changed-type' }]);
     expect(new Ifc5Exporter(store, null, view).export({ applyMutations: false }).stats.leftOutElements).toEqual(OPENING);
     expect(new Ifc5Exporter(store).export({ visibleOnly: true, isolatedEntityIds: new Set([20]) }).stats.leftOutElements).toEqual([]);
   });

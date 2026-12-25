@@ -16,7 +16,7 @@
 
 use super::interner::{Interner, Vid};
 use super::retriangulate::{
-    cmp_lex_v, edge_exists, lex_cmp, orient2d_v, tri_edges, Canonical, Mesh2d, SubTri,
+    cmp_lex_v, edge_exists, orient2d_v, sort_vids, tri_edges, Canonical, Mesh2d, SubTri,
 };
 use super::retriangulate_recover::{between, recover_via_traversal};
 use super::{DropAxis, Sign};
@@ -44,7 +44,7 @@ fn chain_of(mesh: &Mesh2d, it: &Interner, axis: DropAxis, cs: Vid, ct: Vid) -> O
         .collect();
     if budget::tripped() { return None; }
     // Keep the existing comparator contract: never switch ordering mid-sort.
-    on_seg.sort_by(|&x, &y| lex_cmp(it, x, y));
+    sort_vids(it, &mut on_seg);
     if budget::tripped() { return None; }
     if cmp_lex_v(it, cs, ct) == Sign::Positive {
         on_seg.reverse();

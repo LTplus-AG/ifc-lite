@@ -1,0 +1,41 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * What the user reads for a site-context issue (#14777). `message` is English:
+ * it is written into the context file, which must not depend on the language.
+ * An issue the viewer raises after the file was read carries `refusals`; one
+ * that comes out of the file is worded by its code. The rest are the words of
+ * a package or a data provider and stay as they are.
+ */
+
+import type { SiteContextIssue } from '@ifc-lite/site-context';
+import { getLocale } from '@/i18n';
+import { featureRefusal } from '../feature-refusals';
+import { shownRefusal, type Refusal, type Translate } from '../refusal';
+import { FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED, FOOTPRINT_SOURCE_HEIGHTS_EMPTY } from './site-context-snapshot';
+
+export interface ViewerSiteIssue extends SiteContextIssue { refusals?: readonly Refusal[] }
+
+/** An issue the viewer raises itself. Several reasons are shown one after the other. */
+export const viewerIssue = (code: string, severity: SiteContextIssue['severity'], ...refusals: Refusal[]): ViewerSiteIssue =>
+  ({ code, severity, message: refusals.map(refusal => refusal.reason).join(' '), refusals });
+
+function byCode({ code, count }: SiteContextIssue): Refusal | null {
+  switch (code) {
+    case 'context-subject-ambiguous': return featureRefusal('site.subjectAmbiguous');
+    case 'elevation-provider-fallback': return featureRefusal('site.elevationFallback');
+    case FOOTPRINT_GROUND_UNAVAILABLE: return count === undefined ? featureRefusal('site.groundMissingEmpty') : featureRefusal('site.groundMissing', { count });
+    case FOOTPRINT_PREVIEW_UNPLACED:
+    case FOOTPRINT_SOURCE_HEIGHTS_EMPTY: return count === undefined ? null : featureRefusal('site.unplaced', { count });
+    default: return null;
+  }
+}
+
+export function shownIssue(issue: ViewerSiteIssue, t: Translate): string {
+  // The English message can say more than its code does, such as the provider's own error.
+  if (getLocale() === 'en') return issue.message;
+  const refusals = issue.refusals ?? [byCode(issue) ?? { reason: issue.message }];
+  return refusals.map(refusal => shownRefusal(refusal, t)).join(' ');
+}

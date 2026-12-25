@@ -11,6 +11,8 @@
  * re-exports this module's entry point.
  */
 
+import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { getProductTypes, isUnconditionalRootType } from './entity-type-sets.js';
@@ -47,7 +49,7 @@ export function getVisibleEntityIds(
   hiddenIds: Set<number>,
   isolatedIds: Set<number> | null,
   index?: EffectiveEntityIndex,
-): { roots: Set<number>; hiddenProductIds: Set<number> } {
+): { roots: Set<number>; hiddenProductIds: Set<number>; excludedHostedFeatureIds: Set<number> } {
   const roots = new Set<number>();
   const hiddenProductIds = new Set<number>();
   // @raw-entity-enumeration-ok Step export supplies its effective index; this fallback serves baked MergeExporter inputs
@@ -104,7 +106,46 @@ export function getVisibleEntityIds(
   // under isolation, a visible host carries its non-hidden features; when a
   // host is hidden, its hosted features are excluded unless another visible
   // host supports them.
-  propagateOpeningVisibility(dataStore, roots, hiddenProductIds, hiddenIds, isolatedIds, index);
+  const excludedHostedFeatureIds = propagateOpeningVisibility(
+    dataStore, roots, hiddenProductIds, hiddenIds, isolatedIds, index,
+  );
 
-  return { roots, hiddenProductIds };
+  return { roots, hiddenProductIds, excludedHostedFeatureIds };
+}
+
+function stepNameText(value: unknown): string {
+  if (typeof value !== 'string' || value === '$') return '';
+  return value.length >= 2 && value.startsWith("'") && value.endsWith("'")
+    ? value.slice(1, -1).replaceAll("''", "'") : value;
+}
+
+/**
+ * Warnings for selected openings, projections and surface features that a
+ * visible-only STEP export left out because their host was not in it (#15096).
+ */
+export function hostedFeatureExcludedWarnings(
+  excludedIds: ReadonlySet<number> | undefined,
+  dataStore: IfcDataStore,
+  index?: EffectiveEntityIndex,
+  mutationView?: MutablePropertyView | null,
+): string[] {
+  if (!excludedIds || excludedIds.size === 0) return [];
+  return [...excludedIds].sort((a, b) => a - b).map((id) => {
+    const rawType = dataStore.entities?.getTypeName?.(id) ?? '';
+    const upper = (index?.typeOf(id) ?? rawType).toUpperCase();
+    const type = (Object.hasOwn(IFC_ENTITY_NAMES, upper) ? IFC_ENTITY_NAMES[upper] : null)
+      || rawType
+      || upper
+      || 'IfcProduct';
+    let rawName = index?.isOverlayCreated(id)
+      ? stepNameText(mutationView?.getNewEntity?.(id)?.attributes[2])
+      : (dataStore.entities?.getName?.(id) ?? '');
+    for (const edit of mutationView?.getAttributeMutationsForEntity?.(id) ?? []) {
+      if (edit.name === 'Name') rawName = stepNameText(edit.value);
+    }
+    const positionals = mutationView?.getPositionalMutationsForEntity?.(id);
+    if (positionals?.has(2)) rawName = stepNameText(positionals.get(2));
+    const label = rawName ? ` '${rawName}'` : '';
+    return `${type} #${id}${label} was left out of the export because its host element is not in the export.`;
+  });
 }

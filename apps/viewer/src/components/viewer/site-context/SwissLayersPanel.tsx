@@ -9,8 +9,8 @@
  */
 
 import { Mountain, X } from 'lucide-react';
-import { SWISS_CONTEXT_CATALOG, type SiteContextLayerKind } from '@ifc-lite/site-context';
-import { useTranslation } from '@/i18n';
+import { SWISS_CONTEXT_CATALOG, type SiteContextLayerKind, type SiteContextProgress } from '@ifc-lite/site-context';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { useViewerStore } from '@/store';
 import type { FederationAddModelOptions } from '@/hooks/modelLoadOptions';
@@ -30,6 +30,7 @@ import {
 } from '@/lib/site-context/site-context-anchor';
 import { CONTEXT_VISUAL_STYLES, type ContextVisualStyle } from '@/lib/site-context/context-lookdev';
 import { applySiteContextVisualStyle } from '@/lib/site-context/apply-lookdev-style';
+import { shownIssue } from '@/lib/site-context/shown-issue';
 import { LabeledChoice } from './LabeledChoice';
 import { WorldContextToggle } from './WorldContextToggle';
 
@@ -46,6 +47,13 @@ const CATEGORY_KEY = {
   buildings: 'siteContext.category.buildings',
   vegetation: 'siteContext.category.vegetation',
 } as const satisfies Record<SiteContextLayerKind, string>;
+
+/** The package reports its stage in English; the panel words it. */
+const STAGE_KEY: Record<SiteContextProgress['stage'], TranslationKey> = {
+  'terrain-grid': 'siteContext.worldwide.loadingTerrain', 'terrain-mesh': 'featureRefusal.site.stage.terrainMesh',
+  parcel: 'featureRefusal.site.stage.parcel', oereb: 'featureRefusal.site.stage.oereb',
+  buildings: 'siteContext.worldwide.loadingBuildings', vegetation: 'featureRefusal.site.stage.vegetation', done: 'featureRefusal.site.stage.done',
+};
 
 const STATUS_KEY = {
   idle: 'siteContext.status.idle',
@@ -103,7 +111,7 @@ export function SwissLayersPanel({
 
   const failureOf = (kind: SiteContextLayerKind) => {
     const record = siteContextCategoryFor(categories[kind], modelId);
-    return record?.status === 'error' ? record.issues[0]?.message : undefined;
+    return record?.status === 'error' && record.issues[0] ? shownIssue(record.issues[0], t) : undefined;
   };
   /** One outage fails several layers for one reason, which is said once. */
   const newFailureOf = (kind: SiteContextLayerKind) => {
@@ -189,7 +197,7 @@ export function SwissLayersPanel({
               {result?.status !== 'error' && result?.issues.length ? (
                 <details className="text-2xs text-muted-foreground break-words">
                   <summary>{t('siteContext.card.issues')} ({result.issues.length})</summary>
-                  {[...new Set(result.issues.map((issue) => issue.message))]
+                  {[...new Set(result.issues.map((issue) => shownIssue(issue, t)))]
                     .slice(0, 10)
                     .map((message) => <p key={message}>{message}</p>)}
                 </details>
@@ -265,7 +273,7 @@ export function SwissLayersPanel({
           </Button>
         )}
       </div>
-      {progress && <output className="block text-xs text-muted-foreground">{progress.message}</output>}
+      {progress && <output className="block text-xs text-muted-foreground">{t(STAGE_KEY[progress.stage])}</output>}
       {error && <p role="alert" className="text-xs text-error break-words">{error}</p>}
       {stats && (
         <p className="text-xs text-muted-foreground">

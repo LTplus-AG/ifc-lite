@@ -18,6 +18,7 @@
 import { parseCheckpoint, type CheckpointStore, type FlowCheckpoint, type StoredCheckpoint } from '@ifc-lite/flow/checkpoint';
 import { IdbConnectionLifecycle } from '@/services/idb-connection';
 import { requestValue, transactionDone } from '../storage/content-database.js';
+import { flowError } from './flow-refusals';
 
 const DATABASE = 'ifc-lite-flow-checkpoints';
 const STORE = 'checkpoints';
@@ -31,7 +32,7 @@ function open(): Promise<IDBDatabase> {
     const request = indexedDB.open(DATABASE, 1);
     request.onupgradeneeded = () => { request.result.createObjectStore(STORE, { keyPath: 'id' }); };
     request.onerror = () => reject(request.error);
-    request.onblocked = () => reject(new Error('Flow checkpoint storage is blocked by another tab'));
+    request.onblocked = () => reject(flowError('review.blocked'));
     request.onsuccess = () => resolve(request.result);
   }));
 }

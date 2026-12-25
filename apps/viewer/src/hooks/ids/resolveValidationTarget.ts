@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { shownRefusal, type Refusal, type Translate } from '@/lib/refusal';
 import type { TranslatableMessage } from '@/i18n';
 
 /** Minimal shape the resolver needs from a federated model. */
@@ -37,7 +38,13 @@ export type ResolveValidationTargetResult =
  * (`IDSPanel.tsx`'s error banner) resolves the latter via `t()` — never here,
  * never in the store (#5030).
  */
-export type IdsErrorState = string | TranslatableMessage;
+export type IdsErrorState = string | TranslatableMessage | Refusal;
+
+/** What the user reads for it. Call it where the error is shown. */
+export function shownIdsError(error: IdsErrorState, t: Translate): string {
+  if (typeof error === 'string') return error;
+  return 'labelKey' in error ? t(error.labelKey, error.params) : shownRefusal(error, t);
+}
 
 /**
  * Resolve which model to validate and the data store to validate against.

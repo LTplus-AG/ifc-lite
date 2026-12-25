@@ -20,9 +20,9 @@ import { saveDocumentDraft } from '@/lib/check-authoring/save';
 import { resolveValidationTableState } from '@/lib/document/resolve-validation-table';
 import type { ValidationTableSource } from '@/lib/document/types';
 import { ContentStorageNotice } from '../ContentStorageNotice';
+import { refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import { Notice, ReviewCard, TextField, UnsupportedList } from './DraftParts';
 
-const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** What a validation table would print now: its live row count, or why it has none. */
 function LiveTable({ block, evidence }: { block: Extract<OutlineBlock, { kind: 'validationTable' }>; evidence: object | null }) {
@@ -57,10 +57,10 @@ export function DocumentOutlineReview({ initial, evidence }: { initial: Document
   const [outline, setOutline] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [savedId, setSavedId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
   const prepared = useMemo(() => {
     try { return { draft: prepareDocumentDraft(outline, report, evidence), error: null }; }
-    catch (failure) { return { draft: null, error: message(failure) }; }
+    catch (failure) { return { draft: null, error: refusalFrom(failure) }; }
   }, [outline, report, evidence]);
   const setSection = (index: number, change: (section: DocumentOutline['sections'][number]) => DocumentOutline['sections'][number]) =>
     setOutline({ ...outline, sections: outline.sections.map((section, i) => i === index ? change(section) : section) });
@@ -68,7 +68,7 @@ export function DocumentOutlineReview({ initial, evidence }: { initial: Document
     if (!prepared.draft) return;
     setBusy(true); setError(null);
     try { if (await saveDocumentDraft(prepared.draft)) setSavedId(prepared.draft.document.id); }
-    catch (failure) { setError(message(failure)); }
+    catch (failure) { setError(refusalFrom(failure)); }
     finally { setBusy(false); }
   };
   const locked = busy || savedId !== null;
@@ -89,7 +89,7 @@ export function DocumentOutlineReview({ initial, evidence }: { initial: Document
       </li>)}
     </ol>
     <UnsupportedList items={outline.unsupported} />
-    {prepared.error && <Notice tone="error">{prepared.error}</Notice>}
+    {prepared.error && <Notice tone="error">{shownRefusal(prepared.error, t)}</Notice>}
     {!savedId && <Button size="sm" className="h-7" disabled={!prepared.draft || locked} onClick={() => void save()}>
       <Save className="h-3 w-3 mr-1" />{t('checkAuthoring.saveDocument')}</Button>}
     {savedId && <Notice tone="success">
@@ -97,7 +97,7 @@ export function DocumentOutlineReview({ initial, evidence }: { initial: Document
       <Button size="sm" variant="outline" className="h-7" onClick={() => { setActiveDocumentId(savedId); panels.openInHome('document'); }}>
         {t('checkAuthoring.openDocument')}</Button>
     </Notice>}
-    {error && <Notice tone="error">{error}</Notice>}
+    {error && <Notice tone="error">{shownRefusal(error, t)}</Notice>}
     <ContentStorageNotice status={storage} retry={retrySave} restore={restore} />
   </ReviewCard>;
 }

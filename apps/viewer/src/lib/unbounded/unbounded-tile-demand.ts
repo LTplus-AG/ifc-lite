@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { tilePoolBytes, type UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
+import { browserStorageRefusalError } from '../storage/storage-refusals.js';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { decodeTilePayload, type UnboundedTileMeta, type UnboundedTilePayload } from './tile-codec.js';
 import {
@@ -12,7 +13,7 @@ import { BoundsProbe, type MeasuredBounds, type ProductBounds } from './unbounde
 import type { FramedTiles } from './unbounded-framed-tiles.js';
 import { MissingTiles, type DemandView } from './unbounded-missing-tiles.js';
 import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.js';
-import { center, completeTile, incompleteTile, isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
+import { center, completeTile, isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
 import { TilePlaces } from './unbounded-tile-places.js';
 import { TileSizes } from './unbounded-tile-sizes.js';
 import type { UnshownObjects } from './unbounded-unshown-objects.js';
@@ -328,7 +329,7 @@ export class TileDemand {
     if (left) this.retryBelow(id);
     if (!done && this.wanted(id) && !layer.isFull()) {
       this.unread.add(id);
-      this.options.onWarning(new Error('GPU upload refused for IFC tile ' + id));
+      this.options.onWarning(browserStorageRefusalError('storageRefusal.tileRefused', { tile: id }));
     }
     return done;
   }
@@ -383,11 +384,12 @@ export class TileDemand {
       // The store knows a tile by its id and all its products.
       if (completeTile(result)) save = part ? undefined : result.buffer;
       else {
-        const empty = !payload.flatTriangles && !payload.instanceCount;
-        onWarning(incompleteTile(id, result));
-        this.options.unshown?.incomplete(this.parts.get(id)?.[0] ?? tile, result, empty ? productIds.length : 0);
         // Keep the HLOD proxy visible & pickable if an incomplete tile produced zero drawable geometry.
-        if (empty) return void this.markPermanentFailure(id);
+        const empty = !payload.flatTriangles && !payload.instanceCount;
+        if (empty) this.markPermanentFailure(id);
+        this.options.unshown?.incomplete(this.parts.get(id)?.[0] ?? tile, result, empty ? productIds.length : 0);
+        onWarning(browserStorageRefusalError('storageRefusal.incompleteTile', { tile: id, references: result.missingDependencies, missing: result.missingProducts.length, failed: result.failedProducts.length }));
+        if (empty) return;
       }
     }
     this.sizes.set(id, this.productsIn(tile), tilePoolBytes(payload));

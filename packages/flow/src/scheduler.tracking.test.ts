@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import type { FlowDocument } from './document.js';
 import { NodeRegistry, type NodeDef } from './registry.js';
 import { ORPHAN_NODE_ID } from './orphans.js';
-import { MemoCache, runFlow } from './scheduler.js';
+import { MemoCache, runFlow, type RunLogEntry } from './scheduler.js';
 import { MemoryTrackingStore } from './tracking.js';
 import { list } from './values.js';
 
@@ -214,12 +214,55 @@ describe('tracked nodes', () => {
     const store = new MemoryTrackingStore();
     const e = elements();
     await runFlow(doc, { host: e, registry: reg(['W1']), tracking: store });
-    const failingRemove: NodeDef<Elements> = { ...place, remove: () => { throw new Error('locked'); } };
+    const locked = new Error('locked');
+    const failingRemove: NodeDef<Elements> = { ...place, remove: () => { throw locked; } };
     const registry = new NodeRegistry<Elements>().registerAll([wallsNode(['W1']), sizeNode, failingRemove]);
-    const r = await runFlow({ ...doc, nodes: doc.nodes.filter((n) => n.id !== 'place'), edges: [] }, { host: e, registry, tracking: store });
+    const withoutNode: FlowDocument = { ...doc, nodes: doc.nodes.filter((n) => n.id !== 'place'), edges: [] };
+    const renamed: FlowDocument = { ...doc, nodes: doc.nodes.map((n) => (n.id === 'place' ? { ...n, trackingKey: 'columns/renamed' } : n)) };
+    for (const [graph, keys] of [[withoutNode, [KEY]], [renamed, [KEY, 'columns/renamed']]] as const) {
+      const seen: { entry: RunLogEntry; error: unknown }[] = [];
+      const r = await runFlow(graph, { host: e, registry, tracking: store, onError: (entry, error) => seen.push({ entry, error }) });
+      expect(r.ok).toBe(false);
+      expect([...store.keys()].sort()).toEqual([...keys].sort());
+      const errors = r.log.filter((l) => l.level === 'error');
+      expect(errors).toHaveLength(1);
+      expect(errors[0].message).toContain('locked');
+      // The host hears of the failure once, with the log's own entry and the thrown error itself.
+      expect(seen).toHaveLength(1);
+      expect(seen[0].entry).toBe(errors[0]);
+      expect(seen[0].entry.nodeId).toBe(ORPHAN_NODE_ID);
+      expect(seen[0].error).toBe(locked);
+    }
+  });
+
+  it('a retyped node reports each failed removal of the old elements once, and the next run retries only those', async () => {
+    const store = new MemoryTrackingStore();
+    const e = elements();
+    await runFlow(doc, { host: e, registry: reg(['W1', 'W2']), tracking: store });
+    const [g1, g2] = [...e.created.keys()];
+    const locked = new Error('locked');
+    const flaky: NodeDef<Elements> = { ...place, remove: (ctx, globalId) => { if (globalId === g2) throw locked; place.remove!(ctx, globalId); } };
+    const other: NodeDef<Elements> = { ...place, type: 'test.place2' };
+    const retyped: FlowDocument = { ...doc, nodes: doc.nodes.map((n) => (n.id === 'place' ? { ...n, type: 'test.place2' } : n)) };
+    const seen: { entry: RunLogEntry; error: unknown }[] = [];
+    const onError = (entry: RunLogEntry, error: unknown) => seen.push({ entry, error });
+    const r = await runFlow(retyped, { host: e, registry: new NodeRegistry<Elements>().registerAll([wallsNode(['W1', 'W2']), sizeNode, flaky, other]), tracking: store, onError });
     expect(r.ok).toBe(false);
-    expect(store.keys()).toEqual([KEY]);
-    expect(r.log.find((l) => l.level === 'error')?.message).toContain('locked');
+    expect(seen).toHaveLength(1);
+    expect(seen[0].error).toBe(locked);
+    expect(seen[0].entry).toMatchObject({ nodeId: 'place', laneKey: 'W2', level: 'error' });
+    // The log also holds the engine's own refusal of the node, which nothing threw.
+    const errors = r.log.filter((l) => l.level === 'error');
+    expect(errors).toHaveLength(2);
+    expect(seen[0].entry).toBe(errors[0]);
+    expect(errors[1].message).toContain('give this node its own tracking key');
+    expect(Object.values(store.load(KEY)!.entries).map((x) => x.globalId)).toEqual([g2]);
+
+    const retried = await runFlow(retyped, { host: e, registry: new NodeRegistry<Elements>().registerAll([wallsNode(['W1', 'W2']), sizeNode, place, other]), tracking: store, onError });
+    expect(retried.ok).toBe(true);
+    expect(seen).toHaveLength(1);
+    expect(e.log.filter((l) => l.startsWith('remove:'))).toEqual([`remove:${g1}`, `remove:${g2}`]);
+    expect(store.load(KEY)?.nodeType).toBe('test.place2');
   });
 
   it('a vanished lane whose removal threw keeps its entry, so the next run retries the removal', async () => {

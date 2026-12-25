@@ -94,7 +94,9 @@ function overlayRelationsOf(store: IfcDataStore, view: MutablePropertyView): Ove
   const containment: OverlayEdges = { forward: new Map(), inverse: new Map() };
   for (const relation of overlay.relationships) {
     const type = relation.relationshipType.toUpperCase();
-    const edges = type === 'IFCRELAGGREGATES' ? aggregates : type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE' ? containment : null;
+    // Match the parser (`columnar-parser-indexes.ts`), which files IfcRelNests under Aggregates.
+    const edges = type === 'IFCRELAGGREGATES' || type === 'IFCRELNESTS' ? aggregates
+      : type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE' ? containment : null;
     if (!edges) continue;
     for (const parent of relation.relating) {
       for (const child of relation.related) {

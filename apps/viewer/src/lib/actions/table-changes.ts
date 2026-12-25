@@ -12,10 +12,11 @@
 
 import { effectiveClass, resolveTargetPset, type CsvRow } from '@ifc-lite/mutations';
 import type { ViewerState } from '@/store';
+import { featureRefusal } from '@/lib/feature-refusals';
 import { toConversion, type ChangeConversion, type ConversionIssue } from './change-conversion';
 import type { ModelChange } from '@ifc-lite/ai/artifacts';
 import { currentValue, modelReader, sameValue, UNSUPPORTED_VALUE, type ModelReader } from './model-change-values';
-import { existingQuantity, propertyCell, quantityCell, type CellOutcome } from './table-cells';
+import { existingQuantity, propertyCell, quantityCell, refusedCell, type CellOutcome } from './table-cells';
 import { resolveTableIdentity } from './table-identity';
 import { targetField, validateTableMapping, type TableColumnTarget, type TableMapping } from './table-mapping';
 
@@ -33,7 +34,7 @@ const CELL_LIMIT = 2000;
 export type TableConversion = ChangeConversion & { rows: number };
 
 function cellChange(reader: ModelReader, expressId: number, globalId: string, modelId: string, target: TableColumnTarget,
-  cell: string): { change: ModelChange } | { outcome: Extract<CellOutcome, { ok: false }> | { ok: false; kind: 'missing-quantity'; detail: string } } {
+  cell: string): { change: ModelChange } | { outcome: Extract<CellOutcome, { ok: false }> | { ok: false; kind: 'missing-quantity'; detail: string; message?: undefined } } {
   const at = { globalId, modelId };
   if (target.target === 'attribute') {
     return { change: { op: 'attribute.set', target: at, name: target.name, expected: '', value: cell } };
@@ -47,7 +48,7 @@ function cellChange(reader: ModelReader, expressId: number, globalId: string, mo
   }
   // A `Pset_{Class}Common` mapping names this element's own common set (#13761).
   const pset = resolveTargetPset(target.pset, effectiveClass(reader.dataStore.entities, reader.view, expressId));
-  if (pset === null) return { outcome: { ok: false, kind: 'invalid-value', detail: `no IFC class to name ${target.pset}` } };
+  if (pset === null) return { outcome: refusedCell('invalid-value', featureRefusal('table.noClass', { pset: target.pset })) };
   const typed = propertyCell(reader, expressId, pset, target.name, cell, target.valueType, target.unit);
   if (!typed.ok) return { outcome: typed };
   return { change: { op: 'property.set', target: at, pset, name: target.name, expected: null, value: typed.value,
@@ -96,12 +97,14 @@ export function tableToModelChanges(state: ViewerState, input: TableConversionIn
       const cell = rows[rowIndex][target.column] ?? '';
       if (cell.trim() === '') continue;
       if (cell.length > CELL_LIMIT) {
-        issues.push({ kind: 'invalid-value', row, column: target.column, element, detail: `longer than ${CELL_LIMIT} characters` });
+        const { kind, detail, message } = refusedCell('invalid-value', featureRefusal('table.tooLong', { max: CELL_LIMIT }));
+        issues.push({ kind, row, column: target.column, element, detail, message });
         continue;
       }
       const built = cellChange(reader, expressId, globalId, modelId, target, cell);
       if ('outcome' in built) {
-        issues.push({ kind: built.outcome.kind, row, column: target.column, element, detail: built.outcome.detail });
+        issues.push({ kind: built.outcome.kind, row, column: target.column, element, detail: built.outcome.detail,
+          ...(built.outcome.message && { message: built.outcome.message }) });
         continue;
       }
       const current = currentValue(reader, expressId, built.change);

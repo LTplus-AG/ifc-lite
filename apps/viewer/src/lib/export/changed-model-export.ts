@@ -188,6 +188,7 @@ export function ifcxElementNotes(
 ): string[] {
   const notes = [
     ['notices.export.openingsLeftOut', leftOutElements.filter(element => element.reason === 'opening')],
+    ['notices.export.hostedFeaturesLeftOut', leftOutElements.filter(element => element.reason === 'host-excluded')],
     ['notices.export.typesLeftOut', leftOutElements.filter(element => element.reason === 'changed-type')],
     ['notices.export.typesNotWritten', leftOutElements.filter(element => element.reason === 'type')],
     ['notices.export.parametricLeftOut', changesOnly ? [] : parametricDataLeftOut],

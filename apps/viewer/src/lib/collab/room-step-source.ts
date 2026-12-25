@@ -49,7 +49,9 @@ async function fetchSource(store: BlobStore, hash: string): Promise<Uint8Array> 
   });
 }
 
-export type ParsedRoomStepSource = Omit<RoomSymbolicSource, 'ownerIds' | 'placements' | 'baselines' | 'structuredPsets' | 'structuredQuantities' | 'structuredAttributes'>;
+export type ParsedRoomStepSource = Omit<RoomSymbolicSource, 'ownerIds' | 'current' | keyof RoomNow>;
+
+type RoomNow = Pick<RoomSymbolicSource, 'placements' | 'baselines' | 'points' | 'structuredPsets' | 'structuredQuantities' | 'structuredAttributes'>;
 
 interface StructuredEntityState {
   attributes: Record<string, unknown>;
@@ -98,38 +100,53 @@ export async function loadRoomStepSource(
   return { dataStore, source: dataStore.source, seededIds, resources };
 }
 
+/** What the document holds of an entity, read when it is asked for. */
+export interface RoomEntityReads {
+  placementForPath?: (path: string) => LocalPlacement | null | undefined;
+  baselineForPath?: (path: string) => LocalPlacement | null | undefined;
+  pointForPath?: (path: string) => [number, number, number] | null | undefined;
+  structuredForPath?: (path: string) => StructuredEntityState | null | undefined;
+  /** False once the room has an entity the reconstruction lacks, or the other way round. */
+  sameEntities?: () => boolean;
+}
+
 /** Bind cached portable rows to one current reconstruction's synthetic ids. */
 export function bindRoomStepSource(
   parsed: ParsedRoomStepSource,
-  slot: ModelSlotRef,
+  slot: ModelSlotRef & { movesAlong?: 'model' },
   roomPathToId: ReadonlyMap<string, number>,
-  placementForPath?: (path: string) => LocalPlacement | null | undefined,
-  baselineForPath?: (path: string) => LocalPlacement | null | undefined,
-  structuredForPath?: (path: string) => StructuredEntityState | null | undefined,
+  { placementForPath, baselineForPath, pointForPath, structuredForPath, sameEntities }: RoomEntityReads = {},
 ): RoomSymbolicSource {
-  const ownerIds = new Map<number, number>();
-  const placements = new Map<number, LocalPlacement>();
-  const baselines = new Map<number, LocalPlacement>();
-  const structuredPsets = new Map<number, StructuredEntityState['psets']>();
-  const structuredQuantities = new Map<number, StructuredEntityState['quantities']>();
-  const structuredAttributes = new Map<number, StructuredEntityState['attributes']>();
+  const ownerIds = new Map<number, number>(), paths = new Map<number, string>();
   for (const expressId of parsed.seededIds) {
-    const guid = parsed.dataStore.entities.getGlobalId(expressId)!;
-    const path = roomSlotPath(slot, guid);
+    const path = roomSlotPath(slot, parsed.dataStore.entities.getGlobalId(expressId)!);
+    paths.set(expressId, path);
     const targetId = roomPathToId.get(path);
     if (targetId !== undefined) ownerIds.set(expressId, targetId);
-    const placement = placementForPath?.(path);
-    if (placement) placements.set(expressId, placement);
-    const baseline = baselineForPath?.(path);
-    if (baseline) baselines.set(expressId, baseline);
-    const structured = structuredForPath?.(path);
-    if (structured) {
-      structuredPsets.set(expressId, structured.psets);
-      structuredQuantities.set(expressId, structured.quantities);
-      structuredAttributes.set(expressId, structured.attributes);
-    }
   }
-  return { ...parsed, ownerIds, placements, baselines, structuredPsets, structuredQuantities, structuredAttributes };
+  const readRoom = (): RoomNow => {
+    const placements = new Map<number, LocalPlacement>(), baselines = new Map<number, LocalPlacement>();
+    const points = new Map<number, [number, number, number]>();
+    const structuredPsets = new Map<number, StructuredEntityState['psets']>();
+    const structuredQuantities = new Map<number, StructuredEntityState['quantities']>();
+    const structuredAttributes = new Map<number, StructuredEntityState['attributes']>();
+    for (const [expressId, path] of paths) {
+      const placement = placementForPath?.(path), baseline = baselineForPath?.(path), point = pointForPath?.(path);
+      if (placement) placements.set(expressId, placement);
+      if (baseline) baselines.set(expressId, baseline);
+      if (point) points.set(expressId, point);
+      const structured = structuredForPath?.(path);
+      if (structured) {
+        structuredPsets.set(expressId, structured.psets);
+        structuredQuantities.set(expressId, structured.quantities);
+        structuredAttributes.set(expressId, structured.attributes);
+      }
+    }
+    return { placements, baselines, points, structuredPsets, structuredQuantities, structuredAttributes };
+  };
+  const source: RoomSymbolicSource = { ...parsed, ownerIds, movesAlongModel: slot.movesAlong === 'model', ...readRoom() };
+  source.current = () => sameEntities?.() === false ? null : { ...source, ...readRoom() };
+  return source;
 }
 
 /** Parse one portable source and key its GUID-bearing roots to this room slot. */

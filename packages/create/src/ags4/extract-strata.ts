@@ -42,6 +42,9 @@ function classifyStratumType(
 ): GeotechnicalStratumPredefinedType {
   const code = (geologyCode ?? '').trim().toUpperCase();
   const desc = (description ?? '').trim().toUpperCase();
+  if (!code && !desc) {
+    return 'NOTDEFINED';
+  }
   if (code === 'VOID' || code === 'CAVITY' || /\bVOID\b|\bCAVITY\b/.test(desc)) {
     return 'VOID';
   }

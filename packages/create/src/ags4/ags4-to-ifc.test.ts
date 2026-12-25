@@ -6,12 +6,14 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+  EntityExtractor,
   IfcParser,
   extractExactRelatedIds,
   extractGeoreferencingOnDemand,
   extractMaterialsOnDemand,
   extractPropertiesOnDemand,
   extractQuantitiesOnDemand,
+  type IfcDataStore,
 } from '@ifc-lite/parser';
 import { IfcCreator } from '../ifc-creator.js';
 import {
@@ -30,6 +32,42 @@ async function reopenIfc(content: string) {
   const bytes = new TextEncoder().encode(content);
   const parser = new IfcParser();
   return parser.parseColumnar(bytes.buffer);
+}
+
+function inspectProductBodySolid(store: IfcDataStore, productId: number) {
+  const extractor = new EntityExtractor(store.source);
+  const readEnt = (id: number) => {
+    const ref = store.entityIndex.byId.get(id);
+    if (!ref) throw new Error(`Missing STEP entity #${id}`);
+    const ent = extractor.extractEntity(ref);
+    if (!ent) throw new Error(`Failed to decode STEP entity #${id}`);
+    return ent;
+  };
+  const product = readEnt(productId);
+  const localPlacement = readEnt(product.attributes[5] as number);
+  const relPlacement = readEnt(localPlacement.attributes[1] as number);
+  const placementPt = readEnt(relPlacement.attributes[0] as number);
+  const placement = placementPt.attributes[0] as number[];
+
+  const prodShape = readEnt(product.attributes[6] as number);
+  const repIds = prodShape.attributes[2] as number[];
+  const bodyRep = repIds.map(readEnt).find((r) => r.attributes[1] === 'Body');
+  if (!bodyRep) throw new Error(`Product #${productId} has no Body shape representation`);
+  const itemIds = bodyRep.attributes[3] as number[];
+  const solid = itemIds.map(readEnt).find((e) => e.type.toUpperCase() === 'IFCEXTRUDEDAREASOLID');
+  if (!solid) throw new Error(`Product #${productId} Body representation has no IfcExtrudedAreaSolid`);
+
+  const profile = readEnt(solid.attributes[0] as number);
+  const solidAxis = readEnt(solid.attributes[1] as number);
+  const solidPosPt = readEnt(solidAxis.attributes[0] as number);
+  const dirEnt = readEnt(solid.attributes[2] as number);
+  return {
+    placement,
+    radius: profile.attributes[3] as number,
+    solidPosition: solidPosPt.attributes[0] as number[],
+    direction: dirEnt.attributes[0] as number[],
+    depth: solid.attributes[3] as number,
+  };
 }
 
 describe('parseAgs4', () => {
@@ -306,14 +344,15 @@ describe('ags4ToIfc — IFC4X3 round-trip, geometry, units, CRS, links, and unus
     expect(topStratumCommon.properties.find((p) => p.name === 'IsTopographic')?.value).toBe(true);
 
     // Geometry entities emitted cleanly: 2 axis polylines + 6 circular stratum extrusions,
-    // with verified circle radius, extrusion depth, and direction attributes.
+    // verified by traversing each reopened product's ObjectPlacement and Representation graph.
     expect(store.entityIndex.byType.get('IFCPOLYLINE')?.length).toBe(2);
-    const profiles = store.entityIndex.byType.get('IFCCIRCLEPROFILEDEF') ?? [];
-    const extrusions = store.entityIndex.byType.get('IFCEXTRUDEDAREASOLID') ?? [];
-    expect(profiles).toHaveLength(6);
-    expect(extrusions).toHaveLength(6);
-    expect(result.content).toMatch(/IFCCIRCLEPROFILEDEF\(\.AREA\.,\$,#\d+,0\.1\)/);
-    expect(result.content).toMatch(/IFCEXTRUDEDAREASOLID\(#\d+,#\d+,#\d+,7\.8\)/);
+    expect(store.entityIndex.byType.get('IFCCIRCLEPROFILEDEF')).toHaveLength(6);
+    expect(store.entityIndex.byType.get('IFCEXTRUDEDAREASOLID')).toHaveLength(6);
+    const claySolid = inspectProductBodySolid(store, clayStratum.expressId);
+    expect(claySolid.radius).toBeCloseTo(0.1, 6);
+    expect(claySolid.depth).toBeCloseTo(7.8, 6);
+    expect(claySolid.direction).toEqual([0, 0, 1]);
+    expect(claySolid.placement[2]).toBeCloseTo(-12, 6);
   });
 
   it('converts non-metre units (ft, mm) to SI metres and leaves local coordinates unshifted when no CRS is declared', async () => {
@@ -579,10 +618,15 @@ describe('ags4ToIfc — IFC4X3 round-trip, geometry, units, CRS, links, and unus
     expect(result.coverage.boreholes).toBe(1);
     expect(result.coverage.strata).toBe(0);
     const store = await reopenIfc(result.content);
-    expect(store.entityIndex.byType.get('IFCBOREHOLE')?.length).toBe(1);
-    expect(store.entityIndex.byType.get('IFCEXTRUDEDAREASOLID')?.length).toBe(1);
-    expect(result.content).toMatch(/IFCCIRCLEPROFILEDEF\(\.AREA\.,\$,#\d+,0\.1\)/);
-    expect(result.content).toMatch(/IFCEXTRUDEDAREASOLID\(#\d+,#\d+,#\d+,8\.\)/);
+    const boreholes = store.entityIndex.byType.get('IFCBOREHOLE') ?? [];
+    expect(boreholes).toHaveLength(1);
+    expect(store.entityIndex.byType.get('IFCEXTRUDEDAREASOLID')).toHaveLength(1);
+    const bodySolid = inspectProductBodySolid(store, boreholes[0]);
+    expect(bodySolid.radius).toBeCloseTo(0.1, 6);
+    expect(bodySolid.depth).toBeCloseTo(8, 6);
+    expect(bodySolid.direction).toEqual([0, 0, 1]);
+    expect(bodySolid.placement).toEqual([10, 20, 5]);
+    expect(bodySolid.solidPosition).toEqual([0, 0, -8]);
   });
 
   it('refuses invalid ground data with specific named Ags4Error codes', () => {
@@ -856,5 +900,30 @@ describe('ags4ToIfc — IFC4X3 round-trip, geometry, units, CRS, links, and unus
     // Next auto-generated borehole skips `dupGuid` when GuidSource returns it.
     const auto = geo.addBorehole({ Name: 'BH3', Location: [2, 0, 0] });
     expect(auto.globalId).not.toBe(dupGuid);
+  });
+
+  it('classifies GEOL rows with blank GEOL_GEOL and blank GEOL_DESC as NOTDEFINED', async () => {
+    const blankGeol = [
+      '"GROUP","LOCA"',
+      '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GL","LOCA_FDEP"',
+      '"UNIT","","m","m","m","m"',
+      '"TYPE","ID","2DP","2DP","2DP","2DP"',
+      '"DATA","BH1","0","0","10","4"',
+      '"GROUP","GEOL"',
+      '"HEADING","LOCA_ID","GEOL_TOP","GEOL_BASE","GEOL_GEOL","GEOL_DESC"',
+      '"UNIT","","m","m","",""',
+      '"TYPE","ID","2DP","2DP","PA","X"',
+      '"DATA","BH1","0.00","2.00","",""',
+      '"DATA","BH1","2.00","4.00","CLAY","Firm clay"',
+    ].join('\n');
+
+    const extracted = extractAgs4GroundData(parseAgs4(blankGeol));
+    expect(extracted.strata.map((s) => s.predefinedType)).toEqual(['NOTDEFINED', 'SOLID']);
+
+    const res = ags4ToIfc(blankGeol, { timestampMs: 1_700_000_000_000 });
+    const store = await reopenIfc(res.content);
+    const extractor = new EntityExtractor(store.source);
+    const types = res.boreholes[0].strata.map((s) => extractor.extractEntity(store.entityIndex.byId.get(s.expressId)!)?.attributes[8]);
+    expect(types).toEqual(['.NOTDEFINED.', '.SOLID.']);
   });
 });

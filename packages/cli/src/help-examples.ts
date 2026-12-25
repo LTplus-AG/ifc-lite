@@ -61,6 +61,7 @@ export const HELP_EXAMPLES = `
     ifc-lite schema --compact
     ifc-lite merge arch.ifc struct.ifc mep.ifc --out federated.ifc
     ifc-lite convert model.ifc --schema IFC4 --out model-ifc4.ifc
+    ifc-lite convert investigation.ags --out boreholes.ifc --json
     ifc-lite diff model-v1.ifc model-v2.ifc --json
     ifc-lite diff model-v1.ifc model-v2.ifc --by-entity
     ifc-lite diff model-v1.ifc model-v2.ifc --by-content --identity-out renames.json

@@ -1226,6 +1226,7 @@ ifc-lite convert old-model.ifc --schema IFC4X3 --out modern.ifc
 ifc-lite convert model.ifc --schema IFC2X3 --out legacy.ifc --json
 ifc-lite convert model.ifc --schema IFC5 --out model.ifcx
 ifc-lite convert model.ifcx --schema IFC4 --out restored.ifc
+ifc-lite convert investigation.ags --out boreholes.ifc --json
 ```
 
 Selecting the loaded STEP schema saves the original STEP bytes, including the source header, when the source has a standard STEP terminator within the tail check (otherwise it falls back to the regular writer). Unfiltered `export --format ifc` preserves those bytes under the same conditions when the schema stays the same.
@@ -1240,9 +1241,14 @@ Handles entity type mapping automatically (e.g., `IfcWallStandardCase` → `IfcW
 
 | Flag | Description |
 |------|-------------|
-| `--schema <ver>` | Target schema: `IFC2X3`, `IFC4`, `IFC4X3`, `IFC5` (required) |
+| `--schema <ver>` | Target schema: `IFC2X3`, `IFC4`, `IFC4X3`, `IFC5` (required for IFC/IFCX; optional for AGS 4 files, which default to `IFC4X3`) |
+| `--crs <name>` | AGS 4 only: override or supply `IfcProjectedCRS.Name` (e.g. `EPSG:27700`) |
+| `--diameter <m>` | AGS 4 only: default borehole diameter in metres when `HDIA` is absent (default `0.15`) |
+| `--no-rebase` | AGS 4 only: keep raw map Eastings/Northings on borehole placements instead of rebasing into `IfcMapConversion` |
 | `--out <file>` | Output file (required) |
 | `--json` | Output conversion stats as JSON |
+
+AGS 4 ground investigation inputs (`.ags` or `"GROUP",`-prefixed text) convert directly to IFC4X3 (`IfcBorehole` contained in `IfcSite`, aggregating `IfcGeotechnicalStratum` cylinder layers with materials, property sets for location/geology/samples/tests/water levels, base quantities, and `IfcProjectedCRS` + `IfcMapConversion` when a CRS is declared or passed via `--crs`). Every AGS 4 group present in the input that is not mapped is listed in `unusedGroups` (and stderr). Input size and cardinality limits are enforced with named `Ags4Error` failures.
 
 With `--json`, stdout contains `file`, `sourceSchema`, `targetSchema`, `fileSize`,
 and a `lossReport` array. Each entry keeps its summary fields: `type`,
@@ -2159,7 +2165,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `run` | Execute a script against model |
 | `schema` | Dump SDK API schema (for LLM tools) |
 | `merge` | Merge multiple IFC files |
-| `convert` | Convert between IFC schema versions |
+| `convert` | Convert between IFC schemas or AGS 4 ground investigation -> IFC4X3 |
 | `diff` | Compare two IFC files |
 | `rekey` | Carry a table keyed on old element keys across a revision |
 | `validate` | Structural validation checks (--express: IFC EXPRESS schema rules) |

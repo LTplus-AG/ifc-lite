@@ -17,16 +17,19 @@ const thing = (name: string): Mesh => Object.assign(new Mesh(new BoxGeometry(), 
 /** Writes down what the camera and the lamps see in every picture, and whether shadows may be drawn with it. */
 function watched(fails = false) {
   const card = testCard();
-  const seen: { meshes: string; lamps: string; shadows: boolean; into: WebGLRenderTarget | null }[] = [];
+  const seen: { meshes: string; materials: string; lamps: string; shadows: boolean; into: WebGLRenderTarget | null }[] = [];
   Object.assign(card.renderer, {
     render(scene: Object3D, camera: Camera) {
-      const [meshes, lamps]: [string[], string[]] = [[], []];
+      const [meshes, materials, lamps]: [string[], string[], string[]] = [[], [], []];
       scene.traverseVisible((object) => {
         if (!object.layers.test(camera.layers)) return;
-        if (object instanceof Mesh) meshes.push(object.name);
+        if (object instanceof Mesh) {
+          meshes.push(object.name);
+          materials.push([object.material].flat().map(({ name }) => name).join('+'));
+        }
         if (object instanceof DirectionalLight) lamps.push(object.name);
       });
-      seen.push({ meshes: meshes.join(), lamps: lamps.join(), shadows: card.renderer.shadowMap.autoUpdate, into: card.renderer.getRenderTarget() });
+      seen.push({ meshes: meshes.join(), materials: materials.join(), lamps: lamps.join(), shadows: card.renderer.shadowMap.autoUpdate, into: card.renderer.getRenderTarget() });
       if (fails && seen.at(-1)?.into?.width === 8) throw new Error('no picture');
     },
   });
@@ -40,10 +43,12 @@ test('a thing is drawn alone, in the light of its scene, and everything is as be
     const [one, other, lamp] = [thing('one'), thing('other'), Object.assign(new DirectionalLight(), { name: 'sun' })];
     const camera = new PerspectiveCamera();
     const scene = new Scene().add(one, other, lamp);
-    const own = one.material;
-    const material = new MeshBasicMaterial();
-    drawFirst(renderer, { object: one, material, scene, camera, target: new WebGLRenderTarget(300, 200, { samples: 4 }) });
-    assert.deepEqual(seen.map(({ meshes, lamps, shadows }) => [meshes, lamps, shadows]), [['one', 'sun', false]]);
+    // Two materials on one thing, as glass or a house has: only the one whose shader is ready may be drawn.
+    const [ready, late] = ['ready', 'late'].map((name) => new MeshBasicMaterial({ name }));
+    const own = [late, ready];
+    one.material = own;
+    drawFirst(renderer, { object: one, material: ready, scene, camera, target: new WebGLRenderTarget(300, 200, { samples: 4 }) });
+    assert.deepEqual(seen.map(({ meshes, materials, lamps, shadows }) => [meshes, materials, lamps, shadows]), [['one', 'ready', 'sun', false]]);
     assert.deepEqual([seen[0].into?.width, seen[0].into?.height, seen[0].into?.samples], [8, 8, 4]);
     assert.equal(warned.mock.callCount(), fails ? 1 : 0);
     assert.equal(renderer.getRenderTarget(), screen, 'the next picture goes to the wrong place');
@@ -51,7 +56,7 @@ test('a thing is drawn alone, in the light of its scene, and everything is as be
     assert.equal(one.material, own);
     assert.equal(one.frustumCulled, true);
     renderer.render(scene, camera);
-    assert.equal(seen[1].meshes, 'one,other');
+    assert.deepEqual([seen[1].meshes, seen[1].materials], ['one,other', 'late+ready,']);
     // Only what is drawn next may be on the layer nobody sees.
     drawAlone(renderer, scene, camera, [other], new WebGLRenderTarget(300, 200));
     assert.equal(seen[2].meshes, 'other');

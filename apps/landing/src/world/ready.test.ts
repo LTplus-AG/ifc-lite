@@ -326,6 +326,7 @@ test('on an Apple card four are built at once, and the levels are there sooner',
     const engine = new Engine(canvas, renderer, { start: 1, quality: 'high' });
     const begun = driver.now;
     while (!card.drawn.has('city') && driver.now < begun + 9000) await pass(frame, 20);
+    assert.ok(card.drawn.has('city'), `with ${most} at once the level never came`);
     there.push(driver.now - begun);
     await pass(frame, 5000);
     assert.equal(Math.max(...card.together), most);

@@ -129,8 +129,7 @@ export function withScanHint(err: ToolExecutionError, ctx: ToolContext, modelId?
  */
 
 /** The expressId carrying `globalId` in this session, or null — the first entry
- *  {@link resolveGlobalIds} would list for it. Early-exits on the first match,
- *  which is why it is the single-lookup path; error policy is the caller's, so
+ *  {@link resolveGlobalIds} would list for it. Error policy is the caller's, so
  *  it returns null rather than throwing. */
 export function findByGlobalId(model: LoadedModel, globalId: string): number | null {
   const overlay = pendingOverlay(model);
@@ -143,9 +142,9 @@ export function findByGlobalId(model: LoadedModel, globalId: string): number | n
 /**
  * Every live carrier of each requested GlobalId, in the precedence above.
  *
- * One pass over the store for the whole request rather than one per key, which
- * is why bulk readers use this instead of calling {@link findByGlobalId} in a
- * loop. Keys with no carrier are absent from the result.
+ * Bulk readers use this rather than {@link findByGlobalId} in a loop, because it
+ * reports every carrier and reads the pending overlay once for the whole
+ * request. Keys with no carrier are absent from the result.
  */
 export function resolveGlobalIds(model: LoadedModel, globalIds: Iterable<string>): Map<string, number[]> {
   const wanted = new Set(globalIds);

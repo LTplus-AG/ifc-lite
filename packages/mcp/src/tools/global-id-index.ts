@@ -11,10 +11,10 @@
  *   drops the index with the store.
  * - Validated against the store's source, entityIndex, deferredEntityIndex,
  *   entities table, counts, and (for tabular stores) `typeRevision`. Replacing
- *   those objects or changing their sizes rebuilds the index; unversioned
- *   retypeable tabular tables are not cached (mirroring `bucketsOf`). Note:
- *   `entityIndex.byType` is assumed not to be reordered in place at the same
- *   size — no production code in the repository mutates `byType` after parse.
+ *   those objects, or changing the number of types or ids in them, rebuilds the
+ *   index; unversioned retypeable tabular tables are not cached (mirroring
+ *   `bucketsOf`). The id list of one type changed in place is NOT noticed: no
+ *   production code in the repository mutates `byType` after parse.
  * - Mutation overlays (creates, tombstones, retypes, undo) are applied live on
  *   every lookup rather than baked into the index.
  * - Records whose full read returned `null` during index build (e.g., a

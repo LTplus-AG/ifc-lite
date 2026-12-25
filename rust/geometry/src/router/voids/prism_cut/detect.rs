@@ -12,7 +12,7 @@ use super::slabs::{depth_planes, snap_profiles};
 use super::frame::{PrismFrame, MAX_PROFILE_VERTS};
 use super::kit::{cross, dot, normalize, sub, V2, V3};
 use super::profile::{
-    basis_from_depth, ccw_area, cross_section_ring, ring_interior, simplify_collinear, MAX_SLABS,
+    basis_along_sides, ccw_area, cross_section_ring, ring_interior, simplify_collinear, MAX_SLABS,
 };
 
 /// Detect that the (welded) cutter is a stepped extrusion and extract its
@@ -45,7 +45,7 @@ pub(super) fn detect_prism(verts: &[V3], tris: &[[usize; 3]], mesh_vol: f64) -> 
         let Some(plane_ws) = depth_planes(verts, tris, &normals, d, plane_tol) else {
             continue;
         };
-        let (u, v) = basis_from_depth(d)?;
+        let (u, v) = basis_along_sides(d, verts, tris, &normals)?;
         // One cross-section ring per slab, sliced at the slab midpoint.
         let n_slabs = plane_ws.len() - 1;
         let mut raw_rings: Vec<Vec<V2>> = Vec::with_capacity(n_slabs);
@@ -152,6 +152,28 @@ pub(super) fn rings_equal(a: &[V2], b: &[V2], tol: f64) -> bool {
     false
 }
 
+/// `pf` written in the basis of `to`, which differs from its own by storage
+/// noise only. A point of `pf` far from the origin moves by that noise times
+/// its distance if its coordinates are taken over as they are. `bb` is left
+/// to the caller.
+fn in_basis_of(pf: &PrismFrame, to: &PrismFrame) -> PrismFrame {
+    let mut moved = pf.clone();
+    (moved.u, moved.v, moved.d) = (to.u, to.v, to.d);
+    // One line through the stack for every plane, so they stay in order.
+    let [u, v] = pf.slab_interior[0];
+    for w in &mut moved.planes {
+        *w = dot(pf.lift(u, v, *w), to.d);
+    }
+    let slabs = moved.profiles.iter_mut().zip(&mut moved.slab_interior);
+    for (k, (ring, interior)) in slabs.enumerate() {
+        let middle = (pf.planes[k] + pf.planes[k + 1]) * 0.5;
+        for q in ring.iter_mut().chain([interior]) {
+            *q = to.to2(pf.lift(q[0], q[1], middle));
+        }
+    }
+    moved
+}
+
 /// Merge two stacks whose union is exactly one stack: identical depth axis
 /// (hence identical deterministic basis) and NUMERICALLY-COINCIDENT depth
 /// ranges (touching within `weld` plane jitter, NOT the geometric `tol`); the
@@ -172,6 +194,15 @@ pub(super) fn try_merge_prisms(a: &PrismFrame, b: &PrismFrame, tol: f64) -> Opti
     if dot(a.d, b.d) < BASIS_TOL || dot(a.u, b.u) < BASIS_TOL || dot(a.v, b.v) < BASIS_TOL {
         return None; // differing basis/frame ⇒ leave to the veto / exact path
     }
+    // Two boxes of one slightly turned wall read their basis off their own
+    // facets, so it can differ by storage noise. Write both in the first.
+    let same_basis;
+    let b = if (a.u, a.v, a.d) != (b.u, b.v, b.d) {
+        same_basis = in_basis_of(b, a);
+        &same_basis
+    } else {
+        b
+    };
     // Concatenate ONLY at a NUMERICALLY-COINCIDENT interface: depth ranges must
     // touch within PLANE JITTER (f32 + snap-grid roundoff), never the geometric
     // `tol`. A real gap back-fills cutter volume and a real overlap reassigns a

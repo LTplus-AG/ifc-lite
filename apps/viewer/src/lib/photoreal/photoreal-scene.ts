@@ -168,30 +168,49 @@ const pieceWords = (md: MeshData) => md.positions.length + md.normals.length + m
  * between them, so a multi-million-triangle model does not freeze the page.
  * Rejects with an `AbortError` once `signal` aborts.
  */
-export async function collectPhotorealSceneAsync(
+export function collectPhotorealSceneAsync(
   source: PhotorealSceneSource,
   visibility: PhotorealVisibility = {},
-  { signal, unchangedFrom, onChanged, readGeometryRevision, reuse }: PhotorealCollectOptions = {},
+  { unchangedFrom, onChanged, reuse, ...walk }: PhotorealCollectOptions = {},
+): Promise<PhotorealSceneData | null> {
+  let notified = false;
+  return runInSlices(() => collectSteps(source, visibility, reuse), walk, (signature) => {
+    if (signature === unchangedFrom) return true;
+    if (!notified) onChanged?.();
+    notified = true;
+    return false;
+  });
+}
+
+/** The signature {@link collectPhotorealSceneAsync} would give the scene, without copying anything. */
+export async function photorealSceneSignatureAsync(
+  source: PhotorealSceneSource, visibility: PhotorealVisibility, walk: WalkOptions = {},
+): Promise<string> {
+  let found = '';
+  await runInSlices(() => collectSteps(source, visibility, undefined), walk, (signature) => { found = signature; return true; });
+  return found;
+}
+
+type WalkOptions = Pick<PhotorealCollectOptions, 'signal' | 'readGeometryRevision'>;
+
+/** Null when `stopAt` ends the run at the signature, after the walk and before the first copy. */
+async function runInSlices(
+  start: () => ReturnType<typeof collectSteps>, { signal, readGeometryRevision }: WalkOptions, stopAt: (signature: string) => boolean,
 ): Promise<PhotorealSceneData | null> {
   signal?.throwIfAborted();
-  let steps = collectSteps(source, visibility, reuse);
+  let steps = start();
   let revision = readGeometryRevision?.();
-  let notified = false;
   let sliceStart = performance.now();
   for (;;) {
     const step = steps.next();
     if (step.done) return step.value;
-    if (typeof step.value === 'string') {
-      if (step.value === unchangedFrom) return null;
-      if (!notified) onChanged?.();
-      notified = true;
-    }
+    if (typeof step.value === 'string' && stopAt(step.value)) return null;
     if (performance.now() - sliceStart < SLICE_MS) continue;
     await yieldForPaint();
     signal?.throwIfAborted();
     const nextRevision = readGeometryRevision?.();
     if (nextRevision !== revision) {
-      steps = collectSteps(source, visibility, reuse);
+      steps = start();
       revision = nextRevision;
     }
     sliceStart = performance.now();

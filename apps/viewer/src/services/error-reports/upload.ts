@@ -4,6 +4,8 @@
 
 import type { ModelUpload, PartAuthorization } from '@ifc-lite/report-contract';
 import { ReportClient } from './client';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { RefusalError } from '@/lib/refusal';
 export async function checksum(bytes: ArrayBuffer): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   return btoa(String.fromCharCode(...hash));
@@ -13,7 +15,7 @@ export async function uploadModel(client: ReportClient, reportId: string, initia
   const path = `/${encodeURIComponent(reportId)}/uploads/${encodeURIComponent(initial.id)}`;
   const remote = await client.request<ModelUpload>(path, 'GET', undefined, signal);
   const completed = remote.status === 'ready' || remote.status === 'verifying';
-  if ((!completed && remote.status !== 'uploading') || !Number.isSafeInteger(remote.partBytes) || remote.partBytes < 1 || remote.partBytes > 64 * 1024 ** 2 || remote.partCount !== Math.ceil(file.size / remote.partBytes)) throw new Error('The upload cannot be resumed');
+  if ((!completed && remote.status !== 'uploading') || !Number.isSafeInteger(remote.partBytes) || remote.partBytes < 1 || remote.partBytes > 64 * 1024 ** 2 || remote.partCount !== Math.ceil(file.size / remote.partBytes)) throw new RefusalError(featureRefusal('report.noResume'));
   let done = 0;
   for (let partNumber = 1; partNumber <= remote.partCount; partNumber++) {
     signal.throwIfAborted();
@@ -21,8 +23,8 @@ export async function uploadModel(client: ReportClient, reportId: string, initia
     const bytes = await file.slice(start, Math.min(file.size, start + remote.partBytes)).arrayBuffer();
     const sha256 = await checksum(bytes);
     const previous = (completed ? remote.sourceParts : remote.uploadedParts)?.find(part => part.partNumber === partNumber);
-    if (completed && !previous) throw new Error('The completed model source cannot be verified');
-    if (previous && (previous.sha256 !== sha256 || previous.size !== bytes.byteLength)) throw new Error('The selected model differs from the uploaded model');
+    if (completed && !previous) throw new RefusalError(featureRefusal('report.sourceUnverified'));
+    if (previous && (previous.sha256 !== sha256 || previous.size !== bytes.byteLength)) throw new RefusalError(featureRefusal('report.modelDiffers'));
     if (!previous) {
       const part = await client.request<PartAuthorization>(`${path}/parts`, 'POST', { partNumber, sha256 }, signal);
       await client.putPart(part.url, bytes, sha256, signal);
@@ -38,11 +40,11 @@ async function verifyCompletion(client: ReportClient, path: string, initial: Mod
   let completed = initial;
   const deadline = Date.now() + 20 * 60_000;
   while (completed.status === 'verifying') {
-    if (Date.now() > deadline) throw new Error('Model verification is still running. Retry to check its status.');
+    if (Date.now() > deadline) throw new RefusalError(featureRefusal('report.verifying'));
     await waitForVerification(signal);
     completed = await client.request<ModelUpload>(path, 'GET', undefined, signal);
   }
-  if (completed.status !== 'ready') throw new Error('The uploaded model could not be verified.');
+  if (completed.status !== 'ready') throw new RefusalError(featureRefusal('report.modelUnverified'));
 }
 
 function waitForVerification(signal: AbortSignal): Promise<void> {

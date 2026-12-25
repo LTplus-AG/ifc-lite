@@ -29,8 +29,8 @@ import type { IfcSchemaVersion } from './schema-converter.js';
 export type OnRejected = (attrName: string, reason: string) => void;
 
 /** The reason for a value {@link serializeNamedAttribute} refuses. */
-export function notANumber(value: string): string {
-  return `${JSON.stringify(value)} is not a number and the slot is REAL-typed`;
+export function notANumber(value: string, real: boolean): string {
+  return `${JSON.stringify(value)} is not a number and the slot ${real ? 'is REAL-typed' : 'holds numbers only'}`;
 }
 
 /** The reason for a name the class does not have in the schema of the file (#14967). */
@@ -90,8 +90,19 @@ export function serializeNamedAttribute(
     // rather than inferred from absence.
     return null;
   }
-  if (getWholeTypedSlots(entityType, schemaVersion, countSchema).get(index) === 'scalar' && isCompleteStepNumericLiteral(value.trim())) {
-    const digits = stepIntegerDigits(value.trim());
+  const whole = getWholeTypedSlots(entityType, schemaVersion, countSchema).get(index) === 'scalar';
+  // Before IFC4X3 a count may have a fraction, but it is a number there too.
+  if (whole || getWholeTypedSlots(entityType, schemaVersion, 'IFC4X3').get(index) === 'scalar') {
+    const trimmed = value.trim();
+    if (trimmed === '') return '$';
+    if (trimmed === '$' || trimmed === '*') return trimmed;
+    // Text is refused as in a REAL slot, and the slot stays as it was (#15053).
+    if (!isCompleteStepNumericLiteral(trimmed)) return null;
+    // No double holds `1e400`: refused, as in a REAL slot.
+    if (!whole && !Number.isFinite(Number(trimmed))) return null;
+    // Only a number tells how to write another one: `$` would have it quoted.
+    if (!whole) return serializeAttributeValue(value, isCompleteStepNumericLiteral(currentToken.trim()) ? currentToken : '0.', note);
+    const digits = stepIntegerDigits(trimmed);
     // From 1e21 on only a REAL could be written, which is not valid here (#14817).
     if (digits === null) throw new Error(`Cannot write ${Number(value)} as a STEP INTEGER: it is not a finite value below 1e21`);
     note?.(value, digits);

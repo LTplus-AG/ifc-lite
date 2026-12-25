@@ -225,6 +225,6 @@ pub fn summarize(items: &FxHashMap<String, u64>) -> (u64, Vec<ReasonCount>) {
         .iter()
         .map(|(ifc_type, count)| ReasonCount { reason: ifc_type.clone(), count: *count })
         .collect();
-    by_type.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.reason.cmp(&b.reason)));
+    super::aggregate::sort_reasons(&mut by_type);
     (total, by_type)
 }

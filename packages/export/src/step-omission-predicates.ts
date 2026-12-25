@@ -158,6 +158,8 @@ export function evaluateOmissionPredicates(
           warnings: pass.warnings,
           georeferencingWarnings: pass.georeferencingWarnings,
           changedValues: pass.changedValues,
+          unitWarnings: pass.unitWarnings,
+          recordWarnings: pass.recordWarnings,
         },
       },
     };

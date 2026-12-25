@@ -18,6 +18,8 @@ export interface ScanFrame {
 export interface ScoutResult extends ScanFrame {
   schema: string;
   planeAngleToRadians: number;
+  /** What the scan assumed about the units and wrote to the console. */
+  unitReports?: string[];
   preamble: Uint8Array;
   blocks: SerializedEntityBlocks;
   firstProductIds: Uint32Array;
@@ -46,10 +48,13 @@ export interface ScanCompletePayload {
   boundsMinYup: Point;
   boundsMaxYup: Point;
   spatialTree: UnboundedSpatialTreeData;
+  /** Set when the heights of storeys are looked up. */
+  unreadStoreys?: number;
 }
 
 // The hot tables live in OPFS. Bound the remaining resident metadata too,
 // including adversarial input with a decreasing ID on every record.
+// An index with MAX_BLOCKS joins neighbouring blocks and goes on.
 export const MAX_BLOCKS = 2 ** 21;
 export const MAX_MAPS = 2 ** 18;
 export const MAX_TILES = 2 ** 19;
@@ -64,7 +69,7 @@ export type ScanReply =
   | { kind: 'scoutDone'; scout: ScoutResult }
   | { kind: 'scanBatch'; batch: AppendScanPayload; bytesScanned: number; totalEntities: number }
   | { kind: 'scanComplete'; result: ScanCompletePayload }
-  | { kind: 'error'; error: string };
+  | { kind: 'error'; error: string; lengthUnitRefused?: true };
 
 /** Several typed views can share one buffer. Never detach a buffer twice. */
 export function scanTransfers(...records: object[]): ArrayBuffer[] {

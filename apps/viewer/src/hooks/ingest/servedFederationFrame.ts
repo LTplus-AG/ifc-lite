@@ -74,6 +74,23 @@ function moveShard(shard: ArrayBuffer, d: Readonly<Vec3>): ArrayBuffer {
 }
 
 /**
+ * Move every flat mesh (its origin, in place) and every shard by `d` (Y-up); returns the moved shards.
+ * `onShardError` answers for a shard that cannot be moved; without it the error is the caller's.
+ */
+export function moveGeometryParts(
+  geometry: Pick<GeometryResult, 'meshes'>,
+  shards: readonly ArrayBuffer[],
+  d: Readonly<Vec3>,
+  onShardError: (shard: ArrayBuffer, error: unknown) => ArrayBuffer = (_, error) => { throw error; },
+): ArrayBuffer[] {
+  for (const mesh of geometry.meshes) {
+    const origin = mesh.origin ?? [0, 0, 0]; // a new array: origins may be shared between pieces
+    mesh.origin = [origin[0] + d.x, origin[1] + d.y, origin[2] + d.z];
+  }
+  return shards.map((shard) => { try { return moveShard(shard, d); } catch (error) { return onShardError(shard, error); } });
+}
+
+/**
  * Move a served slot into `federation`'s frame, in place for the geometry (this
  * load owns it) and by returning the moved shards. No federation frame (the
  * slot is the first model) or an identical shift leaves everything as it is.
@@ -89,10 +106,10 @@ export function joinFederationFrame(
   if (!geometry || !federation) return shards;
   const d = servedFrameDelta(geometry.coordinateInfo, federation);
   if (isZero(d)) return shards;
-  for (const mesh of geometry.meshes) {
-    const origin = mesh.origin ?? [0, 0, 0]; // a new array: origins may be shared between pieces
-    mesh.origin = [origin[0] + d.x, origin[1] + d.y, origin[2] + d.z];
-  }
+  const moved = moveGeometryParts(geometry, shards, d, (shard, error) => {
+    console.warn(`[ifc-lite] Federation slot ${modelId}: an instanced shard could not join the federation frame and renders apart`, error);
+    return shard;
+  });
   const info = geometry.coordinateInfo;
   geometry.coordinateInfo = {
     ...info,
@@ -102,10 +119,5 @@ export function joinFederationFrame(
     shiftedBounds: shift(info.shiftedBounds, d),
   };
   console.info(`[ifc-lite] Federation slot ${modelId}: moved into the federation frame by (${d.x}, ${d.y}, ${d.z}) m`);
-  return shards.map((shard) => {
-    try { return moveShard(shard, d); } catch (error) {
-      console.warn(`[ifc-lite] Federation slot ${modelId}: an instanced shard could not join the federation frame and renders apart`, error);
-      return shard;
-    }
-  });
+  return moved;
 }

@@ -1361,3 +1361,60 @@ fn asymmetric_roots_and_invalid_dimensions_13783() {
         }
     }
 }
+
+/// Pin five-schema + undeclared-schema equivalence between
+/// `decoder.slot(IfcAsymmetricIShapeProfileDef::BOTTOM_FLANGE_EDGE_RADIUS)`
+/// and `decoder.attribute_index("IfcAsymmetricIShapeProfileDef", "BottomFlangeWidth")`,
+/// including when the record omits the edge-radius value (`$`).
+#[test]
+fn asymmetric_i_edge_radius_slot_matches_bottom_flange_width_across_schemas() {
+    use ifc_lite_core::slot::IfcAsymmetricIShapeProfileDef as Shape;
+
+    let cases: &[(&str, Option<&str>, bool, &str)] = &[
+        ("IFC2X3", Some("IFC2X3"), false, "OverallWidth"),
+        ("IFC4", Some("IFC4"), true, "BottomFlangeWidth"),
+        ("IFC4X1", Some("IFC4X1"), true, "BottomFlangeWidth"),
+        ("IFC4X2", Some("IFC4X2"), true, "BottomFlangeWidth"),
+        ("IFC4X3", Some("IFC4X3_ADD2"), true, "BottomFlangeWidth"),
+        ("undeclared", None, true, "BottomFlangeWidth"),
+        ("unknown", Some("NOT_A_SCHEMA"), true, "BottomFlangeWidth"),
+    ];
+    let processor = ProfileProcessor::new(IfcSchema::new());
+    for &(label, schema, expect_ifc4_names, expected_width_name) in cases {
+        let header_schema = match schema {
+            Some(s) => format!("FILE_SCHEMA(('{s}'));\n"),
+            None => String::new(),
+        };
+        // #1 omits BottomFlangeEdgeRadius (`$`) and has a valid profile.
+        // #2 omits both BottomFlangeWidth/OverallWidth and BottomFlangeEdgeRadius (`$`)
+        //    so the error message proves schema-name selection independent of radius presence.
+        let content = format!(
+            "ISO-10303-21;\nHEADER;\n{header_schema}ENDSEC;\nDATA;\n\
+             #1=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,$,150.,15.,$,$,$,$,$);\n\
+             #2=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,$,300.,10.,15.,$,150.,15.,$,$,$,$,$);\n\
+             ENDSEC;\nEND-ISO-10303-21;\n"
+        );
+        let mut decoder = EntityDecoder::new(&content);
+        let via_slot = decoder.slot(Shape::BOTTOM_FLANGE_EDGE_RADIUS).is_some();
+        let via_registry = decoder
+            .attribute_index("IfcAsymmetricIShapeProfileDef", "BottomFlangeWidth")
+            .is_some();
+        assert_eq!(via_slot, expect_ifc4_names, "{label}: slot presence");
+        assert_eq!(via_slot, via_registry, "{label}: slot vs registry parity");
+
+        let valid = decoder.decode_by_id(1).unwrap();
+        let profile = processor
+            .process(&valid, &mut decoder, TessellationQuality::Medium)
+            .expect(label);
+        assert_eq!(profile.outer.len(), 12, "{label}: valid omitted-radius profile");
+
+        let invalid = decoder.decode_by_id(2).unwrap();
+        let err = processor
+            .process(&invalid, &mut decoder, TessellationQuality::Medium)
+            .unwrap_err();
+        assert!(
+            err.to_string().contains(expected_width_name),
+            "{label}: expected {expected_width_name} in {err}"
+        );
+    }
+}

@@ -1338,6 +1338,98 @@
    "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
    "ENDSEC;",
    "END-ISO-10303-21;"
+  ],
+  "walls-repeated-class": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+   "#2=IFCORGANIZATION($,'Org',$,$,$);",
+   "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+   "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+   "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+   "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+   "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+   "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+   "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+   "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+   "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+   "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+   "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+   "#14=IFCLOCALPLACEMENT($,#11);",
+   "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+   "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+   "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+   "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+   "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+   "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+   "#21=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXz',#5,'Wall A','A wall',$,$,$,'W-A',.STANDARD.);",
+   "#22=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Earlier',$,$,$,$,$,.ELEMENT.,$,$,$);",
+   "#23=IFCSLAB('2w1QZ7m8b3ExpQ1LwVfq3K',#5,'Slab',$,$,$,$,$,.FLOOR.);",
+   "#24=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1X',#5,$,$,(#21,#22,#23),#17);",
+   "#25=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
+   "#26=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);",
+   "#27=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.25),$);",
+   "#28=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('W01'),$);",
+   "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Pset_WallCommon',$,(#25,#26,#27,#28));",
+   "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#21),#29);",
+   "#31=IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('Long note'),$);",
+   "#32=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(3),$);",
+   "#33=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(200.),$);",
+   "#34=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#5,'Custom',$,(#31,#32,#33));",
+   "#35=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5F',#5,$,$,(#21,#22),#34);",
+   "#36=IFCQUANTITYLENGTH('Length',$,$,5000.,$);",
+   "#37=IFCQUANTITYAREA('NetSideArea',$,$,15.5,$);",
+   "#38=IFCQUANTITYVOLUME('NetVolume',$,$,3.1,$);",
+   "#39=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kL',#5,'Qto_WallBaseQuantities',$,$,(#36,#37,#38));",
+   "#40=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#5,$,$,(#21),#39);",
+   "#41=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.F.),$);",
+   "#42=IFCPROPERTYSET('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#5,'Pset_WallCommon',$,(#41));",
+   "#43=IFCWALLTYPE('3Gg4Ff5Ee6Dd7Cc8Bb9Aa0',#5,'Basic Wall',$,$,(#42),$,$,$,.STANDARD.);",
+   "#44=IFCRELDEFINESBYTYPE('1Zz2Yy3Xx4Ww5Vv6Uu7Tt8',#5,$,$,(#21,#22),#43);",
+   "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+   "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
+   "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
+   "#22=IFCWALL('2Aa3Bb4Cc5Dd6Ee7Ff8Gg1',#5,'Wall B (later record)',$,$,$,$,'W-B2',.STANDARD.);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
+  ],
+  "length-units": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#14=IFCPROJECTLIBRARY('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+   "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+   "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+   "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+   "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#3);",
+   "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.25),#3);",
+   "#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'CUBIT',#5);",
+   "#11=IFCUNITASSIGNMENT((#10));",
+   "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'SPAN',#6);",
+   "#13=IFCUNITASSIGNMENT((#12));",
+   "#20=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(1.),$);",
+   "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+   "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+   "#23=IFCPROPERTYENUMERATEDVALUE('E',$,(IFCLABEL('S')),#22);",
+   "#24=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#20,#21,#23));",
+   "#25=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#24);",
+   "#26=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(1.),#10);",
+   "#27=IFCPROPERTYSET('0PsetGlobalId000000027',$,'Pset_Twice',$,(#26));",
+   "#28=IFCPROPERTYSET('0PsetGlobalId000000028',$,'Pset_Twice',$,(#21));",
+   "#29=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000029',$,$,$,(#1),#27);",
+   "#30=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000030',$,$,$,(#1),#28);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
   ]
  },
  "cases": [
@@ -7469,7 +7561,8 @@
    "wholeWarnings": [
     "Property 'IntText' in 'Pset_WallCommon' of #21 (3nZ2y9nY9FExK3Wg9nLvXz): \"abc\" cannot be written as a whole number, so the property was written without a value.",
     "Property 'IntHuge' in 'Pset_WallCommon' of #21 (3nZ2y9nY9FExK3Wg9nLvXz): 1e+21 cannot be written as a whole number, so the property was written without a value.",
-    "Property 'IntInfinity' in 'Pset_WallCommon' of #21 (3nZ2y9nY9FExK3Wg9nLvXz): Infinity cannot be written as a whole number, so the property was written without a value.",
+    "Property 'IntInfinity' in 'Pset_WallCommon' of #21 (3nZ2y9nY9FExK3Wg9nLvXz): Infinity is not a finite number, so the property was written without a value.",
+    "Property 'RealNaN' in 'Pset_WallCommon' of #21 (3nZ2y9nY9FExK3Wg9nLvXz): NaN is not a finite number, so the property was written without a value.",
     "Property 'IntOk' in 'Pset_WallCommon' of #21 (3nZ2y9nY9FExK3Wg9nLvXz): 41.5 was written as 42, because this property holds whole numbers only."
    ]
   },
@@ -7560,7 +7653,7 @@
   },
   {
    "name": "regenerated-member-uses-ifc4-membership-ifc2x3",
-   "why": "#8142: in an IFC2X3 file a regenerated property still reads IFC4 membership, keeping IfcPositiveInteger and IfcDate",
+   "why": "#8142 and #14986: in an IFC2X3 file a regenerated property still reads IFC4 membership, keeping IfcPositiveInteger after rounding and IfcDate",
    "source": "ifc2x3-ifc4-members",
    "log": {
     "modelId": "model",
@@ -7575,7 +7668,7 @@
       "psetName": "Pset_WallCommon",
       "propName": "Grade",
       "oldValue": 2,
-      "newValue": 5,
+      "newValue": 4.5,
       "valueType": 2
      },
      {
@@ -7628,6 +7721,9 @@
     "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#6,$,$,(#11),#29);",
     "ENDSEC;",
     "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Property 'Grade' in 'Pset_WallCommon' of #11 (3nZ2y9nY9FExK3Wg9nLvXz): 4.5 was written as 5, because this property holds whole numbers only."
    ]
   },
   {
@@ -12615,6 +12711,1915 @@
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
+  },
+  {
+   "name": "numbers-that-are-not-finite-are-listed",
+   "why": "#15029: a number that is not finite leaves the attribute or property without a value, and the export names it: in a REAL and an INTEGER attribute, an edited and a created record, and in properties. A later edit with a number takes its line back.",
+   "source": "whole-numbers",
+   "log": {
+    "modelId": "model",
+    "exportedAt": 0,
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 17,
+      "attributeName": "@9",
+      "oldValue": null,
+      "newValue": {
+       "__nonFiniteNumber": "NaN"
+      }
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 21,
+      "attributeName": "@8",
+      "oldValue": null,
+      "newValue": {
+       "__nonFiniteNumber": "Infinity"
+      }
+     },
+     {
+      "id": "m3",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 21,
+      "attributeName": "@9",
+      "oldValue": null,
+      "newValue": {
+       "__nonFiniteNumber": "-Infinity"
+      }
+     },
+     {
+      "id": "m4",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 21,
+      "attributeName": "@10",
+      "oldValue": null,
+      "newValue": {
+       "__nonFiniteNumber": "NaN"
+      }
+     },
+     {
+      "id": "m5",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 21,
+      "attributeName": "@10",
+      "oldValue": null,
+      "newValue": 0.18
+     },
+     {
+      "id": "m6",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Pset_New",
+      "propName": "Whole",
+      "oldValue": null,
+      "newValue": {
+       "__nonFiniteNumber": "Infinity"
+      },
+      "valueType": 2
+     },
+     {
+      "id": "m7",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Pset_New",
+      "propName": "Real",
+      "oldValue": null,
+      "newValue": {
+       "__nonFiniteNumber": "-Infinity"
+      },
+      "valueType": 1
+     },
+     {
+      "id": "m8",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Pset_New",
+      "propName": "Fine",
+      "oldValue": null,
+      "newValue": 2.5,
+      "valueType": 1
+     },
+     {
+      "id": "m9",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 60,
+      "attributeName": "IfcQuantityCount",
+      "newValue": null,
+      "oldValue": null
+     },
+     {
+      "id": "m10",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 60,
+      "attributeName": "@3",
+      "oldValue": null,
+      "newValue": {
+       "__nonFiniteNumber": "Infinity"
+      }
+     }
+    ],
+    "newEntities": [
+     {
+      "expressId": 60,
+      "type": "IfcQuantityCount",
+      "attributes": [
+       "Pieces",
+       null,
+       null,
+       4,
+       null
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 9 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(47,22,3,0),$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,$);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,$,$,0.18,0.28,$);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$,.STANDARD.);",
+    "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+    "#24=IFCMATERIAL('Brick',$,$);",
+    "#25=IFCMATERIALLAYER(#24,200.,$,$,$,$,50);",
+    "#26=IFCMATERIALLAYERSET((#25),$,$);",
+    "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+    "#28=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(4),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#29);",
+    "#61=IFCPROPERTYSINGLEVALUE('Whole',$,$,$);",
+    "#62=IFCPROPERTYSINGLEVALUE('Real',$,$,$);",
+    "#63=IFCPROPERTYSINGLEVALUE('Fine',$,IFCREAL(2.5),$);",
+    "#64=IFCPROPERTYSET('<GUID>',#5,'Pset_New',$,(#61,#62,#63));",
+    "#65=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#22),#64);",
+    "#60=IFCQUANTITYCOUNT('Pieces',$,$,$,$);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Property 'Whole' in 'Pset_New' of #22 (0uK8j9R5T5E8Gf7Ybq5ZpB): Infinity is not a finite number, so the property was written without a value.",
+    "Property 'Real' in 'Pset_New' of #22 (0uK8j9R5T5E8Gf7Ybq5ZpB): -Infinity is not a finite number, so the property was written without a value.",
+    "Attribute Elevation of #17 (IfcBuildingStorey): NaN is not a finite number, so the attribute was written without a value.",
+    "Attribute NumberOfRisers of #21 (IfcStairFlight): Infinity is not a finite number, so the attribute was written without a value.",
+    "Attribute NumberOfTreads of #21 (IfcStairFlight): -Infinity is not a finite number, so the attribute was written without a value.",
+    "Attribute CountValue of #60 (IfcQuantityCount): Infinity is not a finite number, so the attribute was written without a value."
+   ]
+  },
+  {
+   "name": "text-in-whole-number-attributes-is-refused",
+   "why": "#15053: text that is no number is refused in a whole-number attribute, which keeps its value; a number, $ and an empty value are written.",
+   "source": "whole-numbers",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 21,
+      "attributeName": "NumberOfRisers",
+      "newValue": "many",
+      "oldValue": null
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 21,
+      "attributeName": "NumberOfTreads",
+      "newValue": " 9 ",
+      "oldValue": null
+     },
+     {
+      "id": "m3",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 25,
+      "attributeName": "Priority",
+      "newValue": "$",
+      "oldValue": null
+     },
+     {
+      "id": "m4",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 31,
+      "attributeName": "IfcStairFlight"
+     },
+     {
+      "id": "m5",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 31,
+      "attributeName": "NumberOfRisers",
+      "newValue": "many",
+      "oldValue": null
+     },
+     {
+      "id": "m6",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 31,
+      "attributeName": "NumberOfTreads",
+      "newValue": "",
+      "oldValue": null
+     }
+    ],
+    "exportedAt": 0,
+    "newEntities": [
+     {
+      "expressId": 31,
+      "type": "IfcStairFlight",
+      "attributes": [
+       "2Aa3Bb4Cc5Dd6Ee7Ff8Gg1",
+       "#5",
+       "New flight",
+       null,
+       null,
+       null,
+       null,
+       null,
+       5,
+       4,
+       0.17,
+       0.28,
+       null
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 3 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(47,22,3,0),$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,12,9,0.17,0.28,$);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$,.STANDARD.);",
+    "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+    "#24=IFCMATERIAL('Brick',$,$);",
+    "#25=IFCMATERIALLAYER(#24,200.,$,$,$,$,$);",
+    "#26=IFCMATERIALLAYERSET((#25),$,$);",
+    "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+    "#28=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(4),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#29);",
+    "#31=IFCSTAIRFLIGHT('<GUID>',#5,'New flight',$,$,$,$,$,5,$,0.17,0.28,$);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "renamed-length-unit-is-found-by-its-new-name",
+   "why": "UPDATE_ATTRIBUTE Name renames the assigned unit #10 from CUBIT to ELL (#15062): a value and an enumerated value that name ELL refer to #10, and one that names CUBIT gets no unit.",
+   "source": "length-units",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 10,
+      "attributeName": "Name",
+      "newValue": "ELL",
+      "oldValue": null
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "P",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "ELL"
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "Q",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "CUBIT"
+     },
+     {
+      "id": "m4",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "E",
+      "oldValue": "S",
+      "newValue": "L",
+      "valueType": 0,
+      "unit": "ELL"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 7 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#14=IFCPROJECTLIBRARY('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#3);",
+    "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.25),#3);",
+    "#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'ELL',#5);",
+    "#11=IFCUNITASSIGNMENT((#10));",
+    "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'SPAN',#6);",
+    "#13=IFCUNITASSIGNMENT((#12));",
+    "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+    "#26=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(1.),#10);",
+    "#27=IFCPROPERTYSET('0PsetGlobalId000000027',$,'Pset_Twice',$,(#26));",
+    "#28=IFCPROPERTYSET('0PsetGlobalId000000028',$,'Pset_Twice',$,(#21));",
+    "#29=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000029',$,$,$,(#1),#27);",
+    "#30=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000030',$,$,$,(#1),#28);",
+    "#31=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),#10);",
+    "#32=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(3.),$);",
+    "#33=IFCPROPERTYENUMERATEDVALUE('E',$,(IFCLABEL('L')),#22);",
+    "#34=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#31,#32,#33));",
+    "#35=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#34);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "renamed-length-unit-stays-on-a-value-of-a-repeated-set",
+   "why": "Two sets of one name reuse no Unit reference, so the unit is found by the name it was read with (#15062): that name is the one #10 has after its rename.",
+   "source": "length-units",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 10,
+      "attributeName": "Name",
+      "newValue": "ELL",
+      "oldValue": null
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_Twice",
+      "propName": "R",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 8 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#14=IFCPROJECTLIBRARY('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#3);",
+    "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.25),#3);",
+    "#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'ELL',#5);",
+    "#11=IFCUNITASSIGNMENT((#10));",
+    "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'SPAN',#6);",
+    "#13=IFCUNITASSIGNMENT((#12));",
+    "#20=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(1.),$);",
+    "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+    "#23=IFCPROPERTYENUMERATEDVALUE('E',$,(IFCLABEL('S')),#22);",
+    "#24=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#20,#21,#23));",
+    "#25=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#24);",
+    "#31=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(3.),#10);",
+    "#32=IFCPROPERTYSET('<GUID>',$,'Pset_Twice',$,(#31));",
+    "#33=IFCRELDEFINESBYPROPERTIES('<GUID>',$,$,$,(#1),#32);",
+    "#34=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#35=IFCPROPERTYSET('<GUID>',$,'Pset_Twice',$,(#34));",
+    "#36=IFCRELDEFINESBYPROPERTIES('<GUID>',$,$,$,(#1),#35);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "resized-length-unit-keeps-its-reference",
+   "why": "UPDATE_POSITIONAL_ATTRIBUTE @0 of the IfcMeasureWithUnit #5 resizes the assigned CUBIT (#15062): a value that names it refers to the same record.",
+   "source": "length-units",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 5,
+      "attributeName": "@0",
+      "oldValue": null,
+      "newValue": {
+       "typed": {
+        "type": "IfcLengthMeasure",
+        "value": 0.4
+       }
+      }
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "P",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "CUBIT"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 5 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#14=IFCPROJECTLIBRARY('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.4),#3);",
+    "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.25),#3);",
+    "#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'CUBIT',#5);",
+    "#11=IFCUNITASSIGNMENT((#10));",
+    "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'SPAN',#6);",
+    "#13=IFCUNITASSIGNMENT((#12));",
+    "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+    "#23=IFCPROPERTYENUMERATEDVALUE('E',$,(IFCLABEL('S')),#22);",
+    "#26=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(1.),#10);",
+    "#27=IFCPROPERTYSET('0PsetGlobalId000000027',$,'Pset_Twice',$,(#26));",
+    "#28=IFCPROPERTYSET('0PsetGlobalId000000028',$,'Pset_Twice',$,(#21));",
+    "#29=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000029',$,$,$,(#1),#27);",
+    "#30=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000030',$,$,$,(#1),#28);",
+    "#31=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),#10);",
+    "#32=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#31,#21,#23));",
+    "#33=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#32);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "new-prefix-of-the-length-unit-is-part-of-its-name",
+   "why": "UPDATE_POSITIONAL_ATTRIBUTE makes the assigned unit the metre #3 and @2 turns it into a centimetre (#15062): CENTIMETRE names #3.",
+   "source": "length-units",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 11,
+      "attributeName": "@0",
+      "oldValue": null,
+      "newValue": [
+       "#3"
+      ]
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 3,
+      "attributeName": "@2",
+      "oldValue": null,
+      "newValue": ".CENTI."
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "P",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "CENTIMETRE"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 6 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#14=IFCPROJECTLIBRARY('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,.CENTI.,.METRE.);",
+    "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#3);",
+    "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.25),#3);",
+    "#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'CUBIT',#5);",
+    "#11=IFCUNITASSIGNMENT((#3));",
+    "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'SPAN',#6);",
+    "#13=IFCUNITASSIGNMENT((#12));",
+    "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+    "#23=IFCPROPERTYENUMERATEDVALUE('E',$,(IFCLABEL('S')),#22);",
+    "#26=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(1.),#10);",
+    "#27=IFCPROPERTYSET('0PsetGlobalId000000027',$,'Pset_Twice',$,(#26));",
+    "#28=IFCPROPERTYSET('0PsetGlobalId000000028',$,'Pset_Twice',$,(#21));",
+    "#29=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000029',$,$,$,(#1),#27);",
+    "#30=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000030',$,$,$,(#1),#28);",
+    "#31=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),#3);",
+    "#32=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#31,#21,#23));",
+    "#33=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#32);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "changed-unit-assignment-names-both-units",
+   "why": "UPDATE_POSITIONAL_ATTRIBUTE @0 of the assignment #11 replaces CUBIT by SPAN (#15062): SPAN is #12, and CUBIT is still #10, which stays in the file. An enumeration in CUBIT is not kept, as CUBIT is no unit of the project now.",
+   "source": "length-units",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 11,
+      "attributeName": "@0",
+      "oldValue": null,
+      "newValue": [
+       "#12"
+      ]
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "P",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "SPAN"
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "Q",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "CUBIT"
+     },
+     {
+      "id": "m4",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "E",
+      "oldValue": "S",
+      "newValue": "L",
+      "valueType": 0,
+      "unit": "CUBIT"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 7 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#14=IFCPROJECTLIBRARY('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#3);",
+    "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.25),#3);",
+    "#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'CUBIT',#5);",
+    "#11=IFCUNITASSIGNMENT((#12));",
+    "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'SPAN',#6);",
+    "#13=IFCUNITASSIGNMENT((#12));",
+    "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+    "#26=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(1.),#10);",
+    "#27=IFCPROPERTYSET('0PsetGlobalId000000027',$,'Pset_Twice',$,(#26));",
+    "#28=IFCPROPERTYSET('0PsetGlobalId000000028',$,'Pset_Twice',$,(#21));",
+    "#29=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000029',$,$,$,(#1),#27);",
+    "#30=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000030',$,$,$,(#1),#28);",
+    "#31=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),#12);",
+    "#32=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(3.),#10);",
+    "#33=IFCPROPERTYSINGLEVALUE('E',$,IFCLABEL('L'),#10);",
+    "#34=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#31,#32,#33));",
+    "#35=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#34);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "project-with-another-unit-assignment-names-both-units",
+   "why": "UPDATE_POSITIONAL_ATTRIBUTE @8 gives the project the assignment #13 (#15062): SPAN is #12, and CUBIT is still #10.",
+   "source": "length-units",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 2,
+      "attributeName": "@8",
+      "oldValue": null,
+      "newValue": "#13"
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "P",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "SPAN"
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "Q",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "CUBIT"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 6 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#14=IFCPROJECTLIBRARY('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#13);",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#3);",
+    "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.25),#3);",
+    "#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'CUBIT',#5);",
+    "#11=IFCUNITASSIGNMENT((#10));",
+    "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'SPAN',#6);",
+    "#13=IFCUNITASSIGNMENT((#12));",
+    "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+    "#23=IFCPROPERTYENUMERATEDVALUE('E',$,(IFCLABEL('S')),#22);",
+    "#26=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(1.),#10);",
+    "#27=IFCPROPERTYSET('0PsetGlobalId000000027',$,'Pset_Twice',$,(#26));",
+    "#28=IFCPROPERTYSET('0PsetGlobalId000000028',$,'Pset_Twice',$,(#21));",
+    "#29=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000029',$,$,$,(#1),#27);",
+    "#30=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000030',$,$,$,(#1),#28);",
+    "#31=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),#12);",
+    "#32=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(3.),#10);",
+    "#33=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#31,#32,#23));",
+    "#34=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#33);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "created-length-unit-is-found-once-assigned",
+   "why": "CREATE_ENTITY adds the unit PALM and the assignment #11 lists it (#15062).",
+   "source": "length-units",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "CREATE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 31,
+      "attributeName": "IfcConversionBasedUnit"
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 11,
+      "attributeName": "@0",
+      "oldValue": null,
+      "newValue": [
+       "#10",
+       "#31"
+      ]
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "P",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "PALM"
+     },
+     {
+      "id": "m4",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "Q",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "CUBIT"
+     }
+    ],
+    "exportedAt": 0,
+    "newEntities": [
+     {
+      "expressId": 31,
+      "type": "IfcConversionBasedUnit",
+      "attributes": [
+       "#4",
+       ".LENGTHUNIT.",
+       "PALM",
+       "#6"
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 7 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#14=IFCPROJECTLIBRARY('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#3);",
+    "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.25),#3);",
+    "#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'CUBIT',#5);",
+    "#11=IFCUNITASSIGNMENT((#10,#31));",
+    "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'SPAN',#6);",
+    "#13=IFCUNITASSIGNMENT((#12));",
+    "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+    "#23=IFCPROPERTYENUMERATEDVALUE('E',$,(IFCLABEL('S')),#22);",
+    "#26=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(1.),#10);",
+    "#27=IFCPROPERTYSET('0PsetGlobalId000000027',$,'Pset_Twice',$,(#26));",
+    "#28=IFCPROPERTYSET('0PsetGlobalId000000028',$,'Pset_Twice',$,(#21));",
+    "#29=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000029',$,$,$,(#1),#27);",
+    "#30=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000030',$,$,$,(#1),#28);",
+    "#32=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),#31);",
+    "#33=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(3.),#10);",
+    "#34=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#32,#33,#23));",
+    "#35=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#34);",
+    "#31=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'PALM',#6);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "created-unit-assignment-is-read",
+   "why": "CREATE_ENTITY adds the unit PALM and an assignment of it, and the project takes that assignment (#15062).",
+   "source": "length-units",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "CREATE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 31,
+      "attributeName": "IfcConversionBasedUnit"
+     },
+     {
+      "id": "m2",
+      "type": "CREATE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 32,
+      "attributeName": "IfcUnitAssignment"
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 2,
+      "attributeName": "@8",
+      "oldValue": null,
+      "newValue": "#32"
+     },
+     {
+      "id": "m4",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "P",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "PALM"
+     },
+     {
+      "id": "m5",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "Q",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "CUBIT"
+     }
+    ],
+    "exportedAt": 0,
+    "newEntities": [
+     {
+      "expressId": 31,
+      "type": "IfcConversionBasedUnit",
+      "attributes": [
+       "#4",
+       ".LENGTHUNIT.",
+       "PALM",
+       "#6"
+      ]
+     },
+     {
+      "expressId": 32,
+      "type": "IfcUnitAssignment",
+      "attributes": [
+       [
+        "#31"
+       ]
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 8 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#14=IFCPROJECTLIBRARY('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#32);",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#3);",
+    "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.25),#3);",
+    "#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'CUBIT',#5);",
+    "#11=IFCUNITASSIGNMENT((#10));",
+    "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'SPAN',#6);",
+    "#13=IFCUNITASSIGNMENT((#12));",
+    "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+    "#23=IFCPROPERTYENUMERATEDVALUE('E',$,(IFCLABEL('S')),#22);",
+    "#26=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(1.),#10);",
+    "#27=IFCPROPERTYSET('0PsetGlobalId000000027',$,'Pset_Twice',$,(#26));",
+    "#28=IFCPROPERTYSET('0PsetGlobalId000000028',$,'Pset_Twice',$,(#21));",
+    "#29=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000029',$,$,$,(#1),#27);",
+    "#30=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000030',$,$,$,(#1),#28);",
+    "#33=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),#31);",
+    "#34=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(3.),#10);",
+    "#35=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#33,#34,#23));",
+    "#36=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#35);",
+    "#31=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'PALM',#6);",
+    "#32=IFCUNITASSIGNMENT((#31));",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "created-project-replaces-a-deleted-one",
+   "why": "DELETE_ENTITY removes the project and CREATE_ENTITY adds one with the assignment #13 (#15062): SPAN is #12, and CUBIT is still #10.",
+   "source": "length-units",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "CREATE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 31,
+      "attributeName": "IfcProject"
+     },
+     {
+      "id": "m2",
+      "type": "DELETE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 2
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "P",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "SPAN"
+     },
+     {
+      "id": "m4",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "Q",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "CUBIT"
+     }
+    ],
+    "exportedAt": 0,
+    "newEntities": [
+     {
+      "expressId": 31,
+      "type": "IfcProject",
+      "attributes": [
+       "0ProjectGlobalId000030",
+       null,
+       "New",
+       null,
+       null,
+       null,
+       null,
+       null,
+       "#13"
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 6 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#14=IFCPROJECTLIBRARY('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#3);",
+    "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.25),#3);",
+    "#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'CUBIT',#5);",
+    "#11=IFCUNITASSIGNMENT((#10));",
+    "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'SPAN',#6);",
+    "#13=IFCUNITASSIGNMENT((#12));",
+    "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+    "#23=IFCPROPERTYENUMERATEDVALUE('E',$,(IFCLABEL('S')),#22);",
+    "#26=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(1.),#10);",
+    "#27=IFCPROPERTYSET('0PsetGlobalId000000027',$,'Pset_Twice',$,(#26));",
+    "#28=IFCPROPERTYSET('0PsetGlobalId000000028',$,'Pset_Twice',$,(#21));",
+    "#29=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000029',$,$,$,(#1),#27);",
+    "#30=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000030',$,$,$,(#1),#28);",
+    "#32=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),#12);",
+    "#33=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(3.),#10);",
+    "#34=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#32,#33,#23));",
+    "#35=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#34);",
+    "#31=IFCPROJECT('<GUID>',$,'New',$,$,$,$,$,#13);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "length-unit-of-another-unit-type-is-not-named",
+   "why": "UPDATE_POSITIONAL_ATTRIBUTE @1 turns the assigned CUBIT into an area unit (#15062): a length that names it gets no unit.",
+   "source": "length-units",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 10,
+      "attributeName": "@1",
+      "oldValue": null,
+      "newValue": ".AREAUNIT."
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "P",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "CUBIT"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 5 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#14=IFCPROJECTLIBRARY('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#3);",
+    "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.25),#3);",
+    "#10=IFCCONVERSIONBASEDUNIT(#4,.AREAUNIT.,'CUBIT',#5);",
+    "#11=IFCUNITASSIGNMENT((#10));",
+    "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'SPAN',#6);",
+    "#13=IFCUNITASSIGNMENT((#12));",
+    "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+    "#23=IFCPROPERTYENUMERATEDVALUE('E',$,(IFCLABEL('S')),#22);",
+    "#26=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(1.),#10);",
+    "#27=IFCPROPERTYSET('0PsetGlobalId000000027',$,'Pset_Twice',$,(#26));",
+    "#28=IFCPROPERTYSET('0PsetGlobalId000000028',$,'Pset_Twice',$,(#21));",
+    "#29=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000029',$,$,$,(#1),#27);",
+    "#30=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000030',$,$,$,(#1),#28);",
+    "#31=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),$);",
+    "#32=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#31,#21,#23));",
+    "#33=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#32);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "length-unit-retyped-away-is-not-named",
+   "why": "UPDATE_ENTITY_TYPE turns the assigned CUBIT into an IfcContextDependentUnit, which has no size (#15062): a length that names it gets no unit.",
+   "source": "length-units",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ENTITY_TYPE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 10,
+      "entityType": "IfcContextDependentUnit",
+      "predefinedType": null,
+      "newValue": "IfcContextDependentUnit",
+      "oldValue": null
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "P",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "CUBIT"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 5 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#14=IFCPROJECTLIBRARY('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#3);",
+    "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.25),#3);",
+    "#10=IFCCONTEXTDEPENDENTUNIT(#4,.LENGTHUNIT.,'CUBIT');",
+    "#11=IFCUNITASSIGNMENT((#10));",
+    "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'SPAN',#6);",
+    "#13=IFCUNITASSIGNMENT((#12));",
+    "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+    "#23=IFCPROPERTYENUMERATEDVALUE('E',$,(IFCLABEL('S')),#22);",
+    "#26=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(1.),#10);",
+    "#27=IFCPROPERTYSET('0PsetGlobalId000000027',$,'Pset_Twice',$,(#26));",
+    "#28=IFCPROPERTYSET('0PsetGlobalId000000028',$,'Pset_Twice',$,(#21));",
+    "#29=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000029',$,$,$,(#1),#27);",
+    "#30=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000030',$,$,$,(#1),#28);",
+    "#31=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),$);",
+    "#32=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#31,#21,#23));",
+    "#33=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#32);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "si-unit-retyped-into-a-named-one-is-found",
+   "why": "UPDATE_ENTITY_TYPE turns the metre #3 into an IfcConversionBasedUnit named STEP, and the assignment lists it (#15062).",
+   "source": "length-units",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 11,
+      "attributeName": "@0",
+      "oldValue": null,
+      "newValue": [
+       "#10",
+       "#3"
+      ]
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_ENTITY_TYPE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 3,
+      "entityType": "IfcConversionBasedUnit",
+      "predefinedType": null,
+      "newValue": "IfcConversionBasedUnit",
+      "oldValue": null
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 3,
+      "attributeName": "@2",
+      "oldValue": null,
+      "newValue": "STEP"
+     },
+     {
+      "id": "m4",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 3,
+      "attributeName": "@3",
+      "oldValue": null,
+      "newValue": "#5"
+     },
+     {
+      "id": "m5",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "P",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "STEP"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 6 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#14=IFCPROJECTLIBRARY('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#3=IFCCONVERSIONBASEDUNIT(*,.LENGTHUNIT.,'STEP',#5);",
+    "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#3);",
+    "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.25),#3);",
+    "#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'CUBIT',#5);",
+    "#11=IFCUNITASSIGNMENT((#10,#3));",
+    "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'SPAN',#6);",
+    "#13=IFCUNITASSIGNMENT((#12));",
+    "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+    "#23=IFCPROPERTYENUMERATEDVALUE('E',$,(IFCLABEL('S')),#22);",
+    "#26=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(1.),#10);",
+    "#27=IFCPROPERTYSET('0PsetGlobalId000000027',$,'Pset_Twice',$,(#26));",
+    "#28=IFCPROPERTYSET('0PsetGlobalId000000028',$,'Pset_Twice',$,(#21));",
+    "#29=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000029',$,$,$,(#1),#27);",
+    "#30=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000030',$,$,$,(#1),#28);",
+    "#31=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),#3);",
+    "#32=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#31,#21,#23));",
+    "#33=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#32);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "first-of-two-units-of-one-name-is-taken",
+   "why": "UPDATE_ATTRIBUTE Name and a new size make #10 and #12 the same CUBIT, and the assignment lists #12 first (#15062).",
+   "source": "length-units",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 12,
+      "attributeName": "Name",
+      "newValue": "CUBIT",
+      "oldValue": null
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 10,
+      "attributeName": "@3",
+      "oldValue": null,
+      "newValue": "#6"
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 11,
+      "attributeName": "@0",
+      "oldValue": null,
+      "newValue": [
+       "#12",
+       "#10"
+      ]
+     },
+     {
+      "id": "m4",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "P",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "CUBIT"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 7 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#14=IFCPROJECTLIBRARY('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#3);",
+    "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.25),#3);",
+    "#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'CUBIT',#6);",
+    "#11=IFCUNITASSIGNMENT((#12,#10));",
+    "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'CUBIT',#6);",
+    "#13=IFCUNITASSIGNMENT((#12));",
+    "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+    "#23=IFCPROPERTYENUMERATEDVALUE('E',$,(IFCLABEL('S')),#22);",
+    "#26=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(1.),#10);",
+    "#27=IFCPROPERTYSET('0PsetGlobalId000000027',$,'Pset_Twice',$,(#26));",
+    "#28=IFCPROPERTYSET('0PsetGlobalId000000028',$,'Pset_Twice',$,(#21));",
+    "#29=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000029',$,$,$,(#1),#27);",
+    "#30=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000030',$,$,$,(#1),#28);",
+    "#31=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),#12);",
+    "#32=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#31,#21,#23));",
+    "#33=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#32);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "first-project-of-the-file-gives-the-units",
+   "why": "UPDATE_ENTITY_TYPE makes the library #14 a project, and it stands before the project #2 in the file (#15062): its assignment #13 gives the units, so SPAN is #12.",
+   "source": "length-units",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ENTITY_TYPE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 14,
+      "entityType": "IfcProject",
+      "predefinedType": null,
+      "newValue": "IfcProject",
+      "oldValue": null
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "P",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "SPAN"
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "Q",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "CUBIT"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 6 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#14=IFCPROJECT('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#3);",
+    "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.25),#3);",
+    "#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'CUBIT',#5);",
+    "#11=IFCUNITASSIGNMENT((#10));",
+    "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'SPAN',#6);",
+    "#13=IFCUNITASSIGNMENT((#12));",
+    "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+    "#23=IFCPROPERTYENUMERATEDVALUE('E',$,(IFCLABEL('S')),#22);",
+    "#26=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(1.),#10);",
+    "#27=IFCPROPERTYSET('0PsetGlobalId000000027',$,'Pset_Twice',$,(#26));",
+    "#28=IFCPROPERTYSET('0PsetGlobalId000000028',$,'Pset_Twice',$,(#21));",
+    "#29=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000029',$,$,$,(#1),#27);",
+    "#30=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000030',$,$,$,(#1),#28);",
+    "#31=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),#12);",
+    "#32=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(3.),#10);",
+    "#33=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#31,#32,#23));",
+    "#34=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#33);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "renamed-wrong-size-standard-unit-is-rejected",
+   "why": "Renaming the 0.5 m CUBIT #10 to FOOT does not match a standard foot; #12 resized to 0.3048 m and renamed to FOOT is selected instead, and enumerated E with unit #10 does not stay on #10 (#15062).",
+   "source": "length-units",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 10,
+      "attributeName": "Name",
+      "newValue": "FOOT",
+      "oldValue": null
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 12,
+      "attributeName": "Name",
+      "newValue": "FOOT",
+      "oldValue": null
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 6,
+      "attributeName": "@0",
+      "oldValue": null,
+      "newValue": {
+       "typed": {
+        "type": "IfcLengthMeasure",
+        "value": 0.3048
+       }
+      }
+     },
+     {
+      "id": "m4",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 11,
+      "attributeName": "@0",
+      "oldValue": null,
+      "newValue": [
+       "#10",
+       "#12"
+      ]
+     },
+     {
+      "id": "m5",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "P",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "FOOT"
+     },
+     {
+      "id": "m6",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "E",
+      "oldValue": "S",
+      "newValue": "L",
+      "valueType": 0,
+      "unit": "FOOT"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 9 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#14=IFCPROJECTLIBRARY('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#3);",
+    "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#3);",
+    "#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'FOOT',#5);",
+    "#11=IFCUNITASSIGNMENT((#10,#12));",
+    "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'FOOT',#6);",
+    "#13=IFCUNITASSIGNMENT((#12));",
+    "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+    "#26=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(1.),#10);",
+    "#27=IFCPROPERTYSET('0PsetGlobalId000000027',$,'Pset_Twice',$,(#26));",
+    "#28=IFCPROPERTYSET('0PsetGlobalId000000028',$,'Pset_Twice',$,(#21));",
+    "#29=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000029',$,$,$,(#1),#27);",
+    "#30=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000030',$,$,$,(#1),#28);",
+    "#31=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),#12);",
+    "#32=IFCPROPERTYSINGLEVALUE('E',$,IFCLABEL('L'),#12);",
+    "#33=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#31,#21,#32));",
+    "#34=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#33);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "renamed-wrong-size-standard-symbol-is-rejected",
+   "why": "Renaming the 0.5 m CUBIT #10 to symbol 'ft' does not match a standard foot for an 'ft' edit; #12 resized to 0.3048 m and named 'ft' is selected instead, and enumerated E with unit #10 does not stay on #10 (#15062).",
+   "source": "length-units",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 10,
+      "attributeName": "Name",
+      "newValue": "ft",
+      "oldValue": null
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 12,
+      "attributeName": "Name",
+      "newValue": "ft",
+      "oldValue": null
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 6,
+      "attributeName": "@0",
+      "oldValue": null,
+      "newValue": {
+       "typed": {
+        "type": "IfcLengthMeasure",
+        "value": 0.3048
+       }
+      }
+     },
+     {
+      "id": "m4",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 11,
+      "attributeName": "@0",
+      "oldValue": null,
+      "newValue": [
+       "#10",
+       "#12"
+      ]
+     },
+     {
+      "id": "m5",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "P",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "ft"
+     },
+     {
+      "id": "m6",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "E",
+      "oldValue": "S",
+      "newValue": "L",
+      "valueType": 0,
+      "unit": "ft"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 9 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#14=IFCPROJECTLIBRARY('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#3);",
+    "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#3);",
+    "#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'ft',#5);",
+    "#11=IFCUNITASSIGNMENT((#10,#12));",
+    "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'ft',#6);",
+    "#13=IFCUNITASSIGNMENT((#12));",
+    "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+    "#26=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(1.),#10);",
+    "#27=IFCPROPERTYSET('0PsetGlobalId000000027',$,'Pset_Twice',$,(#26));",
+    "#28=IFCPROPERTYSET('0PsetGlobalId000000028',$,'Pset_Twice',$,(#21));",
+    "#29=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000029',$,$,$,(#1),#27);",
+    "#30=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000030',$,$,$,(#1),#28);",
+    "#31=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),#12);",
+    "#32=IFCPROPERTYSINGLEVALUE('E',$,IFCLABEL('L'),#12);",
+    "#33=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#31,#21,#32));",
+    "#34=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#33);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "spaced-standard-length-unit-spellings",
+   "why": "Spaced plural 'milli metres' is a standard length unit matching the assigned MILLIMETRE #3, while arbitrarily split 'milli me tre' is rejected (#15062).",
+   "source": "length-units",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 3,
+      "attributeName": "@2",
+      "oldValue": null,
+      "newValue": ".MILLI."
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 11,
+      "attributeName": "@0",
+      "oldValue": null,
+      "newValue": [
+       "#3"
+      ]
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "P",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "milli metres"
+     },
+     {
+      "id": "m4",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "Q",
+      "oldValue": 1,
+      "newValue": 4,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "milli me tre"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 7 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#14=IFCPROJECTLIBRARY('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#3);",
+    "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.25),#3);",
+    "#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'CUBIT',#5);",
+    "#11=IFCUNITASSIGNMENT((#3));",
+    "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'SPAN',#6);",
+    "#13=IFCUNITASSIGNMENT((#12));",
+    "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+    "#23=IFCPROPERTYENUMERATEDVALUE('E',$,(IFCLABEL('S')),#22);",
+    "#26=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(1.),#10);",
+    "#27=IFCPROPERTYSET('0PsetGlobalId000000027',$,'Pset_Twice',$,(#26));",
+    "#28=IFCPROPERTYSET('0PsetGlobalId000000028',$,'Pset_Twice',$,(#21));",
+    "#29=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000029',$,$,$,(#1),#27);",
+    "#30=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000030',$,$,$,(#1),#28);",
+    "#31=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),#3);",
+    "#32=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(4.),$);",
+    "#33=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#31,#32,#23));",
+    "#34=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#33);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
   }
  ],
  "mergedCases": [
@@ -14078,6 +16083,303 @@
    ],
    "warnings": [
     "m1: Entity #22 appears more than once in the source; only its last record was written, and every earlier record with that id was dropped."
+   ]
+  },
+  {
+   "name": "merged-repeated-ids-of-models-without-edits-are-listed",
+   "why": "#15029: a merge writes only the last record of a repeated id and names the id, for a model without edits too. An earlier record of another class counts nowhere.",
+   "models": [
+    {
+     "source": "walls-duplicate-id",
+     "log": {
+      "modelId": "model",
+      "mutations": [],
+      "exportedAt": 0
+     }
+    },
+    {
+     "source": "walls-repeated-class",
+     "log": {
+      "modelId": "model",
+      "mutations": [],
+      "exportedAt": 0
+     }
+    }
+   ],
+   "expected": [
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXz',#5,'Wall A','A wall',$,$,$,'W-A',.STANDARD.);",
+    "#23=IFCSLAB('2w1QZ7m8b3ExpQ1LwVfq3K',#5,'Slab',$,$,$,$,$,.FLOOR.);",
+    "#24=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1X',#5,$,$,(#21,#22,#23),#17);",
+    "#25=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
+    "#26=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);",
+    "#27=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.25),$);",
+    "#28=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('W01'),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Pset_WallCommon',$,(#25,#26,#27,#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#21),#29);",
+    "#31=IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('Long note'),$);",
+    "#32=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(3),$);",
+    "#33=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(200.),$);",
+    "#34=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#5,'Custom',$,(#31,#32,#33));",
+    "#35=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5F',#5,$,$,(#21,#22),#34);",
+    "#36=IFCQUANTITYLENGTH('Length',$,$,5000.,$);",
+    "#37=IFCQUANTITYAREA('NetSideArea',$,$,15.5,$);",
+    "#38=IFCQUANTITYVOLUME('NetVolume',$,$,3.1,$);",
+    "#39=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kL',#5,'Qto_WallBaseQuantities',$,$,(#36,#37,#38));",
+    "#40=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#5,$,$,(#21),#39);",
+    "#41=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.F.),$);",
+    "#42=IFCPROPERTYSET('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#5,'Pset_WallCommon',$,(#41));",
+    "#43=IFCWALLTYPE('3Gg4Ff5Ee6Dd7Cc8Bb9Aa0',#5,'Basic Wall',$,$,(#42),$,$,$,.STANDARD.);",
+    "#44=IFCRELDEFINESBYTYPE('1Zz2Yy3Xx4Ww5Vv6Uu7Tt8',#5,$,$,(#21,#22),#43);",
+    "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+    "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
+    "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
+    "#22=IFCWALL('2Aa3Bb4Cc5Dd6Ee7Ff8Gg1',#5,'Wall B (later record)',$,$,$,$,'W-B2',.STANDARD.);",
+    "#48=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#49=IFCORGANIZATION($,'Org',$,$,$);",
+    "#50=IFCPERSONANDORGANIZATION(#48,#49,$);",
+    "#52=IFCOWNERHISTORY(#50,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#53=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#54=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#55=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#77=IFCRELDEFINESBYPROPERTIES('<GUID>',#52,$,$,(#21),#29);",
+    "#82=IFCRELDEFINESBYPROPERTIES('<GUID>',#52,$,$,(#21,#22),#34);",
+    "#87=IFCRELDEFINESBYPROPERTIES('<GUID>',#52,$,$,(#21),#39);",
+    "#94=IFCRELDEFINESBYPROPERTIES('<GUID>',#52,$,$,(#23),#46);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "warnings": [
+    "m0: Entity #22 appears more than once in the source; only its last record was written, and every earlier record with that id was dropped.",
+    "m1: Entity #22 appears more than once in the source; only its last record was written, and every earlier record with that id was dropped."
+   ]
+  },
+  {
+   "name": "merged-equal-values-in-one-list-are-listed-each",
+   "why": "#15029: two equal values in one list are two changed values, so a merge names both, for a list attribute and for a list property.",
+   "models": [
+    {
+     "source": "whole-numbers",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+        "entityId": 15,
+        "attributeName": "@9",
+        "oldValue": null,
+        "newValue": [
+         2.5,
+         2.5,
+         0
+        ]
+       }
+      ],
+      "exportedAt": 0
+     }
+    },
+    {
+     "source": "shared-type-sets",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+        "entityId": 11,
+        "attributeName": "@2",
+        "oldValue": null,
+        "newValue": [
+         {
+          "typed": {
+           "type": "IfcInteger",
+           "value": 2.5
+          }
+         },
+         {
+          "typed": {
+           "type": "IfcInteger",
+           "value": 2.5
+          }
+         }
+        ]
+       }
+      ],
+      "exportedAt": 0
+     }
+    }
+   ],
+   "expected": [
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(3,3,0),$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,12,11,0.17,0.28,$);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$,.STANDARD.);",
+    "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+    "#24=IFCMATERIAL('Brick',$,$);",
+    "#25=IFCMATERIALLAYER(#24,200.,$,$,$,$,50);",
+    "#26=IFCMATERIALLAYERSET((#25),$,$);",
+    "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+    "#28=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(4),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#29);",
+    "#31=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#32=IFCORGANIZATION($,'Org',$,$,$);",
+    "#33=IFCPERSONANDORGANIZATION(#31,#32,$);",
+    "#35=IFCOWNERHISTORY(#33,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#36=IFCPROJECT('<GUID>',#35,'P',$,$,$,$,$,$);",
+    "#40=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);",
+    "#41=IFCPROPERTYLISTVALUE('Tags',$,(IFCINTEGER(3),IFCINTEGER(3)),$);",
+    "#42=IFCPROPERTYSET('3wkd_mjInDCfOthy7w_A60',#35,'Pset_Shared',$,(#40,#41));",
+    "#50=IFCWALLTYPE('02noD_fgv7DRHMvfv0SV01',#35,'T1',$,$,(#42),$,$,$,.SOLIDWALL.);",
+    "#51=IFCWALLTYPE('02noD_fgv7DRHMvfv0SV02',#35,'T2',$,$,(#42),$,$,$,.SOLIDWALL.);",
+    "#52=IFCWALLTYPE('02noD_fgv7DRHMvfv0SV03',#35,'T3',$,$,(#42),$,$,$,.SOLIDWALL.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "warnings": [
+    "m0: Attribute RefLatitude of #15 (IfcSite): 2.5 was written as 3, because this attribute holds whole numbers only.",
+    "m0: Attribute RefLatitude of #15 (IfcSite): 2.5 was written as 3, because this attribute holds whole numbers only.",
+    "m1: Attribute ListValues of #11 (IfcPropertyListValue): 2.5 was written as 3, because this attribute holds whole numbers only.",
+    "m1: Attribute ListValues of #11 (IfcPropertyListValue): 2.5 was written as 3, because this attribute holds whole numbers only."
+   ]
+  },
+  {
+   "name": "merged-text-in-whole-number-attributes-is-refused",
+   "why": "#15053: text that is no number is refused in a whole-number attribute, which keeps its value; a number, $ and an empty value are written. The merge names the refused edit.",
+   "models": [
+    {
+     "source": "whole-numbers",
+     "log": {
+      "modelId": "model",
+      "mutations": [],
+      "exportedAt": 0
+     }
+    },
+    {
+     "source": "whole-numbers",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_ATTRIBUTE",
+        "entityId": 21,
+        "attributeName": "NumberOfRisers",
+        "newValue": "many",
+        "oldValue": null
+       },
+       {
+        "id": "m2",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_ATTRIBUTE",
+        "entityId": 21,
+        "attributeName": "NumberOfTreads",
+        "newValue": " 9 ",
+        "oldValue": null
+       }
+      ],
+      "exportedAt": 0
+     }
+    }
+   ],
+   "expected": [
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(47,22,3,0),$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,12,11,0.17,0.28,$);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$,.STANDARD.);",
+    "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+    "#24=IFCMATERIAL('Brick',$,$);",
+    "#25=IFCMATERIALLAYER(#24,200.,$,$,$,$,50);",
+    "#26=IFCMATERIALLAYERSET((#25),$,$);",
+    "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+    "#28=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(4),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#29);",
+    "#31=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#32=IFCORGANIZATION($,'Org',$,$,$);",
+    "#33=IFCPERSONANDORGANIZATION(#31,#32,$);",
+    "#35=IFCOWNERHISTORY(#33,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#36=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#37=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#38=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#51=IFCSTAIRFLIGHT('<GUID>',#35,'Flight',$,$,$,$,$,12,9,0.17,0.28,$);",
+    "#53=IFCRELCONTAINEDINSPATIALSTRUCTURE('<GUID>',#35,$,$,(#51),#17);",
+    "#54=IFCMATERIAL('Brick',$,$);",
+    "#55=IFCMATERIALLAYER(#54,200.,$,$,$,$,50);",
+    "#56=IFCMATERIALLAYERSET((#55),$,$);",
+    "#57=IFCRELASSOCIATESMATERIAL('<GUID>',#35,$,$,(#22),#56);",
+    "#60=IFCRELDEFINESBYPROPERTIES('<GUID>',#35,$,$,(#22),#29);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "warnings": [
+    "m1: entity #21: attribute NumberOfRisers not written - \"many\" is not a number and the slot holds numbers only"
    ]
   }
  ],

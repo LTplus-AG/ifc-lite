@@ -8,12 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import { pageContent, preloadFont, stylesInPage } from './src/content/plugin.ts';
 import { wholeFiles } from './src/content/whole-files.ts';
-import { folders, worldFolders } from './src/content/world-folders.ts';
+import { folders, WORKING_FILES, worldFolders } from './src/content/world-folders.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const world = join(here, 'public', 'world');
 
-/** Lists public/world, so the page knows which files have a smaller variant without asking the network. */
+/** Lists what is published of public/world, so the page knows which files have a smaller variant without asking the network. */
 function worldFiles(): Plugin {
   const id = '\0virtual:world-files';
   const list = (): string[] =>
@@ -21,6 +21,7 @@ function worldFiles(): Plugin {
       ? readdirSync(world, { recursive: true, withFileTypes: true })
           .filter((entry) => entry.isFile())
           .map((entry) => relative(world, join(entry.parentPath, entry.name)).split(sep).join('/'))
+          .filter((name) => !WORKING_FILES.includes(name))
           .sort()
       : [];
   return {

@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import { ColorInput } from '@/components/ui/color-input';
 import { useViewerStore } from '@/store';
 import { cn } from '@/lib/utils';
+import { UNREADABLE_FILTER_GROUPS } from '@/lib/lens/migrate-saved-lens-rule';
 import { useTranslation } from '@/i18n';
 import { FilterGroupEditor, type FilterGroupEditorState } from './FilterGroupEditor';
 
@@ -122,7 +123,9 @@ export function LensRuleEditor({
       </div>
       {rule.unreadableLegacy ? (
         <div role="alert" className="pl-7 text-xs text-warn">
-          <p>{t('lensPanel.ruleEditor.unreadableCondition', { reason: rule.unreadableLegacy.reason })}</p>
+          <p>{t('lensPanel.ruleEditor.unreadableCondition', {
+            reason: rule.unreadableLegacy.reason === UNREADABLE_FILTER_GROUPS ? t('lensPanel.ruleEditor.unreadableGroups') : rule.unreadableLegacy.reason,
+          })}</p>
           <Button type="button" variant="link" size="sm" className="h-auto min-h-6 whitespace-normal px-0 text-warn underline" onClick={() => changeGroups(() => ({ groups: [emptyFilterGroup()], activeGroup: 0 }))}>
             {t('lensPanel.ruleEditor.replaceCondition')}
           </Button>

@@ -3,17 +3,18 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Lens effects: a wide soft bloom that keeps energy, and depth of field gathered at half resolution. */
-import { SPACE } from './common.js';
+import { FINITE, SPACE } from './common.js';
 
 /** 13-tap downsample. The first step weighs by brightness so one hot pixel does not flicker. */
 export const SHRINK = /* glsl */ `
 precision highp float;
+${FINITE}
 uniform sampler2D source;
 uniform vec2 texel;
 uniform bool first;
 in vec2 vUv;
 out vec4 color;
-vec3 at(float x, float y) { return texture(source, vUv + vec2(x, y) * texel).rgb; }
+vec3 at(float x, float y) { return finite(texture(source, vUv + vec2(x, y) * texel).rgb); }
 float weigh(vec3 c) { return first ? 1.0 / (1.0 + max(c.r, max(c.g, c.b))) : 1.0; }
 void main() {
   vec3 a = at(-2., 2.), b = at(0., 2.), c = at(2., 2.), d = at(-2., 0.), e = at(0., 0.), f = at(2., 0.);
@@ -47,6 +48,7 @@ float circle(float away) { return clamp((away - focusAt) / max(away, 1e-4) * 1.6
 
 export const LENS_PREPARE = /* glsl */ `
 precision highp float;
+${FINITE}
 ${SPACE}
 ${LENS}
 uniform sampler2D source, depth;
@@ -58,7 +60,7 @@ void main() {
   float total = 0.0, near = 1.0, far = 0.0;
   for (int i = 0; i < 4; i++) {
     vec2 uv = vUv + (vec2(i & 1, i >> 1) - 0.5) * texel;
-    vec3 c = texture(source, uv).rgb;
+    vec3 c = finite(texture(source, uv).rgb);
     float r = circle(distanceAt(texture(depth, uv).r));
     float w = 1.0 / (1.0 + max(c.r, max(c.g, c.b)));
     sum += c * w; total += w;

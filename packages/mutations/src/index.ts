@@ -23,9 +23,12 @@ export {
 export { PARAMETER_VALUES_SET, parameterValuesRefusal } from './parameter-values-set.js';
 export { ChangeSetManager } from './change-set.js';
 export { recordCompoundMutation, undoRecordedMutationOperations } from './compound-recording.js';
+export { replayPropertyMutation } from './property-replay.js';
 export { replayQuantityMutation } from './quantity-replay.js';
+export { recordsInEffect } from './settled-journal.js';
 export { recordSessionMutation } from './session-history.js';
-export { highestExistingExpressId } from './express-id-watermark.js';
+export type { DraftPurpose, ExpressIdLimit } from './express-id-watermark.js';
+export { ExpressIdsExhaustedError, highestExistingExpressId, reserveExpressIds } from './express-id-watermark.js';
 export { storeHasSourceEntity } from './source-entity-index.js';
 export {
   iterateEffectiveEntityIds,
@@ -50,6 +53,7 @@ export {
   type DataMapping,
   type MatchResult,
   type ImportStats,
+  type CsvImportFailure,
   type ImportProgress,
   type CsvParseOptions,
 } from './csv-connector.js';

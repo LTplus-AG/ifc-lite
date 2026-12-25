@@ -4,7 +4,7 @@
 
 /**
  * WGSL compute shaders and compact packing helpers for GPU-side geometry
- * expansion (u16 topology dictionary, flat vertex dictionary / entity-lane
+ * expansion (packed topology dictionary, flat vertex dictionary / entity-lane
  * stamping, and instanced template / record expansion).
  */
 
@@ -49,10 +49,10 @@ struct Params {
   strideX: u32,
   _pad: u32,
 }
-// Descriptor: x = srcWordOff, y = dstEnd, z = dstOff, w = baseVertex
+// Descriptor: x = srcWordOff (bit 31 selects u8), y = dstEnd, z = dstOff, w = baseVertex
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> descs: array<vec4<u32>>;
-@group(0) @binding(2) var<storage, read> u16Pool: array<u32>;
+@group(0) @binding(2) var<storage, read> indexPool: array<u32>;
 @group(0) @binding(3) var<storage, read_write> dst: array<u32>;
 
 @compute @workgroup_size(64)
@@ -67,9 +67,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   let d = descs[lo];
   let local = i - d.z;
-  let word = u16Pool[d.x + (local >> 1u)];
-  let idx16 = select(word & 0xffffu, word >> 16u, (local & 1u) != 0u);
-  dst[i] = idx16 + d.w;
+  let byteIndices = d.x >> 31u;
+  let bits = 16u >> byteIndices;
+  let word = indexPool[(d.x & 0x7fffffffu) + (local >> (1u + byteIndices))];
+  dst[i] = extractBits(word, (local * bits) & 31u, bits) + d.w;
 }
 `;
 

@@ -164,7 +164,7 @@ export const flowRunAdapter: EvidenceAdapter = {
         status: run ? (run.ok ? (verdict === 'review-required' ? verdict : 'ok') : 'failed') : 'error',
         verdict,
         failingNodeIds: reports.filter(isFailingNode).slice(0, 100).map(report => report.nodeId),
-        error: s.flowLastError === null ? null : bounded(s.flowLastError, 2000),
+        error: s.flowLastError === null ? null : bounded(s.flowLastError.reason, 2000),
         startedAt: iso(runWindow?.start), finishedAt: iso(runWindow?.end),
         durationMs: runWindow ? runWindow.end - runWindow.start : null,
         units: { durationMs: 'ms', sizeBytes: 'bytes' },

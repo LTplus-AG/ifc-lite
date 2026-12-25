@@ -73,7 +73,7 @@ export interface SceneRecoveryHost extends OccurrenceColorWriter {
   meshDataMap: Map<number, MeshData[]>;
   colorOverrides: ReadonlyMap<number, readonly [number, number, number, number]> | null;
   readonly appearanceAccessState?: unknown;
-  modelTranslations: Pick<ModelTranslations, 'registerDrawable' | 'get' | 'getYaw' | 'placeInstances'>;
+  modelTranslations: Pick<ModelTranslations, 'registerDrawable' | 'get' | 'getYaw' | 'getInstanceFrame' | 'placeInstances'>;
   dropAllPartialCaches(): void;
   releaseColorOverrideGpu(): void;
   releaseTexturedMeshTexture(mesh: Pick<TexturedMesh, 'texture' | 'sharedTextureKey'>): void;
@@ -309,7 +309,7 @@ function restoreInstancedTemplates(host: SceneRecoveryHost, device: GPUDevice): 
     // Use the canonical immutable basis and current pose before uploading; a
     // stable retry must not copy an old IFNS matrix into the replacement GPU.
     host.modelTranslations.placeInstances(cpu.instanceData, cpu.modelIndex, INSTANCE_STRIDE_BYTES,
-      cpu.canonicalAnchors, cpu.canonicalMatrixTranslations);
+      cpu.canonicalAnchors, cpu.canonicalMatrixTranslations, { min: cpu.localMin, max: cpu.localMax });
     let vertexBuffer: GPUBuffer | undefined, indexBuffer: GPUBuffer | undefined, instanceBuffer: GPUBuffer | undefined;
     let rteDeltas: InstancedRteDeltaStream | undefined;
     try {
@@ -337,6 +337,7 @@ function restoreInstancedTemplates(host: SceneRecoveryHost, device: GPUDevice): 
     }
   }
   for (const [eid, occurrences] of host.instancedEntityMap) {
+    for (const { templateIndex: at } of occurrences) { const t = host.instancedTemplates[at]; if (t && !(eid >= t.firstEntityId!)) t.firstEntityId = eid; }
     if (host.instanceSuppression.has(eid)) continue;
     for (const occurrence of occurrences) {
       const cpu = host.instancedTemplateCpu[occurrence.templateIndex];

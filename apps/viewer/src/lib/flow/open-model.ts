@@ -13,6 +13,7 @@
 import type { FlowHost } from '@ifc-lite/flow-nodes';
 import { sanitizeModelFilename } from '@/lib/export/download';
 import { enqueueSourceLoad } from '@/lib/sources/loadQueue';
+import { flowError } from './flow-refusals';
 
 export type AddModel = (file: File, options?: { readonly name?: string; readonly modelId?: string }) => Promise<string | null>;
 
@@ -25,7 +26,7 @@ export function createViewerOpenModel(addModel: AddModel): OpenModel {
     const safeName = sanitizeModelFilename(name);
     const file = new File([bytes.slice()], safeName);
     const modelId = await enqueueSourceLoad(() => addModel(file, { name: safeName }));
-    if (modelId === null) throw new Error(`model.openFromSource: ${safeName} could not be loaded`);
+    if (modelId === null) throw flowError('modelNotOpened', { name: safeName });
     return { modelId };
   };
 }

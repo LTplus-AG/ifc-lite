@@ -38,9 +38,11 @@ export async function withCutGeometry<T>(
   if (meshes.every(meshIsResident)) return cut(meshes);
   const [{ activeGeometryBackingTap }, { leaseStoreMeshes }] = await Promise.all([
     import('./backing-debug-hook'), import('./store-mesh-readback')]);
+  const tap = activeGeometryBackingTap();
+  await tap?.replacements.ready(); // a copy that is not completed yet answers nothing (#15013)
   const state = getViewerState();
   const models = storeGeometryOwners(state).map(({ modelId, geometryResult }) => ({ modelId, meshes: geometryResult?.meshes ?? [] }));
-  const lease = await leaseStoreMeshes(activeGeometryBackingTap(), models, meshes, { slab: cutSlab(plane, depth) });
+  const lease = await leaseStoreMeshes(tap, models, meshes, { slab: cutSlab(plane, depth) });
   try {
     return await cut(lease.meshes);
   } finally {

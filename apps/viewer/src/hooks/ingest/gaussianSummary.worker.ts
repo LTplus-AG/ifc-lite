@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { gaussianFailureReply } from './gaussianFailure.js';
 import { GAUSSIAN_STREAM_ROWS } from './gaussianDecodeSession.js';
 import { summarizeGaussianRange } from './gaussianDecodeStream.js';
 
@@ -10,6 +11,6 @@ self.onmessage = async (event: MessageEvent<{ file: File; start: number; end: nu
     const { file, start, end } = event.data;
     self.postMessage({ ok: true, part: await summarizeGaussianRange(file, GAUSSIAN_STREAM_ROWS, start, end) });
   } catch (error) {
-    self.postMessage({ ok: false, reason: error instanceof Error ? error.message : 'Gaussian decoding failed.' });
+    self.postMessage(gaussianFailureReply(error));
   }
 };

@@ -8,7 +8,7 @@ import {
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { RelationshipType } from '@ifc-lite/data';
 import { IfcQuery } from '@ifc-lite/query';
-import { extractTypeQuantitiesOnDemand, readCurrentTypeQuantities, type CurrentProjectUnitResult, type IfcDataStore } from '@ifc-lite/parser';
+import { extractTypeQuantitiesOnDemand, projectUnitSiScale, readCurrentTypeQuantities, type CurrentProjectUnitResult, type IfcDataStore } from '@ifc-lite/parser';
 import { zoneFactsFor } from '@/hooks/zoneFacts';
 import type { ProvedVolumes } from '@/hooks/useZoneApportionment';
 import type { ViewerState } from '@/store';
@@ -20,7 +20,7 @@ import { withInheritedTypeQuantities } from '@/lib/zones/inherited-quantities';
 import { allBasisBreakdowns, declaredVolumeBases, ZONE_QUANTITY_SET_NAME_PREFIX, validEntry, volumeBasisRatioNote } from '@/lib/zones';
 
 /** Shared public unit convention; unresolved declared units and unavailable context are distinct. */
-export const ZONE_VOLUME_UNIT_LIMITATIONS = 'When the project context is available but its VOLUMEUNIT is unresolved, implicit declared bases retain the existing Properties card scale-1 SI default; an m3 label does not prove a declared file unit or a measured conversion. When the current project unit context is unavailable, implicit declared bases are withheld. A basis with an independently resolved explicit native Unit retains its measured SI conversion; an unresolved explicit Unit is reported as unavailable rather than given a scale-1 default.';
+export const ZONE_VOLUME_UNIT_LIMITATIONS = 'When the project context is available but declares no VOLUMEUNIT, implicit declared bases retain the existing Properties card scale-1 SI default; an m3 label does not prove a declared file unit or a measured conversion. When its VOLUMEUNIT cannot be resolved, or the current project unit context is unavailable, implicit declared bases are withheld. A basis with an independently resolved explicit native Unit retains its measured SI conversion; an unresolved explicit Unit is reported as unavailable rather than given a scale-1 default.';
 
 /** Declared shares belong to these exact native sources and overlay revisions,
  * including edits that do not publish a viewer mutationVersion. This walks
@@ -75,12 +75,15 @@ export function zoneQuantitySources(s: ViewerState) {
         RelationshipType.DefinesByType,
         (store, id) => extractTypeQuantitiesOnDemand(store as IfcDataStore, id)?.quantities as QuantitySet[] | undefined);
     const nativeQuantities = quantities.filter(set => !set.name.startsWith(ZONE_QUANTITY_SET_NAME_PREFIX));
-    const scale = source.units.status === 'available' ? source.units.value?.resolvedForUnitType('VOLUMEUNIT')?.siScale ?? 1 : null;
+    const projectUnits = source.units.status === 'available' ? source.units.value : null;
+    const volumeUnitUnknown = projectUnits !== null && Number.isNaN(projectUnitSiScale(projectUnits, 'VOLUMEUNIT'));
+    const scale = projectUnits && !volumeUnitUnknown ? projectUnits.resolvedForUnitType('VOLUMEUNIT')?.siScale ?? 1 : null;
     const unresolvedBases = new Set<'net' | 'gross' | 'unqualified'>();
     declaredVolumeBases(nativeQuantities, scale, unresolvedBases);
     return { quantities: nativeQuantities, scale,
-      unitStatus: unresolvedBases.size ? 'unavailable' : source.units.status,
-      unitReason: unresolvedBases.size ? 'Native quantity basis Unit cannot be resolved' : source.units.reason,
+      unitStatus: unresolvedBases.size || volumeUnitUnknown ? 'unavailable' : source.units.status,
+      unitReason: unresolvedBases.size ? 'Native quantity basis Unit cannot be resolved'
+        : volumeUnitUnknown ? 'The project VOLUMEUNIT cannot be resolved' : source.units.reason,
       reason: current?.reason ?? null,
       // A verified empty type assignment does not certify source-free occurrence quantities.
       status: !source.store ? 'unavailable-model' : current?.status === 'unavailable' ? 'unavailable'

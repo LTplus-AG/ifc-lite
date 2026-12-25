@@ -29,7 +29,7 @@ describe('flowPublishEligibility', () => {
   });
 
   it('disabled with a reason after a failed run', () => {
-    const e = flowPublishEligibility(runResult({ ok: false }), 'boom');
+    const e = flowPublishEligibility(runResult({ ok: false }), { reason: 'boom' });
     assert.equal(e.canPublish, false);
     assert.equal(e.reason, 'flowPanel.publish.reason.failed');
   });

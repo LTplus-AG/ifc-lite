@@ -25,9 +25,9 @@ import { ManualValidationEntry, type ManualValidationEntryProps } from './Manual
 import { EntryFileLink, EntryHeading, ENTRY_ACTIONS, ENTRY_BUTTON, RecentEntryList } from './ValidationEntryHeading';
 
 export interface InformationValidationEntryProps {
-  onOpenRuleSetFile: (file: File) => Promise<{ ok: boolean; error?: string }>;
+  onOpenRuleSetFile: (file: File) => Promise<{ ok: boolean }>;
   /** Convert an IDS file's simple specifications into a new rule set (#5225). */
-  onImportIds: (file: File) => Promise<{ ok: boolean; error?: string }>;
+  onImportIds: (file: File) => Promise<{ ok: boolean }>;
   onNewRuleSet: () => void;
   onLoadRecent: (entry: RecentRuleSet) => void;
   recentRuleSets: readonly RecentRuleSet[];
@@ -72,8 +72,8 @@ export function InformationValidationEntry({
 interface ValidationPanelEmptyProps {
   /** Switch to the IDS side and open its file picker (cancelling it leaves the IDS side, its library and demo, on screen). */
   onLoadIds: () => void;
-  onOpenRuleSetFile: (file: File) => Promise<{ ok: boolean; error?: string }>;
-  onImportIds: (file: File) => Promise<{ ok: boolean; error?: string }>;
+  onOpenRuleSetFile: (file: File) => Promise<{ ok: boolean }>;
+  onImportIds: (file: File) => Promise<{ ok: boolean }>;
   onNewRuleSet: () => void;
   onLoadRecent: (entry: RecentRuleSet) => void;
   recentRuleSets: readonly RecentRuleSet[];

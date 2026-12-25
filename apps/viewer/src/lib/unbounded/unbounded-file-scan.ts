@@ -5,9 +5,11 @@
 import { freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 import { UnboundedStreamScanner, type UnboundedScanChunk } from '@ifc-lite/wasm';
 import { EntityBlockIndex } from './entity-block-index.js';
+import { FirstProducts } from './first-products.js';
+import { UnusableLengthUnitError } from './length-unit-refusal.js';
 import { readStepPreamble } from './step-record-decode.js';
 import { detectUnitsFromHeadTail } from './step-unit-decode.js';
-import { LatePlacements, type ProductColumns } from './unbounded-late-placements.js';
+import { LatePlacements, pick, type ProductColumns } from './unbounded-late-placements.js';
 import { MAX_BLOCKS, MAX_MAPS, MAX_TILES, type ScanCompletePayload, type ScanFrame, type ScanReply, type ScoutResult } from './unbounded-scan-protocol.js';
 import { UnboundedSpatialTreeBuilder } from './unbounded-spatial-tree.js';
 import { hashStripeSample, STRIPE_INTERVAL_BYTES } from './unbounded-stripe-hash.js';
@@ -36,7 +38,6 @@ function fileReader(file: FileSource) {
 }
 
 function appendIndex(index: EntityBlockIndex, maps: Set<number>, out: UnboundedScanChunk): void {
-  if (index.blockCount + out.blockMinIds.length > MAX_BLOCKS) throw new RangeError('IFC block index budget exceeded');
   index.appendBatch(out.blockMinIds, out.blockMaxIds, out.blockStartLo, out.blockStartHi, out.blockLens);
   for (const id of out.repMapIds) {
     maps.add(id);
@@ -52,9 +53,10 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
   // Include the three preceding bytes for a split \S\ directive without
   // treating them as part of the independently scanned tail.
   const tail = tailStart < file.size ? await read(tailStart - 3, file.size) : new Uint8Array();
-  const units = detectUnitsFromHeadTail(head, tail.subarray(3), tail.subarray(0, 3));
+  const { lengthUnitRefused, ...units } = detectUnitsFromHeadTail(head, tail.subarray(3), tail.subarray(0, 3));
+  if (lengthUnitRefused) throw new UnusableLengthUnitError();
   const preamble = readStepPreamble(head);
-  const index = new EntityBlockIndex(256);
+  const index = new EntityBlockIndex(256, MAX_BLOCKS);
   const maps = new Set<number>();
   const ids: number[] = [];
   const voidKeys: number[] = [], voidVals: number[] = [], styleKeys: number[] = [], styleVals: number[] = [];
@@ -116,11 +118,13 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
 export async function* scanFile(
   file: FileSource,
   frame: ScanFrame,
+  maxBlocks = MAX_BLOCKS,
 ): AsyncGenerator<Batch, ScanCompletePayload, void> {
   const read = fileReader(file);
-  const index = new EntityBlockIndex();
+  const index = new EntityBlockIndex(4096, maxBlocks);
   const maps = new Set<number>();
   const binner = new SpatialTileBinner(file.size);
+  const firsts = new FirstProducts();
   const late = new LatePlacements(read);
   const spatial = new UnboundedSpatialTreeBuilder();
   const [effRtcX, effRtcY, effRtcZ] = frame.needsShift ? frame.rtcZup : [0, 0, 0];
@@ -143,6 +147,9 @@ export async function* scanFile(
     spatial.addNodes(out.spatialNodeIds, out.spatialNodeKinds, out.spatialNodeElevations, out.spatialNodeNames);
     spatial.addAggregateEdges(out.aggParents, out.aggChildren);
     spatial.addStoreyCounts(out.spatialContainIds, out.spatialContainCounts);
+    // In the order of the file, so before some products have to wait for their placement.
+    const rows = firsts.rows(out.prodIds);
+    if (rows.length < out.prodIds.length) Object.assign(out, pick(out, rows));
     const tile = assign(await late.take(out, bytes, start, index));
     const { guidHashLo, guidHashHi, guidIds, propKeys, propVals, typeKeys, typeVals,
       voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals } = out;

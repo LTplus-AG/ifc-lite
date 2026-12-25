@@ -30,6 +30,7 @@ import { useCallback, useMemo, useRef, useState, type PointerEvent as ReactPoint
 import { useViewerStore } from '@/store';
 import type { ModelLayout } from '@/store/slices/authoringSessionSidebar';
 import { useTranslation } from '@/i18n';
+import '@/lib/commands/modeling/builtin-resolvers';
 import { resolveWorkplane } from '@/lib/commands/modeling/registry';
 import { commandPointerCancel, getCommandRuntime, useCommandRuntime } from '@/lib/commands/modeling/runtime';
 import type { Workplane } from '@/lib/commands/modeling/types';

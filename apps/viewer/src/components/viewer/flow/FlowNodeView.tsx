@@ -14,6 +14,7 @@ import type { PortDef } from '@ifc-lite/flow';
 import { useTranslation } from '@/i18n/useTranslation';
 import type { CanvasNode } from '@/lib/flow/view-model';
 import { KIND_COLOR } from '@/lib/flow/view-model';
+import { shownRefusal } from '@/lib/refusal';
 
 const STATUS_CLASS: Record<string, string> = {
   ok: 'bg-ok-surface text-ok',
@@ -62,7 +63,7 @@ function FlowNodeViewInner({ data, selected }: NodeProps<CanvasNode>) {
         {data.isOutput && <span className="text-2xs text-status-ok" title={t('flowPanel.inspector.isOutput')}>▪</span>}
         <span className="ml-auto" />
         {status && (
-          <span className={`rounded px-1 text-2xs ${STATUS_CLASS[status] ?? ''}`} title={data.error}>
+          <span className={`rounded px-1 text-2xs ${STATUS_CLASS[status] ?? ''}`} title={data.error && shownRefusal(data.error, t)}>
             {t(`flowPanel.status.${status}` as const)}{data.lanes !== undefined && data.lanes > 1 ? ` ×${data.lanes}` : ''}
           </span>
         )}

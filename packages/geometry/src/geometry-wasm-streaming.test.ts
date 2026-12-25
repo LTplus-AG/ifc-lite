@@ -323,6 +323,37 @@ describe('GeometryProcessor main-thread WASM streaming and axis decoding', () =>
     }
   });
 
+  it('moves GPU-parametric items with the walls when it shifts the model (#14861)', async () => {
+    wasmMocks.buildPrePassOnce.mockReturnValue({ ...makePrePass(1), rtcOffset: new Float64Array(3), needsShift: false });
+    const far = 20_000;
+    // A wall at the start of the model and one far away along x, each with an item at its first corner (IFC Z-up).
+    const walls = [0, far].map((x, i) => ({ ...makeBatchCollection(vi.fn(), vi.fn()).get(0)!, expressId: i + 1,
+      positions: new Float32Array([x, 2, -7, x + 4, 2, -7, x, 5, -7]) }));
+    const items = new DataView(new ArrayBuffer(12 + 2 * 124));
+    [0x5047_4649, 1, 2].forEach((word, i) => items.setUint32(i * 4, word, true));
+    [0, far].forEach((x, i) => [1, 0, 0, x, 0, 1, 0, 7, 0, 0, 1, 2]
+      .forEach((value, k) => items.setFloat64(12 + i * 124 + 24 + k * 8, value, true)));
+    wasmMocks.processGeometryBatch.mockReturnValueOnce({ length: 2, get: (i: number) => walls[i], free: vi.fn(),
+      takeGpuParametric: () => new Uint8Array(items.buffer) });
+
+    const processor = new GeometryProcessor({ preferNative: false, gpuParametric: true });
+    try {
+      const corners: number[][] = [], placed: number[][] = [];
+      for await (const event of processor.processStreaming(new Uint8Array([65, 66]))) {
+        if (event.type !== 'batch') continue;
+        for (const { positions } of event.meshes) corners.push([...positions.slice(0, 3)]);
+        for (const view of (event.gpuParametricBlobs ?? []).map((blob) => new DataView(blob))) for (const item of [12, 12 + 124]) {
+          const [x, y, z] = [3, 7, 11].map((k) => view.getFloat64(item + 24 + k * 8, true));
+          placed.push([x, z, 0 - y]);
+        }
+      }
+      expect(corners).toEqual([[-10_002, -1.5, 0], [9_998, -1.5, 0]]);
+      expect(placed).toEqual(corners);
+    } finally {
+      processor.dispose();
+    }
+  });
+
   it('decodes parseGridAxes and frees every axis and collection handle on success and throws', async () => {
     const processor = new GeometryProcessor({ preferNative: false });
     try {

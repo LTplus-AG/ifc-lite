@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { PropertySet, Property, QuantitySet, Quantity } from '@ifc-lite/data';
+import { roundedPropertyValue, type PropertySet, type Property, type QuantitySet, type Quantity } from '@ifc-lite/data';
 import { parsePropertyValue } from '@ifc-lite/encoding';
 import { compileNameMatcher } from './name-pattern.js';
 import { extractGeometryColumnValue } from './geometry-column.js';
@@ -158,7 +158,7 @@ export function extractColumnValues(
         // the instance has no matching property do we consult the type's.
         let prop = findPropertyEntry(psets ?? [], col.psetName ?? '', col.propertyName);
         if (!prop) prop = findPropertyEntry(getTypePsets(), col.psetName ?? '', col.propertyName);
-        values[i] = prop ? resolvePropertyValue(prop.value) : null;
+        values[i] = prop ? resolvePropertyValue(roundedPropertyValue(prop)) : null;
         if (prop?.dataType && columnMeta[i].dataType === undefined) columnMeta[i].dataType = prop.dataType;
         break;
       }
@@ -166,7 +166,7 @@ export function extractColumnValues(
         if (materialLayers) { values[i] = null; break; }
         let quant = findQuantityEntry(qsets ?? [], col.psetName ?? '', col.propertyName);
         if (!quant) quant = findQuantityEntry(getTypeQsets(), col.psetName ?? '', col.propertyName) ?? openingDimensionQuantity(entityId, col.psetName ?? '', col.propertyName, provider);
-        values[i] = quant ? formatQuantityValue(quant.value, quant.type) : null;
+        values[i] = quant ? formatQuantityValue(quant) : null;
         if (quant && columnMeta[i].quantityType === undefined) columnMeta[i].quantityType = quant.type;
         break;
       }
@@ -220,7 +220,7 @@ export function getPropertyValue(
   const prop = findPropertyEntry(provider.getPropertySets(entityId), psetName, propName)
     // Type fallback (issue #1745) so conditions filter on type-inherited values too.
     ?? findPropertyEntry(provider.getTypePropertySets?.(entityId) ?? [], psetName, propName);
-  return prop ? resolvePropertyValue(prop.value) : null;
+  return prop ? resolvePropertyValue(roundedPropertyValue(prop)) : null;
 }
 
 export function getQuantityValue(
@@ -231,7 +231,7 @@ export function getQuantityValue(
 ): CellValue {
   const quant = findQuantityEntry(provider.getQuantitySets(entityId), qsetName, quantName)
     ?? findQuantityEntry(provider.getTypeQuantitySets?.(entityId) ?? [], qsetName, quantName) ?? openingDimensionQuantity(entityId, qsetName, quantName, provider);
-  return quant ? formatQuantityValue(quant.value, quant.type) : null;
+  return quant ? formatQuantityValue(quant) : null;
 }
 
 /** Find the raw matching property entry (name + value + dataType), so
@@ -299,9 +299,11 @@ function findQuantityEntry(qsets: QuantitySet[], qsetName: string, quantName: st
   return undefined;
 }
 
-function formatQuantityValue(value: number, _type: number): CellValue {
-  // Non-finite (an unresolved member Unit) has no number to show; otherwise return
-  // the raw number to preserve numeric sorting (display formatting is the UI's).
+function formatQuantityValue({ value, explicitUnit, explicitUnitUnresolved }: Quantity): CellValue {
+  // A non-finite value has no number to show.
   if (!Number.isFinite(value)) return null;
+  // A number whose own Unit has no place in the column is text, so that no sum or sort takes it for one (#14926).
+  if (explicitUnitUnresolved) return explicitUnit ? `${value} ${explicitUnit} ?` : `${value} ?`;
+  // Otherwise the raw number, to preserve numeric sorting (display formatting is the UI's).
   return value;
 }

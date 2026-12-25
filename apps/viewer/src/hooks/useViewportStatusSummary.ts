@@ -16,6 +16,8 @@
  */
 
 import { useMemo } from 'react';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
 import { useIfc } from '@/hooks/useIfc';
 import {
@@ -25,10 +27,34 @@ import {
 } from '@/lib/physical-objects';
 import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
 import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
-import { effectiveAttribute } from '@/lib/document/effective-binding-fields';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { useLoadWindowHold } from '@/hooks/loadWindow';
+
+/** `IfcRoot.Name` is positional slot 2 across IFC2X3, IFC4, and IFC4X3. */
+const IFC_ROOT_NAME_SLOT = 2;
+
+function formatStoreyNameValue(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number') return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.?0+$/, '');
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (Array.isArray(value)) return value.map(formatStoreyNameValue).join(', ');
+  return String(value);
+}
+
+/** Direct live `Name` lookup for a storey, without pulling chart/schema field readers into startup. */
+function effectiveStoreyName(store: IfcDataStore, view: MutablePropertyView | null, expressId: number): string {
+  const created = view?.getNewEntity(expressId);
+  let value: unknown = created ? created.attributes[IFC_ROOT_NAME_SLOT] : store.entities.getName(expressId);
+  if (view) {
+    for (const mutation of view.getAttributeMutationsForEntity(expressId)) {
+      if (mutation.name === 'Name') value = mutation.value;
+    }
+    const positional = view.getPositionalMutationsForEntity(expressId);
+    if (positional?.has(IFC_ROOT_NAME_SLOT)) value = positional.get(IFC_ROOT_NAME_SLOT);
+  }
+  return formatStoreyNameValue(value);
+}
 
 export interface ViewportStatusSummary {
   /** Names of every selected storey, or `null` when none is selected. */
@@ -61,7 +87,7 @@ export function useViewportStatusSummary(): ViewportStatusSummary {
             const view = models.size > 0 ? mutationViews.get(modelId) ?? null
               : getLegacyMutationView(mutationViews) ?? null;
             if (view?.isDeleted(expressId) || effectiveContextType(store, view, expressId) !== 'IfcBuildingStorey') return null;
-            return effectiveAttribute({ id: modelId, name: model?.name ?? '', store, view: view ?? undefined }, expressId, 'Name') || null;
+            return effectiveStoreyName(store, view, expressId) || null;
           };
           const activeMatches = activeStorey && (id === activeStorey.expressId
             || id === toGlobalIdFromModels(models, activeStorey.modelId, activeStorey.expressId));

@@ -43,7 +43,7 @@ beforeEach(async () => {
 async function run<T>(id: string, input: unknown): Promise<T> { const op = entries.find(entry => entry.id === id); assert.ok(op); const result = await op.execute(input, c); op.validateResult(JSON.parse(JSON.stringify(result))); return result as T; }
 async function bytes(id: string) { const read = await readArtifact(c.host, id, 0, 65536); assert.equal(read.next_offset, null); return Buffer.from(read.data, 'base64'); }
 const anon = { target_model_id: 'A', seed_ids: [1], excluded_ids: [], excluded_types: [], file_stem: 'anonymous',
-  relations: { IfcRelVoidsElement: true, IfcRelFillsElement: true, IfcRelAggregates: 'both', IfcRelNests: 'down', IfcRelDefinesByType: true, IfcRelAssociatesMaterial: true, IfcRelContainedInSpatialStructure: true, IfcRelDefinesByProperties: false, IfcRelConnectsPathElementsDepth: 0 }, anonymize: { ...DEFAULT_ANONYMIZE_TOGGLES } };
+  relations: { IfcRelVoidsElement: true, IfcRelProjectsElement: true, IfcRelAdheresToElement: true, IfcRelFillsElement: true, IfcRelAggregates: 'both', IfcRelNests: 'down', IfcRelDefinesByType: true, IfcRelAssociatesMaterial: true, IfcRelContainedInSpatialStructure: true, IfcRelDefinesByProperties: false, IfcRelConnectsPathElementsDepth: 0 }, anonymize: { ...DEFAULT_ANONYMIZE_TOGGLES } };
 describe('native export registry automation (#10525)', () => {
   it('accounts for every actual toolbar command with a native operation or explicit existing host boundary', () => {
     for (const id of EXPORT_COMMAND_IDS) { const row = nativeExportRegistryInventory.find(row => row.registry_id === id); assert.ok(row, id); assert.ok(row.operations.length || 'classification' in row, id); }

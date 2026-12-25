@@ -128,9 +128,17 @@ describe('Refresh of one model (#14904)', () => {
     assert.deepEqual(messages(), []);
   });
 
-  it('a file that fails after the old model was closed is named, and Retry loads it', async () => {
+  it('names a failed reload and restores the height reference and tags on Retry (#14679)', async (context) => {
     const file = damaged('a.glb');
     onDisk(file);
+    const tag = state().createModelTag('Survey');
+    assert.ok(tag);
+    context.after(() => state().deleteModelTag(tag));
+    act(() => {
+      state().setCesiumSourceModelId('a');
+      state().setCesiumHeightsAreEllipsoidal(true);
+      state().assignModelTags(['a'], [tag]);
+    });
     await refresh();
     assert.equal(state().models.has('a'), false, 'the old model is closed');
     assert.deepEqual(messages(), ['Could not load again: "a.glb". Retry, or open the files again.']);
@@ -143,6 +151,10 @@ describe('Refresh of one model (#14904)', () => {
     act(() => retry());
     await waitFor(() => !state().loading && open().join() === 'a.glb', 'Retry loads the file');
     assert.equal(state().error, null);
+    const [reloadedId] = state().models.keys();
+    assert.ok(reloadedId && reloadedId !== 'a');
+    assert.deepEqual(state().cesiumEllipsoidalModelIds, new Set([reloadedId]), 'Retry restores the ellipsoidal mark on the new model');
+    assert.deepEqual([...state().modelTagAssignments], [[reloadedId, new Set([tag])]], 'Retry restores the model tags');
   });
 });
 

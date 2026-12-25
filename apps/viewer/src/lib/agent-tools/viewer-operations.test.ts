@@ -10,6 +10,7 @@ import { setImmediate } from 'node:timers/promises';
 import type { Renderer } from '@ifc-lite/renderer';
 import { coordinationDashboard } from '@/lib/charts/presets';
 import { registerAgentViewportHost } from '@/lib/agent-bridge/viewport-host';
+import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { configuredView } from '@/test/agent-tools-fixture';
 import { ClashNamespace, createBimContext } from '@ifc-lite/sdk';
@@ -140,9 +141,11 @@ describe('parameterized native viewer operations (#10525 follow-up)', () => {
   it('exports a real changed IFC artifact without downloading or discarding pending edits (#10796)', async () => {
     const view = new MutablePropertyView(null, 'A');
     view.setAttribute(1, 'Name', 'AGENT-EXPORTED-WALL');
+    view.setProperty(1, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
     useViewerStore.setState({ mutationViews: new Map([['A', view]]), mutationVersion: 1 });
-    const result = data<{ committed: boolean; result: { artifact: { artifact_id: string }; files: Array<{ model_id: string }> } }>(await execute('exports.changedModels'));
+    const result = data<{ committed: boolean; result: { artifact: { artifact_id: string }; files: Array<{ model_id: string; warnings: string[] }> } }>(await execute('exports.changedModels'));
     assert.equal(result.committed, true);
+    assert.ok(result.result.files[0].warnings.some(warning => warning.includes('The unit "furlong" could not be written for Pset_New.A of ')), '#14672 the caller learns which value lost its unit');
     assert.equal(result.result.files[0].model_id, 'A');
     const chunk = data<{ data: string; next_offset: number | null }>(await dispatchMainViewerTool(host, 'viewer_artifact_read', { artifact_id: result.result.artifact.artifact_id, offset: 0, length: 65536 }));
     assert.equal(chunk.next_offset, null);

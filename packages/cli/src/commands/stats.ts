@@ -93,7 +93,7 @@ export async function statsCommand(args: string[]): Promise<void> {
     process.stdout.write(`    ok All elements named\n`);
   }
   if (unresolvedQuantityUnits > 0) {
-    process.stdout.write(`    ! ${unresolvedQuantityUnits} quantities with a Unit that cannot be read are left out of the totals\n`);
+    process.stdout.write(`    ! ${unresolvedQuantityUnits} quantities in a unit that cannot be read are left out of the totals\n`);
   }
   process.stdout.write('\n');
 }

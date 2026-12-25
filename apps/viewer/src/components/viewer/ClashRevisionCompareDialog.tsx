@@ -34,6 +34,7 @@ import {
 } from '@/components/ui/dialog';
 import { toast } from '@/components/ui/toast';
 import { useOriginalClashBaseline } from '@/lib/clash/original-baseline';
+import { shownSaveFailure } from '@/lib/storage/save-result';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import type { TranslatableMessage } from '@/i18n/types';
@@ -164,7 +165,7 @@ export function ClashRevisionCompareDialog({ open: openProp, onOpenChange }: Cla
       setComparison(null);
       toast.success(t('clashTools.revisionCompare.baselineSavedToast', { count: clashResult.clashes.length }));
     } else {
-      toast.error(outcome.message);
+      toast.error(shownSaveFailure(outcome));
     }
   }, [clashResult, models, t]);
 

@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { planAuthoredResourceCleanup } from '@ifc-lite/export';
+import { runAuthoredResourceCleanupPlan } from '@/store/slices/mutationRuntimeBridge.entry';
 import { textureUrlBasename } from '@/utils/textureResources.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { IfcAttributeValue, MutablePropertyView, NewEntity } from '@ifc-lite/mutations';
@@ -111,7 +111,7 @@ export class AuthoredResourceLifecycle {
         yield* command.protectedValues;
       }
     }
-    const plan = planAuthoredResourceCleanup(context.dataStore, context.view, candidates, protectedValues());
+    const plan = runAuthoredResourceCleanupPlan(context.dataStore, context.view, candidates, protectedValues());
     const garbage = plan.entityIds;
     const retainedUris = new Set([...plan.retainedImageUris].map(textureUrlBasename));
     if (garbage.size) {

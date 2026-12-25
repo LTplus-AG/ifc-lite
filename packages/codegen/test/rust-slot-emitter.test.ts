@@ -404,6 +404,8 @@ describe('committed schemas', () => {
   it('emits one struct per entity with consts, and the test table binds each to its const', () => {
     const universe = [...canonical.schema.entities, ...others.flatMap((o) => o.schema.entities)];
     const { slots: source, table: index } = generateSlots(canonical, others, universe, table);
+    const uniqueCount = new Set(universe.map((e) => e.name)).size;
+    expect(source).toContain(`pub(crate) const KNOWN_SCHEMA_MASKS: [u8; ${uniqueCount}] = [`);
     expect(source).toContain('pub struct IfcLinearPlacement;');
     expect(source).toContain('pub const CARTESIAN_POSITION: SchemaSlot<Ref>');
     expect(source).toContain('pub const UNITS_IN_CONTEXT: Slot<Ref> = Slot::new(8, ids::IFCPROJECT);');

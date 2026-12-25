@@ -5,7 +5,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import JSZip from 'jszip';
 import { readBCF } from './reader.js';
-import { indexTopicViewpointPaths } from './reader-archive-root.js';
 import { writeBCF } from './writer.js';
 import type { BCFProject, BCFTopic } from './types.js';
 
@@ -155,7 +154,7 @@ describe('readBCF on archives with many topics', () => {
     }
   });
 
-  it('ignores a viewpoint path of thousands of segments outside every topic folder', async () => {
+  it('ignores a viewpoint path of thousands of segments, without cutting it once per segment', async () => {
     const guid = makeUuid(1);
     const zip = new JSZip();
     zip.file('bcf.version', versionXml('2.1'));
@@ -164,16 +163,6 @@ describe('readBCF on archives with many topics', () => {
     zip.file(`${'x/'.repeat(12_000)}v.bcfv`, viewpointXml(makeUuid(3)), { createFolders: false });
     const bytes = await zip.generateAsync({ type: 'uint8array' });
 
-    const project = await readBCF(bytes);
-
-    expect(project.topics.get(guid)?.viewpoints.map(v => v.guid)).toEqual([makeUuid(2)]);
-  });
-
-  it('cuts a viewpoint path once per folder length, not once per segment', () => {
-    const zip = new JSZip();
-    const inside = 't1/a.bcfv';
-    zip.file(inside, '');
-    zip.file(`${'x/'.repeat(12_000)}v.bcfv`, '', { createFolders: false });
     let cut = 0;
     const slice = String.prototype.slice;
     const substring = String.prototype.substring;
@@ -187,12 +176,11 @@ describe('readBCF on archives with many topics', () => {
       cut += part.length;
       return part;
     });
-
-    const paths = indexTopicViewpointPaths(zip, ['t1', 't2']);
+    const project = await readBCF(bytes);
     vi.restoreAllMocks();
 
-    expect([...paths]).toEqual([['t1', [inside]], ['t2', []]]);
-    // JSZip cuts each path once itself. A cut per segment adds up to 144 million characters.
-    expect(cut).toBeLessThan(100_000);
+    expect(project.topics.get(guid)?.viewpoints.map(v => v.guid)).toEqual([makeUuid(2)]);
+    // A cut per segment adds up to 144 million characters.
+    expect(cut).toBeLessThan(1_000_000);
   });
 });

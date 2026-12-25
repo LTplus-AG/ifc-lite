@@ -23,6 +23,10 @@ import type { MutationGeometryActions } from './mutationSlice.geometryTypes.js';
 export interface GeorefMutationData {
   projectedCRS?: Partial<ProjectedCRS>;
   mapConversion?: Partial<MapConversion>;
+  /** `mapConversion` fields explicitly supplied by the user/caller (e.g. a deliberate 0 height). */
+  explicitMapConversion?: readonly (keyof MapConversion)[];
+  /** `mapConversion` fields populated by viewer auto-completion or undo residue rather than user entry. */
+  implicitMapConversion?: readonly (keyof MapConversion)[];
 }
 
 export interface MutationSlice extends CostUndoMethods, MutationGeometryActions {
@@ -101,7 +105,7 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
   setGeorefFields: (
     modelId: string,
     entity: 'projectedCRS' | 'mapConversion',
-    fields: Array<{ field: string; value: string | number; oldValue?: string | number }>,
+    fields: Array<{ field: string; value: string | number; oldValue?: string | number; explicit?: boolean }>,
     /** One undo step with other writes made under the same id (the EPSG pick writes the CRS and its conversion). */
     batch?: string,
   ) => void;

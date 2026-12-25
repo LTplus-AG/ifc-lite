@@ -5,18 +5,15 @@
 /** One full-screen pass and the targets passes write to. */
 import {
   AlwaysDepth,
-  Camera,
   DepthTexture,
   FloatType,
   GLSL3,
   HalfFloatType,
   type IUniform,
   LinearFilter,
-  Mesh,
   NearestFilter,
   NoBlending,
   NoColorSpace,
-  PlaneGeometry,
   ShaderMaterial,
   Texture,
   type TextureDataType,
@@ -24,7 +21,7 @@ import {
   WebGLRenderTarget,
 } from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
-import { build } from './building.js';
+import { build, rehearse } from './building.js';
 import { VERTEX } from './shaders/common.js';
 
 export class Quad<U extends Record<string, IUniform>> {
@@ -54,8 +51,8 @@ export class Quad<U extends Record<string, IUniform>> {
 
   /** Has the shader built in the background, so the first draw into a target like this one does not wait for it. */
   prepare(renderer: WebGLRenderer, target: WebGLRenderTarget): Promise<unknown> {
-    const mesh = new Mesh(new PlaneGeometry(2, 2), this.material);
-    return build(renderer, mesh, new Camera(), target).finally(() => mesh.geometry.dispose());
+    const [{ object, camera }] = rehearse(renderer, (stand) => this.draw(stand, target));
+    return build(renderer, object, camera, target);
   }
 
   dispose(): void {

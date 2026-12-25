@@ -7,7 +7,7 @@
  * of it is running. The browser itself still has a question open for each such program, and a program that is gone by
  * the time it asks is an error on the graphics card.
  */
-import type { Camera, Material, Object3D, WebGLRenderer, WebGLRenderTarget } from 'three';
+import type { Camera, Material, Mesh, Object3D, WebGLRenderer, WebGLRenderTarget } from 'three';
 
 export type Card = Pick<WebGLRenderer, 'compile' | 'getRenderTarget' | 'setRenderTarget' | 'properties'>;
 
@@ -55,6 +55,44 @@ export function buildBy(renderer: Card, key: object, target: WebGLRenderTarget, 
 /** Builds the shaders `scene` needs to be drawn into a target like this one. */
 export function build(renderer: Card, scene: Object3D, camera: Camera, target: WebGLRenderTarget): Promise<void> {
   return buildBy(renderer, scene, target, () => renderer.compile(scene, camera));
+}
+
+/** One thing as it will be drawn: what, in which material, seen by which camera, and into which target. */
+export interface Step {
+  object: Mesh;
+  material: Material;
+  /** Its lights and its fog belong to the shader. */
+  scene: Object3D;
+  camera: Camera;
+  target: WebGLRenderTarget | null;
+}
+
+const isMesh = (object: Object3D): object is Mesh => 'isMesh' in object;
+
+/**
+ * What `draw` would draw, without drawing it. The passes build their shaders with this: a stand-in that differs from the
+ * real thing in one attribute gets a shader of its own, and the real one is then built while the page waits.
+ */
+export function rehearse(renderer: WebGLRenderer, draw: (stand: WebGLRenderer) => void): Step[] {
+  const steps: Step[] = [];
+  const stand: WebGLRenderer = Object.create(renderer, {
+    clear: { value: () => undefined },
+    render: {
+      value: (scene: Object3D, camera: Camera) => {
+        const target = renderer.getRenderTarget();
+        scene.traverseVisible((object) => {
+          if (isMesh(object)) for (const material of [object.material].flat()) steps.push({ object, material, scene, camera, target });
+        });
+      },
+    },
+  });
+  const before = renderer.getRenderTarget();
+  try {
+    draw(stand);
+  } finally {
+    renderer.setRenderTarget(before);
+  }
+  return steps;
 }
 
 export function isBuilding(scene: Object3D | undefined): boolean {

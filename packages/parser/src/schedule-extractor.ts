@@ -42,6 +42,7 @@ import {
   asRefList,
   sequenceTypeFromString,
   extractTaskTime,
+  pushUnique,
 } from './schedule-types.js';
 import { extractSequenceLag } from './schedule-sequence-lag.js';
 import type {
@@ -56,7 +57,6 @@ import type {
 import {
   extractWorkScheduleInfo,
   extractWorkCalendars,
-  pushUnique,
   tryAssignCalendar,
 } from './schedule-control-extractor.js';
 import { assignTaskOutputProducts } from './schedule-task-products.js';

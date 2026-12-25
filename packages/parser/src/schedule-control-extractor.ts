@@ -13,7 +13,7 @@
 
 import type { CostEntityReader } from './cost-reader.js';
 import type { ScheduleTaskInfo, WorkScheduleInfo } from './schedule-types.js';
-import { WORK_SCHEDULE_ATTR, WORK_PLAN_ATTR, asString, asEnum } from './schedule-types.js';
+import { WORK_SCHEDULE_ATTR, WORK_PLAN_ATTR, asString, asEnum, pushUnique } from './schedule-types.js';
 import { extractWorkCalendar } from './schedule-calendar-types.js';
 import type { WorkCalendarInfo } from './schedule-calendar-types.js';
 
@@ -70,24 +70,6 @@ export function extractWorkCalendars(
     }
   }
   return { workCalendars, calendarByExpressId };
-}
-
-/** Append `value` to `list` once per `key`, using a call-local `Set` to avoid O(N²) `.includes()` scans while preserving insertion order. */
-export function pushUnique<K, V>(
-  seenByKey: Map<K, Set<V>>,
-  key: K,
-  list: V[],
-  value: V,
-): boolean {
-  let seen = seenByKey.get(key);
-  if (!seen) {
-    seen = new Set(list);
-    seenByKey.set(key, seen);
-  }
-  if (seen.has(value)) return false;
-  seen.add(value);
-  list.push(value);
-  return true;
 }
 
 /**

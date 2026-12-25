@@ -15,8 +15,7 @@
  */
 
 import type { CostEntityReader } from './cost-reader.js';
-import { pushUnique } from './schedule-control-extractor.js';
-import { asRef, asRefList } from './schedule-types.js';
+import { asRef, asRefList, pushUnique } from './schedule-types.js';
 import type { ScheduleTaskInfo } from './schedule-types.js';
 
 /** IfcRelAssignsToProduct STEP attribute indices (same in IFC2X3, IFC4, IFC4X3). */

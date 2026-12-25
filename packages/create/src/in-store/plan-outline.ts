@@ -21,8 +21,13 @@ const ARC_STEP = Math.PI / 36, ARC_SAG = 1e-4;
 /** An arc that needs more points than this is not one a building has. */
 const MAX_ARC_POINTS = 2000;
 
-/** Points after `a` up to `c` on the circle through `a`, `b` and `c`, or null for a circle beyond reason. */
-function arcPoints(a: Point2, b: Point2, c: Point2): Point2[] | null {
+/**
+ * Points after `a` up to `c` along the circle through `a`, `b` and `c`, or null for a circle beyond reason. They run on
+ * its chords, or on its tangents where it bulges out of a ring that turns `turn` (1 to the left, -1 to the right): so
+ * the ring holds all of the wall, and a cut as deep as the ring leaves nothing of it. Where the arc turns back along x
+ * or y the line touches it, so the ring's bounds are those of the arc itself.
+ */
+function arcPoints(a: Point2, b: Point2, c: Point2, turn: number): Point2[] | null {
   const [bx, by, cx, cy] = [b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]];
   const d = 2 * (bx * cy - by * cx), bb = bx * bx + by * by, cc = cx * cx + cy * cy;
   if (Math.abs(d) <= 1e-9 * Math.max(bb, cc)) return [b, c]; // the three lie on a line
@@ -34,15 +39,26 @@ function arcPoints(a: Point2, b: Point2, c: Point2): Point2[] | null {
   const sag = ARC_SAG * Math.sqrt(Math.max(bb, cc));
   const steps = Math.max(2, Math.ceil(sweep / Math.min(ARC_STEP, 2 * Math.acos(Math.max(0, 1 - sag / radius)))));
   if (!(steps <= MAX_ARC_POINTS)) return null;
-  return Array.from({ length: steps }, (_, i): Point2 => {
-    if (i === steps - 1) return c;
-    const at = start + (sense * sweep * (i + 1)) / steps;
-    return [o[0] + radius * Math.cos(at), o[1] + radius * Math.sin(at)];
-  });
+  // How far along the arc the points lie: evenly, and where the circle turns back.
+  const quarter = Math.PI / 2, first = sense * start;
+  const along = Array.from({ length: steps - 1 }, (_, i) => (sweep * (i + 1)) / steps);
+  for (let q = Math.ceil(first / quarter); q * quarter < first + sweep; q++) along.push(q * quarter - first);
+  const stops = [0, ...along.sort((p, q) => p - q), sweep];
+  const on = (t: number, r: number): Point2 => [o[0] + r * Math.cos(start + sense * t), o[1] + r * Math.sin(start + sense * t)];
+  const line = sense === turn
+    ? stops.slice(1).map((t, i) => on((stops[i] + t) / 2, radius / Math.cos((t - stops[i]) / 2)))
+    : stops.slice(1, -1).map((t) => on(t, radius));
+  return [...line, c];
 }
 
-/** The points of an IfcIndexedPolyCurve in the order of its Segments, arcs as short chords. */
-function alongSegments(points: readonly Point2[], segments: readonly unknown[]): Point2[] | null {
+/** Which way a ring turns: 1 to the left, -1 to the right. */
+const turnOf = (ring: readonly Point2[]): number => Math.sign(ring.reduce((sum, [x, y], i) => {
+  const [nx, ny] = ring[(i + 1) % ring.length];
+  return sum + (x - ring[0][0]) * (ny - ring[0][1]) - (nx - ring[0][0]) * (y - ring[0][1]);
+}, 0));
+
+/** The points of an IfcIndexedPolyCurve in the order of its Segments, arcs as short lines; see {@link arcPoints} for `turn`. */
+function alongSegments(points: readonly Point2[], segments: readonly unknown[], turn = 0): Point2[] | null {
   const ring: Point2[] = [];
   for (const segment of segments) {
     // Read from a file as [type, indices], written in this session as { typed: { type, value } }.
@@ -58,7 +74,7 @@ function alongSegments(points: readonly Point2[], segments: readonly unknown[]):
     else if (last[0] !== own[0][0] || last[1] !== own[0][1]) return null; // not one curve
     if (type === 'IFCLINEINDEX') ring.push(...own.slice(1));
     else if (type === 'IFCARCINDEX' && own.length === 3) {
-      const arc = arcPoints(own[0], own[1], own[2]);
+      const arc = arcPoints(own[0], own[1], own[2], turn);
       if (!arc) return null;
       ring.push(...arc);
     } else return null;
@@ -77,7 +93,8 @@ export function profileRing(reader: GeometryEntityReader, profileId: number, poi
   if (curve?.type.toUpperCase() !== 'IFCINDEXEDPOLYCURVE') return points;
   const segments = curve.attributes[1];
   if (segments === null || segments === undefined) return points;
-  return Array.isArray(segments) ? alongSegments(points, segments) : null;
+  const chords = Array.isArray(segments) ? alongSegments(points, segments) : null;
+  return chords && alongSegments(points, segments as unknown[], turnOf(chords));
 }
 
 /** Add the outline of one solid whose `points` hold each outline point at the bottom, then at the top. */

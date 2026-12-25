@@ -225,6 +225,50 @@ describe('doors, windows and openings in walls that are not a box (#15251)', () 
     expect(() => place(s, 'door', 5)).toThrow(/overlaps opening/);
   });
 
+  // The top of this arc lies between two of the points it is read as, 1 mm above the line between them.
+  const RISE = 1.2, RADIUS = (5 ** 2 + RISE ** 2) / (2 * RISE);
+  const face = (x: number) => Math.sqrt(RADIUS ** 2 - (x - 5) ** 2) - (RADIUS - RISE);
+  const BOWED: P[] = [[0, 0], [5, RISE], [10, 0], [10, 0.2], [5, RISE + 0.2], [0, 0.2]];
+  const down = (ring: P[]) => ring.map(([x, y]): P => [x, 0 - y]);
+  const arcs = (step: string) => step.replace(POLYCURVE, '#1253=IFCINDEXEDPOLYCURVE(#1252,(IFCARCINDEX((1,2,3)),IFCLINEINDEX((3,4)),IFCARCINDEX((4,5,6)),IFCLINEINDEX((6,1))),.F.);');
+  for (const [name, outline, up] of [
+    ['bowed up', BOWED, 1], ['bowed up, drawn the other way round', [...BOWED].reverse(), 1],
+    ['bowed down', down(BOWED), -1], ['bowed down, drawn the other way round', down(BOWED).reverse(), -1],
+  ] as const) {
+    it(`${name}: the bounds are those of the arcs, and the shallowest cut accepted leaves nothing of the wall`, async () => {
+      const s = await session([...outline], arcs);
+      const host = resolveHostAnchor(s.store, WALL, s.view);
+      const across = ({ min, max }: { min: number[]; max: number[] }) => [min[1] * up, max[1] * up].sort((p, q) => p - q);
+      const [low, top] = across(host.hostBounds!);
+      expect(low).toBeCloseTo(0, 9);
+      expect(top).toBeCloseTo(RISE + 0.2, 5); // the file gives six decimals
+      expect([host.hostBounds!.min[0], host.hostBounds!.max[0]]).toEqual([0, 10]);
+      for (const at of [2, 3.3, 5, 6.1]) {
+        const section = hostSection(host, at - 0.45, at + 0.45) as readonly [number, number];
+        const cut = across(placedBodyExtent(s.store, place(s, 'opening', at, { CutDepth: section[1] - section[0] }).openingId, s.view)!);
+        const ends = [face(at - 0.45), face(at + 0.45)];
+        const wall = [Math.min(...ends), (at === 5 ? RISE : Math.max(...ends)) + 0.2];
+        expect(cut[0]).toBeLessThan(wall[0] + 2e-6);
+        expect(cut[1]).toBeGreaterThan(wall[1] - 2e-6);
+        expect(cut[1] - cut[0]).toBeLessThan(wall[1] - wall[0] + 0.002);
+      }
+    });
+  }
+
+  it('takes curved layers without a gap between them for one wall', async () => {
+    // Two solids of 0.1 m each; the outline of the lower one reaches a little into the upper one.
+    const layer = (y: number) => BOWED.map(([x, z], i): P => [x, (i < 3 ? z : z - 0.1) + y]);
+    const both = [...layer(0), ...layer(0.1)];
+    const s = await session(both, (step) => arcs(step)
+      .replace(/^(#1261=.*)\(#1260\)/m, '$1(#1260,#99990005)')
+      .replace(/^#1260=(.*)#1255(.*)$/m, '#1260=$1#1255$2\n#99990005=$1#99990004$2\n#99990004=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#99990003);\n#99990003=IFCINDEXEDPOLYCURVE(#1252,(IFCARCINDEX((7,8,9)),IFCLINEINDEX((9,10)),IFCARCINDEX((10,11,12)),IFCLINEINDEX((12,7))),.F.);'));
+    const host = resolveHostAnchor(s.store, WALL, s.view);
+    expect(host.hostOutlines).toHaveLength(2);
+    const section = hostSection(host, 4.55, 5.45) as readonly [number, number];
+    expect(section[0]).toBeCloseTo(face(4.55), 3);
+    expect(section[1]).toBeCloseTo(RISE + 0.2, 5);
+  });
+
   it('has no outline for an arc on a circle of thousands of kilometres that runs the long way round', async () => {
     const s = await session([[0, 0], [10.001, 0.000001], [10, 0], [10, 0.2], [0, 0.2]], (step) => step
       .replace(POLYCURVE, '#1253=IFCINDEXEDPOLYCURVE(#1252,(IFCARCINDEX((1,2,3)),IFCLINEINDEX((3,4,5,1))),.F.);'));

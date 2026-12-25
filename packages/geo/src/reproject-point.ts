@@ -6,7 +6,7 @@
  * Point reprojection between a resolved CRS and WGS84.
  */
 
-import proj4, { type Converter, type ProjectionDefinition } from 'proj4';
+import proj4, { type Converter } from 'proj4';
 import { resolveMapUnitToMetreScale } from './map-unit.js';
 import { isGeographicProj4, projectedDefinitionInMetres } from './proj4-utils.js';
 import { resolveProjection, type CrsDescriptor } from './resolve-projection.js';
@@ -24,15 +24,7 @@ function validLatLon(lon: number, lat: number): boolean {
     && lon >= -180 && lon <= 180 && lat >= -90 && lat <= 90;
 }
 
-interface CompiledConverter {
-  converter: Converter;
-  inverted: boolean;
-  sourceDef: ProjectionDefinition | undefined;
-  wgs84Def: ProjectionDefinition | undefined;
-  mercatorDef: ProjectionDefinition | undefined;
-}
-
-/** Per-transformer point reprojector; compiles proj4 lazily and re-checks proj4.defs. */
+/** Point reprojection for one definition; see {@link createPointReprojector}. */
 export interface PointReprojector {
   toLatLon(x: number, y: number): LatLon | null;
   fromLatLon(lon: number, lat: number): { x: number; y: number } | null;
@@ -40,81 +32,62 @@ export interface PointReprojector {
 }
 
 /**
- * Compile one proj4 converter for a single CRS definition and reuse it across
- * points. Checks `proj4.defs` references on each call so runtime definition
- * updates invalidate the compiled converter, and never caches a failed compile.
+ * Reprojects points of one definition with one compiled proj4 converter,
+ * because compiling costs far more than transforming a point. The converter is
+ * compiled again when a registered definition it was built from changes, and
+ * not kept while a datum grid it names is not loaded, so a later
+ * `proj4.defs` or `proj4.nadgrid` call takes effect.
  */
 export function createPointReprojector(definition: string): PointReprojector {
-  const geographic = isGeographicProj4(definition);
-  const metreDef = projectedDefinitionInMetres(definition);
-  let compiled: CompiledConverter | null = null;
+  let kept: { converter: Converter; definitions: readonly unknown[] } | null = null;
 
-  function getCompiled(inverse: boolean): CompiledConverter {
-    const sourceDef = proj4.defs(metreDef);
-    const wgs84Def = proj4.defs('WGS84');
-    const mercatorDef = proj4.defs('EPSG:3857');
-    if (
-      compiled === null
-      || compiled.sourceDef !== sourceDef
-      || compiled.wgs84Def !== wgs84Def
-      || compiled.mercatorDef !== mercatorDef
-    ) {
-      compiled = null;
-      const converter = inverse ? proj4('WGS84', metreDef) : proj4(metreDef, 'WGS84');
-      compiled = {
-        converter,
-        inverted: inverse,
-        sourceDef,
-        wgs84Def,
-        mercatorDef,
-      };
-    }
+  function converter(): Converter {
+    const metreDefinition = projectedDefinitionInMetres(definition);
+    const definitions = [metreDefinition, 'WGS84', 'EPSG:3857'].map((name) => proj4.defs(name));
+    if (kept && definitions.every((entry, i) => entry === kept?.definitions[i])) return kept.converter;
+    kept = null;
+    const source = new proj4.Proj(metreDefinition);
+    const compiled = proj4(source, 'WGS84');
+    if (!namesUnloadedGrid(source)) kept = { converter: compiled, definitions };
     return compiled;
   }
 
-  function forwardToWgs84(point: [number, number]): [number, number] {
-    const active = getCompiled(false);
-    return active.inverted ? active.converter.inverse(point) : active.converter.forward(point);
-  }
+  return {
+    forwardToWgs84: (point) => converter().forward(point),
+    toLatLon(x, y) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+      if (isGeographicProj4(definition) && !validLatLon(x, y)) return null;
+      try {
+        const [lon, lat] = converter().forward([x, y]);
+        return validLatLon(lon, lat) && isWithinWktDefinitionExtent(definition, lon, lat) ? { lat, lon } : null;
+      } catch (error) {
+        reportCrsDiagnostic('[reproject] coordinate transformation failed', error);
+        return null;
+      }
+    },
+    fromLatLon(lon, lat) {
+      if (!validLatLon(lon, lat) || !isWithinWktDefinitionExtent(definition, lon, lat)) return null;
+      try {
+        const [x, y] = converter().inverse([lon, lat]);
+        return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
+      } catch (error) {
+        reportCrsDiagnostic('[reproject] inverse coordinate transformation failed', error);
+        return null;
+      }
+    },
+  };
+}
 
-  function toLatLon(x: number, y: number): LatLon | null {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-    if (geographic && !validLatLon(x, y)) return null;
-    try {
-      const [lon, lat] = forwardToWgs84([x, y]);
-      return validLatLon(lon, lat) && isWithinWktDefinitionExtent(definition, lon, lat) ? { lat, lon } : null;
-    } catch (error) {
-      reportCrsDiagnostic('[reproject] coordinate transformation failed', error);
-      return null;
-    }
-  }
-
-  function fromLatLon(lon: number, lat: number): { x: number; y: number } | null {
-    if (!validLatLon(lon, lat) || !isWithinWktDefinitionExtent(definition, lon, lat)) return null;
-    try {
-      const active = getCompiled(true);
-      const [x, y] = active.inverted ? active.converter.forward([lon, lat]) : active.converter.inverse([lon, lat]);
-      return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
-    } catch (error) {
-      reportCrsDiagnostic('[reproject] inverse coordinate transformation failed', error);
-      return null;
-    }
-  }
-
-  return { toLatLon, fromLatLon, forwardToWgs84 };
+/** Whether a compiled projection names a datum grid that proj4 has not loaded (`grid: null`). */
+function namesUnloadedGrid(projection: object): boolean {
+  const datum: unknown = Reflect.get(projection, 'datum');
+  const grids: unknown = datum && typeof datum === 'object' ? Reflect.get(datum, 'grids') : undefined;
+  return Array.isArray(grids) && grids.some((entry) => entry && !entry.isNull && !entry.grid);
 }
 
 /** Inputs are degrees for geographic CRSs, metres for projected CRSs. */
 export function coordinatesToLatLon(definition: string, x: number, y: number): LatLon | null {
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-  if (isGeographicProj4(definition) && !validLatLon(x, y)) return null;
-  try {
-    const [lon, lat] = proj4(projectedDefinitionInMetres(definition), 'WGS84', [x, y]);
-    return validLatLon(lon, lat) && isWithinWktDefinitionExtent(definition, lon, lat) ? { lat, lon } : null;
-  } catch (error) {
-    reportCrsDiagnostic('[reproject] coordinate transformation failed', error);
-    return null;
-  }
+  return createPointReprojector(definition).toLatLon(x, y);
 }
 
 /**
@@ -124,14 +97,7 @@ export function coordinatesToLatLon(definition: string, x: number, y: number): L
  * directions.
  */
 export function latLonToCoordinates(definition: string, lon: number, lat: number): { x: number; y: number } | null {
-  if (!validLatLon(lon, lat) || !isWithinWktDefinitionExtent(definition, lon, lat)) return null;
-  try {
-    const [x, y] = proj4('WGS84', projectedDefinitionInMetres(definition), [lon, lat]);
-    return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
-  } catch (error) {
-    reportCrsDiagnostic('[reproject] inverse coordinate transformation failed', error);
-    return null;
-  }
+  return createPointReprojector(definition).fromLatLon(lon, lat);
 }
 
 /**

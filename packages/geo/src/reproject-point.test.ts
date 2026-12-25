@@ -20,6 +20,7 @@ import {
   computeGridPointFactors,
   projectedDefinitionInMetres,
 } from './proj4.js';
+import { createPointReprojector } from './reproject-point.js';
 
 const UTM32_WKT =
   'PROJCRS["Site grid",BASEGEOGCRS["WGS 84",DATUM["World Geodetic System 1984",'
@@ -191,6 +192,41 @@ describe('compiled point projection: error parity and invalidation', () => {
       proj4.defs('EPSG:3857', original3857);
     }
   });
+});
+
+/** A small NTv2 grid with one shift for longitudes 0 to 20 and latitudes 40 to 60 (NTv2 counts longitude west). */
+function constantShiftGrid(latSeconds: number, lonSeconds: number): ArrayBuffer {
+  const view = new DataView(new ArrayBuffer(352 + 4 * 16));
+  for (const [offset, value] of [[8, 11], [24, 11], [40, 1], [176 + 168, 4]]) view.setInt32(offset, value, true);
+  const bounds = [40, 60, -20, 0, 20, 20]; // lower/upper latitude, lower/upper longitude, steps
+  bounds.forEach((degrees, i) => view.setFloat64(176 + 72 + i * 16, degrees * 3600, true));
+  for (let node = 0; node < 4; node++) {
+    view.setFloat32(352 + node * 16, latSeconds, true);
+    view.setFloat32(352 + node * 16 + 4, lonSeconds, true);
+  }
+  return view.buffer;
+}
+
+describe('compiled point projection: datum grids', () => {
+  for (const [kind, prefix] of [['required', ''], ['optional', '@']] as const) {
+    it(`uses a ${kind} datum grid that is loaded after the first point`, () => {
+      const key = `late-${kind}-grid`;
+      const definition = `+proj=longlat +ellps=bessel +nadgrids=${prefix}${key} +no_defs`;
+      const reprojector = createPointReprojector(definition);
+      const previous = configureCrsDiagnostics(() => {});
+      try {
+        assert.equal(reprojector.toLatLon(8, 47), null);
+        Reflect.apply(Reflect.get(proj4, 'nadgrid'), proj4, [key, constantShiftGrid(30, 0)]);
+        const after = reprojector.toLatLon(8, 47);
+        assert.ok(after);
+        const [lon, lat] = proj4(definition, 'WGS84', [8, 47]);
+        assert.deepEqual(after, { lat, lon });
+        assert.ok(Math.abs(lat - 47) > 0.005, `the 30 second shift is applied, got ${lat}`);
+      } finally {
+        configureCrsDiagnostics(previous);
+      }
+    });
+  }
 });
 
 describe('compiled point projection: bit-exact equivalence against fresh proj4', () => {

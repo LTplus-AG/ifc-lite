@@ -82,6 +82,7 @@ const records = [
   "#96=IFCWINDOWLININGPROPERTIES('Window0000000000000096',$,'Window Lining',$,60.,30.,$,$,$,$,$,$,$,$,$,$);",
   "#97=IFCRELDEFINESBYTYPE('Rel0000000000000000097',$,$,$,(#94),#95);",
 ];
+const withoutComplex = records.filter(row => !row.startsWith('#23=')).map(row => row.replace('#23,', ''));
 
 function parse(rows: string[] = records, deferPropertyAtomIndex = false): Promise<IfcDataStore> {
   const text = ['ISO-10303-21;', 'HEADER;', "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;', ...base, ...rows, 'ENDSEC;', 'END-ISO-10303-21;'].join('\n');
@@ -113,10 +114,10 @@ function chartValue(store: IfcDataStore, column: ColumnDefinition, id = wall, vi
     : reader.readResolved(id, { kind: 'property', psetName: column.psetName ?? '', propertyName: column.propertyName, valueKind: 'category' });
 }
 
-const payload = ({ executionTime: _, ...result }: Awaited<ReturnType<ReturnType<typeof lists>>>) => result;
+const payload = (result: Awaited<ReturnType<ReturnType<typeof lists>>>) => ({ ...result, executionTime: 0 });
 
 test('#15259 named values skip unrelated records through the lens, list and chart', async (t) => {
-  const store = await parse(records.filter(row => !row.startsWith('#23=')).map(row => row.replace('#23,', '')));
+  const store = await parse(withoutComplex);
   const decoded: number[] = [];
   const extract = EntityExtractor.prototype.extractEntity;
   t.mock.method(EntityExtractor.prototype, 'extractEntity', function (this: EntityExtractor, ref: Parameters<typeof extract>[0]) {
@@ -151,26 +152,28 @@ test('#15259 named values skip unrelated records through the lens, list and char
 });
 
 test('#15259 selected sets agree with full occurrence and type reads', async () => {
-  const store = await parse();
-  // A replaced accessor keeps consumers on the full path over the same input.
-  const full = { ...store, getProperties: (id: number) => store.getProperties(id) };
   const columns = [
     property(), property(propertySet, 'Choices'), property(propertySet, 'Branch'), property(propertySet, 'Inherited'),
     property(''), property('Missing'), quantity(), quantity(quantitySet, 'UnreadableUnit'), quantity(''), quantity('Missing'),
   ];
-  for (const id of [wall, secondWall, 1234]) {
-    for (const column of columns) {
-      const read = column.source === 'quantity' ? 'getQuantityValue' : 'getPropertyValue';
-      assert.deepEqual(lens(store)[read](id, column.psetName ?? '', column.propertyName),
-        lens(full)[read](id, column.psetName ?? '', column.propertyName));
-      assert.deepEqual(chartValue(store, column, id), chartValue(full, column, id));
+  for (const rows of [withoutComplex, records]) {
+    const store = await parse(rows);
+    // A replaced accessor keeps consumers on the full path over the same input.
+    const full = { ...store, getProperties: (id: number) => store.getProperties(id) };
+    for (const id of [wall, secondWall, 1234]) {
+      for (const column of columns) {
+        const read = column.source === 'quantity' ? 'getQuantityValue' : 'getPropertyValue';
+        assert.deepEqual(lens(store)[read](id, column.psetName ?? '', column.propertyName),
+          lens(full)[read](id, column.psetName ?? '', column.propertyName));
+        assert.deepEqual(chartValue(store, column, id), chartValue(full, column, id));
+      }
     }
+    for (const [id, name, depth] of [[90, 'Door Lining', 100], [94, 'Window Lining', 60]] as const) {
+      assert.equal(lens(store).getPropertyValue(id, name, 'LiningDepth'), depth);
+      assert.deepEqual(chartValue(store, property(name, 'LiningDepth'), id), chartValue(full, property(name, 'LiningDepth'), id));
+    }
+    assert.deepEqual(payload(await lists(store)(columns)), payload(await lists(full)(columns)));
   }
-  for (const [id, name, depth] of [[90, 'Door Lining', 100], [94, 'Window Lining', 60]] as const) {
-    assert.equal(lens(store).getPropertyValue(id, name, 'LiningDepth'), depth);
-    assert.deepEqual(chartValue(store, property(name, 'LiningDepth'), id), chartValue(full, property(name, 'LiningDepth'), id));
-  }
-  assert.deepEqual(payload(await lists(store)(columns)), payload(await lists(full)(columns)));
 });
 
 test('#15259 an unrequested complex property still reports budget truncation', async (t) => {

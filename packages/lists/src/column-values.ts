@@ -130,7 +130,9 @@ function columnSetReader<T>(
 ): ColumnSetReader<T> | undefined {
   const names = new Set(columns.filter(column => column.source === source).map(column => column.psetName ?? ''));
   if (names.size === 0) return undefined;
-  if (!readNamed) return id => {
+  // Once many names are requested, visiting each candidate for each name can
+  // cost more than decoding the entity's sets in a single pass.
+  if (!readNamed || names.size >= 5) return id => {
     const sets = readAll(id);
     return () => sets;
   };

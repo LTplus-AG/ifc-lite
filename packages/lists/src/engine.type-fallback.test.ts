@@ -88,6 +88,9 @@ describe('type-property fallback (#1745)', () => {
     const pattern = walls([...columns, { ...columns[0], id: 'pattern', psetName: '/^Pset_/' }]);
     expect(executeList(pattern, provider).rows).toEqual(executeList(pattern, base).rows);
     expect(names).toEqual([]);
+    const wide = walls([...columns, ...['A', 'B', 'C'].map(name => ({ ...columns[0], id: name, psetName: name }))]);
+    expect(executeList(wide, provider).rows).toEqual(executeList(wide, base).rows);
+    expect(names).toEqual([]);
   });
 
   it('resolves a type-only property on every instance row', () => {

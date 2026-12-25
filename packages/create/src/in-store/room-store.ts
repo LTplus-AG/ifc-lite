@@ -4,7 +4,6 @@
 
 /** Canonical atomic Room graph writes over the native DCEL's candidates (#6232 D5). */
 import { editOwnershipRefusal } from '@ifc-lite/export';
-import { QuantityType } from '@ifc-lite/data';
 import { getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 import { recordSessionMutation, type StoreEditor } from '@ifc-lite/mutations';
 import { addSpaceToStore } from './space.js';
@@ -13,11 +12,17 @@ import type { AuthoringGuidOptions } from './anchor.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
 import { resolveSplitTarget, type SlabSplitChain } from './edit/split-target.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
+import { writableLengthUnitScale } from './project-measure-scales.js';
 import { effectiveStoreyId } from './edit/effective-storey.js';
 import { emitClippedProfile } from './element-split-slab.js';
-import { readAttributes } from './edit/placement-core.js';
+import { readPlacementAttributes } from './edit/placement-core.js';
 import { cloneElementMetadata } from './edit/metadata-clone.js';
-import { deriveSplitGlobalId, globalIdTakenIn, keepsFirstPiece, type GlobalIdScope } from './edit/split-guid.js';
+import { setSpaceAreasInStore, type SpaceAreas } from './edit/space-areas.js';
+import { rehomeSpaceContents } from './edit/space-contents.js';
+import { moveSpaceBoundaries, type MergedArea } from './edit/space-boundaries.js';
+import { moveSpaceMemberships, roomContents } from './edit/space-memberships.js';
+import { joinSplitMemberships } from './edit/split-memberships.js';
+import { deriveSplitGlobalId, globalIdTakenIn, keepAsText, keepsFirstPiece, type GlobalIdScope } from './edit/split-guid.js';
 import { polygonPerimeter } from './base-quantities-measure.js';
 import { polygonArea as polyArea, pointInPolygon as pointInPoly } from './polygon-2d.js';
 import { roomAt, interiorPoint, roomOutline, type RoomBoundary, type RoomCandidate, type RoomLink } from './room-candidates.js';
@@ -65,25 +70,18 @@ export function createRoomsInStore(store: IfcDataStore, editor: StoreEditor, sto
   });
 }
 
-function setRoomAreasInStore(editor: StoreEditor, id: number, areas: { grossArea: number; netArea: number; grossPerimeter?: number; netPerimeter?: number }, height: number, lengthUnitScale = 1): void {
-  const view = editor.getMutationView(), qto = 'Qto_SpaceBaseQuantities';
-  view.setQuantity(id, qto, 'GrossFloorArea', areas.grossArea, QuantityType.Area);
-  view.setQuantity(id, qto, 'NetFloorArea', areas.netArea, QuantityType.Area);
-  view.setQuantity(id, qto, 'GrossVolume', areas.grossArea * height, QuantityType.Volume);
-  if (areas.grossPerimeter !== undefined) view.setQuantity(id, qto, 'GrossPerimeter', areas.grossPerimeter / lengthUnitScale, QuantityType.Length);
-  if (areas.netPerimeter !== undefined) view.setQuantity(id, qto, 'NetPerimeter', areas.netPerimeter / lengthUnitScale, QuantityType.Length);
-}
-
 /** Preserve root identity, placement, metadata and links while replacing only its profile. */
-export function rewriteRoomOutlineInStore(store: IfcDataStore, editor: StoreEditor, id: number, chain: RoomChain, outline: readonly Pt[], areas: { grossArea: number; netArea: number; grossPerimeter?: number; netPerimeter?: number }): void {
+export function rewriteRoomOutlineInStore(store: IfcDataStore, editor: StoreEditor, id: number, chain: RoomChain, outline: readonly Pt[], areas: SpaceAreas): void {
   const ownership = editOwnershipRefusal(store, editor.getMutationView(), [chain.extrudedSolidId], new Set([id]));
   if (ownership) throw new Error(ownership);
+  // Refuse a length unit that cannot be read: the scale below falls back to metres for it.
+  writableLengthUnitScale(store, 'rewriteRoomOutline');
   const origin = chain.placementOrigin;
   const emitted = emitClippedProfile(editor, outline, origin, chain.baseElevation - origin[2], getModelLengthUnitScale(store));
   editor.setPositionalAttribute(chain.extrudedSolidId, 0, `#${emitted.profile}`);
   editor.setPositionalAttribute(chain.extrudedSolidId, 1, `#${emitted.solidPosition}`);
   editor.setPositionalAttribute(chain.extrudedSolidId, 2, `#${emitted.direction}`);
-  setRoomAreasInStore(editor, id, areas, chain.thickness, getModelLengthUnitScale(store));
+  setSpaceAreasInStore(store, editor, id, areas, chain.thickness);
 }
 
 export function updateRoomOutlineInStore(store: IfcDataStore, editor: StoreEditor, id: number, boundary: RoomBoundary, roomsOn: (storeyId: number) => readonly RoomCandidate[]): RoomUpdate {
@@ -176,10 +174,21 @@ function planRooms(store: IfcDataStore, editor: StoreEditor, touched: readonly T
   return { keepers, merged };
 }
 
+/** The area that each merged room is part of now, with every room of the layout that became part of it. */
+function mergedAreas(before: readonly RoomCandidate[], after: readonly LayoutFace[], keepers: ReadonlyMap<number, RoomPlan>, merged: readonly RoomPlan[]): Map<number, MergedArea> {
+  const stayed = new Set(after.map(({ face }) => face)), areas = new Map<number, MergedArea>();
+  for (const { faces: [home] } of merged) if (!areas.has(home.face)) {
+    const { link, storeyId } = keepers.get(home.face)!;
+    const parts = before.filter(room => (stayed.has(room.face) ? room.face === home.face : faceHolding(after, room.interior) === home));
+    areas.set(home.face, { storeyId, into: link.expressId, before: parts.map(({ centre }) => centre), after: home.centre });
+  }
+  return new Map(merged.map(({ link, faces: [home] }) => [link.expressId, areas.get(home.face)!]));
+}
+
 /** Redraw a room as `kept` and give each of its cut faces a room of its own, still without the room's metadata. */
 function splitRoomInStore(store: IfcDataStore, draft: StoreEditor, plan: RoomPlan, kept: LayoutFace, globalIdScopes: readonly GlobalIdScope[], options: AuthoringGuidOptions): number[] {
   const { link, chain, cut } = plan, view = draft.getMutationView();
-  const attrs = readAttributes(store, view, draft, link.expressId);
+  const attrs = readPlacementAttributes(store, view, draft, link.expressId);
   if (!attrs) throw new Error('Room layout refuses unreadable source attributes');
   const classification = attrs[9];
   if (classification != null && typeof classification !== 'string') throw new Error('Room layout refuses invalid classification');
@@ -197,6 +206,7 @@ function splitRoomInStore(store: IfcDataStore, draft: StoreEditor, plan: RoomPla
       GlobalId: deriveSplitGlobalId(typeof attrs[0] === 'string' ? attrs[0] : String(link.expressId), globalIdTakenIn([{ dataStore: store, view }, ...globalIdScopes])),
     }).spaceId;
     if (classification == null) draft.setPositionalAttribute(id, 9, null);
+    for (const index of [2, 4]) keepAsText(draft, id, index, attrs[index]);
     return id;
   });
   rewriteRoomOutlineInStore(store, draft, link.expressId, chain, outlineOf(kept, link), areasOf(kept));
@@ -206,7 +216,7 @@ function splitRoomInStore(store: IfcDataStore, draft: StoreEditor, plan: RoomPla
 /** Give the rooms cut from `plan` its metadata, except the areas, which are their own. */
 function carryRoomMetadata(store: IfcDataStore, draft: StoreEditor, { link, chain, cut }: RoomPlan, added: readonly number[], options: AuthoringGuidOptions): void {
   cloneElementMetadata(store, draft.getMutationView(), draft, link.expressId, [...added], options.guidRandom);
-  added.forEach((id, i) => setRoomAreasInStore(draft, id, areasOf(cut[i]), chain.thickness, getModelLengthUnitScale(store)));
+  added.forEach((id, i) => setSpaceAreasInStore(store, draft, id, areasOf(cut[i]), chain.thickness, true));
 }
 
 /** Native layout edit keeps the larger split/merged room identity and its metadata; every other piece of a split room becomes a room (#14642). */
@@ -220,6 +230,8 @@ export function syncRoomLayoutInStore(store: IfcDataStore, editor: StoreEditor, 
       const plan = keepers.get(face.face);
       if (!plan?.cut.length) continue;
       const added = splitRoomInStore(store, draft, plan, face, globalIdScopes, options);
+      // Before the merges: what the room takes over from a merged one is not for its pieces.
+      joinSplitMemberships(store, draft, plan.link.expressId, added, options);
       splits.push({ plan, added });
       out.created.push(...added); out.remesh.push(plan.link.expressId, ...added);
     }
@@ -229,6 +241,12 @@ export function syncRoomLayoutInStore(store: IfcDataStore, editor: StoreEditor, 
       rewriteRoomOutlineInStore(store, draft, plan.link.expressId, plan.chain, outlineOf(face, plan.link), areasOf(face));
       out.remesh.push(plan.link.expressId);
     }
+    // A room without a face was merged into the room that keeps its first one.
+    const into = new Map(merged.map(({ link, faces }) => [link.expressId, keepers.get(faces[0].face)!.link.expressId]));
+    const contents = roomContents(store, draft, new Set(into.values()));
+    rehomeSpaceContents(store, draft, into);
+    moveSpaceMemberships(store, draft, into, contents);
+    moveSpaceBoundaries(store, draft, mergedAreas(before, after, keepers, merged));
     for (const { link } of merged) {
       if (!draft.removeEntity(link.expressId)) throw new Error('Room layout could not remove merged room');
       out.deleted.push(link.expressId);

@@ -13,6 +13,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { featureTie, hostedFeatures, refs } from './hosted-features.js';
 import { axis3d, composeFrame, refId } from './host-geometry-frame.js';
+import { rehomeSpaceContents } from './edit/space-contents.js';
 import { retireProductPlacement, retireProductShape } from './product-shape-retire.js';
 
 const PLACEMENT_SLOT = 5;
@@ -21,6 +22,8 @@ const FILL_OPENING_SLOT = 4;
 const FILL_ELEMENT_SLOT = 5;
 const MATERIAL_RELATED_SLOT = 4;
 const MATERIAL_RELATING_SLOT = 5;
+/** Deleting a room keeps what is in it: that moves to the storey, or to the space around the room (#14892). */
+const SPACES = new Set(['IFCSPACE', 'IFCSPATIALZONE']);
 const MATERIAL_USAGES = new Set(['IFCMATERIALLAYERSETUSAGE', 'IFCMATERIALPROFILESETUSAGE']);
 
 /** Placements named by a feature's placement as PlacementRelTo, with the frame they get once the feature's is gone.
@@ -97,6 +100,7 @@ function removeProductFromDraft(store: IfcDataStore, draft: StoreEditor, product
   const materialRels = [...reader.ids('IFCRELASSOCIATESMATERIAL')].map(id => ({ id, entity: reader.entity(id) }))
     .filter(rel => rel.entity && refs(rel.entity.attributes[MATERIAL_RELATED_SLOT]).some(id => gone.has(id)));
 
+  if (SPACES.has(entity.type.toUpperCase())) rehomeSpaceContents(store, draft, new Map([[productId, null]]));
   if (!draft.removeEntity(productId)) return [];
   const removed = [productId];
   const drop = (id: number) => { if (draft.removeEntity(id)) removed.push(id); };

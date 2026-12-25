@@ -70,7 +70,7 @@ export function emitUsdMaterials(materials: Iterable<UsdMaterialSpec>): string[]
       matLines.push(
         '', '            def Shader "STReader"', '            {',
         '                uniform token info:id = "UsdPrimvarReader_float2"',
-        '                token inputs:varname = "st"',
+        '                string inputs:varname = "st"',
         '                float2 outputs:result',
         '            }', '', '            def Shader "DiffuseTexture"', '            {',
         '                uniform token info:id = "UsdUVTexture"',

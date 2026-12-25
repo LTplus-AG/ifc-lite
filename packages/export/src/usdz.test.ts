@@ -300,6 +300,8 @@ describe('USDZ phone-ready archive export', () => {
     const usda = new TextDecoder().decode(entries[0].data);
     expect(usda).toContain('uniform token info:id = "UsdUVTexture"');
     expect(usda).toContain('uniform token info:id = "UsdPrimvarReader_float2"');
+    expect(usda).toContain('string inputs:varname = "st"');
+    expect(usda).not.toContain('token inputs:varname');
     expect(usda).toContain('token inputs:wrapS = "repeat"');
     expect(usda).toContain('token inputs:wrapT = "clamp"');
     // Original V values [1, 1, 0, 0] flip to [0, 0, 1, 1] for OpenUSD bottom-left origin.

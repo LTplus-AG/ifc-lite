@@ -22,6 +22,7 @@ import { pathForEntity, pathForGuid, registerEntityPath, unregisterEntityPath } 
 import type { Vec3 } from '@/lib/collab/placement-point';
 import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import type { CollabSessionRuntime } from './collabSlice.types.js';
+import { collabNotice } from '@/lib/collab/collab-notices';
 
 export function reportUnpublishedRoomEdit(
   setNotice: ((message: string) => void) | undefined,
@@ -30,7 +31,7 @@ export function reportUnpublishedRoomEdit(
   kind: string,
 ): boolean {
   console.warn(`[collab] ${kind} edit on ${modelId}#${entityId} could not be published to the room`);
-  setNotice?.('An edit could not be shared with the room.');
+  setNotice?.(collabNotice.editNotShared());
   return false;
 }
 
@@ -122,12 +123,12 @@ export function runMirrorEntityCreate(params: {
         if (!attempt.live) return;
         if (report.seeded === 0) {
           console.error('[collab] mirror create geometry failed:', report);
-          setGeometryNotice('The new element could not be shared with the room.');
+          setGeometryNotice(collabNotice.newElementNotShared());
         }
       } catch (err) {
         if (!attempt.live) return;
         console.error('[collab] mirror create geometry failed:', err);
-        setGeometryNotice('The new element could not be shared with the room.');
+        setGeometryNotice(collabNotice.newElementNotShared());
       }
     })();
   }

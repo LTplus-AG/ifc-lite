@@ -12,7 +12,7 @@ import { inversePropertyRelationships, propertyRecord, propertyReference, type P
 import { appendSetsFromSecondSource, setIdentityKey } from './property-set-merge.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { getInheritanceChain } from './ifc-schema.js';
-import { PREDEFINED_PROPERTY_SET_CLASSES, isReadingPredefinedSetNames, readPredefinedPropertySetNames } from './predefined-property-set.js';
+import { PREDEFINED_PROPERTY_SET_CLASSES, isReadingPredefinedSetNames, readPredefinedPropertySets, type PredefinedPropertySetRef } from './predefined-property-set.js';
 import { resolveCurrentTypeIdForProperties } from './current-type-relationships.js';
 
 const MAX_PROPERTY_REFERENCES = 262_144;
@@ -132,5 +132,14 @@ export function extractPredefinedPropertySetNames(
   store: IfcDataStore,
   entityId: number, view: MetadataReadView, occurrenceId = entityId,
 ): string[] {
-  return readPredefinedPropertySetNames(() => readPropertySets(store, entityId, view, occurrenceId));
+  return extractPredefinedPropertySetRefs(store, entityId, view, occurrenceId).map(set => set.name);
+}
+
+/** As {@link extractPredefinedPropertySetNames}, with the GlobalId and the record number
+ * of each set, which tell it from an ordinary set of the same name. */
+export function extractPredefinedPropertySetRefs(
+  store: IfcDataStore,
+  entityId: number, view: MetadataReadView, occurrenceId = entityId,
+): PredefinedPropertySetRef[] {
+  return readPredefinedPropertySets(() => readPropertySets(store, entityId, view, occurrenceId));
 }

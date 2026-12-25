@@ -210,7 +210,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
     setExportStatus('idle');
 
     try {
-      const { files, skipped } = await buildChangedArtifacts(
+      const { files, skipped, scheduleRefused } = await buildChangedArtifacts(
         useViewerStore.getState(),
         defaultBuildArtifactsDeps,
       );
@@ -274,7 +274,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
         model_count: files.length,
         change_count: exportedChanges,
       });
-      reportChangesExport(files, skipped, exportedChanges, t);
+      reportChangesExport(files, skipped, exportedChanges, t, scheduleRefused);
     } catch (error) {
       console.error('[ExportChangesButton] Export failed:', error);
       flashStatus('error', 3000);

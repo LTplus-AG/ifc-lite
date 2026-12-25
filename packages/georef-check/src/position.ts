@@ -7,6 +7,7 @@
  * placements carry that same position a second time.
  */
 
+import { mapAxisPair } from '@ifc-lite/parser';
 import { atMapMagnitude, farGeometry, type DiagnosisContext, type GeometryMedian } from './context.js';
 import type { OperationFact, Vec2 } from './types.js';
 
@@ -36,8 +37,7 @@ export const UNIT_MISMATCH_MIN_UNIT_RATIO = 2;
 
 /** Unit vector of the operation's x axis; identity when unset or unusable. */
 function axisOf(op: OperationFact): { a: number; b: number } {
-  const a = op.xAxisAbscissa ?? 1;
-  const b = op.xAxisOrdinate ?? 0;
+  const [a, b] = mapAxisPair(op.xAxisAbscissa, op.xAxisOrdinate);
   const len = Math.hypot(a, b);
   if (!Number.isFinite(len) || len === 0) return { a: 1, b: 0 };
   return { a: a / len, b: b / len };

@@ -28,7 +28,7 @@ import { ifcxGeorefEdits, pendingGeoreferencing } from '@/lib/geo/georef-in-file
 import type { UseTranslationResult } from '@/i18n';
 import { ensureModelExportReady } from '@/services/desktop-export';
 import type { ExtensionHostService } from '@/services/extensions/host.js';
-import { hasScheduleChangesForModel } from '@/sdk/adapters/export-schedule-splice';
+import { reportMergedScheduleRefusal, writesScheduleChanges } from '@/sdk/adapters/export-schedule-splice';
 import { countGeneratedTasks, useViewerStore } from '@/store';
 import { hasRetainedSectionExport, hasRetainedShapeOnlyModel, RETAINED_EXACT_ONLY_REASON, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
@@ -97,9 +97,8 @@ export function countExportModifications(p: CountExportModificationsParams): num
     let count = isJson ? changesJsonCount(p.selectedModelId, view, useViewerStore) : view?.getModifiedEntityCount() ?? 0;
     // The model's georeferencing edits, when the file gets any of them (+1). What it does not get the dialog says (#14805).
     if (!isJson && pendingGeoreferencing(p.schema, p.selectedDataStore, p.georefMutations.get(p.selectedModelId), view).written) count += 1;
-    if (hasScheduleChangesForModel(p.selectedModelId, { scheduleData: p.scheduleData, scheduleIsEdited: p.scheduleIsEdited, scheduleSourceModelId: p.scheduleSourceModelId, loadedModelCount: p.models.size })) {
-      const generated = countGeneratedTasks(p.scheduleData);
-      count += generated > 0 ? generated : 1;
+    if (writesScheduleChanges(p.selectedModelId, p.schema, p.selectedDataStore, { ...p, loadedModelCount: p.models.size }, view)) {
+      count += countGeneratedTasks(p.scheduleData) || 1;
     }
     return count;
   }
@@ -248,6 +247,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       // Named for the first model: `keep-first` makes its IfcProject the merged file's.
       downloadFile(result.content, modelExportFilename(mergeInputs[0]?.name ?? '', 'ifc', '_merged'), 'text/plain');
 
+      if (applyMutations) reportMergedScheduleRefusal(mergeInputs, schema, { ...useViewerStore.getState(), loadedModelCount: models.size });
       const msg = mergedExportSummary(result.stats, mergeSkipNotice(skipped, t), prepared.warnings.length > 0, t);
       exportedFormat = 'ifc';
       return stepExportResult(msg, [...prepared.warnings, ...result.stats.warnings, ...warnings, ...mergedOmissions(portableByModel)], t);

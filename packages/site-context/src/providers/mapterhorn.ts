@@ -62,10 +62,8 @@ export interface TerrainTileOptions extends TileReadOptions {
 interface Lattice extends Window {
   step: number;
   usage: { requests: number; bytes: number };
-  /** Height at a world pixel, or null where no tile is published. */
+  /** Height at a world pixel, or null where no tile is published or the pixel holds no height (transparent or damaged). */
   heightAt(px: number, py: number): number | null;
-  /** The same, and null too where the pixel is transparent or no height on land. */
-  landHeightAt(px: number, py: number): number | null;
 }
 
 class NoTerrainPublished extends Error {
@@ -225,18 +223,14 @@ async function readWindow(options: Omit<TileReadOptions, 'bounds'>, windowFor: (
   if (tiles.every(tile => tile === null)) throw new NoTerrainPublished();
 
   const index = new Map(tilesOf(window).map(({ x, y }, at) => [`${x}/${y}`, tiles[at]]));
-  const pixelAt = (px: number, py: number) => {
-    const pixels = index.get(`${Math.floor(px / TILE_PIXELS)}/${Math.floor(py / TILE_PIXELS)}`);
-    if (!pixels) return null;
-    const at = ((py % TILE_PIXELS) * TILE_PIXELS + modulo(px, TILE_PIXELS)) * 4;
-    return { height: pixels[at] * 256 + pixels[at + 1] + pixels[at + 2] / 256 - ZERO_METRES, transparent: pixels[at + 3] === 0 };
-  };
   return {
     ...window, usage, step: 2 * HALF_WORLD / (TILE_PIXELS * 2 ** window.zoom),
-    heightAt: (px, py) => pixelAt(px, py)?.height ?? null,
-    landHeightAt(px, py) {
-      const pixel = pixelAt(px, py);
-      return pixel && !pixel.transparent && pixel.height > LOWEST_LAND && pixel.height < HIGHEST_LAND ? pixel.height : null;
+    heightAt(px, py) {
+      const pixels = index.get(`${Math.floor(px / TILE_PIXELS)}/${Math.floor(py / TILE_PIXELS)}`);
+      if (!pixels) return null;
+      const at = ((py % TILE_PIXELS) * TILE_PIXELS + modulo(px, TILE_PIXELS)) * 4;
+      const height = pixels[at] * 256 + pixels[at + 1] + pixels[at + 2] / 256 - ZERO_METRES;
+      return pixels[at + 3] !== 0 && height > LOWEST_LAND && height < HIGHEST_LAND ? height : null;
     },
   };
 }
@@ -292,7 +286,7 @@ export async function readTerrainHeight(options: Omit<TileReadOptions, 'bounds'>
     throw error;
   }
   // Checked pixel by pixel: a damaged one can carry so little weight that the mixed height looks right.
-  const height = interpolate(lattice.landHeightAt, ...worldPixel(lon, lat, lattice.zoom));
+  const height = interpolate(lattice.heightAt, ...worldPixel(lon, lat, lattice.zoom));
   return height === null ? null : { height, detailed: lattice.zoom > GLOBAL_ZOOM, attribution: MAPTERHORN_CREDIT };
 }
 
@@ -341,7 +335,7 @@ export async function prepareTerrainTileSnapshot(options: TerrainTileOptions): P
   const layer = snapshot.layers[0];
   layer.complete = complete;
   layer.coverage = { status: complete ? 'complete' : 'partial', requestedExtent: extent(), receivedExtent: complete ? extent() : null,
-    reasons: complete ? [] : ['Some terrain tiles are not published for this area.'] };
+    reasons: complete ? [] : ['Some terrain heights for this area are missing or damaged at the source.'] };
   layer.provenance = { ...layer.provenance,
     ...(complete ? { terrainReplacement: { compatibilityKey: `${target}/unknown/mapterhorn/${zoom}`, sourceId: id } } : {}),
     receivedTerrainCoverage: { frame: 'EPSG:4326', complete, patches: complete ? [{ bounds: [...bounds], sourceId: id }] : [] } };

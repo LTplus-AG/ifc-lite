@@ -36,7 +36,9 @@ const graticule  = domeGraticule();                          // rings + spokes +
 ```
 
 - `sunTimes` returns `sunrise` / `sunset` as `null` on days the sun never
-  rises or never sets, with `alwaysUp` / `alwaysDown` flags.
+  rises or never sets, with `alwaysUp` / `alwaysDown` flags. The UTC date names
+  the solar day: its noon is 12:00 local mean solar time on that date. At the start
+  and end of the midnight sun only one of the two can be `null`.
 - `dayPath` samples the UTC calendar day of `date` every `stepMinutes`
   (default 10); `analemmaPaths` walks the year every `dayStep` days
   (default 5). By default `dayPath` drops below-horizon samples and
@@ -50,9 +52,15 @@ const graticule  = domeGraticule();                          // rings + spokes +
 
 ## Accuracy
 
-Uses the NOAA Solar Calculation algorithm (a truncated Meeus/VSOP model),
-accurate to within ~0.01° of azimuth/altitude for 1900–2100 — well beyond what
-architectural shadow / right-to-light studies require.
+Uses the equations of the
+[NOAA solar calculation spreadsheets](https://gml.noaa.gov/grad/solcalc/calcdetails.html),
+based on Meeus. NOAA calls the approximations very good for the years 1800 to 2100
+and states an accuracy for sunrise and sunset: 1 minute up to 72° latitude, 10 minutes
+beyond. It states none for azimuth and altitude. Tests compare the results with
+values NOAA publishes.
+
+Altitude is geometric, without atmospheric refraction. Sunrise and sunset include
+it: they are the moments when the centre of the sun is 0.833° below the horizon.
 
 ## Conventions
 

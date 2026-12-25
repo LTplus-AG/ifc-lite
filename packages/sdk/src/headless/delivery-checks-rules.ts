@@ -8,10 +8,10 @@
  * pushed that file over 400 lines).
  */
 
-import { readFile } from 'node:fs/promises';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { parseRuleSetFile, runRuleSet, type EvaluatorModel } from '@ifc-lite/rules';
 import type { CheckStatus } from './delivery-checks.js';
+import { readTextFile, type ReadText } from './delivery-recipe.js';
 
 export interface RulesCheckResult {
   type: 'rules';
@@ -47,12 +47,12 @@ export interface RulesCheckResult {
  * review) — passed through as `filterIdentity` so a rule with `targets`
  * resolves against this model exactly as the viewer would.
  */
-export async function runRulesCheck(modelPath: string, store: IfcDataStore, rulesPath: string, sourceFingerprint: string): Promise<RulesCheckResult> {
+export async function runRulesCheck(modelPath: string, store: IfcDataStore, rulesPath: string, sourceFingerprint: string, readText: ReadText = readTextFile): Promise<RulesCheckResult> {
   const base = { type: 'rules' as const, model: modelPath, source: rulesPath };
 
   let rulesContent: string;
   try {
-    rulesContent = await readFile(rulesPath, 'utf-8');
+    rulesContent = await readText(rulesPath);
   } catch (err) {
     return { ...base, status: 'error', error: `could not be read: ${(err as Error).message}` };
   }

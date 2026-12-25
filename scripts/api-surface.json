@@ -7402,6 +7402,13 @@
     "isTypeLibraryGeometryClass: function",
     "selectModelMeshes: function"
   ],
+  "@ifc-lite/geometry/linear-map": [
+    "LinearMap: type",
+    "linearDeterminant: function",
+    "normalMap: function",
+    "reverseTriangles: function",
+    "transformNormals: function"
+  ],
   "@ifc-lite/geometry/remesh": [
     "RemeshClient: class",
     "RemeshClientOptions: interface",
@@ -8874,6 +8881,8 @@
     "OverlaySourceMismatchError: class",
     "PARAMETER_VALUES_SET: const",
     "PARSE_INVALID: const",
+    "PredefinedSetLookup: type",
+    "PredefinedSetRef: interface",
     "PreparedEntityOperations: interface",
     "PropertyExtractor: type",
     "PropertyMapping: interface",
@@ -10144,6 +10153,7 @@
     "PathIndex: class (type-only)",
     "PointCloudExtraction: interface",
     "PreScannedEntityIndex: interface",
+    "PredefinedPropertySetRef: interface",
     "PredefinedPropertyValue: interface",
     "ProjectUnits: class",
     "ProjectedCRS: interface",
@@ -10292,6 +10302,7 @@
     "extractMaterials: function",
     "extractMaterialsOnDemand: function",
     "extractPredefinedPropertySetNames: function",
+    "extractPredefinedPropertySetRefs: function",
     "extractProjectUnits: function",
     "extractPropertiesOnDemand: function",
     "extractPsetMemberRows: function",
@@ -10344,6 +10355,7 @@
     "isQueryableObjectType: function",
     "isSourceBytes: function",
     "isUnrepresentableNumericValue: function",
+    "mapAxisPair: function",
     "materialAssignmentsAvailable: function",
     "measureUnit: function",
     "measureUnitTypes: function",

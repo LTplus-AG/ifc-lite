@@ -15,11 +15,12 @@ import type { GeometryResult } from '@ifc-lite/geometry';
 import type { FederatedModel } from '@/store/types';
 import type { GeorefMutationData } from '@/store/slices/mutationSlice';
 import type { ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
+import { scheduleRefusal } from '@/sdk/adapters/schedule-refusal';
 import { pendingGeoreferencing } from '@/lib/geo/georef-in-file';
 import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
 import { sanitizeFilename, stripExtension } from './download.js';
 import { mapStepSchema, uniqueArtifactBase } from './artifact-naming.js';
-import { collectChangedModels, LEGACY_MODEL_ID, type ChangedModelEntry, type ChangedModelsResult, type ChangesExportState } from './model-changes.js';
+import { collectChangedModels, LEGACY_MODEL_ID, scheduleChangeCount, type ChangedModelEntry, type ChangedModelsResult, type ChangesExportState } from './model-changes.js';
 
 export interface ExportableModel extends ChangedModelEntry {
   /** The note on georeferencing edits that the model's file does not hold, or not all of (#14804). */
@@ -61,6 +62,8 @@ export interface ChangesExportArtifact {
   mime: string;
   /** Edits the format could not represent and left out, e.g. an empty pset in IFCX (#5201). */
   skippedCount?: number; elementNotes?: readonly string[]; warnings?: readonly string[]; // elementNotes: see `ifcxElementNotes` (#14869); warnings: what the exporter could not write, e.g. a value's unit (#14672)
+  /** Whether the exporter actually spliced a schedule into this file. */
+  scheduleWritten?: boolean;
 }
 
 /** STEP export request handed to the injected `exportStep` dep. */
@@ -128,6 +131,8 @@ export interface BuildArtifactsResult {
   scheduleTargetModelId: string | null;
   /** True if the pending schedule was actually spliced into a produced STEP file. */
   scheduleSpliced: boolean;
+  /** Why the pending schedule was left out, for a reader; null when it was not. */
+  scheduleRefused: string | null;
 }
 
 /**
@@ -153,6 +158,7 @@ export async function buildChangedArtifacts(
   const skipped: SkippedModel[] = [];
   const usedNames = new Set<string>();
   let scheduleSpliced = false;
+  let scheduleRefused: string | null = null;
 
   for (const entry of changed) {
     if (exportableChangeCount(entry) === 0) {
@@ -169,6 +175,7 @@ export async function buildChangedArtifacts(
       ? { ...realScheduleState, scheduleSourceModelId: entry.id }
       : null;
 
+    let changeCount = exportableChangeCount(entry);
     try {
       let artifact: ChangesExportArtifact;
 
@@ -194,13 +201,24 @@ export async function buildChangedArtifacts(
           skipped.push({ name: entry.name, reason });
           continue;
         }
+        const schema = mapStepSchema(entry.schemaVersion);
+        const refusal = scheduleArg && scheduleRefusal(schema, dataStore, scheduleArg.scheduleIsEdited, view);
+        if (refusal) {
+          scheduleRefused = translate(refusal);
+          changeCount -= scheduleChangeCount(state);
+          if (changeCount === 0) { // the file would be the source file again
+            const reasons = [...(entry.georefLeftOut ? [translate(entry.georefLeftOut)] : []), scheduleRefused];
+            skipped.push({ name: entry.name, reason: reasons.join(' '), deliberate: true });
+            continue;
+          }
+        }
         artifact = await deps.exportStep(entry.id, dataStore, view, {
-          schema: mapStepSchema(entry.schemaVersion),
+          schema,
           georefMutations: state.georefMutations.get(entry.id),
           scheduleState: scheduleArg,
-          description: `Exported from IFClite with ${entry.changeCount} modifications`,
+          description: `Exported from IFClite with ${changeCount} modifications`,
         });
-        if (scheduleArg) scheduleSpliced = true;
+        if (artifact.scheduleWritten) scheduleSpliced = true;
       }
 
       const base = uniqueArtifactBase(
@@ -214,14 +232,16 @@ export async function buildChangedArtifacts(
         mime: artifact.mime,
         content: artifact.content,
         modelId: entry.id,
-        changeCount: exportableChangeCount(entry),
+        changeCount,
         skippedCount: artifact.skippedCount ?? 0, elementNotes: artifact.elementNotes ?? [], warnings: artifact.warnings ?? [],
         georefLeftOut: entry.georefLeftOut,
       });
     } catch (err) {
-      skipped.push({ name: entry.name, reason: err instanceof Error ? err.message : translate('bulkPropertyEditor.unknownError') });
+      const reason = err instanceof Error ? err.message : translate('bulkPropertyEditor.unknownError');
+      // Another fault of the same model must not hide its refused schedule.
+      skipped.push({ name: entry.name, reason: entry.id === scheduleTargetModelId && scheduleRefused ? `${reason} ${scheduleRefused}` : reason });
     }
   }
 
-  return { files, skipped, scheduleTargetModelId, scheduleSpliced };
+  return { files, skipped, scheduleTargetModelId, scheduleSpliced, scheduleRefused };
 }

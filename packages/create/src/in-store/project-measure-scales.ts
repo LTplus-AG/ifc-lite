@@ -9,7 +9,9 @@ export interface ProjectMeasureScales {
   readonly volumeUnitScale: number;
   readonly planeAngleUnitScale: number;
 }
-const cache = new WeakMap<IfcDataStore, ProjectMeasureScales>();
+const UNIT_TYPE = { IfcAreaMeasure: 'AREAUNIT', IfcVolumeMeasure: 'VOLUMEUNIT', IfcPlaneAngleMeasure: 'PLANEANGLEUNIT' } as const;
+type Measure = keyof typeof UNIT_TYPE;
+const unitsInFile = new WeakMap<IfcDataStore, ProjectUnits | 'none'>();
 
 /**
  * The units a shared model was given, `undefined` for a model that reads them from its own records.
@@ -39,21 +41,30 @@ export function writableLengthUnitScale(store: IfcDataStore, context: string): n
   return safeLengthUnitScale(store.source, store.entityIndex, context) ?? 1;
 }
 
-/** SI per project unit; missing assignments use the parser's canonical SI defaults. */
+/**
+ * SI per project unit, or null for a declared unit that cannot be read; missing assignments use the parser's canonical SI defaults.
+ * Throws for a shared model whose units are not known at all.
+ */
+export function readableMeasureScale(store: IfcDataStore, type: Measure): number | null {
+  const stated = store.entityIndex && knownDeclaredUnits(store);
+  let scale: number | undefined;
+  if (stated) {
+    // `unitForMeasure` answers null both for a kind the file does not declare, which is SI, and for one it cannot read.
+    scale = stated.isUnreadable(UNIT_TYPE[type]) ? undefined : stated.unitForMeasure(type)?.siScale ?? 1;
+  } else {
+    let units = unitsInFile.get(store);
+    if (!units) unitsInFile.set(store, units = store.source?.length && store.entityIndex ? extractProjectUnits(store.source, store.entityIndex) : 'none');
+    scale = units === 'none' ? 1 : units.unitForMeasure(type)?.siScale;
+  }
+  return scale !== undefined && Number.isFinite(scale) && scale > 0 ? scale : null;
+}
+
+/** The same scales for writers that must refuse a unit that cannot be read. */
 export function projectMeasureScales(store: IfcDataStore): ProjectMeasureScales {
-  const existing = cache.get(store);
-  if (existing) return existing;
-  const stated = knownDeclaredUnits(store);
-  const units = stated ?? (store.source?.length ? extractProjectUnits(store.source, store.entityIndex) : null);
-  const scale = (type: string, unitType: string): number => {
-    const resolved = units?.unitForMeasure(type);
-    // A kind the file declares in a way that cannot be read is not SI by default.
-    if (units && !resolved && (!stated || stated.isUnreadable(unitType))) throw new Error(`Cannot resolve the project's ${type} unit`);
-    const value = resolved?.siScale ?? 1;
-    if (!Number.isFinite(value) || value <= 0) throw new Error(`Invalid project ${type} unit scale`);
+  const scale = (type: Measure): number => {
+    const value = readableMeasureScale(store, type);
+    if (value === null) throw new Error(`Cannot resolve the project's ${type} unit`);
     return value;
   };
-  const result = { areaUnitScale: scale('IfcAreaMeasure', 'AREAUNIT'), volumeUnitScale: scale('IfcVolumeMeasure', 'VOLUMEUNIT'), planeAngleUnitScale: scale('IfcPlaneAngleMeasure', 'PLANEANGLEUNIT') };
-  cache.set(store, result);
-  return result;
+  return { areaUnitScale: scale('IfcAreaMeasure'), volumeUnitScale: scale('IfcVolumeMeasure'), planeAngleUnitScale: scale('IfcPlaneAngleMeasure') };
 }

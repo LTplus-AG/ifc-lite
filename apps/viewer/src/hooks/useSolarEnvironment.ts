@@ -17,7 +17,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import { mapAxisPair, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { placementFor } from '@/lib/model-placement/state';
 import { useAnalysisHost, publishSite } from '@/lib/solar-analysis/host';
@@ -149,8 +149,7 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
     }
     // ENU-to-viewer inverts grid alignment. Subtract placement here so the
     // resulting directions turn with the model. Local sites already include it.
-    const axes = [projected ? effectiveConversion?.xAxisAbscissa ?? 1 : 1,
-      projected ? effectiveConversion?.xAxisOrdinate ?? 0 : 0,
+    const axes = [...(projected ? mapAxisPair(effectiveConversion?.xAxisAbscissa, effectiveConversion?.xAxisOrdinate) : [1, 0] as const),
       projected ? projected.gamma - rotation : (site?.north ?? 0) * Math.PI / 180] as const;
     if (requested) {
       publishSite(origin ? {

@@ -16,12 +16,13 @@ import type { BlobStore, DeclaredQuantity, LocalPlacement, ModelSlotRef, Propert
 import { roomSlotPath } from './model-slot-ref';
 import { notesByEntity } from './room-quantity-types';
 import type { RoomSymbolicSource } from './room-symbolic-source';
+import { collabNotice, roomNoticeError } from './collab-notices';
 
 const CONTENT_HASH = /^[0-9a-f]{32}$/;
 const MAX_PORTABLE_STEP_SOURCE_BYTES = 96 * 1024 * 1024;
 
 async function fetchSource(store: BlobStore, hash: string): Promise<Uint8Array> {
-  if (!CONTENT_HASH.test(hash)) throw new Error('Room model has an invalid portable IFC source reference.');
+  if (!CONTENT_HASH.test(hash)) throw roomNoticeError(collabNotice.roomSourceInvalid());
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
     let bytes: Uint8Array | null = null;
@@ -32,22 +33,23 @@ async function fetchSource(store: BlobStore, hash: string): Promise<Uint8Array> 
     }
     if (bytes) {
       if (bytes.byteLength > MAX_PORTABLE_STEP_SOURCE_BYTES) {
-        throw new Error('The room\'s portable IFC source exceeds the 96 MiB safety limit.');
+        throw roomNoticeError(collabNotice.roomSourceTooLarge());
       }
       if (!store.hashBytes) {
-        throw new Error('The room blob store cannot verify portable IFC content identity.');
+        throw roomNoticeError(collabNotice.roomSourceUnverified());
       }
       if (store.hashBytes(bytes) !== hash) {
-        throw new Error('The room\'s portable IFC source failed its content identity check.');
+        throw roomNoticeError(collabNotice.roomSourceMismatch());
       }
       return bytes;
     }
     if (attempt < 2) await new Promise(resolve => setTimeout(resolve, attempt === 0 ? 150 : 600));
   }
-  const detail = lastError instanceof Error ? ` Last error: ${lastError.message}` : '';
-  throw new Error(`The room's portable IFC source is unavailable after 3 attempts. Reconnect to retry.${detail}`, {
-    cause: lastError,
-  });
+  const detail = lastError instanceof Error ? lastError.message : '';
+  throw roomNoticeError(
+    detail ? collabNotice.roomSourceUnavailableWithError(detail) : collabNotice.roomSourceUnavailable(),
+    { cause: lastError },
+  );
 }
 
 export type ParsedRoomStepSource = Omit<RoomSymbolicSource, 'ownerIds' | 'current' | 'quantityNotes' | keyof RoomNow>;
@@ -76,10 +78,10 @@ export async function loadRoomStepSource(
     const archive = await unwrapIfcZipWithResources(archiveBuffer, MAX_PORTABLE_STEP_SOURCE_BYTES);
     bytes = new Uint8Array(archive.model);
     if (bytes.byteLength > MAX_PORTABLE_STEP_SOURCE_BYTES) {
-      throw new Error('The room\'s extracted portable IFC source exceeds the 96 MiB safety limit.');
+      throw roomNoticeError(collabNotice.roomExtractedTooLarge());
     }
     if (archive.resourcesIncomplete) {
-      throw new Error('The room IFCZIP sidecar exceeds the texture extraction safety limits.');
+      throw roomNoticeError(collabNotice.roomSidecarTooLarge());
     }
     resources = {
       modelPath: archive.modelPath,

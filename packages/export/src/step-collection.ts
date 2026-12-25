@@ -29,6 +29,7 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
+import { liveSetReader } from './undone-set-changes.js';
 import { collectReferencedEntityIds, getVisibleEntityIds, hostedFeatureExcludedWarnings } from './reference-collector.js';
 import { collectStyleEntities } from './style-closure.js';
 import { collectGeoreferencingEntities } from './georef-closure.js';
@@ -137,6 +138,10 @@ export function collectModifications(
     const renamedOwners = new Set<number>();
     const entityPropMutations = new Map<number, Set<string>>();
     const entityQuantMutations = new Map<number, Set<string>>();
+    const effectiveChanges = mutationView.getEffectiveChanges?.() ?? [];
+    const changedSets = new Set(effectiveChanges.filter(change => change.setName !== undefined && change.setGlobalId === undefined)
+      .map(change => setKey(change.kind === 'quantity' || change.kind.startsWith('qset-'), change.entityId, change.setName!)));
+    const isLiveSet = liveSetReader(ctx.dataStore, mutationView, mutations);
     for (const mutation of mutations) {
       // Handled above, off the overlay. Skipped explicitly because an
       // UPDATE_ATTRIBUTE record can also carry a `psetName` (georef fields
@@ -146,10 +151,13 @@ export function collectModifications(
 
       if (!mutation.psetName || mutation.setGlobalId !== undefined
         || mutation.type === 'DETACH_PROPERTY_SET' || mutation.type === 'DETACH_QUANTITY_SET') continue;
-      if (mutation.propertyRename || mutation.renameRemoval) renamedOwners.add(mutation.entityId);
-
       const isQuantity = mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY'
         || mutation.type === 'DELETE_QUANTITY' || mutation.type === 'DELETE_QUANTITY_SET';
+      // The journal keeps an undone edit. Its set stays as the file has it, unless the overlay still changes it (#15105).
+      if (mutation.undone && !changedSets.has(setKey(isQuantity, mutation.entityId, mutation.psetName))
+        && !isLiveSet(isQuantity, mutation.entityId, mutation.psetName)) continue;
+      if (mutation.propertyRename || mutation.renameRemoval) renamedOwners.add(mutation.entityId);
+
       const targetMap = isQuantity ? entityQuantMutations : entityPropMutations;
 
       if (!targetMap.has(mutation.entityId)) {
@@ -158,7 +166,7 @@ export function collectModifications(
       targetMap.get(mutation.entityId)!.add(mutation.psetName);
     }
     const detachedSets: EffectiveChange[] = [];
-    collectEffectiveSetChanges(mutationView, entityPropMutations, renamedOwners, detachedSets);
+    collectEffectiveSetChanges(mutationView, effectiveChanges, entityPropMutations, renamedOwners, detachedSets);
     if (options.includeQuantities !== false) nominateViewBaseQuantitySets(mutationView, entityQuantMutations);
 
     // Build a reverse index of IfcRelDefinesByProperties → (relId, psetId)
@@ -238,6 +246,8 @@ export function collectModifications(
   }
 }
 
+const setKey = (isQuantity: boolean, entityId: number, name: string): string => `${isQuantity ? 'q' : 'p'}:${entityId}:${name}`;
+
 function addSetTarget(map: Map<number, Set<string>>, entityId: number, setName: string): void {
   if (!setName) return;
   let sets = map.get(entityId);
@@ -248,11 +258,11 @@ function addSetTarget(map: Map<number, Set<string>>, entityId: number, setName: 
 /** Enumerate effective detachments and property/set renames when a restored overlay has no journal. */
 function collectEffectiveSetChanges(
   mutationView: MutablePropertyView,
+  effectiveChanges: readonly EffectiveChange[],
   entityPropMutations: Map<number, Set<string>>,
   renamedOwners: Set<number>,
   detachedSets: EffectiveChange[],
 ): void {
-  if (typeof mutationView.getEffectiveChanges !== 'function') return;
   const recordRenameRow = (
     entityId: number,
     setName: string,
@@ -264,7 +274,7 @@ function collectEffectiveSetChanges(
     if (mut.renamedFrom?.psetName) addSetTarget(entityPropMutations, entityId, mut.renamedFrom.psetName);
   };
   let setsByEntity: Map<number, ReturnType<MutablePropertyView['getForEntity']>> | undefined;
-  for (const change of mutationView.getEffectiveChanges()) {
+  for (const change of effectiveChanges) {
     if (change.setName === undefined) continue;
     if (change.setGlobalId !== undefined) {
       detachedSets.push(change);

@@ -311,5 +311,6 @@ describe('the file a joiner exports', () => {
     assert.equal(run.isError, false, run.text);
     const { diagnostics_json } = (run.structured as { result: { diagnostics_json: string } }).result;
     assert.deepEqual(JSON.parse(diagnostics_json).omitted_quantities, [`1 quantity value(s) of the shared model not written: #10 Qto_Custom.Duration ${UNKNOWN}`]);
+    assert.equal(JSON.parse(diagnostics_json).schedule_refused, null, 'stated beside them, here with no schedule');
   });
 });

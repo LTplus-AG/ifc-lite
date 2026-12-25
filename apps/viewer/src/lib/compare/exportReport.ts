@@ -11,7 +11,7 @@
  * serializes it to JSON or CSV for reporting and the Practitioner training.
  *
  * Geometry classification (moved / reshaped) reuses the same AABB-centre logic
- * as the detail panel (`summarizeGeometryChange`), but every element's bounds
+ * as the detail panel (`summarizeElementChange`), but every element's bounds
  * are pre-indexed in a single pass per model so a large report stays O(meshes),
  * not O(elements × meshes).
  */
@@ -36,7 +36,7 @@ import {
   fromEntityAabb,
   meshBoundsIndex,
   placementMoveSummary,
-  summarizeGeometryChange,
+  summarizeElementChange,
   type WorldAabb,
 } from './geometrySummary.js';
 import { totalYupOffset } from '../geo/coordinate-frame.js';
@@ -143,10 +143,8 @@ function classifyModified(
     const bb = entry.head ? headBounds.get(entry.head.ref.globalId) ?? null : null;
     // A pair that is geometry-less on BOTH sides (the summary checks
     // `ref.meshed`; missing boxes alone also describe a GPU-instanced entity)
-    // is described by its composed world placement (buildFingerprints.ts) —
-    // `summarizeGeometryChange(null, null)` answers "Reshaped", which is false
-    // for a product with no shape, and it leaves `MovedDistance_m` empty on
-    // the one row that column was made for. Same helper as the detail panel
+    // is described by its composed world placement (buildFingerprints.ts):
+    // there are no boxes to compare. Same helper as the detail panel
     // (`describeChange.ts`), so the CSV and the panel cannot disagree.
     const bothMeshless =
       !ba && !bb && entry.base?.ref.meshed === false && entry.head?.ref.meshed === false;
@@ -154,7 +152,7 @@ function classifyModified(
       ? (entry.base && entry.head
           ? placementMoveSummary(baseModel, entry.base.ref, headModel, entry.head.ref)
           : null)
-      : summarizeGeometryChange(ba, bb);
+      : (entry.base && entry.head ? summarizeElementChange(ba, entry.base.ref, bb, entry.head.ref) : null);
     if (geom) {
       movedDistance = geom.movedDistance;
       if (geom.movedDistance > 0) parts.push('Moved');

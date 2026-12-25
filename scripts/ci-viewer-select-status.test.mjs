@@ -238,6 +238,28 @@ test('PR #11355: cancelling or rerunning a recorded no-op edit preserves the ear
   });
 });
 
+test('#15021: a run cancelled before it started a job leaves an earlier success, and only that', async () => {
+  const older = { ...CANCELLED_RUN, id: 41, conclusion: 'success', run_started_at: '2026-11-26T04:59:00Z' };
+  const failure = { state: 'failure', url: `${CANCELLED_RUN_URL}?attempt=1` };
+  const started = [{ name: 'Detect changes', conclusion: 'cancelled', steps: [] }];
+  for (const { name, state, jobs, expected } of [
+    { name: 'waiting behind a green run', state: 'success', jobs: [], expected: [] },
+    { name: 'cancelled after its first job began', state: 'success', jobs: started, expected: [failure] },
+    { name: 'nothing decided yet', state: 'pending', jobs: [], expected: [failure] },
+    { name: 'no status at all', state: null, jobs: [], expected: [failure] },
+  ]) {
+    await withApi(201, async (api, posts) => {
+      assert.equal(await main(['--cancelled'], env(api, CANCELLED_ENV)), 0);
+      assert.deepEqual(posts.map(({ body }) => ({ state: body.state, url: body.target_url })), expected, name);
+    }, {
+      [CANCELLED_RUN_PATH]: CANCELLED_RUN,
+      [`${CANCELLED_RUN_PATH}/attempts/1/jobs?per_page=100`]: { total_count: jobs.length, jobs },
+      [STATUS_PATH]: { statuses: state ? [{ context: STATUS_CONTEXT, state, target_url: `https://github.com/${REPO}/actions/runs/41?attempt=1` }] : [] },
+      [RUNS_PATH]: { workflow_runs: [CANCELLED_RUN, older] },
+    });
+  }
+});
+
 test('PR #11355: a rerun can be the newest attempt even with an older run ID', async () => {
   const newerRun = { ...CANCELLED_RUN, id: 43, run_started_at: '2026-11-26T05:01:00Z' };
   const newestAttempt = { ...CANCELLED_RUN, run_attempt: 2, run_started_at: '2026-11-26T05:02:00Z' };

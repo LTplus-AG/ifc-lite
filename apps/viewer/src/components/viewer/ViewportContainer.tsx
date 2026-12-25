@@ -85,7 +85,7 @@ function ViewportContainerLive() {
   // Scan-to-BIM detections under review (#6894): a lazy host, mounted only while a run exists.
   const scanRunActive = useViewerStore((s) => s.scanDetectionRun !== null);
 
-  const { loadFile, loading, clearAllModels, loadFilesSequentially, addModel } = useIfc();
+  const { loadFile, loading, loadFilesSequentially, loadFederatedIfcx, addModel } = useIfc();
   const releaseGeometryMemory = useViewerStore((s) => s.releaseGeometryMemory);
   const typeVisibility = useViewerStore((s) => s.typeVisibility);
   const structuralViewMode = useViewerStore((s) => s.structuralViewMode);
@@ -168,7 +168,7 @@ function ViewportContainerLive() {
     handleStartBlank,
     handleGeometrySettingsReload,
   } = useViewportFileIngestion(
-    { loadFile, clearAllModels, loadFilesSequentially, addModel },
+    { loadFile, loadFilesSequentially, loadFederatedIfcx, addModel },
     webGpuGuard,
   );
   // Check if any models are loaded (even if hidden) - used to show empty 3D vs starting UI

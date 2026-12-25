@@ -24,10 +24,15 @@
  * encode the federation-global expressId, so two copies of one file carry
  * two blob sets.
  *
- * Known limit: an IFCX seed re-homes `children` / `inherits` references
- * under the slot but not path-valued ATTRIBUTES of a custom schema — the
- * runtime cannot tell those from strings, so they keep the file's
- * unqualified path (see `qualifyNode` in `snapshot/slot-ifcx.ts`).
+ * Known limit: an IFCX seed re-homes `children` / `inherits` references and
+ * the attributes our readers follow under the slot, but not path-valued
+ * ATTRIBUTES of a custom schema — the runtime cannot tell those from strings,
+ * so they keep the file's unqualified path (see `qualifyNode` in
+ * `snapshot/slot-ifcx.ts`).
+ *
+ * How the paths of an IFCX file are spelled in its slot is written into the
+ * slot once, by whoever creates it (`paths`, #14966). Nobody works it out from
+ * the paths a room holds: `/m0/wall` can be `wall` or `/wall`.
  *
  * Rooms seeded before slots existed have an empty `models` map and
  * unqualified paths. They are read as ONE implicit slot whose path prefix is
@@ -39,12 +44,15 @@
 
 import type * as Y from 'yjs';
 import { modelsMap, metaMap } from './schema.js';
+import { readSlotUnits, type SlotUnits } from './slot-units.js';
 
-/** The two things a path needs to know about a slot. */
+/** What a path needs to know about a slot. */
 export interface ModelSlotRef {
   slotId: string;
   /** `/<slotId>` for a real slot; `''` for the implicit legacy slot. */
   pathPrefix: string;
+  /** How the slot spells the paths of its file, see {@link ModelSlotRecord.paths}. */
+  paths?: 'verbatim';
 }
 
 /** What the owner records about a shared model, stored under `models/<slotId>`. */
@@ -67,8 +75,17 @@ export interface ModelSlotRecord {
   stepSourceBlobHash?: string;
   /** Encoding of `stepSourceBlobHash`; absent records are plain STEP. */
   stepSourceFormat?: 'step' | 'ifczip';
+  /**
+   * How the slot spells the paths of its file (#14966). `'verbatim'`: every
+   * path as it is after `/<slotId>/`, so `wall` is `/m0/wall` and `/wall` is
+   * `/m0//wall`. Absent in a slot created before: both are `/m0/wall`, and the
+   * path of the file cannot be told from it.
+   */
+  paths?: 'verbatim';
   /** Optional immutable spatial metadata; interpreted by the model consumer. */
   spatialContext?: Record<string, unknown>;
+  /** The file's units. Empty: it has none that are clear. Absent: shared by a version that did not say. */
+  units?: SlotUnits;
 }
 
 export interface ModelSlot extends ModelSlotRef, ModelSlotRecord {
@@ -109,14 +126,15 @@ export function slotPath(slot: ModelSlotRef, guid: string): string {
 }
 
 /**
- * Qualify a file-defined IFCX path with the slot. IFCX paths may or may not
- * carry a leading slash; the result always has the form `<prefix>/<rest>` so
- * `pathInSlot` recognises it, and the original spelling is kept verbatim
- * after the prefix (a legacy slot returns the path unchanged).
+ * Qualify a file-defined IFCX path with the slot, spelled the way the slot
+ * says (`ModelSlotRecord.paths`). Pass the slot as the room has it
+ * (`getModelSlot`): a bare `modelSlotRef` spells like a slot without that
+ * entry. The result always has the form `<prefix>/<rest>` so `pathInSlot`
+ * recognises it (a legacy slot returns the path unchanged).
  */
 export function prefixPathForSlot(slot: ModelSlotRef, path: string): string {
   if (slot.pathPrefix === '') return path;
-  return path.startsWith('/') ? `${slot.pathPrefix}${path}` : `${slot.pathPrefix}/${path}`;
+  return path.startsWith('/') && slot.paths !== 'verbatim' ? `${slot.pathPrefix}${path}` : `${slot.pathPrefix}/${path}`;
 }
 
 /** Whether an entity path belongs to `slot` (every path belongs to the legacy slot). */
@@ -143,7 +161,9 @@ export function createModelSlot(doc: Y.Doc, slotId: string, record: ModelSlotRec
   if (record.sourceFingerprint !== undefined) stored.sourceFingerprint = record.sourceFingerprint;
   if (record.stepSourceBlobHash !== undefined) stored.stepSourceBlobHash = record.stepSourceBlobHash;
   if (record.stepSourceFormat !== undefined) stored.stepSourceFormat = record.stepSourceFormat;
+  if (record.paths !== undefined) stored.paths = record.paths;
   if (record.spatialContext !== undefined) stored.spatialContext = record.spatialContext;
+  if (record.units !== undefined) stored.units = record.units;
   models.set(slotId, stored);
   return { ...ref, ...stored, legacy: false };
 }
@@ -171,7 +191,10 @@ export function listModelSlots(doc: Y.Doc): ModelSlot[] {
   if (out.length === 0) {
     const header = metaMap(doc).get('stepHeader') as { fileName?: unknown } | undefined;
     const fileName = typeof header?.fileName === 'string' && header.fileName ? header.fileName : undefined;
-    return [legacyModelSlot(fileName)];
+    const slot = legacyModelSlot(fileName);
+    // Only the IFCX seed records the file's own header.
+    if (!header && metaMap(doc).get('header')) slot.schemaVersion = 'IFC5';
+    return [slot];
   }
   out.sort((a, b) => a.order - b.order || (a.slotId < b.slotId ? -1 : 1));
   return out;
@@ -191,8 +214,11 @@ function readRecord(raw: unknown): ModelSlotRecord | null {
   if (r.stepSourceFormat === 'step' || r.stepSourceFormat === 'ifczip') {
     record.stepSourceFormat = r.stepSourceFormat;
   }
+  if (r.paths === 'verbatim') record.paths = r.paths;
   if (r.spatialContext && typeof r.spatialContext === 'object' && !Array.isArray(r.spatialContext)) {
     record.spatialContext = r.spatialContext as Record<string, unknown>;
   }
+  const units = readSlotUnits(r.units);
+  if (units) record.units = units;
   return record;
 }

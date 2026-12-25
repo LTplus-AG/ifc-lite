@@ -14,6 +14,7 @@ export { ParquetExporter, type ParquetExportOptions } from './parquet-exporter.j
 // JSONLDExporter removed — JSON-LD is now produced in Rust (ifc-lite-export).
 // Use GeometryProcessor.exportJsonld(bytes, …).
 export { StepExporter, exportToStep, type StepExportOptions, type StepExportResult, type StepExportProgress } from './step-exporter.js';
+export type { ChangedValue } from './changed-integer-values.js';
 export { isGeorefRefusal } from './step-coordinate-options.js';
 export { mergeWarningLabel } from './merged-bake.js';
 export { isExpressibleMapUnit } from './step-map-unit.js';
@@ -58,6 +59,9 @@ export {
   type EntityConversionKind,
 } from './schema-conversion-loss-report.js';
 export { Ifc5Exporter, type Ifc5ExportOptions, type Ifc5ExportResult } from './ifc5-exporter.js';
+export type { Ifc5ElementRef, Ifc5LeftOutElement } from './ifc5-left-out.js';
+export type { Ifc5LeftOutQuantity } from './ifc5-quantities.js';
+export { resolveIfc5Georeference, type Ifc5Georeference, type Ifc5GeoreferenceInput, type Ifc5GeoreferenceLeftOut } from './ifc5-georeference.js';
 export {
   exportIfcxToStep,
   type IfcxToStepOptions,
@@ -101,6 +105,20 @@ export { columnsToParquet, isParquet } from './columns-to-parquet.js';
 // directly. Callers need the two functions and the options type.
 export { escapeCsvCell, guardSpreadsheetFormula, type CsvCellOptions } from './csv-cell.js';
 export { sanitizeSheetName, clampXlsxCellText } from './xlsx-limits.js';
+export { escapeXlsxCellText } from './xlsx-text-escape.js';
+export {
+  readXlsxWorkbook,
+  XlsxReadError,
+  MAX_XLSX_ROWS,
+  MAX_XLSX_COLS,
+  MAX_XLSX_CELLS,
+  MAX_XLSX_EMPTY_CELLS,
+  MAX_XLSX_TEXT_CHARS,
+  type XlsxLimitKind,
+  type XlsxSheetDescriptor,
+  type XlsxWorkbookSheet,
+} from './xlsx-reader.js';
+export { deduplicateXlsxHeaders, selectXlsxHeaderRow } from './xlsx-header.js';
 // THE CSV table writer: header + rows of row objects through the escaper above.
 export { tableToCsv, csvCellOf, type TableToCsvOptions, type TableColumn } from './csv-table.js';
 

@@ -14,11 +14,13 @@ import { registryEn } from '@/i18n/catalogues/registry.en';
 import { useViewerStore } from '@/store';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
 import { sanitizeModelFilename } from '@/lib/export/download';
+import { editedSince, unexportedEdits } from '@/lib/export/unexported-edits';
 import { RegistryError } from '@/lib/registry/protocol';
 import { parseRegistryAddress } from '@/lib/registry/connection';
 import { clearRegistrySession, registryTransport, updateRegistryWorkspace as update, useRegistryWorkspace } from '@/lib/registry/workspace';
 import { RegistryArtifacts, type RegistryRelease } from '@/lib/registry/artifacts';
 import { exportRegistryModel } from '@/lib/registry/export-model';
+import { toastExportWarnings } from '@/components/viewer/export-step-result';
 import { RegistryShares } from './RegistryShares';
 import { RegistryPublication, RegistryReleaseDetails } from './RegistryReleaseDetails';
 
@@ -84,19 +86,26 @@ export function RegistrySource({ expanded, navigationDisabled, onToggle, onBusyC
     if (requested && !available.some(item => item.tag === requested)) setError(t('registry.releaseMissing'));
   };
   const pull = async (reference: string, signal: AbortSignal) => {
-    const before = useViewerStore.getState();
-    if (before.models.size && !await confirmDialog({
+    const before = useViewerStore.getState().models, agreed = unexportedEdits();
+    let replaced = false;
+    // Also in an empty viewer: a schedule, or edits that wait for Retry, can have outlived their model (#14927).
+    const checkAnswer = () => {
+      if ((!replaced && useViewerStore.getState().models !== before) || editedSince(agreed)) throw new RegistryError(t('registry.sessionChanged'));
+    };
+    if ((before.size > 0 || agreed.count > 0) && !await confirmDialog({
       description: t('registry.replaceWarning'), confirmLabel: t('registry.replaceSession'), destructive: true,
     })) return;
     signal.throwIfAborted();
     const received = await artifacts.pull(repository, reference, signal);
     signal.throwIfAborted();
-    const current = useViewerStore.getState();
-    if (current.models !== before.models || current.mutationVersion !== before.mutationVersion) {
-      throw new RegistryError(t('registry.sessionChanged'));
-    }
+    checkAnswer();
     const modelId = crypto.randomUUID();
-    await loadFile(new File([received.bytes], sanitizeModelFilename(received.filename), { type: 'application/x-step' }), { kind: 'primary', modelId });
+    await loadFile(new File([received.bytes], sanitizeModelFilename(received.filename), { type: 'application/x-step' }), { kind: 'primary', modelId }, {
+      beforePrimaryReset: checkAnswer,
+      onPrimaryReset: () => { replaced = true; },
+      // The models that were open can be back and edited again, so Retry starts with the question.
+      retryOperation: () => { void run(again => pull(reference, again)); },
+    });
     signal.throwIfAborted();
     const state = useViewerStore.getState();
     const loaded = state.models.get(modelId);
@@ -206,6 +215,7 @@ export function RegistrySource({ expanded, navigationDisabled, onToggle, onBusyC
               const info: RegistryRelease = { tag: version, digest, title: source.filename.replace(/\.ifc$/i, '') };
               update({ fingerprint: digest, published: digest, release: version, releases: [info, ...releases.filter(item => item.tag !== version)], tags: [...new Set([...releases.map(item => item.tag), version])] });
               setMessage(t('registry.published', { version }));
+              toastExportWarnings(source.warnings, t);
             })}>{t('registry.publish')}</Button>
             {published && <Button variant="outline" disabled={busy} onClick={() => void run(signal => pull(published, signal))}>{t('registry.reopen')}</Button>}
           </div>

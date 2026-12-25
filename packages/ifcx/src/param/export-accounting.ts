@@ -6,6 +6,7 @@
 
 import { ATTR, IFCLITE_ATTR, type ComposedNode, type IfcxFile } from '../types.js';
 import { ownKeys } from './carrier.js';
+import { leftOutOf } from '../child-names.js';
 import { PARAM_BAKED, PARAM_DERIVED, paramRecord } from './inputs-hash.js';
 
 export const IFC_ATTRIBUTES = 'ifcxparam::ifc';
@@ -73,12 +74,33 @@ export function unwrittenContent(
   return content.sort();
 }
 
+/** What a message calls a layer: its place, the weakest first, and its id. */
+function layerName({ header }: IfcxFile, i: number): string {
+  const id = paramRecord(header)?.id;
+  return `layer ${i + 1}${typeof id === 'string' && id ? ` (${id})` : ''}`;
+}
+
+/** The layers that hold each node, for a message on one of them. Empty for a single layer, which needs no name. */
+export function layersOfNodes(layers: readonly IfcxFile[]): ReadonlyMap<string, readonly string[]> {
+  const holders = new Map<string, string[]>();
+  if (layers.length < 2) return holders;
+  layers.forEach((layer, i) => {
+    const name = layerName(layer, i);
+    for (const path of new Set(layer.data.map(node => node.path))) {
+      const names = holders.get(path);
+      if (names) names.push(name);
+      else holders.set(path, [name]);
+    }
+  });
+  return holders;
+}
+
 /** Nodes named by a path of child names, such as `wall/Window`, which several layers are composed without. */
 export function ignoredNodes(layers: readonly IfcxFile[], composed: ReadonlyMap<string, ComposedNode>): { path: string; layer: string }[] {
-  return layers.flatMap(({ header, data }, i) => {
-    const paths = new Set(data.map(({ path }) => path).filter(path => path.includes('/') && !composed.has(path)));
-    const id = paramRecord(header)?.id;
-    return [...paths].map(path => ({ path, layer: `layer ${i + 1}${typeof id === 'string' && id ? ` (${id})` : ''}` }));
+  const leftOut = leftOutOf(composed);
+  return layers.flatMap((file, i) => {
+    const paths = new Set(file.data.map(({ path }) => path).filter(path => leftOut.has(path)));
+    return [...paths].map(path => ({ path, layer: layerName(file, i) }));
   });
 }
 

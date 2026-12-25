@@ -1,0 +1,73 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* Back matter. In the plain document it is the footer, over the picture it is a sheet of its own. */
+
+dialog.sheet-index { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--ifl-paper); color: var(--ifl-ink); overflow-y: auto; overscroll-behavior: contain; }
+.index { max-width: 1440px; margin: 0 auto; padding: 0 32px 32px; }
+.index-head { display: flex; align-items: center; justify-content: space-between; padding: 28px 0 20px; }
+.index-head h2 { font-size: clamp(2.25rem, 5vw, 4rem); }
+.index :is(h2, h3):focus { outline: none; }
+.index-body { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 0 56px; }
+.register { border-top: var(--rule); }
+.register li { display: grid; grid-template-columns: 2.2em minmax(0, 1fr) 12.5em 4.5em auto; align-items: baseline; gap: 14px; padding: 9px 0; border-bottom: var(--thin); }
+.register .n, .register .s { font: 400 0.75rem var(--ifl-mono); color: var(--ifl-ink-3); }
+.register .s { text-align: right; }
+.register .t { font-size: 1.25rem; font-weight: 650; letter-spacing: -0.01em; text-decoration: none; }
+.register .t:active { text-decoration: underline; }
+@media (hover: hover) and (pointer: fine) { .register .t:hover { text-decoration: underline; } }
+.register code { font-size: 0.75rem; }
+.register .d { display: flex; gap: 12px; font-size: 0.875rem; }
+.index-side { border-top: var(--rule); font-size: 0.9375rem; }
+.index-side section { padding: 12px 0 18px; border-bottom: var(--thin); }
+.index-side h3, .results h3 { margin-bottom: 8px; }
+.index-side ul { columns: 2; column-gap: 24px; }
+.index-side li { padding: 3px 0; break-inside: avoid; }
+.index-side .packs { columns: 1; margin-bottom: 8px; }
+.packs li { display: grid; grid-template-columns: 13em 1fr; gap: 12px; }
+.packs a { font: 400 var(--small)/1.6 var(--ifl-mono); }
+.packs span { color: var(--ifl-ink-3); }
+.index-side { grid-row: 1 / 3; grid-column: 2; }
+.results { grid-column: 1; padding-top: 32px; }
+.results h3 { font-size: 1.5rem; }
+.results > p { max-width: 46em; margin-bottom: 16px; color: var(--ifl-ink-2); }
+.scroll { overflow-x: auto; }
+.results table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+.results :is(th, td) { padding: 6px 0 6px 20px; text-align: right; border-bottom: var(--thin); vertical-align: bottom; white-space: nowrap; }
+.results :is(th, td):first-child { padding-left: 0; text-align: left; }
+.results thead th { border-bottom: var(--rule); line-height: 1.3; }
+.results tbody :is(th, td) { vertical-align: baseline; }
+.sheet-index .results { scroll-margin-top: 90px; }
+.results tbody th { font: 400 var(--small) var(--ifl-mono); }
+.credits { margin-top: 40px; padding-top: 12px; border-top: var(--rule); font-size: 0.8125rem; line-height: 1.5; color: var(--ifl-ink-2); }
+.credits h3 { margin-bottom: 8px; color: var(--ifl-ink); font-size: 1.5rem; }
+.credits dl > div { display: grid; grid-template-columns: 12em minmax(0, 60em); gap: 2px 20px; padding: 7px 0; border-bottom: var(--thin); }
+.credits dt { color: var(--ifl-ink); font-weight: 600; }
+.credits dd { margin: 0; overflow-wrap: anywhere; }
+.credits strong { font-weight: 600; color: var(--ifl-ink); }
+.credits p { padding-top: 8px; max-width: 60em; }
+.sheet-index .credits { scroll-margin-top: 90px; }
+.index-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 40px; margin-top: 40px; padding-top: 16px; border-top: var(--rule); font-size: 0.875rem; }
+.index-foot p { display: flex; gap: 20px; }
+.index-foot [aria-current] { font-weight: 600; }
+.index-foot .btn { margin-left: auto; }
+.sheet-index .index-head { position: sticky; top: 0; background: var(--ifl-paper); z-index: 1; }
+
+@media (max-width: 1100px) {
+  .index-body { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .index-side { grid-area: auto; }
+  .register li { grid-template-columns: 2.2em minmax(0, 1fr) auto; gap: 4px 12px; }
+  .register code { grid-column: 2; }
+  .register .d { grid-column: 3; grid-row: 1; }
+  .register .s { grid-column: 3; }
+}
+@media (max-width: 760px) {
+  .index { padding: 0 16px 24px; }
+  .index-head { padding: 16px 0 12px; }
+  .register .t { font-size: 1.0625rem; }
+  .register .d { grid-column: 2 / -1; grid-row: 3; gap: 20px; }
+  .register .s { grid-row: 1; }
+  .credits dl > div { grid-template-columns: minmax(0, 1fr); }
+  .index-foot p { flex-wrap: wrap; }
+}

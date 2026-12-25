@@ -4,8 +4,8 @@
 
 /**
  * The parser's own `scan:` lines decide the warning: a dropped record warns, a
- * clean file whose pre-pass reports no refusal counts (the usual sharded case)
- * does not. Messages come from the real parser, not copies of its wording.
+ * clean file whose pre-pass reports no refusal counts (an older engine) does
+ * not. Messages come from the real parser, not copies of its wording.
  */
 
 import { it } from 'node:test';
@@ -23,7 +23,7 @@ async function warnings(text: string, preScanned = false): Promise<string[]> {
   const start = text.indexOf(PROJECT);
   const store = await new IfcParser().parseColumnar(bytes.buffer, {
     disableWorkerScan: true, onDiagnostic: outcome.onDiagnostic,
-    // A pre-pass index that carries no refusal counts, as a sharded scan hands over.
+    // A pre-pass index that carries no refusal counts, as an older engine hands over.
     ...(preScanned ? { preScannedEntityIndex: { ids: Uint32Array.of(1), starts: Uint32Array.of(start), lengths: Uint32Array.of(PROJECT.length) } } : {}),
   });
   const seen: string[] = [];

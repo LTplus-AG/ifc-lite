@@ -157,6 +157,8 @@ export function evaluateOmissionPredicates(
           fileSize: emptyContent.byteLength,
           warnings: pass.warnings,
           georeferencingWarnings: pass.georeferencingWarnings,
+          changedValues: pass.changedValues,
+          unitWarnings: pass.unitWarnings,
         },
       },
     };

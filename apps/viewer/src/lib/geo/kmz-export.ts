@@ -15,6 +15,7 @@ import { getMapUnitScale } from './cesium-placement';
 import { mergeMapConversion, mergeProjectedCRS, resolveEpsetMapUnitScale } from './effective-georef';
 import { resolveMapUnitToMetreScale } from './geo-scale';
 import { withInstancedMeshes, withReleasedExportGeometry, type InstancedModelRange } from '../../utils/instancedExport.js';
+import { askedModel } from '../geometry-backing/asked-model';
 import { bindStoredModels, whileBound } from '../geometry-backing/stored-flat-meshes';
 import { effectiveMapConversionForGeometry } from './map-absolute';
 import { reprojectToLatLon } from './reproject';
@@ -226,8 +227,11 @@ export async function buildKmzForResolvedGeoref(
   // Released CPU geometry (#10264) is read back first; resident geometry is unchanged.
   const scope = input.instancedModelRange?.modelId ? [input.instancedModelRange.modelId] : undefined;
   const bound = bindStoredModels(scope); // checked again once the file is written: the reprojection and the engine take a while
-  const meshes = await withReleasedExportGeometry((context) =>
-    withInstancedMeshes(input.geometryResult, input.instancedModelRange, context).meshes as MeshData[], scope, input.geometryResult);
+  const assertAsked = askedModel(input.instancedModelRange?.modelId);
+  const meshes = await withReleasedExportGeometry((context) => {
+    assertAsked();
+    return withInstancedMeshes(input.geometryResult, input.instancedModelRange, context).meshes as MeshData[];
+  }, scope, input.geometryResult);
   if (!meshes.length) return 'no-geometry';
   const { conversion, crs, coordinateInfo, lengthUnitScale } = input;
   return whileBound(bound, async () => {

@@ -21,8 +21,9 @@
  *   - `pnpm test:integration` runs `tests/integration.test.ts`, which was in no
  *     filter -- the test could not trigger its own execution.
  *   - `scripts/docs/generate-docs-sections.mjs --check` regenerates from
- *     `tests/benchmark/baseline.json` and `apps/landing/app.jsx`, neither of
- *     which was in any filter. PR #1817 changed only
+ *     `tests/benchmark/baseline.json` and the landing page's benchmark rows
+ *     (now `apps/landing/src/content/bench-rows.html`), neither of which was
+ *     in any filter. PR #1817 changed only
  *     `apps/landing/bench-data.json`; Node tests AND Docs checks both skipped
  *     and the required check went green.
  *   - `apps/landing/**` appeared in no filter at all while four gates walk
@@ -112,7 +113,7 @@ const REQUIRED_COVERAGE = [
   ['scripts/check-swallowed-push.mjs', '.github/workflows/docker.yml'],
   ['scripts/check-test-wiring.mjs', 'tests/integration.test.ts'],
   ['scripts/docs/generate-docs-sections.mjs', 'tests/benchmark/baseline.json'],
-  ['scripts/docs/generate-docs-sections.mjs', 'apps/landing/app.jsx'],
+  ['scripts/docs/generate-docs-sections.mjs', 'apps/landing/src/content/bench-rows.html'],
   ['scripts/docs/generate-docs-sections.mjs', 'apps/landing/bench-data.json'],
   // The license-header gate scans the repo ROOT by extension, and the
   // derivation cannot see that: the root literal '.' is NOT_AN_INPUT.

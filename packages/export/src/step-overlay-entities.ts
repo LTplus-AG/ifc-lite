@@ -39,6 +39,7 @@
  */
 
 import { createdRowsSnapshot } from './effective-index-created-rows.js';
+import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
@@ -51,6 +52,8 @@ import { retypeArgTokens } from './retype.js';
 import { HAS_PROPERTY_SETS_SLOT, isTypeClass, narrowTypeOwnedPsetLine } from './type-owned-psets.js';
 import { narrowSplitRelation, splitRelationLines } from './step-relation-splits.js';
 import { serializeEntityArgs, serializeAttributeSlot } from './attribute-real-slots.js';
+import type { OnRejected } from './step-attribute-serializers.js';
+import { noteRoundedRecord, noteSlot, refuseUnwritable, retypeRoundedSlots, type RoundedSlots } from './rounded-records.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 
 /**
@@ -69,7 +72,9 @@ export interface OverlayEntitiesContext {
     attributeOverrides: Map<string, string> | null,
     positionalOverrides: Map<number, IfcAttributeValue> | null,
     schemaVersion: ExportPass['sourceSchema'],
-    onRejected?: (attrName: string, value: string) => void,
+    onRejected?: OnRejected,
+    rounded?: RoundedSlots,
+    countSchema?: ExportPass['countSchema'],
   ) => string;
   /** `isGeometryEntity` (`step-geometry-types.ts`), also read by the setup closure and by
    *  `step-source-iteration.ts`. */
@@ -138,11 +143,12 @@ export function writeOverlayCreatedEntities(
     // same-class retype, which carries a PredefinedType override
     // (e.g. setEntityType(id, 'IfcColumn', 'PILASTER')).
     let argsText: string;
+    let rounded: RoundedSlots = new Map();
     if (typeMut) {
       // Serialize against the AUTHORED layout (`entity.type`); retypeArgTokens
       // then re-lays the tokens out by name up to the effective class.
       const srcTokens = entity.attributes.map(
-        (value, i) => serializeAttributeSlot(entity.type, i, value, pass.sourceSchema),
+        (value, i) => noteSlot(rounded, i, (note) => serializeAttributeSlot(entity.type, i, value, pass.sourceSchema, note, pass.countSchema)),
       );
       const { tokens } = retypeArgTokens(
         srcTokens,
@@ -152,8 +158,9 @@ export function writeOverlayCreatedEntities(
         pass.sourceSchema,
       );
       argsText = tokens.join(',');
+      rounded = retypeRoundedSlots(rounded, entity.type, effectiveType, pass.sourceSchema);
     } else {
-      argsText = serializeEntityArgs(entity.type, entity.attributes, pass.sourceSchema);
+      argsText = serializeEntityArgs(entity.type, entity.attributes, pass.sourceSchema, rounded, pass.countSchema);
     }
     // Edits made AFTER the create live in the overlay, never in the
     // authored payload (#2006). The source-iteration pass applies them to
@@ -190,17 +197,16 @@ export function writeOverlayCreatedEntities(
         attributeOverrides,
         positionalOverrides,
         pass.sourceSchema,
-        // Overlay-created entities report a rejected REAL edit exactly as
+        // Overlay-created entities report a rejected edit exactly as
         // source-backed ones do. Without this the slot was kept and NOTHING
         // was said - the silent discard this whole change exists to
         // prevent, surviving in the one path that had no test.
-        (attr, value) =>
-          pass.warnings.push(
-            `entity #${entity.expressId}: attribute ${attr} not written - ` +
-              `${JSON.stringify(value)} is not a number and the slot is REAL-typed`,
-          ),
+        (attr, reason) => pass.warnings.push(`entity #${entity.expressId}: attribute ${attr} not written - ${reason}`),
+        rounded,
+        pass.countSchema,
       );
     }
+    refuseUnwritable(rounded);
     // Same copy-on-write narrowing as a source relation (#5794).
     const wholeLine = `#${entity.expressId}=${upperType}(${argsText});`;
     let line: string | null = narrowSplitRelation(pass, entity.expressId, wholeLine, true);
@@ -219,7 +225,7 @@ export function writeOverlayCreatedEntities(
       line = filterHiddenRefsFromRelationshipLine(line, isOmittedFromOutput);
       if (line === null) {
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
-        pass.warnings.push(ctx.relationshipWithheldWarning(entity.expressId, upperType));
+        pass.warnings.push(ctx.relationshipWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType));
         continue;
       }
     } else if (mayNameOmittedRefs && STYLE_RESCUE_TYPES.has(upperType)) {
@@ -230,7 +236,7 @@ export function writeOverlayCreatedEntities(
       line = filterHiddenRefsFromRelationshipLine(line, isOmittedFromOutput, pass.sourceSchema);
       if (line === null) {
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
-        pass.warnings.push(styleEntityWithheldWarning(entity.expressId, upperType));
+        pass.warnings.push(styleEntityWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType));
         continue;
       }
     } else if (mayNameOmittedRefs && getNonRelRefListTypes().has(upperType)) {
@@ -247,6 +253,7 @@ export function writeOverlayCreatedEntities(
     }
     // Converted after the loop: a created style assignment may follow the styled item naming it.
     (pass.converting ? toConvert : pass.entities).push(line, ...splitRelationLines(pass, entity.expressId, wholeLine, ctx.allocateExpressId, isOmittedFromOutput));
+    noteRoundedRecord(pass, entity.expressId, upperType, rounded);
     pass.newEntityCount++;
   }
   for (const line of toConvert) pass.styleFlatten?.noteLine(line);

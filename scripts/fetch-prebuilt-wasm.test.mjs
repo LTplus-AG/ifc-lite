@@ -72,7 +72,7 @@ test('#12992 a normal prebuilt fetch repairs missing extras glue', async (t) => 
 
   mkdirSync(join(root, 'scripts/lib'), { recursive: true });
   cpSync(join(scripts, 'fetch-prebuilt-wasm.mjs'), join(root, 'scripts/fetch-prebuilt-wasm.mjs'));
-  for (const file of ['npm-pack-output.mjs', 'prebuilt-context-wasm.mjs', 'wasm-export-parity.mjs', 'wasm-runtime-assets.mjs']) {
+  for (const file of ['npm-pack-output.mjs', 'prebuilt-context-wasm.mjs', 'wasm-build-inputs.mjs', 'wasm-export-parity.mjs', 'wasm-runtime-assets.mjs']) {
     // A base without the context install lacks its helper; it must fail on behaviour, not here.
     if (existsSync(join(scripts, 'lib', file))) cpSync(join(scripts, 'lib', file), join(root, 'scripts/lib', file));
   }

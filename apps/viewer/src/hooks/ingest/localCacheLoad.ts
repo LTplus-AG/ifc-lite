@@ -14,10 +14,13 @@
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { TessellationQuality } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
+import { loadedModelData } from './modelDataWriters.js';
 import { instancedShardModelRemoved, instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { decideCacheHit, decideCacheLoadOutcome } from '../cacheTier.js';
 import { getCached, deleteCached, type useIfcCache } from '../useIfcCache.js';
 import { getViewerSchemaVersion } from './viewerModelIngest.js';
+import { joinSceneOffset } from './cachedModelFrame.js';
+import type { sharedRtcOffsetForAdd } from './pendingPrimarySession.js';
 import type { ServedCacheHit } from './cacheRevalidation.js';
 import type { EarlyGeometryScout } from './earlyScoutSlot.js';
 import { LOAD_COMPLETE, watchLoadSupersession, type createModelLoadActivity } from '../modelLoadCanceller.js';
@@ -47,6 +50,8 @@ export interface LocalCacheLoadOptions extends Omit<LoadBranchContext, 'targetKi
   isResourceRetryLoad: boolean;
   activity: ReturnType<typeof createModelLoadActivity>;
   earlyScout: EarlyGeometryScout | null;
+  /** The offset the scene is drawn against, once known; null when the load was aborted first. */
+  sceneOffset(): ReturnType<typeof sharedRtcOffsetForAdd>;
   /** The load's identity pass, read once the hit is served. */
   placementIdentity(): Promise<string | undefined>;
   loadFromCache: CacheOps['loadFromCache'];
@@ -102,9 +107,13 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
         earlyScout?.supersede(setGeometryResult);
         const supersededHit = { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true };
         const cacheLoadResult = target.kind === 'federated'
-          ? await loadFederatedFromCache(cacheResult, servedKey, buffer, () => isStale() || removedSinceLookup(), trace, (hit) => {
+          ? await loadFederatedFromCache(cacheResult, servedKey, buffer, () => isStale() || removedSinceLookup(), trace, async (hit) => {
+            const scene = await opts.sceneOffset();
+            // Meshed again: this load ended (checked below), or the entry does not reach that far.
+            if (!scene || isStale() || removedSinceLookup() || !joinSceneOffset(hit, scene.rtcOffset)) return false;
+            scene.announceFrame(hit.geometry.coordinateInfo.wasmRtcOffset);
             federatedHitStore = hit.dataStore;
-            return finalizeModel(hit.dataStore, hit.geometry, getViewerSchemaVersion(hit.dataStore), { loadState: 'complete', cacheState: 'hit',
+            await finalizeModel(hit.dataStore, hit.geometry, getViewerSchemaVersion(hit.dataStore), { loadState: 'complete', cacheState: 'hit',
               loadPath: 'cache', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad }, hit.instancedShards);
           }).then((result) => (!result.success && removedSinceLookup() ? supersededHit : result))
           : await loadFromCache(cacheResult, file.name, modelId, servedKey, buffer, () => isStale(), trace);
@@ -126,13 +135,13 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
           return true;
         }
         if (cacheOutcome === 'serve') {
-          const state = useViewerStore.getState();
-          if (target.kind === 'primary' && cacheLoadResult.meshCount === 0 && !state.geometryResult?.meshes.length) earlyScout?.clearProvisionalIfActive(setGeometryResult, 'instanced-only');
-          if (target.kind === 'primary') await trace.span('load.finalize', () => finalizeModel(state.ifcDataStore, state.geometryResult, getViewerSchemaVersion(state.ifcDataStore), {
+          const own = loadedModelData(modelId);
+          if (target.kind === 'primary' && cacheLoadResult.meshCount === 0 && !own.geometryResult?.meshes.length) earlyScout?.clearProvisionalIfActive(setGeometryResult, 'instanced-only');
+          if (target.kind === 'primary') await trace.span('load.finalize', () => finalizeModel(own.ifcDataStore, own.geometryResult, getViewerSchemaVersion(own.ifcDataStore), {
             loadState: 'complete', cacheState: 'hit',
             loadPath: 'cache', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
           }));
-          const servedGeometry = target.kind === 'primary' ? state.geometryResult : useViewerStore.getState().models.get(modelId)?.geometryResult ?? null;
+          const servedGeometry = target.kind === 'primary' ? own.geometryResult : useViewerStore.getState().models.get(modelId)?.geometryResult ?? null;
           if (isStale()) return true;
           const cacheTotalMs = trace.finish({ journey: 'J2', loadPath: 'cache', cacheTier });
           console.log(`[useIfc] TOTAL LOAD TIME (from cache): ${cacheTotalMs.toFixed(0)}ms`);
@@ -147,23 +156,22 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
           });
           trace.span('load.settleUi', () => settleLoadUi(LOAD_COMPLETE)); // #1570, as the fresh path (span: measurement)
           // #2183: compact the restored source, then drop this scope's binding to the raw file.
-          const restoredStore = target.kind === 'federated' ? federatedHitStore : state.ifcDataStore;
+          const restoredStore = target.kind === 'federated' ? federatedHitStore : own.ifcDataStore;
           if (restoredStore) runAfterModelSettled({ job: 'source-compaction', modelId, store: restoredStore }, () => void compactSource(restoredStore.source).then((o) => { if (o === 'compacted') opts.dropSourceBuffer(); }));
           // Belt-and-suspenders for BOTH tiers (#4269): revalidate the
           // full-content hash (this load's identity pass) and, if the source
           // changed with its mtime preserved, purge + auto-reload.
           // Fire-and-forget so the instant hit above is never delayed.
-          if (revalidateAgainst) {
-            void revalidateServedCacheHit({
-              file,
-              target,
-              modelId,
-              identity: opts.placementIdentity(),
-              cacheKey: servedKey,
-              expectedHash: revalidateAgainst,
-              supersession: watchLoadSupersession('any'),
-            });
-          }
+          // Also without a stored hash: until a hash confirms them, these contents may be older than the file (#14860).
+          void revalidateServedCacheHit({
+            file,
+            target,
+            modelId,
+            identity: opts.placementIdentity(),
+            cacheKey: servedKey,
+            expectedHash: revalidateAgainst,
+            supersession: watchLoadSupersession('any'),
+          });
           return true;
         }
         loadRejected = true; // passed the source check, then not adopted: the next servable entry may serve

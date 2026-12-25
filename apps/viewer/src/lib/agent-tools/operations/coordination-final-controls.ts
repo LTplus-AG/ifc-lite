@@ -19,8 +19,8 @@ export const coordinationFinalControlOperations = [
   coordination<{ files: Array<{ name: string; content: string }>; expected_model_ids: string[]; expected_mutation_version: number }>('layers.loadStack', 'Open an explicit IFCX stack using the exact native Load layer stack canonical composition loader. Current federation and mutation revision must match the inspected source before replacement; admitted reconstruction drains to actual native result.', ['configuration', 'view'], {
     type: 'object', properties: { files: { type: 'array', minItems: 1, maxItems: 1000, items: { type: 'object', properties: { name: { type: 'string', minLength: 1, maxLength: 500 }, content: { type: 'string', minLength: 1, maxLength: 5000000 } }, required: ['name', 'content'], additionalProperties: false } }, expected_model_ids: { type: 'array', maxItems: 1000, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 200 } }, expected_mutation_version: { type: 'integer', minimum: 0 } }, required: ['files', 'expected_model_ids', 'expected_mutation_version'], additionalProperties: false,
   }, async (i, c) => {
-    const [{ coordinationComposition }, { collectChangedModels, totalChangeCount }] = await Promise.all([
-      import('@/services/coordination-loader'), import('@/lib/export/model-changes'),
+    const [{ coordinationComposition }, { unexportedEdits }] = await Promise.all([
+      import('@/services/coordination-loader'), import('@/lib/export/unexported-edits'),
     ]);
     const host = coordinationComposition();
     const files = i.files.map(file => new File([file.content], file.name, { type: 'application/json' }));
@@ -30,7 +30,7 @@ export const coordinationFinalControlOperations = [
       if (JSON.stringify([...state.models.keys()].sort()) !== expectedIds || state.mutationVersion !== i.expected_mutation_version) {
         throw stale('Native federation or IFC edits changed before composition replacement.');
       }
-      if (totalChangeCount(collectChangedModels(state)) > 0) {
+      if (unexportedEdits().count > 0) {
         throw unavailable('Loading a stack replaces the federation; export or discard the unexported edits first.');
       }
     };

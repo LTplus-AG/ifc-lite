@@ -6,8 +6,7 @@
  * `loadFile` for a local file once it is admitted: unbounded streaming, the
  * OPFS fast reopen, preflight and Gaussian admission, LandXML, the source read
  * and identity, and the per-format branches. A STEP/IFC source continues in
- * `wasmModelLoad.ts`. Moved out of `useIfcLoader.ts` (module-size budget);
- * behaviour is unchanged.
+ * `wasmModelLoad.ts`. Moved out of `useIfcLoader.ts` (module-size budget).
  */
 
 import { computeSourceFingerprint, computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
@@ -17,6 +16,7 @@ import type { LoadTrace } from '@ifc-lite/load-trace';
 import { detectFormat, unwrapIfcZipWithResources } from '@ifc-lite/parser';
 import { startLoadSourceIdentity } from '@/lib/model-placement/loaded-source-identity';
 import { type ViewerState, useViewerStore } from '@/store';
+import type { ModelDataWriters } from './modelDataWriters.js';
 import { modelAppearanceAssets } from '../../lib/appearance/model-assets.js';
 import { posthog } from '../../lib/analytics.js';
 import { importOptionalChunk } from '../../lib/chunk-version-skew.js';
@@ -37,8 +37,7 @@ import type { GeometryKernelLoad } from './geometryEventSource.js';
 import type { GeometryProcessorDisposer } from './geometryHandleDisposal.js';
 import type { FirstPaintMarks, StreamFacts } from './geometryStreamState.js';
 import type { createResourceRetry } from './geometryStreamLoop.js';
-import { inspectGaussianAdmission } from './gaussianAdmission.js';
-import { loadGaussianCapture } from './gaussianLoad.js';
+import { mayBeGaussianCapture } from './gaussianCandidate.js';
 import { contextModelFormat } from './contextJson';
 import { publishLandXmlRefusalPrompts } from './landXmlRefusalPrompts.js';
 import { announceOrShowFailure, type LoadFailureReporter } from './loadFailureReport.js';
@@ -73,7 +72,7 @@ export interface LoadBindings {
   readonly serverAttempted: boolean;
 }
 
-export interface LocalLoadContext {
+export interface LocalLoadContext extends ModelDataWriters {
   file: File;
   modelId: string;
   target: LoadTarget;
@@ -118,13 +117,9 @@ export interface LocalLoadContext {
   saveToCache: ReturnType<typeof useIfcCache>['saveToCache'];
   setProgress: ViewerState['setProgress'];
   setError: ViewerState['setError'];
-  setGeometryResult: ViewerState['setGeometryResult'];
-  setIfcDataStore: ViewerState['setIfcDataStore'];
   updateModel: ViewerState['updateModel'];
   setGeometryStreamingActive: ViewerState['setGeometryStreamingActive'];
   appendGeometryBatch: ViewerState['appendGeometryBatch'];
-  updateMeshColors: ViewerState['updateMeshColors'];
-  updateCoordinateInfo: ViewerState['updateCoordinateInfo'];
 }
 
 export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
@@ -167,7 +162,8 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
         beginLoad: (skip = false) => { try { beginLoad(skip); } catch (e) { opfsBeginThrew = true; opfsBeginErr = e; throw e; } },
         setProgress, setGeometryResult, updateModel, finalizeModel, settleLoadUi, revalidateServedCacheHit, watchLoadSupersession,
       });
-      if (opfsOutcome === 'served' || opfsOutcome === 'stale') { if (opfsOutcome === 'stale' && !isStale()) { activity.cancelled = true; settleLoadUi(); } return; }
+      if (opfsOutcome === 'served') { initializeModel(); return; } // already initialized: this releases the adds that waited for its ids
+      if (opfsOutcome === 'stale') { if (!isStale()) { activity.cancelled = true; settleLoadUi(); } return; }
     } catch (err) { if (opfsBeginThrew) throw opfsBeginErr; console.warn('[OPFS Cache] fast reopen unavailable; falling back to cold parse:', err); }
     if (opfsBeginThrew) throw opfsBeginErr;
   }
@@ -176,9 +172,12 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
   if (preflightHead === null || isStale()) return;
   const headBuf = preflightHead ?? await file.slice(0, FORMAT_HEAD_BYTES).arrayBuffer(); if (isStale()) return;
   const headFormat = detectFormat(headBuf);
-  const gaussianAdmission = headFormat === 'ifc' ? ({ kind: 'ordinary' } as const) : await inspectGaussianAdmission(file, headBuf); if (isStale()) return;
-  if (gaussianAdmission.kind !== 'ordinary') { // #8565: every entry reaches this one admission decision
-    const outcome = await loadGaussianCapture({ file, admission: gaussianAdmission, target, modelId, options,
+  // Loaded on demand, both at once: if they cannot be, the load ends here, before it has replaced anything.
+  const gaussian = headFormat !== 'ifc' && mayBeGaussianCapture(file, headBuf)
+    ? await Promise.all([import('./gaussianAdmission.js'), import('./gaussianLoad.js')]) : null; if (isStale()) return;
+  const gaussianAdmission = gaussian && await gaussian[0].inspectGaussianAdmission(file, headBuf); if (isStale()) return;
+  if (gaussian && gaussianAdmission && gaussianAdmission.kind !== 'ordinary') { // #8565: every entry reaches this one admission decision
+    const outcome = await gaussian[1].loadGaussianCapture({ file, admission: gaussianAdmission, target, modelId, options,
       signal: metadataAbort.signal, isCurrent, begin: beginLoad, showLoadError, settleLoadUi, finalize: finalizeModel });
     options?.onGaussianLoadSettled?.(isCurrent() ? outcome : 'cancelled'); return;
   }

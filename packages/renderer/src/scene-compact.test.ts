@@ -9,11 +9,15 @@ import { adoptCompactMeshes, compactHydrationStats, loadCompactGeometry, type Co
 import { createCompactPages, loadCompactPages } from './compact-page-deps.js';
 import type { SceneCompactHost } from './scene-compact.js';
 import { batchEntityIdAnchor } from './entity-color-table.js';
-import { BatchVisibilityCache } from './batch-visibility.js';
+import { BatchVisibilityCache, type PartlyVisibleBatch } from './batch-visibility.js';
+import { EntityLayers } from './entity-layers.js';
+import { flushMeshUniforms, meshUniformArena } from './mesh-uniform-arena.js';
+import { PartialBatchRequests } from './partial-batch-requests.js';
 import { Scene } from './scene.js';
 import type { RenderPipeline } from './pipeline.js';
 import { colorSaltByte, packEntityLane } from './scene-geometry.js';
 import type { BatchedMesh } from './types.js';
+import { XRayAlpha } from './xray-alpha.js';
 
 Object.assign(globalThis, { GPUBufferUsage: { COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128 } });
 
@@ -1212,6 +1216,22 @@ describe('compact pages take the decisions of the bucket batches they stand in f
     assert.deepEqual([...lod1Of(page0, 0), ...lod1Of(page1, 0)].sort(), bucketLod1, 'per-page clustering: no entity spans the two pages here');
   });
 
+  it('writes a page in the same order whatever order its meshes arrived in, as a see-through page blends with itself (#14934)', async () => {
+    // Compact cell 1 holds boxes of chunk cells 0 and 1, so its page has two parts; entity 2001 has two boxes.
+    const boxes = [...lodBoxes(2000, 17, 14), ...lodBoxes(3000, 33, 12), { expressId: 2001, at: [18, 3, 0] as [number, number, number], size: 0.1, color: GREY }];
+    const drawn = async (order: readonly Box[]): Promise<string[]> => {
+      const scene = await lodScene(true), gpu = fakeGpu();
+      upload(scene, gpu, compactBatch(order, 1));
+      settle(scene, gpu);
+      const [page] = pages(scene);
+      assert.equal(page.lodParts?.length, 2);
+      return triangles(page, u16(page.indexBuffer));
+    };
+    const first = await drawn(boxes);
+    assert.equal(first.length, boxes.length * 12);
+    assert.deepEqual(await drawn([...boxes].reverse()), first);
+  });
+
   it('move the meshes of a bucket that would stay exact f32 (#9068) to buckets at the end of the stream', async () => {
     const on = await lodScene(true), gpu = fakeGpu();
     // Row 1 is a sliver on level 11 (the fixture writes 1024 steps per metre; read on level 11, its 1-step-thick
@@ -1946,5 +1966,52 @@ describe('a stream end that moves many compact meshes to buckets', () => {
       if (turn === 1) scene.captureNextFinalize(() => assert.fail('captured by a finalize that began before it'), () => assert.fail('dropped by a finalize that began before it'));
     });
     assert.equal(scene['snapshots'].capturing, true);
+  });
+});
+
+describe('entity layers of a compact page (#14772)', () => {
+  const ids = [71, 72, 73, 74, 75];
+  /** One X-Ray epoch: 71 stays solid, the rest fades. `frame` draws every page as layers and returns their entities. */
+  async function xrayed() {
+    const gpu = fakeGpu(), scene = await newScene(), layers = new EntityLayers(), visibility = new BatchVisibilityCache();
+    upload(scene, gpu, compactBatch(ids.map((expressId, i) => ({ expressId, at: [2 * i, 0, 0], size: 1, color: GREY }))));
+    scene.finalizeStreaming(gpu.device, gpu.pipeline);
+    const requests = new PartialBatchRequests(null, new XRayAlpha({ ghostExceptIds: new Set([71]) }, new Set()), () => false, undefined);
+    const frame = (hidden?: Set<number>): number[][] => {
+      layers.begin(gpu.device, 1, scene.getBatchedMeshes());
+      return pages(scene).flatMap((page) => {
+        const part = hidden ? visibility.classify(page, 1, hidden, null) : null;
+        return layers.split(page, part as PartlyVisibleBatch | null, requests, false, gpu.pipeline) ?? [];
+      }).map((layer) => [...layer.part.expressIds].sort());
+    };
+    /** Uniform blocks held beside the one each batch owns. */
+    const held = (): number => {
+      flushMeshUniforms(gpu.device); // as every frame does: recycles what was released
+      return meshUniformArena(gpu.device, 256).liveSlots - scene.getBatchedMeshes().length;
+    };
+    return { gpu, scene, layers, frame, held };
+  }
+
+  it('are released when the page is taken apart', async () => {
+    const { gpu, scene, layers, frame, held } = await xrayed();
+    assert.deepEqual(frame(), [[72, 73, 74, 75], [71]]);
+    assert.equal(held(), 2);
+    scene.canPartitionBatch(pages(scene)[0]);
+    assert.equal(scene.flushPending(gpu.device, gpu.pipeline, 0), true);
+    assert.equal(pages(scene).length, 0, 'setup: the page is gone');
+    assert.deepEqual(frame(), []);
+    assert.equal(held(), 0);
+    assert.equal(layers['splits'].length, 0);
+  });
+
+  it('are replaced when a partly hidden page loses a mesh', async () => {
+    const { scene, layers, frame, held } = await xrayed();
+    const hidden = new Set([75]);
+    assert.deepEqual(frame(hidden), [[72, 73, 74], [71]]);
+    assert.equal(scene.removeMeshesForEntity(72), true);
+    assert.equal(pages(scene).length, 1, 'setup: the page stays');
+    assert.deepEqual(frame(hidden), [[73, 74], [71]]);
+    assert.equal(held(), 2);
+    assert.equal(layers['splits'].length, 1);
   });
 });

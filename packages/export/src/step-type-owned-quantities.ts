@@ -2,15 +2,17 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { extractTypeEntityOwnQuantities, getInheritanceChainAcrossSchemas, getAttributeNamesForSchema, getAttributeTypeForSchema, measureUnit, type IfcEntity } from '@ifc-lite/parser';
+import { editedQuantityUnit, editsInSets, extractTypeEntityOwnQuantities, getInheritanceChainAcrossSchemas, quantitySetsUnchanged, type IfcEntity, type QuantityUnitEdit } from '@ifc-lite/parser';
 import type { Quantity, QuantitySet } from '@ifc-lite/data';
 import type { ExportPass } from './step-export-types.js';
-import { getTypeOwnedHasPropertySetIds, findUnitId, type PropertySetContext } from './step-property-set-readers.js';
+import { getTypeOwnedHasPropertySetIds, type PropertySetContext } from './step-property-set-readers.js';
 import type { SharedSetDetachments } from './step-pset-copy-on-write.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { stepRecordHead } from './step-record-frame.js';
-import { quantityTypeToIfcType, toStepReal } from './step-serialization.js';
-import { generateQuantityAtom } from './step-property-set-generators.js';
+import { quantityTypeToIfcType } from './step-serialization.js';
+import { changedCount, quantityValueToken } from './quantity-count-value.js';
+import type { ChangedValue } from './changed-integer-values.js';
+import { generateQuantityAtom, quantityUnitReference } from './step-property-set-generators.js';
 import { copySetIdentity } from './step-overlay-property-base.js';
 import { nativeSetLine, decodeNativeSetLine } from './step-native-set-record.js';
 
@@ -22,7 +24,8 @@ export interface TypeQuantitySource {
   readonly members: readonly number[];
   readonly quantities?: readonly Quantity[];
   readonly unitSymbols?: ReadonlyMap<string, string | undefined>;
-  readonly unitTypes?: ReadonlyMap<string, string | undefined>;
+  /** The session's edit of a member of this set, not of another one of its name. */
+  readonly edit?: (name: string) => QuantityUnitEdit | undefined;
 }
 
 /** Use canonical full-base claims; only unchanged relationship-owned siblings can pass through. */
@@ -114,6 +117,14 @@ export function collectTypeQuantitySources(
     }
   }
   const canonical = extractTypeEntityOwnQuantities(ctx.dataStore, entityId, ctx.mutationView ?? undefined);
+  const view = ctx.mutationView;
+  if (view) {
+    // What an undone edit left as the file has it is not written again, and so needs no GlobalId to find it by.
+    const base = canonical.map(set => ({ ...set, quantities: set.quantities.map(q => ({ ...q, unit: q.explicitUnit })) }));
+    const unchanged = new Set([...raw.keys()].filter(name => quantitySetsUnchanged(view, entityId, name, base, qsets)));
+    for (const name of unchanged) raw.delete(name);
+    qsets = qsets.filter(set => !unchanged.has(set.name));
+  }
   const byGuid = new Map<string, TypeQuantitySource>();
   for (const sources of raw.values()) for (const source of sources) {
     const guid = source.entity.attributes[0];
@@ -123,14 +134,19 @@ export function collectTypeQuantitySources(
   const selected: Array<TypeQuantitySource | undefined> = [];
   const activeSets: QuantitySet[] = [];
   const seen = new Set<string>();
+  const editOf = editsInSets(ctx.mutationView, entityId, qsets);
   for (const qset of qsets) {
     const source = qset.globalId ? byGuid.get(qset.globalId) : undefined;
     if (qset.globalId && (!source || seen.has(qset.globalId))) throw new Error(`Projected type quantity identity ${qset.globalId} is missing or ambiguous among ${[...byGuid.keys()].join(',')}`);
-    if (!source && raw.has(qset.name)) throw new Error('Projected type quantity identity cannot be associated with its native definition');
+    // A set made again under the name of a deleted one is new, and the deleted one is not written.
+    if (!source && raw.has(qset.name) && !ctx.mutationView?.isQuantitySetDeleted?.(entityId, qset.name)) throw new Error('Projected type quantity identity cannot be associated with its native definition');
     if (qset.globalId) seen.add(qset.globalId);
     const base = canonical.find(set => set.globalId === qset.globalId);
     const quantities = base?.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) ?? [];
-    if (source && JSON.stringify(quantities) === JSON.stringify(qset.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.unit })))) continue;
+    // A unit that cannot be read has no symbol to compare, so removing it shows in the edit only (#14672).
+    const edit = (name: string) => editOf(qset, name);
+    const unreadableRemoved = base?.quantities.some(q => q.explicitUnitUnresolved && edit(q.name)?.unitRemoved);
+    if (source && !unreadableRemoved && JSON.stringify(quantities) === JSON.stringify(qset.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.unit })))) continue;
     if (source) {
       replacements.set(source.setId, null);
       detachments.withholdTypeOwned(source.setId, entityId);
@@ -140,7 +156,7 @@ export function collectTypeQuantitySources(
       if (qset.quantities.length === 0 && !opaque) continue;
     }
     activeSets.push(qset);
-    selected.push(source ? { ...source, quantities, unitSymbols: new Map(base?.quantities.map(q => [q.name, q.explicitUnit]) ?? []), unitTypes: new Map(base?.quantities.map(q => [q.name, q.explicitUnitType]) ?? []) } : undefined);
+    selected.push(source ? { ...source, quantities, edit, unitSymbols: new Map(base?.quantities.map(q => [q.name, q.explicitUnit]) ?? []) } : undefined);
   }
   pass.typeOwnedQuantityIdsByEntity.set(entityId, replacements);
   pass.addedTypeOwnedQuantityIds.set(entityId, []);
@@ -158,8 +174,13 @@ function replaced(line: string, slot: number, value: string): string {
 export function generateTypeQuantityCopy(
   pass: ExportPass, freshGlobalId: () => string, ctx: PropertySetContext,
   entityId: number, qset: QuantitySet, source: TypeQuantitySource,
-): { lines: string[]; count: number; setId: number } {
+): { lines: string[]; count: number; setId: number; changedValues: ChangedValue[] } {
   const lines: string[] = [];
+  const changedValues: ChangedValue[] = [];
+  const noteCount = (quantity: Quantity, id: number) => {
+    const changed = changedCount(ctx.dataStore, entityId, id, qset.name, quantity, pass.countSchema);
+    if (changed !== null) changedValues.push(changed);
+  };
   const memberIds: number[] = [];
   const usedNames = new Set<string>();
   const remaining = new Map(qset.quantities.map(quantity => [quantity.name, quantity]));
@@ -175,42 +196,39 @@ export function generateTypeQuantityCopy(
     const simple = getInheritanceChainAcrossSchemas(entity.type).includes('IfcPhysicalSimpleQuantity');
     if (simple && first && base && !quantity) continue;
     if (name !== null) remaining.delete(name);
-    const changed = first && quantity && (!base || quantity.type !== base.type || quantity.value !== base.value || quantity.unit !== base.unit);
+    const mutation = quantity && source.edit?.(quantity.name);
+    const nativeUnit = entity.attributes[2] ?? null;
+    const changed = first && quantity && (!base || quantity.type !== base.type || quantity.value !== base.value || quantity.unit !== base.unit
+      || (simple && mutation?.unitRemoved && nativeUnit !== null));
     if (!changed || !quantity) { memberIds.push(id); continue; }
-    const mutation = ctx.mutationView?.getQuantityMutation(entityId, qset.name, quantity.name);
     const targetType = quantityTypeToIfcType(quantity.type);
     if (!getInheritanceChainAcrossSchemas(entity.type).includes('IfcPhysicalSimpleQuantity')) {
       throw new Error(`Type quantity #${id} requires an explicit native entity edit`);
     }
-    const retainedUnitType = name === null ? undefined : source.unitTypes?.get(name);
-    if (!mutation?.unitRemoved && retainedUnitType
-      && (mutation?.unit === undefined || mutation.unit === source.unitSymbols?.get(name ?? ''))) {
-      const valueAttribute = getAttributeNamesForSchema(targetType, pass.sourceSchema)[3];
-      const valueType = valueAttribute ? getAttributeTypeForSchema(targetType, valueAttribute, pass.sourceSchema) : undefined;
-      const expectedUnit = valueType ? measureUnit(valueType) : undefined;
-      if (!expectedUnit || expectedUnit.kind !== 'typed' || expectedUnit.unitType !== retainedUnitType) {
-        throw new Error(`Type quantity #${id} unit dimension is incompatible with ${targetType}`);
-      }
-    }
-    let copy = replaced(line, 3, toStepReal(quantity.value));
-    // Omitted unit intent retains the native reference, including non-length units.
-    if (mutation?.unitRemoved) copy = replaced(copy, 2, '$');
-    else if (mutation?.unit !== undefined) {
-      if (name === null || mutation.unit !== source.unitSymbols?.get(name)) {
-        const unitId = targetType === 'IFCQUANTITYLENGTH' ? findUnitId(ctx, mutation.unit, pass.effective) : null;
-        if (unitId === null) throw new Error(`Type quantity #${id} unit edit cannot resolve a native reference`);
-        copy = replaced(copy, 2, `#${unitId}`);
-      }
+    const symbol = source.unitSymbols?.get(quantity.name);
+    const sameKind = entity.type.toUpperCase() === targetType;
+    const unit = editedQuantityUnit(mutation, sameKind, symbol);
+    const use = { subject: `${qset.name}.${quantity.name}`, entityId, quantityType: targetType };
+    let copy = replaced(line, 3, quantityValueToken(quantity, pass.countSchema));
+    if (unit === 'removed') copy = replaced(copy, 2, '$');
+    else if (typeof unit === 'object') {
+      const unitId = quantityUnitReference(ctx, unit.named, targetType, pass.effective, use);
+      copy = replaced(copy, 2, unitId === null ? '$' : `#${unitId}`);
+    } else if (unit === 'dropped' && nativeUnit !== null) {
+      ctx.units?.reportDropped(typeof nativeUnit === 'number' ? nativeUnit : null, use);
+      copy = replaced(copy, 2, '$');
     }
     const newId = ctx.allocateExpressId();
     const slots = readStepSlots(copy);
     if (!slots) throw new Error('Type quantity edited copy has invalid native slots');
     copy = `#${newId}=${targetType}(${slots.slots.join(',')});`;
     lines.push(copy); memberIds.push(newId);
+    noteCount(quantity, newId);
   }
   for (const quantity of remaining.values()) {
-    const atom = generateQuantityAtom(ctx, quantity, pass.effective, true);
+    const atom = generateQuantityAtom(ctx, quantity, pass.effective, { entityId, setName: qset.name }, undefined, pass.countSchema);
     lines.push(atom.line); memberIds.push(atom.id);
+    noteCount(quantity, atom.id);
   }
   if (memberIds.length === 0) throw new Error('An empty native type quantity copy cannot be emitted');
   const setId = ctx.allocateExpressId();
@@ -222,5 +240,5 @@ export function generateTypeQuantityCopy(
   // replaceStepArgument framed the record, so it has a head (#13370: trivia may sit before its `=`).
   lines.push(`#${setId}${setLine.slice(stepRecordHead(setLine)!.eq)}`);
   // Source-schema records; the caller converts every generated quantity line once.
-  return { lines, count: lines.length, setId };
+  return { lines, count: lines.length, setId, changedValues };
 }

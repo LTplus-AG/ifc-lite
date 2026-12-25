@@ -46,7 +46,8 @@ export interface ClassCensusEntry {
     type: string;
     /** Records of this class encountered while scanning the file. */
     scanned: number;
-    /** Records of this class that entered a downstream table/graph (0 for `skip`). */
+    /** Records of this class that entered a downstream table/graph (0 for `skip`),
+     * so without those refused as too wide to build (#14546). */
     retained: number;
     category: DropCategory;
     /** Whether the type is recognised by the bundled IFC2X3/IFC4/IFC4X3 schema registry. */
@@ -78,6 +79,7 @@ export interface DropCensus {
     ran: true;
     totalScanned: number;
     totalRetained: number;
+    /** Every record not retained: the skipped classes and the refused records. */
     totalSkipped: number;
     /** Every class seen, scanned-count descending. */
     byClass: ClassCensusEntry[];
@@ -103,7 +105,8 @@ export interface DropCensus {
     unknownClasses: ClassCensusEntry[];
     /** Count of distinct `IFCREL*` classes seen on the wire. */
     relClassesSeen: number;
-    /** Count of distinct `IFCREL*` classes routed into a relationship-graph bucket. */
+    /** Count of distinct `IFCREL*` classes routed into a relationship-graph bucket.
+     * A class whose records were all refused as too wide gives no edge and is not counted (#14738). */
     relClassesIndexed: number;
     /** `IFCREL*` classes seen but never indexed as a relationship-graph edge. */
     unindexedRelClasses: ClassCensusEntry[];
@@ -112,6 +115,9 @@ export interface DropCensus {
 export interface DropCensusInput {
     /** Records scanned, keyed by uppercase STEP type. */
     scannedByType: Map<string, number>;
+    /** Records of a retained class that were refused as too wide and entered no
+     * table or graph (#14546), keyed like `scannedByType`. */
+    refusedByType?: Map<string, number>;
     /** Retention category assigned to each uppercase STEP type. */
     categoryByType: Map<string, DropCategory>;
     /** Whether each uppercase STEP type is known to the schema registry. */
@@ -158,9 +164,9 @@ export function buildDropCensus(input: DropCensusInput): DropCensus {
 
     for (const [type, scanned] of input.scannedByType) {
         const category = input.categoryByType.get(type) ?? 'skip';
-        const retained = category === 'skip' ? 0 : scanned;
+        const retained = category === 'skip' ? 0 : scanned - (input.refusedByType?.get(type) ?? 0);
         totalScanned += scanned;
-        if (category === 'skip') totalSkipped += scanned;
+        totalSkipped += scanned - retained;
         byClass.push({
             type,
             scanned,
@@ -183,7 +189,12 @@ export function buildDropCensus(input: DropCensusInput): DropCensus {
         c => c.isRootDescendant || input.alwaysRelevantTypes.has(c.type),
     );
     const unknownClasses = byClass.filter(c => !c.knownInSchema);
-    const unindexedRelClasses = byClass.filter(c => input.relUnindexedTypes.has(c.type));
+    const allRefused = (type: string) => {
+        const refused = input.refusedByType?.get(type) ?? 0;
+        return refused > 0 && refused === input.scannedByType.get(type);
+    };
+    const relUnindexedTypes = new Set([...input.relSeenTypes].filter(type => input.relUnindexedTypes.has(type) || allRefused(type)));
+    const unindexedRelClasses = byClass.filter(c => relUnindexedTypes.has(c.type));
 
     return {
         ran: true,
@@ -196,7 +207,7 @@ export function buildDropCensus(input: DropCensusInput): DropCensus {
         unexpectedSkippedClasses,
         unknownClasses,
         relClassesSeen: input.relSeenTypes.size,
-        relClassesIndexed: input.relSeenTypes.size - input.relUnindexedTypes.size,
+        relClassesIndexed: input.relSeenTypes.size - relUnindexedTypes.size,
         unindexedRelClasses,
     };
 }

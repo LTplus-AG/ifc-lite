@@ -16,8 +16,11 @@
  * single global schedule into every exported file.
  */
 
+import type { Ifc5ElementRef, Ifc5ExportResult, Ifc5LeftOutQuantity } from '@ifc-lite/export';
+import { getLocale, localeCount, type TranslationKey } from '@/i18n';
 import { resolve as translate } from '@/i18n/registry';
 import { viewerDrawingAnnotations } from '@/lib/export/viewer-drawing-annotations';
+import { ifcxGeorefEdits, ifcxGeorefNotes } from '@/lib/geo/georef-in-file';
 import { prepareAppearanceSerialization } from '../appearance/serialization.js';
 import { packagePortableIfcAsync } from './portable-ifc.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -25,11 +28,13 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { hasScheduleChangesForModel, spliceScheduleIntoExport } from '@/sdk/adapters/export-schedule-splice';
 import { ensureModelExportReady } from '@/services/desktop-export';
 import type {
+  ArtifactFile,
   BuildArtifactsDeps,
   ChangesExportArtifact,
   IfcxExportInvocation,
+  SkippedModel,
   StepExportInvocation,
-} from './model-changes.js';
+} from './changed-artifacts.js';
 
 /**
  * Export one model to STEP with its property/quantity/attribute/georef edits
@@ -64,7 +69,7 @@ export async function exportChangedModelToStep(
     content = spliceScheduleIntoExport({ content }, modelId, dataStore, invocation.scheduleState).content;
   }
 
-  return packagePortableIfcAsync(modelId, content, serialized.resources);
+  return { ...await packagePortableIfcAsync(modelId, content, serialized.resources), warnings: result.stats.warnings };
 }
 
 /**
@@ -85,13 +90,14 @@ export async function exportChangedModelToIfcx(
     modelId, dataStore, geometryResult: invocation.geometryResult, mutationView: view,
     idOffset: invocation.idOffset, maxExpressId: invocation.maxExpressId, models: invocation.models,
     options: { includeGeometry: true, includeProperties: true, applyMutations: true, visibleOnly: false,
+      georefMutations: ifcxGeorefEdits(dataStore, invocation.georefMutations),
       stripPathPrefix: invocation.stripPathPrefix, onlyKnownProperties: false, author: 'ifc-lite' },
   });
 
   // An empty pset has no IFCX wire representation (#5201); the exporter
   // counts it instead of dropping it silently, and the count travels with
   // the artifact so the success toast can say so.
-  return { content: result.content, ext: 'ifcx', mime: 'application/json', skippedCount: result.stats.skippedCount };
+  return { content: result.content, ext: 'ifcx', mime: 'application/json', skippedCount: result.stats.skippedCount, elementNotes: ifcxElementNotes(result.stats, false) };
 }
 
 /**
@@ -114,6 +120,91 @@ export function lostPropertyCollisionsNote(collisions: readonly { valueLost: boo
   const lost = collisions.filter((c) => c.valueLost).length;
   if (lost === 0) return '';
   return ` — ${translate('notices.export.sharedNames', { count: lost })}`;
+}
+
+/**
+ * Toast suffix for integers beyond 2^53 whose session value was already
+ * rounded, so the file does not have the exact integer (#14585). One written
+ * with every digit is not a loss, so it is not counted.
+ */
+export function roundedIntegersNote(rounded: readonly { valueLost: boolean }[]): string {
+  const lost = rounded.filter((r) => r.valueLost).length;
+  if (lost === 0) return '';
+  return ` — ${translate('notices.export.roundedIntegers', { count: lost })}`;
+}
+
+/** How many elements or quantities a note names; it always gives the full number. */
+const NAMED_ELEMENTS = 5;
+
+function namesOf(elements: readonly Ifc5ElementRef[]): string {
+  const named = elements.slice(0, NAMED_ELEMENTS).map(({ entityId, name }) => name || `#${entityId}`).join(', ');
+  const more = elements.length - NAMED_ELEMENTS;
+  return more > 0 ? `${named} ${translate('exportDialog.warningsMore', localeCount(getLocale(), more))}` : named;
+}
+
+/** Why a quantity could not be written, in the order the notes are shown. */
+const QUANTITY_REASONS = [
+  ['unknown-unit', 'notices.export.quantityReason.unknownUnit'],
+  ['name-taken', 'notices.export.quantityReason.nameTaken'],
+  ['grouped', 'notices.export.quantityReason.grouped'],
+  ['unreadable', 'notices.export.quantityReason.unreadable'],
+  ['not-writable', 'notices.export.quantityReason.notWritable'],
+] as const satisfies readonly (readonly [Ifc5LeftOutQuantity['reason'], TranslationKey])[];
+
+/**
+ * The quantities an IFCX file lacks, one sentence for each reason (#14955, #15039): those without an official IFC5
+ * name, which the "known properties" option leaves out, and those that could not be written at all.
+ */
+export function quantityNotes(leftOut: readonly Ifc5LeftOutQuantity[]): string[] {
+  const note = (key: 'notices.export.quantitiesUnnamed' | 'notices.export.quantitiesLeftOut', reason: Ifc5LeftOutQuantity['reason'], more: Record<string, string>): string[] => {
+    const rows = leftOut.filter((quantity) => quantity.reason === reason);
+    if (!rows.length) return [];
+    const names = [...new Set(rows.map(({ quantityName }) => quantityName))];
+    return [translate(key, { count: rows.length, names: names.slice(0, NAMED_ELEMENTS).join(', ') + (names.length > NAMED_ELEMENTS ? ', …' : ''), ...more })];
+  };
+  return [
+    ...note('notices.export.quantitiesUnnamed', 'no-official-name', { option: translate('exportDialog.onlyKnownPropertiesLabel') }),
+    ...QUANTITY_REASONS.flatMap(([reason, key]) => note('notices.export.quantitiesLeftOut', reason, { reason: translate(key) })),
+  ];
+}
+
+/**
+ * What an IFCX file lacks of the model's elements and georeferencing, one sentence each; empty when nothing is missing (#14869). A
+ * changes-only file is laid over the source, which keeps its parametric data, so that is no loss there.
+ */
+export function ifcxElementNotes(
+  { leftOutElements, parametricDataLeftOut, globalIdsLeftOut, groupMembersLeftOut, quantitiesLeftOut, georeferencingLeftOut }: Pick<Ifc5ExportResult['stats'], 'leftOutElements' | 'parametricDataLeftOut' | 'globalIdsLeftOut' | 'groupMembersLeftOut' | 'quantitiesLeftOut' | 'georeferencingLeftOut'>,
+  changesOnly: boolean,
+): string[] {
+  const notes = [
+    ['notices.export.openingsLeftOut', leftOutElements.filter(element => element.reason === 'opening')],
+    ['notices.export.typesLeftOut', leftOutElements.filter(element => element.reason === 'changed-type')],
+    ['notices.export.typesNotWritten', leftOutElements.filter(element => element.reason === 'type')],
+    ['notices.export.parametricLeftOut', changesOnly ? [] : parametricDataLeftOut],
+    ['notices.export.globalIdsLeftOut', globalIdsLeftOut],
+    ['notices.export.groupMembersLeftOut', groupMembersLeftOut],
+  ] as const;
+  return [...notes.flatMap(([key, elements]) => elements.length ? [translate(key, { count: elements.length, names: namesOf(elements) })] : []), ...quantityNotes(quantitiesLeftOut),
+    ...ifcxGeorefNotes(georeferencingLeftOut).map((note) => translate(note))];
+}
+
+/** Why models have no file, for the toast that names one reason: a failed export before a deliberate omission. */
+export function skipReason(skipped: readonly SkippedModel[]): string {
+  return (skipped.find(model => !model.deliberate) ?? skipped[0])?.reason ?? '';
+}
+
+/**
+ * What an Export modified IFC run leaves out, for its result toast; empty when nothing is. It adds the reason of a
+ * deliberate omission that `skipReason` does not name because another model failed.
+ */
+export function leftOutNote(
+  files: readonly Pick<ArtifactFile, 'base' | 'skippedCount' | 'elementNotes' | 'georefLeftOut'>[], skipped: readonly SkippedModel[],
+): string {
+  const reasons = [...files.flatMap(file => file.georefLeftOut ? [translate(file.georefLeftOut)].filter(note => !file.elementNotes.includes(note)) : []),
+    ...skipped.flatMap(model => model.deliberate ? [model.reason] : [])];
+  return unrepresentedPsetsNote(files.reduce((n, file) => n + file.skippedCount, 0))
+    + [...new Set(reasons)].filter(reason => !skipped.length || reason !== skipReason(skipped)).map(reason => ` — ${reason}`).join('')
+    + files.flatMap(file => file.elementNotes.map(note => ` — ${files.length > 1 ? `${file.base}: ` : ''}${note}`)).join('');
 }
 
 /** Production dependency set for `buildChangedArtifacts`. */

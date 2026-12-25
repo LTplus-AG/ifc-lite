@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-import { parsePath } from './path-resolver.js';
+import { nameStarts, slashNodes } from './child-names.js';
 
-interface ChildSource {
+/** What a node holds and inherits, by edge name; `null` removes an edge. */
+export interface ChildSource {
   children: Record<string, string | null>;
   inherits: Record<string, string | null>;
 }
@@ -27,8 +28,9 @@ function aliases(nodes: ReadonlyMap<string, ChildSource>, field: 'inherits' | 'c
 function updateLinks(nodes: ReadonlyMap<string, ChildSource>, field: 'inherits' | 'children', refs: Alias[], depth: number) {
   const cache = new Map<string, string | null>();
   const roots = new Map<string, string | null>();
+  const slashed = slashNodes(refs.length ? nodes.keys() : []);
   for (const { target } of refs) {
-    if (!cache.has(target) && !roots.has(target)) roots.set(target, compositionTarget(nodes, target, cache, depth));
+    if (!cache.has(target) && !roots.has(target)) roots.set(target, compositionTarget(nodes, slashed, target, cache, depth));
   }
   let changed = false;
   for (const { path, edge, target } of refs) {
@@ -69,7 +71,18 @@ export function reconcileInheritance<T>(nodes: ReadonlyMap<string, ChildSource>,
   throw new RangeError('IFCX inheritance alias reconciliation limit exceeded');
 }
 
-function compositionTarget(nodes: ReadonlyMap<string, ChildSource>, target: string, cache: Map<string, string | null>, maxDepth: number) {
+/**
+ * Replace every edge that names its target by a path (`project/level`) with the node that path leads to, in place, as
+ * composition does before it reads the tree. A path that leads nowhere stays as it is.
+ */
+export function resolveNodePaths(nodes: ReadonlyMap<string, ChildSource>): void {
+  reconcileInheritance(nodes);
+  resolveChildPaths(nodes, Infinity);
+}
+
+function compositionTarget(
+  nodes: ReadonlyMap<string, ChildSource>, slashed: ReturnType<typeof slashNodes>, target: string, cache: Map<string, string | null>, maxDepth: number,
+) {
   // Cache successful inherited steps within this target. An authored path
   // can repeat the same step arbitrarily often without expanding it again.
   const steps = new Map<string, Map<string, string>>();
@@ -81,8 +94,14 @@ function compositionTarget(nodes: ReadonlyMap<string, ChildSource>, target: stri
   // Yield nested aliases to the explicit stack below. A failed template
   // candidate leaves weaker siblings eligible, but a local mask is final.
   function* resolve(path: string): Generator<string, string | null, string | null> {
-    const { root, segments } = parsePath(path);
-    if (!segments.length) return null;
+    for (const { root, segments } of nameStarts(path, slashed)) {
+      const found = segments.length ? yield* follow(root, segments) : null;
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function* follow(root: string, segments: string[]): Generator<string, string | null, string | null> {
     let parent = root;
     for (const name of segments) {
       const cached = steps.get(parent)?.get(name);

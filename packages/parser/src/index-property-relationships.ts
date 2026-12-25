@@ -7,12 +7,22 @@ import { extractPropertyRelFastFromSource } from './columnar-source-read.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 import { indexTypeRelationship, type SelectionRelationshipIndex } from './selection-relationship-index.js';
 
+/** `refs` in file order, the order an element's sets are listed in on every load
+ * path (#14624). A pre-pass index hands them over by record number instead. */
+function inFileOrder(refs: EntityRef[]): EntityRef[] {
+  for (let i = 1; i < refs.length; i++) {
+    if (refs[i].byteOffset < refs[i - 1].byteOffset) return [...refs].sort((a, b) => a.byteOffset - b.byteOffset);
+  }
+  return refs;
+}
+
 /** Index definitions once, while source is resident in the parser worker.
  * This same pass used to run after spatial-ready. Early type lookups need its
  * graph edges; retaining the pass here avoids any source sweep on selection. */
-export async function indexPropertyRelationships(bytes: Uint8Array | IfcSourceBytes, refs: EntityRef[],
+export async function indexPropertyRelationships(bytes: Uint8Array | IfcSourceBytes, relationRefs: EntityRef[],
   containers: EntityRef[] | { propertySetIds: ReadonlySet<number>; quantitySetIds: ReadonlySet<number> },
   graph: RelationshipGraphBuilder, typeIds: ReadonlySet<number>, index: SelectionRelationshipIndex, yieldIfNeeded: () => Promise<void>) {
+  const refs = inFileOrder(relationRefs);
   let propertySetIds: ReadonlySet<number>;
   let quantitySetIds: ReadonlySet<number>;
   if (Array.isArray(containers)) {

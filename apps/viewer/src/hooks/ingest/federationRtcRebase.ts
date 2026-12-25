@@ -18,6 +18,7 @@
 
 import { resolve as translate } from '@/i18n/registry';
 import {
+  carriesGpuInstancedGeometry,
   convergeGeometryOntoRtcAnchor,
   isOnRtcAnchor,
   rtcConvergeAction,
@@ -26,7 +27,7 @@ import {
   rtcRebaseDeltaFor,
 } from '@ifc-lite/geometry/rtc-rebase';
 import { chooseSharedRtcOffset, totalYupOffset } from '@ifc-lite/geometry/world-frame';
-import type { Vec3 } from '@ifc-lite/geometry';
+import type { CoordinateInfo, Vec3 } from '@ifc-lite/geometry';
 import { toast } from '@/components/ui/toast';
 import { hasSettledGeometry, isMeshlessLandXml, meshBearingFrame } from '@/lib/render-frame/meshlessLandXml';
 import { useViewerStore, type FederatedModel } from '../../store/index.js';
@@ -34,12 +35,15 @@ import type { PreAlignmentSnapshot } from '../../store/index.js';
 import { invalidateSpatialIndex } from '../../utils/loadingUtils.js';
 import { hasInstancedShards } from '../../store/instancedShardModels.js';
 import { modelRotationBaker } from '../../lib/model-placement/rotation-bake.js';
+import { shiftLandXmlRenderedLines } from './landXmlSpatialLines.js';
 
 /**
  * The pre-alignment snapshot is the model's own frame that a later re-align
  * restores to. It must follow the model onto the anchor, or a restore (and a
  * model then skipped for having no georeference) drops it back into the raw
- * frame beside anchored models.
+ * frame beside anchored models. A model with GPU-instanced parts keeps the
+ * snapshot of its own frame: the records of those parts stay in it, and
+ * alignment takes both halves from there together (#14862).
  */
 function convergeSnapshot(snapshot: PreAlignmentSnapshot, anchor: Readonly<Vec3>): boolean {
   if (isOnRtcAnchor(snapshot.coordinateInfo, anchor)) return false;
@@ -49,6 +53,29 @@ function convergeSnapshot(snapshot: PreAlignmentSnapshot, anchor: Readonly<Vec3>
     : { ...cloud, origin: rebaseOriginByRtcDelta(cloud.origin, delta) }));
   snapshot.coordinateInfo = rebaseCoordinateInfoOntoRtcAnchor(snapshot.coordinateInfo, anchor);
   return true;
+}
+
+function sameOrigin(a: CoordinateInfo, b: CoordinateInfo): boolean {
+  const p = totalYupOffset(a), q = totalYupOffset(b);
+  return p.x === q.x && p.y === q.y && p.z === q.z;
+}
+
+/**
+ * The reference an aligned model stands in moves with the model, or whatever
+ * is placed beside its meshes later (an element meshed again, the selected
+ * curve, the site context) lands where they stood before (#14950). A new
+ * record, so that work begun with the old one is seen to be out of date. The
+ * lines of a LandXML are stored in that frame too. A document without meshes
+ * has `adopted` a whole frame, which need not differ in the RTC offset.
+ */
+function followFrame(model: FederatedModel, former: CoordinateInfo, adopted: boolean): Pick<FederatedModel, 'alignmentReference'> {
+  const { alignmentReference: reference, landXmlDocument } = model, now = model.geometryResult!.coordinateInfo;
+  const from = reference?.coordinateInfo ?? former;
+  if (sameOrigin(from, now)) return {};
+  if (landXmlDocument) shiftLandXmlRenderedLines(landXmlDocument, from, now);
+  if (!reference) return {};
+  return { alignmentReference: { ...reference, coordinateInfo: adopted || !now.wasmRtcOffset ? structuredClone(now)
+    : rebaseCoordinateInfoOntoRtcAnchor(from, now.wasmRtcOffset) } };
 }
 
 let lastRefusalKey = '';
@@ -95,13 +122,17 @@ export function convergeFederationRtcFrame(): void {
   const settled = [...models].filter(
     (entry): entry is [string, FederatedModel] => hasSettledGeometry(entry[1] as FederatedModel),
   );
+  const former = new Map(settled.map(([modelId, model]) => [modelId, model.geometryResult!.coordinateInfo]));
   const adopted = adoptMeshlessLandXmlFrame(settled);
+  const adoptedModels = settled.filter(([modelId]) => adopted.has(modelId));
+  const publish = (modelId: string, model: FederatedModel) =>
+    useViewerStore.getState().updateModel(modelId, followFrame(model, former.get(modelId)!, adopted.has(modelId)));
   const reframed = new Map([...adopted].filter(([, delta]) => delta.x !== 0 || delta.y !== 0 || delta.z !== 0));
   for (const [modelId, delta] of reframed) modelRotationBaker.rebaseFrame(modelId, delta);
   if (reframed.size > 0) useViewerStore.getState().rebasePlacementFrame(reframed);
   const anchor = chooseSharedRtcOffset(settled.map(([, model]) => model));
   if (!anchor) {
-    for (const modelId of adopted.keys()) useViewerStore.getState().updateModel(modelId, {});
+    for (const [modelId, model] of adoptedModels) publish(modelId, model);
     return;
   }
 
@@ -132,7 +163,8 @@ export function convergeFederationRtcFrame(): void {
   // restoring an anchor-framed snapshot onto a refused model or a point cloud
   // would mix two frames in one model.
   for (const [, model] of settled) {
-    if (model.preAlignment && isOnRtcAnchor(model.geometryResult!.coordinateInfo, anchor)) {
+    if (model.preAlignment && !instancedIds.has(model.geometryResult!) && !carriesGpuInstancedGeometry(model.geometryResult!)
+      && isOnRtcAnchor(model.geometryResult!.coordinateInfo, anchor)) {
       convergeSnapshot(model.preAlignment, anchor);
     }
   }
@@ -146,7 +178,7 @@ export function convergeFederationRtcFrame(): void {
     lastRefusalKey = key;
   }
   if (moved.length === 0) {
-    for (const modelId of adopted.keys()) useViewerStore.getState().updateModel(modelId, {});
+    for (const [modelId, model] of adoptedModels) publish(modelId, model);
     return;
   }
 
@@ -172,6 +204,6 @@ export function convergeFederationRtcFrame(): void {
   for (const [modelId, model] of settled) {
     if (!moved.includes(model.geometryResult!) && !adopted.has(modelId)) continue;
     // Re-wrap the entry so subscribers keyed on `models` see the change.
-    useViewerStore.getState().updateModel(modelId, {});
+    publish(modelId, model);
   }
 }

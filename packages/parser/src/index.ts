@@ -71,6 +71,8 @@ export {
   resolveOwningIfcProjectId,
   type LengthUnitSource,
 } from './unit-extractor.js';
+export { declareProjectUnits, declaredProjectUnits } from './project-unit-set.js';
+export { measureUnitTypes } from './project-units-symbols.js';
 export {
   extractProjectUnits,
   measureUnit,
@@ -88,6 +90,7 @@ export type { EntityTable, IfcSourceHeader, IfcStoreBase, SpatialHierarchy } fro
 export { parseSourceHeader } from './source-header.js';
 export { detectSchemaVersion, schemaFromIdentifier } from './schema-family.js';
 export type { ExtractedProperty } from './property-value-parser.js';
+export { singleValueIntegerDigits } from './current-property-record.js';
 export { ComplexPropertyBudget, COMPLEX_PROPERTY_BUDGET_MARKER } from './property-complex-value.js';
 export { complexPropertyCuts } from './complex-property-store.js';
 export { attachDataStoreAccessors, type IfcStoreData } from './data-store-accessors.js';
@@ -132,6 +135,7 @@ export { inferMapUnitScaleFromLabel } from './map-unit-label.js'; // the readers
 export { extractGeoreferenceCandidatesOnDemand } from './on-demand-georeferencing.js';
 export { extractGeoreferencing, computeTransformMatrix, transformToWorld, transformToLocal, getCoordinateSystemDescription, computeAngleToGridNorth, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from './georef-extractor.js';
 export { extractClassifications, getClassificationsForElement, getClassificationCodeForElement, getClassificationPath, groupElementsByClassification, type ClassificationsData, type Classification, type ClassificationReference } from './classification-extractor.js';
+export { buildClassificationUsageTree, type ClassificationEdition, type ClassificationUsageNode } from './classification-usage-tree.js';
 
 // 4D scheduling extractor: tasks, sequences, schedules, calendars and recurrence data.
 export {
@@ -291,6 +295,9 @@ export async function parseAuto(
 }
 
 export { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
+export { findFileUnit, readFileUnits, standardUnit, unitNameStatesScale, type FileUnit, type StandardUnit, type UnitRequest } from './named-units.js';
+export { editedQuantityUnit, quantityUnitNeed, unitChoices, type UnitChoice, type UnitChoices, type UnitNeed, type UnitScope } from './unit-choice.js';
+export { editsInSets, quantitySetsUnchanged, type QuantityUnitEdit } from './quantity-journal-match.js';
 export { WASM_SOURCE_BYTE_LIMIT, WasmSourceSizeError, assertWasmSourceSize } from './wasm-source-limit.js';
 
 export { buildTabularDataStore, type TabularStoreMeta, type TabularStoreTables } from './tabular-data-store.js';

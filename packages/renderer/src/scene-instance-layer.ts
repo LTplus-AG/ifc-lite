@@ -95,6 +95,20 @@ export abstract class SceneInstanceLayer extends SceneCore {
     return [...seen];
   }
 
+  /** Set by a release that emptied a template, until none is left: without one, asking on every pointer move costs nothing. */
+  private holdsReleasedInstances = false;
+
+  /** Model indices of which a CPU release emptied instanced templates. They stay empty when another
+   *  model's geometry clears the released state of the scene as a whole. Empty can only mean released:
+   *  neither upload path (`uploadInstancedTemplate`, `KeyedInstancing.route`) keeps a template that has no vertices. */
+  getReleasedInstanceModelIndices(): number[] {
+    if (!this.holdsReleasedInstances) return [];
+    const seen = new Set<number>();
+    this.instancedTemplateCpu.forEach((cpu) => { if (cpu?.positions.length === 0) seen.add(cpu.modelIndex); });
+    this.holdsReleasedInstances = seen.size > 0;
+    return [...seen];
+  }
+
   /**
    * Free every instanced template owned by `modelIndex`: destroy exactly its
    * own vertex/index/instance buffers, blank its slots (leaving holes, so no
@@ -104,9 +118,10 @@ export abstract class SceneInstanceLayer extends SceneCore {
    * with another model — the federated case before id offsetting — keep the
    * surviving model's occurrences.
    *
-   * `boundingBoxes` bookkeeping (#2073): an id that ALSO owns flat geometry is
-   * a mixed id — `removeMeshesForEntity` owns that cache, so it is left alone
-   * here even when the id's last instanced occurrence is pruned. An
+   * `boundingBoxes` bookkeeping (#2073, #15027): an id that ALSO owns flat
+   * geometry has its box recomputed from its surviving flat pieces when its
+   * last instanced occurrence is pruned (dropping the removed occurrence's
+   * extent without losing the flat box). An
    * instanced-only id that loses its last occurrence has nothing left to keep
    * a cached box for, so its entry is dropped — otherwise bbox-raycast and
    * `getBounds()` (post geometry-release) keep finding/sizing an element that
@@ -135,12 +150,13 @@ export abstract class SceneInstanceLayer extends SceneCore {
    * Takes an ALREADY-DECODED shard (the worker/main layer that receives the raw
    * IFNS bytes owns `decodeInstancedShard`), so this module keeps only a
    * type-only dependency on @ifc-lite/geometry and the Scene stays focused on
-   * GPU upload.
+   * GPU upload. `upcoming`: opaque occurrences known to follow (`SceneContents`).
    */
-  addInstancedShard(device: GPUDevice, shard: DecodedInstancedShard, modelIndex = 0): void {
-    addInstancedShardIn(this, SceneInstanceLayer.lifecycleBridge, device, shard, modelIndex);
+  addInstancedShard(device: GPUDevice, shard: DecodedInstancedShard, modelIndex = 0, upcoming = 0): void {
+    addInstancedShardIn(this, SceneInstanceLayer.lifecycleBridge, device, shard, modelIndex, upcoming);
   }
   unionInstancedWorldAabb(eid: number, dv: DataView, matOffset: number, anchors: Float64Array, lmnx: number, lmny: number, lmnz: number, lmxx: number, lmxy: number, lmxz: number): { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number } {
+    if (!this.boundingBoxes.has(eid) && this.meshDataMap.has(eid)) this.flatBoundsUnfolded.add(eid);
     return unionInstanceBounds(this.boundingBoxes, eid, dv, matOffset, anchors, lmnx, lmny, lmnz, lmxx, lmxy, lmxz);
   }
   /** Drawn templates holding an occurrence of `expressId` (in `modelIndex` if given), for the hover outline (#5745). */
@@ -321,6 +337,11 @@ export abstract class SceneInstanceLayer extends SceneCore {
     destroyAllInstancedTemplatesIn(this, SceneInstanceLayer.lifecycleBridge);
   }
 
+  private releaseInstanceCpu(): void {
+    if (releaseInstanceVertices(this.instancedTemplateCpu)) this.holdsReleasedInstances = true;
+    this.instancePool.releaseCpuGeometry();
+  }
+
   /** Keep occurrence transforms, drop template vertices: the pool's draw groups held the same arrays (#11373). */
   releaseInstancedCpuGeometry(): void {
     const pool = this.instancePool.pool, epoch = this.clearEpoch;
@@ -330,20 +351,20 @@ export abstract class SceneInstanceLayer extends SceneCore {
         void pool.validationDone.then((ok) => {
           if (ok && this.deferredInstancedCpuReleaseEpoch === epoch && epoch === this.clearEpoch && this.instancePool.pool === pool) {
             this.deferredInstancedCpuReleaseEpoch = null;
-            releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.releaseCpuGeometry();
+            this.releaseInstanceCpu();
           }
         }).catch(() => { /* swallow-ok: pool validation settles boolean; guard against mock rejection */ });
       }
       return;
     }
     this.deferredInstancedCpuReleaseEpoch = null;
-    releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.releaseCpuGeometry();
+    this.releaseInstanceCpu();
   }
   /** Complete a deferred CPU release after successful pool-rejection fallback reconstruction. */
   completeDeferredInstancedCpuRelease(): void {
     if (this.deferredInstancedCpuReleaseEpoch !== this.clearEpoch) return;
     this.deferredInstancedCpuReleaseEpoch = null;
-    releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.releaseCpuGeometry();
+    this.releaseInstanceCpu();
   }
 
   // The lifecycle helpers' view of the non-public state.

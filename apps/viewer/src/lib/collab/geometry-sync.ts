@@ -23,6 +23,7 @@
  * bloat both — see the SAB/IFCX memory). The doc holds only the blob hash.
  */
 
+import { atLoadedHeight } from '../held-lift.js';
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import type { BlobStore, CollabSession } from '@ifc-lite/collab';
 import { encodeMesh } from './mesh-codec';
@@ -153,7 +154,8 @@ export async function seedGeometryToRoom(
       const job = jobs[nextJob++];
       try {
         const texture = await uploadTexture(job.mesh);
-        const meta = await putBlobWithRetry(blobStore, encodeMesh(job.mesh, texture), retries, retryDelaysMs);
+        // The others in the room choose their own view. Asked now: Exploded can be switched during the uploads.
+        const meta = await putBlobWithRetry(blobStore, encodeMesh(atLoadedHeight(job.mesh), texture), retries, retryDelaysMs);
         refs.push({ path: job.path, hash: meta.hash, textureHash: texture?.hash });
         uploaded++;
         if (opts.onProgress && uploaded % 50 === 0) opts.onProgress(uploaded, jobs.length);
@@ -225,7 +227,7 @@ export async function seedGeometryToRoom(
  * Missing blobs are skipped (the seed may still be syncing).
  *
  * Blobs are fetched with bounded concurrency (not one-at-a-time, which left a
- * large model blank for a minute+) and decoded meshes are memoised by geomId in
+ * large model blank for a minute+) and decoded meshes are memoised by blob hash in
  * `opts.cache` so a later re-hydrate (e.g. after a peer edit) only fetches the
  * *new* blobs. `opts.onProgress` fires with the growing mesh list so the caller
  * can render incrementally instead of waiting for every blob.
@@ -233,7 +235,7 @@ export async function seedGeometryToRoom(
 export interface HydrateOptions {
   /** Max blobs fetched in parallel. Default 12. */
   concurrency?: number;
-  /** Decoded-mesh cache keyed by geomId, persisted across re-hydrates. */
+  /** Decoded-mesh cache keyed by blob hash (a record's blob can be replaced, #14699), persisted across re-hydrates. */
   cache?: Map<string, MeshData>;
   /** Called once if any geometry or image blob could not be hydrated. */
   onFailure?: (message: string) => void;
@@ -248,9 +250,8 @@ export async function hydrateGeometryFromRoom(
   pathToId?: Map<string, number>,
   opts: HydrateOptions = {},
 ): Promise<MeshData[]> {
-  // 1. Collect all (blobHash, expressId, geomId) jobs up front.
+  // 1. Collect all (blobHash, expressId) jobs up front.
   interface Job {
-    geomId: string;
     blobHash: string;
     expressId: number | undefined;
   }
@@ -263,7 +264,7 @@ export async function hydrateGeometryFromRoom(
       const node = api.getGeometry(session.doc, geomId);
       const blobHash = node?.get('blobHash');
       if (typeof blobHash !== 'string') continue;
-      jobs.push({ geomId, blobHash, expressId });
+      jobs.push({ blobHash, expressId });
     }
   }
 
@@ -279,7 +280,7 @@ export async function hydrateGeometryFromRoom(
   const worker = async (): Promise<void> => {
     while (nextJob < jobs.length) {
       const job = jobs[nextJob++];
-      let base = cache?.get(job.geomId);
+      let base = cache?.get(job.blobHash);
       if (!base) {
         // Isolate per-blob failures: a missing/corrupt/half-synced blob must not
         // abort the whole hydrate (which would lose every other mesh).
@@ -287,7 +288,7 @@ export async function hydrateGeometryFromRoom(
           const bytes = await blobStore.get(job.blobHash);
           if (!bytes) throw new Error('geometry blob is unavailable');
           base = await decode(bytes);
-          cache?.set(job.geomId, base);
+          cache?.set(job.blobHash, base);
         } catch (err) {
           failures++;
           console.warn(`[collab] skipping geometry blob ${job.blobHash} (fetch/decode failed):`, err);

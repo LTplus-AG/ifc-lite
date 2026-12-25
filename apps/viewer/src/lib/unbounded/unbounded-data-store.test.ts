@@ -53,6 +53,7 @@ import {
 import type { ScanReply } from './unbounded-scan-protocol.js';
 import { driveFullBackgroundScan } from './unbounded-scan-driver.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
+import { OpfsRequestError } from './opfs-storage-error.js';
 import { createSerializedOpfsDispatcher, type OpfsWorkerRequest } from './opfs-worker-dispatch.js';
 import {
   UnboundedDataStore,
@@ -129,6 +130,12 @@ class MemoryOpfsHost implements OpfsStorageHost {
   beforeManifestOpen?: () => Promise<void>;
   syncSupported = true;
 
+  async makeRoom(): Promise<void> {}
+  async makeRoomAfterScan(): Promise<void> {}
+  async trim(): Promise<void> {}
+  async markUsed(): Promise<void> {}
+  folderFor(key: string): string { return key; }
+
   async getKeyDir(key: string, create: boolean): Promise<OpfsDirLike> {
     if (this.gateGetKeyDir) await this.gateGetKeyDir;
     if (this.failGetKeyDirError) throw this.failGetKeyDirError;
@@ -180,10 +187,6 @@ class MemoryOpfsHost implements OpfsStorageHost {
 
   async probeSyncAccessHandle(): Promise<{ supported: boolean; reason?: string }> {
     return this.syncSupported ? { supported: true } : { supported: false, reason: 'disabled in test' };
-  }
-
-  async estimateQuota(): Promise<{ quotaBytes: number; usageBytes: number }> {
-    return { quotaBytes: 20 * 1024 ** 3, usageBytes: 1024 };
   }
 }
 
@@ -612,6 +615,28 @@ describe('OpfsStorageClient (#13165)', () => {
     assert.ok(host.opLog.includes('scanner terminated'));
   });
 
+  it('tells nobody about a lost file once its session has ended (#14797)', async () => {
+    const lost: Error[] = [], reject: ((error: Error) => void)[] = [];
+    const lookup = () => new Promise<never>((_, fail) => { reject.push(fail); });
+    const store = new UnboundedDataStore(new Blob(['x']), new EntityBlockIndex(64), { lookupGuid: lookup, lookupEntityRels: lookup });
+    store.onStorageLost = error => { lost.push(error); };
+    store.updateIndex(new EntityBlockIndex(64), 1, 1);
+    const error = new OpfsRequestError('gone', 'lookupGuid', 'NotFoundError');
+    const search = () => store.findByGlobalIdAsync('0000000000000000000001');
+    const open = assert.rejects(search(), error);
+    await new Promise(resolve => setImmediate(resolve));
+    reject.shift()!(error);
+    await open;
+    assert.deepEqual(lost, [error]);
+    // The index is rebuilt in the same session, for one: that must not end over the old files.
+    const late = [search(), search()].map(found => assert.rejects(found, error));
+    await new Promise(resolve => setImmediate(resolve));
+    store.endSession();
+    for (const fail of reject) fail(error);
+    await Promise.all(late);
+    assert.deepEqual([reject.length, lost], [2, [error]]);
+  });
+
   it('round-trips transferred batches, GUIDs, relationships and tile data through a cold and warm session', async () => {
     const host = new MemoryOpfsHost();
     const client = new OpfsStorageClient(undefined, storageTransport(host));
@@ -649,6 +674,7 @@ describe('OpfsStorageClient (#13165)', () => {
     assert.deepEqual(await client.readTileProducts(1), Uint32Array.of(id));
     assert.equal(await client.findTileForProduct(id, 999), 1);
     assert.equal(await client.findTileForProduct(17), null);
+    assert.deepEqual(await client.findTilesForProducts(Uint32Array.of(17, id, id)), Uint32Array.of(1, id), 'one pair for each product that has a tile');
     assert.deepEqual((await client.lookupTileSideData(Uint32Array.of(id))).matVals, Uint32Array.of(13));
     assert.deepEqual(await client.readCachedTile(1), Uint8Array.of(5, 6).buffer);
     await client.invalidate(key);
@@ -954,7 +980,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     host.gateGetKeyDir = new Promise<void>((res) => { releaseGate = res; });
     const replies: Array<Record<string, unknown>> = [];
     const dispatch = createSerializedOpfsDispatcher(ctrl, (msg) => { replies.push(msg); });
-    const pOpen = dispatch({ id: 1, kind: 'beginCold', key: 'serialized' });
+    const pOpen = dispatch({ id: 1, kind: 'beginCold', key: 'serialized', requiredBytes: 0 });
     const pClose = dispatch({ id: 2, kind: 'close' });
     const pLookup = dispatch({ id: 3, kind: 'lookupEntityRels', expressId: 1 });
     await Promise.resolve();
@@ -967,7 +993,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
 
     // Serialized worker RPC exposes exact `findTileForProduct` lookup over `tile_products.sst`.
     replies.length = 0;
-    await dispatch({ id: 10, kind: 'beginCold', key: 'find-tile' });
+    await dispatch({ id: 10, kind: 'beginCold', key: 'find-tile', requiredBytes: 0 });
     await dispatch({
       id: 11,
       kind: 'appendScan',

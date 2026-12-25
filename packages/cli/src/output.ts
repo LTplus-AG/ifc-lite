@@ -124,6 +124,11 @@ export function fatal(message: string): never {
   process.exit(1);
 }
 
+/** Print each warning of an export to stderr. */
+export function writeWarnings(warnings: readonly string[]): void {
+  for (const warning of warnings) process.stderr.write(`Warning: ${warning}\n`);
+}
+
 /**
  * `--out=path` as the two tokens `--out path`, so every reader of `--out`
  * (`getFlag`, the `--out` checks in `main()`) sees it. Without this

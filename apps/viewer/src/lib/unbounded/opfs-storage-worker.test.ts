@@ -8,7 +8,7 @@ import { setImmediate } from 'node:timers/promises';
 import { indexStreamed, MemoryOpfs, MemoryStorageWorker, STREAMED } from '../../test/memory-opfs.js';
 import { streamTiles } from '../../test/streamed-tiles.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
-import { isStorageLost } from './opfs-storage-error.js';
+import { isStorageLost, storageFailure } from './opfs-storage-error.js';
 import { createBrowserOpfsHost, reportSteps, signsOfLife } from './opfs-storage-host.js';
 
 const worker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
@@ -223,6 +223,17 @@ describe('storage worker while tiles load (#14653)', () => {
       for (const result of results) assert.ok(isStorageLost(result?.error));
     });
 
+    it('gives a worker 30 seconds for its first sign of life, whatever was asked first (#14797)', async () => {
+      for (const ask of [(client: OpfsStorageClient) => client.probeSyncAccessHandle(), reopen]) {
+        const { storage, client } = tab(new MemoryOpfs());
+        // Its script never starts to run.
+        storage.stuck = true;
+        const result = await outcome(ask(client), 1000);
+        assert.deepEqual([(result?.error as Error)?.name, result?.after], ['TimeoutError', 35], 'never less than its 30 seconds');
+        assert.ok(storage.terminated);
+      }
+    });
+
     it('takes silence for nothing while no request waits, also after one that could not be sent', async () => {
       const { storage, client } = tab(new MemoryOpfs());
       await indexStreamed(client, 3);
@@ -313,6 +324,43 @@ describe('storage worker while tiles load (#14653)', () => {
       assert.deepEqual([...opfs.files.keys()], []);
     });
 
+    it('removes test files of earlier days, and nothing else (#14797)', async () => {
+      const opfs = new MemoryOpfs(), HOUR = 3_600_000;
+      for (const [name, hours] of [
+        ['_ifc_lite_sync_probe.old.tmp', 25], ['_ifc_lite_sync_probe.older.tmp', 900], ['_ifc_lite_sync_probe.other-tab.tmp', 23], ['somebody-elses.tmp', 900],
+      ] as const) {
+        opfs.files.set(name, Uint8Array.of(1));
+        opfs.changedAt.set(name, Date.now() - hours * HOUR);
+      }
+      serve(async () => opfs.folder({}));
+      assert.deepEqual(await createBrowserOpfsHost().probeSyncAccessHandle(), { supported: true });
+      await settled();
+      assert.deepEqual([...opfs.files.keys()].sort(), ['_ifc_lite_sync_probe.other-tab.tmp', 'somebody-elses.tmp']);
+    });
+
+    it('goes on removing old test files when another tab was faster with one of them (#14797)', async () => {
+      for (const gone of ['getFile', 'removeEntry']) {
+        const opfs = new MemoryOpfs(), first = '_ifc_lite_sync_probe.1.tmp', second = '_ifc_lite_sync_probe.2.tmp';
+        for (const name of [first, second]) { opfs.files.set(name, Uint8Array.of(1)); opfs.changedAt.set(name, 0); }
+        const folder = opfs.folder({}), remove = folder.removeEntry;
+        if (gone === 'getFile') opfs.onRead = name => { if (name === first) opfs.files.delete(name); };
+        else folder.removeEntry = async name => { if (name === first) opfs.files.delete(name); await remove(name); };
+        serve(async () => folder);
+        await createBrowserOpfsHost().probeSyncAccessHandle();
+        await settled();
+        assert.deepEqual([...opfs.files.keys()], [], gone);
+      }
+    });
+
+    it('fails the first test of the storage when its write is cut short (#14797)', async () => {
+      for (const [reported, name] of [[0, 'QuotaExceededError'], [-4, 'NotReadableError']] as const) {
+        const opfs = new MemoryOpfs();
+        opfs.onWrite = () => reported;
+        serve(async () => opfs.folder({}));
+        await assert.rejects(createBrowserOpfsHost().probeSyncAccessHandle(), { name });
+      }
+    });
+
     it('lacks direct file access only when the browser says so', async () => {
       const opfs = new MemoryOpfs(), probe = () => createBrowserOpfsHost().probeSyncAccessHandle();
       serve(async () => opfs.folder({}));
@@ -352,15 +400,28 @@ describe('storage worker while tiles load (#14653)', () => {
     await indexStreamed(tab(opfs).client, 3);
   });
 
+  for (const file of ['tile_products.run', 'tile_products.sst', 'guid.run', 'guid.sst', 'blocks.bin']) {
+    it(`says that the disk is full, or the storage lost, when a write to ${file} is cut short (#14797)`, async () => {
+      // Chromium answers -4 when the file is gone. As an unsigned number that is more than was to be written.
+      for (const [reported, code] of [[0, 'unbounded_storage_full'], [-4, 'unbounded_storage_lost'], [2 ** 64 - 4, 'unbounded_storage_lost']] as const) {
+        const opfs = new MemoryOpfs();
+        opfs.onWrite = name => (name === file ? reported : undefined);
+        const error = await indexStreamed(tab(opfs).client, 3).catch((reason: unknown) => reason);
+        assert.equal(storageFailure(error)?.code, code, String(error));
+      }
+    });
+  }
+
   it('answers a request it cannot read with an error, and only that one', async () => {
     const opfs = new MemoryOpfs();
     const { storage, client } = tab(opfs);
     await indexStreamed(client, 3);
     storage.unreadable = request => request.kind === 'readTileProducts' && request.tileId !== 3;
-    const ids = Uint32Array.of(1);
+    const detached = new ArrayBuffer(4);
+    structuredClone(detached, { transfer: [detached] });
     const results = await Promise.race([
       Promise.allSettled([
-        client.readCachedTile(1), client.lookupTileSideData(ids, [ids.buffer, ids.buffer]), // never sent
+        client.readCachedTile(1), client.writeCachedTile(1, detached), // never sent
         client.readTileProducts(1), client.readTileProducts(2), client.readTileProducts(3),
       ]),
       settled().then(() => 'a request got no answer'),

@@ -57,6 +57,8 @@ export interface UnboundedTileMeta {
   sampleProductId: number;
   /** When true (overflow sibling tile in an already-boxed voxel), skip coarse HLOD proxy emission while keeping true spatial bounds for SSE demand scoring. */
   suppressHlod?: boolean;
+  /** Its products have no known position: `min` and `max` are the model's until the tile is meshed. */
+  unplaced?: boolean;
 }
 
 const TILE_META_STRIDE_V1 = 40; // 10 * 4 bytes
@@ -64,6 +66,7 @@ const TILE_META_STRIDE = 44; // 11 * 4 bytes (adds u32 flags)
 const TILE_META_MAGIC_V1 = 0x544D5431; // 'TMT1'
 const TILE_META_MAGIC = 0x544D5432; // 'TMT2'
 const TILE_META_FLAG_SUPPRESS_HLOD = 1;
+const TILE_META_FLAG_UNPLACED = 2;
 const TILE_BLOB_MAGIC_V1 = 0x55544C31; // 'UTL1'
 const TILE_BLOB_MAGIC = 0x55544C32; // 'UTL2' (carries optional 64-bit prototype hash per instance group)
 
@@ -82,7 +85,7 @@ export function serializeTilesMeta(tiles: readonly UnboundedTileMeta[]): ArrayBu
     u32[base + 7] = t.productCount >>> 0;
     u32[base + 8] = t.rgba8 >>> 0;
     u32[base + 9] = t.sampleProductId >>> 0;
-    u32[base + 10] = t.suppressHlod ? TILE_META_FLAG_SUPPRESS_HLOD : 0;
+    u32[base + 10] = (t.suppressHlod ? TILE_META_FLAG_SUPPRESS_HLOD : 0) | (t.unplaced ? TILE_META_FLAG_UNPLACED : 0);
   }
   return buf;
 }
@@ -102,11 +105,12 @@ export function deserializeTilesMeta(buf: ArrayBuffer): UnboundedTileMeta[] | nu
   const out: UnboundedTileMeta[] = new Array(n);
   for (let i = 0; i < n; i++) {
     const base = 2 + i * words;
-    let suppressHlod = false;
+    let suppressHlod = false, unplaced = false;
     if (hasFlags) {
       const flags = bodyU32[base + 10]! >>> 0;
-      if ((flags & ~TILE_META_FLAG_SUPPRESS_HLOD) !== 0) return null;
+      if ((flags & ~(TILE_META_FLAG_SUPPRESS_HLOD | TILE_META_FLAG_UNPLACED)) !== 0) return null;
       suppressHlod = (flags & TILE_META_FLAG_SUPPRESS_HLOD) !== 0;
+      unplaced = (flags & TILE_META_FLAG_UNPLACED) !== 0;
     }
     const meta: UnboundedTileMeta = {
       tileId: bodyU32[base]! >>> 0,
@@ -117,6 +121,7 @@ export function deserializeTilesMeta(buf: ArrayBuffer): UnboundedTileMeta[] | nu
       sampleProductId: bodyU32[base + 9]! >>> 0,
     };
     if (suppressHlod) meta.suppressHlod = true;
+    if (unplaced) meta.unplaced = true;
     out[i] = meta;
   }
   return out;

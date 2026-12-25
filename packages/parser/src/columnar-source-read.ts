@@ -18,8 +18,11 @@ import { getRootAttrIndices } from './columnar-parser-root-attributes.js';
 import {
   findQuotedAttrRange,
   hasAttrValueAt,
+  skipCommas,
 } from './columnar-parser-attributes.js';
 import { extractPropertyRelFast, extractRelFast } from './columnar-parser-relationships.js';
+import { reportedRecords, reportTooWide } from './record-width.js';
+import { findArgumentListOpen } from './step-record-boundary.js';
 
 function recordHasComment(record: Uint8Array): boolean {
   const end = record.byteLength - 1;
@@ -67,6 +70,32 @@ export function extractPropertyRelFastFromSource(
   }
   const rec = source.slice(byteOffset, byteOffset + byteLength);
   return extractPropertyRelFast(rec, 0, rec.byteLength, singleRelating);
+}
+
+/** Separators in the widest record allowed. A record needs one more byte than
+ * this to be too wide, which most records in a file do not have. */
+export const MAX_SEPARATORS = 255;
+/** Bytes a record needs to hold more than 2^24 values. */
+const MAX_VALUES = 2 ** 24;
+
+/**
+ * {@link reportTooWide} for the load, which reads most records from their bytes
+ * and never decodes them (#14546). Only a record that passes a bound on its
+ * bytes is decoded, so a file without one pays a length test per record and one
+ * walk over the few long ones.
+ */
+export function refuseTooWideAtLoad(source: Uint8Array | IfcSourceBytes, ref: EntityRef, reported = reportedRecords(source)): boolean {
+  if (ref.byteLength <= MAX_SEPARATORS) return false;
+  const { byteOffset, byteLength } = ref;
+  const record = source instanceof Uint8Array
+    ? source.subarray(byteOffset, byteOffset + byteLength)
+    : source.slice(byteOffset, byteOffset + byteLength);
+  const open = findArgumentListOpen(record, 0, byteLength);
+  if (open < 0) return false;
+  if (byteLength <= MAX_VALUES
+    && skipCommas(record, open + 1, byteLength, MAX_SEPARATORS + 1) >= byteLength) return false;
+  // Decoded from the list on, so the byte index needs no translation.
+  return reportTooWide(reported, ref, safeUtf8Decode(record, open + 1), 0);
 }
 
 export interface BlockedRootMetadataResult {

@@ -101,6 +101,7 @@ function clearFlatBuffersIn(scene: Scene, bridge: SceneClearFlatBridge): void {
   scene.bumpPickGeometryRevision();
   scene.modelTranslations.clearFlatBounds();
   scene.boundingBoxes.clear();
+  scene.flatBoundsUnfolded.clear();
   for (const eid of scene.instancedEntityMap.keys()) bridge.recomputeInstancedBounds(scene, eid);
   scene.activeBucketKey.clear();
   scene.lastDrawnFrame.clear();

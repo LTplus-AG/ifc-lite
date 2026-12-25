@@ -10,7 +10,7 @@
 
 import { registerOverlayView } from './register-overlay-view.js';
 import { getLegacySourceMutationView, isLegacySourceRef, LEGACY_MUTATION_MODEL_IDS } from '@/sdk/adapters/model-compat';
-import type { Mutation, PropertyValue } from '@ifc-lite/mutations';
+import type { Mutation } from '@ifc-lite/mutations';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import type { MapConversion } from '@ifc-lite/parser';
@@ -34,6 +34,13 @@ type DataActions = Pick<MutationSlice,
   | 'clearMutationView' | 'setProperty' | 'deleteProperty' | 'createPropertySet' | 'deletePropertySet'
   | 'setQuantity' | 'createQuantitySet' | 'setAttribute' | 'setEntityType' | 'setPositionalAttribute'
   | 'setPositionalAttributesBatch' | 'recordMutationBatch' | 'tagMutationBatch'>;
+
+/** Give the room a set that was made or removed as a whole, and let its undo and redo do the same. */
+function sharePropertySet(get: MutationGet, modelId: string, mutation: Mutation): void {
+  get().mirrorPropertySet(modelId, mutation.entityId, mutation.psetName!);
+  const session = mirroredSession(get(), modelId);
+  if (session) rememberPublishedEdit(mutation, session);
+}
 
 export const createDataActions = (set: MutationSet, get: MutationGet): DataActions => ({
   // Georeferencing Mutations
@@ -194,9 +201,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
   },
 
   createPropertySet: (modelId, entityId, psetName, properties) => {
-    // Shared mutation gate before the local commit — see setProperty. (Pset
-    // creation isn't mirrored yet, which is all the more reason a read-only
-    // role must not accumulate local-only psets in a shared session.)
+    // Shared mutation gate before the local commit — see setProperty.
     if (!canMutateData(get(), modelId)) return null;
     const view = get().getMutationView(modelId);
     if (!view) return null;
@@ -204,6 +209,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     const mutation = view.createPropertySet(entityId, psetName, properties);
 
     set((state) => recordHistory(state, modelId, [mutation]));
+    sharePropertySet(get, modelId, mutation);
 
     return mutation;
   },
@@ -220,6 +226,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     const mutation = view.deletePropertySet(entityId, psetName);
 
     set((state) => recordHistory(state, modelId, [mutation]));
+    sharePropertySet(get, modelId, mutation);
 
     return mutation;
   },
@@ -326,19 +333,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     // base STEP value from here without parsing the source — that's the
     // RawStepRow's job — so undo of "first override" simply removes the
     // override, falling back to the original buffer value.
-    const prior = view.getPositionalMutationsForEntity(entityId)?.get(index);
-    editor.setPositionalAttribute(entityId, index, value);
-
-    const mutation: Mutation = {
-      id: `mut_pos_${entityId}_${index}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-      type: 'UPDATE_POSITIONAL_ATTRIBUTE',
-      timestamp: Date.now(),
-      modelId,
-      entityId,
-      attributeName: `@${index}`,
-      oldValue: (prior ?? null) as PropertyValue,
-      newValue: value as PropertyValue,
-    };
+    const [mutation] = positionalMutations(editor, modelId, [{ entityId, index, value }]);
     set((state) => recordHistory(state, modelId, [mutation]));
     return mutation;
   },

@@ -20,7 +20,7 @@
  */
 
 import type { Renderer } from '@ifc-lite/renderer';
-import { sceneGeometryReleased } from '@/lib/geometry-backing/scene-released';
+import { sceneNeedsMeasureReadback } from '@/lib/geometry-backing/scene-released';
 import type { MouseHandlerContext } from './mouseHandlerTypes.js';
 import type { ReadbackKind } from './measureReadback.js';
 
@@ -45,12 +45,21 @@ export const answered = (outcome: string): boolean => outcome === 'fed' || outco
 
 /** Run `action` now (resident), or after reading (x, y) back. Returns true if deferred. */
 export function runWithReadback(renderer: Renderer, x: number, y: number, visibility: Visibility, action: () => void,
-  stillValid: () => boolean = () => true, kind: 'preview' | 'placement' = 'preview', skipped: () => void = () => {}): boolean {
-  if (!sceneGeometryReleased(renderer)) { action(); return false; }
+  stillValid: () => boolean = () => true, kind: 'preview' | 'placement' = 'preview', skipped: () => void = () => {},
+  sceneRead?: Promise<unknown>): boolean {
+  if (!sceneRead && !sceneNeedsMeasureReadback(renderer)) {
+    if (stillValid()) action(); else skipped();
+    return false;
+  }
   const mine = epoch;
   const valid = () => (kind === 'placement' || mine === epoch) && stillValid();
   chain = chain.then(async () => {
     if (!valid()) { skipped(); return; }
+    if (sceneRead) {
+      try { await sceneRead; } catch { skipped(); return; }
+      if (!valid()) { skipped(); return; }
+      if (!sceneNeedsMeasureReadback(renderer)) { action(); return; }
+    }
     // A newer read (a moving hover) took the feeder: read again. A preview retries once; a placement keeps
     // retrying while it is valid (bounded), so a click is never dropped because the pointer kept moving.
     let outcome = await feed(renderer, x, y, visibility);
@@ -69,22 +78,34 @@ export function runWithReadback(renderer: Renderer, x: number, y: number, visibi
  * clears the preview via `clear`. A `cancelled` one was superseded by a newer read, which acts instead.
  */
 export function hoverWithReadback(renderer: Renderer, x: number, y: number, visibility: Visibility, run: () => void,
-  stillValid: () => boolean, clear: () => void): void {
-  if (!sceneGeometryReleased(renderer)) { run(); return; }
+  stillValid: () => boolean, clear: () => void, sceneRead?: Promise<unknown>): void {
+  if (!sceneRead && !sceneNeedsMeasureReadback(renderer)) { if (stillValid()) run(); return; }
   const mine = ++hoverRead;
-  void feed(renderer, x, y, visibility).then((outcome) => {
+  void (async () => {
+    if (sceneRead) {
+      try { await sceneRead; } catch { if (mine === hoverRead && stillValid()) clear(); return; }
+      if (mine !== hoverRead || !stillValid()) return;
+      if (!sceneNeedsMeasureReadback(renderer)) { run(); return; }
+    }
+    const outcome = await feed(renderer, x, y, visibility);
     if (mine !== hoverRead || !stillValid()) return;
     if (answered(outcome)) run(); else if (outcome === 'unavailable') clear();
-  }, (error: unknown) => console.error('[Measure] Geometry readback failed', error));
+  })().catch((error: unknown) => console.error('[Measure] Geometry readback failed', error));
 }
 
 /**
  * Run `action` after every placement already queued (resident: now), still fenced by `stillValid`. A
  * double-click finish must see the points of the clicks before it, which a released scene places later.
  */
-export function afterPlacements(renderer: Renderer, action: () => void, stillValid: () => boolean): void {
-  if (!sceneGeometryReleased(renderer)) { action(); return; }
-  chain = chain.then(() => { if (stillValid()) action(); }).catch((error: unknown) => console.error('[Measure] Finish failed', error));
+export function afterPlacements(renderer: Renderer, action: () => void, stillValid: () => boolean,
+  sceneRead?: Promise<unknown>): void {
+  if (!sceneRead && !sceneNeedsMeasureReadback(renderer)) { if (stillValid()) action(); return; }
+  chain = chain.then(async () => {
+    if (sceneRead) {
+      try { await sceneRead; } catch { return; }
+    }
+    if (stillValid()) action();
+  }).catch((error: unknown) => console.error('[Measure] Finish failed', error));
 }
 
 /** Settles once every queued read has run (tests). */
@@ -100,7 +121,7 @@ export function measureReadbacksIdle(): Promise<void> { return chain; }
  * the store replaces them on every change): a hide or isolate before the read can expose another surface at
  * the same pixel, so that drops the placement too.
  */
-export interface PlacementScope { tool: string; gesture: number; view?: readonly number[]; shown?: readonly unknown[] }
+export interface PlacementScope { tool: string; gesture: number; view?: readonly number[]; shown?: readonly unknown[]; sceneRead?: Promise<unknown> }
 
 /** Whether the hide and isolate sets are still the ones a click captured (no capture: treated as unchanged). */
 export function sameShown(then: readonly unknown[] | undefined, now: readonly unknown[] | undefined): boolean {
@@ -130,8 +151,8 @@ export function route(ctx: MouseHandlerContext, kind: ReadbackKind, act: () => v
     // A refused hover (unavailable) leaves no preview residue.
     hoverWithReadback(ctx.renderer, x, y, visibility, () => actNow(act), measuring, () => {
       ctx.setSnapTarget(null); ctx.setSnapVisualization(null); ctx.clearEdgeLock(); store().setMeasurePointLive(null);
-    });
-  } else if (kind === 'drag') runWithReadback(ctx.renderer, x, y, visibility, () => actNow(act), measuring);
+    }, scope.sceneRead);
+  } else if (kind === 'drag') runWithReadback(ctx.renderer, x, y, visibility, () => actNow(act), measuring, 'preview', () => {}, scope.sceneRead);
   else if (kind === 'place') {
     let warned = false;
     const placeable = () => {
@@ -148,8 +169,8 @@ export function route(ctx: MouseHandlerContext, kind: ReadbackKind, act: () => v
       console.warn('[Measure] A point could not be read back; the measurement in progress was discarded');
       store().resetMeasureGesture();
     };
-    runWithReadback(ctx.renderer, x, y, visibility, () => actNow(act), placeable, 'placement', discard);
+    runWithReadback(ctx.renderer, x, y, visibility, () => actNow(act), placeable, 'placement', discard, scope.sceneRead);
   }
   // A double-click finish runs after every placement already queued in its gesture.
-  else afterPlacements(ctx.renderer, () => actNow(act), () => scope.tool === 'measure' && inScope());
+  else afterPlacements(ctx.renderer, () => actNow(act), () => scope.tool === 'measure' && inScope(), scope.sceneRead);
 }

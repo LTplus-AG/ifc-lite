@@ -25,8 +25,7 @@ import { setOpenWorkSource } from '@/lib/missing-file';
 import { hasOpenWork, hasUnsavedDrafts, pageWasUsed } from '@/lib/open-work';
 import { reloadKeepingOpenModels } from '@/lib/reload-resume';
 import { dismissMissingFile, getDeploymentNotice, subscribeStaleDeployment } from '@/lib/stale-deployment';
-import { totalChangeCount } from '@/lib/export/model-changes';
-import { useChangedModels } from '@/hooks/useUnexportedChanges';
+import { useHasUnexportedChanges } from '@/hooks/useUnexportedChanges';
 import { useViewerStore } from '@/store';
 
 // Whoever shows this notice has the store: a missing file reloads the page only when nothing is open.
@@ -64,7 +63,7 @@ function subscribeToUse(changed: () => void): () => void {
 function ReloadNotice({ notice }: { notice: 'offline' | 'stale' | 'reconnected' }): ReactNode {
   const { t } = useTranslation();
   const drafts = useViewerStore(hasUnsavedDrafts);
-  const unsaved = totalChangeCount(useChangedModels()) > 0 || drafts;
+  const unsaved = useHasUnexportedChanges() || drafts;
   // Nobody can say what is half entered in a form, only that the page was used (../lib/open-work.ts).
   const used = useSyncExternalStore(subscribeToUse, pageWasUsed, pageWasUsed);
   return (

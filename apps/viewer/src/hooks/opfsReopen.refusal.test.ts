@@ -11,6 +11,7 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, it } from 'node:test';
+import { Scene } from '../../../../packages/renderer/src/scene.js';
 import { createClashEngine } from '@ifc-lite/clash';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
@@ -35,7 +36,7 @@ import { convergeFederationRtcFrame } from './ingest/federationRtcRebase.js';
 
 before(installBrowser);
 after(restoreBrowser);
-beforeEach(() => { discardInstancedShards(); modelRotationBaker.clear(); useViewerStore.setState({ mutationViews: new Map(), modelPlacement: emptyPlacementState() }); });
+beforeEach(() => { discardInstancedShards(); disk.deleted.length = 0; modelRotationBaker.clear(); useViewerStore.setState({ mutationViews: new Map(), modelPlacement: emptyPlacementState() }); });
 
 const state = () => useViewerStore.getState();
 const model = () => { const found = state().models.get(MODEL); assert.ok(found?.ifcDataStore && found.geometryResult); return { ...found, ifcDataStore: found.ifcDataStore, geometryResult: found.geometryResult }; };
@@ -159,13 +160,13 @@ it('#14770 a reopened model aligned to another model is refused by every reader'
     const annex = fixtureModel('annex', { idOffset: 100 }), { coordinateInfo } = model().geometryResult;
     annex.geometryResult = { meshes: [wall(101, 0, [1, 0, 0, 1])], totalVertices: 8, totalTriangles: 12, coordinateInfo: structuredClone(coordinateInfo) };
     useViewerStore.setState(({ models }) => ({ models: new Map(models).set('annex', annex) }));
-    const { counts, movedModelIds } = await realignFederationModels<RealignableModel>({
+    const result = await realignFederationModels<RealignableModel>({
       models: [...state().models], anchorModelId: 'annex', anchorModel: annex,
-      anchorGeoref: { spatialReference: places.annex, coordinateInfo },
       resolveGeoref: (id, { geometryResult }) => ({ spatialReference: places[id], coordinateInfo: geometryResult?.coordinateInfo }),
-      updateModel: (id, patch) => state().updateModel(id, patch),
+      commit: (patches) => { for (const [id, patch] of patches) state().updateModel(id, patch); },
     });
-    assert.deepEqual([counts.aligned, movedModelIds], [1, [MODEL]], `${what}: the reopened model was moved`);
+    assert.ok(!result.stale);
+    assert.deepEqual([result.counts.aligned, result.movedModelIds], [1, [MODEL]], `${what}: the reopened model was moved`);
     for (const [name, read] of Object.entries(READERS)) await assert.rejects(read(), DISPLACED, `${what}: ${name}`);
   }
 });
@@ -226,4 +227,29 @@ it('#14770 an appearance preview that starts while a clash run reads takes no sh
   const typeName = entities.getTypeName;
   entities.getTypeName = (id) => { preview.setSuppressed(true); return typeName.call(entities, id); };
   assert.deepEqual([...(await buildClashCatalog()).refs].sort(), expected);
+});
+
+/** An error after the stored scene is drawn takes it off again before the file is read, and keeps the stored copy. */
+it('#14790 leaves nothing of the stored scene behind when its shapes cannot be listed', async (t) => {
+  await firstOpening();
+  const { commitDirectSnapshot, isInstancedEntity } = Scene.prototype;
+  let committed = false, failed = 0;
+  t.mock.method(Scene.prototype, 'commitDirectSnapshot', function (this: Scene, ...args: Parameters<typeof commitDirectSnapshot>) {
+    committed = commitDirectSnapshot.apply(this, args);
+    return committed;
+  });
+  t.mock.method(Scene.prototype, 'isInstancedEntity', function (this: Scene, id: number) {
+    if (committed && !failed) { failed++; throw new RangeError('Array buffer allocation failed'); }
+    return isInstancedEntity.call(this, id);
+  });
+  await assert.rejects(reopen(), /the stored copy was used/, 'the file is read instead');
+  assert.equal(failed, 1, 'the error came after the scene was drawn');
+  const scene = getGlobalRenderer()?.getScene();
+  assert.ok(scene);
+  assert.equal(scene.hasDirectSnapshot?.(), false);
+  assert.deepEqual([scene.getBatchedMeshes().length, scene.getInstancedEntityCount()], [0, 0]);
+  assert.deepEqual(disk.deleted, [], 'the stored copy is good and stays');
+
+  const again = await reopen();
+  assert.equal(again.hasDirectSnapshot(), true, 'and serves the next opening');
 });

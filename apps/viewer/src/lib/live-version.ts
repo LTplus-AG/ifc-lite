@@ -36,16 +36,10 @@ function entryModules(page: Document, base: string): Set<string> {
 }
 
 let checking: Promise<LiveVersion> | null = null;
-let last: LiveVersion | null = null;
-
-/** What the latest check found, or null before the first. */
-export function lastLiveVersion(): LiveVersion | null {
-  return last;
-}
 
 /** Never rejects. Offline, a failed request or a page that is not the viewer is `unknown`. Concurrent calls share one request. */
 export function checkLiveVersion(): Promise<LiveVersion> {
-  checking ??= readLiveVersion().then((live) => { checking = null; last = live; return live; });
+  checking ??= readLiveVersion().then((live) => { checking = null; return live; });
   return checking;
 }
 

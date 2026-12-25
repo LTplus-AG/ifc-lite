@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { GEOMETRY_OUTPUT_REVISION } from '../../hooks/geometryCacheKey.js';
 import { EntityBlockIndex, serializeBlocksToBuffer } from './entity-block-index.js';
-import { UNBOUNDED_MANIFEST_VERSION, type UnboundedManifest } from './opfs-storage-host.js';
+import { isValidUnboundedManifest, UNBOUNDED_MANIFEST_VERSION, type UnboundedManifest } from './opfs-storage-host.js';
 import { serializeTilesMeta } from './tile-codec.js';
 import { UnboundedDataStore } from './unbounded-data-store.js';
 import { serializeSpatialTree } from './unbounded-spatial-tree.js';
@@ -56,6 +56,13 @@ describe('streaming cache boundary (#13165)', () => {
     assert.notEqual(key, await streamingFileKey(file('B')));
   });
 
+  it('rebuilds an index from before the lookup of placements', () => {
+    const { manifest } = warmRecord();
+    assert.equal(isValidUnboundedManifest(manifest, manifest.fileSize, manifest.lastModified), true);
+    // Version 3, in viewer 18.0.0, has a tile at the origin for each product whose placement the scanner could not follow.
+    assert.equal(isValidUnboundedManifest({ ...manifest, version: 3 }, manifest.fileSize, manifest.lastModified), false);
+  });
+
   it('checks the coordinate frame, STEP preamble, index offsets and tile counts before hydration', () => {
     const warm = warmRecord();
     const hit = decodeWarmIndex(warm, 'key');
@@ -69,6 +76,18 @@ describe('streaming cache boundary (#13165)', () => {
       assert.equal(decodeWarmIndex({ ...warm, manifest: { ...warm.manifest, ...patch } }, 'key'), null);
     }
     assert.equal(decodeWarmIndex({ ...warm, spatialTreeBuf: new ArrayBuffer(0) }, 'key'), null);
+  });
+
+  it('takes an index whose blocks were joined back from the disk (#14661)', () => {
+    const warm = warmRecord(), index = new EntityBlockIndex(64, 4);
+    // Ids that go down, and far lower ones behind them.
+    const ids = Uint32Array.of(9005, 9004, 9003, 3, 2, 1);
+    index.appendBatch(ids, ids, ids.map((_, i) => 10 * i), new Uint32Array(6), new Uint32Array(6).fill(10));
+    const blocks = decodeWarmIndex({ ...warm, blocksBuf: serializeBlocksToBuffer(index.finalize()) }, 'key')?.result.blocks;
+    assert.ok(blocks);
+    // Four blocks were full. The last two came after that.
+    assert.deepEqual([...blocks.minIds], [1, 2, 3, 9003]);
+    assert.deepEqual(EntityBlockIndex.fromSerialized(blocks).findSpansForId(9004), [{ start: 0, byteLength: 30 }]);
   });
 
   it('requests a rebuild for a changed stripe exactly once, while cancellation leaves the cache alone', async () => {

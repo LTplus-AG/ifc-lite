@@ -147,6 +147,7 @@ export function useSelectionQuantitySummary() {
     const weightOutcomes: WeightOutcome[] = [];
     let withoutStore = 0;
     let rescaled = 0;
+    let unknownUnits = 0;
 
     for (const ref of refs) {
       // A federated ref resolves ONLY through its own model. Falling back to
@@ -182,10 +183,11 @@ export function useSelectionQuantitySummary() {
         typeCaches.set(ref.modelId, typeCache);
       }
 
-      const picked = pickElementQuantities(
+      const { picked, unreadable } = pickElementQuantities(
         quantitySetsFor(store, ref.expressId, typeCache, mutationViews.get(ref.modelId === 'legacy' ? '__legacy__' : ref.modelId)),
         siConverterFor(units),
       );
+      if (unreadable > 0) unknownUnits += 1;
       perElement.push(picked);
 
       const volumeTrusted = !rescaledModelIds.has(ref.modelId);
@@ -270,6 +272,7 @@ export function useSelectionQuantitySummary() {
       elements: refs.length,
       withoutStore,
       rescaled,
+      unknownUnits,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a mutation view is edited in place, so only mutationVersion shows that a quantity changed.
   }, [refs, models, ifcDataStore, geometryResult, meshAreasByModel, mutationViews, mutationVersion]);

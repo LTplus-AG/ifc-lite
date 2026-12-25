@@ -10,6 +10,8 @@ import type { ViewerState } from './index.js';
 import type { FederatedModel } from './types.js';
 import { discardOverlappingRetainedEdits, modelExpressIdFloor } from '@/utils/mutation-view-bookkeeping';
 import { sourceWatermark } from '@/utils/source-watermark';
+import { resolve } from '@/i18n/registry';
+import { getToasts, toast } from '@/components/ui/toast-store';
 
 let deferred = 0;
 const refreshers = new Set<() => void>();
@@ -31,6 +33,18 @@ export function minNextOverlayExpressId(modelId: string, source: IfcDataStore | 
 /** Capacity uses only the registry's range fields and the allocator's next ID. */
 export function overlayCapacity(modelId: string, nextId: number): boolean {
   return !federationRegistry.hasModel(modelId) || federationRegistry.hasOverlayCapacity(modelId, nextId);
+}
+
+const outOfIds = (): string => resolve('mutationPermission.idSpaceExhausted');
+/** For whoever started the edit without catching its error: most tools and dialogs show the text of it themselves. */
+const sayOutOfIds = (): void => queueMicrotask(() => {
+  if (!getToasts().some(({ message }) => message === outOfIds())) toast.error(outOfIds());
+});
+
+/** Whether a number is this model's own, given out already or still to come, and not one of the next model's. */
+export function ownsExpressId(modelId: string, id: number): boolean {
+  const published = federationRegistry.getGlobalIdRange(modelId), offset = federationRegistry.getOffset(modelId) ?? 0;
+  return !published || offset + id <= published.end || federationRegistry.hasOverlayCapacity(modelId, id);
 }
 
 /** Also used before source updates commit, so subscribers never see stale capacity. */
@@ -74,7 +88,11 @@ export function registerOverlayCapacity(store: Pick<StoreApi<ViewerState>, 'getS
             bound.set(modelId, { view, source: model.ifcDataStore, maxExpressId: model.maxExpressId,
               floor: modelExpressIdFloor(modelId, model.ifcDataStore, watermark) });
           }
-          if (view) view.configureExpressIdAllocator(bound.get(modelId)!.floor, () => mark(modelId));
+          if (view) view.configureExpressIdAllocator(bound.get(modelId)!.floor, () => mark(modelId), {
+            mayGive: (id) => ownsExpressId(modelId, id),
+            message: outOfIds,
+            onDraftRefused: sayOutOfIds,
+          });
           const updated = refreshModelOverlayCapacity(model, view);
           if (updated !== model) {
             const models = new Map(store.getState().models);

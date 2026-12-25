@@ -12,12 +12,16 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { formatLocaleNumber, useTranslation } from '@/i18n';
 import type { LatLon } from '@/lib/geo/reproject';
+import { groundInModelFrame } from '@/lib/geo/cesium-placement';
+import type { GroundHeight } from '@/lib/geo/ground-height';
+import { GroundHeightNote } from './ground-height-note';
 
 export interface LocationMapPickedBarProps {
   pickedLatLon: LatLon;
   projectedCoords: { easting: number; northing: number } | null;
   projectionLoading: boolean;
-  pickedElevation: number | null;
+  pickedGround: GroundHeight | null;
+  heightsAreEllipsoidal?: boolean;
   elevationLoading: boolean;
   onApply: (() => void) | undefined;
   onClear: () => void;
@@ -27,7 +31,8 @@ export function LocationMapPickedBar({
   pickedLatLon,
   projectedCoords,
   projectionLoading,
-  pickedElevation,
+  pickedGround,
+  heightsAreEllipsoidal,
   elevationLoading,
   onApply,
   onClear,
@@ -77,14 +82,22 @@ export function LocationMapPickedBar({
         <div className="text-foreground text-right tabular-nums">
           {elevationLoading ? (
             <Spinner className="h-2.5 w-2.5 inline" />
-          ) : pickedElevation !== null ? (
-            t('properties.locationMap.elevationMeters', { value: formatLocaleNumber(locale, pickedElevation, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })
+          ) : pickedGround?.ok ? (
+            t('properties.locationMap.elevationMeters', { value: formatLocaleNumber(locale, groundInModelFrame(pickedGround.height, pickedLatLon, heightsAreEllipsoidal), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })
           ) : (
             <span className="text-muted-foreground">—</span>
           )}
         </div>
       </div>
 
+      {pickedGround && !elevationLoading && (
+        <div className="mb-2">
+          <GroundHeightNote ground={pickedGround} />
+          {pickedGround.ok && heightsAreEllipsoidal && (
+            <p className="text-xs text-muted-foreground">{t('properties.georef.groundEllipsoidal')}</p>
+          )}
+        </div>
+      )}
       {!projectedCoords && (
         <output className="block text-xs text-muted-foreground">
           {t(projectionLoading ? 'properties.locationMap.resolvingCoordinates' : 'properties.locationMap.pickProjectionFailed')}
@@ -99,7 +112,7 @@ export function LocationMapPickedBar({
           className="h-auto min-h-7 w-full gap-1.5 whitespace-normal bg-overlay-accent px-2 py-1.5 font-semibold text-overlay-halo hover:bg-overlay-accent/90 [&_svg]:size-3"
         >
           <Check />
-          {pickedElevation !== null
+          {pickedGround?.ok
             ? t('properties.locationMap.applyToEastingsNorthingsHeight')
             : t('properties.locationMap.applyToEastingsNorthings')}
         </Button>

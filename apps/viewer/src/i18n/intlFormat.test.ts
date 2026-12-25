@@ -85,6 +85,10 @@ test('a locale or option that spells out another key does not get its formatter'
   assert.equal(formatLocaleNumber('en', 0.5, { style: 'percent', ...zero }), '50%');
   const unknownOption: object = { 'style:string:7:percent|maximumFractionDigits': 0 };
   assert.equal(formatLocaleNumber('en', 0.5, unknownOption), '0.5');
+  // An option the key cannot see must not end up in the stored formatter either.
+  const hidden = Object.defineProperty({ minimumFractionDigits: 6 }, 'style', { value: 'percent', enumerable: false });
+  formatLocaleNumber('en', 0.5, hidden);
+  assert.equal(formatLocaleNumber('en', 0.5, { minimumFractionDigits: 6 }), '0.500000');
 });
 
 test('invalid number options fail on every call, not only the first', () => {

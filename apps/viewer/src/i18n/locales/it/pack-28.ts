@@ -19,6 +19,7 @@ export const pack28It = {
   'lists.resultChrome.noPopulation': 'L’ambito esplicito dell’elenco non contiene entità',
   'lists.resultChrome.noVisibleRows': 'Le righe corrispondenti sono nascoste dai filtri attuali',
   'lists.resultChrome.incompleteMaterials': 'Alcune assegnazioni di materiali non sono leggibili. I conteggi e i totali potrebbero essere incompleti.',
+  'lists.resultChrome.unknownUnits': "L'unità dei numeri seguiti da ? non è nota. Non sono compresi nei totali.",
   'lists.resultChrome.incompleteEvaluation': 'Nessuna riga disponibile dalla valutazione incompleta o non registrata',
   'lists.resultChrome.noReturnedRows': 'Le righe corrispondenti non sono disponibili per la visualizzazione',
   'lists.resultChrome.rowsUnavailable': {

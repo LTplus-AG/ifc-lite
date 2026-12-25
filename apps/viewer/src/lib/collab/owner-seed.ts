@@ -42,6 +42,7 @@ import {
 } from './geometry-seed-signal';
 import { createRoomSpatialContext } from './room-spatial-context';
 import { buildStepSeedSource } from './step-seed';
+import { roomUnitsOf } from './room-units';
 import { pathForEntity } from './entity-paths';
 import { pathInRoomSlot } from './model-slot-ref';
 import { seedPhaseFromOutcome, type CollabSeedProgress } from './seed-phase';
@@ -235,6 +236,7 @@ async function seedModel(
       sourceFingerprint: model.sourceFingerprint,
       paths: 'verbatim',
       spatialContext: model.spatialContext ?? createRoomSpatialContext(store),
+      units: roomUnitsOf(store),
       stepSourceBlobHash,
       stepSourceFormat: model.portableStepSourceFormat,
     }));

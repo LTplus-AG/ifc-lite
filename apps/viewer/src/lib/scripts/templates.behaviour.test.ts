@@ -29,6 +29,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
+import { QuantityType } from '@ifc-lite/data';
 import { IfcCreator } from '@ifc-lite/create';
 import { IfcParser } from '@ifc-lite/parser';
 import { createBimContext } from '@ifc-lite/sdk';
@@ -89,12 +90,18 @@ function buildModel(): ArrayBuffer {
 }
 
 /** Run a shipped template; return everything it logged, one string per line. */
-async function runTemplate(name: string, ifcBuffer: ArrayBuffer = buildModel()): Promise<string[]> {
+async function runTemplate(
+  name: string,
+  ifcBuffer: ArrayBuffer = buildModel(),
+  mutate?: (backend: HeadlessLikeBackend) => void,
+): Promise<string[]> {
   const template = SCRIPT_TEMPLATES.find((t) => t.name === name);
   assert.ok(template, `template "${name}" is not registered`);
 
   const store = await new IfcParser().parseColumnar(ifcBuffer);
-  const bim = createBimContext({ backend: new HeadlessLikeBackend(store, 'model.ifc', 'm1') });
+  const backend = new HeadlessLikeBackend(store, 'model.ifc', 'm1');
+  mutate?.(backend);
+  const bim = createBimContext({ backend });
   const sandbox = await createSandbox(bim, {
     permissions: { query: true, export: true, viewer: true, mutate: true, model: true },
   });
@@ -323,6 +330,130 @@ describe('unit conversion across project and per-quantity units (#15257)', () =>
     const wall = summaryRow(takeoffLines, 'IfcWall');
     assert.equal(wall[2], '12.0');
     assert.ok(takeoffLines.some((l) => l.includes('Omitted 2 quantity values with an unreadable unit.')), takeoffLines.join('\n'));
+  });
+
+  it('edited quantity with explicit m² unit in ft² project converts in both space-validation and quantity-takeoff (headless)', async () => {
+    const buf = buildImperialMixedUnitsModel();
+    const edit = (backend: HeadlessLikeBackend) => {
+      const view = backend.getOrCreateMutationView();
+      // Room A: project-unit 129.17 ft² -> edited to 12 m² (still 129.2 ft², not 12.0 ft²).
+      view.setQuantity(20, 'Qto_SpaceBaseQuantities', 'NetFloorArea', 12, QuantityType.Area, 'm²');
+      // Room B: explicit 10 m³ -> remove explicit unit so project ft³ applies (500 ft³).
+      view.setQuantity(30, 'Qto_SpaceBaseQuantities', 'NetVolume', 500, QuantityType.Volume, null);
+      // Wall W1: project-unit 129.17 ft² -> edited to 12 m² (129.2 ft²).
+      view.setQuantity(50, 'Qto_WallBaseQuantities', 'GrossSideArea', 12, QuantityType.Area, 'm²');
+      // Wall W2: explicit 10 m³ -> edited to unreadable unit name.
+      view.setQuantity(60, 'Qto_WallBaseQuantities', 'GrossVolume', 25, QuantityType.Volume, 'bogus_vol_unit');
+    };
+
+    const spaceLines = await runTemplate('Space & room validation', buf, edit);
+    const roomARow = spaceLines.find((l) => l.includes('101 Room A') && l.includes('|'));
+    const roomBRow = spaceLines.find((l) => l.includes('102 Room B') && l.includes('|'));
+    const totalsRow = spaceLines.find((l) => l.startsWith('TOTALS') && l.includes('|'));
+    assert.ok(roomARow && roomBRow && totalsRow, spaceLines.join('\n'));
+    assert.equal(roomARow.split('|')[1].trim(), '129.2');
+    assert.equal(roomBRow.split('|')[2].trim(), '500.0');
+    assert.equal(totalsRow.split('|')[1].trim(), '258.3');
+    assert.equal(totalsRow.split('|')[2].trim(), '2000.0');
+
+    const takeoffLines = await runTemplate('Quantity takeoff', buf, edit);
+    const wall = summaryRow(takeoffLines, 'IfcWall');
+    assert.equal(wall[2], '258.3');
+    // W1 has 100 ft³, W2's volume became unreadable -> 100.00 ft³ and 2 unreadable values (W3 area + W2 volume).
+    assert.equal(wall[3], '100.00');
+    assert.ok(takeoffLines.some((l) => l.includes('Omitted 2 quantity values with an unreadable unit.')), takeoffLines.join('\n'));
+  });
+
+  it('checks quantity kind against expected dimension and keeps unlike kinds out of same-name sums', async () => {
+    const ifc = `ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0ProjKind0000000000001',$,'Kind Test',$,$,$,$,(#2),#115);
+#2=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#3,$);
+#3=IFCAXIS2PLACEMENT3D(#4,$,$);
+#4=IFCCARTESIANPOINT((0.,0.,0.));
+#5=IFCLOCALPLACEMENT($,#3);
+#10=IFCBUILDINGSTOREY('0StoreyKind00000000001',$,'L1',$,$,#5,$,$,.ELEMENT.,0.);
+#11=IFCRELAGGREGATES('0RelAggKind00000000001',$,$,$,#1,(#10));
+#100=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#101=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#102=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#100);
+#103=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+#104=IFCDIMENSIONALEXPONENTS(2,0,0,0,0,0,0);
+#105=IFCMEASUREWITHUNIT(IFCAREAMEASURE(0.09290304),#103);
+#106=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);
+#110=IFCCONVERSIONBASEDUNIT(#101,.LENGTHUNIT.,'FOOT',#102);
+#111=IFCCONVERSIONBASEDUNIT(#104,.AREAUNIT.,'ft\\X2\\00B2\\X0\\',#105);
+#115=IFCUNITASSIGNMENT((#110,#111,#106));
+#20=IFCSPACE('0SpaceKind000000000001',$,'101',$,'Office',#5,$,'Room A',.ELEMENT.,.INTERNAL.,$);
+#21=IFCQUANTITYCOUNT('NetFloorArea',$,$,7.,$);
+#22=IFCQUANTITYAREA('GrossFloorArea',$,#103,12.,$);
+#24=IFCELEMENTQUANTITY('0QtoSpKind000000000001',$,'Qto_SpaceBaseQuantities',$,$,(#21,#22));
+#25=IFCRELDEFINESBYPROPERTIES('0RelSpKind000000000001',$,$,$,(#20),#24);
+#49=IFCRELAGGREGATES('0RelAggSpK000000000001',$,$,$,#10,(#20));
+#50=IFCWALL('0WallKind0000000000001',$,'W1',$,$,#5,$,$,.SOLIDWALL.);
+#51=IFCQUANTITYLENGTH('GrossArea',$,$,10.,$);
+#54=IFCELEMENTQUANTITY('0QtoWlKind000000000001',$,'Qto_WallBaseQuantities',$,$,(#51));
+#55=IFCRELDEFINESBYPROPERTIES('0RelWlKind000000000001',$,$,$,(#50),#54);
+#60=IFCWALL('0WallKind0000000000002',$,'W2',$,$,#5,$,$,.SOLIDWALL.);
+#61=IFCQUANTITYAREA('GrossArea',$,#103,12.,$);
+#64=IFCELEMENTQUANTITY('0QtoWlKind000000000002',$,'Qto_WallBaseQuantities',$,$,(#61));
+#65=IFCRELDEFINESBYPROPERTIES('0RelWlKind000000000002',$,$,$,(#60),#64);
+#79=IFCRELCONTAINEDINSPATIALSTRUCTURE('0RelCtKind000000000001',$,$,$,(#50,#60),#10);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const buf = new TextEncoder().encode(ifc).buffer as ArrayBuffer;
+
+    // Count named NetFloorArea is ignored for the area slot; real GrossFloorArea (12 m² = 129.2 ft²) wins.
+    const spaceLines = await runTemplate('Space & room validation', buf);
+    const roomARow = spaceLines.find((l) => l.includes('101 Room A') && l.includes('|'));
+    assert.ok(roomARow, spaceLines.join('\n'));
+    assert.equal(roomARow.split('|')[1].trim(), '129.2');
+
+    // Length named GrossArea (10 ft) stays out of the Area summary (only W2's 12 m² = 129.2 ft²)
+    // and out of W2's ft² GrossArea detail bucket.
+    const takeoffLines = await runTemplate('Quantity takeoff', buf);
+    const wall = summaryRow(takeoffLines, 'IfcWall');
+    assert.equal(wall[2], '129.2');
+    assert.ok(takeoffLines.some((l) => l.includes('GrossArea: total=129.17 ft²')), takeoffLines.join('\n'));
+    assert.ok(takeoffLines.some((l) => l.includes('GrossArea: total=10.00 ft ')), takeoffLines.join('\n'));
+  });
+
+  it('quantity-takeoff records an unreadable zero before skipping zeros and blocks fallback to lower-priority sibling', async () => {
+    const ifc = `ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0ProjZero0000000000001',$,'Zero Test',$,$,$,$,(#2),#10);
+#2=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#3,$);
+#3=IFCAXIS2PLACEMENT3D(#4,$,$);
+#4=IFCCARTESIANPOINT((0.,0.,0.));
+#5=IFCLOCALPLACEMENT($,#3);
+#10=IFCUNITASSIGNMENT((#11,#12,#13));
+#11=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#12=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+#13=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);
+#14=IFCCONTEXTDEPENDENTUNIT($,.VOLUMEUNIT.,'barrel');
+#20=IFCBUILDINGSTOREY('0StoreyZero00000000001',$,'L1',$,$,#5,$,$,.ELEMENT.,0.);
+#21=IFCRELAGGREGATES('0RelAggZero00000000001',$,$,$,#1,(#20));
+#50=IFCWALL('0WallZero0000000000001',$,'W1',$,$,#5,$,$,.SOLIDWALL.);
+#51=IFCQUANTITYVOLUME('GrossVolume',$,#14,0.,$);
+#52=IFCQUANTITYVOLUME('NetVolume',$,$,5.,$);
+#54=IFCELEMENTQUANTITY('0QtoZero00000000000001',$,'Qto_WallBaseQuantities',$,$,(#51,#52));
+#55=IFCRELDEFINESBYPROPERTIES('0RelZero00000000000001',$,$,$,(#50),#54);
+#79=IFCRELCONTAINEDINSPATIALSTRUCTURE('0RelCtZero000000000001',$,$,$,(#50),#20);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const buf = new TextEncoder().encode(ifc).buffer as ArrayBuffer;
+    const lines = await runTemplate('Quantity takeoff', buf);
+    const wall = summaryRow(lines, 'IfcWall');
+    assert.equal(wall[3], '-');
+    assert.ok(lines.some((l) => l.includes('Omitted 1 quantity value with an unreadable unit.')), lines.join('\n'));
   });
 });
 

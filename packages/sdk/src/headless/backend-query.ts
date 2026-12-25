@@ -39,6 +39,7 @@ import type { CreatedEntity, PendingOverlay } from './overlay.js';
 import { authoredValue } from './authored-attribute-value.js';
 import { foldRelationshipRows } from './backend-query-relationships.js';
 import { createTypePropertiesReader, quantityData } from './backend-query-type-properties.js';
+import { createOverlayQuantityMapper } from './project-units-data.js';
 // `expandTypes` used to be defined here; it now comes from `@ifc-lite/parser`,
 // shared with the other query backends (see `query-backend-maps.ts`). Re-exported
 // so this module's consumers are unaffected by where it lives.
@@ -159,9 +160,14 @@ export function createQueryAdapter(
   function quantities(ref: EntityRef): QuantitySetData[] {
     const pending = overlay();
     if (pending?.deleted.has(ref.expressId)) return [];
-    const qsets = pending
-      ? pending.quantitySets(ref.expressId)
-      : new EntityNode(store, ref.expressId).quantities();
+    if (pending) {
+      const mapOverlayQuantity = createOverlayQuantityMapper(store, liveView());
+      return pending.quantitySets(ref.expressId).map((qset) => ({
+        name: qset.name,
+        quantities: qset.quantities.map(mapOverlayQuantity),
+      }));
+    }
+    const qsets = new EntityNode(store, ref.expressId).quantities();
     return qsets.map((qset) => ({
       name: qset.name,
       quantities: qset.quantities.map(quantityData),

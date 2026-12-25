@@ -12,9 +12,11 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { IfcParser } from '@ifc-lite/parser';
+import { QuantityType } from '@ifc-lite/data';
+import { declareProjectUnits, IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { createBimContext } from '@ifc-lite/sdk';
+import { HeadlessLikeBackend } from '@ifc-lite/mcp';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { configureMutationView } from '@/utils/configureMutationView';
@@ -140,5 +142,85 @@ describe('viewer model.units and quantity explicit units (#15257)', () => {
     configureMutationView(view, impStore);
     useViewerStore.setState({ mutationViews: new Map([['m-imp', view]]) });
     check();
+  });
+
+  it('resolves edited quantity named units, marks unreadable names unresolved, and respects unit removal in viewer', async () => {
+    const impStore = await parse(IMPERIAL_FIXTURE);
+    const impModel = { ...fixtureModel('m-imp'), ifcDataStore: impStore } as unknown as FederatedModel;
+    const view = new MutablePropertyView(impStore.properties || null, 'm-imp');
+    configureMutationView(view, impStore);
+
+    // Add a new quantity in m², add one with an unknown unit, and remove the explicit m² unit from NetFloorArea.
+    view.setQuantity(50, 'Qto_SpaceBaseQuantities', 'EditedArea', 12, QuantityType.Area, 'm²');
+    view.setQuantity(50, 'Qto_SpaceBaseQuantities', 'BadUnitArea', 50, QuantityType.Area, 'bogus_unit');
+    view.setQuantity(50, 'Qto_SpaceBaseQuantities', 'NetFloorArea', 100, QuantityType.Area, null);
+
+    useViewerStore.setState({
+      ...fixtureModels(impModel),
+      activeModelId: 'm-imp',
+      mutationViews: new Map([['m-imp', view]]),
+    });
+
+    const bim = createBimContext({
+      backend: {
+        model: createModelAdapter(useViewerStore),
+        query: createQueryAdapter(useViewerStore),
+      } as never,
+    });
+
+    const qsets = bim.quantities({ modelId: 'm-imp', expressId: 50 });
+    assert.equal(qsets.length, 1);
+    const byName = new Map(qsets[0].quantities.map((q) => [q.name, q]));
+
+    assert.equal(byName.get('EditedArea')?.value, 12);
+    assert.equal(byName.get('EditedArea')?.explicitUnit, 'm²');
+    assert.equal(byName.get('EditedArea')?.explicitUnitSiScale, 1);
+    assert.equal(byName.get('EditedArea')?.explicitUnitUnresolved, undefined);
+
+    assert.equal(byName.get('BadUnitArea')?.value, 50);
+    assert.equal(byName.get('BadUnitArea')?.explicitUnitUnresolved, true);
+
+    assert.equal(byName.get('NetFloorArea')?.value, 100);
+    assert.equal(byName.get('NetFloorArea')?.explicitUnit, undefined);
+    assert.equal(byName.get('NetFloorArea')?.explicitUnitSiScale, undefined);
+    assert.equal(byName.get('NetFloorArea')?.explicitUnitUnresolved, undefined);
+  });
+
+  it('refuses stale declaredProjectUnits when UnitsInContext is edited in a pending view', async () => {
+    const impStore = await parse(IMPERIAL_FIXTURE);
+    declareProjectUnits(impStore.entityIndex, new Map([['LENGTHUNIT', { symbol: 'mm', siScale: 0.001 }]]));
+    const impModel = { ...fixtureModel('m-imp'), ifcDataStore: impStore } as unknown as FederatedModel;
+
+    // Viewer path: declared units returned before edit, refused once UnitsInContext is edited.
+    const view = new MutablePropertyView(impStore.properties || null, 'm-imp');
+    configureMutationView(view, impStore);
+    useViewerStore.setState({
+      ...fixtureModels(impModel),
+      activeModelId: 'm-imp',
+      mutationViews: new Map([['m-imp', view]]),
+    });
+    const viewerBim = createBimContext({
+      backend: { model: createModelAdapter(useViewerStore) } as never,
+    });
+    assert.deepEqual(viewerBim.model.units('m-imp')?.length, { symbol: 'mm', siScale: 0.001 });
+    view.setPositionalAttribute(1, 8, null);
+    assert.deepEqual(viewerBim.model.units('m-imp'), {
+      length: { unresolved: true },
+      area: { unresolved: true },
+      volume: { unresolved: true },
+    });
+
+    // Headless path: same refusal once UnitsInContext is edited.
+    const headlessStore = await parse(IMPERIAL_FIXTURE);
+    declareProjectUnits(headlessStore.entityIndex, new Map([['LENGTHUNIT', { symbol: 'mm', siScale: 0.001 }]]));
+    const backend = new HeadlessLikeBackend(headlessStore, 'imp.ifc', 'm-imp');
+    const headlessBim = createBimContext({ backend });
+    assert.deepEqual(headlessBim.model.units('m-imp')?.length, { symbol: 'mm', siScale: 0.001 });
+    backend.getOrCreateMutationView().setPositionalAttribute(1, 8, null);
+    assert.deepEqual(headlessBim.model.units('m-imp'), {
+      length: { unresolved: true },
+      area: { unresolved: true },
+      volume: { unresolved: true },
+    });
   });
 });

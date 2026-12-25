@@ -30,7 +30,11 @@ export interface Write { slot: Slot; before: State | undefined; after: State; fi
 
 /** `shown` and `quantities`: what was read before or after one write, since many edits ask for the same. `quantities`
  * gives all of the element, for the edits of a whole set; without them a single one is read. */
-export type Overlay = PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs & { shown?: Map<string, State>; quantities?: () => QuantitySet[] | undefined };
+export type Overlay = PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs & {
+  attributeLayout(entityId: number): readonly string[] | undefined;
+  shown?: Map<string, State>;
+  quantities?: () => QuantitySet[] | undefined;
+};
 
 const NONE: State = { row: 'none' };
 const ABSENT: State = { row: 'absent' };
@@ -128,13 +132,22 @@ export function writesOf(overlay: Overlay, record: Mutation): Write[] {
     return [{ slot: { key: '', row }, before: earlier, after: set(newValue, record.predefinedType ?? null) }];
   }
   if (attributeName !== undefined && (type === 'UPDATE_ATTRIBUTE' || type === 'UPDATE_POSITIONAL_ATTRIBUTE')) {
+    const layout = overlay.attributeLayout(entityId);
+    const positional = type === 'UPDATE_POSITIONAL_ATTRIBUTE';
+    const index = positional ? Number(attributeName.slice(1)) : layout?.indexOf(attributeName) ?? -1;
+    const name = positional ? layout?.[index] : attributeName;
     const row = () => {
-      const index = Number(attributeName.slice(1)), slots = overlay.positionalAttrMutations.get(entityId);
-      if (type === 'UPDATE_POSITIONAL_ATTRIBUTE') return slots?.has(index) ? set(slots.get(index)) : NONE;
-      const override = overlay.attributeMutations.get(attributeKey(entityId, attributeName));
-      return override ? set(override.value) : NONE;
+      const slots = overlay.positionalAttrMutations.get(entityId);
+      if (slots?.has(index)) return set(slots.get(index), 'positional');
+      const override = name === undefined ? undefined : overlay.attributeMutations.get(attributeKey(entityId, name));
+      return override ? set(override.value, 'named') : NONE;
     };
-    return [{ slot: { key: '', row }, before: earlier, after: set(newValue) }];
+    const spelling = positional ? 'positional' : 'named';
+    const displaced = record.displacedAttribute;
+    const before = displaced ? set(displaced.value, 'index' in displaced ? 'positional' : 'named')
+      : record.oldValueCleared ? set(null, 'positional')
+      : earlier ? set(oldValue, spelling) : undefined;
+    return [{ slot: { key: '', row }, before, after: set(newValue, spelling), file: record.oldFromFile }];
   }
   if (psetName === undefined || propName === undefined) return [];
   const kind = type.endsWith('_QUANTITY') ? 'quantity' : 'property';

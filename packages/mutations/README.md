@@ -40,6 +40,8 @@ view.getPropertyValue(wallExpressId, 'Pset_WallCommon', 'FireRating'); // 'REI 1
 If you use a `MutablePropertyView` directly, call `view.setAttributeSource(dataStore)`
 before editing or importing a journal that addresses IFC attributes by both
 name and STEP slot. The latest successful write to the same attribute wins.
+`getAttributeSlotNames(entityId)` provides the effective class's names in STEP
+argument order when the layout is known.
 
 For raw STEP edits — adding entities, deleting them, overriding positional
 arguments on entities without symbolic attribute names — pair the view with

@@ -29,10 +29,15 @@ interface Edit { row: Mutation; writes: Write[] }
  * write: elements and detached sets, whose state the overlay always tells. */
 export type JournalScope = readonly [kind: 'property' | 'quantity' | 'attribute' | 'type', name: string, member?: string];
 
-function scopeOf({ type, psetName, attributeName }: Mutation): JournalScope | null {
+function attributeScope(name: string, layout: readonly string[] | undefined): JournalScope {
+  const index = layout?.indexOf(name) ?? -1;
+  return ['attribute', index < 0 ? name : `@${index}`];
+}
+
+function scopeOf({ type, psetName, attributeName }: Mutation, layout?: readonly string[]): JournalScope | null {
   if (type.startsWith('DETACH')) return null;
   if (type === 'UPDATE_ENTITY_TYPE') return ['type', ''];
-  if (type === 'UPDATE_ATTRIBUTE' || type === 'UPDATE_POSITIONAL_ATTRIBUTE') return ['attribute', attributeName ?? ''];
+  if (type === 'UPDATE_ATTRIBUTE' || type === 'UPDATE_POSITIONAL_ATTRIBUTE') return attributeScope(attributeName ?? '', layout);
   return psetName === undefined ? null : [type.includes('QUANTITY') ? 'quantity' : 'property', psetName];
 }
 
@@ -49,17 +54,17 @@ export function restoreSetRecorded(
   return writeUnrecorded(context, entityId, [kind, setName], write, completes ? 'completes' : undefined);
 }
 
-function inScope(row: Mutation, [kind, name]: JournalScope): boolean {
-  const scope = scopeOf(row);
+function inScope(row: Mutation, [kind, name]: JournalScope, layout?: readonly string[]): boolean {
+  const scope = scopeOf(row, layout);
   return scope !== null && scope[0] === kind && scope[1] === name;
 }
 
 /** The edits that an unrecorded write in `scope` can undo or redo. A write of one member leaves out
  * the edits of other single members, so that undoing many of one set compares only its own. */
-function recordsOf(history: Mutation[], entityId: number, scope: JournalScope, forgets: boolean): Mutation[] {
+function recordsOf(history: Mutation[], entityId: number, scope: JournalScope, forgets: boolean, layout?: readonly string[]): Mutation[] {
   const [, name, member] = scope;
   const rows = member === undefined || forgets ? historyForEntity(history, entityId) : historyForMember(history, entityId, name, member);
-  return rows.filter(row => inScope(row, scope));
+  return rows.filter(row => inScope(row, scope, layout));
 }
 
 function setMark(history: Mutation[], row: Mutation, undone: boolean): void {
@@ -96,7 +101,11 @@ function markShownAgain(
 }
 
 /** The record whose undo or redo is being written: its writes are not compared with the journal. */
-export interface Replaying { id: string | null; readonly revision: () => number }
+export interface Replaying {
+  id: string | null;
+  readonly revision: () => number;
+  attributeLayout(entityId: number): readonly string[] | undefined;
+}
 
 /** Run the writes that undo or redo `record`, and mark it if they wrote anything. In the order of an undo stack the
  * journal then replays to the state of the session. Known limit: when a single value is undone or redone out of
@@ -108,12 +117,15 @@ export function replayRecorded<T>(
 ): T {
   if (replaying.id === record.id) return write(true);
   if (replaying.id !== null) throw new Error('replayRecord undoes or redoes one record at a time: it cannot name a second one inside `write`.');
-  const scope = scopeOf(record), undo = direction === 'undo';
+  const original = scopeOf(record);
+  const layout = original?.[0] === 'attribute' ? replaying.attributeLayout(record.entityId) : undefined;
+  const scope = layout ? scopeOf(record, layout) : original;
+  const undo = direction === 'undo';
   if (!scope) return write(false);
   /** The row that the journal has for the record now. */
   const known = (checked = record) => {
     const row = historyRow(journal(), record.id);
-    return row === checked || (row && row.entityId === record.entityId && inScope(row, scope)) ? row : undefined;
+    return row === checked || (row && row.entityId === record.entityId && inScope(row, scope, layout)) ? row : undefined;
   };
   const before = known();
   if (!before) return write(false);
@@ -126,11 +138,11 @@ export function replayRecorded<T>(
   if (!row) return result;
   setMark(history, row, undo);
   // Out of order, the write also replaced what later edits of the same value had written.
-  const covered = (other: Mutation) => inScope(other, scope)
+  const covered = (other: Mutation) => inScope(other, scope, layout)
     && (record.setOverlay !== undefined || (!other.setOverlay && other.propName === record.propName));
   for (const later of liveHistoryAfter(history, row)) if (covered(later)) setMark(history, later, true);
   // A single value shows again what the last edit of the whole set in effect wrote for it, not what was before that edit.
-  const hides = (other: Mutation, overlay: () => Overlay) => other.setOverlay !== undefined && !other.undone && inScope(other, scope)
+  const hides = (other: Mutation, overlay: () => Overlay) => other.setOverlay !== undefined && !other.undone && inScope(other, scope, layout)
     && writesOf(overlay(), other).some(({ slot }) => slot.key === record.propName);
   if (undo) markShownAgain(context, historyBefore(history, row), covered, !record.setOverlay, record.setOverlay ? undefined : hides);
   return result;
@@ -139,8 +151,11 @@ export function replayRecorded<T>(
 /** Run a write that is not recorded, and mark the edits it undoes or redoes. One that `forgets` removes all rows of the set, one that
  * `completes` puts back the state after an edit of the whole set that is in effect, so only later edits of its members can be undone. */
 export function writeUnrecorded<T>(context: () => Overlay, entityId: number, scope: JournalScope, write: () => T, special?: 'forgets' | 'completes'): T {
-  const [kind, , member] = scope, current = context(), shown = new Map<string, State>();
-  const rows = recordsOf(current.mutationHistory, entityId, scope, special === 'forgets'), whole = rows.some(row => row.setOverlay !== undefined);
+  const [kind, name, member] = scope, current = context(), shown = new Map<string, State>();
+  const layout = kind === 'attribute' ? current.attributeLayout(entityId) : undefined;
+  const target = layout ? attributeScope(name, layout) : scope;
+  const rows = recordsOf(current.mutationHistory, entityId, target, special === 'forgets', layout);
+  const whole = rows.some(row => row.setOverlay !== undefined);
   let base: PropertySet[] | undefined, quantities: QuantitySet[] | undefined, baseQuantities: QuantitySet[] | undefined;
   const overlay: Overlay = { ...current, shown,
     getBasePropertiesForEntity: id => base ??= current.getBasePropertiesForEntity(id),
@@ -195,7 +210,7 @@ export function writeUnrecorded<T>(context: () => Overlay, entityId: number, sco
       const exact = own.findIndex(edit => at('before', edit));
       mark(own.slice(0, (exact >= 0 ? exact : own.findIndex(edit => at('before', edit, true))) + 1), true);
     }
-    markShownAgain(() => overlay, recordsOf(overlay.mutationHistory, entityId, scope, false).reverse(), row => !row.undone || !row.setOverlay, false);
+    markShownAgain(() => overlay, recordsOf(overlay.mutationHistory, entityId, target, false, layout).reverse(), row => !row.undone || !row.setOverlay, false);
     return result;
   };
   if (special === 'completes') return settleMembers();

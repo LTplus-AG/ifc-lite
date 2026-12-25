@@ -24,10 +24,10 @@ export function mergeAttributeMutations(
 ): DisplayAttribute[] {
   if (!view || !expressId) return base;
   const merged = [...base];
-  const put = (name: string, value: string | number | boolean, addMissing: boolean) => {
+  const put = (name: string, value: string | number | boolean) => {
     const idx = merged.findIndex((a) => a.name === name);
     if (idx >= 0) merged[idx] = { name, value };
-    else if (addMissing) merged.push({ name, value });
+    else merged.push({ name, value });
   };
   const positional = view.getPositionalMutationsForEntity(expressId);
   if (positional?.size && typeName) {
@@ -43,11 +43,11 @@ export function mergeAttributeMutations(
       }
       const scalar = value !== null && typeof value === 'object' && 'real' in value ? value.real : authoredText(value);
       if (!names[index] || SKIP_DISPLAY_ATTRS.has(names[index])) continue;
-      if (typeof scalar === 'number' || typeof scalar === 'boolean') put(names[index], scalar, false);
-      else if (typeof scalar === 'string' && (scalar !== value || !/^(?:#\d+|\*)$/.test(scalar))) put(names[index], scalar, true);
+      if (typeof scalar === 'number' || typeof scalar === 'boolean') put(names[index], scalar);
+      else if (typeof scalar === 'string' && (scalar !== value || !/^(?:#\d+|\*)$/.test(scalar))) put(names[index], scalar);
     }
   }
-  for (const ma of view.getAttributeMutationsForEntity(expressId)) put(ma.name, ma.value === '$' ? '' : ma.value, true);
+  for (const ma of view.getAttributeMutationsForEntity(expressId)) put(ma.name, ma.value === '$' ? '' : ma.value);
   return merged;
 }
 

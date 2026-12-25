@@ -16,6 +16,7 @@ import { getEntitiesIfc2x3 } from './generated/entities-ifc2x3.js';
 import { getEntitiesIfc4Express } from './entities-ifc4-express.js';
 import { getEntitiesIfc4x3 } from './generated/entities-ifc4x3.js';
 import { getIfcDataTypes } from './generated/data-types.js';
+import { ENTITY_NAME_ALIASES } from './entity-aliases.js';
 import type { IfcEntityInfo } from './types.js';
 
 type BundledSchema = Exclude<IfcStoreBase['schemaVersion'], 'IFC5'>;
@@ -93,7 +94,7 @@ export function schemaEntityAttributeNames(
 
 /**
  * Resolve `type`'s attribute names in `schema` when given and that schema
- * declares the class, falling back to the newest bundled schema that declares
+ * declares the class or its known alias, falling back to the newest bundled schema that declares
  * the class. Returns `[]` for a known 0-attribute class (e.g. `IfcVertex`) and
  * `undefined` when no bundled schema declares the class.
  */
@@ -101,12 +102,13 @@ export function resolveSchemaEntityAttributeNames(
   type: string,
   schema?: IfcStoreBase['schemaVersion'],
 ): readonly string[] | undefined {
+  const canonical = ENTITY_NAME_ALIASES[type.toUpperCase()] ?? type;
   if (schema !== undefined) {
-    const own = schemaEntityAttributeNames(schema, type);
+    const own = schemaEntityAttributeNames(schema, canonical);
     if (own !== undefined) return own;
   }
   for (const [bundled] of TABLES) {
-    const names = schemaEntityAttributeNames(bundled, type);
+    const names = schemaEntityAttributeNames(bundled, canonical);
     if (names !== undefined) return names;
   }
   return undefined;

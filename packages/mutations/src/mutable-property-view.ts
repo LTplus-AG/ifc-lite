@@ -5,6 +5,7 @@
 import { attached, deletesByName, detachSet, liveJournal, type DetachContext, type DetachedSets, type PropertySetDeletion } from './detached-sets.js';
 import { batchOverlayChanges, registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
+import type { Overlay } from './settled-journal-slots.js';
 import { recordIfRenamed } from './compound-recording.js';
 import { journalToExport, markRestored, replayRecorded, type Replaying, restoreSetRecorded, writeUnrecorded, type JournalScope } from './settled-journal.js';
 import { renamePropertyOnOwners } from './rename-owners.js';
@@ -28,17 +29,16 @@ import { replayOverlayMutations } from './apply-mutations.js';
 import { MutableOverlayState } from './mutable-overlay-state.js';
 import {
   createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity,
-  readPropertyMutation, readPropertyValue, removePropertyOverlay, writePropertyOverlay, type OverlayPropertySet, type PropertyOverlayContext,
+  readPropertyMutation, readPropertyValue, removePropertyOverlay, writePropertyOverlay, type OverlayPropertySet,
 } from './property-overlay-ops.js';
 import {
   createQuantitySetOverlay, deleteQuantityOverlay, deleteQuantitySetOverlayOp,
-  readQuantitiesForEntity, removeQuantityMutationOverlay, settlePendingQuantityUnits, writeQuantityOverlay, type QuantityOverlayContext,
+  readQuantitiesForEntity, removeQuantityMutationOverlay, settlePendingQuantityUnits, writeQuantityOverlay,
 } from './quantity-overlay-ops.js';
 import {
   clearAllOverlayState, computeCreatedExpressIdBounds, deleteEntityOverlay,
   hasEntityOverlayChanges, readAttributeMutationsByEntity, readAttributeMutationsForEntity,
   restoreEntityRecord, writeEntityTypeOverlay, writePositionalAttributeOverlay,
-  type EntityOverlayStateRefs,
 } from './entity-overlay-ops.js';
 import { attributeLayout, removePositionalAttributeOverlay, writeAttributeOverlay } from './attribute-overlay-ops.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
@@ -174,7 +174,7 @@ export class MutablePropertyView extends MutableOverlayState {
   }
   /** Rename sets or rename/move members on all selected owners as one undo operation. */
   renameProperty(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): void { renamePropertyOnOwners(this, entityIds, from, to, draft => draft.overlayContext()); }
-  private readonly replaying: Replaying = { id: null, revision: () => this.getMutationRevision() };
+  private readonly replaying: Replaying = { id: null, revision: () => this.getMutationRevision(), attributeLayout: id => this.getAttributeSlotNames(id) };
   /** Undo or redo one record with the unrecorded writes of `write`: this record is marked, without comparing values (#14640).
    * Naming another record inside `write` throws. When `write` writes nothing or throws, nothing is marked; what it
    * wrote before it threw stays, so a host that can fail halfway runs this inside `runAtomic`. */
@@ -230,19 +230,19 @@ export class MutablePropertyView extends MutableOverlayState {
       : detachSet(this.overlayContext(), entityId, 'quantity', qsetName, options.globalId);
   }
   removeQuantityMutation(entityId: number, qsetName: string, quantName?: string): void { this.write(true, entityId, ['quantity', qsetName, quantName], () => removeQuantityMutationOverlay(this.overlayContext(), entityId, qsetName, quantName), quantName ? undefined : 'forgets'); }
-  // --- Attributes, Positional & Retype ---
   /** Bind the source schema and entity index before editing attributes by both name and slot. */
   setAttributeSource(store: MutationStoreShape): void { this.attributeSource = store; }
-  private attributeLayout(id: number): readonly string[] | undefined {
+  /** EXPRESS attribute names in argument order for the entity’s current class. */
+  getAttributeSlotNames(id: number): readonly string[] | undefined {
     return attributeLayout(this.attributeSource, id, this.typeMutations.get(id)?.newType ?? this.getNewEntityType(id));
   }
   setAttribute(entityId: number, attrName: string, value: string, oldValue?: string, skipHistory: boolean = false): Mutation {
-    const index = this.positionalAttrMutations.has(entityId) ? this.attributeLayout(entityId)?.indexOf(attrName) ?? -1 : -1;
+    const index = this.positionalAttrMutations.has(entityId) ? this.getAttributeSlotNames(entityId)?.indexOf(attrName) ?? -1 : -1;
     return this.write(skipHistory, entityId, ['attribute', attrName], () => batchOverlayChanges(this,
       () => writeAttributeOverlay(this.overlayContext(), entityId, attrName, value, oldValue, skipHistory, index < 0 ? undefined : index)));
   }
   setPositionalAttribute(entityId: number, index: number, value: IfcAttributeValue, skipHistory: boolean = false): Mutation {
-    const name = this.attributeKeysByEntity.has(entityId) ? this.attributeLayout(entityId)?.[index] : undefined;
+    const name = this.attributeKeysByEntity.has(entityId) ? this.getAttributeSlotNames(entityId)?.[index] : undefined;
     return this.write(skipHistory, entityId, ['attribute', `@${index}`], () => batchOverlayChanges(this,
       () => writePositionalAttributeOverlay(this.overlayContext(), entityId, index, value, skipHistory, name)));
   }
@@ -368,10 +368,10 @@ export class MutablePropertyView extends MutableOverlayState {
     if (refusal) throw new Error(refusal);
   }
 
-  private overlayContext(): Pick<DetachContext, 'sourcePropertySets' | 'sourceQuantitySets'> & PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs {
+  private overlayContext(): Pick<DetachContext, 'sourcePropertySets' | 'sourceQuantitySets'> & Overlay {
     return {
       ...this.overlayState(),
-      modelId: this.modelId,
+      modelId: this.modelId, attributeLayout: id => this.getAttributeSlotNames(id),
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),

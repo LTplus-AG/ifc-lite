@@ -24,7 +24,7 @@ const lifecycle = (mutation: Mutation) => mutation.type === 'CREATE_ENTITY' || m
 const setKind = (mutation: Mutation) => mutation.type.includes('QUANTITY') ? 'quantity' : 'property';
 
 /** Two edits conflict only if one can overwrite the other's IFC slot. */
-export function changesConflict(a: Mutation, b: Mutation): boolean {
+export function changesConflict(a: Mutation, b: Mutation, view?: MutablePropertyView): boolean {
   if (a.modelId !== b.modelId) return false;
   if (georef(a) || georef(b)) return georef(a) && georef(b) && a.attributeName === b.attributeName;
   if (a.entityId !== b.entityId) return false;
@@ -34,9 +34,17 @@ export function changesConflict(a: Mutation, b: Mutation): boolean {
     // retarget an older class while that edit remains active.
     return true;
   }
-  if (a.type === 'UPDATE_ATTRIBUTE' || a.type === 'UPDATE_POSITIONAL_ATTRIBUTE'
-    || b.type === 'UPDATE_ATTRIBUTE' || b.type === 'UPDATE_POSITIONAL_ATTRIBUTE') {
-    return a.type === b.type && a.attributeName === b.attributeName;
+  const aAttribute = a.type === 'UPDATE_ATTRIBUTE' || a.type === 'UPDATE_POSITIONAL_ATTRIBUTE';
+  const bAttribute = b.type === 'UPDATE_ATTRIBUTE' || b.type === 'UPDATE_POSITIONAL_ATTRIBUTE';
+  if (aAttribute || bAttribute) {
+    if (!aAttribute || !bAttribute) return false;
+    if (a.type === b.type) return a.attributeName === b.attributeName;
+    const [named, raw] = a.type === 'UPDATE_ATTRIBUTE' ? [a, b] : [b, a];
+    const layout = view?.getAttributeSlotNames(a.entityId);
+    // Without an IFC layout, an out-of-order revert cannot prove the two writes are independent.
+    if (!layout) return true;
+    const index = layout.indexOf(named.attributeName ?? '');
+    return index >= 0 && raw.attributeName === `@${index}`;
   }
   if (a.psetName !== b.psetName || setKind(a) !== setKind(b)) return false;
   return !!a.setOverlay || !!b.setOverlay || a.propName === b.propName;
@@ -127,7 +135,7 @@ export function revertChangeOperation(store: StoreApi<ViewerState>, requested: C
     for (let i = 0; i < stack.length; i++) {
       if (!targets.has(stack[i].id)) continue;
       if (stack.slice(i + 1).some(newer => !targets.has(newer.id)
-        && live.mutations.some(target => changesConflict(target, newer)))) {
+        && live.mutations.some(target => changesConflict(target, newer, state.mutationViews.get(modelId))))) {
         return { ok: false, reason: 'newer-conflict' };
       }
     }

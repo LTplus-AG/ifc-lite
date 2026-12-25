@@ -135,6 +135,7 @@ export const georeferencingDe = {
   "properties.georef.site.heading": "Grundstücksposition (IfcSite)",
   "properties.georef.site.needsBoth": "Vorgemerkt: RefLatitude und RefLongitude eingeben, dann werden beide zusammen geschrieben.",
   "properties.georef.site.writeRefused": "Die Grundstücksposition wurde nicht geschrieben: {message}",
+  "properties.georef.changeNotSaved": "Die Georeferenzierung konnte nicht bearbeitet werden. Die Änderung wurde nicht gespeichert. Bitte erneut versuchen.",
   "properties.georef.check.shownInPanelDouble": "In der Hinweisbox zur doppelten Georeferenzierung in diesem Bereich erklärt: Der Viewer platziert das Modell bereits korrekt.",
   "properties.georef.check.shownInPanelScale": "In der Maßstabsnotiz unter Koordinatenoperation erklärt.",
   "properties.georef.check.severity.error": "Fehler",

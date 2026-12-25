@@ -183,7 +183,10 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       console.warn('[OPFS Cache] Georeference facts unavailable:', error);
     });
     // Load the metadata-decode half only on a confirmed OPFS cache hit, in parallel with GPU read.
-    const sectionsModPromise = import('./opfsReopenSections.js');
+    // Never rejects: a chunk that does not load gives null, and says nothing about the stored copy, which stays.
+    const sectionsModPromise = importOptionalChunk(() => import('./opfsReopenSections.js'), error => {
+      console.warn('[OPFS Cache] Metadata decoder unavailable; reading the file instead:', error);
+    });
     let supply: ReturnType<typeof instancedShardSupplyToken> | null = null;
     const begin = () => {
       try { beginLoad(true); } catch (err) { beginLoadThrew = true; throw err; }
@@ -192,7 +195,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     if (drawFirst) begin(); // the store reset renders while the worker reads
     const decodeMetadata = async (): Promise<OpfsSections | null> => {
       const [[metaBuf, sourceBuf], sectionsMod] = await Promise.all([metadata, sectionsModPromise]);
-      return metaBuf && sourceBuf && !isStale() ? sectionsMod.decodeOpfsSections(metaBuf, sourceBuf, file.name, trace) : null;
+      return sectionsMod && metaBuf && sourceBuf && !isStale() ? sectionsMod.decodeOpfsSections(metaBuf, sourceBuf, file.name, trace) : null;
     };
 
     const [gpuBuf, renderer, fileHeld] = await Promise.all([needed(trace.span('cache.snapshotRead', () => stream.gpu)), waitRendererReady(() => unreadable() || refused || isStale(), trace), holding]);
@@ -232,12 +235,12 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     let sections = drawFirst ? null : await decodeMetadata();
     if (isStale()) return 'stale';
     if (!drawFirst) {
-      if (!sections) {
-        await cleanupOnMiss(true);
-        return 'miss';
-      }
       const sectionsMod = await sectionsModPromise;
       if (isStale()) return 'stale';
+      if (!sections || !sectionsMod) {
+        await cleanupOnMiss(sectionsMod !== null);
+        return 'miss';
+      }
       // Cesium needs CPU meshes. Keep authored World View models on the ordinary mesh-supplying path.
       if (sectionsMod.needsWorldView(sections)) return 'miss';
     }
@@ -296,7 +299,8 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     }
     const sectionsMod = await sectionsModPromise;
     let lost = adoptionLost();
-    if (lost) { await cleanupOnMiss(lost === 'miss' && !sections); return lost; } // a corrupt copy goes either way
+    if (lost) { await cleanupOnMiss(lost === 'miss' && !sections && sectionsMod !== null); return lost; } // a corrupt copy goes either way
+    if (!sectionsMod) { await cleanupOnMiss(false); return 'miss'; }
     if (!sections || (drawFirst && sectionsMod.needsWorldView(sections))) {
       await cleanupOnMiss(true); // corrupt, or an entry that wrongly says it has no World View: kept, it would draw and withdraw on every open
       return 'miss';

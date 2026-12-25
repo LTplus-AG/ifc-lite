@@ -12,14 +12,34 @@ import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
 import { dataMutationPermission, mutationDenialKey, mutationPermission } from '@/store/mutation-permission';
 import type { EpsgResult } from './epsg-lookup-results';
 
-/** Run a georeference write synchronously when the authoring runtime is loaded, else hydrate it first. */
-export function withGeorefMutationRuntime(action: () => void): void {
+/**
+ * Run a georeference write to `modelId` at once when the authoring runtime is loaded, else hydrate it first.
+ * A write that had to wait is dropped silently once `isCurrent` says the user withdrew it. If the runtime
+ * did not load, or the model was closed or replaced meanwhile, the user is told and `onDropped` runs instead.
+ */
+export function withGeorefMutationRuntime(
+  modelId: string,
+  t: ReturnType<typeof useTranslation>['t'],
+  action: () => void,
+  { isCurrent = () => true, onDropped }: { isCurrent?: () => boolean; onDropped?: () => void } = {},
+): void {
   if (isMutationAuthoringRuntimeLoaded()) {
     action();
     return;
   }
-  void ensureMutationAuthoringRuntime().then(action, (error: unknown) => {
+  const source = () => useViewerStore.getState().models.get(modelId)?.ifcDataStore;
+  const askedFor = source();
+  const drop = () => {
+    if (!isCurrent()) return;
+    onDropped?.();
+    toast.error(t('properties.georef.changeNotSaved'));
+  };
+  void ensureMutationAuthoringRuntime().then(() => {
+    if (source() !== askedFor) drop();
+    else if (isCurrent()) action();
+  }, (error: unknown) => {
     console.warn('[georef] mutation authoring runtime unavailable:', error);
+    drop();
   });
 }
 
@@ -78,7 +98,7 @@ export function saveGeorefField(
 export function declareVerticalDatum(
   modelId: string, t: ReturnType<typeof useTranslation>['t'], verticalCrs: string, oldValue: string | undefined,
 ): void {
-  withGeorefMutationRuntime(() => {
+  withGeorefMutationRuntime(modelId, t, () => {
     const wasEditing = useViewerStore.getState().editEnabled;
     if (!saveGeorefField(modelId, t, 'projectedCRS', 'verticalDatum', verticalCrs, oldValue)) return;
     posthog.capture('georeference_set', { method: 'crs_field', entity: 'projectedCRS', field: 'verticalDatum' });

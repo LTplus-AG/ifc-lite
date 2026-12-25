@@ -182,7 +182,7 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
   const apply = useCallback((item: DiagnosisItem) => {
     if (!item.fix) return;
     const { projectedCRS, mapConversion, site } = item.fix.writes;
-    withGeorefMutationRuntime(() => {
+    withGeorefMutationRuntime(modelId, t, () => {
       const batch = newMutationBatchId();
       if (site && !writeSiteLocation(modelId, site, batch).ok) {
         toast.error(t('properties.georef.check.siteFixFailed'));

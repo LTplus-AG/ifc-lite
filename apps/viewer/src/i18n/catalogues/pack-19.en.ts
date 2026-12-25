@@ -202,6 +202,7 @@ export const pack19En = {
   "properties.georef.site.heading": "Site location (IfcSite)",
   "properties.georef.site.needsBoth": "Saved for now: enter RefLatitude and RefLongitude, and both are written together.",
   "properties.georef.site.writeRefused": "The site location was not written: {message}",
+  "properties.georef.changeNotSaved": "Georeferencing could not be edited, so your change was not saved. Try again.",
   "properties.georef.check.shownInPanelDouble": "Explained in this panel's double-georeferencing note: the viewer already places the model correctly.",
   "properties.georef.check.shownInPanelScale": "Explained in the scale note under Coordinate operation.",
   "properties.georef.check.severity.error": "Error",

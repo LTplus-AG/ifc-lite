@@ -19,6 +19,11 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { derivedState } from '@/lib/derived-state';
 import { isAsyncHydratingDataStore } from '@/lib/unbounded/use-unbounded-hydration';
 
+/** A value authored this session as `{ literal }` reads as its text, as in the parser's `resolveEffectiveEntityRecord`. */
+function readLiteral(value: unknown): unknown {
+  return value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string' ? value.literal : value;
+}
+
 /** Same ref decoding as `@ifc-lite/create`'s `asExpressIdRef`, kept local so grid reads stay off `@ifc-lite/create`. */
 function asExpressIdRef(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -106,11 +111,11 @@ function readOwners(store: IfcDataStore, view: MutablePropertyView | null): Grid
       const list = grid.attributes[slot];
       if (!Array.isArray(list)) continue;
       for (const ref of list) {
-        const axisId = asExpressIdRef(ref);
+        const axisId = asExpressIdRef(readLiteral(ref));
         if (axisId === null || gridOf.has(axisId)) continue;
         const axis = readEffectiveGridOrAxis(store, axisId, view);
         if (axis?.type.toUpperCase() !== 'IFCGRIDAXIS') continue;
-        const tag = axis.attributes[0];
+        const tag = readLiteral(axis.attributes[0]);
         gridOf.set(axisId, gridId);
         axes.push({ expressId: axisId, AxisTag: typeof tag === 'string' ? tag : '' });
       }

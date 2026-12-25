@@ -188,7 +188,7 @@ export class Streamer {
   }
 
   dispose(): void {
-    for (const slot of [...this.slots.values()]) this.drop(slot);
+    for (const slot of this.slots.values()) this.drop(slot);
     for (const slot of this.leaving.clear()) this.free(slot);
   }
 }

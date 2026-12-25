@@ -422,3 +422,121 @@ it('#14770/#14752 selection mesh areas clear loading cleanly when storedSceneRea
     endRead(false);
   }
 });
+
+it('#14770 transient OPFS read failure does not loop on the same selection and retries cleanly on reselection', async () => {
+  await firstOpening();
+  await reopen();
+  let attempt = 0;
+  const spy = spyReadMeshes(MODEL, async (orig) => {
+    attempt += 1;
+    if (attempt === 1) throw new Error('transient OPFS lock failure');
+    return orig();
+  });
+
+  select({ modelId: MODEL, expressId: 1 });
+  const root = render(<Probe />);
+  await waitFor(
+    () => !root.querySelector('[data-status="running"]') && /“house” could not be read/.test(root.textContent ?? ''),
+    'transient failure reports unreadable',
+    2500,
+  );
+  assert.equal(spy.count(), 1, 'failed once without retrying on the same selection');
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(spy.count(), 1, 'no retry loop while selection stays unchanged');
+
+  // Reselecting creates a new request and retries cleanly without a backing-lifetime error cache.
+  select({ modelId: MODEL, expressId: 2 });
+  await waitFor(() => latest?.summary?.meshArea.withMesh === 1, 'reselection retries and resolves', 2500);
+  assert.equal(spy.count(), 2, 'single retry on reselection');
+  assert.equal(latest?.summary?.meshArea.total, 6);
+  assert.match(root.textContent ?? '', /6\s*m²/);
+});
+
+it('#14770 late settlement from a superseded backing never overwrites newer success, clears newer error, or forces reread', async () => {
+  // 1. Backing B succeeds while backing A is still in flight; late A resolve must leave B intact without reread.
+  await firstOpening();
+  await reopen();
+  const store1 = useViewerStore.getState().models.get(MODEL)!.ifcDataStore!;
+  const orig1 = getOpfsAnalysisBacking(store1)!;
+  let resolveA1!: (meshes: MeshData[]) => void;
+  let readsA1 = 0;
+  setOpfsAnalysisBacking(store1, {
+    ...orig1,
+    readMeshes: () => {
+      readsA1 += 1;
+      return new Promise<MeshData[]>((resolve) => { resolveA1 = resolve; });
+    },
+  });
+
+  select({ modelId: MODEL, expressId: 1 });
+  render(<Probe />);
+  await waitFor(() => readsA1 === 1, 'backing A read started', 1500);
+  assert.equal(latest?.summary?.meshAreaLoading, 1);
+
+  let readsB1 = 0;
+  setOpfsAnalysisBacking(store1, {
+    ...orig1,
+    readMeshes: async () => {
+      readsB1 += 1;
+      return [wideWall(1), wideWall(2), wideWall(5)];
+    },
+  });
+  select({ modelId: MODEL, expressId: 2 });
+  await waitFor(() => latest?.summary?.meshArea.total === 10, 'backing B resolves with 10 m²', 2500);
+  assert.equal(readsB1, 1);
+
+  // Late A resolves with stale 6 m² meshes: must not overwrite B's 10 m² cache or trigger reread.
+  await act(async () => {
+    resolveA1([wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1]), wall(5, 20, [1, 0, 0, 1])]);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  });
+  assert.equal(latest?.summary?.meshArea.total, 10, 'late A did not overwrite B cached areas');
+  assert.equal(readsB1, 1, 'late A did not trigger a reread of B');
+  select({ modelId: MODEL, expressId: 1 });
+  assert.equal(latest?.summary?.meshArea.total, 10, 'reselecting Wall 1 still serves B cached areas');
+  assert.equal(readsB1, 1, 'still no reread of B');
+  cleanup();
+
+  // 2. Backing B fails while backing A is still in flight; late A resolve must not clear B's error or seed stale cache.
+  await firstOpening();
+  await reopen();
+  const store2 = useViewerStore.getState().models.get(MODEL)!.ifcDataStore!;
+  const orig2 = getOpfsAnalysisBacking(store2)!;
+  let resolveA2!: (meshes: MeshData[]) => void;
+  let readsA2 = 0;
+  setOpfsAnalysisBacking(store2, {
+    ...orig2,
+    readMeshes: () => {
+      readsA2 += 1;
+      return new Promise<MeshData[]>((resolve) => { resolveA2 = resolve; });
+    },
+  });
+
+  select({ modelId: MODEL, expressId: 1 });
+  const root2 = render(<Probe />);
+  await waitFor(() => readsA2 === 1, 'second backing A read started', 1500);
+
+  let readsB2 = 0;
+  setOpfsAnalysisBacking(store2, {
+    ...orig2,
+    readMeshes: async () => {
+      readsB2 += 1;
+      throw new Error('backing B unreadable');
+    },
+  });
+  select({ modelId: MODEL, expressId: 2 });
+  await waitFor(
+    () => !root2.querySelector('[data-status="running"]') && /“house” could not be read/.test(root2.textContent ?? ''),
+    'backing B reports unreadable',
+    2500,
+  );
+  assert.equal(readsB2, 1);
+
+  await act(async () => {
+    resolveA2([wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1]), wall(5, 20, [1, 0, 0, 1])]);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  });
+  assert.match(root2.textContent ?? '', /“house” could not be read/, 'late A did not clear B error');
+  assert.equal(latest?.summary?.meshArea.withMesh, 0, 'late A did not seed stale areas under B');
+  assert.equal(readsB2, 1, 'late A did not trigger a reread of B');
+});

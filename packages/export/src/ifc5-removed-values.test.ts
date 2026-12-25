@@ -136,10 +136,11 @@ describe('a changes-only file over its source has what a full export has (#15040
       const full = walls(await readIfcx(new Ifc5Exporter(store, null, view).export(ALL).content));
       if (name === 'the name') {
         // A full export has no name then, and a reader takes one from its tree. The session has an empty one, which
-        // the reader lists among the properties too, unless the source has a property of that name.
+        // the reader lists among the properties too.
         const wall = full[guid(20)] as { name: string; values: string[] };
         wall.name = '';
-        if (from === 'STEP') wall.values.unshift('IFC Properties.Name = ');
+        wall.values.push('IFC Properties.Name = ');
+        wall.values.sort();
       }
       const changesContent = changesOf(store, view).content;
       const composed = await laidOver(text, changesContent);

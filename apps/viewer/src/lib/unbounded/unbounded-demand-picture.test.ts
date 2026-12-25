@@ -118,11 +118,15 @@ function streamed(tiles: UnboundedTileMeta[], capacity: number) {
   let now = 0;
   return {
     demand, visible, meshed, evicted, warnings, stop: () => controller.abort(),
-    async look(forward: Vec, lens = LENS) {
-      demand.update([0, 0, 0], 800, now += 200, forward, lens);
+    async look(forward: Vec, lens = LENS, eye: Vec = [0, 0, 0]) {
+      demand.update(eye, 800, now += 200, forward, lens);
       for (let i = 0; i < 200; i++) await setImmediate();
     },
   };
+}
+/** A 10 m tile centred at `[x, y, z]`. */
+function tileAt(tileId: number, x: number, y: number, z: number): UnboundedTileMeta {
+  return { tileId, min: [x - 5, y - 5, z - 5], max: [x + 5, y + 5, z + 5], productCount: 1, sampleProductId: tileId + 200, rgba8: 0 };
 }
 /** Tiles all around the camera, every ten degrees. */
 const around = () => Array.from({ length: 36 }, (_, i) => tile(i + 1, i * 10, 100));
@@ -187,6 +191,125 @@ describe('streaming what the picture shows', () => {
     for (let i = 0; i < 100; i++) await setImmediate();
     assert.ok(s.visible.has(19), [...s.visible].join());
     s.stop();
+  });
+
+  it('does not reload an off-screen tile over a wanted tile during a slow walk', async () => {
+    // Tile 1 starts in view on the side, leaves view and is evicted when tile 2 enters.
+    // Later tile 3 leaves the picture; off-screen tile 1 must not evict tile 3 to reload itself.
+    const tiles = [tileAt(1, 6, 0, 12), tileAt(2, 50, 0, -25), tileAt(3, 50, 0, 20)];
+    const s = streamed(tiles, 2);
+    await s.look([1, 0, 0], LENS, [0, 0, 12]);
+    assert.deepEqual([...s.visible].sort((a, b) => a - b), [1, 3]);
+    for (let z = 10; z >= -34; z -= 2) await s.look([1, 0, 0], LENS, [0, 0, z]);
+    assert.deepEqual([...s.visible].sort((a, b) => a - b), [2, 3], 'foreground tile 2 stays and tile 3 is not evicted by off-screen tile 1');
+    assert.equal(s.meshed.filter(id => id === 1).length, 1, `off-screen tile 1 reloaded during slow walk: ${s.meshed.join(',')}`);
+    assert.deepEqual(s.evicted, [1], 'only tile 1 should be evicted when tile 2 enters the picture');
+    s.stop();
+  });
+
+  it('does not let a lower-ranked tile steal GPU memory freed for a waiting foreground tile', async () => {
+    // Realistic deferred-free GPU pool: evicting spare tiles frees their memory asynchronously
+    // on memoryFreed(). Tile 3 needs 2 slots (4096 B); tiles 1, 2, 4 each need 1 slot (2048 B).
+    const tiles = [tile(1, 70, 80), tile(2, 80, 80), tile(3, 0, 50), tile(4, 15, 70)];
+    const cost = (id: number) => id === 3 ? 4096 : 2048;
+    const capacity = 4096;
+    const visible = new Set<number>(), retiring: number[] = [], uploaded: number[] = [], evicted: number[] = [];
+    const waiters: Array<(freed: boolean) => void> = [];
+    const controller = new AbortController();
+    const usedBytes = () => [...visible, ...retiring].reduce((sum, id) => sum + cost(id), 0);
+    const liveBytes = () => [...visible].reduce((sum, id) => sum + cost(id), 0);
+    const flushOneRetiring = () => {
+      if (!retiring.length) return;
+      retiring.shift();
+      for (const resolve of waiters.splice(0)) resolve(true);
+    };
+    const demand = new TileDemand(tiles, {
+      signal: controller.signal,
+      cache: { readCachedTile: async () => null, readTileProducts: async id => Uint32Array.of(id + 200), writeCachedTile: async () => true },
+      layer: {
+        hasTile: id => visible.has(id),
+        evictTile: id => { if (visible.delete(id)) { retiring.push(id); evicted.push(id); } },
+        uploadTile({ tileId }, room) {
+          const need = cost(tileId);
+          if (usedBytes() + need <= capacity) {
+            visible.add(tileId);
+            uploaded.push(tileId);
+            return true;
+          }
+          const toEvict: number[] = [];
+          let freed = 0;
+          for (const id of room?.spare ?? []) {
+            if (liveBytes() - freed + need <= capacity) break;
+            if (!visible.has(id)) continue;
+            toEvict.push(id);
+            freed += cost(id);
+          }
+          if (liveBytes() - freed + need > capacity || !toEvict.length) return false;
+          for (const id of toEvict) {
+            visible.delete(id);
+            retiring.push(id);
+            evicted.push(id);
+          }
+          // Deferred GPU release: free one retired tile per tick.
+          queueMicrotask(flushOneRetiring);
+          return false;
+        },
+        fitsBeside: (kept, more) => kept + more <= capacity,
+        isFull: () => usedBytes() >= capacity,
+        memoryFreed: () => retiring.length
+          ? new Promise<boolean>(resolve => { waiters.push(resolve); setTimeout(flushOneRetiring, 0); })
+          : Promise.resolve(false),
+      },
+      meshers: {
+        mesh: async ({ tileId }) => ({
+          missingDependencies: 0, missingProducts: new Uint32Array(), failedProducts: new Uint32Array(),
+          buffer: encodeTilePayload({
+            tileId, originYup: [0, 0, 0], boundsMin: [0, 0, 0], boundsMax: [1, 1, 1],
+            productIds: Uint32Array.of(tileId + 200), productColors: Uint32Array.of(1),
+            opaquePages: tileId === 3
+              ? [{ vertices: new Uint8Array(60), indices: Uint16Array.of(0, 1, 2), vertexCount: 3 }, { vertices: new Uint8Array(60), indices: Uint16Array.of(0, 1, 2), vertexCount: 3 }]
+              : [{ vertices: new Uint8Array(60), indices: Uint16Array.of(0, 1, 2), vertexCount: 3 }],
+            transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles: tileId === 3 ? 2 : 1, instanceCount: 0,
+          }),
+        }),
+      },
+      onWarning: () => {}, onUpload: () => {},
+    });
+    let now = 0;
+    const settle = async (forward: Vec) => {
+      demand.update([0, 0, 0], 800, now += 200, forward, LENS);
+      for (let i = 0; i < 40; i++) await new Promise(r => setTimeout(r, 1));
+    };
+    await settle(turned(75));
+    assert.deepEqual([...visible].sort((a, b) => a - b), [1, 2]);
+    uploaded.length = 0;
+    evicted.length = 0;
+    await settle(turned(0));
+    assert.deepEqual([...visible], [3], 'foreground tile 3 must be resident');
+    assert.deepEqual(uploaded, [3], `lower-ranked tiles stole freed pages before tile 3 uploaded: ${uploaded.join(',')}`);
+    assert.deepEqual([...evicted].sort((a, b) => a - b), [1, 2], `double eviction during upload wait: ${evicted.join(',')}`);
+    controller.abort();
+  });
+
+  it('does not pin stale distant tiles over closer foreground tiles after a large camera jump', async () => {
+    // At eye = [200, 0, 0] looking -Z, tile 1 is slightly closer than tile 2 so tile 1 loads.
+    // At eye = [0, 0, 0] looking -Z, tile 2 is 20% closer (within the 1.3x loaded bonus).
+    const tiles = [tileAt(1, 0, 0, -120), tileAt(2, -18, 0, -98)];
+    // Case 1: instant large translation jump.
+    const jump = streamed(tiles, 1);
+    await jump.look([0, 0, -1], LENS, [200, 0, 0]);
+    assert.deepEqual([...jump.visible], [1]);
+    await jump.look([0, 0, -1], LENS, [0, 0, 0]);
+    assert.deepEqual([...jump.visible], [2], 'foreground tile 2 must replace stale tile 1 after a large jump');
+    jump.stop();
+
+    // Case 2: smooth multi-step flight across the same large distance.
+    const flight = streamed(tiles, 1);
+    await flight.look([0, 0, -1], LENS, [200, 0, 0]);
+    assert.deepEqual([...flight.visible], [1]);
+    for (let x = 190; x >= 0; x -= 10) await flight.look([0, 0, -1], LENS, [x, 0, 0]);
+    assert.deepEqual([...flight.visible], [2], 'foreground tile 2 must also win after a long smooth flight');
+    flight.stop();
   });
 });
 

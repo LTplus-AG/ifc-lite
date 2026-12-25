@@ -1083,4 +1083,121 @@ describe('git-merge cross-family audit regressions (A1–A4, B1–B9, C, D)', ()
       expect(groupMemberGuids(r.mergedStep)).toEqual([guid('WALA'), guid('WALC'), guid('WALD')].sort());
     }
   });
+
+  it('I6: handles anchor delete/edit, moved relation GlobalIds, contradictory same-group edits, and fuzz seeds 90/145/1016 across all 3 modes', async () => {
+    const W = ['WALA', 'WALB', 'WALC', 'WALD', 'WALE'] as const;
+    const ids = [70, 75, 76, 77, 78] as const;
+    const walls = W.map((tag, i) => `#${ids[i]}= IFCWALL('${guid(tag)}',$,'${tag}',$,$,#50,$,$,$);`);
+    const baseHeader = [
+      ...INFRA_ONE_STOREY, ...walls,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(${ids.map((i) => `#${i}`).join(',')}),#41);`,
+      `#200= IFCGROUP('${guid('GR1')}',$,'g1',$,$);`,
+      `#300= IFCGROUP('${guid('GR2')}',$,'g2',$,$);`,
+    ];
+    const mk = (...extra: string[]) => model([...baseHeader, ...extra]);
+    const relG = (id: number, tag: string, members: string, grp = 200) =>
+      `#${id}= IFCRELASSIGNSTOGROUP('${guid(tag)}',$,$,$,(${members}),$,#${grp});`;
+    const con = (id: number, tag: string, a: number, b: number, end = '.ATEND.') =>
+      `#${id}= IFCRELCONNECTSPATHELEMENTS('${guid(tag)}',$,$,$,$,#${a},#${b},(),(),${end},.ATSTART.);`;
+    const relsOf = (step: string, type: string) => [...parseStep(step).instances.values()].filter((r) => r.type === type);
+
+    // z1: ours edits connection, theirs deletes it -> conflict; ours warns & keeps; theirs warns & deletes.
+    const bZ1 = mk(con(210, 'B1', 70, 75));
+    const oZ1 = mk(con(210, 'B1', 70, 75, '.ATPATH.'));
+    const tZ1 = mk();
+    const z1Def = await mergeThree(bZ1, oZ1, tZ1);
+    expect(z1Def.exitCode).toBe(1);
+    expect(z1Def.verificationFailed).toBeFalsy();
+    expect(relsOf(z1Def.mergedStep, 'IFCRELCONNECTSPATHELEMENTS')).toHaveLength(1);
+    const z1Ours = await mergeThree(bZ1, oZ1, tZ1, { resolve: 'ours' });
+    expect(z1Ours.exitCode).toBe(0);
+    expect(z1Ours.verificationFailed).toBeFalsy();
+    expect(z1Ours.warnings.some((w) => w.includes('--resolve ours') && w.includes('deletion'))).toBe(true);
+    expect(relsOf(z1Ours.mergedStep, 'IFCRELCONNECTSPATHELEMENTS')).toHaveLength(1);
+    const z1Theirs = await mergeThree(bZ1, oZ1, tZ1, { resolve: 'theirs' });
+    expect(z1Theirs.exitCode).toBe(0);
+    expect(z1Theirs.verificationFailed).toBeFalsy();
+    expect(z1Theirs.warnings.some((w) => w.includes('--resolve theirs'))).toBe(true);
+    expect(relsOf(z1Theirs.mergedStep, 'IFCRELCONNECTSPATHELEMENTS')).toHaveLength(0);
+
+    // z1g: ours removes member from group, theirs dissolves relation -> conflict; ours warns & keeps; theirs deletes.
+    const bZ1g = mk(relG(201, 'R1', '#70,#75'));
+    const oZ1g = mk(relG(201, 'R1', '#70'));
+    const tZ1g = mk();
+    const z1gDef = await mergeThree(bZ1g, oZ1g, tZ1g);
+    expect(z1gDef.exitCode).toBe(1);
+    expect(z1gDef.verificationFailed).toBeFalsy();
+    const z1gOurs = await mergeThree(bZ1g, oZ1g, tZ1g, { resolve: 'ours' });
+    expect(z1gOurs.exitCode).toBe(0);
+    expect(z1gOurs.warnings.some((w) => w.includes('--resolve ours'))).toBe(true);
+    expect(relsOf(z1gOurs.mergedStep, 'IFCRELASSIGNSTOGROUP')).toHaveLength(1);
+    const z1gTheirs = await mergeThree(bZ1g, oZ1g, tZ1g, { resolve: 'theirs' });
+    expect(z1gTheirs.exitCode).toBe(0);
+    expect(z1gTheirs.verificationFailed).toBeFalsy();
+    expect(relsOf(z1gTheirs.mergedStep, 'IFCRELASSIGNSTOGROUP')).toHaveLength(0);
+
+    // z2: theirs moves same-GlobalId relation to g2 while ours edits on g1 -> no duplicate GlobalId on default/ours; clean move on theirs.
+    const tZ2 = mk(relG(201, 'R1', '#70,#75', 300));
+    for (const resolve of [undefined, 'ours' as const, 'theirs' as const]) {
+      const r = await mergeThree(bZ1g, oZ1g, tZ2, resolve ? { resolve } : {});
+      expect(r.exitCode, `z2 ${resolve ?? 'none'}`).toBe(resolve ? 0 : 1);
+      expect(r.verificationFailed, `z2 verif ${resolve ?? 'none'}`).toBeFalsy();
+      const rels = relsOf(r.mergedStep, 'IFCRELASSIGNSTOGROUP');
+      const relGuids = rels.map((rec) => parseStepRecordSlots(rec)[0]);
+      expect(new Set(relGuids).size, 'no duplicate relation GlobalId').toBe(relGuids.length);
+      if (resolve === 'theirs') {
+        expect(rels).toHaveLength(1);
+        expect(relGuids[0]).toBe(`'${guid('R1')}'`);
+      } else {
+        expect(rels).toHaveLength(2);
+      }
+    }
+
+    // z3: stable ids, ours removes B from R1, theirs adds B to R2 of same group -> conflict (no silent resurrection of B).
+    const bZ3 = mk(relG(201, 'R1', '#70,#75'), relG(202, 'R2', '#76'));
+    const oZ3 = mk(relG(201, 'R1', '#70'), relG(202, 'R2', '#76'));
+    const tZ3 = mk(relG(201, 'R1', '#70,#75'), relG(202, 'R2', '#76,#75'));
+    const z3Def = await mergeThree(bZ3, oZ3, tZ3);
+    expect(z3Def.exitCode).toBe(1);
+    expect(z3Def.verificationFailed).toBeFalsy();
+    const z3Ours = await mergeThree(bZ3, oZ3, tZ3, { resolve: 'ours' });
+    expect(z3Ours.exitCode).toBe(0);
+    expect(z3Ours.verificationFailed).toBeFalsy();
+    const z3Theirs = await mergeThree(bZ3, oZ3, tZ3, { resolve: 'theirs' });
+    expect(z3Theirs.exitCode).toBe(0);
+    expect(z3Theirs.verificationFailed).toBeFalsy();
+
+    // Fixed fuzz seeds 90, 145, 1016 across all 3 modes: zero verification failures and conflict on concurrent same-group edits.
+    const mkSeed = (rs: ReadonlyArray<{ id: string; g: 0 | 1; m: readonly number[] }>) =>
+      mk(...rs.map((r, i) => relG(400 + i, r.id, r.m.map((idx) => `#${ids[idx]}`).join(','), r.g ? 300 : 200)));
+    const seedCases = [
+      {
+        name: 'seed-90',
+        b: [{ id: 'B0_', g: 1 as const, m: [1, 3, 4] }, { id: 'B1_', g: 1 as const, m: [0, 1, 3] }],
+        o: [{ id: 'B0_', g: 1 as const, m: [1, 3] }, { id: 'B1_', g: 1 as const, m: [3] }, { id: 'N0_', g: 1 as const, m: [4] }],
+        t: [{ id: 'B0_', g: 1 as const, m: [1, 3] }, { id: 'B1_', g: 1 as const, m: [0, 1, 3] }, { id: 'N1_', g: 1 as const, m: [4] }],
+      },
+      {
+        name: 'seed-145',
+        b: [{ id: 'B0_', g: 1 as const, m: [0, 1, 2] }],
+        o: [{ id: 'B0_', g: 1 as const, m: [0, 1, 2] }, { id: 'N0_', g: 1 as const, m: [2] }],
+        t: [{ id: 'B0_', g: 1 as const, m: [0, 1] }, { id: 'N1_', g: 1 as const, m: [2] }],
+      },
+      {
+        name: 'seed-1016',
+        b: [{ id: 'B0_', g: 0 as const, m: [0, 4] }, { id: 'B1_', g: 0 as const, m: [1] }],
+        o: [{ id: 'B0_', g: 0 as const, m: [0, 4] }],
+        t: [{ id: 'B0_', g: 0 as const, m: [1, 3, 4] }, { id: 'B1_', g: 0 as const, m: [1] }],
+      },
+    ];
+    for (const sc of seedCases) {
+      const [bS, oS, tS] = [mkSeed(sc.b), mkSeed(sc.o), mkSeed(sc.t)];
+      for (const resolve of [undefined, 'ours' as const, 'theirs' as const]) {
+        const r = await mergeThree(bS, oS, tS, resolve ? { resolve } : {});
+        expect(r.exitCode, `${sc.name} ${resolve ?? 'none'}`).toBe(resolve ? 0 : 1);
+        expect(r.verificationFailed, `${sc.name} verif ${resolve ?? 'none'}`).toBeFalsy();
+        if (resolve) expect(r.warnings.length, `${sc.name} warn ${resolve}`).toBeGreaterThan(0);
+      }
+    }
+  });
 });

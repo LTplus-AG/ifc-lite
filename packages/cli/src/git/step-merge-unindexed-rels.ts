@@ -3,17 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Per-record three-way planning and materialization for unindexed `IfcRel*`
+ * Per-anchor three-way planning and materialization for unindexed `IfcRel*`
  * relationship types (`IfcRelAssociatesDocument`, `IfcRelAssignsToGroup`,
  * `IfcRelConnectsPathElements`, `IfcRelSpaceBoundary`, classifications on
  * property sets, etc.).
  *
- * Uses three-tier alignment within each `relType` so both stable GlobalIds and
- * authoring tools that regenerate relation GlobalIds on re-export (`I4`) work:
- *   1. Unique `GlobalId` match across sides.
- *   2. Exact `#id`-free content signature match (ignoring `GlobalId`).
- *   3. Unique semantic anchor (`identityKey`: group, document, connected pair,
- *      etc.), reporting a conflict whenever multiple candidates remain.
+ * Groups records by `(relType, identityKey)` — or by content signature when no
+ * semantic anchor exists — and merges each anchor's content multiset without
+ * relying on relation `GlobalId` stability (`I1`, `I2`, `I4`, `I5`, `I6`).
  */
 
 import { snapshotOf, type MergeConflict, type MergePlan } from '@ifc-lite/merge';
@@ -78,12 +75,6 @@ interface AlignedRelUnit {
   readonly b: UnindexedRelEntry[];
   readonly o: UnindexedRelEntry[];
   readonly t: UnindexedRelEntry[];
-}
-
-interface PairedRelSlot {
-  b?: UnindexedRelEntry;
-  o?: UnindexedRelEntry;
-  t?: UnindexedRelEntry;
 }
 
 /** True when an `IFCREL*` record is NOT covered by per-entity relation indexing (`B7` included). */
@@ -161,119 +152,31 @@ function sortedSigsKey(entries: readonly UnindexedRelEntry[]): string {
   return entries.map((e) => e.sig).sort().join('\0');
 }
 
-function alignRelUnits(
+function groupByUnitKey(
   bEntries: readonly UnindexedRelEntry[],
   oEntries: readonly UnindexedRelEntry[],
   tEntries: readonly UnindexedRelEntry[],
 ): AlignedRelUnit[] {
-  const pairedSlots: PairedRelSlot[] = [];
-  const usedB = new Set<number>();
-  const usedO = new Set<number>();
-  const usedT = new Set<number>();
-  const groupIdx = (list: readonly UnindexedRelEntry[], used: ReadonlySet<number>, keyFn: (e: UnindexedRelEntry) => string | null) => {
-    const map = new Map<string, number[]>();
-    for (let i = 0; i < list.length; i++) {
-      if (used.has(i)) continue;
-      const k = keyFn(list[i]);
-      if (k === null) continue;
-      const arr = map.get(k);
-      if (arr) arr.push(i);
-      else map.set(k, [i]);
+  const unitKeyOf = (e: UnindexedRelEntry): string => (e.identityKey !== null ? `a:${e.identityKey}` : `s:${e.sig}`);
+  const bucket = (list: readonly UnindexedRelEntry[]) => {
+    const m = new Map<string, UnindexedRelEntry[]>();
+    for (const e of list) {
+      const k = unitKeyOf(e);
+      const arr = m.get(k);
+      if (arr) arr.push(e);
+      else m.set(k, [e]);
     }
-    return map;
+    return m;
   };
-
-  // Pass 1: unique GlobalId across sides.
-  const [bG, oG, tG] = [groupIdx(bEntries, usedB, (e) => e.guid), groupIdx(oEntries, usedO, (e) => e.guid), groupIdx(tEntries, usedT, (e) => e.guid)];
-  for (const g of new Set([...bG.keys(), ...oG.keys(), ...tG.keys()])) {
-    const [bi, oi, ti] = [bG.get(g) ?? [], oG.get(g) ?? [], tG.get(g) ?? []];
-    if (bi.length <= 1 && oi.length <= 1 && ti.length <= 1 && bi.length + oi.length + ti.length >= 2) {
-      const slot: PairedRelSlot = {};
-      if (bi[0] !== undefined) { slot.b = bEntries[bi[0]]; usedB.add(bi[0]); }
-      if (oi[0] !== undefined) { slot.o = oEntries[oi[0]]; usedO.add(oi[0]); }
-      if (ti[0] !== undefined) { slot.t = tEntries[ti[0]]; usedT.add(ti[0]); }
-      pairedSlots.push(slot);
-    }
-  }
-
-  // Pass 2a: attach unmatched o/t to Pass-1 slots whose base sig matches (`x2`).
-  const openO = new Map<string, number[]>();
-  const openT = new Map<string, number[]>();
-  const pushOpen = (m: Map<string, number[]>, k: string, v: number) => { const a = m.get(k); if (a) a.push(v); else m.set(k, [v]); };
-  for (let i = 0; i < pairedSlots.length; i++) {
-    const b = pairedSlots[i].b;
-    if (!b) continue;
-    if (!pairedSlots[i].o) pushOpen(openO, b.sig, i);
-    if (!pairedSlots[i].t) pushOpen(openT, b.sig, i);
-  }
-  const attachBySig = (list: readonly UnindexedRelEntry[], used: Set<number>, open: Map<string, number[]>, side: 'o' | 't') => {
-    for (const [sig, indices] of groupIdx(list, used, (e) => e.sig)) {
-      const targets = open.get(sig);
-      if (!targets) continue;
-      for (let i = 0; i < Math.min(indices.length, targets.length); i++) { pairedSlots[targets[i]][side] = list[indices[i]]; used.add(indices[i]); }
-    }
-  };
-  attachBySig(oEntries, usedO, openO, 'o');
-  attachBySig(tEntries, usedT, openT, 't');
-
-  // Pass 2b: pair remaining unmatched entries by exact content signature (`x1`, `x4`, `x7–x9`).
-  const [bS, oS, tS] = [groupIdx(bEntries, usedB, (e) => e.sig), groupIdx(oEntries, usedO, (e) => e.sig), groupIdx(tEntries, usedT, (e) => e.sig)];
-  for (const sig of new Set([...bS.keys(), ...oS.keys(), ...tS.keys()])) {
-    const [bi, oi, ti] = [bS.get(sig) ?? [], oS.get(sig) ?? [], tS.get(sig) ?? []];
-    for (let i = 0; (i < bi.length ? 1 : 0) + (i < oi.length ? 1 : 0) + (i < ti.length ? 1 : 0) >= 2; i++) {
-      const slot: PairedRelSlot = {};
-      if (i < bi.length) { slot.b = bEntries[bi[i]]; usedB.add(bi[i]); }
-      if (i < oi.length) { slot.o = oEntries[oi[i]]; usedO.add(oi[i]); }
-      if (i < ti.length) { slot.t = tEntries[ti[i]]; usedT.add(ti[i]); }
-      pairedSlots.push(slot);
-    }
-  }
-
-  // Pass 3 (`I5`): group any anchor with an unpaired record into one anchor unit,
-  // pulling in all paired slots on that anchor (transitively if a slot moved anchors).
-  const [bI, oI, tI] = [groupIdx(bEntries, usedB, (e) => e.identityKey), groupIdx(oEntries, usedO, (e) => e.identityKey), groupIdx(tEntries, usedT, (e) => e.identityKey)];
-  const slotsByAnchor = new Map<string, number[]>();
-  const slotAnchors = (s: PairedRelSlot) => [...new Set([s.b?.identityKey, s.o?.identityKey, s.t?.identityKey].filter((k): k is string => Boolean(k)))];
-  for (let i = 0; i < pairedSlots.length; i++) for (const ik of slotAnchors(pairedSlots[i])) pushOpen(slotsByAnchor, ik, i);
-
+  const [bMap, oMap, tMap] = [bucket(bEntries), bucket(oEntries), bucket(tEntries)];
   const units: AlignedRelUnit[] = [];
-  const consumedAnchors = new Set<string>();
-  const consumedSlots = new Set<number>();
-  for (const seedAnchor of new Set([...bI.keys(), ...oI.keys(), ...tI.keys()])) {
-    if (consumedAnchors.has(seedAnchor)) continue;
-    const queue = [seedAnchor];
-    consumedAnchors.add(seedAnchor);
-    const [bUnit, oUnit, tUnit]: [UnindexedRelEntry[], UnindexedRelEntry[], UnindexedRelEntry[]] = [[], [], []];
-    while (queue.length > 0) {
-      const ik = queue.pop()!;
-      for (const idx of bI.get(ik) ?? []) { bUnit.push(bEntries[idx]); usedB.add(idx); }
-      for (const idx of oI.get(ik) ?? []) { oUnit.push(oEntries[idx]); usedO.add(idx); }
-      for (const idx of tI.get(ik) ?? []) { tUnit.push(tEntries[idx]); usedT.add(idx); }
-      for (const slotIdx of slotsByAnchor.get(ik) ?? []) {
-        if (consumedSlots.has(slotIdx)) continue;
-        consumedSlots.add(slotIdx);
-        const slot = pairedSlots[slotIdx];
-        if (slot.b) bUnit.push(slot.b);
-        if (slot.o) oUnit.push(slot.o);
-        if (slot.t) tUnit.push(slot.t);
-        for (const otherIk of slotAnchors(slot)) if (!consumedAnchors.has(otherIk)) { consumedAnchors.add(otherIk); queue.push(otherIk); }
-      }
-    }
-    units.push({ b: bUnit, o: oUnit, t: tUnit });
+  for (const k of [...new Set([...bMap.keys(), ...oMap.keys(), ...tMap.keys()])].sort()) {
+    units.push({ b: bMap.get(k) ?? [], o: oMap.get(k) ?? [], t: tMap.get(k) ?? [] });
   }
-
-  for (let i = 0; i < pairedSlots.length; i++) {
-    if (consumedSlots.has(i)) continue;
-    const s = pairedSlots[i];
-    units.push({ b: s.b ? [s.b] : [], o: s.o ? [s.o] : [], t: s.t ? [s.t] : [] });
-  }
-  for (let i = 0; i < bEntries.length; i++) if (!usedB.has(i)) units.push({ b: [bEntries[i]], o: [], t: [] });
-  for (let i = 0; i < oEntries.length; i++) if (!usedO.has(i)) units.push({ b: [], o: [oEntries[i]], t: [] });
-  for (let i = 0; i < tEntries.length; i++) if (!usedT.has(i)) units.push({ b: [], o: [], t: [tEntries[i]] });
   return units;
 }
 
-/** Plan per-record and per-anchor three-way carry-over and conflicts for unindexed `IFCREL*` records (`I1`, `I2`, `I4`, `I5`). */
+/** Plan per-anchor three-way carry-over and conflicts for unindexed `IFCREL*` records (`I1`, `I2`, `I4`, `I5`, `I6`). */
 export function planUnindexedRels(
   baseCtx: MergeModelContext,
   oursCtx: MergeModelContext,
@@ -300,7 +203,7 @@ export function planUnindexedRels(
   const resolutionNotices: UnindexedRelResolutionNotice[] = [];
 
   for (const relType of [...new Set([...bByType.keys(), ...oByType.keys(), ...tByType.keys()])].sort()) {
-    const units = alignRelUnits(bByType.get(relType) ?? [], oByType.get(relType) ?? [], tByType.get(relType) ?? []);
+    const units = groupByUnitKey(bByType.get(relType) ?? [], oByType.get(relType) ?? [], tByType.get(relType) ?? []);
     for (const unit of units) {
       const guidTag = unit.o[0]?.guid ?? unit.t[0]?.guid ?? unit.b[0]?.guid;
       const componentKey = guidTag ? `rel:${relType}:${guidTag}` : `rel:${relType}`;
@@ -332,10 +235,10 @@ export function planUnindexedRels(
               conflicted.push(change);
               resolutionNotices.push({ resolve: 'theirs', message: `--resolve theirs replaced ours edits on ${componentKey} with theirs version.` });
             }
-            resolutionNotices.push({ resolve: 'ours', message: `--resolve ours kept ours and discarded theirs changes on ${componentKey}.` });
           } else {
             resolutionNotices.push({ resolve: 'theirs', message: `--resolve theirs scrubbed or removed deleted-target reference(s) (${hitByTheirsDelete.join(', ')}) from ${componentKey}.` });
           }
+          resolutionNotices.push({ resolve: 'ours', message: `--resolve ours kept ours and discarded theirs changes on ${componentKey}.` });
           for (const deletedTarget of hitByTheirsDelete) {
             conflicts.push({
               kind: 'modify-vs-delete', path: deletedTarget, componentKey,
@@ -359,13 +262,22 @@ export function planUnindexedRels(
         const blocksResolveTheirs = [...theirsRefs].some(
           (k) => deletedByTheirs.has(k) || (deletedInOurs.has(k) && !resurrectedOnResolveTheirs.has(k)),
         );
-        if (blocksResolveTheirs) manualKeys.add(componentKey);
-        else {
+        if (blocksResolveTheirs) {
+          manualKeys.add(componentKey);
+        } else {
           conflicted.push(change);
-          if (unit.o.length > 0) resolutionNotices.push({ resolve: 'theirs', message: `--resolve theirs replaced ours version of ${componentKey} with theirs.` });
+          if (unit.o.length > 0 && unit.t.length > 0) {
+            resolutionNotices.push({ resolve: 'theirs', message: `--resolve theirs replaced ours version of ${componentKey} with theirs.` });
+          } else if (unit.o.length > 0) {
+            resolutionNotices.push({ resolve: 'theirs', message: `--resolve theirs deleted ours version of ${componentKey}.` });
+          } else {
+            resolutionNotices.push({ resolve: 'theirs', message: `--resolve theirs applied theirs version of ${componentKey} over ours deletion.` });
+          }
         }
         if (unit.t.length > 0) {
           resolutionNotices.push({ resolve: 'ours', message: `--resolve ours kept ours and discarded theirs changes on ${componentKey}.` });
+        } else {
+          resolutionNotices.push({ resolve: 'ours', message: `--resolve ours kept ours and discarded theirs deletion on ${componentKey}.` });
         }
         conflicts.push({
           kind: 'concurrent-edit', path: projectKey, componentKey,
@@ -380,16 +292,36 @@ export function planUnindexedRels(
   return { take, conflicted, manualKeys, conflicts, rescuedDeleteKeys, resolutionNotices };
 }
 
-/** Apply planned per-record unindexed `IFCREL*` changes onto the merged STEP record map. */
+/**
+ * Apply planned per-anchor unindexed `IFCREL*` changes onto the merged STEP
+ * record map. Deletes all replaced `ours` records first so moved relations
+ * (`z2`) never collide with a still-present `ours` GlobalId; allocates a fresh
+ * root GlobalId if a copied `theirs` relation still collides with a kept `ours`
+ * relation GlobalId.
+ */
 export function applyUnindexedRels(
   records: Map<number, MutableStepRecord>,
   plan: UnindexedRelsPlan,
   resolve: MergeResolveStrategy | undefined,
   copyFromTheirs: (theirsRootId: number, freshRoot?: boolean) => number,
+  theirsInstances?: ReadonlyMap<number, StepRecord>,
 ): void {
   const changes = resolve === 'theirs' ? [...plan.take, ...plan.conflicted] : plan.take;
-  for (const { oursIds, theirsIds } of changes) {
+  for (const { oursIds } of changes) {
     for (const id of oursIds) records.delete(id);
-    for (const id of theirsIds) copyFromTheirs(id, false);
+  }
+  const existingRelGuids = new Set<string>();
+  for (const rec of records.values()) {
+    if (!rec.type.startsWith('IFCREL')) continue;
+    const g = decodeSlotString(parseStepRecordSlots(rec)[0] ?? '');
+    if (g && g.length > 0) existingRelGuids.add(g);
+  }
+  for (const { theirsIds } of changes) {
+    for (const id of theirsIds) {
+      const tRec = theirsInstances?.get(id);
+      const tGuid = tRec ? decodeSlotString(parseStepRecordSlots(tRec)[0] ?? '') : null;
+      const collidesWithOurs = Boolean(tGuid && existingRelGuids.has(tGuid));
+      copyFromTheirs(id, collidesWithOurs);
+    }
   }
 }

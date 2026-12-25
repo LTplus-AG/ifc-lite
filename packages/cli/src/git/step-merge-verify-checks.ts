@@ -7,7 +7,7 @@
  * post-merge verification (`step-merge-verify.ts`).
  */
 
-import { parseStepRecordSlots, slotRefId, slotRefList } from './step-graph.js';
+import { parseStepRecordSlots, refsInStepText, slotRefId, slotRefList } from './step-graph.js';
 import type { MergeResolveStrategy } from './step-merge-copy.js';
 import type { GitMergeConflictReport } from './step-merge-report.js';
 import { scrubUnindexedRelSignature } from './step-merge-verify-hash.js';
@@ -179,15 +179,6 @@ function multisetsEqual(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, n
   return true;
 }
 
-function uniqueByGuid(recs: readonly VerifyUnindexedRelRecord[]): Map<string, VerifyUnindexedRelRecord> | null {
-  const map = new Map<string, VerifyUnindexedRelRecord>();
-  for (const r of recs) {
-    if (!r.guid || map.has(r.guid)) return null;
-    map.set(r.guid, r);
-  }
-  return map;
-}
-
 function groupMembersOf(recs: readonly VerifyUnindexedRelRecord[], view: IndependentModelView): Set<string> {
   const out = new Set<string>();
   for (const r of recs) {
@@ -200,11 +191,25 @@ function groupMembersOf(recs: readonly VerifyUnindexedRelRecord[], view: Indepen
   return out;
 }
 
+function referencedEntityKeysIn(recs: readonly VerifyUnindexedRelRecord[], view: IndependentModelView): Set<string> {
+  const out = new Set<string>();
+  for (const r of recs) {
+    const slots = parseStepRecordSlots(r.record);
+    for (let i = 2; i < slots.length; i++) {
+      for (const id of refsInStepText(slots[i])) {
+        const k = view.keyById.get(id);
+        if (k !== undefined) out.add(k);
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Independent per-anchor multiset audit of unindexed `IFCREL*` records (`I1`,
- * `I2`, `I4`, `I5`, `V4`, `V6`, `x1–x10`, `y1–y8`). Does not duplicate the
- * planner's matching passes: compares each anchor's content set directly
- * against ours, theirs, or a pure stable-GlobalId per-record merge.
+ * `I2`, `I4`, `I5`, `I6`, `V4`, `V6`, `x1–x10`, `y1–y8`, `z1–z4`).
+ * Compares each `(relType, anchor)` unit directly (or per content signature for
+ * unanchored records) without relying on relation `GlobalId` matching.
  */
 export function verifyUnindexedRelTypes(
   base: IndependentModelView,
@@ -223,13 +228,13 @@ export function verifyUnindexedRelTypes(
     ...theirs.unindexedRelsByType.keys(),
     ...merged.unindexedRelsByType.keys(),
   ]);
-  const groupByAnchor = (list: readonly VerifyUnindexedRelRecord[]) => {
+  const groupByUnit = (list: readonly VerifyUnindexedRelRecord[]) => {
     const map = new Map<string, VerifyUnindexedRelRecord[]>();
     for (const r of list) {
-      const ak = r.identityKey ?? '__none__';
-      const arr = map.get(ak);
+      const uk = r.identityKey !== null ? `a:${r.identityKey}` : `s:${r.sig}`;
+      const arr = map.get(uk);
       if (arr) arr.push(r);
-      else map.set(ak, [r]);
+      else map.set(uk, [r]);
     }
     return map;
   };
@@ -238,17 +243,24 @@ export function verifyUnindexedRelTypes(
   };
 
   for (const relType of allTypes) {
-    const bByA = groupByAnchor(base.unindexedRelsByType.get(relType) ?? []);
-    const oByA = groupByAnchor(ours.unindexedRelsByType.get(relType) ?? []);
-    const tByA = groupByAnchor(theirs.unindexedRelsByType.get(relType) ?? []);
-    const mByA = groupByAnchor(merged.unindexedRelsByType.get(relType) ?? []);
+    const bByU = groupByUnit(base.unindexedRelsByType.get(relType) ?? []);
+    const oByU = groupByUnit(ours.unindexedRelsByType.get(relType) ?? []);
+    const tByU = groupByUnit(theirs.unindexedRelsByType.get(relType) ?? []);
+    const mByU = groupByUnit(merged.unindexedRelsByType.get(relType) ?? []);
 
-    for (const ak of new Set([...bByA.keys(), ...oByA.keys(), ...tByA.keys(), ...mByA.keys()])) {
-      const [bRecs, oRecs, tRecs, mRecs] = [bByA.get(ak) ?? [], oByA.get(ak) ?? [], tByA.get(ak) ?? [], mByA.get(ak) ?? []];
+    for (const uk of new Set([...bByU.keys(), ...oByU.keys(), ...tByU.keys(), ...mByU.keys()])) {
+      const [bRecs, oRecs, tRecs, mRecs] = [bByU.get(uk) ?? [], oByU.get(uk) ?? [], tByU.get(uk) ?? [], mByU.get(uk) ?? []];
       const [bS, oS, tS, mS] = [sigMultiset(bRecs), sigMultiset(oRecs), sigMultiset(tRecs), sigMultiset(mRecs)];
+      const [oEqB, tEqB, oEqT] = [multisetsEqual(oS, bS), multisetsEqual(tS, bS), multisetsEqual(oS, tS)];
 
-      // Explicit invariant (`I5`): if ours removed a group member and `--resolve ours` is used, it must not reappear.
-      if (relType === 'IFCRELASSIGNSTOGROUP' && resolve === 'ours') {
+      const guids = [...new Set([...bRecs, ...oRecs, ...tRecs].map((r) => r.guid).filter((g): g is string => Boolean(g)))];
+      const hasNullGuid = [...bRecs, ...oRecs, ...tRecs].some((r) => !r.guid);
+      const anchorKeys = [...guids.map((g) => `rel:${relType}:${g}`), ...(hasNullGuid ? [`rel:${relType}`] : [])];
+      const hasUnresolved = matchesConflictCoverage(unresolved, relType, [], anchorKeys);
+      const hasResolved = matchesConflictCoverage(resolved, relType, [], anchorKeys);
+
+      // Guard for resolved `--resolve ours` group conflicts (`I5`/`I6`).
+      if (relType === 'IFCRELASSIGNSTOGROUP' && resolve === 'ours' && hasResolved) {
         const bMem = groupMembersOf(bRecs, base);
         const oMem = groupMembersOf(oRecs, ours);
         const mMem = groupMembersOf(mRecs, merged);
@@ -263,55 +275,27 @@ export function verifyUnindexedRelTypes(
         }
       }
 
-      // Pure stable-GlobalId per-record merge (only when neither side replaced base GUIDs with new ones).
-      const [bG, oG, tG] = [uniqueByGuid(bRecs), uniqueByGuid(oRecs), uniqueByGuid(tRecs)];
-      const hasReplacement = (side: Map<string, VerifyUnindexedRelRecord> | null, bMap: Map<string, VerifyUnindexedRelRecord> | null): boolean => {
-        if (!side || !bMap) return true;
-        let hasNew = false;
-        let hasDropped = false;
-        for (const g of side.keys()) if (!bMap.has(g)) hasNew = true;
-        for (const g of bMap.keys()) if (!side.has(g)) hasDropped = true;
-        return hasNew && hasDropped;
-      };
-      const bothAddedNew = bG && oG && tG
-        && [...oG.keys()].some((g) => !bG.has(g))
-        && [...tG.keys()].some((g) => !bG.has(g));
-      if (bG && oG && tG && !hasReplacement(oG, bG) && !hasReplacement(tG, bG) && !bothAddedNew) {
-        const expected = new Map<string, number>();
-        let validPerGuid = true;
-        for (const g of new Set([...bG.keys(), ...oG.keys(), ...tG.keys()])) {
-          const [br, or, tr] = [bG.get(g), oG.get(g), tG.get(g)];
-          const mk = [`rel:${relType}:${g}`];
-          if (matchesConflictCoverage(unresolved, relType, [], mk)) { bump(expected, or?.sig); continue; }
-          if (matchesConflictCoverage(resolved, relType, [], mk)) {
-            if (resolve === 'theirs') {
-              bump(expected, tr ? tr.sig : (or ? scrubUnindexedRelSignature(or.record, ours.hashCtx, survivingEntityKeys) : undefined));
-            } else bump(expected, or?.sig);
-            continue;
-          }
-          const [bs, os, ts] = [br?.sig, or?.sig, tr?.sig];
-          if (os === bs && ts === bs) bump(expected, bs);
-          else if (os !== bs && ts === bs) bump(expected, os);
-          else if (ts !== bs && os === bs) bump(expected, ts);
-          else if (os !== bs && os === ts) bump(expected, os);
-          else { validPerGuid = false; break; }
-        }
-        if (validPerGuid && multisetsEqual(mS, expected)) continue;
-      }
-
-      // Per-anchor set check: result must equal ours, theirs, or scrubbed ours on `--resolve theirs` deletion.
-      const guids = [...new Set([...bRecs, ...oRecs, ...tRecs].map((r) => r.guid).filter((g): g is string => Boolean(g)))];
-      const hasNullGuid = [...bRecs, ...oRecs, ...tRecs].some((r) => !r.guid);
-      const anchorKeys = [...guids.map((g) => `rel:${relType}:${g}`), ...(hasNullGuid ? [`rel:${relType}`] : [])];
-      const hasUnresolved = matchesConflictCoverage(unresolved, relType, [], anchorKeys);
-      const hasResolved = matchesConflictCoverage(resolved, relType, [], anchorKeys);
+      const oursRefs = referencedEntityKeysIn(oRecs, ours);
+      const oursHitsTheirsDelete = [...oursRefs].some((k) => base.entities.has(k) && !theirs.entities.has(k));
+      const theirsRefs = referencedEntityKeysIn(tRecs, theirs);
+      const theirsRefsUnavailable = [...theirsRefs].some(
+        (k) => (base.entities.has(k) && (!ours.entities.has(k) || !theirs.entities.has(k))) || (!ours.entities.has(k) && !survivingEntityKeys.has(k)),
+      );
 
       let expected: Map<string, number>;
-      if (hasUnresolved) {
+      if (oEqB && tEqB) {
+        expected = bS;
+      } else if (!oEqB && tEqB && !oursHitsTheirsDelete) {
+        expected = oS;
+      } else if (oEqB && !tEqB && !theirsRefsUnavailable) {
+        expected = tS;
+      } else if (!oEqB && oEqT && !oursHitsTheirsDelete) {
+        expected = oS;
+      } else if (hasUnresolved) {
         expected = oS;
       } else if (hasResolved) {
         if (resolve === 'theirs') {
-          if (tRecs.length === 0 && oRecs.length > 0) {
+          if (tRecs.length === 0 && oRecs.length > 0 && oursHitsTheirsDelete) {
             expected = new Map<string, number>();
             for (const r of oRecs) bump(expected, scrubUnindexedRelSignature(r.record, ours.hashCtx, survivingEntityKeys));
           } else {
@@ -320,19 +304,11 @@ export function verifyUnindexedRelTypes(
         } else {
           expected = oS;
         }
-      } else if (multisetsEqual(oS, bS) && multisetsEqual(tS, bS)) {
-        expected = bS;
-      } else if (!multisetsEqual(oS, bS) && multisetsEqual(tS, bS)) {
-        expected = oS;
-      } else if (multisetsEqual(oS, bS) && !multisetsEqual(tS, bS)) {
-        expected = tS;
-      } else if (multisetsEqual(oS, tS)) {
-        expected = oS;
       } else {
         violations.push({
           code: 'missing-relation-change',
           entityKey: relType,
-          detail: `unreported concurrent edit on ${relType} (${ak.slice(0, 48)})`,
+          detail: `unreported concurrent edit on ${relType} (${uk.slice(0, 48)})`,
         });
         continue;
       }

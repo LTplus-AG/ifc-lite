@@ -159,7 +159,7 @@ export function applyExtraRelationsAndGeoref(
     }
   }
 
-  applyUnindexedRels(records, extraPlan.unindexedRels, resolve, copyFromTheirs);
+  applyUnindexedRels(records, extraPlan.unindexedRels, resolve, copyFromTheirs, theirs.model.parsed.instances);
 
   applyIndexedRelAttrs(
     records,

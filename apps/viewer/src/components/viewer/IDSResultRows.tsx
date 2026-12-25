@@ -149,7 +149,7 @@ function GroupRows<T>({ items, getKey, estimateSize, renderRow, className, space
   }
   return (
     <AnalysisResultList
-      className={cn('max-h-64 pl-6 pr-2', spaced ? 'pb-1' : 'pb-2', className,
+      className={cn('max-h-96 pl-6 pr-2', spaced ? 'pb-1' : 'pb-2', className,
         scrollLabel !== undefined && 'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring')}
       // Padding, not margin: the measured row height has to include the gap.
       rowClassName={spaced ? 'pb-1' : undefined}

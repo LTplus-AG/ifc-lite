@@ -91,3 +91,32 @@ export function discoverTopicMarkupPaths(zip: JSZip, root: string, warn: ReportW
   });
   return topicFolders;
 }
+
+/**
+ * Group all `.bcfv` entry paths by every matching ancestor topic folder in one
+ * zip pass, preserving `zip.forEach` order and case-insensitive `.bcfv` matching.
+ */
+export function indexTopicViewpointPaths(
+  zip: JSZip,
+  topicFolders: ReadonlyMap<string, string>,
+): Map<string, string[]> {
+  const bcfvByFolder = new Map<string, string[]>();
+  if (topicFolders.size === 0) return bcfvByFolder;
+  zip.forEach((relativePath) => {
+    if (!relativePath.toLowerCase().endsWith('.bcfv')) return;
+    // Walk every `/` prefix so nested topic folders still match identically to
+    // `relativePath.startsWith(`${topicFolder}/`)`.
+    for (let idx = relativePath.lastIndexOf('/'); idx > 0; idx = relativePath.lastIndexOf('/', idx - 1)) {
+      const prefix = relativePath.slice(0, idx);
+      if (topicFolders.has(prefix)) {
+        let list = bcfvByFolder.get(prefix);
+        if (!list) {
+          list = [];
+          bcfvByFolder.set(prefix, list);
+        }
+        list.push(relativePath);
+      }
+    }
+  });
+  return bcfvByFolder;
+}

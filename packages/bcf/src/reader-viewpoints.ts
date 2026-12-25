@@ -24,6 +24,7 @@ export async function parseViewpoints(
   budget: ExpansionBudget,
   versionId: '2.1' | '3.0',
   warn: ReportWarning,
+  viewpointFiles: readonly string[],
 ): Promise<BCFViewpoint[]> {
   const viewpoints: BCFViewpoint[] = [];
 
@@ -96,16 +97,7 @@ export async function parseViewpoints(
     }
   }
 
-  // Find viewpoint files; extension matched case-insensitively like the
-  // topic-folder regex's `/i` above -- `viewpoint.BCFV` was silently lost.
-  const viewpointFiles: string[] = [];
-  zip.forEach((relativePath: string) => {
-    if (relativePath.startsWith(`${topicFolder}/`) && relativePath.toLowerCase().endsWith('.bcfv')) {
-      viewpointFiles.push(relativePath);
-    }
-  });
-
-  // Parse each viewpoint file
+  // Parse each pre-indexed viewpoint file in archive order.
   for (const viewpointPath of viewpointFiles) {
     try {
       const viewpointFile = zip.file(viewpointPath);
@@ -199,13 +191,37 @@ export async function parseViewpoints(
   return viewpoints;
 }
 
+function encodeWithNodeBuffer(bytes: Uint8Array): string | null {
+  const ctor: unknown = Reflect.get(globalThis, 'Buffer');
+  if (typeof ctor !== 'function') return null;
+  const fromFn: unknown = Reflect.get(ctor, 'from');
+  if (typeof fromFn !== 'function') return null;
+  const view: unknown = Reflect.apply(fromFn, ctor, [bytes.buffer, bytes.byteOffset, bytes.byteLength]);
+  if (typeof view !== 'object' || view === null) return null;
+  const toStringFn: unknown = Reflect.get(view, 'toString');
+  if (typeof toStringFn !== 'function') return null;
+  const encoded: unknown = Reflect.apply(toStringFn, view, ['base64']);
+  return typeof encoded === 'string' ? encoded : null;
+}
+
+const BASE64_CHUNK_BYTES = 24_576; // multiple of 3 so only the last chunk pads, safely under JS argument limits
+
 /**
- * Convert Uint8Array to base64 string
+ * Convert Uint8Array to base64 string without byte-by-byte string concatenation.
  */
 function uint8ArrayToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
+  if (bytes.length === 0) return '';
+  const nativeToBase64: unknown = Reflect.get(bytes, 'toBase64');
+  if (typeof nativeToBase64 === 'function') {
+    const encoded: unknown = Reflect.apply(nativeToBase64, bytes, []);
+    if (typeof encoded === 'string') return encoded;
   }
-  return btoa(binary);
+  const fromNode = encodeWithNodeBuffer(bytes);
+  if (fromNode !== null) return fromNode;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += BASE64_CHUNK_BYTES) {
+    const chunk = bytes.subarray(i, i + BASE64_CHUNK_BYTES);
+    parts.push(btoa(String(Reflect.apply(String.fromCharCode, null, chunk))));
+  }
+  return parts.join('');
 }

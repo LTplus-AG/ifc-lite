@@ -64,10 +64,18 @@ it('#14777 the two streaming warnings are not the words of the worker', async ()
   const gone = shortWrite('OPFS short write for blocks.bin', -4, 4);
   const lookup = new framed.FramedLookupError(new Error('NotReadableError: worker said no'));
   setLocale('de');
-  assert.doesNotMatch(streamingWarningText(stored), /OPFS short write/);
-  assert.doesNotMatch(streamingWarningText(quota), /quota has been exceeded/);
-  assert.doesNotMatch(streamingWarningText(gone), /OPFS short write|Speicherplatz freigeben/);
-  assert.doesNotMatch(streamingWarningText(lookup), /worker said no|NotReadableError/);
+  const deStored = streamingWarningText(stored);
+  const deQuota = streamingWarningText(quota);
+  const deGone = streamingWarningText(gone);
+  const deLookup = streamingWarningText(lookup);
+  assert.match(deStored, /konnte nicht gespeichert werden/);
+  assert.doesNotMatch(deStored, /OPFS short write|could not be stored/);
+  assert.match(deQuota, /konnte nicht gespeichert werden/);
+  assert.doesNotMatch(deQuota, /quota has been exceeded|could not be stored/);
+  assert.match(deGone, /Arbeitsdateien dieses großen IFC-Modells nicht mehr lesen/);
+  assert.doesNotMatch(deGone, /OPFS short write|Speicherplatz freigeben|working files/);
+  assert.match(deLookup, /konnten nicht nachgeschlagen werden/);
+  assert.doesNotMatch(deLookup, /worker said no|NotReadableError|could not be looked up/);
   setLocale('en');
   assert.match(streamingWarningText(stored), /could not be stored/);
   assert.match(streamingWarningText(quota), /could not be stored/);
@@ -131,7 +139,8 @@ it('#14777 spatial context notices and fallbacks follow the active language', ()
   const fallbackNotices: string[] = [];
   applyRoomSpatialContext(payload, slot(badContext), (msg) => fallbackNotices.push(msg));
   assert.equal(fallbackNotices.length, 1);
-  assert.doesNotMatch(fallbackNotices[0], /raw english runtime failure/);
+  assert.match(fallbackNotices[0], /Raumangaben des gemeinsamen Modells konnten nicht übernommen werden/);
+  assert.doesNotMatch(fallbackNotices[0], /raw english runtime failure|Spatial metadata/);
 });
 
 it('#14777 portable source load failures and rejected room properties follow the active language', async () => {

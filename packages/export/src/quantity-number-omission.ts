@@ -73,15 +73,17 @@ export function omittedQuantityWarnings(
   const quantities = records.filter((rec): rec is WrittenRecord => rec?.type === QUANTITY_NUMBER && omitted.has(rec.id));
   if (quantities.length === 0) return { warnings, owners };
 
-  // A quantity, or a complex quantity around it → the record that lists it.
-  const holders = new Map<number, WrittenRecord>();
+  // A quantity, or a complex quantity around it → every record that lists it (first kept for the wording).
+  const holders = new Map<number, WrittenRecord[]>();
   const inside = new Set(quantities.map(({ id }) => id));
   const hold = (rec: WrittenRecord): boolean => {
     let holds = false;
     forEachExpressRef(rec.raw, (id) => {
       if (inside.has(id)) {
         holds = true;
-        if (!holders.has(id)) holders.set(id, rec);
+        const list = holders.get(id);
+        if (!list) holders.set(id, [rec]);
+        else if (!list.includes(rec)) list.push(rec);
       }
       return false;
     });
@@ -114,13 +116,27 @@ export function omittedQuantityWarnings(
   for (const rec of records) if (rec && named.has(rec.id)) globalIds.set(rec.id, text(args(rec)[0]));
 
   const outermost = (id: number): WrittenRecord | undefined => {
-    let holder = holders.get(id);
+    let holder = holders.get(id)?.[0];
     const seen = new Set<number>();
     while (holder?.type === 'IFCPHYSICALCOMPLEXQUANTITY' && holders.has(holder.id) && !seen.has(holder.id)) {
       seen.add(holder.id);
-      holder = holders.get(holder.id);
+      holder = holders.get(holder.id)?.[0];
     }
     return holder;
+  };
+  const outermostAll = (id: number): WrittenRecord[] => {
+    const roots: WrittenRecord[] = [];
+    const seen = new Set<number>();
+    const visit = (current: number): void => {
+      for (const holder of holders.get(current) ?? []) {
+        if (seen.has(holder.id)) continue;
+        seen.add(holder.id);
+        if (holder.type === 'IFCPHYSICALCOMPLEXQUANTITY' && holders.has(holder.id)) visit(holder.id);
+        else roots.push(holder);
+      }
+    };
+    visit(id);
+    return roots;
   };
   const place = (quantity: WrittenRecord): string => {
     const holder = outermost(quantity.id);
@@ -139,8 +155,11 @@ export function omittedQuantityWarnings(
       `Quantity '${text(slots[0]) ?? ''}'${place(quantity)}: ${value} was left out, because ${target} has no IfcQuantityNumber.`);
   }
   for (const id of inside) {
-    const holder = outermost(id);
-    if (holder) owners.set(id, owners.get(holder.id) ?? [holder.id]);
+    const merged = new Set<number>();
+    for (const holder of outermostAll(id)) {
+      for (const owner of owners.get(holder.id) ?? [holder.id]) merged.add(owner);
+    }
+    if (merged.size > 0) owners.set(id, [...merged]);
   }
   return { warnings, owners };
 }

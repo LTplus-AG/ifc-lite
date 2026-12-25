@@ -131,6 +131,36 @@ describe('records behind the warnings of a STEP export (#14968)', () => {
     }
   });
 
+  it('names every owner when one omitted IfcQuantityNumber is shared across sets directly or via a complex quantity', async () => {
+    const sharedSource = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('a.ifc','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4X3_ADD2'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#10=IFCDOOR('0000000000000000000010',$,'DoorA',$,$,$,$,$,$,$,$,$,$);
+#11=IFCDOOR('0000000000000000000011',$,'DoorB',$,$,$,$,$,$,$,$,$,$);
+#70=IFCQUANTITYNUMBER('SharedDirect',$,$,1.5,$);
+#71=IFCQUANTITYNUMBER('SharedNested',$,$,2.5,$);
+#72=IFCPHYSICALCOMPLEXQUANTITY('ComplexA',$,(#71),'Part',$,$);
+#73=IFCPHYSICALCOMPLEXQUANTITY('ComplexB',$,(#71),'Part',$,$);
+#74=IFCELEMENTQUANTITY('0000000000000000000074',$,'Qto_DoorA',$,$,(#70,#72));
+#75=IFCELEMENTQUANTITY('0000000000000000000075',$,'Qto_DoorB',$,$,(#70,#73));
+#76=IFCRELDEFINESBYPROPERTIES('0000000000000000000076',$,$,$,(#10),#74);
+#77=IFCRELDEFINESBYPROPERTIES('0000000000000000000077',$,$,$,(#11),#75);
+ENDSEC;
+END-ISO-10303-21;`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(sharedSource));
+    const entries = new StepExporter(store).export({ schema: 'IFC4' }).stats.recordWarnings ?? [];
+    const ownersOf = (needle: string) => entries.filter(({ message }) => message.includes(needle)).map(({ recordId }) => recordId).sort((a, b) => a - b);
+    expect(ownersOf("'SharedDirect'")).toEqual([10, 11]);
+    expect(ownersOf("'SharedNested'")).toEqual([10, 11]);
+  });
+
   it('names every element of a unit that was not written, also those the line only counts', async () => {
     const created: number[] = [];
     const warnings = await warningsOf((view, editor) => {

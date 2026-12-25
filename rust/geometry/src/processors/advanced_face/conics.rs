@@ -195,7 +195,7 @@ fn swept_angle(stated: f64, to_radians: f64, forward: bool) -> f64 {
         STATED_TURN_EPS
     };
     let whole = turns.round() != 0.0 && (turns - turns.round()).abs() * TAU <= slack;
-    if whole || turn.abs() < tol::ARC_SWEEP_MIN {
+    if whole || stated == 0.0 {
         TAU
     } else {
         turn.rem_euclid(TAU)

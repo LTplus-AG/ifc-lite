@@ -87,7 +87,7 @@ const MAX_SEARCH_WORK: u64 = 40_000_000;
 /// unseen.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn nearest_parameter(parsed: &BSplineCurve, p: &Point3<f64>) -> f64 {
-    let (lo, hi) = parsed.domain();
+    let (lo, _) = parsed.domain();
     let (degree, knots) = (parsed.degree, &parsed.knots);
     let count = knots.len() - degree - 1;
     let near = tol::ARC_COINCIDENT_REL * 1e-3;
@@ -127,10 +127,9 @@ fn nearest_parameter(parsed: &BSplineCurve, p: &Point3<f64>) -> f64 {
             best = (t, distance);
         }
     }
-    [lo, hi]
-        .into_iter()
-        .find(|end| (best.0 - end).abs() <= near * (hi - lo))
-        .unwrap_or(best.0)
+    // The search includes the endpoints. Snapping again by parameter distance
+    // alone can cross several short spans and move far in space (#14574).
+    best.0
 }
 
 /// Thirds a bracket is narrowed by, to about 1e-10 of its width.

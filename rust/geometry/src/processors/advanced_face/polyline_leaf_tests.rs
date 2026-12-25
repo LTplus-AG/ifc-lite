@@ -486,3 +486,68 @@ fn a_bspline_trimmed_by_points_finds_them_in_short_knot_spans_14574() {
         assert!(points.iter().any(|p| p.x > 9.), "{weights}: {points:?}");
     }
 }
+
+#[test]
+fn tiny_nonzero_parameter_arcs_stay_short_14574() {
+    for conic in ["IFCCIRCLE(#1,1.E6)", "IFCELLIPSE(#1,2.E6,1.E6)"] {
+        for (a, b, sense, full) in [
+            ("0.", "5.E-10", 'T', false),
+            ("5.E-10", "0.", 'F', false),
+            ("0.", "0.", 'T', true),
+            ("0.", "5.E-10", 'F', true),
+        ] {
+            let source = format!(
+                "#10=IFCCARTESIANPOINT((0.,0.,0.));#1=IFCAXIS2PLACEMENT3D(#10,$,$);#2={conic};\
+                 #40=IFCTRIMMEDCURVE(#2,(IFCPARAMETERVALUE({a})),(IFCPARAMETERVALUE({b})),.{sense}.,.PARAMETER.);"
+            );
+            let points = sample(&source, 40).unwrap();
+            if full {
+                assert!(points.iter().any(|p| p.x < -9e5), "{conic} {a}..{b} {sense}");
+            } else {
+                let length: f64 = points.windows(2).map(|w| (w[1] - w[0]).norm()).sum();
+                assert!((length - 0.0005).abs() < 1e-9, "{conic} {a}..{b} {sense}: {length}");
+            }
+        }
+    }
+}
+
+/// The two legs between #2 and #4 meet at #3. Only the knot spacing changes.
+fn assert_trim_keeps_bend(knots: &str, trims: &str) {
+    let source = format!(
+        "#1=IFCCARTESIANPOINT((-5.,-5.,0.));#2=IFCCARTESIANPOINT((0.,0.,0.));\
+         #3=IFCCARTESIANPOINT((5.,10.,0.));#4=IFCCARTESIANPOINT((10.,0.,0.));\
+         #5=IFCCARTESIANPOINT((15.,-5.,0.));\
+         #11=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2,#3,#4,#5),.UNSPECIFIED.,.F.,.F.,(2,1,1,1,2),({knots}),.UNSPECIFIED.);\
+         #40=IFCTRIMMEDCURVE(#11,{trims});"
+    );
+    let points = sample(&source, 40).unwrap();
+    assert!(points.iter().any(|p| p.y > 8.), "{knots} {trims}: {points:?}");
+    for p in &points {
+        let height = 10. - 2. * (p.x - 5.).abs();
+        assert!(p.y >= -1e-6 && (p.y - height).abs() < 1e-5, "{knots} {trims}: {p:?}");
+    }
+}
+
+#[test]
+fn narrow_parameter_trim_keeps_interior_samples_14574() {
+    for trims in [
+        "(IFCPARAMETERVALUE(0.5)),(IFCPARAMETERVALUE(0.5000004)),.T.,.PARAMETER.",
+        "(IFCPARAMETERVALUE(0.5000004)),(IFCPARAMETERVALUE(0.5)),.F.,.PARAMETER.",
+    ] {
+        assert_trim_keeps_bend("0.,0.5,0.5000002,0.5000004,1.", trims);
+    }
+}
+
+#[test]
+fn point_trims_near_domain_ends_keep_their_own_knots_14574() {
+    for knots in [
+        // Wider than the old absolute end margin, isolating endpoint snapping.
+        "0.,0.0002,0.0004,0.0008,1.E6",
+        "0.,2.E-10,4.E-10,8.E-10,1.",
+        "0.,0.9999999992,0.9999999996,0.9999999998,1.",
+    ] {
+        for trims in ["(#2),(#4),.T.,.CARTESIAN.", "(#4),(#2),.F.,.CARTESIAN."] {
+            assert_trim_keeps_bend(knots, trims);
+        }
+    }
+}

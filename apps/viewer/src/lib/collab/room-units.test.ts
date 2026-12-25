@@ -75,8 +75,8 @@ async function join({ doc, blobs }: Awaited<ReturnType<typeof room>>) {
 /** The wall's length as the property panel shows it. */
 function shown(store: IfcDataStore, overrides: Record<string, string> = {}) {
   const wall = [...store.entities.expressId].find((id) => store.quantities.getForEntity(id).length > 0)!;
-  const { value } = store.quantities.getForEntity(wall)[0]!.quantities[0]!;
-  const display = resolveQuantityDisplay(value, QuantityType.Length, currentProjectUnitContext(store, null).value!, overrides);
+  const quantity = store.quantities.getForEntity(wall)[0]!.quantities[0]!, { value } = quantity;
+  const display = resolveQuantityDisplay(value, quantity.type, currentProjectUnitContext(store, null).value!, overrides, quantity);
   return `${display.converted ?? value} ${display.unit}`;
 }
 
@@ -257,11 +257,11 @@ describe('the units of a shared file', () => {
     }
   });
 
-  it('converts a quantity with a unit of its own into the unit of the file, and never sends the bare number', async () => {
+  it('converts a quantity with a unit of its own into the unit of the file, and says of one that cannot be converted that its unit is not known', async () => {
     const [store] = await join(await room(seed('a', await parse(OWN))));
     const wall = [...store!.entities.expressId].find((id) => store!.quantities.getForEntity(id).length > 0)!;
-    assert.deepEqual(store!.quantities.getForEntity(wall).map(({ name, quantities }) => [name, quantities.map((each) => [each.name, each.value])]),
-      [['Qto_WallBaseQuantities', [['Length', 200], ['Height', 3000]]]]);
+    assert.deepEqual(store!.quantities.getForEntity(wall).map(({ name, quantities }) => [name, quantities.map((each) => [each.name, each.value, each.explicitUnitUnresolved])]),
+      [['Qto_WallBaseQuantities', [['Length', 200, undefined], ['Height', 3000, undefined], ['Depth', 2, true]]], ['Qto_Odd', [['Depth', 2, true]]]]);
   });
 
   it('exports quantities with a unit of their own as the file has them, and an edited one in the unit of the file', async (t) => {

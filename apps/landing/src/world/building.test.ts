@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { BufferGeometry, Camera, type Material, Mesh, MeshBasicMaterial, type Object3D, Scene, WebGLRenderTarget } from 'three';
-import { AFTER, allBuilt, build, carryOn, isBuilding, isBusy, isIdle, Leaving, LONGEST, PATIENCE, suit } from './building.js';
+import { AFTER, allBuilt, build, carryOn, isBuilding, isBusy, isIdle, Leaving, LONGEST, PATIENCE, SPARED, suit } from './building.js';
 
 interface Level { index: number; abort: AbortController }
 
@@ -282,10 +282,31 @@ test('while new shaders are built and for a second after, the pace of the pictur
   await pass(10);
   assert.equal(isBusy(renderer, now), false, 'that one was known already');
   build(renderer, thing('b'), eye, new WebGLRenderTarget(2, 2)).catch(() => undefined);
-  await pass(PATIENCE - 1000);
+  await pass(SPARED - 100);
   assert.equal(isBusy(renderer, now), true);
-  await pass(2000);
+  await pass(200);
   assert.equal(isBusy(renderer, now), false, 'a shader that hangs keeps a slow card from getting fewer pixels');
+});
+
+test('building that goes on without a break is no excuse for a slow pace after five seconds, the next time it is one again', async () => {
+  const renderer = card();
+  const build20 = async (): Promise<number> => {
+    const from = renderer.handed.length;
+    const begun = now;
+    void build(renderer, new Scene().add(...Array.from({ length: 20 }, () => thing())), eye, renderer.screen);
+    let spared = 0;
+    for (let i = from; i < from + 20; i += 1) {
+      await pass(400);
+      renderer.handed[i].done();
+      await pass(100);
+      if (isBusy(renderer, now)) spared = now - begun;
+    }
+    return spared;
+  };
+  const first = await build20();
+  assert.ok(first > SPARED - 600 && first < SPARED, `spared for ${first} milliseconds`);
+  await pass(AFTER + 100);
+  assert.equal(await build20(), first);
 });
 
 test('closing the page begins nothing more, and waits for what the driver has in hand', async () => {

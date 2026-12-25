@@ -37,6 +37,8 @@ const ROOM = 40;
 const SIDE_BY_SIDE = 4;
 /** For so long after the last new shader the pace of the pictures says nothing yet about the card. */
 export const AFTER = 1000;
+/** After so long without such a break it does count: the card may also be too slow for its pixels. */
+export const SPARED = 5000;
 
 /** One thing as it will be drawn: what, in which material, seen by which camera, and into which target. */
 export interface Step {
@@ -88,8 +90,9 @@ class Line {
   private hands = 0;
   /** How many were waited for and are done. */
   done = 0;
-  /** When the last new shader was done. */
-  last = -Infinity;
+  /** When the last new shader was done, and when the first one after a break was begun. */
+  private last = -Infinity;
+  private since = 0;
 
   constructor(private readonly renderer: Card) {}
 
@@ -116,12 +119,14 @@ class Line {
     });
   }
 
-  get busy(): boolean {
-    return this.hands > 0;
+  busy(now: number): boolean {
+    return (this.hands > 0 || now - this.last < AFTER) && now - this.since < SPARED;
   }
 
   /** Goes on, if it stood still because nobody was waiting. */
   run(): void {
+    const now = performance.now();
+    if (this.hands === 0 && now - this.last >= AFTER) this.since = now;
     while (this.hands < this.wide && this.next()) void this.takeTurns();
   }
 
@@ -276,10 +281,9 @@ export function builtShare(renderer: Card): number {
   return done / (done + 1);
 }
 
-/** Whether new shaders keep the card busy, or did so a moment ago. One that hangs does not count for ever. */
+/** Whether new shaders keep the card busy, or did so a moment ago, and the pace of the pictures says nothing about it. */
 export function isBusy(renderer: Card, now: number): boolean {
-  const { busy, last } = lineOf(renderer);
-  return busy || now - last < AFTER;
+  return lineOf(renderer).busy(now);
 }
 
 /** The visitor has moved on, so somebody else may be first now. */

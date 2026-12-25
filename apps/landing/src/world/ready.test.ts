@@ -4,7 +4,7 @@
 /** The whole engine on a card that takes its time: nothing may be drawn with a shader that is not ready. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isBusy } from './building.js';
+import { isBusy, isIdle } from './building.js';
 import { STOPS } from './journey.js';
 import { testPage } from './test-page.js';
 import { appleCard, drew, driver, Engine, FILES, pass, slow } from './test-slow.js';
@@ -207,6 +207,30 @@ test('while shaders are built a slow pace costs no pixels; later on it does', as
   }
   assert.ok(Math.min(...widths) < 900, 'the pace never counts');
   engine.dispose();
+});
+
+test('a card too slow for its pixels gets fewer, also when the visitor goes from one new level to the next', async () => {
+  for (const rest of [2500, 4000]) {
+    driver.takes = 600;
+    const { canvas, renderer, frame } = testPage();
+    slow(renderer);
+    let smaller = 0;
+    const begun = driver.now;
+    Object.assign(renderer, { setSize: (width: number) => { if (width < 900) smaller ||= driver.now - begun; } });
+    const engine = new Engine(canvas, renderer, { start: 0 });
+    let [building, all] = [0, 0];
+    for (let goal = 1; goal < 10 && !smaller; goal += 1) {
+      void engine.flyTo(goal, { seconds: 2 });
+      await pass(frame, rest, () => {
+        all += 1;
+        if (!isIdle(renderer)) building += 1;
+      }, 100);
+    }
+    assert.ok(building > all * 0.6, `built in ${building} of ${all} pictures only, so this shows nothing`);
+    assert.ok(smaller > 0 && smaller < 9000, `a stop every ${rest}: smaller after ${smaller} milliseconds`);
+    engine.dispose();
+    await pass(frame, 2000);
+  }
 });
 
 test('every new shader is used once out of sight before it is needed, and those of a level each in a picture of its own', async () => {

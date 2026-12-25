@@ -173,8 +173,7 @@ export class Engine implements World {
     if (draw) {
       this.draw(p, dt);
       // While new shaders are built the pace says nothing about how much this card can draw.
-      if (isBusy(this.renderer, performance.now())) this.governor.reset();
-      else if (moved && this.governor.frame(gap, now)) this.invalidate();
+      if (moved && !isBusy(this.renderer, performance.now()) && this.governor.frame(gap, now)) this.invalidate();
     } else if ((this.parts.pipeline.life.due(performance.now()) ?? Infinity) <= 4) {
       this.parts.pipeline.refresh(this.moment(p));
     }

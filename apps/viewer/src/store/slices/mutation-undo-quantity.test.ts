@@ -151,4 +151,45 @@ describe('Undo after a set added in the session was replaced (#14667)', () => {
     redo('m'); redo('m');
     assert.deepEqual(state(), added);
   });
+
+  it('imports a change file over a target-added set and over a deleted file set without resurrecting old members in saved STEP', async () => {
+    // 1. Session-added property & quantity sets replaced by imported change files.
+    for (const [kind, { replace }] of Object.entries(kinds)) {
+      const sourceSession = await session();
+      sourceSession.edit(() => replace(sourceSession.view, ['C']));
+      const exported = sourceSession.view.exportMutations();
+
+      const targetSession = await session();
+      targetSession.edit(() => replace(targetSession.view, ['A']));
+      const beforeImport = targetSession.state();
+      targetSession.view.importMutations(exported);
+      const afterImport = targetSession.state();
+      assert.ok(!afterImport.saved.some(line => line.includes("'A'")), `${kind}: replaced member A must not appear in saved STEP`);
+      assert.ok(afterImport.saved.some(line => line.includes("'C'")), `${kind}: imported member C must appear in saved STEP`);
+
+      const imported = targetSession.view.getMutations().at(-1)!;
+      targetSession.view.restoreSetOverlay(imported.setOverlay!.before);
+      assert.deepEqual(targetSession.state(), beforeImport, `${kind}: undoing import restores target's A`);
+      targetSession.view.restoreSetOverlay(imported.setOverlay!.after);
+      assert.deepEqual(targetSession.state(), afterImport, `${kind}: redoing import restores C without A`);
+    }
+
+    // 2. Deleted file quantity set Qto_A (contains Width=0.3, Height=3 in IFC):
+    // target deletes Qto_A, creates session Qto_A = [Width=9], then imports Qto_A = [Depth=2].
+    const src = await session();
+    src.edit(() => src.view.createQuantitySet(WALL, 'Qto_A', [{ name: 'Depth', value: 2, quantityType: Length }]));
+    const dst = await session();
+    dst.edit(() => dst.view.deleteQuantitySet(WALL, 'Qto_A'));
+    dst.edit(() => dst.view.createQuantitySet(WALL, 'Qto_A', [{ name: 'Width', value: 9, quantityType: Length }]));
+    const beforeDeletedImport = dst.state();
+    dst.view.importMutations(src.view.exportMutations());
+    const afterDeletedImport = dst.state();
+    assert.ok(!afterDeletedImport.saved.some(line => line.includes("'Width'")), 'deleted file member Width must stay absent from saved STEP');
+    assert.ok(afterDeletedImport.saved.some(line => line.includes("'Depth'")), 'imported member Depth must appear in saved STEP');
+    const delImported = dst.view.getMutations().at(-1)!;
+    dst.view.restoreSetOverlay(delImported.setOverlay!.before);
+    assert.deepEqual(dst.state(), beforeDeletedImport);
+    dst.view.restoreSetOverlay(delImported.setOverlay!.after);
+    assert.deepEqual(dst.state(), afterDeletedImport);
+  });
 });

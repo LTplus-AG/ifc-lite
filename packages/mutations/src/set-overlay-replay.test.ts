@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
+import { replayPropertyMutation } from './property-replay.js';
 import { snapshotOverlay } from './overlay-snapshot.js';
 import { propertyKey, quantityKey, type Mutation } from './types.js';
 
@@ -63,6 +64,34 @@ describe('replaying a whole-set record (#14584)', () => {
     target.setProperty(1, SET, 'Own', 'mine', PropertyValueType.Label);
     target.importMutations(session.exportMutations());
     expect(ordinary(target)).toEqual([{ Keep: 'base', Own: 'mine' }]);
+  });
+
+  it('keeps the target session set rows when a copied-edit record has after.created === null', () => {
+    // Source file has [Note, Keep]; target file has [Note, Keep, Extra], deletes SET, and adds its own SET = [Extra, Custom].
+    const session = open(false);
+    carry(session, 1, { Note: 'carried' });
+    const target = new MutablePropertyView(null, 'm');
+    target.setOnDemandExtractor(() => [
+      { name: SET, globalId: 'g2', properties: ['Note', 'Keep', 'Extra'].map(name => ({ name, type: PropertyValueType.Label, value: 'base' })) },
+    ]);
+    target.deletePropertySet(1, SET);
+    target.createPropertySet(1, SET, [
+      { name: 'Extra', value: 'mine', type: PropertyValueType.Label },
+      { name: 'Custom', value: 'typed', type: PropertyValueType.Label, dataType: 'IFCLABEL' },
+    ]);
+    target.importMutations(session.exportMutations());
+
+    expect(ordinary(target)).toEqual([{ Extra: 'mine', Custom: 'typed', Note: 'carried' }]);
+    expect(target.getPropertyValue(1, SET, 'Extra')).toBe('mine');
+    expect(target.getPropertyMutation(1, SET, 'Extra')).toMatchObject({ operation: 'SET', value: 'mine' });
+    expect(target.getPropertyMutation(1, SET, 'Custom')).toMatchObject({ operation: 'SET', value: 'typed', dataType: 'IFCLABEL' });
+
+    // Editing Extra and undoing it must restore 'mine', not remove Extra.
+    const edit = target.setProperty(1, SET, 'Extra', 'later', PropertyValueType.Label);
+    expect(edit).toMatchObject({ type: 'UPDATE_PROPERTY', oldValue: 'mine' });
+    replayPropertyMutation(target, edit, 'undo', true);
+    expect(target.getPropertyValue(1, SET, 'Extra')).toBe('mine');
+    expect(ordinary(target)).toEqual([{ Extra: 'mine', Custom: 'typed', Note: 'carried' }]);
   });
 
   describe.each(['property', 'quantity'] as const)('of a %s set, applied to a target with other values', kind => {

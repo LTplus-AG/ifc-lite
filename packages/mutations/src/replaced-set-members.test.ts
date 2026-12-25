@@ -121,6 +121,67 @@ describe.each(Object.entries(KINDS))('replacing a set added in the session: %s',
     create(view, 'Q', ['B']);
     expect(row(view, 'Q:X', 'A')).toEqual(kept);
   });
+
+  it('drops replaced target members when importing a change file over a target-added set, with undo/redo and deleted-file-member parity', () => {
+    const readValue = (view: MutablePropertyView, set: string, name: string) => _kind === 'properties'
+      ? view.getPropertyValue(WALL, set, name)
+      : view.getQuantitiesForEntity(WALL).find(s => s.name === set)?.quantities.find(q => q.name === name)?.value ?? null;
+
+    // 1. Target adds session set New = [A]; source exports New = [C].
+    const source = fileView();
+    create(source, 'New', ['C']);
+    const target = fileView();
+    create(target, 'New', ['A']);
+    const beforeImport = read(target, 'New');
+    target.importMutations(source.exportMutations());
+    const afterImport = read(target, 'New');
+    expect(row(target, 'New', 'A')).toBeUndefined();
+    expect(readValue(target, 'New', 'A')).toBeNull();
+    expect(afterImport).toEqual(read(source, 'New'));
+    // Writing A later and undoing must not resurrect target's replaced A.
+    const added = write(target, 'New', 'A');
+    expect(added).toMatchObject({ oldValue: null });
+    undo(target, added);
+    expect(read(target, 'New')).toEqual(afterImport);
+    // Undoing the import brings back target's own earlier set New = [A]; redoing returns New = [C].
+    const importedRecord = target.getMutations().find(m => m.psetName === 'New' && m.setOverlay && m.id !== target.getMutations()[0]!.id)!;
+    target.restoreSetOverlay(importedRecord.setOverlay!.before);
+    expect(read(target, 'New')).toEqual(beforeImport);
+    expect(row(target, 'New', 'A')).toMatchObject({ operation: 'SET' });
+    target.restoreSetOverlay(importedRecord.setOverlay!.after);
+    expect(read(target, 'New')).toEqual(afterImport);
+    expect(row(target, 'New', 'A')).toBeUndefined();
+
+    // 2. Members named by the import itself stay as imported.
+    const sourceNamed = fileView();
+    create(sourceNamed, 'Named', ['A', 'C']);
+    write(sourceNamed, 'Named', 'A');
+    const targetNamed = fileView();
+    create(targetNamed, 'Named', ['A', 'B']);
+    targetNamed.importMutations(sourceNamed.exportMutations());
+    expect(row(targetNamed, 'Named', 'B')).toBeUndefined();
+    expect(row(targetNamed, 'Named', 'A')).toMatchObject({ operation: 'SET', value: _kind === 'properties' ? 'new' : 2 });
+
+    // 3. Deleted file set: target deletes File (which has A in file), adds session File = [A], then imports File = [C].
+    // A must remain tombstoned (DELETE), not resurrected as SET and not exposing the file value.
+    const sourceFile = fileView();
+    create(sourceFile, 'File', ['C']);
+    const targetFile = fileView();
+    remove(targetFile, 'File');
+    create(targetFile, 'File', ['A']);
+    const beforeFileImport = read(targetFile, 'File');
+    targetFile.importMutations(sourceFile.exportMutations());
+    const afterFileImport = read(targetFile, 'File');
+    expect(row(targetFile, 'File', 'A')).toEqual({ operation: 'DELETE' });
+    expect(readValue(targetFile, 'File', 'A')).toBeNull();
+    expect(afterFileImport).toEqual([[['C', _kind === 'properties' ? 'old' : 1]]]);
+    const fileImported = targetFile.getMutations().at(-1)!;
+    targetFile.restoreSetOverlay(fileImported.setOverlay!.before);
+    expect(read(targetFile, 'File')).toEqual(beforeFileImport);
+    targetFile.restoreSetOverlay(fileImported.setOverlay!.after);
+    expect(read(targetFile, 'File')).toEqual(afterFileImport);
+    expect(row(targetFile, 'File', 'A')).toEqual({ operation: 'DELETE' });
+  });
 });
 
 describe('replacing a session property set edge cases (#14667)', () => {

@@ -52,6 +52,7 @@ const AREA_PRIORITY = ['GrossSideArea', 'NetSideArea', 'GrossArea', 'NetArea', '
 const SAMPLE_CAP = 500
 
 type UnitDim = 'length' | 'area' | 'volume'
+type QuantityKind = UnitDim | 'other'
 type RawQuantity = BimQuantitySet['quantities'][number]
 
 const SI_FALLBACK: Record<UnitDim, { symbol: string; siScale: number }> = {
@@ -64,7 +65,7 @@ interface TypeTakeoff {
   type: string
   count: number
   sampled: number
-  quantities: Record<string, { sum: number; count: number; unit: string }>
+  quantities: Record<string, { name: string; sum: number; count: number; unit: string }>
   area: { sum: number; count: number }
   volume: { sum: number; count: number }
 }
@@ -103,26 +104,27 @@ const targetUnits: Record<UnitDim, { symbol: string; siScale: number }> = {
   volume: resolveTargetUnit(primaryModelId, 'volume'),
 }
 
-function quantityDimension(q: RawQuantity): UnitDim | null {
-  // QuantityType: Length = 0, Area = 1, Volume = 2
+function quantityDimension(q: RawQuantity): QuantityKind {
+  // QuantityType: Length = 0, Area = 1, Volume = 2. Prefer the quantity's own
+  // kind and fall back to its name only when `type` is absent.
   if (q.type === 0) return 'length'
   if (q.type === 1) return 'area'
   if (q.type === 2) return 'volume'
-  if (q.type !== undefined) return null
+  if (q.type !== undefined) return 'other'
   const lower = q.name.toLowerCase()
   if (lower.includes('area')) return 'area'
   if (lower.includes('volume')) return 'volume'
   if (lower.includes('length') || lower.includes('width') || lower.includes('height') || lower.includes('perimeter')) return 'length'
-  return null
+  return 'other'
 }
 
 function convertQuantity(
   modelId: string,
   q: RawQuantity,
-  dim: UnitDim | null,
+  dim: QuantityKind,
 ): { ok: true; value: number; unit: string } | { ok: false } {
   if (q.value === null || q.explicitUnitUnresolved) return { ok: false }
-  if (dim === null) return { ok: true, value: q.value, unit: '' }
+  if (dim === 'other') return { ok: true, value: q.value, unit: '' }
   let sourceScale: number
   if (q.explicitUnitSiScale !== undefined) {
     sourceScale = q.explicitUnitSiScale
@@ -148,29 +150,34 @@ for (const [type, entities] of byClass) {
   }
 
   for (const entity of sample) {
-    // `null` records a quantity whose unit could not be read so lower-priority siblings do not silently replace it.
-    const byName = new Map<string, number | null>()
+    // Keyed by `${dim}:${name}` so unlike kinds never collide; `null` records a
+    // quantity whose unit could not be read so lower-priority siblings do not
+    // silently replace it (even when the unreadable value is 0).
+    const byDimName = new Map<string, number | null>()
     for (const qset of bim.query.quantities(entity)) {
       for (const q of qset.quantities) {
-        if (q.value === null || q.value === 0) continue
+        if (q.value === null) continue
         const lower = q.name.toLowerCase()
         if (!QTY_KEYS.some(k => lower.includes(k))) continue
-        const converted = convertQuantity(entity.ref.modelId, q, quantityDimension(q))
+        const dim = quantityDimension(q)
+        const slotKey = dim + ':' + q.name
+        const converted = convertQuantity(entity.ref.modelId, q, dim)
         if (!converted.ok) {
           omittedUnreadableUnits++
-          if (!byName.has(q.name)) byName.set(q.name, null)
+          if (!byDimName.has(slotKey)) byDimName.set(slotKey, null)
           continue
         }
-        if (!takeoff.quantities[q.name]) takeoff.quantities[q.name] = { sum: 0, count: 0, unit: converted.unit }
-        takeoff.quantities[q.name].sum += converted.value
-        takeoff.quantities[q.name].count++
-        if (!byName.has(q.name)) byName.set(q.name, converted.value)
+        if (converted.value === 0) continue
+        if (!takeoff.quantities[slotKey]) takeoff.quantities[slotKey] = { name: q.name, sum: 0, count: 0, unit: converted.unit }
+        takeoff.quantities[slotKey].sum += converted.value
+        takeoff.quantities[slotKey].count++
+        if (!byDimName.has(slotKey)) byDimName.set(slotKey, converted.value)
         quantityColumns.add(qset.name + '.' + q.name)
       }
     }
-    const volume = VOLUME_PRIORITY.map(n => byName.get(n)).find(v => v !== undefined)
+    const volume = VOLUME_PRIORITY.map(n => byDimName.get('volume:' + n)).find(v => v !== undefined)
     if (volume !== undefined && volume !== null) { takeoff.volume.sum += volume; takeoff.volume.count++ }
-    const area = AREA_PRIORITY.map(n => byName.get(n)).find(v => v !== undefined)
+    const area = AREA_PRIORITY.map(n => byDimName.get('area:' + n)).find(v => v !== undefined)
     if (area !== undefined && area !== null) { takeoff.area.sum += area; takeoff.area.count++ }
   }
 
@@ -196,14 +203,14 @@ if (takeoffs.length === 0) {
   for (const t of takeoffs.sort((a, b) => b.count - a.count)) {
     const extrapolated = t.sampled < t.count ? '  [extrapolated from ' + t.sampled + ' of ' + t.count + ']' : ''
     console.log('── ' + t.type + ' (' + t.count + ')' + extrapolated + ' ──')
-    const qEntries = Object.entries(t.quantities).sort((a, b) => b[1].sum - a[1].sum)
+    const qEntries = Object.values(t.quantities).sort((a, b) => b.sum - a.sum)
     if (qEntries.length === 0) {
       console.log('  (no quantities defined)')
     } else {
-      for (const [name, q] of qEntries) {
+      for (const q of qEntries) {
         const avg = q.sum / q.count
         const suffix = q.unit ? ' ' + q.unit : ''
-        console.log('  ' + name + ': total=' + q.sum.toFixed(2) + suffix + '  avg=' + avg.toFixed(2) + suffix + '  (from ' + q.count + ' entities)')
+        console.log('  ' + q.name + ': total=' + q.sum.toFixed(2) + suffix + '  avg=' + avg.toFixed(2) + suffix + '  (from ' + q.count + ' entities)')
       }
     }
     console.log('')

@@ -6,7 +6,7 @@
  * Project length, area and volume units for viewer `bim.model.units()`.
  */
 
-import { projectUnitSiScale, type ProjectUnits } from '@ifc-lite/parser';
+import { projectUnitSiScale, ProjectUnits, readCurrentProjectUnits } from '@ifc-lite/parser';
 import type { ProjectUnitData, ProjectUnitsData } from '@ifc-lite/sdk';
 import { currentProjectUnitContext } from '../../lib/units/current-project-unit-context.js';
 import type { StoreApi } from './types.js';
@@ -36,7 +36,12 @@ export function readModelUnits(store: StoreApi, modelId?: string): ProjectUnitsD
   const model = getModelForRef(state, resolvedId);
   if (!model?.ifcDataStore) return null;
   const view = getMutationViewForModel(store, resolvedId);
-  const current = currentProjectUnitContext(model.ifcDataStore, view?.hasPendingChanges() ? view : null);
+  // Check live overlay before stored declarations so UnitsInContext edits refuse stale units.
+  const current = model.ifcDataStore.schemaVersion === 'IFC5'
+    ? { status: 'available' as const, value: ProjectUnits.empty() }
+    : view?.hasPendingChanges()
+      ? readCurrentProjectUnits(model.ifcDataStore, view)
+      : currentProjectUnitContext(model.ifcDataStore, null);
   if (current.status !== 'available' || !current.value) {
     return {
       length: { unresolved: true },

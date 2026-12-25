@@ -119,7 +119,7 @@ export function createQueryAdapter(store: StoreApi): QueryBackendMethods {
     const model = getModelForRef(state, ref.modelId);
     if (!model?.ifcDataStore) return [];
 
-    const overlaid = overlayQuantities(getMutationViewForModel(store, ref.modelId), ref);
+    const overlaid = overlayQuantities(model.ifcDataStore, getMutationViewForModel(store, ref.modelId), ref);
     if (overlaid) return overlaid;
 
     const node = new EntityNode(model.ifcDataStore, ref.expressId);

@@ -64,6 +64,15 @@ const targetUnits: Record<UnitDim, { symbol: string; siScale: number }> = {
   volume: resolveTargetUnit(primaryModelId, 'volume'),
 }
 
+function quantityDimension(q: RawQuantity): UnitDim | 'other' | null {
+  // QuantityType: Length = 0, Area = 1, Volume = 2
+  if (q.type === 0) return 'length'
+  if (q.type === 1) return 'area'
+  if (q.type === 2) return 'volume'
+  if (q.type !== undefined) return 'other'
+  return null
+}
+
 function convertQuantity(
   modelId: string,
   q: RawQuantity,
@@ -107,19 +116,26 @@ for (const space of spaces) {
   }
 
   // Extract quantities by their standard Qto_SpaceBaseQuantities names, in
-  // priority order. Matching any name that CONTAINS "volume" would take an
-  // exporter's localised duplicate (e.g. ArchiCADQuantities) if it came first.
+  // priority order. Check the quantity's own kind against the expected dimension
+  // (inferring only when `type` is absent) so a Count or Length named like an
+  // area is never scaled or summed as an area.
   const qsets = bim.query.quantities(space)
-  const byName = new Map<string, RawQuantity>()
+  const byDimName = new Map<string, RawQuantity>()
   for (const qset of qsets) {
     for (const q of qset.quantities) {
-      if (typeof q.value === 'number' && !byName.has(q.name)) byName.set(q.name, q)
+      if (typeof q.value === 'number') {
+        const dim = quantityDimension(q)
+        if (dim !== 'other') {
+          const key = (dim ?? 'untyped') + ':' + q.name
+          if (!byDimName.has(key)) byDimName.set(key, q)
+        }
+      }
       if (q.value !== null && q.value !== 0) spaceQtyPaths.add(qset.name + '.' + q.name)
     }
   }
   const pick = (names: string[], dim: UnitDim, countUnreadable = true): number | null => {
     for (const name of names) {
-      const raw = byName.get(name)
+      const raw = byDimName.get(dim + ':' + name) ?? byDimName.get('untyped:' + name)
       if (raw === undefined) continue
       const converted = convertQuantity(space.ref.modelId, raw, dim)
       if (converted.ok) return converted.value

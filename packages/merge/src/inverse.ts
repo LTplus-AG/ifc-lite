@@ -19,6 +19,7 @@ import {
   extractStackState,
   snapshotOf,
 } from './component-state.js';
+import { projectStacks } from './prefix-projection.js';
 import { opsForComponentChange } from './component-ops.js';
 import { opsToNodes } from './merge-layer.js';
 
@@ -30,6 +31,7 @@ export function buildInverseOps(before: StackState, after: StackState): MergeOp[
   for (const path of paths) {
     const beforeEntity = before.get(path);
     const afterEntity = after.get(path);
+    if (beforeEntity === afterEntity) continue;
     const beforeAlive = beforeEntity !== undefined && !beforeEntity.deleted;
     const afterAlive = afterEntity !== undefined && !afterEntity.deleted;
 
@@ -63,6 +65,7 @@ export function buildInverseOps(before: StackState, after: StackState): MergeOp[
     for (const key of keys) {
       const beforeAttrs = beforeComponents.get(key);
       const afterAttrs = afterComponents.get(key);
+      if (beforeAttrs === afterAttrs) continue;
       const beforeHash = beforeAttrs ? snapshotOf(beforeAttrs).hash : undefined;
       const afterHash = afterAttrs ? snapshotOf(afterAttrs).hash : undefined;
       // A `stableHash` collision here would skip reverting a component that
@@ -96,8 +99,16 @@ export interface RevertLayerResult {
 
 /** Emit an inverse-op layer that undoes `layer` on top of `base + layer`. */
 export function buildRevertLayer(init: RevertLayerInit): RevertLayerResult {
-  const before = extractStackState(init.base);
-  const after = extractStackState([...init.base, init.layer]);
+  let before: StackState;
+  let after: StackState;
+  if (init.base.length > 0) {
+    const projected = projectStacks(init.base, [[init.layer]]);
+    before = projected.base;
+    after = projected.sides[0];
+  } else {
+    before = extractStackState(init.base);
+    after = extractStackState([init.layer]);
+  }
   const ops = buildInverseOps(before, after);
 
   const manifest = createProvenanceManifest({

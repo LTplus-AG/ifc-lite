@@ -104,17 +104,29 @@ export function escalateShadowedConflicts(
     keptConflicts.push(conflict);
   }
 
-  let ops = autoOps;
+  const ops =
+    theirsRoots.size > 0
+      ? autoOps.filter((op) => !(op.op === 'tombstone-entity' && theirsRoots.has(op.path)))
+      : autoOps;
+
+  // Index existing entity-level conflicts by path (first match wins, matching
+  // Array.prototype.find) so mass-delete escalation stays O(N) instead of O(R * C).
+  const entityConflictByPath = new Map<string, MergeConflict>();
+  for (const c of keptConflicts) {
+    if (c.componentKey === undefined && !entityConflictByPath.has(c.path)) {
+      entityConflictByPath.set(c.path, c);
+    }
+  }
+
   for (const [root, subtree] of theirsRoots) {
-    ops = ops.filter((op) => !(op.op === 'tombstone-entity' && op.path === root));
-    const existing = keptConflicts.find((c) => c.path === root && c.componentKey === undefined);
+    const existing = entityConflictByPath.get(root);
     if (existing) {
       existing.subtree = [...(existing.subtree ?? []), ...subtree].sort();
       continue;
     }
     const oEntity = o.get(root);
     const aEntity = a.get(root);
-    keptConflicts.push({
+    const added: MergeConflict = {
       kind: 'modify-vs-delete',
       path: root,
       ours: snapshotOf(Object.fromEntries(componentsOf(oEntity).entries())),
@@ -122,10 +134,12 @@ export function escalateShadowedConflicts(
         ? { base: snapshotOf(Object.fromEntries(componentsOf(aEntity).entries())) }
         : {}),
       subtree: subtree.sort(),
-    });
+    };
+    keptConflicts.push(added);
+    entityConflictByPath.set(root, added);
   }
   for (const [root, subtree] of oursRoots) {
-    const existing = keptConflicts.find((c) => c.path === root && c.componentKey === undefined);
+    const existing = entityConflictByPath.get(root);
     if (existing) {
       existing.subtree = [...(existing.subtree ?? []), ...subtree].sort();
       continue;
@@ -133,7 +147,7 @@ export function escalateShadowedConflicts(
     const tEntity = t.get(root);
     const oEntity = o.get(root);
     const aEntity = a.get(root);
-    keptConflicts.push({
+    const added: MergeConflict = {
       kind: 'delete-vs-modify',
       path: root,
       theirs: snapshotOf(Object.fromEntries(componentsOf(tEntity).entries())),
@@ -142,7 +156,9 @@ export function escalateShadowedConflicts(
         ? { base: snapshotOf(Object.fromEntries(componentsOf(aEntity).entries())) }
         : {}),
       subtree: subtree.sort(),
-    });
+    };
+    keptConflicts.push(added);
+    entityConflictByPath.set(root, added);
   }
 
   return { autoOps: ops, conflicts: keptConflicts };

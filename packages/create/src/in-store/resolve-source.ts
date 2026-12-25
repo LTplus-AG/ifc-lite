@@ -15,7 +15,7 @@
 
 import { EntityExtractor, effectiveStoreyId, propertyDefinitionsInModel, relatingValue, type IfcDataStore } from '@ifc-lite/parser';
 import { type IfcAttributeValue, type NewEntity, type StoreEditor } from '@ifc-lite/mutations';
-import { resolvedTypeName } from '@ifc-lite/data';
+import { IfcTypeEnumFromString, isSpatialStructureType, resolvedTypeName } from '@ifc-lite/data';
 import { asRef, createStyleEntityReader, refList } from './style-entity-reader.js';
 import type { SourceAttributes, SourceAssociation, Vec3 } from './duplicate.js';
 import { deletedDefinitions } from './deleted-definitions.js';
@@ -106,6 +106,10 @@ export function resolveDuplicateSource(
   const sourceEntity = read(sourceExpressId);
   if (!sourceEntity) {
     throw new Error(`resolveDuplicateSource: entity #${sourceExpressId} not found`);
+  }
+  const sourceUpper = sourceEntity.type.toUpperCase();
+  if (sourceUpper === 'IFCEXTERNALSPATIALELEMENT' || isSpatialStructureType(IfcTypeEnumFromString(sourceUpper))) {
+    throw new Error(`resolveDuplicateSource: spatial structure entity #${sourceExpressId} (${sourceEntity.type}) cannot be duplicated`);
   }
 
   const attrs = [...sourceEntity.attributes] as IfcAttributeValue[];

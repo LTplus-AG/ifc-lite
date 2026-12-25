@@ -299,11 +299,9 @@ export function attachRemoteApply(
 
   const observer: DeepObserver = (events, txn) => {
     if (txn.local) return; // ignore our own writes (seed + outbound mirror)
-    for (const ev of events) {
+    for (const ev of events.length > 1 ? [...events.filter((e) => e.path.length === 0), ...events.filter((e) => e.path.length > 0)] : events) {
       const path = ev.path;
-      // Top-level entity add/remove on the `entities` map root (path === []).
-      // We only act on deletes here; additions are picked up by the recipient's
-      // full reconstruct. `entityForPath` resolves the removed path's expressId.
+      // Handle top-level entity adds (two-pass so sibling refs resolve) and deletes on the `entities` root.
       if (path.length === 0) {
         const fill: Array<[string, () => void]> = [];
         for (const [entityPath, change] of ev.changes.keys) {

@@ -670,11 +670,11 @@ def Xform "World"
     ]) {
       const texRes = await exportUsdzFromIfc(makeIfc([0, 0, 0], 1, extra), { units: 'meters', upAxis: 'Y' });
       expect(texRes.textureCount).toBe(0);
-      expect(texRes.warnings.some((w) => w.includes('textured shape(s)'))).toBe(true);
+      expect(texRes.warnings.some((w) => w.includes('Textures were embedded on 0 of 1 meshes'))).toBe(true);
     }
 
-    // 5. E5 (shared texture style on 1 UV-mapped mesh + 1 unmapped extrusion) warns on the 1 unmapped shape;
-    //    E6 (2 UV-mapped meshes sharing identical PNG bytes with different repeat flags) deduplicates to 1 file with ZERO false warning.
+    // 5. E5 (shared texture style on 1 UV-mapped mesh + 1 unmapped extrusion) warns `1 of 2 meshes`;
+    //    E6 (2 UV-mapped meshes sharing identical PNG bytes with different repeat flags) deduplicates to 1 file with ZERO warning.
     const triPts = '#300= IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));';
     const triUvs = '#301= IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(0.,1.)));';
     const triFace1 = '#302= IFCTRIANGULATEDFACESET(#300,$,.T.,((1,2,3)),$);';
@@ -693,12 +693,12 @@ def Xform "World"
     ]);
     const e5Res = await exportUsdzFromIfc(e5Bytes, { units: 'meters', upAxis: 'Y' });
     expect(e5Res.textureCount).toBe(1);
-    expect(e5Res.warnings.some((w) => w.includes('1 textured shape(s) had no UV texture map'))).toBe(true);
+    expect(e5Res.warnings.some((w) => w.includes('Textures were embedded on 1 of 2 meshes'))).toBe(true);
 
-    const e6Lines = [
+    const baseHead = [
       'ISO-10303-21;', 'HEADER;',
       "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
-      "FILE_NAME('e6.ifc','2026-01-01',(''),(''),'','','');",
+      "FILE_NAME('tex.ifc','2026-01-01',(''),(''),'','','');",
       "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
       "#1= IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,(#2),#3);",
       "#2= IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#4,$);",
@@ -707,6 +707,11 @@ def Xform "World"
       '#8= IFCLOCALPLACEMENT($,#4);',
       "#9= IFCBUILDINGSTOREY('0000000000000000000002',$,'L1',$,$,#8,$,$,.ELEMENT.,0.);",
       "#10= IFCRELAGGREGATES('0000000000000000000003',$,$,$,#1,(#9));",
+    ];
+
+    // E6: all meshes textured (2 of 2) with identical PNG deduplicated to 1 file -> 0 warnings.
+    const e6Lines = [
+      ...baseHead,
       triPts, triUvs, triFace1, triRep1, triPds1, triWall1,
       '#312= IFCTRIANGULATEDFACESET(#300,$,.T.,((1,2,3)),$);',
       "#313= IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#312));",
@@ -725,5 +730,55 @@ def Xform "World"
     const e6Res = await exportUsdzFromIfc(new TextEncoder().encode(e6Lines.join('\n')), { units: 'meters', upAxis: 'Y' });
     expect(e6Res.textureCount).toBe(1);
     expect(e6Res.warnings).toEqual([]);
+
+    // F1: 4 repeated PNG occurrences + 1 GIF shape -> warns `4 of 5 meshes` (repeated PNG must not hide dropped GIF).
+    const f1Lines = [
+      ...baseHead,
+      triPts, triUvs, triFace1, triRep1,
+      '#320= IFCREPRESENTATIONMAP(#4,#303);',
+      '#321= IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#6,$,$);',
+      '#322= IFCMAPPEDITEM(#320,#321);',
+      "#323= IFCSHAPEREPRESENTATION(#2,'Body','MappedRepresentation',(#322));",
+      '#324= IFCPRODUCTDEFINITIONSHAPE($,$,(#323));',
+      "#325= IFCWALL('0000000000000000000301',$,'P1',$,$,#8,#324,$,$);",
+      "#326= IFCWALL('0000000000000000000302',$,'P2',$,$,#8,#324,$,$);",
+      "#327= IFCWALL('0000000000000000000303',$,'P3',$,$,#8,#324,$,$);",
+      "#328= IFCWALL('0000000000000000000304',$,'P4',$,$,#8,#324,$,$);",
+      '#330= IFCTRIANGULATEDFACESET(#300,$,.T.,((1,2,3)),$);',
+      "#331= IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#330));",
+      '#332= IFCPRODUCTDEFINITIONSHAPE($,$,(#331));',
+      "#333= IFCWALL('0000000000000000000305',$,'G1',$,$,#8,#332,$,$);",
+      "#900= IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000004',$,$,$,(#325,#326,#327,#328,#333),#9);",
+      `#950= IFCBLOBTEXTURE(.T.,.T.,'DIFFUSE',$,$,'PNG',"${pngHex}");`,
+      `#960= IFCBLOBTEXTURE(.T.,.T.,'DIFFUSE',$,$,'GIF',"${gifHex}");`,
+      '#951= IFCSURFACESTYLEWITHTEXTURES((#950));', '#961= IFCSURFACESTYLEWITHTEXTURES((#960));',
+      "#952= IFCSURFACESTYLE('S1',.BOTH.,(#951));", "#962= IFCSURFACESTYLE('S2',.BOTH.,(#961));",
+      '#953= IFCSTYLEDITEM(#302,(#952),$);', '#963= IFCSTYLEDITEM(#330,(#962),$);',
+      '#955= IFCINDEXEDTRIANGLETEXTUREMAP((#950),#302,#301,((1,2,3)));',
+      '#965= IFCINDEXEDTRIANGLETEXTUREMAP((#960),#330,#301,((1,2,3)));',
+      'ENDSEC;', 'END-ISO-10303-21;', '',
+    ];
+    const f1Res = await exportUsdzFromIfc(new TextEncoder().encode(f1Lines.join('\n')), { units: 'meters', upAxis: 'Y' });
+    expect(f1Res.textureCount).toBe(1);
+    expect(f1Res.warnings.some((w) => w.includes('Textures were embedded on 4 of 5 meshes'))).toBe(true);
+
+    // F3: texture style attached via material (`IFCSTYLEDITEM($, ...)` with empty Item) beside a textured shape -> warns `1 of 2 meshes`.
+    const f3Bytes = makeIfc([0, 0, 0], 1, [
+      triPts, triUvs, triFace1, triRep1, triPds1, triWall1,
+      "#901= IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000005',$,$,$,(#305),#9);",
+      `#950= IFCBLOBTEXTURE(.T.,.T.,'DIFFUSE',$,$,'PNG',"${pngHex}");`,
+      '#951= IFCSURFACESTYLEWITHTEXTURES((#950));',
+      "#952= IFCSURFACESTYLE('MatTex',.BOTH.,(#951));",
+      '#953= IFCSTYLEDITEM(#302,(#952),$);',
+      '#955= IFCINDEXEDTRIANGLETEXTUREMAP((#950),#302,#301,((1,2,3)));',
+      "#970= IFCMATERIAL('TexturedMat',$,$);",
+      '#971= IFCSTYLEDITEM($,(#952),$);',
+      "#972= IFCSTYLEDREPRESENTATION(#2,'Style','Material',(#971));",
+      '#973= IFCMATERIALDEFINITIONREPRESENTATION($,$,(#972),#970);',
+      "#974= IFCRELASSOCIATESMATERIAL('0000000000000000000006',$,$,$,(#26),#970);",
+    ]);
+    const f3Res = await exportUsdzFromIfc(f3Bytes, { units: 'meters', upAxis: 'Y' });
+    expect(f3Res.textureCount).toBe(1);
+    expect(f3Res.warnings.some((w) => w.includes('Textures were embedded on 1 of 2 meshes'))).toBe(true);
   });
 });

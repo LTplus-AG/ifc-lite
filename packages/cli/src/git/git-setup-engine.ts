@@ -216,7 +216,12 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
   // Validate `.gitattributes` and check for existing rules/config before mutating
   // anything so a symlink, unreadable target, or conflicting user setting fails cleanly.
   let existingRaw: Buffer | null = null;
-  let existingAttr: ParsedIfcDiffAttr = { effectiveDriver: null, conflictingLine: null };
+  let existingAttr: ParsedIfcDiffAttr = {
+    effectiveDriver: null,
+    conflictingLine: null,
+    lastNonCommentIsIfcRule: false,
+    hasLaterOtherDiffRule: false,
+  };
   if (attributesPath) {
     try {
       const info = await lstat(attributesPath);
@@ -284,12 +289,21 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
 
   let attributesStatus: GitSetupResult['attributesStatus'] = 'skipped';
   if (attributesPath) {
+    const canKeepUnchanged =
+      existingAttr.effectiveDriver === 'ifc' &&
+      existingAttr.conflictingLine === null &&
+      (checkAttrConflicts.length === 0 || existingAttr.lastNonCommentIsIfcRule);
     if (existingRaw === null) {
       await mkdir(dirname(attributesPath), { recursive: true });
       await writeFile(attributesPath, `${plan.gitattributesLine}\n`, 'utf-8');
       attributesStatus = 'created';
-    } else if (existingAttr.effectiveDriver === 'ifc' && existingAttr.conflictingLine === null) {
+    } else if (canKeepUnchanged) {
       attributesStatus = 'unchanged';
+      if (!repoRoot && existingAttr.hasLaterOtherDiffRule) {
+        warnings.push(
+          `A later rule in "${attributesPath}" may still turn off IFC diffs; verify with \`git check-attr diff -- <file.ifc>\`.`,
+        );
+      }
     } else {
       // Append raw bytes so any non-UTF-8 bytes already in `.gitattributes` stay untouched.
       const needsNewline = existingRaw.length > 0 && existingRaw[existingRaw.length - 1] !== 0x0a;

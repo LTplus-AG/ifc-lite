@@ -15,6 +15,10 @@ import { join, relative } from 'node:path';
 export interface ParsedIfcDiffAttr {
   readonly effectiveDriver: string | null;
   readonly conflictingLine: string | null;
+  /** True when the final non-blank, non-comment line is already `*.ifc diff=ifc`. */
+  readonly lastNonCommentIsIfcRule: boolean;
+  /** True when any later rule (even a non-`.ifc` glob such as `models/** -diff`) sets diff/binary after `*.ifc diff=ifc`. */
+  readonly hasLaterOtherDiffRule: boolean;
 }
 
 export interface SubfolderAttrConflict {
@@ -26,30 +30,44 @@ export interface SubfolderAttrConflict {
 export function inspectIfcAttributesRule(content: string): ParsedIfcDiffAttr {
   let effectiveDriver: string | null = null;
   let conflictingLine: string | null = null;
+  let lastNonCommentLine = '';
+  let hasLaterOtherDiffRule = false;
   for (const rawLine of content.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (line === '' || line.startsWith('#')) continue;
+    lastNonCommentLine = line;
     const tokens = line.split(/\s+/);
     const pattern = tokens[0];
     const isWildcardIfc = pattern === '*.ifc' || pattern === '*';
     const targetsIfc = isWildcardIfc || /(?:^|\/|\*)\.ifc$/i.test(pattern) || /\*\.\[iI\]\[fF\]\[cC\]/.test(pattern);
-    if (!targetsIfc) continue;
     for (const attr of tokens.slice(1)) {
-      if (attr === 'diff' || attr === '-diff' || attr === '!diff' || attr === 'binary') {
-        if (isWildcardIfc) effectiveDriver = attr;
-        conflictingLine = line;
-      } else if (attr.startsWith('diff=')) {
-        const driver = attr.slice('diff='.length);
-        if (isWildcardIfc) effectiveDriver = driver;
-        if (driver !== 'ifc') {
+      const isOtherDiff =
+        attr === 'diff' || attr === '-diff' || attr === '!diff' || attr === 'binary' || (attr.startsWith('diff=') && attr !== 'diff=ifc');
+      if (targetsIfc) {
+        if (attr === 'diff' || attr === '-diff' || attr === '!diff' || attr === 'binary') {
+          if (isWildcardIfc) effectiveDriver = attr;
           conflictingLine = line;
-        } else if (pattern === '*.ifc') {
-          conflictingLine = null;
+        } else if (attr.startsWith('diff=')) {
+          const driver = attr.slice('diff='.length);
+          if (isWildcardIfc) effectiveDriver = driver;
+          if (driver !== 'ifc') {
+            conflictingLine = line;
+          } else if (pattern === '*.ifc') {
+            conflictingLine = null;
+            hasLaterOtherDiffRule = false;
+          }
         }
+      } else if (isOtherDiff && effectiveDriver === 'ifc') {
+        hasLaterOtherDiffRule = true;
       }
     }
   }
-  return { effectiveDriver, conflictingLine };
+  return {
+    effectiveDriver,
+    conflictingLine,
+    lastNonCommentIsIfcRule: /^\*\.ifc\s+diff=ifc$/.test(lastNonCommentLine),
+    hasLaterOtherDiffRule,
+  };
 }
 
 /** Scan repository subdirectories for nested `.gitattributes` rules overriding `*.ifc` diff. */

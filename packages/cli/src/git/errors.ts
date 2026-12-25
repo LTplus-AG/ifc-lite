@@ -8,7 +8,7 @@
  */
 
 import { readFile, stat } from 'node:fs/promises';
-import { crc32, inflateRawSync } from 'node:zlib';
+import { inflateRawSync } from 'node:zlib';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { parseStep, type ParsedStep } from '@ifc-lite/export';
 import { parseIfcBytes } from '../loader.js';
@@ -126,6 +126,24 @@ export function sanitizeTerminalText(value: string): string {
 
 const APPLE_DOUBLE_RE = /(^|\/)\._[^/]*$/;
 
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) !== 0 ? (0xedb88320 ^ (c >>> 1)) >>> 0 : c >>> 1;
+    table[i] = c;
+  }
+  return table;
+})();
+
+function computeCrc32(bytes: Uint8Array): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.byteLength; i++) {
+    c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
 /**
  * Extract ONLY the single `.ifc` model entry from a `.ifczip` archive using
  * Node's bounded `inflateRawSync(..., { maxOutputLength })` so sibling raster
@@ -231,7 +249,7 @@ function extractBoundedIfcFromZip(raw: Buffer, maxBytes: number): Uint8Array {
   if (out.byteLength !== target.uncompressedSize) {
     throw new Error(`entry "${target.name}" size mismatch (declared ${target.uncompressedSize}, actual ${out.byteLength})`);
   }
-  if ((crc32(out) >>> 0) !== target.crc) {
+  if (computeCrc32(out) !== target.crc) {
     throw new Error(`entry "${target.name}" CRC-32 checksum mismatch`);
   }
   return out;

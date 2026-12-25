@@ -486,6 +486,36 @@ describe('git-setup and git-diff temporary Git repository end-to-end', () => {
     expect(JSON.parse(forcedGlobalGlob.stdout).attributesStatus).toBe('updated');
     expect(execFileSync('git', ['check-attr', 'diff', '--', 'models/a.ifc'], { cwd: globalRepo, encoding: 'utf8', env: globalEnv })).toContain('diff: ifc');
 
+    // Should-fix 2 (global later non-.ifc rule): warns that a later rule may still turn off IFC diffs.
+    await writeFile(globGlobalAttrs, '*.ifc diff=ifc\nmodels/** -diff\n', 'utf-8');
+    const warnGlobalRule = spawnSync(wrapper, ['git-setup', '--write', '--global', '--command', wrapper, '--json'], {
+      cwd: workRoot, encoding: 'utf8', env: globalEnv,
+    });
+    expect(warnGlobalRule.status, warnGlobalRule.stderr).toBe(0);
+    const warnGlobalParsed = JSON.parse(warnGlobalRule.stdout);
+    expect(warnGlobalParsed.warnings?.some((w: string) => w.includes('may still turn off IFC diffs'))).toBe(true);
+
+    // G2: `--force` appends once (and stays unchanged on second `--force`) for patterns unknown to text matching (`models/** -diff`, macros).
+    for (const [label, secondRule] of [
+      ['dir-glob', 'models/** -diff\n'],
+      ['macro', '[attr]noifc -diff\nmodels/*.ifc noifc\n'],
+    ] as const) {
+      const g2Repo = join(workRoot, `g2-${label}`);
+      execFileSync('git', ['init', '-b', 'main', g2Repo], { encoding: 'utf8' });
+      await mkdir(join(g2Repo, 'models'), { recursive: true });
+      await writeFile(join(g2Repo, 'models', 'house.ifc'), modelText({ wallAName: 'H1' }), 'utf-8');
+      await writeFile(join(g2Repo, '.gitattributes'), `*.ifc diff=ifc\n${secondRule}`, 'utf-8');
+      expect(git(g2Repo, ['add', '.gitattributes', 'models/house.ifc']).status).toBe(0);
+      expect(runCli(wrapper, ['git-setup', '--write', '--repo', g2Repo, '--command', wrapper]).status).toBe(2);
+      const force1 = runCli(wrapper, ['git-setup', '--write', '--force', '--repo', g2Repo, '--command', wrapper, '--json']);
+      expect(force1.status, `${label} force1: ${force1.stderr}`).toBe(0);
+      expect(JSON.parse(force1.stdout).attributesStatus).toBe('updated');
+      expect(execFileSync('git', ['check-attr', 'diff', '--', 'models/house.ifc'], { cwd: g2Repo, encoding: 'utf8' })).toContain('diff: ifc');
+      const force2 = runCli(wrapper, ['git-setup', '--write', '--force', '--repo', g2Repo, '--command', wrapper, '--json']);
+      expect(force2.status, `${label} force2: ${force2.stderr}`).toBe(0);
+      expect(JSON.parse(force2.stdout).attributesStatus).toBe('unchanged');
+    }
+
     // 2. r5057176352 + should-fix 2: *.ifc diff=ifc followed by models/*.ifc -diff -> --force appends once;
     // repeated --force with a subfolder .gitattributes conflict stays unchanged instead of duplicating lines.
     const globRepo = join(workRoot, 'glob-override');

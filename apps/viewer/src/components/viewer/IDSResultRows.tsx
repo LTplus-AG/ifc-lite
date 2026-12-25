@@ -2,10 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useState } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { EntityResult, RequirementResult, SetResult, FailureReasonCode } from '@ifc-lite/ids';
-import type { RequirementGroup } from '@/hooks/ids/idsRequirementGrouping';
+import type { RequirementFailingEntity, RequirementGroup } from '@/hooks/ids/idsRequirementGrouping';
 import { PlainButton } from '@/components/ui/plain-button';
 import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
 import { cn } from '@/lib/utils';
@@ -13,6 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { StatusIcon } from './IDSPanelStatus';
+import { AnalysisResultList } from './analysis/AnalysisResultList';
 
 /** i18n labels for the closed `FailureReasonCode` set (#5138 plan §6). */
 const FAILURE_REASON_KEYS: Record<FailureReasonCode, TranslationKey> = {
@@ -116,6 +117,66 @@ function RequirementResultRow({ result }: RequirementResultRowProps) {
 }
 
 // ============================================================================
+// Rows under an expanded group
+// ============================================================================
+
+/** Lists up to this long show every row at full height; longer ones scroll in
+ *  their own box, like the "by entity" list, and mount only the visible rows.
+ *  Decided when the group opens: changing the layout under an open list would
+ *  lose its scroll position and keyboard focus. */
+const FULL_HEIGHT_ROW_LIMIT = 50;
+
+interface GroupRowsProps<T> {
+  items: readonly T[];
+  getKey: (item: T) => string;
+  estimateSize: (item: T) => number;
+  renderRow: (item: T) => ReactNode;
+  className?: string;
+  /** 4px between rows. */
+  spaced?: boolean;
+  /** Names the scroll box and makes it a tab stop, for rows with nothing focusable in them. */
+  scrollLabel?: string;
+}
+
+function GroupRows<T>({ items, getKey, estimateSize, renderRow, className, spaced = false, scrollLabel }: GroupRowsProps<T>) {
+  const [inBox] = useState(items.length > FULL_HEIGHT_ROW_LIMIT);
+  if (!inBox) {
+    return (
+      <div className={cn('pl-6 pr-2 pb-2', spaced && 'space-y-1', className)}>
+        {items.map((item) => <Fragment key={getKey(item)}>{renderRow(item)}</Fragment>)}
+      </div>
+    );
+  }
+  return (
+    <AnalysisResultList
+      className={cn('max-h-64 pl-6 pr-2', spaced ? 'pb-1' : 'pb-2', className,
+        scrollLabel !== undefined && 'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring')}
+      // Padding, not margin: the measured row height has to include the gap.
+      rowClassName={spaced ? 'pb-1' : undefined}
+      items={items}
+      getKey={getKey}
+      estimateSize={estimateSize}
+      renderRow={renderRow}
+      announcePosition
+      {...(scrollLabel !== undefined && items.length > 0 ? { role: 'group', tabIndex: 0, 'aria-label': scrollLabel } : {})}
+    />
+  );
+}
+
+function elementKey({ modelId, expressId }: { modelId: string; expressId: number }): string {
+  return `${modelId}:${expressId}`;
+}
+
+/** One text line, or two with a reason, plus padding and gap. */
+function estimateFailureHeight(entity: RequirementFailingEntity): number {
+  return entity.failureReason ? 50 : 32;
+}
+
+function estimateMemberHeight(): number {
+  return 16;
+}
+
+// ============================================================================
 // Requirement Group Row Component
 // ============================================================================
 
@@ -172,10 +233,13 @@ export function RequirementGroupRow({ group, onEntityClick }: RequirementGroupRo
         )}
       </PlainButton>
       {showFailures && hasFailures && (
-        <div className="pl-6 pr-2 pb-2 space-y-1">
-          {group.failingEntities.map((entity) => (
+        <GroupRows
+          spaced
+          items={group.failingEntities}
+          getKey={elementKey}
+          estimateSize={estimateFailureHeight}
+          renderRow={(entity) => (
             <PlainButton row
-              key={`${entity.modelId}:${entity.expressId}`}
               className="text-xs p-1.5 rounded hover:bg-muted/50 flex flex-col gap-0.5"
               onClick={() => onEntityClick(entity.modelId, entity.expressId)}
             >
@@ -188,8 +252,8 @@ export function RequirementGroupRow({ group, onEntityClick }: RequirementGroupRo
                 <span className="text-danger">{reasonLabel(entity.failureReason)}</span>
               )}
             </PlainButton>
-          ))}
-        </div>
+          )}
+        />
       )}
     </div>
   );
@@ -255,13 +319,14 @@ export function SetResultRow({ result, onIsolate }: SetResultRowProps) {
         )}
       </div>
       {showMembers && (
-        <div className="pl-6 pr-2 pb-2 text-xs text-muted-foreground">
-          {result.members.map((m) => (
-            <div key={`${m.modelId}:${m.expressId}`} className="truncate">
-              {m.modelId}:{m.expressId}
-            </div>
-          ))}
-        </div>
+        <GroupRows
+          className="text-xs text-muted-foreground"
+          scrollLabel={result.label}
+          items={result.members}
+          getKey={elementKey}
+          estimateSize={estimateMemberHeight}
+          renderRow={(m) => <div className="truncate">{m.modelId}:{m.expressId}</div>}
+        />
       )}
     </div>
   );

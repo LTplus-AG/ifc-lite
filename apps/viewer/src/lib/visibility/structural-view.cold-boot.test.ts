@@ -29,6 +29,7 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import {
   FIXTURE_REL_CONTAINED_1,
   FIXTURE_REL_CONTAINED_2,
+  FIXTURE_STOREY_1,
   FIXTURE_STOREY_2,
   FIXTURE_WALL_A,
   FIXTURE_WALL_B,
@@ -237,7 +238,10 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
     }>('../../store/slices/mutationRuntimeBridge.lazy.js');
     if (lazyBridge) {
       const alias = registerHooks({ resolve });
-      const { levelTargetOf } = await import('@/lib/level-targets').finally(() => alias.deregister());
+      const [{ levelTargetOf }, { effectiveSpatialProject }] = await Promise.all([
+        import('@/lib/level-targets'),
+        import('@/components/viewer/hierarchy/effectiveStoreyNodes'),
+      ]).finally(() => alias.deregister());
 
       assert.equal(lazyBridge.isMutationRuntimeBridgeLoaded(), false, 'bridge starts unloaded on cold boot');
       let notified = 0;
@@ -251,6 +255,10 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
       assert.equal(lazyBridge.isMutationRuntimeBridgeLoaded(), false, 'cold levelTargetOf call must complete before bridge hydration');
       assert.equal(coldTarget?.entry?.offsets.get(FIXTURE_WALL_A), undefined, 'pre-hydration read keeps Wall A on Storey 1 (zero-lift omitted)');
       assert.equal(coldTarget?.entry?.offsets.get(FIXTURE_WALL_B), 2, 'Wall B lifts on Storey 2 (gap 5 - elevation 3 = 2)');
+
+      // Cold effectiveSpatialProject must preserve parsed storeys without poisoning derivedState's cache.
+      const coldProject = effectiveSpatialProject(store, view);
+      assert.equal(coldProject, store.spatialHierarchy?.project, 'pre-hydration effectiveSpatialProject returns parsed project');
 
       await lazyBridge.hydrateMutationRuntimeBridge();
       assert.equal(lazyBridge.isMutationRuntimeBridgeLoaded(), true);
@@ -280,6 +288,22 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
         undefined,
         'unmoved Wall A stays on Storey 1 (zero-lift omitted)',
       );
+
+      // Re-query effectiveSpatialProject with the EXACT same mutation revision (no edit in between):
+      // it must now rebuild live storeys rather than returning a stale pre-hydration derivedState entry.
+      const hydratedProject = effectiveSpatialProject(store, view);
+      assert.notEqual(hydratedProject, coldProject, 'bridge hydration must recompute effectiveSpatialProject without a new edit');
+      const findNode = (node: typeof hydratedProject, id: number): typeof hydratedProject => {
+        if (!node) return undefined;
+        if (node.expressId === id) return node;
+        for (const child of node.children) {
+          const hit = findNode(child, id);
+          if (hit) return hit;
+        }
+        return undefined;
+      };
+      assert.equal(findNode(hydratedProject, FIXTURE_STOREY_1)?.elements.includes(FIXTURE_WALL_A), false, 'moved Wall A leaves Storey 1 after bridge hydration');
+      assert.equal(findNode(hydratedProject, FIXTURE_STOREY_2)?.elements.includes(FIXTURE_WALL_A), true, 'moved Wall A appears under Storey 2 after bridge hydration');
     } else {
       const { levelTargetOf } = await import('@/lib/level-targets');
       const movedOffsets = levelTargetOf('m', models, 5, view, undefined)!.entry!.offsets;

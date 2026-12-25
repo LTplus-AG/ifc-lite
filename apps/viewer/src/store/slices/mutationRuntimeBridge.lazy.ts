@@ -143,10 +143,10 @@ export function resolveMoveInModelAxes(
 export function readEffectiveStoreyInventory(
   store: IfcDataStore,
   view: MutablePropertyView,
-): ReturnType<ImplMod['readStoreyInventory']> {
+): ReturnType<ImplMod['readStoreyInventory']> | null {
   if (bridge) return bridge.readStoreyInventory(store, view);
   kickOffHydration('readEffectiveStoreyInventory');
-  return { storeys: [] };
+  return null;
 }
 
 export function readStoreyAttachmentDisplay(

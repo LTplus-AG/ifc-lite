@@ -120,7 +120,7 @@ export function useDrawingGeneration({
 
   const cutGeometry = useCallback(() => (placeGeometry ? placeGeometry() : geometryResult), [placeGeometry, geometryResult]);
   const computeDrawing = useCallback(async (isRegenerate: boolean, isCurrent: () => boolean, signal: AbortSignal) => {
-    if (isGeometryHeld(useViewerStore.getState())) return;
+    if (isGeometryHeld(useViewerStore.getState())) return 'held';
     // Geometry, annotations and grid are cut at this render's placement. A model that moved since ends the attempt, and
     // `useDrawingRequests` cuts again with the next render's, whether or not a drawing view is open (#15204).
     const moved = () => useViewerStore.getState().modelPlacement !== modelPlacement;
@@ -303,7 +303,10 @@ export function useDrawingGeneration({
         throw error;
       }
       if (error instanceof ShapesMovedError) throw error;
-      if (moved()) throw new ShapesMovedError(); // a read that failed because of the move
+      if (moved()) { // most likely a read that failed because of the move
+        if (isCurrent()) console.warn('Drawing cut failed after a model moved:', error);
+        throw new ShapesMovedError();
+      }
       console.error('Drawing generation failed:', error);
       if (isCurrent()) setDrawingError(error instanceof Error ? error.message : 'Generation failed');
     } finally {

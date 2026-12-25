@@ -11,9 +11,11 @@ bundles left the tree in #9054.
 ## Compiled per-transformer point projection (`@ifc-lite/geo`)
 
 **Shipped: each `CrsTransformer` compiles its `proj4` converter lazily once and reuses it across `toWgs84`, `fromWgs84`, and `gridFactors`; `computeGridPointFactors` compiles once instead of four times.**
-Previously every point call re-ran `isGeographicProj4`, `projectedDefinitionInMetres`, and `proj4(from, to, coords)`, re-parsing the PROJ definition and constructing new `Projection` objects per vertex. The compiled converter lives on the `CrsTransformer` instance (no global cache), snapshots `proj4.defs` references for the source definition, `WGS84`, and `EPSG:3857` so runtime definition edits invalidate it immediately, and never caches a failed compile so broken definitions keep reporting the same error on every call. Output is bit-identical across projected, geographic, foot, and bounded-WKT CRSs.
+Previously every point call re-ran `isGeographicProj4`, `projectedDefinitionInMetres`, and `proj4(from, to, coords)`, re-parsing the PROJ definition and constructing new `Projection` objects per vertex. The compiled converter lives on the `CrsTransformer` instance (no global cache) and only until the running synchronous code ends, because proj4 does not tell when a definition or datum grid is registered again. Within that time it compares the `proj4.defs` references. A failed compile is never kept, so broken definitions report the same error on every call. Output is bit-identical across projected, geographic, foot, and bounded-WKT CRSs.
 
-Lesson: scope compiled converters to the resolved transformer object instead of a process-wide map, validate external definition table references by identity on each call, and keep input validation ahead of lazy compilation so invalid coordinates on broken definitions stay silent.
+Rejected: keeping the converter for the life of the transformer. A datum grid that is loaded late or replaced, or a definition changed in place, was then ignored.
+
+Lesson: a cache over a library with hidden mutable registries can live for one synchronous loop, which is where the repeated work is. Keep input validation ahead of lazy compilation so invalid coordinates on broken definitions stay silent.
 
 ## Detaching the five-schema attribute registries from core WASM
 

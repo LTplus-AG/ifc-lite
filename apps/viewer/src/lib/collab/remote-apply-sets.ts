@@ -129,6 +129,15 @@ export function applyRemoteQuantity(
   if (!Number.isFinite(value)) {
     return `Quantity ${qset}.${qty} on #${entityId} is not a finite number`;
   }
+  // When a source-backed quantity set was masked by `onQsetDelete` (`deletedQsets`),
+  // `setQuantity` alone sees the base set and neither unmasks it nor creates a
+  // replacement `newQsets` entry. Create an empty replacement set first so incoming
+  // restored quantities become visible without resurrecting siblings that stay deleted.
+  const ensureVisibleSet = () => {
+    if (view.isQuantitySetDeleted(entityId, qset) && !view.getQuantitiesForEntity(entityId).some((s) => s.name === qset)) {
+      view.createQuantitySet(entityId, qset, []);
+    }
+  };
   if (declaration !== undefined) {
     const parsed = declaredAs({ name: qty, value }, declaration);
     if (!parsed) return `Quantity ${qset}.${qty} on #${entityId} has an unknown IFC quantity type`;
@@ -139,6 +148,7 @@ export function applyRemoteQuantity(
       if (localScale !== undefined && Math.abs(localScale - parsed.explicitUnitSiScale) > 1e-7 * Math.max(Math.abs(localScale), Math.abs(parsed.explicitUnitSiScale))) {
         return `Quantity ${qset}.${qty} on #${entityId} uses unit "${parsed.explicitUnit}" with a different scale`;
       }
+      ensureVisibleSet();
       try {
         view.setQuantityInFileUnit(entityId, qset, qty, value, parsed.type, {
           symbol: parsed.explicitUnit,
@@ -150,10 +160,12 @@ export function applyRemoteQuantity(
       }
       return null;
     }
+    ensureVisibleSet();
     // Quantity is in the file's project unit: clear any stale explicit own unit.
     view.setQuantity(entityId, qset, qty, value, parsed.type, null);
     return null;
   }
+  ensureVisibleSet();
   // No explicit declaration (older peer or standard seeded quantity): preserve existing type or infer from name.
   const existing = view.getQuantitiesForEntity(entityId)
     .filter((s) => s.name === qset)

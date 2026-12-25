@@ -29,6 +29,7 @@ import { siConverterFor } from '@/components/viewer/tools/measure-modes/quantity
 import { currentProjectUnitContext } from '@/lib/units/current-project-unit-context.js';
 import { useViewerStore } from '@/store';
 import { runMirrorEntityCreate, runMirrorEntityRestore } from '@/store/slices/collabSlice.mirrors.js';
+import { recordModellingEdit } from '@/store/slices/mutation-modelling-records.js';
 import { createModelMutationView } from '@/utils/model-mutation-view.js';
 import { fakeSession, joiner, localIdOf, ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
@@ -979,6 +980,51 @@ describe('room outline updates and unit edge cases in a shared room (#14971)', (
       } finally {
         detach();
       }
+    } finally {
+      room.cleanup();
+    }
+  });
+
+  it('restores quantities on a live peer after a source-backed quantity set is deleted and undone without resurrecting deleted siblings', async () => {
+    const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Room Restore Qset' }]);
+    try {
+      const [roomA] = room.spaceIds;
+      const roomAPath = pathForEntity(room.ownerStore, roomA)!;
+      const liveA = entityForPath(room.livePeerStore, roomAPath)!;
+      assert.equal(readRoomNumbers(room.livePeerStore, room.livePeerView, liveA).summary.GrossFloorArea, 12);
+
+      // Delete the whole source-backed quantity set -> live peer runs onQsetDelete (masks deletedQsets).
+      recordModellingEdit(useViewerStore, MODEL, (_methods, draft) => {
+        draft.getMutationView().deleteQuantitySet(roomA, 'Qto_SpaceBaseQuantities');
+      });
+      room.syncToPeer();
+      assert.equal(readRoomNumbers(room.livePeerStore, room.livePeerView, liveA).qto.size, 0, 'qset hidden on live peer');
+
+      // Partial restore: writing only GrossFloorArea shows it without resurrecting deleted siblings.
+      room.ownerDoc.transact(() => {
+        collab.setQuantityValue(room.ownerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea', 9.5, { type: 'IfcQuantityArea' });
+      });
+      room.syncToPeer();
+      const partial = readRoomNumbers(room.livePeerStore, room.livePeerView, liveA);
+      assert.equal(partial.summary.GrossFloorArea, 9.5);
+      assert.equal(partial.qto.get('GrossFloorArea')?.type, QuantityType.Area);
+      assert.equal(partial.qto.has('NetFloorArea'), false, 'deleted sibling stays hidden');
+      assert.equal(partial.qto.has('Height'), false, 'deleted sibling stays hidden');
+
+      // Delete the restored member so the qset vanishes again, then undo the whole-set deletion.
+      room.ownerDoc.transact(() => {
+        collab.deleteQuantityValue(room.ownerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea');
+      });
+      room.syncToPeer();
+      assert.equal(readRoomNumbers(room.livePeerStore, room.livePeerView, liveA).qto.size, 0);
+
+      useViewerStore.getState().undo(MODEL);
+      room.syncToPeer();
+      const restored = readRoomNumbers(room.livePeerStore, room.livePeerView, liveA);
+      assert.equal(restored.summary.GrossFloorArea, 12);
+      assert.equal(restored.summary.NetFloorArea, 12);
+      assert.equal(restored.summary.GrossVolume, 36);
+      assert.equal(restored.qto.get('Height')?.value, 3);
     } finally {
       room.cleanup();
     }

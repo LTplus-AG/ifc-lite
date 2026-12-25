@@ -134,6 +134,16 @@ describe('the file a joiner exports', () => {
     assert.deepEqual(warnings, [`2 quantity value(s) of the shared model not written: #10 ${SET}.Duration ${UNKNOWN}, #10 Qto_Custom.Duration ${UNKNOWN}`]);
   });
 
+  it('goes by what was noted for the numbers it writes, not by the notes of the last rebuild (#14949)', async () => {
+    const shared = await share(FILE), store = await join(shared);
+    collab.setQuantityValue(shared.doc, shared.wall, SET, 'Length', 3.5, { type: 'IfcQuantityLength', unit: { symbol: 'm', siScale: 1 } });
+    collab.setQuantityValue(shared.doc, shared.wall, SET, 'Height', 2500, { type: 'IfcQuantityLength' });
+    oldWrite(shared.doc, shared.wall, SET, 'Duration', 13);
+    const { records, warnings } = await exported(store);
+    assert.deepEqual(records, ["IFCQUANTITYLENGTH('Height',$,$,2500.)", "IFCQUANTITYLENGTH('Length',$,$,3500.)", "IFCQUANTITYTIME('Duration',$,$,12.)"]);
+    assert.deepEqual(warnings, [`1 quantity value(s) of the shared model not written: #10 ${SET}.Duration ${UNKNOWN}`]);
+  });
+
   it('never works an area out from the length unit when the area unit cannot be read', async () => {
     const store = await join(await share(ifc([[SET, ["IFCQUANTITYAREA('NetArea',$,$,5.,$)", "IFCQUANTITYLENGTH('Length',$,$,3000.,$)"]]])));
     const added = await exported(store, (view, wall) => {

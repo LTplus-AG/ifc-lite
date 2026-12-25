@@ -108,8 +108,7 @@ export type OwnerSeedRuntime = Pick<
   | 'iterEntities'
   | 'hasEntity'
   | 'getGeometryRef'
-  | 'prefixPathForSlot'
-  | 'getQuantityValue' | 'setQuantityValue'
+  | 'prefixPathForSlot' | 'getQuantityValue' | 'setQuantityValue'
 >;
 
 export interface OwnerSeedDeps {

@@ -13,7 +13,7 @@ import type { Mutation, MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { QUANTITY_TYPE_UNIT } from '@/lib/units/display.js';
 import { withNamedUnit } from './quantity-declaration.js';
-import { notedQuantity } from './room-quantity-types.js';
+import { notedQuantity, quantityByNotes, type QuantityNotes } from './room-quantity-types.js';
 import { holdsFileUnits, inUnitOfFile, quantityInRoom, roomUnitsOf } from './room-units.js';
 
 const UNKNOWN = 'type or unit not known', SAME_NAME = 'the set or one of its names is there more than once',
@@ -31,8 +31,8 @@ export class RoomExportQuantities {
     this.units = roomUnitsOf(file) ?? {};
   }
 
-  /** Take over what the room has for one element. */
-  takeRoom(sourceId: number, roomId: number, room: Readonly<Record<string, Readonly<Record<string, number>>>>): void {
+  /** Take over what the room has for one element. `notes`: read together with it, later than the rebuilt model (#14949). */
+  takeRoom(sourceId: number, roomId: number, room: Readonly<Record<string, Readonly<Record<string, number>>>>, notes?: QuantityNotes): void {
     const inRoom = new Map(Object.entries(room)), inFile = this.file.getQuantities(sourceId);
     for (const set of new Set([...inFile.map(({ name }) => name), ...inRoom.keys()])) {
       const originals = membersOf(inFile, set), values = new Map(Object.entries(inRoom.get(set) ?? {}));
@@ -51,9 +51,10 @@ export class RoomExportQuantities {
       }
       for (const [name, value] of values) {
         const original = originals.get(name);
+        const noted = notes ? quantityByNotes(notes, sourceId, set, { name, value }) : notedQuantity(this.roomStore, roomId, set, { name, value });
         if (original && value === (quantityInRoom(this.roomStore, original, this.units) ?? original.value)) continue;
         if (shared) this.omit(sourceId, set, name, SAME_NAME);
-        else this.write(sourceId, set, name, this.known(roomId, set, { name, value }, original));
+        else this.write(sourceId, set, name, this.known(noted, { name, value }, original));
       }
     }
   }
@@ -69,7 +70,7 @@ export class RoomExportQuantities {
         const quantity = now.get(name);
         // One that is new, or was given another type here, is of the type this person chose.
         const known = quantity && before.get(name)?.type === quantity.type
-          ? this.known(roomId, set, quantity, membersOf(inFile, set).get(name)) : quantity;
+          ? this.known(notedQuantity(this.roomStore, roomId, set, quantity), quantity, membersOf(inFile, set).get(name)) : quantity;
         // A unit named in the edit counts over the one the number had before.
         const named = quantity && known && withNamedUnit({ ...(quantity.unit ? quantity : known), type: known.type });
         this.edited.set(JSON.stringify([sourceId, set, name]), { sourceId, set, name, quantity: quantity ? named ?? null : undefined });
@@ -88,8 +89,7 @@ export class RoomExportQuantities {
   }
 
   /** What a number in the room measures: as the room notes it, else as the file has it. Its name says nothing. */
-  private known(roomId: number, set: string, { name, value }: Pick<Quantity, 'name' | 'value'>, original: Quantity | undefined): Quantity | null {
-    const noted = notedQuantity(this.roomStore, roomId, set, { name, value });
+  private known(noted: Quantity | null | undefined, { name, value }: Pick<Quantity, 'name' | 'value'>, original: Quantity | undefined): Quantity | null {
     if (noted !== undefined || !original) return noted ?? null;
     // The room of an older version has each number in the quantity's own unit.
     if (!holdsFileUnits(this.roomStore)) return { ...original, value };

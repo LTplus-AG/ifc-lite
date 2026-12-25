@@ -24,6 +24,24 @@ export function notedQuantity(store: IfcDataStore, entityId: number, set: string
   return note && read(quantity, note);
 }
 
+/** The notes of the room at one moment, by entity, set and name. */
+export type QuantityNotes = ReadonlyMap<string, DeclaredQuantity>;
+
+export function notesByEntity(declared: readonly DeclaredQuantity[], paths: ReadonlyMap<number, string>): QuantityNotes {
+  const ids = new Map([...paths].map(([id, path]) => [path, id])), notes = new Map<string, DeclaredQuantity>();
+  for (const entry of declared) {
+    const id = ids.get(entry.path);
+    if (id !== undefined) notes.set(keyOf(id, entry.set, entry.name), entry);
+  }
+  return notes;
+}
+
+/** As `notedQuantity`, for a number read at the same moment as the notes. */
+export function quantityByNotes(notes: QuantityNotes, entityId: number, set: string, quantity: Pick<Quantity, 'name' | 'value'>): Quantity | null | undefined {
+  const entry = notes.get(keyOf(entityId, set, quantity.name));
+  return entry && read(quantity, { entry, stale: entry.value !== quantity.value });
+}
+
 /** `declared`: every entry of the room, read once for all its models. */
 export function applyRoomQuantityTypes(store: IfcDataStore, pathToId: ReadonlyMap<string, number> | undefined, declared: readonly DeclaredQuantity[]): void {
   const table = store.quantities, notes = new Map<string, Note>(), touched = new Set<number>();

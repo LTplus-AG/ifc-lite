@@ -103,7 +103,7 @@ function snapshotView(
       );
     }
 
-    quantities.takeRoom(sourceId, roomId, portable.structuredQuantities.get(sourceId) ?? {});
+    quantities.takeRoom(sourceId, roomId, portable.structuredQuantities.get(sourceId) ?? {}, portable.quantityNotes);
 
     const placement = portable.placements.get(sourceId);
     if (placement && !placementIntoSource(portable, view, editor, sourceId, placement, portable.baselines.get(sourceId), portable.points?.has(sourceId) === true, turnedAncestors)) {

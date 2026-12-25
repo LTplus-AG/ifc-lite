@@ -12,8 +12,9 @@
  */
 
 import { IfcParser, unwrapIfcZipWithResources, type IfcDataStore } from '@ifc-lite/parser';
-import type { BlobStore, LocalPlacement, ModelSlotRef, PropertyValue as CollabPropertyValue } from '@ifc-lite/collab';
+import type { BlobStore, DeclaredQuantity, LocalPlacement, ModelSlotRef, PropertyValue as CollabPropertyValue } from '@ifc-lite/collab';
 import { roomSlotPath } from './model-slot-ref';
+import { notesByEntity } from './room-quantity-types';
 import type { RoomSymbolicSource } from './room-symbolic-source';
 
 const CONTENT_HASH = /^[0-9a-f]{32}$/;
@@ -49,7 +50,7 @@ async function fetchSource(store: BlobStore, hash: string): Promise<Uint8Array> 
   });
 }
 
-export type ParsedRoomStepSource = Omit<RoomSymbolicSource, 'ownerIds' | 'current' | keyof RoomNow>;
+export type ParsedRoomStepSource = Omit<RoomSymbolicSource, 'ownerIds' | 'current' | 'quantityNotes' | keyof RoomNow>;
 
 type RoomNow = Pick<RoomSymbolicSource, 'placements' | 'baselines' | 'points' | 'structuredPsets' | 'structuredQuantities' | 'structuredAttributes'>;
 
@@ -106,6 +107,8 @@ export interface RoomEntityReads {
   baselineForPath?: (path: string) => LocalPlacement | null | undefined;
   pointForPath?: (path: string) => [number, number, number] | null | undefined;
   structuredForPath?: (path: string) => StructuredEntityState | null | undefined;
+  /** Every note on what a quantity measures. */
+  declaredQuantities?: () => readonly DeclaredQuantity[];
   /** False once the room has an entity the reconstruction lacks, or the other way round. */
   sameEntities?: () => boolean;
 }
@@ -115,7 +118,7 @@ export function bindRoomStepSource(
   parsed: ParsedRoomStepSource,
   slot: ModelSlotRef & { movesAlong?: 'model' },
   roomPathToId: ReadonlyMap<string, number>,
-  { placementForPath, baselineForPath, pointForPath, structuredForPath, sameEntities }: RoomEntityReads = {},
+  { placementForPath, baselineForPath, pointForPath, structuredForPath, declaredQuantities, sameEntities }: RoomEntityReads = {},
 ): RoomSymbolicSource {
   const ownerIds = new Map<number, number>(), paths = new Map<number, string>();
   for (const expressId of parsed.seededIds) {
@@ -145,7 +148,8 @@ export function bindRoomStepSource(
     return { placements, baselines, points, structuredPsets, structuredQuantities, structuredAttributes };
   };
   const source: RoomSymbolicSource = { ...parsed, ownerIds, movesAlongModel: slot.movesAlong === 'model', ...readRoom() };
-  source.current = () => sameEntities?.() === false ? null : { ...source, ...readRoom() };
+  source.current = () => sameEntities?.() === false ? null
+    : { ...source, ...readRoom(), quantityNotes: declaredQuantities && notesByEntity(declaredQuantities(), paths) };
   return source;
 }
 

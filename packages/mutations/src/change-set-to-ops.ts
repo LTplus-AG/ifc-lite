@@ -95,8 +95,9 @@ export function deriveEntityIdentity(input: {
  * stable entity identity. Mutations fold LWW per (entity, componentKey)
  * in change-set order, matching layer composition semantics. A set that was
  * deleted and then written again gives a `tombstone-component` followed by its
- * `set-component`, so apply the ops in the order given. Undone edits of sets,
- * members, attributes and the class are left out.
+ * `set-component`, so apply the ops in the order given. Undone edits are left
+ * out: the deletion of an element that was restored, and that of one added in
+ * the session, which the file never had.
  */
 export function changeSetToOps(
   changeSet: ChangeSet,
@@ -153,7 +154,7 @@ export function changeSetToOps(
   };
 
   const skipped: Mutation[] = [];
-  for (const mutation of recordsInEffect(changeSet.mutations.map(withoutElementMark))) {
+  for (const mutation of recordsInEffect(changeSet.mutations)) {
     // Session layouts belong to local history, never IFC collaboration ops.
     if (mutation.type === 'SESSION_EDIT') continue;
     const entity = identityOf(mutation.entityId);
@@ -181,13 +182,6 @@ export function changeSetToOps(
   }
 
   return { ops, identityMap, unresolved, skipped };
-}
-
-/** The mark on a deletion does not say that it was undone: that of an element added in the session always has it. */
-function withoutElementMark(mutation: Mutation): Mutation {
-  if (mutation.type !== 'DELETE_ENTITY' || !mutation.undone) return mutation;
-  const { undone: _, ...deletion } = mutation;
-  return deletion;
 }
 
 type Values = Record<string, PropertyValue | null>;

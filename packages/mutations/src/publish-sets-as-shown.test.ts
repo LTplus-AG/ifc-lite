@@ -81,6 +81,24 @@ describe.each(['property', 'quantity'] as const)('%s sets', kind => {
     expect(published(view, file)).toEqual({ C: 9, D: 7 });
   });
 
+  it('keeps a deleted member of the file deleted after a new set, when writing it again is undone', () => {
+    const file = { A: 0, B: 0 }, view = open(file);
+    for (const step of [set('B', 5), remove('B'), create({ C: 9 })]) step(view);
+    const write = set('B', 7)(view)!;
+    const agree = (members: Members) => {
+      const reopened = open(file);
+      reopened.importMutations(view.exportMutations());
+      expect(listed(view)).toEqual(members);
+      expect(listed(reopened)).toEqual(members);
+      expect(published(view, file)).toEqual(members);
+    };
+    agree({ A: 0, B: 7, C: 9 });
+    replay(view, write, 'undo');
+    agree({ A: 0, C: 9 });
+    replay(view, write, 'redo');
+    agree({ A: 0, B: 7, C: 9 });
+  });
+
   it('drops the edits from before a new set, where the session added or deleted the set', () => {
     const added = open(null), deleted = open({ A: 0 });
     for (const step of [set('D', 7), create({ C: 9 })]) step(added);
@@ -125,10 +143,65 @@ describe.each(['property', 'quantity'] as const)('%s sets', kind => {
   });
 });
 
-it('still publishes the deletion of an element that the session added, whose record carries the mark of an undone one', () => {
-  const view = new MutablePropertyView(null, 'm');
-  const { expressId } = view.createEntity('IfcWall', []);
-  view.deleteEntity(expressId);
-  expect(view.getMutations().at(-1)).toMatchObject({ type: 'DELETE_ENTITY', undone: true });
-  expect(opsOf(view.getMutations())).toEqual([{ op: 'tombstone-entity', entity: `element-${expressId}` }]);
+describe.each(['file', 'session'] as const)('an element of the %s', origin => {
+  type Move = 'edit' | 'delete' | 'undo' | 'redo';
+  /** A host with an undo stack: undoing a deletion restores the element, redoing it deletes it again. */
+  function run(moves: readonly Move[]) {
+    const view = new MutablePropertyView(null, 'm'), done: Array<{ undo(): void; redo(): void }> = [], undone: typeof done = [];
+    const id = origin === 'file' ? 1 : view.createEntity('IfcWall', []).expressId;
+    let name: string | undefined, edits = 0;
+    const act = (step: { undo(): void; redo(): void }) => { done.push(step); undone.length = 0; };
+    for (const move of moves) {
+      if (move === 'edit' && !view.isDeleted(id)) {
+        const before = name, after = `name ${++edits}`;
+        view.setAttribute(id, 'Name', after, before);
+        name = after;
+        act({
+          undo: () => { name = before; if (before === undefined) view.removeAttributeMutation(id, 'Name'); else view.setAttribute(id, 'Name', before, undefined, true); },
+          redo: () => { name = after; view.setAttribute(id, 'Name', after, undefined, true); },
+        });
+      } else if (move === 'delete' && !view.isDeleted(id)) {
+        const added = view.getNewEntity(id);
+        view.deleteEntity(id);
+        act({ undo: () => { if (added) view.restoreNewEntity(added); else view.restoreFromTombstone(id); }, redo: () => { view.deleteEntity(id); } });
+      } else if (move === 'undo' && done.length) { const step = done.pop()!; step.undo(); undone.push(step); }
+      else if (move === 'redo' && undone.length) { const step = undone.pop()!; step.redo(); done.push(step); }
+    }
+    const entity = `element-${id}`, inFile = origin === 'file';
+    const expected = view.isDeleted(id) ? (inFile ? [{ op: 'tombstone-entity', entity }] : []) : [
+      ...(inFile ? [] : [{ op: 'add-entity', entity, ifcType: undefined }]),
+      ...(name === undefined ? [] : [{ op: 'set-component', entity, componentKey: 'attr:core', values: { Name: name } }]),
+    ];
+    return { ops: opsOf(view.getMutations()), expected, deleted: view.isDeleted(id), name };
+  }
+
+  it.each<{ moves: Move[]; deleted: boolean; name?: string }>([
+    { moves: ['delete'], deleted: true },
+    { moves: ['delete', 'undo'], deleted: false },
+    { moves: ['delete', 'undo', 'redo'], deleted: true },
+    { moves: ['delete', 'undo', 'edit'], deleted: false, name: 'name 1' },
+    { moves: ['delete', 'undo', 'edit', 'undo'], deleted: false },
+    { moves: ['delete', 'undo', 'edit', 'undo', 'redo'], deleted: false, name: 'name 1' },
+    { moves: ['delete', 'undo', 'delete'], deleted: true },
+    { moves: ['delete', 'undo', 'delete', 'undo'], deleted: false },
+    { moves: ['delete', 'undo', 'delete', 'undo', 'redo'], deleted: true },
+    { moves: ['edit', 'delete', 'undo'], deleted: false, name: 'name 1' },
+    { moves: ['edit', 'delete', 'undo', 'edit', 'delete', 'undo'], deleted: false, name: 'name 2' },
+  ])('is published as the session has it after $moves', ({ moves, deleted, name }) => {
+    const result = run(moves);
+    expect(result.deleted).toBe(deleted);
+    if (!deleted) expect(result.name).toBe(name);
+    expect(result.ops).toEqual(result.expected);
+  });
+
+  it('is published as the session has it after every sequence of up to six steps', () => {
+    let sequences: Move[][] = [[]];
+    for (let length = 1; length <= 6; length++) {
+      sequences = sequences.flatMap(moves => (['edit', 'delete', 'undo', 'redo'] as const).map(move => [...moves, move]));
+      for (const moves of sequences) {
+        const { ops, expected } = run(moves);
+        expect(ops, moves.join(', ')).toEqual(expected);
+      }
+    }
+  });
 });

@@ -1023,13 +1023,19 @@ Lesson: streaming removes the retained mesh set, while the data model and the ge
 
 Lesson: Size a gated hold from the real chain, not from stage arithmetic: publishing metadata earlier moved the panel commit in front of the chunk decode, so the hold was ~480 ms instead of the estimated 150-300 ms and the old mark moved later. Input replay during a short hold costs more than it saves: every input path needs its own replay semantics, and three review rounds found 17 bugs before the user chose to ignore held input.
 
-## One store notification for multi-element viewer edits
+## One store update for an edit of many elements
 
-Even after copying the viewer state by remembered key order (#15273), multi-element edit loops (`commitModelChanges`, `IDSCorrectionDialog` direct apply, `MultiSelectionInspector` rename, `applyProjections`, `addToPropertySet`, and bSDD attribute adds) still called `setProperty`, `deleteProperty`, `setQuantity`, or `setAttribute` once per element. Each call ran every store subscriber and copied the model's entire `undoStacks` and active `changeSets` arrays (`recordHistory`), making a bulk edit quadratic in the number of edited elements.
+**Shipped: reviewed changes, IDS corrections, the rename of a selection and semantic projections update the viewer store once, not once per element.**
 
-The shared data-write primitives (`mutation-data-batch.ts`) now run directly against the model's `MutablePropertyView` and commit the whole run in one `recordMutationBatch` store update, keeping collaboration mirroring, rollback, and exact undo-step granularity (`batchId = null` preserves one undo step per element for IDS correction and bSDD attributes; a shared batch id keeps one undo step for reviewed changes, renames, projections, and multi-property adds). `tagMutationBatch` skips the trailing store write when every mutation already carries that batch id, and `withPlacementHistory` stamps `recordOperation` on every newly pushed mutation rather than only the stack top so interleaved workspace undo order stays exact.
+Each edit ran every store subscriber and copied the undo stack and the active change set, so the cost grew with the square of the number of edits. `editTogether` leaves checks and writes as they are and only holds the history entries until the action ends.
 
-**Open:** `commitModelChanges` still re-runs `previewModelChanges` (which resolves every GlobalId and checks STEP conformance per row) and `applyProjections` still runs `assertCurrentProjection` (calling `liveEntities()` per plan); those preflight loops are now the remaining share of those two actions. `bim.mutate.batchAsync` stays unbuffered across awaits so manual store writes interleaved during async workflows keep their exact commit order.
+Lessons:
+
+- A first version wrote to the models beside the store actions and committed at the end. An action that threw halfway left edits that no undo knew, and the room code existed twice. Holding one step, the history entry, needed a tenth of the code and none of that.
+- Enter the held edits in `finally`: what is written has to be undoable, also after an error.
+- In a shared room every edit still updates the store by itself, because it is sent as it is made.
+
+Open: `commitModelChanges` checks all rows again before it writes, and `applyProjections` looks up all elements once per projection. Those checks are now most of the time of both.
 
 ## One store notification for a primary load's reset (#10196, closed)
 

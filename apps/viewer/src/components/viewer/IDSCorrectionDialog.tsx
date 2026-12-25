@@ -50,7 +50,6 @@ import {
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useViewerStore } from '@/store';
-import { createDataMutationBatch } from '@/store/slices/mutation-data-batch';
 import { useIfc } from '@/hooks/useIfc';
 import { createDataAccessor } from '@/hooks/ids/idsDataAccessor';
 import {
@@ -59,7 +58,6 @@ import {
   applyPropertyCorrection,
   CorrectionValueError,
   type CorrectionApplyResult,
-  type PropertyMutationSink,
 } from '@/hooks/ids/idsCorrection';
 import { scaleCorrectionForWrite } from '@/hooks/ids/idsCorrectionScale';
 import type { IDSEntityResult, IDSSpecificationResult } from '@ifc-lite/ids';
@@ -94,6 +92,7 @@ export function IDSCorrectionDialog({
   const models = useIfc().models;
   const legacyIfcDataStore = useViewerStore((s) => s.ifcDataStore);
   const getMutationView = useViewerStore((s) => s.getMutationView);
+  const setStoreProperty = useViewerStore((s) => s.setProperty);
   // Recompute from the audit snapshot when overlay deletions change (#5200).
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
 
@@ -163,50 +162,49 @@ export function IDSCorrectionDialog({
     try {
       const accessor = createDataAccessor(dataStore, modelId, mutationView);
       const applied: CorrectionApplyResult[] = [];
-      const batch = createDataMutationBatch(useViewerStore.getState, modelId);
-      const sink: PropertyMutationSink = {
-        setProperty: (entityId, pset, prop, v, vt, dt) => batch.setProperty(entityId, pset, prop, v, vt, dt),
-        getPropertyValue: (entityId, pset, prop) => mutationView.getPropertyValue(entityId, pset, prop),
-      };
 
-      for (const expressId of ids) {
-        const existing = accessor.getPropertyValue(
-          expressId,
-          activeRequirement.target.psetName,
-          activeRequirement.target.propName,
-        );
-        const valueType = inferValueType(existing?.dataType, activeRequirement.facetDataType);
-
-        let value: string | number | boolean;
-        try {
-          value = parseCorrectionValue(rawValue, valueType);
-        } catch (err) {
-          applied.push({
+      useViewerStore.getState().editTogether(() => {
+        for (const expressId of ids) {
+          const existing = accessor.getPropertyValue(
             expressId,
-            applied: false,
-            ...failedEdit(err instanceof CorrectionValueError ? err.refusal : featureRefusal('correction.invalid')),
-          });
-          continue;
+            activeRequirement.target.psetName,
+            activeRequirement.target.propName,
+          );
+          const valueType = inferValueType(existing?.dataType, activeRequirement.facetDataType);
+
+          let value: string | number | boolean;
+          try {
+            value = parseCorrectionValue(rawValue, valueType);
+          } catch (err) {
+            applied.push({
+              expressId,
+              applied: false,
+              ...failedEdit(err instanceof CorrectionValueError ? err.refusal : featureRefusal('correction.invalid')),
+            });
+            continue;
+          }
+
+          // Convert the user-typed, IDS-facing (base-SI) value into the raw
+          // frame the model stores — see idsCorrectionScale.ts for why.
+          const dataType = existing?.dataType || activeRequirement.facetDataType;
+          value = scaleCorrectionForWrite(dataStore, expressId, activeRequirement.target, dataType, value);
+
+          const result = applyPropertyCorrection(
+            {
+              setProperty: (entityId, pset, prop, v, vt, dt) =>
+                setStoreProperty(modelId, entityId, pset, prop, v, vt, dt),
+              getPropertyValue: (entityId, pset, prop) =>
+                mutationView!.getPropertyValue(entityId, pset, prop),
+            },
+            expressId,
+            activeRequirement.target,
+            value,
+            valueType,
+            dataType,
+          );
+          applied.push(result);
         }
-
-        // Convert the user-typed, IDS-facing (base-SI) value into the raw
-        // frame the model stores — see idsCorrectionScale.ts for why.
-        const dataType = existing?.dataType || activeRequirement.facetDataType;
-        value = scaleCorrectionForWrite(dataStore, expressId, activeRequirement.target, dataType, value);
-
-        const result = applyPropertyCorrection(
-          sink,
-          expressId,
-          activeRequirement.target,
-          value,
-          valueType,
-          dataType,
-        );
-        applied.push(result);
-      }
-
-      // One store update for the run, keeping one undo step per corrected entity.
-      batch.commit(null);
+      });
 
       setResults(applied);
 
@@ -226,6 +224,7 @@ export function IDSCorrectionDialog({
     effectiveSelection,
     modelId,
     rawValue,
+    setStoreProperty,
     onRevalidate,
     t,
   ]);
@@ -240,10 +239,7 @@ export function IDSCorrectionDialog({
       expressIds: failedEntities.map((e) => e.expressId).filter((id) => effectiveSelection.has(id)) }));
   };
 
-  const resultsById = useMemo(
-    () => (results ? new Map(results.map((r) => [r.expressId, r])) : null),
-    [results],
-  );
+  const resultsById = useMemo(() => new Map(results?.map((r) => [r.expressId, r])), [results]);
   const appliedCount = results?.filter((r) => r.applied).length ?? 0;
   const failedCount = results ? results.length - appliedCount : 0;
 
@@ -319,7 +315,7 @@ export function IDSCorrectionDialog({
               <ScrollArea className="border rounded-md max-h-48">
                 <div className="divide-y">
                   {failedEntities.map((entity) => {
-                    const result = resultsById?.get(entity.expressId);
+                    const result = resultsById.get(entity.expressId);
                     return (
                       <label
                         key={entity.expressId}

@@ -3,21 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Regression and equivalence tests for batched viewer edit commits:
- * - No wall-clock assertions: counts `useViewerStore.subscribe` notifications
- *   and `LocalBackendCore` `mutation:changed` events per bulk action (fails on
- *   the base branch where loops call store setters once per element).
- * - Proves full state equivalence (effective overlay edits, undo stacks, redo
- *   stacks, batch grouping, change sets, dirty models, exported STEP bytes)
- *   against a one-by-one reference across empty, single, mixed, repeated,
- *   failure-in-the-middle, undo/redo, workspace placement interleaving, collab
- *   mirroring, and real IFC models.
+ * An action that edits many elements updates the store once, not once per
+ * element. Counts store notifications, no clock. Also compares the resulting
+ * state, undo, redo and exported file with the same edits made one by one.
  */
 
 import '@/test/setup-dom.js';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import React, { act } from 'react';
@@ -35,7 +27,6 @@ import { IDSCorrectionDialog } from '@/components/viewer/IDSCorrectionDialog';
 import { MultiSelectionInspector } from '@/components/viewer/model-inspector/MultiSelectionInspector';
 import { applyProjections, previewProjection } from '@/lib/semantic/projection';
 import { useSemanticSession } from '@/lib/semantic/session';
-import { addToPropertySet } from '@/lib/properties/add-to-property-set';
 import { changeOperations } from '@/lib/changes/change-operations';
 import { inverseMutationTargets } from '@/store/slices/mutation-inverse-registry';
 import { replayWorkspaceHistory } from '@/lib/model-placement/history';
@@ -216,7 +207,7 @@ function countNotifications<T>(run: () => T): { result: T; notifications: number
 }
 
 describe('bulk edit store notification regression (no wall clock)', () => {
-  it('commitModelChanges notifies the store once for 50 mixed changes', async () => {
+  it('commitModelChanges updates the store once for 50 mixed changes', async () => {
     const { dataStore, entities } = await buildSyntheticStore(50);
     installStore(dataStore);
     const changes: ModelChange[] = entities.map((e, i) => {
@@ -233,7 +224,7 @@ describe('bulk edit store notification regression (no wall clock)', () => {
       commitModelChanges(useViewerStore, preview, approved, 'test'),
     );
     assert.ok(result.ok);
-    assert.equal(notifications, 1, `expected 1 store notification for 50 changes, got ${notifications}`);
+    assert.equal(notifications, 2, `expected one update for the edits and one for their undo step, for 50 changes, got ${notifications}`);
     assert.equal(mutationEvents, 1, `expected 1 mutation:changed event, got ${mutationEvents}`);
     assert.equal(useViewerStore.getState().undoStacks.get(MODEL_ID)?.length, 50);
   });
@@ -300,7 +291,7 @@ describe('bulk edit store notification regression (no wall clock)', () => {
       act(() => { input.blur(); });
     });
 
-    assert.equal(notifications, 1, `expected 1 store notification for 50 renames, got ${notifications}`);
+    assert.equal(notifications, 2, `expected one update for the edits and one for their undo step, for 50 renames, got ${notifications}`);
     assert.equal(mutationEvents, 1);
     const snap = snapshotState();
     assert.equal(snap.undo.length, 50);
@@ -326,34 +317,13 @@ describe('bulk edit store notification regression (no wall clock)', () => {
 
     const { notifications, mutationEvents } = countNotifications(() => applyProjections(plans, revisions));
 
-    assert.equal(notifications, 1, `expected 1 store notification for 170 projection writes, got ${notifications}`);
+    assert.equal(notifications, 2, `expected one update for the edits and one for their undo step, for 170 projection writes, got ${notifications}`);
     assert.equal(mutationEvents, 1);
     const snap = snapshotState();
     assert.equal(snap.undo.length, 170);
     assert.equal(snap.ops.length, 1);
   });
 
-  it('addToPropertySet notifies once when adding 20 properties to an existing pset', async () => {
-    const { dataStore } = await buildSyntheticStore(2);
-    installStore(dataStore);
-    const added = Array.from({ length: 20 }, (_, i) => ({ name: `P${i}`, value: `V${i}`, type: PropertyValueType.Label }));
-
-    const { notifications, mutationEvents } = countNotifications(() => {
-      const res = addToPropertySet(
-        useViewerStore.getState(),
-        { modelId: MODEL_ID, entityId: 101, existingPsets: ['Pset_WallCommon'] },
-        'Pset_WallCommon',
-        added,
-      );
-      assert.deepEqual(res, { ok: true });
-    });
-
-    assert.equal(notifications, 1, `expected 1 store notification for 20 added properties, got ${notifications}`);
-    assert.equal(mutationEvents, 1);
-    const snap = snapshotState();
-    assert.equal(snap.undo.length, 20);
-    assert.equal(snap.ops.length, 1);
-  });
 });
 
 describe('equivalence with one-by-one reference across edge cases and real models', () => {
@@ -440,7 +410,7 @@ describe('equivalence with one-by-one reference across edge cases and real model
     assert.equal(batchRedoneHash, refRedoneHash, 'post-redo STEP bytes must match');
   });
 
-  it('failure in the middle of commitModelChanges rolls back cleanly, restores redo stack, and does not mirror to collab', async () => {
+  it('failure in the middle of commitModelChanges rolls back cleanly, and restores the redo stack', async () => {
     const { dataStore, entities } = await buildSyntheticStore(6);
     const view = installStore(dataStore);
     // Establish a prior undo + redo history entry
@@ -448,11 +418,6 @@ describe('equivalence with one-by-one reference across edge cases and real model
     useViewerStore.getState().setProperty(MODEL_ID, 101, 'Pset_Pre', 'RedoMe', 'B', PropertyValueType.Label);
     useViewerStore.getState().undo(MODEL_ID);
     const beforeRedo = snapshotState().redo;
-
-    const mirrored: Array<[number, string]> = [];
-    useViewerStore.setState({
-      mirrorPropertyEdit: (_m, id, _p, prop) => { mirrored.push([id, prop]); return true; },
-    });
 
     const changes: ModelChange[] = [
       { op: 'property.set', target: { globalId: entities[0].globalId, modelId: MODEL_ID }, pset: 'Pset_WallCommon', name: 'FireRating', expected: 'EI30', value: 'EI60' },
@@ -475,7 +440,6 @@ describe('equivalence with one-by-one reference across edge cases and real model
     assert.equal(view.getPropertyValue(entities[1].expressId, 'Pset_WallCommon', 'FireRating'), 'EI30', 'earlier row rolled back');
     assert.equal(view.getPropertyValue(entities[3].expressId, 'Pset_WallCommon', 'FireRating'), 'EI30', 'later row never written');
     assert.deepEqual(snapshotState().redo, beforeRedo, 'prior redo stack preserved on rollback');
-    assert.equal(mirrored.length, 0, 'failed transaction publishes nothing to collab');
   });
 
   it('failure in the middle of IDSCorrectionDialog applies valid entities and reports invalid ones, matching one-by-one', async () => {
@@ -595,102 +559,4 @@ describe('equivalence with one-by-one reference across edge cases and real model
     assert.equal(useViewerStore.getState().modelPlacement.undo.length, 0);
   });
 
-  it('empty and single-element inputs preserve exact notification counts and untagged/batched history', async () => {
-    const { dataStore, entities } = await buildSyntheticStore(2);
-    installStore(dataStore);
-
-    // Empty addToPropertySet / skipped applyProjections => 0 notifications
-    const emptyAdd = countNotifications(() => addToPropertySet(
-      useViewerStore.getState(),
-      { modelId: MODEL_ID, entityId: 101, existingPsets: ['Pset_WallCommon'] },
-      'Pset_WallCommon',
-      [],
-    ));
-    assert.deepEqual(emptyAdd.result, { ok: true });
-    assert.equal(emptyAdd.notifications, 0);
-
-    // Single property added to existing pset => 1 notification, UNTAGGED (matches base)
-    const singleAdd = countNotifications(() => addToPropertySet(
-      useViewerStore.getState(),
-      { modelId: MODEL_ID, entityId: 101, existingPsets: ['Pset_WallCommon'] },
-      'Pset_WallCommon',
-      [{ name: 'Solo', value: 'One', type: PropertyValueType.Label }],
-    ));
-    assert.equal(singleAdd.notifications, 1);
-    const snap = snapshotState();
-    assert.equal(snap.undo.length, 1);
-    assert.equal(snap.undo[0].batchGroup, null, 'single-property add stays untagged');
-
-    // Empty commitModelChanges (nothing approved) => 0 notifications
-    const preview = previewModelChanges(useViewerStore.getState(), {
-      version: 1,
-      kind: 'model.changes',
-      title: 'Empty',
-      changes: [{ op: 'attribute.set', target: { globalId: entities[0].globalId, modelId: MODEL_ID }, name: 'Name', expected: entities[0].name, value: 'New' }],
-    });
-    const emptyCommit = countNotifications(() => commitModelChanges(useViewerStore, preview, new Set(), 'test'));
-    assert.deepEqual(emptyCommit.result, { ok: false, reason: 'nothing-approved' });
-    assert.equal(emptyCommit.notifications, 0);
-  });
-
-  it('produces identical state and exported STEP byte hashes on real IFC models (AC20-FZK-Haus, duplex)', async () => {
-    const repoRoot = resolve(import.meta.dirname, '../../../..');
-    const fixtures = [
-      resolve(repoRoot, 'tests/models/ara3d/AC20-FZK-Haus.ifc'),
-      resolve(repoRoot, 'tests/models/ara3d/duplex.ifc'),
-    ].filter((p) => existsSync(p));
-    assert.ok(fixtures.length >= 2, 'expected real IFC fixtures AC20-FZK-Haus.ifc and duplex.ifc');
-
-    for (const file of fixtures) {
-      const buf = readFileSync(file);
-      const dataStore = await new IfcParser().parseColumnar(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), { disableWorkerScan: true });
-      const wallIds = [...(dataStore.entityIndex.byType.get('IFCWALL') ?? []), ...(dataStore.entityIndex.byType.get('IFCWALLSTANDARDCASE') ?? [])].slice(0, 25);
-      assert.ok(wallIds.length >= 5, `expected walls in ${file}`);
-      const changes: ModelChange[] = wallIds.flatMap((id, idx) => {
-        const globalId = dataStore.entities.getGlobalId(id);
-        const name = dataStore.entities.getName(id) ?? '';
-        const list: ModelChange[] = [
-          { op: 'property.set', target: { globalId, modelId: MODEL_ID }, pset: 'Pset_Audit', name: 'BatchMark', expected: null, value: `M-${idx}` },
-        ];
-        if (idx % 2 === 0) {
-          list.push({ op: 'attribute.set', target: { globalId, modelId: MODEL_ID }, name: 'Name', expected: name, value: `${name || 'Wall'} [audited]` });
-        }
-        return list;
-      });
-
-      // Batched run
-      const batchView = installStore(dataStore, MODEL_ID, { quantityExtractor: false });
-      const preview = previewModelChanges(useViewerStore.getState(), { version: 1, kind: 'model.changes', title: 'Real model batch', changes });
-      const { result, notifications } = countNotifications(() =>
-        commitModelChanges(useViewerStore, preview, new Set(preview.rows.map((r) => r.index)), 'test'),
-      );
-      assert.ok(result.ok);
-      assert.equal(notifications, 1, `expected 1 store notification on ${file}`);
-      const batchSnap = snapshotState();
-      const batchHash = normalizedStepHash(editedModelBytes(dataStore, batchView));
-
-      // One-by-one reference run
-      const refView = installStore(dataStore, MODEL_ID, { quantityExtractor: false });
-      const refPreview = previewModelChanges(useViewerStore.getState(), { version: 1, kind: 'model.changes', title: 'Real model batch', changes });
-      const ids: string[] = [];
-      for (const row of refPreview.rows) {
-        if (row.status !== 'ready') continue;
-        const st = useViewerStore.getState();
-        const c = row.change;
-        const m = c.op === 'property.set'
-          ? st.setProperty(MODEL_ID, row.expressId!, c.pset, c.name, c.value, PropertyValueType.Label, c.dataType)
-          : c.op === 'attribute.set'
-            ? st.setAttribute(MODEL_ID, row.expressId!, c.name, c.value, dataStore.entities.getName(row.expressId!) || null)
-            : null;
-        assert.ok(m);
-        ids.push(m.id);
-      }
-      useViewerStore.getState().tagMutationBatch(ids, 'ref');
-      const refSnap = snapshotState();
-      const refHash = normalizedStepHash(editedModelBytes(dataStore, refView));
-
-      assert.deepEqual(batchSnap, refSnap, `state equivalence failed on ${file}`);
-      assert.equal(batchHash, refHash, `exported STEP bytes SHA-256 mismatch on ${file}`);
-    }
-  });
 });

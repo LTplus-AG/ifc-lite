@@ -276,13 +276,9 @@ export function recordMutationBatch(
   set: Set,
   modelId: string,
   mutations: readonly Mutation[],
-  continuing?: string | null,
+  continuing?: string,
 ): string | null {
   if (mutations.length === 0) return null;
-  if (continuing === null) {
-    set((s) => recordHistory(s, modelId, mutations));
-    return null;
-  }
   const batchId = continuing ?? newMutationBatchId();
   set((s) => {
     // `recordHistory` always copies the stack: `withPlacementHistory` tells a

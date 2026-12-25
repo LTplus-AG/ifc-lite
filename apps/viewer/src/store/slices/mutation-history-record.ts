@@ -53,6 +53,14 @@ export function recordHistory(s: HistoryState, modelId: string, mutations: reado
   };
 }
 
+/** {@link recordHistory} for the edits of one action, by model, in one patch. */
+export function recordHistories(s: HistoryState, edits: ReadonlyMap<string, readonly Mutation[]>): Partial<HistoryPatch> {
+  const { undoStacks, redoStacks, dirtyModels, mutationVersion, changeSets, activeChangeSetId } = s;
+  let next: HistoryState = { undoStacks, redoStacks, dirtyModels, mutationVersion, changeSets, activeChangeSetId };
+  for (const [modelId, mutations] of edits) next = { ...next, ...recordHistory(next, modelId, mutations) };
+  return next;
+}
+
 /** File `mutations` in `targetId` if that set exists, else in the active set (started if there is none). */
 function fileInChangeSet(s: ChangeSetState, mutations: readonly Mutation[], targetId?: string): ChangeSetPatch {
   if (mutations.length === 0) return {};

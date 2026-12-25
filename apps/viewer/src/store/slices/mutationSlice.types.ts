@@ -225,16 +225,22 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
     updates: Array<{ entityId: number; index: number; value: IfcAttributeValue }>,
     batchId?: string,
   ) => string | null;
+  /**
+   * Run `action`, which edits many elements, with one store update instead of
+   * one per edit. It has to be synchronous and edit through `setProperty`,
+   * `deleteProperty`, `setQuantity` and `setAttribute` only: other actions
+   * enter history at once, ahead of the edits waiting here. Undo steps stay
+   * as they are; `tagMutationBatch` joins them.
+   */
+  editTogether: <T>(action: () => T) => T;
   /** Tag already-recorded mutations as one undo batch (SDK `bim.mutate.batch`). */
   tagMutationBatch: (mutationIds: readonly string[], batchId: string) => void;
   /**
    * Record mutations a bulk writer already applied to the model's view
-   * (Bulk editor, CSV import) in ONE store update: redo cleared, model marked
-   * dirty, change sets updated. Passing `batchId = null` keeps each mutation
-   * as its own undo step (no batch tags); omitting or passing a string tags
-   * the lot as one undo step and returns the batch id (null if empty).
+   * (Bulk editor, CSV import) as ONE undo step: one batch id, redo cleared,
+   * model marked dirty, one store update. Returns the batch id (null if empty); pass it back for a later chunk.
    */
-  recordMutationBatch: (modelId: string, mutations: readonly Mutation[], batchId?: string | null) => string | null;
+  recordMutationBatch: (modelId: string, mutations: readonly Mutation[], batchId?: string) => string | null;
   /**
    * Tombstone an entity (existing source entity) or forget it (overlay-only).
    * Returns true if the entity was known to the store or overlay.

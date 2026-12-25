@@ -17,7 +17,6 @@ import { BookOpen, Check, ExternalLink, ArrowRight } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { addToPropertySet, type InheritedSets } from '@/lib/properties/add-to-property-set';
 import { useViewerStore } from '@/store';
-import { createDataMutationBatch } from '@/store/slices/mutation-data-batch';
 import { canMutateData, dataMutationPermission, mutationDenialKey } from '@/store/mutation-permission';
 import { toast } from '@/components/ui/toast';
 import { QuantityType } from '@ifc-lite/data';
@@ -258,10 +257,10 @@ export function BsddCard({
       if (toAdd.length === 0) return;
 
       if (isAttrGroup) {
-        // Route entity-level attributes in one store update, keeping one undo step per attribute.
-        const batch = createDataMutationBatch(useViewerStore.getState, normalizedModelId);
-        for (const p of toAdd) batch.setAttribute(entityId, p.name, '');
-        batch.commit(null);
+        // Route entity-level attributes
+        for (const p of toAdd) {
+          storeSetAttribute(normalizedModelId, entityId, p.name, '');
+        }
       } else {
         const added = addToPropertySet(useViewerStore.getState(), { modelId: normalizedModelId, entityId, existingPsets, inheritedFrom }, psetName,
           toAdd.map((p) => ({ name: p.name, value: defaultValue(p.dataType), type: toPropertyValueType(p.dataType) })));
@@ -283,7 +282,7 @@ export function BsddCard({
       }
       toast.success(t(isEditableProps ? 'properties.bsdd.addedManyWithFollowUp' : 'properties.bsdd.addedMany', { ...localeCount(locale, toAdd.length), pset: psetName }));
     },
-    [modelId, entityId, existingPsets, inheritedFrom, existingProps, existingAttributes, addedKeys, bumpMutationVersion, setPendingPropertyFocus, locale, t],
+    [modelId, entityId, existingPsets, inheritedFrom, existingProps, existingAttributes, addedKeys, storeSetAttribute, bumpMutationVersion, setPendingPropertyFocus, locale, t],
   );
 
   // The deliberate "take me to what I just added" action behind the card's

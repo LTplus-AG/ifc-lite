@@ -20,8 +20,7 @@ import type { ModelingCommand } from '@/lib/commands/modeling/types';
 import { changeOperations } from '@/lib/changes/change-operations';
 import { revertChangeOperation, type RevertRefusal } from '@/lib/changes/revert-change-operation';
 import { inverseMutationTargets } from '@/store/slices/mutation-inverse-registry';
-import { createDataMutationBatch, type DataMutationBatch } from '@/store/slices/mutation-data-batch';
-import { modelEditTarget, type ModelEditTarget } from '@/store/slices/mutation-modelling-records';
+import { modelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { attributeUndoPrior } from './model-change-values';
 import type { ChangeScalar, ModelChange } from '@ifc-lite/ai/artifacts';
 import type { StructuralOpName } from './structural-graph-proposal';
@@ -85,26 +84,28 @@ function propertyType(value: Exclude<ChangeScalar, null>): PropertyValueType {
   return PropertyValueType.Label;
 }
 
-/** Write one change into the model's data-mutation batch; throws so the transaction rolls back. */
-function write(batch: DataMutationBatch, target: ModelEditTarget, expressId: number, change: ModelChange): void {
+/** Write one change through the store's gated actions; throws so the transaction rolls back. */
+function write(state: ViewerState, modelId: string, expressId: number, change: ModelChange): void {
+  const target = modelEditTarget(state, modelId);
+  if (!target) throw new Error(`Model ${modelId} is not loaded`);
   let written: unknown;
   switch (change.op) {
     case 'property.set':
-      written = batch.setProperty(expressId, change.pset, change.name, change.value, propertyType(change.value), change.dataType);
+      written = state.setProperty(modelId, expressId, change.pset, change.name, change.value, propertyType(change.value), change.dataType);
       break;
     case 'property.delete':
-      written = batch.deleteProperty(expressId, change.pset, change.name);
+      written = state.deleteProperty(modelId, expressId, change.pset, change.name);
       break;
     case 'quantity.set': {
       const quantity = target.view.getQuantitiesForEntity(expressId).find((set) => set.name === change.qset)
         ?.quantities.find((candidate) => candidate.name === change.name);
       if (!quantity) throw new Error(`${change.qset}.${change.name} no longer exists`);
-      written = batch.setQuantity(expressId, change.qset, change.name, change.value, quantity.type, quantity.unit);
+      written = state.setQuantity(modelId, expressId, change.qset, change.name, change.value, quantity.type, quantity.unit);
       break;
     }
     case 'attribute.set':
       // A session edit is restored exactly; an unset source attribute is recorded as unset, so undo restores `$`, not ''.
-      written = batch.setAttribute(expressId, change.name, change.value, attributeUndoPrior(target, expressId, change.name));
+      written = state.setAttribute(modelId, expressId, change.name, change.value, attributeUndoPrior(target, expressId, change.name));
       break;
   }
   if (!written) throw new Error(`The model refused ${changeField(change)} on ${change.target.globalId}`);
@@ -123,8 +124,8 @@ export function commitModelChanges(
   if (chosen.length === 0) return { ok: false, reason: 'nothing-approved' };
   const byModel = new Map<string, PreviewRow[]>();
   for (const row of chosen) {
-    const group = byModel.get(row.modelId!);
-    if (group) group.push(row);
+    const rows = byModel.get(row.modelId!);
+    if (rows) rows.push(row);
     else byModel.set(row.modelId!, [row]);
   }
 
@@ -134,17 +135,9 @@ export function commitModelChanges(
       id: 'assistant.modelChanges', labelKey: 'modelChanges.commandLabel', hud: {}, snap: 'modeling',
       init: () => null, pointerMove: (g) => g, pointerDown: (g) => g,
       commit: (_g, tx) => {
-        const target = modelEditTarget(tx.store, modelId);
-        if (!target) throw new Error(`Model ${modelId} is not loaded`);
-        const batch = createDataMutationBatch(() => tx.store, modelId);
-        try {
-          for (const row of rows) write(batch, target, row.expressId!, row.change);
-          batch.commit(tx.batchId);
-        } catch (error) {
-          // Record any earlier writes without publishing to collab so `runTransaction` rolls them back cleanly.
-          batch.commit(tx.batchId, { mirror: false });
-          throw error;
-        }
+        tx.store.editTogether(() => {
+          for (const row of rows) write(tx.store, modelId, row.expressId!, row.change);
+        });
         return { created: [], deleted: [], remesh: [] };
       },
     };
@@ -163,8 +156,8 @@ export function commitModelChanges(
     field: changeField(row.change), before: row.current ?? null,
     after: row.change.op === 'property.delete' ? null : row.change.value,
   }));
-  const chosenSet = new Set(chosen);
-  const skipped = fresh.rows.filter((row) => !chosenSet.has(row))
+  const written = new Set(chosen);
+  const skipped = fresh.rows.filter((row) => !written.has(row))
     .map((row) => ({ index: row.index, status: row.status === 'ready' ? 'not-approved' as const : row.status }));
   return { ok: true, receipt: { version: 1, id: crypto.randomUUID(), title: preview.batch.title, digest: preview.digest,
     createdAt: new Date().toISOString(), origin, batches, applied, skipped, status: 'applied' } };

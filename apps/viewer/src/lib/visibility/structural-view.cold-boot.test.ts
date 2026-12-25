@@ -242,7 +242,7 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
     };
     const models = new Map([['m', model]]);
     const baseOffsets = levelTargetOf('m', models, 5, undefined, undefined)!.entry!.offsets;
-    assert.equal(baseOffsets.get(FIXTURE_WALL_A), 0, 'unmoved Wall A stays on Storey 1 (lift 0)');
+    assert.equal(baseOffsets.get(FIXTURE_WALL_A), undefined, 'unmoved Wall A stays on Storey 1 (zero-lift omitted from offsets)');
     assert.equal(baseOffsets.get(FIXTURE_WALL_B), 5, 'Wall B lifts on Storey 2 (lift 5)');
     const movedOffsets = levelTargetOf('m', models, 5, view, undefined)!.entry!.offsets;
     assert.equal(movedOffsets.get(FIXTURE_WALL_A), 5, 'moved Wall A adopts Storey 2 Exploded lift (5)');

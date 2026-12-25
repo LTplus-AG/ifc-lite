@@ -578,16 +578,20 @@ describe('elements of the file that move to another storey in a shared room (#14
     ]).expressId);
     await everyone('000', 'nesting around B keeps B in its storey');
 
-    assert.equal(state().undo(room.modelId), true);
+    assert.equal(state().canUndo(room.modelId), true);
+    state().undo(room.modelId);
     await everyone('000', 'undoing nesting keeps B in its storey');
-    assert.equal(state().redo(room.modelId), true);
+    assert.equal(state().canRedo(room.modelId), true);
+    state().redo(room.modelId);
     await everyone('000', 'redoing nesting keeps B in its storey');
 
     assert.equal(script.removeEntity(agg), true);
     await everyone('000', 'removing assembly keeps A in its storey');
-    assert.equal(state().undo(room.modelId), true);
+    assert.equal(state().canUndo(room.modelId), true);
+    state().undo(room.modelId);
     await everyone('000', 'undoing assembly removal keeps A in its storey');
-    assert.equal(state().redo(room.modelId), true);
+    assert.equal(state().canRedo(room.modelId), true);
+    state().redo(room.modelId);
     await everyone('000', 'redoing assembly removal keeps A in its storey');
 
     assert.equal(script.removeEntity({ modelId: room.modelId, expressId: nestId }), true);
@@ -675,27 +679,34 @@ describe('elements of the file that move to another storey in a shared room (#14
       await everyone('100', `${kind}: reparented to Level 1`);
       recordModellingCommit(useViewerStore, room.modelId, (editor) => editor.setPositionalAttribute(relId, 4, `#${level0Id}`));
       await everyone('000', `${kind}: reparented back to Level 0`);
-      assert.equal(state().undo(room.modelId), true);
+      assert.equal(state().canUndo(room.modelId), true);
+      state().undo(room.modelId);
       await everyone('100', `${kind}: undo reparent`);
-      assert.equal(state().redo(room.modelId), true);
+      assert.equal(state().canRedo(room.modelId), true);
+      state().redo(room.modelId);
       await everyone('000', `${kind}: redo reparent`);
 
       // Drop A from RelatedObjects (slot 5), with undo/redo.
       recordModellingCommit(useViewerStore, room.modelId, (editor) => editor.setPositionalAttribute(relId, 5, []));
       await everyone('-00', `${kind}: dropped A`);
-      assert.equal(state().undo(room.modelId), true);
+      assert.equal(state().canUndo(room.modelId), true);
+      state().undo(room.modelId);
       await everyone('000', `${kind}: undo drop`);
-      assert.equal(state().redo(room.modelId), true);
+      assert.equal(state().canRedo(room.modelId), true);
+      state().redo(room.modelId);
       await everyone('-00', `${kind}: redo drop`);
-      assert.equal(state().undo(room.modelId), true);
+      assert.equal(state().canUndo(room.modelId), true);
+      state().undo(room.modelId);
       await everyone('000', `${kind}: restored before delete`);
 
       // Delete the hydrated base relation, with undo/redo.
       assert.equal(script.removeEntity({ modelId: room.modelId, expressId: relId }), true);
       await everyone('-00', `${kind}: deleted`);
-      assert.equal(state().undo(room.modelId), true);
+      assert.equal(state().canUndo(room.modelId), true);
+      state().undo(room.modelId);
       await everyone('000', `${kind}: undo delete`);
-      assert.equal(state().redo(room.modelId), true);
+      assert.equal(state().canRedo(room.modelId), true);
+      state().redo(room.modelId);
       await everyone('-00', `${kind}: redo delete`);
     });
   }
@@ -726,6 +737,8 @@ describe('elements of the file that move to another storey in a shared room (#14
     const tree = liveCollabAttempt()?.apis?.tree;
     assert.ok(tree, 'room tree API is available');
     const view = state().mutationViews.get(room.modelId)!;
+    const rel = view.getNewEntities().find((entity) => entity.type.toUpperCase() === 'IFCRELCONTAINEDINSPATIALSTRUCTURE');
+    assert.ok(rel, 'move created a containment relation');
     const { setChild } = tree, restoreNewEntity = view.restoreNewEntity.bind(view);
     let edgeFails = 0, restoreFails = 0;
     tree.setChild = (...args) => {
@@ -733,7 +746,7 @@ describe('elements of the file that move to another storey in a shared room (#14
       return setChild(...args);
     };
     view.restoreNewEntity = (entity) => {
-      if (restoreFails === 0) { restoreFails += 1; throw new Error('cannot restore new relation'); }
+      if (entity.expressId === rel.expressId && restoreFails === 0) { restoreFails += 1; throw new Error('cannot restore new relation'); }
       return restoreNewEntity(entity);
     };
     try {
@@ -744,7 +757,7 @@ describe('elements of the file that move to another storey in a shared room (#14
     }
     assert.equal(edgeFails, 1);
     assert.equal(restoreFails, 1);
-    assert.equal(view.getNewEntities().length, 0, 'the new relation stayed deleted in the view');
+    assert.equal(view.getNewEntity(rel.expressId), null, 'the new relation stayed deleted in the view');
     await everyone('-00', 'room reconciles with the unplaced A left in the view');
   });
 

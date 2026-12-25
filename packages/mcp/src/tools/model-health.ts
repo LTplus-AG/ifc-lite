@@ -2,11 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPackageVersion } from '@ifc-lite/data/node';
 import { filterWorstHosts, readGeometryDiagnostics } from '@ifc-lite/export';
 import { computeModelStats, foldedEntityCount, overlayFromView } from '@ifc-lite/sdk/headless';
-import { loadDeliveryRecipe, runDeliveryRecipe } from '@ifc-lite/sdk/headless/delivery';
+import { loadDeliveryRecipe, loadModelForDelivery, runDeliveryRecipe } from '@ifc-lite/sdk/headless/delivery';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { withSafeReads } from '../safe-read.js';
 import { withIfcBytes } from './export-source.js';
@@ -113,9 +114,10 @@ const delivery: Tool = {
   outputSchema: { type: 'object', properties: { report: { type: 'object' } } },
   handler: withSafeReads(async (input: Record<string, unknown>, ctx: ToolContext, read) => {
     const recipePath = await read.path(input.recipe_path);
+    const readText = async (path: string) => (await read.bytes(path)).toString('utf-8');
     let recipe;
     try {
-      recipe = await loadDeliveryRecipe(recipePath);
+      recipe = await loadDeliveryRecipe(recipePath, readText);
     } catch (error) {
       throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: error instanceof Error ? error.message : String(error) });
     }
@@ -128,7 +130,8 @@ const delivery: Tool = {
       }
     }
     const version = readPackageVersion(fileURLToPath(new URL('../../package.json', import.meta.url)));
-    const report = await runDeliveryRecipe(recipe, version);
+    const load = (path: string) => loadModelForDelivery(path, async (file) => ({ bytes: await read.bytes(file), name: basename(file) }));
+    const report = await runDeliveryRecipe(recipe, version, load, readText);
     return okResult(`Delivery verdict: ${report.verdict} across ${report.models.length} model(s).`, { report });
   }),
 };

@@ -7,7 +7,8 @@
  * returns then depends on the token at the end, for every file it has read.
  */
 
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { renameSync } from 'node:fs';
+import { link, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,10 +29,15 @@ const hooks = vi.hoisted(() => ({
 }));
 vi.mock('node:fs/promises', async (original) => {
   const actual = await original<typeof import('node:fs/promises')>();
-  return { ...actual, readFile: async (...args: Parameters<typeof actual.readFile>) => {
-    const content = await actual.readFile(...args);
-    hooks.read?.(String(args[0]));
-    return content;
+  return { ...actual, open: async (...args: Parameters<typeof actual.open>) => {
+    const handle = await actual.open(...args);
+    const readFile = handle.readFile.bind(handle);
+    handle.readFile = (async () => {
+      const content = await readFile();
+      hooks.read?.(String(args[0]));
+      return content;
+    }) as typeof handle.readFile;
+    return handle;
   } };
 });
 vi.mock('@ifc-lite/sdk/headless/delivery', async (original) =>
@@ -79,13 +85,15 @@ let scratch: string;
 let at: (...parts: string[]) => string;
 let registry: InstanceType<typeof InMemoryModelRegistry>;
 let modelIds: string[] | undefined;
+/** Runs each time a tool asks for the token. */
+let asked: (() => void) | undefined;
 /** From here on the token may read only the model `bridge`. */
 const narrow = () => { modelIds = ['bridge']; };
 
 beforeEach(async () => {
   scratch = await realpath(await mkdtemp(join(tmpdir(), 'mcp-read-scope-')));
   at = (...parts) => join(scratch, ...parts);
-  modelIds = undefined;
+  modelIds = asked = undefined;
   registry = new InMemoryModelRegistry();
   await mkdir(at('temp'));
   for (const id of ['tower', 'bridge']) {
@@ -105,10 +113,10 @@ afterEach(async () => {
   await rm(scratch, { recursive: true, force: true });
 });
 
-async function call(name: string, input: Record<string, unknown>, allowedPaths?: string[]) {
+async function call(name: string, input: Record<string, unknown>, allowedPaths?: string[], startedWith = modelIds) {
   const scope = () => ({ ...fullScope(), modelIds });
   return buildDefaultToolRegistry().get(name)!.handler(input, {
-    registry, scope: scope(), currentScope: scope, progress: NOOP_PROGRESS, log: SILENT_LOGGER,
+    registry, scope: { ...scope(), modelIds: startedWith }, currentScope: () => { asked?.(); return scope(); }, progress: NOOP_PROGRESS, log: SILENT_LOGGER,
     signal: new AbortController().signal, config: { ...DEFAULT_CONFIG, allowedPaths },
   });
 }
@@ -185,5 +193,87 @@ describe('model_delivery, when the token changes while it works', () => {
     hooks.worked = narrow;
     expect(await call('model_delivery', await recipe('bridge', ['bridge.ifc']))).toMatchObject({ structuredContent: { report: { verdict: expect.any(String) } } });
     expect(modelIds).toEqual(['bridge']);
+  });
+});
+
+describe('a file that is replaced while a tool works', () => {
+  /** A second name of the file of `tower`, in the folder of `bridge`, that has another file by the time the token changes. */
+  const alias = async () => {
+    await link(at('tower', 'tower.ifc'), at('bridge', 'alias'));
+    await writeFile(at('bridge', 'other'), MODEL);
+    return at('bridge', 'alias');
+  };
+  const refused = (path: string) => ({ code: 'PERMISSION_DENIED', message: `Access to '${path}' is not permitted for this token.` });
+
+  it.each([
+    ['models', { structural: true }], ['ids', { models: ['bridge.ifc'] }], ['rules', { models: ['bridge.ifc'] }],
+  ])('model_delivery returns nothing of the one it has read from its %s', async (list, more) => {
+    const path = await alias();
+    await writeFile(at('bridge', 'recipe.json'), JSON.stringify({ ...more, [list]: ['alias'] }));
+    hooks.worked = () => { renameSync(at('bridge', 'other'), path); narrow(); };
+    await expect(call('model_delivery', { recipe_path: at('bridge', 'recipe.json') }, [scratch])).rejects.toMatchObject(refused(path));
+  });
+
+  it.each([['ids_read', 'ids_path'], ['check_rules', 'rules_path'], ['run_flow', 'flow_path'], ['model_delivery', 'recipe_path']])(
+    '%s does not quote it in an error', async (tool, argument) => {
+      const path = await alias();
+      hooks.read = () => { renameSync(at('bridge', 'other'), path); narrow(); };
+      await expect(call(tool, { [argument]: path }, [scratch])).rejects.toMatchObject(refused(path));
+    });
+
+  it('is allowed when the one that was read is', async () => {
+    await writeFile(at('bridge', 'own.ids'), IDS);
+    hooks.worked = () => { renameSync(at('bridge', 'a.ids'), at('bridge', 'own.ids')); narrow(); };
+    expect((await call('ids_audit', { ids_path: at('bridge', 'own.ids') }, [scratch])).isError).toBeFalsy();
+  });
+});
+
+describe.each([
+  ['ids_validate', 'ids_path', 'a.ids', IDS], ['check_rules', 'rules_path', 'rules.json', RULES],
+])('%s, when the token changes at any point after its work', (tool, argument, name, content) => {
+  /** Runs `change` with the number of times the token was asked for since the work was done. */
+  const run = async (title: string, change: (count: number) => void) => {
+    let count = 0;
+    hooks.worked = () => { asked = () => change(++count); };
+    await writeFile(at('tower', name), content.replace(TITLE, title));
+    // Both check the model `bridge` only: `check_rules` by the token the call started with.
+    const input = { [argument]: at('tower', name), ...(tool === 'ids_validate' && { model_id: 'bridge' }) };
+    const returned = await call(tool, input, undefined, ['bridge']).then(() => true, () => false);
+    asked = hooks.worked = undefined;
+    return { returned, count };
+  };
+  const reviewed = async (title: string) => {
+    modelIds = ['bridge'];
+    return JSON.stringify(await call('review_findings', { model_ids: ['bridge'] })).includes(title);
+  };
+
+  it('keeps a report for review_findings only when it returns it', async () => {
+    let point = 0;
+    let last: Awaited<ReturnType<typeof run>>;
+    do {
+      const title = `${TITLE} ${++point}.`;
+      modelIds = ['bridge', 'tower'];
+      last = await run(title, (count) => { if (count === point) narrow(); });
+      expect({ point, returned: last.returned }).toEqual({ point, returned: last.count < point });
+      expect({ point, kept: await reviewed(title) }).toEqual({ point, kept: last.returned });
+    } while (!last.returned);
+    expect(point).toBeGreaterThan(2);
+  });
+
+  it('returns nothing when the file was allowed only for a part of the last check', async () => {
+    let windows = 0;
+    for (const wide of [['tower'], undefined]) {
+      for (let from = 1; from <= 12; from++) {
+        for (let to = from + 1; to <= 13; to++) {
+          const title = `${TITLE} ${from} to ${to}.`;
+          modelIds = undefined;
+          const { returned, count } = await run(title, (now) => { modelIds = now >= from && now < to ? wide : ['bridge']; });
+          if (count < to) continue; // Still allowed at the end.
+          windows++;
+          expect({ wide, from, to, returned, kept: await reviewed(title) }).toEqual({ wide, from, to, returned: false, kept: false });
+        }
+      }
+    }
+    expect(windows).toBeGreaterThan(0);
   });
 });

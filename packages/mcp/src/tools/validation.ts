@@ -20,7 +20,7 @@ import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { withSafeReads, type ReadText } from '../safe-read.js';
 import type { ToolContext } from '../context.js';
 import { buildIdsAccessor } from './ids-accessor.js';
-import { nativeReviewModel, reviewCaptures, reviewAccess } from './review-captures.js';
+import { nativeReviewModel, retainedReport, reviewCaptures, reviewAccess } from './review-captures.js';
 import { buildDropCensusIssues, dropCensusJson } from './drop-census-issues.js';
 import { READ_ONLY } from './annotations.js';
 
@@ -65,9 +65,8 @@ export const idsValidate = {
         },
       );
 
-      await read.recheck(); // The capture keeps the report.
       if (ctx.signal.aborted) throw new DOMException('Validation aborted', 'AbortError');
-      captures.finish(capture, report);
+      read.keep(retainedReport(ctx, capture, report));
       const summary = summarizeIdsReport(report);
       return okResult(
         `IDS: ${summary.passedSpecifications}/${summary.totalSpecifications} specs passed; ${summary.failedEntities} entity failures.`,

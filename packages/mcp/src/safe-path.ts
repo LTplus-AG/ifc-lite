@@ -34,6 +34,7 @@ import type { LoadedModel, ServerConfig } from './context.js';
 import { ToolErrorCode, ToolExecutionError } from './errors.js';
 import { mayRead, rejectHiddenSource, rejectLoadedModel, tokenOf } from './loaded-model-guard.js';
 import { getLoadedSource } from './loaded-source.js';
+import type { FileIdentity } from './open-file.js';
 import { buildSafeWritePlan, type SafeWritePlan } from './safe-write-plan.js';
 import { canonicalise, lstatIfPresent, type PathMode } from './canonical-path.js';
 
@@ -123,22 +124,12 @@ export async function resolveSafePath(
 }
 
 /**
- * Check the file `loaded` was read from once more after the parse, with the token as it is then: it must be in an
- * allowed folder, and not be the file of a model the token may not read. The file is the one that was opened, whatever
- * is at the path now. A model without a local file passes. `source` is the path the caller gave.
- *
- * Without `modelIds` no model is hidden, and the folders are not checked again: they can only have changed because a
- * model was unloaded.
- *
- * Gives a test whether the token still has the limit it was checked with. If not, check again.
+ * Check the file `loaded` was read from once more after the parse, as {@link recheckReadFiles} does. A model without a
+ * local file passes. `source` is the path the caller gave.
  */
 export async function recheckLoadedFile(loaded: LoadedModel, ctx: PathContext, source: string): Promise<() => boolean> {
   const file = getLoadedSource(loaded);
-  if (!file) return () => true;
-  const checked = limitOf(ctx);
-  if (checked) ensureWithinRoots(file.path, await buildAllowedRoots(ctx), source);
-  await rejectHiddenSource(file.path, ctx, `'${source}'`, file);
-  return () => limitOf(ctx) === checked;
+  return recheckReadFiles(file ? [{ path: file.path, source, opened: file }] : [], ctx);
 }
 
 /** The models the token is limited to. Empty without a limit, as in `modelAllowed`. */
@@ -147,24 +138,40 @@ function limitOf(ctx: PathContext): string {
   return ids?.length ? JSON.stringify(ids) : '';
 }
 
-/** A file a tool has read. `source` is the path the caller gave. */
-export interface ReadFile { readonly path: string; readonly source: string }
+/**
+ * `ctx` with the token as it is now. A check that waits asks this one throughout: with the live token, a limit that
+ * changes and changes back could let one file pass that neither the first nor the last limit allows.
+ */
+function withTokenNow(ctx: PathContext): PathContext {
+  const token = tokenOf(ctx);
+  const scope = token && { ...token, modelIds: token.modelIds && [...token.modelIds] };
+  return { config: ctx.config, registry: ctx.registry, pinnedRoots: ctx.pinnedRoots, scope };
+}
+
+/** A file a tool has read. `source` is the path the caller gave, `opened` the file that was opened there. */
+export interface ReadFile { readonly path: string; readonly source: string; readonly opened?: FileIdentity }
 
 /**
- * Check files that were read once more, with the token as it is now. As in {@link recheckLoadedFile}, this concerns
- * only a token with `modelIds`. A tool gets this check through `withSafeReads` (safe-read.ts).
+ * Check files that were read once more, with the token as it is now: each must be in an allowed folder, and not be the
+ * file of a model the token may not read. The file is the one that was opened, whatever is at the path now. A tool gets
+ * this check through `withSafeReads` (safe-read.ts).
+ *
+ * Without `modelIds` no model is hidden, and the folders are not checked again: they can only have changed because a
+ * model was unloaded.
+ *
+ * Gives a test whether the token still has the limit the files were checked with. If not, check again.
  */
-export async function recheckReadFiles(files: readonly ReadFile[], ctx: PathContext): Promise<void> {
-  let checked: string;
-  do {
-    checked = limitOf(ctx);
-    if (!checked) return;
+export async function recheckReadFiles(files: readonly ReadFile[], live: PathContext): Promise<() => boolean> {
+  const ctx = withTokenNow(live);
+  const checked = limitOf(ctx);
+  if (checked && files.length > 0) {
     const roots = await buildAllowedRoots(ctx);
-    for (const { path, source } of files) {
+    for (const { path, source, opened } of files) {
       ensureWithinRoots(path, roots, source);
-      await rejectHiddenSource(path, ctx, `'${source}'`);
+      await rejectHiddenSource(path, ctx, `'${source}'`, opened);
     }
-  } while (limitOf(ctx) !== checked);
+  }
+  return () => limitOf(live) === checked;
 }
 
 /**

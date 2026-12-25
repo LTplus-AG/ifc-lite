@@ -16,7 +16,7 @@ import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { withSafeReads, type ReadText } from '../safe-read.js';
 import { modelAllowed } from '../auth/scope.js';
 import type { ToolContext } from '../context.js';
-import { nativeReviewModel, reviewCaptures, reviewAccess } from './review-captures.js';
+import { nativeReviewModel, retainedReport, reviewCaptures, reviewAccess } from './review-captures.js';
 import { READ_ONLY } from './annotations.js';
 
 async function loadRulesJson(input: Record<string, unknown>, readText: ReadText): Promise<unknown> {
@@ -76,9 +76,8 @@ const checkRules: Tool = {
     try {
       if (ctx.signal.aborted) throw new DOMException('Validation aborted', 'AbortError');
       const report = await runRuleSet({ ruleSet: parsed.file, models, signal: ctx.signal });
-      await read.recheck(); // The capture keeps the report.
       if (ctx.signal.aborted) throw new DOMException('Validation aborted', 'AbortError');
-      captures.finish(capture, report);
+      read.keep(retainedReport(ctx, capture, report));
       return okResult(
         `Rules: ${report.summary.passedSpecifications}/${report.summary.totalSpecifications} rules passed.`,
         { report },

@@ -334,7 +334,8 @@ export function attachRemoteApply(
             const entity = entities.get(entityPath);
             if (!hasEntitySets(entity)) return;
             const id = entityForPath(hit.store, entityPath);
-            if (id !== null) dispatchNewEntitySets(api, session.doc, handlers, entity, hit.modelId, id, entityPath);
+            if (id !== null) dispatchNewEntitySets(api, session.doc, handlers, entity, hit.modelId, id, entityPath,
+              (ep, qset, qty) => noteDispatched(txn, ep, qset, qty));
           });
         }
         continue;

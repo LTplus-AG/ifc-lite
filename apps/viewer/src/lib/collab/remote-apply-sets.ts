@@ -92,6 +92,7 @@ export function dispatchNewEntitySets(
   modelId: string,
   entityId: number,
   entityPath: string,
+  noteQuantity?: (entityPath: string, qset: string, qty: string) => void,
 ): void {
   const map = entity as IterableMap | undefined;
   const psets = map?.get?.('psets') as IterableMap | undefined;
@@ -105,6 +106,7 @@ export function dispatchNewEntitySets(
   const quantities = map?.get?.('quantities') as IterableMap | undefined;
   quantities?.forEach?.((setVal, qsetName) => {
     (setVal as IterableMap | undefined)?.forEach?.((v, qtyName) => {
+      noteQuantity?.(entityPath, qsetName, qtyName);
       dispatchRemoteQuantity(api, doc, handlers, modelId, entityId, entityPath, qsetName, qtyName, v);
     });
   });
@@ -227,7 +229,12 @@ export function dispatchSetEvent(
   }
 }
 
-/** Observe standalone remote `TOP.QUANTITY_TYPES` updates (when declarations change without rewriting `quantities`). */
+/**
+ * Observe standalone remote `TOP.QUANTITY_TYPES` updates (when declarations
+ * change without rewriting `quantities`). Keys are queued during `observe` and
+ * flushed in `afterTransaction` so Yjs's `observe`-before-`observeDeep` ordering
+ * cannot double-dispatch a quantity written in the same transaction (#14971).
+ */
 export function attachQuantityTypesObserver(
   api: CollabDocApi,
   doc: CollabSession['doc'],
@@ -237,11 +244,24 @@ export function attachQuantityTypesObserver(
 ): () => void {
   const entities = doc.getMap('entities');
   const quantityTypes = doc.getMap(QUANTITY_TYPES_MAP);
+  const pendingByTxn = new Map<unknown, Set<string>>();
   type MapObserver = Parameters<typeof quantityTypes.observe>[0];
   const onQuantityTypes: MapObserver = (ev, txn) => {
     if (txn.local || !handlers.onQuantity) return;
     for (const [key, change] of ev.changes.keys) {
-      if (change.action === 'delete' || wasDispatchedInTxn(txn, key)) continue;
+      if (change.action === 'delete') continue;
+      let keys = pendingByTxn.get(txn);
+      if (!keys) pendingByTxn.set(txn, keys = new Set());
+      keys.add(key);
+    }
+  };
+  const onAfterTransaction = (txn: unknown) => {
+    const keys = pendingByTxn.get(txn);
+    if (!keys) return;
+    pendingByTxn.delete(txn);
+    if (!handlers.onQuantity) return;
+    for (const key of keys) {
+      if (wasDispatchedInTxn(txn, key)) continue;
       const parsed = parseQuantityTypeKey(key);
       if (!parsed) continue;
       const [entityPath, qsetName, qty] = parsed;
@@ -257,5 +277,10 @@ export function attachQuantityTypesObserver(
     }
   };
   quantityTypes.observe(onQuantityTypes);
-  return () => quantityTypes.unobserve(onQuantityTypes);
+  doc.on('afterTransaction', onAfterTransaction);
+  return () => {
+    quantityTypes.unobserve(onQuantityTypes);
+    doc.off('afterTransaction', onAfterTransaction);
+    pendingByTxn.clear();
+  };
 }

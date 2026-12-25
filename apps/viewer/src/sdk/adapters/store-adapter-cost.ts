@@ -98,7 +98,7 @@ export function mirrorStoreOverlayDelta(
       }
     }
   }
-  const metadata = collectOverlayMetadataDelta(view, before.seenMutations);
+  const metadata = collectOverlayMetadataDelta(view, before.seenMutations, dataStore);
   for (const id of metadata.entityIds) roots.add(id);
   if (created.length + removed.length + edits.length === 0 && metadata.entityIds.size === 0) return;
   const editedIds = [...new Set(edits.map(edit => edit.id))];

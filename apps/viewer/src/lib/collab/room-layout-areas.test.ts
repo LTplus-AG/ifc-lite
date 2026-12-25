@@ -153,13 +153,6 @@ async function buildRoomStep(
     return { outline: box(x0, x1), height: 3, z: 0, Name: name, grossArea: area, netArea: area, derived: false };
   }));
   let text = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
-  if (options.feet) {
-    // Convert initial room areas/volumes/planned areas into ft² / ft³ to mirror a real feet-unit file.
-    text = text
-      .replace(/(IFCQUANTITYAREA\('\w+',\$,\$,)([^,)]+)/g, (_m, p, v) => `${p}${Number(v) / FT2}`)
-      .replace(/(IFCQUANTITYVOLUME\('\w+',\$,\$,)([^,)]+)/g, (_m, p, v) => `${p}${Number(v) / FT3}`)
-      .replace(/(PlannedArea',\$,IFCREAL\()([^)]+)/g, (_m, p, v) => `${p}${Number(v) / FT2}`);
-  }
   if (options.rewrite) text = options.rewrite(text);
   return { text, roomIds };
 }
@@ -848,6 +841,144 @@ describe('room outline updates and unit edge cases in a shared room (#14971)', (
       useViewerStore.setState({ collabSession: fakeSession(freshDoc), canCollabEdit: () => true });
       useViewerStore.getState().redo(MODEL);
       assert.equal(collab.getQuantityValue(freshDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea'), 999);
+    } finally {
+      room.cleanup();
+    }
+  });
+
+  it('preserves unreadable peer entries in the room across a split and undo (F1)', async () => {
+    const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Room F1' }]);
+    try {
+      const [roomA] = room.spaceIds;
+      const roomAPath = pathForEntity(room.ownerStore, roomA)!;
+      // Peer adds unreadable quantities and an invalid-type property directly into the room doc.
+      room.peerDoc.transact(() => {
+        collab.setQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'Other', 5, { type: null });
+        collab.setQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'Rent', 9, { type: 'IfcQuantityArea', unit: null });
+        collab.setPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'Bad', { type: 'IfcNotAType', value: 'x', source: 'manual' });
+      });
+      roomYjs.applyUpdate(room.ownerDoc, roomYjs.encodeStateAsUpdate(room.peerDoc));
+
+      // Owner splits Room A and then undoes: none of the peer's unreadable entries may be deleted.
+      syncLayoutEdit(
+        useViewerStore, MODEL,
+        [candidateFor(1, 0, 4, roomA)],
+        [layoutFace(1, 0, 2.5), layoutFace(2, 2.5, 4)],
+        STOREY,
+      );
+      room.syncToPeer();
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'Other'), 5);
+      assert.deepEqual(collab.declaredQuantity(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'Other', 5), { type: null });
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'Rent'), 9);
+      assert.deepEqual(collab.declaredQuantity(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'Rent', 9), { type: 'IfcQuantityArea', unit: null });
+      assert.deepEqual(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'Bad'), { type: 'IfcNotAType', value: 'x', source: 'manual' });
+
+      useViewerStore.getState().undo(MODEL);
+      room.syncToPeer();
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'Other'), 5);
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'Rent'), 9);
+      assert.deepEqual(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'Bad'), { type: 'IfcNotAType', value: 'x', source: 'manual' });
+    } finally {
+      room.cleanup();
+    }
+  });
+
+  it('does not rewrite untouched quantities during a split, preserving concurrent peer edits and untouched own units (F2)', async () => {
+    const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Room F2' }], {
+      feet: true,
+      // Add an untouched ExtraArea = 10 m² (#63) in a ft² project file.
+      rewrite: (text) => text
+        .replace(/(=IFCELEMENTQUANTITY\('[^']+',[^,]*,'Qto_SpaceBaseQuantities',[^(]*\()/, '$1#901,')
+        .replace('ENDSEC;\nEND-ISO', "#901=IFCQUANTITYAREA('ExtraArea',$,#63,10.,$);\nENDSEC;\nEND-ISO"),
+    });
+    try {
+      const [roomA] = room.spaceIds;
+      const roomAPath = pathForEntity(room.ownerStore, roomA)!;
+      const heightWrites: number[] = [];
+      const extraWrites: number[] = [];
+      const qsets = room.ownerDoc.getMap('entities').get(roomAPath) as { get(k: string): { get(k: string): { observe(fn: (ev: { changes: { keys: Map<string, unknown> } }) => void): void } } };
+      const qtoMap = qsets.get('quantities').get('Qto_SpaceBaseQuantities');
+      qtoMap.observe((ev) => {
+        if (ev.changes.keys.has('Height')) heightWrites.push(1);
+        if (ev.changes.keys.has('ExtraArea')) extraWrites.push(1);
+      });
+
+      // Concurrent edit by peer on untouched Height = 77 BEFORE exchanging updates.
+      room.peerDoc.transact(() => {
+        collab.setQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'Height', 77, { type: 'IfcQuantityLength' });
+      });
+
+      // Owner splits Room A (0..4 -> 2.5 + 1.5).
+      syncLayoutEdit(
+        useViewerStore, MODEL,
+        [candidateFor(1, 0, 4, roomA)],
+        [layoutFace(1, 0, 2.5), layoutFace(2, 2.5, 4)],
+        STOREY,
+      );
+      assert.equal(heightWrites.length, 0, 'split must not rewrite untouched Height');
+      assert.equal(extraWrites.length, 0, 'split must not rewrite untouched ExtraArea');
+
+      // Exchange updates in both directions: peer's concurrent Height = 77 survives!
+      roomYjs.applyUpdate(room.ownerDoc, roomYjs.encodeStateAsUpdate(room.peerDoc));
+      room.syncToPeer();
+      assert.equal(collab.getQuantityValue(room.ownerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'Height'), 77);
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'Height'), 77);
+      assert.equal(round5(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea')), sqft(7.5));
+
+      // Live peer's exported STEP file keeps untouched ExtraArea = 10 in its own m² unit (#63).
+      const exported = await exportModelStep({
+        modelId: 'live-peer',
+        dataStore: room.livePeerStore,
+        mutationView: room.livePeerView,
+        scheduleState: null,
+        options: { schema: 'IFC4', applyMutations: true, includeGeometry: true },
+      });
+      const text = typeof exported.content === 'string' ? exported.content : new TextDecoder().decode(exported.content);
+      assert.match(text, /IFCQUANTITYAREA\('ExtraArea',\$,#63,10\.?,\$\)/);
+    } finally {
+      room.cleanup();
+    }
+  });
+
+  it('dispatches each declared remote quantity edit and refusal exactly once on an existing element (F3)', async () => {
+    const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Room F3' }]);
+    try {
+      const [roomA] = room.spaceIds;
+      const roomAPath = pathForEntity(room.ownerStore, roomA)!;
+      const calls: Array<{ qset: string; qty: string; value: number }> = [];
+      const refusals: string[] = [];
+      const docApi = collabAttemptApis(collab).doc;
+      const detach = attachRemoteApply(docApi, fakeSession(room.peerDoc), () => ({ modelId: 'count-peer', store: room.livePeerStore }), {
+        isLocallyDeleted: () => false,
+        onRejectedWrite: (reason) => refusals.push(reason),
+        onProperty: () => {},
+        onPropertyDelete: () => {},
+        onAttribute: () => {},
+        onQuantity: (_m, _id, qset, qty, value, declaration) => {
+          calls.push({ qset, qty, value });
+          const apply = Reflect.get(collabRuntime, 'applyRemoteQuantity') as
+            ((v: MutablePropertyView, s: IfcDataStore, e: number, qs: string, q: string, val: number, d?: collab.QuantityDeclaration) => string | null) | undefined;
+          const reason = apply?.(room.livePeerView, room.livePeerStore, entityForPath(room.livePeerStore, roomAPath)!, qset, qty, value, declaration);
+          if (reason) refusals.push(reason);
+        },
+      });
+      try {
+        room.ownerDoc.transact(() => {
+          collab.setQuantityValue(room.ownerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea', 7.5, { type: 'IfcQuantityArea' });
+        });
+        room.syncToPeer();
+        assert.equal(calls.length, 1, 'valid declared quantity dispatched once');
+        assert.equal(refusals.length, 0);
+
+        room.ownerDoc.transact(() => {
+          collab.setQuantityValue(room.ownerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea', 99, { type: null });
+        });
+        room.syncToPeer();
+        assert.equal(calls.length, 2, 'refused declared quantity dispatched once');
+        assert.equal(refusals.length, 1, 'refusal reported once');
+      } finally {
+        detach();
+      }
     } finally {
       room.cleanup();
     }

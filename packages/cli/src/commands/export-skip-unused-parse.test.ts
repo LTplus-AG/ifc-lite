@@ -214,6 +214,22 @@ describe('direct export edge-case parity with origin/main', () => {
     expect(usdStdout.stdout.startsWith('#usda 1.0')).toBe(true);
   }, 60_000);
 
+  it('still says that records are missing or that the schema is a draft', async () => {
+    const dir = mkTmpDir();
+    const step = readFileSync(SAMPLE_IFC4, 'utf8')
+      .replace(/FILE_SCHEMA\s*\(\(\s*'[^']*'/, "FILE_SCHEMA(('IFC4X4_DEV_20250101'")
+      .replace(/ENDSEC;\s*END-ISO/, "#99999999999=IFCWALL('0000000000000000000099',$,'W',$,$,$,$,$,$);\nENDSEC;\nEND-ISO");
+    const input = join(dir, 'short.ifc');
+    writeFileSync(input, step);
+    const { stderr, exited } = await runExport([input, '--format', 'obj', '--out', join(dir, 'a.obj')]);
+    expect(exited).toBe(false);
+    const warnings = stderr.split('\n').filter((line) => /schema|scan/.test(line));
+    expect(warnings).toEqual([
+      expect.stringMatching(/^Warning: .*short\.ifc: scan: skipped 1 record\(s\) with an express id above/),
+      expect.stringMatching(/^Warning: .*short\.ifc: schema: FILE_SCHEMA 'IFC4X4_DEV_20250101' is an IFC 4\.4 draft/),
+    ]);
+  });
+
   it('refuses damaged, non-STEP, gzip, IFCX, empty, truncated, garbage-DATA, missing, directory, and unwritable inputs identically to main', async () => {
     const dir = mkTmpDir();
     const fEmpty = join(dir, 'empty.ifc'); writeFileSync(fEmpty, '');

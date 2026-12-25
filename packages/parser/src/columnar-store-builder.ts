@@ -34,7 +34,7 @@ import { entityAccessors } from './entity-source.js';
 import type { EntityByIdIndex } from './columnar-parser-indexes.js';
 import { extractPropertyRelFastFromSource } from './columnar-source-read.js';
 import { parseSourceHeader } from './source-header.js';
-import { detectSchemaVersion, ifc4x4DraftIdentifier } from './schema-family.js';
+import { detectSchemaVersion, draftSchemaMessage, ifc4x4DraftIdentifier } from './schema-family.js';
 import { keepReportsIn, refusedMessage } from './record-width.js';
 import { contiguousSourceBytes, isSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import type { IfcDataStore } from './columnar-parser.js';
@@ -104,7 +104,7 @@ export async function buildColumnarStore(
     const schemaVersion = detectSchemaVersion(headerBytes, sourceHeader);
     const draft = ifc4x4DraftIdentifier(sourceHeader);
     if (draft !== undefined) {
-        emitDiagnostic(`schema: FILE_SCHEMA '${draft}' is an IFC 4.4 draft, read with the IFC4X3 schema; IFC 4.4-only entities and attributes are not modelled`);
+        emitDiagnostic(draftSchemaMessage(draft));
     }
     // Headerless synthetic inputs historically accepted the union of the
     // bundled schemas. Keep that compatibility while real IFC files use

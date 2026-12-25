@@ -13,6 +13,7 @@
 import { IfcInputError, type IfcInputErrorCode } from './ifc-input-error.js';
 import { unwrapIfcZipView } from './ifczip.js';
 import { STEP_TRIVIA } from './step-trivia.js';
+import { reportDamagedHeader, reportScanDiagnostics } from './scan-report.js';
 import { inspectStepEnvelope } from './step-envelope.js';
 import { StepTokenizer } from './tokenizer.js';
 
@@ -84,25 +85,40 @@ export async function validateStepInput(
 /**
  * Validate a STEP/IFCZIP input with the same acceptance and refusal contract as
  * `validateStepInput` + `parseColumnar` + `assertParsedEntities`, without
- * constructing a columnar store. When the DATA section has non-trivia content,
- * verifies that `StepTokenizer.scanEntitiesFast()` yields at least one readable
- * entity record (stopping at the first record in O(1) on normal files).
+ * constructing a columnar store. The records are scanned to the end, because
+ * `onDiagnostic` gets the same `scan:` and `schema:` lines as a parse gives: a
+ * caller must hear that records are missing (#7610).
  */
 export async function validateStepModelBytes(
   input: Uint8Array | ArrayBuffer,
   label = 'input',
+  onDiagnostic?: (message: string) => void,
 ): Promise<Uint8Array> {
   const { bytes, envelope } = await validateStepEnvelope(input, label, {});
-  if (envelope?.dataContent) {
-    const first = new StepTokenizer(bytes).scanEntitiesFast().next();
-    if (first.done) {
-      throw new IfcInputError(
-        'MISSING_DATA',
-        `${label} has no record the parser can read in its DATA section, so it contains no IFC entities.`,
-      );
-    }
+  const tokenizer = new StepTokenizer(bytes);
+  let records = 0;
+  for (const _ of tokenizer.scanEntitiesFast()) records++;
+  reportScanDiagnostics('tokenizer', tokenizer.oversizedIdCount, tokenizer.malformedRecordCount, false, onDiagnostic);
+  reportDamagedHeader(bytes, onDiagnostic);
+  await reportDraftSchema(bytes, onDiagnostic);
+  if (envelope?.dataContent && records === 0) {
+    throw new IfcInputError(
+      'MISSING_DATA',
+      `${label} has no record the parser can read in its DATA section, so it contains no IFC entities.`,
+    );
   }
   return bytes;
+}
+
+/** Loads the header reader only for the rare file whose first 256 KiB name an IFC 4.4 draft at all. */
+async function reportDraftSchema(bytes: Uint8Array, onDiagnostic?: (message: string) => void): Promise<void> {
+  const head = Uint8Array.from(bytes.subarray(0, 256 * 1024));
+  if (!onDiagnostic || !/ifc4x4/i.test(new TextDecoder('latin1').decode(head))) return;
+  const [{ parseSourceHeader }, { draftSchemaMessage, ifc4x4DraftIdentifier }] = await Promise.all([
+    import('./source-header.js'), import('./schema-family.js'),
+  ]);
+  const draft = ifc4x4DraftIdentifier(parseSourceHeader(bytes));
+  if (draft !== undefined) onDiagnostic(draftSchemaMessage(draft));
 }
 
 /**

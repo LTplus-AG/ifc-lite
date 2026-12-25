@@ -6,14 +6,14 @@
  * Direct byte-backed export path for formats that consume raw validated STEP
  * bytes without needing a TypeScript `IfcDataStore` or `bim.query()` scan.
  *
- * Uses `@ifc-lite/parser/step-input` (the repo's single STEP validator plus an
- * O(1) first-record check when DATA has non-trivia content) so malformed,
- * empty, truncated, non-STEP, and garbage-only files fail with the exact same
- * exit code and message as the full parse path.
+ * Uses `@ifc-lite/parser/step-input` (the repo's single STEP validator plus a
+ * scan of all records), so damaged files fail or warn with the same exit code
+ * and messages as on the full parse path.
  */
 
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
+import { logger } from '../logger.js';
 import { fatal, getFlag } from '../output.js';
 import type { validateRhinoArgs } from './export-3dm.js';
 
@@ -37,12 +37,20 @@ export async function loadValidatedStepBytes(filePath: string): Promise<Uint8Arr
     ? await (await import('../model-input.js')).readModelInput(filePath)
     : { bytes: await readFile(filePath), label: filePath };
   const { validateStepModelBytes, IfcInputError } = await import('@ifc-lite/parser/step-input');
+  // As in `loader.ts`: the parser's own console lines are debug detail, its
+  // diagnostics say that records are missing and go to stderr (#7610).
+  const origWarn = console.warn;
+  console.warn = (...parts: unknown[]) => logger.debug(`parser: ${parts.map(String).join(' ')}`);
   try {
-    return await validateStepModelBytes(input.bytes, input.label);
+    return await validateStepModelBytes(input.bytes, input.label, (m) => {
+      logger.warn(`Warning: ${input.label}: ${m}`);
+    });
   } catch (err) {
     if (!(err instanceof IfcInputError)) throw err;
     process.stderr.write(`Error: ${err.message}\n`);
     process.exit(1);
+  } finally {
+    console.warn = origWarn;
   }
 }
 

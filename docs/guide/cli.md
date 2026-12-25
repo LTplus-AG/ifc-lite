@@ -1332,6 +1332,28 @@ Membership comes from the schema inheritance chain, so an entity that is not an 
 
 ---
 
+### `git-diff` & `git-setup` — Semantic IFC Diffs in Git
+
+Configure a standard Git repository so `git diff` renders element-level semantic changes (attributes, property sets, quantities, type assignments, classifications, spatial containment, and geometry/placement) instead of raw STEP line churn.
+
+```bash
+# Dry-run: print .gitattributes and git config snippet without writing
+ifc-lite git-setup
+
+# Write .gitattributes (*.ifc diff=ifc) and local .git/config (diff.ifc.command)
+ifc-lite git-setup --write
+
+# Run directly on two files (or automatically via `git diff` after setup)
+ifc-lite git-diff old.ifc new.ifc
+ifc-lite git-diff old.ifc new.ifc --json
+```
+
+`git-setup` installs only the read-only external diff driver (`*.ifc diff=ifc` and `diff.ifc.command`). It refuses symlinked `.gitattributes` targets before mutating Git config, preserves non-UTF-8 bytes when appending to `.gitattributes`, and respects later overriding rules such as `*.ifc -diff`.
+
+`git-diff` accepts both direct two-file calls (`<old.ifc> <new.ifc>`) and Git's 7- or 9-argument external diff driver invocation, dispatching Git's fixed-arity call before global CLI flag parsing so tracked filenames resembling options (such as `--out=x.ifc` or `--help`) work safely. Uncompressed `.ifczip` size limits (`--max-bytes`, default 256 MiB) are enforced during ZIP extraction, Latin-1 STEP files are decoded without collapsing extended characters, and terminal control characters from model strings are escaped in human-readable output.
+
+---
+
 ### `rekey` — Carry a Table Across a Revision
 
 Rewrite a CSV or JSON table keyed on one revision's element keys to the next revision, through a lineage `diff --lineage-out` (or the viewer) wrote.
@@ -2161,6 +2183,8 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `merge` | Merge multiple IFC files |
 | `convert` | Convert between IFC schema versions |
 | `diff` | Compare two IFC files |
+| `git-diff` | Git external diff driver (element-level IFC semantic diff; also accepts Git's 7-arg form) |
+| `git-setup` | Print (or with --write, apply) Git .gitattributes & diff.ifc.command setup for .ifc files |
 | `rekey` | Carry a table keyed on old element keys across a revision |
 | `validate` | Structural validation checks (--express: IFC EXPRESS schema rules) |
 | `bsdd` | buildingSMART Data Dictionary lookup |

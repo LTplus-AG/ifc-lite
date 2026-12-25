@@ -1,0 +1,295 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * End-to-end tests in a real temporary Git repository for `git-setup` and `git-diff`:
+ *   1. `ifc-lite git-setup` prints diff-only config without modifying disk, then
+ *      `git-setup --write` writes `.gitattributes` (`*.ifc diff=ifc`, no merge driver)
+ *      and `.git/config` (`diff.ifc.command`) idempotently, respecting later overrides
+ *      and preserving non-UTF-8 bytes in `.gitattributes`.
+ *   2. Real `git diff` invokes `ifc-lite git-diff` and outputs element-level
+ *      changes instead of raw STEP lines, including for tracked files named like
+ *      CLI options (`--out=x.ifc`, `--help`) or shell metacharacters.
+ */
+
+import { renumberStepIds } from '@ifc-lite/export';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it } from 'vitest';
+
+const CLI_ENTRY = fileURLToPath(new URL('../index.ts', import.meta.url));
+const TSX_PRELOAD = createRequire(import.meta.url).resolve('tsx');
+
+const tempDirs: string[] = [];
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+function guid(tag: string): string {
+  return (tag + '0'.repeat(22)).slice(0, 22);
+}
+
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(1664525, state) + 1013904223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
+}
+
+function modelText(opts: { wallAName?: string; wallAFire?: string; wallBName?: string } = {}): string {
+  const wallAName = opts.wallAName ?? 'Wall A';
+  const wallAFire = opts.wallAFire ?? '1HR';
+  const wallBName = opts.wallBName ?? 'Wall B';
+  return [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION((''),'2;1');",
+    "FILE_NAME('building.ifc','2026-01-01',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    `#1= IFCPROJECT('${guid('PROJ')}',$,'Project',$,$,$,$,(#20),#30);`,
+    "#20= IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#21,$);",
+    '#21= IFCAXIS2PLACEMENT3D(#22,$,$);',
+    '#22= IFCCARTESIANPOINT((0.,0.,0.));',
+    '#30= IFCUNITASSIGNMENT((#31));',
+    '#31= IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+    '#40= IFCLOCALPLACEMENT($,#21);',
+    `#41= IFCBUILDINGSTOREY('${guid('STR1')}',$,'Level 1',$,$,#40,$,$,.ELEMENT.,0.);`,
+    `#42= IFCRELAGGREGATES('${guid('AGG1')}',$,$,$,#1,(#41));`,
+    '#50= IFCLOCALPLACEMENT(#40,#21);',
+    '#60= IFCRECTANGLEPROFILEDEF(.AREA.,$,#21,2.,0.2);',
+    '#61= IFCEXTRUDEDAREASOLID(#60,#21,#62,3.000);',
+    '#62= IFCDIRECTION((0.,0.,1.));',
+    "#63= IFCSHAPEREPRESENTATION(#20,'Body','SweptSolid',(#61));",
+    '#64= IFCPRODUCTDEFINITIONSHAPE($,$,(#63));',
+    `#70= IFCWALL('${guid('WALA')}',$,'${wallAName}',$,$,#50,#64,'tagA',.STANDARD.);`,
+    `#71= IFCWALL('${guid('WALB')}',$,'${wallBName}',$,$,#50,#64,'tagB',.STANDARD.);`,
+    `#81= IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('${wallAFire}'),$);`,
+    `#80= IFCPROPERTYSET('${guid('PSTA')}',$,'Pset_WallCommon',$,(#81));`,
+    `#84= IFCRELDEFINESBYPROPERTIES('${guid('RLPA')}',$,$,$,(#70),#80);`,
+    `#90= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CNT1')}',$,$,$,(#70,#71),#41);`,
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+}
+
+function git(cwd: string, args: string[]) {
+  return spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    timeout: 60_000,
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Test Author',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test Author',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    },
+  });
+}
+
+async function createDriverWrapper(dir: string): Promise<string> {
+  const tsconfigPath = join(dir, 'tsx-tsconfig.json');
+  await writeFile(
+    tsconfigPath,
+    JSON.stringify({ compilerOptions: { module: 'NodeNext', moduleResolution: 'NodeNext', target: 'ES2022', paths: {} } }),
+    'utf-8',
+  );
+  const wrapperPath = join(dir, 'ifc-lite-driver.sh');
+  const script = [
+    '#!/usr/bin/env sh',
+    `exec env TSX_TSCONFIG_PATH=${JSON.stringify(tsconfigPath)} ${JSON.stringify(process.execPath)} --import ${JSON.stringify(TSX_PRELOAD)} ${JSON.stringify(CLI_ENTRY)} "$@"`,
+    '',
+  ].join('\n');
+  await writeFile(wrapperPath, script, 'utf-8');
+  await chmod(wrapperPath, 0o755);
+  return wrapperPath.replaceAll('\\', '/');
+}
+
+function runCli(wrapper: string, args: string[], cwd?: string) {
+  return spawnSync(wrapper, args, { cwd, encoding: 'utf8', timeout: 60_000 });
+}
+
+describe('git-setup and git-diff temporary Git repository end-to-end', () => {
+  it('prints diff-only config without writing by default, writes only with --write, and refuses non-repo writes', async () => {
+    const workRoot = await makeTempDir('ifc-lite-git-setup-cli-');
+    const wrapper = await createDriverWrapper(workRoot);
+
+    const badFlags = runCli(wrapper, ['git-setup', '--local', '--global']);
+    expect(badFlags.status).toBe(2);
+
+    const nonRepo = await makeTempDir('ifc-lite-non-repo-');
+    const dryRun = runCli(wrapper, ['git-setup', '--repo', nonRepo]);
+    expect(dryRun.status, dryRun.stderr).toBe(0);
+    expect(existsSync(join(nonRepo, '.gitattributes'))).toBe(false);
+    expect(dryRun.stdout).toContain('*.ifc diff=ifc');
+    expect(dryRun.stdout).toContain('ifc-lite git-diff');
+    expect(dryRun.stdout).not.toContain('merge=ifc');
+    expect(dryRun.stdout).not.toContain('git-merge');
+
+    // A spaced executable path is shell-quoted; multi-word commands (including an existing executable + script) are not.
+    const spacedJson = runCli(wrapper, ['git-setup', '--command', '/tmp/my dir/ifc-lite-driver.sh', '--json']);
+    expect(spacedJson.status, spacedJson.stderr).toBe(0);
+    expect(JSON.parse(spacedJson.stdout).plan.diffCommand).toBe('"/tmp/my dir/ifc-lite-driver.sh" git-diff');
+    const nodeCmdJson = runCli(wrapper, ['git-setup', '--command', `${process.execPath} /opt/cli.js`, '--json']);
+    expect(nodeCmdJson.status, nodeCmdJson.stderr).toBe(0);
+    expect(JSON.parse(nodeCmdJson.stdout).plan.diffCommand).toBe(`${process.execPath} /opt/cli.js git-diff`);
+    const npxJson = runCli(wrapper, ['git-setup', '--command', 'npx @ifc-lite/cli', '--json']);
+    expect(npxJson.status, npxJson.stderr).toBe(0);
+    expect(JSON.parse(npxJson.stdout).plan.diffCommand).toBe('npx @ifc-lite/cli git-diff');
+
+    const nonRepoWrite = runCli(wrapper, ['git-setup', '--write', '--repo', nonRepo]);
+    expect(nonRepoWrite.status).toBe(2);
+  }, 60_000);
+
+  it('drives real `git diff` inside a temporary Git repository without raw STEP noise', async () => {
+    const workRoot = await makeTempDir('ifc-lite-git-e2e-');
+    const repoDir = join(workRoot, 'repo');
+    const wrapper = await createDriverWrapper(workRoot);
+
+    execFileSync('git', ['init', '-b', 'main', repoDir], { encoding: 'utf8' });
+    const firstWriteRun = runCli(wrapper, ['git-setup', '--write', '--repo', repoDir, '--command', wrapper, '--json']);
+    expect(firstWriteRun.status, firstWriteRun.stderr).toBe(0);
+    const firstWrite = JSON.parse(firstWriteRun.stdout);
+    expect(firstWrite.written).toBe(true);
+    expect(firstWrite.attributesStatus).toBe('created');
+
+    // Second `--write` is idempotent and does not duplicate `.gitattributes`.
+    const secondWriteRun = runCli(wrapper, ['git-setup', '--write', '--repo', repoDir, '--command', wrapper, '--json']);
+    expect(secondWriteRun.status, secondWriteRun.stderr).toBe(0);
+    expect(JSON.parse(secondWriteRun.stdout).attributesStatus).toBe('unchanged');
+
+    const gitattributes = await readFile(join(repoDir, '.gitattributes'), 'utf-8');
+    expect(gitattributes.trim()).toBe('*.ifc diff=ifc');
+    const gitConfig = execFileSync('git', ['config', '--local', '--list'], { cwd: repoDir, encoding: 'utf8' });
+    expect(gitConfig).toContain('diff.ifc.command=');
+    expect(gitConfig).not.toContain('merge.ifc.');
+
+    // Commit base model on main.
+    const modelPath = join(repoDir, 'building.ifc');
+    await writeFile(modelPath, modelText(), 'utf-8');
+    expect(git(repoDir, ['add', '.gitattributes', 'building.ifc']).status).toBe(0);
+    expect(git(repoDir, ['commit', '-m', 'base model']).status).toBe(0);
+
+    // Edit Wall A's FireRating and renumber every STEP ID; `git diff` must show semantic change only.
+    const edited = renumberStepIds(modelText({ wallAFire: '2HR' }), {
+      random: seededRandom(101),
+      reorder: true,
+    }).text;
+    await writeFile(modelPath, edited, 'utf-8');
+    const diffOut = git(repoDir, ['diff', 'building.ifc']);
+    expect(diffOut.status, diffOut.stderr).toBe(0);
+    expect(diffOut.stdout).toContain('diff --ifc a/building.ifc b/building.ifc');
+    expect(diffOut.stdout).toContain('Pset_WallCommon.FireRating');
+    expect(diffOut.stdout).toContain('1HR');
+    expect(diffOut.stdout).toContain('2HR');
+    expect(diffOut.stdout).not.toContain('IFCPROJECT');
+  }, 60_000);
+
+  it('dispatches Git external diff before global CLI flags when tracked filenames look like options or shell syntax', async () => {
+    const workRoot = await makeTempDir('ifc-lite-git-optname-');
+    const repoDir = join(workRoot, 'repo');
+    const wrapper = await createDriverWrapper(workRoot);
+
+    execFileSync('git', ['init', '-b', 'main', repoDir], { encoding: 'utf8' });
+    const setup = runCli(wrapper, ['git-setup', '--write', '--repo', repoDir, '--command', wrapper]);
+    expect(setup.status, setup.stderr).toBe(0);
+
+    const optFile = '--out=redirect.ifc';
+    const helpFile = '--help';
+    const shellFile = '$(touch pwned.txt).ifc';
+    // Also attach `diff=ifc` to `--help` directly so Git invokes the driver with exact `--help` as path.
+    await writeFile(join(repoDir, '.gitattributes'), '*.ifc diff=ifc\n--help diff=ifc\n', 'utf-8');
+    await writeFile(join(repoDir, optFile), modelText({ wallAName: 'Base Opt' }), 'utf-8');
+    await writeFile(join(repoDir, helpFile), modelText({ wallAName: 'Base Help' }), 'utf-8');
+    await writeFile(join(repoDir, shellFile), modelText({ wallAName: 'Base Shell' }), 'utf-8');
+    expect(git(repoDir, ['add', '--', '.gitattributes', optFile, helpFile, shellFile]).status).toBe(0);
+    expect(git(repoDir, ['commit', '-m', 'base']).status).toBe(0);
+
+    await writeFile(join(repoDir, optFile), modelText({ wallAName: 'Edited Opt' }), 'utf-8');
+    await writeFile(join(repoDir, helpFile), modelText({ wallAName: 'Edited Help' }), 'utf-8');
+    await writeFile(join(repoDir, shellFile), modelText({ wallAName: 'Edited Shell' }), 'utf-8');
+
+    const diffOpt = git(repoDir, ['diff', '--', optFile]);
+    expect(diffOpt.status, diffOpt.stderr).toBe(0);
+    expect(diffOpt.stdout).toContain('Edited Opt');
+    expect(existsSync(join(repoDir, 'redirect.ifc'))).toBe(false);
+
+    const diffHelp = git(repoDir, ['diff', '--', helpFile]);
+    expect(diffHelp.status, diffHelp.stderr).toBe(0);
+    expect(diffHelp.stdout).toContain('Edited Help');
+
+    const diffShell = git(repoDir, ['diff', '--', shellFile]);
+    expect(diffShell.status, diffShell.stderr).toBe(0);
+    expect(diffShell.stdout).toContain('Edited Shell');
+    expect(existsSync(join(repoDir, 'pwned.txt'))).toBe(false);
+  }, 60_000);
+
+  it('refuses symlinked .gitattributes before mutating git config, respects later overrides, and preserves non-UTF-8 bytes', async () => {
+    const workRoot = await makeTempDir('ifc-lite-git-setup-hardening-');
+    const repoDir = join(workRoot, 'repo');
+    const outsideTarget = join(workRoot, 'outside.txt');
+    const wrapper = await createDriverWrapper(workRoot);
+
+    execFileSync('git', ['init', '-b', 'main', repoDir], { encoding: 'utf8' });
+    await writeFile(outsideTarget, 'untouched\n', 'utf-8');
+    await symlink(outsideTarget, join(repoDir, '.gitattributes'));
+
+    const refused = runCli(wrapper, ['git-setup', '--write', '--repo', repoDir, '--command', wrapper]);
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain('symlink');
+    expect(await readFile(outsideTarget, 'utf-8')).toBe('untouched\n');
+    const cfgAfterRefusal = execFileSync('git', ['config', '--local', '--list'], { cwd: repoDir, encoding: 'utf8' });
+    expect(cfgAfterRefusal).not.toContain('diff.ifc.command=');
+
+    // Replace symlink with a `.gitattributes` containing non-UTF-8 bytes and a later override `*.ifc -diff`.
+    await rm(join(repoDir, '.gitattributes'));
+    const latin1Comment = Buffer.from('# Kommentar: W\u00e4nde\n*.ifc diff=ifc\n*.ifc -diff\n', 'latin1');
+    await writeFile(join(repoDir, '.gitattributes'), latin1Comment);
+    const updated = runCli(wrapper, ['git-setup', '--write', '--repo', repoDir, '--command', wrapper, '--json']);
+    expect(updated.status, updated.stderr).toBe(0);
+    expect(JSON.parse(updated.stdout).attributesStatus).toBe('updated');
+    const updatedBytes = await readFile(join(repoDir, '.gitattributes'));
+    expect(updatedBytes.subarray(0, latin1Comment.length).equals(latin1Comment)).toBe(true);
+    expect(updatedBytes.subarray(latin1Comment.length).equals(Buffer.from('*.ifc diff=ifc\n', 'ascii'))).toBe(true);
+    const resolvedAttr = execFileSync('git', ['check-attr', 'diff', '--', 'sample.ifc'], { cwd: repoDir, encoding: 'utf8' });
+    expect(resolvedAttr.trim()).toBe('sample.ifc: diff: ifc');
+
+    // Spaced executable path produces a parseable Git config snippet and safe single-quoted shell commands.
+    const spacedDir = join(workRoot, 'my dir');
+    await mkdir(spacedDir, { recursive: true });
+    const spacedCmd = join(spacedDir, 'ifc-lite.sh');
+    const planRun = runCli(wrapper, ['git-setup', '--command', spacedCmd, '--json']);
+    expect(planRun.status, planRun.stderr).toBe(0);
+    const { plan } = JSON.parse(planRun.stdout);
+    const snippetFile = join(workRoot, 'snippet.gitconfig');
+    await writeFile(snippetFile, plan.gitConfigSnippet + '\n', 'utf-8');
+    const parsedDiffCmd = execFileSync('git', ['config', '--file', snippetFile, 'diff.ifc.command'], { encoding: 'utf8' }).trim();
+    expect(parsedDiffCmd).toBe(`"${spacedCmd}" git-diff`);
+
+    const subshellPlanRun = runCli(wrapper, ['git-setup', '--command', '/tmp/a $(touch pwn)/ifc-lite', '--json']);
+    expect(subshellPlanRun.status, subshellPlanRun.stderr).toBe(0);
+    const subshellPlan = JSON.parse(subshellPlanRun.stdout).plan;
+    expect(subshellPlan.gitCommands[0]).toContain("'");
+    expect(subshellPlan.gitCommands[0]).not.toMatch(/diff\.ifc\.command "/);
+  }, 60_000);
+});

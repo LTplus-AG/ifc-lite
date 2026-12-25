@@ -28,6 +28,7 @@
  */
 
 import { IFC_ENTITY_NAMES, isCompleteStepNumericLiteral } from '@ifc-lite/data';
+import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { ifc4Registry } from './ifc4-registry.js';
 import type { IfcAttributeValue, SchemaRegistry } from '@ifc-lite/parser';
 import { resolveExpressBase, serializeTypedMarker, type SlotForm } from './step-serialization.js';
@@ -223,7 +224,7 @@ function parseExplicitSelectToken(
   leaves: ReadonlyMap<string, string>,
   form?: SlotForm,
 ): Exclude<NamedSelectResult, { kind: 'not-numeric-select' }> | null {
-  const match = /^([A-Za-z_][A-Za-z0-9_]*)\(([\s\S]*)\)$/.exec(trimmed);
+  const match = /^([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*)\)$/.exec(trimmed);
   if (!match) return null;
   const [, rawType, rawInner] = match;
   const upperType = rawType.toUpperCase();
@@ -255,7 +256,7 @@ function parseExplicitSelectToken(
     return { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
   }
   if (base === 'STRING') {
-    return /^'(?:[^'\r\n]|'')*'$/.test(inner)
+    return inner.startsWith("'") && !/[\r\n]/.test(inner) && stepStringLiteralEnd(inner, 0) === inner.length
       ? { kind: 'written', token: `${upperType}(${inner})` }
       : { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
   }

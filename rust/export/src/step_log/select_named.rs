@@ -2,6 +2,7 @@
 //! Named string edits targeting scalar SELECT slots that admit numeric/measure
 //! defined types (`select-qualification.ts`'s `serializeNamedSelectSlot`, #14985).
 
+use ifc_lite_core::step_encoding::step_string_literal_end;
 use serde_json::Value;
 
 use crate::generated::step_log_tables::{SELECT_ENTITY_BEARING, SELECT_LEAVES, SELECT_SLOTS};
@@ -51,25 +52,10 @@ fn normalize_ref(trimmed: &str) -> String {
 
 fn is_valid_step_string(inner: &str) -> bool {
     let bytes = inner.as_bytes();
-    if bytes.len() < 2 || bytes[0] != b'\'' || bytes[bytes.len() - 1] != b'\'' {
-        return false;
-    }
-    let mut i = 1;
-    let end = bytes.len() - 1;
-    while i < end {
-        if bytes[i] == b'\r' || bytes[i] == b'\n' {
-            return false;
-        }
-        if bytes[i] == b'\'' {
-            if i + 1 >= end || bytes[i + 1] != b'\'' {
-                return false;
-            }
-            i += 2;
-        } else {
-            i += 1;
-        }
-    }
-    true
+    bytes.first() == Some(&b'\'')
+        && !bytes.contains(&b'\r')
+        && !bytes.contains(&b'\n')
+        && step_string_literal_end(bytes, 0) == Some(bytes.len())
 }
 
 fn is_valid_step_binary(inner: &str) -> bool {
@@ -101,6 +87,7 @@ fn parse_explicit(
     let Some(raw_inner) = rest.strip_suffix(')') else {
         return Ok(None);
     };
+    let raw_type = raw_type.trim_end();
     if !is_ident(raw_type) {
         return Ok(None);
     }

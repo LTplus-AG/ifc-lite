@@ -65,15 +65,19 @@ fn ifc4x3_start_param_bare_number_refused_and_ifc4_kept_14985() {
         "#2=IFCRECTANGLEPROFILEDEF(.AREA.,'P',$,1.,2.);",
         "#3=IFCPOLYLINE((#6,#7));",
         "#4=IFCDIRECTION((1.,0.,0.));",
-        "#5=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,$,$,#4);",
+        "#5=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,IFCPARAMETERVALUE(0.25),$,#4);",
         "#6=IFCCARTESIANPOINT((0.,0.,0.));",
         "#7=IFCCARTESIANPOINT((0.,0.,5.));",
     ];
     let created = json!([
-        { "expressId": 20, "type": "IfcFixedReferenceSweptAreaSolid", "attributes": ["#2", null, "#3", null, null, "#4"] }
+        {
+            "expressId": 20,
+            "type": "IfcFixedReferenceSweptAreaSolid",
+            "attributes": ["#2", null, "#3", { "typed": { "type": "IfcLengthMeasure", "value": 0.5 } }, null, "#4"]
+        }
     ]);
     for merge in [false, true] {
-        // IFC4X3: StartParam is IfcCurveMeasureSelect -> bare number refused.
+        // IFC4X3: StartParam is IfcCurveMeasureSelect -> bare number refused, keeping prior values.
         let (text, warnings) = run_export(
             "IFC4X3",
             &lines,
@@ -81,8 +85,8 @@ fn ifc4x3_start_param_bare_number_refused_and_ifc4_kept_14985() {
             created.clone(),
             merge,
         );
-        assert!(text.contains("#5=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,$,$,#4);"), "{text}");
-        assert!(text.contains("#20=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,$,$,#4);"), "{text}");
+        assert!(text.contains("#5=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,IFCPARAMETERVALUE(0.25),$,#4);"), "{text}");
+        assert!(text.contains("#20=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,IFCLENGTHMEASURE(0.5),$,#4);"), "{text}");
         let refused: Vec<&String> = warnings.iter().filter(|w| w.contains("not written")).collect();
         assert_eq!(refused.len(), 2, "{warnings:?}");
         for id in [5, 20] {
@@ -169,4 +173,46 @@ fn explicit_qualified_and_unambiguous_select_measures_14985() {
     let refused4: Vec<&String> = warnings4.iter().filter(|w| w.contains("not written")).collect();
     assert_eq!(refused4.len(), 1, "{warnings4:?}");
     assert!(refused4[0].ends_with("entity #3: attribute SpecularHighlight not written - \"2.5\" needs a member type for IfcSpecularHighlightSelect"));
+}
+
+#[test]
+fn explicit_select_string_escapes_and_whitespace_before_paren_14985() {
+    let lines = [
+        "#2=IFCPROPERTYSINGLEVALUE('p1',$,IFCLABEL('keep'),$);",
+        "#3=IFCPROPERTYSINGLEVALUE('p2',$,$,$);",
+        "#4=IFCCURVESTYLE('s1',$,IFCLENGTHMEASURE(2.),$,$);",
+        "#5=IFCCURVESTYLE('s2',$,$,$,$);",
+        "#6=IFCCURVESTYLE('s3',$,$,$,$);",
+        "#7=IFCCURVESTYLE('s4',$,$,$,$);",
+    ];
+    for merge in [false, true] {
+        let (text, warnings) = run_export(
+            "IFC4",
+            &lines,
+            &[
+                (2, "NominalValue", r"IFCLABEL('x\S\')"),
+                (3, "NominalValue", r"IFCLABEL('Para \S\' 5')"),
+                (4, "CurveWidth", r"IFCDESCRIPTIVEMEASURE('\S\')"),
+                (5, "CurveWidth", r"IFCDESCRIPTIVEMEASURE('5\S\'')"),
+                (6, "CurveWidth", "IFCLENGTHMEASURE (1.5)"),
+                (7, "CurveWidth", "thick (2mm)"),
+            ],
+            json!([]),
+            merge,
+        );
+        assert!(text.contains("#2=IFCPROPERTYSINGLEVALUE('p1',$,IFCLABEL('keep'),$);"), "{text}");
+        assert!(text.contains(r"#3=IFCPROPERTYSINGLEVALUE('p2',$,IFCLABEL('Para \S\' 5'),$);"), "{text}");
+        assert!(text.contains("#4=IFCCURVESTYLE('s1',$,IFCLENGTHMEASURE(2.),$,$);"), "{text}");
+        assert!(text.contains(r"#5=IFCCURVESTYLE('s2',$,IFCDESCRIPTIVEMEASURE('5\S\''),$,$);"), "{text}");
+        assert!(text.contains("#6=IFCCURVESTYLE('s3',$,IFCLENGTHMEASURE(1.5),$,$);"), "{text}");
+        assert!(text.contains("#7=IFCCURVESTYLE('s4',$,IFCDESCRIPTIVEMEASURE('thick (2mm)'),$,$);"), "{text}");
+        let refused: Vec<&String> = warnings.iter().filter(|w| w.contains("not written")).collect();
+        assert_eq!(refused.len(), 2, "{warnings:?}");
+        assert!(refused.iter().any(|w| w.ends_with(
+            r#"entity #2: attribute NominalValue not written - "IFCLABEL('x\\S\\')" is not a valid member of IfcValue"#
+        )), "{warnings:?}");
+        assert!(refused.iter().any(|w| w.ends_with(
+            r#"entity #4: attribute CurveWidth not written - "IFCDESCRIPTIVEMEASURE('\\S\\')" is not a valid member of IfcSizeSelect"#
+        )), "{warnings:?}");
+    }
 }

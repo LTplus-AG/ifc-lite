@@ -63,7 +63,7 @@ function parseLineAttrs(exported: string, expressId: number, type: string): unkn
 
 describe.each(['alone', 'in a merge'] as const)('named numeric edit in SELECT of measures, exported %s (#14985)', (how) => {
   it('refuses a bare number in IFC4X3 IfcFixedReferenceSweptAreaSolid.StartParam (source and created)', async () => {
-    const line = '#5=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,$,$,#4);';
+    const line = '#5=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,IFCPARAMETERVALUE(0.25),$,#4);';
     let createdId = 0;
     const { text, warnings, view } = await exportDoc('IFC4X3', [
       "#2=IFCRECTANGLEPROFILEDEF(.AREA.,'P',$,1.,2.);",
@@ -73,13 +73,15 @@ describe.each(['alone', 'in a merge'] as const)('named numeric edit in SELECT of
       '#6=IFCCARTESIANPOINT((0.,0.,0.));',
       '#7=IFCCARTESIANPOINT((0.,0.,5.));',
     ], (v) => {
-      createdId = v.createEntity('IfcFixedReferenceSweptAreaSolid', ['#2', null, '#3', null, null, '#4']).expressId;
+      createdId = v.createEntity('IfcFixedReferenceSweptAreaSolid', [
+        '#2', null, '#3', { typed: { type: 'IfcLengthMeasure', value: 0.5 } }, null, '#4',
+      ]).expressId;
       v.setAttribute(5, 'StartParam', '1.5');
       v.setAttribute(createdId, 'StartParam', '1.5');
     }, how);
 
-    expect(text).toContain('#5=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,$,$,#4);');
-    expect(text).toContain(`#${createdId}=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,$,$,#4);`);
+    expect(text).toContain('#5=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,IFCPARAMETERVALUE(0.25),$,#4);');
+    expect(text).toContain(`#${createdId}=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,IFCLENGTHMEASURE(0.5),$,#4);`);
     const refused = warnings.filter((w) => w.includes('not written'));
     expect(refused).toHaveLength(2);
     for (const id of [5, createdId]) {
@@ -92,7 +94,11 @@ describe.each(['alone', 'in a merge'] as const)('named numeric edit in SELECT of
       expect(effectiveSourceRecord(view, 5, line, 'IFCFIXEDREFERENCESWEPTAREASOLID', 'IFC4X3')).toEqual({
         text: line, notWritten, unreadable: false,
       });
-      expect(effectiveCreatedRecord(view, createdId, 'IFC4X3')?.notWritten).toEqual(notWritten);
+      expect(effectiveCreatedRecord(view, createdId, 'IFC4X3')).toEqual({
+        type: 'IFCFIXEDREFERENCESWEPTAREASOLID',
+        text: `#${createdId}=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,IFCLENGTHMEASURE(0.5),$,#4);`,
+        notWritten,
+      });
     }
   });
 
@@ -234,5 +240,44 @@ describe.each(['alone', 'in a merge'] as const)('named numeric edit in SELECT of
     const refused = warnings.filter((w) => w.includes('not written'));
     expect(refused).toHaveLength(1);
     expect(refused[0]).toContain('entity #3: attribute AppliedValue not written - "1.5" needs a member type for IfcAppliedValueSelect');
+  });
+
+  it('handles STEP \\S\\ escapes in explicit STRING tokens and optional space before ( in typed SELECT tokens', async () => {
+    const { text, warnings } = await exportDoc('IFC4', [
+      "#2=IFCPROPERTYSINGLEVALUE('p1',$,IFCLABEL('keep'),$);",
+      "#3=IFCPROPERTYSINGLEVALUE('p2',$,$,$);",
+      "#4=IFCCURVESTYLE('s1',$,IFCLENGTHMEASURE(2.),$,$);",
+      "#5=IFCCURVESTYLE('s2',$,$,$,$);",
+      "#6=IFCCURVESTYLE('s3',$,$,$,$);",
+      "#7=IFCCURVESTYLE('s4',$,$,$,$);",
+    ], (v) => {
+      v.setAttribute(2, 'NominalValue', String.raw`IFCLABEL('x\S\')`);
+      v.setAttribute(3, 'NominalValue', String.raw`IFCLABEL('Para \S\' 5')`);
+      v.setAttribute(4, 'CurveWidth', String.raw`IFCDESCRIPTIVEMEASURE('\S\')`);
+      v.setAttribute(5, 'CurveWidth', String.raw`IFCDESCRIPTIVEMEASURE('5\S\'')`);
+      v.setAttribute(6, 'CurveWidth', 'IFCLENGTHMEASURE (1.5)');
+      v.setAttribute(7, 'CurveWidth', 'thick (2mm)');
+    }, how);
+
+    expect(text).toContain("#2=IFCPROPERTYSINGLEVALUE('p1',$,IFCLABEL('keep'),$);");
+    expect(text).toContain(String.raw`#3=IFCPROPERTYSINGLEVALUE('p2',$,IFCLABEL('Para \S\' 5'),$);`);
+    expect(text).toContain("#4=IFCCURVESTYLE('s1',$,IFCLENGTHMEASURE(2.),$,$);");
+    expect(text).toContain(String.raw`#5=IFCCURVESTYLE('s2',$,IFCDESCRIPTIVEMEASURE('5\S\''),$,$);`);
+    expect(text).toContain("#6=IFCCURVESTYLE('s3',$,IFCLENGTHMEASURE(1.5),$,$);");
+    expect(text).toContain("#7=IFCCURVESTYLE('s4',$,IFCDESCRIPTIVEMEASURE('thick (2mm)'),$,$);");
+
+    expect(parseLineAttrs(text, 3, 'IFCPROPERTYSINGLEVALUE')[2]).toEqual(['IFCLABEL', 'Para § 5']);
+    expect(parseLineAttrs(text, 5, 'IFCCURVESTYLE')[2]).toEqual(['IFCDESCRIPTIVEMEASURE', '5§']);
+    expect(parseLineAttrs(text, 6, 'IFCCURVESTYLE')[2]).toEqual(['IFCLENGTHMEASURE', 1.5]);
+    expect(parseLineAttrs(text, 7, 'IFCCURVESTYLE')[2]).toEqual(['IFCDESCRIPTIVEMEASURE', 'thick (2mm)']);
+
+    const refused = warnings.filter((w) => w.includes('not written'));
+    expect(refused).toHaveLength(2);
+    expect(refused.some((w) => w.endsWith(
+      `entity #2: attribute NominalValue not written - ${JSON.stringify(String.raw`IFCLABEL('x\S\')`)} is not a valid member of IfcValue`,
+    ))).toBe(true);
+    expect(refused.some((w) => w.endsWith(
+      `entity #4: attribute CurveWidth not written - ${JSON.stringify(String.raw`IFCDESCRIPTIVEMEASURE('\S\')`)} is not a valid member of IfcSizeSelect`,
+    ))).toBe(true);
   });
 });

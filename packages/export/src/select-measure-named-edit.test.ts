@@ -243,6 +243,8 @@ describe.each(['alone', 'in a merge'] as const)('named numeric edit in SELECT of
   });
 
   it('handles STEP \\S\\ escapes in explicit STRING tokens and optional space before ( in typed SELECT tokens', async () => {
+    const badLabel = String.raw`IFCLABEL('x\S\')`;
+    const badDesc = String.raw`IFCDESCRIPTIVEMEASURE('\S\')`;
     const { text, warnings } = await exportDoc('IFC4', [
       "#2=IFCPROPERTYSINGLEVALUE('p1',$,IFCLABEL('keep'),$);",
       "#3=IFCPROPERTYSINGLEVALUE('p2',$,$,$);",
@@ -251,9 +253,9 @@ describe.each(['alone', 'in a merge'] as const)('named numeric edit in SELECT of
       "#6=IFCCURVESTYLE('s3',$,$,$,$);",
       "#7=IFCCURVESTYLE('s4',$,$,$,$);",
     ], (v) => {
-      v.setAttribute(2, 'NominalValue', String.raw`IFCLABEL('x\S\')`);
+      v.setAttribute(2, 'NominalValue', badLabel);
       v.setAttribute(3, 'NominalValue', String.raw`IFCLABEL('Para \S\' 5')`);
-      v.setAttribute(4, 'CurveWidth', String.raw`IFCDESCRIPTIVEMEASURE('\S\')`);
+      v.setAttribute(4, 'CurveWidth', badDesc);
       v.setAttribute(5, 'CurveWidth', String.raw`IFCDESCRIPTIVEMEASURE('5\S\'')`);
       v.setAttribute(6, 'CurveWidth', 'IFCLENGTHMEASURE (1.5)');
       v.setAttribute(7, 'CurveWidth', 'thick (2mm)');
@@ -274,10 +276,10 @@ describe.each(['alone', 'in a merge'] as const)('named numeric edit in SELECT of
     const refused = warnings.filter((w) => w.includes('not written'));
     expect(refused).toHaveLength(2);
     expect(refused.some((w) => w.endsWith(
-      `entity #2: attribute NominalValue not written - ${JSON.stringify(String.raw`IFCLABEL('x\S\')`)} is not a valid member of IfcValue`,
+      `entity #2: attribute NominalValue not written - ${JSON.stringify(badLabel)} is not a valid member of IfcValue`,
     ))).toBe(true);
     expect(refused.some((w) => w.endsWith(
-      `entity #4: attribute CurveWidth not written - ${JSON.stringify(String.raw`IFCDESCRIPTIVEMEASURE('\S\')`)} is not a valid member of IfcSizeSelect`,
+      `entity #4: attribute CurveWidth not written - ${JSON.stringify(badDesc)} is not a valid member of IfcSizeSelect`,
     ))).toBe(true);
   });
 });

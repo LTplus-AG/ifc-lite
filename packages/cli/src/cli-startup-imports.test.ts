@@ -9,9 +9,8 @@
  * Runs the CLI entry point (`src/index.ts`) in a Node child process with a
  * `--import` hook (`node:module` `registerHooks`) that maps relative `.js`
  * specifiers inside `src/` to `.ts` and streams every loaded module URL over
- * fd 3. Fails on `main` (where `info`, `props`, `query`, `stats`, `validate`,
- * and `export --format json` eagerly pull `@ifc-lite/sdk`, `create`, `export`,
- * `geometry`, `ids`, `rules`, `mutations`, `clash`, `oci`, etc.).
+ * fd 3. A static import that pulls the authoring, export, geometry or registry
+ * packages back into a read command makes it fail.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -329,26 +328,6 @@ describe('CLI startup module budget (clock-free)', () => {
       expect(res.packages.has(pkg), `validate unexpectedly loaded @ifc-lite/${pkg}`).toBe(false);
     }
     expect(res.roots.has('export')).toBe(false);
-    expect(res.roots.has('sdk')).toBe(false);
-  });
-
-  it('export --format json avoids heavy packages, export, rhino3dm, and sdk root', () => {
-    const res = runTraced(['export', basePath, '--format', 'json', '--type', 'IfcWall']);
-    expect(res.status).toBe(0);
-    const rows = JSON.parse(res.stdout);
-    expect(rows).toEqual([
-      {
-        Type: 'IfcWall',
-        Name: 'Wall A',
-        GlobalId: '0000000000000000000010',
-        Description: '',
-        ObjectType: '',
-      },
-    ]);
-
-    for (const pkg of FORBIDDEN_PACKAGES) {
-      expect(res.packages.has(pkg), `export json unexpectedly loaded @ifc-lite/${pkg}`).toBe(false);
-    }
     expect(res.roots.has('sdk')).toBe(false);
   });
 });

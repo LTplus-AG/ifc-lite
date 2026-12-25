@@ -21,7 +21,7 @@
 
 import { mergeInheritedPropertySets, mergeInheritedQuantitySets } from '@ifc-lite/parser';
 import type { EntityRef, PropertySetData, QuantitySetData, TypePropertiesData } from '@ifc-lite/sdk';
-import { createReadOnlyContext } from './loader.js';
+import { createHeadlessContext, createReadOnlyContext } from './loader.js';
 
 export interface InheritableValueBim {
   properties(ref: EntityRef): PropertySetData[];
@@ -49,10 +49,21 @@ export function withTypeInheritedValues<T extends InheritableValueBim>(bim: T): 
 }
 
 /**
- * Lightweight read-only context for the read commands: the same read query
- * surface with `bim` answering the merged occurrence + type sets.
+ * {@link createHeadlessContext} for `export`, which also needs the exporters:
+ * the same context with `bim` answering the merged sets.
  */
 export async function createReadContext(
+  ...args: Parameters<typeof createHeadlessContext>
+): Promise<Awaited<ReturnType<typeof createHeadlessContext>>> {
+  const context = await createHeadlessContext(...args);
+  return { ...context, bim: withTypeInheritedValues(context.bim) };
+}
+
+/**
+ * {@link createReadOnlyContext} with `bim` answering the merged sets, for the
+ * commands that only query. It loads none of the authoring or export packages.
+ */
+export async function createReadOnlyInheritedContext(
   ...args: Parameters<typeof createReadOnlyContext>
 ): Promise<Awaited<ReturnType<typeof createReadOnlyContext>>> {
   const context = await createReadOnlyContext(...args);

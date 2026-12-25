@@ -32,9 +32,8 @@ import {
   mergeInheritedQuantitySets,
 } from '@ifc-lite/parser';
 import { attributeNamesForSchema } from './schema-tables.js';
-import { iterateEffectiveEntities } from '@ifc-lite/data';
 import { EntityNode, matchesPropertyFilter } from '@ifc-lite/query';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 
 import type { CreatedEntity, PendingOverlay } from './overlay.js';
 import { authoredValue } from './authored-attribute-value.js';
@@ -235,7 +234,7 @@ export function createQueryAdapter(
         : null;
 
       const results: EntityData[] = [];
-      for (const { expressId, type, overlayCreated } of iterateEffectiveEntities(store, mutationView(), requested ?? undefined)) {
+      for (const { expressId, type, overlayCreated } of iterateEffectiveEntityIds(store, mutationView(), requested ?? undefined)) {
         if (!requested && !isProductType(type)) continue;
         const ref = { modelId, expressId };
         if (overlayCreated) {

@@ -116,10 +116,6 @@ export function collectModifications(
   if (ctx.mutationView && applyMutations) {
     const mutationView = ctx.mutationView;
     const mutations = mutationView.getMutations();
-    for (const warning of mutationView.getRenameWarnings?.() ?? []) {
-      if (!pass.warnings.includes(warning)) pass.warnings.push(warning);
-    }
-
     // Attribute values come from the *overlay*, never from the mutation
     // history. The history is append-only and undo writes its reverse edit
     // with `skipHistory: true`, so a superseded UPDATE_ATTRIBUTE record keeps

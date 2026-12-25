@@ -1529,6 +1529,27 @@
    "#81=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA081',$,$,$,(#8),#80);",
    "ENDSEC;",
    "END-ISO-10303-21;"
+  ],
+  "rename-deleted-set-owner": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPROJECT('1AAAAAAAAAAAAAAAAAA001',$,'P',$,$,$,$,$,$);",
+   "#8=IFCWALL('1AAAAAAAAAAAAAAAAAA008',$,'W',$,$,$,$,$,$);",
+   "#14=IFCWALLTYPE('1AAAAAAAAAAAAAAAAAA014',$,'T',$,$,(#32,#52),$,$,$,.STANDARD.);",
+   "#21=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);",
+   "#22=IFCPROPERTYSET('1AAAAAAAAAAAAAAAAAA022',$,'P',$,(#21));",
+   "#23=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA023',$,$,$,(#8),#22);",
+   "#31=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);",
+   "#32=IFCPROPERTYSET('1AAAAAAAAAAAAAAAAAA032',$,'P',$,(#31));",
+   "#51=IFCQUANTITYLENGTH('Length',$,$,2.,$);",
+   "#52=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA052',$,'Q',$,$,(#51));",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
   ]
  },
  "cases": [
@@ -18158,6 +18179,105 @@
     "exportedAt": 0
    },
    "renameWarnings": []
+  },
+  {
+   "name": "rename-deleted-type-quantity-set-still-warns",
+   "why": "#15089: retain the warning when export still writes the deleted set under its new name.",
+   "source": "rename-deleted-set-owner",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "DELETE_QUANTITY_SET",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 14,
+      "psetName": "Q",
+      "newValue": null
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 52,
+      "attributeName": "Name",
+      "newValue": "R"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "renameWarnings": [
+    "Renamed set \"Q\" (#52) to \"R\", leaving a pending set deletion on #14 under \"Q\"."
+   ],
+   "retainedRecord": "#52=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA052',$,'R',$,$,(#51));"
+  },
+  {
+   "name": "rename-deleted-type-property-set-still-warns",
+   "why": "#15089: retain the warning when export still writes the deleted set under its new name.",
+   "source": "rename-deleted-set-owner",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "DELETE_PROPERTY_SET",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 14,
+      "psetName": "P",
+      "newValue": null
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 32,
+      "attributeName": "Name",
+      "newValue": "R"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "renameWarnings": [
+    "Renamed set \"P\" (#32) to \"R\", leaving a pending set deletion on #14 under \"P\"."
+   ],
+   "retainedRecord": "#32=IFCPROPERTYSET('1AAAAAAAAAAAAAAAAAA032',$,'R',$,(#31));"
+  },
+  {
+   "name": "rename-deleted-element-property-set-still-warns",
+   "why": "#15089: retain the warning when export still writes the deleted set under its new name.",
+   "source": "rename-deleted-set-owner",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "DELETE_PROPERTY_SET",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 8,
+      "psetName": "P",
+      "newValue": null
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 22,
+      "attributeName": "Name",
+      "newValue": "R"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "renameWarnings": [
+    "Renamed set \"P\" (#22) to \"R\", leaving a pending set deletion on #8 under \"P\"."
+   ],
+   "retainedRecord": "#22=IFCPROPERTYSET('1AAAAAAAAAAAAAAAAAA022',$,'R',$,(#21));"
   }
  ],
  "mergedCases": [

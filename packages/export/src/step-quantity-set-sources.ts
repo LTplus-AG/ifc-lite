@@ -174,12 +174,13 @@ function saysTheSame(record: IfcEntity, row: Quantity): boolean {
 /**
  * Collects what is written for the edited quantity sets `qsets` of an element,
  * and takes the element off every source set that is replaced or deleted.
- * `sets` are all quantity sets the session gives the element.
+ * `sets` are all quantity sets the session gives the element. Returns the
+ * source set IDs detached because the session deleted them.
  */
 export function collectElementQuantitySets(
   pass: ExportPass, ctx: PropertySetContext, entityId: number, qsets: readonly QuantitySet[], sets: readonly QuantitySet[],
   rels: readonly { relId: number; psetId: number }[], detachments: SharedSetDetachments,
-): void {
+): number[] {
   const sources = sourceSetsOf(ctx, entityId, rels, sets);
   const pairs = pairSources(qsets, sources);
   const written = pass.willBeEmitted(entityId);
@@ -236,11 +237,14 @@ export function collectElementQuantitySets(
     entry.anchorBefore = later.some(other => other.relIds.includes(anchorRelId));
     pass.anchoredQuantityRels.positions.set(anchorRelId, { before: -1, after: -1 });
   }
-  for (const { setId, relIds } of sources.filter(source => replaced.has(source))) {
+  const deleted: number[] = [];
+  for (const { setId, relIds, deleted: wasDeleted } of sources.filter(source => replaced.has(source))) {
     // Copy on write, as for property sets (#5794).
     for (const relId of relIds) detachments.detach(relId, setId, entityId);
     pass.modifications.recordWithheld(entityId, 'quantity-set');
+    if (wasDeleted) deleted.push(setId);
   }
+  return deleted;
 }
 
 /** Keeps the source members that regenerated sets name: `settle` withholds a replaced set with all of its members. */

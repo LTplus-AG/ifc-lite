@@ -14,7 +14,7 @@ import {
   IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, extractTypeEntityOwnQuantities, type IfcDataStore,
 } from '@ifc-lite/parser';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
-import { MutablePropertyView, replayQuantityMutation } from '@ifc-lite/mutations';
+import { MutablePropertyView, replayQuantityMutation, runWithoutRenameRefusal } from '@ifc-lite/mutations';
 import { StepExporter } from './step-exporter.js';
 
 type Schema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
@@ -75,6 +75,41 @@ const readQuants = (s: Awaited<ReturnType<typeof open>>, id = 1): string[] =>
   s.view.getQuantitiesForEntity(id).map(q => `${q.name}{${q.quantities.map(x => `${x.name}=${x.value}`).sort().join()}}`).sort();
 
 describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#15089 Step 1 export (%s)', schema => {
+  it('warns when replay restores a deleted type-owned quantity set under its new name', async () => {
+    const s = await open(model(schema));
+    s.view.importMutations(JSON.stringify({ modelId: 'm', mutations: [
+      { id: 'delete-type-q', type: 'DELETE_QUANTITY_SET', timestamp: 0, modelId: 'm', entityId: 50, psetName: 'Q' },
+      { id: 'rename-type-q', type: 'UPDATE_ATTRIBUTE', timestamp: 0, modelId: 'm', entityId: 53, attributeName: 'Name', newValue: 'R' },
+    ] }));
+    const { text, warnings } = save(s, schema);
+    expect(readQuants(await open(text), 50)).toEqual(['R{L=5}']);
+    expect(warnings.filter(w => w.startsWith('Renamed set '))).toEqual([
+      'Renamed set "Q" (#53) to "R", leaving a pending set deletion on #50 under "Q".',
+    ]);
+  });
+
+  it.each(['quantity', 'property'] as const)('keeps the room notice when a deleted %s set is renamed', async kind => {
+    const s = await open(model(schema));
+    const [name, recordId] = kind === 'quantity' ? ['Q', 15] : ['P', 11];
+    if (kind === 'quantity') s.view.deleteQuantitySet(1, name);
+    else s.view.deletePropertySet(1, name);
+    const notices: string[] = [];
+    runWithoutRenameRefusal(s.view, () => s.view.setAttribute(recordId, 'Name', 'R'), messages => notices.push(...messages));
+    const notice = `Renamed set "${name}" (#${recordId}) to "R", leaving a pending set deletion on #1 under "${name}".`;
+    expect(notices).toEqual([notice]);
+    const { text, warnings } = save(s, schema);
+    const reopened = await open(text);
+    if (kind === 'quantity') {
+      expect(readQuants(s)).toEqual(['R{L=5,W=3}']);
+      expect(readQuants(reopened)).toEqual([]);
+      expect(warnings).not.toContain(notice);
+    } else {
+      expect(readProps(s)).toContain('R{Keep=kept,N=a}');
+      expect(readProps(reopened)).toContain('R{Keep=kept,N=a}');
+      expect(warnings).toContain(notice);
+    }
+  });
+
   it('keeps a recreated quantity set under its own name when the journal renames the deleted original', async () => {
     const s = await open(model(schema));
     s.view.importMutations(JSON.stringify({ modelId: 'm', mutations: [

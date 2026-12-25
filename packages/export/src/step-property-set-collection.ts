@@ -282,6 +282,7 @@ export function collectPropertyAndQuantitySetMutations(
       exporterQuantityBase.set(quantityView, box);
     }
   }
+  const deletedQuantitySources = new Map<number, number[]>();
   for (const [entityId, qsetNames] of entityQuantMutations) {
     // Same rule as the property loop above: a deleted entity removes nothing.
     if (pass.effective.isDeleted(entityId)) continue;
@@ -317,13 +318,22 @@ export function collectPropertyAndQuantitySetMutations(
     const typeCopy = typeOwned
       ? collectTypeQuantitySources(pass, ctx, entityId, relevantQsets, qsetNames, detachments) : undefined;
     if (typeCopy) relevantQsets = typeCopy.qsets;
-    if (!typeOwned) collectElementQuantitySets(pass, ctx, entityId, relevantQsets, allQsets, relDefinesByEntity.get(entityId) ?? [], detachments);
+    if (!typeOwned) {
+      const deleted = collectElementQuantitySets(pass, ctx, entityId, relevantQsets, allQsets, relDefinesByEntity.get(entityId) ?? [], detachments);
+      if (deleted.length > 0) deletedQuantitySources.set(entityId, deleted);
+    }
     else if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets, replaces: new Map() });
   }
 
   // Both loops have named every shared relation they reached; only now is it
   // known which of them still relate somebody else.
   detachments.settle(pass, ctx, { relations, relDefinesByEntity: groups.relDefinesByEntity });
+  // A session notice still matters if a remote rename makes the set visible again. The saved file
+  // already honors the deletion when it detaches this source from the affected element (#14842).
+  for (const warning of mutationView.getRenameWarnings?.(({ kind, reason, entityId, recordId }) =>
+    kind !== 'quantity' || reason !== 'deleted-source' || !deletedQuantitySources.get(entityId)?.includes(recordId)) ?? []) {
+    if (!pass.warnings.includes(warning)) pass.warnings.push(warning);
+  }
   if (groups.detachedSets.length) retainDetachedReferences(pass, ctx);
   retainReusedSourceMembers(pass);
   retainQuantityMembers(pass);

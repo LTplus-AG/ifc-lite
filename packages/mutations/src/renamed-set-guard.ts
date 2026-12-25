@@ -36,11 +36,12 @@ export function runWithoutRenameRefusal<T>(view: object, fn: () => T, onWarning?
   try { return fn(); } finally { if (prev) unrefusedByView.set(view, prev); else unrefusedByView.delete(view); }
 }
 
-export function getRenameWarnings(view: object, context: () => RenameGuardContext): readonly string[] {
+export function getRenameWarnings(view: object, context: () => RenameGuardContext, include?: (conflict: SetRenameConflict) => boolean): readonly string[] {
   const stored = warningsByView.get(view);
   if (!stored?.length) return [];
   const ctx = context(), out: string[] = [];
   for (const c of stored) {
+    if (include && !include(c)) continue;
     const live = liveSetsOf(ctx, c.kind, c.entityId).find(s => recordExpressId(s) === c.recordId);
     if (live && live.name === c.before) continue;
     const kept = c.reason === 'pending-on-target' || c.reason === 'deleted-target' ? c.after : c.before;
@@ -191,7 +192,6 @@ export function guardSetRename<T>(
     return result;
   }
 
-  const hadNameEdit = ctx.attributeMutations.has(attributeKey(recordId, 'Name')) || ctx.positionalAttrMutations.get(recordId)?.has(2);
   // Snapshot pre-rename sets before `rename()` mutates live overlay maps (and live extractors that read them).
   const beforeEntries: Array<{ id: number; kind: SetKind; sets: SourceSet[]; before: string }> = [];
   for (const id of owners) {
@@ -207,17 +207,7 @@ export function guardSetRename<T>(
   for (const { id, kind, sets, before } of beforeEntries) {
     const after = liveSetsOf(afterCtx, kind, id).find(s => recordExpressId(s) === recordId)?.name;
     if (after === undefined || after === before) continue;
-    const found = collectConflictsForSets(ctx, kind, id, sets, recordId, () => after);
-    for (const conflict of found) {
-      // #14842 keeps a source quantity-set deletion across its first rename when saving a replayed journal.
-      if (kind === 'quantity' && !hadNameEdit && conflict.reason === 'deleted-source') {
-        const first = ctx.mutationHistory?.find(row =>
-          (row.entityId === id && row.type === 'DELETE_QUANTITY_SET' && row.psetName === before)
-          || (row.entityId === recordId && (row.attributeName === 'Name' || row.attributeName === '@2')));
-        if (first?.type === 'DELETE_QUANTITY_SET') continue;
-      }
-      conflicts.push(conflict);
-    }
+    conflicts.push(...collectConflictsForSets(ctx, kind, id, sets, recordId, () => after));
     if (kind === 'quantity') {
       for (const [key] of undoneQuantityKeysForSet(afterCtx, id, before)) afterCtx.deleteQuantityMutation?.(id, key);
       if (after !== '') for (const [key] of undoneQuantityKeysForSet(afterCtx, id, after)) afterCtx.deleteQuantityMutation?.(id, key);

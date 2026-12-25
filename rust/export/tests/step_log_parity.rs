@@ -49,6 +49,7 @@ struct RenameWarningCase {
     source: String,
     log: serde_json::Value,
     rename_warnings: Vec<String>,
+    retained_record: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -183,16 +184,19 @@ fn rust_writer_matches_typescript_step_exporter() {
 }
 
 #[test]
-fn set_rename_warnings_match_typescript_for_empty_sets_15089() {
+fn set_rename_warnings_match_typescript_15089() {
     let fx = fixture();
     assert!(!fx.rename_warning_cases.is_empty());
     for case in &fx.rename_warning_cases {
         let content = format!("{}\n", fx.sources[&case.source].join("\n"));
         let log = MutationLog::from_json(&case.log.to_string()).expect("log parses");
         let opts = StepOptions { time_stamp: Some(fx.time_stamp.clone()), ..StepOptions::default() };
-        let (_, stats) = export_step_with_log(content.as_bytes(), &opts, &log).expect("export succeeds");
+        let (out, stats) = export_step_with_log(content.as_bytes(), &opts, &log).expect("export succeeds");
         let got: Vec<_> = stats.warnings.into_iter().filter(|w| w.starts_with("Renamed set ")).collect();
         assert_eq!(got, case.rename_warnings, "{}", case.name);
+        if let Some(record) = &case.retained_record {
+            assert!(out.lines().any(|line| line == record), "{}: missing {record}", case.name);
+        }
     }
 }
 

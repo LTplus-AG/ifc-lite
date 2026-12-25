@@ -30,11 +30,14 @@ import {
   extractPredefinedPropertySetNames,
   extractPropertiesOnDemand,
   extractQuantitiesOnDemand,
+  extractTypeEntityOwnProperties,
+  extractTypeEntityOwnQuantities,
   type IfcDataStore,
 } from '@ifc-lite/parser';
 import { MutablePropertyView, type NewEntity } from '@ifc-lite/mutations';
 import { StepExporter, type StepExportOptions } from './step-exporter.js';
 import { MergedExporter, type MergeModelInput } from './merged-exporter.js';
+import { isTypeClass } from './type-owned-psets.js';
 
 interface Case {
   name: string;
@@ -76,7 +79,7 @@ const fixture: {
   timeStamp: string;
   sources: Record<string, string[]>;
   cases: Case[];
-  renameWarningCases: Array<Pick<Case, 'name' | 'why' | 'source' | 'log'> & { renameWarnings: string[] }>;
+  renameWarningCases: Array<Pick<Case, 'name' | 'why' | 'source' | 'log'> & { renameWarnings: string[]; retainedRecord?: string }>;
   mergedCases: MergedCase[];
   refusedCases: RefusedCase[];
   refusedByBothCases: Array<{ name: string; why: string; source: string; error: string; log: Case['log'] }>;
@@ -148,9 +151,15 @@ describe('mutation-log STEP export parity with the Rust writer (#5941)', () => {
       const store = await parse(`${fixture.sources[c.source].join('\n')}\n`);
       const view = new MutablePropertyView(null, 'model');
       configure(view, store);
+      const isType = (id: number) => isTypeClass(store.entities.getTypeName(id));
+      view.setOnDemandExtractor((id, live = view, owner = id) => isType(id)
+        ? extractTypeEntityOwnProperties(store, id, live) : extractPropertiesOnDemand(store, id, live, owner));
+      view.setQuantityExtractor((id, live = view) => isType(id)
+        ? extractTypeEntityOwnQuantities(store, id, live) : extractQuantitiesOnDemand(store, id, live));
       view.importMutations(JSON.stringify(c.log));
-      const { stats } = new StepExporter(store, view).export({ schema: 'IFC4', timeStamp: fixture.timeStamp });
+      const { content, stats } = new StepExporter(store, view).export({ schema: 'IFC4', timeStamp: fixture.timeStamp });
       expect(stats.warnings.filter(w => w.startsWith('Renamed set '))).toEqual(c.renameWarnings);
+      if (c.retainedRecord) expect(new TextDecoder().decode(content).split('\n')).toContain(c.retainedRecord);
     });
   }
 

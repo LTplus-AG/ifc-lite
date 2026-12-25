@@ -45,6 +45,7 @@ import { removePositionalAttributeOverlay, writeAttributeOverlay } from './attri
 import {
   checkMergeSetRenames, clearRenameWarnings, drainRenameUiWarnings,
   getRenameWarnings, guardSetRename, registerMergeRenameChecker, snapshotRenameWarnings, validateBatchSetRenames,
+  type SetRenameConflict,
 } from './renamed-set-guard.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 import { draftExpressIdLimit, giveExpressId, type DraftPurpose } from './express-id-watermark.js';
@@ -179,7 +180,9 @@ export class MutablePropertyView extends MutableOverlayState {
     return unrecorded && this.replaying.id === null ? writeUnrecorded(() => this.overlayContext(), entityId, scope, run, special) : run();
   }
   validateSetRenames(updates: ReadonlyArray<{ entityId: number; attr: 'Name' | '@2'; value: unknown }>): void { if (this.hasPendingSetEdits()) validateBatchSetRenames(this, this.overlayContext(), this.renameOwnerState(), updates); }
-  getRenameWarnings(): readonly string[] { return getRenameWarnings(this, () => this.overlayContext()); }
+  getRenameWarnings(include?: (conflict: SetRenameConflict) => boolean): readonly string[] {
+    return getRenameWarnings(this, () => this.overlayContext(), include);
+  }
   drainRenameWarnings(): Array<{ text: string; conflict: { recordId: number; entityId: number; before: string; after: string; members: readonly string[]; reason: string } }> { return drainRenameUiWarnings(this); }
   override restoreSetOverlay(snapshot: SetOverlaySnapshot): void {
     restoreSetRecorded(() => this.mutationHistory, () => this.overlayContext(), snapshot, () => super.restoreSetOverlay(snapshot), this.replaying);

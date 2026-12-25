@@ -355,7 +355,9 @@ fn warn_set_rename(o: &mut Overlay, base: &BaseSets<'_, '_>, record: u32, warnin
     for (entity, src_members) in owners {
         if deleted.contains(&(entity, before.clone())) {
             // #14842 keeps this source quantity-set deletion across its first rename.
-            if !(quantity && first_rename && o.deleted_before_rename.contains(&(entity, record))) {
+            let carried = quantity && first_rename && o.deleted_before_rename.contains(&(entity, record))
+                && base.live(o, entity).is_some_and(|(ty, _)| !super::collect::is_type_class(&ty));
+            if !carried {
                 push(format!("Renamed set \"{before}\" (#{record}) to {target}, leaving a pending set deletion on #{entity} under \"{before}\"."));
             }
         } else if !src_members.is_empty() {

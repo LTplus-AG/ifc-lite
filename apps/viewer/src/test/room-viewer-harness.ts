@@ -99,5 +99,6 @@ export async function joinRoom(file: string, { owner = false, shared = file }: {
 export function leaveRoom(): void {
   state().stopCollab();
   delete hook.__collabSessionCreated;
-  useViewerStore.setState(initial, true);
+  // The store fills `storeEditors` in place, so `initial` holds the last test's editor.
+  useViewerStore.setState({ ...initial, storeEditors: new Map() }, true);
 }

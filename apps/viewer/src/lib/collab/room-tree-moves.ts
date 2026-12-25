@@ -17,10 +17,9 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ViewerState } from '@/store';
 import { pathForEntity } from './entity-paths';
-import { referencedPaths } from './entity-reference-wire';
 import { roomSlotFor } from './room-model-target';
 import { liveCollabAttempt } from './session-attempt';
-import { TREE_RELATIONS, treeMoves, type TreeBefore, type TreeMove } from './tree-relations';
+import { treeMoves, type TreeBefore, type TreeMove } from './tree-relations';
 
 export interface RoomTreeApi {
   setChild(doc: CollabSession['doc'], path: string, role: string, childPath: string): void;
@@ -28,7 +27,7 @@ export interface RoomTreeApi {
 }
 
 type Children = { get(name: string): string | undefined; forEach(each: (child: string, name: string) => void): void };
-type RoomEntity = { get(key: 'children'): Children | undefined; get(key: 'meta' | 'attributes'): { get(key: string): unknown } | undefined };
+type RoomEntity = { get(key: 'children'): Children | undefined };
 interface RoomEntities { get(path: string): RoomEntity | undefined; forEach(each: (entity: RoomEntity, path: string) => void): void }
 const entitiesOf = (doc: CollabSession['doc']): RoomEntities => doc.getMap<RoomEntity>('entities');
 
@@ -51,23 +50,12 @@ function holdersOf(entities: RoomEntities, wanted: ReadonlySet<string>): Holders
   return holders;
 }
 
-/**
- * Whether readers take the place of `child` from the record `by` in the room. They do for one that was added after
- * sharing, which the document tells by the time it was made. It has that time too for one of the file's own that was
- * deleted before the share and came back, but no record in the room lists that one.
- */
-function isReadOffRecord(entities: RoomEntities, store: IfcDataStore, child: string, by: number | null): boolean {
-  if (by === null || entities.get(child)?.get('meta')?.get('createdAt') === undefined) return false;
-  const path = pathForEntity(store, by), attributes = path ? entities.get(path)?.get('attributes') : undefined;
-  return Object.values(TREE_RELATIONS).some(([, children]) => referencedPaths(attributes?.get(`bsi::ifc::prop::${children}`)).has(child));
-}
-
 /** The moves in terms of the room, without those of elements or to places it does not have. */
-function inRoom(entities: RoomEntities, store: IfcDataStore, moves: readonly TreeMove[]): Array<EdgeMove & { by: number | null }> {
-  return moves.flatMap(({ child, from, to, by }) => {
+function inRoom(entities: RoomEntities, store: IfcDataStore, moves: readonly TreeMove[]): EdgeMove[] {
+  return moves.flatMap(({ child, from, to }) => {
     const path = pathForEntity(store, child), target = to === null ? null : pathForEntity(store, to);
     if (!path || !entities.get(path) || (to !== null && (!target || !entities.get(target)?.get('children')))) return [];
-    return [{ child: path, from: from === null ? null : pathForEntity(store, from), to: target, by }];
+    return [{ child: path, from: from === null ? null : pathForEntity(store, from), to: target }];
   });
 }
 
@@ -92,11 +80,11 @@ export function mirrorTreeMoves(state: ViewerState, modelId: string, store: IfcD
   const restored = heldByRestored(entities, store, view, before);
   if (moves.length + restored.length === 0) return () => {};
   const holders = holdersOf(entities, new Set([...moves, ...restored].map(({ child }) => child)));
-  const due = moves.filter(({ child, from, to, by }) => {
+  const due = moves.filter(({ child, from, to }) => {
     const held = holders.get(child) ?? [];
     if (held.length > 0) return held.some(({ holder }) => holder === from);
     // Without an edge it had no place, or one that is gone. Otherwise someone took it from there.
-    return to !== null && (from === null || !entities.get(from)) && !isReadOffRecord(entities, store, child, by);
+    return to !== null && (from === null || !entities.get(from));
   });
   // What went elsewhere while its parent was gone stays there, unless this step is what brings it back.
   const back = new Map(due.map(({ child, to }) => [child, to])), parents = new Set(restored.map(({ holder }) => holder));

@@ -12,7 +12,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { attributeNamesForStore } from './schema-attribute-names';
 
 const CONTAINMENT = 'IFCRELCONTAINEDINSPATIALSTRUCTURE';
-export const TREE_RELATIONS: Readonly<Record<string, readonly [parent: string, children: string]>> = {
+const TREE_RELATIONS: Readonly<Record<string, readonly [parent: string, children: string]>> = {
   [CONTAINMENT]: ['RelatingStructure', 'RelatedElements'],
   IFCRELAGGREGATES: ['RelatingObject', 'RelatedObjects'],
   IFCRELNESTS: ['RelatingObject', 'RelatedObjects'],
@@ -70,18 +70,15 @@ export interface TreeMove {
   /** The element it was part of or contained in, and the one it is now; null for none. */
   from: number | null;
   to: number | null;
-  /** The relationship that places it now. */
-  by: number | null;
 }
 
-interface Place { parent: number; by: number }
 /** An element can be contained in a storey and part of an assembly. Containment decides, as for whoever reads the room. */
-interface Places { contained?: Place; part?: Place }
+interface Places { contained?: number; part?: number }
 
-function addPlaces(places: Map<number, Places>, by: number, { type, parent, children }: TreeRelation): void {
+function addPlaces(places: Map<number, Places>, { type, parent, children }: TreeRelation): void {
   for (const child of children) {
     const of = places.get(child) ?? {};
-    places.set(child, type === CONTAINMENT ? { ...of, contained: { parent, by } } : { ...of, part: { parent, by } });
+    places.set(child, type === CONTAINMENT ? { ...of, contained: parent } : { ...of, part: parent });
   }
 }
 
@@ -92,8 +89,8 @@ export function treeMoves(store: IfcDataStore, view: MutablePropertyView, before
     const now = relationAt(store, view, id), same = old !== null && now !== null && old.parent === now.parent;
     for (const child of old?.children ?? []) if (!same || !now.children.has(child)) moved.add(child);
     for (const child of now?.children ?? []) if (!same || !old.children.has(child)) moved.add(child);
-    if (old) addPlaces(was, id, old);
-    if (now) addPlaces(is, id, now);
+    if (old) addPlaces(was, old);
+    if (now) addPlaces(is, now);
   }
   const back = new Set(before.deleted.filter((id) => !view.isDeleted(id) && !before.relations.get(id) && !relationAt(store, view, id)));
   for (const id of back) moved.add(id);
@@ -110,15 +107,15 @@ export function treeMoves(store: IfcDataStore, view: MutablePropertyView, before
       // @raw-entity-enumeration-ok relationAt reads each through the view, which leaves out deleted ones; added ones are listed beside them
       for (const id of [...TYPES.flatMap((type) => store.entityIndex.byType.get(type) ?? []), ...added]) {
         const relation = before.relations.has(id) ? null : relationAt(store, view, id);
-        if (relation) addPlaces(others, id, relation);
+        if (relation) addPlaces(others, relation);
       }
     }
     return others.get(child) ?? {};
   };
-  const placeOf = (child: number, changed: Places = {}): Place | undefined =>
-    changed.contained ?? other(child).contained ?? changed.part ?? other(child).part;
+  const placeOf = (child: number, changed: Places = {}): number | null =>
+    changed.contained ?? other(child).contained ?? changed.part ?? other(child).part ?? null;
   return [...moved].flatMap((child) => {
-    const from = back.has(child) ? null : placeOf(child, was.get(child))?.parent ?? null, to = placeOf(child, is.get(child));
-    return from === (to?.parent ?? null) ? [] : [{ child, from, to: to?.parent ?? null, by: to?.by ?? null }];
+    const from = back.has(child) ? null : placeOf(child, was.get(child)), to = placeOf(child, is.get(child));
+    return from === to ? [] : [{ child, from, to }];
   });
 }

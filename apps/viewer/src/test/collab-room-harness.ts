@@ -229,8 +229,8 @@ export function texturePixel(mesh: MeshData): number[] {
 
 interface FileNode { path: string; children?: Record<string, string>; attributes?: Record<string, unknown> }
 /**
- * The IFCX download: every node by name, with the name of the node that holds it. By default it has only what is in the
- * tree; `everything` is the download with the rest too.
+ * The IFCX download: every node by name, with the name of the node that holds it. By default it writes the elements,
+ * with what holds each; `everything` includes the rest too.
  */
 export function download(store: IfcDataStore, { everything = false } = {}): Map<string, string | undefined> {
   const { data } = JSON.parse(new Ifc5Exporter(store, null).export({ onlyTreeEntities: !everything }).content) as { data: FileNode[] };

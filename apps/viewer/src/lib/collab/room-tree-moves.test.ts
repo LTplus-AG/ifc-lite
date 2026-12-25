@@ -22,21 +22,29 @@ import { joinRoom, leaveRoom, roomPath, stepFile } from '@/test/room-viewer-harn
 import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
 import { entityForPath } from './entity-paths.js';
 
-const LOWER = 30, UPPER = 31;
-const STOREYS: Record<string, string> = { 'Level 0': '0storey000000000000000', 'Level 1': '1storey000000000000000' };
+const LOWER = 30, UPPER = 31, TOP = 32;
+const STOREYS: Record<string, string> = {
+  'Level 0': '0storey000000000000000',
+  'Level 1': '1storey000000000000000',
+  'Level 2': '2storey000000000000000',
+};
+const STOREY_GUID: Readonly<Record<number, string>> = { [LOWER]: STOREYS['Level 0'], [UPPER]: STOREYS['Level 1'], [TOP]: STOREYS['Level 2'] };
 const WALLS: Record<string, string> = { A: '0wall00000000000000000', B: '1wall00000000000000000', C: '2wall00000000000000000' };
 const IDS = { A: 50, B: 51, C: 52 };
 const STEP = stepFile([
   "#1=IFCPROJECT('0proj00000000000000000',$,'P',$,$,$,$,(#7),#9);",
-  '#5=IFCCARTESIANPOINT((0.,0.,0.));', '#6=IFCAXIS2PLACEMENT3D(#5,$,$);', '#10=IFCCARTESIANPOINT((0.,0.,3.));', '#11=IFCAXIS2PLACEMENT3D(#10,$,$);',
+  '#5=IFCCARTESIANPOINT((0.,0.,0.));', '#6=IFCAXIS2PLACEMENT3D(#5,$,$);',
+  '#10=IFCCARTESIANPOINT((0.,0.,3.));', '#11=IFCAXIS2PLACEMENT3D(#10,$,$);',
+  '#12=IFCCARTESIANPOINT((0.,0.,6.));', '#13=IFCAXIS2PLACEMENT3D(#12,$,$);',
   "#7=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#6,$);",
   '#8=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#9=IFCUNITASSIGNMENT((#8));',
-  '#20=IFCLOCALPLACEMENT($,#6);', '#21=IFCLOCALPLACEMENT($,#11);',
+  '#20=IFCLOCALPLACEMENT($,#6);', '#21=IFCLOCALPLACEMENT($,#11);', '#22=IFCLOCALPLACEMENT($,#13);',
   `#30=IFCBUILDINGSTOREY('${STOREYS['Level 0']}',$,'Level 0',$,$,#20,$,$,.ELEMENT.,0.);`,
   `#31=IFCBUILDINGSTOREY('${STOREYS['Level 1']}',$,'Level 1',$,$,#21,$,$,.ELEMENT.,3.);`,
+  `#32=IFCBUILDINGSTOREY('${STOREYS['Level 2']}',$,'Level 2',$,$,#22,$,$,.ELEMENT.,6.);`,
   '#60=IFCLOCALPLACEMENT(#20,#6);', '#61=IFCLOCALPLACEMENT(#20,#6);', '#62=IFCLOCALPLACEMENT(#20,#6);',
   ...Object.entries(WALLS).map(([name, guid], i) => `#${50 + i}=IFCWALL('${guid}',$,'${name}',$,$,#${60 + i},$,$,$);`),
-  "#40=IFCRELAGGREGATES('0relagg000000000000000',$,$,$,#1,(#30,#31));",
+  "#40=IFCRELAGGREGATES('0relagg000000000000000',$,$,$,#1,(#30,#31,#32));",
   "#41=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relcon000000000000000',$,$,$,(#50,#51,#52),#30);",
 ]);
 const state = () => useViewerStore.getState();
@@ -46,10 +54,9 @@ function storeys(model: IfcDataStore): string {
   const file = download(model), everything = download(model, { everything: true });
   return Object.entries(WALLS).map(([name, guid]) => {
     const id = entityForPath(model, roomPath(guid));
-    assert.ok(id !== null && everything.has(name), `${name} is in the model`);
+    assert.ok(id !== null && file.has(name) && everything.has(name), `${name} is in the model`);
     const storey = model.spatialHierarchy?.elementToStorey.get(id), shown = storey === undefined ? undefined : model.entities.getName(storey);
     assert.equal(file.get(name), shown, `the download has ${name} where the tree does`);
-    assert.equal(file.has(name), shown !== undefined, 'the default download has what is in the tree');
     return shown?.at(-1) ?? '-';
   }).join('');
 }
@@ -85,20 +92,21 @@ async function sharedRoom(shared = STEP) {
   return { room, everyone, script: createStoreAdapter(useViewerStore) };
 }
 
-const RECORD = roomPath('0relcon000000000000000'), LISTED = 'bsi::ifc::prop::RelatedElements';
+const RECORD = roomPath('ifc-lite-ref-41'), LISTED = 'bsi::ifc::prop::RelatedElements';
 
 /**
- * Someone else moves a wall to the upper storey, in their own copy of the room; `withRecord`: with the list of
+ * Someone else moves a wall to another storey, in their own copy of the room; `withRecord`: with the list of
  * the record it leaves, as the viewer does.
  */
-function peerMoves(doc: RoomDoc, name: string, { withRecord = false } = {}): void {
-  const theirs: RoomDoc = collab.createCollabDoc(), wall = roomPath(WALLS[name]), [lower, upper] = Object.values(STOREYS).map(roomPath);
+function peerMoves(doc: RoomDoc, name: string, { from = LOWER, to = UPPER, withRecord = false } = {}): void {
+  const theirs: RoomDoc = collab.createCollabDoc(), wall = roomPath(WALLS[name]);
+  const fromPath = roomPath(STOREY_GUID[from]), toPath = roomPath(STOREY_GUID[to]);
   roomYjs.applyUpdate(theirs, roomYjs.encodeStateAsUpdate(doc));
-  const storey = collab.getEntity(theirs, lower);
+  const storey = collab.getEntity(theirs, fromPath);
   const held = Object.entries((storey && collab.entityToJSON(storey).children) ?? {}).find(([, child]) => child === wall);
   theirs.transact(() => {
-    collab.setChild(theirs, upper, wall, wall);
-    if (held) collab.removeChild(theirs, lower, held[0]);
+    collab.setChild(theirs, toPath, wall, wall);
+    if (held) collab.removeChild(theirs, fromPath, held[0]);
     if (!withRecord) return;
     const listed = collab.entityToJSON(collab.getEntity(theirs, RECORD)!).attributes?.[LISTED] as unknown[];
     const left = listed.filter((item) => !JSON.stringify(item).includes(wall));
@@ -143,17 +151,20 @@ describe('elements of the file that move to another storey in a shared room (#14
     const { room, everyone } = await sharedRoom(), { mirrorEntityRemove } = state();
     const inRoom = () => [...Object.values(STOREYS), ...Object.values(WALLS)].map((guid) => collab.entityToJSON(collab.getEntity(room.doc, roomPath(guid))!));
     const before = inRoom();
+    let refused = 0;
     useViewerStore.setState({
       mirrorEntityRemove: (modelId, id) => {
         mirrorEntityRemove(modelId, id);
-        if (id === LOWER) throw new Error('the room refused');
+        if (id === LOWER) { refused += 1; throw new Error('the room refused'); }
       },
     });
     const outcome = commitStoreyOp(useViewerStore, room.modelId, { kind: 'delete', storeyId: LOWER, mode: { kind: 'move', targetStoreyId: UPPER } });
+    useViewerStore.setState({ mirrorEntityRemove });
     assert.equal(outcome.ok, false);
+    assert.equal(refused, 1, 'the room refused removing the storey');
     await everyone('000', 'as before');
     assert.deepEqual(inRoom(), before);
-    assert.equal(collab.getEntity(room.doc, roomPath('0relcon000000000000000')), undefined, 'the record came with the edit, and leaves with it');
+    assert.equal(collab.getEntity(room.doc, RECORD), undefined, 'the record came with the edit, and leaves with it');
     const view = state().mutationViews.get(room.modelId)!;
     assert.equal(view.isDeleted(LOWER), false);
     assert.equal(view.getPositionalMutationsForEntity(41)?.size ?? 0, 0, 'the file of the owner is as before');
@@ -166,7 +177,10 @@ describe('elements of the file that move to another storey in a shared room (#14
     state().undo(room.modelId);
     let refused = 0;
     useViewerStore.setState({
-      mirrorAttributeEdit: () => { refused += 1; return false; },
+      mirrorAttributeEdit: (modelId, id, name, value) => {
+        if (id === 41) { refused += 1; return false; }
+        return mirrorAttributeEdit(modelId, id, name, value);
+      },
       mirrorEntityRestore: (modelId, id, meshes) => { restored.push(id); return mirrorEntityRestore(modelId, id, meshes); },
     });
     const outcome = commitStoreyOp(useViewerStore, room.modelId, { kind: 'delete', storeyId: LOWER, mode: { kind: 'move', targetStoreyId: UPPER } });
@@ -218,6 +232,12 @@ describe('elements of the file that move to another storey in a shared room (#14
     await everyone('010', 'undo');
     state().redo(room.modelId);
     await everyone('110', 'redo');
+    peerMoves(room.doc, 'A', { from: UPPER, to: TOP });
+    await everyone('210', 'peer moved A further');
+    state().undo(room.modelId);
+    await everyone('210', 'undo leaves A where peer put it');
+    state().redo(room.modelId);
+    await everyone('210', 'redo leaves A where peer put it');
   });
 
   it('stay where someone else put them, with the record of the storey they left', async () => {

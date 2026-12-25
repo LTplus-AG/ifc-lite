@@ -82,7 +82,6 @@ export function encodeRoomAttributeValue(
   value: unknown,
   allowReferences: boolean,
   resolvePath: (expressId: number) => string | null = expressId => pathForEntity(store, expressId),
-  budget?: ReferenceTraversalBudget,
 ): unknown {
   if (!allowReferences) return value;
   let encoded: unknown;
@@ -90,7 +89,7 @@ export function encodeRoomAttributeValue(
   let nodes = 0;
   while (pending.length > 0) {
     const frame = pending.pop()!;
-    assertValueBudget(++nodes, frame.depth, budget);
+    assertValueBudget(++nodes, frame.depth);
     const item = frame.value;
     if (typeof item === 'string') {
       const match = STEP_REFERENCE.exec(item);
@@ -136,14 +135,6 @@ export function encodeRoomAttributeEdit(
     ? referenceAttributeSlotsForStore(store, entityType)[index] ?? false
     : false;
   return encodeRoomAttributeValue(store, value, allowsReferences);
-}
-
-/** The room paths a reference attribute, or a list of references, points at. */
-export function roomReferencePaths(value: unknown): string[] {
-  return (Array.isArray(value) ? value : [value]).flatMap((item) => {
-    const path = item && typeof item === 'object' ? (item as Record<string, unknown>)[PATH_KEY] : undefined;
-    return typeof path === 'string' ? [path] : [];
-  });
 }
 
 /** Resolve stable room paths into this recipient's local STEP ID space. */

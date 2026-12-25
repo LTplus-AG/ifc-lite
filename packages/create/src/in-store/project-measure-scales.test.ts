@@ -5,8 +5,11 @@
 import { expect, it } from 'vitest';
 import { IfcParser, declareProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { addClassificationInStore } from './classification.js';
 import { projectMeasureScales } from './project-measure-scales.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
+import { resolveAuthoringAnchor } from './resolve-relations.js';
+import { resolveDuplicateSource } from './resolve-source.js';
 import { addSpaceToStore } from './space.js';
 
 const FEET = `ISO-10303-21;
@@ -62,6 +65,7 @@ const STOREY = FEET.replace('ENDSEC;\nEND-ISO', `#20=IFCCARTESIANPOINT((0.,0.,0.
 #22=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#21,$);
 #23=IFCLOCALPLACEMENT($,#21);
 #24=IFCBUILDINGSTOREY('0000000000000000000002',$,'S',$,$,#23,$,$,.ELEMENT.,0.);
+#25=IFCWALL('0000000000000000000025',$,'Wall',$,$,#23,$,$,$);
 ENDSEC;
 END-ISO`);
 
@@ -87,4 +91,44 @@ it('writes nothing of a new room to a shared model none of whose units can be re
     const { spaceId } = add();
     expect(view.getNewEntities().some((entity) => entity.expressId === spaceId)).toBe(true);
   }
+});
+
+it('writes no length to a shared model whose length unit is not known, and says why (#14943)', async () => {
+  const shared = async (known: Parameters<typeof declareProjectUnits>[1]) => {
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(STOREY).buffer as ArrayBuffer);
+    declareProjectUnits(store.entityIndex, known);
+    return store;
+  };
+  const writers = [
+    (store: IfcDataStore) => resolveSpatialAnchor(store, 24).lengthUnitScale,
+    (store: IfcDataStore) => resolveAuthoringAnchor(store).lengthUnitScale,
+    (store: IfcDataStore) => resolveDuplicateSource(store, 25).lengthUnitScale,
+  ];
+  const readable = await shared(new Map([['LENGTHUNIT', foot], ['AREAUNIT', null]]));
+  for (const write of writers) expect(write(readable)).toBe(0.3048);
+  // The area unit is known, which is enough for `projectMeasureScales`.
+  const unreadable = await shared(new Map([['LENGTHUNIT', null], ['AREAUNIT', squareFoot]])), none = await shared(new Map());
+  expect(projectMeasureScales(unreadable).areaUnitScale).toBe(0.09290304);
+  for (const write of writers) {
+    expect(() => write(unreadable)).toThrow(/length unit cannot be read/);
+    expect(() => write(none)).toThrow(/units are not known/);
+  }
+  // What has no length in it is still written.
+  const editor = new StoreEditor(unreadable, new MutablePropertyView(unreadable.properties, 'shared'));
+  expect(addClassificationInStore(unreadable, editor, { System: 'Own', Identification: 'A1' })).toBeGreaterThan(0);
+});
+
+it('writes no length to any file whose length unit is declared but cannot be read (#14975)', async () => {
+  const open = (text: string) => new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer);
+  const unit = "#3=IFCCONVERSIONBASEDUNIT(#5,.LENGTHUNIT.,'FOOT',#6);";
+  const add = (store: IfcDataStore, view = new MutablePropertyView(null, 'own')) => ({ view, run: () => new StoreEditor(store, view).runAtomic((draft) =>
+    addSpaceToStore(draft, resolveSpatialAnchor(store, 24, draft.getMutationView()), { Position: [0, 0, 0], Width: 4, Depth: 3, Height: 3 })) });
+  const ell = await open(STOREY.replace(unit, "#3=IFCCONTEXTDEPENDENTUNIT(#5,.LENGTHUNIT.,'ELL');")), { view, run } = add(ell);
+  expect(run).toThrow(/length unit cannot be read/);
+  expect(view.getNewEntities()).toEqual([]);
+  expect(() => resolveDuplicateSource(ell, 25)).toThrow(/length unit cannot be read/);
+  // A foot is known by its name, and a file that declares no length unit is in metres.
+  const foot = await open(STOREY.replace(unit, "#3=IFCCONVERSIONBASEDUNIT(#5,.LENGTHUNIT.,'FOOT',$);"));
+  const none = await open(STOREY.replace('((#3,#7))', '((#7))'));
+  expect([foot, none].map((store) => resolveSpatialAnchor(store, 24).lengthUnitScale)).toEqual([0.3048, 1]);
 });

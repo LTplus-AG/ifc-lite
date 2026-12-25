@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { declaredProjectUnits, extractProjectUnits, measureUnitTypes, type IfcDataStore, type ProjectUnits } from '@ifc-lite/parser';
+import { safeLengthUnitScale } from './length-unit-scale.js';
 
 export interface ProjectMeasureScales {
   readonly areaUnitScale: number;
@@ -21,6 +22,21 @@ export function knownDeclaredUnits(store: IfcDataStore): ProjectUnits | undefine
     throw new Error("This shared model's units are not known, so nothing that needs them can be written to it.");
   }
   return stated;
+}
+
+/**
+ * Metres per native unit, for writing lengths. A model whose length unit is declared but cannot be read is refused, and
+ * so is a shared one of which no unit is known. A file that declares no length unit is in metres, as it is read.
+ */
+export function writableLengthUnitScale(store: IfcDataStore, context: string): number {
+  const stated = knownDeclaredUnits(store);
+  if (!stated && store.source.byteLength === 0) return 1;
+  // The length reader also knows some units by their name alone, such as a foot without a factor.
+  const units = stated ?? (store.lengthUnitSource === 'declared' ? null : extractProjectUnits(store.source, store.entityIndex));
+  if (units?.isUnreadable('LENGTHUNIT')) {
+    throw new Error("This file's length unit cannot be read, so nothing that needs it can be written to it.");
+  }
+  return safeLengthUnitScale(store.source, store.entityIndex, context) ?? 1;
 }
 
 /** SI per project unit; missing assignments use the parser's canonical SI defaults. */

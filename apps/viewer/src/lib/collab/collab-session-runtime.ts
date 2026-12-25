@@ -56,6 +56,7 @@ export {
   applyCollabTranslateEntity,
   applyMirroredPlacementEdit,
   runMirrorEntityGeometry,
+  runMirrorEntityRestore,
 } from '@/store/slices/collabSlice.mirrors';
 
 export async function runOwnerSeedPhase(params: {

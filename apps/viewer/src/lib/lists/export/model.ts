@@ -233,7 +233,7 @@ export function buildExportModel(input: BuildModelInput, translate = resolve): E
 
   const warningKeys: ListWarningKey[] = [
     ...(input.incompleteMaterials ? ['lists.resultChrome.incompleteMaterials' as const] : []),
-    ...(leavesOutNumbers(rows, convertedRows) ? ['lists.resultChrome.unknownUnits' as const] : []),
+    ...(leavesOutNumbers(rows, convertedRows, columns) ? ['lists.resultChrome.unknownUnits' as const] : []),
   ];
   const warning = warningKeys.map((key) => translate(key)).join(' ') || undefined;
   return { title, generatedAt, warning, warningKeys, columns: exportCols, groups, rows: flatRows, groupColumnId, groupColumnIds, sumColumnIds, totals, schedule };

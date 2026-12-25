@@ -16,13 +16,15 @@
 
 import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { MeshData } from '@ifc-lite/geometry';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
 import { pathForEntity, pathForGuid, registerEntityPath, unregisterEntityPath } from '@/lib/collab/entity-paths';
 import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import type { CollabSessionRuntime } from './collabSlice.types.js';
 
 /** Normalize a builder's STEP-uppercase type ('IFCWALL') to IFC case ('IfcWall'). */
 function normalizeIfcClass(stepType: string): string {
+  const known = normalizeIfcTypeName(stepType);
+  if (known !== known.toUpperCase()) return known;
   if (!stepType.toUpperCase().startsWith('IFC')) return stepType;
   const rest = stepType.slice(3);
   return `Ifc${rest.charAt(0).toUpperCase()}${rest.slice(1).toLowerCase()}`;

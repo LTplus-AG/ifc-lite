@@ -13,6 +13,7 @@
 import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { deletedRoomEntity } from '@/lib/collab/deleted-room-entities';
 import { pathForEntity } from '@/lib/collab/entity-paths';
 import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import { toGlobalIdFromModels } from '../globalId.js';
@@ -70,11 +71,17 @@ export function applyMirroredPlacementEdit(params: {
   // resulting baked offset + yaw so we don't double-apply on a later remote
   // edit (and so a remote edit computes the correct incremental).
   const globalId = toGlobalIdFromModels(models, modelId, entityId);
-  attempt.placementAppliedLoc.set(globalId, rt.rendererDeltaForPlacement(baseline, next));
-  attempt.placementAppliedYaw.set(globalId, rt.yawOf(next) - rt.yawOf(baseline));
+  noteAppliedPlacement(attempt, rt, globalId, baseline, next);
   return sent;
 }
 
+/** The mesh on screen is at `placement` already. */
+function noteAppliedPlacement(attempt: CollabAttempt, rt: CollabSessionRuntime, globalId: number,
+  baseline: LocalPlacement | null, placement: LocalPlacement | null): void {
+  if (!placement) return;
+  attempt.placementAppliedLoc.set(globalId, rt.rendererDeltaForPlacement(baseline, placement));
+  attempt.placementAppliedYaw.set(globalId, rt.yawOf(placement) - rt.yawOf(baseline));
+}
 export function applyCollabTranslateEntity(params: {
   session: CollabSession;
   store: IfcDataStore;
@@ -123,6 +130,26 @@ export function applyCollabRotateEntity(params: {
   return true;
 }
 
+/** Give the room back an element deleted here, as it was. Reports whether the restored record already carries geometry,
+ *  or false when nothing is noted of it. */
+export function runMirrorEntityRestore(params: {
+  session: CollabSession;
+  store: IfcDataStore;
+  attempt: CollabAttempt;
+  apis: CollabAttemptApis;
+  rt: CollabSessionRuntime;
+  models: Map<string, FederatedModel>;
+  modelId: string;
+  entityId: number;
+}): 'with-geometry' | 'without-geometry' | false {
+  const { session, store, attempt, apis, rt, models, modelId, entityId } = params;
+  const path = pathForEntity(store, entityId), before = path && deletedRoomEntity(session.doc, path);
+  if (!path || !before) return false;
+  session.transact(() => apis.doc.createEntity(session.doc, path, { ...before, stampCreatedAt: false }));
+  noteAppliedPlacement(attempt, rt, toGlobalIdFromModels(models, modelId, entityId),
+    apis.placement.getPlacementBaseline(session.doc, path), apis.placement.getEntityPlacement(session.doc, path));
+  return before.geometryRef?.geomIds?.length ? 'with-geometry' : 'without-geometry';
+}
 export function runMirrorEntityGeometry(params: {
   session: CollabSession;
   store: IfcDataStore;

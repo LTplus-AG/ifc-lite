@@ -3,21 +3,33 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The place in the tree of an element added to a shared room (#14699).
+ * The place in the tree of an element added to a shared room (#14699, #14791).
  *
  * The owner's seed puts the file's own elements under their storey as IFCX `children`. An element added later arrives
- * with its `IfcRelContainedInSpatialStructure` or `IfcRelAggregates` record instead, which IFCX composition does not
- * read, so it belonged to no storey: missing from the tree, and left out of the default IFCX download without a word.
- * The same edges are read off those records here, before a recipient's model is built from the snapshot.
+ * with its `IfcRelContainedInSpatialStructure`, `IfcRelAggregates` or `IfcRelNests` record instead, which IFCX
+ * composition does not read, so it belonged to no storey: missing from the tree, and left out of the default IFCX
+ * download without a word. The same edges are read off those records here, for whatever reads a snapshot as IFCX.
  */
 
-import { composeIfcx, IFCLITE_ATTR, resolveNodePaths, type IfcxFile } from '@ifc-lite/ifcx';
-import { roomReferencePaths } from './entity-reference-wire.js';
+import { composeIfcx, IFCLITE_ATTR, resolveNodePaths, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
 
+/** How a viewer writes a reference: the room path of what it refers to. */
+const REFERENCE = 'ifc-lite::entityPath';
+
+/** The room paths a reference attribute, or a list of references, points at. */
+function referencePaths(value: unknown): string[] {
+  return (Array.isArray(value) ? value : [value]).flatMap((item) => {
+    const path = item && typeof item === 'object' ? (item as Record<string, unknown>)[REFERENCE] : undefined;
+    return typeof path === 'string' ? [path] : [];
+  });
+}
+
+const CONTAINMENT = 'IFCRELCONTAINEDINSPATIALSTRUCTURE';
 /** The attributes naming the parent and its children, by upper-case class: the room spells a class as it was sent. */
 const TREE_RELATIONS: Readonly<Record<string, readonly [parent: string, children: string]>> = {
-  IFCRELCONTAINEDINSPATIALSTRUCTURE: ['RelatingStructure', 'RelatedElements'],
+  [CONTAINMENT]: ['RelatingStructure', 'RelatedElements'],
   IFCRELAGGREGATES: ['RelatingObject', 'RelatedObjects'],
+  IFCRELNESTS: ['RelatingObject', 'RelatedObjects'],
 };
 
 type Edges = Record<string, string | null>;
@@ -159,32 +171,40 @@ function edgeNames({ isTaken, isPath }: Tree): (parent: string, child: string) =
   };
 }
 
-/** The containment and aggregation records of the snapshot, containment first, and its projects. */
+/** The containment records of the snapshot, then those of aggregation and nesting, and its projects. */
 function treeRelations(snapshot: IfcxFile): { relations: Relation[]; projects: Set<string> } {
-  const contained: Relation[] = [], aggregated: Relation[] = [], projects = new Set<string>();
+  const contained: Relation[] = [], composed: Relation[] = [], projects = new Set<string>();
   for (const { path, attributes } of snapshot.data) {
     const code = (attributes?.['bsi::ifc::class'] as { code?: unknown } | undefined)?.code;
     const type = typeof code === 'string' ? code.toUpperCase() : '', slots = TREE_RELATIONS[type];
     if (type === 'IFCPROJECT') projects.add(path);
     if (!slots) continue;
-    const [parent] = roomReferencePaths(attributes?.[`bsi::ifc::prop::${slots[0]}`]);
-    const children = roomReferencePaths(attributes?.[`bsi::ifc::prop::${slots[1]}`]);
-    const contains = type !== 'IFCRELAGGREGATES';
-    if (parent) (contains ? contained : aggregated).push({ path, parent, children, contains });
+    const [parent] = referencePaths(attributes?.[`bsi::ifc::prop::${slots[0]}`]);
+    const children = referencePaths(attributes?.[`bsi::ifc::prop::${slots[1]}`]);
+    const contains = type === CONTAINMENT;
+    if (parent) (contains ? contained : composed).push({ path, parent, children, contains });
   }
-  return { relations: [...contained, ...aggregated], projects };
+  return { relations: [...contained, ...composed], projects };
+}
+
+/** Give each element that only a relationship record places its `children` edge. */
+export function addRelationChildren(snapshot: IfcxFile): IfcxFile {
+  const added = relationChildren(snapshot);
+  // Last, so that no earlier node of the parent takes an edge away again.
+  return added.length === 0 ? snapshot : { ...snapshot, data: [...snapshot.data, ...added] };
 }
 
 /**
- * Give each element that only a relationship record places its `children` edge.
+ * The `children` edges of the elements that only a relationship record places, as nodes of their parents. With
+ * `isFrom`, those of the records it accepts, though all of them decide where an element goes.
  *
- * As the IFCX export reads them: containment decides over aggregation, and a parent that has a place over one that has
+ * As the IFCX export reads them: containment decides over aggregation and nesting, and a parent that has a place over one that has
  * none, however long the chain of records that gives it one and in whatever order they come. The project is where
  * places begin, so it has one.
  */
-export function addRelationChildren(snapshot: IfcxFile): IfcxFile {
+export function relationChildren(snapshot: IfcxFile, isFrom: (relation: string) => boolean = () => true): IfcxNode[] {
   const { relations: listed, projects } = treeRelations(snapshot);
-  if (listed.length === 0) return snapshot;
+  if (listed.length === 0) return [];
   const tree = treeOf(snapshot), nameFor = edgeNames(tree);
   const { isThere, isComposed, childrenOf, parentsOf, heirsOf } = tree;
   const relations = listed.filter(({ path, parent }) => isComposed(path) && isThere(parent));
@@ -195,7 +215,7 @@ export function addRelationChildren(snapshot: IfcxFile): IfcxFile {
     else byParent.set(relation.parent, [relation]);
     if (relation.contains) for (const child of relation.children) if (child !== relation.parent) contained.add(child);
   }
-  const added = new Map<string, Edges>();
+  const added = new Map<string, Edges>(), holders = new Set<string>();
   const addEdge = (holder: string, name: string, child: string | null): void => {
     const own = added.get(holder);
     if (own) own[name] = child;
@@ -219,19 +239,20 @@ export function addRelationChildren(snapshot: IfcxFile): IfcxFile {
   /** Place what these records name, and then what is below it. */
   const placeAll = (start: readonly Relation[]): void => {
     const pending = [...start];
-    for (const { parent, children, contains } of pending) {
+    for (const { path: relation, parent, children, contains } of pending) {
       if (!isComposed(parent) && !parentsOf.has(parent)) continue;
       for (const child of children) {
         // One the seed placed keeps its place. Only an element that holds others can be above its new parent.
         if (child === parent || !isThere(child) || parentsOf.has(child) || (!contains && contained.has(child))) continue;
         const held = childrenOf(child), back = held.size > 0 ? comingBack(child) : new Set([child]);
-        if ((held.size > 0 || added.has(child)) && isWithin(parent, back)) continue;
+        if ((held.size > 0 || holders.has(child)) && isWithin(parent, back)) continue;
         parentsOf.set(child, [parent]);
         const name = nameFor(parent, child);
-        addEdge(parent, name, child);
+        holders.add(parent);
+        if (isFrom(relation)) addEdge(parent, name, child);
         // The relationship names this parent only. One that inherits from it would hold the element too, and take it
         // out of the model everywhere if it is deleted.
-        for (const heir of heirsOf.get(parent) ?? []) addEdge(heir, name, null);
+        if (isFrom(relation)) for (const heir of heirsOf.get(parent) ?? []) addEdge(heir, name, null);
         for (const at of back) {
           if (!isComposed(at)) for (const below of childrenOf(at).values()) if (isThere(below) && !parentsOf.has(below)) parentsOf.set(below, [at]);
           for (const below of byParent.get(at) ?? []) pending.push(below);
@@ -241,10 +262,8 @@ export function addRelationChildren(snapshot: IfcxFile): IfcxFile {
   };
   placeAll(relations.filter(({ parent }) => parentsOf.has(parent) || projects.has(parent)));
   placeAll(relations.filter(({ contains }) => contains));
-  // A containment that could not be used, since it would close a loop, no longer stands in the way of an aggregation.
+  // A containment that could not be used, since it would close a loop, no longer stands in the way of the others.
   contained.clear();
   for (const relation of relations) if (!relation.contains) placeAll([relation]);
-  if (added.size === 0) return snapshot;
-  // Last, so that no earlier node of the parent takes an edge away again.
-  return { ...snapshot, data: [...snapshot.data, ...[...added].map(([path, children]) => ({ path, children }))] };
+  return [...added].map(([path, children]) => ({ path, children }));
 }

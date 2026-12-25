@@ -43,7 +43,7 @@ import { createRoomFollower } from './room-follow';
 import { snapshotForRecipient } from './room-property-snapshot';
 /** The slice of the collab runtime the reconstruct needs. */
 export type RoomReconstructRuntime = Pick<typeof import('@ifc-lite/collab'),
-  'snapshotToIfcx' | 'listModelSlots' | 'getEntity' | 'entityToJSON'>;
+  'snapshotToIfcx' | 'readableSnapshot' | 'withOlderAttributeEdits' | 'listModelSlots' | 'getEntity' | 'entityToJSON'>;
 /** The store actions and reads the reconstruct goes through (a narrow view of `ViewerState`). */
 export type RoomReconstructState = Pick<
   ViewerState,
@@ -130,9 +130,14 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     deps.setRoomModels(next);
   };
 
+  const structuredForPath = (path: string) => {
+    const entity = collab.getEntity(session.doc, path), json = entity && collab.entityToJSON(entity);
+    return json && { ...json, attributes: collab.withOlderAttributeEdits(json.attributes) };
+  };
+
   /** One slot's snapshot as a model of its own, not yet registered. Null once the room is left. */
   const parseSlot = async (slot: ModelSlot, modelId: string, ids: RoomEntityIds): Promise<ViewerModelPayload | null> => {
-    const ifcxFile = snapshotForRecipient(collab.snapshotToIfcx(session.doc, { slot }), deps.notify);
+    const ifcxFile = snapshotForRecipient(collab.readableSnapshot(collab.snapshotToIfcx(session.doc, { slot })), deps.notify);
     const buffer = new TextEncoder().encode(JSON.stringify(ifcxFile)).buffer as ArrayBuffer;
     const payload = await deps.parseIfcx(buffer, ids.known);
     if (!live()) return null;
@@ -148,10 +153,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
           sources: symbolicSources,
           placementForPath: path => sweepApi.getEntityPlacement(session.doc, path) ?? undefined,
           baselineForPath: path => sweepApi.getPlacementBaseline(session.doc, path) ?? undefined,
-          structuredForPath: path => {
-            const entity = collab.getEntity(session.doc, path);
-            return entity ? collab.entityToJSON(entity) : undefined;
-          },
+          structuredForPath,
           live,
         });
         if (!live()) return null;
@@ -195,10 +197,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     // slot-qualified. Without this, recipient edits don't sync.
     if (payload.idToPath && payload.pathToId) {
       registerEntityMaps(payload.dataStore, payload.idToPath, payload.pathToId);
-      const diagnostics = hydrateStructuredEntityAttributes(payload.dataStore, payload.pathToId, path => {
-        const entity = collab.getEntity(session.doc, path);
-        return entity ? collab.entityToJSON(entity) : undefined;
-      });
+      const diagnostics = hydrateStructuredEntityAttributes(payload.dataStore, payload.pathToId, structuredForPath);
       for (const diagnostic of diagnostics) deps.notify(`Room attribute ${diagnostic}`);
     }
     applyRoomSpatialContext(payload, slot, deps.notify);

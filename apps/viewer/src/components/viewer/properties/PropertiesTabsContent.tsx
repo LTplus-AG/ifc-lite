@@ -5,7 +5,7 @@
 import { coverageReason } from './quantity-coverage';
 import { Suspense } from 'react';
 import { Building2, Calculator, FileText, Layers, Tag } from 'lucide-react';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { projectUnitSiScale, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useTranslation } from '@/i18n';
@@ -80,6 +80,8 @@ export function PropertiesTabsContent(props: PropertiesTabsContentProps) {
   } = props;
   const { t } = useTranslation();
   const unitsAvailable = data.quantityUnitContext.status !== 'unavailable';
+  // Quantities in such a unit are shown without one, and the app writes none in it (#14926).
+  const unitUnresolved = unitsAvailable && ['LENGTHUNIT', 'AREAUNIT', 'VOLUMEUNIT'].some((type) => Number.isNaN(projectUnitSiScale(data.projectUnits, type)));
 
   return (
     <Tabs
@@ -201,7 +203,7 @@ export function PropertiesTabsContent(props: PropertiesTabsContentProps) {
           <div className="p-2 empty:hidden"><SweptDiskInspection enabled={propertiesActiveTab === 'quantities'} /></div>
           <EditedQuantitiesSwitch entity={selectedEntity} />
           <div className="p-2 empty:hidden"><ExtrusionInspection enabled={propertiesActiveTab === 'quantities'} /></div>
-          {!unitsAvailable ? <output className="block px-3 py-2 text-xs text-muted-foreground">{t('zonesPanel.volumeBreakdown.quantityUnitsUnavailable', { reason: coverageReason(t, data.quantityUnitContext) })}</output> : null}
+          {!unitsAvailable || unitUnresolved ? <output className="block px-3 py-2 text-xs text-muted-foreground">{t('zonesPanel.volumeBreakdown.quantityUnitsUnavailable', { reason: unitUnresolved ? t('zonesPanel.volumeBreakdown.reason.projectUnitUnresolved') : coverageReason(t, data.quantityUnitContext) })}</output> : null}
           {data.inheritedTypeQuantities.status === 'unavailable' ? <output className="block px-3 py-2 text-xs text-muted-foreground">{t('zonesPanel.volumeBreakdown.inheritedUnavailable', { reason: coverageReason(t, data.inheritedTypeQuantities) })}</output> : null}
           {foundQuantities.length + foundInheritedQuantities.length === 0 ? (
             findQuery || data.occurrenceQuantities.status === 'unavailable' || data.inheritedTypeQuantities.status === 'unavailable' ? null : <p className="text-sm text-muted-foreground text-center py-8">{t('properties.panel.noQuantities')}</p>

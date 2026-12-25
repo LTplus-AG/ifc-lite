@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { MeshData } from '@ifc-lite/geometry';
-import { hostsOtherEntities, type Renderer } from '@ifc-lite/renderer';
+import { hostsOtherEntities, type Renderer } from '@ifc-lite/renderer/core';
 import { resolve } from '@/i18n/registry';
 import {
   keepsFlatMeshesStored,
@@ -358,8 +358,10 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
 
     const postDispatch = useViewerStore.getState();
     assertCurrent(postDispatch);
-    if (result.bvhTriangles === 0) throw new NativeDeviationError('deviationPanel.noMeshError');
-    if (result.pointsProcessed === 0) throw new NativeDeviationError('deviationPanel.noPointsError');
+    if (result.bvhTriangles === 0 || result.pointsProcessed === 0) {
+      if (previousActive) invalidateOwnedRun(renderer, previousActive.revision, postDispatch);
+      throw new NativeDeviationError(result.bvhTriangles === 0 ? 'deviationPanel.noMeshError' : 'deviationPanel.noPointsError');
+    }
 
     postDispatch.bumpPointCloudDeviationRevision();
     postDispatch.setPointCloudDeviationComputed(true);

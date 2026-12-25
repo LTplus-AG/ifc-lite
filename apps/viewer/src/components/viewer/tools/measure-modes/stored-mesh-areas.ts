@@ -86,6 +86,18 @@ const backingFor = (model: StoredAreaModel): OpfsAnalysisBacking | undefined => 
   return store ? getOpfsAnalysisBacking(store) : undefined;
 };
 
+function occurrenceOwnersFor(
+  cache: Map<string, ReadonlySet<number>>,
+  modelId: string,
+): ReadonlySet<number> {
+  let owners = cache.get(modelId);
+  if (!owners) {
+    owners = storedOccurrenceOwners(modelId);
+    cache.set(modelId, owners);
+  }
+  return owners;
+}
+
 /**
  * Whether `localId` has a flat mesh stored in `model`'s OPFS copy (or is a
  * meshed element on a seeded snapshot whose backing is missing, so readback
@@ -95,6 +107,7 @@ function hasStoredFlatMesh(
   model: StoredAreaModel,
   localId: number,
   globalId: number,
+  occurrenceOwnersCache: Map<string, ReadonlySet<number>>,
 ): boolean {
   if (!keepsFlatMeshesStored(model)) return false;
   const store = model.ifcDataStore as IfcDataStore | null | undefined;
@@ -107,7 +120,7 @@ function hasStoredFlatMesh(
       model.geometryResult
       && isSeededSnapshot(model.geometryResult)
       && sharedMeshedIds(model.geometryResult).has(globalId)
-      && !storedOccurrenceOwners(model.id).has(localId)
+      && !occurrenceOwnersFor(occurrenceOwnersCache, model.id).has(localId)
       && !model.geometryResult.instancedGeometryHashes?.has(globalId)
       && !model.geometryResult.instancedGeometryAabbs?.has(globalId)
       && !model.geometryResult.instancedGeometryVolumes?.has(globalId),
@@ -252,6 +265,7 @@ export function planStoredMeshAreaTargets({
   mutationViews,
 }: StoredAreaLookupContext): Map<string, StoredAreaModel> {
   const targets = new Map<string, StoredAreaModel>();
+  const occurrenceOwnersCache = new Map<string, ReadonlySet<number>>();
   for (const ref of refs) {
     const modelKey = modelKeyFor(models, ref);
     const globalId = toGlobalIdFromModels(models, ref.modelId, ref.expressId);
@@ -259,7 +273,7 @@ export function planStoredMeshAreaTargets({
     const model: StoredAreaModel | undefined = models.size === 0 ? legacyModel : models.get(modelKey);
     if (!model || targets.has(modelKey)) continue;
     if (mutationViews.get(modelKey)?.isDeleted(ref.expressId)) continue;
-    if (!hasStoredFlatMesh(model, ref.expressId, globalId)) continue;
+    if (!hasStoredFlatMesh(model, ref.expressId, globalId, occurrenceOwnersCache)) continue;
     if (!geometryVolumesSurviveAlignment(model.federationAlignmentStatus)) continue;
     if (getCachedStoredMeshAreas(model)) continue;
     targets.set(modelKey, model);
@@ -299,6 +313,7 @@ export function resolveSelectionMeshAreas(
   const meshAreaUnreadableReasons = new Set<string>();
   const meshAreaRescaledReasons = new Set<string>();
   const meshAreas: Array<number | undefined> = [];
+  const occurrenceOwnersCache = new Map<string, ReadonlySet<number>>();
 
   for (const ref of refs) {
     const modelKey = modelKeyFor(models, ref);
@@ -330,7 +345,7 @@ export function resolveSelectionMeshAreas(
     if (
       model
       && !mutationViews.get(modelKey)?.isDeleted(ref.expressId)
-      && hasStoredFlatMesh(model, ref.expressId, globalId)
+      && hasStoredFlatMesh(model, ref.expressId, globalId, occurrenceOwnersCache)
     ) {
       if (!geometryVolumesSurviveAlignment(model.federationAlignmentStatus)) {
         meshAreaRescaled += 1;

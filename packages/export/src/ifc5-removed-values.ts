@@ -76,7 +76,7 @@ export function removedValues(
   store: IfcDataStore, view: MutablePropertyView | null, onlyKnown: boolean, includeProperties = true, parentOf: ReadonlyMap<number, number> = new Map(),
 ): RemovedValues {
   if (!view) return () => {};
-  const before = new Ifc5QuantityWriter(store, null, false), after = new Ifc5QuantityWriter(store, view, false);
+  const before = new Ifc5QuantityWriter(store, null, false, parentOf), after = new Ifc5QuantityWriter(store, view, false, parentOf);
   const unitsBefore = new Ifc5PropertyUnits(store, null, parentOf), unitsAfter = new Ifc5PropertyUnits(store, view, parentOf);
   const quantitiesBefore = new Ifc5QuantityReader(store, null), quantitiesAfter = new Ifc5QuantityReader(store, view);
 

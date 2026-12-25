@@ -26,7 +26,7 @@ import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import { CHUNKS, SHARDS, SOURCES, type BackingDatabase } from './backing-database';
 import type { BackingDirectory, Vec3 } from './backing-directory';
 import { decodeMeshRecord, recordArrayBytes, type TextureBitmapTable } from './mesh-record';
-import { movedShard, remainingShard } from './moved-shapes';
+import { movedShard, remainingShard } from './shape-moves';
 import { ShapesMovedError, StaleGeometryGenerationError } from './shapes-moved';
 import { atLevel, levelAt, stillInPlace, type LevelY, type StoredHeight, type StoredPlacement } from './stored-placement';
 import type { BackingWriter, ChunkRecord } from './backing-writer';

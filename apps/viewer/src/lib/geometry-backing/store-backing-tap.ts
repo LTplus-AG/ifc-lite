@@ -24,7 +24,7 @@ import { appendMembers, backingStatusRow, blankGeneration, contentWatch, flatRec
 import { acceptStatement, admitShard, statementVoided, supplyPoint, type SupplyPoint } from './instanced-resupply';
 import { notifyReleasedGeometryMetadataChanged, setReleasedGeometryMetadata } from './released-geometry-metadata';
 import { type PreviousGeneration, replayStoreList } from './generation-replay';
-import { subscribeShapeMoves } from './moved-shapes';
+import { subscribeShapeMoves } from './shape-moves';
 import { carryBackedShards } from './carry-shards';
 import { ReplacementFinisher } from './finish-replacements';
 import { GeometryBackingRegistry, type ModelBackingOptions, type ModelGeometryBacking } from './geometry-backing-registry';

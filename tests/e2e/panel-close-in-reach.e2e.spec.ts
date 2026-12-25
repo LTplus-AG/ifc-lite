@@ -600,13 +600,39 @@ test.describe('narrowest sidebar', () => {
       if (shortened.length > 0) problems.push(`validation: group name shortened: ${shortened.join(', ')}`);
       problems.push(...await controlProblems(page, 'validation, long checklist'));
 
+      // 6b. Properties: georeferenced model with globe enabled shows WorldViewSettings + GlobePlacementControl (#15240).
+      await page.evaluate(() => {
+        const store = globalThis.__ifc_lite_viewer_store__.getState();
+        const modelId = [...store.models.keys()][0];
+        if (modelId) {
+          store.setCesiumSourceModelId(modelId);
+          store.setCesiumEnabled(true);
+        }
+        store.showWorkspacePanel('properties');
+      });
+      const globeRadiogroup = page.locator('[data-detach-root] fieldset[role="radiogroup"]').first();
+      await expect(globeRadiogroup).toBeVisible({ timeout: 15_000 });
+      problems.push(...await controlProblems(page, 'properties, globe placement'));
+
       // 7. Normal width (1440×900, default sidebar): touched panels keep single-row desktop layout.
       if (locale === 'en' || locale === 'de') {
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().resetSidebarLayout());
-        for (const panelId of ['validation', 'clash', 'lens', 'zones', 'sources', 'appearance', 'assistant', 'solarAnalysis', 'site'] as const) {
+        for (const panelId of ['properties', 'validation', 'clash', 'lens', 'zones', 'sources', 'appearance', 'assistant', 'solarAnalysis', 'site'] as const) {
           await page.evaluate((id) => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel(id), panelId);
           problems.push(...await controlProblems(page, `${panelId} normal width`));
+          if (panelId === 'properties') {
+            await expect(globeRadiogroup).toBeVisible({ timeout: 15_000 });
+            const globeNormalSingleRow = await globeRadiogroup.evaluate((group) => {
+              const label = group.previousElementSibling;
+              if (!label) return false;
+              const a = label.getBoundingClientRect();
+              const b = group.getBoundingClientRect();
+              return Math.abs((a.top + a.height / 2) - (b.top + b.height / 2)) <= 3 && b.left >= a.right - 1;
+            });
+            if (!globeNormalSingleRow) problems.push('properties normal width: globe placement label and switch did not stay on one row');
+            await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setCesiumEnabled(false));
+          }
           if (panelId === 'validation') {
             const nameWidth = await page.locator('[data-validation-panel] input[aria-label]:not([type=file])').first().evaluate((el) => Math.round(el.getBoundingClientRect().width));
             if (nameWidth < 90) problems.push(`validation normal width: checklist name squeezed to ${nameWidth} px`);

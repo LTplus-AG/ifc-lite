@@ -49,6 +49,23 @@ function importOptionalLazy<T>(specifier: string): Promise<T | null> {
   return import(specifier) as Promise<T>;
 }
 
+/**
+ * Mirror Vite's production alias (`vite-aliases.ts`) so `level-targets.ts` and
+ * `effective-spatial-groups.ts` bind to `mutationRuntimeBridge.lazy.ts` instead
+ * of the eager Node test entry. Kept at module root for `check-loader-hook-specifier-match`.
+ */
+function resolve(
+  specifier: string,
+  context: Parameters<ResolveHookSync>[1],
+  nextResolve: Parameters<ResolveHookSync>[2],
+) {
+  const resolved = nextResolve(specifier, context);
+  if (resolved.url.endsWith('/mutationRuntimeBridge.entry.ts')) {
+    return nextResolve(new URL('./mutationRuntimeBridge.lazy.js', resolved.url).href, context);
+  }
+  return resolved;
+}
+
 describe('cold-boot analytical visibility, physical-object counts, and .lazy bridge invariants', () => {
   it('masks every physical product in Analytical mode on the first synchronous call without mutation-bridge hydration', async () => {
     const lazyBridge = await importOptionalLazy<{
@@ -219,16 +236,6 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
       readEffectiveMutationRelationships: (dataStore: IfcDataStore, mv: MutablePropertyView) => EffectiveRelationshipOverlay;
     }>('../../store/slices/mutationRuntimeBridge.lazy.js');
     if (lazyBridge) {
-      // Mirror Vite production alias (`vite-aliases.ts`) so `level-targets.ts` and
-      // `effective-spatial-groups.ts` bind to `mutationRuntimeBridge.lazy.ts` instead of
-      // the eager Node test entry.
-      const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
-        const resolved = nextResolve(specifier, context);
-        if (resolved.url.endsWith('/mutationRuntimeBridge.entry.ts')) {
-          return nextResolve(new URL('./mutationRuntimeBridge.lazy.js', resolved.url).href, context);
-        }
-        return resolved;
-      };
       const alias = registerHooks({ resolve });
       const { levelTargetOf } = await import('@/lib/level-targets').finally(() => alias.deregister());
 
@@ -280,14 +287,19 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
     }
 
     // Call both .lazy loaders and wait for their subscribed hooks to return non-null modules.
-    const waitUntil = async (predicate: () => boolean, getError: () => unknown, label: string): Promise<void> => {
+    const waitForValue = async <T,>(
+      read: () => T | null,
+      getError: () => unknown,
+      label: string,
+    ): Promise<T> => {
       const deadline = Date.now() + 3000;
       while (Date.now() < deadline) {
         const err = getError();
         if (err !== null && err !== undefined) throw new Error(`${label} failed to load: ${String(err)}`);
-        if (predicate()) return;
+        const value = read();
+        if (value !== null) return value;
         await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 10));
+          await new Promise((done) => setTimeout(done, 10));
         });
       }
       assert.fail(`${label} did not hydrate within 3000ms`);
@@ -299,17 +311,21 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
       getLevelTargetsLoadError?: () => unknown;
     }>('../level-targets.lazy.js');
     if (lazyLevel) {
-      let hydratedLevel: { levelTargetOf?: unknown; sameLevelEntry?: unknown } | null = null;
-      function LevelProbe() {
-        hydratedLevel = lazyLevel!.useLevelTargetsModule();
+      let currentLevel: { levelTargetOf?: unknown; sameLevelEntry?: unknown } | null = null;
+      const LevelProbe = () => {
+        currentLevel = lazyLevel.useLevelTargetsModule();
         return null;
-      }
+      };
       render(createElement(LevelProbe));
       try {
         lazyLevel.ensureLevelTargetsLoaded();
-        await waitUntil(() => hydratedLevel !== null, () => lazyLevel.getLevelTargetsLoadError?.() ?? null, 'level-targets.lazy');
-        assert.equal(typeof hydratedLevel!.levelTargetOf, 'function');
-        assert.equal(typeof hydratedLevel!.sameLevelEntry, 'function');
+        const hydratedLevel = await waitForValue(
+          () => currentLevel,
+          () => lazyLevel.getLevelTargetsLoadError?.() ?? null,
+          'level-targets.lazy',
+        );
+        assert.equal(typeof hydratedLevel.levelTargetOf, 'function');
+        assert.equal(typeof hydratedLevel.sameLevelEntry, 'function');
       } finally {
         cleanup();
       }
@@ -321,17 +337,21 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
       getAuthoredGridLoadError?: () => unknown;
     }>('../grids/authored-grid-meshes.lazy.js');
     if (lazyGrids) {
-      let hydratedGrids: { authoredGridMeshes?: unknown; gridMeshesKey?: unknown } | null = null;
-      function GridProbe() {
-        hydratedGrids = lazyGrids!.useAuthoredGridModule();
+      let currentGrids: { authoredGridMeshes?: unknown; gridMeshesKey?: unknown } | null = null;
+      const GridProbe = () => {
+        currentGrids = lazyGrids.useAuthoredGridModule();
         return null;
-      }
+      };
       render(createElement(GridProbe));
       try {
         lazyGrids.ensureAuthoredGridModuleLoaded();
-        await waitUntil(() => hydratedGrids !== null, () => lazyGrids.getAuthoredGridLoadError?.() ?? null, 'authored-grid-meshes.lazy');
-        assert.equal(typeof hydratedGrids!.authoredGridMeshes, 'function');
-        assert.equal(typeof hydratedGrids!.gridMeshesKey, 'function');
+        const hydratedGrids = await waitForValue(
+          () => currentGrids,
+          () => lazyGrids.getAuthoredGridLoadError?.() ?? null,
+          'authored-grid-meshes.lazy',
+        );
+        assert.equal(typeof hydratedGrids.authoredGridMeshes, 'function');
+        assert.equal(typeof hydratedGrids.gridMeshesKey, 'function');
       } finally {
         cleanup();
       }

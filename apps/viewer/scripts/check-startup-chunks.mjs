@@ -110,6 +110,8 @@ function eagerClassExtendsBases(sourceFile, importedFromCycle) {
         for (const typeNode of clause.types) {
           const root = rootIdentifierName(typeNode.expression);
           if (root && importedFromCycle.has(root) && !shadowed.has(root)) bases.add(root);
+          // Superclass expressions can contain nested eager classes (e.g. `class Derived extends (class extends Base {}) {}`).
+          visit(typeNode.expression, shadowed);
         }
       }
     }
@@ -142,6 +144,21 @@ function eagerClassExtendsBases(sourceFile, importedFromCycle) {
     for (const stmt of block.statements) visit(stmt, blockShadowed);
   };
 
+  const visitParameterBinding = (binding, scopeShadowed) => {
+    if (ts.isIdentifier(binding)) {
+      scopeShadowed.add(binding.text);
+    } else if (ts.isObjectBindingPattern(binding) || ts.isArrayBindingPattern(binding)) {
+      for (const el of binding.elements) {
+        if (!ts.isBindingElement(el)) continue;
+        if (el.propertyName && ts.isComputedPropertyName(el.propertyName)) {
+          visit(el.propertyName.expression, scopeShadowed);
+        }
+        if (el.initializer) visit(el.initializer, scopeShadowed);
+        visitParameterBinding(el.name, scopeShadowed);
+      }
+    }
+  };
+
   const visit = (node, shadowed) => {
     if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
       inspectClass(node, shadowed);
@@ -169,7 +186,10 @@ function eagerClassExtendsBases(sourceFile, importedFromCycle) {
       if (iife) {
         const fnShadowed = new Set(shadowed);
         if (ts.isFunctionExpression(iife) && iife.name) fnShadowed.add(iife.name.text);
-        for (const param of iife.parameters) collectBindingNames(param.name, fnShadowed);
+        for (const param of iife.parameters) {
+          if (param.initializer) visit(param.initializer, fnShadowed);
+          visitParameterBinding(param.name, fnShadowed);
+        }
         if (ts.isBlock(iife.body)) visitBlock(iife.body, fnShadowed);
         else visit(iife.body, fnShadowed);
         return;

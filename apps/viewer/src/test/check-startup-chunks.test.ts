@@ -89,6 +89,47 @@ test('a lazy chunk cycle with only deferred class expressions passes', async (t)
   assert.equal((await checkStartupChunks(directory)).length, 2);
 });
 
+test('a lazy chunk cycle evaluating nested superclass expressions or IIFE default-param classes fails', async (t) => {
+  const nestedDir = dist(t, {
+    'main.js': 'import{t}from"./boot.js";t();',
+    'boot.js': 'export const t=()=>import("./b.js");',
+    'a.js': 'import{Base}from"./b.js";export class Derived extends (class extends Base{}){}',
+    'b.js': 'import{Derived}from"./a.js";export class Base{}export const ref=Derived;',
+  }, ['boot.js']);
+  await assert.rejects(
+    () => import(pathToFileURL(join(nestedDir, 'assets', 'b.js')).href),
+    /Cannot access|Class extends value undefined/,
+  );
+  await assert.rejects(
+    checkStartupChunks(nestedDir),
+    /Circular chunks evaluate class extends across an import cycle \(TDZ hazard\): assets\/a\.js extends \[Base\]/,
+  );
+
+  const iifeDir = dist(t, {
+    'main.js': 'import{t}from"./boot.js";t();',
+    'boot.js': 'export const t=()=>import("./b.js");',
+    'a.js': 'import{Base}from"./b.js";export const out=(function(v=class extends Base{}){return v;})();',
+    'b.js': 'import{out}from"./a.js";export class Base{}export const ref=out;',
+  }, ['boot.js']);
+  await assert.rejects(
+    () => import(pathToFileURL(join(iifeDir, 'assets', 'b.js')).href),
+    /Cannot access|Class extends value undefined/,
+  );
+  await assert.rejects(
+    checkStartupChunks(iifeDir),
+    /Circular chunks evaluate class extends across an import cycle \(TDZ hazard\): assets\/a\.js extends \[Base\]/,
+  );
+
+  // Non-invoked function default parameter must NOT be flagged.
+  const deferredParamDir = dist(t, {
+    'main.js': 'import{t}from"./boot.js";t();',
+    'boot.js': 'export const t=()=>import("./a.js");',
+    'a.js': 'import{Base}from"./b.js";export function make(v=class extends Base{}){return v;}',
+    'b.js': 'import{make}from"./a.js";export class Base{}export const ref=make;',
+  }, ['boot.js']);
+  assert.equal((await checkStartupChunks(deferredParamDir)).length, 2);
+});
+
 test('a benign vendor cycle with only local class extends passes', async (t) => {
   // Mirrors apache-arrow internal chunk cycles where every `class extends`
   // references a superclass defined inside the same chunk, not across the SCC.

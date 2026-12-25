@@ -200,14 +200,13 @@ export class OpfsStorageController {
     this.close();
     const dir = await this.host.getKeyDir(msg.key, true);
     // First: it fails while another tab has this file open, before anything that tab has saved is gone (#14916).
-    this.session = await this.openTables(msg.key, dir, true);
-    await Promise.all([
-      dir.removeEntry('blocks.bin'),
-      dir.removeEntry('tiles_meta.bin'),
-      dir.removeEntry('hlod.bin'),
-      dir.removeEntry('protos.bin'),
-      dir.removeEntry('spatial_tree.bin'),
-    ]);
+    const { handles } = this.session = await this.openTables(msg.key, dir, true);
+    try {
+      await Promise.all(['blocks.bin', 'tiles_meta.bin', 'hlod.bin', 'protos.bin', 'spatial_tree.bin'].map(name => dir.removeEntry(name)));
+    } catch (error) {
+      this.abandon(handles, error);
+      throw error;
+    }
   }
 
   appendScan(msg: AppendScanPayload): void {
@@ -298,7 +297,12 @@ export class OpfsStorageController {
   }
 
   async invalidate(key: string): Promise<void> {
-    if (this.session?.key === key) this.close();
+    if (this.session?.key === key) {
+      // Its first handle is the owner's: kept until the manifest is gone, or another tab could open the old index.
+      const { dir, handles } = this.session, owner = handles.shift();
+      this.close();
+      return removeOwnManifest(dir, owner);
+    }
     let dir: OpfsDirLike;
     try {
       dir = await this.host.getKeyDir(key, false);

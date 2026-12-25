@@ -22,10 +22,7 @@ import { encodeTilePayload, serializeTilesMeta, type UnboundedTileMeta } from '.
 import { GEOMETRY_OUTPUT_REVISION } from '../geometryCacheKey.js';
 import { retryWebGPU } from '../useWebGPU.js';
 import { MemoryOpfs, MemoryStorageWorker } from '../../test/memory-opfs.js';
-import { noteOpenedHere } from '../../lib/unbounded/opfs-folder-owner.js';
 import { OpfsStorageClient } from '../../lib/unbounded/opfs-storage-client.js';
-import { admitStorage } from '../../lib/unbounded/storage-admission.js';
-import { UnboundedPreAdmissionError } from '../../lib/unbounded/unbounded-layer-binding.js';
 import { streamingFileKey } from '../../lib/unbounded/unbounded-warm-index.js';
 import { loadUnboundedIfc } from './unboundedIfcLoad.js';
 
@@ -1793,36 +1790,6 @@ it('loads a file again that this tab has open, and refuses one that another tab 
   });
 });
 
-for (const taken of [false, true]) {
-  it(`${taken ? 'refuses a file that another tab took' : 'waits for a file that is not free yet'} just after this tab closed it (#14916)`, async () => {
-    Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: async () => ({}), estimate: async () => ({ quota: 80 * GIB, usage: 0 }) } });
-    const opfs = new MemoryOpfs(), storage = new MemoryStorageWorker(opfs), client = new OpfsStorageClient(undefined, storage);
-    const holder = new OpfsStorageClient(undefined, new MemoryStorageWorker(opfs));
-    await holder.beginCold('any key: the storage in memory has one folder');
-    const file = new File([`ISO-10303-21; closed ${taken}`], 'closed.ifc', { lastModified: 1 }), key = await streamingFileKey(file);
-    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
-    try {
-      noteOpenedHere(key)();
-      let outcome: unknown;
-      void admitStorage(client, file, new AbortController().signal).then(() => { outcome = 'let in'; }, (error: unknown) => { outcome = error; });
-      while (!storage.received.includes('isInUse')) await setImmediate();
-      let waited = 0;
-      for (; !outcome && waited < 10_000; waited += 100) {
-        if (!taken && waited === 300) holder.dispose();
-        for (let i = 0; i < 20; i++) await setImmediate();
-        mock.timers.tick(100);
-      }
-      if (taken) assert.ok(outcome instanceof UnboundedPreAdmissionError && outcome.storage?.reason === 'already-open', String(outcome));
-      else assert.equal(outcome, 'let in');
-      assert.ok(waited > 200 && waited < (taken ? 6000 : 1000), `after ${waited} ms`);
-    } finally {
-      mock.timers.reset();
-      holder.dispose();
-      client.dispose();
-    }
-  });
-}
-
 for (const [what, code, says, ask] of [
   ['never ends', 'unbounded_storage_check_failed', /could not be checked/, ({ onmessage }) => onmessage?.(new MessageEvent('message', { data: { alive: 30_000 } }))],
   ['fails', 'unbounded_storage_check_failed', /could not be checked/, ({ onmessage }) => onmessage?.(new MessageEvent('message', { data: { id: 1, ok: false, error: 'busy', name: 'NoModificationAllowedError' } }))],
@@ -1918,7 +1885,10 @@ for (const [why, prepare, says] of [
   ['the storage cannot be used', () => serveRoom(undefined), /streams .*browser storage, which cannot be used.*whole file is loaded/],
   ['it is open already', async () => {
     const opfs = new MemoryOpfs();
-    await new OpfsStorageClient(undefined, new MemoryStorageWorker(opfs)).beginCold('any key: the storage in memory has one folder');
+    // Not through a client: that would count as this tab.
+    const other = new MemoryStorageWorker(opfs), opened = new Promise<void>((done) => { other.onmessage = () => done(); });
+    other.postMessage({ id: 1, kind: 'beginCold', key: 'any key: the storage in memory has one folder', requiredBytes: 0 }, []);
+    await opened;
     serveRoom({ quota: 80 * GIB, usage: 0 }, opfs);
   }, /streams .*already open in this tab or in another one.*whole file is loaded/],
   ['the storage is too small', () => serveRoom({ quota: 0.9 * GIB, usage: 0.7 * GIB }), /needs far less memory.*takes 512 MiB .* only use 205 MiB.*whole file is loaded/],

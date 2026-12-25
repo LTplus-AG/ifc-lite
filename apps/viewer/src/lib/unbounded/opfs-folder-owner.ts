@@ -7,8 +7,9 @@
  * every session opens {@link OWNER_FILE} first and keeps it open, so whoever has that file has the folder.
  */
 
-import { isInUseStorageError } from './opfs-storage-error.js';
+import { isInUseStorageError, isLostStorageError } from './opfs-storage-error.js';
 import { isOpfsNotFoundError, type OpfsDirLike, type OpfsStorageHost } from './opfs-storage-host.js';
+import type { SyncAccessHandleLike } from './sorted-run-table.js';
 
 export const OWNER_FILE = 'props.sst';
 
@@ -24,20 +25,25 @@ export async function folderInUse(host: OpfsStorageHost, key: string): Promise<b
   }
 }
 
-/** Remove the manifest while holding the folder, and only then: another session would lose its index. */
-export async function removeOwnManifest(dir: OpfsDirLike): Promise<void> {
-  let owner;
+/**
+ * Remove the manifest while holding the folder, and only then: another session would lose its index. `held` is the open
+ * {@link OWNER_FILE} of a session that is ending, so that nobody takes the folder in between.
+ */
+export async function removeOwnManifest(dir: OpfsDirLike, held?: SyncAccessHandleLike): Promise<void> {
+  let owner = held;
   try {
-    owner = await dir.openSync(OWNER_FILE);
+    owner ??= await dir.openSync(OWNER_FILE);
   } catch (error) {
     if (isOpfsNotFoundError(error)) return; // the folder is gone, and the manifest with it
     throw error;
   }
   try {
     await dir.removeEntry('manifest.json');
-  } finally {
-    owner.close();
+  } catch (error) {
+    if (!isLostStorageError(error)) owner.close(); // Chrome never returns from closing a file it has dropped (#14704)
+    throw error;
   }
+  owner.close();
 }
 
 /** How long the browser may take to free the files of a worker that was ended. */
@@ -47,17 +53,17 @@ const WAIT_MS = 20_000;
 const POLL_MS = 100;
 const here = new Map<string, { sessions: number; releasedAt: number }>();
 
-/** Note that this tab has the file open; call the result when its session has ended. */
-export function noteOpenedHere(key: string): () => void {
+/** Note that this tab has the file open; call the result when its session has ended, with `false` if it never got the file. */
+export function noteOpenedHere(key: string): (held?: boolean) => void {
   const entry = here.get(key) ?? { sessions: 0, releasedAt: 0 };
   entry.sessions++;
   here.set(key, entry);
   let open = true;
-  return () => {
+  return (held = true) => {
     if (!open) return;
     open = false;
     entry.sessions--;
-    entry.releasedAt = Date.now();
+    if (held) entry.releasedAt = Date.now();
   };
 }
 

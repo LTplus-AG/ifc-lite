@@ -224,6 +224,27 @@ describe('storage worker while tiles load (#14653)', () => {
     assert.equal((await reopen(second.client)).hit, true, 'asking changed nothing');
   });
 
+  it('leaves no gap in which another tab opens the index that the first one is discarding (#14916)', async () => {
+    const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs);
+    await indexStreamed(first.client, 3);
+    const discarded = first.client.invalidate(STREAMED.key), taken = reopen(second.client);
+    await discarded;
+    assert.equal((await taken).hit, false);
+    assert.ok(!opfs.files.has('manifest.json'));
+    assert.equal(await second.client.isInUse(STREAMED.key), false, 'and it is free afterwards');
+  });
+
+  it('frees every file when a new index cannot replace the old one (#14916)', async () => {
+    const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs), folder = opfs.folder.bind(opfs);
+    opfs.folder = owner => Object.assign(folder(owner), {
+      removeEntry: async (name: string) => { if (name === 'hlod.bin') throw Object.assign(new Error('no access'), { name: 'NoAccessError' }); },
+    });
+    const failing = new OpfsStorageClient(undefined, new MemoryStorageWorker(opfs));
+    await assert.rejects(failing.beginCold(STREAMED.key), /no access/);
+    assert.equal(await second.client.isInUse(STREAMED.key), false);
+    await first.client.beginCold(STREAMED.key);
+  });
+
   for (const dropped of ['normal', 'private'] as const) {
     it(`says that the storage is lost, and does not hang, when the browser drops it while a file is indexed in a ${dropped} window (#14704)`, async () => {
       const opfs = new MemoryOpfs();

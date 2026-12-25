@@ -26,7 +26,7 @@ export interface StorageAdmission {
  * the user needs (#14916). A file that this tab has open is let in, because the load replaces that session.
  */
 export async function admitStorage(
-  opfs: Pick<OpfsStorageClient, 'probeSyncAccessHandle' | 'makeRoom' | 'missingScript' | 'isInUse' | 'checkWarm'>, file: File, signal: AbortSignal,
+  opfs: Pick<OpfsStorageClient, 'probeSyncAccessHandle' | 'makeRoom' | 'missingScript' | 'isInUse' | 'checkWarm' | 'ended'>, file: File, signal: AbortSignal,
 ): Promise<StorageAdmission> {
   const fingerprint = await streamingFileKey(file);
   signal.throwIfAborted();
@@ -35,10 +35,16 @@ export async function admitStorage(
   signal.throwIfAborted();
   const refused = () => new UnboundedPreAdmissionError({ reason: support.message ?? 'Insufficient local storage for streaming IFC' }, support);
   if (!support.supported && support.reason !== 'storage-full' && support.reason !== 'insufficient-disk-quota') throw refused();
-  if (openHere(fingerprint) ? !support.supported : await staysInUse(opfs, fingerprint, signal)) {
+  const inUse = openHere(fingerprint) ? !support.supported : await staysInUse(opfs, fingerprint, signal);
+  // The question can be the first that the worker gets. A missing script says nothing about the storage (#14928).
+  if (opfs.missingScript) throw opfs.missingScript;
+  if (inUse) {
     throw new UnboundedPreAdmissionError({ reason: 'The file is already open' }, { ...support, supported: false, reason: 'already-open' });
   }
   if (!support.supported) throw refused();
+  if (opfs.ended) { // it would fail anyway, with the open model gone
+    throw new UnboundedPreAdmissionError({ reason: 'The storage worker was lost' }, { ...support, supported: false, reason: 'storage-failed' });
+  }
   return {
     fingerprint,
     async open() {

@@ -21,6 +21,8 @@ const MAX_TILES = 9;
 const MAX_SAMPLES = 65_536;
 const HALF_WORLD = 20_037_508.342789244;
 const ZERO_METRES = 32_768;
+// No land lies outside this band; a pixel beyond it is damaged.
+const LOWEST_LAND = -1000, HIGHEST_LAND = 9000;
 
 export const MAPTERHORN_CREDIT: SiteContextAttribution = {
   datasetId: 'mapterhorn-terrain',
@@ -62,17 +64,51 @@ interface Lattice extends Window {
   usage: { requests: number; bytes: number };
   /** Height at a world pixel, or null where no tile is published. */
   heightAt(px: number, py: number): number | null;
+  /** The same, and null too where the pixel is transparent or no height on land. */
+  landHeightAt(px: number, py: number): number | null;
+}
+
+class NoTerrainPublished extends Error {
+  constructor() { super('No terrain is published for this area'); }
 }
 
 interface Window { zoom: number; left: number; top: number; width: number; height: number }
 
-/** Pixel window, including the ring of neighbours whose centres enclose the bounds. */
+/** Web Mercator position in pixels from the north-west corner of the world. */
+function worldPixel(lon: number, lat: number, zoom: number): [number, number] {
+  const world = TILE_PIXELS * 2 ** zoom;
+  return [(lon + 180) / 360 * world, (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * world];
+}
+
+/** Pixel window, including the ring of neighbours whose centres enclose the bounds. It ends at the date line. */
 function windowAt([west, south, east, north]: Bounds, zoom: number): Window {
   const world = TILE_PIXELS * 2 ** zoom;
-  const x = (lon: number) => (lon + 180) / 360 * world;
-  const y = (lat: number) => (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * world;
+  const x = (lon: number) => worldPixel(lon, 0, zoom)[0], y = (lat: number) => worldPixel(0, lat, zoom)[1];
   const left = Math.max(0, Math.floor(x(west) - 0.5)), top = Math.max(0, Math.floor(y(north) - 0.5));
-  return { zoom, left, top, width: Math.min(world - 1, Math.ceil(x(east) - 0.5)) - left + 1, height: Math.min(world - 1, Math.ceil(y(south) - 0.5)) - top + 1 };
+  return {
+    zoom, left, top,
+    width: Math.min(world - 1, Math.ceil(x(east) - 0.5)) - left + 1,
+    height: Math.min(world - 1, Math.ceil(y(south) - 0.5)) - top + 1,
+  };
+}
+
+/** The pixels that share the height at a world position, whose centres lie at half pixels: four, or fewer where some weigh nothing. */
+function weighedPixels(x: number, y: number): Array<[column: number, row: number, weight: number]> {
+  const px = x - 0.5, py = y - 0.5;
+  const left = Math.floor(px), top = Math.floor(py), fx = px - left, fy = py - top;
+  const pixels: Array<[number, number, number]> = [
+    [left, top, (1 - fx) * (1 - fy)], [left + 1, top, fx * (1 - fy)],
+    [left, top + 1, (1 - fx) * fy], [left + 1, top + 1, fx * fy],
+  ];
+  return pixels.filter(([, , weight]) => weight !== 0);
+}
+
+/** Just the pixels that count at one point. It can run past the date line: column -1 is the easternmost one of the world. */
+function pointWindow(lon: number, lat: number, zoom: number): Window {
+  const pixels = weighedPixels(...worldPixel(lon, lat, zoom));
+  const columns = pixels.map(([column]) => column), rows = pixels.map(([, row]) => row);
+  const left = Math.min(...columns), top = Math.min(...rows);
+  return { zoom, left, top, width: Math.max(...columns) - left + 1, height: Math.max(...rows) - top + 1 };
 }
 
 function tilesOf({ left, top, width, height }: Window): Array<{ x: number; y: number }> {
@@ -129,6 +165,8 @@ async function readBoundedTileBlob(
   return new Blob([bytes], { type: response.headers.get('content-type') || 'image/webp' });
 }
 
+const modulo = (value: number, size: number) => (value % size + size) % size;
+
 /** The finest published lattice that covers the bounds within the sample budget. */
 async function readLattice(options: TileReadOptions): Promise<Lattice> {
   const { bounds } = options;
@@ -136,6 +174,11 @@ async function readLattice(options: TileReadOptions): Promise<Lattice> {
     || bounds[0] < -180 || bounds[2] > 180 || bounds[1] < -85 || bounds[3] > 85) {
     throw new Error('Terrain needs finite site bounds within [-180..180, -85..85]');
   }
+  return readWindow(options, zoom => windowAt(bounds, zoom));
+}
+
+/** The finest published lattice for a window that is given per zoom. */
+async function readWindow(options: Omit<TileReadOptions, 'bounds'>, windowFor: (zoom: number) => Window): Promise<Lattice> {
   const budget = { ...DEFAULT_MAPTERHORN_BUDGET, ...options.budget };
   if (!Object.values(budget).every(value => Number.isSafeInteger(value) && value > 0)) {
     throw new Error('Terrain budget limits must be positive safe integers');
@@ -149,7 +192,7 @@ async function readLattice(options: TileReadOptions): Promise<Lattice> {
     signal.throwIfAborted();
     if (usage.requests >= budget.maxRequests) throw new Error('Terrain tile request budget exceeded');
     usage.requests += 1;
-    const response = await (options.fetch ?? fetch)(`${TILES}/${zoom}/${x}/${y}.webp`, {
+    const response = await (options.fetch ?? fetch)(`${TILES}/${zoom}/${modulo(x, 2 ** zoom)}/${y}.webp`, {
       signal, redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer',
     });
     if (response.status === 404) {
@@ -168,27 +211,32 @@ async function readLattice(options: TileReadOptions): Promise<Lattice> {
     return pixels;
   };
 
-  let window = windowAt(bounds, MAX_ZOOM);
+  let window = windowFor(MAX_ZOOM);
   while (window.zoom > 0 && (window.width * window.height > MAX_SAMPLES || tilesOf(window).length > MAX_TILES)) {
-    window = windowAt(bounds, window.zoom - 1);
+    window = windowFor(window.zoom - 1);
   }
   // Detail above the global zoom exists only where a national model is open.
   let tiles = await Promise.all(tilesOf(window).map(tile => readTile(window.zoom, tile)));
   while (window.zoom > GLOBAL_ZOOM && tiles.includes(null)) {
     signal.throwIfAborted();
-    window = windowAt(bounds, window.zoom - 1);
+    window = windowFor(window.zoom - 1);
     tiles = await Promise.all(tilesOf(window).map(tile => readTile(window.zoom, tile)));
   }
-  if (tiles.every(tile => tile === null)) throw new Error('No terrain is published for this area');
+  if (tiles.every(tile => tile === null)) throw new NoTerrainPublished();
 
   const index = new Map(tilesOf(window).map(({ x, y }, at) => [`${x}/${y}`, tiles[at]]));
+  const pixelAt = (px: number, py: number) => {
+    const pixels = index.get(`${Math.floor(px / TILE_PIXELS)}/${Math.floor(py / TILE_PIXELS)}`);
+    if (!pixels) return null;
+    const at = ((py % TILE_PIXELS) * TILE_PIXELS + modulo(px, TILE_PIXELS)) * 4;
+    return { height: pixels[at] * 256 + pixels[at + 1] + pixels[at + 2] / 256 - ZERO_METRES, transparent: pixels[at + 3] === 0 };
+  };
   return {
     ...window, usage, step: 2 * HALF_WORLD / (TILE_PIXELS * 2 ** window.zoom),
-    heightAt(px, py) {
-      const pixels = index.get(`${Math.floor(px / TILE_PIXELS)}/${Math.floor(py / TILE_PIXELS)}`);
-      if (!pixels) return null;
-      const at = ((py % TILE_PIXELS) * TILE_PIXELS + px % TILE_PIXELS) * 4;
-      return pixels[at] * 256 + pixels[at + 1] + pixels[at + 2] / 256 - ZERO_METRES;
+    heightAt: (px, py) => pixelAt(px, py)?.height ?? null,
+    landHeightAt(px, py) {
+      const pixel = pixelAt(px, py);
+      return pixel && !pixel.transparent && pixel.height > LOWEST_LAND && pixel.height < HIGHEST_LAND ? pixel.height : null;
     },
   };
 }
@@ -204,21 +252,48 @@ export async function readTerrainGround(options: TileReadOptions & { crs: string
   return (x, y) => {
     const point = operation.transform([x, y, 0]);
     if (!point) return null;
-    const px = (point[0] + HALF_WORLD) / step - 0.5, py = (HALF_WORLD - point[1]) / step - 0.5;
-    const left = Math.floor(px), top = Math.floor(py), fx = px - left, fy = py - top;
-    let z = 0;
-    for (const [column, row, weight] of [
-      [left, top, (1 - fx) * (1 - fy)], [left + 1, top, fx * (1 - fy)],
-      [left, top + 1, (1 - fx) * fy], [left + 1, top + 1, fx * fy],
-    ]) {
-      // A pixel that does not contribute may lie on a tile that is not published.
-      if (weight === 0) continue;
-      const height = heightAt(column, row);
-      if (height === null) return null;
-      z += weight * height;
-    }
-    return z;
+    return interpolate(heightAt, (point[0] + HALF_WORLD) / step, (HALF_WORLD - point[1]) / step);
   };
+}
+
+/** Bilinear height at a world position in pixels. */
+function interpolate(heightAt: Lattice['heightAt'], x: number, y: number): number | null {
+  let z = 0;
+  // A pixel that does not contribute may lie on a tile that is not published.
+  for (const [column, row, weight] of weighedPixels(x, y)) {
+    const height = heightAt(column, row);
+    if (height === null) return null;
+    z += weight * height;
+  }
+  return z;
+}
+
+export interface TerrainHeight {
+  /** Metres above the source's own height reference, unconverted. */
+  height: number;
+  /**
+   * True where the tiles are finer than the worldwide 30 m model, so the height is in the height system
+   * of a national or regional model. False for the worldwide model (EGM2008) and for the few national
+   * models that are no finer, which the tiles do not tell apart.
+   */
+  detailed: boolean;
+  attribution: SiteContextAttribution;
+}
+
+/** Terrain height at one WGS84 point from the finest published tile, or null where none is published or a pixel around the point is damaged or transparent. */
+export async function readTerrainHeight(options: Omit<TileReadOptions, 'bounds'> & { lat: number; lon: number }): Promise<TerrainHeight | null> {
+  const { lat, lon } = options;
+  if (!(Math.abs(lat) < 85 && Math.abs(lon) <= 180)) return null;
+  let lattice: Lattice;
+  try {
+    lattice = await readWindow(options, zoom => pointWindow(lon, lat, zoom));
+  } catch (error) {
+    if (error instanceof NoTerrainPublished) return null;
+    throw error;
+  }
+  // Checked pixel by pixel: a damaged one can carry so little weight that the mixed height looks right.
+  const height = interpolate(lattice.landHeightAt, ...worldPixel(lon, lat, lattice.zoom));
+  return height === null ? null : { height, detailed: lattice.zoom > GLOBAL_ZOOM, attribution: MAPTERHORN_CREDIT };
 }
 
 export async function prepareTerrainTileSnapshot(options: TerrainTileOptions): Promise<ContextSnapshot> {

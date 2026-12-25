@@ -13,7 +13,7 @@
 import type { GeometryProcessor } from '@ifc-lite/geometry';
 import { isCompactCellSize } from '@ifc-lite/geometry/compact';
 import type { LoadTrace } from '@ifc-lite/load-trace';
-import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { WorkerParser } from '@ifc-lite/parser/browser';
 import { placementSourceIdentity } from '@/lib/model-placement/source-identity';
 import type { ModelDataWriters } from './modelDataWriters.js';
@@ -111,7 +111,9 @@ export function startStepDataModelParse(ctx: StepDataModelParseContext) {
     const parserWasmApi = geometryProcessor.getApi();
     const source = streamingFileOoc ? await oocSession.resolveMainThreadSource(file) : sourceBuffer();
     if (metadataAbort.signal.aborted || isStale()) throw new DOMException('Metadata load cancelled', 'AbortError');
-    return trace.span('parser.mainThread', () => new IfcParser().parseColumnar(source, {
+    const { parseStepColumnarOnMainThread } = await import('./stepDataModelParse.mainThread.js');
+    if (metadataAbort.signal.aborted || isStale()) throw new DOMException('Metadata load cancelled', 'AbortError');
+    return trace.span('parser.mainThread', () => parseStepColumnarOnMainThread(source, {
       wasmApi: parserWasmApi ?? undefined, preScannedEntityIndex: parserEntityIndexHandoff.getLatest(),
       onSpatialReady: onPartialDataStore, onDiagnostic: scanOutcome.onDiagnostic,
     }));

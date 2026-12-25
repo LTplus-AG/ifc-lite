@@ -44,12 +44,15 @@ function activeViewRecords(modelId: string, raw: Mutation[], store: StoreApi<Vie
   // A direct view writer may not participate in the viewer's undo stack.
   // Retain its raw record; only stack-tracked records have a known replay state.
   const reverted = revertedMutationIds(store, modelId), isVoid = voidDeletions(modelId, state);
+  // An added record can outlast the undo or Revert of its edit, because something else uses it by then (#14743).
+  const view = state.getMutationView(modelId);
+  const isKept = ({ type, entityId }: Mutation) => type === 'CREATE_ENTITY' && view?.hasNewEntity(entityId) === true;
   // The view marks what it saw undone (#14640). For tracked records the stacks decide.
   const inEffect = new Map(recordsInEffect(raw).map(mutation => [mutation.id, mutation]));
   const records = raw.flatMap((mutation): Mutation[] => {
     if (isVoid(mutation)) return [];
     const { undone: _, ...record } = mutation;
-    if (visible.has(mutation.id)) return recordsInEffect([record]); // Without the rows a rename keeps for Undo.
+    if (visible.has(mutation.id) || isKept(mutation)) return recordsInEffect([record]); // Without the rows a rename keeps for Undo.
     const direct = inEffect.get(mutation.id);
     return direct && !tracked.has(mutation.id) && !reverted.has(mutation.id) ? [direct] : [];
   });
@@ -92,7 +95,7 @@ export function changesJsonCount(
 }
 
 /** The elements a changes-only IFCX file holds: those with an edit still in effect (#14717).
- * Without georeference edits, which that file does not carry. */
+ * Edited georeferencing is no element: `pendingGeoreferencing` tells whether that file holds it (#14805). */
 export function changedEntityIds(
   modelId: string, view: MutablePropertyView | null | undefined, store: StoreApi<ViewerState>,
 ): Set<number> {

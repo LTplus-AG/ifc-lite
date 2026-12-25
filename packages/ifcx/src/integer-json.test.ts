@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { PropertyValueType } from '@ifc-lite/data';
 import { PARAMETER_VALUES_SET } from '@ifc-lite/mutations';
+import * as integerJson from './integer-json.js';
 import { ifcxPropertyValue, integerRounding, parseIfcxJson, stringifyIfcx } from './integer-json.js';
 import { parseIfcx } from './index.js';
 import type { IfcxFile } from './types.js';
@@ -22,6 +23,48 @@ describe('parseIfcxJson (#14585)', () => {
       "bsi::ifc::v5a::Pset_A::Tag":{"type":"IfcInteger","value":${BIG}},"bsi::ifc::v5a::Pset_A::Text":{"type":"IfcInteger","value":"${BIG}"}`), {
       'bsi::ifc::prop::Tag': typed(BIG), 'user::Low': typed('-9007199254740993'),
       'bsi::ifc::v5a::Pset_A::Tag': typed(BIG), 'bsi::ifc::v5a::Pset_A::Text': typed(BIG),
+    });
+  });
+
+  it('keeps ordinary parseIfcxJson exact for round-trippable typed integers such as 1234567890123456800 (#15106)', () => {
+    const ROUND_TRIP = '1234567890123456800';
+    assert.deepEqual(
+      read(`"bsi::ifc::v5a::Pset_A::Tag":{"type":"IfcInteger","value":${ROUND_TRIP}},"bsi::ifc::prop::Count":{"type":"IfcInteger","value":${ROUND_TRIP}}`),
+      {
+        'bsi::ifc::v5a::Pset_A::Tag': typed(ROUND_TRIP),
+        'bsi::ifc::prop::Count': typed(ROUND_TRIP),
+      },
+    );
+  });
+
+  it('parseIfcxLayerJson preserves round-trippable numeric typed records while keeping exact bare and non-round-trippable digits (#15106)', () => {
+    assert.equal(typeof integerJson.parseIfcxLayerJson, 'function');
+    const ROUND_TRIP = '1234567890123456800';
+    const TWO_53 = '9007199254740992';
+    const text = `{"data":[{"path":"a","attributes":{
+      "bsi::ifc::prop::Tag":${BIG},
+      "bsi::ifc::prop::OldBare":${ROUND_TRIP},
+      "user::Low":-9007199254740993,
+      "bsi::ifc::v5a::Pset_A::LegacyNum":{"type":"IfcInteger","value":${ROUND_TRIP}},
+      "bsi::ifc::v5a::Pset_A::Two53":{"type":"IfcInteger","value":${TWO_53}},
+      "bsi::ifc::prop::Count":{"type":"IfcInteger","value":${ROUND_TRIP}},
+      "user::Count":{"type":"IfcInteger","value":${ROUND_TRIP}},
+      "bsi::ifc::v5a::Pset_A::Quoted":{"type":"IfcInteger","value":"${ROUND_TRIP}"},
+      "bsi::ifc::v5a::Pset_A::ExactNum":{"type":"IfcInteger","value":${BIG}},
+      "bsi::ifc::v5a::Pset_A::ExactQuoted":{"type":"IfcInteger","value":"${BIG}"}
+    }}]}`;
+    const attrs = (integerJson.parseIfcxLayerJson(text) as IfcxFile).data[0].attributes as Record<string, unknown>;
+    assert.deepEqual(attrs, {
+      'bsi::ifc::prop::Tag': typed(BIG),
+      'bsi::ifc::prop::OldBare': typed(ROUND_TRIP),
+      'user::Low': typed('-9007199254740993'),
+      'bsi::ifc::v5a::Pset_A::LegacyNum': typed(Number(ROUND_TRIP)),
+      'bsi::ifc::v5a::Pset_A::Two53': typed(Number(TWO_53)),
+      'bsi::ifc::prop::Count': typed(Number(ROUND_TRIP)),
+      'user::Count': typed(Number(ROUND_TRIP)),
+      'bsi::ifc::v5a::Pset_A::Quoted': typed(ROUND_TRIP),
+      'bsi::ifc::v5a::Pset_A::ExactNum': typed(BIG),
+      'bsi::ifc::v5a::Pset_A::ExactQuoted': typed(BIG),
     });
   });
 

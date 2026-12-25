@@ -4,7 +4,7 @@
 
 import { detachedIds, restoreDetached, type DetachedSets, type DetachedSet } from './detached-sets.js';
 import { overlayChanged } from './overlay-change-tracker.js';
-import { OverlayRevisions, type ShapelessEdit } from './overlay-revisions.js';
+import { isIfcRootType, OverlayRevisions, type ShapelessEdit } from './overlay-revisions.js';
 import { indexedHistory } from './indexed-mutation-history.js';
 import { cloneMaterializedOverlay } from './sparse-overlay.js';
 import { withoutEntityExposure } from './entity-read-barrier.js';
@@ -12,6 +12,7 @@ import { sameOverlayValue } from './overlay-value-equality.js';
 import { OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
 import { otherSetRowsOf, recordedSides, rowsOfOtherSets } from './other-set-rows.js';
+import type { ExpressIdLimit } from './express-id-watermark.js';
 import { setPropertyMutations, targetsSet } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
@@ -94,7 +95,9 @@ export class MutableOverlayState extends OverlayRevisions {
   private allocatedId = 0;
   protected sourceWatermark = 0;
   protected minNextExpressId: () => number = () => 1;
+  protected expressIdFloor(): number { return Math.max(this.sourceWatermark + 1, this.minNextExpressId()); }
   private onNextExpressIdChange?: () => void;
+  protected expressIdLimit?: ExpressIdLimit; // ids after the model's own can be another model's (#14699)
   private allocatorNotificationDepth = 0;
   protected get nextAllocatedId(): number { return this.allocatedId; }
   protected set nextAllocatedId(id: number) {
@@ -103,10 +106,16 @@ export class MutableOverlayState extends OverlayRevisions {
     if (this.allocatorNotificationDepth === 0) this.onNextExpressIdChange?.();
   }
 
-  /** Supply an external ownership floor without coupling mutations to a registry.
-   * The floor is read again on clear, because published ownership is permanent. */
-  configureExpressIdAllocator(minNextExpressId: () => number, onChange?: () => void): void {
-    this.minNextExpressId = minNextExpressId;
+  /** Whether a session-created entity inherits from `IfcRoot`; undefined when `id` is not a created record. */
+  protected createdHasGlobalId(id: number): boolean | undefined {
+    const created = this.newEntities.get(id);
+    return created ? isIfcRootType(this.typeMutations.get(id)?.newType ?? created.type) : undefined;
+  }
+
+  /** Supply external ownership without coupling mutations to a registry. The floor is read again on clear, because
+   * published ownership is permanent. Where `limit` refuses the next id, creating throws `ExpressIdsExhaustedError`. */
+  configureExpressIdAllocator(minNextExpressId: () => number, onChange?: () => void, limit?: ExpressIdLimit): void {
+    [this.minNextExpressId, this.expressIdLimit] = [minNextExpressId, limit];
     this.onNextExpressIdChange = onChange;
     this.nextAllocatedId = Math.max(this.nextAllocatedId, this.sourceWatermark, minNextExpressId() - 1);
   }
@@ -119,9 +128,7 @@ export class MutableOverlayState extends OverlayRevisions {
    * IFC content; transactions validate the allocator separately from revision. */
   setExpressIdWatermark(maxExistingId: number): void {
     this.sourceWatermark = Math.max(this.sourceWatermark, maxExistingId);
-    if (maxExistingId > this.nextAllocatedId) {
-      this.nextAllocatedId = maxExistingId;
-    }
+    this.nextAllocatedId = Math.max(this.nextAllocatedId, maxExistingId);
   }
   /** Snapshot candidate ids for effective attribute reads. Includes named,
    * positional and type overrides even when written without journal records;

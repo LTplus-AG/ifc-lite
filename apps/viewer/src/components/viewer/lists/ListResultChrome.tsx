@@ -11,8 +11,9 @@ import { useTranslation } from '@/i18n';
 import { formatLocaleCount } from './formatLocaleCount';
 
 /** Lists' native matched population is not a count of every entity scanned. */
-export function ListResultChrome({ result, visibleCount, filters, actions, children }: {
-  result: ListResult; visibleCount: number; filters: ReactNode; actions: ReactNode; children: ReactNode;
+export function ListResultChrome({ result, unknownUnits, visibleCount, filters, actions, children }: {
+  /** `unknownUnits`: numbers stand without a unit and are in no sum. */
+  result: ListResult; unknownUnits: boolean; visibleCount: number; filters: ReactNode; actions: ReactNode; children: ReactNode;
 }) {
   const { t, locale } = useTranslation();
   const definition = listRunDefinition(result);
@@ -23,6 +24,7 @@ export function ListResultChrome({ result, visibleCount, filters, actions, child
   const filteredRows = Math.max(0, result.rows.length - visibleCount);
   const incomplete = [
     ...(result.incompleteMaterials ? [t('lists.resultChrome.incompleteMaterials')] : []),
+    ...(unknownUnits ? [t('lists.resultChrome.unknownUnits')] : []),
     ...(!definition || !models ? [t('lists.resultChrome.provenanceUnavailable')] : []),
     ...(models?.omittedModels.map(name => t('lists.resultChrome.modelUnavailable', { name })) ?? []),
     ...(models?.unavailableSnapshotModels ? [t('lists.resultChrome.snapshotModelsUnavailable', { count: models.unavailableSnapshotModels })] : []),
@@ -36,7 +38,7 @@ export function ListResultChrome({ result, visibleCount, filters, actions, child
   return <ResultView source={source} className="flex-1 min-h-0"
     header={<ResultSource source={source} models={models?.models ?? []}
       population={rowCount ?? t('lists.resultChrome.matched', { count: result.totalCount })} />}
-    coverage={<ResultCoverage status={!definition || !models ? 'uncertain' : stale ? 'stale' : models.omittedModels.length || models.unavailableSnapshotModels || unavailableRows || result.incompleteMaterials ? 'partial' : 'complete'}
+    coverage={<ResultCoverage status={!definition || !models ? 'uncertain' : stale ? 'stale' : models.omittedModels.length || models.unavailableSnapshotModels || unavailableRows || result.incompleteMaterials || unknownUnits ? 'partial' : 'complete'}
       counts={t('lists.resultChrome.visible', { count: visibleCount })} incomplete={incomplete} />}
     summary={<span className="text-xs text-muted-foreground">{rowCount ? t('lists.panel.runTime', { ms: result.executionTime.toFixed(0) }) : t('lists.panel.resultsSummary', {
       count: result.totalCount, countDisplay: formatLocaleCount(result.totalCount, locale), ms: result.executionTime.toFixed(0),

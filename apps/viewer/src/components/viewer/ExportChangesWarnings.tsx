@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { toast } from '@/components/ui/toast';
 import { localeCount, useTranslation, type UseTranslationResult } from '@/i18n';
 import { leftOutNote, skipReason } from '@/lib/export/changed-model-export';
-import type { ArtifactFile, SkippedModel } from '@/lib/export/model-changes';
+import type { ArtifactFile, SkippedModel } from '@/lib/export/changed-artifacts';
 import { useExportChangesWarnings } from './export-changes-warnings-store';
 import { ExportWarningDetails } from './ExportWarningDetails';
 

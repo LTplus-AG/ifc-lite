@@ -3,9 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import { writeShapes } from '@/lib/geometry-backing/moved-shapes';
+import { writeShapes } from '@/lib/geometry-backing/shape-moves';
 import { bringToLevel } from '@/lib/held-lift';
-import { sceneLevelY } from '@/lib/level-arrival';
+import { sceneLevelY } from '@/lib/level-state';
 import { getViewerStoreApi, settledStoreOf } from '@/store';
 
 const NO_LIFT: ReadonlyMap<number, number> = new Map();

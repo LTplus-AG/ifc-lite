@@ -30,7 +30,7 @@ import { isFederationRebuilding } from '@/lib/flow/run-session';
 import { roomSlotRef } from '@/lib/collab/model-slot-ref.js';
 import { attachRoomSpatialContextMirror } from '@/lib/collab/room-spatial-context-mirror.js';
 import { defaultBuildArtifactsDeps } from '@/lib/export/changed-model-export.js';
-import { buildChangedArtifacts } from '@/lib/export/model-changes.js';
+import { buildChangedArtifacts } from '@/lib/export/changed-artifacts.js';
 import { useViewerStore } from '@/store';
 import { useFileCommands, type FileCommands } from './useFileCommands.js';
 

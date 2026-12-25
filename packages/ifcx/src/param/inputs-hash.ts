@@ -4,7 +4,10 @@
 
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
+import { PARAM_BAKED, paramRecord } from '../integer-json-constants.js';
 import { jcsCanonicalBytes } from './jcs.js';
+
+export { PARAM_BAKED, paramRecord };
 
 export class CarrierError extends Error {
   constructor(readonly code: string, key: string) {
@@ -13,15 +16,7 @@ export class CarrierError extends Error {
 }
 
 export const PARAM_REF = 'ifcxparam::ref';
-export const PARAM_BAKED = 'ifcxparam::baked';
 export const PARAM_DERIVED = 'ifcxparam::derived';
-
-export function paramRecord(value: unknown): Record<string, unknown> | undefined {
-  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
-  }
-  return undefined;
-}
 
 export function sha256Digest(bytes: Uint8Array): string {
   return `sha256-${bytesToHex(sha256(bytes))}`;

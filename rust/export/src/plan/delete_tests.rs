@@ -228,3 +228,136 @@ fn a_kept_type_or_port_is_never_counted() {
     }
     assert!(ports > 0, "some schema's fixture connects the port");
 }
+
+/// [`two_walls_sharing_a_pset`](crate::plan::test_fixtures::two_walls_sharing_a_pset)
+/// in IFC4X3 with two surface features on `#10` through one
+/// `IfcRelAdheresToElement` (`#72`): `#70`, placed at `#73`..`#75` relative to
+/// the host, and `#71`. With `second_host`, `#70` also adheres to `#11`
+/// through `#78`, which IFC does not allow but a file can hold.
+fn host_with_surface_features(second_host: bool) -> Vec<u8> {
+    use crate::plan::attrs::build_record;
+    const SCHEMA: &str = "IFC4X3";
+    let guid = |id| format!("'{}'", gid(id));
+    let feature = |id, placement: &str| build_record(SCHEMA, id, "IFCSURFACEFEATURE", &[("GlobalId", guid(id)), ("Name", format!("'Marking {id}'")), ("ObjectPlacement", placement.into())]);
+    let adheres = |id, host: &str, features: &str| {
+        build_record(SCHEMA, id, "IFCRELADHERESTOELEMENT", &[("GlobalId", guid(id)), ("RelatingElement", host.into()), ("RelatedSurfaceFeatures", features.into())])
+    };
+    let mut records = vec![
+        feature(70, "#73"),
+        feature(71, "$"),
+        adheres(72, "#10", "(#70,#71)"),
+        "#73=IFCLOCALPLACEMENT(#20,#74);\n#74=IFCAXIS2PLACEMENT3D(#75,$,$);\n#75=IFCCARTESIANPOINT((0.2,0.,0.));".into(),
+    ];
+    if second_host {
+        records.push(adheres(78, "#11", "(#70)"));
+    }
+    String::from_utf8(crate::plan::test_fixtures::two_walls_sharing_a_pset(SCHEMA))
+        .unwrap()
+        .replacen("ENDSEC;\nEND-ISO", &format!("{}\nENDSEC;\nEND-ISO", records.join("\n")), 1)
+        .into_bytes()
+}
+
+fn ids(ids: &[u32]) -> HashSet<u32> {
+    ids.iter().copied().collect()
+}
+
+/// #14626: IFC4X3 requires a surface feature to adhere to exactly one
+/// element, so every feature of the SET goes with the host, or with the
+/// relationship itself.
+#[test]
+fn surface_features_go_with_the_host_they_adhere_to() {
+    let content = host_with_surface_features(false);
+    let index = FileIndex::complete(&content);
+    let result = resolve_deletes(&index, "IFC4X3", &ids(&[10]), &[], &HashSet::new(), &HashSet::new());
+    for id in [72, 70, 71, 73, 74, 75] {
+        assert!(result.removed.contains(&id), "#{id} goes with the host");
+    }
+    assert_eq!(result.unhosted, ids(&[70, 71]));
+    assert!(!result.removed.contains(&11), "the other wall stays");
+
+    let result = resolve_deletes(&index, "IFC4X3", &ids(&[72]), &[], &HashSet::new(), &HashSet::new());
+    assert_eq!(result.unhosted, ids(&[70, 71]), "features of a deleted relationship");
+    assert!(!result.removed.contains(&10), "the host stays");
+
+    // An Add that names a feature needs it.
+    let result = resolve_deletes(&index, "IFC4X3", &ids(&[10]), &[], &HashSet::new(), &ids(&[70]));
+    assert!(!result.removed.contains(&70) && result.removed.contains(&71));
+    assert_eq!(result.unhosted, ids(&[71]));
+}
+
+#[test]
+fn a_surface_feature_stays_while_another_host_has_it() {
+    let content = host_with_surface_features(true);
+    let index = FileIndex::complete(&content);
+    let result = resolve_deletes(&index, "IFC4X3", &ids(&[10]), &[], &HashSet::new(), &HashSet::new());
+    assert!(result.removed.contains(&72) && result.removed.contains(&71));
+    assert!(!result.removed.contains(&70) && !result.removed.contains(&78), "#70 still adheres to #11");
+
+    let result = resolve_deletes(&index, "IFC4X3", &ids(&[10, 11]), &[], &HashSet::new(), &HashSet::new());
+    assert_eq!(result.unhosted, ids(&[70, 71]), "no host left");
+}
+
+/// Deleting one feature leaves the relationship to the others.
+#[test]
+fn deleting_one_surface_feature_keeps_the_others_on_the_host() {
+    let content = host_with_surface_features(false);
+    let index = FileIndex::complete(&content);
+    let result = resolve_deletes(&index, "IFC4X3", &ids(&[70]), &[], &HashSet::new(), &HashSet::new());
+    assert!(!result.removed.contains(&10) && !result.removed.contains(&71) && !result.removed.contains(&72));
+    assert_eq!(result.stripped.get(&(72, 5)), Some(&ids(&[70])));
+}
+
+/// A feature taken out of a relationship that survives has lost its host as
+/// much as one whose relationship went, unless another host has it.
+#[test]
+fn a_surface_feature_detached_from_a_surviving_relationship_goes() {
+    let content = host_with_surface_features(false);
+    let index = FileIndex::complete(&content);
+    let result = resolve_deletes(&index, "IFC4X3", &HashSet::new(), &[(72, 5, 70)], &HashSet::new(), &HashSet::new());
+    assert!(!result.removed.contains(&72) && !result.removed.contains(&71), "#71 still adheres to #10");
+    assert_eq!(result.stripped.get(&(72, 5)), Some(&ids(&[70])));
+    assert_eq!(result.unhosted, ids(&[70]));
+    assert!(result.removed.contains(&70) && result.removed.contains(&73), "the feature and its placement");
+
+    let content = host_with_surface_features(true);
+    let index = FileIndex::complete(&content);
+    let result = resolve_deletes(&index, "IFC4X3", &HashSet::new(), &[(72, 5, 70)], &HashSet::new(), &HashSet::new());
+    assert!(!result.removed.contains(&70), "#70 still adheres to #11");
+    // The relationship it was detached from no longer counts as a host.
+    let result = resolve_deletes(&index, "IFC4X3", &ids(&[11]), &[(72, 5, 70)], &HashSet::new(), &HashSet::new());
+    assert!(!result.removed.contains(&72) && !result.removed.contains(&71));
+    assert_eq!(result.unhosted, ids(&[70]));
+}
+
+/// The relationship is new in IFC4X3; IFC4 has the feature without it. An
+/// IFC4 file that holds one anyway is treated as before: the record goes,
+/// the features stay.
+#[test]
+fn ifc4_without_the_adheres_relationship_keeps_the_features() {
+    let content = host_with_surface_features(false);
+    let index = FileIndex::complete(&content);
+    let result = resolve_deletes(&index, "IFC4", &ids(&[10]), &[], &HashSet::new(), &HashSet::new());
+    assert!(result.removed.contains(&72), "it names the deleted host");
+    assert!(!result.removed.contains(&70) && !result.removed.contains(&71));
+    assert!(result.unhosted.is_empty());
+}
+
+/// The whole plan, which collects referrers pass by pass: the written file
+/// holds neither feature nor a reference to one, and the report says why.
+#[test]
+fn a_plan_that_deletes_a_host_writes_no_hostless_surface_feature() {
+    use crate::plan::types::{Disposition, ExportPlan, ObjectRef};
+    use crate::plan::{execute, RemovalReason};
+    let content = host_with_surface_features(false);
+    let plan = ExportPlan::new(vec![(ObjectRef::Id(10), Disposition::Delete), (ObjectRef::Id(70), Disposition::Preserve)]);
+    let mut out = Vec::new();
+    let report = execute(&content, &plan, &mut out).expect("execute");
+    let text = String::from_utf8(out).unwrap();
+    assert!(!text.contains("IFCSURFACEFEATURE") && !text.contains("IFCRELADHERESTOELEMENT"), "{text}");
+    for id in [70, 71] {
+        let reason = report.removed.iter().find(|r| r.express_id == id).map(|r| r.reason);
+        assert_eq!(reason, Some(RemovalReason::Unhosted), "#{id}");
+    }
+    let refusal = report.refusals.iter().find(|r| r.object == ObjectRef::Id(70)).expect("the Preserve is refused");
+    assert!(refusal.reason.contains("surface feature has no host relationship left"), "{}", refusal.reason);
+}

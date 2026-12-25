@@ -141,11 +141,13 @@ export function AssistantPanel() {
     return clash ? () => focusClash(clash) : null;
   };
   return <section className="h-full min-h-0 min-w-0 flex flex-col overflow-y-auto bg-background text-foreground" aria-label={t('assistant.title')}>
-    <div className="shrink-0 flex items-center gap-1 border-b border-border px-3 py-2">
-      <MessageSquare className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-      <h2 className="text-sm font-semibold">{t('assistant.title')}</h2>
+    <div className="shrink-0 flex flex-wrap items-center gap-1 border-b border-border px-3 py-2">
+      <div className="flex min-w-0 items-center gap-1">
+        <MessageSquare className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+        <h2 className="truncate text-sm font-semibold">{t('assistant.title')}</h2>
+      </div>
       <AssistantReturnButton />
-      <div className="ml-auto flex shrink-0 items-center">
+      <div className="ml-auto flex flex-wrap items-center">
         <AssistantPlacementMenu />
         <IconButton label={t('assistant.savedConversations')} className="h-7 w-7" aria-pressed={libraryOpen} data-assistant-library-toggle=""
           onClick={() => setLibraryOpen(open => !open)}><History className="h-4 w-4" /></IconButton>
@@ -206,8 +208,8 @@ export function AssistantPanel() {
           if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
           event.preventDefault(); submit();
         }} />
-      <div className="flex items-center gap-2 min-w-0">
-        <div className="min-w-0 flex-1 overflow-hidden"><ModelSelector /></div>
+      <div className="flex flex-wrap items-center gap-2 min-w-0">
+        <div className="grow shrink basis-35 min-w-0"><ModelSelector /></div>
         {busy ? <Button type="button" size="sm" variant="outline" className="h-7 shrink-0" onClick={cancelAssistant}><Square className="h-3 w-3 mr-1" />{t('assistant.cancel')}</Button>
           : <Button type="submit" size="sm" className="h-7 shrink-0" disabled={!canSend}><Send className="h-3 w-3 mr-1" />{t('assistant.send')}</Button>}
       </div>

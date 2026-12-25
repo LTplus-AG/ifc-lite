@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { extractTypeEntityOwnQuantities, getInheritanceChainAcrossSchemas, type IfcEntity } from '@ifc-lite/parser';
+import { editedQuantityUnit, editsInSets, extractTypeEntityOwnQuantities, getInheritanceChainAcrossSchemas, quantitySetsUnchanged, type IfcEntity, type QuantityUnitEdit } from '@ifc-lite/parser';
 import type { Quantity, QuantitySet } from '@ifc-lite/data';
 import type { ExportPass } from './step-export-types.js';
 import { getTypeOwnedHasPropertySetIds, type PropertySetContext } from './step-property-set-readers.js';
@@ -13,9 +13,9 @@ import { quantityTypeToIfcType } from './step-serialization.js';
 import { changedCount, quantityValueToken } from './quantity-count-value.js';
 import type { ChangedValue } from './changed-integer-values.js';
 import { generateQuantityAtom, quantityUnitReference } from './step-property-set-generators.js';
-import { editsInSets, type EditInSet } from './step-unit-reference.js';
 import { copySetIdentity } from './step-overlay-property-base.js';
 import { nativeSetLine, decodeNativeSetLine } from './step-native-set-record.js';
+import { warnAboutRecords } from './record-warnings.js';
 
 /** Native atoms are retained independently of the lossy numeric quantity projection. */
 export interface TypeQuantitySource {
@@ -26,7 +26,15 @@ export interface TypeQuantitySource {
   readonly quantities?: readonly Quantity[];
   readonly unitSymbols?: ReadonlyMap<string, string | undefined>;
   /** The session's edit of a member of this set, not of another one of its name. */
-  readonly edit?: (name: string) => ReturnType<EditInSet>;
+  readonly edit?: (name: string) => QuantityUnitEdit | undefined;
+}
+
+/** The current line of a set or quantity of type `entityId`. An edit it refuses is a warning about both: the export may write a copy instead. */
+function typeSetLine(pass: ExportPass, ctx: PropertySetContext, entityId: number, id: number): string {
+  const refused: string[] = [];
+  const line = nativeSetLine(ctx, id, pass.sourceSchema, pass.modifiedAttributes.get(id), refused);
+  warnAboutRecords(pass, [id, entityId], ...refused);
+  return line;
 }
 
 /** Use canonical full-base claims; only unchanged relationship-owned siblings can pass through. */
@@ -48,8 +56,7 @@ export function projectTypeQuantityEdits(
     const currentQuantitySet = !pass.effective.isDeleted(psetId) && pass.effective.typeOf(psetId) === 'IFCELEMENTQUANTITY';
     // @raw-entity-enumeration-ok original source type detects a related quantity set retyped/deleted in the effective view, so the unsupported edit cannot bypass refusal
     if (!currentQuantitySet && ctx.dataStore.entityIndex.byId.get(psetId)?.type !== 'IFCELEMENTQUANTITY') continue;
-    const native = decodeNativeSetLine(nativeSetLine(ctx, psetId, pass.sourceSchema,
-      pass.modifiedAttributes.get(psetId), pass.warnings), psetId);
+    const native = decodeNativeSetLine(typeSetLine(pass, ctx, entityId, psetId), psetId);
     const name = native.attributes[2];
     if (typeof name !== 'string' || !qsetNames.has(name)) continue;
     const activeEdit = mutationView.getQuantityMutation === undefined
@@ -101,7 +108,7 @@ export function collectTypeQuantitySources(
   const replacements = new Map<number, number | null>();
   for (const id of ids) {
     if (pass.effective.typeOf(id) !== 'IFCELEMENTQUANTITY') continue;
-    const line = nativeSetLine(ctx, id, pass.sourceSchema, pass.modifiedAttributes.get(id), pass.warnings);
+    const line = typeSetLine(pass, ctx, entityId, id);
     const entity = decodeNativeSetLine(line, id);
     const name = entity.attributes[2];
     if (typeof name !== 'string' || !affectedNames.has(name)) continue;
@@ -118,6 +125,14 @@ export function collectTypeQuantitySources(
     }
   }
   const canonical = extractTypeEntityOwnQuantities(ctx.dataStore, entityId, ctx.mutationView ?? undefined);
+  const view = ctx.mutationView;
+  if (view) {
+    // What an undone edit left as the file has it is not written again, and so needs no GlobalId to find it by.
+    const base = canonical.map(set => ({ ...set, quantities: set.quantities.map(q => ({ ...q, unit: q.explicitUnit })) }));
+    const unchanged = new Set([...raw.keys()].filter(name => quantitySetsUnchanged(view, entityId, name, base, qsets)));
+    for (const name of unchanged) raw.delete(name);
+    qsets = qsets.filter(set => !unchanged.has(set.name));
+  }
   const byGuid = new Map<string, TypeQuantitySource>();
   for (const sources of raw.values()) for (const source of sources) {
     const guid = source.entity.attributes[0];
@@ -131,7 +146,8 @@ export function collectTypeQuantitySources(
   for (const qset of qsets) {
     const source = qset.globalId ? byGuid.get(qset.globalId) : undefined;
     if (qset.globalId && (!source || seen.has(qset.globalId))) throw new Error(`Projected type quantity identity ${qset.globalId} is missing or ambiguous among ${[...byGuid.keys()].join(',')}`);
-    if (!source && raw.has(qset.name)) throw new Error('Projected type quantity identity cannot be associated with its native definition');
+    // A set made again under the name of a deleted one is new, and the deleted one is not written.
+    if (!source && raw.has(qset.name) && !ctx.mutationView?.isQuantitySetDeleted?.(entityId, qset.name)) throw new Error('Projected type quantity identity cannot be associated with its native definition');
     if (qset.globalId) seen.add(qset.globalId);
     const base = canonical.find(set => set.globalId === qset.globalId);
     const quantities = base?.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) ?? [];
@@ -178,7 +194,7 @@ export function generateTypeQuantityCopy(
   const remaining = new Map(qset.quantities.map(quantity => [quantity.name, quantity]));
   for (const id of source.members) {
     if (!pass.willBeEmitted(id) || pass.withheldRefIds.has(id)) continue;
-    const line = nativeSetLine(ctx, id, pass.sourceSchema, pass.modifiedAttributes.get(id), pass.warnings);
+    const line = typeSetLine(pass, ctx, entityId, id);
     const entity = decodeNativeSetLine(line, id);
     const name = typeof entity.attributes[0] === 'string' ? entity.attributes[0] : null;
     const first = name !== null && !usedNames.has(name);
@@ -199,16 +215,14 @@ export function generateTypeQuantityCopy(
     }
     const symbol = source.unitSymbols?.get(quantity.name);
     const sameKind = entity.type.toUpperCase() === targetType;
-    // An edit that repeats the symbol of the quantity's own unit means that unit.
-    const named = mutation?.unit !== undefined && !(sameKind && mutation.unit === symbol) ? mutation.unit : undefined;
+    const unit = editedQuantityUnit(mutation, sameKind, symbol);
     const use = { subject: `${qset.name}.${quantity.name}`, entityId, quantityType: targetType };
     let copy = replaced(line, 3, quantityValueToken(quantity, pass.countSchema));
-    if (mutation?.unitRemoved) copy = replaced(copy, 2, '$');
-    else if (named !== undefined) {
-      const unitId = quantityUnitReference(ctx, named, targetType, pass.effective, use);
+    if (unit === 'removed') copy = replaced(copy, 2, '$');
+    else if (typeof unit === 'object') {
+      const unitId = quantityUnitReference(ctx, unit.named, targetType, pass.effective, use);
       copy = replaced(copy, 2, unitId === null ? '$' : `#${unitId}`);
-    // While the quantity keeps its kind, it keeps the native unit as it stands, also one that cannot be read.
-    } else if (!sameKind && nativeUnit !== null) {
+    } else if (unit === 'dropped' && nativeUnit !== null) {
       ctx.units?.reportDropped(typeof nativeUnit === 'number' ? nativeUnit : null, use);
       copy = replaced(copy, 2, '$');
     }

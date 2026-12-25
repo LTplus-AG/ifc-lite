@@ -10,6 +10,7 @@ import {
 import { EVENT_SHOW_SHORTCUTS } from '@/lib/tours/events';
 import { isFeatureEnabled } from '@/lib/features';
 import { openSettings } from '@/lib/settings/open-settings';
+import { handleChunkImportError } from '@/lib/lazy-chunk';
 import { resetLayout } from '@/store/layoutReset';
 import { useViewerStore } from '@/store';
 import type { SurfaceCommandContext, SurfaceCommandDefinition, SurfaceCommandState } from './surface-commands';
@@ -30,7 +31,7 @@ export const WORKSPACE_SURFACE_COMMANDS = [
       void import('@/lib/actions/copy-to-storeys-open').then(m => {
         const now = useViewerStore.getState().session;
         if (now?.entry === session.entry && now.modelId === session.modelId) m.openCopyToStoreys();
-      });
+      }).catch((error: unknown) => handleChunkImportError(error, 'copy-to-storeys-open'));
     },
   },
   {

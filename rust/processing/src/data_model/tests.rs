@@ -4,6 +4,11 @@
 
 use super::*;
 
+#[path = "refused_tests.rs"]
+mod refused_tests;
+#[path = "refused_container_tests.rs"]
+mod refused_container_tests;
+
 /// `extract_data_model`, plus the #3973 structural invariant
 /// (`spatial::spatial_hierarchy_consistency_violations`) asserted over the
 /// resulting `spatial_hierarchy` on every call. Every existing spatial

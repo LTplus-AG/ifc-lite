@@ -60,6 +60,11 @@ export class Streamer {
     return this.lost.has(wrap(k));
   }
 
+  /** Levels that could not be loaded are tried again, also where the visitor is now. */
+  forgive(): void {
+    this.lost.clear();
+  }
+
   progress(k: number): number {
     const slot = this.slots.get(wrap(k));
     if (!slot) return 0;
@@ -183,7 +188,7 @@ export class Streamer {
   }
 
   dispose(): void {
-    for (const slot of [...this.slots.values()]) this.drop(slot);
+    for (const slot of this.slots.values()) this.drop(slot);
     for (const slot of this.leaving.clear()) this.free(slot);
   }
 }

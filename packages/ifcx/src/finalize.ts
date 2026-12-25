@@ -48,14 +48,14 @@ export async function finalizeIfcx(
   startTime: number,
   options: IfcxParseOptions
 ): Promise<IfcxParseResult> {
-  const georeferencing = extractGeoreference(composed);
+  const { georeference: georeferencing, paths: georeferencePaths } = extractGeoreference(composed);
   const types = typeDefinitions(composed);
   const getDefinition = embeddedDefinitionReader(composed);
 
   // Phase 3: Extract entities
   options.onProgress?.({ phase: 'entities', percent: 0 });
   const strings = new StringTable();
-  const { entities, derived, pathToId, idToPath } = extractEntities(composed, strings, types);
+  const { entities, derived, pathToId, idToPath } = extractEntities(composed, strings, types, options.knownIds);
   options.onProgress?.({ phase: 'entities', percent: 100 });
 
   // Phase 4: Extract properties
@@ -114,6 +114,7 @@ export async function finalizeIfcx(
     entityCount: entities.count,
     parseTime,
     georeferencing,
+    ...(georeferencing ? { georeferencePaths } : {}),
   };
 }
 

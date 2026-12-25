@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Clock-free regression tests for CLI startup module loading and read-command
- * equivalence across edge cases.
+ * PR #15324: clock-free regression tests for CLI startup module loading and
+ * read-command equivalence across edge cases.
  *
  * Runs the CLI entry point (`src/index.ts`) in a Node child process with a
  * `--import` hook (`node:module` `registerHooks`) that maps relative `.js`

@@ -14,7 +14,7 @@
  * one warm GeometryProcessor per process:
  *
  *   - schema: `computeValidationIssues()` from packages/sdk's headless/delivery -
- *     the literal function `ifc-lite validate` calls, not a reimplementation.
+ *     the checks `ifc-lite validate` runs, not a reimplementation.
  *   - clash: `GeometryProcessor.process()` + `elementsFromStep()` +
  *     `createClashEngine().run()` - the same pipeline clash.ts drives, with
  *     the same discipline-matrix rules PLUS one World-Gym rule

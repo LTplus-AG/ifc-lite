@@ -42,6 +42,7 @@ import {
   asRefList,
   sequenceTypeFromString,
   extractTaskTime,
+  pushUnique,
 } from './schedule-types.js';
 import { extractSequenceLag } from './schedule-sequence-lag.js';
 import type {
@@ -189,6 +190,7 @@ export function extractScheduleOnDemand(store: IfcDataStore, options?: { overlay
   }
 
   // Pass 2: walk IfcRelNests — build task hierarchy.
+  const seenChildTasks = new Map<ScheduleTaskInfo, Set<string>>();
   for (const relId of relNestsIds) {
     const entity = reader.get(relId);
     if (!entity) continue;
@@ -202,9 +204,7 @@ export function extractScheduleOnDemand(store: IfcDataStore, options?: { overlay
       const childTask = taskByExpressId.get(childId);
       if (!childTask) continue;
       // A source file may repeat the relation; guard as Pass 4b/5 do below.
-      if (!parentTask.childGlobalIds.includes(childTask.globalId)) {
-        parentTask.childGlobalIds.push(childTask.globalId);
-      }
+      pushUnique(seenChildTasks, parentTask, parentTask.childGlobalIds, childTask.globalId);
       if (!childTask.parentGlobalId) {
         childTask.parentGlobalId = parentTask.globalId;
       }
@@ -262,6 +262,7 @@ export function extractScheduleOnDemand(store: IfcDataStore, options?: { overlay
   // buildingSMART IFC4 spec's own reference example), distinct from Pass 2's
   // task/subtask hierarchy above, which only resolves parents through
   // taskByExpressId and silently skips a WorkPlan RelatingObject.
+  const seenChildSchedules = new Map<WorkScheduleInfo, Set<string>>();
   for (const relId of relNestsIds) {
     const entity = reader.get(relId);
     if (!entity) continue;
@@ -284,9 +285,7 @@ export function extractScheduleOnDemand(store: IfcDataStore, options?: { overlay
       // WorkSchedule pair (a source file may repeat the relation), so guard
       // the push the same way Pass 5 below guards its own append.
       const childGlobalIds = (parentPlan.childScheduleGlobalIds ??= []);
-      if (!childGlobalIds.includes(childSchedule.globalId)) {
-        childGlobalIds.push(childSchedule.globalId);
-      }
+      pushUnique(seenChildSchedules, parentPlan, childGlobalIds, childSchedule.globalId);
       if (!childSchedule.parentPlanGlobalId) {
         childSchedule.parentPlanGlobalId = parentPlan.globalId;
       }
@@ -317,6 +316,8 @@ export function extractScheduleOnDemand(store: IfcDataStore, options?: { overlay
   // carrying both a controlling schedule and a calendar (via two separate
   // relation instances) gets both fields populated without either clobbering
   // the other.
+  const seenScheduleTasks = new Map<WorkScheduleInfo, Set<string>>();
+  const seenCalendars = new Map<ScheduleTaskInfo | WorkScheduleInfo, Set<string>>();
   for (const relId of relAssignsControlIds) {
     const entity = reader.get(relId);
     if (!entity) continue;
@@ -325,7 +326,7 @@ export function extractScheduleOnDemand(store: IfcDataStore, options?: { overlay
     const objects = asRefList(a[REL_ASSIGNS_TO_CONTROL_ATTR.RelatedObjects]);
     if (controlId === undefined) continue;
 
-    if (tryAssignCalendar(controlId, objects, calendarByExpressId, taskByExpressId, scheduleByExpressId)) {
+    if (tryAssignCalendar(controlId, objects, calendarByExpressId, taskByExpressId, scheduleByExpressId, seenCalendars)) {
       continue;
     }
 
@@ -338,8 +339,7 @@ export function extractScheduleOnDemand(store: IfcDataStore, options?: { overlay
         // on one predicate to keep them in lockstep. IfcRelAssignsToControl
         // carries no quantity attribute, so this pair is a pure identity
         // edge, unlike Pass 3's productExpressIds/productGlobalIds above.
-        if (!schedule.taskGlobalIds.includes(task.globalId)) {
-          schedule.taskGlobalIds.push(task.globalId);
+        if (pushUnique(seenScheduleTasks, schedule, schedule.taskGlobalIds, task.globalId)) {
           task.controllingScheduleGlobalIds.push(schedule.globalId);
         }
         continue;
@@ -350,9 +350,7 @@ export function extractScheduleOnDemand(store: IfcDataStore, options?: { overlay
       const childSchedule = scheduleByExpressId.get(objId);
       if (!childSchedule || childSchedule.kind !== 'WorkSchedule') continue;
       const siblings = (schedule.childScheduleGlobalIds ??= []);
-      if (!siblings.includes(childSchedule.globalId)) {
-        siblings.push(childSchedule.globalId);
-      }
+      pushUnique(seenChildSchedules, schedule, siblings, childSchedule.globalId);
       if (!childSchedule.parentPlanGlobalId) {
         childSchedule.parentPlanGlobalId = schedule.globalId;
       }

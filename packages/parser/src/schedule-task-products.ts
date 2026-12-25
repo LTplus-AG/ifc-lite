@@ -15,7 +15,7 @@
  */
 
 import type { CostEntityReader } from './cost-reader.js';
-import { asRef, asRefList } from './schedule-types.js';
+import { asRef, asRefList, pushUnique } from './schedule-types.js';
 import type { ScheduleTaskInfo } from './schedule-types.js';
 
 /** IfcRelAssignsToProduct STEP attribute indices (same in IFC2X3, IFC4, IFC4X3). */
@@ -40,6 +40,7 @@ export function assignTaskOutputProducts(
   taskByExpressId: ReadonlyMap<number, ScheduleTaskInfo>,
   globalIdByExpressId: Map<number, string>,
 ): void {
+  const seenOutputsByTask = new Map<ScheduleTaskInfo, Set<number>>();
   for (const relId of relIds) {
     const entity = reader.get(relId);
     if (!entity) continue;
@@ -62,8 +63,7 @@ export function assignTaskOutputProducts(
       }
       const expressIds = (task.outputProductExpressIds ??= []);
       const globalIds = (task.outputProductGlobalIds ??= []);
-      if (expressIds.includes(productId)) continue;
-      expressIds.push(productId);
+      if (!pushUnique(seenOutputsByTask, task, expressIds, productId)) continue;
       globalIds.push(gid ?? '');
     }
   }

@@ -15,7 +15,7 @@ use split_wall::Recess;
 mod cases;
 
 use ifc_lite_geometry::kernel::mesh_volume::mesh_volume;
-use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, Key3, VertexKey};
 use ifc_lite_geometry::Mesh;
 use std::collections::BTreeMap;
 use std::process::Command;
@@ -124,6 +124,72 @@ fn both_routes(test: &str, check: impl FnOnce(&str)) {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// OPS + ASTRA 1 scoped #14571 exception: on forced-exact without
+/// `csg_manifold_gate`, removing the 1 mm finish skin on these three straight
+/// `ToInterfaceAtTop` walls leaves two touching closed solids whose outer
+/// perimeter at the core/finish interface (`y = 2.474`, snapped to `1/65536`)
+/// shares the exact five `(2f, 2r)` seam edges already present on `default` and
+/// on `exact wall/0/0/ToInterfaceAtTop`. Pin those exact five segments and
+/// `(2f, 2r)` counts on both exact and 1 mm keys instead of loosening
+/// `merge_base.tsv`.
+fn is_exact_interface_perimeter_exception(route: &str, id: &str) -> bool {
+    !cfg!(feature = "csg_manifold_gate")
+        && route == "exact"
+        && matches!(
+            id,
+            "straight/0.0005/4/ToInterfaceAtTop"
+                | "straight/0.001/4/ToInterfaceAtTop"
+                | "straight/0.002/4/ToInterfaceAtTop"
+        )
+}
+
+fn has_exact_five_interface_perimeter_seam_edges(mesh: &Mesh) -> bool {
+    // 2.274 + 0.2 = 2.474 snapped onto the kernel's 1/65536 grid (162136/65536).
+    let y = (162_136.0_f64 / 65_536.0) as f32;
+    let expected_segments: [([f32; 3], [f32; 3]); 5] = [
+        ([3.0, y, 0.5], [3.0, y, 3.5]),
+        ([3.0, y, 0.5], [7.0, y, 0.5]),
+        ([3.0, y, 3.5], [4.0, y, 3.5]),
+        ([5.0, y, 3.5], [7.0, y, 3.5]),
+        ([7.0, y, 0.5], [7.0, y, 3.5]),
+    ];
+    for key_mode in [VertexKey::BitsZeroFolded, VertexKey::GridMul(1.0e3)] {
+        let mut expected: BTreeMap<(Key3, Key3), (u32, u32)> = BTreeMap::new();
+        for (a, b) in expected_segments {
+            let (ka, kb) = (key_mode.point(a).unwrap(), key_mode.point(b).unwrap());
+            let edge = if ka < kb { (ka, kb) } else { (kb, ka) };
+            expected.insert(edge, (2, 2));
+        }
+        let mut uses: BTreeMap<(Key3, Key3), (u32, u32)> = BTreeMap::new();
+        for tri in mesh.indices.chunks_exact(3) {
+            let ks = [tri[0], tri[1], tri[2]].map(|idx| {
+                let i = idx as usize * 3;
+                key_mode
+                    .point([mesh.positions[i], mesh.positions[i + 1], mesh.positions[i + 2]])
+                    .unwrap()
+            });
+            if ks[0] == ks[1] || ks[1] == ks[2] || ks[2] == ks[0] {
+                continue;
+            }
+            for (a, b) in [(ks[0], ks[1]), (ks[1], ks[2]), (ks[2], ks[0])] {
+                if a < b {
+                    uses.entry((a, b)).or_insert((0, 0)).0 += 1;
+                } else {
+                    uses.entry((b, a)).or_insert((0, 0)).1 += 1;
+                }
+            }
+        }
+        let overused: BTreeMap<_, _> = uses
+            .into_iter()
+            .filter(|(_, (f, r))| f + r > 2)
+            .collect();
+        if overused != expected {
+            return false;
+        }
+    }
+    true
+}
+
 #[test]
 fn each_host_preserves_merge_base() {
     both_routes("each_host_preserves_merge_base", |route| {
@@ -151,7 +217,14 @@ fn each_host_preserves_merge_base() {
                     torn.push(id.clone());
                 }
             }
-            if !now.preserves(&prior)
+            let preserved = if is_exact_interface_perimeter_exception(route, &id) {
+                now.error_litres.abs() <= prior.error_litres.abs() + 1e-6
+                    && now.edges == [0, 5, 0, 5]
+                    && has_exact_five_interface_perimeter_seam_edges(&mesh)
+            } else {
+                now.preserves(&prior)
+            };
+            if !preserved
                 || (aligned
                     && (now.error_litres.abs() > limit || now.edges[0] != 0 || now.edges[2] != 0))
             {

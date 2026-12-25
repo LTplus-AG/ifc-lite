@@ -8,6 +8,13 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Adaptive sub-cell clique clustering for dense clash buckets (`@ifc-lite/clash`)
+
+**Shipped: `clusterBucketPoints` stays on the sparse `epsilon`-grid until any cell exceeds 16 points, then switches to exact `h`-sub-cell clique clustering (`h = 0.577 * epsilon`) with 62-offset forward neighbor scanning, O(1) already-united cell skips, and monotone AABB pruning.**
+Previously a dense riser with thousands of co-located clashes hashed into a handful of `epsilon`-cells and scanned every earlier member of those cells on each insertion (`O(N^2)`). With `h = 0.577 * epsilon`, `3 * h^2 = 0.9988 * epsilon^2` guarantees every pair in one sub-cell is within `epsilon` even under worst-case IEEE-754 division rounding at `|coord| = 2e9 * h`, while `epsilon / h = 1.733 < 2` keeps every valid neighbor inside `[-2, +2]^3`. Sparse inputs never enter the dense path, and extreme ranges keep the existing Map grid and direct-scan fallbacks. Group members, ids, titles, aggregates, and ordering are byte-identical.
+
+Lesson: pick the sub-cell factor with explicit IEEE-754 rounding headroom (`0.577` rather than `1/sqrt(3) - 1e-15`) so large-coordinate division rounding cannot turn a non-adjacent diagonal into a same-cell false merge, and keep the sparse grid as phase 1 so spread-out inputs pay no extra neighbor-probe cost.
+
 ## Detaching the five-schema attribute registries from core WASM
 
 **Shipped: remove the last two core-WASM roots reaching `SchemaVersion::attribute_layout` / `attribute_names`.**

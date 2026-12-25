@@ -118,6 +118,8 @@ GlobalId later leaves it detached even if another set takes the old values.
 Readers without native record IDs rely on the selector and cannot follow
 arbitrary identity edits. Use a full STEP export for this operation. Name-based layer
 components cannot express a selective removal, so `changeSetToOps` rejects it.
+A set that was deleted by name and then written again gives a `tombstone-component`
+and after it a `set-component`: apply the ops in the order given.
 
 ### Changing a property's declared IFC type
 

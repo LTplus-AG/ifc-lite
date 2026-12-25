@@ -90,6 +90,31 @@ describe('changeSetToOps', () => {
     });
   });
 
+  const NEW = { propName: 'New', newValue: 2 }, MEMBERS = { newValue: [{ name: 'New', value: 2 }] as unknown as PropertyValue };
+  it.each<[string, 'pset' | 'qset', Array<[MutationType, Partial<Mutation>?]>, Record<string, PropertyValue | null> | null]>([
+    ['a property is written', 'pset', [['CREATE_PROPERTY', NEW]], { New: 2 }],
+    ['a quantity is written', 'qset', [['CREATE_QUANTITY', NEW]], { New: 2 }],
+    ['the property set is created', 'pset', [['CREATE_PROPERTY_SET', MEMBERS]], { New: 2 }],
+    ['the quantity set is created', 'qset', [['CREATE_QUANTITY', MEMBERS]], { New: 2 }],
+    ['the set is created without members', 'pset', [['CREATE_PROPERTY_SET', { newValue: [] as unknown as PropertyValue }]], {}],
+    ['a quantity is written and the set is deleted again', 'qset', [['CREATE_QUANTITY', NEW], ['DELETE_QUANTITY_SET']], null],
+  ])('keeps the deletion of a set when afterwards %s (#14827)', (_what, kind, edits, values) => {
+    const psetName = 'Own', target = { entity: '3fAx$GlobalId42', componentKey: `${kind}:${psetName}` };
+    const [update, remove] = kind === 'pset' ? ['UPDATE_PROPERTY', 'DELETE_PROPERTY_SET'] as const : ['UPDATE_QUANTITY', 'DELETE_QUANTITY_SET'] as const;
+    const { ops } = changeSetToOps(changeSet([
+      mutation(update, 42, { psetName, propName: 'Before', newValue: 1 }),
+      mutation(remove, 42, { psetName }),
+      ...edits.map(([type, fields]) => mutation(type, 42, { psetName, ...fields })),
+      // The same set of another entity was not deleted.
+      mutation(update, 5, { psetName, propName: 'Before', newValue: 1 }),
+    ]), resolver);
+    expect(ops).toEqual([
+      { op: 'tombstone-component', ...target },
+      ...(values ? [{ op: 'set-component', ...target, values }] : []),
+      { op: 'set-component', ...target, entity: '3fAx$GlobalId05', values: { Before: 1 } },
+    ]);
+  });
+
   it('an entity-level delete alone emits only tombstone-entity', () => {
     const result = changeSetToOps(changeSet([mutation('DELETE_ENTITY', 10)]), resolver);
     expect(result.ops).toEqual([{ op: 'tombstone-entity', entity: '3fAx$GlobalId10' }]);

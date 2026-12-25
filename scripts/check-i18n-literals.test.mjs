@@ -399,6 +399,30 @@ test('a new fixed toast text outside components fails the check and names its li
   }
 });
 
+test('thrown and returned English sentences in terrain, zone, compare and BCF modules fail the check (#14777)', () => {
+  const { dir, componentsDir } = makeTree();
+  try {
+    writeComponent(componentsDir, 'Foo.tsx', '<div>{name}</div>;');
+    assert.equal(run(['--root', dir, '--update'], dir).status, 0);
+    const files = [
+      ['lib/site-context/terrain-replacement-geometry.ts', `throw new Error('Terrain replacement triangle budget exceeded');`],
+      ['lib/zones/emit-spatial-zones.ts', `export function f() { return 'No element is in a zone'; }`],
+      ['lib/compare/gpu-mesh-evidence.ts', `throw new Error('The model alignment is unavailable');`],
+      ['lib/bcf-publication/review-candidate.ts', `throw new Error('The staged BCF publication changed.');`],
+    ];
+    for (const [rel, body] of files) {
+      const full = join(dir, 'apps', 'viewer', 'src', rel);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, `${body}\n`);
+    }
+    const res = run(['--root', dir], dir);
+    assert.equal(res.status, 1);
+    for (const [rel] of files) assert.match(res.stderr, new RegExp(rel.replace(/[./]/g, '\\$&')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('every shape a refusal reports its reason in is found, unless it carries a catalogue key (#14777)', () => {
   assert.deepEqual(notices(`return { error: 'The wall is gone' };`, true), ['The wall is gone']);
   assert.deepEqual(notices(`return { refused: 'No storey here' };`, true), ['No storey here']);

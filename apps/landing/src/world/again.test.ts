@@ -40,12 +40,12 @@ const settle = async (): Promise<void> => { for (let i = 0; i < 20; i += 1) awai
 
 /** Answers that come when the test says so: `open` starts one, `send` brings a byte of it, `end` its last. */
 function slow() {
-  const asked: { init: RequestInit; open(): void; send(): void; end(): void }[] = [];
+  const asked: { init: RequestInit; open(status?: number): void; send(): void; end(): void }[] = [];
   globalThis.fetch = (_url, init = {}) => new Promise((resolve, reject) => {
     let stream: ReadableStreamDefaultController<Uint8Array>;
     const body = new ReadableStream<Uint8Array>({ start: (controller) => { stream = controller; } });
     init.signal?.addEventListener('abort', () => { reject(init.signal?.reason); stream.error(init.signal?.reason); });
-    asked.push({ init, open: () => resolve(new Response(body)), send: () => stream.enqueue(new Uint8Array(1)), end: () => stream.close() });
+    asked.push({ init, open: (status = 200) => resolve(new Response(body, { status })), send: () => stream.enqueue(new Uint8Array(1)), end: () => stream.close() });
   });
   return asked;
 }
@@ -118,6 +118,48 @@ test('a file that only waits its turn on a slow line is not given up, but once n
   asked[2].send();
   asked[2].end();
   assert.equal((await second).size, 1);
+});
+
+test('the first answer for one file is news for the others too', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const asked = slow();
+  const files = [fetchFile('a.avif', { waits: [1] }), fetchFile('b.avif', { waits: [1] })];
+  await settle();
+  mock.timers.tick(STALL - 1);
+  asked[0].open();
+  await settle();
+  mock.timers.tick(STALL - 2);
+  await settle();
+  mock.timers.tick(1);
+  await settle();
+  assert.equal(asked.length, 2, 'the second one was asked for again');
+  asked[1].open();
+  for (const { end } of asked) end();
+  await Promise.all(files);
+});
+
+test('a file that is there, is missing or is no longer wanted leaves no clock behind', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const asked = slow();
+  const stop = new AbortController();
+  const [there, missing, left, last] = [fetchFile('a.avif'), fetchFile('b.avif'), fetchFile('c.avif', { signal: stop.signal }), fetchFile('d.avif')];
+  await settle();
+  asked[0].open();
+  asked[0].end();
+  asked[1].open(404);
+  stop.abort();
+  await there;
+  await assert.rejects(missing, LostFile);
+  await assert.rejects(left, { name: 'AbortError' });
+  asked[3].open();
+  await settle();
+  const clocks = mock.method(globalThis, 'setTimeout');
+  asked[3].send();
+  await settle();
+  assert.equal(clocks.mock.callCount(), 1, 'only the file still on its way gets a new one');
+  clocks.mock.restore();
+  asked[3].end();
+  await last;
 });
 
 test('after three tries the file is given up, and what needed it is not tried again', async () => {

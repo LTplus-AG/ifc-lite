@@ -51,9 +51,10 @@ export const STALL = 20_000;
 /**
  * Every file that is on its way, each with what puts its limit off. News of one is news for all: a server sends many
  * files one after the other, so on a slow line most of them get nothing for a long time and are only waiting their turn.
+ * What comes on another way, such as the engine in its worker, has to be told here, for it fills the same line.
  */
 const coming = new Set<() => void>();
-const news = (): void => { for (const putOff of coming) putOff(); };
+export const news = (): void => { for (const putOff of coming) putOff(); };
 
 /** One try for a file, however long it takes as long as the connection brings something. */
 async function take(url: string, cache: RequestCache, wanted?: AbortSignal): Promise<Blob> {

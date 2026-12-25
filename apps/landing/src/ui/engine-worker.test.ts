@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
+import { fetchFile, LostFile, STALL } from '../world/again.ts';
 import { EngineWorker, SILENCE, type Port } from './engine-worker.ts';
 import type { Answer, Reply, Request } from './parse-worker.ts';
 
@@ -98,6 +99,25 @@ test('a slow download or a large file that still gives signs of life is never cu
   }
   assert.ok(!made[0].ended);
   assert.equal(answers.length, 0, 'a sign of life is not an answer');
+});
+
+test('while the engine comes on a slow line, the files of the page wait their turn and are not given up', async (t) => {
+  t.mock.method(globalThis, 'fetch', (_url: string, { signal }: RequestInit) => new Promise((_resolve, reject) => {
+    signal?.addEventListener('abort', () => reject(signal.reason));
+  }));
+  const { made, ask } = demo();
+  let lost: unknown;
+  const file = fetchFile('site/plate.avif', { waits: [] }).catch((error: unknown) => { lost = error; });
+  ask('terrace.ifc');
+  for (let i = 0; i < 6; i += 1) {
+    mock.timers.tick(STALL - 1);
+    await new Promise((resolve) => { setImmediate(resolve); });
+    assert.equal(lost, undefined);
+    made[0].say({ kind: 'alive' });
+  }
+  mock.timers.tick(STALL);
+  await file;
+  assert.ok(lost instanceof LostFile, 'once the engine is silent as well, the file is given up');
 });
 
 test('no time runs once the answer is there, nor while the tab is hidden', () => {

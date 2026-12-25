@@ -52,8 +52,9 @@ export function readbackFeeder(renderer: Renderer): ReadbackRaycastFeeder {
 }
 
 /** Lease and hand the geometry under (x, y) to the renderer's raycast. */
-export function feedReadbackAt(renderer: Renderer, x: number, y: number,
+export async function feedReadbackAt(renderer: Renderer, x: number, y: number,
   visibility: { hiddenIds?: ReadonlySet<number>; isolatedIds?: ReadonlySet<number> | null }): Promise<FeedOutcome> {
-  if (sceneHoldsReleasedShapes(renderer)) return readbackFeeder(renderer).prepare(x, y, visibility);
-  return feedStoredMeasureReadback(renderer);
+  if (!sceneHoldsReleasedShapes(renderer)) return feedStoredMeasureReadback(renderer);
+  await activeGeometryBackingTap()?.replacements.ready(); // a copy that is not completed yet answers nothing (#15013)
+  return readbackFeeder(renderer).prepare(x, y, visibility);
 }

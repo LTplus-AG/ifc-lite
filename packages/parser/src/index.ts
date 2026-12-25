@@ -68,11 +68,14 @@ export {
   CONVERSION_BASED_UNIT_FACTORS,
   SI_PREFIX_MULTIPLIERS, extractLengthUnitScale, declareLengthUnitScale,
   resolveEntityLengthUnitScale,
+  resolveLengthUnit,
   resolveOwningIfcProjectId,
   type LengthUnitSource,
+  type ResolvedLengthUnit,
 } from './unit-extractor.js';
 export { declareProjectUnits, declaredProjectUnits } from './project-unit-set.js';
 export { measureUnitTypes } from './project-units-symbols.js';
+export { declaredPlaneAngleToRadians } from './plane-angle-unit.js';
 export {
   extractProjectUnits,
   measureUnit,

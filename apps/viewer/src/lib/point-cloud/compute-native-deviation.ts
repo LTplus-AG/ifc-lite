@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { MeshData } from '@ifc-lite/geometry';
-import type { Renderer } from '@ifc-lite/renderer';
+import { hostsOtherEntities, type Renderer } from '@ifc-lite/renderer';
 import { resolve } from '@/i18n/registry';
 import {
   keepsFlatMeshesStored,
@@ -172,6 +172,36 @@ function invalidateOwnedRun(renderer: object, revision: number, state: ViewerSta
   if (state.pointCloudColorMode === 'deviation') state.setPointCloudColorMode('rgb');
 }
 
+function filterDeletedSharedTriangles(
+  state: ViewerState,
+  modelId: string,
+  edits: NonNullable<ReturnType<ViewerState['getMutationView']>>,
+  mesh: MeshData,
+): MeshData | null {
+  const entityIds = mesh.entityIds;
+  if (!entityIds || entityIds.length === 0) return mesh;
+  const { indices } = mesh;
+  if (!indices || indices.length === 0) return null;
+  const isDeletedVertex = (vi: number) => {
+    const owner = entityIds[vi] ?? mesh.expressId;
+    return edits.isDeleted(state.resolveGlobalIdInModel(modelId, owner)?.expressId ?? owner);
+  };
+  const kept: number[] = [];
+  let dropped = false;
+  for (let i = 0; i + 2 < indices.length; i += 3) {
+    const a = indices[i], b = indices[i + 1], c = indices[i + 2];
+    if (isDeletedVertex(a) || isDeletedVertex(b) || isDeletedVertex(c)) { dropped = true; continue; }
+    kept.push(a, b, c);
+  }
+  if (!dropped) return mesh;
+  if (kept.length === 0) return null;
+  const shell: MeshData = { ...mesh, indices: new Uint32Array(kept) };
+  delete shell.entityIds;
+  delete shell.compact;
+  delete shell.localBounds;
+  return shell;
+}
+
 function collectDeviationMeshes(state: ViewerState, context: ReleasedExportContext): MeshData[] {
   const meshes: MeshData[] = [];
   for (const model of state.models.values()) {
@@ -183,6 +213,11 @@ function collectDeviationMeshes(state: ViewerState, context: ReleasedExportConte
     const hasTombstones = Boolean(edits && edits.getTombstones().size > 0);
     for (const mesh of complete.meshes) {
       if (hasTombstones) {
+        if (hostsOtherEntities(mesh)) {
+          const filtered = filterDeletedSharedTriangles(state, model.id, edits!, mesh);
+          if (filtered) meshes.push(filtered);
+          continue;
+        }
         const localId = state.resolveGlobalIdInModel(model.id, mesh.expressId)?.expressId ?? mesh.expressId;
         if (edits!.isDeleted(localId)) continue;
       }
@@ -285,6 +320,15 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
     || !bvhModelsCurrent(previousActive.modelsSnapshot, previousActive.pendingBeforeToken, initialState)
     || !placementSnapshotIsCurrent(previousActive.placement, initialState);
   const t0 = performance.now();
+  const assertCurrent = (s: ViewerState, checkPlacement = true): void => {
+    assertBvhModelsCurrent(modelsSnapshot, pendingBeforeToken, s);
+    if (s.geometryContentVersion !== contentBefore) {
+      throw new ModelShapesChangedError({ id: modelsSnapshot[0]?.id ?? '', name: modelsSnapshot[0]?.name ?? '' });
+    }
+    if (checkPlacement && !placementSnapshotIsCurrent(placement, s)) {
+      throw new NativeDeviationError('deviationPanel.positionsChangedError');
+    }
+  };
 
   let preparedMeshes: MeshData[] | undefined;
   if (needsReadback) {
@@ -293,33 +337,20 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
       withReleasedExportGeometry(async (context) => {
         signal?.throwIfAborted();
         const current = useViewerStore.getState();
-        assertBvhModelsCurrent(modelsSnapshot, pendingBeforeToken, current);
-        if (current.geometryContentVersion !== contentBefore) {
-          throw new ModelShapesChangedError({ id: modelsSnapshot[0]?.id ?? '', name: modelsSnapshot[0]?.name ?? '' });
-        }
+        assertCurrent(current, false);
         return collectDeviationMeshes(current, context);
       }, modelIds, undefined, { isCurrent: () => !signal?.aborted }),
       signal,
     );
     signal?.throwIfAborted();
-    const postRead = useViewerStore.getState();
-    assertBvhModelsCurrent(modelsSnapshot, pendingBeforeToken, postRead);
-    if (postRead.geometryContentVersion !== contentBefore) {
-      throw new ModelShapesChangedError({ id: modelsSnapshot[0]?.id ?? '', name: modelsSnapshot[0]?.name ?? '' });
-    }
-    if (!placementSnapshotIsCurrent(placement, postRead)) throw new NativeDeviationError('deviationPanel.positionsChangedError');
+    assertCurrent(useViewerStore.getState());
   } else if (hasDeletedEntities) {
     preparedMeshes = collectDeviationMeshes(initialState, { prepared: null });
   }
   signal?.throwIfAborted();
 
   const runAdmitted = async (): Promise<NativeDeviationOutput> => {
-    const preDispatch = useViewerStore.getState();
-    assertBvhModelsCurrent(modelsSnapshot, pendingBeforeToken, preDispatch);
-    if (preDispatch.geometryContentVersion !== contentBefore) {
-      throw new ModelShapesChangedError({ id: modelsSnapshot[0]?.id ?? '', name: modelsSnapshot[0]?.name ?? '' });
-    }
-    if (!placementSnapshotIsCurrent(placement, preDispatch)) throw new NativeDeviationError('deviationPanel.positionsChangedError');
+    assertCurrent(useViewerStore.getState());
 
     const meshesToUpload = preparedMeshes;
     preparedMeshes = undefined;
@@ -328,11 +359,7 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
       ? await renderer.computeDeviations({ maxRange: clipRange, meshes: meshesToUpload, forceRebuild: sourceChanged })
       : await renderer.computeDeviations({ maxRange: clipRange, forceRebuild: sourceChanged });
 
-    const postDispatch = useViewerStore.getState();
-    if (!bvhModelsCurrent(modelsSnapshot, pendingBeforeToken, postDispatch) || postDispatch.geometryContentVersion !== contentBefore) {
-      throw new ModelShapesChangedError({ id: modelsSnapshot[0]?.id ?? '', name: modelsSnapshot[0]?.name ?? '' });
-    }
-    if (!placementSnapshotIsCurrent(placement, postDispatch)) throw new NativeDeviationError('deviationPanel.positionsChangedError');
+    assertCurrent(useViewerStore.getState());
     if (result.bvhTriangles === 0) throw new NativeDeviationError('deviationPanel.noMeshError');
     if (result.pointsProcessed === 0) throw new NativeDeviationError('deviationPanel.noPointsError');
 

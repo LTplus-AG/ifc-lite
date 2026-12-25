@@ -915,3 +915,79 @@ it('#14770 deleted instanced wall is excluded from deviation BVH while hidden un
   const firstAfterDelete = await computeNativeDeviation(firstHarness.renderer, 1.0);
   assert.equal(firstAfterDelete.result.bvhTriangles, 60, 'first-opening deviation also excludes deleted instanced wall 3');
 });
+
+it('#14770 deleting primary or secondary owner of a colour-merged shared mesh filters only deleted triangles from deviation BVH', async () => {
+  const makeSharedMesh = (primary: MeshData, secondary: MeshData): MeshData => {
+    const pVerts = primary.positions.length / 3;
+    const sVerts = secondary.positions.length / 3;
+    const positions = new Float32Array(primary.positions.length + secondary.positions.length);
+    positions.set(primary.positions, 0);
+    positions.set(secondary.positions, primary.positions.length);
+    const normals = new Float32Array(primary.normals.length + secondary.normals.length);
+    normals.set(primary.normals, 0);
+    normals.set(secondary.normals, primary.normals.length);
+    const indices = new Uint32Array(primary.indices.length + secondary.indices.length);
+    indices.set(primary.indices, 0);
+    for (let i = 0; i < secondary.indices.length; i++) {
+      indices[primary.indices.length + i] = secondary.indices[i] + pVerts;
+    }
+    const entityIds = new Uint32Array(pVerts + sVerts);
+    entityIds.fill(primary.expressId, 0, pVerts);
+    entityIds.fill(secondary.expressId, pVerts);
+    return {
+      ...primary,
+      positions,
+      normals,
+      indices,
+      entityIds,
+    };
+  };
+
+  // Replace flat walls 1 and 2 with one colour-merged shared mesh (primary = 1, secondary = 2; 24 tris) + dedicated wall 5 (12 tris) + 3 instanced (36 tris) = 72 tris.
+  const scene = await firstOpening();
+  const current = state().models.get(MODEL)!;
+  const orig = current.geometryResult!.meshes;
+  const wall1 = orig.find((m) => m.expressId === 1)!;
+  const wall2 = orig.find((m) => m.expressId === 2)!;
+  const others = orig.filter((m) => m.expressId !== 1 && m.expressId !== 2);
+  const sharedMeshes = [makeSharedMesh(wall1, wall2), ...others];
+  const geometryResult = { ...current.geometryResult!, meshes: sharedMeshes };
+  useViewerStore.setState({
+    models: new Map([[MODEL, { ...current, geometryResult }]]),
+    geometryResult,
+  });
+  const harness = installDeviationRenderer(scene);
+
+  // Baseline: 24 (shared 1+2) + 12 (wall 5) + 36 (instanced) = 72 triangles.
+  const baseline = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(baseline.result.bvhTriangles, 72);
+
+  // 1. Delete primary owner (wall 1): surviving secondary owner (wall 2) must stay in the BVH (72 - 12 = 60).
+  const edits = editable();
+  edits.deleteEntity(1);
+  const afterPrimaryDelete = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(afterPrimaryDelete.result.bvhTriangles, 60, 'deleting primary owner keeps surviving secondary triangles in BVH');
+
+  // 2. Delete secondary owner (wall 2) as well: both owners gone (60 - 12 = 48).
+  edits.deleteEntity(2);
+  const afterBothDeleted = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(afterBothDeleted.result.bvhTriangles, 48, 'deleting both owners drops the entire shared mesh');
+
+  // 3. Fresh run deleting ONLY secondary owner (wall 2): primary owner (wall 1) stays in BVH (72 - 12 = 60).
+  const scene2 = await firstOpening();
+  const current2 = state().models.get(MODEL)!;
+  const orig2 = current2.geometryResult!.meshes;
+  const sharedMeshes2 = [
+    makeSharedMesh(orig2.find((m) => m.expressId === 1)!, orig2.find((m) => m.expressId === 2)!),
+    ...orig2.filter((m) => m.expressId !== 1 && m.expressId !== 2),
+  ];
+  const geometryResult2 = { ...current2.geometryResult!, meshes: sharedMeshes2 };
+  useViewerStore.setState({
+    models: new Map([[MODEL, { ...current2, geometryResult: geometryResult2 }]]),
+    geometryResult: geometryResult2,
+  });
+  const harness2 = installDeviationRenderer(scene2);
+  editable().deleteEntity(2);
+  const afterSecondaryDelete = await computeNativeDeviation(harness2.renderer, 1.0);
+  assert.equal(afterSecondaryDelete.result.bvhTriangles, 60, 'deleting secondary owner drops its triangles while keeping primary owner');
+});

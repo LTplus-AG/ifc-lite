@@ -34,6 +34,7 @@ import { toast } from '@/components/ui/toast';
 import { toGlobalIdFromModels } from '../globalId.js';
 import { getEntityCenter } from '@/utils/viewportUtils';
 import type { CollabRole, CollabSessionRuntime, CollabSlice } from './collabSlice.types.js';
+import { readRoomEntityPlacement, runMirrorEntityCreate } from './collabSlice.createMirror.js';
 import {
   bootstrapCollabSession,
   createCollabRestState,
@@ -302,9 +303,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     const session = get().collabSession;
     const store = roomStoreFor(get(), modelId);
     const apis = liveCollabAttempt()?.apis;
-    const rt = collabSessionRuntime;
-    if (!session || !store || !apis || !rt) return null;
-    return rt.readRoomEntityPlacement(session, store, apis, entityId);
+    if (!session || !store || !apis) return null;
+    return readRoomEntityPlacement(session, store, apis, entityId);
   },
 
   collabTranslateEntity: (modelId, entityId, deltaIfc) => {
@@ -353,9 +353,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     const store = roomStoreFor(get(), modelId);
     const attempt = liveCollabAttempt();
     const apis = attempt?.apis;
-    const rt = collabSessionRuntime;
-    if (!session || !store || !attempt || !apis || !rt || !get().canCollabEdit()) return;
-    rt.runMirrorEntityCreate({
+    if (!session || !store || !attempt || !apis || !get().canCollabEdit()) return;
+    runMirrorEntityCreate({
       session, store, attempt, apis, getRuntime: () => collabSessionRuntime,
       setGeometryNotice: (msg) => set({ collabGeometryNotice: msg }),
       entityId, ifcType, guid, mesh, initialAttributes, sourceExpressId,

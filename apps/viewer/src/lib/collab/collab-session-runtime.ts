@@ -55,8 +55,6 @@ export {
   applyCollabRotateEntity,
   applyCollabTranslateEntity,
   applyMirroredPlacementEdit,
-  readRoomEntityPlacement,
-  runMirrorEntityCreate,
   runMirrorEntityGeometry,
 } from '@/store/slices/collabSlice.mirrors';
 

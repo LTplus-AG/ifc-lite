@@ -28,7 +28,7 @@ const api = { getPropertyValue, setPropertyValue, deletePropertyValue, getQuanti
 it('a failed replay of a roof edit notes nothing as sent (#14866)', async (t) => {
   const initial = useViewerStore.getState(), restoreRemesh = setRequestRemesh(() => {});
   t.after(() => { restoreRemesh(); bindRoomPropertyApi(api); useViewerStore.setState(initial, true); });
-  
+
   t.mock.method(console, 'warn', () => {});
   await seedModelingSession();
   const state = () => useViewerStore.getState();

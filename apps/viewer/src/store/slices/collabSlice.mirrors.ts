@@ -13,18 +13,14 @@
 import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { pathForEntity, pathForGuid, registerEntityPath, unregisterEntityPath } from '@/lib/collab/entity-paths';
+import { pathForEntity } from '@/lib/collab/entity-paths';
 import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import { toGlobalIdFromModels } from '../globalId.js';
 import type { FederatedModel } from '../types.js';
 import type { CollabSessionRuntime } from './collabSlice.types.js';
+import { currentPlacement } from './collabSlice.createMirror.js';
 
-/** Normalize a builder's STEP-uppercase type ('IFCWALL') to IFC case ('IfcWall'). */
-function normalizeIfcClass(stepType: string): string {
-  if (!stepType.toUpperCase().startsWith('IFC')) return stepType;
-  const rest = stepType.slice(3);
-  return `Ifc${rest.charAt(0).toUpperCase()}${rest.slice(1).toLowerCase()}`;
-}
+export { readRoomEntityPlacement, runMirrorEntityCreate } from './collabSlice.createMirror.js';
 
 /**
  * Compose a placement edit — IFC translation `deltaIfc` + yaw `deltaYaw`
@@ -79,30 +75,6 @@ export function applyMirroredPlacementEdit(params: {
   return sent;
 }
 
-/** The entity's live placement, else its baseline, else the origin. The result
- *  is returned as stored, so a placement without a `refDirection` yields
- *  `refDirection: undefined` from translate rather than a defaulted +X. */
-function currentPlacement(
-  placementApi: CollabAttemptApis['placement'],
-  session: CollabSession,
-  path: NonNullable<ReturnType<typeof pathForEntity>>,
-): LocalPlacement {
-  return placementApi.getEntityPlacement(session.doc, path) ??
-    placementApi.getPlacementBaseline(session.doc, path) ?? { location: [0, 0, 0] };
-}
-
-export function readRoomEntityPlacement(
-  session: CollabSession,
-  store: IfcDataStore,
-  apis: CollabAttemptApis,
-  entityId: number,
-): LocalPlacement | null {
-  const { doc: docApi, placement: placementApi } = apis;
-  const path = pathForEntity(store, entityId);
-  if (!path || !docApi.hasEntity(session.doc, path)) return null;
-  return currentPlacement(placementApi, session, path);
-}
-
 export function applyCollabTranslateEntity(params: {
   session: CollabSession;
   store: IfcDataStore;
@@ -149,66 +121,6 @@ export function applyCollabRotateEntity(params: {
   rt.mirrorPlacement(docApi, session, store, entityId, next);
   reconcile(next);
   return true;
-}
-
-export function runMirrorEntityCreate(params: {
-  session: CollabSession;
-  store: IfcDataStore;
-  attempt: CollabAttempt;
-  apis: CollabAttemptApis;
-  getRuntime: () => CollabSessionRuntime | null;
-  setGeometryNotice: (message: string) => void;
-  entityId: number;
-  ifcType: string;
-  guid: string | null;
-  mesh: MeshData | null;
-  initialAttributes?: Record<string, unknown>;
-  sourceExpressId?: number;
-}): void {
-  const {
-    session, store, attempt, apis, getRuntime, setGeometryNotice,
-    entityId, ifcType, guid, mesh, initialAttributes, sourceExpressId,
-  } = params;
-  // Register the overlay identity before publication; roll it back if create fails.
-  const existingPath = pathForEntity(store, entityId);
-  const path = existingPath ?? (guid ? pathForGuid(store, guid) : null);
-  if (!path) return;
-  const generatedPath = !existingPath;
-  const ifcClass = normalizeIfcClass(ifcType);
-  const api = apis.doc;
-  if (generatedPath) registerEntityPath(store, entityId, path);
-  try {
-    session.transact(() => api.createEntity(session.doc, path, {
-      ifcClass,
-      attributes: { 'bsi::ifc::class': { code: ifcClass }, ...initialAttributes },
-      ...(sourceExpressId === undefined ? {} : { meta: { 'ifc-lite::sourceExpressId': sourceExpressId } }),
-    }));
-  } catch (error) {
-    if (generatedPath) unregisterEntityPath(store, entityId);
-    throw error;
-  }
-  // The mesh blob is baked at the element's world position → identity baseline.
-  apis.placement.setPlacementBaseline(session.doc, path, { location: [0, 0, 0] });
-  if (mesh && attempt.hasBlobStore()) {
-    const geom = apis.geom;
-    void (async () => {
-      try {
-        const blobStore = await attempt.blobStore();
-        const rt = getRuntime();
-        if (!attempt.live || !rt) return;
-        const report = await rt.seedGeometryToRoom(geom, session, blobStore, [mesh], () => path);
-        if (!attempt.live) return;
-        if (report.seeded === 0) {
-          console.error('[collab] mirror create geometry failed:', report);
-          setGeometryNotice('The new element could not be shared with the room.');
-        }
-      } catch (err) {
-        if (!attempt.live) return;
-        console.error('[collab] mirror create geometry failed:', err);
-        setGeometryNotice('The new element could not be shared with the room.');
-      }
-    })();
-  }
 }
 
 export function runMirrorEntityGeometry(params: {

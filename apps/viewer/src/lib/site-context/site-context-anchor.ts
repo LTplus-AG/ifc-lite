@@ -13,8 +13,12 @@
 import { localViewerToProjected, type ModelSpatialReference } from '@ifc-lite/geometry';
 import proj4 from 'proj4';
 import { planSwissContextAtSite, SiteContextCoverageError } from '@ifc-lite/site-context';
-import { useViewerStore, type FederatedModel } from '@/store';
+import { useViewerStore, type FederatedModel, type ViewerState } from '@/store';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame';
+import { placementSnapshot, placementSnapshotIsCurrent } from '@/lib/model-placement/placement-snapshot';
+import type { ModelRotation } from '@/lib/model-placement/rotation';
+import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
+import type { Translation } from '@/lib/model-placement/translation';
 import { resolveProjectionId } from '@/lib/geo/reproject';
 import { mapUnitAssumedMetres } from '@/lib/geo/ifc-spatial-reference';
 import { extractModelSpatialPlacement, findReferenceSpatialModel, type ModelSpatialPlacement } from '@/hooks/ingest/federationAlign';
@@ -109,13 +113,45 @@ export function siteContextPlacementReference(fallback?: ModelSpatialReference):
 
 export type ResolvedSiteContextAnchor = Extract<SiteContextAnchor, { ok: true }>;
 
+/** Narrow primitive key for `modelId`'s own displayed placement (ignores lock flags and unrelated models). */
+export function siteContextPlacementKey(
+  state: Pick<ViewerState, 'modelPlacement'>,
+  modelId: string,
+): string {
+  return JSON.stringify([
+    state.modelPlacement.realignedFrameKey,
+    displayedTranslation(state.modelPlacement, modelId),
+    placementFor(state.modelPlacement, modelId).rotation,
+  ]);
+}
+
+export interface SiteContextAnchorInputs {
+  modelId: string;
+  models: ViewerState['models'];
+  mutations: ViewerState['georefMutations'];
+  override: ViewerState['anchorModelIdOverride'];
+  hasModel: boolean;
+  workspacePlacement: {
+    frame: string | null;
+    positions: ReadonlyMap<string, Translation>;
+    rotations: ReadonlyMap<string, ModelRotation>;
+    alignment: boolean | undefined;
+  };
+  shapeRevision: number;
+  geometry: FederatedModel['geometryResult'] | undefined;
+  data: FederatedModel['ifcDataStore'] | undefined;
+  placement: string;
+}
+
 /** Immutable store inputs plus placement values, including the federation reference's mutations. */
-export function captureSiteContextAnchorInputs(modelId: string) {
+export function captureSiteContextAnchorInputs(modelId: string): SiteContextAnchorInputs {
   const state = useViewerStore.getState();
   const model = state.models.get(modelId);
   return {
     modelId, models: state.models, mutations: state.georefMutations, override: state.anchorModelIdOverride,
-    workspacePlacement: state.modelPlacement,
+    hasModel: model !== undefined,
+    workspacePlacement: placementSnapshot(state, [modelId], false),
+    shapeRevision: state.getMutationView(modelId)?.getShapeRevision() ?? 0,
     geometry: model?.geometryResult, data: model?.ifcDataStore,
     placement: JSON.stringify({ own: model ? modelPlacement(model) : null, reference: findReferenceSpatialModel() }),
   };
@@ -126,10 +162,15 @@ export function captureSiteContextAnchorInputs(modelId: string) {
  * say nothing about it, such as a finished spatial index. Those must not count: the panel would be torn down and
  * rebuilt, and a click that was under way would be lost. The placement covers the model and its reference model.
  */
-export function siteContextAnchorInputsCurrent(inputs: ReturnType<typeof captureSiteContextAnchorInputs>): boolean {
+export function siteContextAnchorInputsCurrent(inputs: SiteContextAnchorInputs): boolean {
+  const state = useViewerStore.getState();
   const now = captureSiteContextAnchorInputs(inputs.modelId);
+  const placementCurrent = inputs.hasModel
+    ? now.hasModel && placementSnapshotIsCurrent(inputs.workspacePlacement, state)
+    : !now.hasModel && inputs.workspacePlacement.frame === now.workspacePlacement.frame;
   return inputs.mutations === now.mutations && inputs.override === now.override
-    && inputs.workspacePlacement === now.workspacePlacement
+    && placementCurrent
+    && inputs.shapeRevision === now.shapeRevision
     && inputs.geometry === now.geometry && inputs.data === now.data && inputs.placement === now.placement;
 }
 

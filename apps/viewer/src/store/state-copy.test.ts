@@ -84,7 +84,11 @@ describe('viewer store state copy', () => {
     assert.equal(Reflect.get(useViewerStore.getState(), 'zzOnce'), 99);
 
     const before = Object.assign({}, useViewerStore.getState());
-    useViewerStore.setState({ get mutationVersion() { useViewerStore.setState({ zzNested: 1 } as Patch); return 15; } });
+    const seen: number[][] = [];
+    const stop = useViewerStore.subscribe((state, previous) => seen.push([previous.mutationVersion, state.mutationVersion]));
+    useViewerStore.setState({ get mutationVersion() { useViewerStore.setState({ zzNested: 1, mutationVersion: 1 } as Patch); return 15; } });
+    stop();
+    assert.deepEqual(seen, [[14, 1], [14, 15]], 'subscribers get the previous state from before the getter ran');
     assertSameState(useViewerStore.getState(), Object.assign(before, { mutationVersion: 15 }), 'a getter that writes to the store');
     writeAndCompare({ mutationVersion: 16 }, 'the write after it');
   });

@@ -34,6 +34,11 @@ function enumerableKeys<S extends object>(source: S): (keyof S)[] {
   return [...Object.keys(source), ...symbols] as (keyof S)[];
 }
 
+/** A getter in a patch may write to the store itself, in the middle of the write. */
+function hasGetter(patch: object): boolean {
+  return Reflect.ownKeys(patch).some((key) => Object.getOwnPropertyDescriptor(patch, key)?.get !== undefined);
+}
+
 export function withKeyedStateCopy<T extends object>(creator: StateCreator<T>): StateCreator<T> {
   return (set, get, api) => {
     let keysOf: T | undefined;
@@ -41,8 +46,6 @@ export function withKeyedStateCopy<T extends object>(creator: StateCreator<T>): 
     let known = new Set<keyof T>();
 
     const copyWith = (state: T, patch: T | Partial<T>): T => {
-      // First, and once: a getter in the patch may itself write to the store.
-      const written: Partial<T> = Object.assign({}, patch);
       if (state !== keysOf) {
         keys = enumerableKeys(state);
         known = new Set(keys);
@@ -50,8 +53,8 @@ export function withKeyedStateCopy<T extends object>(creator: StateCreator<T>): 
       }
       const next = {} as T;
       for (const key of keys) next[key] = state[key];
-      for (const key of enumerableKeys<Partial<T>>(written)) {
-        next[key] = written[key]!;
+      for (const key of enumerableKeys<Partial<T>>(patch)) {
+        next[key] = patch[key]!;
         if (known.has(key)) continue;
         known.add(key);
         keys.push(key);
@@ -64,12 +67,16 @@ export function withKeyedStateCopy<T extends object>(creator: StateCreator<T>): 
       const patch = typeof partial === 'function' ? partial(get()) : partial;
       // Read after the updater ran: it may itself have written to the store.
       const state = get();
-      const merges = !replace && !Object.is(patch, state) && typeof patch === 'object' && patch !== null;
-      // Anything zustand installs as it is (or ignores) goes through unchanged.
-      const next = (merges ? copyWith(state, patch) : patch) as T;
-      // A state that was replaced must not be kept in memory from here.
-      if (next !== keysOf) keysOf = undefined;
-      set(next, true);
+      const merges = !replace && !Object.is(patch, state) && typeof patch === 'object' && patch !== null && !hasGetter(patch);
+      if (merges) {
+        set(copyWith(state, patch), true);
+        return;
+      }
+      // zustand itself installs, ignores or merges everything else. A state
+      // that this replaces must not be kept in memory from here.
+      if (!Object.is(patch, state)) keysOf = undefined;
+      if (replace) set(patch as T, true);
+      else set(patch);
     };
     api.setState = keyedSet;
     return creator(keyedSet, get, api);

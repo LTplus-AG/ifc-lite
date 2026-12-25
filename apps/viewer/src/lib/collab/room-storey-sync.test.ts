@@ -23,6 +23,7 @@ import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { parseIfcxViewerModel } from '@/hooks/ingest/viewerModelIngest.js';
 import { useViewerStore } from '@/store';
 import { recordModellingCommit } from '@/store/slices/mutation-modelling-records.js';
+import { mirrorSlotStep } from '@/store/slices/mutation-room-slots.js';
 import { ensureSourceRoomEntities } from '@/sdk/adapters/store-adapter-collab.js';
 import { fixtureModel } from '@/test/store-fixture.js';
 import { joiner, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
@@ -1027,6 +1028,133 @@ describe('#15103 shared room storey sync', () => {
       assert.deepEqual(rejected, [], 'STEP peer accepts materialized IfcTrimmedCurve and trim points cleanly');
     } finally {
       detach();
+      useViewerStore.getState().stopCollab();
+    }
+  });
+
+  it('replay via mirrorSlotStep selects a surviving override before normalizing discarded wide source slots and still refuses over-budget values', async () => {
+    const trackedList = (length: number) => {
+      let childReads = 0;
+      const list = new Proxy(new Array<unknown>(length), {
+        get(target, prop, receiver) {
+          if (typeof prop === 'string' && /^\d+$/.test(prop)) childReads += 1;
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+      return { list, reads: () => childReads };
+    };
+
+    const authorStore = await loadHelloWall();
+    const { session, authorView } = await startAuthorRoom(authorStore);
+    try {
+      const buildingId = (authorStore.entityIndex.byType.get('IFCBUILDING') ?? [])[0];
+      const existingStoreyId = (authorStore.entityIndex.byType.get('IFCBUILDINGSTOREY') ?? [])[0];
+      const relId = (authorStore.entityIndex.byType.get('IFCRELAGGREGATES') ?? []).find((id) => {
+        const ent = authorStore.getEntity(id);
+        return ent?.attributes[4] === buildingId;
+      });
+      assert.ok(buildingId !== undefined && existingStoreyId !== undefined && relId !== undefined);
+      const existingStoreyPath = pathForEntity(authorStore, existingStoreyId);
+      assert.ok(existingStoreyPath);
+
+      // Replace the source relationship's RelatedObjects slot with an over-wide (>10,000) proxy list.
+      const discardedSourceWide = trackedList(20_001);
+      const origGetEntity = authorStore.getEntity.bind(authorStore);
+      authorStore.getEntity = (id: number) => {
+        const ent = origGetEntity(id);
+        if (id !== relId || !ent) return ent;
+        const attrs = [...ent.attributes];
+        attrs[5] = discardedSourceWide.list as typeof attrs[number];
+        return { ...ent, attributes: attrs };
+      };
+
+      // Step 1: grouped add with a small live override replacing the wide source slot.
+      const storey1Id = recordModellingCommit(useViewerStore, MODEL, (editor) => {
+        const added = editor.addEntity('IFCBUILDINGSTOREY', [
+          '0WideReplayS1000000001', null, 'Replay Floor 1', null, null, null, null, null, '.ELEMENT.', { real: 3 },
+        ]);
+        editor.setPositionalAttribute(relId, 5, [`#${existingStoreyId}`, `#${added.expressId}`]);
+        return added.expressId;
+      });
+      // Step 2: second grouped add extending the live override.
+      const storey2Id = recordModellingCommit(useViewerStore, MODEL, (editor) => {
+        const added = editor.addEntity('IFCBUILDINGSTOREY', [
+          '0WideReplayS2000000002', null, 'Replay Floor 2', null, null, null, null, null, '.ELEMENT.', { real: 6 },
+        ]);
+        editor.setPositionalAttribute(relId, 5, [`#${existingStoreyId}`, `#${storey1Id}`, `#${added.expressId}`]);
+        return added.expressId;
+      });
+
+      const relPath = pathForEntity(authorStore, relId);
+      const s1Path = pathForEntity(authorStore, storey1Id);
+      const s2Path = pathForEntity(authorStore, storey2Id);
+      assert.ok(relPath && s1Path && s2Path);
+      assert.equal(discardedSourceWide.reads(), 0, 'initial grouped adds read zero elements from discarded wide source slot');
+
+      // Undo Step 2: replay runs mirrorSlotStep with a surviving live override [existing, storey1].
+      useViewerStore.getState().undo(MODEL);
+      assert.equal(authorView.isDeleted(storey2Id), true, 'undo succeeds with surviving override over wide source slot');
+      assert.equal(discardedSourceWide.reads(), 0, 'undo replay reads zero elements from discarded wide source slot');
+      assert.deepEqual(
+        collab.getAttribute(session.doc, relPath, 'bsi::ifc::prop::RelatedObjects'),
+        [{ 'ifc-lite::entityPath': existingStoreyPath }, { 'ifc-lite::entityPath': s1Path }],
+        'undo replay publishes the surviving live override to the room',
+      );
+
+      // Redo Step 2: replay advances back to [existing, storey1, storey2] with zero discarded source reads.
+      useViewerStore.getState().redo(MODEL);
+      assert.equal(authorView.isDeleted(storey2Id), false, 'redo succeeds with surviving override over wide source slot');
+      assert.equal(discardedSourceWide.reads(), 0, 'redo replay reads zero elements from discarded wide source slot');
+      assert.deepEqual(
+        collab.getAttribute(session.doc, relPath, 'bsi::ifc::prop::RelatedObjects'),
+        [{ 'ifc-lite::entityPath': existingStoreyPath }, { 'ifc-lite::entityPath': s1Path }, { 'ifc-lite::entityPath': s2Path }],
+        'redo replay publishes the restored live override to the room',
+      );
+
+      // Actual over-budget fallback (no surviving override): mirrorSlotStep must still refuse with zero child reads.
+      useViewerStore.getState().undo(MODEL);
+      const snapshotBeforeFallback = collab.getAttribute(session.doc, relPath, 'bsi::ifc::prop::RelatedObjects');
+      // Undoing Step 1 removes the last override on relId slot 5, exposing the actual 20,001-item source fallback;
+      // replay rolls back cleanly rather than publishing or reading children from the over-budget source list.
+      useViewerStore.getState().undo(MODEL);
+      assert.equal(authorView.isDeleted(storey1Id), false, 'undo exposing actual over-budget source fallback rolls back cleanly');
+      assert.equal(discardedSourceWide.reads(), 0, 'refused over-budget source fallback reads zero elements');
+      assert.deepEqual(
+        collab.getAttribute(session.doc, relPath, 'bsi::ifc::prop::RelatedObjects'),
+        snapshotBeforeFallback,
+        'refused over-budget fallback leaves published room attribute intact',
+      );
+
+      // Direct check: actual over-budget source fallback (no override) and over-budget live override both throw with zero reads.
+      authorView.clear();
+      assert.throws(
+        () => mirrorSlotStep(
+          useViewerStore.getState(),
+          MODEL,
+          authorView,
+          { id: 'test-fallback', type: 'UPDATE_POSITIONAL_ATTRIBUTE', timestamp: 0, modelId: MODEL, entityId: relId, attributeName: '$5', newValue: undefined },
+          new Set([storey1Id]),
+        ),
+        /exceeds 10000 nodes/,
+        'mirrorSlotStep refuses an actual over-budget source fallback when no override survives',
+      );
+      assert.equal(discardedSourceWide.reads(), 0, 'direct over-budget source fallback reads zero elements');
+
+      const overrideWide = trackedList(20_001);
+      authorView.setPositionalAttribute(relId, 5, overrideWide.list as never);
+      assert.throws(
+        () => mirrorSlotStep(
+          useViewerStore.getState(),
+          MODEL,
+          authorView,
+          { id: 'test-override', type: 'UPDATE_POSITIONAL_ATTRIBUTE', timestamp: 0, modelId: MODEL, entityId: relId, attributeName: '$5', newValue: overrideWide.list as never },
+          new Set([storey1Id]),
+        ),
+        /exceeds 10000 nodes/,
+        'mirrorSlotStep refuses an actual over-budget live override',
+      );
+      assert.equal(overrideWide.reads(), 0, 'refused over-budget live override reads zero elements');
+    } finally {
       useViewerStore.getState().stopCollab();
     }
   });

@@ -38,8 +38,10 @@ export function mirrorSlotStep(state: ViewerState, modelId: string, view: Mutabl
   const name = attributeNamesForStore(store, record.type)[index], mayRefer = referenceAttributeSlotsForStore(store, record.type)[index] ?? false;
   if (!name) return;
   const overrides = view.getPositionalMutationsForEntity(entityId);
-  const own = added ? record.attributes[index] : withStepReferences(record.attributes[index], mayRefer);
-  const value = normalizeStepRealAttribute(record.type, name, overrides?.has(index) ? overrides.get(index) : own) ?? null;
+  const raw = overrides?.has(index)
+    ? overrides.get(index)
+    : (added ? record.attributes[index] : withStepReferences(record.attributes[index], mayRefer));
+  const value = normalizeStepRealAttribute(record.type, name, raw) ?? null;
   shareRecords(state, modelId, store, view, [entityId, ...referencedExpressIds(value, mayRefer)]);
   if (state.mirrorAttributeEdit(modelId, entityId, `bsi::ifc::prop::${name}`, encodeRoomAttributeValue(store, value, mayRefer)) === false) {
     throw new Error(`the room did not take #${entityId}.${name}`);

@@ -1866,6 +1866,14 @@ include absent records and effective class discovery, and must be checked agains
 live overlay revisions rather than journal length. Read-only creation snapshots
 also avoid exposing mutable rows to the next atomic transaction's guard.
 
+## Named set reads in lenses, lists and charts (#15259)
+
+Exact-name reads skip unrelated STEP properties and quantities and share decoded
+sets within an evaluation. A wide list can spend more checking each set against
+many names, so it reads each entity's sets in one pass. Live views keep their
+existing readers and limits. Models with complex properties keep the full
+property read so the walk-budget diagnostic still appears.
+
 ## Raycast keeps one index across visibility changes (#9504)
 
 **Shipped.** `collectVisibleMeshData` rebuilt its list on every ray, and the BVH was

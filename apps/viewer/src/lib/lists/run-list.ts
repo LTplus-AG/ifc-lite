@@ -28,6 +28,8 @@ import { scopeModelPairs, type ListModelTagState } from './model-tag-scope.js';
 export interface ModelProviderPair {
   modelId: string;
   provider: ListDataProvider;
+  /** Build optional set readers whose decoded records live for this run. */
+  providerForRun?: () => ListDataProvider;
   store: IfcDataStore;
   /** Only used by the single-model fallback when the canonical model list is empty. */
   mutationView?: MutablePropertyView;
@@ -68,12 +70,14 @@ export async function runListFederated(
     const hasRules = definition.groups.some((group) => group.rules.length > 0);
     const matchedByModel = new Map<string, Set<number>>();
     const canonical = new Map(options.evaluatorModels?.map((model) => [model.id, model] as const));
-    const models: EvaluatorModel[] = scoped.map(({ modelId, provider, store, mutationView }) => ({
+    const runProviders = scoped.map(pair => (canonical.get(pair.modelId)?.mutationView
+      ? pair.provider : pair.providerForRun?.() ?? pair.provider));
+    const models: EvaluatorModel[] = scoped.map(({ modelId, store, mutationView }, i) => ({
       ...canonical.get(modelId), id: modelId, store,
       tagIds: state.modelTagAssignments.get(modelId),
       mutationView: canonical.get(modelId)?.mutationView ?? mutationView,
       // `listCondition` rules read through this model's own Lists provider (#6190).
-      listConditions: listConditionMatcher(provider),
+      listConditions: listConditionMatcher(runProviders[i]),
     }));
     const definedModelTagIds = new Set(state.modelTags.keys());
     if (hasRules) {
@@ -89,12 +93,12 @@ export async function runListFederated(
         ids.add(expressId);
       }
     }
-    parts = scoped.map(({ modelId, provider }, i) => executeList({
+    parts = scoped.map(({ modelId }, i) => executeList({
       ...definition, groups: [], legacyConditions: [],
       expressIdsByModel: { [modelId]: (candidates.get(modelId) ?? []).filter((id) => !hasRules || matchedByModel.get(modelId)?.has(id)) },
     }, {
       // A `customGrouping` column (#8425) reads the group the rule itself would match.
-      ...provider, getCustomGroup: (expressId, ref) => customGroupOfElement(models[i], expressId, ref, { definedModelTagIds }) ?? null,
+      ...runProviders[i], getCustomGroup: (expressId, ref) => customGroupOfElement(models[i], expressId, ref, { definedModelTagIds }) ?? null,
     }, modelId, captured?.get(modelId)));
     // Include the Rules scan in the user-visible execution time below.
     scanDuration = performance.now() - start;

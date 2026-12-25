@@ -11,7 +11,7 @@
  */
 
 import type { LensDataProvider, PropertySetInfo, ClassificationInfo } from '@ifc-lite/lens';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore, NamedSetReader } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { RelationshipType } from '@ifc-lite/data';
 import {
@@ -34,6 +34,7 @@ import {
 } from '@ifc-lite/rules';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import type { FederatedModel } from '@/store/types';
+import { createNamedSourceSetReader } from '../named-source-sets.js';
 import { computeMaxExpressId, effectiveRows, resolveGlobalId, type ModelEntry, type ModelRef } from './adapter-entities.js';
 import { effectiveGroupIds, effectiveGroupRecord, effectiveGroups, type EffectiveGroups } from './adapter-groups.js';
 
@@ -98,6 +99,15 @@ export function createLensDataProvider(
   }
 
   const groupOverlays = new Map<string, EffectiveGroups | null>();
+  const namedSets = new Map<ModelEntry, NamedSetReader | undefined>();
+  const typeProperties = new Map<ModelEntry, Map<number, PropertySetInfo[]>>();
+  const namedSetsOf = (entry: ModelEntry) => {
+    // Even an unedited view uses the live readers, with their own definition
+    // sources and read limits.
+    if (entry.mutationView) return undefined;
+    if (!namedSets.has(entry)) namedSets.set(entry, createNamedSourceSetReader(entry.ifcDataStore));
+    return namedSets.get(entry);
+  };
 
   // Lens evaluation reads several fields inside forEachEntity's callback.
   // Carry that exact model-local ref through the callback so a million-row
@@ -172,10 +182,19 @@ export function createLensDataProvider(
       // Mutation-aware (#5207) via filter-evaluate-mutations.ts's
       // ownPropertySetsFor, which handles both extraction modes internally.
       if (mutationView || (store.onDemandPropertyMap && store.source?.length > 0)) {
-        const own = findValue(ownPropertySetsFor(store, id, mutationView) as PropertySetInfo[]);
+        const named = namedSetsOf(resolved.entry);
+        const own = findValue(named?.propertySets?.(id, propertySetName)
+          ?? ownPropertySetsFor(store, id, mutationView) as PropertySetInfo[]);
         if (own !== undefined) return own;
         // Type-inherited (Pset_*Common is typically on IfcSpaceType/IfcWallType).
-        return findValue(resolveTypePropertySets(store, id, mutationView));
+        if (!named?.propertySets) return findValue(resolveTypePropertySets(store, id, mutationView));
+        const typeId = store.relationships?.getRelated(id, RelationshipType.DefinesByType, 'inverse')[0];
+        if (typeId === undefined) return undefined;
+        let byType = typeProperties.get(resolved.entry);
+        if (!byType) typeProperties.set(resolved.entry, (byType = new Map()));
+        let sets = byType.get(typeId);
+        if (!sets) byType.set(typeId, (sets = resolveTypePropertySets(store, id, undefined)));
+        return findValue(sets);
       }
 
       return store.properties?.getPropertyValue?.(id, propertySetName, propertyName);
@@ -272,7 +291,7 @@ export function createLensDataProvider(
       // Mutation-aware occurrence read (#5207). Type-inherited quantities
       // stay base-only below: search's own qtysFor has no type-quantity
       // overlay to mirror, so this doesn't out-run that model.
-      const own = findIn(quantitySetsFor(store, id, mutationView));
+      const own = findIn(namedSetsOf(resolved.entry)?.quantitySets?.(id, qsetName) ?? quantitySetsFor(store, id, mutationView));
       if (own !== undefined) return own;
 
       // Type-inherited qsets (Qto_*BaseQuantities is sometimes attached to

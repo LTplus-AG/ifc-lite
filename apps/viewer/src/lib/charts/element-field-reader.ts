@@ -19,6 +19,7 @@ import { PropertyValueType, RelationshipType, roundedPropertyValue, type Propert
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { findPropertyInSets } from '@ifc-lite/query';
 import { createListDataProvider } from '@/lib/lists/adapter';
+import { createNamedSourceSetReader } from '../named-source-sets.js';
 import { createElementAttributeSchema } from './element-field-schema';
 import { createElementFamilyReader } from './element-field-families';
 import {
@@ -64,7 +65,8 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
   // native source provider, before numeric overlays discard that metadata (#7210).
   const sourceProvider = mutationView ? createListDataProvider(store) : provider;
   const schema = createElementAttributeSchema(store);
-  const families = createElementFamilyReader(provider, (id) => definingTypeId(id), sourceProvider, mutationView);
+  const named = mutationView ? undefined : createNamedSourceSetReader(store);
+  const families = createElementFamilyReader(provider, (id) => definingTypeId(id), sourceProvider, mutationView, named?.quantitySets);
   const attributes = new Map<number, Map<string, unknown>>();
   const occurrenceSets = new Map<number, PropertySet[]>();
   const typeSets = new Map<number, PropertySet[]>();
@@ -153,7 +155,7 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
     if (mutation?.operation === 'DELETE') {
       return { name: propertyName, type: PropertyValueType.String, value: null };
     }
-    const occurrence = findPropertyInSets(setsFor(id), psetName, propertyName);
+    const occurrence = findPropertyInSets(occurrenceSets.get(id) ?? named?.propertySets?.(id, psetName) ?? setsFor(id), psetName, propertyName);
     // A present null/empty occurrence is authoritative and suppresses type fallback.
     if (occurrence) return occurrence;
     const typeId = definingTypeId(id);

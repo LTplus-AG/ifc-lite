@@ -10,7 +10,7 @@
  * buffer):
  *  - Template vertices upload at 16B/vertex (f32x3 pos + 16×2-bit oct normal)
  *    and expand on the GPU to 28B (with entityId = 0).
- *  - Template indices expand via the shared device u16 topology dictionary.
+ *  - Template indices expand from a batch-local packed index buffer.
  *  - Occurrence records upload at 40B/occurrence (axis-aligned signed
  *    permutation code + translation + entityId + f32x4 RGBA + flags) when
  *    every upper 3×3 column is an exact `{0, ±1}` basis vector, or
@@ -222,7 +222,7 @@ export function createExpandedTemplateVertexBuffer(
   }
 }
 
-/** Expand a template's indices into a u32 GPU `INDEX` buffer from a batch-local u16 input. */
+/** Expand a template's indices into a u32 GPU `INDEX` buffer from a batch-local u8 or u16 input. */
 export function createExpandedTemplateIndexBuffer(
   device: GPUDevice,
   indices: Uint32Array,

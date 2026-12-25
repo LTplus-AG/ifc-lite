@@ -6,8 +6,11 @@ import type { Property, PropertySet, PropertyValueType, QuantitySet } from '@ifc
 import type { PropertyValue } from './types.js';
 import type { MutablePropertyView } from './mutable-property-view.js';
 
-/** Function type for on-demand property extraction. */
-export type PropertyExtractor = (entityId: number, view?: MutablePropertyView, occurrenceId?: number) => Array<{
+/**
+ * Function type for on-demand property extraction. With `asked`, sets whose name it refuses may be left
+ * out, which saves reading them. An extractor that ignores it and returns all sets is right as well.
+ */
+export type PropertyExtractor = (entityId: number, view?: MutablePropertyView, occurrenceId?: number, asked?: (setName: string) => boolean) => Array<{
   name: string;
   globalId?: string;
   properties: Array<{ expressId?: number; name: string; type: number; value: unknown; values?: string[]; unit?: string; unitSiScale?: number; unitSiOffset?: number; dataType?: string; structure?: Property['structure'] }>;

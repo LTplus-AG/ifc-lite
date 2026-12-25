@@ -1167,11 +1167,17 @@ Lessons:
   model that comes from the parse worker or the cache, so a gain measured on a
   directly parsed store would not have reached the viewer. The evaluator reads
   the file whatever is on the store, so its reader does as well.
-- **Rejected: the same for a mutation view without edits.** Such a view is not
-  the same as no view. It can have another reader or an element that stands for
-  another, it reads a repeated relationship record in its own way, and it has
-  limits of its own. With a view all sets are read, through the view. The viewer
-  makes one when an element is selected, so the gain ends there.
+- **Rejected: the file reader for a mutation view without edits.** Such a view is
+  not the same as no view. It can have another reader or an element that stands
+  for another, it reads a repeated relationship record in its own way, and it has
+  limits of its own. Instead the view itself takes the name test: it finds the
+  sets as before and only passes over the members of those with another current
+  name. The viewer makes a view when an element is selected, so without this the
+  gain ends at the first click.
+- The first filter through a view costs several times a repeated one, because the
+  view keeps each decoded record until the next edit. Measure both.
+- Quantities through a view are still all read. The view refuses an element whose
+  quantity sets are unreadable or too many, which takes reading them.
 - **Rejected: a reader that remembers decoded sets across elements, for filters.**
   Unbounded it held hundreds of MB for a small file with long values. Bounded and
   cleared as a whole, it made SDK queries over cyclically shared sets several

@@ -1,0 +1,169 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #15259: a property rule on a model with a mutation view decodes the sets it
+ * names. The view gives for a name test exactly the sets it gives without one,
+ * less those the test refuses, after any edit.
+ */
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PropertyValueType } from '@ifc-lite/data';
+import { replayPropertyMutation, undoRecordedMutationOperations, type MutablePropertyView } from '@ifc-lite/mutations';
+import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
+import { guid, parse, randomModel, randomOf, viewOf, type Random } from './__fixtures__/random-set-models.js';
+import { evaluateFilterRules } from './filter-evaluate.js';
+import type { PropertyRule } from './filter-rules.js';
+
+type Test = (setName: string) => boolean;
+type Sets = ReturnType<MutablePropertyView['getForEntity']>;
+/** Record numbers are hidden fields, so they are listed for the comparison. */
+const shown = (sets: Sets) => sets.map((set) => [Object.keys(set), (set as { expressId?: number }).expressId, set,
+  set.properties.map((p) => (p as { expressId?: number }).expressId)]);
+const rule = (setName: string, more: Partial<PropertyRule> = {}): PropertyRule => ({ kind: 'property', setName, propertyName: 'A', op: 'isSet', value: '', ...more });
+const found = (store: IfcDataStore, mutationView: MutablePropertyView, ...rules: PropertyRule[]) =>
+  evaluateFilterRules('m', store, rules, 'AND', { limit: Number.MAX_SAFE_INTEGER, mutationView }).map((e) => e.expressId);
+const named = (...names: string[]): Test => (name) => names.includes(name);
+
+/** Two walls. Set 21 `S` (A = x) and set 23 `Other` (A = y) belong to both, set 25 is a second `S` (B = z) of wall 10. */
+const walls = () => parse([
+  `#10=IFCWALL('${guid(10)}',$,'W0',$,$,$,$,$,$);`, `#11=IFCWALL('${guid(11)}',$,'W1',$,$,$,$,$,$);`,
+  `#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);`, `#21=IFCPROPERTYSET('${guid(21)}',$,'S',$,(#20));`,
+  `#22=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('y'),$);`, `#23=IFCPROPERTYSET('${guid(23)}',$,'Other',$,(#22));`,
+  `#24=IFCPROPERTYSINGLEVALUE('B',$,IFCLABEL('z'),$);`, `#25=IFCPROPERTYSET('${guid(25)}',$,'S',$,(#24));`,
+  `#31=IFCRELDEFINESBYPROPERTIES('${guid(31)}',$,$,$,(#10,#11),#21);`, `#32=IFCRELDEFINESBYPROPERTIES('${guid(32)}',$,$,$,(#10,#11),#23);`,
+  `#33=IFCRELDEFINESBYPROPERTIES('${guid(33)}',$,$,$,(#10),#25);`,
+]);
+
+describe('a view reads the property sets a rule names (#15259)', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('passes over the members of the other sets, and does not keep the short answer', async () => {
+    const store = await walls();
+    const view = viewOf(store);
+    const spy = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+    expect(found(store, view, rule('Other'))).toEqual([10, 11]);
+    const read = new Set(spy.mock.calls.map(([ref]) => ref.expressId));
+    expect(read.has(22)).toBe(true);
+    expect(read.has(20) || read.has(24)).toBe(false);
+    expect(view.getForEntity(10).map((set) => set.name)).toEqual(['S', 'Other', 'S']);
+    expect(view.getBasePropertiesForEntity(10)).toHaveLength(3);
+  });
+
+  it.each<[string, (view: MutablePropertyView) => void, Record<string, number[]>]>([
+    ['a set renamed by its record to the asked name, and away from it', (view) => { view.setPositionalAttribute(23, 2, 'New'); }, { New: [10, 11], Other: [], S: [10, 11] }],
+    ['a set renamed by an edit of the element', (view) => { view.renameProperty([10], { psetName: 'Other' }, { psetName: 'New' }); }, { New: [10], Other: [11], S: [10, 11] }],
+    ['a property moved to another set', (view) => { view.renameProperty([11], { psetName: 'Other', propName: 'A' }, { psetName: 'S', propName: 'A2' }); }, { Other: [10], S: [10, 11] }],
+    ['a set an edit makes', (view) => { view.createPropertySet(11, 'New', [{ name: 'A', value: 'n' }]); }, { New: [11], Other: [10, 11] }],
+    ['a set an edit makes beside one of the file with its name', (view) => { view.createPropertySet(11, 'Other', [{ name: 'B', value: 'n' }]); }, { Other: [10, 11], S: [10, 11] }],
+    ['a property an edit adds to a set, and one it deletes', (view) => { view.setProperty(11, 'New', 'A', 'n', PropertyValueType.String); view.deleteProperty(10, 'Other', 'A'); }, { New: [11], Other: [11], S: [10, 11] }],
+    ['two sets of one name, the first of them deleted by its GlobalId', (view) => { view.deletePropertySet(10, 'S', { globalId: guid(21) }); }, { S: [11], Other: [10, 11] }],
+    ['sets deleted by name', (view) => { view.deletePropertySet(10, 'S'); }, { S: [11], Other: [10, 11] }],
+    ['a set whose GlobalId an edit gives to another, then deleted by it', (view) => { view.setPositionalAttribute(23, 0, guid(21)); view.deletePropertySet(10, 'S', { globalId: guid(21) }); }, { S: [11], Other: [10, 11] }],
+    ['a relation an edit makes', (view) => {
+      const set = view.createEntity('IFCPROPERTYSET', [guid(90), null, 'New', null, ['#20']]);
+      view.createEntity('IFCRELDEFINESBYPROPERTIES', [guid(91), null, null, null, ['#11'], `#${set.expressId}`]);
+    }, { New: [11], S: [10, 11] }],
+    ['a deleted relation', (view) => { view.deleteEntity(32); }, { Other: [], S: [10, 11] }],
+  ])('answers as when it reads all sets: %s', async (_label, edit, expected) => {
+    const store = await walls();
+    const view = viewOf(store);
+    view.setExpressIdWatermark(100);
+    edit(view);
+    for (const [name, ids] of Object.entries(expected)) expect(found(store, view, rule(name)), name).toEqual(ids);
+    for (const id of [10, 11]) for (const name of ['S', 'Other', 'New', 'Nowhere']) {
+      expect(shown(view.getForEntity(id, undefined, named(name)))).toEqual(shown(view.getForEntity(id).filter((set) => set.name === name)));
+    }
+  });
+
+  it('reads all sets of an element with a set deleted by its GlobalId, to tell that set from the others', async () => {
+    const store = await walls();
+    const view = viewOf(store);
+    const asked: string[] = [];
+    view.setOnDemandExtractor((id, _view, _occurrence, test) => { asked.push(`${id} ${test ? 'by name' : 'all'}`); return []; });
+    view.deletePropertySet(10, 'S', { globalId: guid(21) });
+    asked.length = 0;
+    for (const id of [10, 11]) view.getForEntity(id, undefined, named('Other'));
+    expect(asked.slice(0, 1).concat(asked.slice(-1))).toEqual(['10 all', '11 by name']);
+    expect(asked).not.toContain('10 by name');
+  });
+
+  it('takes all sets from a reader that does not know the name test, and leaves out the others', async () => {
+    const store = await walls();
+    const view = viewOf(store);
+    const set = (name: string) => ({ name, globalId: name, properties: [{ name: 'A', type: PropertyValueType.String, value: 'host' }] });
+    view.setOnDemandExtractor((id) => id === 11 ? [set('S'), set('Other')] : []);
+    expect(view.getForEntity(11, undefined, named('Other')).map((s) => s.name)).toEqual(['Other']);
+    expect(view.getForEntity(11, () => [set('S'), set('Other')], named('S')).map((s) => s.name)).toEqual(['S']);
+    expect(found(store, view, rule('Other', { op: 'eq', value: 'host' }))).toEqual([11]);
+  });
+});
+
+describe('a view asked for names gives what it gives without, on random models and edits (#15259)', () => {
+  const SEEDS = 120, STEPS = 8;
+  const SET_NAMES = ['Pset_WallCommon', 'pset_WALLcommon', 'Pset_DoorCommon', 'Other', '/Wall/', 'Café', '', 'New', 'A:B'];
+  const kinds = new Map<string, number>();
+
+  function edit(r: Random, view: MutablePropertyView, model: Awaited<ReturnType<typeof randomModel>>): void {
+    const target = r.of([...model.walls, ...model.types]), wall = r.of(model.walls);
+    const sets = view.getForEntity(target), set = sets.length ? r.of(sets) : undefined;
+    const name = set && r.chance(0.8) ? set.name : r.of(SET_NAMES), property = set ? r.of(set.properties).name : 'A';
+    const steps: [string, () => unknown][] = [
+      ['set', () => view.setProperty(target, name, r.of([property, 'New', 'B:C']), 'x', PropertyValueType.String)],
+      ['delete property', () => { if (!view.deleteProperty(target, name, property)) throw new Error('nothing'); }],
+      ['delete by name', () => view.deletePropertySet(target, name, r.chance(0.3) ? { besidePredefined: true } : undefined)],
+      ['delete by GlobalId', () => view.deletePropertySet(target, name, { globalId: set?.globalId })],
+      ['create', () => view.createPropertySet(target, r.of(SET_NAMES), [{ name: r.of(['A', 'B']), value: 'n' }])],
+      ['rename set', () => view.renameProperty([target], { psetName: name }, { psetName: r.of(SET_NAMES) })],
+      ['move property', () => view.renameProperty([target], { psetName: name, propName: property }, { psetName: r.of(SET_NAMES), propName: r.of(['A', 'Moved']) })],
+      ['rename record', () => view.setPositionalAttribute(r.of(model.sets), 2, r.of([...SET_NAMES, null]))],
+      ['GlobalId of a record', () => view.setPositionalAttribute(r.of(model.sets), 0, guid(r.of(model.sets)))],
+      ['retype record', () => view.setEntityType(r.of(model.sets), r.of(['IfcDoorLiningProperties', 'IfcElementQuantity']), null, 'IfcPropertySet')],
+      ['delete record', () => { if (!view.deleteEntity(r.of([...model.rels, ...model.sets]))) throw new Error('nothing'); }],
+      ['alias', () => view.setEntityAlias(wall, r.chance(0.3) ? null : r.of(model.walls))],
+      ['new relation', () => {
+        const made = view.createEntity('IFCPROPERTYSET', [guid(9000), null, r.of(SET_NAMES), null, [`#${r.of(model.sets)}`]]);
+        view.createEntity('IFCRELDEFINESBYPROPERTIES', [guid(9001), null, null, null, [`#${wall}`], `#${r.of([made.expressId, ...model.sets])}`]);
+      }],
+      ['undo', () => {
+        if (!undoRecordedMutationOperations(view, 1 + r.int(2), (draft, row) => {
+          if (row.setOverlay) draft.restoreSetOverlay(row.setOverlay.before);
+          else replayPropertyMutation(draft, row, 'undo', true);
+        })) throw new Error('nothing');
+      }],
+    ];
+    const [kind, run] = r.chance(0.2) ? steps[steps.length - 1] : r.of(steps);
+    run();
+    kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+  }
+
+  it('the same sets, order, members and record numbers', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let compared = 0, refused = 0;
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const r = randomOf(seed * 6151);
+      const model = randomModel(r);
+      const view = viewOf(await parse(model.records));
+      view.setExpressIdWatermark(10_000);
+      for (let step = 0; step <= STEPS; step++) {
+        if (step) try { edit(r, view, model); } catch { /* swallow-ok: an edit the view refuses leaves it as it was */ }
+        const names = SET_NAMES.filter(() => r.chance(0.25));
+        for (const id of [...model.walls, ...model.types]) {
+          // Asked first, so that an answer kept for the element would show in the full read.
+          const asked = view.getForEntity(id, undefined, named(...names));
+          const all = view.getForEntity(id);
+          expect(all, `seed ${seed} step ${step} #${id}`).toEqual(view.snapshotForInspection().getForEntity(id));
+          expect(shown(asked), `seed ${seed} step ${step} #${id} ${JSON.stringify(names)}`).toEqual(shown(all.filter((set) => names.includes(set.name))));
+          if (asked.length) compared++;
+          if (asked.length < all.length) refused++;
+        }
+      }
+    }
+    expect(compared).toBeGreaterThan(SEEDS);
+    expect(refused).toBeGreaterThan(SEEDS);
+    // Each kind of edit has to succeed often enough to count.
+    expect([...kinds].filter(([, count]) => count >= 5).map(([kind]) => kind).sort()).toEqual(['GlobalId of a record', 'alias', 'create', 'delete by GlobalId',
+      'delete by name', 'delete property', 'delete record', 'move property', 'new relation', 'rename record', 'rename set', 'retype record', 'set', 'undo']);
+  });
+});

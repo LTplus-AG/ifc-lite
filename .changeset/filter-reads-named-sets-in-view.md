@@ -1,0 +1,8 @@
+---
+"@ifc-lite/parser": minor
+"@ifc-lite/mutations": minor
+"@ifc-lite/rules": patch
+"@ifc-lite/sdk": patch
+---
+
+Filters and rules by a property stay fast on a STEP model after an element was selected or edited. `MutablePropertyView.getForEntity` takes a test of set names, passes it to the on-demand property reader and returns only the sets it accepts, with all edits applied. `extractPropertiesOnDemand` in `@ifc-lite/parser` takes the same test and does not decode the members of sets it refuses. Without the test both work as before.

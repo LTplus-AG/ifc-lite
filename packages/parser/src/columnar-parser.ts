@@ -212,12 +212,15 @@ export class ColumnarParser {
 /**
  * Standalone on-demand property extractor
  * Can be used outside ColumnarParser class
+ *
+ * With `asked`, ordinary sets whose name it refuses are passed over before their members are
+ * decoded. Other sets that it refuses can still be listed, so the caller compares the names again.
  */
 export function extractPropertiesOnDemand(
     store: IfcDataStore,
-    entityId: number, view?: MetadataReadView, occurrenceId = entityId
+    entityId: number, view?: MetadataReadView, occurrenceId = entityId, asked?: (setName: string) => boolean
 ): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> {
-    return readPropertySets(store, entityId, view, occurrenceId);
+    return readPropertySets(store, entityId, view, occurrenceId, asked);
 }
 export { extractPredefinedPropertySetNames, extractPredefinedPropertySetRefs } from './current-property-sets.js';
 export type { PredefinedPropertySetRef } from './predefined-property-set.js';

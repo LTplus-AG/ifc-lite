@@ -31,6 +31,8 @@ export interface AskedSetReads {
   ownPropertySets(expressId: number): PsetSets | undefined;
   /** The element's own quantity sets that a rule can match, or `undefined` where all of them have to be read. */
   ownQuantitySets(expressId: number): QtySets | undefined;
+  /** With a mutation view: whether a rule can match a property set of that name. The view reads the sets, with its edits. */
+  inView?: NameTest;
   /** Those of a type's property sets that a rule can match. */
   namedOf(typeSets: PsetSets): PsetSets;
 }
@@ -99,13 +101,16 @@ const ALL_SETS: AskedSetReads = { ownPropertySets: () => undefined, ownQuantityS
 
 /**
  * The sets that `rules` name, for one run over `store`. The rules are the
- * input of the run and must not change while it goes on. With a mutation view
- * all sets are read, through the view.
+ * input of the run and must not change while it goes on. A mutation view reads
+ * the property sets by name itself. All quantity sets are read through it: it
+ * refuses an element whose quantity sets are unreadable or too many, whatever a
+ * rule names.
  */
 export function askedSetReads(store: IfcDataStore, rules: readonly FilterRule[], view: MutablePropertyView | undefined): AskedSetReads {
   const asking = rules.flatMap((rule): SetRule[] => (rule.kind === 'property' || rule.kind === 'quantity') && !readsThroughSubject(rule) ? [rule] : []);
-  if (view || asking.some((rule) => mayNotCompile(rule.setName, rule.setNameKind))) return ALL_SETS;
+  if (asking.some((rule) => mayNotCompile(rule.setName, rule.setNameKind))) return ALL_SETS;
   const askedProperty = askedNames(asking.filter((rule) => rule.kind === 'property'));
+  if (view) return { ...ALL_SETS, inView: askedProperty };
   const askedQuantity = askedNames(asking.filter((rule) => rule.kind === 'quantity'));
   const properties = namedReads(store, 'propertySets', () => store.onDemandPropertyMap);
   const quantities = namedReads(store, 'quantitySets', () => store.onDemandQuantityMap);

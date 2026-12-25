@@ -143,7 +143,7 @@ export function evaluateOneEntity(
       const asked = ctx.asked.ownPropertySets(expressId);
       const inherited = getInheritedTypePsets(ctx, expressId); // #4946, mutation-aware
       sourcePsets = asked ? [asked, ctx.asked.namedOf(inherited)]
-        : [ownPropertySetsFor(ctx.store, expressId, ctx.mutationView), inherited];
+        : [ownPropertySetsFor(ctx.store, expressId, ctx.mutationView, ctx.asked.inView), inherited];
     }
     if (legacyListFirst) {
       // V1 Lists search ALL occurrence sets before the TYPE fallback. A

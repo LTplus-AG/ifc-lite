@@ -9026,6 +9026,12 @@ the larger texture decode beyond the accepted limit. Use an identical-engine
 control before comparing cold texture loads. Batching independent fresh loads
 made the short decode cases repeatable without warming the decoder.
 
+## IDS rules without an entity type (#15276)
+
+A rule that selects by property, material, classification or part-of checked every entity of the file, geometry records included. Relationships and property maps now give a set that holds every possible match, and the check itself still decides.
+
+**Lesson:** three things make a tempting shortcut wrong. The reader accepts property sets at the sixth attribute of any record, so the set must include them. The order of the full search is part of the report. And an entity that is left out can hide an error: a pattern the checker refuses, or a property lookup that throws, so those rules are narrowed by entity type only. Do not build these sets for a rule that names an entity type: its own list is short, and reading every record costs more than checking the few entities, many times more on compressed bytes.
+
 ## Shared STEP attribute masks (#11664)
 
 The mutation-log writer uses enum, string and schema-specific REAL masks to

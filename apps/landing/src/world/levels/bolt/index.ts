@@ -4,6 +4,7 @@
 
 /** Stop 6: one M20 bolt through a macro lens. Centimetres, the bolt a little left of the origin: the right belongs to the text. */
 import { BackSide, Box3, Color, Group, Matrix4, Mesh, MeshDepthMaterial, Object3D, PCFShadowMap, Vector3 } from 'three';
+import { fetchJson } from '../../again.js';
 import type { IfcFact, LoadLevel } from '../../contract.js';
 import { type Facts, headGeometry, loadFacts, loadHead } from './head.js';
 import { BOLT_FRAME, type Early, glint, type Kind, loadSteel, type Making } from './metal.js';
@@ -40,7 +41,7 @@ export const load: LoadLevel = async (context) => {
     loadSteel(context, 1, ANCHOR),
     loadHead(context),
     context.gltf('bolt/bolt.glb'),
-    fetch(context.asset('bolt/light.json'), { signal: context.signal }).then((r) => r.json() as Promise<Record<string, number>>),
+    fetchJson<Record<string, number>>(context.asset('bolt/light.json'), context),
   ]);
   const root = new Group();
   root.position.set(...ANCHOR);

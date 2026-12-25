@@ -39,7 +39,7 @@ a, button, label, input { -webkit-tap-highlight-color: transparent; }
 .btn.mono svg { width: 14px; margin-left: 8px; fill: none; stroke: currentColor; stroke-width: 1.25; }
 .btn.main, .btn:active { background: var(--ifl-ink); color: var(--ifl-paper); }
 .btn.main:active { background: var(--ifl-ink-2); }
-.btn[disabled] { opacity: 0.55; cursor: progress; }
+.btn:is([disabled], [aria-disabled]) { opacity: 0.55; cursor: progress; }
 .btn:has(input:focus-visible) { outline: 2px solid var(--ifl-focus); outline-offset: 2px; }
 .btn input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; }

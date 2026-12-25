@@ -86,8 +86,8 @@ void main() {
   float dp = texture(parentDepth, vUv).r;
   float dc = texture(childDepth, vUv).r;
   vec4 parent = texture(parentColor, vUv), child = texture(childColor, vUv);
-  parent.rgb = min(finite(parent.rgb) * parentExposure, vec3(200.0));
-  child.rgb = min(finite(child.rgb) * childExposure, vec3(200.0));
+  parent.rgb = min(mended(parentColor, vUv) * parentExposure, vec3(200.0));
+  child.rgb = min(mended(childColor, vUv) * childExposure, vec3(200.0));
   float zp = distanceAt(dp);
   float zc = distanceAt(dc);
   if (portal) {

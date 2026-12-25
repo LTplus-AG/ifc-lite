@@ -74,13 +74,25 @@ export function assertNoUnreadStoredModels(state: ViewerState, globalIds: Iterab
 }
 
 /** Wait for any in-flight early-draw stored-scene read and refresh zone assignments if we waited. */
-export async function awaitZoneSceneReady(refreshAssignments?: () => void, signal?: AbortSignal): Promise<void> {
+export async function awaitZoneSceneReady(
+  refreshAssignments?: () => void,
+  signal?: AbortSignal,
+  captured?: Promise<unknown>,
+): Promise<void> {
   signal?.throwIfAborted();
+  let waited = false;
+  if (captured) {
+    await captured;
+    waited = true;
+    signal?.throwIfAborted();
+  }
   const pending = storedSceneRead(signal);
-  if (!pending) return;
-  await pending;
-  signal?.throwIfAborted();
-  refreshAssignments?.();
+  if (pending) {
+    await pending;
+    waited = true;
+    signal?.throwIfAborted();
+  }
+  if (waited) refreshAssignments?.();
 }
 
 export interface ZoneInputsSnapshot {

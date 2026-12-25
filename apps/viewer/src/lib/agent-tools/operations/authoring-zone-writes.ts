@@ -14,12 +14,18 @@ import { boundedPage } from './result-limit';
 import { stateRevision } from './state-revision';
 import { invalidInput, stale, unavailable } from './refusals';
 import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { mutationRefusal } from './mutation-refusal';
 import { findZoneSet } from './authoring-zone-set';
 import { captureZoneExportInputs, sameGeometry, sameModels } from './zone-operation-inputs';
 import { zoneSetRevision } from '@/lib/zones/apportionment-cache';
 import { zoneAssignmentSignature } from '@/lib/zones/assignment-signature';
 
+function capturePendingSceneRead(signal?: AbortSignal): Promise<unknown> | undefined {
+  const pending = storedSceneRead(signal);
+  pending?.catch(() => { /* swallow-ok: awaited right after dynamic imports */ });
+  return pending;
+}
 const WRITEBACK_STALE = 'Zone/model inputs changed after review.';
 const outputSchema = { type: 'object', properties: { native_json: { type: 'string' } }, required: ['native_json'], additionalProperties: false };
 const out = (value: unknown) => ({ native_json: JSON.stringify(value) });
@@ -70,13 +76,14 @@ export const zoneWriteOperations = [
     type: 'object', properties: { set_id: { type: 'string', minLength: 1, maxLength: 200 }, model_ids: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 200 }, minItems: 1, maxItems: 100, uniqueItems: true },
       basis: { type: 'string', enum: ['mesh', 'net', 'gross', 'unqualified'] }, action: { type: 'string', enum: ['write', 'remove'] } }, required: ['set_id', 'model_ids', 'basis', 'action'], additionalProperties: false,
   }, async (i, c) => {
+    const pendingRead = capturePendingSceneRead(c.signal);
     const [{ buildZoneTable }, { planZoneRemoval }, { ensureZoneApportionmentAsync }, { awaitZoneSceneReady }, { recomputeZoneAssignmentsNow }] = await Promise.all([
       import('@/hooks/useZoneTableExport'), import('@/hooks/useZoneWriteBack'), import('@/hooks/zoneFacts'),
       import('@/lib/zones/zone-stored-meshes'), import('@/hooks/useZoneAssignmentSync'),
     ]);
     assertToolActive(c);
     try {
-      await awaitZoneSceneReady(recomputeZoneAssignmentsNow, c.signal);
+      await awaitZoneSceneReady(recomputeZoneAssignmentsNow, c.signal, pendingRead);
     } catch (err) {
       assertToolActive(c);
       if (err instanceof ModelShapesChangedError) throw stale(err.message);
@@ -158,11 +165,12 @@ export const zoneWriteOperations = [
   viewerOperation<{ set_id: string; zone_id: string }>(meta('zones.geometry.export', 'Build a native GLB geometric section using the same proved-solid exact split service as the panel. Cancellation suppresses artifact publication; an already dispatched native worker may finish.', 'artifact'), {
     type: 'object', properties: { set_id: { type: 'string', minLength: 1, maxLength: 200 }, zone_id: { type: 'string', minLength: 1, maxLength: 200 } }, required: ['set_id', 'zone_id'], additionalProperties: false,
   }, async (i, c) => {
+    const pendingRead = capturePendingSceneRead(c.signal);
     const [{ exportZoneGeometry }, { awaitZoneSceneReady }, { recomputeZoneAssignmentsNow }] = await Promise.all([
       import('@/hooks/useZoneGeometrySplit'), import('@/lib/zones/zone-stored-meshes'), import('@/hooks/useZoneAssignmentSync'),
     ]); assertToolActive(c);
     try {
-      await awaitZoneSceneReady(recomputeZoneAssignmentsNow, c.signal);
+      await awaitZoneSceneReady(recomputeZoneAssignmentsNow, c.signal, pendingRead);
     } catch (err) {
       assertToolActive(c);
       if (err instanceof ModelShapesChangedError) throw stale(err.message);

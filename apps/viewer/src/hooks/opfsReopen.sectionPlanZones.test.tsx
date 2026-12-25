@@ -35,7 +35,7 @@ import { zoneOperations } from '@/lib/agent-tools/operations/authoring-zones';
 import { zoneWriteOperations } from '@/lib/agent-tools/operations/authoring-zone-writes';
 import type { OperationExecutionContext } from '@/lib/agent-tools/operations/contract';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
-import { useViewerStore } from '@/store/index';
+import { useViewerStore, type FederatedModel } from '@/store/index';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
 import { cleanup, render, waitFor } from '@/test/render';
 import { disk, editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '@/test/reopened-model-fixture';
@@ -738,20 +738,20 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
       assert.equal(useViewerStore.getState().zoneAssignments.size, 0, 'zone assignments skip while storedSceneRead is active');
 
       const planBox: { latest: PlanCutResult | null } = { latest: null };
-      let computeSetFn: ReturnType<typeof useZoneApportionment>['computeSet'] | null = null;
+      const computeRef: { fn: ReturnType<typeof useZoneApportionment>['computeSet'] | null } = { fn: null };
       function Harness(): null {
         planBox.latest = usePlanCut(MODEL, 1, PLAN_WORKPLANE);
-        computeSetFn = useZoneApportionment().computeSet;
+        computeRef.fn = useZoneApportionment().computeSet;
         return null;
       }
       render(<Harness />);
-      assert.ok(computeSetFn);
+      assert.ok(computeRef.fn);
       assert.equal(planBox.latest?.loading, true, 'plan cut stays loading while storedSceneRead is active');
       assert.equal(planBox.latest?.settled, false);
 
       let emitted: Uint8Array | null = null;
       let settledCount = 0;
-      const apportionP = computeSetFn!(ZONE_SET).then((v) => { settledCount += 1; return v; });
+      const apportionP = computeRef.fn(ZONE_SET).then((v) => { settledCount += 1; return v; });
       const exportP = exportZoneGeometry(ZONE_SET, 0, {
         split: fakeSplit,
         batch: async (req, onProgress) => runZoneSplitBatch(fakeSplit, { ...req, zones: req.zones as Zone[] }, onProgress),
@@ -803,19 +803,19 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     const endRead = storedSceneDrawn({ id: MODEL, name: MODEL });
     try {
       const planBox: { latest: PlanCutResult | null } = { latest: null };
-      let computeSetFn: ReturnType<typeof useZoneApportionment>['computeSet'] | null = null;
+      const computeRef: { fn: ReturnType<typeof useZoneApportionment>['computeSet'] | null } = { fn: null };
       function Harness(): null {
         planBox.latest = usePlanCut(MODEL, 1, PLAN_WORKPLANE);
-        computeSetFn = useZoneApportionment().computeSet;
+        computeRef.fn = useZoneApportionment().computeSet;
         return null;
       }
       render(<Harness />);
-      assert.ok(computeSetFn);
+      assert.ok(computeRef.fn);
       assert.equal(planBox.latest?.loading, true, 'plan cut stays loading while storedSceneRead is active');
       assert.equal(planBox.latest?.settled, false);
 
       let emitted: Uint8Array | null = null;
-      const apportionP = computeSetFn!(ZONE_SET);
+      const apportionP = computeRef.fn(ZONE_SET);
       const exportP = exportZoneGeometry(ZONE_SET, 0, {
         split: fakeSplit,
         batch: async (req, onProgress) => runZoneSplitBatch(fakeSplit, { ...req, zones: req.zones as Zone[] }, onProgress),
@@ -929,9 +929,9 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     reopenedScene.queueMeshes([wallA]);
     reopenedScene.flushPending(renderer.getGPUDevice()!, renderer.getPipeline()!, 10);
 
-    const placeholderB = { ...reopenedModelB, ifcDataStore: null, geometryResult: null };
+    const placeholderB: FederatedModel = { ...reopenedModelB, ifcDataStore: null, geometryResult: null };
     useViewerStore.setState({
-      models: new Map([['model-a', modelA], [MODEL, placeholderB]]),
+      models: new Map<string, FederatedModel>([['model-a', modelA], [MODEL, placeholderB]]),
       ifcDataStore: modelA.ifcDataStore,
       geometryResult: modelA.geometryResult,
       zoneSets: [ZONE_SET],
@@ -1056,7 +1056,7 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
   it('debounced useZoneAssignmentSync recompute past 200 ms does not falsely fail apportionment or write-back', async () => {
     await firstOpening([]);
     await reopen();
-    const reopenedModel = useViewerStore.getState().models.get(MODEL)!;
+    const reopenedModel = model();
     const origBacking = getOpfsAnalysisBacking(reopenedModel.ifcDataStore)!;
     let onReadDone: (() => void) | null = null;
     setOpfsAnalysisBacking(reopenedModel.ifcDataStore, {
@@ -1439,7 +1439,7 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     await reopen();
     useViewerStore.setState({
       zoneSets: [ZONE_SET],
-      modelPlacement: rotatePlacements(useViewerStore.getState().modelPlacement, MODEL, 0.5),
+      modelPlacement: rotatePlacements(useViewerStore.getState().modelPlacement, [MODEL], { angle: 0.5, pivot: [0, 0, 0] }),
     });
     const ctx: OperationExecutionContext = {
       host: {} as OperationExecutionContext['host'],
@@ -1453,8 +1453,10 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     };
     await assert.rejects(
       Promise.resolve(assignOp.execute({}, ctx)),
-      (err: unknown) => err instanceof ToolExecutionError && err.code === ToolErrorCode.UNAVAILABLE,
-      'zones.assign must refuse with UNAVAILABLE when a reopened model is displaced',
+      (err: unknown) => err instanceof ToolExecutionError
+        && err.code === ToolErrorCode.UNSUPPORTED_OPERATION
+        && err.details?.reason === 'unavailable',
+      'zones.assign must refuse with unavailable when a reopened model is displaced',
     );
 
     const rendered = render(<TooltipProvider><ZonesPanel /></TooltipProvider>);

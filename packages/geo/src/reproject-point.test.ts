@@ -231,9 +231,11 @@ describe('compiled point projection: what is loaded between two runs', () => {
   const loadGrid = (key: string, latSeconds: number) =>
     Promise.resolve().then(() => Reflect.apply(Reflect.get(proj4, 'nadgrid'), proj4, [key, constantShiftGrid(latSeconds, 0)]));
 
-  for (const [kind, prefix] of [['required', ''], ['optional', '@']] as const) {
+  // To proj4 `none` is a grid name like any other.
+  for (const [kind, prefix, grid] of [
+    ['required', '', 'late-required-grid'], ['optional', '@', 'late-optional-grid'], ['named none', '', 'none'],
+  ] as const) {
     it(`uses a datum grid (${kind}) that is loaded late, and its replacement`, async () => {
-      const grid = `late-${kind}-grid`;
       await withRegistered(`+proj=utm +zone=32 +ellps=bessel +nadgrids=${prefix}${grid} +units=m +no_defs`, async (crs, expected) => {
         assert.equal(crs.toWgs84(point), null);
         await loadGrid(grid, 30);

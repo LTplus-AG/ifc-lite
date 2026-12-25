@@ -43,7 +43,7 @@ function namesForeignGrid(name: string, registered: unknown): boolean {
     : /\+nadgrids=([^\s+]*)/i.exec(name)?.[1];
   if (!grids) return false;
   return typeof grids !== 'string'
-    || grids.split(',').some((grid) => grid !== '@null' && grid !== 'none' && !isPrecisionGrid(grid.replace(/^@/, '')));
+    || grids.split(',').some((grid) => grid !== '@null' && !isPrecisionGrid(grid.replace(/^@/, '')));
 }
 
 /**

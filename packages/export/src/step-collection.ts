@@ -29,7 +29,7 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
-import { collectReferencedEntityIds, getVisibleEntityIds } from './reference-collector.js';
+import { collectReferencedEntityIds, getVisibleEntityIds, hostedFeatureExcludedWarnings } from './reference-collector.js';
 import { collectStyleEntities } from './style-closure.js';
 import { collectGeoreferencingEntities } from './georef-closure.js';
 import { getSubsetEntityIds } from './subset-roots.js';
@@ -100,6 +100,14 @@ export function collectModifications(
       pass.effective,
     );
     applyExportClosure(pass, ctx, visible.roots, visible.hiddenProductIds);
+    pass.warnings.push(
+      ...hostedFeatureExcludedWarnings(
+        visible.excludedHostedFeatureIds,
+        ctx.dataStore,
+        pass.effective,
+        applyMutations ? ctx.mutationView : null,
+      ),
+    );
   }
 
   let definedRelations: ReadonlyMap<number, DefinedRelation> | undefined;

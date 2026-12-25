@@ -43,6 +43,7 @@ import type {
   FileAttachmentInfo,
   MaterialData,
   ModelInfo,
+  ProjectUnitsData,
   PropertySetData,
   QuantitySetData,
   QueryDescriptor,
@@ -61,6 +62,7 @@ import type {
 export interface ModelBackendMethods {
   list(): ModelInfo[];
   activeId(): string | null;
+  units?(modelId?: string): ProjectUnitsData | null;
   bounds?(ref: EntityRef): Promise<AABB | null>;
   loadIfc(content: string, filename: string): void;
 }

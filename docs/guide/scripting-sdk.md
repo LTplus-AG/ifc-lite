@@ -30,6 +30,14 @@ axis-aligned world bounds in IFC Z-up metres. The reference identifies the
 owning model and local EXPRESS ID. The method returns `null` when no
 bounds are available.
 
+`bim.model.units(modelId?)` returns the project's `length`, `area`, and `volume`
+units (`{ symbol, siScale }` or `{ unresolved: true }` when the file's
+declaration cannot be read), defaulting to the active model and returning `null`
+when no matching model is loaded. Per-quantity `IfcPhysicalSimpleQuantity.Unit`
+overrides travel on each entry returned by `bim.query.quantities(entity)` /
+`bim.quantities(ref)` as `explicitUnit`, `explicitUnitSiScale`, and
+`explicitUnitUnresolved`.
+
 On top of the namespaces, `BimContext` exposes direct helpers for the hot paths, so you rarely reach into internals: `bim.query()`, `bim.entity(ref)`, `bim.properties(ref)`, `bim.quantities(ref)`, `bim.materials(ref)`, `bim.classifications(ref)`, `bim.storeys()`, `bim.contains(ref)`, `bim.containedIn(ref)`, `bim.storey(ref)`, `bim.path(ref)`, and more.
 
 ```js

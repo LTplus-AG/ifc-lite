@@ -30,9 +30,7 @@ import { unroundedPropertyValue } from '@ifc-lite/export/step-records';
 import type { ModelSlotRef, StepSeedEntity, StepSeedSource } from '@ifc-lite/collab';
 import { LEGACY_ROOM_SLOT, roomSlotPath } from './model-slot-ref';
 import { inUnitOfFile, roomUnitsOf } from './room-units';
-
-const IFC_CLASS_URI = (code: string) =>
-  `https://identifier.buildingsmart.org/uri/buildingsmart/ifc/5/class/${code}`;
+import { ifcClassUri } from './schema-attribute-names';
 
 const PROPERTY_TYPE_NAMES: Record<number, string> = {
   [PropertyValueType.String]: 'IfcText',
@@ -132,7 +130,7 @@ export function buildStepSeedSource(
 
       // IFCX-native flat attributes.
       const attributes: Record<string, unknown> = {
-        'bsi::ifc::class': { code: ifcClass, uri: IFC_CLASS_URI(ifcClass) },
+        'bsi::ifc::class': { code: ifcClass, uri: ifcClassUri(ifcClass) },
       };
       const name = store.entities.getName(expressId);
       const description = store.entities.getDescription(expressId);

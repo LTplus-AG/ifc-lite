@@ -54,7 +54,7 @@ export class MutablePropertyView extends MutableOverlayState {
   private quantityBaseRevisions: ((view: MutablePropertyView) => Iterable<QuantityBaseRevision>) | null = null;
   private attributeExtractor: AttributeExtractor | null = null;
   private predefinedSetNames: ((baseId: number, entityId: number, current: MutablePropertyView) => readonly string[]) | undefined;
-  protected override hasGlobalId(id: number): boolean { return Boolean(this.attributeExtractor?.(id, 'GlobalId')); }
+  protected override hasGlobalId(id: number): boolean { return this.createdHasGlobalId(id) ?? Boolean(this.attributeExtractor?.(id, 'GlobalId')); }
 
   constructor(private readonly baseTable: PropertyTable | null, private readonly modelId: string) {
     super();

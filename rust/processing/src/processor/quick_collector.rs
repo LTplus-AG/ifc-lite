@@ -71,7 +71,7 @@ impl QuickCollector {
             let record = StepRecord::parse(current(key)?)?;
             Some((key.0, spatial_node_entry(record, record.keyword()?, key.0)))
         }).collect();
-        let quick_element_summaries = self.elements.into_iter().filter_map(|key| {
+        let quick_element_summaries: HashMap<_, _> = self.elements.into_iter().filter_map(|key| {
             let name = StepRecord::parse(current(key)?)?.keyword()?;
             Some((key.0, super::quick_metadata::element_placeholder(key.0, name)))
         }).collect();
@@ -87,13 +87,25 @@ impl QuickCollector {
         let mut element_rows: HashSet<(u32, u32)> = HashSet::new();
         // Elements a structure aggregates or nests directly, with the offset of
         // the link. They are its elements too unless something contains them or
-        // they are part of another whole (#14614).
+        // they are part of another whole (#14614). A child missing from the
+        // index or whose winning record has an unreadable head (e.g. a dropped
+        // spatial container) is never turned into a placeholder element.
+        let readable_element = |id: u32| {
+            quick_element_summaries.contains_key(&id)
+                || index
+                    .lookup(id)
+                    .and_then(|(s, e)| StepRecord::parse(content.get(s..e)?)?.keyword())
+                    .is_some_and(|kw| !is_quick_spatial_type_ci(kw))
+        };
         let mut aggregated: FxHashSet<u32> = FxHashSet::default();
         let mut aggregated_elements: Vec<(usize, u32, u32)> = Vec::new();
         for link in &self.nests {
             let Some((parent_id, child_ids)) = parts(link) else { continue };
             if spatial_nodes.contains_key(&parent_id) {
-                for child_id in child_ids.into_iter().filter(|id| !spatial_nodes.contains_key(id)) {
+                for child_id in child_ids
+                    .into_iter()
+                    .filter(|&id| !spatial_nodes.contains_key(&id) && readable_element(id))
+                {
                     aggregated.insert(child_id);
                     aggregated_elements.push((link.1, parent_id, child_id));
                 }
@@ -104,7 +116,7 @@ impl QuickCollector {
             let spatial_parent = spatial_nodes.contains_key(&parent_id);
             for child_id in child_ids {
                 if !spatial_nodes.contains_key(&child_id) {
-                    if spatial_parent {
+                    if spatial_parent && readable_element(child_id) {
                         aggregated.insert(child_id);
                         aggregated_elements.push((link.1, parent_id, child_id));
                     }

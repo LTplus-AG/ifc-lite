@@ -23,25 +23,27 @@ class Canvas extends EventTarget {
 
 function watch() {
   const [canvas, page, stop, told] = [new Canvas(), new Tab(), new AbortController(), [] as string[]];
-  watchContext(canvas, stop.signal, { lost: () => told.push('lost'), back: () => told.push('back'), gone: () => told.push('gone') }, page);
+  const pictured = watchContext(canvas, stop.signal, { lost: () => told.push('lost'), back: () => told.push('back'), gone: () => told.push('gone') }, page);
   const lose = (): Event => {
     const event = new Event('webglcontextlost', { cancelable: true });
     canvas.dispatchEvent(event);
     return event;
   };
-  return { canvas, page, stop, told, lose, restore: () => canvas.dispatchEvent(new Event('webglcontextrestored')) };
+  return { canvas, page, stop, told, lose, pictured, restore: () => canvas.dispatchEvent(new Event('webglcontextrestored')) };
 }
 
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }));
 afterEach(() => mock.timers.reset());
 
 test('a context that comes back in time is taken up again, as often as it happens', () => {
-  const { canvas, told, lose, restore } = watch();
+  const { canvas, told, lose, restore, pictured } = watch();
   for (let i = 0; i < 3; i += 1) {
     assert.ok(lose().defaultPrevented, 'without that the browser never gives it back');
     mock.timers.tick(5000);
     assert.ok(canvas.marked);
     restore();
+    assert.ok(canvas.marked, 'the card is back, but nothing is drawn yet');
+    pictured();
     assert.ok(!canvas.marked);
     mock.timers.tick(60_000);
   }

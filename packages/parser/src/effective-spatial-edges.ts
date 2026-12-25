@@ -2,11 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { edgeSurvives, RelationshipType } from '@ifc-lite/data';
+import { edgeSurvives, IFC_ENTITY_NAMES, RelationshipType } from '@ifc-lite/data';
 import { aggregateParentChooser } from './aggregate-parent.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { EffectiveSpatialContext } from './effective-spatial-members.js';
-import { normalizeIfcTypeName } from './ifc-schema.js';
+
+/** Lightweight canonical EXPRESS name lookup over `IFC_ENTITY_NAMES` without pulling full schema tables into boot. */
+export function canonicalEntityName(type: string): string {
+  const upper = type.toUpperCase();
+  return Object.prototype.hasOwnProperty.call(IFC_ENTITY_NAMES, upper) ? IFC_ENTITY_NAMES[upper] : type;
+}
 
 type Neighbours = (id: number) => number[];
 
@@ -82,7 +87,7 @@ export function effectiveSpatialEdges(store: IfcDataStore, context: EffectiveSpa
   const wholeOf = (id: number) => chooseWhole(id).parent;
   const treeParent = (id: number) => wholeOf(id) ?? containers(id)[0];
   // A partly loaded model has a stand-in root; any IfcProject of the file is its project then.
-  const isProjectType = (id: number) => normalizeIfcTypeName(context.typeName(id)) === 'IfcProject';
+  const isProjectType = (id: number) => canonicalEntityName(context.typeName(id)) === 'IfcProject';
   const rootId = store.spatialHierarchy?.project?.expressId;
   const isProject = rootId !== undefined && isProjectType(rootId) ? (id: number) => id === rootId : isProjectType;
   /**

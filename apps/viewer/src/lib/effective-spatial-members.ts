@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { effectiveSpatialMemberIds, effectiveSpatialMembersOf, normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
-import { effectiveMutationRelationships } from '@/sdk/adapters/query-overlay-relations';
+import { effectiveSpatialMemberIds, effectiveSpatialMembersOf, type IfcDataStore } from '@ifc-lite/parser';
+import { readEffectiveMutationRelationships } from '@/store/slices/mutationRuntimeBridge.entry';
+import { canonicalEntityType } from '@/lib/canonical-entity-type';
 import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
 import { entityOwnership } from '@/utils/entity-ownership';
 
@@ -12,7 +13,7 @@ import { entityOwnership } from '@/utils/entity-ownership';
 export function originalType(store: IfcDataStore, view: MutablePropertyView | null | undefined, expressId: number): string {
   // @raw-entity-enumeration-ok the parsed class of one entity: `getTypeName` reports a retype made in the app
   const type = view?.getNewEntity(expressId)?.type ?? store.entityIndex?.byId?.get(expressId)?.type ?? store.entities.getTypeName(expressId);
-  return normalizeIfcTypeName(type ?? '');
+  return canonicalEntityType(type ?? '');
 }
 
 /**
@@ -34,7 +35,7 @@ export function effectiveSpatialMembersReader(
 ): (containerId: number) => number[] {
   const owns = entityOwnership(store, view);
   const members = view?.hasPendingChanges() ? effectiveSpatialMembersOf(store, {
-    relationships: effectiveMutationRelationships(store, view),
+    relationships: readEffectiveMutationRelationships(store, view),
     isDeleted: (id: number) => view.isDeleted(id),
     typeName: (id: number) => effectiveContextType(store, view, id),
   }) : (id: number) => effectiveSpatialMemberIds(store, id);

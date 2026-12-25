@@ -20,6 +20,7 @@ import {
   getProvenance,
   readProvenance,
   setProvenance,
+  stringifyIfcx,
 } from '@ifc-lite/ifcx';
 import {
   applyResolutions,
@@ -131,7 +132,7 @@ export async function layerBakeCommand(args: string[]): Promise<void> {
   }
   const store = storeFromArgs(args);
   const baked = bakeRef(store, refName);
-  writeFileSync(outPath, `${JSON.stringify(baked, null, 2)}\n`, 'utf-8');
+  writeFileSync(outPath, `${stringifyIfcx(baked, true)}\n`, 'utf-8');
   if (hasFlag(args, '--json')) {
     printJson({ ref: refName, out: outPath, nodes: baked.data.length });
   } else {

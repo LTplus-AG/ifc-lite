@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Draws the relief from straight above into a texture of heights, so water can mirror the hills round it. */
-import { DoubleSide, HalfFloatType, Mesh, NearestFilter, LinearFilter, type Object3D, OrthographicCamera, RedFormat, Scene, ShaderMaterial, type Texture, type WebGLRenderer, WebGLRenderTarget } from 'three';
+import { Color, DoubleSide, HalfFloatType, Mesh, NearestFilter, LinearFilter, type Object3D, OrthographicCamera, RedFormat, Scene, ShaderMaterial, type Texture, type WebGLRenderer, WebGLRenderTarget } from 'three';
 import { yieldForPaint } from '@ifc-lite/data/yield';
 import { build } from '../../building.js';
 
@@ -64,14 +64,18 @@ export async function drawHeights(renderer: WebGLRenderer, root: Object3D, land:
 
 /** Adds to what `target` holds already. A renderer that clears before every draw would keep the last piece only. */
 function drawOver(renderer: WebGLRenderer, scene: Scene, camera: OrthographicCamera, target: WebGLRenderTarget, first: boolean): void {
-  const [before, autoClear] = [renderer.getRenderTarget(), renderer.autoClear];
-  renderer.setRenderTarget(target);
-  renderer.autoClear = false;
-  if (first) {
-    renderer.setClearColor(0x000000, 1);
-    renderer.clear();
+  const [before, autoClear, colour, alpha] = [renderer.getRenderTarget(), renderer.autoClear, renderer.getClearColor(new Color()), renderer.getClearAlpha()];
+  try {
+    renderer.setRenderTarget(target);
+    renderer.autoClear = false;
+    if (first) {
+      renderer.setClearColor(0x000000, 1);
+      renderer.clear();
+    }
+    renderer.render(scene, camera);
+  } finally {
+    renderer.setClearColor(colour, alpha);
+    renderer.autoClear = autoClear;
+    renderer.setRenderTarget(before);
   }
-  renderer.render(scene, camera);
-  renderer.autoClear = autoClear;
-  renderer.setRenderTarget(before);
 }

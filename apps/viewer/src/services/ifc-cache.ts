@@ -19,6 +19,7 @@ import {
   entryBytes,
 } from './ifc-cache-quota.js';
 import type { SceneSnapshotWrite } from './cacheService.js';
+import { forgetLockedUse, noteCacheWrite, noteLockedUse } from './stored-model-lock.js';
 
 export { openDatabase } from './ifc-cache-connection.js';
 export {
@@ -77,6 +78,7 @@ export async function getCached(key: string): Promise<CacheResult | null> {
       request.onsuccess = () => {
         const entry = request.result as CacheEntry | undefined;
         if (entry) {
+          noteLockedUse(key, entry.createdAt, entry.writeId);
           resolve({
             buffer: entry.buffer,
             sourceBuffer: entry.sourceBuffer,
@@ -104,6 +106,13 @@ export async function getCached(key: string): Promise<CacheResult | null> {
     return null;
   }
 }
+
+let writeSeq = 0;
+const randomToken = () => {
+  const bytes = globalThis.crypto?.getRandomValues?.(new Uint8Array(16));
+  return bytes ? Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('') : `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+};
+const writeIdFor = (createdAt: number) => globalThis.crypto?.randomUUID?.() ?? `${createdAt}-${++writeSeq}-${randomToken()}`;
 
 /**
  * Store a model in the cache
@@ -157,6 +166,7 @@ export async function setCached(
       }
       const store = tx.objectStore(STORE_NAME);
 
+      const writeId = writeIdFor(createdAt);
       const entry: CacheEntry = {
         key,
         // Blob = disk-backed in IDB → enables partial chunk reads later.
@@ -165,6 +175,7 @@ export async function setCached(
         fileName,
         fileSize,
         createdAt,
+        writeId,
         lastModified: meta?.lastModified,
         fullSourceHash: meta?.fullSourceHash,
         sourceContentKey: meta?.sourceContentKey,
@@ -172,7 +183,7 @@ export async function setCached(
         dropCensus: meta?.dropCensus,
       };
 
-      tx.oncomplete = () => done(true);
+      tx.oncomplete = () => { noteCacheWrite(key, createdAt, writeId); noteLockedUse(key, createdAt, writeId); done(true); };
       tx.onabort = () => {
         console.warn('[IFC Cache] Cache write transaction aborted (quota / blob too large); skipping', tx.error);
         done();
@@ -231,15 +242,19 @@ export async function hasCached(key: string): Promise<boolean> {
  */
 export async function deleteCached(key: string, write?: SceneSnapshotWrite): Promise<void> {
   try {
-    if (write) { await updateEntryOfWrite(key, write, () => 'delete'); return; }
+    if (write) {
+      if (await updateEntryOfWrite(key, write, () => 'delete')) forgetLockedUse(key);
+      return;
+    }
     const tx = await beginTransaction('readwrite');
-    return await new Promise((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       const store = tx.objectStore(STORE_NAME);
-      const request = store.delete(key);
+      store.delete(key);
 
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error);
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
     });
+    forgetLockedUse(key);
   } catch (err) {
     console.warn('[IFC Cache] Failed to delete cache entry:', err);
   }
@@ -257,10 +272,11 @@ export async function clearCache(): Promise<void> {
     const tx = await beginTransaction('readwrite');
     await new Promise<void>((resolve, reject) => {
       const store = tx.objectStore(STORE_NAME);
-      const request = store.clear();
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error);
+      store.clear();
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
     });
+    forgetLockedUse();
   } catch (err) {
     console.warn('[IFC Cache] Failed to clear cache:', err);
   }
@@ -332,7 +348,7 @@ export async function putSceneSnapshot(key: string, write: SceneSnapshotWrite, s
   try {
     // Optional, so it never evicts another model: the entry serves without it.
     if (await availableQuotaBytes() < snapshot.size + QUOTA_HEADROOM_BYTES) return false;
-    return await updateEntryOfWrite(key, write, (entry) => ({ ...entry, sceneSnapshot: snapshot, sceneSnapshotKey: snapshotKey }));
+    return await updateEntryOfWrite(key, write, (entry) => (entry.buffer instanceof Blob ? { ...entry, sceneSnapshot: snapshot, sceneSnapshotKey: snapshotKey } : null));
   } catch (err) {
     console.warn('[IFC Cache] Scene snapshot write failed:', err);
     return false;

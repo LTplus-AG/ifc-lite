@@ -23,20 +23,23 @@ import { READ_ONLY } from './annotations.js';
 /**
  * Resolve the file-declared display symbol for a unit-type (e.g. VOLUMEUNIT),
  * falling back to the SI default when the store has no source buffer or the
- * file declares no such unit. Memoised per store so repeated tool calls don't
+ * file declares no such unit. `null` when it declares one that cannot be read:
+ * the number is in that unit, not in SI (#14926). Memoised per store so repeated tool calls don't
  * re-walk the IfcUnitAssignment. Canonical resolver lives in @ifc-lite/parser
  * (mirror of rust/core/src/project_units), issue #1573.
  */
 const projectUnitsCache = new WeakMap<object, ReturnType<typeof extractProjectUnits>>();
-function unitSymbol(store: IfcDataStore, unitType: string, fallback: string): string {
+function unitSymbol(store: IfcDataStore, unitType: string, fallback: string): string | null {
   if (!store.source?.length || !store.entityIndex) return fallback;
   let units = projectUnitsCache.get(store);
   if (!units) {
     units = extractProjectUnits(store.source, store.entityIndex);
     projectUnitsCache.set(store, units);
   }
-  return units.resolvedForUnitType(unitType)?.symbol ?? fallback;
+  return units.resolvedForUnitType(unitType)?.symbol ?? (units.isUnreadable(unitType) ? null : fallback);
 }
+
+const UNIT_NOT_KNOWN = '(in a unit that the file declares but that cannot be read)';
 
 function resolveExpressIds(m: ReturnType<typeof resolveModel>, input: Record<string, unknown>): number[] {
   const ids: number[] = [];
@@ -174,7 +177,7 @@ const geometryVolume: Tool = {
     }
     const unit = unitSymbol(m.store, 'VOLUMEUNIT', 'm³');
     return okResult(
-      `${counted}/${results.length} entities reported a volume; total = ${total.toFixed(3)} ${unit}.`,
+      `${counted}/${results.length} entities reported a volume; total = ${total.toFixed(3)} ${unit ?? UNIT_NOT_KNOWN}.`,
       { total, counted, results, unit },
     );
   },
@@ -215,7 +218,7 @@ const geometryArea: Tool = {
     }
     const unit = unitSymbol(m.store, 'AREAUNIT', 'm²');
     return okResult(
-      `${counted}/${results.length} entities reported an area; total = ${total.toFixed(3)} ${unit}.`,
+      `${counted}/${results.length} entities reported an area; total = ${total.toFixed(3)} ${unit ?? UNIT_NOT_KNOWN}.`,
       { total, counted, results, unit },
     );
   },

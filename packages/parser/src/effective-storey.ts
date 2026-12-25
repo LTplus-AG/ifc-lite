@@ -5,9 +5,8 @@
 import { isSpaceLikeSpatialTypeName, isSpatialStructureTypeName, isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
 import { storeyThroughWholes } from './aggregate-parent.js';
 import type { IfcDataStore } from './columnar-parser.js';
-import { effectiveSpatialEdges, treeClimber } from './effective-spatial-edges.js';
+import { canonicalEntityName, effectiveSpatialEdges, treeClimber } from './effective-spatial-edges.js';
 import type { EffectiveSpatialContext } from './effective-spatial-members.js';
-import { normalizeIfcTypeName } from './ifc-schema.js';
 
 /** Resolve a product's containing storey after queued containment and aggregate edits. */
 export function effectiveStoreyId(
@@ -33,10 +32,10 @@ export function effectiveStoreyResolver(
   if (!spatial) return () => undefined;
   if (!context) return (expressId) => spatial.elementToStorey.get(expressId);
 
-  const isStorey = (id: number) => isStoreyLikeSpatialTypeName(normalizeIfcTypeName(context.typeName(id)));
-  const isSpace = (id: number) => isSpaceLikeSpatialTypeName(normalizeIfcTypeName(context.typeName(id)));
+  const isStorey = (id: number) => isStoreyLikeSpatialTypeName(canonicalEntityName(context.typeName(id)));
+  const isSpace = (id: number) => isSpaceLikeSpatialTypeName(canonicalEntityName(context.typeName(id)));
 
-  const isSpatial = (id: number) => isSpatialStructureTypeName(normalizeIfcTypeName(context.typeName(id)));
+  const isSpatial = (id: number) => isSpatialStructureTypeName(canonicalEntityName(context.typeName(id)));
   const edges = effectiveSpatialEdges(store, context);
   const { containers, inProject, treeParent, wholeOf } = edges;
   /** A space that is part of the building, say, is on the first storey that contains it, as in `storeyContaining`. */

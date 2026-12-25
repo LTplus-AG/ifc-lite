@@ -5,8 +5,7 @@
 import { isSpatialStructureTypeName } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { EffectiveRelationshipOverlay } from './effective-relationship-overlay.js';
-import { effectiveSpatialEdges } from './effective-spatial-edges.js';
-import { normalizeIfcTypeName } from './ifc-schema.js';
+import { canonicalEntityName, effectiveSpatialEdges } from './effective-spatial-edges.js';
 
 export interface EffectiveSpatialContext {
   relationships: EffectiveRelationshipOverlay;
@@ -46,7 +45,7 @@ export function effectiveSpatialMembersOf(
 ): (containerId: number) => number[] {
   if (!store.spatialHierarchy) return () => [];
   const edges = effectiveSpatialEdges(store, context);
-  const isSpatial = (type: string) => isSpatialStructureTypeName(normalizeIfcTypeName(type));
+  const isSpatial = (type: string) => isSpatialStructureTypeName(canonicalEntityName(type));
   // @raw-entity-enumeration-ok the parsed class of one live entity; its current class is read below
   const parsedType = (id: number) => store.entityIndex?.byId?.get(id)?.type ?? '';
   // What the container aggregates directly and nothing contains is a member too,

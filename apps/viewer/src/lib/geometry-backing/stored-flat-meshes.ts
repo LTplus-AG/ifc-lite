@@ -231,9 +231,10 @@ export async function whileBound<T>(bound: StoredBinding | undefined, work: () =
 }
 
 /** Read the flat meshes of the bound models. {@link withStoredFlatMeshes} checks them where they are used (#14770). */
-export async function readStoredModels(bound: StoredBinding): Promise<StoredMeshes> {
+export async function readStoredModels(bound: StoredBinding, shouldStop?: () => boolean): Promise<StoredMeshes> {
   const flat = new Map<string, readonly MeshData[]>();
   for (const entry of bound.values()) {
+    if (shouldStop?.()) throw new ModelShapesChangedError(entry.model);
     assertStillBound(entry);
     const meshes = await readStoredFlatMeshes(entry.model);
     if (meshes) flat.set(entry.model.id, meshes);

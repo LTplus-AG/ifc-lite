@@ -5,7 +5,10 @@
 import { edgeSurvives, RelationshipType } from '@ifc-lite/data';
 import { storeHasSourceEntity, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { effectiveMutationRelationships } from '@/sdk/adapters/query-overlay-relations';
+import {
+  isMutationRuntimeBridgeLoaded,
+  readEffectiveMutationRelationships,
+} from '@/store/slices/mutationRuntimeBridge.entry';
 import type { AggregationRelationships } from './aggregation.js';
 
 // Source tables are immutable across overlay edits. Reuse their row domain
@@ -74,7 +77,19 @@ function overlayRelationsOf(store: IfcDataStore, view: MutablePropertyView): Ove
   const revision = view.getMutationRevision();
   const known = overlayRelationsByView.get(view);
   if (known?.store === store && known.revision === revision) return known;
-  const overlay = effectiveMutationRelationships(store, view);
+  const empty: OverlayRelations = {
+    store,
+    revision,
+    aggregates: { forward: new Map(), inverse: new Map() },
+    containment: { forward: new Map(), inverse: new Map() },
+    supersededSourceIds: new Set(),
+  };
+  if (!view.hasPendingChanges()) {
+    overlayRelationsByView.set(view, empty);
+    return empty;
+  }
+  const bridgeReady = isMutationRuntimeBridgeLoaded();
+  const overlay = readEffectiveMutationRelationships(store, view);
   const aggregates: OverlayEdges = { forward: new Map(), inverse: new Map() };
   const containment: OverlayEdges = { forward: new Map(), inverse: new Map() };
   for (const relation of overlay.relationships) {
@@ -91,7 +106,8 @@ function overlayRelationsOf(store: IfcDataStore, view: MutablePropertyView): Ove
     }
   }
   const resolved = { store, revision, aggregates, containment, supersededSourceIds: overlay.supersededSourceIds };
-  overlayRelationsByView.set(view, resolved);
+  // Never poison-cache an empty fallback computed before the lazy mutation bridge hydrated.
+  if (bridgeReady) overlayRelationsByView.set(view, resolved);
   return resolved;
 }
 

@@ -313,13 +313,13 @@ describe('Add Classification / Add Material create real IFC entities (#5876)', (
     it('mirrors authored relationships and source material extensions only for the shared model', () => {
       registerStoreSlot(store, { slotId: 'm0', pathPrefix: '/m0' });
       const original = useViewerStore.getState();
-      const creates: Array<{ id: number; type: string }> = [];
+      const creates: Array<{ id: number; type: string; sourceExpressId?: number }> = [];
       const attributes: Array<{ id: number; name: string; value: unknown }> = [];
       useViewerStore.setState({
         collabRoomId: 'room',
         collabRoomModels: new Map([['m', { slotId: 'm0', pathPrefix: '/m0' }]]),
-        mirrorEntityCreate: (_modelId, id, type, roomKey) => {
-          creates.push({ id, type });
+        mirrorEntityCreate: (_modelId, id, type, roomKey, _mesh, _attrs, sourceExpressId) => {
+          creates.push({ id, type, sourceExpressId });
           if (roomKey) registerEntityPath(store, id, pathForGuid(store, roomKey));
         },
         mirrorAttributeEdit: (_modelId, id, name, value) => {
@@ -338,8 +338,17 @@ describe('Add Classification / Add Material create real IFC entities (#5876)', (
         assert.ok(attributes.some((call) => call.name === 'bsi::ifc::prop::RelatedObjects'
           && hasWallRoomPath(call.value)), 'relationship references are room paths, not sender-local ids');
         const beforeExtension = creates.length;
+        const overlayBeforeExtension = view().getNewEntities().length;
         assert.deepEqual(api().addMaterialAssociation('m', 10, { name: 'Concrete' }), { ok: true });
-        assert.equal(creates.length, beforeExtension, 'extending source IfcRelAssociatesMaterial creates no duplicate entity');
+        assert.equal(view().getNewEntities().length, overlayBeforeExtension, 'extending source IfcRelAssociatesMaterial creates no duplicate overlay entity');
+        assert.deepEqual(
+          creates.slice(beforeExtension).map((call) => [call.id, call.type.toUpperCase(), call.sourceExpressId]),
+          [[21, 'IFCRELASSOCIATESMATERIAL', 21], [20, 'IFCMATERIAL', 20]],
+          'extending an unmaterialized source IfcRelAssociatesMaterial materializes source #21 and #20 without duplicating them',
+        );
+        const afterMaterialize = creates.length;
+        assert.deepEqual(api().addMaterialAssociation('m', 12, { name: 'Concrete' }), { ok: true });
+        assert.equal(creates.length, afterMaterialize, 'further extensions of the materialized source IfcRelAssociatesMaterial create no additional room entities');
         assert.ok(attributes.some((call) => call.id === 21 && call.name === 'bsi::ifc::prop::RelatedObjects'
           && hasWallRoomPath(call.value)), 'the source relationship extension is mirrored');
       } finally {

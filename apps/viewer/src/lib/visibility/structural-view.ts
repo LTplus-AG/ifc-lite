@@ -7,7 +7,7 @@ import type { TypeVisibility, StructuralViewMode } from '@/store/types';
 import { classFilterActive, isTypeVisible, type RetypedClasses, type TypeVisibilityGate } from '@/store/typeVisibilityFilter';
 import type { FederatedModel, ViewerState } from '@/store';
 import { isAnalyticalProduct } from './analytical-classes.mjs';
-import { isProductClass } from '../compare/compareScope';
+import { isProductClass } from '@/lib/ifc-class-roles';
 // Class after the view's edits, null once deleted.
 import { effectiveTreeType, overlayViewFor } from '@/components/viewer/hierarchy/treeOverlay';
 

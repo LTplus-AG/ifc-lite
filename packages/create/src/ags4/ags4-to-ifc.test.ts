@@ -352,7 +352,12 @@ describe('ags4ToIfc — IFC4X3 round-trip, geometry, units, CRS, links, and unus
     expect(claySolid.radius).toBeCloseTo(0.1, 6);
     expect(claySolid.depth).toBeCloseTo(7.8, 6);
     expect(claySolid.direction).toEqual([0, 0, 1]);
+    expect(claySolid.placement[0]).toBeCloseTo(0, 6);
+    expect(claySolid.placement[1]).toBeCloseTo(0, 6);
     expect(claySolid.placement[2]).toBeCloseTo(-12, 6);
+    expect(claySolid.solidPosition[0]).toBeCloseTo(0, 6);
+    expect(claySolid.solidPosition[1]).toBeCloseTo(0, 6);
+    expect(claySolid.solidPosition[2]).toBeCloseTo(0, 6);
   });
 
   it('converts non-metre units (ft, mm) to SI metres and leaves local coordinates unshifted when no CRS is declared', async () => {

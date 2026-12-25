@@ -747,7 +747,8 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     assert.equal(missing(), null);
     const say = (streamingPartsMissing: boolean) => act(() => useViewerStore.getState().updateModel(partly.id, { streamingPartsMissing }));
     await say(true);
-    assert.match(missing() ?? '', /parts of the model in this view are missing.*Move closer/i, 'and says when parts are missing (#14618)');
+    assert.match(missing() ?? '', /parts of the model in this view may be missing.*graphics memory/i, 'and says when parts may be missing (#14618)');
+    assert.doesNotMatch(missing() ?? '', /move closer|zoom/i, 'without promising that moving closer helps (#14618)');
     await say(false);
     assert.equal(missing(), null);
     cleanup();
@@ -797,6 +798,8 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
       const sizedAria = pack['unboundedStreaming.chip.ariaWithSize'];
       assert.equal(typeof sizedAria, 'string');
       assert.match(String(sizedAria), /\{size\}/);
+      const partsMissing = String(pack['unboundedStreaming.partsMissing']);
+      assert.doesNotMatch(partsMissing, /move closer|näher herangehen|rapprochez-vous|avvicinarsi|приблизьтесь/i, 'partsMissing does not promise moving closer helps (#14618)');
     }
   });
 });

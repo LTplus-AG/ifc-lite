@@ -8,44 +8,6 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
-## Raycast spatial index for instanced parts and scalar triangle scan (Refs #15259)
-
-**Shipped: flat typed-array BVH (reusing `bvh.ts`) for GPU-instanced occurrences plus allocation-free scalar Möller–Trumbore in `Raycaster`.**
-`RaycastInstancedIndex` indexes instanced entity world AABBs above the BVH
-threshold using `bvh.ts`'s outward-rounded `Float32Array` median-split tree,
-keyed on both `getPickGeometryRevision()` and `getInstancedEntityRevision()`,
-method identity, and count (plain scalar scan below threshold, without
-revisions, or when nearly all boxes are non-finite/invalid). It counts scanned
-parts at an unchanged revision (no clock) and builds the tree only once plain
-scans have paid for the build, so streaming loads, drags, and a single
-`raycastSceneMagnetic` call per revision change never trigger a throwaway build.
-Hit ordinals are sorted back into scan order before materializing pieces so
-equal-distance tie-breaking matches the linear scan. `Raycaster.raycastMesh`
-replaces per-triangle `Vec3` allocations with a stateless scalar
-Möller–Trumbore scan. Output hashes match across real IFC models and synthetic
-edge cases.
-
-**Rejected: lazy per-mesh triangle BVH inside `Raycaster` / `RaycastEngine`.**
-A per-mesh triangle BVH built on the second ray was tried and dropped: on a
-dense mesh it blocks a single pointer move for a noticeable stall during the
-build, while on real architectural/structural models (where per-ray time is
-dominated by the flat-scene broad phase and most meshes are modest in size) it
-added only a small gain over the allocation-free scalar scan.
-
-Lessons:
-
-- **Pay for a lazy index with scanned work before building it.** Counting
-  scanned parts at one revision (no clock) keeps single-ray and single
-  `raycastSceneMagnetic` revision churn strictly faster than `main` while still
-  building automatically once interactive hovering pays off. Any future
-  per-mesh triangle index would likewise need to be paid for by prior triangle
-  scans before blocking a pointer move.
-- **Key instanced freshness on both revision channels and keep tie-break order explicit.**
-  Suppression moves `instancedEntityRevision` without `pickGeometryRevision`,
-  while transforms and pass visibility move `pickGeometryRevision` without
-  `instancedEntityRevision`; sorting the small per-ray hit set by scan ordinal
-  preserves equal-distance winners at negligible cost.
-
 ## Detaching the five-schema attribute registries from core WASM
 
 **Shipped: remove the last two core-WASM roots reaching `SchemaVersion::attribute_layout` / `attribute_names`.**
@@ -498,6 +460,44 @@ Replaying pending inputs met it with matching Metal readback and images,
 but adds GPU work and extends buffer lifetimes. Traced Snowdon loads settled
 later in paired runs. Upload savings alone establish no latency or peak
 memory improvement.
+
+## Raycast spatial index for instanced parts and scalar triangle scan (Refs #15259)
+
+**Shipped: flat typed-array BVH (reusing `bvh.ts`) for GPU-instanced occurrences plus allocation-free scalar Möller–Trumbore in `Raycaster`.**
+`RaycastInstancedIndex` indexes instanced entity world AABBs above the BVH
+threshold using `bvh.ts`'s outward-rounded `Float32Array` median-split tree,
+keyed on both `getPickGeometryRevision()` and `getInstancedEntityRevision()`,
+method identity, and count (plain scalar scan below threshold, without
+revisions, or when nearly all boxes are non-finite/invalid). It counts scanned
+parts at an unchanged revision (no clock) and builds the tree only once plain
+scans have paid for the build, so streaming loads, drags, and a single
+`raycastSceneMagnetic` call per revision change never trigger a throwaway build.
+Hit ordinals are sorted back into scan order before materializing pieces so
+equal-distance tie-breaking matches the linear scan. `Raycaster.raycastMesh`
+replaces per-triangle `Vec3` allocations with a stateless scalar
+Möller–Trumbore scan. Output hashes match across real IFC models and synthetic
+edge cases.
+
+**Rejected: lazy per-mesh triangle BVH inside `Raycaster` / `RaycastEngine`.**
+A per-mesh triangle BVH built on the second ray was tried and dropped: on a
+dense mesh it blocks a single pointer move for a noticeable stall during the
+build, while on real architectural/structural models (where per-ray time is
+dominated by the flat-scene broad phase and most meshes are modest in size) it
+added only a small gain over the allocation-free scalar scan.
+
+Lessons:
+
+- **Pay for a lazy index with scanned work before building it.** Counting
+  scanned parts at one revision (no clock) keeps single-ray and single
+  `raycastSceneMagnetic` revision churn strictly faster than `main` while still
+  building automatically once interactive hovering pays off. Any future
+  per-mesh triangle index would likewise need to be paid for by prior triangle
+  scans before blocking a pointer move.
+- **Key instanced freshness on both revision channels and keep tie-break order explicit.**
+  Suppression moves `instancedEntityRevision` without `pickGeometryRevision`,
+  while transforms and pass visibility move `pickGeometryRevision` without
+  `instancedEntityRevision`; sorting the small per-ray hit set by scan ordinal
+  preserves equal-distance winners at negligible cost.
 
 ## Compact GPU geometry expansion and GPU RTE deltas (delusion/07-gpu-writes)
 

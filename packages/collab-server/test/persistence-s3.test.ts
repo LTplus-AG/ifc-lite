@@ -420,6 +420,25 @@ describe('S3Persistence', () => {
     expect(replay(loaded)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
+  it('keeps what only the first snapshot holds when another server compacts without having seen it', async () => {
+    const { client: base, commands } = makeFakeS3();
+    const other = new S3Persistence({ client: base, commands, bucket: 'b' });
+    const [only] = makeFrames([1]);
+    const [logged, later] = makeFrames([2, 3]);
+    await other.compact('room', only);
+    await other.append('room', logged);
+    let requests = 0;
+    const client: S3LikeClient = {
+      async send(command) {
+        // Request 3 asks for the logged update, after the snapshot and the list.
+        if (++requests === 3) await other.compact('room', Y.mergeUpdates([logged, later]));
+        return base.send(command);
+      },
+    };
+    const loaded = await new S3Persistence({ client, commands, bucket: 'b' }).load('room');
+    expect(replay(loaded).sort()).toEqual([1, 2, 3]);
+  });
+
   it.each([1, 2])('sees an update that another server saves just before request %i of a load', async (nth) => {
     const { client: base, commands } = makeFakeS3();
     const other = new S3Persistence({ client: base, commands, bucket: 'b' });

@@ -13,7 +13,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { derivedState } from '@/lib/derived-state';
 import type { ViewerState } from '@/store';
 import { effectiveStoreyElevation, effectiveStoreyIds } from '@/lib/commands/modeling/effective-storeys';
-import { effectiveTreeEntityName } from '@/components/viewer/hierarchy/effectiveTypeEntities';
+import { effectiveTreeEntityName } from '@/components/viewer/hierarchy/effectiveTreeEntityName';
 import { resolveWorkplane } from './registry.js';
 
 export interface WorkspaceStorey {

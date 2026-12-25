@@ -321,6 +321,91 @@ describe('mesh wall host selection and door placement (#15254)', () => {
     near(cut.max[1] / 1000, 0.29, 'mm cut ends 50 mm behind wall');
   });
 
+  it('straight mesh wall rotated 45° gets hostedPlace.angledWall; 30° stays accepted', async () => {
+    const rotate = (ring: readonly P2[], deg: number): P2[] => {
+      const r = (deg * Math.PI) / 180, c = Math.cos(r), sn = Math.sin(r);
+      return ring.map(([x, y]): P2 => [x * c - y * sn, x * sn + y * c]);
+    };
+    const plain: P2[] = [[0, 0], [7, 0], [7, 0.24], [0, 0.24]];
+
+    const { step: step45 } = replaceWallBodyWithMesh(FZK, 18676, 'tri', prismSpec(rotate(plain, 45), 2.5, 'tri'));
+    await openFzk(step45);
+    // Point inside the 45°-rotated wall at x_local = 3.1 (clear of existing FZK openings on #18698).
+    move(3.1, WALL_Y + 3.1);
+    assert.equal(gesture().host?.expressId, WALL);
+    assert.deepEqual(DOOR_PLACE.validate!(gesture(), ctx()), { ok: false, reasonKey: 'hostedPlace.angledWall' });
+    assert.deepEqual(DOOR_PLACE.ghost!(gesture(), ctx()), []);
+    const refused = addHostedFillIn(useViewerStore, MODEL_ID, WALL, { kind: 'door', params: { Offset: 3.1, Width: 0.9, Height: 2 } });
+    assert.ok('error' in refused);
+    assert.deepEqual(refused.message, { labelKey: 'hostedPlace.angledWall' });
+    s().exitModelWorkspace();
+
+    const { step: step30 } = replaceWallBodyWithMesh(FZK, 18676, 'tri', prismSpec(rotate(plain, 30), 2.5, 'tri'));
+    await openFzk(step30);
+    move(3.1, WALL_Y + 1.85);
+    assert.equal(gesture().host?.expressId, WALL);
+    assert.deepEqual(DOOR_PLACE.validate!(gesture(), ctx()), { ok: true });
+    click(3.1, WALL_Y + 1.85);
+    assert.equal(doors().length, 1);
+  });
+
+  it('extruded walls: two-leaf cavity wall keeps cavity hits; L-shaped and curved walls win inside their body', async () => {
+    // 1. Two-leaf extruded cavity wall on EXT_3 (#31448): y in [-0.30, -0.20] and [-0.10, 0.00], 10 cm cavity at y = -0.15.
+    const cavityLines = [
+      `#992001= IFCCARTESIANPOINT((0.,-0.3));`,
+      `#992002= IFCCARTESIANPOINT((10.,-0.3));`,
+      `#992003= IFCCARTESIANPOINT((10.,-0.2));`,
+      `#992004= IFCCARTESIANPOINT((0.,-0.2));`,
+      `#992005= IFCPOLYLINE((#992001,#992002,#992003,#992004,#992001));`,
+      `#992006= IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,'',#992005);`,
+      `#992007= IFCEXTRUDEDAREASOLID(#992006,#31441,#31442,2.7);`,
+      `#992011= IFCCARTESIANPOINT((0.,-0.1));`,
+      `#992012= IFCCARTESIANPOINT((10.,-0.1));`,
+      `#992013= IFCCARTESIANPOINT((10.,0.));`,
+      `#992014= IFCCARTESIANPOINT((0.,0.));`,
+      `#992015= IFCPOLYLINE((#992011,#992012,#992013,#992014,#992011));`,
+      `#992016= IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,'',#992015);`,
+      `#992017= IFCEXTRUDEDAREASOLID(#992016,#31441,#31442,2.7);`,
+    ].join('\n');
+    const cavityStep = FZK.replace(
+      /^#31448=[^;]*;/m,
+      `#31448= IFCSHAPEREPRESENTATION(#118,'Body','SweptSolid',(#992007,#992017));\n${cavityLines}`,
+    );
+    await openFzk(cavityStep);
+    // [11.85, 4.25] lies in the 10 cm cavity (local y = -0.15), while INT_4's axis snaps at (12.00, 4.25).
+    assert.equal(planHost([11.85, 4.25], 0.02), EXT_3, 'cursor in cavity between two extruded leaves still picks EXT_3');
+    assert.equal(getCommandRuntime().snap?.winner?.entity?.expressId, INT_4, 'interior axis still snaps');
+    s().exitModelWorkspace();
+
+    // 2. Extruded L-shaped wall on EXT_3 (#31432): main leg y in [-0.30, 0.00], return leg at x in [0, 0.30], y in [-2, 0].
+    const lPts: P2[] = [[0, -2], [0.3, -2], [0.3, -0.3], [10, -0.3], [10, 0], [0, 0]];
+    const lStep = FZK.replace(
+      /^#31432=[^;]*;/m,
+      `#31432= IFCPOLYLINE((${[...lPts, lPts[0]].map((_, i) => `#${992101 + (i % lPts.length)}`).join(',')}));\n`
+        + lPts.map(([x, y], i) => `#${992101 + i}= IFCCARTESIANPOINT((${x.toFixed(4)},${y.toFixed(4)}));`).join('\n'),
+    );
+    await openFzk(lStep);
+    assert.equal(planHost([11.85, 4.25], 0.02), EXT_3, 'cursor inside extruded L-shaped wall wins over snapped INT_4');
+    assert.equal(getCommandRuntime().snap?.winner?.entity?.expressId, INT_4);
+    assert.equal(planHost([11.0, 4.25], 0.02), INT_4, 'cursor in empty corner of extruded L-wall yields to INT_4');
+    s().exitModelWorkspace();
+
+    // 3. Extruded curved wall on EXT_3 (#31434): slight outward bow in y, covering [11.85, 4.25].
+    const curvedPts: P2[] = [[0, -0.3], [5, -0.45], [10, -0.3], [10, 0], [5, -0.15], [0, 0]];
+    const curvedStep = FZK.replace(
+      /^#31434=[^;]*;/m,
+      [
+        `#992201= IFCCARTESIANPOINTLIST2D((${curvedPts.map(([x, y]) => `(${x.toFixed(4)},${y.toFixed(4)})`).join(',')}));`,
+        `#992202= IFCINDEXEDPOLYCURVE(#992201,(IFCARCINDEX((1,2,3)),IFCLINEINDEX((3,4)),IFCARCINDEX((4,5,6)),IFCLINEINDEX((6,1))),.F.);`,
+        `#31434= IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,'',#992202);`,
+      ].join('\n'),
+    );
+    await openFzk(curvedStep);
+    // At x_local = 4.25, curved wall spans roughly y_local in [-0.45, -0.15], so storey x = 11.70 (y_local = -0.30) is inside it.
+    assert.equal(planHost([11.75, 4.25], 0.02), EXT_3, 'cursor inside extruded curved wall wins over snapped INT_4');
+    assert.equal(getCommandRuntime().snap?.winner?.entity?.expressId, INT_4);
+  });
+
   it('repeated pointer moves on a large mesh wall do not re-read faces, and an edit invalidates the cache', async () => {
     // Build a subdivided rectangular polygonal mesh wall (200 top quads) on WALL (18698)
     // so spying on face entity IDs isolates face reads from point-list axis bounds.

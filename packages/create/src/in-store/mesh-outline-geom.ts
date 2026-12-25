@@ -12,33 +12,47 @@ import type { Vec3 } from './host-geometry-frame.js';
 import type { Point2 } from './plan-outline.js';
 import { pointInPolygon } from './polygon-2d.js';
 
-/** Spatial-hash vertex welding so hard-edged meshes (split normals) pair edges cleanly. */
+/**
+ * Zero-string-allocation spatial-hash vertex welding so hard-edged meshes (split normals)
+ * pair edges cleanly without GC churn on 100k-point walls.
+ */
 export function weldVertices(
   placed: readonly Vec3[],
   usedIndices: readonly number[],
   weldEps: number,
+  origin: readonly [number, number, number],
 ): { coords: Vec3[]; map: Map<number, number> } {
+  const m = usedIndices.length;
   const cellSize = Math.max(weldEps * 2, 1e-12);
-  const grid = new Map<string, number[]>();
+  let tableSize = 16;
+  while (tableSize < m * 2) tableSize <<= 1;
+  const mask = tableSize - 1;
+  const head = new Int32Array(tableSize).fill(-1);
+  const next = new Int32Array(m).fill(-1);
   const coords: Vec3[] = [];
   const map = new Map<number, number>();
-  for (const idx of usedIndices) {
+  const [ox, oy, oz] = origin;
+
+  for (let i = 0; i < m; i++) {
+    const idx = usedIndices[i]!;
     const p = placed[idx]!;
-    const cx = Math.floor(p[0] / cellSize);
-    const cy = Math.floor(p[1] / cellSize);
-    const cz = Math.floor(p[2] / cellSize);
+    const cx = Math.floor((p[0] - ox) / cellSize);
+    const cy = Math.floor((p[1] - oy) / cellSize);
+    const cz = Math.floor((p[2] - oz) / cellSize);
     let match = -1;
     for (let dx = -1; dx <= 1 && match < 0; dx++) {
+      const hx = Math.imul(cx + dx, 73856093);
       for (let dy = -1; dy <= 1 && match < 0; dy++) {
+        const hxy = hx ^ Math.imul(cy + dy, 19349663);
         for (let dz = -1; dz <= 1 && match < 0; dz++) {
-          const bucket = grid.get(`${cx + dx},${cy + dy},${cz + dz}`);
-          if (!bucket) continue;
-          for (const w of bucket) {
+          let w = head[(hxy ^ Math.imul(cz + dz, 83492791)) & mask]!;
+          while (w >= 0) {
             const q = coords[w]!;
             if (Math.abs(q[0] - p[0]) <= weldEps && Math.abs(q[1] - p[1]) <= weldEps && Math.abs(q[2] - p[2]) <= weldEps) {
               match = w;
               break;
             }
+            w = next[w]!;
           }
         }
       }
@@ -46,10 +60,9 @@ export function weldVertices(
     if (match < 0) {
       match = coords.length;
       coords.push(p);
-      const key = `${cx},${cy},${cz}`;
-      const bucket = grid.get(key);
-      if (bucket) bucket.push(match);
-      else grid.set(key, [match]);
+      const h = (Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663) ^ Math.imul(cz, 83492791)) & mask;
+      next[match] = head[h]!;
+      head[h] = match;
     }
     map.set(idx, match);
   }

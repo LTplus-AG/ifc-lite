@@ -14,7 +14,7 @@ import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { addHostedElementInStore } from './hosted-element.js';
 import { editHostedElementInStore } from './hosted-element-edit.js';
-import { placedBodyExtent, resolveHostAnchor } from './resolve-host.js';
+import { localBodyExtent, placedBodyExtent, resolveHostAnchor } from './resolve-host.js';
 import { SECTION_REFUSAL } from './wall-section.js';
 
 type P2 = [number, number];
@@ -487,6 +487,73 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
       extraStep: (step, itemId) => step.replace(new RegExp(`^#${itemId}=.*$`, 'm'), (line) => line.replace(/#990010/, '#999999')),
     });
     expect(resolveHostAnchor(missingFaceSess.store, WALL, missingFaceSess.view).hostOutlines).toBeUndefined();
+  });
+
+  it('straight mesh wall rotated 45° in its own frame refuses with angled reason; 30° stays accepted', async () => {
+    const rotate = (ring: readonly P2[], deg: number): P2[] => {
+      const r = (deg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+      return ring.map(([x, y]): P2 => [x * c - y * s, x * s + y * c]);
+    };
+
+    const s45 = await meshWallSession('tri', prismMesh(rotate(PLAIN, 45), 0, 3, 'tri'));
+    const anchor45 = resolveHostAnchor(s45.store, WALL, s45.view);
+    expect(anchor45.hostOutlines).toHaveLength(1);
+    expect(() => place(s45, 'door', 3)).toThrow(SECTION_REFUSAL.angled);
+    expect(s45.view.getNewEntities()).toEqual([]);
+
+    const s30 = await meshWallSession('tri', prismMesh(rotate(PLAIN, 30), 0, 3, 'tri'));
+    const anchor30 = resolveHostAnchor(s30.store, WALL, s30.view);
+    expect(anchor30.hostOutlines).toHaveLength(1);
+    const placed30 = place(s30, 'door', 3);
+    expect(placedBodyExtent(s30.store, placed30.openingId, s30.view)).not.toBeNull();
+  });
+
+  it('refused mesh with valid PnIndex keeps only its picked bounds, matching localBodyExtent', async () => {
+    for (const kind of ['tri', 'poly'] as const) {
+      const openMesh = prismMesh(L_RING, 0, 3, kind);
+      openMesh.closed = false;
+      openMesh.extraCoords = [[50, 50, 0], [-30, 40, 12]];
+      const s = await meshWallSession(kind, openMesh);
+      const anchor = resolveHostAnchor(s.store, WALL, s.view);
+      const extent = localBodyExtent(s.store, WALL, s.view)!;
+      expect(anchor.hostOutlines).toBeUndefined();
+      expect(anchor.hostBounds!.max[0]).toBeCloseTo(10, 5);
+      expect(anchor.hostBounds!.max[1]).toBeCloseTo(2, 5);
+      expect(anchor.hostBounds).toEqual(extent);
+    }
+
+    // Slanted top face with valid PnIndex over a shared CoordList also keeps picked bounds.
+    const slanted = prismMesh(PLAIN, 0, 3, 'tri', { topCenter: [5, 0.1, 3.25] });
+    slanted.extraCoords = [[60, 60, 0]];
+    const sSlanted = await meshWallSession('tri', slanted);
+    const anchorSlanted = resolveHostAnchor(sSlanted.store, WALL, sSlanted.view);
+    expect(anchorSlanted.hostOutlines).toBeUndefined();
+    expect(anchorSlanted.hostBounds!.max[0]).toBeCloseTo(10, 5);
+    expect(anchorSlanted.hostBounds!.max[1]).toBeCloseTo(0.2, 5);
+    expect(anchorSlanted.hostBounds).toEqual(localBodyExtent(sSlanted.store, WALL, sSlanted.view));
+  });
+
+  it('refuses oversized horizontal polygons (>2000 corners) and excessive shell counts (>64) without quadratic blowup', async () => {
+    // 2050-gon prism in IfcPolygonalFaceSet: refused before polygon simplicity check.
+    const count = 2050;
+    const bigRing: P2[] = Array.from({ length: count }, (_, i) => {
+      const a = (2 * Math.PI * i) / count;
+      return [5 + 4 * Math.cos(a), 0.1 + 0.08 * Math.sin(a)];
+    });
+    const bigPoly = prismMesh(bigRing, 0, 3, 'poly');
+    expect(resolveHostAnchor((await meshWallSession('poly', bigPoly)).store, WALL).hostOutlines).toBeUndefined();
+
+    // 70 disjoint batten shells in one IfcTriangulatedFaceSet: refused at MAX_SHELLS before pairwise overlap.
+    const coords: P3[] = [];
+    const faces: number[][] = [];
+    for (let i = 0; i < 70; i++) {
+      const x0 = i * 0.14, x1 = x0 + 0.1;
+      const b = prismMesh([[x0, 0], [x1, 0], [x1, 0.2], [x0, 0.2]], 0, 3, 'tri');
+      const off = coords.length;
+      coords.push(...b.coords);
+      for (const f of b.faces) faces.push(f.map((v) => v + off));
+    }
+    expect(resolveHostAnchor((await meshWallSession('tri', { coords, faces, closed: true })).store, WALL).hostOutlines).toBeUndefined();
   });
 
   it('caches the derived outline per wall and revision, and invalidates on edit', async () => {

@@ -27,6 +27,7 @@ const MAX_COORDS = 100_000;
 const MAX_FACES = 100_000;
 const MAX_CORNERS = 300_000;
 const MAX_OUTLINE_POINTS = 2000;
+const MAX_SHELLS = 64;
 /** Sine of the maximum allowed tilt for a horizontal or vertical face (~0.057 deg). */
 const SLANT_SIN = 1e-3;
 
@@ -146,14 +147,20 @@ export function readFaceSetPlan(
     placedAll[i] = placed;
   }
 
-  const refuse = (): FaceSetPlanResult => ({ points: placedAll, rings: null });
+  let fallbackPoints = placedAll;
+  const refuse = (): FaceSetPlanResult => ({ points: fallbackPoints, rings: null });
   const type = item.type.toUpperCase();
   const closedAttr = type === 'IFCTRIANGULATEDFACESET' ? item.attributes[2] : item.attributes[1];
-  if (isExplicitlyOpen(closedAttr)) return refuse();
-
   const pnAttr = type === 'IFCTRIANGULATEDFACESET' ? item.attributes[4] : item.attributes[3];
   const pnIndex = readPnIndex(type, pnAttr, placedAll.length);
   if (pnIndex === 'invalid') return refuse();
+  if (pnIndex !== null) {
+    // Once PnIndex is valid, even a refused mesh keeps only its picked points so
+    // resolveHostAnchor and localBodyExtent agree on shared coordinate lists.
+    const picked = new Set<number>(pnIndex);
+    fallbackPoints = [...picked].map((idx) => placedAll[idx]!);
+  }
+  if (isExplicitlyOpen(closedAttr)) return refuse();
 
   const rawFaces = readFaceLoops(reader, type, item.attributes, placedAll.length, pnIndex);
   if (!rawFaces || rawFaces.length === 0) return refuse();
@@ -174,12 +181,34 @@ export function readFaceSetPlan(
   const span = Math.max(spanXY, spanZ);
   if (!(spanXY > 0) || !(spanZ > 0)) return refuse();
 
+  // Cheap linear pre-check on raw faces before welding or topology work: refuse slanted faces
+  // and oversized horizontal polygons immediately without allocating weld/half-edge tables.
+  for (const f of rawFaces) {
+    let nx = 0, ny = 0, nz = 0;
+    for (let i = 0; i < f.length; i++) {
+      const a = placedAll[f[i]!]!, b = placedAll[f[(i + 1) % f.length]!]!;
+      const ax = a[0] - minX, ay = a[1] - minY, az = a[2] - minZ;
+      const bx = b[0] - minX, by = b[1] - minY, bz = b[2] - minZ;
+      nx += (ay - by) * (az + bz);
+      ny += (az - bz) * (ax + bx);
+      nz += (ax - bx) * (ay + by);
+    }
+    const nLen = Math.hypot(nx, ny, nz);
+    if (!(nLen > 1e-12 * span * span)) return refuse();
+    const nXY = Math.hypot(nx, ny), absNZ = Math.abs(nz);
+    if (nXY <= SLANT_SIN * absNZ) {
+      if (f.length > MAX_OUTLINE_POINTS) return refuse();
+    } else if (absNZ > SLANT_SIN * nXY) {
+      return refuse();
+    }
+  }
+
   const weldEps = 1e-6 * span;
   const zEps = Math.max(1e-5 * spanZ, 1e-6 * span);
   const planeEps = 1e-5 * span;
   const collinearEps = 1e-6 * spanXY;
 
-  const { coords: welded, map: weldMap } = weldVertices(placedAll, usedIndices, weldEps);
+  const { coords: welded, map: weldMap } = weldVertices(placedAll, usedIndices, weldEps, [minX, minY, minZ]);
   const nVerts = welded.length;
   if (nVerts < 4) return refuse();
 
@@ -213,8 +242,10 @@ export function readFaceSetPlan(
 
   const visitedFace = new Uint8Array(faces.length);
   const rings: Point2[][] = [];
+  let totalOutlinePoints = 0;
   for (let startFace = 0; startFace < faces.length; startFace++) {
     if (visitedFace[startFace]) continue;
+    if (rings.length >= MAX_SHELLS) return refuse();
     const comp: number[] = [startFace];
     visitedFace[startFace] = 1;
     for (let q = 0; q < comp.length; q++) {
@@ -274,6 +305,7 @@ export function readFaceSetPlan(
       const nXY = Math.hypot(nx, ny);
       const absNZ = Math.abs(nz);
       if (nXY <= SLANT_SIN * absNZ) {
+        if (f.length > MAX_OUTLINE_POINTS) return refuse();
         if (f.length >= 4) {
           const face2D = f.map((vi): Point2 => [welded[vi]![0], welded[vi]![1]]);
           if (!isSimpleRing(face2D, weldEps)) return refuse();
@@ -308,7 +340,8 @@ export function readFaceSetPlan(
     if (Math.abs(upAreaSum - ringArea) > 1e-4 * ringArea) return refuse();
 
     const simplified = simplifyCollinear(rawRing, collinearEps);
-    if (simplified.length < 3 || simplified.length > MAX_OUTLINE_POINTS) return refuse();
+    totalOutlinePoints += simplified.length;
+    if (simplified.length < 3 || totalOutlinePoints > MAX_OUTLINE_POINTS) return refuse();
     const simpArea = signedArea2D(simplified, ox, oy);
     if (Math.abs(simpArea - ringArea) > 1e-4 * ringArea) return refuse();
     if (!isSimpleRing(simplified, weldEps)) return refuse();

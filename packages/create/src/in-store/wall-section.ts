@@ -21,16 +21,17 @@ export type PlanRing = ReadonlyArray<readonly [number, number]>;
 /**
  * The wall across a stretch of its length: its extent in `y`, or why it has no
  * single one there. `uneven`: a corner, leg or step. `split`: a second part of
- * the wall in line with the stretch.
+ * the wall in line with the stretch. `angled`: the whole wall runs at an angle
+ * to its own placement frame.
  */
-export type WallSection = readonly [number, number] | 'uneven' | 'split';
+export type WallSection = readonly [number, number] | 'uneven' | 'split' | 'angled';
 
 type Interval = readonly [number, number];
 /** A part of the wall over one stretch: its faces run straight from `at[0]` to `at[1]`. */
 interface Part { readonly at: readonly [Interval, Interval] }
 interface Stretch { readonly x: Interval; readonly parts: readonly Part[] }
-/** The whole wall along its length, and how far in its two ends reach. */
-interface Profile { readonly stretches: readonly Stretch[]; readonly ends: Interval }
+/** The whole wall along its length, how far in its two ends reach, and whether all long faces run at one steep angle. */
+interface Profile { readonly stretches: readonly Stretch[]; readonly ends: Interval; readonly angled: boolean }
 
 /** Shorter stretches between two outline points are drawing noise, metres. The limits below include it, so that a size
  * exactly on a limit is judged alike in every unit. */
@@ -141,6 +142,21 @@ function endOfWall(stretches: readonly Stretch[], metre: number): number {
 const mirrored = (stretches: readonly Stretch[]): Stretch[] => stretches
   .map(({ x, parts }): Stretch => ({ x: [-x[1], -x[0]], parts: parts.map(({ at }) => ({ at: [at[1], at[0]] })) })).reverse();
 
+/** True when every proper stretch of the wall has one straight run whose faces all lie at one angle past `CORNER`. */
+function isAngledWall(stretches: readonly Stretch[], ends: Interval, metre: number): boolean {
+  const tiny = NOISE * metre;
+  const proper = stretches.filter(({ x }) => x[1] > ends[0] + tiny && x[0] < ends[1] - tiny);
+  if (proper.length === 0 || proper.some(({ parts }) => parts.length !== 1)) return false;
+  for (let i = 1; i < proper.length; i++) {
+    if (Math.max(...growth(proper[i - 1]!.parts[0]!.at[1], proper[i]!.parts[0]!.at[0])) > STEP * metre) return false;
+  }
+  const turned = proper.map((stretch) => directions(stretch, metre)).filter((d) => d !== null);
+  if (turned.length === 0) return false;
+  const angles = turned.flatMap(([a, b]) => [a, b]);
+  const lo = Math.min(...angles), hi = Math.max(...angles);
+  return hi - lo <= 0.1 && Math.abs((lo + hi) / 2) > CORNER;
+}
+
 function readProfile(rings: readonly PlanRing[], metre: number): Profile {
   const tiny = NOISE * metre;
   const edges = rings.flatMap((ring, id) => ring.map((a, i) => {
@@ -164,7 +180,8 @@ function readProfile(rings: readonly PlanRing[], metre: number): Profile {
       stretches[j] = { x, parts: [{ at: [hull(0), hull(1)] }] };
     }
   }
-  return { stretches, ends: [endOfWall(stretches, metre), -endOfWall(mirrored(stretches), metre)] };
+  const ends: Interval = [endOfWall(stretches, metre), -endOfWall(mirrored(stretches), metre)];
+  return { stretches, ends, angled: isAngledWall(stretches, ends, metre) };
 }
 
 /** A wall is read once and then asked on every pointer move. */
@@ -204,10 +221,11 @@ function runTo(stretches: readonly Stretch[], x: number, least: number, tiny: nu
 export function wallSectionAcross(rings: readonly PlanRing[], from: number, to: number, metre: number): WallSection | null {
   const points = rings.reduce((sum, ring) => sum + ring.length, 0);
   if (points === 0 || points > MAX_POINTS || !(to > from)) return null;
-  const { stretches, ends } = profileOf(rings, metre);
+  const { stretches, ends, angled } = profileOf(rings, metre);
   const tiny = NOISE * metre;
   const here = stretches.map((stretch) => clip(stretch, from, to, tiny)).filter((stretch) => stretch !== null);
   if (here.length === 0) return null;
+  if (angled) return 'angled';
   if (here.some(({ parts }) => parts.length > 1)) return 'split';
 
   // Between its ends the wall may bend a little, but not jump or turn a corner.
@@ -236,12 +254,13 @@ export function wallSectionAcross(rings: readonly PlanRing[], from: number, to: 
   return [Math.min(...sections.map(([lo]) => lo)), Math.max(...sections.map(([, hi]) => hi))];
 }
 
-export type SectionRefusal = 'uneven' | 'split' | 'shallow';
+export type SectionRefusal = 'uneven' | 'split' | 'angled' | 'shallow';
 
 /** Why an opening cannot go to a place in its wall. */
 export const SECTION_REFUSAL: Readonly<Record<SectionRefusal, string>> = {
   uneven: 'The wall has a corner, leg or step here: move the opening to a straight stretch of the wall',
   split: 'Another part of this wall lies in line with the opening: move the opening clear of it',
+  angled: 'This wall runs at an angle to its own placement frame, so an opening cannot be aligned with it',
   shallow: 'The opening does not cut through the wall there, because the wall is thicker or curved: place a new one there instead',
 };
 

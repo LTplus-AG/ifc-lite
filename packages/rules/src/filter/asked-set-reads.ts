@@ -24,6 +24,7 @@ type NameTest = (setName: string) => boolean;
 
 /** A reader keeps what it decoded, for sets that elements share. After this many elements a new one starts, so a run does not hold all sets of a large model. */
 const ELEMENTS_PER_READER = 4_096;
+const KNOWN_NAMES = 256;
 
 export interface AskedSetReads {
   /** The element's own property sets that a rule can match, or `undefined` where all of them have to be read. */
@@ -37,7 +38,7 @@ export interface AskedSetReads {
 function askedNames(rules: readonly FilterRule[], kind: 'property' | 'quantity'): NameTest {
   const asking = rules.flatMap((rule) => (rule.kind === 'property' || rule.kind === 'quantity')
     && rule.kind === kind && !readsThroughSubject(rule) ? [rule] : []);
-  return (setName) => asking.some((rule) => {
+  const matches = (setName: string): boolean => asking.some((rule) => {
     try {
       return nameMatches(rule.setName, setName, rule.setNameKind, rule.kind === 'property' ? rule.nameCaseMode : undefined);
     } catch {
@@ -45,22 +46,33 @@ function askedNames(rules: readonly FilterRule[], kind: 'property' | 'quantity')
       return true;
     }
   });
+  // A model repeats a few set names over all its elements.
+  const known = new Map<string, boolean>();
+  return (setName) => {
+    let asked = known.get(setName);
+    if (asked === undefined) {
+      if (known.size >= KNOWN_NAMES) known.clear();
+      known.set(setName, (asked = matches(setName)));
+    }
+    return asked;
+  };
 }
 
 /** One kind of set of `store`, by name. Starts again when the store got another file or index. */
 function namedReads<K extends keyof NamedSetReader>(
-  store: IfcDataStore, kind: K, mapOf: () => unknown,
+  store: IfcDataStore, kind: K, mapOf: () => Map<number, number[]> | undefined,
 ): () => NamedSetReader[K] {
   let read: NamedSetReader[K];
-  let from: readonly unknown[] | undefined;
+  let source: unknown, index: unknown, map: unknown;
   let left = 0;
   return () => {
-    if (!store.source?.length) return undefined;
+    const sets = mapOf();
+    if (!store.source?.length || !sets) return undefined;
     // @raw-entity-enumeration-ok compares the identity of the index, reads no entity
-    const now = [store.source, store.entityIndex?.byId, mapOf()];
-    if (left <= 0 || now.some((part, i) => part !== from?.[i])) {
+    const byId = store.entityIndex.byId;
+    if (left <= 0 || source !== store.source || index !== byId || map !== sets) {
       read = createNamedSetReader(store, { fromSource: true })?.[kind];
-      from = now;
+      source = store.source; index = byId; map = sets;
       left = ELEMENTS_PER_READER;
     }
     left--;

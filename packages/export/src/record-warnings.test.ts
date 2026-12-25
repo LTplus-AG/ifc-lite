@@ -131,6 +131,163 @@ describe('records behind the warnings of a STEP export (#14968)', () => {
     }
   });
 
+  it('names every owner when one omitted IfcQuantityNumber is shared across sets directly or via a complex quantity', async () => {
+    const sharedSource = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('a.ifc','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4X3_ADD2'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#10=IFCDOOR('0000000000000000000010',$,'DoorA',$,$,$,$,$,$,$,$,$,$);
+#11=IFCDOOR('0000000000000000000011',$,'DoorB',$,$,$,$,$,$,$,$,$,$);
+#70=IFCQUANTITYNUMBER('SharedDirect',$,$,1.5,$);
+#71=IFCQUANTITYNUMBER('SharedNested',$,$,2.5,$);
+#72=IFCPHYSICALCOMPLEXQUANTITY('ComplexA',$,(#71),'Part',$,$);
+#73=IFCPHYSICALCOMPLEXQUANTITY('ComplexB',$,(#71),'Part',$,$);
+#74=IFCELEMENTQUANTITY('0000000000000000000074',$,'Qto_DoorA',$,$,(#70,#72));
+#75=IFCELEMENTQUANTITY('0000000000000000000075',$,'Qto_DoorB',$,$,(#70,#73));
+#76=IFCRELDEFINESBYPROPERTIES('0000000000000000000076',$,$,$,(#10),#74);
+#77=IFCRELDEFINESBYPROPERTIES('0000000000000000000077',$,$,$,(#11),#75);
+ENDSEC;
+END-ISO-10303-21;`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(sharedSource));
+    const entries = new StepExporter(store).export({ schema: 'IFC4' }).stats.recordWarnings ?? [];
+    const ownersOf = (needle: string) => entries.filter(({ message }) => message.includes(needle)).map(({ recordId }) => recordId);
+    expect(ownersOf("'SharedDirect'")).toEqual([10, 11]);
+    expect(ownersOf("'SharedNested'")).toEqual([10, 11]);
+  });
+
+  it('keeps reachable owners iteratively through a deep complex-quantity chain and a complex cycle', async () => {
+    const depth = 5000;
+    const base = 100;
+    const chainLines: string[] = [
+      `#${base}=IFCQUANTITYNUMBER('DeepLeaf',$,$,3.5,$);`,
+    ];
+    for (let i = 1; i <= depth; i++) {
+      chainLines.push(`#${base + i}=IFCPHYSICALCOMPLEXQUANTITY('Layer${i}',$,(#${base + i - 1}),'Part',$,$);`);
+    }
+    const topChain = base + depth;
+    const cycA = topChain + 1;
+    const cycB = topChain + 2;
+    const cycLeaf = topChain + 3;
+    const qsetDeep = topChain + 4;
+    const qsetCycle = topChain + 5;
+    const relDeep = topChain + 6;
+    const relCycle = topChain + 7;
+    const deepAndCycleSource = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('a.ifc','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4X3_ADD2'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#10=IFCDOOR('0000000000000000000010',$,'DoorDeep',$,$,$,$,$,$,$,$,$,$);
+#11=IFCDOOR('0000000000000000000011',$,'DoorCycle',$,$,$,$,$,$,$,$,$,$);
+${chainLines.join('\n')}
+#${cycLeaf}=IFCQUANTITYNUMBER('CycleLeaf',$,$,4.5,$);
+#${cycA}=IFCPHYSICALCOMPLEXQUANTITY('CycA',$,(#${cycB}),'Part',$,$);
+#${cycB}=IFCPHYSICALCOMPLEXQUANTITY('CycB',$,(#${cycA},#${cycLeaf}),'Part',$,$);
+#${qsetDeep}=IFCELEMENTQUANTITY('0000000000000000000074',$,'Qto_Deep',$,$,(#${topChain}));
+#${qsetCycle}=IFCELEMENTQUANTITY('0000000000000000000075',$,'Qto_Cycle',$,$,(#${cycA}));
+#${relDeep}=IFCRELDEFINESBYPROPERTIES('0000000000000000000076',$,$,$,(#10),#${qsetDeep});
+#${relCycle}=IFCRELDEFINESBYPROPERTIES('0000000000000000000077',$,$,$,(#11),#${qsetCycle});
+ENDSEC;
+END-ISO-10303-21;`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(deepAndCycleSource));
+    const entries = new StepExporter(store).export({ schema: 'IFC4' }).stats.recordWarnings ?? [];
+    const ownersOf = (needle: string) => entries.filter(({ message }) => message.includes(needle)).map(({ recordId }) => recordId);
+    expect(ownersOf("'DeepLeaf'")).toEqual([10]);
+    expect(ownersOf(`#${base + 1} (IFCPHYSICALCOMPLEXQUANTITY)`)).toEqual([10]);
+    expect(ownersOf(`#${topChain} (IFCPHYSICALCOMPLEXQUANTITY)`)).toEqual([10]);
+    expect(ownersOf("'CycleLeaf'")).toEqual([11]);
+  });
+
+  it('deduplicates and preserves owner order when many sets for one owner share a deep suffix with a second owner', async () => {
+    const suffixDepth = 1000;
+    const fanout = 500;
+    const base = 100;
+    const lines: string[] = [
+      `#${base}=IFCQUANTITYNUMBER('SharedSuffixLeaf',$,$,6.5,$);`,
+    ];
+    for (let i = 1; i <= suffixDepth; i++) {
+      lines.push(`#${base + i}=IFCPHYSICALCOMPLEXQUANTITY('Suffix${i}',$,(#${base + i - 1}),'Part',$,$);`);
+    }
+    const suffixTop = base + suffixDepth;
+    let nextId = suffixTop + 1;
+    for (let i = 0; i < fanout; i++) {
+      const qsetId = nextId++;
+      const guid = String(qsetId).padStart(22, '0');
+      lines.push(`#${qsetId}=IFCELEMENTQUANTITY('${guid}',$,'Qto_Many_${i}',$,$,(#${suffixTop}));`);
+      lines.push(`#${nextId++}=IFCRELDEFINESBYPROPERTIES('${String(nextId).padStart(22, '0')}',$,$,$,(#10),#${qsetId});`);
+    }
+    const doorBSet = nextId++;
+    lines.push(`#${doorBSet}=IFCELEMENTQUANTITY('${String(doorBSet).padStart(22, '0')}',$,'Qto_Second',$,$,(#${suffixTop}));`);
+    lines.push(`#${nextId++}=IFCRELDEFINESBYPROPERTIES('${String(nextId).padStart(22, '0')}',$,$,$,(#11),#${doorBSet});`);
+    const sharedSuffixSource = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('a.ifc','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4X3_ADD2'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#10=IFCDOOR('0000000000000000000010',$,'DoorA',$,$,$,$,$,$,$,$,$,$);
+#11=IFCDOOR('0000000000000000000011',$,'DoorB',$,$,$,$,$,$,$,$,$,$);
+${lines.join('\n')}
+ENDSEC;
+END-ISO-10303-21;`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(sharedSuffixSource));
+    const entries = new StepExporter(store).export({ schema: 'IFC4' }).stats.recordWarnings ?? [];
+    const ownersOf = (needle: string) => entries.filter(({ message }) => message.includes(needle)).map(({ recordId }) => recordId);
+    expect(ownersOf("'SharedSuffixLeaf'")).toEqual([10, 11]);
+    expect(ownersOf(`#${base + 1} (IFCPHYSICALCOMPLEXQUANTITY)`)).toEqual([10, 11]);
+    expect(ownersOf(`#${suffixTop} (IFCPHYSICALCOMPLEXQUANTITY)`)).toEqual([10, 11]);
+    // First-holder wording still names the first containing set for DoorA.
+    const leafMessage = entries.find(({ message }) => message.includes("'SharedSuffixLeaf'"))?.message ?? '';
+    expect(leafMessage).toContain("'Qto_Many_0' of #10");
+  });
+
+  it('preserves per-warning first-reach owner order when an earlier set for another quantity belongs to the second owner', async () => {
+    const orderSource = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('a.ifc','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4X3_ADD2'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#10=IFCDOOR('0000000000000000000010',$,'Door10',$,$,$,$,$,$,$,$,$,$);
+#11=IFCDOOR('0000000000000000000011',$,'Door11',$,$,$,$,$,$,$,$,$,$);
+#20=IFCQUANTITYNUMBER('UnrelatedQ0',$,$,1.5,$);
+#21=IFCQUANTITYNUMBER('SharedQ1',$,$,2.5,$);
+#30=IFCELEMENTQUANTITY('0000000000000000000030',$,'Qto_S0',$,$,(#20));
+#31=IFCELEMENTQUANTITY('0000000000000000000031',$,'Qto_S1',$,$,(#21));
+#32=IFCELEMENTQUANTITY('0000000000000000000032',$,'Qto_S2',$,$,(#21));
+#40=IFCRELDEFINESBYPROPERTIES('0000000000000000000040',$,$,$,(#11),#30);
+#41=IFCRELDEFINESBYPROPERTIES('0000000000000000000041',$,$,$,(#10),#31);
+#42=IFCRELDEFINESBYPROPERTIES('0000000000000000000042',$,$,$,(#11),#32);
+ENDSEC;
+END-ISO-10303-21;`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(orderSource));
+    const entries = new StepExporter(store).export({ schema: 'IFC4' }).stats.recordWarnings ?? [];
+    const ownersOf = (needle: string) => entries.filter(({ message }) => message.includes(needle)).map(({ recordId }) => recordId);
+    expect(ownersOf("'UnrelatedQ0'")).toEqual([11]);
+    expect(ownersOf("'SharedQ1'")).toEqual([10, 11]);
+    const q1Message = entries.find(({ message }) => message.includes("'SharedQ1'"))?.message ?? '';
+    expect(q1Message).toContain("'Qto_S1' of #10");
+  });
+
   it('names every element of a unit that was not written, also those the line only counts', async () => {
     const created: number[] = [];
     const warnings = await warningsOf((view, editor) => {

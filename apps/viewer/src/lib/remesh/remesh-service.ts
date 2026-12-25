@@ -267,7 +267,7 @@ async function remeshHeld(
   const view = liveState.mutationViews.get(modelId) ?? null;
   const fallbackIds = cause === 'gpu-fallback' ? new Set(expressIds) : undefined;
   const targets = exact
-    ? new Set(expressIds)
+    ? new Set([...expressIds].filter((id) => !view?.isDeleted(id)))
     : expandAffectedSet(store, view, fallbackIds ?? expressIds, cause === 'gpu-fallback' ? 'shape' : turned ? 'hostsChanged' : cause);
   if (fallbackIds) {
     // There was no edit. Only replace the products diverted from CPU meshing at load time.

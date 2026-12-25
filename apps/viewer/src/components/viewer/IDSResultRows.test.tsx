@@ -164,11 +164,12 @@ describe('keyboard focus in the failing elements', () => {
     assert.equal(document.activeElement, toggle);
   });
 
-  it('lets its row go when the row is removed, also when the element fails again later', () => {
+  it('lets its row go when the row is removed, also when the element fails again later', async () => {
     const { ui, focusRow, change } = openChanging(failures(5_000));
     focusRow('Wall 3');
     const all = failures(5_000);
-    change({ ...all, failingEntities: all.failingEntities.filter((_, i) => i !== 2) });
+    // The browser reports the removal before the next event, so let it do so here too.
+    await act(async () => { change({ ...all, failingEntities: all.failingEntities.filter((_, i) => i !== 2) }); });
     change(failures(5_000));
     scrollBox(ui, 100_000);
     assert.ok(firstRow(ui) > 1_000, `the first mounted row is Wall ${firstRow(ui)}`);

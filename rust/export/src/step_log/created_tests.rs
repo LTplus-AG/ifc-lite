@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use super::super::attrs::schema_names;
 use super::super::lines::split_args;
-use crate::generated::step_log_tables::{NONE, SLOT_ROWS};
+use crate::generated::step_log_tables::{NONE, SELECT_LEAVES, SELECT_SLOTS, SLOT_ROWS};
 use crate::{export_merged_models_with_logs, export_step_with_log, MergedModel, MergedOptions, MutationLog, StepOptions};
 
 const SCHEMAS: [&str; 3] = ["IFC2X3", "IFC4", "IFC4X3"];
@@ -18,7 +18,7 @@ struct Case {
     class: String,
     attributes: Vec<Value>,
     name: &'static str,
-    value: &'static str,
+    value: String,
 }
 
 /// The created records as `schema` writes them, by id, and the warnings, alone or in a merge.
@@ -53,6 +53,28 @@ fn export(schema: &str, cases: &[Case], merge: bool) -> (Vec<Option<String>>, Ve
     (numbered().map(|(id, _)| args(id)).collect(), warnings)
 }
 
+/// An unambiguous value for `(upper, index)` in `schema`: a bare `"7"` for
+/// ordinary slots and single-measure SELECTs, or a qualified member token when
+/// the slot is an ambiguous SELECT of measures (#14985).
+fn test_value(upper: &str, index: usize, schema: usize) -> String {
+    let bit = 1u8 << schema;
+    if let Some(select) = SELECT_SLOTS
+        .iter()
+        .find(|r| r.0 == upper && usize::from(r.1) == index && (r.3 & bit) != 0)
+        .map(|r| r.2)
+    {
+        let reals: Vec<&str> = SELECT_LEAVES
+            .iter()
+            .filter(|r| r.0 == select && (r.3 & bit) != 0 && r.2 == "REAL")
+            .map(|r| r.1)
+            .collect();
+        if reals.len() > 1 {
+            return format!("{}(7.)", reals[0].to_ascii_uppercase());
+        }
+    }
+    "7".to_string()
+}
+
 /// Every attribute of every class whose attributes are not in the same order in all schemas that have it.
 fn reordered(schema: usize) -> Vec<Case> {
     let declared = |lists: &[u16; 7], schema: usize| lists[4 + schema] != NONE;
@@ -61,8 +83,11 @@ fn reordered(schema: usize) -> Vec<Case> {
         let names = |schema: usize| schema_names(upper, SCHEMAS[schema]);
         let differs = (0..3).any(|other| declared(lists, schema) && declared(lists, other) && names(other) != names(schema));
         if differs {
-            cases.extend(names(schema).iter().map(|name| Case {
-                class: (*upper).to_string(), attributes: vec![Value::Null; names(schema).len()], name, value: "7",
+            cases.extend(names(schema).iter().enumerate().map(|(index, name)| Case {
+                class: (*upper).to_string(),
+                attributes: vec![Value::Null; names(schema).len()],
+                name,
+                value: test_value(upper, index, schema),
             }));
         }
     }
@@ -97,7 +122,7 @@ fn a_name_the_class_does_not_have_is_named_15028() {
         ("IFC4X3", "IfcWall", vec![Value::Null; 9], "$,$,$,$,$,$,$,$,$"),
     ] {
         for merge in [false, true] {
-            let cases = [Case { class: class.into(), attributes: attributes.clone(), name: "LongDescription", value: "text" }];
+            let cases = [Case { class: class.into(), attributes: attributes.clone(), name: "LongDescription", value: "text".into() }];
             let (lines, warnings) = export(schema, &cases, merge);
             assert_eq!(lines, [Some(written.to_string())], "{schema}, merge: {merge}");
             let model = if merge { "Model \"a\": " } else { "" };

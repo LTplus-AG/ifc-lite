@@ -299,12 +299,13 @@ function applyAttributeMutations(
     // The source path shares every `$`-slot hole with the overlay-created
     // path, because a source record has plenty of `$` slots of its own. Both
     // go through the one helper below.
+    let reason: string | undefined;
     const serialized = noteSlot(rounded, index, (note) =>
-      serializeNamedAttribute(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema));
+      serializeNamedAttribute(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema, (r) => { reason = r; }));
     if (serialized === null) {
       // Slot untouched AND reported. Not counted as a change: claiming a
       // modification we did not make is the failure this avoids.
-      onRejected?.(attrName, notANumber(value, realSlots.has(index)));
+      onRejected?.(attrName, reason ?? notANumber(value, realSlots.has(index)));
       continue;
     }
     args[index] = serialized;

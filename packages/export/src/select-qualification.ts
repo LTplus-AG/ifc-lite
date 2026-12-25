@@ -27,7 +27,7 @@
  * not auto-qualified.
  */
 
-import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
+import { IFC_ENTITY_NAMES, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import { ifc4Registry } from './ifc4-registry.js';
 import type { IfcAttributeValue, SchemaRegistry } from '@ifc-lite/parser';
 import { resolveExpressBase, serializeTypedMarker, type SlotForm } from './step-serialization.js';
@@ -188,4 +188,147 @@ export function serializeQualifiedSelectSlot(
   const member = qualifyingMember(selectName, value, registry);
   if (member === null) return null;
   return serializeTypedMarker(member, value, form);
+}
+
+const NUMERIC_BASES = new Set(['REAL', 'NUMBER', 'INTEGER']);
+const BOOLEAN_TRUE = new Set(['.T.', 'TRUE']);
+const BOOLEAN_FALSE = new Set(['.F.', 'FALSE']);
+const LOGICAL_UNKNOWN = new Set(['.U.', 'UNKNOWN']);
+
+export type NamedSelectResult =
+  | { kind: 'not-numeric-select' }
+  | { kind: 'written'; token: string }
+  | { kind: 'rejected'; reason: string };
+
+/** Reason when a bare number cannot pick among several measure members of a SELECT (#14985). */
+export function needsSelectMemberType(value: string, selectName: string): string {
+  return `${JSON.stringify(value)} needs a member type for ${selectName}`;
+}
+
+/** Reason when a value does not name or fit any member of a SELECT (#14985). */
+export function invalidSelectMember(value: string, selectName: string): string {
+  return `${JSON.stringify(value)} is not a valid member of ${selectName}`;
+}
+
+/** Whether `selectName` in `registry` admits at least one entity reference member. */
+function selectHasEntityMember(selectName: string, registry: SchemaRegistry): boolean {
+  return getSelectMembers(selectName, registry).some((member) =>
+    Object.prototype.hasOwnProperty.call(registry.entities, member));
+}
+
+function parseExplicitSelectToken(
+  selectName: string,
+  value: string,
+  trimmed: string,
+  leaves: ReadonlyMap<string, string>,
+  form?: SlotForm,
+): Exclude<NamedSelectResult, { kind: 'not-numeric-select' }> | null {
+  const match = /^([A-Za-z_][A-Za-z0-9_]*)\(([\s\S]*)\)$/.exec(trimmed);
+  if (!match) return null;
+  const [, rawType, rawInner] = match;
+  const upperType = rawType.toUpperCase();
+  let matched: [string, string] | undefined;
+  for (const entry of leaves) {
+    if (entry[0].toUpperCase() === upperType) {
+      matched = entry;
+      break;
+    }
+  }
+  if (!matched) {
+    return /^IFC[A-Z0-9_]+$/.test(upperType)
+      ? { kind: 'rejected', reason: invalidSelectMember(value, selectName) }
+      : null;
+  }
+  const [member, base] = matched;
+  const inner = rawInner.trim();
+  if (base === 'REAL' || base === 'NUMBER' || base === 'INTEGER') {
+    if (!isCompleteStepNumericLiteral(inner)) return { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+    const numberValue = Number(inner);
+    if (!Number.isFinite(numberValue)) return { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+    return { kind: 'written', token: serializeTypedMarker(member, base === 'REAL' ? numberValue : inner, form) };
+  }
+  if (base === 'BOOLEAN' || base === 'LOGICAL') {
+    const up = inner.toUpperCase();
+    if (BOOLEAN_TRUE.has(up)) return { kind: 'written', token: `${upperType}(.T.)` };
+    if (BOOLEAN_FALSE.has(up)) return { kind: 'written', token: `${upperType}(.F.)` };
+    if (base === 'LOGICAL' && LOGICAL_UNKNOWN.has(up)) return { kind: 'written', token: `${upperType}(.U.)` };
+    return { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+  }
+  if (base === 'STRING') {
+    return /^'(?:[^'\r\n]|'')*'$/.test(inner)
+      ? { kind: 'written', token: `${upperType}(${inner})` }
+      : { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+  }
+  if (base === 'BINARY') {
+    return /^"[0-3][0-9A-F]*"$/i.test(inner)
+      ? { kind: 'written', token: `${upperType}(${inner.toUpperCase()})` }
+      : { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+  }
+  return { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+}
+
+/**
+ * Serialize a named string edit into a scalar SELECT slot that admits measure /
+ * numeric defined types (#14985). Emits a type-qualified STEP token when the
+ * member is unambiguous or explicitly supplied (`IFCPARAMETERVALUE(1.5)`), an
+ * entity reference when the SELECT admits entities, or refuses with a reason so
+ * the caller keeps the old value and warns.
+ */
+export function serializeNamedSelectSlot(
+  entityType: string,
+  index: number,
+  value: string,
+  form?: SlotForm,
+): NamedSelectResult {
+  const registry = form?.registry ?? ifc4Registry();
+  const selectName = getSelectSlots(entityType, registry).get(index);
+  if (selectName === undefined) return { kind: 'not-numeric-select' };
+  const leaves = getSelectDefinedLeaves(selectName, registry);
+  let hasNumeric = false;
+  let hasBoolOrLogical = false;
+  for (const base of leaves.values()) {
+    if (NUMERIC_BASES.has(base)) hasNumeric = true;
+    if (base === 'BOOLEAN' || base === 'LOGICAL') hasBoolOrLogical = true;
+  }
+  if (!hasNumeric) return { kind: 'not-numeric-select' };
+
+  const trimmed = value.trim();
+  if (trimmed === '' || trimmed === '$') return { kind: 'written', token: '$' };
+  if (trimmed === '*') return { kind: 'written', token: '*' };
+  if (/^#\d+$/.test(trimmed)) {
+    return selectHasEntityMember(selectName, registry)
+      ? { kind: 'written', token: trimmed.replace(/^#0+(?=\d)/, '#') }
+      : { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+  }
+  const explicit = parseExplicitSelectToken(selectName, value, trimmed, leaves, form);
+  if (explicit !== null) return explicit;
+
+  if (isCompleteStepNumericLiteral(trimmed)) {
+    const numberValue = Number(trimmed);
+    if (!Number.isFinite(numberValue)) return { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+    const member = qualifyingMember(selectName, numberValue, registry);
+    if (member === null) return { kind: 'rejected', reason: needsSelectMemberType(value, selectName) };
+    return { kind: 'written', token: serializeTypedMarker(member, numberValue, form) };
+  }
+
+  const upper = trimmed.toUpperCase();
+  if (hasBoolOrLogical || upper === '.T.' || upper === '.F.' || upper === '.U.') {
+    if (BOOLEAN_TRUE.has(upper) || BOOLEAN_FALSE.has(upper)) {
+      const boolValue = BOOLEAN_TRUE.has(upper);
+      const member = qualifyingMember(selectName, boolValue, registry);
+      if (member !== null) return { kind: 'written', token: serializeTypedMarker(member, boolValue, form) };
+      return { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+    }
+    if (LOGICAL_UNKNOWN.has(upper)) {
+      const logicals = [...leaves].filter(([, base]) => base === 'LOGICAL').map(([type]) => type);
+      if (logicals.length === 1) return { kind: 'written', token: `${logicals[0].toUpperCase()}(.U.)` };
+      return { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+    }
+  }
+
+  if (isQualifiableScalar(value)) {
+    const member = qualifyingMember(selectName, value, registry);
+    if (member !== null) return { kind: 'written', token: serializeTypedMarker(member, value, form) };
+  }
+  return { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
 }

@@ -71,6 +71,8 @@ export {
   resolveOwningIfcProjectId,
   type LengthUnitSource,
 } from './unit-extractor.js';
+export { declareProjectUnits, declaredProjectUnits } from './project-unit-set.js';
+export { measureUnitTypes } from './project-units-symbols.js';
 export {
   extractProjectUnits,
   measureUnit,

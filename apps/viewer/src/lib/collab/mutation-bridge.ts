@@ -30,7 +30,7 @@ import { entityForPath, pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
 import { attributeNamesForStore } from './schema-attribute-names';
 import { decodeRoomAttributeValue, encodeRoomAttributeEdit } from './entity-reference-wire';
-import { guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
+import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
 
 /** The slice of the collab runtime this bridge needs (injected, never eager-imported). */
 export interface CollabDocApi {
@@ -83,15 +83,16 @@ export function mirrorProperty(
   value: unknown,
   valueType: PropertyValueType,
   dataType?: string,
-): void {
+): boolean {
   const path = pathForEntity(store, entityId);
-  if (!path || !api.hasEntity(session.doc, path)) return;
+  if (!path || !api.hasEntity(session.doc, path)) return false;
   const scalar = toScalar(value);
   const type = dataType === undefined ? api.PROPERTY_TYPE_NAMES[valueType] ?? 'IfcLabel'
     : validatePropertyDataType(scalar, dataType).dataType;
   session.transact(() => {
     api.setPropertyValue(session.doc, path, pset, prop, { type, value: scalar, source: 'manual' });
   });
+  return true;
 }
 
 export function mirrorPropertyDelete(
@@ -101,12 +102,13 @@ export function mirrorPropertyDelete(
   entityId: number,
   pset: string,
   prop: string,
-): void {
+): boolean {
   const path = pathForEntity(store, entityId);
-  if (!path || !api.hasEntity(session.doc, path)) return;
+  if (!path || !api.hasEntity(session.doc, path)) return false;
   session.transact(() => {
     api.deletePropertyValue(session.doc, path, pset, prop);
   });
+  return true;
 }
 
 export function mirrorAttribute(
@@ -116,12 +118,13 @@ export function mirrorAttribute(
   entityId: number,
   attrName: string,
   value: unknown,
-): void {
+): boolean {
   const path = pathForEntity(store, entityId);
-  if (!path || !api.hasEntity(session.doc, path)) return;
+  if (!path || !api.hasEntity(session.doc, path)) return false;
   session.transact(() => {
     api.setAttribute(session.doc, path, attrName, encodeRoomAttributeEdit(store, entityId, attrName, value));
   });
+  return true;
 }
 
 /**
@@ -136,12 +139,13 @@ export function mirrorPlacement(
   store: IfcDataStore,
   entityId: number,
   placement: LocalPlacement,
-): void {
+): boolean {
   const path = pathForEntity(store, entityId);
-  if (!path || !api.hasEntity(session.doc, path)) return;
+  if (!path || !api.hasEntity(session.doc, path)) return false;
   session.transact(() => {
     api.setEntityPlacement(session.doc, path, placement);
   });
+  return true;
 }
 
 /** Mirror an entity deletion (tombstone) to the CRDT. */
@@ -150,12 +154,13 @@ export function mirrorEntityDelete(
   session: CollabSession,
   store: IfcDataStore,
   entityId: number,
-): void {
+): boolean {
   const path = pathForEntity(store, entityId);
-  if (!path || !api.hasEntity(session.doc, path)) return;
+  if (!path || !api.hasEntity(session.doc, path)) return false;
   session.transact(() => {
     api.deleteEntity(session.doc, path);
   });
+  return true;
 }
 
 // ── inbound: remote CRDT change → local model ────────────────────────────────
@@ -239,8 +244,9 @@ export interface RemoteApplyHandlers extends TombstoneGuardHandlers {
   onPlacement?(modelId: string, entityId: number, placement: LocalPlacement): void;
   /** A peer tombstoned an entity — hide/remove its rendered mesh locally. */
   onEntityDelete?(modelId: string, entityId: number): void;
+  /** Returns what writes the attributes, run once every new entity is there: they refer to each other in any order. */
   onEntityCreate?(target: RoomEntityTarget, entityPath: string, ifcClass: string,
-    attributes: Readonly<Record<string, unknown>>, sourceExpressId?: number): void;
+    attributes: Readonly<Record<string, unknown>>, sourceExpressId?: number): (() => void) | null;
   /** The whole Pset vanished. Property names are unavailable by design: Yjs
    *  detaches the map before the event is observed, so `forEach` yields 0
    *  entries. The consumer drops the entire set for (entityId, pset). */
@@ -296,19 +302,24 @@ export function attachRemoteApply(
       // We only act on deletes here; additions are picked up by the recipient's
       // full reconstruct. `entityForPath` resolves the removed path's expressId.
       if (path.length === 0) {
+        const fill: Array<[string, () => void]> = [];
         for (const [entityPath, change] of ev.changes.keys) {
           const hit = resolve(entityPath);
           if (!hit) continue;
           if (change.action === 'add' && handlers.onEntityCreate) {
-            const definition = remoteEntityDefinition(entities.get(entityPath));
-            if (definition) handlers.onEntityCreate(hit, entityPath, definition.ifcClass,
-              definition.attributes, definition.sourceExpressId);
+            attemptNewElement(handlers, entityPath, () => {
+              const definition = remoteEntityDefinition(entities.get(entityPath));
+              const write = definition && handlers.onEntityCreate?.(hit, entityPath, definition.ifcClass,
+                definition.attributes, definition.sourceExpressId);
+              if (write) fill.push([entityPath, write]);
+            });
             continue;
           }
           if (change.action !== 'delete' || !handlers.onEntityDelete) continue;
           const id = entityForPath(hit.store, entityPath);
           if (id !== null) handlers.onEntityDelete(hit.modelId, id);
         }
+        for (const [entityPath, write] of fill) attemptNewElement(handlers, entityPath, write);
         continue;
       }
       const entityPath = typeof path[0] === 'string' ? path[0] : undefined;
@@ -372,14 +383,7 @@ export function attachRemoteApply(
           added?.forEach?.((v, prop) => {
             const pv = v as { type?: string; value?: ScalarValue } | undefined;
             if (!pv) return;
-            applyProperty(
-              modelId,
-              entityId,
-              psetName,
-              prop,
-              pv.value ?? null,
-              pv.type ?? 'IfcLabel',
-            );
+            applyProperty(modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel');
           });
         }
       }

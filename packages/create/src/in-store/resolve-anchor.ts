@@ -16,7 +16,7 @@ import { createSchemaEntityNameSnapshot, EntityExtractor, getSchemaRegistryForVe
 import { iterateEffectiveEntities, type EffectiveEntityOverlay } from '@ifc-lite/data';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import type { SpatialAnchor, SpatialAnchorSchema } from './anchor.js';
-import { projectMeasureScales } from './project-measure-scales.js';
+import { knownDeclaredUnits, projectMeasureScales } from './project-measure-scales.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
 
 export function resolveSpatialAnchor(
@@ -24,6 +24,8 @@ export function resolveSpatialAnchor(
   storeyExpressId: number,
   view?: MutablePropertyView | null,
 ): SpatialAnchor {
+  // Every element is written in metres turned into the file's unit, so refuse a shared model whose units nobody knows.
+  knownDeclaredUnits(store);
   const reader = new AnchorEntityReader(store, view);
   // OwnerHistory is OPTIONAL from IFC4 onward — minimal files (including
   // ifc-lite's own exports) legitimately omit it. Builders emit `$` then.

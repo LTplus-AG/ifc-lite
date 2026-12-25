@@ -4,7 +4,7 @@
 
 // Display units mirror rust/core/src/project_units/. Both use unit_symbol_vectors.json.
 import type { EntityRef } from './types.js';
-import { cleanEnum, isOtherUnit } from './unit-record-type.js';
+import { cleanEnum, isOtherUnit, statedUnitType } from './unit-record-type.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getReference } from './attribute-helpers.js';
 import type { IfcSourceBytes } from './source-bytes.js';
@@ -15,22 +15,14 @@ import {
   siUnitSymbolAndScale,
   type MeasureUnit,
 } from './project-units-symbols.js';
+import { ProjectUnits, declaredProjectUnits, type ResolvedUnit } from './project-unit-set.js';
 import { CONVERSION_BASED_UNIT_FACTORS } from './unit-extractor.js';
 import { chargeRead, composeWithinLimit, enterDerived, enterUnit, leaveDerived, newUnitWalk, once, type UnitPlace, type UnitWalk } from './project-unit-walk.js';
 
 export type { MeasureUnit };
 export { measureUnit };
 
-/** A resolved display unit: the symbol to render plus the factor that converts a
- *  value in this unit to its canonical SI base (`mm` → `1e-3`, `m³/h` → `1/3600`,
- *  `°` → `0.01745…`). `1.0` for SI-base and monetary units. */
-export interface ResolvedUnit {
-  symbol: string;
-  siScale: number;
-  /** Additive SI offset, present only for an `IfcConversionBasedUnitWithOffset`
-   *  (°F over kelvin): `si = value * siScale + siOffset`. */
-  siOffset?: number;
-}
+export { ProjectUnits, type ResolvedUnit };
 
 /** Native current point provider; omitted readers retain parsed-source semantics. */
 export type UnitEntityReader = (expressId: number) => { type: string; attributes: readonly unknown[] } | null;
@@ -49,48 +41,6 @@ interface EntityIndexLike extends EntityByIdIndexLike {
 // ============================================================================
 // Unit-assignment resolution (mirror project_units/mod.rs)
 // ============================================================================
-
-/** The file's declared units, keyed by unit-type token. */
-export class ProjectUnits {
-  /** `null` for a declared unit whose scale could not be resolved (#4690): it
-   *  shows no unit rather than the SI default, which would mislabel it. */
-  private readonly byType: Map<string, ResolvedUnit | null>;
-  private readonly monetaryUnit: ResolvedUnit | null;
-
-  constructor(byType: Map<string, ResolvedUnit | null>, monetary: ResolvedUnit | null) {
-    this.byType = byType;
-    this.monetaryUnit = monetary;
-  }
-
-  static empty(): ProjectUnits {
-    return new ProjectUnits(new Map(), null);
-  }
-
-  /** The display unit for a property/quantity with IFC measure type
-   *  `measureType`. Prefers the file's declared unit and falls back to the
-   *  IFC-canonical SI default. `null` for dimensionless / non-measure types. */
-  unitForMeasure(measureType: string): ResolvedUnit | null {
-    const m = measureUnit(measureType);
-    if (!m) return null;
-    if (m.kind === 'dimensionless') return null;
-    if (m.kind === 'monetary') return this.monetaryUnit;
-    const declared = this.byType.get(m.unitType);
-    return declared !== undefined ? declared : { symbol: m.defaultSymbol, siScale: 1.0 };
-  }
-
-  /** A declared unit whose scale could not be resolved is `undefined` here too. */
-  resolvedForUnitType(unitType: string): ResolvedUnit | undefined {
-    return this.byType.get(unitType) ?? undefined;
-  }
-
-  monetary(): ResolvedUnit | null {
-    return this.monetaryUnit;
-  }
-
-  get declaredCount(): number {
-    return this.byType.size;
-  }
-}
 
 interface UnitEntry {
   unitType: string | null;
@@ -308,6 +258,8 @@ export function extractProjectUnits(
   /** Native reads only: skip declared units outside these unit types. */
   types?: ReadonlySet<string>,
 ): ProjectUnits {
+  const known = declaredProjectUnits(entityIndex);
+  if (known) return known;
   if (readEntity) {
     const point = readEntity;
     let reads = 0;
@@ -330,39 +282,43 @@ export function extractProjectUnits(
   const project = readEntity ? readEntity(resolvedId) : extractor.extractEntity(projectRef!);
   if (!project || project.type.toUpperCase() !== 'IFCPROJECT') {
     if (readEntity) throw new ProjectUnitReadError('Native project unit context is unreadable');
-    return new ProjectUnits(byType, monetary);
+    return new ProjectUnits(byType, monetary, 'rest');
   }
 
   // IFCPROJECT[8] = UnitsInContext (IFCUNITASSIGNMENT)
   const unitsRef = (project.attributes ?? [])[8];
   // A saved $ declares no project units. Both load paths use SI defaults (#11591).
-  if (unitsRef === null) return new ProjectUnits(byType, monetary);
+  if (unitsRef === null || unitsRef === undefined && !readEntity) return new ProjectUnits(byType, monetary);
   if (typeof unitsRef !== 'number') {
     if (readEntity) throw new ProjectUnitReadError('Native project unit assignment reference is unreadable');
-    return new ProjectUnits(byType, monetary);
+    return new ProjectUnits(byType, monetary, 'rest');
   }
   // @raw-entity-enumeration-ok dereference the parsed IfcUnitAssignment from IfcProject
   const assignmentRef = entityIndex.byId.get(unitsRef);
-  if (!assignmentRef && !readEntity) return new ProjectUnits(byType, monetary);
+  if (!assignmentRef && !readEntity) return new ProjectUnits(byType, monetary, 'rest');
   const assignment = readEntity ? readEntity(unitsRef) : extractor.extractEntity(assignmentRef!);
   if (!assignment || assignment.type.toUpperCase() !== 'IFCUNITASSIGNMENT') {
     if (readEntity) throw new ProjectUnitReadError('Native project unit assignment is unreadable');
-    return new ProjectUnits(byType, monetary);
+    return new ProjectUnits(byType, monetary, 'rest');
   }
   const unitList = (assignment.attributes ?? [])[0];
   if (!Array.isArray(unitList)) {
     if (readEntity) throw new ProjectUnitReadError('Native project unit assignment members are unreadable');
-    return new ProjectUnits(byType, monetary);
+    return new ProjectUnits(byType, monetary, 'rest');
   }
   if (readEntity && (unitList.length === 0 || unitList.length > 512)) {
     throw new ProjectUnitReadError(unitList.length === 0
       ? 'Native project unit assignment is empty' : 'Native project unit assignment exceeds the read limit');
   }
 
+  // What is declared, but cannot be read. A member that does not even say its kind may be of any (#14923).
+  const unread = new Set<string>();
+  let broken = unitList.length === 0;
   for (const ref of unitList) {
     const unitRef = readEntity ? getReference(ref) : typeof ref === 'number' ? ref : undefined;
     if (unitRef === undefined) {
       if (readEntity) throw new ProjectUnitReadError('Native project unit assignment member is unreadable');
+      broken = true;
       continue;
     }
     let reader = readEntity;
@@ -379,15 +335,23 @@ export function extractProjectUnits(
     if (readEntity && (!entry?.resolved || !Number.isFinite(entry.resolved.siScale) || entry.resolved.siScale <= 0)) {
       throw new ProjectUnitReadError('Native project unit is unresolved or unsupported');
     }
-    if (!entry) continue;
+    if (!entry) {
+      // @raw-entity-enumeration-ok the kind of a parsed unit that has no usable scale
+      const record = entityIndex.byId.get(unitRef), lost = record ? extractor.extractEntity(record) : null;
+      const kind = statedUnitType(lost);
+      if (kind) unread.add(kind);
+      else broken = true;
+      continue;
+    }
     if (entry.monetary) {
       monetary ??= entry.resolved;
     } else if (entry.unitType && !byType.has(entry.unitType)) {
       byType.set(entry.unitType, entry.resolved);
+      if (!entry.resolved) unread.add(entry.unitType);
     } else if (readEntity && entry.unitType) {
       throw new ProjectUnitReadError('Native project unit assignment repeats a unit type');
-    }
+    } else if (!entry.unitType) broken = true;
   }
 
-  return new ProjectUnits(byType, monetary);
+  return new ProjectUnits(byType, monetary, broken ? 'rest' : unread);
 }

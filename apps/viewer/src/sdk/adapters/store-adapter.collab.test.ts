@@ -6,7 +6,7 @@ import { before, describe, it } from 'node:test';
 import { createStore } from 'zustand/vanilla';
 import { recordMutationBatch } from '@/store/slices/mutation-history-replay.js';
 import assert from 'node:assert/strict';
-import { MutablePropertyView } from '@ifc-lite/mutations';
+import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import {
   EntityTableBuilder,
@@ -23,9 +23,11 @@ import {
   registerEntityPath,
   registerStoreSlot,
   unregisterEntityPath,
+  pathForEntity,
 } from '@/lib/collab/entity-paths.js';
 import { deleteRemoteOverlayEntity } from '@/lib/collab/remote-entity-delete.js';
 import { createStoreAdapter } from './store-adapter.js';
+import { mirrorStoreOverlayDelta, snapshotOverlay } from './store-adapter-cost.js';
 
 const MODEL = 'model';
 let dataStore: IfcDataStore;
@@ -504,6 +506,25 @@ describe('bim.store collaboration mirroring (#5008)', () => {
       /traversal work budget/,
     );
     assert.deepEqual(calls, [], 'budget exhaustion must happen before any room shell is published');
+  });
+
+  it('publishes one step that adds more records than the bound for the file allows (#14743)', async () => {
+    const { view, calls, store } = fixture(true, await parseStoreyStore());
+    const before = snapshotOverlay(view), modelStore = store.getState().ifcDataStore!;
+    const editor = new StoreEditor(modelStore, view);
+    const create = (type: string, attributes: Parameters<typeof editor.addEntity>[1]) => editor.addEntity(type, attributes).expressId;
+    const lines = new Map(Array.from({ length: 4_000 }, () => {
+      const points = [0, 1].map(x => create('IFCCARTESIANPOINT', [[x, 0]]));
+      return [create('IFCPOLYLINE', [points.map(id => `#${id}`)]), points] as const;
+    }));
+    mirrorStoreOverlayDelta(store, MODEL, editor, modelStore, before, 'modelling');
+    assert.equal(calls.filter(call => call.kind === 'create').length, 12_000);
+    const published = new Map(calls.filter(call => call.kind === 'attribute' && call.args[2] === 'bsi::ifc::prop::Points')
+      .map(call => [call.args[1], call.args[3]]));
+    assert.equal(published.size, lines.size);
+    for (const [line, points] of lines) {
+      assert.deepEqual(published.get(line), points.map(id => ({ 'ifc-lite::entityPath': pathForEntity(modelStore, id) })));
+    }
   });
 
   for (const scope of ['single', 'private'] as const) {

@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { extractProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
+import { declaredProjectUnits, extractProjectUnits, measureUnitTypes, type IfcDataStore, type ProjectUnits } from '@ifc-lite/parser';
 
 export interface ProjectMeasureScales {
   readonly areaUnitScale: number;
@@ -10,19 +10,34 @@ export interface ProjectMeasureScales {
 }
 const cache = new WeakMap<IfcDataStore, ProjectMeasureScales>();
 
+/**
+ * The units a shared model was given, `undefined` for a model that reads them from its own records.
+ * One that names some units left the others out because its file does not declare them: SI, as in the file.
+ * One that names none may be in any unit, and a number written as SI could be wrong for everybody else in the room.
+ */
+export function knownDeclaredUnits(store: IfcDataStore): ProjectUnits | undefined {
+  const stated = declaredProjectUnits(store.entityIndex);
+  if (stated && !measureUnitTypes().some((type) => stated.resolvedForUnitType(type))) {
+    throw new Error("This shared model's units are not known, so nothing that needs them can be written to it.");
+  }
+  return stated;
+}
+
 /** SI per project unit; missing assignments use the parser's canonical SI defaults. */
 export function projectMeasureScales(store: IfcDataStore): ProjectMeasureScales {
   const existing = cache.get(store);
   if (existing) return existing;
-  const units = store.source?.length ? extractProjectUnits(store.source, store.entityIndex) : null;
-  const scale = (type: string): number => {
+  const stated = knownDeclaredUnits(store);
+  const units = stated ?? (store.source?.length ? extractProjectUnits(store.source, store.entityIndex) : null);
+  const scale = (type: string, unitType: string): number => {
     const resolved = units?.unitForMeasure(type);
-    if (units && !resolved) throw new Error(`Cannot resolve the project's ${type} unit`);
+    // A kind the file declares in a way that cannot be read is not SI by default.
+    if (units && !resolved && (!stated || stated.isUnreadable(unitType))) throw new Error(`Cannot resolve the project's ${type} unit`);
     const value = resolved?.siScale ?? 1;
     if (!Number.isFinite(value) || value <= 0) throw new Error(`Invalid project ${type} unit scale`);
     return value;
   };
-  const result = { areaUnitScale: scale('IfcAreaMeasure'), volumeUnitScale: scale('IfcVolumeMeasure'), planeAngleUnitScale: scale('IfcPlaneAngleMeasure') };
+  const result = { areaUnitScale: scale('IfcAreaMeasure', 'AREAUNIT'), volumeUnitScale: scale('IfcVolumeMeasure', 'VOLUMEUNIT'), planeAngleUnitScale: scale('IfcPlaneAngleMeasure', 'PLANEANGLEUNIT') };
   cache.set(store, result);
   return result;
 }

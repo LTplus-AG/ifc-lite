@@ -21,6 +21,10 @@ import type { Mutation, NewEntity } from '@ifc-lite/mutations';
 import type { MeshData } from '@ifc-lite/geometry';
 import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import type { ViewerState } from '../index.js';
+import { attributeNamesForStore } from '../../lib/collab/schema-attribute-names.js';
+import { pathForEntity } from '../../lib/collab/entity-paths.js';
+import { shareRecords } from './mutation-room-slots.js';
+import { initialRoomAttributes } from '../../sdk/adapters/store-adapter-collab.js';
 import { normalizeMutationModelId } from '../../sdk/adapters/mutation-view.js';
 import { clearModelHistory, recordHistory } from './mutation-history-record.js';
 
@@ -32,22 +36,34 @@ export function rememberCostEntityRoomKey(entity: NewEntity, roomKey: string): v
   costEntityRoomKeys.set(entity, roomKey);
 }
 
+/** Publish a re-created record as its add did: room attribute names, and room paths for what it refers to (#14700).
+ * Throws, before anything of the record is sent, when it cannot be written for the room; the replay then takes the
+ * whole step back. */
 export function mirrorCreateEntityRedo(
   state: ViewerState,
   modelId: string,
   entity: NewEntity,
   meshes: readonly MeshData[] = [],
 ): void {
-  const names = getAttributeNamesAcrossSchemas(entity.type);
+  const store = state.models.get(modelId)?.ifcDataStore ?? state.ifcDataStore;
+  if (!store) throw new Error('the model is not loaded');
+  const view = state.mutationViews.get(modelId);
+  if (view && !pathForEntity(store, entity.expressId) && !costEntityRoomKeys.has(entity)) {
+    // Added before the model was shared: the room has no name for it yet, nor for all it refers to.
+    shareRecords(state, modelId, store, view, [entity.expressId]);
+    mirrorRestoredMeshes(state, modelId, entity.expressId, meshes);
+    return;
+  }
+  const names = attributeNamesForStore(store, entity.type);
+  const attributes = Object.entries(initialRoomAttributes(store, entity.type, names, entity.attributes));
   const guid = names[0] === 'GlobalId' && typeof entity.attributes[0] === 'string'
     ? entity.attributes[0]
     : costEntityRoomKeys.get(entity) ?? null;
   state.mirrorEntityCreate(modelId, entity.expressId, entity.type, guid, null);
   mirrorRestoredMeshes(state, modelId, entity.expressId, meshes);
-  entity.attributes.forEach((value, index) => {
-    const name = names[index];
-    if (name) state.mirrorAttributeEdit(modelId, entity.expressId, name, value);
-  });
+  for (const [name, value] of attributes) {
+    state.mirrorAttributeEdit(modelId, entity.expressId, name, value);
+  }
 }
 
 /**

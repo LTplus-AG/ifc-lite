@@ -33,6 +33,7 @@ function buildSlice() {
     removedMeshes: new Map(),
     dirtyModels: new Set(),
     mutationVersion: 0,
+    collabRoomId: null, // No room is open.
     canCollabEdit: () => true,
     mirrorPropertyEdit: () => {},
     mirrorPropertyDelete: () => {},

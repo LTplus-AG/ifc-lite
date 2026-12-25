@@ -17,8 +17,7 @@ import type { NewEntityMap } from './new-entity-map.js';
 import type { ShapelessEdit } from './overlay-revisions.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 import {
-  generateMutationId,
-  type AttributeMutation, type EntityTypeMutation, type IfcAttributeValue,
+  generateMutationId, type AttributeMutation, type EntityTypeMutation, type IfcAttributeValue,
   type Mutation, type NewEntity, type PropertyMutation, type PropertyValue, type QuantityMutation,
 } from './types.js';
 
@@ -82,6 +81,7 @@ export function writePositionalAttributeOverlay(
   }
   const stored = snapshotAttributeValue(value);
   const oldValue = entityMap.has(index) ? entityMap.get(index)! : null;
+  const wasCleared = oldValue === null && entityMap.has(index);
   entityMap.set(index, stored);
   ctx.indexAttributeOverride(entityId);
   ctx.markAttributeChanged(entityId, index);
@@ -98,6 +98,7 @@ export function writePositionalAttributeOverlay(
     attributeName: `@${index}`,
     oldValue: snapshotAttributeValue(oldValue) as PropertyValue,
     newValue: snapshotAttributeValue(stored) as PropertyValue,
+    ...(wasCleared ? { oldValueCleared: true as const } : {}),
   });
   if (!skipHistory) ctx.mutationHistory.push(record());
   return record();

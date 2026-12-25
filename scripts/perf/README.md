@@ -9118,3 +9118,11 @@ The FZK-Haus `validateStepText` comparison kept identical reports after excludin
 A check of the budget inside the loop does not help here: the loop of this cut spends none of it. Pieces of one straight line do spend it, one exact check per pair (31,653 checks before, 1,028 after, for a side in 100 pieces). A cut that was refused for those checks alone can now be accepted.
 
 **Open:** finding the triangle pairs is now the largest part of this refusal. It grows with the number of segments and spends no budget.
+
+## One write to the viewer store enumerated 1,700 keys
+
+The viewer state has over 1,700 own keys, about 1,090 of them actions. V8 cannot keep that many as fast properties (the limit is 1,020 per object), so the state is a dictionary, and zustand's `Object.assign({}, state, patch)` collects and sorts its keys on every write. That was about three quarters of the copy. Copying by a remembered key list (`apps/viewer/src/store/state-copy.ts`) removes it and commits the same plain object.
+
+**Rejected:** actions on a prototype. The gain is the same, but about 18 places in the viewer spread the whole state and some call an action on the copy, which type checks and then fails at run time. A `Proxy` that hides the split makes a write cheaper still, but every read of the state and every spread dearer.
+
+**Open:** with the whole layout mounted, most of what is left of one write is its subscribers' selectors, not the copy.

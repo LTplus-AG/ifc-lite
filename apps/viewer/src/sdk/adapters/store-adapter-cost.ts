@@ -107,7 +107,7 @@ export function mirrorStoreOverlayDelta(
   const published = ensureSourceRoomEntities(store, modelId, editor, roots, dataStore, undefined, () => {
     // What the room held, not what the file says: that can name records the room never got.
     const restore = [...alreadyMaterialized].map(id => rememberRoomAttributes(state.collabSession, dataStore, id));
-    let takeBackMoves = () => {}, gone = 0;
+    let takeBackMoves = () => {}, tried = 0;
     try {
       if (created.length > 0) afterCreate?.();
       for (const id of editedIds) {
@@ -123,11 +123,14 @@ export function mirrorStoreOverlayDelta(
       }
       // Before the removals: a storey takes the places of all it still holds with it.
       takeBackMoves = mirrorTreeMoves(state, modelId, dataStore, view, tree);
-      for (; gone < removed.length; gone++) state.mirrorEntityRemove(modelId, removed[gone]);
+      for (const id of removed) {
+        tried += 1;
+        state.mirrorEntityRemove(modelId, id);
+      }
     } catch (error) {
       failure = error;
       // First what is gone, for the rest to go back to. The one that failed too: it can have left the room before it did.
-      for (const id of removed.slice(0, gone + 1).reverse()) {
+      for (const id of removed.slice(0, tried).reverse()) {
         try { state.mirrorEntityRestore(modelId, id); }
         catch (restoreError) { console.error(`could not bring back #${id}`, restoreError); }
       }

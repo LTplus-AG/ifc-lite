@@ -43,10 +43,10 @@ export const schemaTablesChunkGroup = {
 
 /** Self-contained startup leaves of `@ifc-lite/parser` (claimed into `boot`). */
 export const parserCoreModules = [
-  'attribute-helpers', 'block-store', 'checked-byte-span',
+  'aggregate-parent', 'attribute-helpers', 'block-store', 'checked-byte-span',
   'compact-entity-index-columns', 'compact-entity-index-membership', 'compact-entity-index-pack', 'compact-entity-index',
   'conversion-factor-scale', 'declared-length-unit', 'decoded-step-kind', 'deterministic-global-id',
-  'effective-spatial-members', 'entity-extractor', 'entity-source', 'express-id',
+  'effective-spatial-edges', 'effective-spatial-members', 'entity-extractor', 'entity-source', 'express-id',
   'georef-candidates', 'georef-coordinate-operation', 'georef-epset', 'georef-extractor',
   'georef-map-conversion', 'georef-projected-crs', 'georef-transform',
   'ifc-input-error', 'ifcx-data-store', 'ifczip',

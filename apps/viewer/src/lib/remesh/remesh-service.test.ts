@@ -24,6 +24,9 @@ import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import { capturePreAlignment } from '@/hooks/ingest/federationRealign';
 import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
 import { convergeFederationRtcFrame } from '@/hooks/ingest/federationRtcRebase';
+import { createModelFinalizer, type ModelFinalizerContext } from '@/hooks/ingest/modelFinalize';
+import { instancedShardSupplyToken } from '@/store/instancedShardQueue';
+import { whenSceneSettled } from '@/lib/scene-settled';
 import { disposeRemeshClient, requestRemesh, setRemeshClientFactory, watchModelUnloads, type RemeshClientLike } from './remesh-service';
 
 const MODEL_ID = 'ifc';
@@ -438,5 +441,187 @@ describe('requestRemesh (#6232)', () => {
       await flush();
       assert.deepEqual(sentToRoom.slice(1), [['mesh', wall, 4]]);
     } finally { useViewerStore.setState({ mirrorEntityGeometry, mirrorPlacementEdit }); }
+  });
+
+  it('re-meshes a turned wall from the updated file when its hosted window is turned before the first mesh returns (#14913)', async () => {
+    const wall = await addWall();
+    const placed = useViewerStore.getState().addHostedFill(MODEL_ID, wall, { kind: 'window', params: { Offset: 2, Sill: 0.9, Width: 1, Height: 1.2 } });
+    assert.ok('expressId' in placed);
+    const win = placed.expressId;
+    await flush();
+    // Drain the initial addHostedFill remesh so both wall and window start at x = 0.
+    for (const c of clients.flatMap((cl) => cl.calls.splice(0))) c.resolve(answer([...c.request.targets].map((id) => mesh(id, 0))));
+    await flush();
+
+    const lastToast = Math.max(-1, ...getToasts().map(({ seq }) => seq));
+    assert.ok(useViewerStore.getState().rotateEntity(MODEL_ID, wall, 0.5).ok);
+    await flush();
+    const [wallReq] = clients[0].calls;
+    assert.ok([...wallReq.request.targets].includes(wall) && [...wallReq.request.targets].includes(win));
+
+    // Turn the window before the wall's remesh finishes; this supersedes the window/opening targets.
+    assert.ok(useViewerStore.getState().rotateEntity(MODEL_ID, win, 0.3).ok);
+    await flush();
+    const [, winReq] = clients[0].calls;
+    assert.ok([...winReq.request.targets].includes(win));
+
+    // First request finishes with stale cut (x = 5): must NOT apply x = 5, must re-mesh ONLY the wall from current file.
+    wallReq.resolve(answer([...wallReq.request.targets].map((id) => mesh(id, 5))));
+    await flush();
+    assert.equal(wallMeshes(wall)[0].positions[0], 0, 'wall is not applied with the stale pre-window-turn cut');
+    assert.equal(clients[0].calls.length, 3, 'remaining wall target re-meshed');
+    assert.deepEqual([...clients[0].calls[2].request.targets], [wall], 'retry does not supersede window request');
+
+    // Both the window request and the wall retry land cleanly.
+    winReq.resolve(answer([...winReq.request.targets].map((id) => mesh(id, 9))));
+    clients[0].calls[2].resolve(answer([mesh(wall, 11)]));
+    await flush();
+    assert.equal(wallMeshes(win)[0].positions[0], 9);
+    assert.equal(wallMeshes(wall)[0].positions[0], 11);
+    assert.deepEqual(getToasts().filter(({ seq }) => seq > lastToast), []);
+  });
+
+  it('re-meshes a turned wall without the old cut when its hosted window is deleted in flight (#14913)', async () => {
+    const wall = await addWall();
+    const placed = useViewerStore.getState().addHostedFill(MODEL_ID, wall, { kind: 'window', params: { Offset: 2, Sill: 0.9, Width: 1, Height: 1.2 } });
+    assert.ok('expressId' in placed);
+    const win = placed.expressId;
+    await flush();
+    for (const c of clients.flatMap((cl) => cl.calls.splice(0))) c.resolve(answer([...c.request.targets].map((id) => mesh(id, 0))));
+    await flush();
+
+    assert.ok(useViewerStore.getState().rotateEntity(MODEL_ID, wall, 0.5).ok);
+    await flush();
+    const [wallReq] = clients[0].calls;
+    assert.ok([...wallReq.request.targets].includes(wall) && [...wallReq.request.targets].includes(win));
+
+    assert.ok(useViewerStore.getState().removeEntity(MODEL_ID, win));
+    await flush();
+    const callsBefore = clients[0].calls.length;
+
+    // Resolving the stale pre-delete mesh (x = 5) must NOT apply the old mesh; remaining targets re-mesh without the deleted window.
+    wallReq.resolve(answer([...wallReq.request.targets].map((id) => mesh(id, 5))));
+    await flush();
+    assert.equal(wallMeshes(wall)[0].positions[0], 0, 'wall is not applied with deleted window cut');
+    assert.equal(clients[0].calls.length, callsBefore + 1);
+    const retry = clients[0].calls.at(-1)!;
+    assert.ok([...retry.request.targets].includes(wall) && ![...retry.request.targets].includes(win));
+    assert.doesNotMatch(sent(retry), /IFCWINDOW\(/, 're-meshed subgraph reflects the deletion');
+    retry.resolve(answer([mesh(wall, 12)]));
+    await flush();
+    assert.equal(wallMeshes(wall)[0].positions[0], 12);
+  });
+
+  it('keeps both turns when two walls bounding one generated room are turned back to back (#14913)', async () => {
+    const s = useViewerStore.getState;
+    // Extend walls 0.5 m past each corner so small turns keep the 4-wall room closed and regenerate room #167 each time.
+    const segments: [[number, number, number], [number, number, number]][] = [
+      [[-0.5, 0, 0], [5.5, 0, 0]], [[5, -0.5, 0], [5, 4.5, 0]], [[5.5, 4, 0], [-0.5, 4, 0]], [[0, 4.5, 0], [0, -0.5, 0]],
+    ];
+    const walls = segments.map(([Start, End]) => {
+      const added = s().addWall(MODEL_ID, STOREY, { Start, End, Thickness: 0.2, Height: 3 });
+      assert.ok('expressId' in added);
+      return added.expressId;
+    });
+    const gen = s().generateSpacesFromWalls(MODEL_ID, STOREY);
+    assert.ok('emitted' in gen && gen.emitted.length === 1);
+    const roomId = gen.emitted[0].result.spaceId;
+    await flush();
+    for (const c of clients.flatMap((cl) => cl.calls.splice(0))) c.resolve(answer([...c.request.targets].map((id) => mesh(id, 0))));
+    await flush();
+
+    // Turn wall 0, then turn wall 1 before the first remesh finishes; both share generated room `roomId`.
+    assert.ok(s().rotateEntity(MODEL_ID, walls[0], 0.05).ok);
+    await flush();
+    assert.ok(s().rotateEntity(MODEL_ID, walls[1], 0.05).ok);
+    await flush();
+    const [req0, req1] = clients[0].calls;
+    assert.ok([...req0.request.targets].includes(walls[0]) && [...req0.request.targets].includes(roomId));
+    assert.ok([...req1.request.targets].includes(walls[1]) && [...req1.request.targets].includes(roomId));
+
+    req0.resolve(answer([...req0.request.targets].map((id) => mesh(id, 5))));
+    await flush();
+    assert.equal(clients[0].calls.length, 3);
+    assert.deepEqual([...clients[0].calls[2].request.targets], [walls[0]], 'first wall re-meshes without superseding wall 1 or the room');
+
+    req1.resolve(answer([...req1.request.targets].map((id) => mesh(id, 9))));
+    clients[0].calls[2].resolve(answer([mesh(walls[0], 11)]));
+    await flush();
+    assert.equal(wallMeshes(walls[0])[0].positions[0], 11);
+    assert.equal(wallMeshes(walls[1])[0].positions[0], 9);
+    assert.equal(wallMeshes(roomId)[0].positions[0], 9);
+  });
+
+  it('meshes a turned wall even when its hosted window is colour-merged, and notifies about the merged neighbour (#14913)', async () => {
+    const wall = await addWall();
+    const placed = useViewerStore.getState().addHostedFill(MODEL_ID, wall, { kind: 'window', params: { Offset: 2, Sill: 0.9, Width: 1, Height: 1.2 } });
+    assert.ok('expressId' in placed);
+    const win = placed.expressId;
+    await flush();
+    for (const c of clients.flatMap((cl) => cl.calls.splice(0))) c.resolve(answer([...c.request.targets].map((id) => mesh(id, 0))));
+    await flush();
+
+    // Mark only the window mesh as colour-merged; wall remains dedicated.
+    const winMesh = wallMeshes(win)[0];
+    winMesh.entityIds = new Uint32Array(winMesh.positions.length / 3).fill(win);
+    winMesh.entityIds[0] = 999_999;
+
+    const lastToast = Math.max(-1, ...getToasts().map(({ seq }) => seq));
+    assert.ok(useViewerStore.getState().rotateEntity(MODEL_ID, wall, 0.5).ok);
+    await flush();
+    assert.equal(clients[0].calls.length, 1);
+    assert.ok([...clients[0].calls[0].request.targets].includes(wall) && ![...clients[0].calls[0].request.targets].includes(win));
+    clients[0].calls[0].resolve(answer([mesh(wall, 14)]));
+    await flush();
+    assert.equal(wallMeshes(wall)[0].positions[0], 14);
+    assert.equal(getToasts().filter(({ seq }) => seq > lastToast).length, 1);
+  });
+
+  it('meshes each streaming-time edit independently on finalize so a colour-merged neighbour never drops the rest (#14913)', async () => {
+    const twoWallsStep = FIXTURE.replace('ENDSEC;\nEND-ISO-10303-21;', [
+      "#50=IFCWALL('1hQBAVPOr5VxhS3Jl0O47a',$,'A',$,$,#51,#55,$);",
+      '#51=IFCLOCALPLACEMENT(#41,#52);', '#52=IFCAXIS2PLACEMENT3D(#53,$,$);', '#53=IFCCARTESIANPOINT((0.,0.,0.));',
+      '#55=IFCPRODUCTDEFINITIONSHAPE($,$,(#56));', "#56=IFCSHAPEREPRESENTATION(#20,'Body','SweptSolid',(#57));",
+      '#57=IFCEXTRUDEDAREASOLID(#58,#52,#59,3.);', "#58=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,4.,0.2);", '#59=IFCDIRECTION((0.,0.,1.));',
+      "#60=IFCWALL('1hQBAVPOr5VxhS3Jl0O47b',$,'B',$,$,#61,#55,$);",
+      '#61=IFCLOCALPLACEMENT(#41,#62);', '#62=IFCAXIS2PLACEMENT3D(#63,$,$);', '#63=IFCCARTESIANPOINT((0.,5.,0.));',
+      "#71=IFCRELCONTAINEDINSPATIALSTRUCTURE('0kTvXnbbzCWw8lcMd1dR4p',$,$,$,(#50,#60),#40);",
+      'ENDSEC;\nEND-ISO-10303-21;',
+    ].join('\n'));
+    const bytes = new TextEncoder().encode(twoWallsStep);
+    const dataStore = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    const mA = mesh(50, 0), mB = mesh(60, 0);
+    mB.entityIds = new Uint32Array(mB.positions.length / 3).fill(60);
+    mB.entityIds[0] = 999_999; // wall #60 shares a colour-merged mesh
+    const geometryResult = {
+      ...useViewerStore.getState().models.get(MODEL_ID)!.geometryResult!,
+      meshes: [mA, mB],
+    };
+    const model = { ...fixtureModel(MODEL_ID), ifcDataStore: dataStore, geometryResult, loadState: 'streaming-geometry' as const, loadedAt: 42 } as unknown as FederatedModel;
+    useViewerStore.setState({
+      ...fixtureModels(model),
+      geometryResult,
+      mutationViews: new Map([[MODEL_ID, new MutablePropertyView(dataStore.properties ?? null, MODEL_ID)]]),
+      storeEditors: new Map(), undoStacks: new Map(), redoStacks: new Map(),
+    });
+    // Edit both walls while streaming: translateEntity records both ids via noteEditWhileLoading.
+    assert.ok(useViewerStore.getState().translateEntity(MODEL_ID, 50, [1, 0, 0]).ok);
+    assert.ok(useViewerStore.getState().translateEntity(MODEL_ID, 60, [1, 0, 0]).ok);
+
+    const finalize = createModelFinalizer({
+      modelId: MODEL_ID, fileName: 'fixture.ifc', target: { kind: 'primary' }, options: undefined, processedModel: undefined, file: undefined,
+      trace: { span: (_name: string, run: () => unknown) => run() }, activity: {}, isStale: () => false, isCurrent: () => true, refusedBesideStreamed: () => false,
+      setProgress: () => undefined, registerModelOffset: () => 0, updateModel: useViewerStore.getState().updateModel,
+      live: { placementIdentity: Promise.resolve(undefined), modelSourceIdentity: MODEL_ID, loadedBufferByteLength: bytes.byteLength, loadDiagnostics: null, format: 'ifc', shardGeneration: instancedShardSupplyToken(MODEL_ID) },
+    } as unknown as ModelFinalizerContext);
+    await finalize(dataStore, geometryResult, 'IFC4');
+    await whenSceneSettled();
+    await flush();
+    const calls = clients.flatMap((cl) => cl.calls);
+    assert.equal(calls.length, 1, 'unmerged wall #50 is still meshed while colour-merged wall #60 is refused on its own');
+    assert.deepEqual([...calls[0].request.targets], [50]);
+    calls[0].resolve(answer([mesh(50, 15)]));
+    await flush();
+    assert.equal(wallMeshes(50)[0].positions[0], 15);
   });
 });

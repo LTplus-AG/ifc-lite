@@ -26,7 +26,10 @@ export function queueTranslationsPatch(state: Queues & Partial<Turns>, updates: 
   const merged = new Map(state.pendingMeshTranslations ?? []);
   for (const [id, delta] of updates) merged.set(id, sum(merged.get(id), delta));
   const turns = new Map(state.pendingMeshRotations ?? []), turned = [...updates].filter(([id]) => turns.has(id));
-  for (const [id, delta] of turned) turns.set(id, { angle: turns.get(id)!.angle, pivot: sum(turns.get(id)!.pivot, delta) });
+  for (const [id, delta] of turned) {
+    const turn = turns.get(id)!;
+    turns.set(id, { ...turn, pivot: sum(turn.pivot, delta) });
+  }
   const patch = { pendingMeshTranslations: merged, ...(turned.length > 0 ? { pendingMeshRotations: turns } : {}) };
   if (!edit) return patch;
   const moves = new Map(state.pendingElementMoves ?? []);

@@ -23,8 +23,8 @@ export function noteEditWhileLoading({ models }: Models, modelId: string, expres
   const model = models?.get(modelId);
   if (model?.loadState !== 'streaming-geometry') return;
   let entry = edited.get(modelId);
-  if (entry?.loadedAt !== model.loadedAt) edited.set(modelId, entry = { loadedAt: model.loadedAt, ids: new Set() });
-  for (const id of expressIds) entry!.ids.add(id);
+  if (!entry || entry.loadedAt !== model.loadedAt) edited.set(modelId, entry = { loadedAt: model.loadedAt, ids: new Set() });
+  for (const id of expressIds) entry.ids.add(id);
 }
 
 /** What was edited during the load of `modelId`, once. */

@@ -302,7 +302,11 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): RefusableFinal
       reportMixedUnits();
       const edits = takeEditsWhileLoading(useViewerStore.getState(), modelId);
       // The last parts may still be on their way to the scene, and they show the file as it was opened (#14913).
-      if (edits.length > 0) void whenSceneSettled(isCurrent).then(() => { if (isCurrent()) void requestRemesh(useViewerStore.getState, modelId, edits, 'hostsChanged'); });
+      // One request per edited element so one colour-merged/deleted/superseded element cannot drop the rest.
+      if (edits.length > 0) void whenSceneSettled(isCurrent).then(() => {
+        if (!isCurrent()) return;
+        for (const id of edits) void requestRemesh(useViewerStore.getState, modelId, [id], 'hostsChanged');
+      });
       live.modelCompletion?.settleModel();
     };
     if (patch?.publishWith) patch.publishWith(publish); else publish();

@@ -1163,15 +1163,22 @@ it('stores a part that became a mesh as that mesh only, also after the models ar
 
 it('asks again for a part too large for one transform when another one was edited meanwhile (#14862)', async () => {
   const start = deferred(), { remesh } = await remeshClient();
-  let calls = 0;
-  setRemeshClientFactory(async () => ({ ...await remeshClient(), remesh: async (request: RemeshRequest) => { if (calls++ === 0) await start.promise; return remesh(request); } }) as never);
+  const asked: number[][] = [];
+  setRemeshClientFactory(async () => ({ ...await remeshClient(), remesh: async (request: RemeshRequest) => {
+    const i = asked.push([...request.targets]) - 1;
+    if (i === 0) await start.promise;
+    return remesh(request);
+  } }) as never);
   await both({ frame: LV95 }, { frame: WEB, size: 400 });
-  await act(async () => { for (let i = 0; i < 40 && calls === 0; i++) await settle(); });
+  await act(async () => { for (let i = 0; i < 40 && asked.length === 0; i++) await settle(); });
   // An edit of the same element asks for its own mesh, and the first request is out of date.
-  const edited = requestRemesh(useViewerStore.getState, ADDED, [bodies.get(ADDED)!.wall!, bodies.get(ADDED)!.id!], 'shape');
-  await act(async () => { start.resolve(); await edited; });
-  await act(async () => { for (let i = 0; i < 40 && calls < 3; i++) await settle(); });
-  assert.equal(calls, 3);
+  const { wall, id } = bodies.get(ADDED)!;
+  const edited = requestRemesh(useViewerStore.getState, ADDED, [wall!, id!], 'shape');
+  let outcome: Awaited<typeof edited> | undefined;
+  await act(async () => { start.resolve(); outcome = await edited; });
+  await act(async () => { for (let i = 0; i < 40 && asked.length < 4; i++) await settle(); });
+  assert.equal(asked.filter((t) => t.length === 1 && t[0] === id).length, 2, 'oversized part asked again after stale');
+  assert.equal(outcome?.status, 'applied', 'the concurrent edit still meshes its unaffected wall (#14913)');
 });
 
 // The reference model is meshed again at once; an aligned one waits for the same download as the re-alignment.

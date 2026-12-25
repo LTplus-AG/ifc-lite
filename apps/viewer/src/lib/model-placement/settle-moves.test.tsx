@@ -169,6 +169,21 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
     assert.equal(state().pendingMeshRotations, null);
   });
 
+  it('a fresh turn queued after an earlier drain stays even at the same angle, and an added undrained turn leaves only its delta (#14913)', () => {
+    const turn = (angle: number) => state().setPendingMeshRotations(new Map([[1, { angle, pivot: [0, 0, 0] }]]));
+    turn(0.5);
+    const meshed = movesInFile(state, 'ifc');
+    state().clearPendingMeshRotations(); // drawn
+    turn(0.5); // brand-new turn with the same angle after the snapshot
+    meshed(new Set([1]));
+    assert.equal(state().pendingMeshRotations?.get(1)?.angle, 0.5, 'new turn after drain is not mistaken for the earlier one');
+
+    const second = movesInFile(state, 'ifc');
+    turn(0.3); // added onto the same undrained entry (total 0.8)
+    second(new Set([1]));
+    assert.ok(Math.abs((state().pendingMeshRotations?.get(1)?.angle ?? 0) - 0.3) < 1e-9, 'only the delta added after snapshot stays');
+  });
+
   it('stays when it was made after the file was read for the new mesh', () => {
     const meshed = movesInFile(state, 'ifc');
     moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);

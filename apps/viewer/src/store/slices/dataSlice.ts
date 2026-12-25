@@ -156,7 +156,7 @@ export interface DataSlice {
    * vertices + normals in place. Angles accumulate across calls (one combined
    * rotation per entity per frame); the latest pivot wins.
    */
-  pendingMeshRotations: Map<number, { angle: number; pivot: [number, number, number] }> | null;
+  pendingMeshRotations: Map<number, { angle: number; pivot: [number, number, number]; wait?: object }> | null;
   setPendingMeshRotations: (updates: Map<number, { angle: number; pivot: [number, number, number] }>) => void;
   /** Take the turns of these elements out of the queue: their new meshes have them. */
   dropPendingMeshRotations: (ids: Iterable<number>) => void;
@@ -309,13 +309,14 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
 
   setPendingMeshRotations: (updates) => set((state) => {
     // Accumulate angles across calls (a drag may bump rotateEntity many times
-    // before the streaming hook drains); the latest pivot wins.
-    const merged = new Map<number, { angle: number; pivot: [number, number, number] }>(
+    // before the streaming hook drains); the latest pivot wins, and `wait` stays
+    // the same until the entry is drained or dropped (#14913).
+    const merged = new Map<number, { angle: number; pivot: [number, number, number]; wait?: object }>(
       state.pendingMeshRotations ?? [],
     );
     for (const [id, { angle, pivot }] of updates) {
       const existing = merged.get(id);
-      merged.set(id, { angle: (existing?.angle ?? 0) + angle, pivot });
+      merged.set(id, { angle: (existing?.angle ?? 0) + angle, pivot, wait: existing?.wait ?? {} });
     }
     return { pendingMeshRotations: merged };
   }),

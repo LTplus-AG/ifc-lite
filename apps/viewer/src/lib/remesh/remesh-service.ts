@@ -188,14 +188,12 @@ function stamp(modelId: string, ids: Iterable<number>): Map<string, number> {
   return stamps;
 }
 
-/** Still the newest request for every element, on the same load, none deleted. */
-function isCurrent(get: Get, modelId: string, store: IfcDataStore, stamps: Map<string, number>, ids: Iterable<number>): boolean {
+/** Targets still owned by this request on the same load and not deleted; null if the model went away. */
+function currentTargets(get: Get, modelId: string, store: IfcDataStore, stamps: Map<string, number>, ids: Iterable<number>): number[] | null {
   const state = get();
-  if (state.models.get(modelId)?.ifcDataStore !== store) return false;
-  for (const [key, value] of stamps) if (generations.get(key) !== value) return false;
+  if (state.models.get(modelId)?.ifcDataStore !== store) return null;
   const tombstones = state.mutationViews.get(modelId)?.getTombstones();
-  for (const id of ids) if (tombstones?.has(id)) return false;
-  return true;
+  return [...ids].filter((id) => generations.get(`${modelId}:${id}`) === stamps.get(`${modelId}:${id}`) && !tombstones?.has(id));
 }
 
 /** Requests still in flight per loaded model, by what they ask for and the edit state they asked it of. */
@@ -235,18 +233,18 @@ export function requestRemesh(
 
 /** Panels wait for the edit's geometry, up to the settle cap (#10535). */
 async function remesh(
-  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause,
+  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause, exact = false,
 ): Promise<RemeshOutcome> {
   const release = holdSettledState();
   try {
-    return await remeshHeld(get, modelId, expressIds, cause);
+    return await remeshHeld(get, modelId, expressIds, cause, exact);
   } finally {
     release();
   }
 }
 
 async function remeshHeld(
-  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause,
+  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause, exact = false,
 ): Promise<RemeshOutcome> {
   const start = performance.now(), turned = cause === 'turned';
   const waitScene = awaitStoredSceneForRemesh(modelId);
@@ -268,7 +266,9 @@ async function remeshHeld(
   }
   const view = liveState.mutationViews.get(modelId) ?? null;
   const fallbackIds = cause === 'gpu-fallback' ? new Set(expressIds) : undefined;
-  const targets = expandAffectedSet(store, view, fallbackIds ?? expressIds, cause === 'gpu-fallback' ? 'shape' : turned ? 'hostsChanged' : cause);
+  const targets = exact
+    ? new Set(expressIds)
+    : expandAffectedSet(store, view, fallbackIds ?? expressIds, cause === 'gpu-fallback' ? 'shape' : turned ? 'hostsChanged' : cause);
   if (fallbackIds) {
     // There was no edit. Only replace the products diverted from CPU meshing at load time.
     for (const id of targets) if (!fallbackIds.has(id)) targets.delete(id);
@@ -277,11 +277,15 @@ async function remeshHeld(
   const mergedGlobalIds = colourMergedAmong(liveModel, new Set([...targets].map((id) => toGlobalIdFromModels(liveState.models, modelId, id))));
   const merged = [...targets].filter((id) => mergedGlobalIds.has(toGlobalIdFromModels(liveState.models, modelId, id)));
   if (merged.length > 0) {
-    // A colour-merged mesh can't be swapped on its own. An edit of it is
-    // refused whole; a new element still gets its mesh, and only the merged
-    // context it would have re-cut (a host) keeps its old one (#6232).
-    if (cause !== 'created' || merged.length === targets.size) return refuse(modelId, 'colourMerged', turned);
-    notice(modelId, 'remesh.refused.colourMerged');
+    // A colour-merged mesh can't be swapped on its own. If every edited
+    // element is colour-merged (or a shape edit hits one), refuse whole so
+    // hosted children never detach from an unchanged host; otherwise drop
+    // only the merged elements, warn, and mesh the rest (#6232, #14913).
+    const mergedSet = new Set(merged);
+    if (cause === 'shape' || cause === 'gpu-fallback' || merged.length === targets.size || [...expressIds].every((id) => mergedSet.has(id))) {
+      return refuse(modelId, 'colourMerged', turned);
+    }
+    notice(modelId, 'remesh.refused.colourMerged', undefined, turned);
     for (const id of merged) targets.delete(id);
   }
   const globalIds = new Set([...targets].map((id) => toGlobalIdFromModels(liveState.models, modelId, id)));
@@ -311,10 +315,14 @@ async function remeshHeld(
       materialColors: wire.materialColors,
     });
     const meshed = performance.now();
-    if (!isCurrent(get, modelId, store, stamps, targets)) return { status: 'stale' };
+    // If another edit superseded or deleted only some targets, re-mesh the remaining ones from the current file so e.g. a host never applies an old opening cut (#14913).
+    // `gpu-fallback` owns its own stale-retry loop (`oversized-instances.ts`, `gpu-parametric-fallback.ts`).
+    const keptAfterMesh = currentTargets(get, modelId, store, stamps, targets);
+    if (!keptAfterMesh?.length || (cause === 'gpu-fallback' && keptAfterMesh.length < targets.size)) return { status: 'stale' };
+    if (keptAfterMesh.length < targets.size) return remeshHeld(get, modelId, keptAfterMesh, cause, true);
     // Moved onto another origin meanwhile: mesh again there, in the precision that origin gives (#14950).
     const moved = () => !sameLoadFrame(madeIn, sourceCoordinateInfo(get().models.get(modelId)!));
-    if (moved()) return await remesh(get, modelId, expressIds, cause);
+    if (moved()) return await remesh(get, modelId, exact ? targets : expressIds, cause, exact);
     applyLoadFrame(result.meshes, get().models.get(modelId)!);
     // The alignment may wait for a map projection. If the whole model was
     // re-aligned meanwhile, the meshes go where the model stands now (#14950).
@@ -322,8 +330,10 @@ async function remeshHeld(
     do {
       current = get().models.get(modelId)!;
       framed = await alignLoadFrame(result.meshes, current, store, get().georefMutations.get(modelId));
-      if (!isCurrent(get, modelId, store, stamps, targets)) return { status: 'stale' };
-      if (moved()) return await remesh(get, modelId, expressIds, cause);
+      const keptAfterAlign = currentTargets(get, modelId, store, stamps, targets);
+      if (!keptAfterAlign?.length || (cause === 'gpu-fallback' && keptAfterAlign.length < targets.size)) return { status: 'stale' };
+      if (keptAfterAlign.length < targets.size) return remeshHeld(get, modelId, keptAfterAlign, cause, true);
+      if (moved()) return await remesh(get, modelId, exact ? targets : expressIds, cause, exact);
       if (cause === 'gpu-fallback' && !sameAlignment(get().models.get(modelId), current)) return { status: 'stale' };
     } while (!sameAlignment(get().models.get(modelId), current));
     if (!framed.ok) return refuse(modelId, 'alignment', turned);
@@ -331,7 +341,7 @@ async function remeshHeld(
     // meshes stand where the file had the elements before it: mesh them again (#14913).
     const now = get().mutationViews.get(modelId) ?? null;
     if ((now !== view || now?.getMutationRevision() !== revision)
-      && contentStamp(serializeEntitySubgraph(store, now, { targets }).bytes) !== sent) return remeshHeld(get, modelId, targets, cause);
+      && contentStamp(serializeEntitySubgraph(store, now, { targets }).bytes) !== sent) return remeshHeld(get, modelId, targets, cause, exact);
     const byGlobalId = groupByGlobalId(globalIds, framed.meshes, framed.meshes);
     const preAligned = framed.preAligned
       ? groupByGlobalId<PreAlignmentMeshBaseline>(globalIds, framed.meshes, framed.preAligned)
@@ -360,7 +370,9 @@ async function remeshHeld(
     // The worker was terminated on purpose (another model unloaded) while
     // this ran: ask again on a fresh one unless the request went stale anyway.
     if (disposals !== epoch) {
-      return isCurrent(get, modelId, store, stamps, targets) ? remesh(get, modelId, targets, cause) : { status: 'stale' };
+      const kept = currentTargets(get, modelId, store, stamps, targets);
+      if (!kept?.length || (cause === 'gpu-fallback' && kept.length < targets.size)) return { status: 'stale' };
+      return remesh(get, modelId, kept, cause, exact || kept.length < targets.size);
     }
     const message = error instanceof Error ? error.message : String(error);
     console.error('[remesh] failed:', error);

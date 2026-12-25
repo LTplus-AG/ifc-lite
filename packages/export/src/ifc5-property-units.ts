@@ -45,6 +45,8 @@ const NUMBER = String.raw`[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?`;
 /** The texts the parser makes of a list (`1, 2`) and of a range (`1 [0 – 2]`). */
 const NUMBERS_ONLY = new RegExp(String.raw`^\s*(?:${NUMBER}(?:\s*,\s*${NUMBER})*|${NUMBER} \[${NUMBER} – ${NUMBER}\])\s*$`);
 
+const RANGE = new RegExp(String.raw`^${NUMBER} \[${NUMBER} – ${NUMBER}\]$`);
+
 /** How the parser writes a unit it could not read. */
 const UNREAD_UNIT = /^#\d+$/;
 
@@ -61,6 +63,8 @@ const COUNT_TYPES: ReadonlySet<string | undefined> = new Set([undefined, 'IFCINT
 const changesNumbers = (conversion: Conversion): boolean =>
   conversion.scale !== undefined && (conversion.scale !== 1 || conversion.offset !== undefined);
 const numbersIn = (text: string): number[] => (text.match(new RegExp(NUMBER, 'g')) ?? []).map(Number);
+/** The numbers of a value that is one number or the text of a range (#14649); none for any other value. */
+const numbersOf = (value: unknown): number[] => typeof value === 'number' ? [value] : typeof value === 'string' && RANGE.test(value) ? numbersIn(value.replace('–', ' ')) : [];
 /** The text of a range shows one bound only together with the other one. */
 const losesBound = ({ structure, value, values }: UnitProperty): boolean =>
   structure === 'bounded' && values !== undefined && !values.every((bound) => numbersIn(String(value)).includes(Number(bound)));
@@ -152,12 +156,13 @@ export class Ifc5PropertyUnits {
     if (this.fromIfcx && dataType === undefined && unit === undefined && this.store.properties.getForEntity(entityId).some((set) => set.name === setName
       && set.properties.some((saved) => saved.name === name && saved.dataType === undefined && saved.unit === undefined))) return true;
     const kind = OFFICIAL_KINDS.get(name);
-    if (kind === 'count') return (Number.isInteger(value) || (isTypedPropertyValue(value) && value.type === 'IfcInteger')) && unit === undefined && COUNT_TYPES.has(dataType?.toUpperCase());
+    const numbers = numbersOf(value);
+    if (kind === 'count') return ((numbers.length > 0 && numbers.every(Number.isInteger)) || (isTypedPropertyValue(value) && value.type === 'IfcInteger')) && unit === undefined && COUNT_TYPES.has(dataType?.toUpperCase());
     if (kind) return typeof value === kind;
     const official = OFFICIAL_UNITS.get(name), measure = dataType ? measureUnit(dataType) : undefined;
     if (official === undefined) return true;
-    if (typeof value !== 'number' || (measure && (measure.kind !== 'typed' || measure.unitType !== official.unitType))) return false;
-    return unit === official.symbol || (this.fromIfcx && unit === undefined && measure !== undefined);
+    if (numbers.length === 0 || (measure && (measure.kind !== 'typed' || measure.unitType !== official.unitType))) return false;
+    return unit === official.symbol || (this.fromIfcx && typeof value === 'number' && unit === undefined && measure !== undefined);
   }
 
   /** Whether the text of a list or a group holds numbers whose unit or bounds it does not say. */

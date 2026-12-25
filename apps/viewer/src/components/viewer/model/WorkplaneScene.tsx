@@ -14,6 +14,7 @@
 
 import { useEffect, useMemo } from 'react';
 import { useViewerStore, type ViewerState } from '@/store';
+import '@/lib/commands/modeling/builtin-resolvers';
 import { resolveWorkplane } from '@/lib/commands/modeling/registry';
 import type { Vec2 } from '@/lib/snap/types';
 import type { Workplane } from '@/lib/commands/modeling/types';

@@ -80,6 +80,10 @@ function cursorToRepick(ctx: MouseHandlerContext, passSnap: boolean): MeasureCur
 /** Re-pick the live preview at `cursor` through `picking`, through the move's own pick. */
 function repickAt(ctx: MouseHandlerContext, cursor: MeasureCursor, picking: MouseHandlerContext): void {
   const point = useViewerStore.getState().measureMode === 'point';
+  // Advance the camera-state pass and cursor view to the new Snap setting before deferring,
+  // so a frame rendered while readback is pending does not invalidate `cursor.view` before a second toggle.
+  syncMeasureScreenCoords(picking);
+  cursor.view = ctx.lastCameraStateRef.current;
   const run = () => {
     // Bring the pass up to the picking setting first (the Point hover does so itself), so the next frame keeps
     // its state and the next toggle still finds the cursor's view current.

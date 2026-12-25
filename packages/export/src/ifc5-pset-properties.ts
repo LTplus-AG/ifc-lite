@@ -73,17 +73,30 @@ export interface PsetPropertySinks {
   propertiesLeftOut: Ifc5LeftOutProperty[];
 }
 
+const isNumeric = (type: PropertyValueType): boolean => type === PropertyValueType.Real || type === PropertyValueType.Integer;
+
+/**
+ * The type a value is written as. A bounded value reads as its display text,
+ * `9 [1 – 9]`, under the type of its bounds. As a number that is `NaN`, which
+ * JSON writes as `null`, so text that is no number goes out as text (#14649).
+ */
+function writtenType({ value, type }: PsetLike['properties'][number]): PropertyValueType {
+  if (!isNumeric(type) || typeof value !== 'string') return type;
+  if (ifcxPropertyValue(value, type) !== value) return type;
+  return Number.isFinite(Number(value)) ? type : PropertyValueType.Text;
+}
+
 /** IFCX uses native JSON types rather than IFC wrapped types, except for an integer beyond 2^53. */
 function toIfcxValue(value: PropertyValue, type: PropertyValueType, dataType?: string): PropertyValue | TypedPropertyValue {
   if (value === null || value === undefined) return null;
+  // Blank text states no number, but `Number('')` is 0.
+  if (isNumeric(type) && typeof value === 'string' && value.trim() === '') return null;
   const exact = ifcxPropertyValue(value, type);
   if (exact !== value) return exact;
   switch (type) {
     case PropertyValueType.Real:
     case PropertyValueType.Integer: {
       const number = Number(value);
-      // A range is the text `1 [0 – 2]`, which would become `null`.
-      if (typeof value === 'string' && Number.isNaN(number)) return value;
       // IFC4 allows a count of 2.5.
       return type === PropertyValueType.Integer && dataType?.toUpperCase() !== 'IFCCOUNTMEASURE' ? Math.round(number) : number;
     }
@@ -102,9 +115,8 @@ function typedScalar(value: unknown): string | number | boolean | null {
 }
 
 /** The IFC type of a value: a measure keeps its own, so that its unit makes sense. */
-function typeNameOf({ type, dataType }: UnitProperty & { type: PropertyValueType }, value: unknown): string {
+function typeNameOf(type: PropertyValueType, dataType: string | undefined, value: unknown): string {
   if (typeof value === 'number' && dataType && measureUnit(dataType)) return IFC_ENTITY_NAMES[dataType.toUpperCase()] ?? dataType;
-  if (typeof value === 'string' && (type === PropertyValueType.Real || type === PropertyValueType.Integer)) return 'IfcText';
   return PROPERTY_TYPE_NAMES[type] ?? 'IfcLabel';
 }
 
@@ -148,7 +160,8 @@ export function writePsetProperties(
       const prop = units.current(read, entityId, pset.name);
       const named = IFC5_KNOWN_PROP_NAMES.has(prop.name);
       if (onlyKnownProperties && !named) continue;
-      const stated = toIfcxValue(prop.value, prop.type, prop.dataType);
+      const type = writtenType(prop);
+      const stated = toIfcxValue(prop.value, type, prop.dataType);
       // The inputs of a parametric object are plain numbers in the units of its script.
       const isInput = !onlyKnownProperties && pset.name === PARAMETER_VALUES_SET;
       const converted = isInput ? { value: stated } : units.convert(prop, stated, entityId, pset.name);
@@ -161,7 +174,7 @@ export function writePsetProperties(
       if (isInput) {
         attributes[`${EXPORTED_VALUES_PREFIX}${prop.name}`] = value;
       } else if (!onlyKnownProperties) {
-        const typed: TypedPropertyValue = isTypedPropertyValue(value) ? value : { type: typeNameOf(prop, value), value: typedScalar(value), ...(unit ? { unit } : {}) };
+        const typed: TypedPropertyValue = isTypedPropertyValue(value) ? value : { type: typeNameOf(type, prop.dataType, value), value: typedScalar(value), ...(unit ? { unit } : {}) };
         attributes[`${V5A_ATTR_PREFIX}${pset.name}::${prop.name}`] = typed;
       }
       if (known) {
@@ -176,7 +189,7 @@ export function writePsetProperties(
         }
         attributes[flatKey] = value;
       }
-      const rounding = integerRounding(prop.value, prop.type, known || pset.name === PARAMETER_VALUES_SET);
+      const rounding = integerRounding(prop.value, type, known || pset.name === PARAMETER_VALUES_SET);
       if (rounding) sinks.roundedIntegers.push({ entityId, psetName: pset.name, propertyName: prop.name, ...rounding });
       written++;
     }

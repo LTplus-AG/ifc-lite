@@ -66,6 +66,17 @@ describe('units of properties in an IFCX file (#14990)', () => {
     expect(leftOut).toEqual([]);
   });
 
+  it('a range under an official name is converted too, and only one of the right kind goes there', async () => {
+    const range = (type: string): string => `IFCPROPERTYBOUNDEDVALUE(${type}(2000.),${type}(500.),$,${type}(1500.))`;
+    const store = await model([['Height', range('IFCLENGTHMEASURE')], ['Width', range('IFCAREAMEASURE')], ['Depth', range('IFCREAL')],
+      ['NumberOfStoreys', 'IFCPROPERTYBOUNDEDVALUE(IFCINTEGER(5),IFCINTEGER(1),$,IFCINTEGER(3))']]);
+    for (const view of [undefined, viewOf(store)]) {
+      const { flat, leftOut } = exported(store, { onlyKnownProperties: true }, view);
+      expect([flat('Height'), flat('NumberOfStoreys')]).toEqual(['1.5 [0.5 – 2]', '3 [1 – 5]']);
+      expect(leftOut).toEqual([['Width', 'other-meaning'], ['Depth', 'other-meaning']]);
+    }
+  });
+
   it('lists and ranges are converted number by number; a table is left out and named', async () => {
     const values = 'IFCLENGTHMEASURE(1000.),IFCLENGTHMEASURE(2500.)';
     const properties = [

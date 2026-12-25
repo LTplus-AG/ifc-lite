@@ -1274,7 +1274,7 @@ are written in SI units, since IFCX has no project units: 3000 mm become 3 m, an
 an element belongs to count, and units changed in the session count too. Lists
 and ranges are converted number by number. A value whose unit was named in an
 edit keeps that unit. An official name such as `Height` is used only for a value
-that is a length.
+that is a length, or a range of lengths.
 `result.stats.quantitiesLeftOut` lists each quantity that is not in the file, and
 `result.stats.propertiesLeftOut` each property left out because of its unit or
 value, such as a table, a range that would lose a bound, or a measure whose unit
@@ -1333,7 +1333,7 @@ itself is written only with `onlyTreeEntities: false`. Otherwise
 With `changesOnly` each edited element counts for itself.
 
 A single integer value beyond 2^53, such as `1234567890123456789`, keeps every
-digit; a bounded value is written as `null`. Under a pset-qualified key
+digit. Under a pset-qualified key
 (`onlyKnownProperties: false`) the file holds the integer as text,
 `{ "type": "IfcInteger", "value": "1234567890123456789" }`. An official
 `bsi::ifc::prop::*` key holds a bare value, so there it is a JSON number with
@@ -1353,6 +1353,10 @@ the layer registry, and the viewer's layer client alongside `stringifyIfcx` and
 records, and non-round-trippable unquoted typed integers while preserving
 unquoted typed numbers whose JSON spelling already round-trips through JS
 `Number` so existing stored layers keep their `blake3` layer IDs.
+
+A bounded numeric property with a lower and an upper bound is written as text,
+for example `9 [1 – 9]`, also under an official key. With a single bound it is a
+number.
 
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
 It does not write georeferencing.

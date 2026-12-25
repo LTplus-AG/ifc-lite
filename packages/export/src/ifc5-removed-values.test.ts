@@ -139,7 +139,10 @@ describe('a changes-only file over its source has what a full export has (#15040
         // the reader lists among the properties too, unless the source has a property of that name.
         const wall = full[guid(20)] as { name: string; values: string[] };
         wall.name = '';
-        if (from === 'STEP') wall.values.unshift('IFC Properties.Name = ');
+        if (from === 'STEP') {
+          wall.values.push('IFC Properties.Name = ');
+          wall.values.sort();
+        }
       }
       const changesContent = changesOf(store, view).content;
       const composed = await laidOver(text, changesContent);

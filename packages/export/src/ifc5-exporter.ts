@@ -31,7 +31,9 @@ import { Ifc5QuantityWriter } from './ifc5-quantities.js';
 import { removedValues } from './ifc5-removed-values.js';
 import { addClassificationAttribute } from './ifc5-classification.js';
 import { buildIfc5TreeScope } from './ifc5-tree-scope.js';
-import { ifc5EntityRows, type Ifc5EntityRow } from './ifc5-effective-rows.js';
+import {
+  createIfc5RootAttributeReader, ifc5EntityRows, ifc5RootAttributeSchemas, writeIfc5RootAttributes, type Ifc5EntityRow,
+} from './ifc5-effective-rows.js';
 import { ifc5ElementIds, ifc5ElementKinds, parametricDataLeftOut, type Ifc5LeftOutElement } from './ifc5-left-out.js';
 import { changedPlaces, globalIdsLeftOut, ifcxSourceTree, rowsOfSource, sourcePaths } from './ifc5-changes-only.js';
 import { writeSpaceBoundaries } from './ifc5-space-boundaries.js';
@@ -171,6 +173,7 @@ export class Ifc5Exporter {
     );
     const sinks: PsetPropertySinks = { unrepresentedPropertySets: [], propertyCollisions: [], roundedIntegers: [], propertiesLeftOut: [] };
     const units = new Ifc5PropertyUnits(this.dataStore, options.applyMutations !== false ? this.mutationView : null, treeScope.parentOf);
+    const rootAttributes = createIfc5RootAttributeReader(this.dataStore, this.mutationView, options.applyMutations !== false);
 
     // Find the project entity so we can create a root node pointing to it
     let projectExpressId: number | null = null;
@@ -220,11 +223,9 @@ export class Ifc5Exporter {
         attributes['bsi::ifc::prop::Name'] = name;
       }
 
-      // Description → bsi::ifc::prop::Description
-      const description = row.description;
-      if (description) {
-        attributes['bsi::ifc::prop::Description'] = description;
-      }
+      // Description, ObjectType, Tag, LongName → bsi::ifc::prop::* (#15115)
+      const root = rootAttributes.effective(expressId, row.type);
+      writeIfc5RootAttributes(attributes, root);
 
       // Properties
       if (options.includeProperties !== false) {
@@ -241,7 +242,7 @@ export class Ifc5Exporter {
       }
 
       addClassificationAttribute(this.dataStore, expressId, attributes);
-      addRemovals(attributes, expressId, row);
+      addRemovals(attributes, expressId, { name: row.name, ...root });
 
       // Build node
       const node: IfcxNodeOutput = { path };
@@ -323,7 +324,7 @@ export class Ifc5Exporter {
         timestamp: new Date().toISOString(),
       },
       imports,
-      schemas: { ...(appearance.images.length ? IFCX_APPEARANCE_SCHEMAS : {}), ...georeference.schemas, ...stepSchemas },
+      schemas: { ...ifc5RootAttributeSchemas(nodes), ...(appearance.images.length ? IFCX_APPEARANCE_SCHEMAS : {}), ...georeference.schemas, ...stepSchemas },
       data: nodes,
     };
 

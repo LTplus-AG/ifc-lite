@@ -11,14 +11,17 @@ import { StringTable } from '@ifc-lite/data';
 import { composeIfcx, extractProperties, isTypedPropertyValue, parseIfcxJson, parseV5aKey, V5A_ATTR_PREFIX, type ComposedNode, type IfcxFile } from '@ifc-lite/ifcx';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { createIfc5RootAttributeReader, IFCX_ROOT_ATTR_KEYS, type Ifc5RootAttributes } from './ifc5-effective-rows.js';
 import { IFC5_KNOWN_PROP_NAMES } from './ifc5-export-helpers.js';
-import { readPsetsForIfc5, writePsetProperties } from './ifc5-pset-properties.js';
+import { isStepTypeObject, readPsetsForIfc5, writePsetProperties } from './ifc5-pset-properties.js';
 import { Ifc5PropertyUnits } from './ifc5-property-units.js';
 import { Ifc5QuantityWriter } from './ifc5-quantities.js';
 import { Ifc5QuantityReader } from './ifc5-quantity-read.js';
 
 type Attributes = Record<string, unknown>;
-const NAME = 'bsi::ifc::prop::Name', LEGACY_NAME = 'bsi::ifc::name', DESCRIPTION = 'bsi::ifc::prop::Description';
+const NAME = 'bsi::ifc::prop::Name', LEGACY_NAME = 'bsi::ifc::name';
+const { description: DESCRIPTION, objectType: OBJECT_TYPE, tag: TAG, longName: LONG_NAME } = IFCX_ROOT_ATTR_KEYS;
+const ROOT_ATTR_KEYS: ReadonlySet<string> = new Set([NAME, LEGACY_NAME, DESCRIPTION, OBJECT_TYPE, TAG, LONG_NAME]);
 /** The set the IFCX reader gives a quantity whose key names none. */
 const BASE_QUANTITIES = /^(Qto_.*)?BaseQuantities$/;
 
@@ -68,8 +71,8 @@ function statedBy(key: string, value: unknown, source: Members, baseQuantities: 
   return members.length === 0 && !qualified && source.hasValue(name, value) ? { members, repeats: name } : { members };
 }
 
-/** Adds the removals of one element to its attributes. `name` and `description` are those the session has. */
-export type RemovedValues = (attributes: Attributes, entityId: number, now: { name: string; description: string }) => void;
+/** Adds the removals of one element to its attributes. `now` holds the session's current root attributes. */
+export type RemovedValues = (attributes: Attributes, entityId: number, now: { name: string } & Ifc5RootAttributes) => void;
 
 /** For a changes-only export of `view`; without one there is nothing to remove. */
 export function removedValues(
@@ -79,19 +82,28 @@ export function removedValues(
   const before = new Ifc5QuantityWriter(store, null, false), after = new Ifc5QuantityWriter(store, view, false);
   const unitsBefore = new Ifc5PropertyUnits(store, null, parentOf), unitsAfter = new Ifc5PropertyUnits(store, view, parentOf);
   const quantitiesBefore = new Ifc5QuantityReader(store, null), quantitiesAfter = new Ifc5QuantityReader(store, view);
+  const rootSource = createIfc5RootAttributeReader(store, null, false);
 
-  const cleared = (id: number, now: { name: string; description: string }): string[] => [
-    ...(store.entities.getName(id) && !now.name ? [NAME] : []), ...(store.entities.getDescription(id) && !now.description ? [DESCRIPTION] : [])];
+  const cleared = (id: number, now: { name: string } & Ifc5RootAttributes): string[] => {
+    const source = rootSource.source(id);
+    return [
+      ...(store.entities.getName(id) && !now.name ? [NAME] : []),
+      ...(source.description && !now.description ? [DESCRIPTION] : []),
+      ...(source.objectType && !now.objectType ? [OBJECT_TYPE] : []),
+      ...(source.tag && !now.tag ? [TAG] : []),
+      ...(source.longName && !now.longName ? [LONG_NAME] : []),
+    ];
+  };
 
   /**
    * A view without a reader of its own knows only its edits, and what it does not know is not removed.
    * The view wants a `globalId` for each set. A set can lack one, and nothing here reads or writes it.
    */
   const propertySets = (id: number, own: MutablePropertyView | null): ReturnType<typeof readPsetsForIfc5> =>
-    !own ? readPsetsForIfc5(store, null, id, false)
-      : own.getBasePropertiesForEntity(id).length > 0 ? readPsetsForIfc5(store, own, id, true)
-        : own.getForEntity(id, (base) => store.onDemandPropertyMap?.has(base)
-          ? extractPropertiesOnDemand(store, base, own).map((set) => ({ ...set, globalId: set.globalId ?? '' })) : store.properties?.getForEntity(base) ?? []);
+    !own || isStepTypeObject(store, own, id) || own.getBasePropertiesForEntity(id).length > 0
+      ? readPsetsForIfc5(store, own, id, own !== null)
+      : own.getForEntity(id, (base) => store.onDemandPropertyMap?.has(base)
+        ? extractPropertiesOnDemand(store, base, own).map((set) => ({ ...set, globalId: set.globalId ?? '' })) : store.properties?.getForEntity(base) ?? []);
 
   /** The source is a file this exporter writes from the unedited model, with all properties or only the official ones. */
   const written = (id: number, own: MutablePropertyView | null, quantities: Ifc5QuantityWriter, units: Ifc5PropertyUnits): Attributes => {
@@ -136,7 +148,7 @@ export function removedValues(
         const baseQuantities = [...new Set(quantitiesBefore.read(id).map(({ setName }) => setName))].filter((name) => BASE_QUANTITIES.test(name));
         const edited = source.editedIn(current);
         if (edited.members.size > 0 || !current.hasAll(source)) for (const [key, value] of node.attributes) {
-          if (key === NAME || key === LEGACY_NAME || key === DESCRIPTION) continue;
+          if (ROOT_ATTR_KEYS.has(key)) continue;
           const { members: stated, repeats } = statedBy(key, value, source, baseQuantities);
           // Where the file does not hold the new value under this key, the old one must not stay. Names it never holds are not its concern.
           const outdated = !Object.hasOwn(attributes, key) && (stated.some(([set, name]) => edited.members.has(JSON.stringify([set, name])) && (!onlyKnown || IFC5_KNOWN_PROP_NAMES.has(name)))

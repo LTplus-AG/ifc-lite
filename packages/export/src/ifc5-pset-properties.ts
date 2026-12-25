@@ -34,8 +34,10 @@
  * since a reader that parses JSON numbers as doubles rounds it.
  */
 
-import { IFC_ENTITY_NAMES, PropertyValueType, type PropertyValue } from '@ifc-lite/data';
-import { extractPropertiesOnDemand, measureUnit, type IfcDataStore } from '@ifc-lite/parser';
+import { IFC_ENTITY_NAMES, PropertyValueType, type Property, type PropertySet, type PropertyValue } from '@ifc-lite/data';
+import {
+  extractPropertiesOnDemand, extractTypeEntityOwnProperties, getInheritanceChainAcrossSchemas, measureUnit, type IfcDataStore,
+} from '@ifc-lite/parser';
 import { PARAMETER_VALUES_SET, type MutablePropertyView } from '@ifc-lite/mutations';
 import {
   EXPORTED_VALUES_PREFIX, PROPERTY_TYPE_NAMES, V5A_ATTR_PREFIX, ifcxPropertyValue, integerRounding, isTypedPropertyValue,
@@ -43,6 +45,7 @@ import {
 } from '@ifc-lite/ifcx';
 import type { Ifc5LeftOutProperty, Ifc5PropertyUnits, UnitProperty } from './ifc5-property-units.js';
 import { IFC5_KNOWN_PROP_NAMES, recordIfEmptyPset, type UnrepresentedPropertySet } from './ifc5-export-helpers.js';
+import { asMetadataReadView, copySetIdentity } from './step-overlay-property-base.js';
 import { unroundedPropertyValue } from './unrounded-property-value.js';
 
 /** A flat official-schema key two psets on one entity disagreed on (#5376). */
@@ -134,7 +137,42 @@ export function readPsetsForIfc5(dataStore: IfcDataStore, mutationView: MutableP
   }));
 }
 
+const typeClassCache = new Map<string, boolean>();
+
+/** True when `entityId` is a STEP-backed `IfcTypeObject` subtype that may own sets via `HasPropertySets` (#15115). */
+export function isStepTypeObject(dataStore: IfcDataStore, view: MutablePropertyView | null, entityId: number): boolean {
+  if (dataStore.schemaVersion === 'IFC5' || !dataStore.source?.length) return false;
+  const type = (view?.getEntityTypeMutation?.(entityId)?.newType
+    ?? view?.readNewEntity?.(entityId)?.type
+    ?? view?.getNewEntity?.(entityId)?.type
+    ?? dataStore.entities.getTypeName(entityId)) || '';
+  if (!type || type === 'Unknown') return false;
+  let isType = typeClassCache.get(type);
+  if (isType === undefined) {
+    isType = getInheritanceChainAcrossSchemas(type).includes('IfcTypeObject');
+    typeClassCache.set(type, isType);
+  }
+  return isType;
+}
+
+function normalizeTypePsets(sets: ReturnType<typeof extractTypeEntityOwnProperties>): PropertySet[] {
+  return sets.map((set) => copySetIdentity(set, {
+    name: set.name,
+    globalId: set.globalId ?? '',
+    properties: set.properties as Property[],
+    ...(set.predefined ? { predefined: true as const } : {}),
+  }));
+}
+
 function effectivePsets(dataStore: IfcDataStore, view: MutablePropertyView | null, entityId: number): readonly PsetLike[] {
+  if (isStepTypeObject(dataStore, view, entityId)) {
+    if (view) {
+      const metadataView = asMetadataReadView(view);
+      return view.getForEntity(entityId, (baseId) => normalizeTypePsets(extractTypeEntityOwnProperties(dataStore, baseId, metadataView)));
+    }
+    const own = extractTypeEntityOwnProperties(dataStore, entityId);
+    return own.length > 0 ? own : (dataStore.properties?.getForEntity(entityId) ?? []);
+  }
   if (view) return view.getForEntity(entityId);
   const eager = dataStore.properties?.getForEntity(entityId) ?? [];
   return eager.length > 0 ? eager : (dataStore.onDemandPropertyMap?.has(entityId) ? extractPropertiesOnDemand(dataStore, entityId) : eager);

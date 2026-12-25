@@ -69,7 +69,7 @@ export function AppearanceScopeFields(props: Pick<AppearancePanelViewProps,
         onClick={() => props.onScopeChange({ kind: 'filter', query: ownAppearanceQuery(latest) })}>{t('appearance.scopeFields.useUpdatedFilter')}</Button>}
       <p className="text-2xs text-muted-foreground">{t('appearance.scopeFields.filterNote')}</p>
     </div>}
-    <div className="flex items-center gap-2 text-2xs text-muted-foreground">
+    <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
       <span>{t('appearance.scopeFields.saveFiltersHint')}</span>
       <Button type="button" size="sm" variant="ghost" disabled={props.disabled}
         onClick={() => setFilters(loadSavedFilters(ownAppearanceQuery))}>{t('appearance.scopeFields.refreshFilters')}</Button>

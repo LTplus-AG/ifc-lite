@@ -265,6 +265,7 @@ function applyMutation(
       throw new Error('A name-based component cannot represent a set deletion by GlobalId.');
     case 'DELETE_PROPERTY_SET':
     case 'DELETE_QUANTITY_SET':
+      if (mutation.undone) break; // The set of the file is there again, with its members.
       if (mutation.setGlobalId !== undefined) throw new Error('A name-based component cannot represent a set deletion by GlobalId.');
       if (mutation.psetName) {
         const componentKey = `${mutation.type === 'DELETE_PROPERTY_SET' ? 'pset' : 'qset'}:${mutation.psetName}`;

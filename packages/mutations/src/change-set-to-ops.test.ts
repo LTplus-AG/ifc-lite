@@ -3,8 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { changeSetToOps, deriveEntityIdentity } from './change-set-to-ops.js';
 import type { EntityIdentityResolver } from './change-set-to-ops.js';
+import { MutablePropertyView } from './mutable-property-view.js';
 import type { ChangeSet, Mutation, MutationType, PropertyValue } from './types.js';
 
 let mutationCounter = 0;
@@ -113,6 +115,18 @@ describe('changeSetToOps', () => {
       ...(values ? [{ op: 'set-component', ...target, values }] : []),
       { op: 'set-component', ...target, entity: '3fAx$GlobalId05', values: { Before: 1 } },
     ]);
+  });
+
+  it.each(['property', 'quantity'] as const)('publishes no deletion of a %s set that was undone (#14827)', kind => {
+    const view = new MutablePropertyView(null, 'm'), psetName = 'Own';
+    view.setOnDemandExtractor(() => [{ name: psetName, globalId: 'p', properties: [{ name: 'Old', type: PropertyValueType.Integer, value: 1 }] }]);
+    view.setQuantityExtractor(() => [{ name: psetName, globalId: 'q', quantities: [{ name: 'Old', type: QuantityType.Count, value: 1 }] }]);
+    const deletion = kind === 'property' ? view.deletePropertySet(42, psetName) : view.deleteQuantitySet(42, psetName);
+    view.restoreSetOverlay(deletion.setOverlay!.before);
+    if (kind === 'property') view.setProperty(42, psetName, 'New', 2, PropertyValueType.Integer);
+    else view.setQuantity(42, psetName, 'New', 2, QuantityType.Count);
+    const { ops } = changeSetToOps(changeSet(view.getMutations()), resolver);
+    expect(ops).toEqual([{ op: 'set-component', entity: '3fAx$GlobalId42', componentKey: `${kind === 'property' ? 'pset' : 'qset'}:${psetName}`, values: { New: 2 } }]);
   });
 
   it('an entity-level delete alone emits only tombstone-entity', () => {

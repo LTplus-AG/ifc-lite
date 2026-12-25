@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/lib/unbounded/unbounded-duplicate-replay.ts b/apps/viewer/src/lib/unbounded/unbounded-duplicate-replay.ts
+--- a/apps/viewer/src/lib/unbounded/unbounded-duplicate-replay.ts
++++ b/apps/viewer/src/lib/unbounded/unbounded-duplicate-replay.ts
+@@ -19,7 +19,7 @@
+ ): Promise<ScanCompletePayload> {
+   const projectIds = new Set<number>();
+   let first: ScanCompletePayload | undefined = await consume(scanFile(file, frame, maxBlocks, undefined, projectIds));
+-  const shadowedRecords = first.blocks.disjoint
++  const shadowedRecords = first.blocks.disjoint && !first.joinedBlocks
+     ? undefined : await writeShadowedRecords(await openDirectory(), first.blocks, fileReader(file), first.joinedBlocks);
+   if (!shadowedRecords) {
+     if (frame.lengthUnitRefused) throw new UnusableLengthUnitError();

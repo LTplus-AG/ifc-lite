@@ -30,11 +30,13 @@ import {
   type WallReshape,
   type WallReshapeOptions,
 } from '@ifc-lite/create';
+import type { StoreEditor } from '@ifc-lite/mutations';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ViewerState } from '../index.js';
 import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale.js';
 import { storeyWallAxes } from '@/lib/snap/sources/semantic-walls.js';
-import { modelEditTarget, recordModellingEdit, type ModellingStore } from './mutation-modelling-records.js';
+import { readModelEditTarget, recordModellingEdit, type ModellingStore } from './mutation-modelling-records.js';
 
 /** Why a model cannot take wall joins at all, or null. */
 export function wallJoinRefusal(state: ViewerState, modelId: string): Refusal | null {
@@ -72,6 +74,27 @@ function distanceToSegment(p: readonly [number, number], { a, b }: Segment): num
   return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
 }
 
+function applyWallJoins(
+  draft: StoreEditor,
+  dataStore: IfcDataStore,
+  partners: ReadonlySet<number>,
+  wallId: number,
+): { joined: number[]; skipped: Array<{ wallId: number; reason: string }> } {
+  const anchor = resolveWallJoinAnchor(dataStore, draft.getMutationView());
+  const joined: number[] = [];
+  const skipped: Array<{ wallId: number; reason: string }> = [];
+  for (const partner of partners) {
+    // A pair that does not meet (a fold-back, a wall in another frame) is refused before anything is written.
+    try {
+      joinWallsInStore(draft, dataStore, anchor, partner, wallId);
+      joined.push(partner);
+    } catch (error) {
+      skipped.push({ wallId: partner, reason: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  return { joined, skipped };
+}
+
 /**
  * Join a wall just placed to the walls it meets: `chain` (the walls before it
  * in the same chain, whose ends it starts from or closes on) and any other wall
@@ -88,9 +111,9 @@ export function joinPlacedWallIn(
   const state = store.getState();
   const refusal = mutationRefusal(state, modelId) ?? wallJoinRefusal(state, modelId);
   if (refusal) return refused(refusal);
-  const target = modelEditTarget(state, modelId);
-  if (!target) return refused(modelUnavailable(modelId));
-  const { dataStore, view } = target;
+  const dataStore = state.models.get(modelId)?.ifcDataStore;
+  if (!dataStore) return refused(modelUnavailable(modelId));
+  const view = state.mutationViews.get(modelId);
   const scale = getModelLengthUnitScale(dataStore);
   const placed = readWallJoinTarget(dataStore, view, wallId, scale);
   if (!placed) return refused(editRefusal('editRefusal.wallJoinBody', { id: String(wallId) }));
@@ -109,25 +132,21 @@ export function joinPlacedWallIn(
   }
   if (partners.size === 0) return { ok: true, joined: [], skipped: [] };
 
-  const joined: number[] = [];
-  const skipped: Array<{ wallId: number; reason: string }> = [];
   try {
-    recordModellingEdit(store, modelId, (_methods, draft) => {
-      const anchor = resolveWallJoinAnchor(dataStore, draft.getMutationView());
-      for (const partner of partners) {
-        // A pair that does not meet (a fold-back, a wall in another frame) is refused before anything is written.
-        try {
-          joinWallsInStore(draft, dataStore, anchor, partner, wallId);
-          joined.push(partner);
-        } catch (error) {
-          skipped.push({ wallId: partner, reason: error instanceof Error ? error.message : String(error) });
-        }
-      }
-    });
+    if (!view) {
+      // Preview on an unregistered cold target so an all-skipped join or anchor refusal
+      // never registers live edit state on an unedited model (#15068).
+      const cold = readModelEditTarget(state, modelId);
+      if (!cold) return refused(modelUnavailable(modelId));
+      const preview = applyWallJoins(cold.editor, dataStore, partners, wallId);
+      if (preview.joined.length === 0) return { ok: true, joined: [], skipped: preview.skipped };
+    }
+    const { joined, skipped } = recordModellingEdit(store, modelId, (_methods, draft) =>
+      applyWallJoins(draft, dataStore, partners, wallId));
+    return { ok: true, joined, skipped };
   } catch (error) {
     return refused(refusalFrom(error));
   }
-  return { ok: true, joined, skipped };
 }
 
 export type WallReshapeOutcome =
@@ -148,12 +167,18 @@ export function reshapeWallsIn(
   const state = store.getState();
   const denial = mutationRefusal(state, modelId);
   if (denial) return refused(denial);
-  const target = modelEditTarget(state, modelId);
-  if (!target) return refused(modelUnavailable(modelId));
+  const dataStore = state.models.get(modelId)?.ifcDataStore;
+  if (!dataStore) return refused(modelUnavailable(modelId));
   try {
+    if (!state.mutationViews.has(modelId)) {
+      const cold = readModelEditTarget(state, modelId);
+      if (!cold) return refused(modelUnavailable(modelId));
+      const anchor = resolveWallJoinAnchor(dataStore, cold.view);
+      reshapeWallsInStore(cold.editor, dataStore, anchor, edits, options);
+    }
     const result = recordModellingEdit(store, modelId, (_methods, draft) => {
-      const anchor = resolveWallJoinAnchor(target.dataStore, draft.getMutationView());
-      return reshapeWallsInStore(draft, target.dataStore, anchor, edits, options);
+      const anchor = resolveWallJoinAnchor(dataStore, draft.getMutationView());
+      return reshapeWallsInStore(draft, dataStore, anchor, edits, options);
     }, batchId);
     return { ok: true, walls: result.walls, droppedJoins: result.droppedRelIds.length };
   } catch (error) {
@@ -163,11 +188,12 @@ export function reshapeWallsIn(
 
 /** The walls joined to any of `wallIds` (not those themselves): the ones a change to `wallIds` re-cuts. */
 export function joinedPartnersOf(state: ViewerState, modelId: string, wallIds: readonly number[]): number[] {
-  const target = modelEditTarget(state, modelId);
-  if (!target) return [];
+  const dataStore = state.models.get(modelId)?.ifcDataStore;
+  if (!dataStore) return [];
+  const view = state.mutationViews.get(modelId) ?? null;
   const own = new Set(wallIds);
   const partners = new Set<number>();
-  for (const rel of readWallJoinRels(target.dataStore, target.view, own)) {
+  for (const rel of readWallJoinRels(dataStore, view, own)) {
     for (const id of [rel.relatingId, rel.relatedId]) if (!own.has(id)) partners.add(id);
   }
   return [...partners];

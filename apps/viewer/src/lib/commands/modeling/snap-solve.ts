@@ -62,7 +62,34 @@ export function profileOf(command: ModelingCommand): SnapProfile {
   return typeof command.snap === 'string' ? MODELING_SNAP_PROFILE : command.snap;
 }
 
-/** One semantic (wall-axis) source per session model; it rebuilds itself on edits and storey changes. */
+/**
+ * Monotonic revision for one model's snap source: bumps when `mutationVersion`
+ * changes OR when the model's `ifcDataStore` or `mutationViews` entry is
+ * registered/replaced/cleared without bumping `mutationVersion` (#15068).
+ * Uses weak references so module-level snap singletons never retain closed models.
+ */
+function sourceVersion(modelId: string): () => number {
+  let lastStore: WeakRef<object> | null | undefined;
+  let lastView: WeakRef<object> | null | undefined;
+  let lastMutationVersion = -1;
+  let rev = 0;
+  return () => {
+    const s = useViewerStore.getState();
+    const store = s.models.get(modelId)?.ifcDataStore ?? null;
+    const view = s.mutationViews.get(modelId) ?? null;
+    const sameStore = store ? lastStore?.deref() === store : lastStore === null;
+    const sameView = view ? lastView?.deref() === view : lastView === null;
+    if (!sameStore || !sameView || s.mutationVersion !== lastMutationVersion) {
+      lastStore = store ? new WeakRef(store) : null;
+      lastView = view ? new WeakRef(view) : null;
+      lastMutationVersion = s.mutationVersion;
+      rev++;
+    }
+    return rev;
+  };
+}
+
+/** One semantic (wall-axis) source per session model; it rebuilds itself on edits, view changes, and storey changes. */
 let semantic: { modelId: string; source: SemanticSource } | null = null;
 
 function semanticSource(modelId: string): SemanticSource {
@@ -71,7 +98,7 @@ function semanticSource(modelId: string): SemanticSource {
     modelId,
     // Wall lines passing near the cursor feed extension / intersection guides.
     extensions: true,
-    version: () => useViewerStore.getState().mutationVersion,
+    version: sourceVersion(modelId),
     storeyId: () => useViewerStore.getState().session?.storeyId ?? null,
     loadAxes: (storeyId) => [...modelWallAxes(modelId, storeyId).values()],
   });
@@ -86,13 +113,12 @@ export function ifcGridSource(modelId: string): IfcGridSource {
   if (designGrid?.modelId === modelId) return designGrid.source;
   const source = createIfcGridSource({
     modelId,
-    version: () => useViewerStore.getState().mutationVersion,
+    version: sourceVersion(modelId),
     storeyId: () => useViewerStore.getState().session?.storeyId ?? null,
     loadAxes: (storeyId) => {
       const s = useViewerStore.getState();
       const store = s.models.get(modelId)?.ifcDataStore;
-      const view = s.mutationViews.get(modelId);
-      return store && view ? storeyGridAxes(store, view, storeyId) : [];
+      return store ? storeyGridAxes(store, s.mutationViews.get(modelId), storeyId) : [];
     },
   });
   designGrid = { modelId, source };

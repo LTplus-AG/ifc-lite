@@ -259,3 +259,11 @@ it('startup metadata matches every lazy storage refusal and its placeholders (#1
     assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
   }
 });
+
+it('startup metadata matches every lazy terrain, zone, compare and BCF refusal and its placeholders (#14777)', async () => {
+  const { terrainRefusalsEn } = await requiredModule(() => import('./catalogues/terrain-refusals.en'), 'the terrain refusals have a catalogue');
+  for (const [key, value] of Object.entries(terrainRefusalsEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+  assert.equal(lazyMessageParameters('terrainRefusal.unknown'), null);
+});

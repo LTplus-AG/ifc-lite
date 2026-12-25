@@ -31,10 +31,12 @@ import { randomBytes } from 'node:crypto';
 
 import type { Persistence } from './persistence.js';
 import { mergeUpdateFrames } from './persistence.js';
+import { fetchAll, LoadSlots } from './s3-load-slots.js';
 
 /** Minimum S3 surface we need; AWS SDK satisfies it directly. */
 export interface S3LikeClient {
-  send(command: unknown): Promise<unknown>;
+  /** `abortSignal` ends a request whose answer is no longer needed. A client may ignore it. */
+  send(command: unknown, options?: { abortSignal?: AbortSignal }): Promise<unknown>;
 }
 
 export interface S3Commands {
@@ -76,6 +78,7 @@ export class S3Persistence implements Persistence {
   private readonly bucket: string;
   private readonly prefix: string;
   private readonly frameMaxBytes: number;
+  private readonly loadSlots = new LoadSlots();
   /**
    * In-process monotonic counter — guarantees same-millisecond appends
    * sort in submission order. Combined with `randomBytes` it stays
@@ -125,10 +128,13 @@ export class S3Persistence implements Persistence {
     return `${this.prefix}${this.safeRoom(roomId)}.log/${ts}-${seq}-${rand}.bin`;
   }
 
-  private async getObjectBytes(key: string): Promise<Uint8Array | null> {
+  private async getObjectBytes(key: string, abortSignal?: AbortSignal): Promise<Uint8Array | null> {
     const Get = this.cmds.GetObjectCommand;
     try {
-      const res = await this.client.send(new Get({ Bucket: this.bucket, Key: key }));
+      const res = await this.client.send(
+        new Get({ Bucket: this.bucket, Key: key }),
+        abortSignal && { abortSignal },
+      );
       const body = (res as { Body?: { transformToByteArray?: () => Promise<Uint8Array> } }).Body;
       if (body?.transformToByteArray) {
         return await body.transformToByteArray();
@@ -173,16 +179,19 @@ export class S3Persistence implements Persistence {
   }
 
   async load(roomId: string): Promise<Uint8Array | null> {
-    // Snapshot first, then concatenated log frames after it.
-    const snap = await this.getObjectBytes(this.snapKey(roomId));
-    const keys = (
-      await this.listAllKeys(`${this.prefix}${this.safeRoom(roomId)}.log/`)
-    ).sort();
-    const frames: Uint8Array[] = snap ? [snap] : [];
-    for (const key of keys) {
-      const bytes = await this.getObjectBytes(key);
-      if (bytes) frames.push(bytes);
+    // Snapshot first, then the log frames after it, in key order.
+    const load = {};
+    const release = await this.loadSlots.take(load);
+    let snap: Uint8Array | null;
+    let keys: string[];
+    try {
+      snap = await this.getObjectBytes(this.snapKey(roomId));
+      keys = (await this.listAllKeys(`${this.prefix}${this.safeRoom(roomId)}.log/`)).sort();
+    } finally {
+      release();
     }
+    const log = await fetchAll(keys, this.loadSlots, load, (key, signal) => this.getObjectBytes(key, signal));
+    const frames = [snap, ...log].filter((bytes) => bytes !== null);
     if (frames.length === 0) return null;
 
     // Merge, not byte-concatenate: applyUpdate reads only the first frame of a

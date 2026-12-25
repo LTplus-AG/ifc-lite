@@ -12,9 +12,51 @@ import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { withSafeReads } from '../safe-read.js';
 import { withIfcBytes } from './export-source.js';
 import { doorTopologyTool } from './door-topology.js';
-import type { ToolContext } from '../context.js';
+import type { LoadedModel, ToolContext } from '../context.js';
 import type { Tool } from './types.js';
 import { okResult, resolveModel } from './util.js';
+
+type GeometryDiagnosticsResult = NonNullable<Awaited<ReturnType<typeof readGeometryDiagnostics>>>;
+
+interface DiagnosticsCacheEntry {
+  readonly store: LoadedModel['store'];
+  readonly source: LoadedModel['store']['source'];
+  readonly rev: number;
+  readonly diagnostics: GeometryDiagnosticsResult;
+}
+
+/**
+ * Per-model geometry diagnostics cache (same WeakMap pattern as `clash.ts`).
+ * `model_diagnose_geometry` refuses models with pending edits, so cached
+ * diagnostics stay valid for the unchanged source bytes and are GC'd with the
+ * `LoadedModel` on unload/reload.
+ */
+const diagnosticsCache = new WeakMap<LoadedModel, DiagnosticsCacheEntry>();
+
+async function cachedGeometryDiagnostics(model: LoadedModel): Promise<GeometryDiagnosticsResult | null> {
+  const store = model.store;
+  const source = store.source;
+  const cacheable = source.byteLength > 0;
+  const rev = model.backend.getMutationView()?.getMutationRevision() ?? 0;
+  if (cacheable) {
+    const hit = diagnosticsCache.get(model);
+    if (hit && hit.store === store && hit.source === source && hit.rev === rev) {
+      return hit.diagnostics;
+    }
+  }
+  const diagnostics = await withIfcBytes(model, readGeometryDiagnostics);
+  if (
+    cacheable
+    && diagnostics
+    && model.store === store
+    && model.store.source === source
+    && !model.backend.hasPendingChanges()
+    && (model.backend.getMutationView()?.getMutationRevision() ?? 0) === rev
+  ) {
+    diagnosticsCache.set(model, { store, source, rev, diagnostics });
+  }
+  return diagnostics;
+}
 
 const readAnnotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
@@ -89,13 +131,13 @@ const diagnoseGeometry: Tool = {
         throw new ToolExecutionError({ code: ToolErrorCode.ENTITY_NOT_FOUND, message: `Unknown GlobalId '${input.global_id}'.` });
       }
     }
-    const diagnostics = await withIfcBytes(model, readGeometryDiagnostics);
+    const diagnostics = await cachedGeometryDiagnostics(model);
     if (!diagnostics) {
       throw new ToolExecutionError({ code: ToolErrorCode.UNSUPPORTED_OPERATION, message: 'The geometry engine returned no diagnostics for this model.' });
     }
     const worstHosts = filterWorstHosts(diagnostics.worstHosts, { productId, ifcType: input.type as string | undefined });
     return okResult(`Geometry diagnostics for ${model.name}. ${worstHosts.length} matching entries in the bounded worst-host list.`,
-      { diagnostics: { ...diagnostics, worstHosts } });
+      { diagnostics: structuredClone({ ...diagnostics, worstHosts }) });
   },
 };
 

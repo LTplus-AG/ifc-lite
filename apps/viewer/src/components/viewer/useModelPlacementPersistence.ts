@@ -22,9 +22,10 @@ export function useModelPlacementPersistence(): void {
   // Object identity distinguishes an automatic restore from a later explicit
   // move, lock, reset or import, including an edit subsequently undone.
   const automatic = useRef(new Map<string, ModelPlacement>());
-  // The places this session has written for the frame it stands in. Only a place that is neither one of these nor
-  // `automatic` replaces what is saved: another tab, or this model in this frame, may have saved another (#14889).
-  const written = useRef(new Map<string, ModelPlacement>());
+  // The places this session has written for the frame it stands in, each with its record. Only a place that is neither one
+  // of these nor `automatic` replaces what is saved: another tab, or this model in this frame, may have saved another
+  // (#14889). One whose pivot `followed` the frame since replaces the record it was written as, and no other.
+  const written = useRef(new Map<string, { place: ModelPlacement; record: string; followed?: true }>());
   const loading = useRef(new Map<string, LoadingPivot>());
   // Models whose load ended without a word on them, with their `loadedAt`: a record may be found only afterwards.
   const ended = useRef(new Map<string, number>());
@@ -47,8 +48,14 @@ export function useModelPlacementPersistence(): void {
   }, []);
   const save = useCallback((state: ViewerState) => {
     const { placements } = state.modelPlacement;
-    const asSaved = new Set([...placements].filter(([id, place]) => (written.current.get(id) ?? automatic.current.get(id)) === place).map(([id]) => id));
-    for (const id of saveWorkspacePlacements(localStorage, state, asSaved)) { const place = placements.get(id); if (place) written.current.set(id, place); }
+    const asSaved = (id: string, record: string) => {
+      const own = written.current.get(id);
+      return (own ? own.place : automatic.current.get(id)) === placements.get(id) && !(own?.followed && own.record === record);
+    };
+    for (const [id, record] of saveWorkspacePlacements(localStorage, state, asSaved)) {
+      const place = placements.get(id);
+      if (place) written.current.set(id, { place, record });
+    }
   }, []);
   useEffect(() => {
     try {
@@ -122,14 +129,22 @@ export function useModelPlacementPersistence(): void {
       // Restoration must not rewrite the saved source record (especially while
       // duplicate instances make automatic binding ambiguous).
       if (restoring.current) return;
-      // Before anything is saved, and in the same step as the load that made a model's frame known.
-      const readElsewhere = loading.current.size > 0 && changed.models !== previous.models && follow();
+      // Before anything is saved, and in the same step as the load that made a model's frame known: by the model's record,
+      // or by geometry that is shown before its record has it.
+      const readElsewhere = loading.current.size > 0
+        && (changed.models !== previous.models || changed.geometryResult !== previous.geometryResult) && follow();
       const state = useViewerStore.getState();
       for (const [id, placement] of automatic.current) {
         const now = state.modelPlacement.placements.get(id);
         if (now === placement) continue;
         if (now && onlyRebased(placement, now, state.modelPlacement, previous.modelPlacement)) automatic.current.set(id, now);
         else automatic.current.delete(id);
+      }
+      for (const [id, own] of written.current) {
+        const now = state.modelPlacement.placements.get(id);
+        if (now === own.place) continue;
+        if (now && onlyRebased(own.place, now, state.modelPlacement, previous.modelPlacement)) written.current.set(id, { ...own, place: now, followed: true });
+        else written.current.delete(id);
       }
       if (!state.models.size) return;
       // A convergence that re-anchors the frame (`rebasePlacementFrame` then

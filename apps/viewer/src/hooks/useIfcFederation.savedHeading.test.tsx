@@ -826,6 +826,58 @@ it('#14889 a change of one model does not write back an older place of another',
   assert.deepEqual([savedHouse()?.rotation?.angle, saved('far')?.locked], [1, true]);
 });
 
+for (const geometry of ['drawn', 'not drawn yet'] as const) {
+  it(`#14889 a place this session saved does not replace a later one of another tab when only its frame changes, ${geometry}`, async () => {
+    await saveHeading();
+    await openWhileLoading(geometry);
+    state().setModelPositionLocked('house', true);
+    await wait();
+    assert.equal(savedHouse()?.locked, true, 'saved by this session');
+    rewrite({ translation: [5, 0, 0] }); // as another tab does
+    const stored = savedHouse();
+    if (geometry === 'not drawn yet') {
+      assert.deepEqual(rounded(heading()).pivot, rounded({ angle: QUARTER, pivot: PIVOT }).pivot);
+      state().updateModel('house', { geometryResult: model('house', 1, null).geometryResult });
+      await wait();
+    }
+    assert.deepEqual(rounded(heading()).pivot, OWN, 'about its point in its own frame');
+    state().addModel(model('other', 3, FAR));
+    await wait();
+    state().setModelPositionLocked('other', true);
+    await wait();
+    assert.deepEqual([savedHouse(), saved('other')?.locked], [stored, true], 'when another model is changed');
+    state().updateModel('house', { loadState: 'complete' });
+    await wait();
+    await add('more', 4); // moves the house onto the frame
+    assert.deepEqual(rounded(heading()).pivot, rounded({ angle: QUARTER, pivot: PIVOT }).pivot);
+    assert.deepEqual(savedHouse(), stored, 'when the house is moved onto the shared frame');
+    state().setModelPositionLocked('house', false);
+    await turn(2);
+    assert.deepEqual([savedHouse()?.rotation?.angle, savedHouse()?.translation], [2, [0, 0, 0]], 'a change by the user is saved');
+  });
+}
+
+it('#14889 a heading follows the frame of geometry that is shown before the record of its model has it', async () => {
+  await open('house');
+  await turn(QUARTER, OWN);
+  await open();
+  state().addModel({ ...model('house', 1, null), loadState: 'streaming-geometry', geometryResult: null });
+  state().addModel({ ...model('third', 2, null), geometryResult: null });
+  await wait();
+  assert.deepEqual(heading(), { angle: QUARTER, pivot: OWN });
+  useViewerStore.setState({ geometryResult: model('house', 1, FAR).geometryResult });
+  await wait();
+  const followed = rounded({ angle: QUARTER, pivot: PIVOT });
+  assert.deepEqual(rounded(heading()), followed);
+  assert.deepEqual([rounded(savedHouse()!.rotation!), savedHouse()?.pivotOffset], [followed, [FAR.x, FAR.y, FAR.z]], 'saved with the frame its point is measured from');
+  rewrite({ translation: [5, 0, 0] }); // as another tab does
+  const stored = savedHouse();
+  markModelLoadEnded('house');
+  state().openReposition(['third']); state().previewModelTranslation([7, 0, 0]); state().applyModelTranslation();
+  await wait();
+  assert.deepEqual([savedHouse(), saved('third')?.translation], [stored, [7, 0, 0]], 'when another model is moved');
+});
+
 it('#14889 the record of a source that is open twice stays, whichever copy is changed', async () => {
   await saveHeading();
   const stored = savedHouse();

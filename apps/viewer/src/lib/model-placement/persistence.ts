@@ -212,22 +212,28 @@ function legacyGeoreferencedFrameKey(state: ViewerState): string | undefined {
 
 const PREFIX = 'ifc-lite:placements:v1:';
 
+/** What a record says of its model's place, to tell whether it is still the one that was written. */
+const recordText = ({ translation, rotation, pivotOffset, locked }: PlacementManifestEntry): string =>
+  JSON.stringify([translation, rotation?.angle ?? 0, rotation?.pivot ?? ZERO_TRANSLATION, pivotOffset, locked]);
+
 /**
- * Saves the places of this session and returns the models whose record was written. The other records stay as they are, or
- * a place would be lost that this session has not read, or that was saved since (#14889). That goes for a model that
+ * Saves the places of this session and returns the models whose record was written, each with its record. The other
+ * records stay as they are, or a place would be lost that this session has not read, or that was saved since (#14889).
+ * That goes for a model that
  *  - has no place: it was never moved, turned, locked or restored (undo and reset leave a zero place);
- *  - is named in `asSaved`: its place was only read or is saved already. It is written when nothing is saved for this frame;
+ *  - `asSaved` says so of, given what is saved: its place was only read or is saved already. It is not asked when nothing is
+ *    saved for this frame, and the place is written;
  *  - was read from a record that can be from either of two frames, until a new rotation is set;
  *  - is one of several copies of its source, which cannot be told apart.
  * Throws, and writes nothing, when what is saved is no record this viewer can read.
  */
-export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setItem'>, state: ViewerState, asSaved: ReadonlySet<string> = new Set()): ReadonlySet<string> {
+export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setItem'>, state: ViewerState, asSaved: (id: string, record: string) => boolean = () => false): ReadonlyMap<string, string> {
   const frame = placementFrameKey(state), hashes = [...state.models.values()].map((model) => model.sourceContentHash), { placements } = state.modelPlacement;
   const placed = [...state.models].filter(([id, { sourceContentHash: hash }]) => {
     const placement = placements.get(id);
     return placement && !placement.unread && hash && hashes.indexOf(hash) === hashes.lastIndexOf(hash);
   });
-  if (placed.length === 0) return new Set();
+  if (placed.length === 0) return new Map();
   const previous = savedManifest(storage, state)?.text;
   let old: PlacementManifestEntry[] = [];
   try { if (previous) old = parsePlacementManifest(previous, true).models; }
@@ -238,10 +244,11 @@ export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setI
   const stored = new Map(old.map((entry) => [entry.sourceContentHash, entry]));
   const written = new Map(placed.filter(([id, model]) => {
     const entry = stored.get(model.sourceContentHash ?? null);
-    return !entry || !(asSaved.has(id) || (placements.get(id)?.frameUnknown && entry.rotation?.angle && !entry.pivotOffset));
+    return !entry || !(asSaved(id, recordText(entry)) || (placements.get(id)?.frameUnknown && entry.rotation?.angle && !entry.pivotOffset));
   }));
-  if (written.size === 0) return new Set();
+  if (written.size === 0) return new Map();
   const manifest = workspacePlacementManifest({ ...state, models: written }, frame, state);
+  const records = new Map(manifest.models.map((entry) => [entry.instanceId, recordText(entry)]));
   const incoming = new Set(manifest.models.map((entry) => entry.sourceContentHash));
   const kept = old.filter((entry) => !incoming.has(entry.sourceContentHash));
   // Loaded sources first: one that has not been read yet must not fall to the limit below.
@@ -257,7 +264,7 @@ export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setI
     ids.add(entry.instanceId);
   }
   storage.setItem(PREFIX + frame, JSON.stringify(manifest));
-  return new Set(written.keys());
+  return records;
 }
 
 /** `model` for its pivots: while it has no geometry they are measured from the workspace's frame. */

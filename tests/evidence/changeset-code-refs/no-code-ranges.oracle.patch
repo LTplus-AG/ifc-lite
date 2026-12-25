@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/scripts/lib/changeset-code-refs.mjs b/scripts/lib/changeset-code-refs.mjs
+--- a/scripts/lib/changeset-code-refs.mjs
++++ b/scripts/lib/changeset-code-refs.mjs
+@@ -58,7 +58,7 @@
+  * @returns {{ line: number, ref: string }[]}
+  */
+ export function linkedRefsInCode(text) {
+-  const ranges = [];
++  const ranges = codeRanges(text);
+   const found = [];
+   for (const m of text.matchAll(ISSUE_REF)) {
+     if (m[1] === undefined) continue;

@@ -24,13 +24,20 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { effectiveStoreyElevation } from '@ifc-lite/create';
 import { canonicalEntityType } from '@/lib/canonical-entity-type';
-import { readEffectiveStoreyInventory } from '@/store/slices/mutationRuntimeBridge.entry';
+import { isMutationRuntimeBridgeLoaded, readEffectiveStoreyInventory } from '@/store/slices/mutationRuntimeBridge.entry';
 import { effectiveTreeEntityName } from './effectiveTreeEntityName.js';
 import { indexSpatialNodes } from './spatialElements.js';
 
 export function effectiveSpatialProject(store: IfcDataStore, view: MutablePropertyView | null | undefined): SpatialNode | undefined {
   const project = store.spatialHierarchy?.project;
   if (!project || !view?.hasPendingChanges()) return project;
+  // Do not enter `derivedState` before the mutation bridge is hydrated:
+  // reading unhydrated storey inventory / overlay relationships would drop
+  // storeys and cache a stale tree for the unchanged mutation revision.
+  if (!isMutationRuntimeBridgeLoaded()) {
+    readEffectiveStoreyInventory(store, view);
+    return project;
+  }
   const nodes = parsedSpatialNodes(project, view);
   return derivedState(store, view, project,
     (tracked, { structure, members }) => rebuildSpatialProject(store, tracked, project, nodes, structure, members),
@@ -78,6 +85,7 @@ function rebuildSpatialProject(
   members: ReadonlyMap<number, readonly number[]>,
 ): SpatialNode {
   const inventory = readEffectiveStoreyInventory(store, view);
+  if (!inventory) return project;
   const live = new Map(inventory.storeys.map((storey) => [storey.expressId, storey]));
 
   /** A container created this session, which the parsed tree cannot hold. */
@@ -162,6 +170,7 @@ export function addedStoreyRows(
 ): Array<[number, readonly number[], undefined]> {
   if (!view || !view.getNewEntities().some((entity) => entity.type.toUpperCase() === 'IFCBUILDINGSTOREY')) return [];
   const inventory = readEffectiveStoreyInventory(store, view);
+  if (!inventory) return [];
   return inventory.storeys
     .filter((storey) => view.getNewEntity(storey.expressId) && !hierarchy.byStorey.has(storey.expressId))
     .map((storey) => [storey.expressId, effectiveSpatialMembers(store, view, storey.expressId), undefined]);

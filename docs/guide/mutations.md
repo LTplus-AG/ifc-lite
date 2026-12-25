@@ -613,7 +613,7 @@ console.log(editor.hasEntity(colour.expressId)); // true after publication
 
 Use `editor.getMutationView()` when an in-store read must include the same live overlay that the editor writes to. For example, space generation passes it to `resolveSpatialAnchor` so deleted or replaced storey placements cannot be reused.
 
-For commands coordinating IFC with another synchronous subsystem, `view.prepareAtomic(callback)` returns `{ result, validate, commit, rollback }`. Preparation runs the callback without publishing. Pass `'edit'` as the second argument where the result is going to be committed: without it the draft is a trial, and `onDraftRefused` is not called. Validate all external resources before calling `commit`; it rejects intervening overlay edits, including edits that skip history. Repeated successful commits are harmless and never replay an old snapshot over newer edits. After a successful commit, `rollback` restores the original overlay, history and allocator only if no subsequent edit occurred; otherwise it throws and preserves those newer edits. Repeated rollback is harmless, and a rolled-back transaction cannot be committed again. Rollback before commit is a no-op.
+For commands coordinating IFC with another synchronous subsystem, `view.prepareAtomic(callback)` returns `{ result, validate, commit, rollback }`. Preparation runs the callback without publishing. Pass `'edit'` as the second argument where the result is going to be committed: without it the draft is a trial, and `onDraftRefused` is not called. Validate all external resources before calling `commit`; it rejects intervening overlay edits, including edits that skip history. `validate()`, `commit()` and `rollback()` also throw when `restoreOverlay` replaced the overlay in between with identical content; prepare the transaction again. Repeated successful commits are harmless and never replay an old snapshot over newer edits. After a successful commit, `rollback` restores the original overlay, history and allocator only if no subsequent edit occurred; otherwise it throws and preserves those newer edits. Repeated rollback is harmless, and a rolled-back transaction cannot be committed again. Rollback before commit is a no-op.
 
 These transactions publish IFC overlay state only. They do not group application undo stacks or roll back renderer, file or network effects. The caller must coordinate those effects and handle rollback refusal explicitly. Preparation copies the existing overlay and checks it for changes, so batch related edits in one transaction rather than opening a transaction for every entity.
 
@@ -1567,8 +1567,9 @@ Restored edits keep their mutation IDs. A host that notes something per ID, for
 example that an edit was undone, must drop those notes when
 `overlayRestoreCount(view)` changes. It goes up with every restore of a view,
 including those made inside `runAtomic` or on a `prepareAtomic` draft that is
-committed. Rolling that transaction back returns to the earlier number, together
-with the earlier edits.
+committed. Rolling that transaction back lowers the count back to the earlier
+number, together with the earlier edits, so check for inequality rather than
+assuming the count only increases.
 
 When historical model aliases have their own overlays, use
 `prepareMutationViewMerge(preferred, historicalViews)` to stage their

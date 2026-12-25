@@ -18,6 +18,8 @@ import { runIdsBcfExport } from '../ids/idsBcfExport';
 import type { IDSBCFExportSettings, IDSExportProgress } from '@/components/viewer/IDSExportDialog';
 import { useToViewerGlobalId } from './toViewerGlobalId';
 import { useTranslation } from '@/i18n';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { refusalFrom } from '@/lib/refusal';
 import { recordActivity } from '@/lib/activity/activity-journal';
 import { useReplaceableTimeout } from '../useReplaceableTimeout';
 
@@ -77,8 +79,7 @@ export function useValidationExports(
       }));
       if (bcfRunRef.current === run) clearBcfProgressLater.schedule(() => setRunProgress(null), bcfDoneLingerMs);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'BCF export failed';
-      setIdsError(message);
+      setIdsError(err instanceof Error ? refusalFrom(err) : featureRefusal('bcfExport.failed'));
       console.error('[Validation] BCF export error:', err);
       setRunProgress(null);
     }

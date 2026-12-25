@@ -26,10 +26,24 @@ import type { ReadbackKind } from './measureReadback.js';
 
 type Visibility = { hiddenIds?: ReadonlySet<number>; isolatedIds?: ReadonlySet<number> | null };
 type Feed = (renderer: Renderer, x: number, y: number, visibility: Visibility) => Promise<string>;
-const realFeed: Feed = async (...args) => (await import('@/lib/geometry-backing/readback-measure')).feedReadbackAt(...args);
+type ReadbackModule = typeof import('@/lib/geometry-backing/readback-measure');
+let readbackModule: ReadbackModule | undefined;
+const realFeed: Feed = async (...args) => {
+  readbackModule ??= await import('@/lib/geometry-backing/readback-measure');
+  return readbackModule.feedReadbackAt(...args);
+};
 let feed: Feed = realFeed;
 /** TEST ONLY: drive the gate's read step; `null` restores the real feeder. */
 export function setMeasureReadbackFeedForTest(next: Feed | null): void { feed = next ?? realFeed; }
+
+/** Synchronously verify that a resolved feed outcome has not been cleared before acting. */
+function stillCurrent(renderer: Renderer, outcome: string): boolean {
+  if (feed !== realFeed) return true;
+  if (outcome === 'fed' || outcome === 'resident') {
+    return readbackModule?.readbackStillCurrent(renderer, outcome) === true;
+  }
+  return true;
+}
 
 const PLACEMENT_RETRIES = 8;
 let epoch = 0;
@@ -63,8 +77,10 @@ export function runWithReadback(renderer: Renderer, x: number, y: number, visibi
     // A newer read (a moving hover) took the feeder: read again. A preview retries once; a placement keeps
     // retrying while it is valid (bounded), so a click is never dropped because the pointer kept moving.
     let outcome = await feed(renderer, x, y, visibility);
+    if (!stillCurrent(renderer, outcome)) outcome = 'cancelled';
     for (let tries = kind === 'placement' ? PLACEMENT_RETRIES : 1; outcome === 'cancelled' && valid() && tries > 0; tries--) {
       outcome = await feed(renderer, x, y, visibility);
+      if (!stillCurrent(renderer, outcome)) outcome = 'cancelled';
     }
     if (outcome === 'cancelled' && kind === 'placement' && valid()) console.warn('[Measure] Point not placed: geometry readback kept being superseded');
     if (valid() && answered(outcome)) action(); else skipped();
@@ -87,8 +103,13 @@ export function hoverWithReadback(renderer: Renderer, x: number, y: number, visi
       if (mine !== hoverRead || !stillValid()) return;
       if (!sceneNeedsMeasureReadback(renderer)) { run(); return; }
     }
-    const outcome = await feed(renderer, x, y, visibility);
+    let outcome = await feed(renderer, x, y, visibility);
     if (mine !== hoverRead || !stillValid()) return;
+    if (!stillCurrent(renderer, outcome)) {
+      outcome = await feed(renderer, x, y, visibility);
+      if (mine !== hoverRead || !stillValid()) return;
+      if (!stillCurrent(renderer, outcome)) return;
+    }
     if (answered(outcome)) run(); else if (outcome === 'unavailable') clear();
   })().catch((error: unknown) => console.error('[Measure] Geometry readback failed', error));
 }

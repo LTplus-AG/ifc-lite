@@ -5,6 +5,8 @@
 import { resolve } from '@/i18n/registry';
 import { getLocale, formatLocaleNumber } from '@/i18n';
 import type { CaptureFailureCode } from '@/lib/analytics-capture-events';
+import { shownRefusal } from '@/lib/refusal';
+import { GAUSSIAN_FAILURE, GaussianFailure, type GaussianFailureCode } from './gaussianFailure.js';
 import { GAUSSIAN_LAUNCH_LIMITS, type GaussianLimitBreach } from './gaussianLaunchLimits.js';
 
 /** A capture refused before decoding: the user's translated reason and its fixed diagnostic id. */
@@ -58,7 +60,12 @@ export function captureRefusal(reason: CaptureRefusalReason): CaptureRefusal {
   }
 }
 
-/** A failure after decoding started; `reason` is the decoder's or renderer's own text. */
-export function captureLoadFailure(reason: string): string {
+/** What was wrong with the file: its code in the user's language, else the decoder's or renderer's own words. */
+export const captureFailureText = (reason: string, code?: GaussianFailureCode): string =>
+  code ? shownRefusal({ reason: GAUSSIAN_FAILURE[code], message: { labelKey: `featureRefusal.gaussian.${code}` } }) : reason;
+
+/** A failure after decoding started. */
+export function captureLoadFailure(error: unknown): string {
+  const reason = captureFailureText(error instanceof Error ? error.message : String(error), error instanceof GaussianFailure ? error.code : undefined);
   return resolve('gaussianCapture.error.loadFailed', { reason });
 }

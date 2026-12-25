@@ -26,6 +26,7 @@ import { evaluatorModelsFromState, definedModelTagIdsOf } from '@/lib/model-tags
 import { chartElementFilterKey, resolveChartFilter } from '@/lib/charts/source-filter';
 import type { ChartFilterResolution } from '@/lib/charts/card-aggregation';
 import { useActiveSchemaVersion } from '../SearchModal.filter.selector.js';
+import { refusalFrom } from '@/lib/refusal';
 
 export type ChartSourceFilterState = ChartFilterResolution;
 
@@ -104,7 +105,7 @@ export function useChartSourceFilters(charts: readonly ChartSpec[]): ChartSource
             });
             return [text, { status: 'ok', ids: ids ?? new Set<number>() }];
           } catch (err) {
-            return [text, { status: 'error', message: err instanceof Error ? err.message : String(err) }];
+            return [text, { status: 'error', refusal: refusalFrom(err) }];
           }
         }),
       );

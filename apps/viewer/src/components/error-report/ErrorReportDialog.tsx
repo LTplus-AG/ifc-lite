@@ -20,6 +20,8 @@ import { ReportSubmission, type ReviewedReport } from '@/services/error-reports/
 import { ReportIssueDestination, type IssueChoice } from './ReportIssueDestination';
 import { PublicModelReceipt } from './PublicModelReceipt';
 import { emptyAttachment, publicConsent, ReportAttachment, validAttachment, type AttachmentChoice } from './ReportAttachment';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { refusalFrom, RefusalError, shownRefusal, type Refusal } from '@/lib/refusal';
 
 export function ErrorReportDialog({ context, onClose, client: injectedClient }: { context: ReportContext; onClose: () => void; client?: ReportClient }) {
   const { t } = useTranslation();
@@ -42,7 +44,7 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
   const deleting = useRef(false);
   const [publicationPending, setPublicationPending] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Refusal | null>(null);
   const [uploaded, setUploaded] = useState(0);
   const submission = useRef<ReportSubmission | undefined>(undefined);
   const abort = useRef<AbortController | undefined>(undefined);
@@ -117,16 +119,16 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
   const receiptRefresh = useAsyncRun({ key: receipt?.id, label: 'report receipt refresh' });
   async function deletePrivateReport() {
     if (!receipt || deleting.current) return;
-    deleting.current = true; setDeleteState('deleting'); setError('');
+    deleting.current = true; setDeleteState('deleting'); setError(null);
     try {
       const deleted = await client.request<ReportReceipt>(`/${encodeURIComponent(receipt.id)}`, 'DELETE');
-      if (deleted.status !== 'deleted' || deleted.id !== receipt.id) throw new Error('Deletion was not confirmed. Please retry.');
+      if (deleted.status !== 'deleted' || deleted.id !== receipt.id) throw new RefusalError(featureRefusal('report.deletionOpen'));
       receiptRefresh.reset();
       forgetReport(receipt.id);
       setReceipt({ ...deleted, issueUrl: deleted.issueUrl ?? receipt.issueUrl });
       setDeleteState('idle');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Deletion failed');
+      setError(refusalFrom(reason));
       setDeleteState('confirm');
     } finally { deleting.current = false; }
   }
@@ -137,7 +139,7 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
         const next = await client.request<ReportReceipt>(`/${encodeURIComponent(receipt.id)}`, 'GET', undefined, signal);
         if (isCurrent()) restoreReceipt(next);
       }
-      catch (reason) { if (isCurrent()) setError(reason instanceof Error ? reason.message : 'Request failed'); }
+      catch (reason) { if (isCurrent()) setError(refusalFrom(reason)); }
     });
   }
 
@@ -163,9 +165,9 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
     const controller = new AbortController();
     abort.current = controller;
     submission.current ??= new ReportSubmission(review, client, existing);
-    setBusy(true); setError('');
+    setBusy(true); setError(null);
     inFlight.current = submission.current.send(controller.signal, setUploaded).then(setReceipt).catch(reason => {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Request failed');
+      if (!controller.signal.aborted) setError(refusalFrom(reason));
     }).finally(() => { setBusy(false); inFlight.current = undefined; });
   }
   async function closeDialog() {
@@ -187,7 +189,7 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
         else if (context.resumeReportId) { await client.request(`/${encodeURIComponent(context.resumeReportId)}`, 'DELETE'); forgetReport(context.resumeReportId); }
         if (isCurrent()) onClose();
       }
-      catch (reason) { setError(reason instanceof Error ? reason.message : 'Cancellation failed'); }
+      catch (reason) { setError(refusalFrom(reason)); }
     });
   }
 
@@ -201,11 +203,11 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
         <p>{t('errorReport.receipt', { id: receipt.id })}</p>
         {receipt.status === 'submitted' && deleteState === 'idle' && <><output>{t(receipt.publicationHold ? 'errorReport.publicationHeld' : publicationPending ? 'errorReport.publicationPending' : 'errorReport.publishing')}</output><Button variant="outline" onClick={() => { void refreshReceipt(); }}>{t('errorReport.checkStatus')}</Button></>}
         {receipt.status === 'manual_review' && deleteState === 'idle' && <><Button variant="outline" onClick={() => { void refreshReceipt(); }}>{t('errorReport.checkStatus')}</Button></>}
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert">{shownRefusal(error, t)}</p>}
         {issueUrl && <a href={issueUrl} target="_blank" rel="noreferrer">{t('errorReport.issue')}</a>}
         <PublicModelReceipt receipt={receipt} client={client} onChange={next => setReceipt(current => current?.status === 'deleted' ? current : next)} disabled={deleteState !== 'idle'} />
         {receipt.status !== 'deleted' && agreementUrl && <a className="block" href={agreementUrl} target="_blank" rel="noreferrer">{t('errorReport.agreementReceipt')}</a>}
-        {receipt.status !== 'deleted' && (deleteState === 'idle' ? <Button variant="outline" onClick={() => { setError(''); setDeleteState('confirm'); }}>{t('errorReport.deletePrivate')}</Button> : <div className="space-y-2 rounded border border-destructive/40 p-3">
+        {receipt.status !== 'deleted' && (deleteState === 'idle' ? <Button variant="outline" onClick={() => { setError(null); setDeleteState('confirm'); }}>{t('errorReport.deletePrivate')}</Button> : <div className="space-y-2 rounded border border-destructive/40 p-3">
           <p>{t('errorReport.deleteConfirm')}</p>
           <p>{t('errorReport.deletePublicUnchanged')}</p>
           <p>{t('errorReport.deleteRetention')}</p>
@@ -242,7 +244,7 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
           </div>}
           {!busy && !submission.current && <p>{t('errorReport.notUploaded')}</p>}
           {busy && <output>{review.file ? uploaded === review.file.size ? t('errorReport.verifying') : t('errorReport.progress', { done: uploaded, total: review.file.size }) : t('errorReport.sending')}</output>}
-          {error && <p role="alert">{t('errorReport.failed', { reason: error })}</p>}
+          {error && <p role="alert">{t('errorReport.failed', { reason: shownRefusal(error, t) })}</p>}
           <div className="flex gap-2">
             <Button disabled={busy} onClick={send}>{t(error ? 'errorReport.retry' : 'errorReport.submit')}</Button>
             {!submission.current && <Button variant="outline" disabled={busy} onClick={() => setReview(undefined)}>{t('errorReport.edit')}</Button>}

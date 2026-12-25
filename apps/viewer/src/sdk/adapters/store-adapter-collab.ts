@@ -8,6 +8,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
 import {
   encodeRoomAttributeValue,
+  normalizeStepRealAttribute,
   referencedExpressIds,
   withStepReferences,
   type ReferenceTraversalBudget,
@@ -30,6 +31,7 @@ export function initialRoomAttributes(
   names: readonly string[],
   values: unknown[],
   resolvePath?: (expressId: number) => string | null,
+  budget?: ReferenceTraversalBudget,
 ): Record<string, unknown> {
   const attributes: Record<string, unknown> = {};
   const referenceSlots = referenceAttributeSlotsForStore(dataStore, type);
@@ -37,7 +39,7 @@ export function initialRoomAttributes(
     const name = names[index];
     if (name && name !== 'GlobalId' && value !== undefined) {
       attributes[`bsi::ifc::prop::${name}`] = encodeRoomAttributeValue(
-        dataStore, value, referenceSlots[index] ?? false, resolvePath,
+        dataStore, normalizeStepRealAttribute(type, name, value), referenceSlots[index] ?? false, resolvePath, budget,
       );
     }
   });
@@ -147,11 +149,13 @@ export function ensureSourceRoomEntities(
     if (!entity) continue;
     const names = attributeNamesForStore(dataStore, entity.type);
     const referenceSlots = referenceAttributeSlotsForStore(dataStore, entity.type);
-    // The parser gives a reference as a bare number.
-    const values: unknown[] = overlay ? [...entity.attributes]
-      : entity.attributes.map((value, index) => withStepReferences(value, referenceSlots[index] ?? false));
     const edited = new Map<number, unknown>(mutationView?.getPositionalMutationsForEntity(expressId) ?? []);
     if (pendingOverride?.expressId === expressId) edited.set(pendingOverride.index, pendingOverride.value);
+    // The parser gives a reference as a bare number; skip slots already replaced by an edit.
+    const values: unknown[] = overlay ? [...entity.attributes]
+      : entity.attributes.map((value, index) => edited.has(index)
+        ? edited.get(index)
+        : withStepReferences(value, referenceSlots[index] ?? false, budget));
     for (const [index, value] of edited) values[index] = value;
     const base = { expressId, type: entity.type, names, values };
     const roomKey = overlay
@@ -209,7 +213,9 @@ export function ensureSourceRoomEntities(
       }
       entries.forEach((entry, index) => {
         for (const [name, value] of Object.entries(encoded[index])) {
-          store.getState().mirrorAttributeEdit(modelId, entry.expressId, name, value);
+          if (store.getState().mirrorAttributeEdit(modelId, entry.expressId, name, value) === false) {
+            throw new Error(`A room attribute edit on #${entry.expressId}.${name} was not published`);
+          }
         }
       });
       afterPublish?.();

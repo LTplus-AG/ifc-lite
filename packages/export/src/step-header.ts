@@ -128,6 +128,7 @@ export function assembleExportResult(pass: ExportPass): StepExportResult {
       georeferencingWarnings: pass.georeferencingWarnings,
       changedValues: pass.changedValues,
       unitWarnings: pass.unitWarnings,
+      recordWarnings: pass.recordWarnings,
     },
   };
 }

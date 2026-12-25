@@ -137,7 +137,7 @@ describe('parseMspdi — PredecessorLink missing PredecessorUID', () => {
     const succ = result.rows.find(r => r.sourceId === '2')!;
     assert.strictEqual(succ.dependencies.length, 0);
     assert.ok(
-      result.warnings.some(w => w.code === 'unparsable-predecessor' && /PredecessorUID/.test(w.message)),
+      result.warnings.some(w => w.code === 'unparsable-predecessor' && /PredecessorUID/.test(w.reason)),
     );
   });
 });
@@ -174,7 +174,7 @@ describe('parseMspdi — LagFormat (percent) handling', () => {
     assert.strictEqual(succ.dependencies.length, 1);
     assert.strictEqual(succ.dependencies[0]!.predecessorSourceId, '1');
     assert.strictEqual(succ.dependencies[0]!.lagSeconds, undefined);
-    assert.ok(result.warnings.some(w => w.code === 'unparsable-predecessor' && /lag format 19/.test(w.message)));
+    assert.ok(result.warnings.some(w => w.code === 'unparsable-predecessor' && /lag format 19/.test(w.reason)));
   });
 
   it('drops the lag for LagFormat 20 (elapsed percent) too', () => {
@@ -209,7 +209,7 @@ describe('parseMspdi — LagFormat (percent) handling', () => {
       assert.strictEqual(succ.dependencies.length, 1, `LagFormat ${lagFormat}: dependency edge kept`);
       assert.strictEqual(succ.dependencies[0]!.lagSeconds, undefined, `LagFormat ${lagFormat}: lag dropped`);
       assert.ok(
-        result.warnings.some(w => w.code === 'unparsable-predecessor' && w.message.includes(`lag format ${lagFormat}`)),
+        result.warnings.some(w => w.code === 'unparsable-predecessor' && w.reason.includes(`lag format ${lagFormat}`)),
         `LagFormat ${lagFormat}: warns`,
       );
     }
@@ -315,8 +315,8 @@ describe('parseMspdi — stated UIDs in the synthesized-id namespace', () => {
     assert.strictEqual(clash.length, 1);
     // Names the stated id that was in the way and the id actually used, so the
     // "row-3-x" the user sees in the imported schedule is not unexplained.
-    assert.ok(clash[0]!.message.includes('"row-3"'), clash[0]!.message);
-    assert.ok(clash[0]!.message.includes(result.rows[1]!.sourceId), clash[0]!.message);
+    assert.ok(clash[0]!.reason.includes('"row-3"'), clash[0]!.reason);
+    assert.ok(clash[0]!.reason.includes(result.rows[1]!.sourceId), clash[0]!.reason);
   });
 
   it('reports every clash in one warning, not one per displaced task', () => {
@@ -343,9 +343,9 @@ describe('parseMspdi — stated UIDs in the synthesized-id namespace', () => {
       ['row-1', 'row-2-x', 'row-2', 'row-4-x', 'row-4'],
     );
     // The single warning must name both, or aggregating would just be hiding one.
-    assert.match(clash[0]!.message, /2 task\(s\)/);
-    assert.match(clash[0]!.message, /row-2/);
-    assert.match(clash[0]!.message, /row-4/);
+    assert.match(clash[0]!.reason, /2 task\(s\)/);
+    assert.match(clash[0]!.reason, /row-2/);
+    assert.match(clash[0]!.reason, /row-4/);
   });
 
   it('keeps suffixing while the extended id is also stated', () => {

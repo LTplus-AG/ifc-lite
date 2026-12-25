@@ -226,6 +226,7 @@ export const pack22Fr = {
   'lensPanel.ruleEditor.colorAriaLabel': 'Couleur de la règle',
   'lensPanel.ruleEditor.nameAriaLabel': 'Nom de la règle',
   'lensPanel.ruleEditor.actionAriaLabel': 'Action de la règle',
+  'lensPanel.ruleEditor.unreadableGroups': 'les groupes de filtres enregistrés sont illisibles',
   'lensPanel.ruleEditor.unreadableCondition': 'La condition enregistrée est illisible : {reason}',
   'lensPanel.ruleEditor.replaceCondition': 'Remplacer la condition',
   'lensPanel.ruleEditor.compoundTypeAriaLabel': 'Type de critère composé (lecture seule, importé)',

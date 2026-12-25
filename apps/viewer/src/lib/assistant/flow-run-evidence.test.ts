@@ -28,8 +28,8 @@ const report = (nodeId: string, extra: Partial<NodeReport> = {}): NodeReport =>
   ({ nodeId, status: 'ok', durationMs: 1, lanes: 1, laneErrors: 0, missing: {}, warnings: [], ...extra });
 const run = (reports: NodeReport[], log: RunLogEntry[] = [], ok = true): RunResult =>
   ({ ok, writes: 0, outputs: new Map(), graphOutputs: [], reports, log, review: [] });
-const state = (flowLastRun: RunResult | null, flowLastError: string | null = null) => ({
-  flowDoc: doc, flowLastRun, flowLastError, flowLastRunWindow: null, flowRunWarnings: [], flowArtifacts: [],
+const state = (flowLastRun: RunResult | null, error: string | null = null) => ({
+  flowDoc: doc, flowLastRun, flowLastError: error === null ? null : { reason: error }, flowLastRunWindow: null, flowRunWarnings: [], flowArtifacts: [],
 });
 const healthy = [report('a'), report('b'), report('sum'), report('other')];
 
@@ -83,11 +83,11 @@ test('#6919 a flowRun snapshot pins its run; another run or refusal replaces the
   assert.equal(pinnedFlowRun({ source: 'flow', sourceIdentity: doc }), null, 'graph evidence pins no run');
   assert.equal(sameIdentity(pinned, identity(first)), true);
   assert.equal(sameIdentity(pinned, identity({ ...first, flowLastRun: run(healthy) })), false, 'an identical rerun is a different run');
-  assert.equal(sameIdentity(pinned, identity({ ...first, flowLastError: 'refused' })), false);
+  assert.equal(sameIdentity(pinned, identity({ ...first, flowLastError: { reason: 'refused' } })), false);
 });
 
 test('#6919 an error with an empty message is still a refusal or a failure, never "not run"', () => {
   assert.equal(flowRunVerdict(null, null, null), 'not-run');
-  assert.equal(flowRunVerdict(null, '', null), 'refused');
-  assert.equal(flowRunVerdict(null, '', { start: 0, end: 1, doc: newFlowDocument('Run'), mutationIds: new Set() }), 'failed');
+  assert.equal(flowRunVerdict(null, { reason: '' }, null), 'refused');
+  assert.equal(flowRunVerdict(null, { reason: '' }, { start: 0, end: 1, doc: newFlowDocument('Run'), mutationIds: new Set() }), 'failed');
 });

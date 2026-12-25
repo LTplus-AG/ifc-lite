@@ -404,8 +404,18 @@ test('every shape a refusal reports its reason in is found, unless it carries a 
   assert.deepEqual(notices(`return { refused: 'No storey here' };`, true), ['No storey here']);
   assert.deepEqual(notices(`return { ok: false, reason: 'quota', message: \`Too many rules (max \${MAX})\` };`, true), ['Too many rules (max']);
   assert.deepEqual(notices(`return { ok: false, reason: 'The wall is gone', message: { labelKey: 'a.b' } };`, true), []);
+  assert.deepEqual(notices(`return { ok: false, reason: 'quota', message: 'Storage is full', shown: { labelKey: 'a.b' } };`, true), []);
+  assert.deepEqual(notices(`return { ok: false, reason: 'quota', message: 'Storage is full', shown: full ? { labelKey: 'a.b' } : undefined };`, true), ['Storage is full']);
   assert.deepEqual(notices(`return { ok: false, reason: 'The wall is gone', message: undefined };`, true), ['The wall is gone']);
   assert.deepEqual(notices(`return { error: 'The wall is gone' };`), []);
+});
+
+test('a returned sentence is found only in code whose texts are shown', () => {
+  const hint = `function emptyHint(p) { if (p) return 'Cannot aggregate, edit the chart'; return t('chart.empty'); }`;
+  assert.deepEqual(notices(hint, 'thrown'), ['Cannot aggregate, edit the chart']);
+  assert.deepEqual(notices(hint, true), []);
+  assert.deepEqual(notices(`const hint = (n) => n > 0 ? \`\${n} rows left\` : 'none';`, 'thrown'), ['rows left']);
+  assert.deepEqual(notices("const kind = (n) => 'list'; const f = () => { const css = 'a b'; return css; };", 'thrown'), [], 'a code or a named value is no sentence of its own');
 });
 
 test('a thrown sentence is found only in code whose errors are shown', () => {
@@ -429,6 +439,9 @@ test('a sentence that a placeholder splits into single words is found (#14896)',
   assert.deepEqual(notices(`return { error: \`Wall \${id} missing\` };`, true), ['Wall … missing']);
   assert.deepEqual(notices(`return { error: \`wall-\${id}\` };`, true), [], 'a code with a number is not text');
   assert.deepEqual(notices(`return { error: gone ? 'gone' : 'stale' };`, true), [], 'two codes are not a sentence');
+  // An allowlisted piece is still part of the sentence (#14911).
+  assert.deepEqual(notices(`return { error: \`IFC \${id} missing\` };`, true), ['IFC … missing']);
+  assert.deepEqual(notices(`return { error: \`IFC \${id}\` };`, true), []);
 });
 
 test('--update refuses to raise a file past its baseline without --allow-raise', () => {

@@ -15,6 +15,7 @@
 
 import { WASM_SOURCE_BYTE_LIMIT, WasmSourceSizeError } from '@ifc-lite/parser';
 import { resolve as translate } from '../i18n/registry.js';
+import { RefusalError, shownRefusal } from './refusal.js';
 
 import { isStaleDeploymentError } from './stale-deployment.js';
 import {
@@ -41,6 +42,7 @@ export function formatLoadError(err: unknown, fileName?: string, context?: unkno
   }
   // No advice to reload: that helps only when a newer version is live, which its own notice says (#14702).
   if (isStaleDeploymentError(err)) return translate('viewerShell.missingFile.message');
+  if (err instanceof RefusalError && err.refusal.message) return shownRefusal(err.refusal);
   const kind = classifyLoadError(err, context);
   const subject = fileName ? `"${fileName}"` : 'the model';
   switch (kind) {

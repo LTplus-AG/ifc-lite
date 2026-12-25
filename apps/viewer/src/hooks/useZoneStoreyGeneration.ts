@@ -24,11 +24,13 @@
 import { useViewerStore } from '@/store';
 import { elevationKey } from '@/components/viewer/hierarchy/treeDataBuilder';
 import { getGlobalRenderer } from './useBCF.js';
+import { featureFailure } from '../lib/feature-refusals.js';
+import type { FailedResult } from '../lib/refusal.js';
 import { generateStoreyZones, type Zone, type StoreyInfo } from '../lib/zones/index.js';
 
 export type GenerateStoreyZonesResult =
   | { ok: true; zones: Zone[] }
-  | { ok: false; error: string };
+  | FailedResult;
 
 /** Union of every storey across every loaded model, deduplicated by
  *  elevation (0.5m tolerance). When two models both declare a storey at the
@@ -69,13 +71,13 @@ function collectStoreysAcrossModels(): StoreyInfo[] {
 export function generateZonesFromStoreys(): GenerateStoreyZonesResult {
   const storeys = collectStoreysAcrossModels();
   if (storeys.length === 0) {
-    return { ok: false, error: 'No building storeys found in the loaded model(s).' };
+    return featureFailure('zones.noStoreys');
   }
 
   const scene = getGlobalRenderer()?.getScene();
   const bounds = scene?.getBounds();
   if (!bounds) {
-    return { ok: false, error: 'Model bounds are not available yet — wait for geometry to finish loading.' };
+    return featureFailure('zones.noBounds');
   }
 
   const zones = generateStoreyZones(

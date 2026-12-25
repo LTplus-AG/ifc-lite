@@ -15,7 +15,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n/useTranslation';
-import type { TranslatableMessage } from '@/i18n/types';
+import { messageText, type RefusalMessage } from '@/lib/refusal';
 import type { PlayerField } from '@/lib/flow/player-fields';
 import { FLOW_FILE_INPUT } from './flow-button';
 
@@ -50,7 +50,7 @@ async function readFileAsText(file: File): Promise<string> {
 export interface FlowPlayerFieldProps {
   readonly field: PlayerField;
   readonly value: unknown;
-  readonly error: TranslatableMessage | undefined;
+  readonly error: RefusalMessage | undefined;
   readonly storeys: readonly EntityData[];
   readonly onChange: (v: unknown) => void;
 }
@@ -121,7 +121,7 @@ export function FlowPlayerField({ field, value, error, storeys, onChange }: Flow
     <Container className="block">
       <span className="text-muted-foreground">{field.input.label}</span>
       {widget}
-      {error && <div className="text-2xs text-danger">{t(error.labelKey, error.params)}</div>}
+      {error && <div className="text-2xs text-danger">{messageText(error, t)}</div>}
     </Container>
   );
 }

@@ -19,7 +19,7 @@ import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-atte
 import { toGlobalIdFromModels } from '../globalId.js';
 import type { FederatedModel } from '../types.js';
 import type { CollabSessionRuntime } from './collabSlice.types.js';
-import { currentPlacement } from './collabSlice.createMirror.js';
+import { currentPlacement, reportUnpublishedRoomEdit } from './collabSlice.createMirror.js';
 
 export { readRoomEntityPlacement, runMirrorEntityCreate } from './collabSlice.createMirror.js';
 
@@ -57,22 +57,30 @@ export function applyMirroredPlacementEdit(params: {
   entityId: number;
   deltaIfc: [number, number, number];
   deltaYaw: number;
+  setNotice?: (message: string) => void;
 }): boolean {
-  const { session, store, attempt, apis, rt, models, modelId, entityId, deltaIfc, deltaYaw } = params;
+  const { session, store, attempt, apis, rt, models, modelId, entityId, deltaIfc, deltaYaw, setNotice } = params;
   const { doc: docApi, placement: placementApi } = apis;
   const path = pathForEntity(store, entityId);
-  if (!path) return false;
+  if (!path) {
+    if (setNotice) reportUnpublishedRoomEdit(setNotice, modelId, entityId, 'placement');
+    return false;
+  }
   const baseline = placementApi.getPlacementBaseline(session.doc, path);
   const prev =
     placementApi.getEntityPlacement(session.doc, path) ?? baseline ?? { location: [0, 0, 0] };
   const next = composePlacement(prev, deltaIfc, deltaYaw);
   const sent = rt.mirrorPlacement(docApi, session, store, entityId, next);
+  if (!sent) {
+    if (setNotice) reportUnpublishedRoomEdit(setNotice, modelId, entityId, 'placement');
+    return false;
+  }
   // The local mesh was already moved/rotated by the edit path; record the
   // resulting baked offset + yaw so we don't double-apply on a later remote
   // edit (and so a remote edit computes the correct incremental).
   const globalId = toGlobalIdFromModels(models, modelId, entityId);
   noteAppliedPlacement(attempt, rt, globalId, baseline, next);
-  return sent;
+  return true;
 }
 
 /** The mesh on screen is at `placement` already. */

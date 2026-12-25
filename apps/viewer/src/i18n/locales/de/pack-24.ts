@@ -205,6 +205,7 @@ export const pack24De = {
   'lensPanel.ruleEditor.colorAriaLabel': 'Regelfarbe',
   'lensPanel.ruleEditor.nameAriaLabel': 'Regelname',
   'lensPanel.ruleEditor.actionAriaLabel': 'Regelaktion',
+  'lensPanel.ruleEditor.unreadableGroups': 'Gespeicherte Filtergruppen sind nicht lesbar',
   'lensPanel.ruleEditor.unreadableCondition': 'Gespeicherte Bedingung kann nicht gelesen werden: {reason}',
   'lensPanel.ruleEditor.replaceCondition': 'Bedingung ersetzen',
   'lensPanel.ruleEditor.compoundTypeAriaLabel': 'Zusammengesetzter Kriterientyp (schreibgeschützt, importiert)',

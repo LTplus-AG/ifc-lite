@@ -11,6 +11,7 @@ import { readTransformSelection } from '@/lib/commands/modeling/commands/element
 import { selectedElements, readCopyClipboard } from '@/lib/commands/modeling/copy-clipboard-store';
 import { modelStoreys, sessionWorkplaneBlock } from '@/lib/commands/modeling/workspace-storeys';
 import { modelWorkspaceTarget } from '@/lib/commands/modeling/workspace-target';
+import '@/lib/commands/modeling/builtin-resolvers';
 import { resolveWorkplane } from '@/lib/commands/modeling/registry';
 import { elementStoreyId } from '@/lib/commands/modeling/workplane';
 

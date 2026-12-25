@@ -4,7 +4,7 @@
 
 import type { StringTable } from './string-table.js';
 import type { PropertySet, PropertyValue } from './property-table.js';
-import { readLiteralUnit } from './literal-unit.js';
+import { isSiUnitOf, readLiteralUnit } from './literal-unit.js';
 
 /**
  * Group a row-index list into `PropertySet`s keyed on `(psetName, psetGlobalId)`,
@@ -38,12 +38,14 @@ export function groupPropertySetsByInstance(
     const pset = psets.get(key)!;
     const propNameStr = strings.get(propName[idx]);
     const unit = readLiteralUnit(unitId?.[idx], strings);
+    const measure = dataType?.[idx] ? strings.get(dataType[idx]) : undefined;
     pset.properties.push({
-      ...(unit ? { unit } : {}),
+      // Without a size the unit would count as one that cannot be read (#14990).
+      ...(unit ? { unit, ...(isSiUnitOf(measure, unit) ? { unitSiScale: 1 } : {}) } : {}),
       name: propNameStr,
       type: propType[idx],
       value: getValue(idx),
-      ...(dataType?.[idx] ? { dataType: strings.get(dataType[idx]) } : {}),
+      ...(measure ? { dataType: measure } : {}),
     });
   }
   return Array.from(psets.values());

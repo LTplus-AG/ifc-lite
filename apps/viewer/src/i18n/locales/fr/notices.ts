@@ -144,6 +144,7 @@ export const noticesFr = {
   'notices.export.quantityReason.grouped': 'il s’agit d’un groupe de quantités, sans équivalent en IFCX',
   'notices.export.quantityReason.unreadable': 'le modèle n’a pas de valeur lisible pour elle',
   'notices.export.quantityReason.notWritable': 'le nom ou la valeur ne peut pas être enregistré en IFCX',
+  'notices.export.propertiesLeftOut': { one: '{count} propriété n’a pas pu être écrite à cause de son unité ou de sa valeur ({names})', many: '{count} propriétés n’ont pas pu être écrites à cause de leurs unités ou de leurs valeurs ({names})', other: '{count} propriétés n’ont pas pu être écrites à cause de leurs unités ou de leurs valeurs ({names})' },
   'notices.export.lostLags': { one: '{count} dépendance a été exportée sans son décalage, illisible dans le fichier source', many: '{count} dépendances ont été exportées sans leur décalage, illisible dans le fichier source', other: '{count} dépendances ont été exportées sans leur décalage, illisible dans le fichier source' },
   'notices.export.scheduleNotInIfc2x3': 'Les modifications du planning ne sont pas exportées, car un planning ne peut pas être écrit dans un fichier IFC2X3.',
   'notices.export.scheduleDatesFromIfc2x3': 'Les modifications du planning ne sont pas exportées, car les dates du planning IFC2X3 seraient perdues.',

@@ -144,6 +144,7 @@ export const noticesDe = {
   'notices.export.quantityReason.grouped': 'es ist eine Gruppe von Mengen, und dafür hat IFCX keine Form',
   'notices.export.quantityReason.unreadable': 'das Modell hat dafür keinen lesbaren Wert',
   'notices.export.quantityReason.notWritable': 'Name oder Wert lassen sich in IFCX nicht speichern',
+  'notices.export.propertiesLeftOut': { one: '{count} Eigenschaft konnte wegen ihrer Einheit oder ihres Werts nicht geschrieben werden ({names})', other: '{count} Eigenschaften konnten wegen ihrer Einheiten oder Werte nicht geschrieben werden ({names})' },
   'notices.export.lostLags': { one: '{count} Abhängigkeit wurde ohne Zeitabstand exportiert, weil er in der Quelldatei nicht lesbar war', other: '{count} Abhängigkeiten wurden ohne Zeitabstand exportiert, weil er in der Quelldatei nicht lesbar war' },
   'notices.export.scheduleNotInIfc2x3': 'Änderungen am Terminplan werden nicht exportiert, weil ein Terminplan nicht in eine IFC2X3-Datei geschrieben werden kann.',
   'notices.export.scheduleDatesFromIfc2x3': 'Änderungen am Terminplan werden nicht exportiert, weil die Termine des IFC2X3-Terminplans verloren gingen.',

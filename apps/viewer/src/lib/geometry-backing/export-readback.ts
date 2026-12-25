@@ -60,7 +60,7 @@ export async function prepareReleasedExport(
   once = false,
 ): Promise<ReleasedExportGeometry> {
   const tap = activeGeometryBackingTap();
-  if (tap?.replacements.busy) await tap.replacements.done(); // a turn has them stored again (#14908)
+  await tap?.replacements.ready(); // stored again after a turn (#14908), or not completed yet (#15013)
   // A federation can publish its next model before that model has geometry.
   // Such an entry contributes nothing to the view and needs no backing yet.
   // Preserve shard-only geometry and reject explicitly missing model owners.

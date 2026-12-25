@@ -136,11 +136,14 @@ function residentScene(w: World): InstancedScene {
   return { getInstancedEntityIds: () => pieces.keys(), getInstancedMeshDataPieces: (id) => pieces.get(id) };
 }
 
+/** The repeated shapes of both models are freed. */
+const BOTH: ReadonlySet<string> = new Set(['a', 'b']);
+
 function deps(w: World, overrides: Partial<DrawingGeometryDeps> = {}): DrawingGeometryDeps {
   return {
     modelOf, visibleModels: ['a', 'b'], modelIndexOf: (id) => MODELS[id as 'a' | 'b'].index,
     headingFor: () => null, translationFor: (id) => PLACEMENT[id], typeOf: (id) => TYPES.get(id), scene: residentScene(w),
-    instancedReleased: false, hasInstanced: () => true, backing: (id) => w.backings.get(id), isCurrent: () => true, ...overrides,
+    instancedReleased: new Set(), hasInstanced: () => true, backing: (id) => w.backings.get(id), isCurrent: () => true, ...overrides,
   };
 }
 
@@ -219,7 +222,7 @@ describe('drawing geometry source over released geometry', () => {
       release(w);
       assert.ok(w.merged.every((mesh) => mesh.positions.length === 0), 'the store arrays are released');
       const leases = [...w.backings.values()].map(watchLeases);
-      const released = new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: true }));
+      const released = new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: BOTH }));
       assert.equal(released.released, true);
       const releasedDrawing = await new Drawing2DGenerator().generateFromSource(released.source(keepAll, { instanced: true }), config, OPTIONS);
       assertOccurrences(releasedDrawing, 'released');
@@ -230,6 +233,23 @@ describe('drawing geometry source over released geometry', () => {
         assert.equal(stats.live, 0);
       }
       for (const backing of w.backings.values()) assert.equal(backing.reader.retainedBytes, 0, 'every decoded chunk lease was released');
+      await w.registry.close();
+    });
+  }
+
+  for (const [name, config] of CONFIGS) {
+    it(`#15013 ${name}: model a freed and model b in memory, without a stored copy of b, give the drawing of the complete models`, async () => {
+      const w = await world(), scene = residentScene(w), expected = canonical(await oracle(w, config));
+      releaseCpuMeshBuffers(w.merged.filter((mesh) => modelOf(mesh.expressId) === 'a'));
+      const geometry = new DrawingGeometry(w.merged, deps(w, {
+        instancedReleased: new Set(['a']), backing: (id) => (id === 'a' ? w.backings.get(id) : undefined),
+        // As in the renderer: the freed occurrences stay listed and have no pieces.
+        scene: { ...scene, getInstancedMeshDataPieces: (id) => (modelOf(id) === 'a' ? undefined : scene.getInstancedMeshDataPieces(id)) },
+        listedInstanced: () => scene.getInstancedEntityIds(),
+      }));
+      for (const id of [101, 201]) assert.equal(geometry.isEmpty((mesh) => mesh.expressId === id, { instanced: true }), false);
+      const drawing = await new Drawing2DGenerator().generateFromSource(geometry.source(keepAll, { instanced: true }), config, OPTIONS);
+      assert.deepEqual(canonical(drawing), expected);
       await w.registry.close();
     });
   }
@@ -247,7 +267,7 @@ describe('drawing geometry source over released geometry', () => {
   it('rejects a drawing whose generation is replaced while it reads, and never draws it', async () => {
     const w = await world();
     release(w);
-    const geometry = new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: true }));
+    const geometry = new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: BOTH }));
     const original = w.backings.get('b')!.reader.meshes.bind(w.backings.get('b')!.reader);
     w.backings.get('b')!.reader.meshes = async function* (options) {
       let first = true;
@@ -284,7 +304,7 @@ describe('drawing geometry source over released geometry', () => {
     release(w);
     let current = true;
     const stats = watchLeases(w.backings.get('a')!);
-    const geometry = new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: true, isCurrent: () => current }));
+    const geometry = new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: BOTH, isCurrent: () => current }));
     const source = geometry.source(keepAll, { instanced: true });
     const watched = { async *pass(pass: 'geometry' | 'occlusion') {
       for await (const batch of source.pass(pass)) { yield batch; if (stats.chunks === 2) current = false; }
@@ -304,7 +324,7 @@ describe('drawing geometry source over released geometry', () => {
     await extra.writer.close();
     w.backings.set('a', extra);
     release(w);
-    const geometry = new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: true }));
+    const geometry = new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: BOTH }));
     const count = flatModel('a').length;
     await assert.rejects(new Drawing2DGenerator().generateFromSource(geometry.source(keepAll, { instanced: true }), CONFIGS[0][1], OPTIONS),
       { name: 'GeometryUnavailableError', message: `Model a's backing holds ${count - 1} meshes, the model ${count}` });
@@ -323,7 +343,7 @@ describe('drawing geometry source over released geometry', () => {
   it('answers emptiness from metadata alone, instanced ids included', async () => {
     const w = await world();
     release(w);
-    const geometry = new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: true }));
+    const geometry = new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: BOTH }));
     assert.equal(geometry.isEmpty(() => false, { instanced: true }), true);
     assert.equal(geometry.isEmpty((mesh) => mesh.expressId === 202, { instanced: true }), false);
     assert.equal(geometry.isEmpty((mesh) => mesh.expressId === 202, { instanced: false }), true);
@@ -339,7 +359,7 @@ describe('drawing geometry source over released geometry', () => {
     await foreign.writer.close();
     w.backings.set('b', foreign);
     release(w);
-    const geometry = new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: true }));
+    const geometry = new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: BOTH }));
     await assert.rejects(new Drawing2DGenerator().generateFromSource(geometry.source(keepAll, { instanced: true }), CONFIGS[0][1], OPTIONS),
       /not in its global id range/);
     const listedOnly: InstancedScene = { getInstancedEntityIds: () => [101][Symbol.iterator](), getInstancedMeshDataPieces: () => undefined };
@@ -356,10 +376,10 @@ describe('drawing geometry source over released geometry', () => {
     await flatOnly.writer.close();
     w.backings.set('a', flatOnly);
     release(w);
-    assert.throws(() => new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: true })),
+    assert.throws(() => new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: BOTH })),
       /streamed instanced geometry its backing does not hold/);
     // A model that never had instancing needs no shards.
-    assert.doesNotThrow(() => new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: true,
+    assert.doesNotThrow(() => new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: BOTH,
       hasInstanced: (id) => id !== 'a' })));
     // A backing holding some shards but not every listed entity is refused too.
     const partial = await w.registry.begin('a', { chunkBytes: 512 });
@@ -367,9 +387,9 @@ describe('drawing geometry source over released geometry', () => {
     await partial.writer.appendInstancedShard(shard([101, 102, 103, 104], 0));
     await partial.writer.close();
     w.backings.set('a', partial);
-    assert.throws(() => new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: true, listedInstanced: () => [101, 102, 105] })),
+    assert.throws(() => new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: BOTH, listedInstanced: () => [101, 102, 105] })),
       /Instanced entity 105 of model a is in no backed shard/);
-    assert.doesNotThrow(() => new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: true, listedInstanced: () => [101, 102] })));
+    assert.doesNotThrow(() => new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: BOTH, listedInstanced: () => [101, 102] })));
     await w.registry.close();
   });
 
@@ -384,7 +404,7 @@ describe('drawing geometry source over released geometry', () => {
     await other.writer.close();
     w.backings.set('a', other);
     release(w);
-    const geometry = new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: true }));
+    const geometry = new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: BOTH }));
     await assert.rejects(new Drawing2DGenerator().generateFromSource(geometry.source(keepAll, { instanced: true }), CONFIGS[0][1], OPTIONS),
       /backed mesh 1 \(#5\) is not its current mesh #2/);
     await w.registry.close();
@@ -394,7 +414,7 @@ describe('drawing geometry source over released geometry', () => {
     const w = await world();
     release(w);
     // The backings hold 101/102 and 201/202, but the scene lists only 101 and 201 (102/202 never reached it).
-    const released = new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: true, listedInstanced: () => [101, 201] }));
+    const released = new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: BOTH, listedInstanced: () => [101, 201] }));
     const columns = (mesh: { expressId: number }) => mesh.expressId % 100 > 0 && mesh.expressId % 100 < 5 && mesh.expressId > 100; // instanced ids only
     const ids = new Set<number>();
     for await (const batch of released.source(columns, { instanced: true }).pass('geometry')) for (const mesh of batch) ids.add(mesh.expressId);
@@ -407,7 +427,7 @@ describe('drawing geometry source over released geometry', () => {
     release(w);
     // Isolating only the translucent 104: no route materializes it, so the drawing is empty in both.
     const only104 = (mesh: { expressId: number }) => mesh.expressId === 104;
-    const released = new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: true, listedInstanced: () => [101, 102, 103, 201, 202, 203] }));
+    const released = new DrawingGeometry(w.merged, deps(w, { scene: null, instancedReleased: BOTH, listedInstanced: () => [101, 102, 103, 201, 202, 203] }));
     assert.equal(released.isEmpty(only104, { instanced: true }), true);
     assert.equal(released.isEmpty((mesh) => mesh.expressId === 101, { instanced: true }), false);
     await w.registry.close();

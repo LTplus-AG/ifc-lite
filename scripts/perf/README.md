@@ -8,6 +8,13 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Autodesk Forma version check reads each proposal list once
+
+**Shipped: share a lazy per-site proposal index within one `AutodeskProvider.watchRevisions` call (Refs #15259).**
+`watchRevisions` previously restarted Forma proposal paging from page 1 for every watched proposal, turning multi-proposal checks on a multi-page site into quadratic repeated page fetches. Retaining a call-local `(region, project)` page cursor and first-seen revision map reads each site page at most once while stopping as soon as every requested proposal is located, and deduplicates repeated ACC item refs within the same check. ACC items already resolve one item endpoint per distinct model rather than re-reading a shared list, so they remain serial. Output order, deleted detection, error propagation, and abort handling match `main`.
+
+**Lesson:** Page lazily per site rather than eagerly reading every page up front: a single open proposal on page 1 stays at one request instead of regressing to a full-site sweep, and pages beyond the last watched proposal are never touched (avoiding spurious errors on later pages).
+
 ## Detaching the five-schema attribute registries from core WASM
 
 **Shipped: remove the last two core-WASM roots reaching `SchemaVersion::attribute_layout` / `attribute_names`.**

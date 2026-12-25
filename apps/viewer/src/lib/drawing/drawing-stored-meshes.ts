@@ -67,7 +67,8 @@ export async function readDrawingStoredMeshes(
   // Partition any resident colour-merged meshes once before the loop so every
   // element in `residentPartitioned` is single-owner and `mergeStoredFlatMeshes`
   // appends it 1:1 after this model's stored meshes.
-  const residentPartitioned = liveFlatMeshesForCpu(state, residentMeshes);
+  const fallbackModelId = stored.flat.keys().next().value ?? state.models.keys().next().value ?? '';
+  const residentPartitioned = liveFlatMeshesForCpu(state, fallbackModelId, residentMeshes);
   const storedPlaced: MeshData[] = [];
   for (const [modelId, read] of stored.flat) {
     const merged = mergeStoredFlatMeshes(state, modelId, read, residentPartitioned);

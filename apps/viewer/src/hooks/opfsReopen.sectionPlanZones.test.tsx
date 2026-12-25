@@ -29,6 +29,7 @@ import { selectModelMeshes } from '@/lib/type-view-visibility';
 import { runZoneSplitBatch } from '@/workers/zoneSplit.worker';
 import { usePlanCut, usePlanCutDrawing, type PlanCutResult } from '@/components/viewer/plan/usePlanCut';
 import { ZoneWriteBackControl } from '@/components/viewer/ZoneWriteBackControl';
+import { ZonesPanel } from '@/components/viewer/ZonesPanel';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { zoneOperations } from '@/lib/agent-tools/operations/authoring-zones';
 import { zoneWriteOperations } from '@/lib/agent-tools/operations/authoring-zone-writes';
@@ -37,7 +38,7 @@ import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-
 import { useViewerStore } from '@/store/index';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
 import { cleanup, render, waitFor } from '@/test/render';
-import { disk, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '@/test/reopened-model-fixture';
+import { disk, editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '@/test/reopened-model-fixture';
 import { useDrawingGeneration } from './useDrawingGeneration';
 import { useExtraSectionCaps } from './useExtraSectionCaps';
 import { useZoneApportionment } from './useZoneApportionment';
@@ -1306,9 +1307,17 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     }
   });
 
-  it('usePlanCut is not blocked by an unrelated peer model storedSceneRead', async () => {
+  it('usePlanCut is not blocked by an unrelated peer model storedSceneRead and does not re-read stored meshes when a peer opens', async () => {
     await firstOpening([]);
     await reopen();
+    const reopenedModel = model();
+    const backing = getOpfsAnalysisBacking(reopenedModel.ifcDataStore)!;
+    let reads = 0;
+    const origReadMeshes = backing.readMeshes.bind(backing);
+    setOpfsAnalysisBacking(reopenedModel.ifcDataStore, {
+      ...backing,
+      readMeshes: async () => { reads += 1; return origReadMeshes(); },
+    });
     const endPeer = storedSceneDrawn({ id: 'unrelated-peer', name: 'unrelated-peer' });
     try {
       let latest: PlanCutResult | null = null;
@@ -1321,8 +1330,138 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
       assert.equal(latest!.failed, false);
       const cutIds = [...new Set(latest!.polygons.map((p) => p.entityId))].sort((a, b) => a - b);
       assert.deepEqual(cutIds, [1, 2, 5]);
+      const readsAfterSettle = reads;
+      assert.equal(readsAfterSettle, 1, 'stored meshes read once for target model');
+
+      // Peer settling and a second peer starting/ending must not retrigger target model plan cut.
+      act(() => { endPeer(true); });
+      const endPeer2 = storedSceneDrawn({ id: 'unrelated-peer-2', name: 'unrelated-peer-2' });
+      act(() => { endPeer2(true); });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.equal(reads, readsAfterSettle, 'unrelated peer storedSceneRead transitions do not re-read stored meshes');
     } finally {
       endPeer(true);
+      cleanup();
+    }
+  });
+
+  it('2D section drawing keeps reopened stored meshes and partitions a peer model resident colour-merged mesh 1:1', async () => {
+    await firstOpening([]);
+    await reopen();
+    const modelA = model();
+    // Peer model B with offset 1000 carrying one resident colour-merged mesh (global 1001 deleted, 1002 surviving).
+    const peerPrimary = { ...wall(1001, 6, [1, 0, 0, 1]), modelIndex: 1 };
+    const peerSecondary = { ...wall(1002, 8, [0, 1, 0, 1]), modelIndex: 1 };
+    const pVerts = peerPrimary.positions.length / 3;
+    const sVerts = peerSecondary.positions.length / 3;
+    const positions = new Float32Array(peerPrimary.positions.length + peerSecondary.positions.length);
+    positions.set(peerPrimary.positions, 0);
+    positions.set(peerSecondary.positions, peerPrimary.positions.length);
+    const normals = new Float32Array(peerPrimary.normals.length + peerSecondary.normals.length);
+    normals.set(peerPrimary.normals, 0);
+    normals.set(peerSecondary.normals, peerPrimary.normals.length);
+    const indices = new Uint32Array(peerPrimary.indices.length + peerSecondary.indices.length);
+    indices.set(peerPrimary.indices, 0);
+    for (let i = 0; i < peerSecondary.indices.length; i++) indices[peerPrimary.indices.length + i] = peerSecondary.indices[i] + pVerts;
+    const entityIds = new Uint32Array(pVerts + sVerts);
+    entityIds.fill(1001, 0, pVerts);
+    entityIds.fill(1002, pVerts);
+    const sharedPeerMesh = { ...peerPrimary, positions, normals, indices, entityIds };
+    const peerStore = { ...modelA.ifcDataStore, source: modelA.ifcDataStore.source };
+    const peerGeom = { ...modelA.geometryResult, meshes: [sharedPeerMesh] };
+    const modelB = {
+      ...modelA,
+      id: 'peer-resident',
+      name: 'peer-resident.ifc',
+      idOffset: 1000,
+      maxExpressId: 10,
+      ifcDataStore: peerStore,
+      geometryResult: peerGeom,
+    };
+    const combinedGeom = {
+      ...modelA.geometryResult,
+      meshes: [sharedPeerMesh],
+      coordinateInfo: {
+        ...modelA.geometryResult.coordinateInfo,
+        shiftedBounds: { min: { x: -2, y: 0, z: -2 }, max: { x: 12, y: 2, z: 2 } },
+      },
+    };
+    const peerView = editable();
+    peerView.deleteEntity(1); // local 1 => global 1001 on peer-resident
+    useViewerStore.setState({
+      models: new Map([[MODEL, modelA], ['peer-resident', modelB]]),
+      geometryResult: combinedGeom,
+      mutationViews: new Map([['peer-resident', peerView]]),
+    });
+
+    const box: { drawing: Drawing2D | null; error: string | null } = { drawing: null, error: null };
+    let trigger: (() => Promise<void>) | null = null;
+    function Harness(): null {
+      const { generateDrawing } = useDrawingGeneration({
+        geometryResult: combinedGeom,
+        ifcDataStore: null,
+        sectionPlane: { axis: 'down', position: 25, flipped: false },
+        displayOptions: {
+          showHiddenLines: false,
+          useSymbolicRepresentations: false,
+          show3DOverlay: false,
+          scale: 50,
+          showConstructionProjection: false,
+        },
+        typeVisibility: useViewerStore.getState().typeVisibility,
+        combinedHiddenIds: new Set<number>(),
+        combinedIsolatedIds: null,
+        computedIsolatedIds: null,
+        models: useViewerStore.getState().models,
+        panelVisible: false,
+        activeTool: 'select',
+        drawing: box.drawing,
+        setDrawing: (d) => { box.drawing = d; },
+        setDrawingStatus: () => {},
+        setDrawingProgress: () => {},
+        setDrawingError: (e) => { box.error = e; },
+      });
+      trigger = () => generateDrawing(false);
+      return null;
+    }
+    render(<Harness />);
+    await act(async () => { await trigger!(); });
+    cleanup();
+    assert.equal(box.error, null, `2D section drawing failed: ${box.error}`);
+    const ids = [...new Set((box.drawing?.cutPolygons ?? []).map((p) => p.entityId))].sort((a, b) => a - b);
+    assert.deepEqual(ids, [1, 2, 5, 1002], 'stored walls 1,2,5 and surviving peer secondary 1002 cut; deleted peer primary 1001 omitted');
+  });
+
+  it('zones.assign refuses and ZonesPanel warns when a reopened model is displaced', async () => {
+    const assignOp = zoneOperations.find((op) => op.id === 'zones.assign');
+    assert.ok(assignOp);
+    await firstOpening([]);
+    await reopen();
+    useViewerStore.setState({
+      zoneSets: [ZONE_SET],
+      modelPlacement: rotatePlacements(useViewerStore.getState().modelPlacement, MODEL, 0.5),
+    });
+    const ctx: OperationExecutionContext = {
+      host: {} as OperationExecutionContext['host'],
+      signal: new AbortController().signal,
+      model: { id: MODEL, name: MODEL, expressIdOffset: 0, maxExpressId: 7 } as unknown as OperationExecutionContext['model'],
+      commit: (fn) => fn(),
+      commitAsync: async (fn) => fn(),
+      artifacts: { create: async () => ({ artifact_id: 'a', filename: 'a', mime_type: 'application/octet-stream', bytes: 0 }) } as unknown as OperationExecutionContext['artifacts'],
+      ownGeometry: async (work) => work(),
+      retain: () => {},
+    };
+    await assert.rejects(
+      Promise.resolve(assignOp.execute({}, ctx)),
+      (err: unknown) => err instanceof ToolExecutionError && err.code === ToolErrorCode.UNAVAILABLE,
+      'zones.assign must refuse with UNAVAILABLE when a reopened model is displaced',
+    );
+
+    const rendered = render(<TooltipProvider><ZonesPanel /></TooltipProvider>);
+    try {
+      const warning = rendered.querySelector('[data-zones-displaced-warning]');
+      assert.ok(warning && warning.textContent && warning.textContent.includes(MODEL), 'ZonesPanel displays displaced model warning');
+    } finally {
       cleanup();
     }
   });

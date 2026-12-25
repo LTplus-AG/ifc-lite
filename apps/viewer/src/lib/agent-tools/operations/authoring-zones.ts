@@ -146,12 +146,14 @@ export const zoneOperations = [
   }, async (i, c) => { const { generateZonesFromStoreys } = await import('@/hooks/useZoneStoreyGeneration'); assertToolActive(c); set(i.set_id); const result = generateZonesFromStoreys(); if (!result.ok) throw unavailable(result.error);
     return zoneWrite(c, i.expected_configuration, () => { useViewerStore.getState().replaceZonesInSet(i.set_id, result.zones); return { set_id: i.set_id, zone_count: set(i.set_id).zones.length }; }); }),
   operation(meta('zones.assign', 'Recompute native assignments using the live renderer’s canonical entity bounds; returns element_count (every element evaluated, assigned or not) and the timing (read the assignments with zones.read). Requires a mounted renderer; never fabricates an empty successful evaluation.', 'configuration'), emptySchema, async (_, c) => {
-    const [{ getGlobalRenderer }, { recomputeZoneAssignmentsNow }, { awaitZoneSceneReady }] = await Promise.all([
+    const [{ getGlobalRenderer }, { recomputeZoneAssignmentsNow }, { assertNoDisplacedStoredModels, awaitZoneSceneReady }] = await Promise.all([
       import('@/hooks/useBCF'), import('@/hooks/useZoneAssignmentSync'), import('@/lib/zones/zone-stored-meshes'),
     ]);
     assertToolActive(c); if (!getGlobalRenderer()?.getScene()) throw unavailable('A mounted native renderer is required for zone evaluation.');
     try {
       await awaitZoneSceneReady(undefined, c.signal);
+      assertToolActive(c);
+      assertNoDisplacedStoredModels(useViewerStore.getState());
     } catch (err) {
       assertToolActive(c);
       if (err instanceof ModelShapesChangedError) throw stale(err.message);
@@ -160,6 +162,7 @@ export const zoneOperations = [
     }
     assertToolActive(c);
     return out(c.commit(() => {
+      assertNoDisplacedStoredModels(useViewerStore.getState());
       recomputeZoneAssignmentsNow();
       const s = useViewerStore.getState();
       return { element_count: s.zoneAssignments.size, timing: s.zoneAssignmentTiming };

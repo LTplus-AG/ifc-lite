@@ -13,15 +13,13 @@
  * by writing a thin shim around their preferred storage client.
  *
  * Layout per room:
- *   - `s3://bucket/<prefix><safeRoomId>.snap`            ← compacted state
+ *   - `s3://bucket/<prefix><safeRoomId>.snap`            ← compacted state (raw Yjs bytes) or 2B drop tombstone
  *   - `s3://bucket/<prefix><safeRoomId>.log/<ulid>.bin`  ← rolling log frames
+ *   - `s3://bucket/<prefix><safeRoomId>.drop.<gen>`      ← transient manifest during `drop()`
  *
- * Compaction overwrites `.snap` and truncates the log directory.
- *
- * Frame keys are ULID-like (sortable timestamp prefix + random suffix), not
- * monotonic per-process counters, so multiple writers serving the same room
- * never produce identical keys. They remain lexicographically sortable, which
- * is what `load()` relies on to replay frames in append order.
+ * Compaction writes `.snap` conditionally (with `snap-life` and `snap-gen`
+ * metadata) and deletes only the log keys this server loaded or appended, so
+ * concurrent appends from other servers or late saves are never deleted.
  *
  * Room IDs are `encodeURIComponent`-escaped rather than replaced with `_`,
  * so distinct room IDs never collapse to the same storage prefix.
@@ -31,9 +29,44 @@ import { randomBytes } from 'node:crypto';
 
 import type { Persistence } from './persistence.js';
 import { mergeUpdateFrames } from './persistence.js';
+import { compactRoom, type S3CompactHost } from './s3-compact.js';
+import { dropRoom, finishDropManifest } from './s3-drop.js';
 import { fetchAll, LoadSlots } from './s3-load-slots.js';
+import {
+  hasHeaderIdentity,
+  isNotFound,
+  isUnlabelledEmptyTombstone,
+  MissingLogFrameError,
+  parseSnapMeta,
+  readS3Body,
+  RELEASE_ROOM,
+  snapChanged,
+  toTrackedSnap,
+  type SnapMeta,
+  type SnapObject,
+} from './s3-snap-meta.js';
 
-/** Minimum S3 surface we need; AWS SDK satisfies it directly. */
+const MAX_LOAD_ATTEMPTS = 4;
+
+/**
+ * Minimum S3 surface we need; AWS SDK satisfies it directly.
+ *
+ * Multi-server safety for `compact()` and `drop()` relies on conditional
+ * `PutObject` headers (`IfMatch` / `IfNoneMatch`) and object `Metadata`
+ * (no conditional `DeleteObject` is used). AWS S3, Cloudflare R2, and MinIO
+ * enforce conditional `PutObject` atomically.
+ *
+ * Degraded guarantees when a custom shim lacks features:
+ * - Ignores `IfMatch`/`IfNoneMatch` or omits `ETag`: `S3Persistence` still
+ *   checks `.snap` before writing and deletes only tracked log keys, but a
+ *   narrow TOCTOU window remains between that check and `PutObject`.
+ * - Strips/omits `Metadata`: `load()` still checks `.snap` bytes/ETag before
+ *   and after listing and retries on 404 log frames, and `compact()` still
+ *   merges changed snapshots and deletes only tracked keys; however, `snap-life`
+ *   and `snap-dropped` are invisible, so a recreated room cannot be told apart
+ *   from a live compaction and a crash mid-drop leaves remaining log frames
+ *   readable until `drop()` is retried.
+ */
 export interface S3LikeClient {
   /** `abortSignal` ends a request whose answer is no longer needed. A client may ignore it. */
   send(command: unknown, options?: { abortSignal?: AbortSignal }): Promise<unknown>;
@@ -56,6 +89,9 @@ interface PutObjectInput {
   Key: string;
   Body: Uint8Array | Buffer;
   ContentType?: string;
+  Metadata?: Record<string, string>;
+  IfMatch?: string;
+  IfNoneMatch?: string;
 }
 interface GetObjectInput {
   Bucket: string;
@@ -79,11 +115,9 @@ export class S3Persistence implements Persistence {
   private readonly prefix: string;
   private readonly frameMaxBytes: number;
   private readonly loadSlots = new LoadSlots();
-  /**
-   * In-process monotonic counter — guarantees same-millisecond appends
-   * sort in submission order. Combined with `randomBytes` it stays
-   * globally unique across processes.
-   */
+  private readonly knownLogKeys = new Map<string, Set<string>>();
+  private readonly knownSnap = new Map<string, SnapMeta | null>();
+  private readonly ops: S3CompactHost;
   private appendCounter = 0;
 
   constructor(opts: S3PersistenceOptions) {
@@ -92,13 +126,27 @@ export class S3Persistence implements Persistence {
     this.bucket = opts.bucket;
     this.prefix = opts.prefix ?? '';
     this.frameMaxBytes = opts.frameMaxBytes ?? 1024 * 1024;
+    this.ops = {
+      snapKey: (id) => this.snapKey(id),
+      logPrefix: (id) => this.logPrefix(id),
+      dropManifestKey: (id, gen) => `${this.prefix}${this.safeRoom(id)}.drop.${gen}`,
+      checkSnap: (id, ref) => this.checkSnap(id, ref),
+      getSnapObject: (id) => this.getSnapObject(id),
+      getObjectBytes: (key) => this.getObjectBytes(key),
+      listAllKeys: (prefix) => this.listAllKeys(prefix),
+      putObject: (input) => this.client.send(new this.cmds.PutObjectCommand({ Bucket: this.bucket, ...input })),
+      deleteObject: async (key) => {
+        await this.client.send(new this.cmds.DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+      },
+    };
   }
 
-  /**
-   * Map a room id to a safe, *unique* key segment. `encodeURIComponent`
-   * preserves distinct ids (so `a/b` and `a_b` never collide) while keeping
-   * the result safe for S3 keys.
-   */
+  /** Clear per-room tracking when `Room` closes so memory stays bounded. */
+  [RELEASE_ROOM](roomId: string): void {
+    this.knownLogKeys.delete(roomId);
+    this.knownSnap.delete(roomId);
+  }
+
   private safeRoom(roomId: string): string {
     return encodeURIComponent(roomId);
   }
@@ -107,64 +155,82 @@ export class S3Persistence implements Persistence {
     return `${this.prefix}${this.safeRoom(roomId)}.snap`;
   }
 
-  /**
-   * Per-frame key composed of:
-   *   - a fixed-width unix-ms timestamp (sorts by wall-clock order),
-   *   - an in-process monotonic counter (breaks ties when two appends
-   *     land in the same millisecond — without this, two same-ms
-   *     appends from the same writer could replay out of order),
-   *   - a random suffix (gives cross-process uniqueness when multiple
-   *     server instances serve the same room).
-   *
-   * Lexicographic key ordering = chronological-then-submission ordering,
-   * which is what `load()` relies on.
-   */
+  private logPrefix(roomId: string): string {
+    return `${this.prefix}${this.safeRoom(roomId)}.log/`;
+  }
+
   private logKey(roomId: string): string {
-    // 13-digit unix-ms is good through the year 2286; pad to 14 for safety.
     const ts = Date.now().toString().padStart(14, '0');
     this.appendCounter = (this.appendCounter + 1) >>> 0;
     const seq = this.appendCounter.toString(16).padStart(8, '0');
     const rand = randomBytes(8).toString('hex');
-    return `${this.prefix}${this.safeRoom(roomId)}.log/${ts}-${seq}-${rand}.bin`;
+    return `${this.logPrefix(roomId)}${ts}-${seq}-${rand}.bin`;
+  }
+
+  private trackLogKeys(roomId: string, keys: readonly string[]): void {
+    if (keys.length === 0) return;
+    let set = this.knownLogKeys.get(roomId);
+    if (!set) {
+      set = new Set();
+      this.knownLogKeys.set(roomId, set);
+    }
+    for (const k of keys) set.add(k);
   }
 
   private async getObjectBytes(key: string, abortSignal?: AbortSignal): Promise<Uint8Array | null> {
-    const Get = this.cmds.GetObjectCommand;
     try {
       const res = await this.client.send(
-        new Get({ Bucket: this.bucket, Key: key }),
+        new this.cmds.GetObjectCommand({ Bucket: this.bucket, Key: key }),
         abortSignal && { abortSignal },
       );
-      const body = (res as { Body?: { transformToByteArray?: () => Promise<Uint8Array> } }).Body;
-      if (body?.transformToByteArray) {
-        return await body.transformToByteArray();
-      }
-      // Stream-shape body: collect chunks.
-      if (body && typeof (body as AsyncIterable<Uint8Array>)[Symbol.asyncIterator] === 'function') {
-        const chunks: Uint8Array[] = [];
-        for await (const chunk of body as AsyncIterable<Uint8Array>) chunks.push(chunk);
-        return concat(chunks);
-      }
-      return null;
+      return await readS3Body(res);
     } catch (err) {
       if (isNotFound(err)) return null;
       throw err;
     }
   }
 
-  /**
-   * List every key under `prefix`, paging on the ListObjectsV2
-   * continuation token. S3 caps a single page at 1000 keys and sets
-   * `IsTruncated` / `NextContinuationToken`; without looping, a room
-   * with >1000 un-compacted frames would silently drop the tail.
-   */
+  private async getSnapObject(roomId: string): Promise<SnapObject | null> {
+    try {
+      const res = await this.client.send(
+        new this.cmds.GetObjectCommand({ Bucket: this.bucket, Key: this.snapKey(roomId) }),
+      );
+      const bytes = await readS3Body(res);
+      if (bytes === null) return null;
+      return { ...parseSnapMeta(res), bytes };
+    } catch (err) {
+      if (isNotFound(err)) return null;
+      throw err;
+    }
+  }
+
+  private async checkSnap(roomId: string, reference: SnapMeta | null): Promise<SnapMeta | null> {
+    if (this.cmds.HeadObjectCommand && hasHeaderIdentity(reference)) {
+      try {
+        const res = await this.client.send(
+          new this.cmds.HeadObjectCommand({ Bucket: this.bucket, Key: this.snapKey(roomId) }),
+        );
+        return parseSnapMeta(res);
+      } catch (err) {
+        if (isNotFound(err)) return null;
+        throw err;
+      }
+    }
+    return await this.getSnapObject(roomId);
+  }
+
+  private async getLogFrame(key: string, abortSignal?: AbortSignal): Promise<Uint8Array> {
+    const bytes = await this.getObjectBytes(key, abortSignal);
+    if (bytes === null) throw new MissingLogFrameError(key);
+    return bytes;
+  }
+
   private async listAllKeys(prefix: string): Promise<string[]> {
-    const List = this.cmds.ListObjectsV2Command;
     const keys: string[] = [];
     let token: string | undefined;
     do {
       const res = (await this.client.send(
-        new List({ Bucket: this.bucket, Prefix: prefix, ContinuationToken: token }),
+        new this.cmds.ListObjectsV2Command({ Bucket: this.bucket, Prefix: prefix, ContinuationToken: token }),
       )) as {
         Contents?: Array<{ Key?: string }>;
         IsTruncated?: boolean;
@@ -179,24 +245,61 @@ export class S3Persistence implements Persistence {
   }
 
   async load(roomId: string): Promise<Uint8Array | null> {
-    // Snapshot first, then the log frames after it, in key order.
-    const load = {};
-    const release = await this.loadSlots.take(load);
-    let snap: Uint8Array | null;
-    let keys: string[];
-    try {
-      snap = await this.getObjectBytes(this.snapKey(roomId));
-      keys = (await this.listAllKeys(`${this.prefix}${this.safeRoom(roomId)}.log/`)).sort();
-    } finally {
-      release();
-    }
-    const log = await fetchAll(keys, this.loadSlots, load, (key, signal) => this.getObjectBytes(key, signal));
-    const frames = [snap, ...log].filter((bytes) => bytes !== null);
-    if (frames.length === 0) return null;
+    for (let attempt = 0; attempt < MAX_LOAD_ATTEMPTS; attempt++) {
+      const load = {};
+      const release = await this.loadSlots.take(load);
+      let snap: SnapObject | null = null;
+      let keys: string[] = [];
+      let after: SnapMeta | null = null;
+      let finishManifestOf: SnapMeta | null = null;
+      try {
+        snap = await this.getSnapObject(roomId);
+        if (snap?.dropped && snap.dropManifest) {
+          finishManifestOf = snap;
+        } else {
+          keys = (await this.listAllKeys(this.logPrefix(roomId))).sort();
+          after = await this.checkSnap(roomId, snap);
+          if (after?.dropped && after.dropManifest && snapChanged(snap, after)) {
+            finishManifestOf = after;
+          }
+        }
+      } finally {
+        release();
+      }
+      if (finishManifestOf) {
+        if (await finishDropManifest(this.ops, finishManifestOf)) continue;
+        if (snap !== finishManifestOf) continue;
+        // Manifest is already gone (finished drop tombstone): re-list with
+        // load slot held so any new room frames appended after drop are read.
+        const releaseAfter = await this.loadSlots.take(load);
+        try {
+          keys = (await this.listAllKeys(this.logPrefix(roomId))).sort();
+          after = await this.checkSnap(roomId, snap);
+        } finally {
+          releaseAfter();
+        }
+      }
+      if (snapChanged(snap, after)) continue;
 
-    // Merge, not byte-concatenate: applyUpdate reads only the first frame of a
-    // naive concatenation and drops the rest (see mergeUpdateFrames).
-    return mergeUpdateFrames(frames);
+      let log: Uint8Array[];
+      try {
+        log = await fetchAll(keys, this.loadSlots, load, (key, signal) => this.getLogFrame(key, signal));
+      } catch (err) {
+        if (err instanceof MissingLogFrameError) continue;
+        throw err;
+      }
+
+      this.knownSnap.set(roomId, snap ? toTrackedSnap(snap) : null);
+      this.trackLogKeys(roomId, keys);
+
+      const liveSnap = snap && !snap.dropped && !isUnlabelledEmptyTombstone(snap) ? snap.bytes : null;
+      const frames = liveSnap ? [liveSnap, ...log] : log;
+      if (frames.length === 0) return null;
+      return mergeUpdateFrames(frames);
+    }
+    throw new Error(
+      `@ifc-lite/collab-server: S3 load for room "${roomId}" did not observe a consistent snapshot after ${MAX_LOAD_ATTEMPTS} attempts`,
+    );
   }
 
   async append(roomId: string, update: Uint8Array): Promise<void> {
@@ -205,69 +308,22 @@ export class S3Persistence implements Persistence {
         `@ifc-lite/collab-server: frame ${update.byteLength}B exceeds frameMaxBytes ${this.frameMaxBytes}`,
       );
     }
-    const Put = this.cmds.PutObjectCommand;
-    await this.client.send(
-      new Put({
-        Bucket: this.bucket,
-        Key: this.logKey(roomId),
-        Body: Buffer.from(update),
-        ContentType: 'application/octet-stream',
-      }),
-    );
+    const key = this.logKey(roomId);
+    await this.ops.putObject({
+      Key: key,
+      Body: Buffer.from(update),
+      ContentType: 'application/octet-stream',
+    });
+    this.trackLogKeys(roomId, [key]);
   }
 
   async compact(roomId: string, mergedState: Uint8Array): Promise<void> {
-    const Put = this.cmds.PutObjectCommand;
-    await this.client.send(
-      new Put({
-        Bucket: this.bucket,
-        Key: this.snapKey(roomId),
-        Body: Buffer.from(mergedState),
-        ContentType: 'application/octet-stream',
-      }),
-    );
-    await this.removeLog(roomId);
+    await compactRoom(this.ops, this.knownLogKeys, this.knownSnap, roomId, mergedState);
   }
 
   async drop(roomId: string): Promise<void> {
-    const Del = this.cmds.DeleteObjectCommand;
-    await Promise.all([
-      this.client.send(new Del({ Bucket: this.bucket, Key: this.snapKey(roomId) })).catch(swallowNotFound),
-      this.removeLog(roomId),
-    ]);
+    this.knownLogKeys.delete(roomId);
+    this.knownSnap.delete(roomId);
+    await dropRoom(this.ops, roomId);
   }
-
-  private async removeLog(roomId: string): Promise<void> {
-    const Del = this.cmds.DeleteObjectCommand;
-    const keys = await this.listAllKeys(`${this.prefix}${this.safeRoom(roomId)}.log/`);
-    await Promise.all(
-      keys.map((k) =>
-        this.client.send(new Del({ Bucket: this.bucket, Key: k })).catch(swallowNotFound),
-      ),
-    );
-  }
-}
-
-function concat(arr: Uint8Array[]): Uint8Array {
-  const total = arr.reduce((n, a) => n + a.byteLength, 0);
-  const out = new Uint8Array(total);
-  let o = 0;
-  for (const a of arr) {
-    out.set(a, o);
-    o += a.byteLength;
-  }
-  return out;
-}
-
-function isNotFound(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const e = err as { name?: string; Code?: string; $metadata?: { httpStatusCode?: number } };
-  if (e.name === 'NoSuchKey' || e.Code === 'NoSuchKey') return true;
-  if (e.$metadata?.httpStatusCode === 404) return true;
-  return false;
-}
-
-function swallowNotFound(err: unknown): void {
-  if (isNotFound(err)) return;
-  throw err;
 }

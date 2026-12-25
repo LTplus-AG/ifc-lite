@@ -188,7 +188,8 @@ impl Execution {
         let host_world_bounds = world_host_bounds(&mesh);
 
         let origin = mesh.origin;
-        if origin == [0.0, 0.0, 0.0] && ctx.all_cutters_world_framed() {
+        let world_framed = ctx.all_cutters_world_framed();
+        if origin == [0.0, 0.0, 0.0] && world_framed {
             // Legacy/world frame on host AND cutters: no relativization needed.
             return self.cut_in_frame(mesh, ctx, element_id, host_world_bounds, Some([0.0; 3]));
         }
@@ -202,7 +203,7 @@ impl Execution {
         // Openings within 1 km are stored in the world frame, also where the host
         // is not (`place_probe_parts`): that is where f32 rounded them. Those
         // further out were rounded near an origin of their own.
-        let openings_from = if ctx.all_cutters_world_framed() { origin } else { [0.0; 3] };
+        let openings_from = if world_framed { origin } else { [0.0; 3] };
         let mut result =
             self.cut_in_frame(mesh, &local_ctx, element_id, host_world_bounds, Some(openings_from));
         // Keep an inner local-frame cut's translation when restoring this frame.

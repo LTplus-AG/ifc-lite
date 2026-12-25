@@ -20,7 +20,7 @@
 
 use super::CutterKind;
 use crate::kernel::mesh_bridge::SNAP_GRID;
-use crate::Vector3;
+use crate::{Point3, Vector3};
 
 /// Files write lengths to about this much (metres).
 const AUTHORED: f64 = 1.0e-6;
@@ -37,15 +37,19 @@ pub(super) fn align(openings: &mut [CutterKind], axes: &[Vector3<f64>; 3], centr
     if openings.len() < 2 {
         return;
     }
-    let (boxes, slots) = sweep_order(openings);
+    let (mut boxes, slots) = sweep_order(openings);
     if boxes.len() < 2 {
         return;
     }
-    let furthest = |side: usize, pick: fn(f64, f64) -> f64| {
-        std::array::from_fn(|k| boxes.iter().map(|b| b[side][k]).fold(boxes[0][side][k], pick))
-    };
-    let reach = explained(axes, centre, furthest(0, f64::min), furthest(1, f64::max));
-    let mut planes: [Planes; 3] = std::array::from_fn(|k| Planes::new(&boxes, k));
+    let mut all = boxes[0];
+    for b in &boxes {
+        for k in 0..3 {
+            all[0][k] = all[0][k].min(b[0][k]);
+            all[1][k] = all[1][k].max(b[1][k]);
+        }
+    }
+    let reach = explained(axes, centre, &all);
+    let mut planes = Planes::new(&boxes);
     let mut comparisons = 0;
     for (a, one) in boxes.iter().enumerate() {
         for (b, other) in boxes.iter().enumerate().skip(a + 1) {
@@ -56,148 +60,175 @@ pub(super) fn align(openings: &mut [CutterKind], axes: &[Vector3<f64>; 3], centr
             if comparisons > MAX_COMPARISONS {
                 return;
             }
-            let lo: [f64; 3] = std::array::from_fn(|k| one[0][k].max(other[0][k]));
-            let hi: [f64; 3] = std::array::from_fn(|k| one[1][k].min(other[1][k]));
-            if (0..3).any(|k| lo[k] - hi[k] > reach[k]) {
+            let mut shared = *one;
+            for k in 0..3 {
+                shared[0][k] = one[0][k].max(other[0][k]);
+                shared[1][k] = one[1][k].min(other[1][k]);
+            }
+            if (0..3).any(|k| shared[0][k] - shared[1][k] > reach[k]) {
                 continue;
             }
-            let near = explained(axes, centre, lo, hi);
-            if let Some(k) = meeting_axis([one, other], lo, hi, near) {
-                // Both are thicker than the contact: one ends where the other starts.
-                let side = usize::from(one[0][k] < other[0][k]);
-                planes[k].join((a, side), (b, 1 - side), near[k]);
-                for j in (0..3).filter(|&j| j != k) {
-                    for side in (0..2).filter(|&s| (one[s][j] - other[s][j]).abs() <= near[j]) {
-                        planes[j].join((a, side), (b, side), near[j]);
+            let near = explained(axes, centre, &shared);
+            if let Some(meeting) = meeting_axis([one, other], &shared, near) {
+                for face in 0..6 {
+                    let (side, k) = (face / 3, face % 3);
+                    // Both are thicker than the contact: one ends where the other starts.
+                    let opposite = if k == meeting { 1 - side } else { side };
+                    let joined = if k == meeting {
+                        side == usize::from(one[0][k] < other[0][k])
+                    } else {
+                        (one[side][k] - other[side][k]).abs() <= near[k]
+                    };
+                    if joined {
+                        planes.join(6 * a + face, 6 * b + 3 * opposite + k, near[k]);
                     }
                 }
             }
         }
     }
-    planes.iter_mut().for_each(Planes::keep_boxes_open);
-    for (opening, at) in openings.iter_mut().zip(slots) {
+    planes.keep_boxes_open();
+    for (face, at) in boxes.as_flattened_mut().as_flattened_mut().iter_mut().enumerate() {
+        *at = planes.plane(face).unwrap_or(*at);
+    }
+    for (opening, slot) in openings.iter_mut().zip(slots) {
         if let CutterKind::Rectangular(lo, hi, _) = opening {
-            for (side, corner) in [lo, hi].into_iter().enumerate() {
-                for (k, planes) in planes.iter_mut().enumerate() {
-                    corner[k] = planes.plane((at, side)).unwrap_or(corner[k]);
-                }
-            }
+            [*lo, *hi] = boxes[slot].map(Point3::from);
         }
     }
 }
 
-/// Sweep by the lower corner along the run. Break ties on all remaining
-/// coordinates so duplicate boxes occupy one slot in the comparison budget.
-/// Keep the slot for each opening to write the planes back in file order.
+/// The boxes among the openings by their lower corner along the run, and for each
+/// opening the slot of its box. Ties are broken on all remaining coordinates, so
+/// duplicate boxes occupy one slot in the comparison budget.
 fn sweep_order(openings: &[CutterKind]) -> (Vec<Box3>, Vec<usize>) {
-    let mut order: Vec<_> = openings
-        .iter()
-        .enumerate()
-        .filter_map(|(i, op)| matches!(op, CutterKind::Rectangular(..)).then_some((0.0, i)))
-        .collect();
-
+    let mut order = Vec::new();
+    let mut stored = vec![[[0.0; 3]; 2]; openings.len()];
+    for (i, opening) in openings.iter().enumerate() {
+        if let CutterKind::Rectangular(lo, hi, _) = opening {
+            stored[i] = [(*lo).into(), (*hi).into()];
+            order.push((0.0, i));
+        }
+    }
     // Stable passes from the least significant coordinate to the first give
     // lexicographic order without a separate sort specialized for whole boxes.
-    for coord in (0..6).rev() {
-        for (key, i) in &mut order {
-            if let CutterKind::Rectangular(lo, hi, _) = &openings[*i] {
-                *key = if coord < 3 { lo[coord] } else { hi[coord - 3] };
-            }
-        }
-        super::geom::sort_by_value(&mut order);
+    for face in (0..6).rev() {
+        sort_by_face(&mut order, &stored, face);
     }
-
+    // Like total_cmp, tell the signed zeros apart.
+    let differ = |a: &Box3, b: &Box3| {
+        a.as_flattened().iter().zip(b.as_flattened()).any(|(a, b)| a.to_bits() != b.to_bits())
+    };
     let mut boxes = Vec::<Box3>::new();
     let mut slots = vec![0; openings.len()];
     for (_, i) in order {
-        if let CutterKind::Rectangular(lo, hi, _) = &openings[i] {
-            let bounds: Box3 = [(*lo).into(), (*hi).into()];
-            // Match total_cmp, including its distinction between signed zeros.
-            let bits = |b: &Box3| b.map(|corner| corner.map(f64::to_bits));
-            if boxes.last().is_none_or(|last| bits(last) != bits(&bounds)) {
-                boxes.push(bounds);
-            }
-            slots[i] = boxes.len() - 1;
+        if boxes.last().is_none_or(|last| differ(last, &stored[i])) {
+            boxes.push(stored[i]);
         }
+        slots[i] = boxes.len() - 1;
     }
     (boxes, slots)
 }
 
+/// One stable pass of [`sweep_order`]. Out of line, or it is compiled six times.
+#[inline(never)]
+fn sort_by_face(order: &mut [(f64, usize)], stored: &[Box3], face: usize) {
+    for (key, i) in order.iter_mut() {
+        *key = stored[*i].as_flattened()[face];
+    }
+    super::geom::sort_by_value(order);
+}
+
 /// Per frame axis, the largest distance rounding explains between two faces that
-/// meet in the box between `lo` and `hi`: each stored coordinate was rounded to
-/// f32 on both, and the host may have been put on the kernel grid.
-fn explained(axes: &[Vector3<f64>; 3], centre: Vector3<f64>, lo: [f64; 3], hi: [f64; 3]) -> [f64; 3] {
-    let moved: [f64; 3] = std::array::from_fn(|c| {
+/// meet in the box `at`: each stored coordinate was rounded to f32 on both, and
+/// the host may have been put on the kernel grid.
+fn explained(axes: &[Vector3<f64>; 3], centre: Vector3<f64>, at: &Box3) -> [f64; 3] {
+    let mut near = [0.0; 3];
+    for c in 0..3 {
         let (mut min, mut max) = (centre[c], centre[c]);
         for k in 0..3 {
-            let (a, b) = (axes[k][c] * lo[k], axes[k][c] * hi[k]);
+            let (a, b) = (axes[k][c] * at[0][k], axes[k][c] * at[1][k]);
             min += a.min(b);
             max += a.max(b);
         }
         let far = min.abs().max(max.abs()) as f32;
         // Half a step of f32 for each of the two faces.
-        0.5 * SNAP_GRID + f64::from(far - far.next_down())
-    });
-    std::array::from_fn(|k| (0..3).map(|c| axes[k][c].abs() * moved[c]).sum::<f64>() + AUTHORED)
+        let moved = 0.5 * SNAP_GRID + f64::from(far - far.next_down());
+        for k in 0..3 {
+            near[k] += axes[k][c].abs() * moved;
+        }
+    }
+    near.map(|distance| distance + AUTHORED)
 }
 
 /// The axis on which two boxes touch: the end of one is the start of the other
-/// there, and on the other two they share an area. `lo..hi` is what they share.
-fn meeting_axis(pair: [&Box3; 2], lo: [f64; 3], hi: [f64; 3], near: [f64; 3]) -> Option<usize> {
-    let thick = |k: usize| pair.iter().all(|b| b[1][k] - b[0][k] > 2.0 * near[k]);
-    if (0..3).any(|k| hi[k] - lo[k] < -near[k] || !thick(k)) {
-        return None;
+/// there, and on the other two they share an area. `shared` is what they share.
+fn meeting_axis(pair: [&Box3; 2], shared: &Box3, near: [f64; 3]) -> Option<usize> {
+    let mut meeting = None;
+    for k in 0..3 {
+        let width = shared[1][k] - shared[0][k];
+        let thick = pair.iter().all(|b| b[1][k] - b[0][k] > 2.0 * near[k]);
+        if width < -near[k] || !thick || (width <= near[k] && meeting.replace(k).is_some()) {
+            return None;
+        }
     }
-    let mut meeting = (0..3).filter(|&k| hi[k] - lo[k] <= near[k]);
-    meeting.next().filter(|_| meeting.next().is_none())
+    meeting
 }
 
-/// One face of a box on some axis: the box, and 0 for the lower side or 1.
-type Face = (usize, usize);
-
-/// The faces of all boxes on one axis, in groups of faces that are one.
-struct Planes {
-    parent: Vec<usize>,
-    /// Per root: lowest and highest face, and the least any of its pairs explains.
-    spans: Vec<(f64, f64, f64)>,
+/// A face, and as the root of a group what holds for the whole group.
+#[derive(Clone, Copy)]
+struct Plane {
+    parent: usize,
+    /// The lowest and the highest face.
+    lo: f64,
+    hi: f64,
+    /// The least any of its pairs explains.
+    explained: f64,
 }
+
+/// The faces of all boxes, in groups of faces that are one. Box `i` has the faces
+/// `6 * i..6 * i + 6`: its lower side on the three axes, then its upper side.
+struct Planes(Vec<Plane>);
 
 impl Planes {
-    fn new(boxes: &[Box3], k: usize) -> Self {
-        let spans: Vec<_> = boxes.iter().flat_map(|b| [b[0][k], b[1][k]]).map(|at| (at, at, f64::INFINITY)).collect();
-        Self { parent: (0..spans.len()).collect(), spans }
+    fn new(boxes: &[Box3]) -> Self {
+        let faces = boxes.as_flattened().as_flattened().iter().enumerate();
+        Self(faces.map(|(parent, &at)| Plane { parent, lo: at, hi: at, explained: f64::INFINITY }).collect())
     }
 
-    fn root(&mut self, (index, side): Face) -> usize {
-        let mut at = 2 * index + side;
-        while self.parent[at] != at {
-            self.parent[at] = self.parent[self.parent[at]];
-            at = self.parent[at];
+    fn root(&mut self, mut at: usize) -> usize {
+        while self.0[at].parent != at {
+            self.0[at].parent = self.0[self.0[at].parent].parent;
+            at = self.0[at].parent;
         }
         at
     }
 
-    fn join(&mut self, a: Face, b: Face, explained: f64) {
+    fn join(&mut self, a: usize, b: usize, explained: f64) {
         let (a, b) = (self.root(a), self.root(b));
-        let ((lo, hi, least), (other_lo, other_hi, other)) = (self.spans[a], self.spans[b]);
-        self.parent[a.max(b)] = a.min(b);
-        self.spans[a.min(b)] = (lo.min(other_lo), hi.max(other_hi), least.min(other).min(explained));
+        let (one, other) = (self.0[a], self.0[b]);
+        self.0[a.max(b)].parent = a.min(b);
+        self.0[a.min(b)] = Plane {
+            parent: a.min(b),
+            lo: one.lo.min(other.lo),
+            hi: one.hi.max(other.hi),
+            explained: one.explained.min(other.explained).min(explained),
+        };
     }
 
-    /// Rule out the groups that hold both faces of one box.
+    /// Rule out the groups that hold both faces of one box on an axis.
     fn keep_boxes_open(&mut self) {
-        for index in 0..self.parent.len() / 2 {
-            let (lower, upper) = (self.root((index, 0)), self.root((index, 1)));
-            if lower == upper {
-                self.spans[lower].2 = f64::NEG_INFINITY;
+        for face in (0..self.0.len()).filter(|face| face % 6 < 3) {
+            let lower = self.root(face);
+            if lower == self.root(face + 3) {
+                self.0[lower].explained = f64::NEG_INFINITY;
             }
         }
     }
 
     /// Where the group of `face` lies, if rounding explains all of its spread.
-    fn plane(&mut self, face: Face) -> Option<f64> {
+    fn plane(&mut self, face: usize) -> Option<f64> {
         let root = self.root(face);
-        let (lo, hi, explained) = self.spans[root];
+        let Plane { lo, hi, explained, .. } = self.0[root];
         (explained.is_finite() && hi - lo <= explained).then_some((lo + hi) / 2.0)
     }
 }

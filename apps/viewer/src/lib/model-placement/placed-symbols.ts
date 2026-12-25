@@ -79,7 +79,7 @@ function transformFill(item: AnnotationFill2D, y: number, transform: RenderPoint
 function transformText(item: AnnotationText2D, y: number, transform: RenderPointTransform): { text: AnnotationText2D; y: number } | null {
   const p0 = transform(item.x, y, item.y);
   if (!p0) return null;
-  let { dirX, dirY, height } = item;
+  let { dirX, dirY, height, lineYOffset } = item;
   const dirLen = Math.hypot(dirX, dirY);
   const ux = dirLen > 1e-9 ? dirX / dirLen : 1;
   const uz = dirLen > 1e-9 ? dirY / dirLen : 0;
@@ -91,17 +91,22 @@ function transformText(item: AnnotationText2D, y: number, transform: RenderPoint
       if (len > 1e-9) { dirX = dx / len; dirY = dz / len; }
     }
   }
-  if (Number.isFinite(height) && height > 0) {
+  const hasHeight = Number.isFinite(height) && height > 0;
+  const hasLineYOffset = typeof lineYOffset === 'number' && Number.isFinite(lineYOffset);
+  if (hasHeight || hasLineYOffset) {
     // Height axis runs perpendicular to the baseline in the plan frame (-uz, ux).
     const up = transform(item.x - uz, y, item.y + ux);
     if (up) {
       const scale = Math.hypot(up[0] - p0[0], up[2] - p0[2]);
       if (Number.isFinite(scale) && scale > 1e-9 && Math.abs(scale - 1) > 1e-9) {
-        height *= scale;
+        if (hasHeight) height *= scale;
+        if (typeof lineYOffset === 'number' && Number.isFinite(lineYOffset)) lineYOffset *= scale;
       }
     }
   }
-  return { text: { ...item, x: p0[0], y: p0[2], dirX, dirY, height }, y: p0[1] };
+  const text: AnnotationText2D = { ...item, x: p0[0], y: p0[2], dirX, dirY, height };
+  if (lineYOffset !== item.lineYOffset) text.lineYOffset = lineYOffset;
+  return { text, y: p0[1] };
 }
 
 /** Place a cached symbolic parse into the workspace frame (federation alignment,

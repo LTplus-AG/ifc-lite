@@ -538,6 +538,9 @@ describe('aligned, turned and moved symbolic overlays and alignment lines (#1509
       entityIndex: { byType: new Map([['IFCGRIDAXIS', [30]]]) },
     } as unknown as IfcDataStore;
     const flat = sampleFlatSymbolic(2);
+    // Multiline annotation text (2 lines -> perLineHeight 0.5, lineYOffset 0 / -0.6) to verify pure rotation keeps spacing.
+    flat.textContent = ['NOTE\nLINE2', 'A'];
+    flat.textHeight = Float32Array.from([1.0, 0.5]);
     const prevFactory = __setOverlayWorkerFactoryForTest(() => {
       const w = {
         postMessage(req: { id: number }) {
@@ -575,9 +578,18 @@ describe('aligned, turned and moved symbolic overlays and alignment lines (#1509
 
     let gridLines: RendererLineVertices = new Float32Array(0);
     let texts: readonly AnnotationText3D[] = [];
+    let turnedDrawing: DrawingAnnotationData | null = null;
     function Probe(): null {
       gridLines = useSymbolicAnnotations({ enabled: false, gridEnabled: true, fallbackY: 2 }).grid;
       texts = useSymbolicAnnotationsRichData({ enabled: false, gridEnabled: true, fallbackY: 2 }).texts;
+      turnedDrawing = useSymbolicAnnotationsForDrawing({
+        enabled: true,
+        axis: 'down',
+        sectionPosWorld: 3,
+        viewDepth: 10,
+        flipped: false,
+        fallbackY: 2,
+      });
       return null;
     }
 
@@ -601,6 +613,9 @@ describe('aligned, turned and moved symbolic overlays and alignment lines (#1509
     assertPoint2DClose([texts[0].dirX, texts[0].dirZ], [0, -1], 'turned-only bubble direction');
     assert.equal(texts[0].height, 0.5, 'pure rotation without scaling preserves text height');
     assert.equal(texts[0].targetPx, 14, 'pure rotation preserves screen-space targetPx');
+    const turnedLine2 = turnedDrawing!.texts.find((entry) => entry.content === 'LINE2')!;
+    assert.equal(turnedLine2.height, 0.5, 'pure rotation without scaling preserves multiline height');
+    assert.ok(Math.abs((turnedLine2.lineYOffset ?? 0) - (-0.6)) < 1e-4, `pure rotation preserves multiline lineYOffset, got ${turnedLine2.lineYOffset}`);
 
     const symbolicLines: SymbolicDrawingLine[] = [{
       line: { start: { x: 0, y: -4 }, end: { x: 10, y: -4 } },
@@ -724,8 +739,11 @@ describe('aligned, turned and moved symbolic overlays and alignment lines (#1509
       source: { contentKey: 'aligned-loose-fallback-15099', byteLength: 16, toTransferable: () => ({}) },
       entityIndex: { byType: new Map([['IFCGRIDAXIS', [30]], ['IFCANNOTATION', [20]]]) },
     } as unknown as IfcDataStore;
-    // Loose (NaN worldY) grid + hatched annotation.
+    // Loose (NaN worldY) grid + hatched annotation + multiline world-sized & screen-sized texts
+    // (2 lines with total height 1.0 -> perLineHeight 0.5, lineYOffset 0 and -0.6).
     const looseFlat = sampleFlatSymbolic(NaN);
+    looseFlat.textContent = ['NOTE\nLINE2', 'A\nB'];
+    looseFlat.textHeight = Float32Array.from([1.0, 1.0]);
     const prevFactory = __setOverlayWorkerFactoryForTest(() => {
       const w = {
         postMessage(req: { id: number }) {
@@ -808,33 +826,58 @@ describe('aligned, turned and moved symbolic overlays and alignment lines (#1509
     // Hatched fill spacing scales with the 1.5x map scale factor.
     const hatched = richOut!.fills.find((entry) => entry.definesExtent)!;
     assert.ok(Math.abs(hatched.hatching!.spacing - 0.375) < 1e-3, `scaled hatch spacing got ${hatched.hatching!.spacing}`);
-    // World-sized text height scales by 1.5x (0.5 -> 0.75) in both 3D and 2D drawing collector,
-    // while screen-sized targetPx (14) and normalized direction are preserved.
+    // World-sized text height & multiline lineYOffset both scale by 1.5x (0.5 -> 0.75, -0.6 -> -0.9)
+    // in both 3D and 2D drawing collector, while screen-sized targetPx (14) and effective 2D canvas
+    // line spacing (-lineYOffset * targetPx / height = 16.8 px) and normalized direction are preserved.
     const note3D = richOut!.texts.find((entry) => entry.content === 'NOTE')!;
+    const line2_3D = richOut!.texts.find((entry) => entry.content === 'LINE2')!;
     const grid3D = richOut!.texts.find((entry) => entry.content === 'A')!;
     assert.ok(Math.abs(note3D.height - 0.75) < 1e-4, `3D scaled world text height got ${note3D.height}`);
+    assert.ok(Math.abs(line2_3D.height - 0.75) < 1e-4, `3D scaled multiline line2 height got ${line2_3D.height}`);
+    assert.ok(Math.abs((note3D.origin[1] - line2_3D.origin[1]) - 0.9) < 1e-4, `3D scaled multiline spacing got ${note3D.origin[1] - line2_3D.origin[1]}`);
     assert.equal(note3D.targetPx, undefined, 'world-sized text stays world-sized');
     assertPoint2DClose([note3D.dirX, note3D.dirZ], [1, 0], '3D scaled text baseline direction');
     assert.equal(grid3D.targetPx, 14, '3D screen-sized text preserves targetPx');
     const note2D = drawingOut!.texts.find((entry) => entry.content === 'NOTE')!;
+    const line2_2D = drawingOut!.texts.find((entry) => entry.content === 'LINE2')!;
     const grid2D = drawingOut!.texts.find((entry) => entry.content === 'A')!;
+    const gridB2D = drawingOut!.texts.find((entry) => entry.content === 'B')!;
     assert.ok(Math.abs(note2D.height - 0.75) < 1e-4, `2D drawing scaled world text height got ${note2D.height}`);
+    assert.ok(Math.abs(line2_2D.height - 0.75) < 1e-4, `2D drawing scaled multiline line2 height got ${line2_2D.height}`);
+    assert.ok(Math.abs((line2_2D.lineYOffset ?? 0) - (-0.9)) < 1e-4, `2D drawing scaled multiline lineYOffset got ${line2_2D.lineYOffset}`);
     assert.equal(note2D.targetPx, undefined);
     assertPoint2DClose([note2D.dirX, note2D.dirY], [1, 0], '2D drawing scaled text direction');
     assert.equal(grid2D.targetPx, 14, '2D drawing screen-sized text preserves targetPx');
+    assert.equal(gridB2D.targetPx, 14, '2D drawing screen-sized multiline preserves targetPx');
+    assert.ok(Math.abs((gridB2D.lineYOffset ?? 0) - (-0.9)) < 1e-4, `2D screen-sized multiline lineYOffset got ${gridB2D.lineYOffset}`);
+    const canvasSpacingPx = -(gridB2D.lineYOffset ?? 0) * (gridB2D.targetPx! / gridB2D.height);
+    assert.ok(Math.abs(canvasSpacingPx - 16.8) < 1e-3, `2D canvas screen-sized multiline spacing got ${canvasSpacingPx}`);
 
-    // Manual 90 deg turn on top of 1.5x alignment keeps the 1.5x world height and rotates baseline direction cleanly.
+    // Add an annotation text with absent lineYOffset, then apply a manual 90 deg turn on top of 1.5x alignment.
+    // Multiline height/offset stay scaled by 1.5x, baseline rotates, and absent lineYOffset stays absent.
+    getParseFor(looseStore)!.looseTexts.push({
+      x: 4, y: -3, dirX: 1, dirY: 0, height: 0.5, content: 'SINGLE', alignment: 'center', ownerId: 20,
+    });
     await act(async () => {
       useViewerStore.getState().setModelRotation(['loose-aligned'], { angle: Math.PI / 2, pivot: [70, 20, 12] });
     });
     const turnedNote3D = richOut!.texts.find((entry) => entry.content === 'NOTE')!;
+    const turnedLine2_3D = richOut!.texts.find((entry) => entry.content === 'LINE2')!;
     const turnedNote2D = drawingOut!.texts.find((entry) => entry.content === 'NOTE')!;
+    const turnedLine2_2D = drawingOut!.texts.find((entry) => entry.content === 'LINE2')!;
     const turnedGrid2D = drawingOut!.texts.find((entry) => entry.content === 'A')!;
+    const turnedGridB2D = drawingOut!.texts.find((entry) => entry.content === 'B')!;
+    const turnedSingle2D = drawingOut!.texts.find((entry) => entry.content === 'SINGLE')!;
     assert.ok(Math.abs(turnedNote3D.height - 0.75) < 1e-4, `turned 3D scaled height got ${turnedNote3D.height}`);
+    assert.ok(Math.abs((turnedNote3D.origin[1] - turnedLine2_3D.origin[1]) - 0.9) < 1e-4, `turned 3D scaled multiline spacing got ${turnedNote3D.origin[1] - turnedLine2_3D.origin[1]}`);
     assert.ok(Math.abs(turnedNote2D.height - 0.75) < 1e-4, `turned 2D scaled height got ${turnedNote2D.height}`);
+    assert.ok(Math.abs((turnedLine2_2D.lineYOffset ?? 0) - (-0.9)) < 1e-4, `turned 2D scaled multiline lineYOffset got ${turnedLine2_2D.lineYOffset}`);
     assertPoint2DClose([turnedNote3D.dirX, turnedNote3D.dirZ], [0, -1], 'turned 3D scaled text direction');
     assertPoint2DClose([turnedNote2D.dirX, turnedNote2D.dirY], [0, -1], 'turned 2D scaled text direction');
     assert.equal(turnedGrid2D.targetPx, 14, 'turned 2D screen-sized text preserves targetPx');
+    assert.ok(Math.abs((turnedGridB2D.lineYOffset ?? 0) - (-0.9)) < 1e-4, `turned 2D screen-sized multiline lineYOffset got ${turnedGridB2D.lineYOffset}`);
+    assert.ok(Math.abs(turnedSingle2D.height - 0.75) < 1e-4, `turned 2D absent-offset text scaled height got ${turnedSingle2D.height}`);
+    assert.equal('lineYOffset' in turnedSingle2D, false, 'absent lineYOffset must stay absent after scaling and rotation');
   });
 
   it('keeps aligned overlay RTC/elevation frames in the model native frame across distant RTC rebase', () => {

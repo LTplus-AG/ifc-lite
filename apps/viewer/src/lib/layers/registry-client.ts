@@ -13,7 +13,7 @@
  * preview flag, and per-conflict resolutions.
  */
 
-import { parseIfcxLayerJson, stringifyIfcx, type IfcxFile } from '@ifc-lite/ifcx';
+import { stringifyIfcx, type IfcxFile } from '@ifc-lite/ifcx';
 import type { MergeConflict, MergePlan, RefEntry } from '@ifc-lite/merge';
 import { collabServerUrl } from '@/lib/collab/config';
 
@@ -134,11 +134,11 @@ export class LayerRegistryClient {
     method: string,
     path: string,
     body?: unknown,
-    options?: { rawBody?: string; parse?: (text: string) => unknown },
+    options?: { rawBody?: string; loadParser?: () => Promise<(text: string) => unknown> },
   ): Promise<T> {
     const res = await this.fetchRegistry(method, path, body, options?.rawBody);
     const text = await res.text();
-    const parse = options?.parse ?? JSON.parse;
+    const parse = text && options?.loadParser ? await options.loadParser() : JSON.parse;
     let parsed: unknown;
     try {
       parsed = text ? parse(text) : {};
@@ -158,8 +158,10 @@ export class LayerRegistryClient {
     return this.request('GET', '/layers');
   }
 
-  pullLayer(id: string): Promise<IfcxFile> {
-    return this.request('GET', `/layers/${encodeURIComponent(id)}`, undefined, { parse: parseIfcxLayerJson });
+  async pullLayer(id: string): Promise<IfcxFile> {
+    return this.request('GET', `/layers/${encodeURIComponent(id)}`, undefined, {
+      loadParser: async () => (await import('@ifc-lite/ifcx')).parseIfcxLayerJson,
+    });
   }
 
   pushLayer(file: IfcxFile): Promise<{ id: string }> {

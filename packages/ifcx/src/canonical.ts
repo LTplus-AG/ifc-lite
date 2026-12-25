@@ -20,7 +20,7 @@
 
 import { blake3 } from '@noble/hashes/blake3.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
-import { bakedNodePaths, bareIntegerLiteral } from './integer-json.js';
+import { bakedNodePaths, bareIntegerLiteral } from './integer-json-write.js';
 import type { IfcxFile, IfcxNode } from './types.js';
 import { IFCLITE_ATTR, PROVENANCE_KEY } from './types.js';
 

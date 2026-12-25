@@ -72,7 +72,8 @@ export {
   type WaivedCheck,
 } from './provenance.js';
 export { readProvenance, type StoredProvenance, type StoredProvenanceAuthor } from './provenance-read.js';
-export { ifcxPropertyValue, integerRounding, parseIfcxJson, parseIfcxLayerJson, stringifyIfcx, type RoundedInteger } from './integer-json.js';
+export { ifcxPropertyValue, integerRounding, stringifyIfcx, type RoundedInteger } from './integer-json-write.js';
+export { parseIfcxJson, parseIfcxLayerJson } from './integer-json.js';
 export { extractEntities } from './entity-extractor.js';
 export { extractProperties } from './property-extractor.js';
 export { extractGeometry, type MeshData } from './geometry-extractor.js';

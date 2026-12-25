@@ -22,7 +22,6 @@ import {
   computeLayerId,
   computeStackHash,
   createProvenanceManifest,
-  parseIfcxLayerJson,
   setProvenance,
   stringifyIfcx,
   IFCX_VERSION,
@@ -73,6 +72,9 @@ export async function buildDemoLayerFiles(signal?: AbortSignal): Promise<File[]>
   const res = await fetch(SAMPLE_PATH, signal ? { signal } : undefined);
   if (!res.ok) throw new Error(`demo stack fetch failed: ${res.status} ${SAMPLE_PATH}`);
   const baseText = await res.text();
+  signal?.throwIfAborted();
+  const { parseIfcxLayerJson } = await import('@ifc-lite/ifcx');
+  signal?.throwIfAborted();
   const base = parseIfcxLayerJson(baseText) as IfcxFile;
   const baseId = base.header.id;
 

@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Bounds3D } from '../../utils/localParsingUtils.js';
@@ -612,15 +612,17 @@ describe('LandXML large-surface linear indexing and preflight reuse', () => {
     );
   });
 
-  it('matches explicit two-pass preflight and streamed Blob on real repository LandXML models', async () => {
-    const repoRoot = resolve(import.meta.dirname, '../../../../..');
-    for (const rel of [
-      'tests/models/landxml/producers/autodesk-civil3d-2020-international-foot-tin.xml',
-      'tests/models/landxml/federation/bonsai-topo-control-v1/terrain.xml',
-      'tests/models/landxml/producers/aplitop-mdt-8.0-alignment.xml',
-      'tests/models/landxml/producers/bentley-openroads-designer-10.09-us-survey-foot-alignment.xml',
-    ]) {
-      const fileBytes = readFileSync(resolve(repoRoot, rel));
+  const repoRoot = resolve(import.meta.dirname, '../../../../..');
+  for (const rel of [
+    'tests/models/landxml/producers/autodesk-civil3d-2020-international-foot-tin.xml',
+    'tests/models/landxml/federation/bonsai-topo-control-v1/terrain.xml',
+    'tests/models/landxml/producers/aplitop-mdt-8.0-alignment.xml',
+    'tests/models/landxml/producers/bentley-openroads-designer-10.09-us-survey-foot-alignment.xml',
+  ]) {
+    it(`matches explicit two-pass preflight and streamed Blob on ${rel.split('/').at(-1)}`, async (t) => {
+      const file = resolve(repoRoot, rel);
+      if (!existsSync(file)) { t.skip(`run pnpm fixtures to fetch ${rel}`); return; }
+      const fileBytes = readFileSync(file);
       const ab = fileBytes.buffer.slice(fileBytes.byteOffset, fileBytes.byteOffset + fileBytes.byteLength);
       const parsed = await parseLandXmlSourceInCurrentRealm(ab);
       const direct = parseLandXmlGeometry(parsed);
@@ -636,8 +638,8 @@ describe('LandXML large-surface linear indexing and preflight reuse', () => {
       assert.deepEqual(streamed.warnings, direct.warnings, `warnings mismatch on ${rel}`);
       assert.deepEqual(streamed.surfaceNames, direct.surfaceNames, `surfaceNames mismatch on ${rel}`);
       assert.deepEqual(streamed.semanticDocument.rendering, direct.semanticDocument.rendering, `rendering mismatch on ${rel}`);
-    }
-  });
+    });
+  }
 
   it('preserves f32 collapse retry (originOverride and compaction) with shared point index', () => {
     // Two triangles in one chunk separated by 1e9 m so centering at midpoint collapses

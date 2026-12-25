@@ -20,6 +20,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@ifc-lite/data": "workspace:^",
     "@ifc-lite/encoding": "workspace:^",
     "fflate": "^0.8.3",
     "jszip": "^3.10.2"

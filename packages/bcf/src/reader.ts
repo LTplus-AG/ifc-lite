@@ -31,8 +31,10 @@ import {
   MAX_BCF_EXPANDED_BYTES,
   assertArchiveWithinLimits,
   countRawZipRecords,
+  createSliceYielder,
   readEntryCapped,
   type ExpansionBudget,
+  type SliceYielder,
 } from './reader-limits.js';
 import {
   extractAttr,
@@ -72,25 +74,28 @@ export async function readBCF(
     : file instanceof Uint8Array
       ? file
       : new Uint8Array(await file.arrayBuffer());
+  const yielder = createSliceYielder();
   const rawRecords = countRawZipRecords(bytes);
   if (rawRecords > maxEntries) {
     throw new BCFResourceLimitError(`BCF archive rejected: ${rawRecords} raw records exceeds cap ${maxEntries}`);
   }
+  if (yielder.shouldYield()) await yielder.yieldNow();
 
   const warn = createWarningReporter(limits?.onWarning);
   const zip = normalizeEntrySeparators(await loadBcfArchive(bytes), warn);
+  if (yielder.shouldYield()) await yielder.yieldNow();
   assertArchiveWithinLimits(zip, maxEntries, maxExpandedBytes);
   const budget: ExpansionBudget = { used: 0, limit: maxExpandedBytes };
   const root = resolveArchiveRoot(zip);
 
   // Read version file
-  const version = await readVersionFile(zip, budget, root, limits?.onWarning);
+  const version = await readVersionFile(zip, budget, root, limits?.onWarning, yielder);
 
   // Read project file (optional)
-  const { projectId, name, extensions } = await readProjectFile(zip, budget, root);
+  const { projectId, name, extensions } = await readProjectFile(zip, budget, root, yielder);
 
   // Read topics
-  const topics = await readTopics(zip, budget, version.versionId, root, warn);
+  const topics = await readTopics(zip, budget, version.versionId, root, warn, yielder);
 
   return {
     version: version.versionId,
@@ -109,13 +114,14 @@ async function readVersionFile(
   budget: ExpansionBudget,
   root: string,
   onWarning?: (message: string, kind: 'skipped' | 'version') => void,
+  yielder?: SliceYielder,
 ): Promise<BCFVersion> {
   const versionFile = findArchiveEntry(zip, `${root}bcf.version`);
   if (!versionFile) {
     throw new BCFArchiveFormatError('Invalid BCF file: missing bcf.version');
   }
 
-  const content = await readEntryCapped(versionFile, 'string', budget);
+  const content = await readEntryCapped(versionFile, 'string', budget, yielder);
   const versionMatch = content.match(/VersionId="([^"]+)"/);
 
   if (!versionMatch) {
@@ -136,7 +142,7 @@ async function readVersionFile(
 /**
  * Read project.bcfp file (optional)
  */
-async function readProjectFile(zip: JSZip, budget: ExpansionBudget, root: string): Promise<{
+async function readProjectFile(zip: JSZip, budget: ExpansionBudget, root: string, yielder?: SliceYielder): Promise<{
   projectId?: string;
   name?: string;
   extensions?: BCFExtensions;
@@ -146,7 +152,7 @@ async function readProjectFile(zip: JSZip, budget: ExpansionBudget, root: string
     return {};
   }
 
-  const content = await readEntryCapped(projectFile, 'string', budget);
+  const content = await readEntryCapped(projectFile, 'string', budget, yielder);
 
   const projectIdMatch = content.match(/ProjectId="([^"]+)"/); // unescaped below, same reason as extractElement underneath
   // extractElement, not a raw regex: writeProjectFile escapes the name with
@@ -164,7 +170,14 @@ async function readProjectFile(zip: JSZip, budget: ExpansionBudget, root: string
 /**
  * Read all topics from the BCF archive
  */
-async function readTopics(zip: JSZip, budget: ExpansionBudget, versionId: '2.1' | '3.0', root: string, warn: ReportWarning): Promise<Map<string, BCFTopic>> {
+async function readTopics(
+  zip: JSZip,
+  budget: ExpansionBudget,
+  versionId: '2.1' | '3.0',
+  root: string,
+  warn: ReportWarning,
+  yielder: SliceYielder,
+): Promise<Map<string, BCFTopic>> {
   const topics = new Map<string, BCFTopic>();
 
   // Match at any depth so zipped project folders are read. Deduplicate on
@@ -175,6 +188,7 @@ async function readTopics(zip: JSZip, budget: ExpansionBudget, versionId: '2.1' 
   // Parse each topic in deterministic archive order so warnings, duplicate-Guid
   // tie-breaking, and expansion-budget errors stay identical across runs.
   for (const [topicGuid, markupPath] of topicFolders) {
+    if (yielder.shouldYield()) await yielder.yieldNow();
     try {
       const topic = await readTopic(
         zip,
@@ -184,6 +198,7 @@ async function readTopics(zip: JSZip, budget: ExpansionBudget, versionId: '2.1' 
         versionId,
         warn,
         bcfvByFolder.get(topicGuid) ?? [],
+        yielder,
       );
       if (topic) {
         // A second topic folder whose internal Topic/@Guid collides with one
@@ -222,13 +237,14 @@ async function readTopic(
   versionId: '2.1' | '3.0',
   warn: ReportWarning,
   viewpointFiles: readonly string[],
+  yielder: SliceYielder,
 ): Promise<BCFTopic | null> {
   const markupFile = zip.file(markupPath);
   if (!markupFile) {
     return null;
   }
 
-  const markupContent = await readEntryCapped(markupFile, 'string', budget);
+  const markupContent = await readEntryCapped(markupFile, 'string', budget, yielder);
 
   // Parse Topic element. Attributes are captured generically (not anchored to
   // Guid being first) and pulled out with extractAttr, so a spec-legal file
@@ -290,7 +306,7 @@ async function readTopic(
   const comments = parseComments(markupContent);
 
   // Parse viewpoints
-  const viewpoints = await parseViewpoints(zip, topicFolder, markupContent, budget, versionId, warn, viewpointFiles);
+  const viewpoints = await parseViewpoints(zip, topicFolder, markupContent, budget, versionId, warn, viewpointFiles, yielder);
 
   return {
     guid,

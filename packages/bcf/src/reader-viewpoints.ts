@@ -11,7 +11,7 @@ import { BCFResourceLimitError } from './archive-errors.js';
 import type { BCFViewpoint } from './types.js';
 import { parseViewpointContent } from './reader-viewpoint-content.js';
 import type { ReportWarning } from './reader-warning.js';
-import { readEntryCapped, type ExpansionBudget } from './reader-limits.js';
+import { readEntryCapped, type ExpansionBudget, type SliceYielder } from './reader-limits.js';
 import { extractAttr } from './reader-markup.js';
 
 /**
@@ -25,6 +25,7 @@ export async function parseViewpoints(
   versionId: '2.1' | '3.0',
   warn: ReportWarning,
   viewpointFiles: readonly string[],
+  yielder?: SliceYielder,
 ): Promise<BCFViewpoint[]> {
   const viewpoints: BCFViewpoint[] = [];
 
@@ -99,11 +100,12 @@ export async function parseViewpoints(
 
   // Parse each pre-indexed viewpoint file in archive order.
   for (const viewpointPath of viewpointFiles) {
+    if (yielder?.shouldYield()) await yielder.yieldNow();
     try {
       const viewpointFile = zip.file(viewpointPath);
       if (!viewpointFile) continue;
 
-      const viewpointContent = await readEntryCapped(viewpointFile, 'string', budget);
+      const viewpointContent = await readEntryCapped(viewpointFile, 'string', budget, yielder);
       const viewpoint = parseViewpointContent(viewpointContent, versionId);
 
       if (viewpoint) {
@@ -161,7 +163,8 @@ export async function parseViewpoints(
         }
 
         if (snapshotFile) {
-          const snapshotData = await readEntryCapped(snapshotFile, 'uint8array', budget);
+          const snapshotData = await readEntryCapped(snapshotFile, 'uint8array', budget, yielder);
+          if (yielder?.shouldYield()) await yielder.yieldNow();
           viewpoint.snapshotData = snapshotData;
           viewpoint.snapshot = `data:image/${snapshotFormat};base64,${uint8ArrayToBase64(snapshotData)}`;
         }
@@ -179,7 +182,8 @@ export async function parseViewpoints(
     const defaultSnapshot = zip.file(`${topicFolder}/snapshot.png`) || zip.file(`${topicFolder}/snapshot.jpg`);
     if (defaultSnapshot) {
       const isJpg = defaultSnapshot.name.toLowerCase().endsWith('.jpg');
-      const snapshotData = await readEntryCapped(defaultSnapshot, 'uint8array', budget);
+      const snapshotData = await readEntryCapped(defaultSnapshot, 'uint8array', budget, yielder);
+      if (yielder?.shouldYield()) await yielder.yieldNow();
       viewpoints.push({
         guid: topicFolder, // Use topic GUID as viewpoint GUID
         snapshot: `data:image/${isJpg ? 'jpeg' : 'png'};base64,${uint8ArrayToBase64(snapshotData)}`,

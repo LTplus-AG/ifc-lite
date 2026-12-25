@@ -280,4 +280,84 @@ describe('readBCF large-archive scaling and edge cases', () => {
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain(t1);
   });
+
+  it('yields real tasks between topics and inside a large deflate entry without pausing on small files', async () => {
+    // 1. Multi-topic archive: advance virtual clock by 4 ms per check -> must yield real tasks periodically
+    const multiBlob = await writeBCF(makeMultiTopicProject(10, deterministicBytes(2048)));
+    const multiBytes = new Uint8Array(await multiBlob.arrayBuffer());
+
+    let virtualMs = 0;
+    let checksSincePause = 0;
+    let maxChecksBetweenPauses = 0;
+    let pauseCount = 0;
+    const realSetTimeout = globalThis.setTimeout;
+
+    vi.spyOn(performance, 'now').mockImplementation(() => {
+      checksSincePause++;
+      virtualMs += 4;
+      return virtualMs;
+    });
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((cb: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+      if (delay === 0 || delay === undefined) {
+        pauseCount++;
+        if (checksSincePause > maxChecksBetweenPauses) maxChecksBetweenPauses = checksSincePause;
+        checksSincePause = 0;
+      }
+      return realSetTimeout(cb, delay, ...args);
+    }) as typeof setTimeout);
+
+    const multiProject = await readBCF(multiBytes);
+    expect(multiProject.topics.size).toBe(10);
+    expect(pauseCount).toBeGreaterThanOrEqual(3);
+    expect(maxChecksBetweenPauses).toBeLessThanOrEqual(5);
+
+    // 2. Single large DEFLATE entry (512 KiB): must yield multiple times inside the entry
+    vi.restoreAllMocks();
+    const bigSnap = deterministicBytes(512 * 1024, 0x4242);
+    const singleBlob = await writeBCF(makeMultiTopicProject(1, bigSnap));
+    const singleBytes = new Uint8Array(await singleBlob.arrayBuffer());
+
+    virtualMs = 0;
+    checksSincePause = 0;
+    maxChecksBetweenPauses = 0;
+    pauseCount = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => {
+      checksSincePause++;
+      virtualMs += 5;
+      return virtualMs;
+    });
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((cb: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+      if (delay === 0 || delay === undefined) {
+        pauseCount++;
+        if (checksSincePause > maxChecksBetweenPauses) maxChecksBetweenPauses = checksSincePause;
+        checksSincePause = 0;
+      }
+      return realSetTimeout(cb, delay, ...args);
+    }) as typeof setTimeout);
+
+    const singleProject = await readBCF(singleBytes);
+    expect(singleProject.topics.get(makeUuid(1))?.viewpoints[0]?.snapshotData).toEqual(bigSnap);
+    expect(pauseCount).toBeGreaterThanOrEqual(5);
+    expect(maxChecksBetweenPauses).toBeLessThanOrEqual(5);
+
+    // 3. Small file (< 12 ms virtual time): zero pauses, zero timer overhead
+    vi.restoreAllMocks();
+    const smallBlob = await writeBCF(makeMultiTopicProject(2, deterministicBytes(128)));
+    const smallBytes = new Uint8Array(await smallBlob.arrayBuffer());
+
+    virtualMs = 0;
+    pauseCount = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => {
+      virtualMs += 0.1;
+      return virtualMs;
+    });
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((cb: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+      if (delay === 0 || delay === undefined) pauseCount++;
+      return realSetTimeout(cb, delay, ...args);
+    }) as typeof setTimeout);
+
+    const smallProject = await readBCF(smallBytes);
+    expect(smallProject.topics.size).toBe(2);
+    expect(pauseCount).toBe(0);
+  });
 });

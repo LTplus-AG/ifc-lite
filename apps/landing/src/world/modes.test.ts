@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { testPage } from './test-page.js';
-import { drew, driver, Engine, pass, slow } from './test-slow.js';
+import { drew, driver, Engine, pass, slow } from './test/slow.js';
 
 test('the page is told which way of drawing is chosen and which one is there to see', async () => {
   driver.takes = 500;

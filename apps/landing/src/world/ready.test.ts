@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { isBusy, isIdle } from './building.js';
 import { STOPS } from './journey.js';
 import { testPage } from './test-page.js';
-import { appleCard, drew, driver, Engine, FILES, pass, slow } from './test-slow.js';
+import { appleCard, drew, driver, Engine, FILES, pass, slow } from './test/slow.js';
 
 test('from the start through two levels and all modes nothing is drawn before its shader is ready', async () => {
   const { canvas, renderer, frame } = testPage();

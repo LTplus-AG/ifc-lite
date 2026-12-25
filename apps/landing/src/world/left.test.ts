@@ -4,11 +4,11 @@
 
 /** A level the visitor leaves while one of its shaders is built: that one is waited for, and no other is begun. */
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import { Mesh, MeshBasicMaterial, type Object3D } from 'three';
 import { STOPS } from './journey.js';
 import { testPage } from './test-page.js';
-import { appleCard, driver, Engine, pass, slow } from './test-slow.js';
+import { appleCard, driver, Engine, pass, slow } from './test/slow.js';
 
 const HERE = 2;
 const { id } = STOPS[HERE];
@@ -47,6 +47,7 @@ for (const [part, isPart] of Object.entries(PARTS)) test(`a level that is left w
     }
     return made;
   };
+  const warned = mock.method(console, 'warn', () => undefined);
   const engine = new Engine(canvas, renderer, { start: HERE, quality: 'high' });
   if (part.endsWith('mesh mode')) {
     await pass(frame, 9000);
@@ -62,6 +63,7 @@ for (const [part, isPart] of Object.entries(PARTS)) test(`a level that is left w
   await pass(frame, 20_000);
   assert.ok(freed >= until, `freed at ${freed}, its shader was ready at ${until}`);
   assert.equal(begun, 1, 'more was built for a level nobody sees');
+  assert.equal(warned.mock.callCount(), 0, 'nothing went wrong, so there is nothing to say');
   engine.dispose();
 });
 

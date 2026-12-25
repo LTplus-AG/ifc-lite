@@ -5,9 +5,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock } from 'node:test';
 import { BoxGeometry, Color, Group, type Material, Mesh, MeshBasicMaterial, type Object3D, Scene, Texture, type WebGLRenderer } from 'three';
-import type { Level, LevelContext } from './contract.js';
-import { STOPS } from './journey.js';
-import { testPage, withoutVite } from './test-page.js';
+import type { Level, LevelContext } from '../contract.js';
+import { STOPS } from '../journey.js';
+import { testPage, withoutVite } from '../test-page.js';
 
 /** Milliseconds the files of a level take, by its name. */
 export const FILES = new Map<string, number>();
@@ -29,7 +29,7 @@ const level = (id: string) => async (): Promise<{ load(context: LevelContext): P
   },
 });
 withoutVite(STOPS.map(({ id }) => `${id}/plate.avif`), Object.fromEntries(STOPS.map(({ id }) => [id, level(id)])));
-export const { Engine } = await import('./engine.js');
+export const { Engine } = await import('../engine.js');
 
 export const driver = {
   /** Milliseconds a new shader takes. */

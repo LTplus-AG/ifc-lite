@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { STOPS } from './journey.js';
 import { ScrollMap } from './scroll-map.js';
 import { testPage } from './test-page.js';
-import { asked, Engine, FILES, pass, slow } from './test-slow.js';
+import { asked, Engine, FILES, pass, slow } from './test/slow.js';
 
 test('who rests a little before a stop and then goes on does not have the next level loaded twice', async () => {
   const { canvas, renderer, frame } = testPage();

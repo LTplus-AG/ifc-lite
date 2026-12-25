@@ -307,6 +307,9 @@ test('building that goes on without a break is no excuse for a slow pace after f
   assert.ok(first > SPARED - 600 && first < SPARED, `spared for ${first} milliseconds`);
   await pass(1100);
   assert.equal(await build20(), first);
+  // A short pause is no break.
+  await pass(500);
+  assert.equal(await build20(), 0);
 });
 
 test('closing the page begins nothing more, and waits for what the driver has in hand', async () => {

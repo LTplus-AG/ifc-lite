@@ -17,7 +17,7 @@ import { folderInUse, OWNER_FILE, removeOwnManifest } from './opfs-folder-owner.
 import { isInUseStorageError, isLostStorageError } from './opfs-storage-error.js';
 import { SortedU32PairTable, type SyncAccessHandleLike } from './sorted-run-table.js';
 import { SortedGuidTable } from './sorted-guid-table.js';
-import { clearColdIndexFiles, SHADOWED_RECORDS_NAME } from './shadowed-record-file.js';
+import { clearColdIndexFiles, ShadowedRecordMask, SHADOWED_RECORDS_NAME } from './shadowed-record-file.js';
 import { RING_SEGMENT_COUNT, SegmentedTileCacheRing } from './tile-cache-ring.js';
 import {
   isOpfsNotFoundError,
@@ -157,6 +157,7 @@ export class OpfsStorageController {
     ]);
     const shadowedRecords = parsed.shadowedRecordBytes ? await dir.readFile?.(SHADOWED_RECORDS_NAME) : undefined;
     if (!blocksBuf || !tilesMetaBuf || (parsed.shadowedRecordBytes && shadowedRecords?.size !== parsed.shadowedRecordBytes)) return { hit: false };
+    if (shadowedRecords && !(await new ShadowedRecordMask(shadowedRecords, msg.fileSize).isValid())) return { hit: false };
 
     let s: ActiveSession;
     try {

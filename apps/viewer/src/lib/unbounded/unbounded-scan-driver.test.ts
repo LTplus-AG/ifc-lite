@@ -4,9 +4,12 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { MemoryOpfs } from '../../test/memory-opfs.js';
+import { writeShadowedRecords } from './duplicate-records.js';
 import { EntityBlockIndex, deserializeBlocksFromBuffer } from './entity-block-index.js';
-import type { FinalizeColdPayload } from './opfs-storage-host.js';
-import { OpfsRequestError } from './opfs-storage-error.js';
+import { SHORT_LIMIT_MS, signsOfLife, wrapBrowserDir, type FinalizeColdPayload } from './opfs-storage-host.js';
+import { OpfsRequestError, storageFailure } from './opfs-storage-error.js';
+import { DUPLICATE_BITMAP_NAME, SHADOWED_RECORDS_NAME } from './shadowed-record-file.js';
 import { driveFullBackgroundScan } from './unbounded-scan-driver.js';
 import { SCAN_CREDITS, type ScanCompletePayload, type ScanReply } from './unbounded-scan-protocol.js';
 import { deserializeSpatialTree } from './unbounded-spatial-tree.js';
@@ -83,18 +86,46 @@ async function startScan(cleanupError?: Error) {
 }
 
 describe('cold scan publication (#13165)', () => {
-  it('terminates and rolls back when duplicate scratch storage stops answering (#14979)', async t => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    const h = await startScan();
-    h.batch();
-    h.writes[0]!.ack();
-    h.send({ kind: 'scanAlive', limitMs: 30_000 });
-    const rejected = assert.rejects(h.promise, /30.*s/);
-    t.mock.timers.tick(30_000);
-    await rejected;
-    assert.equal(h.commits.length, 0);
-    assert.deepEqual(h.calls.slice(-2), ['terminate', 'invalidate test']);
-  });
+  for (const scratchFile of [SHADOWED_RECORDS_NAME, DUPLICATE_BITMAP_NAME]) {
+    it(`reports storage loss and rolls back when closing ${scratchFile} stalls (#14979)`, async t => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const h = await startScan();
+      h.batch();
+      h.writes[0]!.ack();
+      const opfs = new MemoryOpfs();
+      const owner = {};
+      let stuck = false;
+      let lastLimit: number | undefined;
+      opfs.onChange = name => { if (name === scratchFile) opfs.dropped = 'normal'; };
+      // The in-memory close signals the stall without blocking the test thread.
+      // The viewer receives no further messages from that scanner.
+      opfs.onStuck = caller => { if (caller === owner) stuck = true; };
+      const dir = wrapBrowserDir(opfs.folder(owner), signsOfLife(limitMs => {
+        if (stuck) return;
+        lastLimit = limitMs;
+        h.send({ kind: 'scanAlive', limitMs });
+      }));
+
+      const blocks = new EntityBlockIndex();
+      blocks.appendBatch(Uint32Array.of(1, 1), Uint32Array.of(1, 1), Uint32Array.of(0, 2),
+        Uint32Array.of(0, 0), Uint32Array.of(2, 2));
+      // Any error raised after the simulated stall stays on the scanner side.
+      await writeShadowedRecords(dir, blocks.finalize(), async () => assert.fail('singleton bodies need no read'))
+        .catch(error => { if (!stuck) throw error; });
+      assert.equal(stuck, true);
+      assert.equal(lastLimit, SHORT_LIMIT_MS);
+      const rejected = assert.rejects(h.promise, (error: unknown) => {
+        assert.deepEqual(storageFailure(error), {
+          key: 'unboundedStreaming.error.storageLost', code: 'unbounded_storage_lost',
+        });
+        return true;
+      });
+      t.mock.timers.tick(SHORT_LIMIT_MS);
+      await rejected;
+      assert.equal(h.commits.length, 0);
+      assert.deepEqual(h.calls.slice(-2), ['terminate', 'invalidate test']);
+    });
+  }
 
   it('drains tentative writes before replay and rejects cancellation before commit (#14979)', async () => {
     const h = await startScan();

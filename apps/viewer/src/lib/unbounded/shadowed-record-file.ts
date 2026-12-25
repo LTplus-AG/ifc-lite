@@ -48,6 +48,26 @@ export class ShadowedRecordMask {
     return data;
   }
 
+  private validInterval(start: number, end: number): boolean {
+    return Number.isSafeInteger(start) && Number.isSafeInteger(end)
+      && start >= 0 && start < end && end <= this.sourceBytes;
+  }
+
+  /** Warm restore checks the order assumed by apply's page search. */
+  async isValid(): Promise<boolean> {
+    let previousStart = this.sourceBytes;
+    for (let i = 0; i < this.pageCount; i++) {
+      const page = await this.page(i);
+      for (let j = 0; j < page.byteLength; j += SHADOWED_RECORD_BYTES) {
+        const start = page.getFloat64(j, true);
+        const end = page.getFloat64(j + 8, true);
+        if (!this.validInterval(start, end) || end > previousStart) return false;
+        previousStart = start;
+      }
+    }
+    return true;
+  }
+
   async apply(bytes: Uint8Array, start: number): Promise<Uint8Array> {
     const end = start + bytes.byteLength;
     let lo = 0, hi = this.pageCount;
@@ -62,8 +82,7 @@ export class ShadowedRecordMask {
       for (let j = 0; j < page.byteLength; j += SHADOWED_RECORD_BYTES) {
         const lower = page.getFloat64(j, true);
         const upper = page.getFloat64(j + 8, true);
-        if (!Number.isSafeInteger(lower) || !Number.isSafeInteger(upper)
-          || lower < 0 || upper <= lower || upper > this.sourceBytes) {
+        if (!this.validInterval(lower, upper)) {
           throw new Error('Invalid IFC duplicate record interval');
         }
         if (upper <= start) return bytes;

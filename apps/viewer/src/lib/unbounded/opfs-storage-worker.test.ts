@@ -10,6 +10,8 @@ import { streamTiles } from '../../test/streamed-tiles.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
 import { isStorageLost, storageFailure } from './opfs-storage-error.js';
 import { createBrowserOpfsHost, reportSteps, signsOfLife } from './opfs-storage-host.js';
+import type { UnboundedManifest } from './opfs-storage-session.js';
+import { SHADOWED_PAGE_BYTES, SHADOWED_RECORD_BYTES, SHADOWED_RECORDS_NAME } from './shadowed-record-file.js';
 
 const worker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
 afterEach(() => {
@@ -90,6 +92,50 @@ describe('storage worker while tiles load (#14653)', () => {
       after.client.dispose();
     }
     assert.ok(hits >= 2 && hits < crashes.length, `${hits} of ${crashes.length} were served`);
+  });
+
+  it('rejects same-size warm masks with damaged ranges or ordering across pages (#14979)', async t => {
+    const opfs = new MemoryOpfs();
+    const first = tab(opfs);
+    t.after(() => first.client.dispose());
+    await indexStreamed(first.client, 1);
+    first.client.dispose();
+
+    const entries = SHADOWED_PAGE_BYTES / SHADOWED_RECORD_BYTES + 1;
+    const fileSize = entries * 2;
+    const mask = new DataView(new ArrayBuffer(entries * SHADOWED_RECORD_BYTES));
+    for (let i = 0; i < entries; i++) {
+      const end = fileSize - i * 2;
+      mask.setFloat64(i * SHADOWED_RECORD_BYTES, end - 2, true);
+      mask.setFloat64(i * SHADOWED_RECORD_BYTES + 8, end, true);
+    }
+    const manifest = JSON.parse(new TextDecoder().decode(opfs.files.get('manifest.json'))) as UnboundedManifest;
+    opfs.files.set('manifest.json', new TextEncoder().encode(JSON.stringify({
+      ...manifest, fileSize, shadowedRecordBytes: mask.byteLength,
+    })));
+    opfs.files.set(SHADOWED_RECORDS_NAME, new Uint8Array(mask.buffer));
+    const check = async () => {
+      const { client } = tab(opfs);
+      try {
+        return (await client.checkWarm(STREAMED.key, fileSize, STREAMED.lastModified)).hit;
+      } finally {
+        client.dispose();
+      }
+    };
+    assert.equal(await check(), true, 'adjacent ranges at the page boundary do not overlap');
+
+    const nextPage = SHADOWED_PAGE_BYTES;
+    mask.setFloat64(nextPage, 4, true);
+    mask.setFloat64(nextPage + 8, 6, true);
+    assert.equal(await check(), false, 'the second page starts higher than the first page ends');
+
+    mask.setFloat64(nextPage, 0, true);
+    mask.setFloat64(nextPage + 8, 3, true);
+    assert.equal(await check(), false, 'the ranges are descending but overlap across the page boundary');
+
+    mask.setFloat64(nextPage + 8, 2, true);
+    mask.setFloat64(8, fileSize + 1, true);
+    assert.equal(await check(), false, 'the first range extends past the IFC file');
   });
 
   it('leaves no old bytes behind when the tile list gets shorter', async () => {

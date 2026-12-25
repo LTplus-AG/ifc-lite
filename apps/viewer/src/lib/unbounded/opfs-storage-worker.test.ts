@@ -308,6 +308,30 @@ describe('storage worker while tiles load (#14653)', () => {
     assert.equal(await second.client.isInUse(STREAMED.key), false);
   });
 
+  it('reports lost storage when another sidecar removal also failed (#14979, #14704)', async t => {
+    const opfs = new MemoryOpfs();
+    const folder = opfs.folder.bind(opfs);
+    opfs.folder = owner => {
+      const dir = folder(owner);
+      const remove = dir.removeEntry.bind(dir);
+      return Object.assign(dir, {
+        async removeEntry(name: string) {
+          if (name === 'hlod.bin') throw new Error('cannot remove HLOD');
+          if (name === 'shadowed.bin') {
+            opfs.dropped = 'normal';
+            throw Object.assign(new Error('storage was dropped'), { name: 'NotReadableError' });
+          }
+          await remove(name);
+        },
+      });
+    };
+    const { client } = tab(opfs);
+    t.after(() => client.dispose());
+    const opening = client.beginCold(STREAMED.key).catch((error: unknown) => error);
+    const result = await Promise.race([opening, settled().then(() => 'no answer')]);
+    assert.ok(isStorageLost(result), String(result));
+  });
+
   it('invalidates a saved index before clearing its tile segments during a cold open (#14979)', async t => {
     const opfs = new MemoryOpfs();
     const first = tab(opfs), restart = tab(opfs), reopenTab = tab(opfs);

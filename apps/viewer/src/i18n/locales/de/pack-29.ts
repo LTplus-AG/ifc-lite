@@ -92,6 +92,7 @@ export const pack29De = {
   'unboundedStreaming.fallback.space': 'Eine so große IFC-Datei wird normalerweise gestreamt, was viel weniger Arbeitsspeicher braucht. Dafür sind {needed} Browserspeicher nötig, diese Website kann aber nur {available} nutzen. Deshalb wird die ganze Datei geladen.',
   'unboundedStreaming.fallback.alreadyOpen': 'Eine so große IFC-Datei wird normalerweise gestreamt, was viel weniger Arbeitsspeicher braucht. Diese Datei ist bereits in diesem oder einem anderen Tab geöffnet, und nur einer kann sie streamen. Deshalb wird die ganze Datei geladen.',
   'unboundedStreaming.frame.indexing': 'Das Zoomen auf Bauteile funktioniert, sobald die ganze Datei indiziert ist',
+  'unboundedStreaming.progress.replay': 'IFC-Index wird mit den endgültigen Datensatzdefinitionen neu aufgebaut …',
   'unboundedStreaming.frame.locating': 'Die Auswahl wird in der Datei gesucht …',
   'unboundedStreaming.frame.noGeometry': 'Die Auswahl hat keine eigene Geometrie, auf die gezoomt werden kann',
   'unboundedStreaming.frame.incomplete': 'Nicht alle ausgewählten Bauteile konnten vermessen werden, einige können außerhalb der Ansicht liegen',

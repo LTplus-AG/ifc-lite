@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { RecordRange } from './duplicate-records.js';
+import { isLostStorageError } from './opfs-storage-error.js';
 import type { OpfsDirLike } from './opfs-storage-host.js';
 import type { UnboundedFileReader } from './step-record-fetch.js';
 
@@ -17,7 +18,13 @@ export async function clearColdIndexFiles(dir: OpfsDirLike): Promise<void> {
     'blocks.bin', 'tiles_meta.bin', 'hlod.bin', 'protos.bin', 'spatial_tree.bin',
     SHADOWED_RECORDS_NAME, DUPLICATE_BITMAP_NAME,
   ].map(name => dir.removeEntry(name)));
-  for (const result of results) if (result.status === 'rejected') throw result.reason;
+  let firstFailure: PromiseRejectedResult | undefined;
+  for (const result of results) {
+    if (result.status !== 'rejected') continue;
+    if (isLostStorageError(result.reason)) throw result.reason;
+    firstFailure ??= result;
+  }
+  if (firstFailure) throw firstFailure.reason;
 }
 
 /** Applies the same byte overlay in the scan, mesh and data workers while

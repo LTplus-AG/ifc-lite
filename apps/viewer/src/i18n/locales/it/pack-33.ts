@@ -90,6 +90,7 @@ export const pack33It = {
   "unboundedStreaming.fallback.space": "Un file IFC così grande viene normalmente caricato in streaming, il che richiede molta meno memoria. Servono però {needed} di spazio di archiviazione del browser, ma questo sito può usarne solo {available}, quindi viene caricato l’intero file.",
   "unboundedStreaming.fallback.alreadyOpen": "Un file IFC così grande viene normalmente caricato in streaming, il che richiede molta meno memoria. Questo file è però già aperto in questa scheda o in un’altra, e solo una può usarlo in streaming, quindi viene caricato l’intero file.",
   "unboundedStreaming.frame.indexing": "Lo zoom sugli elementi funzionerà quando l'intero file sarà indicizzato",
+  "unboundedStreaming.progress.replay": "Ricostruzione dell’indice IFC con le definizioni finali dei record…",
   "unboundedStreaming.frame.locating": "Ricerca della selezione nel file…",
   "unboundedStreaming.frame.noGeometry": "La selezione non ha una geometria propria su cui eseguire lo zoom",
   "unboundedStreaming.frame.incomplete": "Non è stato possibile misurare tutti gli elementi selezionati: alcuni potrebbero trovarsi fuori dalla vista",

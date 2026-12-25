@@ -92,6 +92,7 @@ export const pack27Fr = {
   "unboundedStreaming.fallback.space": "Un fichier IFC de cette taille est normalement chargé en streaming, ce qui demande beaucoup moins de mémoire. Il faut pour cela {needed} de stockage du navigateur, mais ce site ne peut en utiliser que {available} ; le fichier entier est donc chargé.",
   "unboundedStreaming.fallback.alreadyOpen": "Un fichier IFC de cette taille est normalement chargé en streaming, ce qui demande beaucoup moins de mémoire. Ce fichier est déjà ouvert dans cet onglet ou dans un autre, et un seul peut le charger ainsi ; le fichier entier est donc chargé.",
   "unboundedStreaming.frame.indexing": "Le zoom sur des éléments fonctionnera dès que tout le fichier sera indexé",
+  "unboundedStreaming.progress.replay": "Reconstruction de l’index IFC avec les définitions finales des enregistrements…",
   "unboundedStreaming.frame.locating": "Recherche de la sélection dans le fichier…",
   "unboundedStreaming.frame.noGeometry": "La sélection n’a pas de géométrie propre sur laquelle zoomer",
   "unboundedStreaming.frame.incomplete": "Tous les éléments sélectionnés n’ont pas pu être mesurés ; certains peuvent se trouver hors de la vue",

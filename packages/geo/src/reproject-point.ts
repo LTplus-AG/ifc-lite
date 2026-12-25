@@ -10,6 +10,7 @@ import proj4, { type Converter } from 'proj4';
 import { resolveMapUnitToMetreScale } from './map-unit.js';
 import { isGeographicProj4, projectedDefinitionInMetres } from './proj4-utils.js';
 import { resolveProjection, type CrsDescriptor } from './resolve-projection.js';
+import { isPrecisionGrid } from './precision-grids.js';
 import { reportCrsDiagnostic } from './diagnostics.js';
 import { isWithinWktDefinitionExtent } from './wkt-projection.js';
 
@@ -32,24 +33,41 @@ export interface PointReprojector {
 }
 
 /**
+ * True when a definition names a datum grid that this package did not load.
+ * proj4 looks grids up while it compiles and does not tell when one is loaded
+ * or replaced later.
+ */
+function namesForeignGrid(name: string, registered: unknown): boolean {
+  const grids: unknown = typeof registered === 'object' && registered !== null
+    ? Reflect.get(registered, 'nadgrids')
+    : /\+nadgrids=([^\s+]*)/i.exec(name)?.[1];
+  if (!grids) return false;
+  return typeof grids !== 'string'
+    || grids.split(',').some((grid) => grid !== '@null' && grid !== 'none' && !isPrecisionGrid(grid.replace(/^@/, '')));
+}
+
+/**
  * Reprojects points of one definition with one compiled proj4 converter,
  * because compiling costs far more than transforming a point.
  *
- * proj4 does not tell when a definition or a datum grid is registered again,
- * so the converter is kept only until the running synchronous code ends: a
- * loop over points compiles once, and whatever is loaded between two loops
- * takes effect.
+ * proj4 does not tell when a definition is changed in place, so the converter
+ * is kept only until the running synchronous code ends: a loop over points
+ * compiles once. With a datum grid from elsewhere, or without `keep`, nothing is kept.
  */
-export function createPointReprojector(definition: string): PointReprojector {
+export function createPointReprojector(definition: string, keep = true): PointReprojector {
   let kept: { converter: Converter; definitions: readonly unknown[] } | null = null;
 
   function converter(): Converter {
     const metreDefinition = projectedDefinitionInMetres(definition);
-    const definitions = [metreDefinition, 'WGS84', 'EPSG:3857'].map((name) => proj4.defs(name));
+    if (!keep) return proj4(metreDefinition, 'WGS84');
+    const names = [metreDefinition, 'WGS84', 'EPSG:3857'];
+    const definitions = names.map((name) => proj4.defs(name));
     if (kept && definitions.every((entry, i) => entry === kept?.definitions[i])) return kept.converter;
-    if (!kept) queueMicrotask(() => { kept = null; });
+    const scheduled = kept !== null;
     kept = null;
     const compiled = proj4(metreDefinition, 'WGS84');
+    if (names.some((name, i) => namesForeignGrid(name, definitions[i]))) return compiled;
+    if (!scheduled) queueMicrotask(() => { kept = null; });
     kept = { converter: compiled, definitions };
     return compiled;
   }
@@ -82,7 +100,7 @@ export function createPointReprojector(definition: string): PointReprojector {
 
 /** Inputs are degrees for geographic CRSs, metres for projected CRSs. */
 export function coordinatesToLatLon(definition: string, x: number, y: number): LatLon | null {
-  return createPointReprojector(definition).toLatLon(x, y);
+  return createPointReprojector(definition, false).toLatLon(x, y);
 }
 
 /**
@@ -92,7 +110,7 @@ export function coordinatesToLatLon(definition: string, x: number, y: number): L
  * directions.
  */
 export function latLonToCoordinates(definition: string, lon: number, lat: number): { x: number; y: number } | null {
-  return createPointReprojector(definition).fromLatLon(lon, lat);
+  return createPointReprojector(definition, false).fromLatLon(lon, lat);
 }
 
 /**

@@ -243,6 +243,9 @@ describe('compiled point projection: what is loaded between two runs', () => {
         const second = crs.toWgs84(point);
         assert.deepEqual(second, expected());
         assert.ok(first && second && Math.abs(second[1] - first[1] - 30 / 3600) < 1e-6, 'the replacement shifts by 30 seconds more');
+        // Replaced in the same synchronous run, between two points.
+        Reflect.apply(Reflect.get(proj4, 'nadgrid'), proj4, [grid, constantShiftGrid(90, 0)]);
+        assert.deepEqual(crs.toWgs84(point), expected());
       });
     });
   }

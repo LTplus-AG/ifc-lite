@@ -22,6 +22,7 @@
 
 import { blake3 } from '@noble/hashes/blake3.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
+import { recordsInEffect } from './settled-journal.js';
 import type { ChangeSet, Mutation, PropertyValue } from './types.js';
 
 /** Adapter over the store's id table, supplied by the caller at freeze time. */
@@ -94,7 +95,8 @@ export function deriveEntityIdentity(input: {
  * stable entity identity. Mutations fold LWW per (entity, componentKey)
  * in change-set order, matching layer composition semantics. A set that was
  * deleted and then written again gives a `tombstone-component` followed by its
- * `set-component`, so apply the ops in the order given.
+ * `set-component`, so apply the ops in the order given. Undone edits of sets,
+ * members, attributes and the class are left out.
  */
 export function changeSetToOps(
   changeSet: ChangeSet,
@@ -151,7 +153,7 @@ export function changeSetToOps(
   };
 
   const skipped: Mutation[] = [];
-  for (const mutation of changeSet.mutations) {
+  for (const mutation of recordsInEffect(changeSet.mutations.map(withoutElementMark))) {
     // Session layouts belong to local history, never IFC collaboration ops.
     if (mutation.type === 'SESSION_EDIT') continue;
     const entity = identityOf(mutation.entityId);
@@ -179,6 +181,24 @@ export function changeSetToOps(
   }
 
   return { ops, identityMap, unresolved, skipped };
+}
+
+/** The mark on a deletion does not say that it was undone: that of an element added in the session always has it. */
+function withoutElementMark(mutation: Mutation): Mutation {
+  if (mutation.type !== 'DELETE_ENTITY' || !mutation.undone) return mutation;
+  const { undone: _, ...deletion } = mutation;
+  return deletion;
+}
+
+type Values = Record<string, PropertyValue | null>;
+
+/** What a new set starts from. Where the file has the set, the new one is written over it, and earlier edits of other
+ * members stay: the record still lists their rows. A set that was deleted or added in the session is replaced. */
+function editsKeptByNewSet(mutation: Mutation, earlier: Values | null | undefined): Values {
+  const after = mutation.setOverlay?.after;
+  if (!earlier || !after || after.masked) return {};
+  const rows = new Set(after.entries.map(([key]) => key));
+  return Object.fromEntries(Object.entries(earlier).filter(([name]) => rows.has(`${after.entityId}:${after.setName}:${name}`)));
 }
 
 function applyMutation(
@@ -225,7 +245,8 @@ function applyMutation(
         // so the whole set still vanished with zero trace for exactly the
         // empty-array case — the same #2263 shape surviving in a corner the
         // original fix didn't cover.
-        componentFor(entity).set(qsetComponentKey, {});
+        const perEntity = componentFor(entity);
+        perEntity.set(qsetComponentKey, editsKeptByNewSet(mutation, perEntity.get(qsetComponentKey)));
         for (const q of mutation.newValue as Array<{ name?: string; value?: PropertyValue }>) {
           if (q && typeof q.name === 'string') {
             setMember(entity, qsetComponentKey, q.name, q.value ?? null);
@@ -242,7 +263,8 @@ function applyMutation(
       if (mutation.psetName) {
         const componentKey = `pset:${mutation.psetName}`;
         // Materialize the (possibly empty) set.
-        componentFor(entity).set(componentKey, {});
+        const perEntity = componentFor(entity);
+        perEntity.set(componentKey, editsKeptByNewSet(mutation, perEntity.get(componentKey)));
         // `MutablePropertyView.createPropertySet()` (whole-pset creation, e.g.
         // `StoreEditor.addPropertySet`) records ONE CREATE_PROPERTY_SET mutation
         // for the whole set — `newValue` is the full properties array — and does
@@ -265,7 +287,6 @@ function applyMutation(
       throw new Error('A name-based component cannot represent a set deletion by GlobalId.');
     case 'DELETE_PROPERTY_SET':
     case 'DELETE_QUANTITY_SET':
-      if (mutation.undone) break; // The set of the file is there again, with its members.
       if (mutation.setGlobalId !== undefined) throw new Error('A name-based component cannot represent a set deletion by GlobalId.');
       if (mutation.psetName) {
         const componentKey = `${mutation.type === 'DELETE_PROPERTY_SET' ? 'pset' : 'qset'}:${mutation.psetName}`;

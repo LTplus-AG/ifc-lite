@@ -317,7 +317,8 @@ console.log(`Description: ${attrs.description}`);
 
 To look for one set on many elements, use `createNamedSetReader(store)`. It reads
 the name of a set before its members, so the other sets are not decoded. It keeps
-what it decoded: make one per search and drop it.
+what it decoded: make one per search and drop it. In place of a name you can
+pass a function that tests names. Pass the same function for the whole search.
 
 ```typescript
 import { createNamedSetReader } from '@ifc-lite/parser';
@@ -331,8 +332,9 @@ for (const id of wallIds) {
 ```
 
 It is `undefined` for a store that does not read its sets from STEP bytes, or
-whose `getProperties` or `getQuantities` was replaced. It does not see unsaved
-edits.
+whose `getProperties` or `getQuantities` was replaced. With
+`createNamedSetReader(store, { fromSource: true })` such a replacement does not
+count, as for `extractPropertiesOnDemand`. It does not see unsaved edits.
 
 `extractAllEntityAttributes(store, wallId, { includeDisplaySkipped: true })`
 includes populated attributes such as `GlobalId`, `OwnerHistory`,

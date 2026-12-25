@@ -1153,6 +1153,26 @@ start-up, not cache work. Moving cache work earlier gives first-frame gains
 that interactive time does not show, and every change on the shared pick path
 must be checked on cold misses.
 
+## Filters that read only the sets they name (#15259)
+
+**Shipped.** A property or quantity rule names a set, but the filter evaluator
+decoded every set of every element. It now reads the set names first and
+decodes only what a rule of the run can match (`asked-set-reads.ts` in
+`@ifc-lite/rules`, over `createNamedSetReader`). The rules that ask for absence
+gain as well: they too are decided by the rows of the named set alone.
+
+Lessons:
+
+- A gate on `store.getProperties` being the parser's own reader shuts out every
+  model that comes from the parse worker or the cache, so a gain measured on a
+  directly parsed store would not have reached the viewer. The evaluator reads
+  the file whatever is on the store, so it asks for that with `fromSource`.
+- An unchanged mutation view is not the same as no view. It lists the sets a
+  type object names itself, and it refuses an element with too many or
+  unreadable quantity sets. Quantities therefore take the old path as soon as
+  there is a view, and properties skip an element only when the file has none
+  of the named sets for it. After any edit the old path runs for the model.
+
 ## Renderer device requested at the file pick (#9825, closed)
 
 **Rejected: asking for the renderer's WebGPU device at the file pick, before

@@ -88,4 +88,25 @@ describe('a complex property shared by many entities (#7675)', () => {
       expect(asked.properties[0].values).toBe(set.properties[0].values);
     }
   });
+
+  it('reads the sets whose names a function accepts, and the file where a host put other readers (#15259)', async () => {
+    const wall = (id: number) => `#${id}=IFCWALL('W${String(id).padStart(21, '0')}',$,'W',$,$,$,$,$,$);`;
+    const names = ['Pset_WallCommon', 'Pset_DoorCommon', 'Other'];
+    const store = await parse([wall(1), "#2=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);", "#3=IFCQUANTITYLENGTH('Q',$,$,1.,$);",
+      ...names.flatMap((name, i) => [
+        `#${10 + i}=IFCPROPERTYSET('P${String(i).padStart(21, '0')}',$,'${name}',$,(#2));`,
+        `#${20 + i}=IFCELEMENTQUANTITY('Q${String(i).padStart(21, '0')}',$,'${name}',$,$,(#3));`,
+        `#${30 + i}=IFCRELDEFINESBYPROPERTIES('R${String(i).padStart(21, '0')}',$,$,$,(#1),#${10 + i});`,
+        `#${40 + i}=IFCRELDEFINESBYPROPERTIES('S${String(i).padStart(21, '0')}',$,$,$,(#1),#${20 + i});`,
+      ])].join('\n'));
+    const common = (name: string) => name.endsWith('Common');
+    const reader = createNamedSetReader(store)!;
+    expect(reader.propertySets!(1, common)).toEqual(extractPropertiesOnDemand(store, 1).slice(0, 2));
+    expect(reader.quantitySets!(1, common).map((set) => set.name)).toEqual(names.slice(0, 2));
+    expect(reader.propertySets!(1, 'Other').map((set) => set.name)).toEqual(['Other']);
+
+    store.getProperties = () => [];
+    expect(createNamedSetReader(store)).toBeUndefined();
+    expect(createNamedSetReader(store, { fromSource: true })!.propertySets!(1, common)).toHaveLength(2);
+  });
 });

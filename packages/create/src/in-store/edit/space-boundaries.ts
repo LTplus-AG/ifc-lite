@@ -122,6 +122,8 @@ export function moveSpaceBoundaries(dataStore: IfcDataStore, editor: StoreEditor
     const area = group!, lost = removed.get(area)!, kept = edgesOf(area.after);
     const at = element === null ? [] : [...spacesAt.get(element)!], ours = at.filter(id => id === area.into || merged.get(id) === area);
     const axis = element === null ? null : axisOf(element, area.storeyId), onAxis = axis !== null && runsAlong(axis, lost);
+    // A wall that is on no edge the room still has is between the rooms, however far its face is from the axis.
+    if (axis && onAxis && !runsAlong(axis, kept)) return true;
     const connection = asRef(attrs[GEOMETRY]), points = connection === null ? null : connectionCorners(reader, connection);
     const frame = points && frameIn(space, reader.storeyPlacementId(area.storeyId));
     const divides = element === null || (axis === null && DIVIDERS.has(reader.entity(element)?.type.toUpperCase() ?? ''));
@@ -132,7 +134,7 @@ export function moveSpaceBoundaries(dataStore: IfcDataStore, editor: StoreEditor
         return distance <= FACE_REACH && distance < distanceTo(kept, point);
       });
     }
-    if (axis) return onAxis && !runsAlong(axis, kept);
+    if (axis) return false;
     return ours.length > 1 && ours.length === at.length && PASSAGES.has(reader.entity(element!)?.type.toUpperCase() ?? '')
       && String(attrs[SIDE]).includes('INTERNAL');
   };

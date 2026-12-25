@@ -344,14 +344,27 @@ describe.each([['metres', 1], ['millimetres', 1000]] as const)('#14972 surfaces 
     expect(after.get(ids.faces)!.args.slice(4, 7)).toEqual([`#${m.large}`, `#${m.walls.stub}`, '$']);
   });
 
+  it('do not outweigh the axis of a thick wall between the rooms', async () => {
+    let between = 0, west = 0;
+    const m = await start('file', model => {
+      // The face of a wall 0.8 m thick: at its ends it is nearer to the walls beside it than to its own axis.
+      between = model.boundary(model.small, model.walls.partition, 'INTERNAL', surface(model, 'plane', [23.6, 20.1], [23.6, 22.9], [20, 20]));
+      west = model.boundary(model.small, model.walls.west, 'EXTERNAL', surface(model, 'plane', [20.4, 22.9], [20.4, 20.1], [20, 20]));
+    }, unit);
+    const after = mergedFile(m);
+    expect([between, west].map(id => after.has(id))).toEqual([false, true]);
+  });
+
   it('tell it by the segments of a curve, not by the other points in its list', async () => {
     let id = 0;
     const m = await start('file', model => {
-      const { s, add, boundary, small, walls } = model, own = surface(model, 'extrusion', [23.9, 20.1], [23.9, 22.9], [20, 20]);
+      // No axis in the file, so only the surface tells where this wall is.
+      const { s, add, boundary, small } = model, wall = add('IfcWall', ['0000000000000000W00000', ...Array<null>(8).fill(null)]);
+      const own = surface(model, 'extrusion', [23.9, 20.1], [23.9, 22.9], [20, 20]);
       const profile = s.view.getNewEntities().find(({ expressId }) => expressId === ref(own))!.attributes[0];
       const points = add('IfcCartesianPointList2D', [[[0, 0], [unit, unit], [2.8 * unit, 0]]]);
       s.editor.setPositionalAttribute(ref(String(profile)), 2, `#${add('IfcIndexedPolyCurve', [`#${points}`, [{ typed: { type: 'IfcLineIndex', value: [1, 3] } }], null])}`);
-      id = boundary(small, walls.partition, 'INTERNAL', own);
+      id = boundary(small, wall, 'INTERNAL', own);
     }, unit);
     expect(read(m.s.save()).has(id)).toBe(true);
     expect(mergedFile(m).has(id)).toBe(false);

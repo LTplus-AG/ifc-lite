@@ -56,6 +56,29 @@ async function saved(s: Session, id: number): Promise<Array<number | undefined>>
   return ['GrossPlannedArea', 'NetPlannedArea', 'GrossFloorArea', 'NetFloorArea', 'GrossVolume', 'GrossPerimeter'].map(name => values.get(name));
 }
 
+/** A room drawn in this session, in a file whose text is changed by `rewrite`; its saved values. */
+async function drawnRoom(rewrite: (text: string) => string = text => text): Promise<Array<number | undefined>> {
+  const s = await openRooms(rewrite(FEET));
+  const [room] = createRoomsInStore(s.store, s.editor, STOREY, [{ outline: face(0, 20, 24).inner, height: 3, z: 0, Name: 'Room', grossArea: 12, netArea: 12, derived: false }]);
+  return saved(s, room);
+}
+
+describe('a new room in square feet (#14947)', () => {
+  const areas = [sqft(12), sqft(12), sqft(12), sqft(12)], none = [undefined, undefined, undefined, undefined];
+  it('gets its areas and volume in feet', async () => {
+    expect(await drawnRoom()).toEqual([...areas, cuft(36), 14]);
+  });
+  it('gets every value whose own unit can be read', async () => {
+    expect(await drawnRoom(text => text.replace("'SQUARE FOOT',#62)", "'SQUARE FOOT',#999)"))).toEqual([...none, cuft(36), 14]);
+    expect(await drawnRoom(text => text.replace("'CUBIC FOOT',#72)", "'CUBIC FOOT',#999)"))).toEqual([...areas, undefined, 14]);
+  });
+  it('gets its areas and volume when only the angle unit cannot be read', async () => {
+    const angle = (text: string) => text.replace('#60,#70))', '#60,#70,#80))').replace('ENDSEC;\nEND-ISO',
+      "#80=IFCCONVERSIONBASEDUNIT(#81,.PLANEANGLEUNIT.,'ODD',#999);\n#81=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);\nENDSEC;\nEND-ISO");
+    expect(await drawnRoom(angle)).toEqual([...areas, cuft(36), 14]);
+  });
+});
+
 /** Cut the room into 7.5 and 4.5 m²; returns the new room. */
 const ways = {
   'split tool': ({ store, editor }: Session, room: number) => splitElementInStore(store, editor, room, { kind: 'slab', a: [22.5, 19], b: [22.5, 24] }).addedId,
@@ -83,14 +106,23 @@ describe.each(Object.entries(ways))('a room in square feet, cut with the %s', (_
     const { s, room } = await roomInFeet(text => text.replace("'SQUARE FOOT',#62)", "'SQUARE FOOT',#999)"));
     const added = cut(s, room);
     expect(await saved(s, room)).toEqual([sqft(12), sqft(12), sqft(12), sqft(12), cuft(22.5), 11]);
+    // The new room has no old values, and its own would be in an unknown unit (#14947).
     expect(await saved(s, added)).toEqual([undefined, undefined, undefined, undefined, cuft(13.5), 9]);
   });
 
-  it('does the same for the volume', async () => {
+  it('writes the areas but no volume when only the volume unit cannot be read', async () => {
     const { s, room } = await roomInFeet(text => text.replace("'CUBIC FOOT',#72)", "'CUBIC FOOT',#999)"));
     const added = cut(s, room);
     expect(await saved(s, room)).toEqual([sqft(7.5), sqft(7.5), sqft(7.5), sqft(7.5), cuft(36), 11]);
     expect(await saved(s, added)).toEqual([sqft(4.5), sqft(4.5), sqft(4.5), sqft(4.5), undefined, 9]);
+  });
+
+  it('does not hand a planned area someone entered to the new room when the area unit cannot be read', async () => {
+    const { s, room } = await roomInFeet(text => text.replace("'SQUARE FOOT',#62)", "'SQUARE FOOT',#999)"));
+    s.view.setProperty(room, 'Pset_SpaceCommon', 'GrossPlannedArea', DESIGN, PropertyValueType.Real);
+    const added = cut(s, room);
+    expect((await saved(s, room))[0]).toBe(DESIGN);
+    expect((await saved(s, added)).slice(0, 4)).toEqual([undefined, undefined, undefined, undefined]);
   });
 
   it('replaces an area with a unit of its own by one in the project unit', async () => {

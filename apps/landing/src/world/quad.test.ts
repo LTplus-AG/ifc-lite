@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Mesh } from 'three';
+import { buildSteps, rehearse } from './building.js';
 import { makeTarget, Quad } from './quad.js';
 import { testCard } from './test-card.js';
 
@@ -14,7 +15,7 @@ const shaderOf = ({ geometry, material }: Mesh): unknown => ({ attributes: Objec
 test('a pass has the very shader built that it draws with later, for the same target', async () => {
   const { renderer, done, screen } = testCard();
   const [quad, target] = [new Quad('void main() {}', {}), makeTarget('picture')];
-  await quad.prepare(renderer, target);
+  await buildSteps(renderer, quad, rehearse(renderer, (stand) => quad.draw(stand, target)));
   assert.deepEqual(done.map(({ kind }) => kind), ['build'], 'nothing is drawn for it');
   assert.equal(renderer.getRenderTarget(), screen, 'the target before was not put back');
   quad.draw(renderer, target);

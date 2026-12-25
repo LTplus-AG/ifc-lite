@@ -6,45 +6,22 @@
  * From one or two levels to a finished picture:
  * levels (HDR, multisampled) -> merge by depth -> ambient occlusion -> bloom and lens -> tone, modes, plates -> SMAA.
  */
-import { Color, Matrix4, NoColorSpace, PerspectiveCamera, Scene, Texture, UnsignedByteType, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget } from 'three';
+import { Color, Matrix4, NoColorSpace, PerspectiveCamera, Texture, UnsignedByteType, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget } from 'three';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
-import type { N8AOPass } from 'n8ao';
 import type { Mode, Quality } from './contract.js';
 import { Bloom, Lens } from './lens.js';
 import { LifeLayer } from './life/layer.js';
 import type { Moment } from './life/types.js';
+import { Occlusion } from './occlusion.js';
 import { depthOf, makeTarget, Quad } from './quad.js';
+import { RANK, Ready } from './ready.js';
 import { FAR, type LevelScene } from './scene.js';
+import type { Shot } from './shot.js';
 import { SURFACE } from './shaders/drawing.js';
 import { COPY, FINISH } from './shaders/finish.js';
 import { MERGE } from './shaders/merge.js';
 import { Steady } from './steady.js';
 import { Wires, withCrowding } from './wires.js';
-
-export interface PlateView {
-  texture: Texture;
-  /** Plate coordinates from screen ones: scale x, y and shift x, y, both in -1..1 space. */
-  frame: [number, number, number, number];
-  alpha: number;
-  feather: number;
-}
-
-/** Everything one frame needs. Weights and looks are already blended by the caller. */
-export interface Shot {
-  parent: LevelScene;
-  child: LevelScene | null;
-  parentWeight: number;
-  childWeight: number;
-  /** Set when the child is the first level seen inside the last. */
-  portal: { window: number; flood: number } | null;
-  bloom: number;
-  occlusion: number;
-  focus: { at: number; strength: number };
-  modeFrom: Mode;
-  modeTo: Mode;
-  wipe: number;
-  plates: PlateView[];
-}
 
 export const PROBE_WIDTH = 16;
 export const PROBE_HEIGHT = 9;
@@ -62,11 +39,9 @@ export class Pipeline {
   private readonly probeSmall = makeTarget('probe', { type: UnsignedByteType });
   private readonly bloom = new Bloom();
   private readonly lens = new Lens();
-  private wires: Wires | null = null;
+  private readonly wires = new Wires();
   private wiresMerged: WebGLRenderTarget | null = null;
   private readonly smaa = new SMAAPass();
-  private ao: N8AOPass | null = null;
-  private aoWanted = false;
   private readonly size = new Vector2(1, 1);
   private readonly unit = new PerspectiveCamera();
   private readonly space = { unprojection: { value: new Matrix4() }, reversed: { value: false } };
@@ -90,13 +65,18 @@ export class Pipeline {
     toLevel: { value: new Matrix4() }, levelDistance: { value: 1 }, pixelAngle: { value: 0.001 }, stroke: { value: 1 }, contours: { value: 0 },
   });
   effects = { occlusion: true, lens: true, bloom: true, smaa: true, steady: false };
-  private readonly steady = new Steady(this.space, () => this.invalidate());
+  private readonly ready: Ready;
+  private readonly ao: Occlusion;
+  private readonly steady: Steady;
   readonly life: LifeLayer;
   /** The level in the last full picture, if it was alone there and shown as a photograph: life can go on over it. */
   private kept: { layer: LevelScene; depth: Texture } | null = null;
   private smooth = true;
 
-  constructor(readonly renderer: WebGLRenderer, readonly quality: Quality, private readonly invalidate: () => void, still = false) {
+  constructor(readonly renderer: WebGLRenderer, readonly quality: Quality, invalidate: () => void, still = false, private readonly onStuck?: (error: unknown) => void) {
+    this.ready = new Ready(renderer, invalidate);
+    this.ao = new Occlusion(quality, this.unit, this.ready, invalidate);
+    this.steady = new Steady(this.space, this.ready, invalidate);
     this.life = new LifeLayer(quality === 'low' ? 12 : 30, still, invalidate);
     const samples = quality === 'high' ? 4 : 2;
     this.layers = [makeTarget('parent', { samples, depth: true }), makeTarget('child', { samples, depth: true })];
@@ -108,7 +88,45 @@ export class Pipeline {
     if (quality === 'low') this.effects = { ...this.effects, occlusion: false, lens: false };
     renderer.autoClear = false;
     renderer.info.autoReset = false;
-    void this.finishQuad.prepare(renderer, this.finished); // the longest of all shaders: it is done before the first level is
+  }
+
+  /**
+   * Whether there can be a picture at all: its last steps, and the small copy whose brightness the page reads. The rest
+   * is asked for at the same time and gets its turn, so the first journey does not find it missing.
+   */
+  get canDraw(): boolean {
+    const can = this.ready.has(this.finishQuad, RANK.picture, (card) => {
+      this.toScreen(card, this.effects.smaa);
+      this.copyQuad.draw(card, this.probeLarge);
+    }, this.onStuck);
+    void [this.canJoin, this.canBloom, this.effects.lens && this.canBlur, this.canTrace];
+    return can;
+  }
+
+  /** Whether two levels can be shown in one picture. */
+  get canJoin(): boolean {
+    return this.ready.has(this.mergeQuad, RANK.merge, (card) => this.mergeQuad.draw(card, this.merged));
+  }
+
+  private get canBloom(): boolean {
+    return this.ready.has(this.bloom, RANK.bloom, (card) => this.bloom.render(card, this.layers[0]));
+  }
+
+  private get canBlur(): boolean {
+    return this.ready.has(this.lens, RANK.lens, (card) => this.lens.render(card, this.merged.texture, depthOf(this.merged), { unprojection: this.space.unprojection.value, reversed: false }, 1, 1));
+  }
+
+  private get canTrace(): boolean {
+    return this.ready.has(this.surfaceQuad, RANK.drawing, (card) => {
+      this.surfaceQuad.draw(card, this.surface);
+      this.toScreen(card, true);
+    });
+  }
+
+  /** Whether a level can be shown in this mode. */
+  shows(layer: LevelScene, mode: Mode): boolean {
+    if (mode === 'render') return true;
+    return this.canTrace && (mode !== 'mesh' || this.ready.has(layer, RANK.here, (card) => this.wires.render(card, layer, 0)));
   }
 
   /** Where levels are compiled for and warmed up in. */
@@ -126,19 +144,16 @@ export class Pipeline {
     this.bloom.setSize(width, height);
     this.lens.setSize(width, height);
     this.smaa.setSize(width, height);
-    this.ao?.setSize(width, height);
-    this.wires?.setSize(width, height);
+    this.ao.setSize(width, height);
+    this.wires.setSize(width, height);
   }
 
   /**
-   * Makes, one step at a time, what the first journey between two levels and the first drawing need: a second set
-   * of buffers and their shaders. Meant for a moment when the picture stands still.
+   * Makes, one step at a time, the second set of buffers that the first journey between two levels and the first drawing
+   * need. Meant for a moment when the picture stands still.
    */
   *prepare(): Generator<void> {
     const { renderer } = this;
-    void this.mergeQuad.prepare(renderer, this.merged);
-    void this.surfaceQuad.prepare(renderer, this.surface);
-    yield;
     if (this.effects.steady) this.steady.prepare(renderer, this.size);
     yield;
     for (const target of [this.layers[1], this.merged, this.surface]) {
@@ -177,22 +192,14 @@ export class Pipeline {
     let light: WebGLRenderTarget = picture;
 
     if (drawn('render')) {
-      if (this.effects.occlusion && shot.occlusion > 0) {
-        const ao = this.occlusion();
-        if (ao) {
-          ao.beautyRenderTarget = picture;
-          ao.configuration.intensity = 2.2 * shot.occlusion;
-          ao.render(renderer, this.shaded, picture, 0, false);
-          light = this.shaded;
-        }
-      }
+      if (this.effects.occlusion && shot.occlusion > 0) light = this.ao.draw(renderer, picture, this.shaded, shot.occlusion, size);
       if (this.effects.steady) light = this.steady.draw(renderer, shot, light, depth, exposure, size);
       else this.steady.forget();
-      const blooms = this.effects.bloom && shot.bloom > 0;
+      const blooms = this.effects.bloom && shot.bloom > 0 && this.canBloom;
       if (blooms) this.bloom.render(renderer, light);
       uniforms.bloom.value = blooms ? shot.bloom * 0.12 : 0;
       uniforms.glow.value = this.bloom.texture;
-      const blurs = this.effects.lens && shot.focus.strength > 0.01;
+      const blurs = this.effects.lens && shot.focus.strength > 0.01 && this.canBlur;
       if (blurs) {
         this.lens.render(renderer, light.texture, depth, { unprojection: space.unprojection.value, reversed: space.reversed.value }, shot.focus.at, shot.focus.strength);
       }
@@ -244,14 +251,14 @@ export class Pipeline {
     const over = kept && moment ? this.life.draw(renderer, kept.layer, kept.depth, this.size, moment) : null;
     uniforms.life.value = over;
     uniforms.lifeOn.value = over ? 1 : 0;
-    if (this.smooth) {
-      this.finishQuad.draw(renderer, this.finished);
-      this.smaa.render(renderer, this.finished, this.finished, 0, false);
-    } else {
-      this.finishQuad.draw(renderer, this.finished);
-      this.copyQuad.uniforms.source.value = this.finished.texture;
-      this.copyQuad.draw(renderer, null);
-    }
+    this.toScreen(renderer, this.smooth);
+  }
+
+  private toScreen(renderer: WebGLRenderer, smooth: boolean): void {
+    this.finishQuad.draw(renderer, this.finished);
+    this.copyQuad.uniforms.source.value = this.finished.texture;
+    if (smooth) this.smaa.render(renderer, this.finished, this.finished, 0, false);
+    else this.copyQuad.draw(renderer, null);
   }
 
   /** Reads back a 16 by 9 thumbnail of the last picture, sRGB bytes, bottom row first. */
@@ -322,10 +329,6 @@ export class Pipeline {
 
   private drawWires(shot: Shot): Texture {
     const { renderer } = this;
-    if (!this.wires) {
-      this.wires = new Wires();
-      this.wires.setSize(this.size.x, this.size.y);
-    }
     const parent = this.wires.render(renderer, shot.parent, 0);
     if (!shot.child) return parent.texture;
     const child = this.wires.render(renderer, shot.child, 1);
@@ -361,39 +364,15 @@ export class Pipeline {
     uniforms.painted.value = this.paint.texture;
   }
 
-  /** n8ao is a large file and only decent hardware uses it, so it arrives after the first pictures. */
-  private occlusion(): N8AOPass | null {
-    if (!this.aoWanted) {
-      this.aoWanted = true;
-      void import('n8ao').then(({ N8AOPass: Pass }) => {
-        const ao = new Pass(new Scene(), this.unit, this.size.x, this.size.y);
-        ao.renderToScreen = false;
-        Object.assign(ao.configuration, {
-          autoRenderBeauty: false,
-          transparencyAware: false,
-          gammaCorrection: false,
-          aoRadius: 0.05,
-          distanceFalloff: 0.6,
-          halfRes: this.quality !== 'high',
-          color: new Color(0x06070a),
-        });
-        ao.setQualityMode(this.quality === 'high' ? 'Medium' : 'Low');
-        ao.setSize(this.size.x, this.size.y);
-        this.ao = ao;
-        this.invalidate();
-      }, (error: unknown) => console.warn('[world] no ambient occlusion', error));
-    }
-    return this.ao;
-  }
-
   dispose(): void {
+    this.ready.dispose();
     const targets = [...this.layers, this.merged, this.shaded, this.surface, this.finished, this.probeLarge, this.probeSmall, this.paint, this.wiresMerged];
     for (const target of targets) {
       target?.depthTexture?.dispose();
       target?.dispose();
     }
     for (const quad of [this.surfaceQuad, this.copyQuad, this.mergeQuad, this.finishQuad]) quad.dispose();
-    for (const part of [this.bloom, this.lens, this.smaa, this.wires, this.ao, this.life, this.steady]) part?.dispose();
+    for (const part of [this.bloom, this.lens, this.smaa, this.wires, this.ao, this.life, this.steady]) part.dispose();
   }
 }
 

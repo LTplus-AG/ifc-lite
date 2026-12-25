@@ -8,10 +8,11 @@ import { afloat } from './afloat.js';
 import type { Level, LevelLook, Mode } from './contract.js';
 import { STOPS } from './journey.js';
 import { nearAt } from './near.js';
-import type { PlateView, Shot } from './pipeline.js';
+import type { Pipeline } from './pipeline.js';
 import type { Plates } from './plates.js';
 import { across, poseIn, type Pose, restAt, wrap } from './route.js';
 import { aim, LevelScene } from './scene.js';
+import type { PlateView, Shot } from './shot.js';
 import type { Streamer } from './streamer.js';
 
 const FADE_IN: [number, number] = [-0.7, -0.35];
@@ -61,7 +62,18 @@ export class Composer {
   /** The levels in the last frame, front one first, for picking. */
   readonly shown: LevelScene[] = [];
 
-  constructor(private readonly streamer: Pick<Streamer, 'layer'>, private readonly plates: Pick<Plates, 'get' | 'view'>) {}
+  /** `can` tells what has its shaders: a level in some mode, and the pass that shows two levels in one picture. */
+  constructor(
+    private readonly streamer: Pick<Streamer, 'layer'>,
+    private readonly plates: Pick<Plates, 'get' | 'view'>,
+    private readonly can: Pick<Pipeline, 'shows' | 'canJoin'> = { shows: () => true, canJoin: true },
+  ) {}
+
+  /** The level of a stop, if it can be drawn. */
+  private layer(k: number, { modeFrom, modeTo, wipe }: Pick<View, 'modeFrom' | 'modeTo' | 'wipe'>): LevelScene | null {
+    const layer = this.streamer.layer(k);
+    return layer && this.can.shows(layer, modeTo) && (wipe >= 1 || this.can.shows(layer, modeFrom)) ? layer : null;
+  }
 
   pose(k: number, view: View): Pose {
     const pose = poseIn(k, view.p, view.aspect);
@@ -81,10 +93,11 @@ export class Composer {
   }
 
   /** Whether this place can be shown: by a level, or by a still that covers the screen on its own. */
-  hasPicture(p: number): boolean {
+  hasPicture(p: number, mode: Mode = 'render'): boolean {
     const base = Math.floor(p);
-    const { streamer, plates } = this;
-    if (streamer.layer(base) || streamer.layer(base + 1) || plates.get(wrap(base))) return true;
+    const { plates } = this;
+    const alone = { modeFrom: mode, modeTo: mode, wipe: 1 };
+    if (this.layer(base, alone) || this.layer(base + 1, alone) || plates.get(wrap(base))) return true;
     return p - base >= 1 + STILL_IN[1] && plates.get(wrap(base + 1)) !== null;
   }
 
@@ -92,15 +105,11 @@ export class Composer {
     const view = { ...asked, ...afloat(asked) };
     const base = Math.floor(view.p);
     const f = view.p - base;
-    const [outer, inner] = [this.streamer.layer(base), this.streamer.layer(base + 1)];
     const loop = wrap(base + 1) === 0;
-    const appear = outer?.level.portal?.appear ?? PORTAL.appear;
-    const flood = outer?.level.portal?.flood ?? PORTAL.flood;
-    let childWeight = inner ? within(loop ? appear : inner.level.fade?.in ?? FADE_IN, loop ? f : f - 1) : 0;
-    let parentWeight = outer ? 1 - within(loop ? flood : outer.level.fade?.out ?? FADE_OUT, f) : 0;
-    if (!inner) parentWeight = 1;
-    if (!outer) childWeight = 1;
-    const both = Boolean(outer && inner) && childWeight > 0 && parentWeight > 0;
+    let pair = this.pair(this.layer(base, view), this.layer(base + 1, view), loop, f);
+    // Until the pass that joins two levels is ready, the nearer one is there alone, and the other one's still if need be.
+    if (pair.both && !this.can.canJoin) pair = f < 0.5 ? this.pair(pair.outer, null, loop, f) : this.pair(null, pair.inner, loop, f);
+    const { outer, inner, both, parentWeight, childWeight, flood } = pair;
     const single = childWeight > 0 && inner && (!outer || parentWeight <= 0) ? inner : outer ?? this.blank;
     const parent = both && outer ? outer : single;
     const child = both ? inner : null;
@@ -122,13 +131,22 @@ export class Composer {
       child,
       parentWeight,
       childWeight,
-      portal: loop && both ? { window: PORTAL.window, flood: within(flood, f) } : null,
+      portal: loop && both ? { window: PORTAL.window, flood } : null,
       ...this.look(base, f, outer, inner),
       modeFrom: view.modeFrom,
       modeTo: view.modeTo,
       wipe: view.wipe,
-      plates: this.stills(view, base, f),
+      plates: this.stills(view, base, f, [outer, inner]),
     };
+  }
+
+  /** How much there is to see of two levels between their stops. */
+  private pair(outer: LevelScene | null, inner: LevelScene | null, loop: boolean, f: number) {
+    const appear = outer?.level.portal?.appear ?? PORTAL.appear;
+    const flood = within(outer?.level.portal?.flood ?? PORTAL.flood, f);
+    const childWeight = !outer ? 1 : inner ? within(loop ? appear : inner.level.fade?.in ?? FADE_IN, loop ? f : f - 1) : 0;
+    const parentWeight = !inner ? 1 : outer ? 1 - (loop ? flood : within(outer.level.fade?.out ?? FADE_OUT, f)) : 0;
+    return { outer, inner, flood, parentWeight, childWeight, both: Boolean(outer && inner) && childWeight > 0 && parentWeight > 0 };
   }
 
   private look(base: number, f: number, outer: LevelScene | null, inner: LevelScene | null): Pick<Shot, 'bloom' | 'occlusion' | 'focus'> {
@@ -153,22 +171,22 @@ export class Composer {
   }
 
   /** Stills cover for levels that are not here yet, and take over from the live picture at rest. */
-  private stills(view: View, base: number, f: number): PlateView[] {
+  private stills(view: View, base: number, f: number, [outer, inner]: readonly [LevelScene | null, LevelScene | null]): PlateView[] {
     const near = Math.round(view.p);
     const views: PlateView[] = [];
     for (const k of [base, base + 1]) {
       const t = k === base ? f : f - 1;
       let alpha = k === near ? view.refine : 0;
-      if (!this.streamer.layer(k)) {
+      if (!(k === base ? outer : inner)) {
         // Enlarged it soon turns to blur, so it leaves as early as the next level can fill the picture. The next still
         // cannot: it has soft edges until it arrives, and with nothing under them the picture would go black.
-        const next = k === base ? this.streamer.layer(base + 1) : null;
+        const next = k === base ? inner : null;
         const over = t < 0 ? within(STILL_IN, t) : next ? 1 - within(next.level.fade?.veil ? STILL_OUT_LATE : STILL_OUT, t) : 1;
         alpha = Math.max(alpha, over);
       }
       const still = alpha > 0 ? this.plates.view(wrap(k), this.pose(k, view), view.aspect, alpha, aim) : null;
       // The lowest one has to fill the screen where neither level is there: see `alone` in shaders/finish.ts.
-      const alone = views.length === 0 && !this.streamer.layer(base) && !this.streamer.layer(base + 1);
+      const alone = views.length === 0 && !outer && !inner;
       if (still) views.push(alone ? { ...still, feather: -1 } : still);
     }
     return views;

@@ -1,0 +1,255 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** The whole engine on a card that takes its time: nothing may be drawn with a shader that is not ready. */
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, mock, test } from 'node:test';
+import { BoxGeometry, Color, Group, type Material, Mesh, MeshBasicMaterial, type Object3D, Scene, type WebGLRenderer } from 'three';
+import type { Level, LevelContext } from './contract.js';
+import { STOPS } from './journey.js';
+import { testPage, withoutVite } from './test-page.js';
+
+/** Milliseconds the files of a level take, by its name. */
+const FILES = new Map<string, number>();
+const level = (id: string) => async (): Promise<{ load(context: LevelContext): Promise<Level> }> => ({
+  load: async () => {
+    const wait = FILES.get(id);
+    if (wait) await new Promise((resolve) => { setTimeout(resolve, wait); });
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ name: id }));
+    // Another set of attributes is another shader, also for the passes that draw a level's shapes in their own material.
+    if (id === STOPS[2].id) mesh.geometry.deleteAttribute('uv');
+    const alive = new Scene().add(new Mesh(new BoxGeometry(), new MeshBasicMaterial({ name: `life of ${id}` })));
+    return {
+      root: new Group().add(mesh, new Mesh(mesh.geometry, new MeshBasicMaterial({ name: `more of ${id}` }))), look: { exposure: 1, background: new Color(0), ink: 'light', bloom: 1, focus: { distance: 1, strength: 1 } },
+      life: { scene: alive, update: () => undefined, dispose: () => undefined }, update: () => undefined, dispose: () => undefined,
+    };
+  },
+});
+withoutVite(STOPS.map(({ id }) => `${id}/plate.avif`), Object.fromEntries(STOPS.map(({ id }) => [id, level(id)])));
+const { Engine } = await import('./engine.js');
+
+/** Milliseconds a new shader takes. */
+const EACH = 100;
+let now = 0;
+
+/** Gives the test card a driver: a shader is ready a while after it was handed over, or never. Drawing with one before is written down. */
+function slow(renderer: WebGLRenderer, never: (name: string) => boolean = () => false) {
+  const ready = new Map<string, number>();
+  const books = new Map<Material, Map<string, object>>();
+  const [early, drawn, handed]: [string[], Set<string>, string[]] = [[], new Set(), []];
+  const nameOf = (material: Material): string => material.name || (Reflect.get(material, 'fragmentShader') ?? material.type);
+  const keyOf = (object: Mesh, material: Material): string => `${material.uuid} ${Object.keys(object.geometry.attributes).sort().join()}`;
+  const each = (scene: Object3D, visit: (mesh: Mesh, material: Material) => void, all: 'traverse' | 'traverseVisible'): void =>
+    scene[all]((object) => { if (object instanceof Mesh) for (const material of [object.material].flat()) visit(object, material); });
+  let busy = 0;
+  const draw = renderer.render.bind(renderer);
+  Object.assign(renderer, {
+    xr: { enabled: false },
+    initRenderTarget: () => undefined,
+    properties: { get: (material: Material) => ({ programs: books.get(material) }) },
+    compile(scene: Object3D) {
+      each(scene, (mesh, material) => {
+        const key = keyOf(mesh, material);
+        if (ready.has(key)) return;
+        handed.push(nameOf(material));
+        // The driver builds one at a time, however many it is handed.
+        busy = Math.max(busy, now) + EACH;
+        ready.set(key, never(nameOf(material)) ? Infinity : busy);
+        const programs = books.get(material) ?? new Map<string, object>();
+        books.set(material, programs.set(key, { isReady: () => now >= (ready.get(key) ?? Infinity) }));
+      }, 'traverse');
+      return new Set();
+    },
+    render(scene: Object3D, camera: Parameters<WebGLRenderer['render']>[1]) {
+      each(scene, (mesh, material) => {
+        drawn.add(nameOf(material));
+        if (now < (ready.get(keyOf(mesh, material)) ?? Infinity)) early.push(nameOf(material).slice(0, 200));
+      }, 'traverseVisible');
+      draw(scene, camera);
+    },
+  });
+  return { early, drawn, handed, forget: () => { ready.clear(); books.clear(); } };
+}
+
+const failures = { warn: mock.fn(), error: mock.fn() };
+beforeEach(() => {
+  FILES.clear();
+  now = 1000;
+  mock.timers.enable({ apis: ['setTimeout'] });
+  mock.method(performance, 'now', () => now);
+  mock.method(console, 'warn', failures.warn);
+  mock.method(console, 'error', failures.error);
+  globalThis.fetch = async () => new Response('a still');
+});
+afterEach(() => {
+  mock.timers.reset();
+  mock.restoreAll();
+  const broken = failures.error.mock.calls.map((call) => String(call.arguments)).filter((said) => said.includes('a frame broke'));
+  failures.warn.mock.resetCalls();
+  failures.error.mock.resetCalls();
+  assert.deepEqual(broken, []);
+});
+
+/** Lets time go by, a frame every 20 milliseconds or whatever `gap` says. */
+async function pass(frame: () => void, milliseconds: number, each: () => void = () => undefined, gap = 20): Promise<void> {
+  for (const end = now + milliseconds; now < end;) {
+    now += gap;
+    mock.timers.tick(gap);
+    each();
+    frame();
+    await new Promise((resolve) => { setImmediate(resolve); });
+  }
+}
+
+const drew = (drawn: Set<string>, word: string): boolean => [...drawn].some((name) => name.includes(word));
+
+test('from the start through two levels and all modes nothing is drawn before its shader is ready', async () => {
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer);
+  const engine = new Engine(canvas, renderer, { start: 0, quality: 'high' });
+  await pass(frame, 6000);
+  assert.ok(card.drawn.has('site'), 'there never was a picture, so this shows nothing');
+  void engine.flyTo(1, { seconds: 3 });
+  await pass(frame, 6000);
+  assert.ok(card.drawn.has('city') && drew(card.drawn, 'parentDepth'), 'the two levels were never in one picture');
+  for (const part of ['life of city', 'sceneDiffuse', 'exposureBefore']) assert.ok(drew(card.drawn, part), `${part} was never drawn, so this shows nothing about it`);
+  engine.setMode('mesh');
+  assert.equal(engine.state.stop, 1);
+  await pass(frame, 4000);
+  engine.setMode('drawing');
+  await pass(frame, 4000);
+  assert.deepEqual(card.early, []);
+  engine.dispose();
+});
+
+test('another way of drawing starts when it can be drawn: the level never leaves the picture', async () => {
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer);
+  const engine = new Engine(canvas, renderer, { start: 1, quality: 'high' });
+  await pass(frame, 6000);
+  let without = 0;
+  let traced = 0;
+  const each = (): void => {
+    if (drew(card.drawn, 'sampler2D source, depth;')) {
+      traced += 1;
+      if (!card.drawn.has('city')) without += 1;
+    }
+    card.drawn.clear();
+  };
+  each();
+  engine.setMode('mesh');
+  await pass(frame, 4000, each);
+  assert.equal(engine.state.mode, 'mesh');
+  assert.ok(traced > 10);
+  assert.equal(without, 0);
+  // On to a level that has never been drawn like this.
+  void engine.flyTo(2, { seconds: 0.5 });
+  await pass(frame, 4000);
+  assert.ok(card.drawn.has(STOPS[2].id));
+  assert.deepEqual(card.early, []);
+  engine.dispose();
+});
+
+test('a jump while all is new: the levels left behind get no more shaders, the goal is next', async () => {
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer);
+  const names = STOPS.map(({ id }) => id);
+  // While the goal's own files are on their way the line has time, and still nothing is built for a place left behind.
+  FILES.set(names[6], 4000);
+  const engine = new Engine(canvas, renderer, { start: 0, quality: 'high' });
+  await pass(frame, 300);
+  engine.setPosition(6);
+  await pass(frame, 12_000);
+  assert.ok(card.drawn.has(names[6]));
+  assert.ok(!card.handed.includes(names[1]) && !card.handed.includes(names[2]), card.handed.map((name) => name.slice(0, 20)).join());
+  assert.deepEqual(card.early, []);
+  engine.dispose();
+});
+
+test('a level that is left while one of its shaders is built gets no other', async () => {
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer);
+  FILES.set(STOPS[6].id, 9000);
+  const engine = new Engine(canvas, renderer, { start: 1, quality: 'high' });
+  for (let i = 0; i < 200 && !card.handed.includes('city'); i += 1) await pass(frame, 20);
+  assert.equal(card.handed.at(-1), 'city');
+  engine.setPosition(6);
+  frame();
+  // No picture for a while: the line goes on before the level can be freed.
+  await pass(() => undefined, 5000);
+  await pass(frame, 3000);
+  assert.ok(!card.handed.includes('more of city'));
+  engine.setPosition(1);
+  await pass(frame, 5000);
+  assert.ok(card.drawn.has('more of city'));
+  assert.deepEqual(card.early, []);
+  engine.dispose();
+});
+
+test('after a lost card, and with reduced motion, it is the same', async () => {
+  for (const reducedMotion of [false, true]) {
+    const { canvas, renderer, frame } = testPage();
+    const card = slow(renderer);
+    const engine = new Engine(canvas, renderer, { start: 1, quality: 'high', reducedMotion });
+    await pass(frame, 700);
+    canvas.dispatchEvent(new Event('webglcontextlost'));
+    card.forget();
+    card.drawn.clear();
+    card.handed.length = 0;
+    canvas.dispatchEvent(new Event('webglcontextrestored'));
+    await pass(frame, 8000);
+    assert.ok(card.drawn.has('city'), 'no picture came back');
+    const again = card.handed.filter((name) => name.includes('parentDepth')).length;
+    assert.equal(again, 1, 'shaders of the lost pictures were built as well');
+    engine.setPosition(2);
+    await pass(frame, 6000);
+    assert.ok(card.drawn.has(STOPS[2].id));
+    assert.deepEqual(card.early, [], `reduced motion: ${reducedMotion}`);
+    engine.dispose();
+  }
+});
+
+test('a level whose shader never gets ready keeps its still, and the way goes on past it', async () => {
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer, (name) => name === 'city');
+  const lost: number[] = [];
+  const engine = new Engine(canvas, renderer, { start: 0, quality: 'high', onLost: (stop) => lost.push(stop) });
+  await pass(frame, 5000);
+  engine.setPosition(1);
+  await pass(frame, 75_000);
+  assert.deepEqual(lost, [1]);
+  engine.setPosition(2);
+  await pass(frame, 14_000);
+  assert.ok(card.drawn.has(STOPS[2].id), 'the line stands still');
+  assert.ok(!card.drawn.has('city'));
+  assert.deepEqual(card.early, []);
+  engine.dispose();
+});
+
+test('without the pass that joins two levels the way goes on with one at a time', async () => {
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer, (name) => name.includes('parentDepth'));
+  const engine = new Engine(canvas, renderer, { start: 0, quality: 'high' });
+  await pass(frame, 25_000);
+  void engine.flyTo(1, { seconds: 3 });
+  await pass(frame, 6000);
+  assert.ok(card.drawn.has('city'));
+  assert.ok(!drew(card.drawn, 'parentDepth'));
+  assert.deepEqual(card.early, []);
+  engine.dispose();
+});
+
+test('when what every picture needs never gets ready, the page is told after a minute', async () => {
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer, (name) => name.includes('plateFeather'));
+  const told: string[] = [];
+  const engine = new Engine(canvas, renderer, { start: 0, quality: 'high', onFail: (reason) => told.push(reason) });
+  await pass(frame, 58_000);
+  assert.deepEqual(told, []);
+  await pass(frame, 5000);
+  assert.equal(told.length, 1);
+  assert.match(told[0], /cannot be drawn/);
+  assert.deepEqual(card.early, []);
+  engine.dispose();
+});

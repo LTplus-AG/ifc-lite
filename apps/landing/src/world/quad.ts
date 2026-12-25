@@ -21,7 +21,6 @@ import {
   WebGLRenderTarget,
 } from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
-import { build, rehearse } from './building.js';
 import { VERTEX } from './shaders/common.js';
 
 export class Quad<U extends Record<string, IUniform>> {
@@ -47,12 +46,6 @@ export class Quad<U extends Record<string, IUniform>> {
   draw(renderer: WebGLRenderer, target: WebGLRenderTarget | null): void {
     renderer.setRenderTarget(target);
     this.quad.render(renderer);
-  }
-
-  /** Has the shader built in the background, so the first draw into a target like this one does not wait for it. */
-  prepare(renderer: WebGLRenderer, target: WebGLRenderTarget): Promise<unknown> {
-    const [{ object, camera }] = rehearse(renderer, (stand) => this.draw(stand, target));
-    return build(renderer, object, camera, target);
   }
 
   dispose(): void {

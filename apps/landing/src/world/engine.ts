@@ -15,6 +15,7 @@ import { cardOf, Governor, sizeUp } from './governor.js';
 import { Hand } from './hand.js';
 import { STOPS } from './journey.js';
 import type { Moment } from './life/types.js';
+import { Modes } from './modes.js';
 import { Flight, Follow } from './motion.js';
 import { Parts } from './parts.js';
 import type { Plates } from './plates.js';
@@ -23,7 +24,6 @@ import { leanTo } from './scene.js';
 import { ScrollDriver, wayTo } from './scroll.js';
 import { opening, tell } from './state.js';
 
-const WIPE_SECONDS = 0.9;
 /** Milliseconds of loading work allowed inside one animation frame. */
 const WORK = 3.5;
 /** A picture this close to a stop may settle onto its exact rest pose. */
@@ -49,9 +49,7 @@ export class Engine implements World {
   private nudge = { x: 0, y: 0 };
   private settle = 0;
   private refine = 0;
-  private modeFrom: Mode = 'render';
-  private modeTo: Mode = 'render';
-  private wipe = 1;
+  private readonly modes = new Modes();
   private queued = 0;
   private last = 0;
   private gap = 0;
@@ -99,7 +97,7 @@ export class Engine implements World {
 
   private build(): Parts {
     const { machine: { quality, files, software } } = this.governor;
-    return new Parts(this.renderer, { quality, files, calm: this.still || software, invalidate: this.invalidate, onLost: (stop) => this.options.onLost?.(stop) });
+    return new Parts(this.renderer, { quality, files, calm: this.still || software, invalidate: this.invalidate, onLost: (stop) => this.options.onLost?.(stop), onStuck: (error) => this.faults.end(error) });
   }
 
   private watch(): () => void {
@@ -240,13 +238,13 @@ export class Engine implements World {
       Math.min(1, Math.max(0, from + (up ? dt / rise : -dt / fall)));
     const settle = step(this.settle, calm, 1.4, 0.5);
     const near = wrap(Math.round(follow.value));
-    const exact = settle === 1 && !swaying && this.modeTo === 'render' && this.wipe === 1 && this.parts.plates.hasFull(near);
+    const exact = settle === 1 && !swaying && this.modes.plain && this.parts.plates.hasFull(near);
     const refine = step(this.refine, exact && calm, 0.9, 0.14);
-    const wipe = Math.min(1, this.wipe + dt / WIPE_SECONDS);
-    busy ||= swaying || settle !== this.settle || refine !== this.refine || wipe !== this.wipe;
+    const { composer, pipeline } = this.parts;
+    const turned = this.modes.step(dt, this.still, (mode) => composer.shown.every((layer) => pipeline.shows(layer, mode)));
+    busy ||= swaying || settle !== this.settle || refine !== this.refine || turned;
     this.settle = settle;
     this.refine = refine;
-    this.wipe = wipe;
     this.time += this.still ? 0 : dt;
     const change = this.position - before;
     if (Math.abs(change) > 1e-7) this.heading = Math.sign(change);
@@ -256,7 +254,7 @@ export class Engine implements World {
   /** Something will start on its own soon, such as settling: keep going until then. Always ends by itself. */
   private waiting(now: number, plates: Plates): boolean {
     const near = Math.round(this.follow.value);
-    if (this.modeTo !== 'render' || Math.abs(this.follow.value - near) >= SETTLE) return false;
+    if (this.modes.chosen !== 'render' || Math.abs(this.follow.value - near) >= SETTLE) return false;
     if (this.settle === 1 && (this.refine === 1 || !plates.hasFull(wrap(near)))) return false;
     return (this.scroll?.quiet(now) ?? 1000) < 600 || this.hand.calm(now) < 1000 || this.settle < 1;
   }
@@ -264,7 +262,7 @@ export class Engine implements World {
   private tell(p: number): void {
     const { width, height } = this.size;
     tell(this.state, this.parts.streamer, {
-      p, height, aspect: width / height, laps: this.laps, mode: this.modeTo, refine: this.refine, start: this.options.start ?? 0,
+      p, height, aspect: width / height, laps: this.laps, mode: this.modes.chosen, refine: this.refine, start: this.options.start ?? 0,
     });
   }
 
@@ -273,14 +271,14 @@ export class Engine implements World {
     const { width, height } = this.size;
     this.tell(p);
     // With nothing to show, the page keeps its poster at first and the last picture later on. A new size would wipe it.
-    if (!composer.hasPicture(p)) {
+    Object.assign(pipeline.effects, this.governor.effects);
+    if (!pipeline.canDraw || !composer.hasPicture(p, this.modes.to)) {
       if (this.opened) this.options.onFrame?.(this.state);
       return;
     }
     const ratio = this.governor.ratio(width, height);
-    Object.assign(pipeline.effects, this.governor.effects);
     pipeline.setSize(Math.round(width * ratio), Math.round(height * ratio), ratio);
-    const { modeFrom, modeTo, wipe, refine, time } = this;
+    const { refine, time, modes: { from: modeFrom, to: modeTo, wipe } } = this;
     const view: View = {
       p, dt, time, modeFrom, modeTo, refine,
       aspect: width / height,
@@ -317,10 +315,8 @@ export class Engine implements World {
   }
 
   setMode(mode: Mode): void {
-    if (mode === this.modeTo) return;
-    this.modeFrom = this.modeTo;
-    this.modeTo = mode;
-    this.wipe = this.still ? 1 : 0;
+    if (mode === this.modes.chosen) return;
+    this.modes.choose(mode);
     this.invalidate();
   }
 

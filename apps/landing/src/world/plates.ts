@@ -8,7 +8,7 @@ import { fetchFile } from './again.js';
 import { assetUrl, hasAsset } from './context.js';
 import type { Quality } from './contract.js';
 import { STOPS } from './journey.js';
-import type { PlateView } from './pipeline.js';
+import type { PlateView } from './shot.js';
 import { COUNT, type Pose, restAt, UPRIGHT, wrap } from './route.js';
 import { halfHeight, PLATE_ASPECT } from './scene.js';
 import type { Streamer } from './streamer.js';

@@ -41,17 +41,17 @@ export function ManualValidationGroup({ group, counts, answers, editing, isFirst
 
   return (
     <section className="rounded-md border border-border" data-testid="manual-group" aria-label={displayName}>
-      <header className="flex items-center gap-2 border-b border-border/60 px-2 py-1.5">
+      <header className="flex flex-wrap items-center gap-1.5 border-b border-border/60 px-2 py-1.5">
         <ManualValidationRing counts={counts} name={displayName} size={32} />
         {editing ? (
           <Input
             aria-label={t('manualValidation.group.nameLabel')}
             value={group.name}
             onChange={(e) => renameGroup(group.id, e.target.value)}
-            className="h-7 min-w-0 flex-1 px-2 text-xs font-medium"
+            className="h-7 min-w-0 grow shrink basis-24 px-2 text-xs font-medium"
           />
         ) : (
-          <h3 className="flex-1 truncate text-xs font-semibold">{displayName}</h3>
+          <h3 className="min-w-0 flex-1 truncate text-xs font-semibold @max-3xs/panel:basis-full">{displayName}</h3>
         )}
         {!editing && (
           <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">

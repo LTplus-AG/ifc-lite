@@ -712,8 +712,9 @@ body {
    their own box.
    A word breaks only if it is too long for a full line: a button keeps its
    natural width, up to the whole row, instead of being squeezed beside its
-   neighbours. Many browsers cannot hyphenate, so `anywhere` has to work alone. */
-@container panel (max-width: 200px) {
+   neighbours. Many browsers cannot hyphenate, so `anywhere` has to work alone.
+   The limit is the one of Tailwind's `@max-3xs`, which the panels use. */
+@container panel (width < 16rem) {
   .button-label:not(.p-0) {
     height: auto;
     min-height: 1.5rem;
@@ -723,6 +724,16 @@ body {
     overflow-wrap: anywhere;
     hyphens: auto;
     hyphenate-limit-chars: 16 5 4;
+  }
+
+  /* Plain text breaks a word that is longer than its line, too. */
+  .panel-container > * {
+    overflow-wrap: break-word;
+  }
+
+  .panel-container :is(h3, p, output, label, legend, [role='status'], [role='alert'], [role='tab']) {
+    hyphens: auto;
+    hyphenate-limit-chars: 12 4 3;
   }
 
   /* `min-w-0` marks a button that may shrink and shorten its label. */
@@ -752,6 +763,13 @@ body {
       margin-inline: 0.25rem;
       vertical-align: middle;
     }
+  }
+}
+
+/* At the very narrowest, Russian words from 12 letters on are wider than the line. */
+@container panel (width < 160px) {
+  .button-label:not(.p-0):lang(ru) {
+    hyphenate-limit-chars: 12 4 3;
   }
 }
 

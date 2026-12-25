@@ -140,12 +140,12 @@ export function ZonesPanel({ onClose }: ZonesPanelProps) {
         closeLabel={t('zonesPanel.header.closeLabel')}
       />
 
-      <div className="flex items-center gap-1.5 border-b p-2">
+      <div className="flex flex-wrap items-center gap-1.5 border-b p-2">
         <Input aria-label={t('zonesPanel.header.newSetPlaceholder')}
           value={newSetName}
           onChange={(e) => setNewSetName(e.target.value)}
           placeholder={t('zonesPanel.header.newSetPlaceholder')}
-          className="h-7 flex-1 text-xs"
+          className="h-7 min-w-0 grow shrink basis-28 text-xs"
           onKeyDown={(e) => { if (e.key === 'Enter') handleAddSet(); }}
         />
         <Button size="sm" className="h-7" onClick={handleAddSet}>

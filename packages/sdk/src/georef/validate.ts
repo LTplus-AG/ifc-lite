@@ -10,7 +10,10 @@
 
 import { isExpressibleMapUnit } from '@ifc-lite/export';
 import { normalizeMapUnitName } from '@ifc-lite/parser';
+import { degreesOf } from './read-helpers.js';
 import { GeoreferencingError, type GeorefMapConversionAttributes } from './types.js';
+
+export { degreesOf };
 
 /** Two rotations closer than this (radians, ~0.2 arc-seconds) are the same rotation. */
 const ROTATION_TOLERANCE_RAD = 1e-6;
@@ -88,9 +91,6 @@ function clean(n: number): number {
   return Math.abs(n) < 1e-15 ? 0 : n;
 }
 
-export function degreesOf(abscissa: number, ordinate: number): number {
-  return (Math.atan2(ordinate, abscissa) * 180) / Math.PI;
-}
 
 /**
  * The rotation to write, from an angle, an XAxisAbscissa/XAxisOrdinate

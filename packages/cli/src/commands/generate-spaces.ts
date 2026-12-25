@@ -11,7 +11,7 @@ import { localModelPath } from '../model-input.js';
 import { guardOutputs } from '../same-file.js';
 import { writeFile } from 'node:fs/promises';
 import { logger } from '../logger.js';
-import { createHeadlessContext } from '../loader.js';
+import { loadIfcFile } from '../loader.js';
 import { getFlag, getAllFlags, hasFlag, fatal, printJson, positionals } from '../output.js';
 import { numericFlag, orFatal, parseNumberText } from './number-flags.js';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
@@ -69,7 +69,7 @@ export async function generateSpacesCommand(args: string[]): Promise<void> {
   const json = hasFlag(args, '--json');
   const debug = logger.level() === 'debug';
 
-  const { store } = await createHeadlessContext(filePath!);
+  const store = await loadIfcFile(filePath!);
 
   if (hasFlag(args, '--list-storeys')) {
     const sts = listStoreys(store);

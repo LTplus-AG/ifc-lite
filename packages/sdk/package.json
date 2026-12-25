@@ -36,6 +36,11 @@
       "types": "./dist/headless/delivery.d.ts",
       "import": "./dist/headless/delivery.js",
       "default": "./dist/headless/delivery.js"
+    },
+    "./headless/read": {
+      "types": "./dist/headless/read.d.ts",
+      "import": "./dist/headless/read.js",
+      "default": "./dist/headless/read.js"
     }
   },
   "scripts": {

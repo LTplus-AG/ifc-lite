@@ -10,7 +10,7 @@
  * classifications, attributes, relationships, type properties.
  */
 
-import { SelectorUnsupportedError } from '@ifc-lite/sdk';
+import { SelectorUnsupportedError } from '@ifc-lite/query';
 import { createReadContext } from '../type-inherited-values.js';
 import { getFlag, hasFlag, fatal, validateLimit, positionals } from '../output.js';
 import { sortEntities } from './query-aggregation.js';

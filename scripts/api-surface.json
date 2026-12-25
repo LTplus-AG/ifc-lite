@@ -5508,6 +5508,7 @@
     "LogContext: interface",
     "LogLevel: type",
     "LookupEpsgByCodeOptions: interface",
+    "PARAMETER_VALUES_SET: const",
     "PartOfRelationInfo: interface",
     "PerfFlagBinding: interface",
     "PerfFlagGlobalName: type",
@@ -6401,6 +6402,7 @@
     "effectiveReferencers: function",
     "effectiveSourceRecord: function",
     "serializeStepValue: function",
+    "stepArgumentListOpenInBytes: function",
     "unroundedPropertyValue: function"
   ],
   "@ifc-lite/extensions": [
@@ -11956,6 +11958,21 @@
     "quantifiableTypes: const",
     "renderDeliveryHtml: function",
     "runDeliveryRecipe: function"
+  ],
+  "@ifc-lite/sdk/headless/read": [
+    "GeoreferencingState: interface",
+    "HeadlessReadBim: interface",
+    "HeadlessReadBimOptions: interface",
+    "ModelStatsBim: type",
+    "ValidationIssue: interface",
+    "computeModelStats: function",
+    "computeValidationIssuesAsync: function",
+    "createHeadlessReadBim: function",
+    "createQueryAdapter: function",
+    "expandTypes: function",
+    "filterBuildingElements: function",
+    "isProductType: const",
+    "readGeoreferencing: function"
   ],
   "@ifc-lite/sdk/review": [
     "AutomationJsonValue: type",

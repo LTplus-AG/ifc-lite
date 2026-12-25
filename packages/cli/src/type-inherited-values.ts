@@ -20,14 +20,20 @@
  */
 
 import { mergeInheritedPropertySets, mergeInheritedQuantitySets } from '@ifc-lite/parser';
-import type { BimContext, EntityRef, PropertySetData, QuantitySetData } from '@ifc-lite/sdk';
-import { createHeadlessContext } from './loader.js';
+import type { EntityRef, PropertySetData, QuantitySetData, TypePropertiesData } from '@ifc-lite/sdk';
+import { createReadOnlyContext } from './loader.js';
 
-export function effectiveProperties(bim: BimContext, ref: EntityRef): PropertySetData[] {
+export interface InheritableValueBim {
+  properties(ref: EntityRef): PropertySetData[];
+  quantities(ref: EntityRef): QuantitySetData[];
+  typeProperties(ref: EntityRef): TypePropertiesData | null;
+}
+
+export function effectiveProperties(bim: InheritableValueBim, ref: EntityRef): PropertySetData[] {
   return mergeInheritedPropertySets(bim.properties(ref), bim.typeProperties(ref)?.properties ?? []);
 }
 
-export function effectiveQuantities(bim: BimContext, ref: EntityRef): QuantitySetData[] {
+export function effectiveQuantities(bim: InheritableValueBim, ref: EntityRef): QuantitySetData[] {
   return mergeInheritedQuantitySets(bim.quantities(ref), bim.typeProperties(ref)?.quantities ?? []);
 }
 
@@ -35,7 +41,7 @@ export function effectiveQuantities(bim: BimContext, ref: EntityRef): QuantitySe
  * `bim` with `properties()` and `quantities()` answering the merged sets.
  * Everything else, including `typeProperties()`, is the original.
  */
-export function withTypeInheritedValues<T extends BimContext>(bim: T): T {
+export function withTypeInheritedValues<T extends InheritableValueBim>(bim: T): T {
   const view = Object.create(bim) as T;
   view.properties = (ref: EntityRef) => effectiveProperties(bim, ref);
   view.quantities = (ref: EntityRef) => effectiveQuantities(bim, ref);
@@ -43,12 +49,12 @@ export function withTypeInheritedValues<T extends BimContext>(bim: T): T {
 }
 
 /**
- * {@link createHeadlessContext} for the read commands: the same context with
- * `bim` answering the merged sets.
+ * Lightweight read-only context for the read commands: the same read query
+ * surface with `bim` answering the merged occurrence + type sets.
  */
 export async function createReadContext(
-  ...args: Parameters<typeof createHeadlessContext>
-): Promise<Awaited<ReturnType<typeof createHeadlessContext>>> {
-  const context = await createHeadlessContext(...args);
+  ...args: Parameters<typeof createReadOnlyContext>
+): Promise<Awaited<ReturnType<typeof createReadOnlyContext>>> {
+  const context = await createReadOnlyContext(...args);
   return { ...context, bim: withTypeInheritedValues(context.bim) };
 }

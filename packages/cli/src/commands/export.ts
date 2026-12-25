@@ -13,19 +13,13 @@
 import { localModelPath } from '../model-input.js';
 import { writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { escapeCsvCell, StepExporter } from '@ifc-lite/export';
 import { resolveCsvDelimiter } from '../csv-separator.js';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import { createReadContext } from '../type-inherited-values.js';
 import { getFlag, fatal, writeOutput, writeWarnings, validateLimit } from '../output.js';
 import { outputOverInput } from '../same-file.js';
-import { exportKernel, exportRetained } from './export-retained.js';
 import { resolveStoreyIds } from './query-storey.js';
-import { export3dm, validateRhinoArgs } from './export-3dm.js';
-import { exportRustFormat, resolveExportSchemaFlag } from './export-rust-formats.js';
-import { exportCityJson } from './export-cityjson.js';
-import { exportGeoParquet, geoParquetOutPath } from './export-geoparquet.js';
-import type { ComparisonOp } from '@ifc-lite/sdk';
+import type { ComparisonOp, EntityData } from '@ifc-lite/sdk';
 import type { CliColumnBim, CliEntityLike, CliPropertyItem, CliQuantityItem } from './cli-bim-types.js';
 
 /** Parse a --where filter string into psetName, propName, operator, value. */
@@ -134,14 +128,14 @@ export function columnValueToCsv(value: unknown): string {
   return String(value);
 }
 
-/**
- * RFC 4180 quoting + the CWE-1236 formula-injection guard, delegated to
- * `@ifc-lite/export`'s single escaper. The copy that used to live here tested
- * the trigger anchored at offset 0, so a BOM/ZWSP/LRM/NBSP/U+2028 in front of
- * `=` walked past it.
- */
-function escapeCsv(value: string, sep: string): string {
-  return escapeCsvCell(value, { delimiter: sep });
+/** Resolve one of the five native entity columns (matches `HeadlessBackend.export`). */
+function resolveNativeColumn(data: EntityData, col: string): string {
+  if (col === 'Name' || col === 'name') return data.name;
+  if (col === 'Type' || col === 'type') return data.type;
+  if (col === 'GlobalId' || col === 'globalId') return data.globalId;
+  if (col === 'Description' || col === 'description') return data.description;
+  if (col === 'ObjectType' || col === 'objectType') return data.objectType;
+  return '';
 }
 
 /** Flags of `export` that take a value; their values are never the input path. */
@@ -166,10 +160,17 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
   const overInput = local && outputOverInput(args, ['--out', '--retained-report'], local);
   if (overInput) fatal(`${overInput} is the input model; pass a different output path`);
   const format = getFlag(args, '--format') ?? 'csv';
-  const requestedSchema = format === 'ifc' || format === 'step' ? resolveExportSchemaFlag(args) : undefined;
+  const requestedSchema = format === 'ifc' || format === 'step'
+    ? (await import('./export-rust-formats.js')).resolveExportSchemaFlag(args)
+    : undefined;
   const requestedIfcSchema = requestedSchema?.normalized;
-  const rhinoArgs = format === '3dm' ? validateRhinoArgs(args) : undefined;
-  const retainedEngine = await exportKernel(args, format);
+  const rhinoArgs = format === '3dm'
+    ? (await import('./export-3dm.js')).validateRhinoArgs(args)
+    : undefined;
+  const hasRetainedFlag = args.includes('--kernel') || args.includes('--retained-engine') || args.includes('--retained-report');
+  const retainedEngine = hasRetainedFlag
+    ? await (await import('./export-retained.js')).exportKernel(args, format)
+    : undefined;
   if (retainedEngine && !internal?.retainedChild) {
     const { exportRetainedIsolated } = await import('../retained/process.js');
     return exportRetainedIsolated(args);
@@ -196,18 +197,21 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
   const filterRequested = !!(type || propFilter || storeyFilter || limit);
 
   if (!filePath) fatal('Usage: ifc-lite export <file.ifc> --format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|3dm|hbjson|dfjson|cityjson|cityjsonseq|geoparquet [--type IfcWall] [--columns Name,Type,GlobalId] [--where PsetName.Prop=Value] [--storey Name] [--name Model] [--out file]');
-  const geoParquetOut = format === 'geoparquet' ? geoParquetOutPath(args) : undefined;
+  const geoParquetOut = format === 'geoparquet'
+    ? (await import('./export-geoparquet.js')).geoParquetOutPath(args)
+    : undefined;
 
   // B9/F6: Auto-prefix Ifc
   if (type) {
     type = normalizeTypeName(type);
   }
 
-  const { bim, store } = await createReadContext(filePath);
+  const { bim, store, input } = await createReadContext(filePath);
 
   if (format === 'ifc' && !retainedEngine && !filterRequested) {
     if (requestedSchema === undefined || requestedSchema.family === store.schemaVersion) {
       if (!outPath) fatal('--out is required for IFC export');
+      const { StepExporter } = await import('@ifc-lite/export');
       const result = new StepExporter(store).export({ schema: requestedIfcSchema ?? store.schemaVersion, preserveSource: true });
       await writeFile(outPath, result.content); writeWarnings(result.stats.warnings);
       process.stderr.write(`Written to ${outPath}\n`);
@@ -252,6 +256,7 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
 
   const refs = entities.map(e => e.ref);
   if (retainedEngine) {
+    const { exportRetained } = await import('./export-retained.js');
     await exportRetained(args, retainedEngine, store, refs, filterRequested);
     return;
   }
@@ -286,60 +291,42 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
   // like for a tabular format, so csv/json are left to succeed here.
   switch (format) {
     case 'csv': {
-      if (hasCustomColumns) {
-        // B5: Use our own CSV generation that supports quantity columns
-        const rows: string[][] = [columns];
-        for (const entity of entities) {
-          rows.push(columns.map(col => columnValueToCsv(resolveColumnValue(entity, col, bim))));
-        }
-        const csv = rows.map(r => r.map(cell => escapeCsv(cell, separator)).join(separator)).join('\n');
-        await writeOutput(csv, outPath);
-      } else {
-        const csv = bim.export.csv(refs, { columns, separator });
-        await writeOutput(csv, outPath);
+      const { escapeCsvCell } = await import('@ifc-lite/export');
+      const rows: string[][] = [columns];
+      for (const entity of entities) {
+        rows.push(columns.map(col => (hasCustomColumns
+          ? columnValueToCsv(resolveColumnValue(entity, col, bim))
+          : resolveNativeColumn(entity, col))));
       }
+      const csv = rows.map(r => r.map(cell => escapeCsvCell(cell, { delimiter: separator })).join(separator)).join('\n');
+      await writeOutput(csv, outPath);
       break;
     }
     case 'json': {
-      if (hasCustomColumns) {
-        // B5: Use our own JSON generation that supports quantity columns (raw values preserved)
-        const result: Record<string, unknown>[] = [];
-        for (const entity of entities) {
-          const row: Record<string, unknown> = {};
-          for (const col of columns) {
-            row[col] = resolveColumnValue(entity, col, bim);
-          }
-          result.push(row);
+      const result: Record<string, unknown>[] = [];
+      for (const entity of entities) {
+        const row: Record<string, unknown> = {};
+        for (const col of columns) {
+          row[col] = hasCustomColumns
+            ? resolveColumnValue(entity, col, bim)
+            : resolveNativeColumn(entity, col);
         }
-        const content = JSON.stringify(result, null, 2);
-        await writeOutput(content, outPath);
-      } else {
-        const json = bim.export.json(refs, columns);
-        const content = JSON.stringify(json, null, 2);
-        await writeOutput(content, outPath);
+        result.push(row);
       }
+      await writeOutput(JSON.stringify(result, null, 2), outPath);
       break;
     }
     case 'ifc': {
-      // bim.export.ifc() isolates to the given refs (plus their reference
-      // closure); OMITTING the argument is "no isolation filter, export the
-      // whole model" (#4738, the SDK twin of the wasm exporters' `undefined`
-      // isolation set). `refs` here is always non-empty for an unfiltered
-      // export (it's every queryable entity), so passing it unconditionally
-      // used to isolate the export to that set — narrowing out entities the
-      // query layer doesn't surface directly (e.g. solids owned by
-      // non-product entities) even though nothing was ever filtered (#4044).
       if (filterRequested && refs.length === 0) {
         fatal('Filter matched 0 entities — nothing to export. Check --type/--storey/--where/--limit.');
       }
       const exportRefs = filterRequested ? refs : undefined;
-      const content = bim.export.ifc(exportRefs, { ...(requestedIfcSchema ? { schema: requestedIfcSchema } : {}), onWarnings: writeWarnings }) as string;
+      const { HeadlessBackend } = await import('../headless-backend.js');
+      const backend = new HeadlessBackend(store, input.name);
+      const content = backend.export.ifc(exportRefs, { ...(requestedIfcSchema ? { schema: requestedIfcSchema } : {}), onWarnings: writeWarnings }) as string;
       if (!outPath) fatal('--out is required for IFC export');
       await writeFile(outPath, content, 'utf-8');
       if (filterRequested) {
-        // A genuinely filtered export still narrows — report the delta so the
-        // narrowing stays visible rather than silent (the same defect shape as
-        // #4044, just for the case where narrowing is actually intended).
         const exportedCount = (content.match(/^#\d+=/gm) ?? []).length;
         process.stderr.write(
           `Exported ${exportedCount} of ${store.entityCount} entities (filtered) to ${outPath}\n`,
@@ -349,11 +336,6 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
       }
       break;
     }
-    // Rust-backed exporters (ifc-lite-export via wasm). OBJ/glTF mesh the model;
-    // when a --type/--storey/--where/--limit filter is active the matched express
-    // ids become the isolation set so the export contains only those elements.
-    // See export-rust-formats.ts (#4047) for the shared wasm bootstrap and
-    // per-format isolation/diagnostics handling.
     case 'obj':
     case 'gltf':
     case 'glb':
@@ -361,37 +343,39 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
     case 'ifcx':
     case 'usd':
     case 'step': {
+      const { exportRustFormat } = await import('./export-rust-formats.js');
       await exportRustFormat(format, args, store, refs, filterRequested, wholeModelFormat);
       break;
     }
     case '3dm': {
-      // Runs on the separate Rhino wasm, not the default geometry engine.
       const isolated = filterRequested ? refs.map((r) => r.expressId) : undefined;
       if (isolated?.length === 0) fatal('Filter matched 0 entities — nothing to export. Check --type/--storey/--where/--limit.');
       if (store.source.byteLength === 0) throw new Error('Export: the parsed model kept no source bytes');
-      await export3dm(store.source.materialize(), rhinoArgs! /* validated before the model load for 3dm */, isolated);
+      const { export3dm } = await import('./export-3dm.js');
+      await export3dm(store.source.materialize(), rhinoArgs!, isolated);
       break;
     }
     case 'cityjson':
-    case 'cityjsonseq':
+    case 'cityjsonseq': {
+      const { exportCityJson } = await import('./export-cityjson.js');
       await exportCityJson(format, args, store);
       break;
-    case 'geoparquet':
-      await exportGeoParquet(geoParquetOut! /* validated before the model load */, store);
+    }
+    case 'geoparquet': {
+      const { exportGeoParquet } = await import('./export-geoparquet.js');
+      await exportGeoParquet(geoParquetOut!, store);
       break;
+    }
     case 'hbjson': {
-      // Honeybee/Ladybug energy-model export via the SDK (the headless backend meshes
-      // analytically through the wasm engine; the data-only SDK delegates to it).
       const name = getFlag(args, '--name') ?? basename(filePath).replace(/\.(ifc|ifcx|ifczip)$/i, '');
-      const hbjson = await bim.export.hbjson({ name });
-      await writeOutput(hbjson, outPath);
+      const { exportHbjson } = await import('../energy-export.js');
+      await writeOutput(await exportHbjson(store, null, name), outPath);
       break;
     }
     case 'dfjson': {
-      // Dragonfly/Ladybug energy-model export (extruded Room2D plates) via the SDK.
       const name = getFlag(args, '--name') ?? basename(filePath).replace(/\.(ifc|ifcx|ifczip)$/i, '');
-      const dfjson = await bim.export.dfjson({ name });
-      await writeOutput(dfjson, outPath);
+      const { exportDfjson } = await import('../energy-export.js');
+      await writeOutput(await exportDfjson(store, null, name), outPath);
       break;
     }
     default:

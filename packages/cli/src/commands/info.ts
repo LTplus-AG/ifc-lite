@@ -10,10 +10,12 @@
 
 import { loadIfcFile } from '../loader.js';
 import { printJson, formatCount, formatTable, hasFlag, fatal } from '../output.js';
-import { EntityNode } from '@ifc-lite/query';
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
-import type { ClassCensusEntry } from '@ifc-lite/parser';
-import { readGeoreferencing } from '@ifc-lite/sdk';
+import {
+  extractGeoreferencingOnDemand,
+  extractRootAttributesFromEntity,
+  type ClassCensusEntry,
+} from '@ifc-lite/parser';
 import { georeferencingSummary } from './georef-format.js';
 
 /**
@@ -50,8 +52,12 @@ export async function infoCommand(args: string[]): Promise<void> {
   // @raw-entity-enumeration-ok the same file-only info command has no mutation view
   const storeyIds = store.entityIndex.byType.get('IFCBUILDINGSTOREY') ?? [];
   const storeys = storeyIds.map(id => {
-    const node = new EntityNode(store, id);
-    return { name: node.name, expressId: id };
+    const stored = store.entities.getName(id);
+    const name = stored || (() => {
+      const entity = store.getEntity(id);
+      return entity ? extractRootAttributesFromEntity(entity).name : '';
+    })();
+    return { name, expressId: id };
   });
 
   // Semantic drop census (#4208): report honestly whether it ran, distinct
@@ -82,7 +88,9 @@ export async function infoCommand(args: string[]): Promise<void> {
 
   // The same read `ifc-lite georef show --json` reports; `null` when the
   // model declares none, so a JSON consumer never confuses "none" with "not read".
-  const georef = readGeoreferencing(store);
+  const georef = extractGeoreferencingOnDemand(store)?.hasGeoreference
+    ? (await import('@ifc-lite/sdk/headless/read')).readGeoreferencing(store)
+    : null;
   const summary = {
     file: filePath,
     schema: store.schemaVersion,
@@ -92,7 +100,7 @@ export async function infoCommand(args: string[]): Promise<void> {
     parseTime: `${store.parseTime.toFixed(0)}ms`,
     storeys: storeys.map(s => s.name),
     typeCounts,
-    georeferencing: georef.hasGeoreference ? georef : null,
+    georeferencing: georef?.hasGeoreference ? georef : null,
     dropCensus: dropCensusSummary,
   };
 
@@ -107,7 +115,7 @@ export async function infoCommand(args: string[]): Promise<void> {
   process.stdout.write(`  Size:     ${summary.fileSizeHuman}\n`);
   process.stdout.write(`  Entities: ${formatCount(store.entityCount)}\n`);
   process.stdout.write(`  Parsed:   ${summary.parseTime}\n`);
-  process.stdout.write(`  Georef:   ${georeferencingSummary(georef)}\n`);
+  process.stdout.write(`  Georef:   ${georef ? georeferencingSummary(georef) : 'none'}\n`);
 
   if (storeys.length > 0) {
     process.stdout.write(`\n  Storeys:\n`);

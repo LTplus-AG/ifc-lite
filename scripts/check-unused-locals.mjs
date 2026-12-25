@@ -22,30 +22,88 @@
  * same change, or the slack it just earned silently absorbs the next 50.
  */
 
-import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { measurePackages } from './lib/unused-locals-pool.mjs';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const baselinePath = join(repoRoot, 'scripts', 'unused-locals-baseline.json');
 const update = process.argv.includes('--update');
+const listPackages = process.argv.includes('--list-packages');
 
-/** Workspace packages with a tsconfig, discovered rather than hardcoded. */
-function packageDirs() {
-  const out = execFileSync('pnpm', ['-r', 'exec', 'node', '-e', 'console.log(process.cwd())'], {
-    cwd: repoRoot, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
-  });
-  return [...new Set(out.split('\n').map((l) => l.trim()).filter(Boolean))]
-    .filter((dir) => dir.startsWith(repoRoot) && dir !== repoRoot)
-    .filter((dir) => existsSync(join(dir, 'tsconfig.json')))
-    .map((dir) => relative(repoRoot, dir))
+function isDirectoryEntry(parentDir, entry) {
+  if (entry.isDirectory()) return true;
+  if (!entry.isSymbolicLink()) return false;
+  try {
+    return statSync(join(parentDir, entry.name)).isDirectory();
+  } catch (err) {
+    if (err?.code === 'ENOENT') return false;
+    throw err;
+  }
+}
+
+function expandWorkspaceGlob(root, pattern) {
+  const clean = pattern.replace(/\/+$/, '');
+  if (clean.endsWith('/*') && !clean.slice(0, -2).includes('*')) {
+    const parent = clean.slice(0, -2);
+    const parentDir = join(root, parent);
+    if (!existsSync(parentDir)) return [];
+    const matched = [];
+    for (const entry of readdirSync(parentDir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.') || !isDirectoryEntry(parentDir, entry)) continue;
+      const pkgDir = join(parentDir, entry.name);
+      if (existsSync(join(pkgDir, 'package.json'))) {
+        matched.push(relative(root, pkgDir).split('\\').join('/'));
+      }
+    }
+    return matched;
+  }
+  if (!clean.includes('*')) {
+    const pkgDir = resolve(root, clean);
+    if (pkgDir !== resolve(root) && existsSync(join(pkgDir, 'package.json'))) {
+      return [relative(root, pkgDir).split('\\').join('/')];
+    }
+    return [];
+  }
+  throw new Error(`check-unused-locals: unsupported pnpm-workspace.yaml glob ${JSON.stringify(pattern)}`);
+}
+
+/** Workspace packages with a tsconfig, read directly from pnpm-workspace.yaml. */
+function packageDirs(root = repoRoot) {
+  const workspacePath = join(root, 'pnpm-workspace.yaml');
+  const workspace = parseYaml(readFileSync(workspacePath, 'utf8'));
+  const patterns = workspace?.packages;
+  if (!Array.isArray(patterns) || patterns.length === 0) {
+    throw new Error(`check-unused-locals: ${workspacePath} defines no packages globs`);
+  }
+  const found = new Set();
+  for (const raw of patterns) {
+    if (typeof raw !== 'string' || !raw.trim()) {
+      throw new Error(`check-unused-locals: invalid pnpm-workspace.yaml entry ${JSON.stringify(raw)}`);
+    }
+    if (raw.startsWith('!')) {
+      for (const excluded of expandWorkspaceGlob(root, raw.slice(1))) found.delete(excluded);
+    } else {
+      for (const rel of expandWorkspaceGlob(root, raw)) found.add(rel);
+    }
+  }
+  const dirs = [...found]
+    .filter((rel) => existsSync(join(root, rel, 'tsconfig.json')))
     .sort();
+  if (dirs.length === 0) {
+    throw new Error(`check-unused-locals: found no workspace packages with tsconfig.json under ${root}`);
+  }
+  return dirs;
 }
 
 
 const dirs = packageDirs();
+if (listPackages) {
+  console.log(JSON.stringify(dirs));
+  process.exit(0);
+}
 const counts = {};
 const unmeasurable = [];
 for (const { dir, count, unmeasurable: broken } of await measurePackages(repoRoot, dirs)) {
@@ -113,7 +171,7 @@ if (regressions.length > 0) {
   for (const { dir, n, allowed } of regressions) {
     console.error(`   ${dir}: ${n} (baseline ${allowed}, +${n - allowed})`);
   }
-  console.error('\nRun `pnpm exec tsc --noEmit --noUnusedLocals` in that package to see them.');
+  console.error('\nRun `node scripts/tsc7.mjs --noEmit --noUnusedLocals -p <package>/tsconfig.json` to see them.');
   console.error('These are almost always imports left behind by a move or a rename.');
   console.error('If the increase is genuinely intentional, run:');
   console.error('   node scripts/check-unused-locals.mjs --update   (and commit the baseline)');

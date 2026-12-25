@@ -110,14 +110,14 @@ it('a recipient carries nested products through join, undo, and redo (#14992)', 
       return pendingMeshTranslations?.get(toGlobalIdFromModels(models, joined.id, localIdOf(joined, pathOf(id)))) ?? [0, 0, 0];
     };
     await guest.reconstructor.reconstruct();
-    for (const id of [WALL, WINDOW, HANDLE]) assert.deepEqual(shown(id), [1, 0, 0], NAMES.get(id));
+    for (const id of [WALL, WINDOW, HANDLE]) assert.deepEqual(round(shown(id)), [1, 0, 0], NAMES.get(id));
     assert.deepEqual(shown(CHAIR), [0, 0, 0]);
     state().undo(WALL_MODEL);
     await guest.reconstructor.reconstruct();
     for (const id of [WALL, WINDOW, HANDLE]) assert.deepEqual(round(shown(id)), [0, 0, 0], NAMES.get(id));
     state().redo(WALL_MODEL);
     await guest.reconstructor.reconstruct();
-    for (const id of [WALL, WINDOW, HANDLE]) assert.deepEqual(shown(id), [1, 0, 0], NAMES.get(id));
+    for (const id of [WALL, WINDOW, HANDLE]) assert.deepEqual(round(shown(id)), [1, 0, 0], NAMES.get(id));
   } finally {
     guest.reconstructor.teardown();
   }

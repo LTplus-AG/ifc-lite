@@ -24,9 +24,31 @@ test('finds a reference in a fenced block, closed or not', () => {
   assert.deepEqual(refs('```\n#12').map((r) => r.ref), ['#12']);
 });
 
+test('finds a reference in an indented block, also after a blank line in it', () => {
+  assert.deepEqual(refs('Before:\n\n    #12=IFCWALL();\n\n    #13=IFCDOOR();\n\nSee #14614.'),
+    [{ line: 7, ref: '#12' }, { line: 9, ref: '#13' }]);
+  assert.deepEqual(refs('\t#12=IFCWALL();').map((r) => r.ref), ['#12']);
+  assert.deepEqual(refs('- An item\n\n      #12=IFCWALL();').map((r) => r.ref), ['#12']);
+  assert.deepEqual(refs('1. An item\n\n   ```\n   #12\n   ```\n   (#13)').map((r) => r.ref), ['#12']);
+});
+
+test('allows an indented line that continues a paragraph or a list item', () => {
+  assert.deepEqual(refs('A long line\n    that goes on (#12).'), []);
+  assert.deepEqual(refs('- An item\n\n    Its second paragraph (#12).\n    - Nested (#13)\n\n      More (#14).'), []);
+  assert.deepEqual(refs('10. An item\n\n    Its second paragraph (#12).'), []);
+});
+
+test('an escaped backtick opens no code span', () => {
+  assert.deepEqual(refs('Literal \\` punctuation; fixes #12; another \\` mark.'), []);
+  assert.deepEqual(refs('A \\\\`#12` span after an escaped backslash').map((r) => r.ref), ['#12']);
+  assert.deepEqual(refs('A \\``#12` span after an escaped backtick').map((r) => r.ref), ['#12']);
+  assert.deepEqual(refs('`a\\` (#12) `b`'), []);
+});
+
 test('allows an issue reference outside code, also next to code', () => {
   assert.deepEqual(refs('Fixed (#14614). `IfcSpace` keeps its storey (#7), see `x`.'), []);
   assert.deepEqual(refs('A lone ` backtick (#12).\n\nAnother ` paragraph.'), []);
+  assert.deepEqual(refs('- A lone ` backtick (#12)\n- Another ` item'), []);
 });
 
 test('allows what the changelog does not link', () => {

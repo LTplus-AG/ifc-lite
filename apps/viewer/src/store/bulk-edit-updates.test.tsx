@@ -315,8 +315,15 @@ describe('bulk edit store notification regression (no wall clock)', () => {
       retrievedAt: '2026-10-01T00:00:00Z',
     }));
 
+    // Every plan is checked again first. That must not read the whole model once per plan.
+    const firstId = entities[0].expressId;
+    const readGlobalId = dataStore.entities.getGlobalId.bind(dataStore.entities);
+    let reads = 0;
+    dataStore.entities.getGlobalId = (id: number) => { if (id === firstId) reads++; return readGlobalId(id); };
+
     const { notifications, mutationEvents } = countNotifications(() => applyProjections(plans, revisions));
 
+    assert.ok(reads < plans.length, `expected the model to be read once for all ${plans.length} projections, an element was read ${reads} times`);
     assert.equal(notifications, 2, `expected one update for the edits and one for their undo step, for 170 projection writes, got ${notifications}`);
     assert.equal(mutationEvents, 1);
     const snap = snapshotState();

@@ -1035,7 +1035,9 @@ Lessons:
 - Enter the held edits in `finally`: what is written has to be undoable, also after an error.
 - In a shared room every edit still updates the store by itself, because it is sent as it is made.
 
-Open: `commitModelChanges` checks all rows again before it writes, and `applyProjections` looks up all elements once per projection. Those checks are now most of the time of both.
+- After the store updates were gone, a profile of the projections showed what was left: every projection read all elements of the model again, in the preview and once more before applying. Nothing is written while a batch is checked, so it reads them once. That was the larger part of the win.
+
+Open: `commitModelChanges` checks all rows again before it writes. That check is now most of its time.
 
 ## One store notification for a primary load's reset (#10196, closed)
 

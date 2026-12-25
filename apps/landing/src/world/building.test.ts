@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { BufferGeometry, Camera, type Material, Mesh, MeshBasicMaterial, type Object3D, Scene, WebGLRenderTarget } from 'three';
-import { AFTER, allBuilt, build, carryOn, isBuilding, isBusy, isIdle, Leaving, LONGEST, PATIENCE, SPARED, suit } from './building.js';
+import { allBuilt, build, carryOn, isBuilding, isBusy, isIdle, Leaving, LONGEST, PATIENCE, SPARED, suit } from './building.js';
 
 interface Level { index: number; abort: AbortController }
 
@@ -273,7 +273,7 @@ test('while new shaders are built and for a second after, the pace of the pictur
   await pass(300);
   assert.equal(isBusy(renderer, now), true);
   renderer.handed[0].done();
-  await pass(AFTER - 100);
+  await pass(900);
   assert.equal(isBusy(renderer, now), true);
   await pass(200);
   assert.equal(isBusy(renderer, now), false);
@@ -305,7 +305,7 @@ test('building that goes on without a break is no excuse for a slow pace after f
   };
   const first = await build20();
   assert.ok(first > SPARED - 600 && first < SPARED, `spared for ${first} milliseconds`);
-  await pass(AFTER + 100);
+  await pass(1100);
   assert.equal(await build20(), first);
 });
 

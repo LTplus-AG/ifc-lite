@@ -172,6 +172,20 @@ test('without the pass that joins two levels the way goes on with one at a time'
   engine.dispose();
 });
 
+test('a glow whose shader never gets ready stays away for good, and the picture is there without it', async () => {
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer, (name) => name.includes('uniform bool first'));
+  const engine = new Engine(canvas, renderer, { start: 1, quality: 'high' });
+  await pass(frame, 66_000);
+  card.drawn.clear();
+  engine.setPosition(2);
+  await pass(frame, 6000);
+  assert.ok(card.drawn.has(STOPS[2].id));
+  assert.ok(!drew(card.drawn, 'uniform bool first'));
+  assert.deepEqual(card.early, []);
+  engine.dispose();
+});
+
 test('when what every picture needs never gets ready, the page is told after a minute', async () => {
   const { canvas, renderer, frame } = testPage();
   const card = slow(renderer, (name) => name.includes('plateFeather'));

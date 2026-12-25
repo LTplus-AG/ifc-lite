@@ -64,3 +64,23 @@ for (const [part, isPart] of Object.entries(PARTS)) test(`a level that is left w
   assert.equal(begun, 1, 'more was built for a level nobody sees');
   engine.dispose();
 });
+
+test('a visitor who comes back finds the lines of a level that were left undone', async () => {
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer);
+  const engine = new Engine(canvas, renderer, { start: HERE, quality: 'high', reducedMotion: true });
+  await pass(frame, 12_000);
+  engine.setMode('drawing');
+  await pass(frame, 3000);
+  driver.takes = SLOW;
+  engine.setMode('mesh');
+  await pass(frame, 100);
+  // Two stops on, so nobody asks for this level, but near enough for it to be kept.
+  engine.setPosition(HERE + 2);
+  await pass(frame, 40_000);
+  engine.setPosition(HERE);
+  await pass(frame, 12_000);
+  assert.deepEqual([engine.state.stop, engine.state.shown, card.early], [HERE, 'mesh', []]);
+  assert.ok(card.drawn.has(id));
+  engine.dispose();
+});

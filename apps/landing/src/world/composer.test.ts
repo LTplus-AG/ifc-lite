@@ -13,17 +13,17 @@ const layerWith = (fade: Level['fade']): LevelScene =>
   new LevelScene({ root: new Group(), look: { exposure: 1, background: new Color(0), ink: 'light' }, fade, update() {}, dispose() {} });
 
 const still = new Texture();
+const viewAt = (p: number): View => ({
+  p, aspect: 1.6, orbit: { azimuth: 0, elevation: 0 }, nudge: { x: 0, y: 0 }, pointer: { x: 0, y: 0 }, time: 0, dt: 0, lap: 0,
+  refine: 0, modeFrom: 'render', modeTo: 'render', wipe: 1,
+});
 
 /** How strongly the stills of both stops lie over the picture at p, when only these levels have loaded. */
 function stills(p: number, loaded: Record<number, LevelScene>): Record<number, number> {
   const seen: Record<number, number> = {};
   const streamer = { layer: (k: number) => loaded[k] ?? null };
   const plates = { get: () => still, view: (k: number, _pose: unknown, _aspect: number, alpha: number) => { seen[k] = alpha; return null; } };
-  const view: View = {
-    p, aspect: 1.6, orbit: { azimuth: 0, elevation: 0 }, nudge: { x: 0, y: 0 }, pointer: { x: 0, y: 0 }, time: 0, dt: 0, lap: 0,
-    refine: 0, modeFrom: 'render', modeTo: 'render', wipe: 1,
-  };
-  new Composer(streamer, plates).compose(view);
+  new Composer(streamer, plates).compose(viewAt(p));
   return seen;
 }
 
@@ -43,6 +43,17 @@ test('it stays until a level that spreads out by itself has done so', () => {
 
 test('a level that has loaded needs no still on the way', () => {
   assert.deepEqual(stills(5.5, { 5: layerWith({}), 6: layerWith({}) }), {});
+});
+
+test('until two levels can be joined, the nearer one is in the picture', () => {
+  const [five, six] = [layerWith({}), layerWith({})];
+  const streamer = { layer: (k: number) => ({ 5: five, 6: six })[k] ?? null };
+  for (const [p, near] of [[5.45, five], [5.55, six]] as const) {
+    const composer = new Composer(streamer, { get: () => null, view: () => null }, { shows: () => true, fails: () => false, canJoin: false });
+    const { parent, child } = composer.compose(viewAt(p));
+    assert.deepEqual([parent === near, child], [true, null], `p = ${p}`);
+    assert.ok(composer.shown.length === 1 && composer.shown[0] === near);
+  }
 });
 
 /** Whether p counts as a picture when only these stills and levels are there. */

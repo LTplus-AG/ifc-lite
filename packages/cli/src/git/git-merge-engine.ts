@@ -313,9 +313,22 @@ export async function runGitMerge(input: GitMergeInput): Promise<GitMergeResult>
       conflicting: escalatedPlan.conflicts.length + extraPlan.conflicts.length,
     },
   };
-  if (input.resolve === 'ours' && blockedAutoPaths.size > 0) {
+  if (input.resolve === 'ours') {
     for (const key of [...blockedAutoPaths].sort()) {
       warnings.push(`omitted theirs addition ${key} under --resolve ours because its parent/host was deleted in ours.`);
+    }
+    for (const [key, theirsMeta] of theirsCtx.metaByKey) {
+      if (oursCtx.metaByKey.has(key) || blockedAutoPaths.has(key) || theirsMeta.duplicateMemberSets.size === 0) continue;
+      warnings.push(
+        `omitted duplicate-member set(s) [${[...theirsMeta.duplicateMemberSets].sort().join(', ')}] on added ${key} under --resolve ours.`,
+      );
+    }
+  }
+  for (const alignment of contentAlignments) {
+    if (alignment.side === 'theirs') {
+      warnings.push(
+        `theirs re-GUIDed ${alignment.baseGlobalId} -> ${alignment.sideGlobalId} (${alignment.reason}); kept ours GlobalId.`,
+      );
     }
   }
   if (input.resolve === 'theirs') {

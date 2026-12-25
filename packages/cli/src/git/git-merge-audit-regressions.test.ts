@@ -756,4 +756,111 @@ describe('git-merge cross-family audit regressions (A1–A4, B1–B9, C, D)', ()
     expect(resX1.exitCode).toBe(0);
     expect(resX1.warnings.some((w) => w.includes(guid('WALA')) && w.includes('IFCRELCONTAINEDINSPATIALSTRUCTURE'))).toBe(true);
   });
+
+  it('I1/I2 & GlobalId warning: merges per-record unindexed rels cleanly, resolves R3/g4/g5/c2/c3/A3 without verifier failure, and warns when theirs re-GUIDs', async () => {
+    const WA = `#70= IFCWALL('${guid('WALA')}',$,'A',$,$,#50,$,$,$);`;
+    const WB = `#75= IFCWALL('${guid('WALB')}',$,'B',$,$,#50,$,$,$);`;
+    const WC = `#76= IFCWALL('${guid('WALC')}',$,'C',$,$,#50,$,$,$);`;
+    const WD = `#77= IFCWALL('${guid('WALD')}',$,'D',$,$,#50,$,$,$);`;
+    const base = model([...INFRA_ONE_STOREY, WA, WB, WC, WD, `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70,#75,#76,#77),#41);`]);
+
+    // R3: ours adds doc on A+B, theirs deletes A -> --resolve theirs keeps doc on B with exit 0
+    const oursR3 = model([
+      ...INFRA_ONE_STOREY, WA, WB, WC, WD,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70,#75,#76,#77),#41);`,
+      "#90= IFCDOCUMENTINFORMATION('D','S',$,$,$,$,$,$,$,$,$,$,$,$,$,$,$);",
+      `#91= IFCRELASSOCIATESDOCUMENT('${guid('DOC0')}',$,$,$,(#70,#75),#90);`,
+    ]);
+    const theirsDelA = model([
+      ...INFRA_ONE_STOREY, WB, WC, WD,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#75,#76,#77),#41);`,
+    ]);
+    const resR3Theirs = await mergeThree(base, oursR3, theirsDelA, { resolve: 'theirs' });
+    expect(resR3Theirs.exitCode).toBe(0);
+    expect(resR3Theirs.verificationFailed).toBeFalsy();
+    expect(resR3Theirs.mergedStep).not.toContain(guid('WALA'));
+    expect(resR3Theirs.mergedStep).toContain(guid('DOC0'));
+
+    // w1 & w2: per-record IFCRELASSOCIATESDOCUMENT merges independent additions cleanly and preserves DT on B when DO on A conflicts
+    const theirsW1 = model([
+      ...INFRA_ONE_STOREY, WB, WC, WD,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#75,#76,#77),#41);`,
+      "#92= IFCDOCUMENTINFORMATION('DT','T',$,$,$,$,$,$,$,$,$,$,$,$,$,$,$);",
+      `#93= IFCRELASSOCIATESDOCUMENT('${guid('DOCT')}',$,$,$,(#75),#92);`,
+    ]);
+    const oursW1 = model([
+      ...INFRA_ONE_STOREY, WA, WB, WC, WD,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70,#75,#76,#77),#41);`,
+      "#90= IFCDOCUMENTINFORMATION('DO','O',$,$,$,$,$,$,$,$,$,$,$,$,$,$,$);",
+      `#91= IFCRELASSOCIATESDOCUMENT('${guid('DOCO')}',$,$,$,(#70),#90);`,
+    ]);
+    const resW1Ours = await mergeThree(base, oursW1, theirsW1, { resolve: 'ours' });
+    expect(resW1Ours.exitCode).toBe(0);
+    expect(resW1Ours.verificationFailed).toBeFalsy();
+    expect(resW1Ours.mergedStep).toContain(guid('DOCO'));
+    expect(resW1Ours.mergedStep).toContain(guid('DOCT'));
+    const resW1Theirs = await mergeThree(base, oursW1, theirsW1, { resolve: 'theirs' });
+    expect(resW1Theirs.exitCode).toBe(0);
+    expect(resW1Theirs.verificationFailed).toBeFalsy();
+    expect(resW1Theirs.mergedStep).not.toContain(guid('DOCO'));
+    expect(resW1Theirs.mergedStep).toContain(guid('DOCT'));
+
+    // g1 & g3: per-record IFCRELASSIGNSTOGROUP merges independent groups cleanly and carries over group2 when group1 conflicts
+    const baseGroups = model([
+      ...INFRA_ONE_STOREY, WA, WB, WC, WD,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70,#75,#76,#77),#41);`,
+      `#80= IFCGROUP('${guid('GR1')}',$,'g1',$,$);`,
+      `#81= IFCRELASSIGNSTOGROUP('${guid('RGR1')}',$,$,$,(#70),$,#80);`,
+      `#82= IFCGROUP('${guid('GR2')}',$,'g2',$,$);`,
+      `#83= IFCRELASSIGNSTOGROUP('${guid('RGR2')}',$,$,$,(#75),$,#82);`,
+    ]);
+    const oursG3 = baseGroups.replace('(#70),$,#80', '(#70,#77),$,#80');
+    const theirsG3 = baseGroups.replace('(#70),$,#80', '(#70,#76),$,#80').replace('(#75),$,#82', '(#75,#76),$,#82');
+    const resG3Ours = await mergeThree(baseGroups, oursG3, theirsG3, { resolve: 'ours' });
+    expect(resG3Ours.exitCode).toBe(0);
+    expect(resG3Ours.verificationFailed).toBeFalsy();
+    // Group 1 keeps ours (#70,#77); undisputed Group 2 carries over theirs (#75,#76)!
+    const parsedG3 = parseStep(resG3Ours.mergedStep);
+    const rgr2 = [...parsedG3.instances.values()].find((r) => r.body.includes(guid('RGR2')))!;
+    expect(slotRefList(parseStepRecordSlots(rgr2)[4])).toHaveLength(2);
+
+    // c1 & c3: independent connections merge cleanly; deleted wall A removes CA while keeping CC
+    const oursC3 = model([
+      ...INFRA_ONE_STOREY, WA, WB, WC, WD,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70,#75,#76,#77),#41);`,
+      `#90= IFCRELCONNECTSPATHELEMENTS('${guid('CONA')}',$,$,$,$,#70,#76,(),(),.ATEND.,.ATSTART.);`,
+      `#91= IFCRELCONNECTSPATHELEMENTS('${guid('CONC')}',$,$,$,$,#76,#77,(),(),.ATEND.,.ATSTART.);`,
+    ]);
+    const resC3Theirs = await mergeThree(base, oursC3, theirsDelA, { resolve: 'theirs' });
+    expect(resC3Theirs.exitCode).toBe(0);
+    expect(resC3Theirs.verificationFailed).toBeFalsy();
+    expect(resC3Theirs.mergedStep).not.toContain(guid('CONA'));
+    expect(resC3Theirs.mergedStep).toContain(guid('CONC'));
+
+    // A3 --resolve ours: brand-new wall carrying duplicate property names omits the set with an explicit warning and exit 0
+    const theirsA3 = model([
+      ...INFRA_ONE_STOREY, WA, WB, WC, WD,
+      `#85= IFCWALL('${guid('NEWW')}',$,'NW',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70,#75,#76,#77,#85),#41);`,
+      "#90= IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('1'),$);",
+      "#91= IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('2'),$);",
+      `#92= IFCPROPERTYSET('${guid('PDUP')}',$,'S',$,(#90,#91));`,
+      `#93= IFCRELDEFINESBYPROPERTIES('${guid('RDUP')}',$,$,$,(#85),#92);`,
+    ]);
+    const resA3Ours = await mergeThree(base, base.replace("'A'", "'A1'"), theirsA3, { resolve: 'ours' });
+    expect(resA3Ours.exitCode).toBe(0);
+    expect(resA3Ours.verificationFailed).toBeFalsy();
+    expect(resA3Ours.mergedStep).toContain(guid('NEWW'));
+    expect(resA3Ours.mergedStep).not.toContain(guid('PDUP'));
+    expect(resA3Ours.warnings.some((w) => w.includes('duplicate-member') && w.includes(guid('NEWW')))).toBe(true);
+
+    // GlobalId warning when theirs re-GUIDs an element aligned by content
+    const resReGuid = await mergeThree(
+      base,
+      base.replace("'B'", "'B2'"),
+      base.replace(guid('WALA'), guid('WALZ')),
+    );
+    expect(resReGuid.exitCode).toBe(0);
+    expect(resReGuid.warnings.some((w) => w.includes('re-GUIDed') && w.includes(guid('WALA')) && w.includes(guid('WALZ')))).toBe(true);
+  });
 });

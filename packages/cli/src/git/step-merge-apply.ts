@@ -10,8 +10,8 @@
  */
 
 import type { MergeOp, MergePlan } from '@ifc-lite/merge';
-import { deterministicGlobalId, getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
-import { parseStepRecordSlots, refsInStepText, slotRefId, type MutableStepRecord } from './step-graph.js';
+import { deterministicGlobalId } from '@ifc-lite/parser';
+import { cachedAttributeNames, parseStepRecordSlots, refsInStepText, slotRefId, type MutableStepRecord } from './step-graph.js';
 import {
   createTheirsSubgraphCopier,
   expandConflictOps,
@@ -184,7 +184,7 @@ export function applyStepMergePlan(
       const mergedRec = records.get(newId);
       if (mergedRec) {
         const slots = parseStepRecordSlots(mergedRec);
-        const pIdx = getAttributeNamesAcrossSchemas(theirsMeta.ifcType).indexOf('ObjectPlacement');
+        const pIdx = cachedAttributeNames(theirsMeta.ifcType).indexOf('ObjectPlacement');
         const newPlacementId = pIdx >= 0 && pIdx < slots.length ? slotRefId(slots[pIdx]) : null;
         if (newPlacementId !== null) theirsToMerged.set(theirsMeta.placementId, newPlacementId);
       }
@@ -290,6 +290,10 @@ function attachAddedEntityMetadata(
   if (!theirsMeta.isTypeObject) {
     const ohSet = ours.primaryOwnerHistoryId !== null ? `#${ours.primaryOwnerHistoryId}` : '$';
     for (const def of theirsMeta.setDefs) {
+      const hdrKey = `${def.setType === 'IFCELEMENTQUANTITY' ? 'qset' : 'pset'}:${def.setName}`;
+      // Skip sets with duplicate property/quantity names (`H1` / `I1` / `V6`): they are escalated as
+      // manual conflicts on this added wall, so keeping `ours` (<absent>) avoids partial-drop ambiguity.
+      if (theirsMeta.duplicateMemberSets.has(hdrKey)) continue;
       const copiedSetId = copyFromTheirs(def.defId, true);
       const relId = allocateId();
       const relGuid = deterministicGlobalId(`git-merge:add-set:${key}:${def.setName}:${relId}`);

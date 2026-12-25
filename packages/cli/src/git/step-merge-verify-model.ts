@@ -13,13 +13,12 @@
  */
 
 import type { ParsedStep, StepRecord } from '@ifc-lite/export';
-import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import {
+  cachedAttributeNames,
   decodeSlotString,
   normalizeStepToken,
   parseStepRecordSlots,
   refsInStepText,
-  rewriteStepRefs,
   slotRefId,
   slotRefList,
 } from './step-graph.js';
@@ -27,6 +26,7 @@ import {
   buildVerifyHashContext,
   hashSlotInline,
   independentRecordHash,
+  recordRelEndpointsKey,
   VERIFY_GEOREF_TYPES,
   verifyContextKey,
   type VerifyHashContext,
@@ -54,8 +54,16 @@ export interface VerifySetView {
   readonly rawHashes: string[];
 }
 
+export interface VerifyUnindexedRelRecord {
+  readonly relType: string;
+  readonly componentKey: string;
+  readonly sig: string;
+  readonly record: StepRecord;
+}
+
 export interface IndependentModelView {
   readonly parsed: ParsedStep;
+  readonly hashCtx: VerifyHashContext;
   readonly keyById: Map<number, string>;
   readonly entities: Map<string, VerifyEntityView>;
   /** `entityKey -> setKey ("pset:Name" | "qset:Name") -> VerifySetView` */
@@ -67,21 +75,27 @@ export interface IndependentModelView {
   /** All spatial containers per entity (detects wall in two storeys, `H3 #7a`). */
   readonly containedInAll: Map<string, string[]>;
   readonly aggregatedBy: Map<string, string>;
+  /** All aggregating parents per entity (detects element in two assemblies, `V2`). */
+  readonly aggregatedByAll: Map<string, string[]>;
   readonly nestedIn: Map<string, string>;
+  /** All nesting parents per entity (detects element nested in two parents, `V2`). */
+  readonly nestedInAll: Map<string, string[]>;
   /** Ordered `LIST` of nested child keys per parent (`IFCRELNESTS`). */
   readonly nestedOrder: Map<string, string[]>;
   readonly voidsHost: Map<string, string>;
   readonly projectsHost: Map<string, string>;
   readonly fillsOpening: Map<string, string>;
   readonly typeOf: Map<string, string>;
+  /** All type assignments per entity (detects element with two types, `V1`). */
+  readonly typeOfAll: Map<string, string[]>;
   readonly materials: Map<string, string[]>;
   readonly classifications: Map<string, string[]>;
   /** Indexed `IFCREL*` by GlobalId -> `{ relType, attrs, endpointKey }` for Name/Description tracking even across member changes. */
   readonly indexedRelAttrsByGuid: Map<string, { readonly relType: string; readonly attrs: string; readonly endpointKey: string }>;
   /** Indexed `IFCREL*` `(relType, canonicalEndpoints)` -> `Name|Description` signatures (for recreated rels with new GlobalIds). */
   readonly indexedRelAttrs: Map<string, string[]>;
-  /** Unindexed `IFCREL*` (plus classifications targeting non-entities like psets) by type. */
-  readonly unindexedRels: Map<string, string[]>;
+  /** Per-record unindexed `IFCREL*` (plus classifications targeting non-entities) keyed by unique GlobalId or signature (`I1`, `I2`, `V4`). */
+  readonly unindexedRelRecords: Map<string, VerifyUnindexedRelRecord[]>;
   /** Sorted hashes of model-level georeferencing records (`H3 #4d`). */
   readonly georef: string[];
   /** Representation contexts by canonical context key -> sorted hashes (`H4 #3`). */
@@ -122,7 +136,7 @@ const INDEXED_REL_TYPES = new Set([
 function isRootedComparableRecord(rec: StepRecord): boolean {
   if (rec.type.startsWith('IFCREL') || SKIP_ENTITY_TYPES.has(rec.type)) return false;
   if (rec.type.endsWith('PROPERTIES') && !rec.type.startsWith('IFCPROJECT')) return false;
-  const names = getAttributeNamesAcrossSchemas(rec.type);
+  const names = cachedAttributeNames(rec.type);
   if (names[0] !== 'GlobalId') return false;
   const slots = parseStepRecordSlots(rec);
   const g = decodeSlotString(slots[0] ?? '');
@@ -139,20 +153,6 @@ function parseDefTargets(slot: string): number[] {
   return slotRefList(trimmed) ?? [];
 }
 
-function recordRelEndpointsKey(rec: StepRecord, slots: readonly string[], hashCtx: VerifyHashContext): string {
-  const parts = slots.slice(4).map((slot) => {
-    const refs = refsInStepText(slot);
-    if (refs.length === 0) return normalizeStepToken(slot);
-    const listIds = slotRefList(slot);
-    if (listIds !== null) {
-      const hashes = listIds.map((id) => independentRecordHash(id, hashCtx)).sort();
-      return `SET(${hashes.join(',')})`;
-    }
-    return rewriteStepRefs(normalizeStepToken(slot), (id) => independentRecordHash(id, hashCtx));
-  });
-  return `${rec.type}(${parts.join('|')})`;
-}
-
 /** Extract a complete, independent view directly from `parsed`. */
 export function extractIndependentView(
   parsed: ParsedStep,
@@ -165,17 +165,27 @@ export function extractIndependentView(
   const containedIn = new Map<string, string>();
   const containedInAll = new Map<string, string[]>();
   const aggregatedBy = new Map<string, string>();
+  const aggregatedByAll = new Map<string, string[]>();
   const nestedIn = new Map<string, string>();
+  const nestedInAll = new Map<string, string[]>();
   const nestedOrder = new Map<string, string[]>();
   const voidsHost = new Map<string, string>();
   const projectsHost = new Map<string, string>();
   const fillsOpening = new Map<string, string>();
   const typeOf = new Map<string, string>();
+  const typeOfAll = new Map<string, string[]>();
   const materials = new Map<string, string[]>();
   const classifications = new Map<string, string[]>();
   const indexedRelAttrsByGuid = new Map<string, { readonly relType: string; readonly attrs: string; readonly endpointKey: string }>();
   const indexedRelAttrs = new Map<string, string[]>();
-  const unindexedRels = new Map<string, string[]>();
+  const rawUnindexedRels: Array<{ readonly rec: StepRecord; readonly slots: readonly string[]; readonly guid: string | null }> = [];
+  const unindexedGuidCounts = new Map<string, number>();
+  const pushUnindexed = (rec: StepRecord, slots: readonly string[]): void => {
+    const g = decodeSlotString(slots[0] ?? '');
+    const guid = g && g.length > 0 ? g : null;
+    if (guid) unindexedGuidCounts.set(`${rec.type}\0${guid}`, (unindexedGuidCounts.get(`${rec.type}\0${guid}`) ?? 0) + 1);
+    rawUnindexedRels.push({ rec, slots, guid });
+  };
   const georef: string[] = [];
   const contexts = new Map<string, string[]>();
   const looseRecords = new Map<string, string[]>();
@@ -245,7 +255,7 @@ export function extractIndependentView(
   for (const [key, ent] of entities) {
     const rec = parsed.instances.get(ent.id)!;
     const rawSlots = parseStepRecordSlots(rec);
-    const names = getAttributeNamesAcrossSchemas(rec.type);
+    const names = cachedAttributeNames(rec.type);
     for (let i = 2; i < rawSlots.length; i++) {
       const name = names[i] ?? `Slot${i}`;
       ent.slotNames.set(i, name);
@@ -287,7 +297,12 @@ export function extractIndependentView(
       }
     } else if (rec.type === 'IFCRELDEFINESBYTYPE') {
       const tKey = keyById.get(slotRefId(slots[5]) ?? -1);
-      if (tKey) for (const oId of slotRefList(slots[4]) ?? []) { const k = keyById.get(oId); if (k) typeOf.set(k, tKey); }
+      if (tKey) {
+        for (const oId of slotRefList(slots[4]) ?? []) {
+          const k = keyById.get(oId);
+          if (k) { typeOf.set(k, tKey); pushMap(typeOfAll, k, tKey); }
+        }
+      }
     } else if (rec.type === 'IFCRELASSOCIATESMATERIAL') {
       const mId = slotRefId(slots[5]);
       if (mId !== null) {
@@ -305,32 +320,19 @@ export function extractIndependentView(
           if (k) pushMap(classifications, k, ch);
           else hasNonEntity = true;
         }
-        if (hasNonEntity) {
-          pushMap(unindexedRels, rec.type, `${recordRelEndpointsKey(rec, slots, hashCtx)}|${normalizeStepToken(slots[2] ?? '$')}|${normalizeStepToken(slots[3] ?? '$')}`);
-        }
+        if (hasNonEntity) pushUnindexed(rec, slots);
       }
     } else if (rec.type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE') {
       const pKey = keyById.get(slotRefId(slots[5]) ?? -1);
-      if (pKey) {
-        for (const cId of slotRefList(slots[4]) ?? []) {
-          const ck = keyById.get(cId);
-          if (ck) {
-            containedIn.set(ck, pKey);
-            pushMap(containedInAll, ck, pKey);
-          }
-        }
-      }
+      if (pKey) for (const cId of slotRefList(slots[4]) ?? []) { const ck = keyById.get(cId); if (ck) { containedIn.set(ck, pKey); pushMap(containedInAll, ck, pKey); } }
     } else if (rec.type === 'IFCRELAGGREGATES') {
       const pKey = keyById.get(slotRefId(slots[4]) ?? -1);
-      if (pKey) for (const cId of slotRefList(slots[5]) ?? []) { const ck = keyById.get(cId); if (ck) aggregatedBy.set(ck, pKey); }
+      if (pKey) for (const cId of slotRefList(slots[5]) ?? []) { const ck = keyById.get(cId); if (ck) { aggregatedBy.set(ck, pKey); pushMap(aggregatedByAll, ck, pKey); } }
     } else if (rec.type === 'IFCRELNESTS') {
       const pKey = keyById.get(slotRefId(slots[4]) ?? -1);
       if (pKey) {
         const order = nestedOrder.get(pKey) ?? [];
-        for (const cId of slotRefList(slots[5]) ?? []) {
-          const ck = keyById.get(cId);
-          if (ck) { nestedIn.set(ck, pKey); order.push(ck); }
-        }
+        for (const cId of slotRefList(slots[5]) ?? []) { const ck = keyById.get(cId); if (ck) { nestedIn.set(ck, pKey); pushMap(nestedInAll, ck, pKey); order.push(ck); } }
         nestedOrder.set(pKey, order);
       }
     } else if (rec.type === 'IFCRELVOIDSELEMENT' || rec.type === 'IFCRELPROJECTSELEMENT') {
@@ -342,8 +344,21 @@ export function extractIndependentView(
       const fKey = keyById.get(slotRefId(slots[5]) ?? -1);
       if (oKey && fKey) fillsOpening.set(fKey, oKey);
     } else if (!isIndexed) {
-      pushMap(unindexedRels, rec.type, `${recordRelEndpointsKey(rec, slots, hashCtx)}|${normalizeStepToken(slots[2] ?? '$')}|${normalizeStepToken(slots[3] ?? '$')}`);
+      pushUnindexed(rec, slots);
     }
+  }
+
+  const unindexedRelRecords = new Map<string, VerifyUnindexedRelRecord[]>();
+
+  for (const { rec, slots, guid } of rawUnindexedRels) {
+    const sig = `${recordRelEndpointsKey(rec, slots, hashCtx)}|${normalizeStepToken(slots[2] ?? '$')}|${normalizeStepToken(slots[3] ?? '$')}`;
+    const uniqueGuid = guid !== null && unindexedGuidCounts.get(`${rec.type}\0${guid}`) === 1;
+    const key = uniqueGuid ? `guid:${rec.type}:${guid}` : `sig:${rec.type}:${sig}`;
+    const componentKey = uniqueGuid ? `rel:${rec.type}:${guid}` : `rel:${rec.type}`;
+    const list = unindexedRelRecords.get(key);
+    const entry: VerifyUnindexedRelRecord = { relType: rec.type, componentKey, sig, record: rec };
+    if (list) list.push(entry);
+    else unindexedRelRecords.set(key, [entry]);
   }
 
   for (const looseId of hashCtx.looseHeadIds) {
@@ -353,7 +368,7 @@ export function extractIndependentView(
   }
 
   georef.sort();
-  for (const m of [materials, classifications, indexedRelAttrs, unindexedRels, contexts, looseRecords, containedInAll]) {
+  for (const m of [materials, classifications, indexedRelAttrs, contexts, looseRecords, containedInAll, aggregatedByAll, nestedInAll, typeOfAll]) {
     for (const arr of m.values()) arr.sort();
   }
   for (const pMap of predefinedSets.values()) {
@@ -361,9 +376,9 @@ export function extractIndependentView(
   }
 
   return {
-    parsed, keyById, entities, sets, predefinedSets, containedIn, containedInAll,
-    aggregatedBy, nestedIn, nestedOrder, voidsHost, projectsHost, fillsOpening,
-    typeOf, materials, classifications, indexedRelAttrsByGuid, indexedRelAttrs, unindexedRels,
+    parsed, hashCtx, keyById, entities, sets, predefinedSets, containedIn, containedInAll,
+    aggregatedBy, aggregatedByAll, nestedIn, nestedInAll, nestedOrder, voidsHost, projectsHost, fillsOpening,
+    typeOf, typeOfAll, materials, classifications, indexedRelAttrsByGuid, indexedRelAttrs, unindexedRelRecords,
     georef, contexts, looseRecords, danglingRefs, duplicateGuids,
   };
 }

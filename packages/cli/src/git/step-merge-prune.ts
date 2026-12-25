@@ -13,7 +13,7 @@
  */
 
 import type { StepRecord } from '@ifc-lite/export';
-import { deterministicGlobalId, getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
+import { deterministicGlobalId } from '@ifc-lite/parser';
 import { attachmentTargets, INFRA_TYPES, referencedIds } from './step-attachments.js';
 import {
   formatRefList,
@@ -21,6 +21,7 @@ import {
   refsInStepText,
   renumberRecordsSequential,
   type MutableStepRecord,
+  cachedAttributeNames,
 } from './step-graph.js';
 import { projectContextList, setProjectContextList } from './step-merge-contexts.js';
 
@@ -182,7 +183,7 @@ function renameDuplicateGlobalIds(
   const seen = new Set<string>();
   const copies: MutableStepRecord[] = [];
   for (const record of surviving) {
-    if (getAttributeNamesAcrossSchemas(record.type)[0] !== 'GlobalId') continue;
+    if (cachedAttributeNames(record.type)[0] !== 'GlobalId') continue;
     if (originals.has(record.id) || elements.has(record.id)) seen.add(parseStepRecordSlots(record)[0]?.trim() ?? '');
     else copies.push(record);
   }

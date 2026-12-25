@@ -560,13 +560,13 @@ describe('git-merge: contexts, units and predefined property sets', () => {
 
     const defaultMerge = await merge(base, oursDeletedB, theirsAddedDocOnB);
     expect(defaultMerge.result.exitCode).toBe(1);
-    expect(defaultMerge.result.conflicts.map((c) => c.componentKey)).toContain('rel:IFCRELASSOCIATESDOCUMENT');
+    expect(defaultMerge.result.conflicts.map((c) => c.componentKey)).toContain(`rel:IFCRELASSOCIATESDOCUMENT:${guid('RDOC')}`);
     expect(idOf(defaultMerge.parsed, 'WALB')).toBeUndefined();
 
     // `--resolve theirs` must not resurrect Wall B as an uncontained orphan with exit 0.
     const resolveTheirs = await merge(base, oursDeletedB, theirsAddedDocOnB, { resolve: 'theirs' });
     expect(resolveTheirs.result.exitCode).toBe(1);
-    expect(resolveTheirs.result.conflicts.map((c) => c.componentKey)).toContain('rel:IFCRELASSOCIATESDOCUMENT');
+    expect(resolveTheirs.result.conflicts.map((c) => c.componentKey)).toContain(`rel:IFCRELASSOCIATESDOCUMENT:${guid('RDOC')}`);
     expect(idOf(resolveTheirs.parsed, 'WALB')).toBeUndefined();
 
     // `--resolve ours` cleanly keeps Wall B deleted.

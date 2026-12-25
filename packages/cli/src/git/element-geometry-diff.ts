@@ -11,9 +11,8 @@
 
 import type { DiffEntry, EntityAabb, EntityFingerprint } from '@ifc-lite/diff';
 import type { ParsedStep } from '@ifc-lite/export';
-import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import type { DiffRef } from '../commands/diff-engine.js';
-import { canonicalSubgraphHash, parseStepRecordSlots, slotRefId } from './step-graph.js';
+import { cachedAttributeNames, canonicalSubgraphHash, parseStepRecordSlots, slotRefId } from './step-graph.js';
 
 export interface GeometryDiffDetail {
   readonly status: 'added' | 'removed' | 'moved' | 'reshaped' | 'changed';
@@ -42,7 +41,7 @@ export function attachStepGeometryFallback(
   for (const fp of fingerprints) {
     const record = parsed.instances.get(fp.ref);
     if (!record) continue;
-    const attrNames = getAttributeNamesAcrossSchemas(fp.ifcType);
+    const attrNames = cachedAttributeNames(fp.ifcType);
     const slots = parseStepRecordSlots(record);
     const placementIdx = attrNames.indexOf('ObjectPlacement');
     const repIdx = attrNames.indexOf('Representation');

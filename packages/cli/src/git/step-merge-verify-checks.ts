@@ -122,19 +122,32 @@ export function checkStructuralIntegrity(
     }
   }
 
-  for (const [key, ent] of merged.entities) {
-    const mergedParents = new Set(merged.containedInAll.get(key) ?? []);
-    if (mergedParents.size > 1) {
-      const oursMax = new Set(ours.containedInAll.get(key) ?? []).size;
-      const theirsMax = new Set(theirs.containedInAll.get(key) ?? []).size;
-      if (oursMax <= 1 && theirsMax <= 1) {
-        violations.push({
-          code: 'invalid-relation',
-          entityKey: key,
-          detail: `${ent.type} ${key} is contained in ${mergedParents.size} spatial structures (${[...mergedParents].join(', ')})`,
-        });
-      }
+  const checkUniqueParent = (
+    key: string,
+    entType: string,
+    roleLabel: string,
+    mMap: ReadonlyMap<string, string[]>,
+    oMap: ReadonlyMap<string, string[]>,
+    tMap: ReadonlyMap<string, string[]>,
+  ): void => {
+    const mergedParents = new Set(mMap.get(key) ?? []);
+    if (mergedParents.size <= 1) return;
+    const oursMax = new Set(oMap.get(key) ?? []).size;
+    const theirsMax = new Set(tMap.get(key) ?? []).size;
+    if (oursMax <= 1 && theirsMax <= 1) {
+      violations.push({
+        code: 'invalid-relation',
+        entityKey: key,
+        detail: `${entType} ${key} has ${mergedParents.size} ${roleLabel} (${[...mergedParents].join(', ')})`,
+      });
     }
+  };
+
+  for (const [key, ent] of merged.entities) {
+    checkUniqueParent(key, ent.type, 'spatial containers', merged.containedInAll, ours.containedInAll, theirs.containedInAll);
+    checkUniqueParent(key, ent.type, 'type assignments', merged.typeOfAll, ours.typeOfAll, theirs.typeOfAll);
+    checkUniqueParent(key, ent.type, 'aggregating parents', merged.aggregatedByAll, ours.aggregatedByAll, theirs.aggregatedByAll);
+    checkUniqueParent(key, ent.type, 'nesting parents', merged.nestedInAll, ours.nestedInAll, theirs.nestedInAll);
     if (FEATURE_TYPES.has(ent.type)) {
       const hadHostInOurs = ours.voidsHost.has(key) || ours.projectsHost.has(key);
       const hasHostNow = merged.voidsHost.has(key) || merged.projectsHost.has(key);

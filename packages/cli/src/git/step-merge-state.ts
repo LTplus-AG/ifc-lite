@@ -14,7 +14,6 @@
  */
 
 import type { ComponentAttributes, ComponentKey, EntityState, StackState } from '@ifc-lite/merge';
-import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import { comparableEntities, type ComparableEntity } from '../commands/diff-scope.js';
 import { GitIfcInputError, type LoadedGitStepModel } from './errors.js';
 import { buildModelAttachments, type ModelAttachments } from './step-attachments.js';
@@ -27,6 +26,7 @@ import {
   slotRefId,
   slotRefList,
   stripSlotTrivia,
+  cachedAttributeNames,
 } from './step-graph.js';
 import { geometricContextKey } from './step-merge-contexts.js';
 import {
@@ -217,7 +217,7 @@ export function buildMergeModelContext(
     keyByExpressId.set(entity.expressId, canonicalKey);
     anchors.set(entity.expressId, `entity:${canonicalKey}`);
 
-    const attrNames = getAttributeNamesAcrossSchemas(entity.ifcType);
+    const attrNames = cachedAttributeNames(entity.ifcType);
     const slots = parseStepRecordSlots(record);
     const placementIdx = attrNames.indexOf('ObjectPlacement');
     const placementId = placementIdx >= 0 && placementIdx < slots.length ? slotRefId(slots[placementIdx]) : null;
@@ -236,7 +236,7 @@ export function buildMergeModelContext(
     const entityState = createEmptyEntityState(canonicalKey);
     state.set(canonicalKey, entityState);
 
-    const attrNames = getAttributeNamesAcrossSchemas(entity.ifcType);
+    const attrNames = cachedAttributeNames(entity.ifcType);
     const slots = parseStepRecordSlots(record);
     const placementIdx = attrNames.indexOf('ObjectPlacement');
     const repIdx = attrNames.indexOf('Representation');

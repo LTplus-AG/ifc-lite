@@ -20,7 +20,6 @@
  */
 
 import type { ParsedStep, StepRecord } from '@ifc-lite/export';
-import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import {
   canonicalSubgraphHash,
   normalizeStepToken,
@@ -29,6 +28,7 @@ import {
   slotRefId,
   slotRefList,
   type AttachmentIndex,
+  cachedAttributeNames,
 } from './step-graph.js';
 
 type RecordLike = Pick<StepRecord, 'type' | 'body'>;
@@ -101,7 +101,7 @@ export function attachmentTargets(record: RecordLike): AttachmentTargets | null 
   }
   const spec = SINGLE_TARGET[record.type];
   if (spec === undefined) return null;
-  const slotIndex = typeof spec === 'number' ? spec : getAttributeNamesAcrossSchemas(record.type).indexOf(spec);
+  const slotIndex = typeof spec === 'number' ? spec : cachedAttributeNames(record.type).indexOf(spec);
   if (slotIndex < 0) return null;
   const id = slotRefId(parseStepRecordSlots(record)[slotIndex] ?? '');
   return id === null ? null : { kind: 'single', slotIndex, ids: [id] };

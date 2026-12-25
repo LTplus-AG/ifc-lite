@@ -34,6 +34,7 @@ import {
   matchesConflictCoverage,
   type MergeVerificationViolation,
 } from './step-merge-verify-checks.js';
+import { scrubUnindexedRelSignature } from './step-merge-verify-hash.js';
 import { extractIndependentView } from './step-merge-verify-model.js';
 
 export type { MergeVerificationViolation };
@@ -97,9 +98,20 @@ export function verifyMergeResult(input: VerifyMergeInput): MergeVerificationVio
     t: string | undefined,
     m: string | undefined,
     hints: readonly string[],
-    opts: { readonly modelKeys?: readonly string[]; readonly matchClass?: boolean; readonly ignoreResolvedEntity?: boolean } = {},
+    opts: { readonly modelKeys?: readonly string[]; readonly matchClass?: boolean; readonly ignoreResolvedEntity?: boolean; readonly skipUnresolvedOursCheck?: boolean } = {},
   ): void => {
-    if (matchesConflictCoverage(unresolved, entityKey, hints, opts.modelKeys, opts.matchClass)) return;
+    if (matchesConflictCoverage(unresolved, entityKey, hints, opts.modelKeys, opts.matchClass)) {
+      // Fix V6: for a component-level unresolved conflict (when the entity itself is not in an
+      // entity-level delete/modify conflict), the merged output must still keep `ours`'s value.
+      if (input.resolve === undefined && !opts.skipUnresolvedOursCheck && !unresolved.entities.has(entityKey) && m !== o) {
+        violations.push({
+          code,
+          entityKey,
+          detail: `unresolved conflict on ${label} did not preserve ours value (expected ${o ?? '<absent>'}, got ${m ?? '<absent>'})`,
+        });
+      }
+      return;
+    }
     if (!opts.ignoreResolvedEntity && matchesConflictCoverage(resolved, entityKey, hints, opts.modelKeys, opts.matchClass)) {
       const expected = input.resolve === 'theirs' ? t : o;
       if (m !== expected) {
@@ -168,6 +180,8 @@ export function verifyMergeResult(input: VerifyMergeInput): MergeVerificationVio
             violations.push({ code: 'missing-attribute-change', entityKey: key, detail: `retype dropped ours edit to ${name}` });
           } else if (tN.get(name) !== bN.get(name) && mN.get(name) !== tN.get(name)) {
             violations.push({ code: 'missing-attribute-change', entityKey: key, detail: `retype dropped theirs edit to ${name}` });
+          } else if (oN.get(name) === bN.get(name) && tN.get(name) === bN.get(name) && mN.has(name) && mN.get(name) !== bN.get(name)) {
+            violations.push({ code: 'missing-attribute-change', entityKey: key, detail: `retype corrupted unchanged ${name} (expected ${bN.get(name) ?? '<absent>'}, got ${mN.get(name) ?? '<absent>'})` });
           }
         }
       }
@@ -251,15 +265,17 @@ export function verifyMergeResult(input: VerifyMergeInput): MergeVerificationVio
     checkLink('fillsOpening', base.fillsOpening.get(key), ours.fillsOpening.get(key), theirs.fillsOpening.get(key), merged.fillsOpening.get(key), 'inherit:fillsOpening');
     checkLink('typeOf', base.typeOf.get(key), ours.typeOf.get(key), theirs.typeOf.get(key), merged.typeOf.get(key), 'type-assignment');
     checkThreeWay('missing-relation-change', key, 'materials', jArr(base.materials.get(key)), jArr(ours.materials.get(key)), jArr(theirs.materials.get(key)), jArr(merged.materials.get(key)), ['material'], entOpts);
-    checkThreeWay('missing-relation-change', key, 'classifications', jArr(base.classifications.get(key)), jArr(ours.classifications.get(key)), jArr(theirs.classifications.get(key)), jArr(merged.classifications.get(key)), [], { ...entOpts, matchClass: true });
+    checkThreeWay('missing-relation-change', key, 'classifications', jArr(base.classifications.get(key)), jArr(ours.classifications.get(key)), jArr(theirs.classifications.get(key)), jArr(merged.classifications.get(key)), [], { ...entOpts, matchClass: true, skipUnresolvedOursCheck: true });
     if (base.nestedOrder.has(key) || ours.nestedOrder.has(key) || theirs.nestedOrder.has(key) || merged.nestedOrder.has(key)) {
       const [bN, oN, tN, mN] = [base.nestedOrder.get(key), ours.nestedOrder.get(key), theirs.nestedOrder.get(key), merged.nestedOrder.get(key)];
-      if (matchesConflictCoverage(resolved, key, ['nested-order']) && !matchesConflictCoverage(unresolved, key, ['nested-order'])) {
-        const chosen = input.resolve === 'theirs' ? (tN ?? []) : (oN ?? []);
+      const isUnresolvedOrder = matchesConflictCoverage(unresolved, key, ['nested-order']);
+      const isResolvedOrder = matchesConflictCoverage(resolved, key, ['nested-order']);
+      if ((isResolvedOrder && !isUnresolvedOrder) || (isUnresolvedOrder && input.resolve === undefined && !unresolved.entities.has(key))) {
+        const chosen = isResolvedOrder && input.resolve === 'theirs' ? (tN ?? []) : (oN ?? []);
         const actual = mN ?? [];
         const [actualSet, chosenSet] = [new Set(actual), new Set(chosen)];
         if (JSON.stringify(actual.filter((k) => chosenSet.has(k))) !== JSON.stringify(chosen.filter((k) => actualSet.has(k)))) {
-          violations.push({ code: 'missing-list-order', entityKey: key, detail: `--resolve ${input.resolve ?? 'ours'} relative order mismatch on IfcRelNests.RelatedObjects` });
+          violations.push({ code: 'missing-list-order', entityKey: key, detail: `${isUnresolvedOrder ? 'unresolved conflict' : `--resolve ${input.resolve ?? 'ours'}`} relative order mismatch on IfcRelNests.RelatedObjects` });
         }
       } else {
         checkThreeWay('missing-list-order', key, 'IfcRelNests.RelatedObjects order', jArr(bN), jArr(oN), jArr(tN), jArr(mN), ['nested-order'], entOpts);
@@ -267,9 +283,51 @@ export function verifyMergeResult(input: VerifyMergeInput): MergeVerificationVio
     }
   }
 
-  // 4. Unindexed `IFCREL*`, indexed rel `Name`/`Description`, georef, contexts, and loose records.
-  for (const relType of new Set([...base.unindexedRels.keys(), ...ours.unindexedRels.keys(), ...theirs.unindexedRels.keys(), ...merged.unindexedRels.keys()])) {
-    checkThreeWay('missing-relation-change', relType, relType, jArr(base.unindexedRels.get(relType)), jArr(ours.unindexedRels.get(relType)), jArr(theirs.unindexedRels.get(relType)), jArr(merged.unindexedRels.get(relType)), [], { modelKeys: [`rel:${relType}`] });
+  // 4. Per-record unindexed `IFCREL*` (`I1`, `I2`, `V4`), indexed rel `Name`/`Description`, georef, contexts, and loose records.
+  const survivingEntityKeys = new Set<string>(merged.entities.keys());
+  const allUnindexedKeys = new Set([
+    ...base.unindexedRelRecords.keys(),
+    ...ours.unindexedRelRecords.keys(),
+    ...theirs.unindexedRelRecords.keys(),
+    ...merged.unindexedRelRecords.keys(),
+  ]);
+  for (const relKey of allUnindexedKeys) {
+    const [bList, oList, tList, mList] = [
+      base.unindexedRelRecords.get(relKey),
+      ours.unindexedRelRecords.get(relKey),
+      theirs.unindexedRelRecords.get(relKey),
+      merged.unindexedRelRecords.get(relKey),
+    ];
+    const sample = (mList ?? tList ?? oList ?? bList)![0];
+    const [bS, oS, tS, mS] = [
+      jArr(bList?.map((r) => r.sig).sort()),
+      jArr(oList?.map((r) => r.sig).sort()),
+      jArr(tList?.map((r) => r.sig).sort()),
+      jArr(mList?.map((r) => r.sig).sort()),
+    ];
+    const modelKeys = [sample.componentKey];
+    if (
+      input.resolve === 'theirs' &&
+      tS === undefined &&
+      oList && oList.length > 0 &&
+      !matchesConflictCoverage(unresolved, sample.relType, [], modelKeys) &&
+      matchesConflictCoverage(resolved, sample.relType, [], modelKeys)
+    ) {
+      const scrubbed = oList
+        .map((r) => scrubUnindexedRelSignature(r.record, ours.hashCtx, survivingEntityKeys))
+        .filter((s): s is string => s !== undefined)
+        .sort();
+      const expected = jArr(scrubbed);
+      if (mS !== expected) {
+        violations.push({
+          code: 'missing-relation-change',
+          entityKey: sample.relType,
+          detail: `--resolve theirs mismatch on ${sample.componentKey} (expected ${expected ?? '<absent>'}, got ${mS ?? '<absent>'})`,
+        });
+      }
+      continue;
+    }
+    checkThreeWay('missing-relation-change', sample.relType, sample.componentKey, bS, oS, tS, mS, [], { modelKeys });
   }
   const checkedEndpointsByGuid = new Set<string>();
   for (const [relGuid, mEntry] of merged.indexedRelAttrsByGuid) {

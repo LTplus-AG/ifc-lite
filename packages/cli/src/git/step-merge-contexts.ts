@@ -13,7 +13,6 @@
 
 import { snapshotOf, type MergeConflict } from '@ifc-lite/merge';
 import type { ParsedStep, StepRecord } from '@ifc-lite/export';
-import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import { GitIfcInputError } from './errors.js';
 import {
   canonicalSubgraphHash,
@@ -25,6 +24,7 @@ import {
   rewriteStepRefs,
   slotRefList,
   type MutableStepRecord,
+  cachedAttributeNames,
 } from './step-graph.js';
 import type { MergeModelContext } from './step-merge-state.js';
 
@@ -135,7 +135,7 @@ export function planContexts(
 /** Slot index and listed ids of a project's `RepresentationContexts`, or `null` for any other record. */
 export function projectContextList(record: Pick<StepRecord, 'type' | 'body'>): { slot: number; ids: number[] } | null {
   if (record.type !== 'IFCPROJECT') return null;
-  const slot = getAttributeNamesAcrossSchemas('IfcProject').indexOf('RepresentationContexts');
+  const slot = cachedAttributeNames('IfcProject').indexOf('RepresentationContexts');
   const slots = parseStepRecordSlots(record);
   if (slot < 0 || slot >= slots.length) return null;
   return { slot, ids: slotRefList(slots[slot]) ?? [] };

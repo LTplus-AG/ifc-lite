@@ -19,7 +19,6 @@ import {
   extractQuantitiesOnDemand,
   extractTypeEntityOwnProperties,
   extractTypeEntityOwnQuantities,
-  getAttributeNamesAcrossSchemas,
   quantitySiScale,
   roundToScale,
   scaledPropertyValue,
@@ -35,7 +34,7 @@ import {
   describeGeometryDiff,
   type GeometryDiffDetail,
 } from './element-geometry-diff.js';
-import { normalizeStepToken, parseStepRecordSlots } from './step-graph.js';
+import { cachedAttributeNames, normalizeStepToken, parseStepRecordSlots } from './step-graph.js';
 
 const EXTRA_DIFF_ATTRS = ['OverallHeight', 'OverallWidth', 'LongName', 'Elevation'] as const;
 
@@ -50,7 +49,7 @@ export function hasExtraTrackedAttrChange(
   const bRec = baseParsed.instances.get(baseId);
   const hRec = headParsed.instances.get(headId);
   if (!bRec || !hRec) return false;
-  const names = getAttributeNamesAcrossSchemas(ifcType);
+  const names = cachedAttributeNames(ifcType);
   const bSlots = parseStepRecordSlots(bRec);
   const hSlots = parseStepRecordSlots(hRec);
   for (const attr of EXTRA_DIFF_ATTRS) {

@@ -15,8 +15,8 @@
 
 import { createHash } from 'node:crypto';
 import type { ParsedStep, StepRecord } from '@ifc-lite/export';
-import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import {
+  cachedAttributeNames,
   decodeSlotString,
   normalizeStepToken,
   parseStepRecordSlots,
@@ -129,7 +129,7 @@ function pushToMap<K, V>(map: Map<K, V[]>, key: K, value: V): void {
 function resolveSingleTargetId(rec: StepRecord): number | null {
   const spec = REVERSE_SINGLE_TARGET[rec.type];
   if (spec === undefined) return null;
-  const idx = typeof spec === 'number' ? spec : getAttributeNamesAcrossSchemas(rec.type).indexOf(spec);
+  const idx = typeof spec === 'number' ? spec : cachedAttributeNames(rec.type).indexOf(spec);
   if (idx < 0) return null;
   return slotRefId(parseStepRecordSlots(rec)[idx] ?? '');
 }
@@ -246,7 +246,7 @@ export function independentRecordHash(
 
     active.add(id);
     const slots = parseStepRecordSlots(rec);
-    const isRooted = getAttributeNamesAcrossSchemas(rec.type)[0] === 'GlobalId';
+    const isRooted = cachedAttributeNames(rec.type)[0] === 'GlobalId';
     const startIdx = isRooted ? 2 : 0;
     const parts = slots.slice(startIdx).map((slot) =>
       rewriteStepRefs(normalizeStepToken(slot), (r) => visit(r, false)),
@@ -276,4 +276,57 @@ export function independentRecordHash(
   };
 
   return visit(rootId, true);
+}
+
+/** Build a `#id`-free endpoint signature for an `IFCREL*` record (slots 4..N). */
+export function recordRelEndpointsKey(rec: StepRecord, slots: readonly string[], hashCtx: VerifyHashContext): string {
+  const parts = slots.slice(4).map((slot) => {
+    const refs = refsInStepText(slot);
+    if (refs.length === 0) return normalizeStepToken(slot);
+    const listIds = slotRefList(slot);
+    if (listIds !== null) {
+      const hashes = listIds.map((id) => independentRecordHash(id, hashCtx)).sort();
+      return `SET(${hashes.join(',')})`;
+    }
+    return rewriteStepRefs(normalizeStepToken(slot), (id) => independentRecordHash(id, hashCtx));
+  });
+  return `${rec.type}(${parts.join('|')})`;
+}
+
+/**
+ * Expected signature of an `ours` unindexed relation after `--resolve theirs`
+ * deletes entities missing from `survivingEntityKeys` (`I1`).
+ * Returns `undefined` if scrubbing leaves a required endpoint or list empty.
+ */
+export function scrubUnindexedRelSignature(
+  rec: StepRecord,
+  hashCtx: VerifyHashContext,
+  survivingEntityKeys: ReadonlySet<string>,
+): string | undefined {
+  const slots = parseStepRecordSlots(rec);
+  const parts: string[] = [];
+  for (const slot of slots.slice(4)) {
+    const refs = refsInStepText(slot);
+    if (refs.length === 0) {
+      parts.push(normalizeStepToken(slot));
+      continue;
+    }
+    const listIds = slotRefList(slot);
+    if (listIds !== null) {
+      const kept = listIds.filter((id) => {
+        const k = hashCtx.keyById.get(id);
+        return k === undefined || survivingEntityKeys.has(k);
+      });
+      if (listIds.length > 0 && kept.length === 0) return undefined;
+      const hashes = kept.map((id) => independentRecordHash(id, hashCtx)).sort();
+      parts.push(`SET(${hashes.join(',')})`);
+      continue;
+    }
+    for (const id of refs) {
+      const k = hashCtx.keyById.get(id);
+      if (k !== undefined && !survivingEntityKeys.has(k)) return undefined;
+    }
+    parts.push(rewriteStepRefs(normalizeStepToken(slot), (id) => independentRecordHash(id, hashCtx)));
+  }
+  return `${rec.type}(${parts.join('|')})|${normalizeStepToken(slots[2] ?? '$')}|${normalizeStepToken(slots[3] ?? '$')}`;
 }

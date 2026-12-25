@@ -13,13 +13,14 @@
  */
 
 import { encodeIfcString } from '@ifc-lite/encoding';
-import { deterministicGlobalId, getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
+import { deterministicGlobalId } from '@ifc-lite/parser';
 import {
   decodeSlotString,
   formatRefList,
   parseStepRecordSlots,
   slotRefList,
   type MutableStepRecord,
+  cachedAttributeNames,
 } from './step-graph.js';
 import { parsePropertyDefinitionTargets, type SetHeaderHandle } from './step-merge-state.js';
 
@@ -53,7 +54,7 @@ export function setRecordAttributeSlot(
   rawToken: string,
 ): boolean {
   const slotMatch = /^Slot(\d+)$/.exec(attrName);
-  const index = slotMatch ? Number(slotMatch[1]) : getAttributeNamesAcrossSchemas(ifcType).indexOf(attrName);
+  const index = slotMatch ? Number(slotMatch[1]) : cachedAttributeNames(ifcType).indexOf(attrName);
   if (index < 0) return false;
   return updateRecordSlots(record, (slots) => {
     if (index >= slots.length) return false;
@@ -103,7 +104,7 @@ export function countSetOwners(ws: StepMutationWorkspace, setId: number): number
       }
       continue;
     }
-    const hasPsetsIdx = getAttributeNamesAcrossSchemas(record.type).indexOf('HasPropertySets');
+    const hasPsetsIdx = cachedAttributeNames(record.type).indexOf('HasPropertySets');
     if (hasPsetsIdx < 0) continue;
     const slots = parseStepRecordSlots(record);
     if (hasPsetsIdx < slots.length && (slotRefList(slots[hasPsetsIdx]) ?? []).includes(setId)) {
@@ -192,7 +193,7 @@ function findTypeOwnedSet(
   setType: 'IFCPROPERTYSET' | 'IFCELEMENTQUANTITY',
   setName: string,
 ): { attrIndex: number; psetIds: number[]; setId: number | null } {
-  const attrIndex = getAttributeNamesAcrossSchemas(ifcType).indexOf('HasPropertySets');
+  const attrIndex = cachedAttributeNames(ifcType).indexOf('HasPropertySets');
   const slots = parseStepRecordSlots(typeRecord);
   const psetIds = attrIndex >= 0 && attrIndex < slots.length ? (slotRefList(slots[attrIndex]) ?? []) : [];
   for (const id of psetIds) {

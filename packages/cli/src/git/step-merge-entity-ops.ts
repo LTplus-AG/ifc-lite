@@ -12,12 +12,12 @@
  */
 
 import type { MergeOp } from '@ifc-lite/merge';
-import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import {
   parseStepRecordSlots,
   refsInStepText,
   rewriteStepRefs,
   type MutableStepRecord,
+  cachedAttributeNames,
 } from './step-graph.js';
 import { replaceDefinitions } from './step-merge-definitions.js';
 import {
@@ -64,8 +64,8 @@ export function applyEntityRetype(
   if (!theirsRec) return oursMeta.ifcType;
   const theirsSlots = parseStepRecordSlots(theirsRec);
   const oursSlots = parseStepRecordSlots(record);
-  const newNames = getAttributeNamesAcrossSchemas(theirsMeta.ifcType);
-  const oldNames = getAttributeNamesAcrossSchemas(oursMeta.ifcType);
+  const newNames = cachedAttributeNames(theirsMeta.ifcType);
+  const oldNames = cachedAttributeNames(oursMeta.ifcType);
 
   // Rewrite every non-preserved reference slot from `theirs` so no raw `theirs` `#id` leaks into `ours`.
   const mergedSlots = theirsSlots.map((slot, idx) => {

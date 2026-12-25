@@ -8,7 +8,7 @@
  */
 
 import { snapshotOf, type MergeConflict, type MergeOp } from '@ifc-lite/merge';
-import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
+import { cachedAttributeNames } from './step-graph.js';
 import type { MergeModelContext } from './step-merge-state.js';
 import { parseSetComponentKey } from './step-merge-state-relations.js';
 
@@ -161,7 +161,7 @@ export function filterUnsafeAutoOps(
         continue;
       }
       if (op.componentKey === 'attr:IfcType' && oursMeta && theirsMeta && baseMeta) {
-        const newSlots = new Set(getAttributeNamesAcrossSchemas(theirsMeta.ifcType));
+        const newSlots = new Set(cachedAttributeNames(theirsMeta.ifcType));
         const oursEditedDropped = [...oursMeta.scalarAttrs.entries()].some(([name, h]) =>
           !newSlots.has(name) && (baseMeta.scalarAttrs.get(name)?.rawToken ?? '$') !== h.rawToken,
         ) || [...oursMeta.refAttrs.entries()].some(([name, h]) =>
@@ -178,7 +178,7 @@ export function filterUnsafeAutoOps(
         oursMeta && baseMeta && oursMeta.ifcType !== baseMeta.ifcType
       ) {
         const attrName = op.componentKey.slice(op.componentKey.indexOf(':') + 1);
-        if (!/^Slot\d+$/.test(attrName) && !getAttributeNamesAcrossSchemas(oursMeta.ifcType).includes(attrName)) {
+        if (!/^Slot\d+$/.test(attrName) && !cachedAttributeNames(oursMeta.ifcType).includes(attrName)) {
           escalateOp(op, false, `attribute ${attrName} absent on retyped class ${oursMeta.ifcType}`);
           continue;
         }

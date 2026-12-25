@@ -502,4 +502,70 @@ describe('randomized 3-way edit generation fuzzing against verifyMergeResult', (
     expect(cleanCount).toBeGreaterThan(10);
     expect(caughtInjectedDrops).toBe(cleanCount);
   }, 60_000);
+
+  it('catches multi-type (V1), multi-assembly (V2), retype unchanged-slot corruption (V3), sibling unindexed-rel drops (V4), and unresolved ours drops (V6)', () => {
+    const W = `#70= IFCWALL('${guid('WALA')}',$,'W',$,$,#50,$,$,$);`;
+    const WB = `#75= IFCWALL('${guid('WALB')}',$,'B',$,$,#50,$,$,$);`;
+    const C1 = `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70,#75),#41);`;
+    const base = model([...INFRA1, W, WB, C1]);
+
+    // V1: merged gives Wall A two type assignments
+    const twoTypesMerged = model([
+      ...INFRA1, W, WB, C1,
+      `#80= IFCWALLTYPE('${guid('TY1')}',$,'T1',$,$,$,$,$,$,.SOLIDWALL.);`,
+      `#81= IFCWALLTYPE('${guid('TY2')}',$,'T2',$,$,$,$,$,$,.SOLIDWALL.);`,
+      `#82= IFCRELDEFINESBYTYPE('${guid('RT1')}',$,$,$,(#70),#80);`,
+      `#83= IFCRELDEFINESBYTYPE('${guid('RT2')}',$,$,$,(#70),#81);`,
+    ]);
+    const v1 = verifyMergeResult({ base: parseStep(base), ours: parseStep(base), theirs: parseStep(base), mergedStep: twoTypesMerged, conflicts: [] });
+    expect(v1.some((v) => v.code === 'invalid-relation' && v.detail.includes('type assignments'))).toBe(true);
+
+    // V2: merged puts Wall A in two assemblies
+    const twoAssembliesMerged = model([
+      ...INFRA1, W, WB, C1,
+      `#80= IFCELEMENTASSEMBLY('${guid('AS1')}',$,'A1',$,$,#50,$,$,$,.NOTDEFINED.,.USERDEFINED.);`,
+      `#81= IFCELEMENTASSEMBLY('${guid('AS2')}',$,'A2',$,$,#50,$,$,$,.NOTDEFINED.,.USERDEFINED.);`,
+      `#82= IFCRELAGGREGATES('${guid('RA1')}',$,$,$,#80,(#70));`,
+      `#83= IFCRELAGGREGATES('${guid('RA2')}',$,$,$,#81,(#70));`,
+    ]);
+    const v2 = verifyMergeResult({ base: parseStep(base), ours: parseStep(base), theirs: parseStep(base), mergedStep: twoAssembliesMerged, conflicts: [] });
+    expect(v2.some((v) => v.code === 'invalid-relation' && v.detail.includes('aggregating parents'))).toBe(true);
+
+    // V3: retype from IFCWALL to IFCWALLSTANDARDCASE while nobody touched Name, but merged corrupted Name
+    const theirsRetyped = model([...INFRA1, `#70= IFCWALLSTANDARDCASE('${guid('WALA')}',$,'W',$,$,#50,$,$,$);`, WB, C1]);
+    const corruptRetype = model([...INFRA1, `#70= IFCWALLSTANDARDCASE('${guid('WALA')}',$,'WRONG',$,$,#50,$,$,$);`, WB, C1]);
+    const v3 = verifyMergeResult({ base: parseStep(base), ours: parseStep(base), theirs: parseStep(theirsRetyped), mergedStep: corruptRetype, conflicts: [] });
+    expect(v3.some((v) => v.code === 'missing-attribute-change' && v.detail.includes('retype corrupted unchanged Name'))).toBe(true);
+
+    // V4: doc conflict on A (D1) must NOT mask a lost doc edit on B (D2)
+    const docBase = model([
+      ...INFRA1, W, WB, C1,
+      "#90= IFCDOCUMENTINFORMATION('D1','S1',$,$,$,$,$,$,$,$,$,$,$,$,$,$,$);",
+      `#91= IFCRELASSOCIATESDOCUMENT('${guid('DOC1')}',$,$,$,(#70),#90);`,
+      "#92= IFCDOCUMENTINFORMATION('D2','S2',$,$,$,$,$,$,$,$,$,$,$,$,$,$,$);",
+      `#93= IFCRELASSOCIATESDOCUMENT('${guid('DOC2')}',$,$,$,(#75),#92);`,
+    ]);
+    const docOurs = docBase.replace("'S1'", "'S1O'");
+    const docTheirs = docBase.replace("'S1'", "'S1T'").replace("'S2'", "'S2T'");
+    const v4 = verifyMergeResult({
+      base: parseStep(docBase),
+      ours: parseStep(docOurs),
+      theirs: parseStep(docTheirs),
+      mergedStep: docOurs, // kept ours D1 (covered by conflict) but dropped theirs D2!
+      conflicts: [{ kind: 'concurrent-edit', globalId: guid('PROJ'), ifcType: 'IfcProject', componentKey: `rel:IFCRELASSOCIATESDOCUMENT:${guid('DOC1')}` }],
+    });
+    expect(v4.some((v) => v.code === 'missing-relation-change' && v.detail.includes(guid('DOC2')))).toBe(true);
+
+    // V6: unresolved conflict on attr:Name must still preserve ours value in mergedStep
+    const nameOurs = base.replace("'W'", "'O'");
+    const nameTheirs = base.replace("'W'", "'T'");
+    const v6 = verifyMergeResult({
+      base: parseStep(base),
+      ours: parseStep(nameOurs),
+      theirs: parseStep(nameTheirs),
+      mergedStep: base, // reverted to base 'W' instead of preserving ours 'O'
+      conflicts: [{ kind: 'concurrent-edit', globalId: guid('WALA'), ifcType: 'IfcWall', componentKey: 'attr:Name' }],
+    });
+    expect(v6.some((v) => v.code === 'missing-attribute-change' && v.detail.includes('did not preserve ours value'))).toBe(true);
+  });
 });

@@ -16,9 +16,8 @@
  */
 
 import { snapshotOf, type MergeConflict } from '@ifc-lite/merge';
-import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import { attachmentTargets, INFRA_TYPES } from './step-attachments.js';
-import { canonicalSubgraphHash, collectForwardClosure, refsInStepText } from './step-graph.js';
+import { cachedAttributeNames, canonicalSubgraphHash, collectForwardClosure, refsInStepText } from './step-graph.js';
 import type { MergeModelContext } from './step-merge-state.js';
 
 export interface LooseReplacement {
@@ -55,7 +54,7 @@ function classifyLooseRecords(ctx: MergeModelContext): { free: Map<string, Loose
   const isRooted = (type: string): boolean => {
     let rooted = rootedTypes.get(type);
     if (rooted === undefined) {
-      rooted = type.startsWith('IFCREL') || getAttributeNamesAcrossSchemas(type)[0] === 'GlobalId';
+      rooted = type.startsWith('IFCREL') || cachedAttributeNames(type)[0] === 'GlobalId';
       rootedTypes.set(type, rooted);
     }
     return rooted;

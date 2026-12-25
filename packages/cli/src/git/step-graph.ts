@@ -16,7 +16,20 @@ import {
   stepStringLiteralEnd,
 } from '@ifc-lite/encoding';
 import type { ParsedStep, StepRecord } from '@ifc-lite/export';
+import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import { GitIfcLimitError, MAX_STEP_GRAPH_NODES } from './errors.js';
+
+const ATTR_NAMES_CACHE = new Map<string, readonly string[]>();
+
+/** Cached wrapper around `getAttributeNamesAcrossSchemas` so inner loops over 50k+ records stay O(1). */
+export function cachedAttributeNames(ifcType: string): readonly string[] {
+  let names = ATTR_NAMES_CACHE.get(ifcType);
+  if (names === undefined) {
+    names = getAttributeNamesAcrossSchemas(ifcType);
+    ATTR_NAMES_CACHE.set(ifcType, names);
+  }
+  return names;
+}
 
 export interface MutableStepRecord {
   id: number;

@@ -8,13 +8,14 @@
  * element are replaced together; other owners of a shared set keep theirs.
  */
 
-import { deterministicGlobalId, getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
+import { deterministicGlobalId } from '@ifc-lite/parser';
 import {
   formatRefList,
   parseStepRecordSlots,
   rewriteStepRefs,
   slotRefList,
   type MutableStepRecord,
+  cachedAttributeNames,
 } from './step-graph.js';
 import { countSetOwners, formatDefSlot, type StepMutationWorkspace } from './step-merge-relations.js';
 import { parsePropertyDefinitionTargets, type MergeModelContext } from './step-merge-state.js';
@@ -64,7 +65,7 @@ export function replaceDefinitions(
   const removed = new Set(oursDefIds);
   if (owner.isTypeObject) {
     const record = ws.records.get(owner.id);
-    const slot = getAttributeNamesAcrossSchemas(owner.ifcType).indexOf('HasPropertySets');
+    const slot = cachedAttributeNames(owner.ifcType).indexOf('HasPropertySets');
     if (!record || slot < 0) return;
     const slots = parseStepRecordSlots(record);
     const kept = (slotRefList(slots[slot] ?? '') ?? []).filter((id) => !removed.has(id));

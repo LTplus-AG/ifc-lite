@@ -16,7 +16,6 @@
  */
 
 import type { MergeConflict, MergeOp } from '@ifc-lite/merge';
-import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import { GitIfcLimitError, MAX_STEP_GRAPH_NODES } from './errors.js';
 import { attachmentTargets } from './step-attachments.js';
 import {
@@ -26,6 +25,7 @@ import {
   slotRefId,
   slotRefList,
   type MutableStepRecord,
+  cachedAttributeNames,
 } from './step-graph.js';
 import { entitiesDeletedWith, featuresRehostedByTheirs } from './step-merge-conflicts.js';
 import type { MergeModelContext } from './step-merge-state.js';
@@ -115,7 +115,7 @@ function isPlacementSharedAsObjectPlacement(
 ): boolean {
   for (const record of records.values()) {
     if (record.id === ownerEntityId || record.type === 'IFCLOCALPLACEMENT') continue;
-    const attrNames = getAttributeNamesAcrossSchemas(record.type);
+    const attrNames = cachedAttributeNames(record.type);
     const pIdx = attrNames.indexOf('ObjectPlacement');
     if (pIdx < 0) continue;
     const slots = parseStepRecordSlots(record);

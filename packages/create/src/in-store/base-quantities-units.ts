@@ -30,9 +30,10 @@ export function quantityUnitScales(store: IfcDataStore): UnitScales {
   const scale = (unitType: string): number => {
     if (!units) return 1;
     // Not known where the file declares the kind in a way that cannot be read, or leaves it out next to such a length unit.
-    if (!lengthKnown || Number.isNaN(projectUnitSiScale(units, unitType))) return Number.NaN;
-    // One that the file leaves out next to a known length unit is written in SI, as rooms and roofs are.
-    return units.resolvedForUnitType(unitType)?.siScale ?? 1;
+    const siScale = projectUnitSiScale(units, unitType);
+    if (!lengthKnown || Number.isNaN(siScale)) return Number.NaN;
+    // An omitted area or volume unit follows the square or cube of the length unit (#14995).
+    return siScale;
   };
   const scales = { area: scale('AREAUNIT'), volume: scale('VOLUMEUNIT'), lengthKnown };
   if (Number.isNaN(scales.area) || Number.isNaN(scales.volume)) {

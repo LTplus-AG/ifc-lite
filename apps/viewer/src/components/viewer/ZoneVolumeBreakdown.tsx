@@ -62,14 +62,13 @@ interface Props {
   quantityUnitCoverage?: QuantityCoverage;
 }
 
-/** Render a cubic-metre value in the file's declared volume unit (or the user's
- *  override), through the canonical resolver. Never hand-rolled: a
- *  millimetre-length file can still declare cubic metres, so deriving one from
- *  the other is wrong by a factor of a billion. */
+/** Render a cubic-metre value in the file's volume unit (declared, or derived
+ *  from its length unit when omitted — #14995) or the user's override, through
+ *  the canonical resolver. */
 function useVolumeFormatter(projectUnits: ProjectUnits, overrides: Record<string, string>) {
   return useMemo(() => {
     const entry = QUANTITY_TYPE_UNIT[VOLUME_QUANTITY_TYPE];
-    const fileScale = projectUnits.resolvedForUnitType(entry?.unitType ?? 'VOLUMEUNIT')?.siScale ?? 1;
+    const fileScale = projectUnitSiScale(projectUnits, entry?.unitType ?? 'VOLUMEUNIT');
     const scale = Number.isFinite(fileScale) && fileScale > 0 ? fileScale : 1;
     return {
       /** SI cubic metres -> the file's declared volume unit. */

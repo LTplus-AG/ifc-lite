@@ -24,6 +24,7 @@ DATA;
 #3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
 #4=IFCCONTEXTDEPENDENTUNIT(#5,.AREAUNIT.,'patch');
 #5=IFCDIMENSIONALEXPONENTS(2,0,0,0,0,0,0);
+#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
 #10=IFCWALL('0Wall000000000000000001',$,'W',$,$,$,$,$,$);
 #11=IFCQUANTITYAREA('NetSideArea',$,$,12.,$);
 #12=IFCELEMENTQUANTITY('0Qset000000000000000001',$,'Qto_WallBaseQuantities',$,$,(#11));
@@ -46,5 +47,9 @@ describe('geometry_area in a unit that cannot be read (#14926)', () => {
     expect(unknown.structuredContent).toMatchObject({ total: 12, unit: null });
     expect(JSON.stringify(unknown.content)).toContain('in a unit that the file declares but that cannot be read');
     expect((await area('#3')).structuredContent).toMatchObject({ total: 12, unit: 'm²' });
+  });
+
+  it('derives mm² when AREAUNIT is omitted next to LENGTHUNIT = mm (#14995)', async () => {
+    expect((await area('#6')).structuredContent).toMatchObject({ total: 12, unit: 'mm²' });
   });
 });

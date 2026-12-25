@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { declaredProjectUnits, extractProjectUnits, measureUnitTypes, type IfcDataStore, type ProjectUnits } from '@ifc-lite/parser';
+import { declaredProjectUnits, extractProjectUnits, measureUnitTypes, projectUnitSiScale, type IfcDataStore, type ProjectUnits } from '@ifc-lite/parser';
 import { safeLengthUnitScale } from './length-unit-scale.js';
 
 export interface ProjectMeasureScales {
@@ -49,8 +49,8 @@ export function readableMeasureScale(store: IfcDataStore, type: Measure): number
   const stated = store.entityIndex && knownDeclaredUnits(store);
   let scale: number | undefined;
   if (stated) {
-    // `unitForMeasure` answers null both for a kind the file does not declare, which is SI, and for one it cannot read.
-    scale = stated.isUnreadable(UNIT_TYPE[type]) ? undefined : stated.unitForMeasure(type)?.siScale ?? 1;
+    // Omitted area/volume units follow the length unit (#14995); an unreadable length or target unit yields NaN -> null.
+    scale = projectUnitSiScale(stated, UNIT_TYPE[type]);
   } else {
     let units = unitsInFile.get(store);
     if (!units) unitsInFile.set(store, units = store.source?.length && store.entityIndex ? extractProjectUnits(store.source, store.entityIndex) : 'none');

@@ -26,7 +26,7 @@ use crate::decoder::EntityDecoder;
 use crate::slot;
 pub use measure::{measure_unit, MeasureUnit};
 pub use scales::UnitScales;
-use symbols::{compose_derived, conversion_unit_symbol, si_unit_symbol_and_scale};
+use symbols::{compose_derived, conversion_unit_symbol, derived_length_power_unit, si_unit_symbol_and_scale};
 
 /// A resolved display unit: the symbol to render plus the factor that converts a
 /// value expressed in this unit to its canonical SI base (`mm` -> `1e-3`,
@@ -102,37 +102,33 @@ impl ProjectUnits {
         units
     }
 
-    /// The display unit for a property/quantity whose IFC measure value type is
-    /// `measure_type` (e.g. `"IfcVolumetricFlowRateMeasure"`). Prefers the
-    /// file's declared unit for the measure's unit-type and otherwise falls back
-    /// to the IFC-canonical SI default. Returns `None` for dimensionless
-    /// measures (ratios, counts) and non-measure value types (labels, ...).
+    /// The display unit for `measure_type`: prefers the declared unit, derives
+    /// an omitted area/volume unit from the length unit (#14995), else SI.
     pub fn unit_for_measure(&self, measure_type: &str) -> Option<ResolvedUnit> {
         match measure_unit(measure_type)? {
-            MeasureUnit::Typed { unit_type, default_symbol } => match self.by_type.get(unit_type) {
-                Some(declared) => declared.clone(),
-                None => Some(ResolvedUnit::new(default_symbol, 1.0)),
-            },
+            MeasureUnit::Typed { unit_type, default_symbol } => {
+                if let Some(declared) = self.by_type.get(unit_type) { return declared.clone(); }
+                let power = match unit_type { "AREAUNIT" => Some(2), "VOLUMEUNIT" => Some(3), _ => None };
+                if let (Some(p), Some(length)) = (power, self.by_type.get("LENGTHUNIT")) {
+                    let len = length.as_ref()?;
+                    let (sym, scale) = derived_length_power_unit(&len.symbol, len.si_scale, p, default_symbol)?;
+                    return Some(ResolvedUnit::new(sym, scale));
+                }
+                Some(ResolvedUnit::new(default_symbol, 1.0))
+            }
             MeasureUnit::Monetary => self.monetary.clone(),
             MeasureUnit::Dimensionless => None,
         }
     }
 
     /// The resolved unit the file declares for a raw unit-type token, if any.
-    /// A declared unit whose scale could not be resolved is `None` here too.
-    pub fn resolved_for_unit_type(&self, unit_type: &str) -> Option<&ResolvedUnit> {
-        self.by_type.get(unit_type)?.as_ref()
-    }
+    pub fn resolved_for_unit_type(&self, unit_type: &str) -> Option<&ResolvedUnit> { self.by_type.get(unit_type)?.as_ref() }
 
     /// The resolved monetary (currency) unit, if the file declares one.
-    pub fn monetary(&self) -> Option<&ResolvedUnit> {
-        self.monetary.as_ref()
-    }
+    pub fn monetary(&self) -> Option<&ResolvedUnit> { self.monetary.as_ref() }
 
     /// Number of declared unit-types (excluding monetary). Test/telemetry aid.
-    pub fn declared_len(&self) -> usize {
-        self.by_type.len()
-    }
+    pub fn declared_len(&self) -> usize { self.by_type.len() }
 }
 
 /// Resolve a single unit entity (referenced from a `IfcUnitAssignment`, or from

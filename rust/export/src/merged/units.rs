@@ -151,6 +151,19 @@ fn agree(a: Option<&DeclaredUnit>, b: Option<&DeclaredUnit>) -> bool {
     scales_equal(a.scale, b.scale, DECLARED_SCALE_TOLERANCE)
 }
 
+/// What an undeclared area or volume unit follows: the square or cube of the
+/// project's length unit (#14995); other undeclared units are SI.
+fn effective_unit(units: &DeclaredUnits, length: f64, unit_type: &str) -> DeclaredUnit {
+    if let Some(declared) = units.get(unit_type) {
+        return DeclaredUnit { scale: declared.scale, name: declared.name.clone() };
+    }
+    match unit_type {
+        "AREAUNIT" => DeclaredUnit { scale: length.powi(2), name: String::new() },
+        "VOLUMEUNIT" => DeclaredUnit { scale: length.powi(3), name: String::new() },
+        _ => DeclaredUnit { scale: SI.scale, name: String::new() },
+    }
+}
+
 /// The compared units in which a project of the `later` model differs from
 /// `first`; each comes with its length scale. Area and volume are compared only
 /// between models of one length unit, since a differing length already decides.
@@ -163,7 +176,8 @@ fn differing_units(
 ) -> Vec<ComparedUnit> {
     let same_length = later.iter().all(|&(_, length)| units_compatible(length, first_length));
     let differ = |unit_type: &str, unit| {
-        later.iter().any(|(units, _)| !agree(units.get(unit_type), first.get(unit_type))) && holds(unit)
+        let first_unit = effective_unit(first, first_length, unit_type);
+        later.iter().any(|(units, length)| !agree(Some(&effective_unit(units, *length, unit_type)), Some(&first_unit))) && holds(unit)
     };
     [
         (ComparedUnit::Length, !same_length),

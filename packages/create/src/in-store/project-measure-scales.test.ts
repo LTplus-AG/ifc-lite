@@ -6,7 +6,7 @@ import { expect, it } from 'vitest';
 import { IfcParser, declareProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { addClassificationInStore } from './classification.js';
-import { projectMeasureScales } from './project-measure-scales.js';
+import { projectMeasureScales, readableMeasureScale } from './project-measure-scales.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
 import { resolveAuthoringAnchor } from './resolve-relations.js';
 import { resolveDuplicateSource } from './resolve-source.js';
@@ -37,9 +37,9 @@ function rebuilt(source: Uint8Array, known: Parameters<typeof declareProjectUnit
   return store;
 }
 
-it("writes to a shared model in its file's units, and in SI where the file declares none, as its owner does (#14923)", async () => {
+it("writes to a shared model in its file's units, derives omitted volume from length, and uses SI for omitted angles, as its owner does (#14923, #14995)", async () => {
   const owner = await new IfcParser().parseColumnar(new TextEncoder().encode(FEET).buffer as ArrayBuffer);
-  const expected = { areaUnitScale: 0.09290304, volumeUnitScale: 1, planeAngleUnitScale: 1 };
+  const expected = { areaUnitScale: 0.09290304, volumeUnitScale: 0.3048 ** 3, planeAngleUnitScale: 1 };
   expect(projectMeasureScales(owner)).toEqual(expected);
   // With and without a source of its own.
   for (const source of [new Uint8Array(1), new Uint8Array(0)]) {
@@ -106,9 +106,11 @@ it('writes no length to a shared model whose length unit is not known, and says 
   ];
   const readable = await shared(new Map([['LENGTHUNIT', foot], ['AREAUNIT', null]]));
   for (const write of writers) expect(write(readable)).toBe(0.3048);
-  // The area unit is known, which is enough for `projectMeasureScales`.
+  // The area unit is known, while an omitted volume unit cannot be derived from an unreadable length unit (#14995).
   const unreadable = await shared(new Map([['LENGTHUNIT', null], ['AREAUNIT', squareFoot]])), none = await shared(new Map());
-  expect(projectMeasureScales(unreadable).areaUnitScale).toBe(0.09290304);
+  expect(readableMeasureScale(unreadable, 'IfcAreaMeasure')).toBe(0.09290304);
+  expect(readableMeasureScale(unreadable, 'IfcVolumeMeasure')).toBeNull();
+  expect(() => projectMeasureScales(unreadable)).toThrow(/IfcVolumeMeasure/);
   for (const write of writers) {
     expect(() => write(unreadable)).toThrow(/length unit cannot be read/);
     expect(() => write(none)).toThrow(/units are not known/);

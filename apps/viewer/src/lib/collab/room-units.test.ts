@@ -393,7 +393,12 @@ describe('the units of a shared file', () => {
     const sets = (type: QuantityType) => [{ name: 'Q', quantities: [{ name: 'X', type, value: 3000 }] }];
     const length = pickElementQuantities(sets(QuantityType.Length), toSi);
     assert.deepEqual([length.unreadable, length.picked[0]?.value], [0, 3]);
-    assert.deepEqual(pickElementQuantities(sets(QuantityType.Area), toSi), { picked: [], unreadable: 1 });
+    // Omitted AREAUNIT derives mm² from LENGTHUNIT = mm (#14995); an undeclared weight or unreadable area stays unknown.
+    const area = pickElementQuantities(sets(QuantityType.Area), toSi);
+    assert.deepEqual([area.unreadable, area.picked[0]?.value], [0, 0.003]);
+    assert.deepEqual(pickElementQuantities(sets(QuantityType.Weight), toSi), { picked: [], unreadable: 1 });
+    const [unread] = await join(await room(seed('a', await parse(ifc(MM, '3000.', LOCAL_AREA).replace('((#3))', '((#3,#21))')))));
+    assert.deepEqual(pickElementQuantities(sets(QuantityType.Area), siConverterFor(extractProjectUnits(unread!.source, unread!.entityIndex))), { picked: [], unreadable: 1 });
   });
 
   it('are no longer known once the unit assignment of the project is taken away or replaced', async () => {

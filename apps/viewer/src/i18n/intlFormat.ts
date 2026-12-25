@@ -21,20 +21,21 @@ const numberFormatters = new Map<string, Intl.NumberFormat>();
  * than formatting with it, and a panel formats thousands of values. A
  * formatter depends on nothing but this key, so entries never go stale; one
  * that fails to construct is not stored and fails again on the next call.
- * Only own enumerable options are read, for the key and the formatter alike, so
+ * Own enumerable options are read once, for the key and the formatter alike, so
  * pass a plain object.
  */
 function numberFormatter(locale: string, options: Intl.NumberFormatOptions = {}): Intl.NumberFormat {
   // Built per formatted number, so by hand: serialising the options costs more than the formatting.
   // Each text carries its length, so no locale, option name or option value can read as another key.
   let key = `${locale.length}:${locale}`;
-  for (const [name, value] of Object.entries(options)) {
+  const read = Object.entries(options);
+  for (const [name, value] of read) {
     const text = String(value);
     key += `|${name.length}:${name}:${typeof value}:${text.length}:${text}`;
   }
   const cached = numberFormatters.get(key);
   if (cached) return cached;
-  const formatter = new Intl.NumberFormat(supportedLocale(locale), { ...options });
+  const formatter = new Intl.NumberFormat(supportedLocale(locale), Object.fromEntries(read));
   if (numberFormatters.size >= NUMBER_FORMATTER_LIMIT) {
     const oldest = numberFormatters.keys().next();
     if (!oldest.done) numberFormatters.delete(oldest.value);

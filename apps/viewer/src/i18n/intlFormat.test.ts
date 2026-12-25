@@ -89,6 +89,9 @@ test('a locale or option that spells out another key does not get its formatter'
   const hidden = Object.defineProperty({ minimumFractionDigits: 6 }, 'style', { value: 'percent', enumerable: false });
   formatLocaleNumber('en', 0.5, hidden);
   assert.equal(formatLocaleNumber('en', 0.5, { minimumFractionDigits: 6 }), '0.500000');
+  let reads = 0;
+  formatLocaleNumber('en', 0.5, { minimumFractionDigits: 5, get style() { reads += 1; return reads === 1 ? 'decimal' as const : 'percent' as const; } });
+  assert.equal(formatLocaleNumber('en', 0.5, { minimumFractionDigits: 5, style: 'decimal' }), '0.50000');
 });
 
 test('invalid number options fail on every call, not only the first', () => {

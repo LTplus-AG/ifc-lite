@@ -1034,7 +1034,7 @@ Lessons:
 - A first version wrote to the models beside the store actions and committed at the end. An action that threw halfway left edits that no undo knew, and the room code existed twice. Holding one step, the history entry, needed a tenth of the code and none of that.
 - Enter the held edits in `finally`: what is written has to be undoable, also after an error.
 - In a shared room every edit still updates the store by itself, because it is sent as it is made.
-
+- Holding entries hides them from code that reads history as it goes. Edits grouped by model lost their order in the change set, and a transaction inside a held action did not find its own edits. So one model is held at a time, and `runTransaction` runs with nothing held.
 - After the store updates were gone, a profile of the projections showed what was left: every projection read all elements of the model again, in the preview and once more before applying. Nothing is written while a batch is checked, so it reads them once. That was the larger part of the win.
 
 Open: `commitModelChanges` checks all rows again before it writes. That check is now most of its time.

@@ -272,7 +272,6 @@ impl IfcAPI {
         let plane_angle_to_radians = scalars_f64[0];
 
         let (bytes, index) = self.sparse_snapshot()?;
-        self.emit_unit_reports(); // stage 1 was accepted
         let spans = ifc_lite_processing::prepass::PrepassSpans {
             styled_items: spans_from_ids(&index, styled_ids),
             indexed_colour_maps: spans_from_ids(&index, colour_map_ids),
@@ -393,6 +392,7 @@ impl IfcAPI {
             1 => self.sparse_stage_meta_and_facts(packed_u32),
             2 => self.sparse_stage_styles_and_columns(packed_u32, scalars_f64),
             3 => self.sparse_stage_type_jobs(packed_u32, scalars_f64),
+            4 => { self.sparse_snapshot()?; self.emit_unit_reports(); Ok(JsValue::UNDEFINED) }
             _ => Err(sparse_err("sparsePrepass: unknown stage")),
         }
     }

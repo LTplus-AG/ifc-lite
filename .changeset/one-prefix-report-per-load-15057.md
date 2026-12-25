@@ -1,4 +1,5 @@
 ---
+"@ifc-lite/geometry": patch
 "@ifc-lite/wasm": patch
 ---
 

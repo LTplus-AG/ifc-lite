@@ -133,8 +133,27 @@ describe('formatQuantityUnit', () => {
     const units = new ProjectUnits(new Map([['LENGTHUNIT', null]]), null);
     assert.strictEqual(formatQuantityUnit(QuantityType.Area, units), null);
     assert.strictEqual(formatQuantityUnit(QuantityType.Volume, units), null);
+    assert.strictEqual(formatMeasureUnit('IFCAREAMEASURE', units), null);
+    assert.strictEqual(formatMeasureUnit('IFCVOLUMEMEASURE', units), null);
+    assert.strictEqual(formatMeasureUnit('IFCMASSMEASURE', units), 'kg');
+    for (const [dataType, overrides] of [
+      ['IFCAREAMEASURE', {}],
+      ['IFCAREAMEASURE', { AREAUNIT: 'ft2' }],
+      ['IFCVOLUMEMEASURE', {}],
+      ['IFCVOLUMEMEASURE', { VOLUMEUNIT: 'ft3' }],
+    ] as const) {
+      assert.deepStrictEqual(resolveMeasureDisplay(12, dataType, units, overrides), { unit: null, converted: null });
+      assert.strictEqual(
+        propertyDisplayValue({ name: 'Measure', value: 12, type: PropertyValueType.Real, dataType }, units, overrides).full,
+        (12).toLocaleString(),
+      );
+    }
+    // A file that declares no length unit at all keeps the SI defaults.
+    assert.strictEqual(formatMeasureUnit('IFCAREAMEASURE', ProjectUnits.empty()), 'm²');
+    assert.strictEqual(formatMeasureUnit('IFCVOLUMEMEASURE', ProjectUnits.empty()), 'm³');
     const own = new ProjectUnits(new Map([['LENGTHUNIT', null], ['AREAUNIT', { symbol: 'm²', siScale: 1 }]]), null);
     assert.strictEqual(formatQuantityUnit(QuantityType.Area, own), 'm²');
+    assert.strictEqual(formatMeasureUnit('IFCAREAMEASURE', own), 'm²');
   });
 
   it('returns the SI default for an unrecognized quantity type', () => {

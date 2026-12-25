@@ -362,10 +362,20 @@ describe('sparse pre-pass WASM APIs', { skip: !existsSync(wasmPath) }, () => {
       install((id) => id === 7);
       assert.equal(readUnits().misses.length, 0);
       readUnits();
-      assert.deepEqual(warnings, [], 'nothing is said before an attempt is accepted');
       for (let run = 0; run < 2; run++) {
         api.sparsePrepass(2, packU32Slices(Uint32Array.of(0), ...Array(9).fill(EMPTY_U32)), Float64Array.of(1));
       }
+      assert.deepEqual(warnings, [], 'nothing is said before sparse pre-pass commits');
+      // Aborting after stage 2 (fallback to whole-file pre-pass) drops held warnings rather than repeating them.
+      api.sparseEnd();
+      assert.deepEqual(warnings, []);
+
+      // A committed sparse pre-pass emits the warning once, even if commit is called again.
+      api.sparseBegin(bytes.subarray(0, shard.starts[0]), 0);
+      install(() => true);
+      assert.equal(readUnits().misses.length, 0);
+      api.sparsePrepass(4, EMPTY_U32, EMPTY_F64);
+      api.sparsePrepass(4, EMPTY_U32, EMPTY_F64);
       assert.equal(warnings.length, 1, warnings.join('\n'));
       assert.match(warnings[0], /Unrecognized SI prefix "BANANA" on unit #2/);
     } finally {

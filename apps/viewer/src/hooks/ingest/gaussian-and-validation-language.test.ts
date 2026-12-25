@@ -26,7 +26,11 @@ import { uploadGaussianCapture } from './gaussianIngest';
 import { accumulateGaussianBounds, gaussianPositionLayout } from './gaussianPositionRebase';
 import { captureFailureText, captureLoadFailure } from './gaussianRefusals';
 import { completeIdsBcfViewpoints } from '../ids/idsBcfViewpoints';
+import { rerunReceiptValidation } from '@/lib/actions/validation-rerun';
+import type { ModelChangeReceipt } from '@/lib/actions/model-change-commit';
 import { runInformationCheck } from '@/lib/validation/run-information-check';
+import type { StoreApi } from 'zustand';
+import type { ViewerState } from '@/store';
 import type { BCFProject, IDSReportInput } from '@ifc-lite/bcf';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EvaluatorModel, RuleSetFile } from '@ifc-lite/rules';
@@ -275,6 +279,30 @@ describe('#14777 IDS BCF viewpoints and edited-model information check errors in
       const text = shownRefusal(refusalFrom(err));
       assert.match(text, /Impossible de valider le modèle modifié model-42/);
       assert.doesNotMatch(text, /Cannot validate edited model/);
+    });
+
+    const fakeStore = {
+      getState: () => ({
+        idsValidationReport: { source: { kind: 'rules', ruleSet }, specificationResults: [], modelInfo: [] },
+        validationRuleSetDraft: ruleSet,
+        models: new Map([['model-42', { id: 'model-42', name: 'Test', ifcDataStore: unexportableStore }]]),
+        mutationViews: new Map([['model-42', mutationView]]),
+        modelTags: new Map(),
+        modelTagAssignments: new Map(),
+      }),
+    } as unknown as StoreApi<ViewerState>;
+    const receipt = {
+      version: 1, id: 'r1', title: 'Fix', digest: 'd', createdAt: new Date(0).toISOString(), origin: 'test',
+      batches: [{ modelId: 'model-42', batchId: 'b1' }], applied: [], skipped: [], status: 'applied',
+      validation: { source: 'rules', title: 'Check', before: [], beforeFreshness: 'current' },
+    } as unknown as ModelChangeReceipt;
+
+    await withLocale('de', async () => {
+      const outcome = await rerunReceiptValidation(fakeStore, receipt);
+      assert.equal(outcome.ok, false);
+      assert.equal(outcome.reason, 'failed');
+      assert.match(outcome.detail ?? '', /Das bearbeitete Modell model-42 kann nicht geprüft werden/);
+      assert.doesNotMatch(outcome.detail ?? '', /Cannot validate edited model/);
     });
   });
 });

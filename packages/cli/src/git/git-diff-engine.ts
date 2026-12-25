@@ -294,23 +294,36 @@ export async function runGitDiff(input: GitDiffInput): Promise<GitDiffResult> {
         extractElementMaterialLabels(base.store, entry.base.ref),
         extractElementMaterialLabels(head.store, entry.head.ref),
       );
-      if (!attrChanged && !containerChanged && !matChanged) continue;
+      const geomPresenceChanged =
+        wantGeometry && Boolean(entry.base.geometryHash) !== Boolean(entry.head.geometryHash);
+      if (!attrChanged && !containerChanged && !matChanged && !geomPresenceChanged) continue;
       const baseEntity = baseById.get(entry.base.ref);
       const headEntity = headById.get(entry.head.ref);
       if (!baseEntity || !headEntity) continue;
       const baseSnap = extractElementSnapshot(base.store, base.parsed, baseEntity, baseUnits);
       const headSnap = extractElementSnapshot(head.store, head.parsed, headEntity, headUnits);
       const extraComponents: string[] = [];
+      const changeKinds: Array<'data' | 'geometry'> = [];
       if (attrChanged) extraComponents.push('attributes');
       if (containerChanged) extraComponents.push('spatial');
       if (matChanged) extraComponents.push('materials');
+      if (attrChanged || containerChanged || matChanged) changeKinds.push('data');
+      if (geomPresenceChanged) {
+        extraComponents.push('geometry');
+        changeKinds.push('geometry');
+      }
       const detail = diffElementSnapshots(baseSnap, headSnap, {
         ...entry,
         state: 'modified',
-        changeKinds: ['data'],
+        changeKinds,
         changedComponents: extraComponents,
       });
-      if (detail.attributes.length > 0 || detail.containerChange !== undefined || detail.materials !== undefined) {
+      if (
+        detail.attributes.length > 0 ||
+        detail.containerChange !== undefined ||
+        detail.materials !== undefined ||
+        detail.geometry !== undefined
+      ) {
         modified.push(detail);
         extraModified += 1;
       }

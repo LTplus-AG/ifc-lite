@@ -667,7 +667,8 @@ describe('runGitDiff', () => {
     const hdrReport = formatGitDiffReport(hdrRes, { color: false });
     expect(hdrReport).not.toContain('No semantic element changes');
     expect(hdrReport).toContain('File bytes differ, but no difference was found in the compared data');
-    expect(hdrReport).toContain('Not compared:');
+    expect(hdrReport).toContain('Not compared (for example):');
+    expect(hdrReport).toContain('IfcRelConnectsPathElements');
 
     // Duplicate GlobalId produces a visible warning in both JSON and text output.
     const dupText = baseText.replace(
@@ -722,11 +723,48 @@ describe('runGitDiff', () => {
     expect(renameReport).toContain('rename to new-name.ifc');
     expect(renameReport).toContain('old mode 100644');
     expect(renameReport).toContain('new mode 100755');
+    expect(renameReport).toContain('note: compares elements');
 
-    const unmergedParsed = parseGitDiffArgs(['conflicted/model.ifc']);
-    expect(unmergedParsed.input.unmerged).toBe(true);
-    const unmergedRes = await runGitDiff(unmergedParsed.input);
-    expect(unmergedRes.status).toBe('unmerged');
-    expect(formatGitDiffReport(unmergedRes, { color: false })).toContain('* Unmerged path conflicted/model.ifc');
+    // Without GIT_DIFF_PATH_COUNTER, a single argument is a CLI usage error (not unmerged).
+    const prevCounter = process.env.GIT_DIFF_PATH_COUNTER;
+    delete process.env.GIT_DIFF_PATH_COUNTER;
+    try {
+      expect(() => parseGitDiffArgs(['only-one.ifc'])).toThrow(GitIfcInputError);
+      expect(() => parseGitDiffArgs(['--json'])).toThrow(GitIfcInputError);
+      process.env.GIT_DIFF_PATH_COUNTER = '1';
+      const unmergedParsed = parseGitDiffArgs(['conflicted/model.ifc']);
+      expect(unmergedParsed.input.unmerged).toBe(true);
+      const unmergedRes = await runGitDiff(unmergedParsed.input);
+      expect(unmergedRes.status).toBe('unmerged');
+      expect(formatGitDiffReport(unmergedRes, { color: false })).toContain('* Unmerged path conflicted/model.ifc');
+    } finally {
+      if (prevCounter === undefined) delete process.env.GIT_DIFF_PATH_COUNTER;
+      else process.env.GIT_DIFF_PATH_COUNTER = prevCounter;
+    }
+  });
+
+  it('reports geometry removed and geometry added when one whole side has no geometry (K1)', async () => {
+    const dir = await makeTempDir();
+    const withGeom = buildWallFixture({ includeWallB: false });
+    const withoutGeom = withGeom.replace(
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,#64,'tagA',.STANDARD.);`,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,'tagA',.STANDARD.);`,
+    );
+    const aPath = join(dir, 'with-geom.ifc');
+    const bPath = join(dir, 'no-geom.ifc');
+    await writeFile(aPath, withGeom, 'utf-8');
+    await writeFile(bPath, withoutGeom, 'utf-8');
+
+    const removed = await runGitDiff({ displayPath: 'geom.ifc', oldPath: aPath, newPath: bPath, geometry: true });
+    expect(removed.status).toBe('modified');
+    expect(removed.counts.modified).toBe(1);
+    expect(removed.modified[0].geometry).toBeDefined();
+    expect(formatGitDiffReport(removed, { color: false })).toMatch(/geometry:/);
+
+    const added = await runGitDiff({ displayPath: 'geom.ifc', oldPath: bPath, newPath: aPath, geometry: true });
+    expect(added.status).toBe('modified');
+    expect(added.counts.modified).toBe(1);
+    expect(added.modified[0].geometry).toBeDefined();
+    expect(formatGitDiffReport(added, { color: false })).toMatch(/geometry:/);
   });
 });

@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { GitIfcInputError } from './errors.js';
 import {
   checkGitDiffAttr,
+  findExistingGitDiffAttrConflicts,
   inspectIfcAttributesRule,
   scanSubfolderGitattributes,
   type ParsedIfcDiffAttr,
@@ -228,6 +229,7 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
 
   const existingConfig = readExistingGitConfig(plan.scope, repoRoot ?? cwd);
   const subfolderConflicts = repoRoot ? scanSubfolderGitattributes(repoRoot) : [];
+  const checkAttrConflicts = repoRoot ? findExistingGitDiffAttrConflicts(repoRoot) : [];
 
   if (existingAttr.conflictingLine) {
     if (!options.force) {
@@ -237,6 +239,15 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
       );
     }
     warnings.push(`Overrode existing .gitattributes rule "${existingAttr.conflictingLine}" in "${attributesPath}".`);
+  } else if (checkAttrConflicts.length > 0) {
+    const summary = checkAttrConflicts.map((c) => `${c.path} (diff=${c.attr})`).join(', ');
+    if (!options.force) {
+      throw new GitIfcInputError(
+        'usage',
+        `Refusing to override existing Git diff attributes: ${summary}. Re-run with --force to append "${plan.gitattributesLine}".`,
+      );
+    }
+    warnings.push(`Proceeded with --force over existing Git diff attributes: ${summary}.`);
   }
   if (existingConfig !== null && existingConfig !== plan.diffCommand) {
     if (!options.force) {

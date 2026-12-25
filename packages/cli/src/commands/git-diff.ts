@@ -42,9 +42,10 @@ export interface ParsedGitDiffArgs {
 
 /** Parse CLI argv for `ifc-lite git-diff`, supporting 1-arg unmerged, 2-arg, and Git 7/9-arg invocations. */
 export function parseGitDiffArgs(rawArgs: readonly string[]): ParsedGitDiffArgs {
-  // Git calls the external diff driver with a single argument (the path) when
-  // diffing an unmerged/conflicted entry (e.g. `git diff --cached`).
-  if (rawArgs.length === 1) {
+  // Git calls the external diff driver with a single argument (the path) and
+  // sets `GIT_DIFF_PATH_COUNTER` when diffing an unmerged/conflicted entry
+  // (e.g. `git diff --cached`). Direct CLI calls with one argument stay a usage error.
+  if (rawArgs.length === 1 && Boolean(process.env.GIT_DIFF_PATH_COUNTER)) {
     return {
       input: {
         displayPath: rawArgs[0],

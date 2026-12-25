@@ -87,8 +87,13 @@ function palette(enabled: boolean): ColorPalette {
 const s = sanitizeTerminalText;
 
 const UNCOMPARED_NOTE =
-  'Not compared: presentation styles/colours, IfcMapConversion, FILE_SCHEMA/STEP header, ' +
-  'OwnerHistory, groups/systems, and reference-typed attributes.';
+  'Not compared (for example): presentation styles/colours, IfcMapConversion, FILE_SCHEMA/STEP headers, ' +
+  'OwnerHistory, groups/systems, property/pset descriptions, wall connections (IfcRelConnectsPathElements), ' +
+  'document links, material layer flags (e.g. IsVentilated), and reference-typed attributes.';
+
+const REPORT_SCOPE_NOTE =
+  'note: compares elements, attributes, properties, quantities, materials, types, classifications, containment, and geometry; ' +
+  'other IFC data (for example styles/colours, descriptions, connections, document links, STEP headers) is not compared.';
 
 function formatElementTag(item: { ifcType: string; globalId: string; name?: string; container?: string }): string {
   const namePart = item.name ? ` "${s(item.name)}"` : '';
@@ -226,5 +231,6 @@ export function formatGitDiffReport(result: GitDiffResult, options: { color?: bo
     }
   }
 
+  lines.push(c.dim(REPORT_SCOPE_NOTE));
   return lines.join('\n') + '\n';
 }

@@ -84,6 +84,59 @@ export function scanSubfolderGitattributes(repoRoot: string): SubfolderAttrConfl
   return hits.sort((a, b) => a.relPath.localeCompare(b.relPath));
 }
 
+export interface ExistingDiffAttrConflict {
+  readonly path: string;
+  readonly attr: string;
+}
+
+/**
+ * Ask Git directly (`git check-attr diff`) for `sample.ifc` and all tracked
+ * `.ifc` paths so path globs, recursive globs, case-insensitive patterns,
+ * attribute macros, and nested `.gitattributes` files are caught using Git's
+ * own attribute engine.
+ */
+export function findExistingGitDiffAttrConflicts(repoRoot: string): ExistingDiffAttrConflict[] {
+  const candidates = new Set<string>(['sample.ifc']);
+  try {
+    const tracked = execFileSync('git', ['ls-files'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    for (const line of tracked.split(/\r?\n/)) {
+      const p = line.trim();
+      if (p && /\.ifc$/i.test(p)) {
+        candidates.add(p);
+        if (candidates.size >= 200) break;
+      }
+    }
+  } catch {
+    // swallow-ok: empty or fresh repos still check sample.ifc
+  }
+
+  const paths = [...candidates];
+  try {
+    const out = execFileSync('git', ['check-attr', '-z', 'diff', '--', ...paths], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const parts = out.split('\0');
+    const conflicts: ExistingDiffAttrConflict[] = [];
+    for (let i = 0; i + 2 < parts.length; i += 3) {
+      const filePath = parts[i];
+      const attrValue = parts[i + 2];
+      if (attrValue !== 'unspecified' && attrValue !== 'ifc') {
+        conflicts.push({ path: filePath, attr: attrValue });
+      }
+    }
+    return conflicts;
+  } catch {
+    // swallow-ok: git check-attr failure falls back to file-level inspection
+    return [];
+  }
+}
+
 /** Query Git's effective `diff` attribute for `samplePath` inside `repoRoot`. */
 export function checkGitDiffAttr(repoRoot: string, samplePath: string): string | null {
   try {

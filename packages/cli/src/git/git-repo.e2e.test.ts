@@ -295,6 +295,19 @@ describe('git-setup and git-diff temporary Git repository end-to-end', () => {
     expect(refusedSubfolder.status).toBe(2);
     expect(refusedSubfolder.stderr).toContain('sub/.gitattributes');
 
+    // Glob/macro `.gitattributes` patterns (`models/*.ifc -diff`, `**/*.ifc -diff`, macros) are caught via `git check-attr` (K2).
+    const globRepo = join(workRoot, 'glob-repo');
+    execFileSync('git', ['init', '-b', 'main', globRepo], { encoding: 'utf8' });
+    await mkdir(join(globRepo, 'models'), { recursive: true });
+    await writeFile(join(globRepo, 'models', 'x.ifc'), modelText(), 'utf-8');
+    expect(git(globRepo, ['add', 'models/x.ifc']).status).toBe(0);
+    for (const rule of ['models/*.ifc -diff\n', '**/*.ifc -diff\n', '*.[iI][fF][cC] -diff\n', 'models/** -diff\n', '[attr]nodiff -diff\n*.ifc nodiff\n']) {
+      await writeFile(join(globRepo, '.gitattributes'), rule, 'utf-8');
+      const refusedGlob = runCli(wrapper, ['git-setup', '--write', '--repo', globRepo, '--command', wrapper]);
+      expect(refusedGlob.status, `rule=${rule}`).toBe(2);
+      expect(refusedGlob.stderr).toContain('Refusing to override');
+    }
+
     // Shell metacharacters such as `&` or spaces in `--command` are single-quoted and execute safely in Git (G8).
     const specialDir = join(workRoot, 'R&D bin');
     await mkdir(specialDir, { recursive: true });

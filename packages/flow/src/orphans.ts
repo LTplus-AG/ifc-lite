@@ -19,6 +19,7 @@ export function trackingKeyOf(doc: FlowDocument, node: FlowNode): string {
  * Entries that were removed are dropped from the set; a set with failures
  * keeps only the failed entries, so the next run retries those and not the
  * ones already gone. Returns the set left over (undefined when empty).
+ * `onError` gets the log entry of each `remove` that threw, and what it threw.
  */
 export async function removeSet<H>(
   set: TrackedSet,
@@ -27,6 +28,7 @@ export async function removeSet<H>(
   signal: AbortSignal | undefined,
   log: RunLogEntry[],
   nodeId: string,
+  onError?: (entry: RunLogEntry, error: unknown) => void,
 ): Promise<{ removed: number; errors: number; rest: TrackedSet | undefined }> {
   const say = (level: LogLevel, laneKey: string | null, message: string) => log.push({ nodeId, laneKey, level, message });
   const def = set.nodeType ? registry.get(set.nodeType) : undefined;
@@ -43,7 +45,9 @@ export async function removeSet<H>(
       removed += 1;
     } catch (err) {
       failed[laneKey] = entry;
-      say('error', laneKey, `remove ${entry.globalId} of "${set.trackingKey}": ${err instanceof Error ? err.message : String(err)}`);
+      const failure: RunLogEntry = { nodeId, laneKey, level: 'error', message: `remove ${entry.globalId} of "${set.trackingKey}": ${err instanceof Error ? err.message : String(err)}` };
+      log.push(failure);
+      onError?.(failure, err);
     }
   }
   const errors = Object.keys(failed).length;
@@ -66,6 +70,7 @@ export async function removeOrphanedSets<H>(
   registry: NodeRegistry<unknown>,
   log: RunLogEntry[],
   signal?: AbortSignal,
+  onError?: (entry: RunLogEntry, error: unknown) => void,
 ): Promise<{ removed: number; errors: number }> {
   if (!store) return { removed: 0, errors: 0 };
   const live = new Set(doc.nodes.filter((n) => registry.get(n.type)?.tracked).map((n) => trackingKeyOf(doc, n)));
@@ -76,7 +81,7 @@ export async function removeOrphanedSets<H>(
     if (live.has(key)) continue;
     const set = store.load(key);
     if (!set) continue;
-    const r = await removeSet(set, registry, host, signal, log, ORPHAN_NODE_ID);
+    const r = await removeSet(set, registry, host, signal, log, ORPHAN_NODE_ID, onError);
     removed += r.removed;
     errors += r.errors;
     if (r.rest === undefined) {

@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { LIBRARY_FAMILIES, nativeLibraryCatalogue, searchNativeLibraries,
   type LibraryArtifact, type LibraryFamily, type ProfileLibrary } from '@/lib/libraries/native-catalogue';
+import { shownRefusal } from '@/lib/refusal';
 import { openNativeLibraryArtifact, type LibraryOpenOutcome } from '@/lib/libraries/open-native-artifact';
 
 /** Search native libraries from the existing Advanced Search host (#7235). */
@@ -95,7 +96,7 @@ export function NativeLibrarySearch({ onOpened }: { onOpened: () => void }) {
       <ul aria-label={t('searchModal.library.sources')} className="flex flex-wrap gap-x-3 text-2xs text-muted-foreground">
         {groups.filter(group => !family || group.family === family).map(group => <li key={group.family}>
           {t(`searchModal.library.family.${group.family}`)}: {t(`searchModal.library.phase.${group.phase}`, { count: group.rows.length })}
-          {group.warning && <span> · {group.warning}</span>}
+          {group.warning && <span> · {typeof group.warning === 'string' ? group.warning : shownRefusal(group.warning, t)}</span>}
         </li>)}
       </ul>
       {outcome && <p role="alert" className="text-xs">{t(`searchModal.library.open.${outcome}`)}</p>}

@@ -27,7 +27,7 @@ export function encodeFlowResult(result: RunResult | null) {
 export const coordinationFlowOperations = [
   coordination('flow.read', 'Inspect saved workflows, active graph, terminal result, errors and warnings.', ['read'], emptySchema, () => {
     const s = useViewerStore.getState(); return { active_model_id: s.activeModelId, mutation_version: s.mutationVersion, geometry_version: s.geometryContentVersion, saved: s.savedFlows, active_id: s.activeFlowId, document: s.flowDoc, running: s.flowRunning,
-      result: encodeFlowResult(s.flowLastRun), error: s.flowLastError, warnings: s.flowRunWarnings, progress: s.flowProgress };
+      result: encodeFlowResult(s.flowLastRun), error: s.flowLastError?.reason ?? null, warnings: s.flowRunWarnings, progress: s.flowProgress };
   }),
   coordination('flow.artifacts', 'Read metadata for native generated workflow PDFs without copying binary data.', ['read'], emptySchema, () => ({ artifacts: useViewerStore.getState().flowArtifacts.map(({ blob: _blob, ...artifact }) => artifact) })),
   coordination<{ artifact_id: string; expected_document_signature: string }>('flow.exportArtifact', 'Return a host-owned artifact for an exact native generated PDF and its source-document signature.', ['artifact'], {
@@ -72,7 +72,7 @@ export const coordinationFlowOperations = [
     const s = useViewerStore.getState(); if (!s.flowDoc) throw unavailable('No active workflow.'); if (!isFlowWithinSizeLimit(s.flowDoc)) throw invalidInput('limit', 'Workflow exceeds the native save size limit.');
     // Only an error this save set is its refusal.
     useViewerStore.setState({ flowStorageError: null }); s.saveFlow(); const live = useViewerStore.getState();
-    if (live.flowStorageError) throw internal(live.flowStorageError); return { active_id: live.activeFlowId, dirty: live.flowDirty };
+    if (live.flowStorageError) throw internal(live.flowStorageError.reason); return { active_id: live.activeFlowId, dirty: live.flowDirty };
   }); }),
   coordination('flow.export', 'Export a saved flow with the native CLI-compatible serializer.', ['artifact'], idSchema, async (i, c) => {
     const { flowToJson } = await import('@/lib/flow/persistence'); const doc = saved(i.id).doc; c.checkpoint?.();
@@ -102,7 +102,7 @@ export const coordinationFlowOperations = [
   }),
   coordination('flow.delete', 'Delete one known saved workflow through native persistence and cancellation handling.', ['configuration'], idSchema, (i, c) => c.commit(() => {
     saved(i.id);
-    if (!useViewerStore.getState().deleteFlow(i.id)) throw internal(useViewerStore.getState().flowStorageError ?? 'Native workflow deletion refused.');
+    if (!useViewerStore.getState().deleteFlow(i.id)) throw internal(useViewerStore.getState().flowStorageError?.reason ?? 'Native workflow deletion refused.');
     return { deleted: i.id };
   })),
   coordination('flow.cancel', 'Request cancellation of the active native flow run. A Re-align holding the workflow lease is not cancelled; cancellation_requested is false then, so wait for it. Returns a cancellation request, never a fabricated terminal result.', ['configuration'], emptySchema, async (_, c) => {

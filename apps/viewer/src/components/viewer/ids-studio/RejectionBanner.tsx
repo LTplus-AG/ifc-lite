@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
+import { shownRefusal } from '@/lib/refusal';
 import { withCandidate, withCustomDeclaration } from '@/lib/ids-studio/rejection';
 
 export function RejectionBanner() {
@@ -32,7 +33,7 @@ export function RejectionBanner() {
       {rejection.issues.map((issue, index) => {
         const declare = withCustomDeclaration(rejection.ops, issue);
         return <li key={index} className="space-y-0.5">
-          <p className="break-words"><span className="font-mono text-2xs text-muted-foreground">{issue.code}</span> {issue.message}</p>
+          <p className="break-words"><span className="font-mono text-2xs text-muted-foreground">{issue.code}</span> {issue.refusal ? shownRefusal(issue.refusal, t) : issue.message}</p>
           {(issue.candidates.length > 0 || declare) && <div className="flex flex-wrap items-center gap-1">
             {issue.candidates.length > 0 && <span className="text-2xs text-muted-foreground">{t('idsStudio.gate.didYouMean')}</span>}
             {issue.candidates.map((candidate) => {

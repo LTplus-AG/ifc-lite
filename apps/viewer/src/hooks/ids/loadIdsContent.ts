@@ -12,6 +12,8 @@
 import type { IDSDocument } from '@ifc-lite/ids';
 import { auditIDSDocument, IDSParseError, parseIDS } from '@ifc-lite/ids';
 import type { useViewerStore } from '@/store';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { refusalFrom, type Refusal } from '@/lib/refusal';
 import { beginDefinitionImport, type DefinitionImportOwner } from '@/lib/validation/definition-import-owner';
 
 const loads = new WeakMap<typeof useViewerStore, number>();
@@ -34,7 +36,7 @@ export function loadIdsContent(store: typeof useViewerStore, xmlContent: string,
   // still surface structured `E_PARSE_XML` / `E_XSD_*` issues even
   // when the strict parser threw.
   let parsed: IDSDocument | null = null;
-  let parseErrorMessage: string | null = null;
+  let parseFailure: Refusal | null = null;
   try {
     parsed = parseIDS(xmlContent);
     if (!s.addValidationDefinition({ kind: 'ids', xml: xmlContent, document: parsed }, existingId)) {
@@ -55,12 +57,9 @@ export function loadIdsContent(store: typeof useViewerStore, xmlContent: string,
     // "unexpected token at line N column M") instead of just the
     // top-level "Invalid XML format" - that's the actionable bit.
     if (err instanceof IDSParseError) {
-      parseErrorMessage = err.details
-        ? `${err.message}: ${err.details}`
-        : err.message;
+      parseFailure = { reason: err.details ? `${err.message}: ${err.details}` : err.message };
     } else {
-      parseErrorMessage =
-        err instanceof Error ? err.message : 'Failed to parse IDS file';
+      parseFailure = err instanceof Error ? refusalFrom(err) : featureRefusal('checks.idsUnparsed');
     }
     console.error('[IDS] Parse error:', err);
   } finally {
@@ -69,8 +68,8 @@ export function loadIdsContent(store: typeof useViewerStore, xmlContent: string,
 
   // An invalid replacement is an import error, not a license to discard the
   // active saved source or attach another document's audit to it.
-  if (parseErrorMessage && store.getState().validationDefinitions.active.ids) {
-    s.setIdsError(parseErrorMessage);
+  if (parseFailure && store.getState().validationDefinitions.active.ids) {
+    s.setIdsError(parseFailure);
     s.setIdsAuditing(false);
     return Promise.resolve();
   }
@@ -89,9 +88,9 @@ export function loadIdsContent(store: typeof useViewerStore, xmlContent: string,
       // visible. If the audit also reported errors (almost always the
       // case on parse failure), the panel will surface those rich
       // issues alongside / instead of the bare error string.
-      if (parseErrorMessage && report.issues.length === 0) {
-        s.setIdsError(parseErrorMessage);
-      } else if (parseErrorMessage) {
+      if (parseFailure && report.issues.length === 0) {
+        s.setIdsError(parseFailure);
+      } else if (parseFailure) {
         // Audit has structured issues - clear the bare-string error
         // so the panel relies on the audit summary as the source of
         // truth (it carries the same information in richer form).
@@ -111,7 +110,7 @@ export function loadIdsContent(store: typeof useViewerStore, xmlContent: string,
       // and fall back to whatever parse error we collected.
       console.error('[IDS] Audit failed:', auditErr);
       s.setIdsAuditReport(null);
-      if (parseErrorMessage) s.setIdsError(parseErrorMessage);
+      if (parseFailure) s.setIdsError(parseFailure);
     })
     .finally(() => {
       if (wanted()) s.setIdsAuditing(false);

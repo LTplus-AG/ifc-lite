@@ -48,7 +48,7 @@ export function idsCorrectionToModelChanges(state: ViewerState, input: IdsCorrec
       value = parseCorrectionValue(input.rawValue, inferValueType(existing?.dataType, input.facetDataType));
     } catch (error) {
       if (!(error instanceof CorrectionValueError)) throw error;
-      issues.push({ kind: 'invalid-value', element, detail: error.message });
+      issues.push({ kind: 'invalid-value', element, detail: error.message, message: error.refusal.message });
       continue;
     }
     value = scaleCorrectionForWrite(reader.dataStore, expressId, target, dataType, value);

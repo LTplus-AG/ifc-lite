@@ -15,10 +15,13 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { deletedRoomEntity } from '@/lib/collab/deleted-room-entities';
 import { pathForEntity } from '@/lib/collab/entity-paths';
-import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
+import type { BakedFilePlacement, CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import { hasOwnFile } from '@/lib/collab/placement-into-file';
 import type { Vec3 } from '@/lib/collab/placement-point';
 import { withoutPlacement } from '@/lib/collab/unplaced-shape';
+import { displayedMove } from '@/lib/model-placement/displayed-move';
+import { standsAt } from '@/lib/model-placement/move-element';
+import type { ViewerState } from '../index.js';
 import { toGlobalIdFromModels } from '../globalId.js';
 import type { FederatedModel } from '../types.js';
 import type { CollabSessionRuntime } from './collabSlice.types.js';
@@ -81,21 +84,24 @@ export function applyMirroredPlacementEdit(params: {
   // resulting baked offset + yaw so we don't double-apply on a later remote
   // edit (and so a remote edit computes the correct incremental).
   const globalId = toGlobalIdFromModels(models, modelId, entityId);
-  noteAppliedPlacement(attempt, rt, globalId, baseline, next);
+  noteAppliedPlacement(attempt, store, rt, entityId, globalId, baseline, next);
   if (hasOwnFile(store)) {
     // The own edit alone went into the file, whatever else the room holds.
-    const { move, yaw } = attempt.placementInFile.get(globalId) ?? { move: [0, 0, 0], yaw: 0 }, by = rt.rendererDeltaForPlacement(prev, next);
-    attempt.placementInFile.set(globalId, { move: [move[0] + by[0], move[1] + by[1], move[2] + by[2]], yaw: yaw + deltaYaw });
+    const { file } = attempt.placementsFor(store);
+    const { move, yaw } = file.get(entityId) ?? { move: [0, 0, 0], yaw: 0 }, by = rt.rendererDeltaForPlacement(prev, next);
+    file.set(entityId, { move: [move[0] + by[0], move[1] + by[1], move[2] + by[2]], yaw: yaw + deltaYaw });
   }
   return true;
 }
 
 /** The mesh on screen is at `placement` already. */
-function noteAppliedPlacement(attempt: CollabAttempt, rt: CollabSessionRuntime, globalId: number,
+function noteAppliedPlacement(attempt: CollabAttempt, store: IfcDataStore, rt: CollabSessionRuntime, entityId: number, globalId: number,
   baseline: LocalPlacement | null, placement: LocalPlacement | null): void {
   if (!placement) return;
-  attempt.placementAppliedLoc.set(globalId, rt.rendererDeltaForPlacement(baseline, placement));
-  attempt.placementAppliedYaw.set(globalId, rt.yawOf(placement) - rt.yawOf(baseline));
+  const own = hasOwnFile(store), key = own ? entityId : globalId;
+  const placed = own ? attempt.placementsFor(store) : null;
+  (placed ? placed.loc : attempt.placementAppliedLoc).set(key, rt.rendererDeltaForPlacement(baseline, placement));
+  (placed ? placed.yaw : attempt.placementAppliedYaw).set(key, rt.yawOf(placement) - rt.yawOf(baseline));
 }
 /**
  * The same for an edit, which adds to it. An element without a mesh got no
@@ -176,7 +182,7 @@ export function runMirrorEntityRestore(params: {
   const path = pathForEntity(store, entityId), before = path && deletedRoomEntity(session.doc, path);
   if (!path || !before) return false;
   session.transact(() => apis.doc.createEntity(session.doc, path, { ...before, stampCreatedAt: false }));
-  noteAppliedPlacement(attempt, rt, toGlobalIdFromModels(models, modelId, entityId),
+  noteAppliedPlacement(attempt, store, rt, entityId, toGlobalIdFromModels(models, modelId, entityId),
     apis.placement.getPlacementBaseline(session.doc, path), apis.placement.getEntityPlacement(session.doc, path));
   return before.geometryRef?.geomIds?.length ? 'with-geometry' : 'without-geometry';
 }
@@ -187,32 +193,44 @@ export function runMirrorEntityGeometry(params: {
   geom: CollabAttemptApis['geom'];
   getRuntime: () => CollabSessionRuntime | null;
   setGeometryNotice: (message: string) => void;
-  models: Map<string, FederatedModel>;
+  state: Pick<ViewerState, 'models' | 'modelPlacement' | 'setPendingMeshTranslations' | 'pendingElementMoves' | 'pendingMeshRotations'>;
   modelId: string;
   entityId: number;
   meshes: readonly MeshData[];
-  /** Where its own placement stands, as `meshes` have it. */
+  /** Where its own placement stands now, as `meshes` have it. */
   point: Vec3 | null;
+  /** File placements captured when a remesh read the IFC store (before any mid-remesh peer moves). */
+  bakedPlacement?: BakedFilePlacement;
 }): void {
   const {
     session, store, attempt, geom, getRuntime, setGeometryNotice,
-    models, modelId, entityId, meshes, point,
+    state, modelId, entityId, meshes, point, bakedPlacement,
   } = params;
   const path = pathForEntity(store, entityId);
   if (!path) return;
-  const globalId = toGlobalIdFromModels(models, modelId, entityId);
+  const globalId = toGlobalIdFromModels(state.models, modelId, entityId);
   let shape = meshes, start: Vec3 | null = null;
   if (!hasOwnFile(store)) {
     // Moves by others are not in the edits here, so the new shape, made from them, is without those moves.
     attempt.placementAppliedLoc.delete(globalId);
     attempt.placementAppliedYaw.delete(globalId);
   } else {
-    // It has the moves the file has. Everyone applies all of them on top of the shape in the room (#14949).
-    const { move, yaw } = attempt.placementInFile.get(globalId) ?? { move: [0, 0, 0], yaw: 0 };
-    shape = withoutPlacement(meshes, move, yaw, point);
-    start = point && [point[0] - move[0], point[1] - move[1], point[2] - move[2]];
-    attempt.placementAppliedLoc.set(globalId, move);
-    attempt.placementAppliedYaw.set(globalId, yaw);
+    // It has the moves that were in the file when it was meshed. Everyone applies all of them on top of the shape in the room (#14949).
+    const placed = attempt.placementsFor(store);
+    const live = placed.file.get(entityId) ?? { move: [0, 0, 0], yaw: 0 };
+    const { move, yaw } = bakedPlacement ? bakedPlacement(attempt.roomId, entityId) : live;
+    const at = standsAt(state, modelId, globalId);
+    const from: Vec3 | null = at && [at[0] - move[0], at[1] - move[1], at[2] - move[2]];
+    const shown = displayedMove(state, modelId, move, from);
+    const driftInModel: Vec3 = [live.move[0] - move[0], live.move[1] - move[1], live.move[2] - move[2]];
+    const drift = driftInModel.some((v) => v !== 0) ? displayedMove(state, modelId, driftInModel, at) : [0, 0, 0] as const;
+    const meshPoint: Vec3 | null = point && [point[0] - drift[0], point[1] - drift[1], point[2] - drift[2]];
+    shape = withoutPlacement(meshes, shown, yaw, meshPoint);
+    start = meshPoint && [meshPoint[0] - shown[0], meshPoint[1] - shown[1], meshPoint[2] - shown[2]];
+    const queuedMove = state.pendingElementMoves?.get(globalId)?.inModel ?? [0, 0, 0];
+    const queuedYaw = state.pendingMeshRotations?.get(globalId)?.angle ?? 0;
+    placed.loc.set(entityId, [move[0] + queuedMove[0], move[1] + queuedMove[1], move[2] + queuedMove[2]]);
+    placed.yaw.set(entityId, yaw + queuedYaw);
     attempt.apis?.placement.setPlacementBaseline(session.doc, path, { location: [0, 0, 0] }); // where it has none yet
   }
   void (async () => {

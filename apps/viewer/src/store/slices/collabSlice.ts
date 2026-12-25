@@ -289,9 +289,15 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     // The room holds this deletion, or it never had the record: either way nothing is left to send.
     took(get, modelId, store, entityId, { kind: 'record' });
     const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
-    attempt.placementAppliedLoc.delete(globalId);
-    attempt.placementAppliedYaw.delete(globalId);
-    // `placementInFile` stays: undoing the deletion brings back the edits that hold it (#14949).
+    if (rt.hasOwnFile(store)) {
+      const placed = attempt.placementsFor(store);
+      placed.loc.delete(entityId);
+      placed.yaw.delete(entityId);
+    } else {
+      attempt.placementAppliedLoc.delete(globalId);
+      attempt.placementAppliedYaw.delete(globalId);
+    }
+    // `file` placements stay: undoing the deletion brings back the edits that hold them (#14949).
   },
 
   mirrorEntityRestore: (modelId, entityId, meshes) => {
@@ -310,7 +316,11 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     const attempt = liveCollabAttempt();
     const apis = attempt?.apis;
     if (!session || !store || !attempt || !apis || !get().canCollabEdit()) return;
-    attempt.placementInFile.delete(toGlobalIdFromModels(get().models, modelId, entityId)); // of an earlier element with this id
+    const placed = attempt.placementsFor(store);
+    placed.file.delete(entityId); placed.loc.delete(entityId); placed.yaw.delete(entityId); // of an earlier element with this id
+    const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
+    attempt.placementAppliedLoc.delete(globalId);
+    attempt.placementAppliedYaw.delete(globalId);
     runMirrorEntityCreate({
       session, store, attempt, apis, getRuntime: () => collabSessionRuntime,
       setGeometryNotice: (msg) => set({ collabGeometryNotice: msg }),
@@ -319,7 +329,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     if (pathForEntity(store, entityId)) took(get, modelId, store, entityId, { kind: 'record' });
   },
 
-  mirrorEntityGeometry: (modelId, entityId, meshes) => {
+  mirrorEntityGeometry: (modelId, entityId, meshes, bakedPlacement) => {
     const session = get().collabSession;
     const store = roomStoreFor(get(), modelId);
     const attempt = liveCollabAttempt();
@@ -330,7 +340,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     rt.runMirrorEntityGeometry({
       session, store, attempt, geom, getRuntime: () => collabSessionRuntime,
       setGeometryNotice: (msg) => set({ collabGeometryNotice: msg }),
-      models: get().models, modelId, entityId, meshes, point: rt.placementPoints(get(), modelId)(entityId),
+      state: get(), modelId, entityId, meshes, point: rt.placementPoints(get(), modelId)(entityId), bakedPlacement,
     });
     // A mesh made from the file is without the moves the file could not take: draw them again.
     const path = rt.hasOwnFile(store) && pathForEntity(store, entityId), placement = path && attempt.apis?.placement.getEntityPlacement(session.doc, path);

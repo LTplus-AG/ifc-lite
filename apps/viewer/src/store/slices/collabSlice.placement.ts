@@ -13,7 +13,7 @@ import { placementChange } from '@/lib/collab/placement-sweep';
 import { roomEntityTargetForPath, roomMeshesFor } from '@/lib/collab/room-model-target';
 import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import { displayedMove } from '@/lib/model-placement/displayed-move';
-import { moveElementMesh } from '@/lib/model-placement/move-element';
+import { moveElementMesh, standsAt } from '@/lib/model-placement/move-element';
 import { moveInModelAxes } from '@/lib/model-placement/parent-axes';
 import { resolve as translate } from '@/i18n/registry';
 import { getEntityCenter } from '@/utils/viewportUtils';
@@ -50,30 +50,36 @@ export function reconcilePlacement(
 ): void {
   const placementApi = attempt.apis?.placement;
   if (!placementApi) return;
-  const { placementAppliedLoc, placementAppliedYaw } = attempt;
   const path = pathForEntity(store, entityId);
   if (!path) return;
+  const own = hasOwnFile(store);
   let baseline = placementApi.getPlacementBaseline(doc, path);
   if (!baseline) {
     // Parts without a mesh of their own get none at the share. The file has them in place, so all of it is a move.
-    baseline = hasOwnFile(store) ? { location: [0, 0, 0] } : placement;
+    baseline = own ? { location: [0, 0, 0] } : placement;
     placementApi.setPlacementBaseline(doc, path, baseline);
   }
   const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
-  const { move: before } = attempt.placementInFile.get(globalId) ?? { move: [0, 0, 0] };
-  if (hasOwnFile(store) && !placementApi.getPlacementPoint(doc, path)) { // shared by an older version
-    const at = placementPoints(get(), modelId)(entityId);
-    if (at) placementApi.setPlacementPoint(doc, path, [at[0] - before[0], at[1] - before[1], at[2] - before[2]]);
+  const placed = own ? attempt.placementsFor(store) : null;
+  const appliedKey = own ? entityId : globalId;
+  const appliedLoc = placed ? placed.loc : attempt.placementAppliedLoc;
+  const appliedYaw = placed ? placed.yaw : attempt.placementAppliedYaw;
+  const { move: before } = placed?.file.get(entityId) ?? { move: [0, 0, 0] };
+  if (own && !placementApi.getPlacementPoint(doc, path)) { // shared by an older version
+    const state = get(), at = placementPoints(state, modelId)(entityId);
+    const here = standsAt(state, modelId, globalId);
+    const shownBefore = displayedMove(state, modelId, before, here ? [here[0] - before[0], here[1] - before[1], here[2] - before[2]] : null);
+    if (at) placementApi.setPlacementPoint(doc, path, [at[0] - shownBefore[0], at[1] - shownBefore[1], at[2] - shownBefore[2]]);
   }
 
-  if (hasOwnFile(store)) reconcileFile(attempt, get, set, modelId, store, entityId, globalId, baseline, placement);
+  if (own) reconcileFile(attempt, get, set, modelId, store, entityId, globalId, baseline, placement);
 
-  const change = placementChange(baseline, placement, placementAppliedLoc.get(globalId), placementAppliedYaw.get(globalId));
+  const change = placementChange(baseline, placement, appliedLoc.get(appliedKey), appliedYaw.get(appliedKey));
   if (!change) return;
   const { target, targetYaw, move, yaw } = change;
   if (move.some((value) => value !== 0)) {
     moveElementMesh(get(), modelId, globalId, move);
-    placementAppliedLoc.set(globalId, target);
+    appliedLoc.set(appliedKey, target);
   }
   if (yaw !== 0) {
     const c = getEntityCenter(roomMeshesFor(get(), modelId), globalId);
@@ -81,35 +87,36 @@ export function reconcilePlacement(
       const [x, y, z] = get().pendingMeshTranslations?.get(globalId) ?? [0, 0, 0]; // drawn before the turn
       const pivot = turnPoint(attempt, get(), modelId, store, entityId, globalId, placementApi.getPlacementPoint(doc, path), target) ?? [c.x + x, c.y + y, c.z + z];
       get().setPendingMeshRotations(new Map([[globalId, { angle: yaw, pivot }]]));
-      placementAppliedYaw.set(globalId, targetYaw);
+      appliedYaw.set(appliedKey, targetYaw);
     }
   }
 }
 
 /** What an element is turned about here once the room's move `target` is drawn: where its own placement stands then, as in the file. */
 function turnPoint(
-  { placementInFile }: CollabAttempt, state: ViewerState, modelId: string, store: IfcDataStore, entityId: number, globalId: number,
+  attempt: CollabAttempt, state: ViewerState, modelId: string, store: IfcDataStore, entityId: number, globalId: number,
   start: Vec3 | null, target: Vec3,
 ): Vec3 | null {
   if (!hasOwnFile(store)) return start && turnedWithModel(modelId, [start[0] + target[0], start[1] + target[1], start[2] + target[2]]);
-  const at = placementPoints(state, modelId)(entityId), { move } = placementInFile.get(globalId) ?? { move: [0, 0, 0] };
+  const at = placementPoints(state, modelId)(entityId), { move } = attempt.placementsFor(store).file.get(entityId) ?? { move: [0, 0, 0] };
   if (!at) return null;
-  const [x, y, z] = displayedMove(state, modelId, [target[0] - move[0], target[1] - move[1], target[2] - move[2]]); // not in the file
+  const [x, y, z] = displayedMove(state, modelId, [target[0] - move[0], target[1] - move[1], target[2] - move[2]], standsAt(state, modelId, globalId)); // not in the file
   return [at[0] + x, at[1] + y, at[2] + z];
 }
 
 /** The file's half of `reconcilePlacement`: all that is missing in it, or nothing and a message. */
 function reconcileFile(
-  { placementInFile, placementLeftOut }: CollabAttempt, get: () => ViewerState, set: (partial: Partial<ViewerState>) => void,
+  attempt: CollabAttempt, get: () => ViewerState, set: (partial: Partial<ViewerState>) => void,
   modelId: string, store: IfcDataStore, entityId: number, globalId: number, baseline: LocalPlacement, placement: LocalPlacement,
 ): void {
-  const has = placementInFile.get(globalId), change = placementChange(baseline, placement, has?.move, has?.yaw);
+  const { file } = attempt.placementsFor(store), { placementLeftOut } = attempt;
+  const has = file.get(entityId), change = placementChange(baseline, placement, has?.move, has?.yaw);
   const written = change && placementIntoFile(get, modelId, entityId, change.move, change.yaw);
   if (!change || written) placementLeftOut.delete(globalId);
   if (written) {
     // Undoing an older edit of these records would take this move out of the file, or move only the picture.
     for (const id of written) get().invalidateHistoryForEntity(modelId, id);
-    placementInFile.set(globalId, { move: change.target, yaw: change.targetYaw });
+    file.set(entityId, { move: change.target, yaw: change.targetYaw });
   } else if (change && !placementLeftOut.has(globalId)) {
     const name = get().getMutationView(modelId)?.getAttributeMutationsForEntity(entityId).find((edit) => edit.name === 'Name')?.value || store.entities.getName(entityId);
     placementLeftOut.set(globalId, name || `${store.entities.getTypeName(entityId)} #${entityId}`);

@@ -12,6 +12,7 @@ import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
 import * as collab from '@ifc-lite/collab';
+import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { pathForEntity } from '@/lib/collab/entity-paths';
 import { liveCollabAttempt } from '@/lib/collab/session-attempt';
@@ -19,6 +20,8 @@ import { unsentEdits } from '@/lib/collab/sent-edits';
 import { exportModelStep } from '@/lib/export/model-step-export';
 import { joiner, roomYjs, type RoomDoc } from '@/test/collab-room-harness';
 import { rendererDeltaForPlacement, yawOf } from '@/lib/collab/placement-sweep';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
+import { requestRemesh, setRemeshClientFactory, type RemeshClientLike } from '@/lib/remesh/remesh-service';
 import { getEntityCenter } from '@/utils/viewportUtils';
 import { Scene } from '../../../../../packages/renderer/src/scene.js';
 import { waitUntil } from '@/test/settle';
@@ -31,7 +34,7 @@ const model = () => state().models.get(WALL_MODEL)!;
 const room = () => liveCollabAttempt()!.session!.doc as RoomDoc;
 const pathOf = (id = WALL) => pathForEntity(model().ifcDataStore!, id)!;
 
-afterEach(() => { state().stopCollab(); state().clearPendingMeshTranslations(); state().clearPendingMeshRotations(); });
+afterEach(() => { state().stopCollab(); state().clearPendingMeshTranslations(); state().clearPendingMeshRotations(); modelRotationBaker.clear(); setRemeshClientFactory(null); });
 
 async function share(scale = 1, rewrite?: (step: string) => string): Promise<void> {
   const { unit } = WALL_UNITS.find((each) => each.scale === scale)!;
@@ -502,4 +505,132 @@ for (const [where, rewrite] of [
   near(await seenByNewcomer(), turned, 1e-5);
   const file = await saved();
   near(file.point, [2, 1, 0]); near(file.direction!, [0, 1, 0]);
+});
+
+it('restarting the same room on the same model does not apply earlier room moves twice (#14949)', async () => {
+  await seedRectangleWall(WALL_UNITS[0].unit, 1);
+  const roomId = `restart-${crypto.randomUUID()}`;
+  const joinAgain = async () => {
+    const { ifcDataStore: store, geometryResult, idOffset } = model();
+    await state().startCollab({ roomId, role: 'admin', seed: { models: [{
+      modelId: WALL_MODEL, name: 'wall.ifc', store: store!, isIfcx: false, meshes: geometryResult!.meshes, idOffset, schemaVersion: 'IFC4' }] } });
+  };
+  await joinAgain();
+  const peer = other();
+  peer.move([1, 0, 0], 0.5); peer.send();
+  const before = await saved();
+  near(before.point, [3, 1, 0]);
+  near(before.direction!, [Math.cos(0.5), Math.sin(0.5), 0]);
+  state().clearPendingMeshTranslations();
+  state().clearPendingMeshRotations();
+
+  // Wait a tick for y-indexeddb to flush, then leave and rejoin the same room on the same live model.
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  state().stopCollab();
+  await joinAgain();
+  near(collab.getEntityPlacement(room(), pathOf())!.location, [1, 0, 0]);
+  const after = await saved();
+  near(after.point, [3, 1, 0]);
+  near(after.direction!, [Math.cos(0.5), Math.sin(0.5), 0]);
+  assert.equal(state().pendingMeshTranslations, null);
+  assert.equal(state().pendingMeshRotations, null);
+});
+
+for (const mode of ['heading', 'alignment'] as const) it(`a rebuilt shape on a model with ${mode} strips the move in the mesh frame (#14949)`, async () => {
+  await seedRectangleWall(WALL_UNITS[0].unit, 1);
+  const [mesh] = model().geometryResult!.meshes;
+  // Wall starts at IFC (2, 1, 0) -> load-frame (2, 0, -1), running 4 m along +X.
+  mesh.positions.set([2, 0, -1, 6, 0, -1, 6, 3, -1, 2, 3, -1]);
+  if (mode === 'heading') {
+    state().setModelRotation([WALL_MODEL], { angle: Math.PI / 2, pivot: [0, 0, 0] });
+    modelRotationBaker.reconcile(new Map([[WALL_MODEL, { geometry: model().geometryResult!, rotation: { angle: Math.PI / 2, pivot: [0, 0, 0] } }]]));
+  } else {
+    // Same 90° turn (x, y, z) -> (z, y, -x) via federation alignment.
+    const next = new Float32Array(mesh.positions.length);
+    for (let i = 0; i < mesh.positions.length; i += 3) {
+      next[i] = mesh.positions[i + 2]; next[i + 1] = mesh.positions[i + 1]; next[i + 2] = -mesh.positions[i];
+    }
+    mesh.positions.set(next);
+    useViewerStore.setState({ models: new Map([[WALL_MODEL, {
+      ...model(),
+      instanceAlignment: { frame: { map: (x: number, y: number, z: number) => [z, y, -x] } } as never,
+    }]]) });
+  }
+  await start();
+  const peer = other();
+  peer.move([1, 0, 0]); peer.send();
+  state().clearPendingMeshTranslations();
+  // In the displayed frame, +1 m along model X is -1 m along scene Z: (-1, 0, -2) -> (-1, 0, -3).
+  const rebuilt = [-1, 0, -3, -1, 0, -7, -1, 3, -7, -1, 3, -3];
+  const uploads = room().getMap('geometry').size;
+  state().mirrorEntityGeometry(WALL_MODEL, WALL, [{ ...mesh, positions: Float32Array.from(rebuilt) }]);
+  await waitUntil(() => room().getMap('geometry').size !== uploads, 'the rebuilt shape is in the room');
+  // The uploaded unplaced shape must return to share-time (-1, 0, -2) and placementPoint to [-1, 0, -2].
+  near(collab.getPlacementPoint(room(), pathOf())!, [-1, 0, -2], 1e-5);
+  const guest = joiner(room(), await liveCollabAttempt()!.blobStore(), `frame-${mode}-${crypto.randomUUID()}`);
+  try {
+    await guest.reconstructor.reconstruct();
+    const [uploaded] = [...guest.store.state().models.values()][0].geometryResult!.meshes;
+    const raw = [...uploaded.positions].map((value, i) => value + (uploaded.origin?.[i % 3] ?? 0));
+    near(raw, [-1, 0, -2, -1, 0, -6, -1, 3, -6, -1, 3, -2], 1e-5);
+  } finally { guest.reconstructor.teardown(); }
+});
+
+for (const drainedWhileInFlight of [true, false]) it(`a peer move arriving during an in-flight remesh is kept (drained=${drainedWhileInFlight}) (#14949)`, async () => {
+  await seedRectangleWall(WALL_UNITS[0].unit, 1);
+  const cur = model();
+  useViewerStore.setState({ models: new Map([[WALL_MODEL, {
+    ...cur,
+    geometryResult: {
+      ...cur.geometryResult!,
+      coordinateInfo: { ...cur.geometryResult!.coordinateInfo, wasmRtcFrame: { x: 0, y: 0, z: 0, needsShift: false } },
+    },
+  }]]) });
+  const [baseMesh] = model().geometryResult!.meshes;
+  const base = [2, 0, -1, 6, 0, -1, 6, 3, -1, 2, 3, -1];
+  baseMesh.positions.set(base);
+  await start();
+
+  const peer = other();
+  peer.move([1, 0, 0]); peer.send();
+  state().clearPendingMeshTranslations();
+
+  let resolveWorker!: (meshes: MeshData[]) => void;
+  let workerStarted!: () => void;
+  const started = new Promise<void>((resolve) => { workerStarted = resolve; });
+  setRemeshClientFactory(async (): Promise<RemeshClientLike> => ({
+    alive: true,
+    remesh: () => new Promise((resolve) => {
+      workerStarted();
+      resolveWorker = (meshes) => resolve({ meshes, csgFailures: 0, ms: { prepass: 1, produce: 1 } });
+    }),
+    styleWire: async () => ({
+      styleIds: new Uint32Array(), styleColors: new Uint8Array(),
+      materialElementIds: new Uint32Array(), materialColorCounts: new Uint32Array(), materialColors: new Uint8Array(),
+    }),
+    setConfig() {},
+    dispose() {},
+  }));
+
+  const uploads = room().getMap('geometry').size;
+  const remeshPromise = requestRemesh(state, WALL_MODEL, [WALL], 'shape');
+  await started;
+
+  // Peer moves by +2 m X while the worker is still meshing the snapshot that only had +1 m X.
+  peer.move([2, 0, 0]); peer.send();
+  if (drainedWhileInFlight) state().clearPendingMeshTranslations();
+
+  // Worker finishes with the mesh at +1 m X (matching what serializeEntitySubgraph read).
+  const atPlusOne = base.map((value, i) => i % 3 === 0 ? value + 1 : value);
+  resolveWorker([{ ...baseMesh, expressId: WALL, positions: Float32Array.from(atPlusOne) }]);
+  const outcome = await remeshPromise;
+  assert.equal(outcome.status, 'applied');
+  await waitUntil(() => room().getMap('geometry').size !== uploads, 'the remeshed shape is in the room');
+
+  // Peers must see the shape at +3 m X (base + 3), placementPoint still at share-time [2, 0, -1],
+  // and the owner's new (+1 m) mesh must have exactly +2 m queued to reach +3 m.
+  const expectedAtPlusThree = base.map((value, i) => i % 3 === 0 ? value + 3 : value);
+  near(await seenByNewcomer(), expectedAtPlusThree, 1e-5);
+  near(collab.getPlacementPoint(room(), pathOf())!, [2, 0, -1], 1e-5);
+  near(shown(), [2, 0, 0], 1e-5);
 });

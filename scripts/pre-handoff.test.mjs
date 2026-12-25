@@ -319,7 +319,7 @@ test('runGates executes read-only gates concurrently and prints output in determ
     { name: 'slow-first', args: ['gate.mjs', 'a', 'b', '80'] },
     { name: 'fast-second', args: ['gate.mjs', 'b', 'a', '0'] },
     { name: 'skipped-third', args: ['gate.mjs', 'c', 'a', '0'], unavailable: 'skip reason' },
-  ], (line) => logged.push(line));
+  ], (line) => logged.push(line), { concurrency: 2 });
 
   assert.deepEqual(rows.map((r) => [r.gate, r.result]), [
     ['slow-first', 'PASS'],

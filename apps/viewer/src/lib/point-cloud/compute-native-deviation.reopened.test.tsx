@@ -292,6 +292,10 @@ it('#14770 model changes during async readback refuse with ModelShapesChangedErr
   const changes: Record<string, () => void> = {
     'meshed again': () => state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 30, [1, 0, 0, 1])]]])),
     'closed': () => useViewerStore.setState({ models: new Map() }),
+    'geometry cleared': () => useViewerStore.setState(({ models }) => {
+      const current = models.get(MODEL);
+      return current ? { models: new Map(models).set(MODEL, { ...current, geometryResult: null }) } : {};
+    }),
     'moved': () => place(50, 0),
     'shape edit': () => SHAPE_EDITS['a deletion'](editable()),
   };
@@ -775,11 +779,19 @@ it('#14770 pointclouds.computeDeviation honors cancellation during storedSceneRe
     model: { id: MODEL, name: MODEL, expressIdOffset: 0, maxExpressId: 7 },
     commitAsync: <T,>(fn: () => Promise<T>) => { commitCalls1++; return fn(); },
   } as unknown as OperationExecutionContext;
+  const pending1 = computeOp.execute({ tolerance_metres: 0.05 }, ctx1);
   try {
-    const pending = computeOp.execute({ tolerance_metres: 0.05 }, ctx1);
     await advance(10);
     abort1.abort(new Error('cancelled during storedSceneRead'));
-    await assert.rejects(pending, /cancelled during storedSceneRead/);
+    const outcome1 = await Promise.race([
+      pending1.then(
+        () => ({ status: 'resolved' as const }),
+        (reason: unknown) => ({ status: 'rejected' as const, reason }),
+      ),
+      advance(50).then(() => ({ status: 'pending' as const })),
+    ]);
+    assert.equal(outcome1.status, 'rejected', 'aborting during storedSceneRead rejects before storedSceneRead settles');
+    assert.match(String(outcome1.reason), /cancelled during storedSceneRead/);
     useViewerStore.setState({
       models: new Map([[MODEL, model1]]),
       ifcDataStore: model1.ifcDataStore,
@@ -792,6 +804,7 @@ it('#14770 pointclouds.computeDeviation honors cancellation during storedSceneRe
     assert.equal(state().pointCloudDeviationComputed, false);
   } finally {
     endRead(true);
+    await pending1.catch(() => { /* swallow-ok: drain rejected or late-settled promise on failure */ });
   }
 
   // 2. Abort while waiting on async OPFS geometry readback (export queue): rejects immediately, never enters commitAsync or GPU.
@@ -808,16 +821,25 @@ it('#14770 pointclouds.computeDeviation honors cancellation during storedSceneRe
     model: { id: MODEL, name: MODEL, expressIdOffset: 0, maxExpressId: 7 },
     commitAsync: <T,>(fn: () => Promise<T>) => { commitCalls2++; return fn(); },
   } as unknown as OperationExecutionContext;
+  const pending2 = computeOp.execute({ tolerance_metres: 0.05 }, ctx2);
   try {
-    const pending = computeOp.execute({ tolerance_metres: 0.05 }, ctx2);
     await advance(10);
     abort2.abort(new Error('cancelled during OPFS readback'));
-    await assert.rejects(pending, /cancelled during OPFS readback/);
+    const outcome2 = await Promise.race([
+      pending2.then(
+        () => ({ status: 'resolved' as const }),
+        (reason: unknown) => ({ status: 'rejected' as const, reason }),
+      ),
+      advance(50).then(() => ({ status: 'pending' as const })),
+    ]);
+    assert.equal(outcome2.status, 'rejected', 'aborting during OPFS readback rejects before export queue settles');
+    assert.match(String(outcome2.reason), /cancelled during OPFS readback/);
     assert.equal(commitCalls2, 0, 'commitAsync was not admitted while cancelled during OPFS readback');
     assert.equal(harness2.computeCalls, 0, 'no GPU dispatch after cancellation during OPFS readback');
   } finally {
     releaseQueue();
     await blocker;
+    await pending2.catch(() => { /* swallow-ok: drain rejected or late-settled promise on failure */ });
   }
   await advance(15);
   assert.equal(commitCalls2, 0, 'released readback queue still did not enter commitAsync');

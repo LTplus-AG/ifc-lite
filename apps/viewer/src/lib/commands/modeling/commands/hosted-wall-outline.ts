@@ -10,24 +10,48 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { localBodyPoints } from '../../../../../../../packages/create/src/in-store/resolve-host.js';
+import { pointInPolygon } from '@ifc-lite/create';
+import { localBodyPlan } from '../../../../../../../packages/create/src/in-store/resolve-host.js';
 import type { Vec2 } from '@/lib/snap/types';
 import { convexHull } from '@/lib/wall-rects-from-meshes';
 
 /** How deep in the outline a body point must be to make the body not convex, metres. */
 const INSIDE = 1e-3;
 
+export type WallOutlineRings = readonly (readonly Vec2[])[];
+
 /**
- * The convex outline of `wallId`'s body in its own frame, counter-clockwise,
- * scaled by `scale` to metres: the same points its bounds are taken from. A
- * clipped body counts as unclipped. Null where the body cannot be read, or where
- * a point of it lies inside the outline: an L-shaped or curved wall does not fill
- * its convex outline, so being in that says nothing about being in the wall.
+ * The plan outline ring(s) of `wallId`'s body in its own frame, scaled by `scale`
+ * to metres. Uses the shared body plan reader (`localBodyPlan`, which derives plan
+ * outlines from both vertical extrusions and verified mesh face sets, #15254).
+ * When no safe plan outline can be read (e.g. open, slanted or broken mesh, or an
+ * elevation-extruded solid), falls back to the point-only convex hull if no body
+ * point lies strictly inside it; otherwise null.
  */
-export function wallOutline(store: IfcDataStore, view: MutablePropertyView | null, wallId: number, scale: number): readonly Vec2[] | null {
-  const points = localBodyPoints(store, wallId, view)?.map(([x, y]): Vec2 => [x * scale, y * scale]) ?? [];
+export function wallOutline(store: IfcDataStore, view: MutablePropertyView | null, wallId: number, scale: number): WallOutlineRings | null {
+  const body = localBodyPlan(store, wallId, view);
+  if (!body) return null;
+  if (body.outlines) return body.outlines.map((ring) => ring.map(([x, y]): Vec2 => [x * scale, y * scale]));
+  const points = body.points.map(([x, y]): Vec2 => [x * scale, y * scale]);
   const hull = convexHull(points.map(([x, y]) => [x, y]));
-  return hull.length >= 3 && !points.some((p) => inConvexOutline(hull, p, -INSIDE)) ? hull : null;
+  return hull.length >= 3 && !points.some((p) => inConvexOutline(hull, p, -INSIDE)) ? [hull] : null;
+}
+
+/** Whether `p` is in any ring of `outlines`, or within `eps` metres of its boundary. */
+export function inWallOutline(outlines: WallOutlineRings, p: Vec2, eps: number): boolean {
+  const eps2 = eps * eps;
+  return outlines.some((ring) => {
+    if (ring.length < 3) return false;
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i]!, b = ring[(i + 1) % ring.length]!;
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const len2 = dx * dx + dy * dy;
+      const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2));
+      const ex = a[0] + t * dx - p[0], ey = a[1] + t * dy - p[1];
+      if (ex * ex + ey * ey <= eps2) return true;
+    }
+    return pointInPolygon(p[0], p[1], ring);
+  });
 }
 
 /** Whether `p` is in the convex, counter-clockwise `outline`, or within `eps` metres of it; a negative `eps` asks for that far inside. */

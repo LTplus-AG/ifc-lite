@@ -22,6 +22,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { HostAnchor, HostBounds, HostKind } from './anchor.js';
 import { AnchorEntityReader, resolveSpatialAnchor } from './resolve-anchor.js';
 import { addOutline, profileRing, type PlanOutlines, type Point2 } from './plan-outline.js';
+import { readFaceSetPlan, readPnIndex } from './mesh-outline.js';
 
 const HOST_KINDS: ReadonlyMap<string, HostKind> = new Map([
   ['IFCWALL', 'wall'],
@@ -66,10 +67,10 @@ export function resolveHostAnchor(
   }
   const anchor = resolveSpatialAnchor(store, storeyId, view);
 
-  const shapeId = refId(named(host, 'Representation', 6));
-  const outlines: PlanOutlines = { rings: [], complete: true };
-  const hostBounds = shapeId === null ? null : bodyBounds(reader, shapeId, outlines);
-  const hostOutlines = hostKind === 'wall' && hostBounds && outlines.complete ? outlines.rings : undefined;
+  const plan = hostKind === 'wall' ? localBodyPlan(store, hostExpressId, view) : undefined;
+  const shapeId = plan !== undefined ? null : refId(named(host, 'Representation', 6));
+  const hostBounds = plan !== undefined ? (plan?.bounds ?? null) : shapeId === null ? null : bodyBounds(reader, shapeId);
+  const hostOutlines = plan?.outlines ?? undefined;
   return { ...anchor, hostId: hostExpressId, hostKind, hostPlacementId, hostBounds, ...(hostOutlines && { hostOutlines }), ...(roofId === undefined ? {} : { roofId }) };
 }
 
@@ -103,6 +104,48 @@ export function placedBodyExtent(
 export function localBodyExtent(store: IfcDataStore, productId: number, view?: MutablePropertyView | null): HostBounds | null {
   const points = localBodyPoints(store, productId, view);
   return points && boundsOf(points);
+}
+
+/** Package-private: body points, bounds and verified plan outlines (when readable) in the
+ * product's own frame, cached per store, view revision and product so repeated pointer moves
+ * never re-read large meshes while edits invalidate immediately (#15254). */
+export interface LocalBodyPlan {
+  readonly points: readonly Vec3[];
+  readonly bounds: HostBounds;
+  readonly outlines: readonly (readonly Point2[])[] | null;
+}
+
+const coldPlansByStore = new WeakMap<IfcDataStore, Map<number, LocalBodyPlan | null>>();
+const livePlansByView = new WeakMap<MutablePropertyView, { store: IfcDataStore; revision: number; plans: Map<number, LocalBodyPlan | null> }>();
+
+function planCache(store: IfcDataStore, view?: MutablePropertyView | null): Map<number, LocalBodyPlan | null> | null {
+  if (!view) {
+    let plans = coldPlansByStore.get(store);
+    if (!plans) coldPlansByStore.set(store, plans = new Map());
+    return plans;
+  }
+  if (typeof view.getMutationRevision !== 'function') return null;
+  const revision = view.getMutationRevision();
+  const known = livePlansByView.get(view);
+  if (known?.store === store && known.revision === revision) return known.plans;
+  const plans = new Map<number, LocalBodyPlan | null>();
+  livePlansByView.set(view, { store, revision, plans });
+  return plans;
+}
+
+export function localBodyPlan(store: IfcDataStore, productId: number, view?: MutablePropertyView | null): LocalBodyPlan | null {
+  const cache = planCache(store, view);
+  if (cache?.has(productId)) return cache.get(productId)!;
+  const reader = new AnchorEntityReader(store, view);
+  const product = reader.entity(productId);
+  const shapeId = product ? refId(named(product, 'Representation', 6)) : null;
+  const outlines: PlanOutlines = { rings: [], complete: true };
+  const points = shapeId === null ? null : bodyPoints(reader, shapeId, outlines);
+  const result: LocalBodyPlan | null = points
+    ? { points, bounds: boundsOf(points), outlines: outlines.complete && outlines.rings.length > 0 ? outlines.rings : null }
+    : null;
+  cache?.set(productId, result);
+  return result;
 }
 
 /** Package-private: the points `localBodyExtent` bounds, for callers that need the body's outline. */
@@ -216,6 +259,14 @@ function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3
       for (const id of mapped.items) stack.push({ id, frame, exit: false });
       continue;
     }
+    if ((type === 'IFCTRIANGULATEDFACESET' || type === 'IFCPOLYGONALFACESET') && outlines) {
+      const faceSet = readFaceSetPlan(reader, item, task.frame);
+      if (!faceSet || faceSet.points.length === 0 || out.length + faceSet.points.length > 100_000) return false;
+      for (const p of faceSet.points) out.push(p);
+      if (faceSet.rings) outlines.rings.push(...faceSet.rings);
+      else outlines.complete = false;
+      continue;
+    }
     let points = leaves.get(task.id);
     if (!points) {
       points = [];
@@ -224,7 +275,9 @@ function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3
         const list = refId(item.attributes[0]);
         const coords = list === null ? null : reader.entity(list)?.attributes[0];
         if (!Array.isArray(coords) || coords.length > 100_000) return false;
-        for (const c of coords) { const p = vec3(c); if (!p) return false; points.push(p); }
+        const pn = readPnIndex(type, item.attributes[type === 'IFCTRIANGULATEDFACESET' ? 4 : 3], coords.length);
+        const picked = Array.isArray(pn) ? pn.map((i) => coords[i]) : coords;
+        for (const c of picked) { const p = vec3(c); if (!p) return false; points.push(p); }
       }
       leaves.set(task.id, points);
     }

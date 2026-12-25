@@ -75,13 +75,16 @@ const EDITS: [string, number, string, string, Edit][] = [
   ["a type's length, changed to a number with a unit", TYPE, 'Qto_Own', 'Length', toNumber(TYPE, 'Qto_Own', 'Length', '#2')],
   ["an element's length without a readable unit, changed to a number", WALL, 'Qto_Odd', 'Length', toNumber(WALL, 'Qto_Odd', 'Length')],
   ["a type's length without a readable unit, changed to a number", TYPE, 'Qto_Odd', 'Length', toNumber(TYPE, 'Qto_Odd', 'Length')],
-  ["an element's number without a readable unit, beside an edit", WALL, 'Qto_Number', 'Factor', view => { view.setQuantity(WALL, 'Qto_Number', 'Count', 6, QuantityType.Count); }],
 ];
+
+/** Nobody edits this number, so its record stays as the file has it and there is nothing to report (#15056). */
+const UNTOUCHED: (typeof EDITS)[number] =
+  ["an element's number without a readable unit, beside an edit", WALL, 'Qto_Number', 'Factor', view => { view.setQuantity(WALL, 'Qto_Number', 'Count', 6, QuantityType.Count); }];
 
 for (const merged of [false, true]) {
   const how = merged ? 'merged' : 'single';
 
-  it.each(EDITS)(`IFC4, ${how} export: only says that it left out %s`, async (_, entity, set, name, edit) => {
+  it.each([...EDITS, UNTOUCHED])(`IFC4, ${how} export: only says that it left out %s`, async (_, entity, set, name, edit) => {
     const { lines, warnings } = await save(edit, set, name, 'IFC4', merged);
     expect(lines).toEqual([]);
     expect(warnings).toEqual([expect.stringMatching(new RegExp(`'${name}' in '${set}' of #${entity} .*0\\.5 was left out, because IFC4 has no IfcQuantityNumber`))]);
@@ -91,5 +94,12 @@ for (const merged of [false, true]) {
     const { lines, warnings } = await save(edit, set, name, 'IFC4X3', merged);
     expect(lines).toEqual([expect.stringContaining(`'${name}',$,$,0.5`)]);
     expect(warnings).toEqual([expect.stringMatching(new RegExp(`could not be written for ${set}\\.${name} of .*\\(#${entity}\\)`))]);
+  });
+
+  it(`IFC4X3, ${how} export: keeps ${UNTOUCHED[0]} as it is`, async () => {
+    const [, , set, name, edit] = UNTOUCHED;
+    const { lines, warnings } = await save(edit, set, name, 'IFC4X3', merged);
+    expect(lines).toEqual(["#48=IFCQUANTITYNUMBER('Factor',$,'no unit',0.5,$);"]);
+    expect(warnings).toEqual([]);
   });
 }

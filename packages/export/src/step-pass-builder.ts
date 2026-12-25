@@ -332,6 +332,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     skipPropertySetIds: new Set<number>(),
     skipRelationshipIds: new Set<number>(),
     relationSplits: new Map(),
+    anchoredQuantityRels: { positions: new Map(), pending: [] },
 
     // Written by the georeferencing pass and read again by the final
     // assembly, which is why they are pass state and not phase locals.

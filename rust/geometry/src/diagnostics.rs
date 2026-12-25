@@ -82,7 +82,8 @@ pub enum BoolFailureReason {
         polys_a: usize,
         polys_b: usize,
     },
-    /// One or both operand meshes were empty before polygon extraction.
+    /// An operand mesh came out empty and nothing explains it. One that is empty
+    /// as authored, like the intersection of two solids apart, is no failure (#14799).
     EmptyOperand,
     /// Polygon extraction yielded an empty list (degenerate / non-finite vertices).
     DegenerateOperand,

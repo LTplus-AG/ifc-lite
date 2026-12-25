@@ -35,6 +35,20 @@ fn present(
     resolve_present(attr, decoder).map_err(|Refused| refused(face))
 }
 
+/// The unit axis to revolve about. A missing Axis is the IFC derived default +Z
+/// (§3.12); a zero one has no direction and takes the same default, on count
+/// (#14799). Ratios whose squared length overflows are rescaled first, so they
+/// keep their direction rather than normalising to a zero axis.
+fn axis_direction(axis1: &Axis1Placement) -> nalgebra::Vector3<f64> {
+    nalgebra::Vector3::from(crate::math::v3::unoverflowed(axis1.axis_or_ifc_default()))
+        .try_normalize(1e-12)
+        .unwrap_or_else(|| {
+            // Only a supplied Axis can be this short.
+            crate::placement::note_axis_substitution();
+            nalgebra::Vector3::z()
+        })
+}
+
 /// Tessellate an `IfcSurfaceOfRevolution` face by sweeping its profile curve
 /// around the axis through the angular extent recovered from the face's edge
 /// loops. Falls back to the planar boundary approximation when the profile
@@ -69,15 +83,9 @@ pub(super) fn lower_revolution(
     // IfcAxis1Placement: 0=Location, 1=Axis(Direction). It is read whole and
     // a read that fails refuses the face: every part used to be swallowed
     // (`.ok()`), turning an unreadable Location into the origin and an
-    // unreadable Axis into +Z (PROC-S7, PROC-S9). A missing Axis is the IFC
-    // derived default +Z (§3.12); a zero one has no direction and takes the
-    // same default, as before. Ratios whose squared length overflows are
-    // rescaled first, so they keep their direction rather than normalising
-    // to a zero axis.
+    // unreadable Axis into +Z (PROC-S7, PROC-S9).
     let axis1 = noting_refusal(face, Axis1Placement::read(&ap, decoder).map_err(Into::into))?;
-    let mut axis_dir = Vector3::from(crate::math::v3::unoverflowed(axis1.axis_or_ifc_default()))
-        .try_normalize(1e-12)
-        .unwrap_or_else(|| Vector3::new(0.0, 0.0, 1.0));
+    let mut axis_dir = axis_direction(&axis1);
     let mut axis_origin = Point3::from(axis1.location);
 
     // Sample the generator profile curve. A profile whose data does not read
@@ -187,4 +195,35 @@ pub(super) fn lower_revolution(
 
     Ok(FaceGeometry::Revolution(RevolutionPlan { axis_origin, axis_x, axis_y,
         axis_dir, local_profile, n_angle, a_min, span, natural_angle, rtc }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::lower_face;
+    use crate::placement::substituted_axes;
+    use ifc_lite_core::EntityDecoder;
+
+    /// A quarter dome about +Z, whose surface has its own axis to revolve about.
+    #[test]
+    fn issue_14799_a_replaced_revolution_axis_is_counted() {
+        for (what, axis, replaced) in [
+            ("a given Axis", "#18", false),
+            ("no Axis: +Z by IFC", "$", false),
+            ("a short Axis", "#19", true),
+        ] {
+            let source = format!("#1=IFCADVANCEDFACE((#2),#10,.T.);#2=IFCFACEOUTERBOUND(#3,.T.);\n\
+#3=IFCEDGELOOP((#21,#22,#23));#21=IFCORIENTEDEDGE(*,*,#51,.T.);#22=IFCORIENTEDEDGE(*,*,#52,.T.);\n\
+#23=IFCORIENTEDEDGE(*,*,#53,.T.);#51=IFCEDGECURVE(#31,#32,$,.T.);#52=IFCEDGECURVE(#32,#33,$,.T.);\n\
+#53=IFCEDGECURVE(#33,#31,$,.T.);#31=IFCVERTEXPOINT(#41);#32=IFCVERTEXPOINT(#15);#33=IFCVERTEXPOINT(#43);\n\
+#41=IFCCARTESIANPOINT((0.,0.,1.));#15=IFCCARTESIANPOINT((1.,0.,0.));#43=IFCCARTESIANPOINT((0.,1.,0.));\n\
+#10=IFCSURFACEOFREVOLUTION(#13,$,#16);#13=IFCARBITRARYOPENPROFILEDEF(.CURVE.,$,#14);\n\
+#14=IFCPOLYLINE((#41,#15));#16=IFCAXIS1PLACEMENT(#17,{axis});#17=IFCCARTESIANPOINT((0.,0.,0.));\n\
+#18=IFCDIRECTION((0.,0.,1.));#19=IFCDIRECTION((1.E-13,0.,0.));");
+            let mut decoder = EntityDecoder::new(&source);
+            let face = decoder.decode_by_id(1).unwrap();
+            let before = substituted_axes();
+            lower_face(&face, &mut decoder, Default::default(), None).unwrap();
+            assert_eq!(substituted_axes() != before, replaced, "{what}");
+        }
+    }
 }

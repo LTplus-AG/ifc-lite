@@ -39,13 +39,15 @@ export async function readInstancedOccurrences(
   // NaN or negative would make every comparison false and pass any size: not a bound.
   if (!(budget >= 0)) throw new GeometryUnavailableError(`Instanced readback bound ${budget} is not a byte count`);
   const frame = instanceFrameAt(modelIndex);
+  /** Aligned anew meanwhile: the pieces would stand in two places, or all in the former one. */
+  const inFrame = () => { if (instanceFrameAt(modelIndex) !== frame) throw new ShapesMovedError(); };
   const out: MeshData[] = [];
   let bytes = 0;
   let index = 0;
   for await (const shard of backing.reader.instancedShards(options)) {
     const current = index++;
     if (needed.has(current)) {
-      if (instanceFrameAt(modelIndex) !== frame) throw new ShapesMovedError(); // aligned anew meanwhile
+      inFrame();
       let meshes: MeshData[];
       try {
         // Charged per occurrence before it is expanded: an over-budget read is refused without allocating it.
@@ -63,5 +65,6 @@ export async function readInstancedOccurrences(
     }
     if (current >= last) break;
   }
+  inFrame(); // closing the reader waits as well
   return out;
 }

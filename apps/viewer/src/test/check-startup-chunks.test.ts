@@ -49,3 +49,33 @@ test('a micro-chunk storm fails', async (t) => {
   const directory = dist(t, chunks, leaves);
   await assert.rejects(checkStartupChunks(directory), new RegExp(`loads ${MAX_EAGER_JS_FILES + 1} JS files eagerly`));
 });
+
+test('a lazy chunk cycle evaluating class extends across chunks fails', async (t) => {
+  // Reproduces the exact runtime TypeError: Class extends value undefined
+  // when a lazy cycle (storey-model -> AnchorEntityReader -> parser-lazy -> McpPlayground -> storey-model)
+  // evaluates `class extends <importedBase>` before the imported chunk initializes.
+  const directory = dist(t, {
+    'main.js': 'import{t}from"./boot.js";t();',
+    'boot.js': 'export const t=()=>import("./mcp.js");',
+    'mcp.js': 'import{c}from"./storey-model.js";export const stepEnvelope=()=>1;export const run=()=>c;',
+    'storey-model.js': 'import{t as s}from"./anchor-reader.js";export var c=class extends s{};',
+    'anchor-reader.js': 'import{p}from"./parser-lazy.js";export class t{read(){return p();}}',
+    'parser-lazy.js': 'import{stepEnvelope}from"./mcp.js";export const p=()=>stepEnvelope();',
+  }, ['boot.js']);
+  await assert.rejects(
+    checkStartupChunks(directory),
+    /Circular chunks evaluate class extends across an import cycle \(TDZ hazard\): assets\/storey-model\.js extends \[s\]/,
+  );
+});
+
+test('a benign vendor cycle with only local class extends passes', async (t) => {
+  // Mirrors apache-arrow internal chunk cycles where every `class extends`
+  // references a superclass defined inside the same chunk, not across the SCC.
+  const directory = dist(t, {
+    'main.js': 'import{t}from"./boot.js";t();',
+    'boot.js': 'export const t=()=>import("./arrow-a.js");',
+    'arrow-a.js': 'import{helper}from"./arrow-b.js";class Base{}export class Child extends Base{run(){return helper();}}',
+    'arrow-b.js': 'import{Child}from"./arrow-a.js";export const helper=()=>Child;',
+  }, ['boot.js']);
+  assert.equal((await checkStartupChunks(directory)).length, 2);
+});

@@ -19,3 +19,7 @@ export function useLevelTargetsModule(): LevelTargetsModule | null {
 export function ensureLevelTargetsLoaded(): void {
   // Already loaded eagerly in the Node test environment.
 }
+
+export function getLevelTargetsLoadError(): unknown {
+  return null;
+}

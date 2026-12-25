@@ -22,3 +22,8 @@ export function isMutationRuntimeBridgeLoaded(): boolean {
 export function hydrateMutationRuntimeBridge(): Promise<void> {
   return Promise.resolve();
 }
+
+export function onMutationRuntimeBridgeHydrated(listener: () => void): () => void {
+  listener();
+  return () => {};
+}

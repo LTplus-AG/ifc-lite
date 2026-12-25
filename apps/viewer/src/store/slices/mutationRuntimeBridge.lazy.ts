@@ -9,6 +9,17 @@
  * Pure read-only cold-boot classification (`structural-view.ts` and
  * `physical-objects.ts`) does NOT live here — it uses synchronous
  * `ifc-class-roles.ts` so cold-boot selectors are exact on the first call.
+ *
+ * Invariant for reactive callers (`effectiveScheduleGroups`, `isTurned` /
+ * `resolveMoveInModelAxes`, `readEffectiveMetadataRecord`, etc.):
+ * - All authoring panels/hosts (`PropertiesPanelHost`, `renderPanelBody`,
+ *   `DeferredRuntimeProviders`, `collabSlice.session`) await
+ *   `ensureMutationAuthoringRuntime()` (which awaits `hydrateMutationRuntimeBridge()`)
+ *   before mounting or executing writes.
+ * - If a cold read triggers `kickOffHydration(...)` before the bridge is ready
+ *   (e.g. a view registered before `ensureMutationAuthoringRuntime()` finishes),
+ *   `onMutationRuntimeBridgeHydrated` notifies `mutationSlice.lazy.ts` to bump
+ *   `mutationVersion`, immediately recomputing every reactive selector/memo.
  */
 
 import type { EffectiveRelationshipOverlay, IfcDataStore } from '@ifc-lite/parser';
@@ -21,6 +32,7 @@ type ImplMod = typeof import('./mutationRuntimeBridge.impl.js');
 
 let bridge: ImplMod | null = null;
 let loading: Promise<void> | null = null;
+const hydrationListeners = new Set<() => void>();
 
 const EMPTY_OVERLAY: EffectiveRelationshipOverlay = { relationships: [], supersededSourceIds: new Set() };
 
@@ -28,11 +40,23 @@ export function isMutationRuntimeBridgeLoaded(): boolean {
   return bridge !== null;
 }
 
+export function onMutationRuntimeBridgeHydrated(listener: () => void): () => void {
+  if (bridge) {
+    listener();
+    return () => {};
+  }
+  hydrationListeners.add(listener);
+  return () => { hydrationListeners.delete(listener); };
+}
+
 export function hydrateMutationRuntimeBridge(): Promise<void> {
   if (bridge) return Promise.resolve();
   loading ??= import('./mutationRuntimeBridge.impl.js').then(
     (mod) => {
       bridge = mod;
+      const pending = [...hydrationListeners];
+      hydrationListeners.clear();
+      for (const listener of pending) listener();
     },
     (error: unknown) => {
       loading = null;

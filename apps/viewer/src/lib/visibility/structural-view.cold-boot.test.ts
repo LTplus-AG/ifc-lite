@@ -11,6 +11,7 @@
  * Imports only pre-existing modules at top level for revert-oracle compatibility.
  */
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import {
@@ -27,7 +28,9 @@ import { countObjects } from '@/lib/object-count';
 import { isAnalyticalProduct, resolveViewHiddenEntities, structuralViewHidden } from './structural-view';
 
 function importOptionalLazy<T>(specifier: string): Promise<T | null> {
-  return import(specifier).then((mod) => mod as T, () => null);
+  const sourcePath = new URL(specifier.replace(/\.js$/, '.ts'), import.meta.url);
+  if (!existsSync(sourcePath)) return Promise.resolve(null);
+  return import(specifier) as Promise<T>;
 }
 
 describe('cold-boot analytical visibility, physical-object counts, and .lazy bridge invariants', () => {
@@ -162,24 +165,36 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
     const lazyBridge = await importOptionalLazy<{
       isMutationRuntimeBridgeLoaded: () => boolean;
       hydrateMutationRuntimeBridge: () => Promise<void>;
+      onMutationRuntimeBridgeHydrated?: (listener: () => void) => () => void;
     }>('../../store/slices/mutationRuntimeBridge.lazy.js');
     if (lazyBridge) {
+      let notified = 0;
+      lazyBridge.onMutationRuntimeBridgeHydrated?.(() => { notified += 1; });
       await lazyBridge.hydrateMutationRuntimeBridge();
       assert.equal(lazyBridge.isMutationRuntimeBridgeLoaded(), true);
+      if (lazyBridge.onMutationRuntimeBridgeHydrated) {
+        assert.equal(notified, 1, 'hydration listener must fire when mutationRuntimeBridge.lazy hydrates');
+        lazyBridge.onMutationRuntimeBridgeHydrated(() => { notified += 1; });
+        assert.equal(notified, 2, 'subscribing after hydration must fire immediately');
+      }
     }
 
     const lazyLevel = await importOptionalLazy<{
       ensureLevelTargetsLoaded: () => void;
+      getLevelTargetsLoadError?: () => unknown;
     }>('../level-targets.lazy.js');
     if (lazyLevel) {
       assert.equal(typeof lazyLevel.ensureLevelTargetsLoaded, 'function');
+      if (lazyLevel.getLevelTargetsLoadError) assert.equal(lazyLevel.getLevelTargetsLoadError(), null);
     }
 
     const lazyGrids = await importOptionalLazy<{
       ensureAuthoredGridModuleLoaded: () => void;
+      getAuthoredGridLoadError?: () => unknown;
     }>('../grids/authored-grid-meshes.lazy.js');
     if (lazyGrids) {
       assert.equal(typeof lazyGrids.ensureAuthoredGridModuleLoaded, 'function');
+      if (lazyGrids.getAuthoredGridLoadError) assert.equal(lazyGrids.getAuthoredGridLoadError(), null);
     }
   });
 });

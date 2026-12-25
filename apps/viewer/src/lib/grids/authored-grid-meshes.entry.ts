@@ -19,3 +19,7 @@ export function useAuthoredGridModule(): AuthoredGridModule | null {
 export function ensureAuthoredGridModuleLoaded(): void {
   // Already loaded eagerly in the Node test environment.
 }
+
+export function getAuthoredGridLoadError(): unknown {
+  return null;
+}

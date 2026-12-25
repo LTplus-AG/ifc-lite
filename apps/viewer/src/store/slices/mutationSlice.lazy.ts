@@ -18,7 +18,7 @@ import { getLegacySourceMutationView, isLegacySourceRef, LEGACY_MUTATION_MODEL_I
 import { hasPendingScheduleEdits } from './pending-outside-view.js';
 import { isGeorefMutation, pruneMutationHistory } from './mutation-history-prune.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
-import { hydrateMutationRuntimeBridge } from '@/store/slices/mutationRuntimeBridge.entry';
+import { hydrateMutationRuntimeBridge, isMutationRuntimeBridgeLoaded, onMutationRuntimeBridgeHydrated } from '@/store/slices/mutationRuntimeBridge.entry';
 
 type MutationModule = typeof import('./mutationSlice.js');
 type MutationViewModule = typeof import('@/sdk/adapters/mutation-view');
@@ -26,6 +26,7 @@ type StoreBinding = {
   set: Parameters<StateCreator<ViewerState, [], [], MutationSlice>>[0];
   get: Parameters<StateCreator<ViewerState, [], [], MutationSlice>>[1];
   api: StoreApi<ViewerState>;
+  bridgeVersionBumped: boolean;
 };
 
 let loadedModule: MutationModule | null = null;
@@ -66,8 +67,10 @@ function hydrateBinding(mod: MutationModule, binding: StoreBinding): void {
     mutationVersion: _ver, georefMutations: _gm, ...actions
   } = mod.createMutationSlice(binding.set, binding.get, binding.api);
   const current = binding.get();
-  const hasLoadedModel = (current.models?.size ?? 0) > 0 || Boolean(current.ifcDataStore);
-  binding.set(hasLoadedModel ? { ...actions, mutationVersion: current.mutationVersion + 1 } : actions);
+  const hasLoadedModel = (current.models?.size ?? 0) > 0 || Boolean(current.ifcDataStore) || current.mutationViews.size > 0;
+  binding.set(hasLoadedModel && !binding.bridgeVersionBumped
+    ? { ...actions, mutationVersion: current.mutationVersion + 1 }
+    : actions);
 }
 
 function hydratePendingBindings(mod: MutationModule): void {
@@ -107,8 +110,17 @@ const coldWrite = <K extends MutationActionKey>(name: K): MutationSlice[K] =>
 
 export const createMutationSlice: StateCreator<ViewerState, [], [], MutationSlice> = (set, get, api) => {
   if (loadedModule) return loadedModule.createMutationSlice(set, get, api);
-  const binding: StoreBinding = { set, get, api };
+  const binding: StoreBinding = { set, get, api, bridgeVersionBumped: false };
   activeBindings.add(binding);
+  if (!isMutationRuntimeBridgeLoaded()) {
+    onMutationRuntimeBridgeHydrated(() => {
+      const current = get();
+      if ((current.models?.size ?? 0) > 0 || Boolean(current.ifcDataStore) || current.mutationViews.size > 0) {
+        binding.bridgeVersionBumped = true;
+        set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
+      }
+    });
+  }
 
   return {
     mutationViews: new Map(), storeEditors: new Map(), removedNewEntities: new Map(),

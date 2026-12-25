@@ -12,30 +12,79 @@ import { useSyncExternalStore } from 'react';
 
 export type AuthoredGridModule = typeof import('./authored-grid-meshes.js');
 
-let cached: AuthoredGridModule | null = null;
+interface LoadState {
+  readonly mod: AuthoredGridModule | null;
+  readonly error: unknown;
+}
+
+const MAX_AUTO_RETRIES = 2;
+const RETRY_BASE_MS = 1000;
+
+let state: LoadState = { mod: null, error: null };
 let loading: Promise<void> | null = null;
+let autoRetries = 0;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
 const listeners = new Set<() => void>();
 
-export function ensureAuthoredGridModuleLoaded(): void {
-  if (cached || loading) return;
+function notify(): void {
+  for (const listener of listeners) listener();
+}
+
+function clearRetryTimer(): void {
+  if (retryTimer !== null) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+}
+
+function startLoad(isAutoRetry: boolean): void {
+  if (state.mod || loading) return;
+  clearRetryTimer();
+  if (!isAutoRetry) autoRetries = 0;
+  if (state.error !== null) {
+    state = { mod: null, error: null };
+    notify();
+  }
   loading = import('./authored-grid-meshes.js').then(
     (mod) => {
-      cached = mod;
-      for (const listener of listeners) listener();
+      loading = null;
+      autoRetries = 0;
+      state = { mod, error: null };
+      notify();
     },
     (error: unknown) => {
       loading = null;
+      state = { mod: null, error };
       console.warn('[authored-grid-meshes] Failed to load authored grid renderer:', error);
+      notify();
+      if (listeners.size > 0 && autoRetries < MAX_AUTO_RETRIES) {
+        autoRetries += 1;
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          if (!state.mod && listeners.size > 0) startLoad(true);
+        }, RETRY_BASE_MS * autoRetries);
+      }
     },
   );
 }
 
+export function ensureAuthoredGridModuleLoaded(): void {
+  startLoad(false);
+}
+
+export function getAuthoredGridLoadError(): unknown {
+  return state.error;
+}
+
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) clearRetryTimer();
+  };
 };
-const getSnapshot = () => cached;
+const getSnapshot = () => state;
 
 export function useAuthoredGridModule(): AuthoredGridModule | null {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot).mod;
 }

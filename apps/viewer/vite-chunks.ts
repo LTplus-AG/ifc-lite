@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { lazyBarrelChunkGroups } from './vite-chunks-lazy';
+import { assertNoLazyBarrelCycles, lazyBarrelChunkGroups, lazyBarrelCoreChunkGroups } from './vite-chunks-lazy';
 export * from './vite-chunks-lazy';
 
 /** Group large third-party payloads without claiming their shared dependencies. */
@@ -283,7 +283,7 @@ const bootDefersTo = new Set([
 const chunkGroups = [
   ifcxParserChunkGroup, cacheIoChunkGroup, tslibChunkGroup, codemirrorStateChunkGroup,
   quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup, mergedExportChunkGroup, stepExportChunkGroup,
-  preloadHelperChunkGroup, processedModelRefChunkGroup, ...lazyBarrelChunkGroups,
+  preloadHelperChunkGroup, processedModelRefChunkGroup, ...lazyBarrelCoreChunkGroups, ...lazyBarrelChunkGroups,
   drawing2dCoreChunkGroup, drawing2dLightChunkGroup, drawing2dChunkGroup, drawingSharedChunkGroup, drawingLeavesChunkGroup,
   appearanceWorkflowsChunkGroup,
 ];
@@ -349,6 +349,7 @@ export function viewerCodeSplitting() {
     // chunk, or the configuration request waits for it or a failed one loads all startup code.
     // Strict on purpose: any lazy load outside the viewer counts, even one the error screen never makes.
     generateBundle(_options: unknown, bundle: Record<string, BundleChunk>) {
+      assertNoLazyBarrelCycles(bundle);
       const viewer = Object.keys(bundle).find((file) => bundle[file].isEntry && bundle[file].name === HOSTED_VIEWER_NAME);
       if (!viewer) return;
       // index.html is the entry chunk's facade, so look for the module inside it.

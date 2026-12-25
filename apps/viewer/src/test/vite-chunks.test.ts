@@ -224,8 +224,10 @@ test('the boot group claims startup modules and leaves the groups it defers to, 
     // Reached only through a side-effect-free barrel.
     'packages/ids/src/validation/validator.ts', 'packages/ids/dist/validation/validator.js',
     'packages/data/src/ifc-schema/generated/attributes.ts', 'packages/data/src/ifc-schema/generated/entities-ifc4x3.ts',
-    'packages/parser/src/generated/schema-registry.ts', 'packages/parser/src/ifc-parser.ts',
-    'packages/flow/dist/scheduler.js', 'packages/clash/dist/run-document.js',
+    'packages/parser/src/generated/schema-registry.ts', 'packages/parser/src/schema-family.ts',
+    'packages/parser/src/ifc-parser.ts', 'packages/parser/src/step-envelope.ts',
+    'packages/flow/dist/scheduler.js', 'packages/flow/dist/checkpoint.js',
+    'packages/clash/dist/run-document.js', 'packages/clash/dist/review.js',
     'packages/rules/dist/filter/filter-evaluate-entity.js', 'packages/rules/dist/filter/filter-group-rule.js',
     'packages/lists/src/engine.ts', 'packages/lens/src/engine.ts',
   ]) assert.equal(claims(id), false, id);
@@ -284,4 +286,62 @@ test('the build fails when the hosted entry reaches the boot chunk other than th
   assert.throws(() => plugin.generateBundle(undefined, { ...bundle([]), 'main.js': { ...bundle([])['main.js']!, name: 'boot' } }), /reaches the boot chunk \(main\.js\)/, 'the entry itself');
   // A stock build has no viewer input, so nothing to check.
   plugin.generateBundle(undefined, { 'boot.js': { name: 'boot', imports: [] } });
+});
+
+test('lazy-barrel core allowlists stay self-contained so non-core files cannot orphan into cycles', () => {
+  const families = (chunks as Record<string, unknown>).lazyBarrelChunkFamilies as ReadonlyArray<{
+    pkg: string;
+    core: Group;
+    coreModules: readonly string[];
+    lazy: Group;
+  }> | undefined;
+  const schemaTables = (chunks as Record<string, unknown>).schemaTablesChunkGroup as Group | undefined;
+  assert.ok(families && families.length > 0 && schemaTables, 'vite-chunks must export lazyBarrelChunkFamilies and schemaTablesChunkGroup');
+
+  for (const { pkg, core, coreModules, lazy } of families) {
+    assert.equal(core.includeDependenciesRecursively, false, core.name);
+    assert.equal(lazy.includeDependenciesRecursively, false, lazy.name);
+    assert.ok(core.priority > lazy.priority && lazy.priority > 0, `${core.name} outranks ${lazy.name}`);
+    const allowed = new Set(coreModules);
+    const src = resolve(dirname(new URL(import.meta.url).pathname), `../../../../packages/${pkg}/src`);
+    for (const member of coreModules) {
+      const file = join(src, `${member}.ts`);
+      assert.ok(existsSync(file), `${pkg}/${member}.ts exists`);
+      assert.ok(core.test.test(`/repo/packages/${pkg}/src/${member}.ts`), `${core.name} claims src/${member}.ts`);
+      assert.ok(core.test.test(`/repo/packages/${pkg}/dist/${member}.js`), `${core.name} claims dist/${member}.js`);
+      const emitted = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext } }).outputText;
+      for (const node of ts.createSourceFile(`${member}.js`, emitted, ts.ScriptTarget.Latest).statements) {
+        if (!(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) || !node.moduleSpecifier || !ts.isStringLiteral(node.moduleSpecifier)) continue;
+        const spec = node.moduleSpecifier.text;
+        if (!spec.startsWith('.')) continue;
+        const target = join(dirname(member), spec).replace(/\.js$/, '');
+        assert.ok(allowed.has(target), `${pkg}/${member} imports ${target}, outside ${core.name}`);
+      }
+    }
+    // Catch-all lazy group claims arbitrary sibling files outside core so nothing leaks to upper chunks.
+    assert.ok(lazy.test.test(`/repo/packages/${pkg}/src/index.ts`), `${lazy.name} claims src/index.ts`);
+    assert.ok(lazy.test.test(`/repo/packages/${pkg}/dist/index.js`), `${lazy.name} claims dist/index.js`);
+  }
+  assert.ok(schemaTables.priority > families[0]!.core.priority, 'schema-tables outranks parser-core');
+  assert.ok(schemaTables.test.test('/repo/packages/parser/src/schema-family.ts'), 'schema-tables claims schema-family so it never imports parser-lazy');
+});
+
+test('generateBundle rejects static import cycles involving lazyBarrelChunkGroups and allows benign vendor cycles', () => {
+  const { plugin } = chunks.viewerCodeSplitting();
+  assert.throws(() => plugin.generateBundle(undefined, {
+    'parser-lazy.js': { name: 'parser-lazy', imports: ['mcp.js'] },
+    'mcp.js': { name: 'McpPlayground', imports: ['storey.js'] },
+    'storey.js': { name: 'storey-model', imports: ['parser-lazy.js'] },
+  }), /Lazy barrel chunk\(s\) participate in a static import cycle: \[parser-lazy\]/);
+
+  assert.throws(() => plugin.generateBundle(undefined, {
+    'clash.js': { name: 'clash-engine', imports: ['helper.js'] },
+    'helper.js': { name: 'clash-helper', imports: ['clash.js'] },
+  }), /Lazy barrel chunk\(s\) participate in a static import cycle: \[clash-engine\]/);
+
+  // Benign vendor-internal cycles (e.g. apache-arrow) do not trigger the lazy-barrel guard.
+  plugin.generateBundle(undefined, {
+    'arrow-a.js': { name: 'arrow', imports: ['arrow-b.js'] },
+    'arrow-b.js': { name: 'arrow-internal', imports: ['arrow-a.js'] },
+  });
 });

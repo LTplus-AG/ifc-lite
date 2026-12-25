@@ -65,7 +65,7 @@ export function SavedValidationReports() {
         {report ? (
           <div className="mt-2 flex flex-col gap-2">
             <div className="flex flex-wrap gap-2">
-              <Input className="h-7 min-w-32 flex-1 px-2 text-xs" aria-label={t('validationPanel.history.name')} key={report.id + report.name} defaultValue={report.name} onBlur={(e) => rename(report.id, e.target.value)} />
+              <Input className="h-7 min-w-[min(8rem,100%)] flex-1 px-2 text-xs" aria-label={t('validationPanel.history.name')} key={report.id + report.name} defaultValue={report.name} onBlur={(e) => rename(report.id, e.target.value)} />
               <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => remove(report.id)}>{t('validationPanel.history.remove')}</Button>
             </div>
             {reuse && <>

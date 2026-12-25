@@ -6,13 +6,15 @@
  * The world as a drawing. Lines come from depth alone, so every level gets them whatever its materials do: a
  * step in depth is an outline, a fold between two flat sides is an edge. Weights follow drafting practice.
  */
-import { SPACE, TONE } from './common.js';
+import { DIRECTIONS, FINITE, SPACE, TONE } from './common.js';
 
 /** View-space normal in rgb, brightness of the lit picture in alpha. */
 export const SURFACE = /* glsl */ `
 precision highp float;
 ${SPACE}
 ${TONE}
+${FINITE}
+${DIRECTIONS}
 uniform sampler2D source, depth;
 uniform vec2 texel;
 uniform float exposure;
@@ -29,8 +31,8 @@ void main() {
   // Of the two sides take the one that runs on straight: the other crosses an edge.
   vec3 dx = abs(l.z - l2.z) < abs(r.z - r2.z) ? l : r;
   vec3 dy = abs(b.z - b2.z) < abs(u.z - u2.z) ? b : u;
-  vec3 lit = agx(texture(source, vUv).rgb * exposure);
-  surface = vec4(normalize(cross(dx, dy)), dot(lit, vec3(0.2126, 0.7152, 0.0722)));
+  vec3 lit = agx(finite(texture(source, vUv).rgb) * exposure);
+  surface = vec4(headed(cross(dx, dy), vec3(0.0, 0.0, 1.0)), dot(lit, vec3(0.2126, 0.7152, 0.0722)));
 }`;
 
 export const DRAWING = /* glsl */ `

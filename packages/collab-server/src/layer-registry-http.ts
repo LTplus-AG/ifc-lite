@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type * as http from 'node:http';
-import { readProvenance } from '@ifc-lite/ifcx';
+import { parseIfcxLayerJson, readProvenance, stringifyIfcx } from '@ifc-lite/ifcx';
 import type { IfcxFile } from '@ifc-lite/ifcx';
 import type { Principal } from './auth.js';
 import { LayerPushError, type LayerRegistryStore } from './layer-registry.js';
@@ -44,6 +44,12 @@ export function json(res: http.ServerResponse, status: number, body: unknown): t
   return true;
 }
 
+export function ifcxJson(res: http.ServerResponse, status: number, file: IfcxFile): true {
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end(stringifyIfcx(file, false));
+  return true;
+}
+
 export async function readBody(req: http.IncomingMessage, maxBytes: number): Promise<string | null> {
   const chunks: Buffer[] = [];
   let total = 0;
@@ -60,6 +66,15 @@ export async function readBody(req: http.IncomingMessage, maxBytes: number): Pro
 export function parseJson(text: string): { value?: unknown; error?: string } {
   try {
     return { value: JSON.parse(text) };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Parse an IFCX layer JSON body, keeping digits of large integers (#15106). */
+export function parseIfcxBody(text: string): { value?: unknown; error?: string } {
+  try {
+    return { value: parseIfcxLayerJson(text) };
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) };
   }

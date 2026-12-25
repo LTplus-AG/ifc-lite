@@ -228,9 +228,34 @@ it('startup metadata matches every lazy definition-editor key and placeholder (L
   }
 });
 
+it('startup metadata matches the lazy workflow, reading and panel texts and their placeholders (#14911)', async () => {
+  const [{ workflowRefusalsEn }, { readingRefusalsEn }, { panelHintsEn }] = await requiredModule(() => Promise.all([
+    import('./catalogues/workflow-refusals.en'), import('./catalogues/reading-refusals.en'), import('./catalogues/panel-hints.en'),
+  ]), 'the texts have catalogues');
+  for (const [key, value] of Object.entries({ ...workflowRefusalsEn, ...readingRefusalsEn, ...panelHintsEn })) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+  for (const prefix of ['workflowRefusal', 'readingRefusal', 'panelHint']) assert.equal(lazyMessageParameters(`${prefix}.unknown`), null);
+});
+
 it('startup metadata matches every lazy editing refusal and its placeholders (#14777)', async () => {
   const { editRefusalsEn } = await requiredModule(() => import('./catalogues/edit-refusals.en'), 'the editing refusals have a catalogue');
   for (const [key, value] of Object.entries(editRefusalsEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+});
+
+it('startup metadata matches every lazy feature refusal and its placeholders (#14777)', async () => {
+  const { featureRefusalsEn } = await requiredModule(() => import('./catalogues/feature-refusals.en'), 'the feature refusals have a catalogue');
+  const { startupRefusalsEn } = await requiredModule(() => import('./catalogues/startup-refusals.en'), 'the startup refusals have a catalogue');
+  for (const [key, value] of Object.entries({ ...featureRefusalsEn, ...startupRefusalsEn })) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+});
+
+it('startup metadata matches every lazy storage refusal and its placeholders (#14777)', async () => {
+  const { storageRefusalsEn } = await requiredModule(() => import('./catalogues/storage-refusals.en'), 'the storage refusals have a catalogue');
+  for (const [key, value] of Object.entries(storageRefusalsEn)) {
     assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
   }
 });

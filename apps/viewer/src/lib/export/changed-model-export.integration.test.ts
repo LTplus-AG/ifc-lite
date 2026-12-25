@@ -18,7 +18,8 @@ import { PropertyValueType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { FederatedModel, SchemaVersion } from '@/store/types';
-import { buildChangedArtifacts, type ChangesExportState, type ArtifactFile } from './model-changes.js';
+import { buildChangedArtifacts, type ArtifactFile } from './changed-artifacts.js';
+import type { ChangesExportState } from './model-changes.js';
 import { defaultBuildArtifactsDeps } from './changed-model-export.js';
 
 type Entry = [number, string, string];

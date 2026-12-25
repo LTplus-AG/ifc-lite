@@ -233,7 +233,7 @@ export function writePropertyOverlay(
     oldValue: old?.value ?? null,
     newValue: value,
     valueType,
-    ...(unit !== undefined && { unit }), ...(givenUnit === null && { unitRemoved: true }), ...rowsOfEdit(prior, ctx.propertyMutations.get(key)),
+    ...(unit !== undefined && { unit }), ...(givenUnit === null && { unitRemoved: true }), ...(!skipHistory && rowsOfEdit(prior, ctx.propertyMutations.get(key))),
     ...(dataType !== undefined ? { dataType } : {}),
     ...(old && propertyHistoryBefore(old, !prior && !psetExistsInNew)),
   };
@@ -291,7 +291,7 @@ export function removePropertyOverlay(
     oldValue,
     newValue: null,
     valueType: row?.type, dataType: row?.dataType, unit: row?.unit,
-    ...deletedPropertyBefore(prior, newPset !== undefined), ...rowsOfEdit(prior, next),
+    ...deletedPropertyBefore(prior, newPset !== undefined), ...(!skipHistory && rowsOfEdit(prior, next)),
   };
 
   if (!skipHistory) ctx.pushHistory(mutation);

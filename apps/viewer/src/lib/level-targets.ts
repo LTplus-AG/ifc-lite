@@ -11,10 +11,11 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { gpuParametricRevision, getGpuParametricEntityIds } from '@/store/gpuParametricQueue';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import type { AppliedEntityLevelOffsets } from '@/store/slices/levelDisplaySlice';
+import { isMutationRuntimeBridgeLoaded } from '@/store/slices/mutationRuntimeBridge.entry';
 import type { FederatedModel } from '@/store/types';
 import { effectiveLevelElevations } from './effective-level-elevations';
 import { effectiveScheduleGroups } from './effective-spatial-groups';
-import { modelGeometryRefs } from './level-arrival';
+import { modelGeometryRefs } from './level-state';
 import { buildEntityLevelOffsets, computeStoreyOffsets, type StoreyOffsets } from './level-offsets';
 
 type Entry = AppliedEntityLevelOffsets extends Map<string, infer E> ? E : never;
@@ -54,7 +55,10 @@ export function levelTargetOf(
   const model = models.get(modelId), store = model?.ifcDataStore;
   if (!model || !store) return undefined;
   const refs = geometryRefsOf(model), hierarchy = store.spatialHierarchy;
-  const inputs = [model.idOffset, store, hierarchy, hierarchy?.elementToStorey.size, gap, view, view?.getMutationRevision(), refs];
+  const inputs = [
+    model.idOffset, store, hierarchy, hierarchy?.elementToStorey.size,
+    gap, view, view?.getMutationRevision(), isMutationRuntimeBridgeLoaded(), refs,
+  ];
   const last = keptTargets.get(model);
   if (last && sameInputs(last.inputs, inputs)) return last.target;
 

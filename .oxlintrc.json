@@ -87,6 +87,9 @@
     "eslint/no-loss-of-precision": "error",
     "oxc/erasing-op": "off",
     "oxc/only-used-in-recursion": "warn",
+    // A focusable separator with a value is the ARIA window splitter, a widget:
+    // the dividers here resize by arrow key. `tabpanel` is the rule's default.
+    "jsx-a11y/no-noninteractive-tabindex": ["warn", { "roles": ["separator", "tabpanel"] }],
     // #12212: the one real hit (FederationAlignmentControls) is fixed, and
     // non-React functions named `use*` were renamed so the rule cannot misread them.
     "react/rules-of-hooks": "error",
@@ -181,6 +184,11 @@
       "rules": { "no-restricted-properties": "off" }
     },
     {
+      // The landing page has no React: three.js names functions `use` and `useWorkers`.
+      "files": ["apps/landing/**"],
+      "rules": { "react/rules-of-hooks": "off" }
+    },
+    {
       // #5813: native dialogs block rendering and have no shared focus contract.
       "files": ["apps/viewer/src/**"],
       "rules": { "no-alert": "error" }
@@ -212,7 +220,6 @@
     "**/*.d.ts",
     "apps/viewer/src/lib/scripts/templates/**",
     "**/generated/**",
-    "**/__fixtures__/**",
-    "apps/landing/**"
+    "**/__fixtures__/**"
   ]
 }

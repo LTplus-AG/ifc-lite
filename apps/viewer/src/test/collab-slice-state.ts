@@ -30,6 +30,7 @@ export type CollabTestState = ModelSlice &
     setEditEnabled: (enabled: boolean) => void;
     /** mutationSlice's; `roomMutationView` reads it through `RoomModelTargetState`. */
     mutationViews: Map<string, MutablePropertyView>;
+    getMutationView: (modelId: string) => MutablePropertyView | null;
     /** annotationsSlice's; `startCollab` seeds every local pin into the room. */
     annotations: Map<string, Annotation>;
   };
@@ -70,6 +71,7 @@ export function buildCollabTestState(hooks: CollabTestHooks = {}) {
       // exist to type-check the call site.
       setEditEnabled: () => {},
       mutationViews: new Map(),
+      getMutationView: () => null,
       annotations: new Map(),
       selectedEntityId: null,
       selectedEntityIds: new Set(),

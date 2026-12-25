@@ -14,6 +14,7 @@ import { useCallback, useState } from 'react';
 import { useViewerStore } from '@/store';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { useTranslation } from '@/i18n';
+import { refusal, RefusalError, shownRefusal, type Refusal } from '@/lib/refusal';
 import { parseChecklistText, type ChecklistTemplate } from '@/lib/validation/manual/checklist';
 import { exportChecklist, importChecklistFile } from '@/lib/validation/manual/checklist-io-browser';
 import {
@@ -46,7 +47,7 @@ export function useManualValidation(): UseManualValidationResult {
   const setChecklist = useViewerStore((s) => s.setManualChecklist);
   const newManualChecklist = useViewerStore((s) => s.newManualChecklist);
   const [recent, setRecent] = useState<RecentChecklist[]>(() => loadRecentChecklists());
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
 
   const recentName = useCallback(
     (template: ChecklistTemplate) => template.name.trim() || t('manualValidation.name.placeholder'),
@@ -70,7 +71,7 @@ export function useManualValidation(): UseManualValidationResult {
       const result = await importChecklistFile(file);
       if (!isCurrent() || useViewerStore.getState().manualLibrary.activeId !== activeId) return { ok: false, superseded: true };
       if (!result.ok) {
-        setError(t('manualValidation.error.invalidFile', { name: file.name, detail: result.error }));
+        setError(refusal('manualValidation.error.invalidFile', { name: file.name, detail: new RefusalError(result).refusal }));
         return { ok: false };
       }
       setChecklist(result.template);
@@ -79,18 +80,18 @@ export function useManualValidation(): UseManualValidationResult {
       return { ok: true };
     });
     return outcome.kind === 'succeeded' ? outcome.result : { ok: false, superseded: true };
-  }, [recentName, restartOpen, setChecklist, t]);
+  }, [recentName, restartOpen, setChecklist]);
 
   const loadFromRecent = useCallback((entry: RecentChecklist) => {
     const result = parseChecklistText(entry.content);
     if (!result.ok) {
-      setError(t('manualValidation.error.corruptRecent', { name: entry.name }));
+      setError(refusal('manualValidation.error.corruptRecent', { name: entry.name }));
       setRecent(removeRecentChecklist(entry.name));
       return;
     }
     setChecklist(result.template);
     setError(null);
-  }, [setChecklist, t]);
+  }, [setChecklist]);
 
   const save = useCallback(() => {
     if (!checklist) return;
@@ -104,5 +105,5 @@ export function useManualValidation(): UseManualValidationResult {
     setError(null);
   }, [resetOpen, setChecklist]);
 
-  return { checklist, newChecklist, openFromFile, loadFromRecent, save, close, recent, error };
+  return { checklist, newChecklist, openFromFile, loadFromRecent, save, close, recent, error: error && shownRefusal(error, t) };
 }

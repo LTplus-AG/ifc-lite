@@ -1,0 +1,247 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * What the changed models of `model-changes.ts` become as files. Loads with an export, and stays out of the startup code
+ * (`scripts/check-export-georef-lazy.mjs`).
+ */
+
+import { resolve as translate } from '@/i18n/registry';
+import type { TranslationKey } from '@/i18n';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
+import type { GeometryResult } from '@ifc-lite/geometry';
+import type { FederatedModel } from '@/store/types';
+import type { GeorefMutationData } from '@/store/slices/mutationSlice';
+import type { ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
+import { scheduleRefusal } from '@/sdk/adapters/schedule-refusal';
+import { pendingGeoreferencing } from '@/lib/geo/georef-in-file';
+import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
+import { sanitizeFilename, stripExtension } from './download.js';
+import { mapStepSchema, uniqueArtifactBase } from './artifact-naming.js';
+import { collectChangedModels, LEGACY_MODEL_ID, scheduleChangeCount, type ChangedModelEntry, type ChangedModelsResult, type ChangesExportState } from './model-changes.js';
+
+export interface ExportableModel extends ChangedModelEntry {
+  /** The note on georeferencing edits that the model's file does not hold, or not all of (#14804). */
+  georefLeftOut: TranslationKey | null;
+  georefWritten: boolean; // whether that file holds any of them
+  georefEdited: boolean; // whether `changeCount` includes a georeferencing edit
+}
+
+export interface ExportableModelsResult extends ChangedModelsResult { models: ExportableModel[] }
+
+/** The changed models with what their files make of the georeferencing edits. */
+export function withGeorefNotes(changed: ChangedModelsResult, state: Pick<ChangesExportState, 'georefMutations' | 'mutationViews'>): ExportableModelsResult {
+  return { ...changed, models: changed.models.map((entry) => {
+    const { edited, leftOut, written } = pendingGeoreferencing(entry.schemaVersion, entry.ifcDataStore, state.georefMutations.get(entry.id), state.mutationViews.get(entry.id));
+    return { ...entry, georefEdited: edited, georefLeftOut: leftOut, georefWritten: written };
+  }) };
+}
+
+export const collectExportableModels = (state: ChangesExportState): ExportableModelsResult => withGeorefNotes(collectChangedModels(state), state);
+
+/** The pending changes of one model that its exported file holds: the badge number, summed over the models. */
+export function exportableChangeCount(entry: ExportableModel): number {
+  return entry.changeCount - (entry.georefEdited && !entry.georefWritten ? 1 : 0);
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// Artifact builder
+//
+// Turns the changed-model set into per-model export artifacts (one `.ifc` per
+// STEP model, one `.ifcx` per IFC5 model). Kept pure by taking the heavy
+// exporters as injected `deps` (wired in `changed-model-export.ts`), so this
+// module never loads the browser renderer or the store barrel.
+// ────────────────────────────────────────────────────────────────────────────
+
+/** A produced export payload for one model, before final naming. */
+export interface ChangesExportArtifact {
+  content: string | Uint8Array;
+  ext: 'ifc' | 'ifczip' | 'ifcx';
+  mime: string;
+  /** Edits the format could not represent and left out, e.g. an empty pset in IFCX (#5201). */
+  skippedCount?: number; elementNotes?: readonly string[]; warnings?: readonly string[]; // elementNotes: see `ifcxElementNotes` (#14869); warnings: what the exporter could not write, e.g. a value's unit (#14672)
+  /** Whether the exporter actually spliced a schedule into this file. */
+  scheduleWritten?: boolean;
+}
+
+/** STEP export request handed to the injected `exportStep` dep. */
+export interface StepExportInvocation {
+  schema: 'IFC2X3' | 'IFC4' | 'IFC4X3';
+  georefMutations?: GeorefMutationData;
+  /** Real schedule state ONLY for the schedule-target model; null otherwise. */
+  scheduleState: ExportScheduleState | null;
+  description: string;
+}
+
+/** IFC5 export request handed to the injected `exportIfcx` dep. */
+export interface IfcxExportInvocation {
+  geometryResult: GeometryResult | null;
+  idOffset: number;
+  /**
+   * This model's `FederatedModel.maxExpressId`, so `exportIfcx` can scope
+   * `withInstancedMeshes` to `{ idOffset, maxExpressId }` rather than every
+   * loaded model's instanced occurrences (#2865/#2878 follow-up — GPU
+   * instancing stopped being primary-only on 2026-08-06, #2255). `undefined`
+   * only for the legacy single-model slot, which is provably the sole model
+   * loaded — nothing else to wrongly include.
+   */
+  maxExpressId?: number; models: ReadonlyMap<string, FederatedModel>; georefMutations?: GeorefMutationData; // models: resolves the renderer index
+  /** Room slot prefix a recipient's room model must drop from its node paths (#4444). */
+  stripPathPrefix?: string;
+}
+
+export interface BuildArtifactsDeps {
+  /** Hydrate a model's exportable data store (native models may resolve null). */
+  resolveStepDataStore: (modelId: string) => Promise<IfcDataStore | null>;
+  exportStep: (
+    modelId: string,
+    dataStore: IfcDataStore,
+    view: MutablePropertyView | undefined,
+    invocation: StepExportInvocation,
+  ) => Promise<ChangesExportArtifact>;
+  exportIfcx: (
+    modelId: string,
+    dataStore: IfcDataStore,
+    view: MutablePropertyView | undefined,
+    invocation: IfcxExportInvocation,
+  ) => Promise<ChangesExportArtifact>;
+}
+
+/** A produced file (base name is deduped so `base.ext` is unique in the set). */
+export interface ArtifactFile {
+  base: string;
+  ext: 'ifc' | 'ifczip' | 'ifcx';
+  mime: string;
+  content: string | Uint8Array;
+  modelId: string;
+  changeCount: number;
+  /** See {@link ChangesExportArtifact}. */
+  skippedCount: number; elementNotes: readonly string[]; warnings: readonly string[];
+  georefLeftOut: TranslationKey | null;
+}
+
+/** `deliberate`: the model has nothing its file can hold. Otherwise its export failed. */
+export interface SkippedModel { name: string; reason: string; deliberate?: true }
+
+export interface BuildArtifactsResult {
+  files: ArtifactFile[];
+  skipped: SkippedModel[];
+  scheduleTargetModelId: string | null;
+  /** True if the pending schedule was actually spliced into a produced STEP file. */
+  scheduleSpliced: boolean;
+  /** Why the pending schedule was left out, for a reader; null when it was not. */
+  scheduleRefused: string | null;
+}
+
+/**
+ * Build every changed model's export artifact. Sequential (one `await` per
+ * model) so peak memory stays bounded and a single failure can't discard its
+ * siblings — each model is individually try/caught into `skipped`. The pending
+ * schedule's real state reaches only the resolved target model; every other
+ * model gets `null`, which makes double-injection structurally impossible.
+ */
+export async function buildChangedArtifacts(
+  state: ChangesExportState,
+  deps: BuildArtifactsDeps,
+): Promise<BuildArtifactsResult> {
+  const { models: changed, scheduleTargetModelId } = collectExportableModels(state);
+
+  const realScheduleState: ExportScheduleState = {
+    scheduleData: state.scheduleData ?? null,
+    scheduleIsEdited: state.scheduleIsEdited === true,
+    scheduleSourceModelId: state.scheduleSourceModelId ?? null,
+  };
+
+  const files: ArtifactFile[] = [];
+  const skipped: SkippedModel[] = [];
+  const usedNames = new Set<string>();
+  let scheduleSpliced = false;
+  let scheduleRefused: string | null = null;
+
+  for (const entry of changed) {
+    if (exportableChangeCount(entry) === 0) {
+      if (entry.georefLeftOut) skipped.push({ name: entry.name, reason: translate(entry.georefLeftOut), deliberate: true });
+      continue;
+    }
+    const view = state.mutationViews.get(entry.id);
+    // Rewrite the source id to the resolved target so the STEP splice gate
+    // (`scheduleSourceModelId === modelId`) matches deterministically — even
+    // when the original attribution was null (unattributed) or pointed at a
+    // now-removed model. `resolveScheduleTarget` guarantees the target is
+    // splice-capable, so this never routes the schedule to an IFC5/native file.
+    const scheduleArg = entry.id === scheduleTargetModelId
+      ? { ...realScheduleState, scheduleSourceModelId: entry.id }
+      : null;
+
+    let changeCount = exportableChangeCount(entry);
+    try {
+      let artifact: ChangesExportArtifact;
+
+      if (entry.schemaVersion === 'IFC5') {
+        const model = state.models.get(entry.id);
+        const dataStore = model?.ifcDataStore ?? (entry.id === LEGACY_MODEL_ID ? state.ifcDataStore : null);
+        if (!dataStore) {
+          skipped.push({ name: entry.name, reason: translate('notices.export.noIfcData') });
+          continue;
+        }
+        const geometryResult = model?.geometryResult ?? (entry.id === LEGACY_MODEL_ID ? state.geometryResult : null);
+        artifact = await deps.exportIfcx(entry.id, dataStore, view, {
+          geometryResult,
+          idOffset: model?.idOffset ?? 0,
+          maxExpressId: model?.maxExpressId, models: state.models, georefMutations: state.georefMutations.get(entry.id),
+          stripPathPrefix: roomExportPathPrefix(state, entry.id),
+        });
+      } else {
+        const dataStore = await deps.resolveStepDataStore(entry.id);
+        // No store means no bytes at all; a tabular store's bytes are not STEP. Neither can take a splice.
+        if (!dataStore || dataStore.sourceKind === 'tabular') {
+          const reason = translate(dataStore ? 'notices.export.noStepSource' : 'anonymizedExport.dialog.modelDataUnavailableError');
+          skipped.push({ name: entry.name, reason });
+          continue;
+        }
+        const schema = mapStepSchema(entry.schemaVersion);
+        const refusal = scheduleArg && scheduleRefusal(schema, dataStore, scheduleArg.scheduleIsEdited, view);
+        if (refusal) {
+          scheduleRefused = translate(refusal);
+          changeCount -= scheduleChangeCount(state);
+          if (changeCount === 0) { // the file would be the source file again
+            const reasons = [...(entry.georefLeftOut ? [translate(entry.georefLeftOut)] : []), scheduleRefused];
+            skipped.push({ name: entry.name, reason: reasons.join(' '), deliberate: true });
+            continue;
+          }
+        }
+        artifact = await deps.exportStep(entry.id, dataStore, view, {
+          schema,
+          georefMutations: state.georefMutations.get(entry.id),
+          scheduleState: scheduleArg,
+          description: `Exported from IFClite with ${changeCount} modifications`,
+        });
+        if (artifact.scheduleWritten) scheduleSpliced = true;
+      }
+
+      const base = uniqueArtifactBase(
+        sanitizeFilename(stripExtension(entry.name), { fallback: 'export' }),
+        artifact.ext,
+        usedNames,
+      );
+      files.push({
+        base,
+        ext: artifact.ext,
+        mime: artifact.mime,
+        content: artifact.content,
+        modelId: entry.id,
+        changeCount,
+        skippedCount: artifact.skippedCount ?? 0, elementNotes: artifact.elementNotes ?? [], warnings: artifact.warnings ?? [],
+        georefLeftOut: entry.georefLeftOut,
+      });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : translate('bulkPropertyEditor.unknownError');
+      // Another fault of the same model must not hide its refused schedule.
+      skipped.push({ name: entry.name, reason: entry.id === scheduleTargetModelId && scheduleRefused ? `${reason} ${scheduleRefused}` : reason });
+    }
+  }
+
+  return { files, skipped, scheduleTargetModelId, scheduleSpliced, scheduleRefused };
+}

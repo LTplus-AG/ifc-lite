@@ -6,8 +6,9 @@
 
 use super::super::cutter::OpeningFrame;
 use super::NORMALIZE_EPSILON;
-use super::{extent_along_axis, mesh_point};
+use super::{extent_along_axis, mesh_point, project_aabb_in_frame};
 use crate::math::v3::V3;
+use crate::router::voids::flush::recess_face_tol;
 use crate::{Mesh, Point3, Vector3};
 
 /// |cos| above which two facet normals share one cluster (about 11.5 degrees).
@@ -142,35 +143,70 @@ pub(in crate::router::voids) fn cluster_prism_directions(
 ///
 /// The `Rectangular` kind keeps only those bounds, and every rule after it
 /// (the recess test, the flush extension, the rectangle cut) reads them as
-/// the box. [`OpeningFrame::is_axis_aligned`] cannot vouch for that: it
-/// compares directions against `cos(1°)`, and a box turned by `θ` gains
-/// `size · sin θ` on its bounds, 8.7 mm for a 1 m recess at 0.5°. That moved a
-/// flush recess off the face it starts on and extended it through the core
-/// (#11321). A turned box has no vertex on a corner of its bounds. Testing
-/// corners rather than every vertex keeps a box whose faces carry extra
-/// vertices, such as a profile with a collinear point, on the axes. It reads
-/// positions only, never the winding.
+/// the box. A direction near an axis cannot vouch for that: a box turned by
+/// `θ` gains `size · sin θ` on its bounds, 8.7 mm for a 1 m opening at 0.5°.
+/// That cut the opening too large (#14569), and moved a flush recess off the
+/// face it starts on, which extended it through the core (#11321). A turned
+/// box has no vertex on a corner of its bounds. Testing corners rather than
+/// every vertex keeps a box whose faces carry extra vertices, such as a
+/// profile with a collinear point, on the axes. It reads positions only,
+/// never the winding.
 pub(crate) fn bounds_are_the_box(mesh: &Mesh) -> bool {
     let (min, max) = mesh.bounds();
+    let (min, max): ([f64; 3], [f64; 3]) = (min.cast().into(), max.cast().into());
     // A box authored on the axes lands every vertex of a face on the same
     // float; one f32 step at the stored magnitude absorbs a near-axis
     // direction that rounds either way. Anything wider admits a turn whose
     // bounds gain, carried along the host, exceeds the recess tolerance.
     // Each axis is compared with its own bounds only, so the step is that
     // axis's: a box far out along x stores y as finely as one at the origin.
-    // Each bit represents a corner (x, y, z are its three binary digits).
-    // A thin axis can match both extrema, so keep both sets of corners.
-    let axis_corners = |value: f32, low: f32, high: f32, low_corners: u8| {
-        let tolerance = f32::EPSILON * low.abs().max(high.abs()).max(1.0);
-        let low_matches = if (value - low).abs() <= tolerance { low_corners } else { 0 };
-        let high_matches = if (value - high).abs() <= tolerance { !low_corners } else { 0 };
-        low_matches | high_matches
-    };
+    let step = std::array::from_fn(|k| f64::from(f32::EPSILON) * min[k].abs().max(max[k].abs()).max(1.0));
+    let points = mesh.positions.chunks_exact(3).map(|p| std::array::from_fn(|k| f64::from(p[k])));
+    has_every_corner(points, min, max, step)
+}
+
+/// The bounds of a clean box mesh in the frame `axes` about `center`, and
+/// whether they are the box itself ([`bounds_are_the_box`] in that frame).
+///
+/// The corners may sit as far off as a flush face may read off its host
+/// there: turning f32 positions into the frame moves them by more than the
+/// one step a box stored on its axes needs.
+pub(in crate::router::voids) fn box_in_frame(
+    mesh: &Mesh,
+    axes: &[Vector3<f64>; 3],
+    center: Vector3<f64>,
+) -> Option<(Point3<f64>, Point3<f64>, bool)> {
+    let (min, max) = project_aabb_in_frame(mesh, axes, center)?;
+    let (stored_min, stored_max) = mesh.bounds();
+    let stored = [stored_min.cast(), stored_max.cast()];
+    let tolerance = std::array::from_fn(|k| recess_face_tol(&stored, &axes[k], max[k] - min[k]));
+    let points = mesh.positions.chunks_exact(3).map(|p| {
+        let p = Vector3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2])) - center;
+        std::array::from_fn(|k| p.dot(&axes[k]))
+    });
+    let is_box = has_every_corner(points, min.into(), max.into(), tolerance);
+    Some((min, max, is_box))
+}
+
+/// Whether each of the eight corners of `min..max` has a point within
+/// `tolerance` of it on every axis.
+fn has_every_corner(
+    mut points: impl Iterator<Item = [f64; 3]>,
+    min: [f64; 3],
+    max: [f64; 3],
+    tolerance: [f64; 3],
+) -> bool {
+    // Each bit is a corner (x, y, z are its three binary digits): the corners
+    // on the low side of each axis. A thin axis can match both ends, so keep
+    // both sets of corners.
+    const LOW: [u8; 3] = [0x55, 0x33, 0x0f];
     let mut corners = 0u8;
-    mesh.positions.chunks_exact(3).any(|p| {
-        corners |= axis_corners(p[0], min.x, max.x, 0x55)
-            & axis_corners(p[1], min.y, max.y, 0x33)
-            & axis_corners(p[2], min.z, max.z, 0x0f);
+    points.any(|p| {
+        corners |= (0..3).fold(u8::MAX, |on, k| {
+            let low = if (p[k] - min[k]).abs() <= tolerance[k] { LOW[k] } else { 0 };
+            let high = if (p[k] - max[k]).abs() <= tolerance[k] { !LOW[k] } else { 0 };
+            on & (low | high)
+        });
         corners == u8::MAX
     })
 }
@@ -308,6 +344,7 @@ pub(crate) fn infer_opening_frame(
         cross_b,
         depth_is_authored: extrusion_dir.is_some(),
         aligned_bodies: None,
+        near_axis_bounds: None,
     })
 }
 

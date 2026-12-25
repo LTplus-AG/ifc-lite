@@ -204,6 +204,16 @@ JSON/SSE endpoints it's on `metadata`; for the Parquet endpoints it's in the
     (`404` on these routes, a re-parse on an upload) and is dropped from the
     cache, so the next `cache/check` reports it absent and the client uploads.
 
+!!! note "A cache hit does not repeat the refused-record warning"
+    A STEP record with more than 256 attributes or 16,777,216 values is left
+    out of the data model. The server logs one warning when a Parquet route
+    builds that model, with the number of refused records and up to ten of them
+    by number.
+    The stored model does not carry that list, so a cache hit logs nothing, and
+    no response names the records, from a parse or from the cache. To see the
+    warning again, evict the file with `DELETE /api/v1/cache/{key}` and upload
+    it again.
+
 !!! note "Optional bearer-token auth"
     When `IFC_SERVER_API_TOKEN` (or `API_TOKEN`) is set, all parse and cache
     endpoints require an `Authorization: Bearer <token>` header and return 401
@@ -515,8 +525,8 @@ the server's resident memory and finishes materially sooner than the default
 variant; the table it produces is the same one either way, byte for byte. The
 harness and the measured deltas are in `scripts/perf/README.md` under #9582.
 
-The two variants are separate cache entries (`-datamodel-v15` and
-`-datamodel-rooted-v15`), and each is served only to a request that names it, so
+The two variants are separate cache entries (`-datamodel-v17` and
+`-datamodel-rooted-v17`), and each is served only to a request that names it, so
 send the SAME value to the parse route, to `/cache/check`, and to
 `GET /api/v1/parse/data-model/{key}`. A rooted parse writes only the rooted
 table; fetching without the parameter afterwards asks for the full one and
@@ -592,7 +602,7 @@ interface EntityMetadata {
   object_type?: string;
   tag?: string;              // element Tag; absent from older servers
   predefined_type?: string;  // PredefinedType token, dots stripped
-  has_geometry: boolean;
+  has_geometry: boolean;     // containers: the record has a Representation; others: the class can have one
 }
 ```
 
@@ -683,6 +693,11 @@ interface SpatialNode {
   element_ids: number[];
 }
 ```
+
+`element_ids` lists what the node contains, then the elements it aggregates or
+nests directly and that nothing contains, as `@ifc-lite/parser` does. One case
+differs: an aggregated record that the server cannot read is not listed, as it may
+be a container.
 
 ## Parquet Format
 
@@ -853,15 +868,15 @@ Cache keys are derived from file content:
 {SHA256}-{filter}-parquet-v16         # Geometry (default layout)
 {SHA256}-{filter}-parquet-v17         # Geometry (parquet_layout=shared-shapes)
 {SHA256}-{filter}-parquet-metadata-v10 # Metadata header
-{SHA256}-{filter}-datamodel-v15       # Properties & hierarchy
-{SHA256}-{filter}-datamodel-rooted-v15 # Same, rooted-only entities table (data_model_entities=rooted)
+{SHA256}-{filter}-datamodel-v17       # Properties & hierarchy
+{SHA256}-{filter}-datamodel-rooted-v17 # Same, rooted-only entities table (data_model_entities=rooted)
 {SHA256}-{filter}-symbolic-v9         # 2D symbol stream
 
 # POST /parse/parquet/optimized has its own pair (issue #3889): the optimized
 # payload is quantized and deduplicated, so a hit on one route must never
 # satisfy the other. Both pairs are built from the same geometry pipeline, so
 # a bump of -parquet-v16 almost always needs a bump of -parquet-optimized-v7.
-# It shares the flat route's -datamodel-v15 above rather than having a data
+# It shares the flat route's -datamodel-v17 above rather than having a data
 # model of its own: since #5129 this route writes one too, gated on
 # has_current_data_model before a replay (the same #3869 rule the flat route
 # already applied, now also checked by the ?sha256= probe below) so a hit

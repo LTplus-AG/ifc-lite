@@ -74,7 +74,7 @@ pub(super) fn decompose_tri(
             let idx = pool.intern(to2(*p), *p, nn);
             on_edge.push((tt, idx));
         }
-        on_edge.sort_by(|x, y| x.0.total_cmp(&y.0));
+        super::super::geom::sort_by_value(&mut on_edge);
         let mut prev = tri_idx[e];
         for &(_, idx) in &on_edge {
             if idx != prev {

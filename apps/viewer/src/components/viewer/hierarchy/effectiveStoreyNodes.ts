@@ -16,9 +16,10 @@
 
 import { derivedState } from '@/lib/derived-state';
 import { parsedSpatialNodes, sessionSpatialStructure } from '@/lib/effective-spatial-children';
-import { effectiveSpatialMembers } from '@/lib/effective-spatial-members';
+import { effectiveSpatialMembers, effectiveSpatialMembersReader } from '@/lib/effective-spatial-members';
+import { entityOwnership, ownedAggregationRelationships } from '@/utils/entity-ownership';
 import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
-import { IfcTypeEnum, IfcTypeEnumFromString, isSpaceLikeSpatialType, isSpaceLikeSpatialTypeName, isSpatialStructureTypeName, isStoreyLikeSpatialTypeName, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
+import { IfcTypeEnum, IfcTypeEnumFromString, RelationshipType, isSpaceLikeSpatialType, isSpaceLikeSpatialTypeName, isSpatialStructureTypeName, isStoreyLikeSpatialTypeName, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
 import { effectiveStoreyElevation, readStoreyInventory } from '@ifc-lite/create';
@@ -28,35 +29,60 @@ import { indexSpatialNodes } from './spatialElements.js';
 export function effectiveSpatialProject(store: IfcDataStore, view: MutablePropertyView | null | undefined): SpatialNode | undefined {
   const project = store.spatialHierarchy?.project;
   if (!project || !view?.hasPendingChanges()) return project;
+  const nodes = parsedSpatialNodes(project, view);
   return derivedState(store, view, project,
-    (tracked, structure) => rebuildSpatialProject(store, tracked, project, parsedSpatialNodes(project, view), structure),
-    () => sessionSpatialStructure(store, view));
+    (tracked, { structure, members }) => rebuildSpatialProject(store, tracked, project, nodes, structure, members),
+    () => {
+      const structure = sessionSpatialStructure(store, view);
+      return { structure, members: sessionSpatialMembers(store, view, nodes, structure) };
+    });
+}
+
+/**
+ * The containers whose direct elements differ from the parsed tree in this
+ * session, with their current ones, by the rule of the eye, isolation and
+ * basket (#14614). Read from the whole overlay, so not through a tracked view.
+ *
+ * A listed element stays until a relationship places it elsewhere or it is
+ * deleted: a partial or native source may list contents with no relationship
+ * behind them (#9037). One the file only aggregates leaves with that aggregation.
+ */
+function sessionSpatialMembers(
+  store: IfcDataStore, view: MutablePropertyView,
+  parsedNodes: ReadonlyMap<number, SpatialNode>, structure: ReadonlyMap<number, readonly number[]>,
+): ReadonlyMap<number, readonly number[]> {
+  const membersOf = effectiveSpatialMembersReader(store, view);
+  const related = ownedAggregationRelationships(store, view);
+  const owns = entityOwnership(store, view);
+  const unplaced = (id: number) => owns(id)
+    && store.relationships.inverse.getEdges(id, RelationshipType.Aggregates).length === 0
+    && [RelationshipType.ContainsElements, RelationshipType.Aggregates].every((type) => !related?.getRelated(id, type, 'inverse').length);
+  const changed = new Map<number, readonly number[]>();
+  for (const { expressId, elements: parsed = [] } of parsedNodes.values()) {
+    const live = new Set(membersOf(expressId));
+    const listed = new Set(parsed.filter((id) => live.has(id) || unplaced(id)));
+    // An entity parsed as a container keeps its own row when it is retyped.
+    for (const id of live) if (!parsedNodes.has(id)) listed.add(id);
+    const now = [...listed];
+    if (now.length !== parsed.length || now.some((id, i) => id !== parsed[i])) changed.set(expressId, now);
+  }
+  for (const id of [...structure.values()].flat()) if (!parsedNodes.has(id)) changed.set(id, membersOf(id));
+  return changed;
 }
 
 function rebuildSpatialProject(
   store: IfcDataStore, view: MutablePropertyView, project: SpatialNode,
   parsedNodes: ReadonlyMap<number, SpatialNode>, structure: ReadonlyMap<number, readonly number[]>,
+  members: ReadonlyMap<number, readonly number[]>,
 ): SpatialNode {
   const inventory = readStoreyInventory(store, view);
   const live = new Map(inventory.storeys.map((storey) => [storey.expressId, storey]));
-  // Direct containment, live, element by element: a parsed element stays listed unless a
-  // containment relationship now places it on another storey or it was deleted (a partial or
-  // native source may list contents with no relationship behind them), and whatever live
-  // containment places on the storey is added.
-  const containerOf = new Map<number, number>();
-  for (const rel of inventory.relationships) {
-    if (rel.type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE') for (const child of rel.children) containerOf.set(child, rel.parent);
-  }
-  const contained = (storeyId: number, parsed: readonly number[] = []): number[] => [...new Set([
-    ...parsed.filter((id) => (containerOf.get(id) ?? storeyId) === storeyId && !view.isDeleted(id)),
-    ...(inventory.outgoing.get(storeyId) ?? []).filter((rel) => rel.type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE').flatMap((rel) => rel.children),
-  ])];
 
   /** A container created this session, which the parsed tree cannot hold. */
   const created = (expressId: number): SpatialNode => ({
     expressId, type: IfcTypeEnumFromString(effectiveContextType(store, view, expressId)),
     name: live.get(expressId)?.Name ?? effectiveTreeEntityName(store, view, expressId, ''),
-    children: [], elements: effectiveSpatialMembers(store, view, expressId),
+    children: [], elements: [...members.get(expressId) ?? []],
   });
 
   // A retyped container shows its new class if that is a Site, Building, storey
@@ -87,14 +113,13 @@ function rebuildSpatialProject(
       if (next !== child) changed = true;
       if (next) children.push(next);
     }
-    if (!storey && !changed) return node;
-    if (!storey) return { ...node, children };
+    // An element moved here (or away) this session is listed where it now is.
+    const moved = members.get(node.expressId);
+    const elements = moved ? [...moved] : node.elements;
+    if (!storey) return changed || moved ? { ...node, children, elements } : node;
     const name = effectiveTreeEntityName(store, view, node.expressId, node.name);
-    // Live direct containment: an element moved here (or away) this session is listed where it now is.
-    const elements = contained(node.expressId, node.elements);
-    const sameElements = elements.length === node.elements.length && elements.every((id, i) => id === node.elements[i]);
     const elevation = record?.elevation ?? node.elevation;
-    if (!changed && sameElements && name === node.name && elevation === node.elevation) return node;
+    if (!changed && !moved && name === node.name && elevation === node.elevation) return node;
     return { ...node, children, name, elevation, elements };
   };
 
@@ -128,7 +153,7 @@ export function effectiveStoreyRows(
 /**
  * Storeys added this session to a source with no project tree (#9013): the
  * parsed `byStorey` rows cannot list them, so they come from the overlay,
- * with their live direct containment.
+ * with their live direct members.
  */
 export function addedStoreyRows(
   store: IfcDataStore, view: MutablePropertyView | null | undefined, hierarchy: SpatialHierarchy,
@@ -137,8 +162,7 @@ export function addedStoreyRows(
   const inventory = readStoreyInventory(store, view);
   return inventory.storeys
     .filter((storey) => view.getNewEntity(storey.expressId) && !hierarchy.byStorey.has(storey.expressId))
-    .map((storey) => [storey.expressId, [...new Set((inventory.outgoing.get(storey.expressId) ?? [])
-      .filter((rel) => rel.type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE').flatMap((rel) => rel.children))], undefined]);
+    .map((storey) => [storey.expressId, effectiveSpatialMembers(store, view, storey.expressId), undefined]);
 }
 
 export interface LiveStoreyRow {

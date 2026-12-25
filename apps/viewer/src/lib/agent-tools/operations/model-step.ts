@@ -91,7 +91,7 @@ export const stepExportOperations = [
     assertPortableMergeSupported(i.model_ids);
     const hydrated = [];
     for (const model of models) { hydrated.push({ model, dataStore: await ensureModelExportReady(model.id) }); current(); }
-    const { inputs, portableByModel, skipped } = buildMergeInputs(hydrated, { applyMutations: i.apply_mutations, getMutationView: state.getMutationView, georefMutations: state.georefMutations });
+    const { inputs, portableByModel, skipped, warnings } = buildMergeInputs(hydrated, { applyMutations: i.apply_mutations, getMutationView: state.getMutationView, georefMutations: state.georefMutations });
     const scheduleRefused = i.apply_mutations ? mergedScheduleRefusal(inputs, i.schema, { ...state, loadedModelCount: state.models.size }) : null;
     if (!inputs.length) throw unavailable(`No native STEP input was writable: ${JSON.stringify(skipped)}`);
     const resolved = new Map<string, ReturnType<typeof resolveExportVisibility>>();
@@ -109,6 +109,6 @@ export const stepExportOperations = [
       visibleOnly: i.visible_only, hiddenEntityIdsByModel: prepared.visibility.hidden, isolatedEntityIdsByModel: prepared.visibility.isolated,
       application: 'ifc-lite', description: 'Merged export through native viewer operations', onProgress: () => current() });
     current();
-    return { artifact: await c.artifacts.create({ data: result.content, filename: modelExportFilename(inputs[0].name, 'ifc', '_merged'), mimeType: 'text/plain' }), diagnostics_json: JSON.stringify({ stats: result.stats, skipped, section_warnings: prepared.warnings, schedule_refused: scheduleRefused ? translate(scheduleRefused) : null }) };
+    return { artifact: await c.artifacts.create({ data: result.content, filename: modelExportFilename(inputs[0].name, 'ifc', '_merged'), mimeType: 'text/plain' }), diagnostics_json: JSON.stringify({ stats: result.stats, skipped, section_warnings: prepared.warnings, placement_warnings: warnings, schedule_refused: scheduleRefused ? translate(scheduleRefused) : null }) };
   }),
 ];

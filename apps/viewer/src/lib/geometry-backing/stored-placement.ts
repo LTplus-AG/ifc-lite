@@ -14,10 +14,10 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import { bringToLevel, copyLiftedPositions, missingLift } from '@/lib/held-lift';
-import { sceneLevelY } from '@/lib/level-arrival';
+import { sceneLevelY } from '@/lib/level-state';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { peekViewerStore } from '@/store/viewerStoreHandle';
-import type { Move } from './moved-shapes';
+import type { Move } from './shape-moves';
 
 export type LevelY = ReadonlyMap<number, number>;
 export type StoredHeight = 'current' | 'drawn';

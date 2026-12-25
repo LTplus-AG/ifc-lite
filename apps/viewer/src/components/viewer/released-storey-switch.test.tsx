@@ -17,11 +17,13 @@ import type { StoreApi } from 'zustand';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
 import { Camera } from '../../../../../packages/renderer/src/camera.js';
+import { modelPlacementBounds } from '../../../../../packages/renderer/src/model-placement-bounds.js';
 import { appearanceInstanceScene } from '@/test/appearance-instance-scene.js';
 import { cleanup, render, settle } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { FIXTURE_WALL_A, FIXTURE_WALL_B, parseFixtureModel } from '@/components/viewer/anonymized-export/anonymized-export-fixture.test-support';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
+import { usePlacementCoordinateInfo } from '@/hooks/usePlacementCoordinateInfo';
 import { useSceneLevelY } from '@/hooks/useSceneLevelY';
 import { useLevelDisplayEffect } from '@/hooks/useLevelDisplayEffect';
 import { gatherReleasedElements } from '@/lib/clash/clash-released-shapes';
@@ -29,6 +31,7 @@ import { releaseVerifiedGeometry, runningGeometryBacking, startGeometryBacking, 
 import { readbackFeeder } from '@/lib/geometry-backing/readback-measure';
 import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geometry-metadata';
 import { releasedReplaysIdle } from '@/lib/geometry-backing/released-scene-replay';
+import { subscribePlacementBounds } from '@/lib/model-placement/bounds-revision';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { useViewerStore } from '@/store';
 import { withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport';
@@ -57,6 +60,8 @@ async function mount(released = WALL) {
   const native = appearanceInstanceScene([]), camera = new Camera();
   let fed: readonly MeshData[] | null = null;
   const renderer = { getScene: () => native.scene, getGPUDevice: () => native.device, getPipeline: () => native.pipeline, getCamera: () => camera,
+    getModelPlacementBounds: (modelIndex: number, handle?: { id: number }, translation?: readonly [number, number, number]) =>
+      modelPlacementBounds(native.scene, null, modelIndex, handle, translation),
     pick: async () => ({ expressId: released, modelIndex: 0, worldXYZ: { x: 0, y: native.scene.getEntityBoundingBox(released)?.min.y ?? 0, z: 0 } }),
     setReadbackRaycastMeshes: (meshes: readonly MeshData[] | null) => { fed = meshes; }, getPickGeometryRevision: () => native.scene.getPickGeometryRevision(),
     getCanvas: () => ({ clientWidth: 800, clientHeight: 600 }), clearCaches() {}, requestRender() {} } as unknown as Renderer;
@@ -68,10 +73,12 @@ async function mount(released = WALL) {
   setGlobalRendererRef({ current: renderer });
   const store = useViewerStore as unknown as StoreApi<ReleaseState>;
   const tap = await startGeometryBacking(store, { database: { name: `storey-switch-${process.pid}-${Math.random()}`, locks: null } } as never);
+  let placed: CoordinateInfo | undefined;
   function Viewport() {
     const s = useViewerStore();
     const indices = useMemo(() => new Map(modelIndices(s.models)), [s.models]);
     const merged = useFederatedGeometry(s.models, s.geometryResult, indices, s.geometryContentVersion);
+    placed = usePlacementCoordinateInfo(merged?.coordinateInfo);
     const { sceneGeometry: geometry, geometryVersion, geometryReplacementVersion } = useFilteredGeometry(merged, s.geometryContentVersion, s.typeVisibility, 'model');
     useGeometryStreaming({
       rendererRef: useRef<Renderer | null>(renderer), geometryKernel: 'exact', geometry, geometryVersion, geometryReplacementVersion, modelIdToIndex: indices, geometryContentVersion: s.geometryContentVersion,
@@ -89,13 +96,17 @@ async function mount(released = WALL) {
   await settle();
   const idle = async () => { await settle(); await act(releasedReplaysIdle); await settle(); };
   const show = async (mode: 'stacked' | 'exploded') => { act(() => useViewerStore.setState({ levelDisplayMode: mode })); await idle(); };
+  /** Add the second model (whose shapes stay in memory) without releasing `m` again. */
+  const addOther = async () => {
+    act(() => useViewerStore.setState((s) => ({ models: new Map([...s.models, ['other', other]]) })));
+    await idle();
+    assert.ok(other.geometryResult.meshes[0].positions.length > 0, 'setup: in memory');
+  };
   /** Release the first model, then load the second, whose shapes stay in memory. */
   const releaseFirst = async () => {
     await act(async () => { await releaseVerifiedGeometry(tap, store, renderer); });
     assert.equal(model.geometryResult.meshes[0].positions.length, 0, 'setup: released');
-    act(() => useViewerStore.setState((s) => ({ models: new Map([...s.models, ['other', other]]) })));
-    await idle();
-    assert.ok(other.geometryResult.meshes[0].positions.length > 0, 'setup: in memory');
+    await addOther();
   };
   /** Where each wall stands: on screen, in a clash run, in an export; for the released one also its box in the panels. */
   const heights = async () => {
@@ -121,7 +132,8 @@ async function mount(released = WALL) {
   const pointer = () => fed && Object.fromEntries(fed.filter((mesh) => mesh.expressId === released)
     .map((mesh) => [mesh.positions[0] + (mesh.origin?.[0] ?? 0), mesh.positions[1] + (mesh.origin?.[1] ?? 0)]));
   const drawnBox = (wall: number) => { const box = native.scene.getEntityBoundingBox(wall); return box && { x: [box.min.x, box.max.x], y: [box.min.y, box.max.y] }; };
-  return { show, idle, releaseFirst, heights, tap, store, renderer, addPiece, redrawAll, hover, pointer, drawnBox };
+  const placedY = () => placed && [placed.shiftedBounds.min.y, placed.shiftedBounds.max.y];
+  return { show, idle, addOther, releaseFirst, heights, tap, store, renderer, addPiece, redrawAll, hover, pointer, drawnBox, placedY };
 }
 const all = (y: number) => { const one = { drawn: y, clash: [y], exported: [y] }; return { released: one, other: one, box: y }; };
 
@@ -190,4 +202,38 @@ it('#14952 a wall in memory is drawn where it was moved by hand, after released 
   assert.deepEqual(h.drawnBox(OTHER)?.x, [5, 6]);
   assert.deepEqual(h.drawnBox(WALL)?.x, [0, 1]);
   assert.equal(state().models.get('other')!.geometryResult!.meshes[0].positions[0], 5);
+});
+
+it('#15013 Exploded and hiding a second model refresh placed section bounds after released replay without looping', async () => {
+  const h = await mount();
+  await act(async () => { await releaseVerifiedGeometry(h.tap, h.store, h.renderer); });
+  assert.deepEqual(h.placedY(), [0, 1], 'setup: Stacked placed bounds');
+  let publishes = 0;
+  const off = subscribePlacementBounds(() => { publishes += 1; });
+  try {
+    await h.show('exploded');
+    assert.deepEqual(h.placedY(), [LIFT, LIFT + 1], 'Exploded replay refreshes placed bounds for section/drawing cut height');
+    assert.equal(publishes, 1, 'exactly one placement bounds publish on completed Exploded replay');
+    await h.idle();
+    assert.equal(publishes, 1, 'no feedback loop after placement bounds refresh');
+
+    await h.show('stacked');
+    assert.deepEqual(h.placedY(), [0, 1], 'Stacked replay refreshes placed bounds back down');
+    assert.equal(publishes, 2, 'exactly one publish on Stacked replay');
+
+    // Add a resident second model in Exploded (so model 1's live bounds [LIFT, LIFT + 1] differ from the fallback [0, 1]),
+    // then hide the second model: the scene clears synchronously and replays model 1 asynchronously, refreshing placed bounds.
+    await h.show('exploded');
+    await h.addOther();
+    await h.redrawAll();
+    const beforeHide = publishes;
+    act(() => state().setModelVisibility('other', false));
+    await h.idle();
+    assert.deepEqual(h.placedY(), [LIFT, LIFT + 1], 'hiding second model refreshes placed bounds once released replay restores model 1');
+    assert.equal(publishes, beforeHide + 1, 'exactly one publish when released replay restores model 1 after hiding model 2');
+    await h.idle();
+    assert.equal(publishes, beforeHide + 1, 'no feedback loop after hiding model 2');
+  } finally {
+    off();
+  }
 });

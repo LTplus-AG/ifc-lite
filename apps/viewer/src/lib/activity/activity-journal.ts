@@ -22,6 +22,7 @@ import { create } from 'zustand';
 import type { TranslationKey } from '@/i18n';
 import { isAnalysisPanel, isWorkspacePanelId, type AnalysisPanelId } from '@/lib/panels/registry';
 import { isAbortError } from '@/lib/runs/abort';
+import { refusalFrom, type RefusalMessage } from '@/lib/refusal';
 
 export type ActivityKind = 'load' | 'check' | 'export' | 'ai' | 'flow';
 export type ActivityOutcome = 'running' | 'completed' | 'partial' | 'failed' | 'cancelled' | 'interrupted';
@@ -43,6 +44,8 @@ export interface ActivityJob {
   /** A failure message or outcome qualifier, as the native source reported it. */
   detail?: string;
   detailKey?: TranslationKey;
+  /** `detail` in the chosen language (#14911). This session only: a reload keeps the English `detail`. */
+  detailMessage?: RefusalMessage;
 }
 
 export const ACTIVITY_STORAGE_KEY = 'ifc-lite:activity-journal:v1';
@@ -71,7 +74,7 @@ function persist(jobs: readonly ActivityJob[]): void {
   const target = storage();
   if (!target) return;
   try {
-    target.setItem(ACTIVITY_STORAGE_KEY, JSON.stringify(jobs));
+    target.setItem(ACTIVITY_STORAGE_KEY, JSON.stringify(jobs.map(({ detailMessage: _session, ...job }) => job)));
   } catch (error) {
     console.warn('[activity] Could not record the job journal', error);
   }
@@ -172,7 +175,7 @@ export function updateActivity(id: string, patch: Pick<ActivityJob, 'phase' | 'p
 export function finishActivity(
   id: string,
   outcome: Exclude<ActivityOutcome, 'running' | 'interrupted'>,
-  extra: Pick<ActivityJob, 'detail' | 'detailKey'> = {},
+  extra: Pick<ActivityJob, 'detail' | 'detailKey' | 'detailMessage'> = {},
   now = Date.now(),
 ): void {
   cancellers.delete(id);
@@ -197,7 +200,10 @@ export async function recordActivity<T>(input: BeginActivity, run: () => Promise
     return result;
   } catch (error) {
     if (isAbortError(error)) finishActivity(id, 'cancelled');
-    else finishActivity(id, 'failed', { detail: error instanceof Error ? error.message : String(error) });
+    else {
+      const { reason, message } = refusalFrom(error);
+      finishActivity(id, 'failed', { detail: reason, ...(message && { detailMessage: message }) });
+    }
     throw error;
   }
 }

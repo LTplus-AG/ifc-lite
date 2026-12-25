@@ -14,7 +14,9 @@ import { useDialogs } from '@/components/ui/confirm-dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { toast } from '@/components/ui/toast';
-import { DOCUMENT_FILE_SUFFIX, exportDocument, copyDocumentBlock, freshDocumentId, importDocument } from '@/lib/document/persistence';
+import { DOCUMENT_FILE_SUFFIX, exportDocument, copyDocumentBlock, freshDocumentId } from '@/lib/document/persistence';
+import { importDocument } from '@/lib/document/document-file';
+import { refusalFrom, shownRefusal } from '@/lib/refusal';
 import { useTranslation } from '@/i18n';
 import type { DocumentSpec } from '@/lib/document/types';
 
@@ -49,9 +51,7 @@ export function DocumentMenu({ document, onUpsert, onDelete, onActivate }: Docum
       onActivate(imported.id);
       toast.success(t('documentMenu.imported', { name: imported.name }));
     } catch (err) {
-      toast.error(err instanceof Error
-        ? t('documentMenu.importFailedWithReason', { reason: err.message })
-        : t('documentMenu.importFailed'));
+      toast.error(t('documentMenu.importFailedWithReason', { reason: shownRefusal(refusalFrom(err), t) }));
     }
   };
 

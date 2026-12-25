@@ -25,7 +25,7 @@ import { completeAuthoredGeometry } from './authoredGeometryCompletion.js';
 import { authoredDataStore } from './authoredTreeEntry.js';
 import { ensureStoreyPlacement } from './storeyPlacement.js';
 import { createRoofIn } from './mutation-roof-create.js';
-import { modelEditTarget, readModelEditTarget, removeProductWithHistory } from './mutation-modelling-records.js';
+import { modelEditTarget, readModelEditTarget, recordResolvedModellingCommit, removeProductWithHistory } from './mutation-modelling-records.js';
 import { completeEntityRemoval } from './mutation-mesh-stash.js';
 import { addHostedFillIn } from './mutation-hosted-fill.js';
 import { recordHistory } from './mutation-history-record.js';
@@ -34,30 +34,24 @@ import { getOrCreateStoreEditor, writeView, type MutationApi, type MutationGet, 
 import type { MutationSlice } from './mutationSlice.types.js';
 
 /**
- * Shared dispatcher for the wall/slab/beam in-store builders. Mirrors the
- * structure of `addColumn` (resolve store/view/editor/anchor → run the
- * builder → push a CREATE_ENTITY undo entry → mark dirty + bump version)
- * without copy-pasting that block per element type.
+ * Shared dispatcher for the in-store element builders: run the builder, book
+ * every record it wrote as one undo step and, in a shared room, publish them
+ * all (#14700), as `bim.store.add*` does. A builder or publication that fails
+ * leaves the model as it was and returns the reason.
  */
 function runInStoreElementBuilder(
-  get: () => ViewerState,
-  set: (partial: Partial<ViewerState> | ((s: ViewerState) => Partial<ViewerState>)) => void,
+  api: MutationApi,
+  set: MutationSet,
   modelId: string,
   storeyExpressId: number,
   element: AuthoredElement,
 ): { expressId: number } | FailedEdit {
+  const get = api.getState;
   const denial = mutationRefusal(get(), modelId);
   if (denial) return failedEdit(denial);
-  const state = get();
-  const model = state.models.get(modelId);
-  const dataStore = model?.ifcDataStore;
-  if (!dataStore) return failedEdit(modelUnavailable(modelId));
-
-  const view = writeView(get, modelId);
-  if (!view) return failedEdit(modelUnavailable(modelId));
-
-  const editor = getOrCreateStoreEditor(get, set, modelId);
-  if (!editor) return failedEdit(modelUnavailable(modelId));
+  const target = modelEditTarget(get(), modelId);
+  if (!target) return failedEdit(modelUnavailable(modelId));
+  const { dataStore, view } = target;
 
   let entityId: number;
   try {
@@ -67,20 +61,17 @@ function runInStoreElementBuilder(
       ensureStoreyPlacement(dataStore, draft, storeyExpressId);
       return resolveSpatialAnchor(dataStore, storeyExpressId, draft.getMutationView());
     };
-    entityId = element.kind === 'door'
+    entityId = recordResolvedModellingCommit(api, target, (editor) => element.kind === 'door'
       ? editor.runAtomic(draft => addDoorToStore(draft, prepareAnchor(draft), element.params).doorId)
       : element.kind === 'window'
         ? editor.runAtomic(draft => addWindowToStore(draft, prepareAnchor(draft), element.params).windowId)
-        : addOrdinaryElementInStore(editor, prepareAnchor, element);
+        : addOrdinaryElementInStore(editor, prepareAnchor, element), undefined, true);
   } catch (err) {
     return failedEdit(refusalFrom(err));
   }
 
-  // Mirror the new entity to peers first; its mesh follows from the re-mesh
-  // `recordAuthoredElementIn` asks for. No-op outside collab.
-  get().mirrorEntityCreate(modelId, entityId, authoredIfcType(element), readNewEntityGuid(editor, entityId), null);
-  recordAuthoredElementIn(get, set, modelId, dataStore, view, storeyExpressId, entityId, element);
-
+  // The mesh follows for peers too, from the re-mesh this asks for.
+  recordAuthoredElementIn(get, set, modelId, dataStore, view, storeyExpressId, entityId, element, { historyRecorded: true });
   return { expressId: entityId };
 }
 
@@ -173,12 +164,6 @@ function recordEntityRemovalIn(
   });
 }
 
-/** Read a freshly-created overlay entity's IFC GlobalId (attribute 0 on IfcRoot). */
-function readNewEntityGuid(editor: StoreEditor, expressId: number): string | null {
-  const raw = editor.getNewEntity(expressId)?.attributes?.[0];
-  return typeof raw === 'string' && raw.length > 0 ? raw : null;
-}
-
 type AuthoringActions = Pick<MutationSlice,
   | 'removeEntity' | 'recordEntityRemoval' | 'addColumn' | 'addWall' | 'addSlab' | 'addBeam' | 'addDoor'
   | 'addWindow' | 'addHostedFill' | 'addSpace' | 'addRoof' | 'addPlate' | 'addMember'
@@ -216,43 +201,43 @@ export const createAuthoringActions = (set: MutationSet, get: MutationGet, api: 
   },
 
   addColumn: (modelId, storeyExpressId, params) => runInStoreElementBuilder(
-    get, set, modelId, storeyExpressId, { kind: 'column', params },
+    api, set, modelId, storeyExpressId, { kind: 'column', params },
   ),
 
   addWall: (modelId, storeyExpressId, params) => runInStoreElementBuilder(
-    get, set, modelId, storeyExpressId, { kind: 'wall', params },
+    api, set, modelId, storeyExpressId, { kind: 'wall', params },
   ),
 
   addSlab: (modelId, storeyExpressId, params) => runInStoreElementBuilder(
-    get, set, modelId, storeyExpressId, { kind: 'slab', params },
+    api, set, modelId, storeyExpressId, { kind: 'slab', params },
   ),
 
   addBeam: (modelId, storeyExpressId, params) => runInStoreElementBuilder(
-    get, set, modelId, storeyExpressId, { kind: 'beam', params },
+    api, set, modelId, storeyExpressId, { kind: 'beam', params },
   ),
 
   addDoor: (modelId, storeyExpressId, params) => runInStoreElementBuilder(
-    get, set, modelId, storeyExpressId, { kind: 'door', params },
+    api, set, modelId, storeyExpressId, { kind: 'door', params },
   ),
 
   addWindow: (modelId, storeyExpressId, params) => runInStoreElementBuilder(
-    get, set, modelId, storeyExpressId, { kind: 'window', params },
+    api, set, modelId, storeyExpressId, { kind: 'window', params },
   ),
 
   addHostedFill: (modelId, hostExpressId, spec, batchId) => addHostedFillIn(api, modelId, hostExpressId, spec, { batchId }),
 
   addSpace: (modelId, storeyExpressId, params) => runInStoreElementBuilder(
-    get, set, modelId, storeyExpressId, { kind: 'space', params },
+    api, set, modelId, storeyExpressId, { kind: 'space', params },
   ),
 
   addRoof: (modelId, storeyExpressId, params) => createRoofIn(api, modelId, storeyExpressId, params),
 
   addPlate: (modelId, storeyExpressId, params) => runInStoreElementBuilder(
-    get, set, modelId, storeyExpressId, { kind: 'plate', params },
+    api, set, modelId, storeyExpressId, { kind: 'plate', params },
   ),
 
   addMember: (modelId, storeyExpressId, params) => runInStoreElementBuilder(
-    get, set, modelId, storeyExpressId, { kind: 'member', params },
+    api, set, modelId, storeyExpressId, { kind: 'member', params },
   ),
 
   recordAuthoredElement: (modelId, storeyExpressId, entityId, element, options) => {
@@ -274,11 +259,9 @@ export const createAuthoringActions = (set: MutationSet, get: MutationGet, api: 
     // A dry run is inspection: it reads through an unregistered view (#8947).
     const target = options?.dryRun ? readModelEditTarget(state, modelId) : modelEditTarget(state, modelId);
     if (!target) return failedEdit(modelUnavailable(modelId));
-    const { view, editor } = target;
-
-    let result: GenerateSpacesResult;
-    try {
-      result = generateSpacesFromWalls(
+    const generate = (editor: StoreEditor): GenerateSpacesResult => {
+      const view = editor.getMutationView();
+      return generateSpacesFromWalls(
         editor,
         dataStore,
         storeyExpressId,
@@ -293,24 +276,13 @@ export const createAuthoringActions = (set: MutationSet, get: MutationGet, api: 
           getPositionalMutationsForEntity: (id) => view.getPositionalMutationsForEntity(id),
         },
       );
+    };
+    try {
+      if (options?.dryRun) return generate(target.editor);
+      // All the spaces with every record written for them are one undo step, sent to a shared room, or none is written (#14829).
+      return recordResolvedModellingCommit(api, target, (editor) => editor.runAtomic(generate), undefined, true);
     } catch (err) {
       return failedEdit(refusalFrom(err));
     }
-
-    // dryRun → nothing emitted; skip undo / dirty bookkeeping.
-    if (!result.emitted.length) return result;
-
-    const ts = Date.now();
-    const spaces: Mutation[] = result.emitted.map((e) => ({
-      id: `mut_ifcspace_${e.result.spaceId}_${ts}_${Math.random().toString(36).substring(2, 9)}`,
-      type: 'CREATE_ENTITY',
-      timestamp: ts,
-      modelId,
-      entityId: e.result.spaceId,
-      attributeName: 'IFCSPACE',
-    }));
-    set((s) => recordHistory(s, modelId, spaces));
-
-    return result;
   },
 });

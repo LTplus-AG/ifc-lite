@@ -111,6 +111,7 @@ export interface ModelVisibility {
   included: Set<number>;
   hiddenProductIds: ReadonlySet<number>;
   selectedIds: ReadonlySet<number> | null;
+  excludedHostedFeatureIds?: ReadonlySet<number>;
 }
 
 /**

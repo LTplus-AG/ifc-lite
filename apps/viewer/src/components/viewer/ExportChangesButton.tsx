@@ -13,7 +13,7 @@
 
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
-import { useState, useCallback, cloneElement, isValidElement, type MouseEvent, type ReactNode } from 'react';
+import { useState, useCallback, useMemo, cloneElement, isValidElement, type MouseEvent, type ReactNode } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { Download, Check, AlertCircle } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
@@ -28,9 +28,10 @@ import { useReplaceableTimeout } from '@/hooks/useReplaceableTimeout';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
 import { buildExportFilename, downloadFile } from '@/lib/export/download';
-import { collectChangedModels, exportableChangeCount, totalChangeCount, buildChangedArtifacts, type ChangedModelsResult } from '@/lib/export/model-changes';
+import { totalChangeCount } from '@/lib/export/model-changes';
+import { buildChangedArtifacts, collectExportableModels, exportableChangeCount, withGeorefNotes, type ExportableModelsResult } from '@/lib/export/changed-artifacts';
 import { defaultBuildArtifactsDeps, leftOutNote, skipReason } from '@/lib/export/changed-model-export';
-import { toastExportWarnings } from './export-step-result';
+import { reportChangesExport } from './ExportChangesWarnings';
 import {
   ExportChangesReviewDialog,
   buildReviewGroups,
@@ -132,7 +133,7 @@ function reviewGroupsEqual(a: ModelReviewGroup[], b: ModelReviewGroup[]): boolea
  */
 export function useReviewGroups(
   reviewOpen: boolean,
-  changed: ChangedModelsResult,
+  changed: ExportableModelsResult,
 ): [ModelReviewGroup[], (groups: ModelReviewGroup[]) => void] {
   // This is `useState`, not `useMemo`, because a refused confirm must be able
   // to force a refresh: a bypass mutation (by definition) never bumps
@@ -187,7 +188,8 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
   const [reviewOpen, setReviewOpen] = useState(false);
 
   // The same live change set the unexported-edits guards read (#5604).
-  const changed = useChangedModels();
+  const pending = useChangedModels();
+  const changed = useMemo(() => withGeorefNotes(pending, useViewerStore.getState()), [pending]);
 
   const exportable = changed.models.map(exportableChangeCount).filter(count => count > 0);
   const totalCount = exportable.reduce((n, count) => n + count, 0);
@@ -230,7 +232,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
         toast.error(t(UNBOUNDED_READ_ONLY_REASON));
         return;
       }
-      const postGroups = buildReviewGroups(postState.mutationViews, collectChangedModels(postState));
+      const postGroups = buildReviewGroups(postState.mutationViews, collectExportableModels(postState));
       if (!reviewGroupsEqual(reviewedGroups, postGroups)) {
         flashStatus('error', 3000);
         toast.error(t('notices.export.changedMeanwhile'));
@@ -272,22 +274,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
         model_count: files.length,
         change_count: exportedChanges,
       });
-      const leftOut = leftOutNote(files, skipped);
-      const exported = files.length === 1
-        ? t('notices.export.file', { file: `${files[0].base}.${files[0].ext}`, count: exportedChanges })
-        : t('notices.export.models', { models: files.length, count: exportedChanges });
-      if (skipped.length > 0) {
-        // A refused schedule is an error: that message stays. The note rides along: a skipped model must not hide it (#5201).
-        toast[scheduleRefused && skipped.some(({ reason }) => reason.includes(scheduleRefused)) ? 'error' : 'info'](
-          t('notices.export.someSkipped', {
-            exported: files.length, total: files.length + skipped.length, skipped: skipped.length, reason: skipReason(skipped),
-          }) + leftOut,
-        );
-      } else {
-        // Not a plain success when part of the edits could not be written (#5201).
-        toast[leftOut ? 'info' : 'success'](exported + leftOut);
-      }
-      toastExportWarnings(files.flatMap(f => f.warnings.map(w => files.length === 1 ? w : `${f.base}: ${w}`)), t);
+      reportChangesExport(files, skipped, exportedChanges, t, scheduleRefused);
     } catch (error) {
       console.error('[ExportChangesButton] Export failed:', error);
       flashStatus('error', 3000);
@@ -305,7 +292,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
     // instead of silently exporting a file that no longer matches what the
     // user reviewed.
     const state = useViewerStore.getState();
-    const freshChanged = collectChangedModels(state);
+    const freshChanged = collectExportableModels(state);
     const freshGroups = buildReviewGroups(state.mutationViews, freshChanged);
 
     if (!reviewGroupsEqual(groups, freshGroups)) {

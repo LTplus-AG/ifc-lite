@@ -28,6 +28,7 @@ import { storedShapeOutOfPlace } from '@/lib/geometry-backing/stored-flat-eviden
 import { createPlacedEntityBoundsLookup } from '@/lib/model-placement/selection-bounds';
 import { combineEntityBounds } from '@/lib/visibility/visible-bounds';
 import { completeIdsBcfViewpoints } from './idsBcfViewpoints';
+import { featureRefusal } from '@/lib/feature-refusals';
 import type { IDSBCFExportSettings, IDSExportProgress } from '@/components/viewer/IDSExportDialog';
 
 export interface RunIdsBcfExportParams {
@@ -109,7 +110,7 @@ export async function runIdsBcfExport({
   let assertInPlace: (() => void) | undefined;
 
   if (includeCamera || snapshots !== 'off') {
-    setBcfExportProgress({ phase: 'building', current: 0, total: 1, message: 'Computing entity bounds...' });
+    setBcfExportProgress({ phase: 'building', current: 0, total: 1, message: featureRefusal('bcfExport.bounds') });
 
     assertInPlace = reportedModelsWatch(report);
     const scene = getGlobalRenderer()?.getScene();
@@ -123,7 +124,7 @@ export async function runIdsBcfExport({
   }
 
   // Phase 2: Build the capped project before spending GPU work on snapshots
-  setBcfExportProgress({ phase: 'writing', current: 0, total: 1, message: 'Building BCF project...' });
+  setBcfExportProgress({ phase: 'writing', current: 0, total: 1, message: featureRefusal('bcfExport.project') });
 
   // Rule-set reports (#5138, PR 3 onward) have no `IDSDocument` to read a
   // title/author from.
@@ -177,7 +178,7 @@ export async function runIdsBcfExport({
 
   signal?.throwIfAborted();
   // Phase 4: Write BCF and download
-  setBcfExportProgress({ phase: 'writing', current: 1, total: 2, message: 'Writing BCF file...' });
+  setBcfExportProgress({ phase: 'writing', current: 1, total: 2, message: featureRefusal('bcfExport.file') });
 
   const blob = await writeBCF(bcfProject);
   signal?.throwIfAborted();
@@ -196,5 +197,5 @@ export async function runIdsBcfExport({
 
   // The caller owns clearing this after a delay: it knows whether a newer
   // export has started since.
-  setBcfExportProgress({ phase: 'done', current: 1, total: 1, message: 'Export complete!' });
+  setBcfExportProgress({ phase: 'done', current: 1, total: 1, message: featureRefusal('bcfExport.done') });
 }

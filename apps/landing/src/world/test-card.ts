@@ -3,14 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** A graphics card for tests: draws nothing, but keeps the books on what lies on it and who has freed what. */
-import { type Camera, type Material, Mesh, type Object3D, WebGLRenderer, WebGLRenderTarget } from 'three';
+import { type Camera, Color, type Material, Mesh, type Object3D, WebGLRenderer, WebGLRenderTarget } from 'three';
 
 type Freed = WebGLRenderTarget | Material | Mesh['geometry'];
 
 export interface Work {
   kind: 'build' | 'clear' | 'draw';
   into: WebGLRenderTarget | null;
-  /** Visible meshes, for a draw. */
+  /** Visible meshes, for a build or a draw. */
   meshes: Mesh[];
   autoClear: boolean;
 }
@@ -46,13 +46,19 @@ export function testCard(onWork: (work: Work, count: number) => void = () => und
     autoClear: true,
     capabilities: { isWebGL2: true, reversedDepthBuffer: false },
     extensions: { has: () => true },
-    info: { programs: [] },
     getRenderTarget: () => target,
     setRenderTarget(next: WebGLRenderTarget | null) {
       target = next;
       if (next && next !== screen) hold(next);
     },
-    setClearColor: () => undefined,
+    clearColour: new Color(0x123456),
+    clearAlpha: 0.5,
+    getClearColor: (into: Color) => into.copy(card.clearColour),
+    getClearAlpha: () => card.clearAlpha,
+    setClearColor(colour: Color | number, alpha: number) {
+      card.clearColour.set(colour);
+      card.clearAlpha = alpha;
+    },
     clear: () => write('clear'),
     render(scene: Object3D, _camera: Camera) {
       const meshes = seen(scene);
@@ -60,10 +66,12 @@ export function testCard(onWork: (work: Work, count: number) => void = () => und
       for (const { geometry } of meshes) hold(geometry);
       write('draw', meshes);
     },
-    async compileAsync(scene: Object3D) {
-      holdMaterials(seen(scene));
-      write('build');
-      return scene;
+    properties: { get: () => ({}) },
+    compile(scene: Object3D) {
+      const meshes = seen(scene);
+      holdMaterials(meshes);
+      write('build', meshes);
+      return new Set(meshes.flatMap(({ material }) => material));
     },
   };
   const screen = target;

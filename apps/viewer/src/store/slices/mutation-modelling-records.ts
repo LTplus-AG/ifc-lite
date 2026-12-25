@@ -27,8 +27,11 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { readRelatedLists, removeProductInStore } from '@ifc-lite/create';
 import { createModellingStoreBackendWithoutStoreys, resolveLiveOwnerHistoryId } from '@ifc-lite/sdk';
 import { roomSlotFor } from '@/lib/collab/room-model-target';
+import { noteSentTogether } from '@/lib/collab/sent-edits';
 import { mirrorStoreOverlayDelta, snapshotOverlay } from '@/sdk/adapters/store-adapter-cost';
 import type { ViewerState } from '../index.js';
+import { withSessionEdits } from '@/lib/effective-entity';
+import { completeEntityRemoval, mayBeDrawn } from './mutation-mesh-stash.js';
 
 // Without the storey methods (#9200): storey edits have their own history path
 // (`store-adapter-storey`), and leaving them out keeps the storey planners off
@@ -136,28 +139,33 @@ export function recordResolvedModellingCommit<T>(
     seen = new Set(view.getMutations().map(m => m.id));
     overlayBefore = new Map(view.getNewEntities().map(e => [e.expressId, e]));
   });
-  const prepared = room ? view.prepareAtomic(draft => {
-    const draftEditor = new StoreEditor(dataStore, draft);
-    const result = commit(draftEditor, dataStore);
-    if (publishCreated) {
-      // Room encoding reads the same staged records as the builder, without
-      // exposing them to live model readers before publication succeeds.
-      const stagedStore = { ...store, getState: () => {
-        const current = store.getState();
-        return { ...current, getMutationView: (id: string) => id === modelId ? draft : current.getMutationView(id) };
-      } };
-      mirrorStoreOverlayDelta(stagedStore, modelId, draftEditor, dataStore, room, 'modelling', () => publishCreated(result, draft));
+  const run = () => {
+    const prepared = room ? view.prepareAtomic(draft => {
+      const draftEditor = new StoreEditor(dataStore, draft);
+      const result = commit(draftEditor, dataStore);
+      if (publishCreated) {
+        // Room encoding reads the same staged records as the builder, without
+        // exposing them to live model readers before publication succeeds.
+        const stagedStore = { ...store, getState: () => {
+          const current = store.getState();
+          return { ...current, getMutationView: (id: string) => id === modelId ? draft : current.getMutationView(id) };
+        } };
+        mirrorStoreOverlayDelta(stagedStore, modelId, draftEditor, dataStore, room, 'modelling', () => publishCreated(result, draft));
+      }
+      return result;
+    }, 'edit') : null;
+    const result = prepared ? prepared.result : commit(editor, dataStore);
+    prepared?.commit();
+    try {
+      if (room && !publishCreated) mirrorStoreOverlayDelta(store, modelId, editor, dataStore, room, 'modelling');
+    } catch (error) {
+      prepared?.rollback();
+      throw error;
     }
     return result;
-  }) : null;
-  const result = prepared ? prepared.result : commit(editor, dataStore);
-  prepared?.commit();
-  try {
-    if (room && !publishCreated) mirrorStoreOverlayDelta(store, modelId, editor, dataStore, room, 'modelling');
-  } catch (error) {
-    prepared?.rollback();
-    throw error;
-  }
+  };
+  // The room can get the edits before the view has them.
+  const result = noteSentTogether(run);
   const written = seen === null ? view.getMutations(cursor) : view.getMutations().filter(m => !seen!.has(m.id));
   if (overlayBefore) stashForgottenRecords(store, modelId, written, overlayBefore);
   store.getState().recordMutationBatch(modelId, written, batchId);
@@ -195,8 +203,19 @@ function stashForgottenRecords(
 
 /**
  * Delete `expressId` and the records only it used (its shape, placement, an opening that voided it, a material
- * usage only it had), as one batch of undo history (#12372). False when the entity is not live.
+ * usage only it had), as one batch of undo history (#12372). False when the entity is not live. The features that go
+ * with their host leave the scene and the tree here; `expressId` itself is left to the caller.
  */
 export function removeProductWithHistory(store: ModellingStore, target: ModelEditTarget, expressId: number, mirror = true): boolean {
-  return recordResolvedModellingCommit(store, target, (editor, dataStore) => removeProductInStore(dataStore, editor, expressId), undefined, false, undefined, undefined, mirror).length > 0;
+  const { modelId, dataStore, view } = target;
+  const removed = recordResolvedModellingCommit(store, target, (editor, source) => removeProductInStore(source, editor, expressId), undefined, false, undefined, undefined, mirror);
+  for (const id of removed) {
+    if (id === expressId) continue;
+    const record = store.getState().removedNewEntities.get(`${modelId}:${id}`);
+    const source = record ? null : dataStore.getEntity(id);
+    // Edits made to a session record after its creation are not in the stash, so only its class is known.
+    const entity = record ? { type: record.type, attributes: [] } : source && withSessionEdits(dataStore, id, source, view);
+    if (entity && mayBeDrawn(entity)) completeEntityRemoval(store.getState, store.setState, modelId, id, record);
+  }
+  return removed.length > 0;
 }

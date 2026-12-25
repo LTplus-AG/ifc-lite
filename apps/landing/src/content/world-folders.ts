@@ -14,7 +14,7 @@ import { dirname, join, relative, sep } from 'node:path';
 import type { Plugin } from 'vite';
 
 /** In public/world for the tools that make and check the levels. No page loads them, so they are not published. */
-const WORKING_FILES = ['model/terrace.glb', 'model/terrace-rev02.ifc'];
+export const WORKING_FILES = ['model/terrace.glb', 'model/terrace-rev02.ifc'];
 /** Offered for download, and other pages may link to them, so these are there under their plain names as well. */
 const DOWNLOADS = ['model/terrace.ifc'];
 

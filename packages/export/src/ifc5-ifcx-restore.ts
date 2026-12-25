@@ -17,6 +17,7 @@ import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
 import { ATTR, IFCLITE_ATTR, V5A_ATTR_PREFIX, blake3Digest, composeIfcx, ifcxPropertyValue, integerRounding, parseIfcxJson, stringifyIfcx, type IfcxFile, type IfcxNode, type RoundedInteger } from '@ifc-lite/ifcx';
 import type { Ifc5ExportOptions, Ifc5ExportResult } from './ifc5-exporter.js';
 import { IFCX_DOC_CHUNK_PREFIX, IFCX_DOC_PSET_NAME } from './ifcx-step-native.js';
+import { restoreIfc5Georeference } from './ifc5-georeference-nodes.js';
 import { utf8ByteLength } from './ifc5-step-roundtrip.js';
 import { unroundedPropertyValue } from './unrounded-property-value.js';
 import { withoutComments } from './step-comment-skip.js';
@@ -350,9 +351,12 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
     ...(isPlainObject(parsed.extraTopLevel) ? parsed.extraTopLevel : {}),
     header: parsed.header, imports: parsed.imports, schemas: parsed.schemas, data: restoredData,
   };
+  const georeference = restoreIfc5Georeference(dataStore, mutationView, options, file);
+  file.schemas = { ...file.schemas, ...georeference.schemas };
   const content = stringifyIfcx(file, options.prettyPrint !== false);
   return {
     content,
-    stats: { nodeCount: restoredData.length, propertyCount, meshCount, fileSize: utf8ByteLength(content), skippedCount: 0, unrepresentedPropertySets: [], propertyCollisions: [], roundedIntegers, leftOutElements: [], parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [], quantitiesLeftOut: [] },
+    stats: { nodeCount: restoredData.length, propertyCount, meshCount, fileSize: utf8ByteLength(content), skippedCount: 0, unrepresentedPropertySets: [], propertyCollisions: [], roundedIntegers, leftOutElements: [], parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [], quantitiesLeftOut: [],
+      georeferencingLeftOut: georeference.leftOut },
   };
 }

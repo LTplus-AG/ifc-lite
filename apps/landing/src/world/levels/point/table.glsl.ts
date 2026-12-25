@@ -157,7 +157,7 @@ void main() {
   vec3 colour;
   if (wall && fade > 0.02) {
     vec2 g = vec2(glyph(q + vec2(e, 0.0), r, skip), glyph(q + vec2(0.0, e), r, skip)) - hd;
-    g = length(g) > 1e-5 ? normalize(g) : -normalize(run);
+    g = length(g) > 1e-5 ? normalize(g) : -normalize(run + 1e-6);
     vec3 n = vec3(1, 0, 0) * g.x + back * g.y;
     float own = max(dot(n, toLamp), 0.0);
     float open = own > 0.0 ? shadowOf(q + g * 0.02 * r.size, h, top, to, rise, r) : 0.0;
@@ -177,7 +177,7 @@ void main() {
       + (noise(q * vec2(1900.0, 9000.0)) - 0.5) * 0.7 * smoothstep(0.0002, 0.00005, close);
     vec3 n = normalize(up + vec3(noise(q * 60.0) - 0.5, 0.0, noise(q * 60.0 + 7.0) - 0.5) * 0.05);
     vec3 stone = vec3(0.0062, 0.0063, 0.0066) * (0.75 + 0.5 * grain);
-    float graze = pow(1.0 - down, 4.0);
+    float graze = pow(max(1.0 - down, 0.0), 4.0);
     colour = stone * (WARM * 9.0 * max(lampHere.z, 0.0) * open * light + COOL * 0.05 * corner)
       + room(reflect(ray, n), 0.42) * (0.010 + 0.16 * graze) * corner * mix(0.35, 1.0, open) * light;
     colour *= sphereAir;
@@ -255,13 +255,13 @@ void main() {
     // Turned on a lathe, then used: fine rings about a tilted axis, a few hairline marks across them.
     const vec3 AXIS = vec3(0.359, 0.798, 0.484);
     float turn = dot(n, AXIS);
-    vec3 along = normalize(AXIS - n * turn);
+    vec3 along = normalize(AXIS - n * turn + 1e-6);
     float px = length(vPoint - cameraPosition) * uPixel / SPHERE;
     float ring = (noise(vec2(turn * 150.0, 3.0)) - 0.5) * smoothstep(0.012, 0.003, px)
       + (noise(vec2(turn * 46.0, 9.0)) - 0.5) * 0.7;
     float mark = smoothstep(0.80, 0.93, noise(vec2(dot(n, vec3(0.7, -0.2, 0.68)) * 34.0, dot(n, vec3(0.1, 0.9, -0.3)) * 2.2)));
     vec3 r = reflect(ray, normalize(n + along * ring * 0.045 + mark * 0.018));
-    float fresnel = pow(1.0 - max(-dot(ray, n), 0.0), 5.0);
+    float fresnel = pow(1.0 - clamp(-dot(ray, n), 0.0, 1.0), 5.0);
     vec3 steel = mix(vec3(0.30, 0.295, 0.29), vec3(1.0), fresnel);
     vec3 metal = mirrored(vPoint, r) * steel * (0.90 + 0.16 * ring) * (0.55 + 0.45 * smoothstep(-0.95, -0.2, n.y));
     float key = max(dot(n, normalize(LAMP - vPoint)), 0.0);

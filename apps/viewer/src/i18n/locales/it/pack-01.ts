@@ -185,6 +185,8 @@ export const pack01It = {
   'anonymizedExport.relations.connectedAriaLabel': 'Elementi connessi',
   'anonymizedExport.relations.connectedDepthLabel': 'Connessi, profondità',
   'anonymizedExport.relations.openingsLabel': 'Aperture',
+  'anonymizedExport.relations.projectionsLabel': 'Sporgenze',
+  'anonymizedExport.relations.surfaceFeaturesLabel': 'Elementi di superficie',
   'anonymizedExport.relations.fillingsLabel': 'Riempimenti ed elemento ospitante',
   'anonymizedExport.relations.aggregatesLabel': 'Aggregazioni e annidamenti (genitori/figli)',
   'anonymizedExport.relations.typeObjectsLabel': 'Oggetti tipo',

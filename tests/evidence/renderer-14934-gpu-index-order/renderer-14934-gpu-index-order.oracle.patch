@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/packages/renderer/src/gpu-index-order.ts b/packages/renderer/src/gpu-index-order.ts
+--- a/packages/renderer/src/gpu-index-order.ts
++++ b/packages/renderer/src/gpu-index-order.ts
+@@ -37,7 +37,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+     let mid = (lo + hi) / 2u;
+     if (pieces[mid].x <= i) { lo = mid; } else { hi = mid; }
+   }
+-  dst[pieces[params.firstPiece].y + i] = src[i] + params.baseVertex;
++  dst[pieces[lo].y + i - pieces[lo].x] = src[i] + params.baseVertex;
+ }
+ `;
+ 

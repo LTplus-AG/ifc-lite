@@ -213,6 +213,38 @@ it.each(WAYS)('an element %s keeps every digit of a large whole number and its u
   expect(stats.warnings).toEqual([]);
 });
 
+it.each(WAYS)('an element %s does not take another unit of the same name for a deleted one', async how => {
+  // Two units called SPAN. The one that `Courses` names is deleted, the other is 0.2286 m.
+  const model = await open(FILE.replace('#40=IFCPROPERTYSET(', `#82=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.2286),#57);
+#83=IFCCONVERSIONBASEDUNIT(#33,.LENGTHUNIT.,'SPAN',#82);
+#84=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.23),#57);
+#85=IFCCONVERSIONBASEDUNIT(#33,.LENGTHUNIT.,'SPAN',#84);
+#40=IFCPROPERTYSET(`).replace("'Courses',$,#37,4.", "'Courses',$,#85,4."));
+  model.view.setQuantity(WALL, 'Qto_Own', 'Holes', 3, QuantityType.Count);
+  model.view.deleteEntity(85);
+  const copy = HOW[how](model);
+  const { stats, content } = save(model);
+  const saved = extractQuantitiesOnDemand(await parse(content), copy)[0].quantities.find(q => q.name === 'Courses');
+  expect(saved).toEqual({ name: 'Courses', type: QuantityType.Length, value: 4 });
+  const lost = (stats.warnings ?? []).filter(warning => warning.includes('The unit "SPAN (0.23 in SI units)" ') && warning.includes('Qto_Own.Courses'));
+  expect(lost).toEqual([expect.stringContaining(`(#${copy})`)]);
+});
+
+it.each(WAYS)('an element %s follows a unit whose size the session changed, as the original does', async how => {
+  const model = await open(FILE.replace('#40=IFCPROPERTYSET(', `#84=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.23),#57);
+#85=IFCCONVERSIONBASEDUNIT(#33,.LENGTHUNIT.,'SPAN',#84);
+#40=IFCPROPERTYSET(`).replace("'Courses',$,#37,4.", "'Courses',$,#85,4."));
+  model.view.setQuantity(WALL, 'Qto_Own', 'Holes', 3, QuantityType.Count);
+  model.view.setPositionalAttribute(84, 0, { typed: { type: 'IFCLENGTHMEASURE', value: 0.25 } });
+  const copy = HOW[how](model);
+  const { stats, content } = save(model);
+  const saved = await parse(content);
+  for (const id of [WALL, copy]) {
+    expect(extractQuantitiesOnDemand(saved, id)[0].quantities.find(q => q.name === 'Courses'), `#${id}`).toMatchObject({ value: 4, explicitUnit: 'SPAN', explicitUnitSiScale: 0.25 });
+  }
+  expect(stats.warnings).toEqual([]);
+});
+
 it.each(WAYS)('an element %s takes a unit from the set that has the value, not from a detached namesake', async how => {
   // Both kinds have a second set of the same name: `Length` in millimetres in the first, in that foot in the second.
   const model = await open(FILE.replace('#40=IFCPROPERTYSET(', `${FOOT}#86=IFCPROPERTYSET('0PropertySetGlobalId86',$,'Pset_Own',$,(#87,#88));

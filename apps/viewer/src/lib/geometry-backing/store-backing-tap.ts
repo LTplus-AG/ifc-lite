@@ -24,7 +24,7 @@ import { appendMembers, backingStatusRow, blankGeneration, contentWatch, flatRec
 import { acceptStatement, admitShard, statementVoided, supplyPoint, type SupplyPoint } from './instanced-resupply';
 import { notifyReleasedGeometryMetadataChanged, setReleasedGeometryMetadata } from './released-geometry-metadata';
 import { type PreviousGeneration, replayStoreList } from './generation-replay';
-import { subscribeShapeMoves } from './moved-shapes';
+import { subscribeShapeMoves } from './shape-moves';
 import { carryBackedShards } from './carry-shards';
 import { ReplacementFinisher } from './finish-replacements';
 import { GeometryBackingRegistry, type ModelBackingOptions, type ModelGeometryBacking } from './geometry-backing-registry';
@@ -45,7 +45,8 @@ export class StoreGeometryBackingTap {
   private readonly removals = new Set<Promise<void>>(); // deferred cleanups of removed models' generations, awaited by `whenIdle` (#10876)
   private readonly revisions = new Map<string, number>(); // per model: moved by every change to the drawn shard set
   /** Once the app released the models, completes each copy that replaces one of theirs (#14908). */
-  readonly replacements = new ReplacementFinisher(this.tracked, (modelId) => this.seal(modelId));
+  readonly replacements = new ReplacementFinisher(this.tracked, (modelId) => this.seal(modelId),
+    (modelId) => ['pending', 'streaming-geometry'].includes(this.store.getState().models.get(modelId)?.loadState ?? ''));
   private bump(modelId: string): number { const r = (this.revisions.get(modelId) ?? 0) + 1; this.revisions.set(modelId, r); return r; }
   /** The scene draws no shard of the model any more (its stored scene was withdrawn, #14711): what it supplies next is its whole set, and stands where the file has it. */
   private restart(modelId: string, tracked = this.tracked.get(modelId)): void { if (!tracked || tracked.stale) return; tracked.placement.instanceMoves.clear(); tracked.placement.revision++;
@@ -343,9 +344,9 @@ export class StoreGeometryBackingTap {
     };
     for (const [modelId, tracked] of this.selected(only)) voided(modelId, tracked);
     await this.whenIdle(only);
-    // Shapes that were moved after they were stored are stored again, where they are now (#14895).
+    // Shapes that were moved after they were stored are stored again, where they are now (#14895). Released ones of the same list are replayed.
     for (const [modelId, { rewritten, meshes, occurrences, carrying, instancedLost, stale }] of this.selected(only)) {
-      if (rewritten && !stale && !meshes?.some(isReleasedMesh)) this.regenerate(modelId, meshes, occurrences > 0 || carrying || instancedLost ? 'carry' : 'none');
+      if (rewritten && !stale) this.regenerate(modelId, meshes, occurrences > 0 || carrying || instancedLost ? 'carry' : 'none');
     }
     await this.whenIdle(only);
     let acknowledged = false;

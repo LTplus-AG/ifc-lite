@@ -12,12 +12,10 @@ import type { GeorefMutationData } from '@/store/slices/mutationSlice';
 import {
   collectChangedModels,
   totalChangeCount,
-  buildChangedArtifacts,
   LEGACY_MODEL_ID,
   type ChangesExportState,
-  type BuildArtifactsDeps,
-  type ChangesExportArtifact,
 } from './model-changes.js';
+import { buildChangedArtifacts, collectExportableModels, exportableChangeCount, type BuildArtifactsDeps, type ChangesExportArtifact } from './changed-artifacts.js';
 
 // ── test builders ────────────────────────────────────────────────────────────
 
@@ -647,5 +645,84 @@ describe('buildChangedArtifacts', () => {
     const byModel = new Map(files.map((f) => [f.modelId, f.skippedCount]));
     assert.strictEqual(byModel.get('x'), 2);
     assert.strictEqual(byModel.get('s'), 0);
+  });
+
+  it('does not count a cleared MapUnit on an IFCX model stating METRE, while real edits and left-out notes stay counted (#14805)', async () => {
+    const ifcxStore = {
+      schemaVersion: 'IFC5',
+      lengthUnitScale: 1,
+      georeferencing: {
+        hasGeoreference: true,
+        source: 'mapConversion',
+        projectedCRS: { id: 0, name: 'EPSG:2056', mapUnit: 'METRE', mapUnitScale: 1 },
+        mapConversion: { id: 0, sourceCRS: 0, targetCRS: 0, eastings: 2600000, northings: 1200000, orthogonalHeight: 450, xAxisAbscissa: 1, xAxisOrdinate: 0, scale: 1 },
+      },
+    } as unknown as IfcDataStore;
+    const models = new Map<string, FederatedModel>([
+      ['x', mkModel('x', 'x.ifcx', 'IFC5', { ifcDataStore: ifcxStore })],
+    ]);
+
+    // 1. Cleared MapUnit alone on an IFCX file stating METRE: no pending change, no exportable file.
+    const clearedState = mkState({
+      models,
+      georefMutations: new Map<string, GeorefMutationData>([['x', { projectedCRS: { mapUnit: '' } }]]),
+    });
+    assert.strictEqual(totalChangeCount(collectChangedModels(clearedState)), 0);
+    assert.deepStrictEqual(collectExportableModels(clearedState).models.map(exportableChangeCount), []);
+    const { deps: clearedDeps } = fakeDeps();
+    const clearedArtifacts = await buildChangedArtifacts(clearedState, clearedDeps);
+    assert.strictEqual(clearedArtifacts.files.length, 0);
+    assert.strictEqual(clearedArtifacts.skipped.length, 0);
+
+    // 2. Simultaneous unrelated edit + cleared MapUnit: counted once (the unrelated edit only).
+    const withWallState = mkState({
+      models,
+      mutationViews: new Map<string, MutablePropertyView>([['x', mkView(1)]]),
+      georefMutations: new Map<string, GeorefMutationData>([['x', { projectedCRS: { mapUnit: '' } }]]),
+    });
+    assert.strictEqual(totalChangeCount(collectChangedModels(withWallState)), 1);
+    assert.deepStrictEqual(collectExportableModels(withWallState).models.map(exportableChangeCount), [1]);
+
+    // 3. Real unit change (FOOT): counted and exportable.
+    const footState = mkState({
+      models,
+      georefMutations: new Map<string, GeorefMutationData>([['x', { projectedCRS: { mapUnit: 'FOOT' } }]]),
+    });
+    assert.strictEqual(totalChangeCount(collectChangedModels(footState)), 1);
+    const footExportable = collectExportableModels(footState);
+    assert.deepStrictEqual(footExportable.models.map(exportableChangeCount), [1]);
+    assert.strictEqual(footExportable.models[0].georefLeftOut, null);
+
+    // 4. Genuine left-out warning preserved (unreadable unit CUBIT, and cleared MapUnit + invalid CRS).
+    const cubitState = mkState({
+      models,
+      georefMutations: new Map<string, GeorefMutationData>([['x', { projectedCRS: { mapUnit: 'CUBIT' } }]]),
+    });
+    const cubitExportable = collectExportableModels(cubitState);
+    assert.deepStrictEqual(cubitExportable.models.map(exportableChangeCount), [0]);
+    assert.strictEqual(cubitExportable.models[0].georefLeftOut, 'exportDialog.ifcxGeoref.mapUnit');
+
+    const badCrsState = mkState({
+      models,
+      georefMutations: new Map<string, GeorefMutationData>([['x', { projectedCRS: { mapUnit: '', name: 'LV95' } }]]),
+    });
+    const badCrsExportable = collectExportableModels(badCrsState);
+    assert.deepStrictEqual(badCrsExportable.models.map(exportableChangeCount), [0]);
+    assert.strictEqual(badCrsExportable.models[0].georefLeftOut, 'exportDialog.ifcxGeoref.epsgCode');
+
+    // 5. Equivalent-in-metres edit (MILLIMETRE + 1000x coordinates/scale): exportableChangeCount agrees (0) and writes no empty file.
+    const equivState = mkState({
+      models,
+      georefMutations: new Map<string, GeorefMutationData>([['x', {
+        projectedCRS: { mapUnit: 'MILLIMETRE' },
+        mapConversion: { eastings: 2600000000, northings: 1200000000, orthogonalHeight: 450000, scale: 1000 },
+      }]]),
+    });
+    const equivExportable = collectExportableModels(equivState);
+    assert.deepStrictEqual(equivExportable.models.map(exportableChangeCount), [0]);
+    assert.strictEqual(equivExportable.models[0].georefLeftOut, null);
+    const { deps: equivDeps } = fakeDeps();
+    const equivArtifacts = await buildChangedArtifacts(equivState, equivDeps);
+    assert.strictEqual(equivArtifacts.files.length, 0);
   });
 });

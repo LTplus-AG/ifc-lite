@@ -26,7 +26,8 @@ export type FinalizeScene = Pick<Scene,
   | 'dropPartialCacheForBatch' | 'streamingFragments' | 'batchedMeshes' | 'bumpPickGeometryRevision'
   | 'rebuildAndPublishBatches' | 'createBatchedMesh' | 'ephemeralStreamingMode' | 'finishEphemeralStreaming'
   | 'compact' | 'snapshots' | 'instancePool' | 'hasStreamingFragments' | 'finalizeInProgress'
-  | 'limitStreamingFragments'
+  | 'limitStreamingFragments' | 'replayEpoch' | 'nextBatchId' | 'arenaCopySource' | 'cachedMaxBufferSize'
+  | 'getMaxBufferSize' | 'modelTranslations'
 >;
 
 /** Finalizes under way per scene. */
@@ -132,9 +133,36 @@ export function finalizeStreamingAsync(
 ): Promise<void> {
   const span = trace?.enabled ? trace.begin('scene.finalize', { fragments: scene.streamingFragments.length, ephemeral: scene.ephemeralStreamingMode }) : -1;
   if (scene.ephemeralStreamingMode) {
-    scene.finishEphemeralStreaming();
-    trace?.end(span);
-    return Promise.resolve();
+    if (scene.streamingFragments.length <= 1) {
+      scene.finishEphemeralStreaming();
+      trace?.end(span);
+      return Promise.resolve();
+    }
+    const release = claimFinalize(scene);
+    const replayEpoch = scene.replayEpoch;
+    return import('./scene-ephemeral-consolidate.js').then(
+      ({ consolidateEphemeralFragments }) => {
+        try {
+          if (scene.replayEpoch !== replayEpoch || !scene.ephemeralStreamingMode) {
+            trace?.end(span);
+            return;
+          }
+          consolidateEphemeralFragments(scene, device, pipeline);
+          scene.finishEphemeralStreaming();
+          trace?.end(span);
+        } catch (err) {
+          trace?.end(span, { error: true });
+          throw err;
+        } finally {
+          release();
+        }
+      },
+      (err) => {
+        release();
+        trace?.end(span, { error: true });
+        throw err;
+      },
+    );
   }
   const settleStart = performance.now();
   const claimed = scene.snapshots.armedCapture; // the capture armed before this finalize, if any

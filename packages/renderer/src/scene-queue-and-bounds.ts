@@ -121,9 +121,16 @@ export function createStreamingFragmentsInScene(
       scene.batchedMeshes.push(fragment);
       scene.streamingFragments.push(fragment);
       scene.bumpPickGeometryRevision();
-      // Ephemeral mode registers no meshes to filter, and keeps no geometry alive.
-      if (!scene.ephemeralStreamingMode) scene.fragmentPieces.record(fragment, chunk, sourceOf);
-      if (!scene.ephemeralStreamingMode && !chunk.some((piece) => sourceOf.has(piece))) scene.streamWork.record(fragment, chunk);
+      // Ephemeral mode registers no meshes to filter, and keeps no geometry alive —
+      // only the fragment's vertex count so finalize can consolidate on the GPU (#15080).
+      if (scene.ephemeralStreamingMode) {
+        let vertexCount = 0;
+        for (const piece of chunk) vertexCount += piece.positions.length / 3;
+        scene.streamWork.recordEphemeral(fragment, vertexCount);
+      } else {
+        scene.fragmentPieces.record(fragment, chunk, sourceOf);
+        if (!chunk.some((piece) => sourceOf.has(piece))) scene.streamWork.record(fragment, chunk);
+      }
     }
   }
 }

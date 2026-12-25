@@ -59,6 +59,25 @@ class ReplayTransaction {
     }
   }
 
+  /** Run finalize and adopt any consolidated batches it replaced this replay's fragments with (#15080). */
+  async finalize(run: () => Promise<void>): Promise<void> {
+    if (this.fragments.size === 0) {
+      await run();
+      return;
+    }
+    const { host } = this;
+    const before = fragmentSet(host.batchedMeshes);
+    try {
+      await run();
+    } finally {
+      if (this.currentEpoch() === this.epoch) {
+        for (const fragment of fragments(host.batchedMeshes)) {
+          if (!before.has(fragment)) this.fragments.add(fragment);
+        }
+      }
+    }
+  }
+
   /** Complete: union the staged bounds into the scene's (nothing after a clear() or recovery reset). */
   commit(): void {
     const { host } = this;
@@ -164,7 +183,9 @@ async function replayOwnPass(
   // draws a batch twice. Its own pass is always closed (unless a clear() or reset already did).
   if (!ok) tx.rollBack();
   try {
-    if (tx.currentEpoch() === tx.epoch && scene.isEphemeralStreaming()) await scene.finalizeStreamingAsync(device, pipeline);
+    if (tx.currentEpoch() === tx.epoch && scene.isEphemeralStreaming()) {
+      await tx.finalize(() => scene.finalizeStreamingAsync(device, pipeline));
+    }
   } catch (error) {
     tx.rollBack(); // a replay whose finalize failed is not complete either
     if (tx.currentEpoch() === tx.epoch) scene.setEphemeralStreamingMode(false);

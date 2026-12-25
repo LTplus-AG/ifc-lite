@@ -541,7 +541,7 @@ describe('replayReleasedGeometry keeps origin/main outcomes beyond the renderer\
   });
 });
 
-/** The scene accesses origin/main's cast-based replay makes for the two-batch replay above. */
+/** The scene accesses for the two-batch replay above (including GPU-side ephemeral consolidation at finalize, #15080). */
 const READ_LOG_ON_MAIN: readonly string[] = [
   'get replayEpoch', 'get replayEpoch', 'get replayEpoch', 'get modelTranslations',
   'get streamingFragments', 'get boundingBoxes', 'set boundingBoxes', 'get modelTranslations',
@@ -553,7 +553,10 @@ const READ_LOG_ON_MAIN: readonly string[] = [
   'get modelTranslations', 'get modelTranslations', 'get modelTranslations', 'get modelTranslations',
   'get batchedMeshes', 'get streamingFragments', 'get boundingBoxes', 'get modelTranslations',
   'set boundingBoxes', 'get streamingFragments', 'get replayEpoch', 'get replayEpoch',
-  'get modelTranslations', 'get streamingFragments', 'get modelTranslations', 'set streamingFragments',
+  'get batchedMeshes', 'get streamingFragments', 'get replayEpoch', 'get replayEpoch',
+  'get streamingFragments', 'get batchedMeshes', 'get streamingFragments', 'get modelTranslations',
+  'get batchedMeshes', 'set batchedMeshes', 'get modelTranslations', 'get streamingFragments',
+  'get modelTranslations', 'set streamingFragments', 'get replayEpoch', 'get batchedMeshes',
   'get replayEpoch', 'get replayEpoch', 'get boundingBoxes', 'get boundingBoxes',
   'get boundingBoxes', 'get boundingBoxes', 'get modelTranslations', 'get modelTranslations',
   'get modelTranslations', 'get modelTranslations',

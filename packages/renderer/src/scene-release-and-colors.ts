@@ -285,7 +285,7 @@ export function createBatchedMeshInScene(
   );
   if (!origin) throw new Error('Unable to resolve a topology-safe GPU frame for mesh geometry.');
   const onMerged = scene.snapshots.mergedSink(bucketKey, scene.nextBatchId);
-  const fragmentOf = bucketKey === undefined && !scene.ephemeralStreamingMode ? ownerKey : undefined;
+  const fragmentOf = bucketKey === undefined ? ownerKey : undefined;
   let kept: ArrayBuffer | Float32Array | undefined; // a fragment's bytes, for a capture's assembled batch
   bridge.setCodecDevice(scene, device);
   const result = (bucketKey !== undefined && scene.streamWork.assemble(meshes, color, device, pipeline,
@@ -298,7 +298,7 @@ export function createBatchedMeshInScene(
       origin,
       quantized: quantization,
       lod: scene.lodBuildsEnabled,
-      onMerged: onMerged ?? (fragmentOf !== undefined && scene.snapshots.capturing ? (bytes) => { kept = bytes.vertexData; } : undefined),
+      onMerged: onMerged ?? (!scene.ephemeralStreamingMode && fragmentOf !== undefined && scene.snapshots.capturing ? (bytes) => { kept = bytes.vertexData; } : undefined),
       arenaCopySource: scene.arenaCopySource,
       ...(fragmentOf !== undefined ? { lattice: scene.streamWork.latticeFor(fragmentOf), copySource: true } : {}),
     }, bucketKey);

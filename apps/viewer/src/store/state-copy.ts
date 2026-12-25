@@ -45,7 +45,7 @@ export function withKeyedStateCopy<T extends object>(creator: StateCreator<T>): 
     let keys: (keyof T)[] = [];
     let known = new Set<keyof T>();
 
-    const copyWith = (state: T, patch: T | Partial<T>): T => {
+    const copyWith = (state: T, patch: Partial<T>): T => {
       if (state !== keysOf) {
         keys = enumerableKeys(state);
         known = new Set(keys);
@@ -53,7 +53,7 @@ export function withKeyedStateCopy<T extends object>(creator: StateCreator<T>): 
       }
       const next = {} as T;
       for (const key of keys) next[key] = state[key];
-      for (const key of enumerableKeys<Partial<T>>(patch)) {
+      for (const key of enumerableKeys(patch)) {
         next[key] = patch[key]!;
         if (known.has(key)) continue;
         known.add(key);

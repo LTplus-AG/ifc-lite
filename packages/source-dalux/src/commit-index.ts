@@ -8,6 +8,7 @@
 
 import type { DaluxFile } from './dalux-types.js';
 import { BrowserDaluxApiClient, DaluxHttpError, fetchAllPages } from './http-client.js';
+import { isConnectionError } from './http-errors.js';
 import { enc, nonEmptyString, unwrapDaluxEnvelope } from './mapping.js';
 import { getPinnedModels } from './version-set-browse.js';
 import { sweepWithBackoff, type Refusal } from './version-set-sweep.js';
@@ -113,8 +114,7 @@ function refusalOf(error: unknown): Refusal | undefined {
   if (error instanceof DaluxHttpError) {
     return error.status === 429 || error.status === 503 ? { retryAfterMs: error.retryAfterMs } : undefined;
   }
-  // `fetch` rejects with a TypeError when the connection fails.
-  return error instanceof TypeError ? {} : undefined;
+  return isConnectionError(error) ? {} : undefined;
 }
 
 /**

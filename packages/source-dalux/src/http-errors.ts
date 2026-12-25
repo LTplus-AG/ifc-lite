@@ -32,13 +32,29 @@ export class DaluxHttpError extends Error {
   }
 }
 
-/** Parse a `Retry-After` header (non-negative seconds or HTTP-date) into ms. */
+/** Errors `fetch` itself rejected with. They are plain TypeErrors, which a malformed answer can
+ * cause too while it is decoded, so the client notes which ones came from the connection. */
+const connectionErrors = new WeakSet<TypeError>();
+
+/** Passes on, unchanged, what `fetch` or reading its body rejected with. */
+export function rethrowTransportError(error: unknown): never {
+  if (error instanceof TypeError) connectionErrors.add(error);
+  throw error;
+}
+
+/** Whether the connection failed before the whole answer arrived. */
+export function isConnectionError(error: unknown): boolean {
+  return error instanceof TypeError && connectionErrors.has(error);
+}
+
+/** Parse a `Retry-After` header (whole seconds or HTTP-date) into ms; undefined for anything else. */
 export function parseRetryAfterMs(headerValue: string | null): number | undefined {
   if (!headerValue) return undefined;
   const trimmed = headerValue.trim();
   if (!trimmed) return undefined;
-  const seconds = Number(trimmed);
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
+  // `Date.parse` also accepts "-1" and "junk 1", so ask for the shape of an HTTP-date first.
+  if (!/^[A-Za-z]{3}, .+ GMT$/.test(trimmed)) return undefined;
   const dateMs = Date.parse(trimmed);
   return Number.isNaN(dateMs) ? undefined : Math.max(0, dateMs - Date.now());
 }

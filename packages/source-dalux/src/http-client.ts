@@ -5,7 +5,7 @@
 import { readWithProgress, type DownloadOptions, type PluginContext } from '@ifc-lite/plugin-api';
 import { canonicalFieldNodeUrl } from './node-url.js';
 import { cacheIdentity } from './cache-identity.js';
-import { DaluxHttpError, DaluxPaginationError, parseRetryAfterMs } from './http-errors.js';
+import { DaluxHttpError, DaluxPaginationError, parseRetryAfterMs, rethrowTransportError } from './http-errors.js';
 export { DaluxHttpError, DaluxPaginationError } from './http-errors.js';
 
 export interface DaluxCredentials {
@@ -130,7 +130,7 @@ export class BrowserDaluxApiClient {
         Accept: 'application/json',
       },
       signal,
-    });
+    }).catch(rethrowTransportError);
     this.debug('GET response', {
       url: url.toString(),
       status: response.status,
@@ -153,7 +153,7 @@ export class BrowserDaluxApiClient {
       );
     }
 
-    return response.json() as Promise<unknown>;
+    return (response.json() as Promise<unknown>).catch(rethrowTransportError);
   }
 
   async getBinary(rawUrl: string, options?: DownloadOptions, sizeBytes?: number): Promise<ArrayBuffer> {

@@ -622,6 +622,7 @@ describe('bounded parallel sweep and throttling resilience', () => {
       retryAfterHeader?: string;
       dropOnRequest?: number;
       permanentStatus?: number;
+      malformedOnRequest?: number;
     } = {},
   ) {
     const { createServer } = await import('node:http');
@@ -655,6 +656,11 @@ describe('bounded parallel sweep and throttling resilience', () => {
             ...(behavior.retryAfterHeader !== undefined ? { 'retry-after': behavior.retryAfterHeader } : {}),
           });
           res.end('busy');
+          return;
+        }
+        if (isSetFiles && behavior.malformedOnRequest === setFilesReqCount) {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ items: [], links: {} }));
           return;
         }
         if (isSetFiles && behavior.dropOnRequest && setFilesReqCount === behavior.dropOnRequest) {
@@ -846,6 +852,18 @@ describe('bounded parallel sweep and throttling resilience', () => {
 
   it('asks only once for a set that fails with another error, as before', async () => {
     const srv = await startHttpDaluxServer(makeMultiSetWorld(6), { permanentStatus: 404 });
+    try {
+      const index = await getCommitIndex(srv.client, 'p-alpha');
+      expect(index.partial).toBe(true);
+      expect(srv.stats().setFilesReqCount).toBe(6);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('asks only once for a set with a malformed answer, as before', async () => {
+    // `links` is not a list, so decoding throws a TypeError, like a failed connection.
+    const srv = await startHttpDaluxServer(makeMultiSetWorld(6), { malformedOnRequest: 1 });
     try {
       const index = await getCommitIndex(srv.client, 'p-alpha');
       expect(index.partial).toBe(true);

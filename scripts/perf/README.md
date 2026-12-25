@@ -11,8 +11,9 @@ bundles left the tree in #9054.
 ## Requesting Dalux version sets four at a time (#15259)
 
 **Shipped.** The history of a Dalux model reads the file list of every version set of the project, one
-request after another before. Up to four now run at once, and the lists are still merged in the order of
-the sets. After the first refusal (429, 503) or dropped connection the rest runs one at a time.
+request after another before. Up to four lists are now read at once per history, and they are still merged
+in the order of the sets. After the first refusal (429, 503) or dropped connection, lists already being
+read are finished and the rest is read one at a time.
 
 **Lesson:** limit the retries of the whole action, not of each request. Three waits per request look
 bounded, but a server that refuses everything and asks for 30 seconds would hold up a history of 180

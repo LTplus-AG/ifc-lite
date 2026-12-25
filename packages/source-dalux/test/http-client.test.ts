@@ -340,3 +340,23 @@ describe('fetchAllPages', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('BrowserDaluxApiClient.get', () => {
+  it.each([
+    ['7', 7_000],
+    ['0', 0],
+    [' 7 ', 7_000],
+    ['Wed, 21 Oct 2015 07:28:00 GMT', 0],
+    ['-1', undefined],
+    ['0x10', undefined],
+    ['1.5', undefined],
+    ['junk 1', undefined],
+    ['', undefined],
+    [null, undefined],
+  ])('reads Retry-After %j as %s ms (#15259)', async (header, retryAfterMs) => {
+    const mockFetch = vi.fn().mockResolvedValue(
+      mockResponse({ ok: false, status: 429, headers: { get: (name: string) => (name === 'Retry-After' ? header : null) } }),
+    );
+    await expect(client(mockFetch).get('/x')).rejects.toMatchObject({ status: 429, retryAfterMs });
+  });
+});

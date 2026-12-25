@@ -38,7 +38,7 @@ import { advance, cleanup, click, render } from '@/test/render';
 import { addStoredModel, disk, editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, SHAPE_EDITS, SHAPELESS_EDITS, wall } from '@/test/reopened-model-fixture';
 import { fixtureModel } from '@/test/store-fixture';
 import { withReleasedExportGeometry } from '@/utils/instancedExport';
-import { computeNativeDeviation } from './compute-native-deviation';
+import { computeNativeDeviation, NativeDeviationError } from './compute-native-deviation';
 
 Object.assign(globalThis, {
   GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
@@ -991,4 +991,27 @@ it('#14770 deleting primary or secondary owner of a colour-merged shared mesh fi
   editable().deleteEntity(2);
   const afterSecondaryDelete = await computeNativeDeviation(harness2.renderer, 1.0);
   assert.equal(afterSecondaryDelete.result.bvhTriangles, 60, 'deleting secondary owner drops its triangles while keeping primary owner');
+});
+
+it('#14770 deleting all remaining geometry invalidates the previous deviation result before throwing noMeshError', async () => {
+  // Flat-only model (no instanced occurrences): 3 walls = 36 triangles.
+  const scene = await firstOpening([]);
+  const harness = installDeviationRenderer(scene);
+  const initial = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(initial.result.bvhTriangles, 36);
+  assert.equal(state().pointCloudDeviationComputed, true);
+  assert.equal(state().pointCloudColorMode, 'deviation');
+
+  // Delete all remaining walls and recompute: must invalidate the previous computed state before throwing noMeshError.
+  const edits = editable();
+  edits.deleteEntity(1);
+  edits.deleteEntity(2);
+  edits.deleteEntity(5);
+  await assert.rejects(
+    computeNativeDeviation(harness.renderer, 1.0),
+    (err: unknown) => err instanceof NativeDeviationError && err.key === 'deviationPanel.noMeshError',
+    'recomputing after deleting all geometry must throw noMeshError',
+  );
+  assert.equal(state().pointCloudDeviationComputed, false, 'previous deviation run must be invalidated when dispatch produces 0 BVH triangles');
+  assert.equal(state().pointCloudColorMode, 'rgb', 'point cloud colour mode must revert from deviation after invalidation');
 });

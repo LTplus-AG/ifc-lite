@@ -358,8 +358,10 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
 
     const postDispatch = useViewerStore.getState();
     assertCurrent(postDispatch);
-    if (result.bvhTriangles === 0) throw new NativeDeviationError('deviationPanel.noMeshError');
-    if (result.pointsProcessed === 0) throw new NativeDeviationError('deviationPanel.noPointsError');
+    if (result.bvhTriangles === 0 || result.pointsProcessed === 0) {
+      if (previousActive) invalidateOwnedRun(renderer, previousActive.revision, postDispatch);
+      throw new NativeDeviationError(result.bvhTriangles === 0 ? 'deviationPanel.noMeshError' : 'deviationPanel.noPointsError');
+    }
 
     postDispatch.bumpPointCloudDeviationRevision();
     postDispatch.setPointCloudDeviationComputed(true);

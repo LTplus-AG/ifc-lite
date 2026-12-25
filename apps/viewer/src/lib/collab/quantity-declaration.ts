@@ -6,7 +6,7 @@
 import type { QuantityDeclaration } from '@ifc-lite/collab';
 import { QuantityType, type Quantity } from '@ifc-lite/data';
 import { guessQuantityType } from '@ifc-lite/ifcx';
-import { alternativesForUnitType } from '@/lib/units/alternatives.js';
+import { findFileUnit, readFileUnits, standardUnit, type FileUnit, type IfcDataStore } from '@ifc-lite/parser';
 import { QUANTITY_TYPE_UNIT } from '@/lib/units/display.js';
 
 const CLASSES: Record<QuantityType, string> = {
@@ -46,12 +46,27 @@ export function declaredAs(quantity: Pick<Quantity, 'name' | 'value'>, { type: n
   return unit ? { ...bare, type, explicitUnit: unit.symbol, explicitUnitSiScale: unit.siScale } : { ...bare, type, explicitUnitUnresolved: true };
 }
 
-/** An edit may give its unit by name only. bSDD writes `m2` for `m²`. A name we do not know has no scale. */
-export function withNamedUnit(quantity: Quantity): Quantity {
-  const { unit, ...bare } = quantity, unitType = QUANTITY_TYPE_UNIT[quantity.type]?.unitType;
+const NAMED_UNITS = ['IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT', 'IFCCONVERSIONBASEDUNITWITHOFFSET'];
+
+/** The units of a file that the name of a unit can stand for. */
+export function namedUnitsOf(file: IfcDataStore): FileUnit[] {
+  // @raw-entity-enumeration-ok the units of the file as shared, which the room does not edit
+  return readFileUnits(file, NAMED_UNITS.flatMap((type) => file.entityIndex.byType.get(type) ?? []));
+}
+
+/** The SI factor of the unit a name stands for, by the rule of the STEP export (#14672): a standard unit, or one of the file. */
+export function scaleOfNamedUnit(name: string, type: QuantityType, fileUnits: readonly FileUnit[]): number | undefined {
+  const unitType = QUANTITY_TYPE_UNIT[type]?.unitType;
+  if (!unitType) return undefined;
+  const found = findFileUnit(fileUnits, { name, unitType });
+  return found === 'ambiguous' ? undefined : (found ?? standardUnit(name, unitType))?.siScale;
+}
+
+/** An edit may give its unit by name only. `siScale`: the size recorded with the name, if any. A name we do not know has no scale. */
+export function withNamedUnit(quantity: Quantity, fileUnits: readonly FileUnit[], siScale?: number): Quantity {
+  const { unit, ...bare } = quantity;
   // A count has no unit in IFC, whatever name an edit gave it.
-  if (!unit || !unitType || bare.explicitUnit === unit) return bare;
-  const symbol = unit.trim().replace(/2$/, '²').replace(/3$/, '³');
-  const named = alternativesForUnitType(unitType).find((each) => each.symbol === symbol);
-  return named ? { ...bare, explicitUnit: symbol, explicitUnitSiScale: named.scale } : { ...bare, explicitUnitUnresolved: true };
+  if (!unit || !QUANTITY_TYPE_UNIT[quantity.type]?.unitType || bare.explicitUnit === unit) return bare;
+  const scale = siScale ?? scaleOfNamedUnit(unit, quantity.type, fileUnits);
+  return scale === undefined ? { ...bare, explicitUnitUnresolved: true } : { ...bare, explicitUnit: unit.trim(), explicitUnitSiScale: scale };
 }

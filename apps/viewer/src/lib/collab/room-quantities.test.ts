@@ -36,6 +36,8 @@ DATA;
 #7=IFCCONTEXTDEPENDENTUNIT(#8,.LENGTHUNIT.,'ELL');
 #8=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
 #9=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+#11=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.25),#6);
+#12=IFCCONVERSIONBASEDUNIT(#8,.LENGTHUNIT.,'SPAN',#11);
 #10=IFCWALL('0000000000000000000010',$,'W',$,$,$,$,$,$);
 ${sets.map(([name, quantities], i) => `${quantities.map((record, j) => `#${100 * (i + 1) + j}=${record};`).join('\n')}
 #${100 * (i + 1) + 90}=IFCELEMENTQUANTITY('00000000000000000001${i}0',$,'${name}',$,$,(${quantities.map((_, j) => `#${100 * (i + 1) + j}`).join(',')}));
@@ -75,7 +77,7 @@ async function exported(store: IfcDataStore, edit?: (view: MutablePropertyView, 
     options: { schema: 'IFC4', applyMutations, includeGeometry: true } });
   const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
   const records = [...text.matchAll(/=(IFCQUANTITY[A-Z]+\('[^']*',\$,[^)]*\));/g)].map(([, record]) => record!.replace(/,\$\)$/, ')'));
-  return { records: records.sort(), warnings: stats.warnings.filter((each) => each.includes('quantity value')), view };
+  return { records: records.sort(), warnings: stats.warnings.filter((each) => each.includes('quantity value')), view, text };
 }
 
 describe('quantities of a shared file', () => {
@@ -152,11 +154,13 @@ describe('the file a joiner exports', () => {
     declare('Duration', 12, { type: 'IfcQuantityCount' });
     declare('Height', 3000, { type: 'IfcQuantityLength', unit: { symbol: 'mm', siScale: 0.001 } });
     declare('NetArea', 5, { type: 'IfcQuantityArea', unit: { symbol: 'cm²', siScale: 0.0001 } });
-    const { records, warnings } = await exported(store);
+    const { text, records, warnings } = await exported(store);
     // The height is the same length as before, so the file keeps its record. The unit of the depth was never known.
-    assert.deepEqual(records, ["IFCQUANTITYAREA('NetArea',$,#9,5.)", "IFCQUANTITYCOUNT('Duration',$,$,12.)", "IFCQUANTITYLENGTH('Depth',$,#7,2.)",
+    const area = /'NetArea',\$,#(\d+),5\./.exec(text)?.[1];
+    assert.match(text, new RegExp(`#${area}=IFCSIUNIT\\(\\*,.AREAUNIT.,.CENTI.,.SQUARE_METRE.\\);`));
+    assert.deepEqual(records, [`IFCQUANTITYAREA('NetArea',$,#${area},5.)`, "IFCQUANTITYCOUNT('Duration',$,$,12.)", "IFCQUANTITYLENGTH('Depth',$,#7,2.)",
       "IFCQUANTITYLENGTH('Height',$,#6,3.)", "IFCQUANTITYLENGTH('Length',$,$,3000000.)"]);
-    assert.deepEqual(warnings, [`1 quantity value(s) of the shared model not written: #10 ${SET}.NetArea ${UNKNOWN}`]);
+    assert.deepEqual(warnings, []);
   });
 
   it('is named when the room no longer knows what an equal number measures', async () => {
@@ -198,15 +202,49 @@ describe('the file a joiner exports', () => {
     assert.deepEqual([removed.records, removed.warnings], [["IFCQUANTITYLENGTH('Length',$,$,3000.)"], []]);
   });
 
-  it('never works an area out from the length unit when the area unit cannot be read', async () => {
+  it('states the unit of an area, and never works one out, when the area unit cannot be read', async () => {
     const store = await join(await share(ifc([[SET, ["IFCQUANTITYAREA('NetArea',$,$,5.,$)", "IFCQUANTITYLENGTH('Length',$,$,3000.,$)"]]])));
     const added = await exported(store, (view, wall) => {
       view.setQuantity(wall, SET, 'GrossArea', 2, QuantityType.Area, 'm2');
       view.setQuantity(wall, SET, 'PlainArea', 2, QuantityType.Area);
     });
     // The one from the file stays as it is: its number was not touched.
-    assert.deepEqual(added.records, ["IFCQUANTITYAREA('NetArea',$,$,5.)", "IFCQUANTITYLENGTH('Length',$,$,3000.)"]);
-    assert.deepEqual(added.warnings, [`2 quantity value(s) of the shared model not written: #10 ${SET}.GrossArea ${UNKNOWN}, #10 ${SET}.PlainArea ${UNKNOWN}`]);
+    assert.deepEqual(added.records, ["IFCQUANTITYAREA('GrossArea',$,#9,2.)", "IFCQUANTITYAREA('NetArea',$,$,5.)", "IFCQUANTITYLENGTH('Length',$,$,3000.)"]);
+    assert.deepEqual(added.warnings, [`1 quantity value(s) of the shared model not written: #10 ${SET}.PlainArea ${UNKNOWN}`]);
+  });
+
+  it('has every unit name an edit may use, not only those of the unit menu', async () => {
+    const store = await join(await share(ifc([[SET, ["IFCQUANTITYLENGTH('Length',$,$,3000.,$)"]]], '#3,#9')));
+    const { records, warnings } = await exported(store, (view, wall) => {
+      view.setQuantity(wall, SET, 'Length', 3.5, QuantityType.Length, 'METRE');
+      view.setQuantity(wall, SET, 'Width', 20, QuantityType.Length, 'MILLIMETRE');
+      view.setQuantity(wall, SET, 'Depth', 2, QuantityType.Length, 'yd');
+      view.setQuantity(wall, SET, 'NetArea', 200, QuantityType.Area, 'dm2');
+      view.setQuantity(wall, SET, 'Reach', 2, QuantityType.Length, 'SPAN');
+      view.setQuantity(wall, SET, 'Height', 2, QuantityType.Length, 'cubit');
+    });
+    assert.deepEqual(records, ["IFCQUANTITYAREA('NetArea',$,$,2.)", "IFCQUANTITYLENGTH('Depth',$,$,1828.8)", "IFCQUANTITYLENGTH('Length',$,$,3500.)",
+      "IFCQUANTITYLENGTH('Reach',$,$,500.)", "IFCQUANTITYLENGTH('Width',$,$,20.)"]);
+    assert.deepEqual(warnings, [`1 quantity value(s) of the shared model not written: #10 ${SET}.Height ${UNKNOWN}`]);
+  });
+
+  it('states the unit with the quantity when the file has none of its kind', async () => {
+    const shared = await share(ifc([[SET, ["IFCQUANTITYLENGTH('Length',$,$,3000.,$)", "IFCQUANTITYTIME('Duration',$,$,12.,$)"]]], '#3'));
+    collab.setQuantityValue(shared.doc, shared.wall, SET, 'Pause', 5, { type: 'IfcQuantityTime', unit: { symbol: 'min', siScale: 60 } });
+    // A name that says another size than the room does would be read as that other size.
+    collab.setQuantityValue(shared.doc, shared.wall, SET, 'Odd', 5, { type: 'IfcQuantityTime', unit: { symbol: 'h', siScale: 60 } });
+    const { text, records, warnings } = await exported(await join(shared), (view, wall) => {
+      view.setQuantity(wall, SET, 'Duration', 2, QuantityType.Time, 'h');
+      view.setQuantity(wall, SET, 'NetVolume', 3, QuantityType.Volume, 'dm³');
+    });
+    const unitOf = (name: string) => {
+      const [, id, value] = new RegExp(`\\('${name}',\\$,#(\\d+),([\\d.]+)`).exec(text) ?? [];
+      return [value, new RegExp(`^#${id}=(.*);`, 'm').exec(text)?.[1]?.replace(/#\d+/g, '#')];
+    };
+    assert.deepEqual(['Duration', 'Pause', 'NetVolume'].map(unitOf), [['2.', "IFCCONVERSIONBASEDUNIT(#,.TIMEUNIT.,'HOUR',#)"],
+      ['5.', "IFCCONVERSIONBASEDUNIT(#,.TIMEUNIT.,'MIN',#)"], ['3.', 'IFCSIUNIT(*,.VOLUMEUNIT.,.DECI.,.CUBIC_METRE.)']]);
+    assert.equal(records.length, 4, records.join());
+    assert.deepEqual(warnings, [`1 quantity value(s) of the shared model not written: #10 ${SET}.Odd ${UNKNOWN}`]);
   });
 
   it('leaves the others of an edited set in their own units, also in one it cannot read', async () => {

@@ -4,15 +4,15 @@
 
 /**
  * The quantities of a shared model, written back into the file it was shared from (#14866). A changed quantity is written
- * in the unit of the file. If its type or unit is not known, the change is not written but named: the number would claim
- * the file's unit, or a type guessed from its name.
+ * in the unit of the file, or with its own unit when the file has no known one of that kind. If its type or unit is not
+ * known, the change is not written but named: the number would claim the file's unit, or a type guessed from its name.
  */
 import type { SlotUnits } from '@ifc-lite/collab';
 import type { Quantity, QuantitySet, QuantityType } from '@ifc-lite/data';
 import type { Mutation, MutablePropertyView } from '@ifc-lite/mutations';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import type { FileUnit, IfcDataStore } from '@ifc-lite/parser';
 import { QUANTITY_TYPE_UNIT } from '@/lib/units/display.js';
-import { declarationOf, withNamedUnit } from './quantity-declaration.js';
+import { declarationOf, namedUnitsOf, scaleOfNamedUnit, withNamedUnit } from './quantity-declaration.js';
 import { notedQuantity, quantityByNotes, type QuantityNotes } from './room-quantity-types.js';
 import { holdsFileUnits, inUnitOfFile, quantityInRoom, roomUnitsOf } from './room-units.js';
 
@@ -27,9 +27,11 @@ export class RoomExportQuantities {
   private readonly omissions = new Map<string, { sourceId: number; set: string; name: string; reason: string }>();
   private readonly edited = new Map<string, Edited>();
   private readonly units: SlotUnits;
+  private readonly namedUnits: readonly FileUnit[];
 
   constructor(private readonly roomStore: IfcDataStore, private readonly file: IfcDataStore, private readonly view: MutablePropertyView) {
     this.units = roomUnitsOf(file) ?? {};
+    this.namedUnits = namedUnitsOf(file);
   }
 
   /** Take over what the room has for one element. `notes`: read together with it, later than the rebuilt model (#14949). */
@@ -80,8 +82,8 @@ export class RoomExportQuantities {
         const known = quantity && before.get(name)?.type === quantity.type
           ? this.known(notedQuantity(this.roomStore, roomId, set, quantity), quantity, membersOf(inFile, set).get(name)) : quantity;
         // A unit named in the edit counts over the one the number had before. Without the one taken away it is in the unit of the file.
-        const unitChanged = quantity?.unit || roomView!.getQuantityMutation(roomId, set, name)?.unitRemoved;
-        const named = quantity && known && withNamedUnit({ ...(unitChanged ? quantity : known), type: known.type });
+        const edit = roomView!.getQuantityMutation(roomId, set, name), unitChanged = quantity?.unit || edit?.unitRemoved;
+        const named = quantity && known && withNamedUnit({ ...(unitChanged ? quantity : known), type: known.type }, this.namedUnits, edit?.unitSiScale);
         this.edited.set(keyOf(sourceId, set, name), { sourceId, set, name, quantity: quantity ? named ?? null : undefined });
       }
       return false;
@@ -119,11 +121,20 @@ export class RoomExportQuantities {
 
   private write(sourceId: number, set: string, name: string, quantity: Quantity | null): void {
     const value = quantity && !this.unitIsUnknown(quantity.type) ? inUnitOfFile(quantity, this.units) : null;
-    if (value === null) this.omit(sourceId, set, name, UNKNOWN);
+    const ownUnit = quantity && value === null ? this.writableUnit(quantity) : null;
+    if (!quantity || (value === null && ownUnit === null)) this.omit(sourceId, set, name, UNKNOWN);
     else {
-      this.view.setQuantity(sourceId, set, name, value, quantity!.type, null);
+      this.view.setQuantity(sourceId, set, name, value ?? quantity.value, quantity.type, ownUnit);
       this.omissions.delete(keyOf(sourceId, set, name));
     }
+  }
+
+  /** The quantity's own unit, for a file with no known one of that kind. The export goes by its name, which therefore has to mean this size. */
+  private writableUnit({ type, explicitUnit, explicitUnitSiScale }: Quantity): string | null {
+    const kind = QUANTITY_TYPE_UNIT[type]?.unitType;
+    if (!kind || this.units[kind] || explicitUnit === undefined || explicitUnitSiScale === undefined) return null;
+    const scale = scaleOfNamedUnit(explicitUnit, type, this.namedUnits);
+    return scale !== undefined && Math.abs(scale / explicitUnitSiScale - 1) < 1e-7 ? explicitUnit : null;
   }
 
   private unitIsUnknown(type: QuantityType): boolean {

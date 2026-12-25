@@ -17,6 +17,9 @@ import { liveDrawingGeometry } from '@/lib/drawing/drawing-geometry-context';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { FLAT, INSTANCED, SECOND, addMesh, addSecond, at, cleanUp, load, move, storeOf, triangle } from '@/test/moved-shapes-fixture';
 import { withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport';
+import { getPlacementBoundsRevision } from '@/lib/model-placement/bounds-revision';
+import { noteSceneGeometry } from '@/lib/released-mesh-provenance';
+import { rebuildReleasedScene } from './released-device-recovery';
 import { withCutGeometry } from './cut-readback';
 import { feedReadbackAt } from './readback-measure';
 import { sceneGeometryReleased } from './scene-released';
@@ -128,4 +131,17 @@ it('#15013 the copy of a model that is still loading is left open', { timeout: 3
   useViewerStore.setState((state) => ({ models: new Map([...state.models].map(([id, m]) => [id, id === second.id ? { ...m, loadState: 'complete' as const } : m])) }));
   assert.deepEqual(await drawn(), { ...FIRST_PLACES, ...SECOND_PLACES });
   assert.equal(complete(), true);
+});
+
+it('#15013 device recovery of a released model refreshes placement bounds only when current', { timeout: 30_000 }, async (t) => {
+  const loaded = await load(t, 0, undefined, true);
+  await loaded.release();
+  noteSceneGeometry(loaded.model.geometryResult!.meshes);
+  t.after(() => noteSceneGeometry(undefined));
+  const staleBefore = getPlacementBoundsRevision();
+  assert.equal(await rebuildReleasedScene({ device: loaded.renderer.getGPUDevice()!, pipeline: {}, scene: loaded.scene, instancedModelIndices: new Set([0]), isCurrent: () => false, requestRender() {} } as never), false);
+  assert.equal(getPlacementBoundsRevision(), staleBefore, 'stale device recovery must not publish bounds');
+  const before = getPlacementBoundsRevision();
+  await loaded.loseDevice(() => {});
+  assert.equal(getPlacementBoundsRevision(), before + 1);
 });

@@ -26,7 +26,7 @@ const FIRST_PRODUCTS = 1024;
 type FileSource = Pick<Blob, 'size' | 'slice'>;
 type Batch = Extract<ScanReply, { kind: 'scanBatch' }>;
 
-export function fileReader(file: FileSource) {
+export function fileReader(file: FileSource, onRead?: () => void) {
   if (!Number.isSafeInteger(file.size) || file.size <= 0) throw new RangeError('Invalid IFC file size');
   const { FileReaderSync } = globalThis as typeof globalThis & {
     FileReaderSync?: new () => { readAsArrayBuffer(blob: Blob): ArrayBuffer };
@@ -36,6 +36,7 @@ export function fileReader(file: FileSource) {
     const blob = file.slice(start, end);
     const buf = reader ? reader.readAsArrayBuffer(blob) : await blob.arrayBuffer();
     if (buf.byteLength !== end - start) throw new Error(`Short IFC read at byte ${start}`);
+    onRead?.();
     return new Uint8Array(buf);
   };
 }

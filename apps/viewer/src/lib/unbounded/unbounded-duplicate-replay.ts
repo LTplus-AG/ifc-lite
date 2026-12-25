@@ -16,11 +16,12 @@ export async function scanWithDuplicateReplay(
   consume: (scan: ReturnType<typeof scanFile>) => Promise<ScanCompletePayload>,
   resetTentativeIndex: () => Promise<void>,
   maxBlocks?: number,
+  onDuplicateRead?: () => void,
 ): Promise<ScanCompletePayload> {
   const projectIds = new Set<number>();
   let first: ScanCompletePayload | undefined = await consume(scanFile(file, frame, maxBlocks, undefined, projectIds));
   const shadowedRecords = first.blocks.disjoint && !first.joinedBlocks
-    ? undefined : await writeShadowedRecords(await openDirectory(), first.blocks, fileReader(file), first.joinedBlocks);
+    ? undefined : await writeShadowedRecords(await openDirectory(), first.blocks, fileReader(file, onDuplicateRead), first.joinedBlocks);
   if (!shadowedRecords) {
     if (frame.lengthUnitRefused) throw new UnusableLengthUnitError();
     return first;

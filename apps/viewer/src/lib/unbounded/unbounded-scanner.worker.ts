@@ -61,10 +61,10 @@ async function handle(msg: ScanRequest): Promise<void> {
   if (msg.kind !== 'scanFull' || state !== 'ready') throw new Error('Invalid IFC scan request order');
   state = 'scanning';
   const { file, frame, directory } = msg;
+  const alive = signsOfLife(limitMs => send({ kind: 'scanAlive', limitMs }));
   const result = await scanWithDuplicateReplay(file, frame,
     async () => {
       if (!directory) throw new Error('Missing IFC scan directory');
-      const alive = signsOfLife(limitMs => send({ kind: 'scanAlive', limitMs }));
       alive();
       return wrapBrowserDir(directory, alive);
     }, sendScan, async () => {
@@ -73,7 +73,7 @@ async function handle(msg: ScanRequest): Promise<void> {
         send({ kind: 'scanReplay' });
       });
       credits = SCAN_CREDITS;
-    });
+    }, undefined, alive);
   state = 'done';
   send({ kind: 'scanComplete', result }, scanTransfers(result, result.blocks));
 }

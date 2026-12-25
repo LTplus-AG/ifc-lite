@@ -889,7 +889,7 @@ ${afterScout ? '' : "#9=IFCLABEL('Force a third natural block');\n"}ENDSEC;END-I
     }
   });
 
-  it('keeps a single scan for unique records, including out-of-order ranges that overlap', async () => {
+  it('keeps a single scan and reports completed reads of overlapping unique records (#14979)', async () => {
     const wasm = await import('@ifc-lite/wasm');
     wasm.initSync({ module: readFileSync(replayWasm) });
     const { scanWithDuplicateReplay } = await import('./unbounded-duplicate-replay.js');
@@ -900,16 +900,17 @@ ${afterScout ? '' : "#9=IFCLABEL('Force a third natural block');\n"}ENDSEC;END-I
         'ENDSEC;END-ISO-10303-21;',
       ], 'unique.ifc');
       const host = new MemoryOpfsHost();
-      let opened = 0, scanned = 0;
+      let opened = 0, scanned = 0, duplicateReads = 0;
       const result = await scanWithDuplicateReplay(file, { lengthScale: 1, rtcZup: [0, 0, 0], needsShift: false },
         async () => { opened++; return host.getKeyDir('unique', true); }, async scan => {
           scanned++;
           let next = await scan.next();
           while (!next.done) next = await scan.next();
           return next.value;
-        }, async () => { assert.fail('unique records must not restart the scan'); });
+        }, async () => { assert.fail('unique records must not restart the scan'); }, undefined, () => { duplicateReads++; });
       assert.equal(opened, Number(overlapping));
       assert.equal(scanned, 1);
+      assert.equal(duplicateReads, overlapping ? 2 : 0, 'each completed candidate read reports progress');
       assert.equal(result.totalEntities, 4);
       assert.equal(result.shadowedRecords, undefined);
     }

@@ -62,13 +62,18 @@ it('changes the live and remount previews before handing bytes to OPFS (#14979)'
     uploadTile(payload) { assert.equal(visibleX, null); visibleX = payload.boundsMin[0]; return true; },
     evictTile(id) { assert.equal(id, 0); visibleX = null; },
   });
-  options.opfs.writeCachedTile = async (_id, buffer) => {
+  let writes = 0;
+  options.opfs.writeCachedTile = async (id, buffer) => {
+    writes++;
+    assert.equal(id, 0);
     assert.equal(visibleX, 10);
     assert.deepEqual(options.session.previewBuffer, replacement);
+    assert.deepEqual(decodeTilePayload(buffer), decodeTilePayload(replacement), 'the cache receives the corrected tile');
     structuredClone(buffer, { transfer: [buffer] });
     return true;
   };
   await refreshReplayPreview(options);
+  assert.equal(writes, 1, 'the corrected preview is cached once');
   assert.ok(options.session.previewBuffer?.byteLength, 'remount buffer survives transfer to the storage worker');
 });
 

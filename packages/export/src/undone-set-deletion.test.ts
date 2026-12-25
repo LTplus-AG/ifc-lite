@@ -173,6 +173,23 @@ describe.each(SCHEMAS)('saving after an undone edit in %s (#15105)', (schema) =>
     expect(saved).toContain("IFCQUANTITYAREA('Length',$,$,3.");
   });
 
+  it('writes a change of only the type of one member after an undone edit of another', async () => {
+    const two = file(schema).replace('(#13));', '(#13,#14));').replace('(#43));', '(#43,#45));').replace('ENDSEC;\nEND-ISO', `#14=IFCPROPERTYSINGLEVALUE('Second',$,IFCLABEL('S'),$);
+#45=IFCQUANTITYLENGTH('Height',$,$,7.${schema === 'IFC2X3' ? '' : ',$'});
+ENDSEC;
+END-ISO`);
+    const { view, save, untouched } = await open(schema, two);
+    replayPropertyMutation(view, view.setProperty(1, 'P', 'Reference', 'B')!, 'undo', true);
+    replayQuantityMutation(view, view.setQuantity(1, 'Q', 'Length', 4, QuantityType.Length), 'undo', true);
+    expect(save()).toEqual(untouched);
+    view.setProperty(1, 'P', 'Second', 'S', PropertyValueType.Text, undefined, true);
+    view.setQuantity(1, 'Q', 'Height', 7, QuantityType.Area, undefined, true);
+    expect(view.getMutations().every((row) => row.undone)).toBe(true);
+    const saved = save().join('\n');
+    expect(saved).toContain("IFCPROPERTYSINGLEVALUE('Second',$,IFCTEXT('S'),$)");
+    expect(saved).toContain("IFCQUANTITYAREA('Height',$,$,7.");
+  });
+
   it('writes a change of only the type after an undone deletion of the whole set', async () => {
     const { view, save, undo } = await open(schema);
     view.setProperty(1, 'P', 'Reference', 'A', PropertyValueType.Text, undefined, true);

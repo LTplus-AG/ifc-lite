@@ -23,7 +23,7 @@
  * panel, not re-implemented here.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type HTMLAttributes, type ReactNode } from 'react';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { cn } from '@/lib/utils';
 
@@ -57,12 +57,24 @@ export function AnalysisResultList<T>({
     [items, getKey],
   );
   // `index` is where the row was when it got the focus, looked at first.
-  const [focused, setFocused] = useState<{ key: string; index: number } | null>(null);
+  const [focused, setFocused] = useState<{ key: string; index: number; element: Element } | null>(null);
+  // A focused row or control that is removed takes the focus with it without a
+  // blur event. A row can do that on its own, without a render of this list.
+  const watchRemovals = useCallback((onRemoval: () => void) => {
+    if (!focused || !scrollRef.current) return () => {};
+    const removals = new MutationObserver(onRemoval);
+    removals.observe(scrollRef.current, { childList: true, subtree: true });
+    return () => removals.disconnect();
+  }, [focused]);
+  const holdsFocus = useSyncExternalStore(
+    watchRemovals,
+    () => focused !== null && focused.element.contains(document.activeElement),
+  );
   const focusedIndex = useMemo(() => {
-    if (!focused) return -1;
+    if (!focused || !holdsFocus) return -1;
     const isFocused = (item: T | undefined, index: number) => item !== undefined && getKey(item, index) === focused.key;
     return isFocused(items[focused.index], focused.index) ? focused.index : items.findIndex(isFocused);
-  }, [items, getKey, focused]);
+  }, [items, getKey, focused, holdsFocus]);
   const rangeExtractor = useCallback((range: Range) => {
     const indexes = defaultRangeExtractor(range);
     if (focusedIndex < 0) return indexes;
@@ -77,18 +89,6 @@ export function AnalysisResultList<T>({
     overscan,
     rangeExtractor,
   });
-
-  // A focused row or control that is removed takes the focus with it without a
-  // blur event. A row can do that on its own, without a render of this list.
-  useEffect(() => {
-    const list = scrollRef.current;
-    if (!focused || !list) return;
-    const letGo = () => { if (!list.contains(document.activeElement)) setFocused(null); };
-    letGo();
-    const removals = new MutationObserver(letGo);
-    removals.observe(list, { childList: true, subtree: true });
-    return () => removals.disconnect();
-  }, [items, focused]);
 
   return (
     <div ref={scrollRef} className={cn('overflow-auto', className)} {...rest}>
@@ -108,7 +108,9 @@ export function AnalysisResultList<T>({
               key={row.key}
               data-index={row.index}
               ref={virtualizer.measureElement}
-              onFocus={() => setFocused((current) => (current?.key === row.key ? current : { key: String(row.key), index: row.index }))}
+              onFocus={({ currentTarget: element }) => {
+                setFocused((current) => (current?.element === element ? current : { key: String(row.key), index: row.index, element }));
+              }}
               {...(announcePosition ? { role: 'listitem', 'aria-setsize': items.length, 'aria-posinset': row.index + 1 } : {})}
               className={cn('absolute left-0 top-0 w-full', rowClassName)}
               style={{ transform: `translateY(${row.start}px)` }}

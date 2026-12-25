@@ -44,6 +44,7 @@ function openFailures(count: number, onEntityClick: (modelId: string, expressId:
   return { ui, toggle, rows: () => [...ui.querySelectorAll('button')].slice(1) };
 }
 
+// #15259: long lists mount only the visible rows, and the focus must survive that.
 describe('failing elements of a requirement', () => {
   it('mounts about as many rows for 5,000 failures as fit the list, not all of them', () => {
     const { rows } = openFailures(5_000);
@@ -166,6 +167,22 @@ describe('keyboard focus in the failing elements', () => {
     const all = failures(5_000);
     change({ ...all, failingEntities: all.failingEntities.filter((_, i) => i !== 2) });
     change(failures(5_000));
+    scrollBox(ui, 100_000);
+    assert.ok(firstRow(ui) > 1_000, `the first mounted row is Wall ${firstRow(ui)}`);
+  });
+
+  it('does not take a removed row back when the list itself has the focus', async () => {
+    const list = (walls: number[]) => (
+      <AnalysisResultList tabIndex={0} items={walls} getKey={String} estimateSize={() => 30} renderRow={(n) => <button>Wall {n} </button>} />
+    );
+    const walls = Array.from({ length: 5_000 }, (_, i) => i + 1);
+    let set!: (next: number[]) => void;
+    const Host = () => { const [items, setItems] = useState(walls); set = setItems; return list(items); };
+    const ui = render(<Host />);
+    act(() => ui.querySelectorAll('button')[2]!.focus());
+    await act(async () => { set(walls.filter((n) => n !== 3)); });
+    act(() => ui.querySelector<HTMLElement>('[tabindex="0"]')!.focus());
+    await act(async () => { set([...walls]); });
     scrollBox(ui, 100_000);
     assert.ok(firstRow(ui) > 1_000, `the first mounted row is Wall ${firstRow(ui)}`);
   });

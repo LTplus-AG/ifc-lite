@@ -243,6 +243,8 @@ test('a helper that passes its message on to a toast counts', () => {
   assert.deepEqual(notices(`notifyDeviceHealth('error', 'The device was lost.')`), ['The device was lost.']);
   assert.deepEqual(notices(`notifyDeviceHealth('error', translate('notices.gpu.lost'))`), []);
   assert.deepEqual(notices('showLoadError(`GLB parsing failed: ' + hole('message') + '`, "glb_parse_failed")').length, 1); // #14777
+  assert.deepEqual(notices("showLoadError(state.setError, state.setLastLoadRetry, 'No model in this link', 'no_model', null)"), ['No model in this link'], 'the one of lib/analytics');
+  assert.deepEqual(notices("showLoadError(setError, setLastLoadRetry, t('a'), 'no_model', retry); showLoadError(t('a'), 'no_model', () => load('again now'))"), []);
   assert.deepEqual(notices("reportFederationError('No files provided', 'no_files', null)"), ['No files provided']);
   assert.deepEqual(notices("showLoadError(fileOpeningText('error.parsing', { format: 'GLB', reason }), 'glb_parse_failed')"), []);
 });

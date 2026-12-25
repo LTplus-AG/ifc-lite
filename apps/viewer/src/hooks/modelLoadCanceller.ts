@@ -27,7 +27,7 @@ import { getViewerStoreApi } from '@/store';
 import { selectActiveLoadProgress, selectLoadCanceller } from '@/store/slices/loadingSlice';
 import { beginActivity, discardActivity, finishActivity, updateActivity } from '@/lib/activity/activity-journal';
 import type { TranslationKey } from '@/i18n';
-import { loadPhase, shownPhase } from '@/lib/file-opening-text';
+import { loadPhase } from '@/lib/file-opening-text';
 
 type LoadOutcome = { outcome: 'completed' | 'failed' | 'cancelled'; detail?: string; detailKey?: TranslationKey };
 
@@ -283,7 +283,7 @@ export function installModelLoadCanceller(
       // federated run must never overwrite this file's phase or finish it.
       if (state.activeLoadCanceller === cancel && jobId) {
         const progress = selectActiveLoadProgress(state);
-        updateActivity(jobId, { phase: progress ? shownPhase(progress) : undefined });
+        updateActivity(jobId, { phase: progress?.phase, phaseMessage: progress?.message });
       }
     });
   }

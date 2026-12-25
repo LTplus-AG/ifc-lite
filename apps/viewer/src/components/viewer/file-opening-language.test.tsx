@@ -11,6 +11,10 @@ import { act } from 'react';
 import { registerLocale, setLocale } from '@/i18n/registry';
 import { getToasts, dismiss } from '@/components/ui/toast-store';
 import { loadFederatedIfcxFiles } from '@/hooks/ingest/federatedIfcxActions';
+import { installModelLoadCanceller } from '@/hooks/modelLoadCanceller';
+import { serverModelProperties } from '@/hooks/ingest/useServerModelProperties';
+import { ACTIVITY_STORAGE_KEY, cancelActivity, clearFinishedActivity, updateActivity, useActivityJournal } from '@/lib/activity/activity-journal';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { reportFileOpenRejected } from '@/hooks/ingest/fileOpenRejected';
 import { prepareModelFiles } from '@/hooks/ingest/usePreparedModelFileRoute';
 import { ifcxLoadProgress } from '@/hooks/ingest/viewerModelIngest';
@@ -19,6 +23,7 @@ import { formatLoadError } from '@/lib/load-error-message';
 import { refusalFrom, shownRefusal } from '@/lib/refusal';
 import { useViewerStore } from '@/store';
 import { cleanup, render, settle } from '@/test/render.js';
+import { ActivityTrayList } from './activity/ActivityTrayList.js';
 import { StatusBar } from './StatusBar.js';
 
 // The build defines the version that the status bar shows.
@@ -48,6 +53,41 @@ it('#14777 the progress of a load follows the language, and scripts read English
     assert.ok(root.textContent?.includes(text), `${tag}: ${root.textContent}`);
   }
   assert.equal(state().progress?.phase, said.en);
+});
+
+it('#14777 the activity list follows the language while a step is running', async () => {
+  const root = render(<ActivityTrayList />), before = state();
+  let release = () => {};
+  try {
+    act(() => {
+      setLocale('de');
+      useViewerStore.setState(fixtureModels(fixtureModel('house')));
+      release = installModelLoadCanceller('federated', () => {}, () => null, { subject: 'a.ifc', published: false, result: () => ({ outcome: 'completed' }) });
+      state().setProgress({ ...loadPhase('processedMeshes', { count: 3 }), percent: 20 });
+      serverModelProperties.start('house', undefined, () => new Promise(() => {})); // no answer yet
+    });
+    await settle();
+    for (const [tag, texts] of [
+      ['de', ['Geometrie wird verarbeitet (3 Netze)', 'Eigenschaften vom Server (die Geometrie bleibt verfügbar)']],
+      ['en', ['Processing geometry (3 meshes)', 'Server properties (geometry remains available)']],
+    ] as const) {
+      act(() => setLocale(tag)); // nothing is reported in between
+      for (const text of texts) assert.ok(root.textContent?.includes(text), `${tag}: ${root.textContent}`);
+    }
+    const stored = sessionStorage.getItem(ACTIVITY_STORAGE_KEY) ?? '';
+    assert.ok(stored.includes('Server properties') && !stored.includes('phaseMessage'), `a reload keeps the English step only: ${stored}`);
+    const { id } = useActivityJournal.getState().jobs[1];
+    act(() => { setLocale('de'); updateActivity(id, { phase: 'Server properties (geometry remains available)' }); });
+    await settle();
+    assert.ok(root.textContent?.includes('Server properties'), `the same words without a message are shown as they are: ${root.textContent}`);
+    act(() => { state().setProgress({ phase: 'Something new', percent: 30 }); updateActivity(id, { phase: 'Another step' }); });
+    await settle();
+    for (const text of ['Something new', 'Another step']) assert.ok(root.textContent?.includes(text), `a step without a text of its own does not keep the one before: ${root.textContent}`);
+    act(() => { release(); cancelActivity(id); });
+    assert.deepEqual(useActivityJournal.getState().jobs.map(({ outcome, phase, phaseMessage }) => [outcome === 'running', phase, phaseMessage]), [[false, undefined, undefined], [false, undefined, undefined]]);
+  } finally {
+    act(() => { release(); serverModelProperties.cancel('house'); clearFinishedActivity(); useViewerStore.setState(before); });
+  }
 });
 
 it('#14777 the steps of the IFCX parser are named in the language of the user', async () => {

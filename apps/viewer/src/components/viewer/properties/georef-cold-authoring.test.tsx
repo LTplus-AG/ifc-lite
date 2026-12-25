@@ -334,6 +334,42 @@ it('a coordinate of a closed panel is reported, not held, when its model was rep
   assert.doesNotMatch(showSite().row('RefLatitude').textContent ?? '', /47\.5/);
 });
 
+it('a held coordinate gives way to a location the site got while the panel was closed', async () => {
+  const { enter } = await openSite();
+  await arrive();
+  enter('RefLatitude', '46');
+  enter('RefLongitude', '7');
+  act(() => useViewerStore.getState().undo('m'));
+  await settle();
+  assert.deepEqual(siteEdits(), []);
+  enter('RefLatitude', '47.5');
+  cleanup();
+  act(() => useViewerStore.getState().redo('m'));
+  await settle();
+
+  const { row, enter: enterAgain } = showSite();
+  assert.match(row('RefLatitude').textContent ?? '', /46°/);
+  assert.match(row('RefLongitude').textContent ?? '', /7°/);
+  enterAgain('RefElevation', '123');
+  assert.deepEqual(new Map(siteEdits()), new Map<number, unknown>([[9, [46, 0, 0, 0]], [10, [7, 0, 0, 0]], [11, { real: 123 }]]));
+});
+
+it('an elevation held with a coordinate is kept when only the location changed', async () => {
+  const { row, enter } = await openSite();
+  await arrive();
+  enter('RefLatitude', '46');
+  enter('RefLongitude', '7');
+  act(() => useViewerStore.getState().undo('m'));
+  enter('RefLatitude', '47.5');
+  enter('RefElevation', '123');
+  act(() => useViewerStore.getState().redo('m'));
+  await settle();
+  assert.match(row('RefLatitude').textContent ?? '', /46°/);
+  assert.match(row('RefElevation').textContent ?? '', /123/);
+  enter('RefLongitude', '8');
+  assert.deepEqual(new Map(siteEdits()), new Map<number, unknown>([[9, [46, 0, 0, 0]], [10, [8, 0, 0, 0]], [11, { real: 123 }]]));
+});
+
 const LOCATED = '(46,0,0,0),(7,0,0,0)';
 
 it('coordinates that waited for a located site are one undo step', async () => {

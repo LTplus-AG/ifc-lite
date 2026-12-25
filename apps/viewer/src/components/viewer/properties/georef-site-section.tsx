@@ -38,9 +38,20 @@ export interface GeorefSiteSectionProps {
 
 type SiteValues = Partial<Record<SiteLocationAttribute, number>>;
 type SiteEntry = { attribute: SiteLocationAttribute; value: number };
-interface SiteDraft { held: SiteValues; waiting: readonly SiteEntry[] }
+type SiteLive = Readonly<Record<SiteLocationAttribute, number | null>>;
+/** `base`: the site's own values when `held` was recorded. */
+interface SiteDraft { held: SiteValues; base: SiteLive; waiting: readonly SiteEntry[] }
 
-const NO_DRAFT: SiteDraft = { held: {}, waiting: [] };
+const NO_DRAFT: SiteDraft = { held: {}, base: { RefLatitude: null, RefLongitude: null, RefElevation: null }, waiting: [] };
+/** What is held and still applies: not once redo or another edit has changed the site's own value since. The coordinates go as a pair. */
+function heldFor({ held, base }: SiteDraft, live: SiteLive): SiteValues {
+  const { RefElevation, ...coordinates } = held;
+  const sameLocation = base.RefLatitude === live.RefLatitude && base.RefLongitude === live.RefLongitude;
+  return {
+    ...(sameLocation ? coordinates : {}),
+    ...(RefElevation !== undefined && base.RefElevation === live.RefElevation ? { RefElevation } : {}),
+  };
+}
 /** The drafts of each loaded store by `modelId#siteId`, and a number that names the store. A model reloaded under the same id starts afresh. */
 const siteDrafts = new WeakMap<IfcDataStore, { id: number; drafts: Map<string, SiteDraft> }>();
 let lastStoreId = 0;
@@ -75,7 +86,7 @@ export default function GeorefSiteSection({ modelId, editable }: GeorefSiteSecti
   // A held or waiting value belongs to one loaded model's site, and is never shown for or written with another's.
   const siteKey = site ? `${modelId}#${site.siteId}` : '';
   const draft = useSyncExternalStore(subscribeDrafts, () => (store ? readDraft(store, siteKey) : NO_DRAFT));
-  const pending: SiteValues = { ...draft.held };
+  const pending: SiteValues = site ? heldFor(draft, site.values) : {};
   for (const entry of draft.waiting) pending[entry.attribute] = entry.value;
 
   const save = useCallback((attribute: SiteLocationAttribute, value: string | number) => {
@@ -90,11 +101,14 @@ export default function GeorefSiteSection({ modelId, editable }: GeorefSiteSecti
     withGeorefMutationRuntime(modelId, t, () => {
       const entries = takeWaiting();
       if (entries.length === 0) return; // written together with an earlier value
-      if (useViewerStore.getState().models.get(modelId)?.ifcDataStore !== store) {
+      const state = useViewerStore.getState();
+      // Read again: the site may have changed since this row was drawn, or its panel closed.
+      const live = readSiteLocation(store, state.mutationViews.get(modelId) ?? null)?.values ?? site.values;
+      if (state.models.get(modelId)?.ifcDataStore !== store) {
         toast.error(t('properties.georef.changeNotSaved')); // replaced since this row was drawn
         return;
       }
-      const values: SiteValues = { ...readDraft(store, siteKey).held };
+      const values = heldFor(readDraft(store, siteKey), live);
       for (const entry of entries) values[entry.attribute] = entry.value;
       const outcome = writeSiteLocation(modelId, { siteId: site.siteId, ...values });
       if (outcome.ok) {
@@ -103,7 +117,7 @@ export default function GeorefSiteSection({ modelId, editable }: GeorefSiteSecti
           posthog.capture('georeference_set', { method: 'site_field', field });
         }
       } else if (outcome.code === 'MISSING_INPUT') {
-        updateDraft(store, siteKey, { held: values });
+        updateDraft(store, siteKey, { held: values, base: live });
         toast.info(t('properties.georef.site.needsBoth'));
       } else {
         toast.error(t('properties.georef.site.writeRefused', { message: shownRefusal(outcome.refusal, t) }));

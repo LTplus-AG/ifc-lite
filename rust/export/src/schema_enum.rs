@@ -206,6 +206,15 @@ fn enum_member(slot: &str) -> Option<String> {
         .then(|| inner.to_ascii_uppercase())
 }
 
+/// IFC2X3 records of schedules and orders that an upgrade cannot carry over whole, and what is lost. Twin of TypeScript `LEGACY_LOSSES`.
+const LEGACY_LOSSES: [(&str, &str); 5] = [
+    ("IFCSCHEDULETIMECONTROL", "IfcScheduleTimeControl record(s) were not converted: the dates, durations and progress of their tasks are missing from the exported file."),
+    ("IFCMOVE", "IfcMove record(s) were written as IfcTask: the places they move from and to and their punch lists are missing from the exported file."),
+    ("IFCORDERACTION", "IfcOrderAction record(s) were written as IfcTask: their action IDs are missing from the exported file."),
+    ("IFCTIMESERIESSCHEDULE", "IfcTimeSeriesSchedule record(s) were not converted: their dates, their type and the link to their time series are missing from the exported file."),
+    ("IFCPROJECTORDERRECORD", "IfcProjectOrderRecord record(s) were not converted: their type and the list of their orders are missing from the exported file."),
+];
+
 /// The per-export checks `convert_step_line` reports into: the IFC4
 /// required-slot count (#5307) and enum reconciliation (#5365); plus the
 /// per-type conversion plans and the values a conversion had no target slot
@@ -237,6 +246,8 @@ pub(crate) struct ConversionChecks {
     pub(crate) merged: bool,
     /// Non-`$` source values the converted record has no slot for (#7683): a trimmed tail, an alignment proxy's attributes past IfcProduct's, by-name remap sources with no same-named target attribute, and tessellation's Normals and TagLists (#12565).
     pub(crate) attribute_values_dropped: usize,
+    /// Upgraded IFC2X3 records of the types in `LEGACY_LOSSES`, counted in its order.
+    legacy_losses: [usize; LEGACY_LOSSES.len()],
     upgrade_omissions: Vec<String>,
 }
 
@@ -262,7 +273,13 @@ impl ConversionChecks {
             indexed_curves: Default::default(),
             merged: false,
             attribute_values_dropped: 0,
+            legacy_losses: [0; LEGACY_LOSSES.len()],
         }
+    }
+
+    /// Count an upgraded IFC2X3 record whose data the target schema has no place for.
+    pub(crate) fn count_legacy_loss(&mut self, entity_type: &str) {
+        if let Some(index) = LEGACY_LOSSES.iter().position(|(name, _)| *name == entity_type) { self.legacy_losses[index] += 1; }
     }
 
     /// Whether the writer leaves out this source record: a conversion consumed it.
@@ -350,6 +367,7 @@ impl ConversionChecks {
         let mut out = self.ifc4_slots.warnings();
         out.extend(self.enums.warnings());
         out.extend(self.tessellation.warnings());
+        out.extend(LEGACY_LOSSES.iter().zip(self.legacy_losses).filter(|(_, count)| *count > 0).map(|((_, loss), count)| format!("{count} {loss}")));
         out.extend(self.documents.warnings());
         out.extend(self.forms.warnings());
         out.extend(self.materials.warnings());

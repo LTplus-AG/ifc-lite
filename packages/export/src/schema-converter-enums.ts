@@ -76,6 +76,15 @@ const LOSS_TEXT: Record<Loss, string> = {
   refuse: 'KEPT as written, so the file is not valid against its header; the target schema offers no value for it',
 };
 
+/** IFC2X3 records of schedules and orders that an upgrade cannot carry over whole, and what is lost. Twin of Rust `LEGACY_LOSSES`. */
+const LEGACY_LOSSES: readonly (readonly [string, string])[] = [
+  ['IFCSCHEDULETIMECONTROL', 'IfcScheduleTimeControl record(s) were not converted: the dates, durations and progress of their tasks are missing from the exported file.'],
+  ['IFCMOVE', 'IfcMove record(s) were written as IfcTask: the places they move from and to and their punch lists are missing from the exported file.'],
+  ['IFCORDERACTION', 'IfcOrderAction record(s) were written as IfcTask: their action IDs are missing from the exported file.'],
+  ['IFCTIMESERIESSCHEDULE', 'IfcTimeSeriesSchedule record(s) were not converted: their dates, their type and the link to their time series are missing from the exported file.'],
+  ['IFCPROJECTORDERRECORD', 'IfcProjectOrderRecord record(s) were not converted: their type and the list of their orders are missing from the exported file.'],
+];
+
 /** Enum reconciliation for one export: rewrites, and counts what it lost. */
 export class EnumReconciliation {
   readonly typedProperties: TypedPropertyUpgrade;
@@ -96,6 +105,9 @@ export class EnumReconciliation {
   readonly boundaries = new SpaceBoundaryElements();
   /** Tessellated face sets written as faceted breps or surface models for IFC2X3 (#12565). */
   readonly tessellation = new TessellationConversion();
+
+  /** Upgraded IFC2X3 records of the types in `LEGACY_LOSSES`, by type. */
+  private readonly legacyLosses = new Map<string, number>();
 
   constructor(deferConversions = false, structural = new StructuralDiagnostics()) {
     this.structural = structural;
@@ -180,6 +192,19 @@ export class EnumReconciliation {
       out.push(`${total} record(s) say .USERDEFINED. without the label their rule needs; none is invented: ${[...this.unlabelled.keys()].join(', ')} (#10780).`);
     }
     return [...out, ...this.documents.warnings(), ...this.georef.warnings(), ...this.forms.warnings(), ...this.materials.warnings(), ...this.boundaries.warnings(), ...this.structural.warnings(), ...this.curves.warnings(), ...this.typedProperties.warnings()]; // curves where the Rust twin puts them
+  }
+
+  /** Count an upgraded IFC2X3 record whose data the target schema has no place for. */
+  countLegacyLoss(type: string): void {
+    if (LEGACY_LOSSES.some(([name]) => name === type)) this.legacyLosses.set(type, (this.legacyLosses.get(type) ?? 0) + 1);
+  }
+
+  /** One line for each of these types. Apart from `warnings`, so that it can stand before messages about single records. */
+  legacyLossWarnings(): string[] {
+    return LEGACY_LOSSES.flatMap(([type, loss]) => {
+      const count = this.legacyLosses.get(type);
+      return count ? [`${count} ${loss}`] : [];
+    });
   }
 
   private record(loss: Loss, where: string): void {

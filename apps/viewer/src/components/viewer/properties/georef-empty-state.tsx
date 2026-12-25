@@ -14,6 +14,9 @@
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
 import { mutationDenialKey } from '@/store/mutation-permission';
+import { useViewerStore } from '@/store';
+import { georefEditRefusal } from '@/lib/geo/georef-edit-refusal';
+import { getModelForRef } from '@/sdk/adapters/model-compat';
 import type { PlacementCity } from './PlacementCities';
 import { GeorefPlacementDraft } from './GeorefPlacementDraft';
 import { useRef, useState } from 'react';
@@ -42,6 +45,7 @@ export function GeorefEmptyState({ georef, modelId, editable, schemaNotice, coor
   const { t } = useTranslation();
   const [choice, setChoice] = useState<PlacementCity | EpsgResult>();
   const denied = useMutationDenialReason(modelId, 'data');
+  const refused = useViewerStore(s => (modelId ? georefEditRefusal(getModelForRef(s, modelId)?.ifcDataStore)?.message?.labelKey : undefined));
   const addRow = useRef<HTMLDivElement>(null);
   useGeorefSectionFocus(modelId ?? '', 'addGeoref', addRow);
   return (
@@ -49,6 +53,8 @@ export function GeorefEmptyState({ georef, modelId, editable, schemaNotice, coor
       <div ref={addRow} tabIndex={-1} className={GEOREF_FOCUS_CLASS}>
         {editable && denied ? (
           <output className="block px-3 py-2 text-xs">{t(mutationDenialKey(denied))}</output>
+        ) : editable && refused ? (
+          <output className="block px-3 py-2 text-xs">{t(refused)}</output>
         ) : editable && modelId && choice ? (
           <GeorefPlacementDraft choice={choice} modelId={modelId} coordinateInfo={coordinateInfo} storeyElevations={storeyElevations} lengthUnitScale={lengthUnitScale}
             onPlaced={onPlaced} onCancel={() => setChoice(undefined)} />

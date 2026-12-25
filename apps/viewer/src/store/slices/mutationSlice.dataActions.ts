@@ -9,19 +9,20 @@
  */
 
 import { registerOverlayView } from './register-overlay-view.js';
-import { getLegacySourceMutationView, isLegacySourceRef, LEGACY_MUTATION_MODEL_IDS } from '@/sdk/adapters/model-compat';
+import { getLegacySourceMutationView, getModelForRef, isLegacySourceRef, LEGACY_MUTATION_MODEL_IDS } from '@/sdk/adapters/model-compat';
 import type { Mutation } from '@ifc-lite/mutations';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import type { MapConversion } from '@ifc-lite/parser';
 import { positionCompletion } from '@/lib/geo/complete-position.js';
+import { georefEditRefusal } from '@/lib/geo/georef-edit-refusal.js';
 import { pruneStashByModel } from './mutation-mesh-stash.js';
 import { mirroredSession, propertyBefore, rememberPublishedEdit } from './mutation-room-history.js';
 import { isGeorefMutation, pruneMutationHistory } from './mutation-history-prune.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
 import { hasPendingScheduleEdits } from './pending-outside-view.js';
 import { newMutationBatchId, withMutationBatchTags } from './mutation-batch-tags.js';
-import { canMutateData, canMutate } from '../mutation-permission.js';
+import { canMutateData, canMutate, mutationRefusal } from '../mutation-permission.js';
 import { syncTypeOverride } from './mutation-history-apply.js';
 import { recordMutationBatch } from './mutation-history-replay.js';
 import { dropFromChangeSets, recordHistory } from './mutation-history-record.js';
@@ -52,12 +53,16 @@ function sharePropertySet(get: MutationGet, modelId: string, mutation: Mutation)
 export const createDataActions = (set: MutationSet, get: MutationGet): DataActions => ({
   // Georeferencing Mutations
   setGeorefField: (modelId, entity, field, value, oldValue) => {
-    get().setGeorefFields(modelId, entity, [{ field, value, oldValue }]);
+    return get().setGeorefFields(modelId, entity, [{ field, value, oldValue }]);
   },
 
   setGeorefFields: (modelId, entity, fields, batch) => {
-    if (fields.length === 0) return;
-    if (!canMutate(get(), modelId)) return;
+    if (fields.length === 0) return null;
+    // Resolves the ids that stand for a store without a model row too: what the file states is read, never assumed (#14848).
+    const dataStore = getModelForRef(get(), modelId)?.ifcDataStore;
+    const refused = mutationRefusal(get(), modelId) ?? georefEditRefusal(dataStore);
+    if (refused) return refused;
+    const view = get().getMutationView(modelId) ?? undefined;
     set((state) => {
       const newGeorefMuts = new Map(state.georefMutations);
       const modelMuts = { ...newGeorefMuts.get(modelId) };
@@ -79,7 +84,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
         ...(entity === 'mapConversion' ? { origin: f.explicit === false ? ('preserve' as const) : ('explicit' as const) } : {}),
       }));
       const pending = { ...modelMuts, [entity]: entityMuts } as GeorefMutationData;
-      const completion = positionCompletion(state.models.get(modelId)?.ifcDataStore, pending, state.mutationViews.get(modelId));
+      const completion = positionCompletion(dataStore, pending, view);
       const conversionMuts = { ...(entity === 'mapConversion' ? entityMuts : modelMuts.mapConversion) } as Record<string, unknown>;
       for (const done of completion) {
         conversionMuts[done.field] = done.value;
@@ -122,6 +127,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
         ...(batchId ? { mutationBatchTags: withMutationBatchTags(state.mutationBatchTags, nextMutations.map((m) => m.id), batchId) } : {}),
       };
     });
+    return null;
   },
 
   getGeorefMutations: (modelId) => {

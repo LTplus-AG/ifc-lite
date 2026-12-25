@@ -205,3 +205,13 @@ it('leaves the edit of "P:X" alone when "P" is deleted', () => {
   expect(view.getQuantitiesForEntity(1).map(set => [set.name, set.quantities.map(q => [q.name, q.value])])).toEqual([['P:X', [['A', 0], ['D', 8]]]]);
   expect(view.getQuantityMutation(1, 'P', 'D')).toBeUndefined();
 });
+
+it('keeps a quantity deleted when its set is deleted before the reader is attached', () => {
+  const session = new MutablePropertyView(null, 'm'), view = new MutablePropertyView(null, 'm'), { attach, remove, drop, list } = KINDS.quantity;
+  attach(session, { A: 0, C: 0 });
+  remove('A')(session);
+  view.importMutations(session.exportMutations());
+  drop(view);
+  attach(view, { A: 0, C: 0 });
+  expect(list(view)).toEqual([['C', 0]]);
+});

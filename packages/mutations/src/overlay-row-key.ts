@@ -15,3 +15,9 @@ export function overlayRowKey(entityId: number, setName: string, member: string)
 export function overlayRowPrefix(entityId: number, setName: string): string {
   return `${entityId}:${setName.length}:${setName}:`;
 }
+
+/** The keys in `keys` of the rows of that set, also of members that the session added to a set of the file. */
+export function overlayRowsOfSet(keys: ReadonlySet<string> | undefined, entityId: number, setName: string): string[] {
+  const prefix = overlayRowPrefix(entityId, setName);
+  return [...(keys ?? [])].filter(key => key.startsWith(prefix));
+}

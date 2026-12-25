@@ -208,6 +208,8 @@ Whole-set edits (`createPropertySet`, `deletePropertySet`, `createQuantitySet`, 
 
 `view.getQuantityMutation(entityId, qsetName, quantityName)` reads the current quantity override, including `unitRemoved`, `unitSiScale`, and `pendingUnit`, without relying on the append-only journal. It also reflects edits made with `skipHistory` and current Undo/Redo state. A reader preserving a source quantity’s explicit unit must withhold that unit once this override explicitly removes it.
 
+Attach the file's readers (`setOnDemandExtractor`, `setQuantityExtractor`) before you load edits with `applyMutations` or `importMutations`. Only a reader tells whether the file has a set that the edits create again. If it has, earlier edits of that set stay; if not, the new set replaces them. Edits loaded first are not replayed when a reader is attached later, so an edit that was replaced can show again, and a quantity can be found by lookup that the list does not show.
+
 ### Enumerating the live entity set
 
 The parsed store's type index describes the file as loaded. After a session

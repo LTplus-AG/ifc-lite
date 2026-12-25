@@ -31,7 +31,8 @@ function coordsWithinLimit(bucket: readonly Clash[], n: number, limit: number): 
 /**
  * Clusters on a flat open-addressed `epsilon`-grid, without JS Maps or arrays. A cell with more than
  * `limit` points is not walked any further. Returns the points that the pairs left out can consist of:
- * every point of a crowded cell and every point that came to one. All other pairs are done.
+ * first every point of a crowded cell, then every other point that came to one. All pairs without a
+ * point of a crowded cell are done.
  */
 function clusterSparseGrid(
   bucket: readonly Clash[],
@@ -41,7 +42,7 @@ function clusterSparseGrid(
   limit: number,
   find: (x: number) => number,
   union: (a: number, b: number) => void,
-): Int32Array {
+): { members: Int32Array; crowded: number } {
   let cap = 128;
   while (cap < n * 2) cap <<= 1;
   const mask = cap - 1;
@@ -52,7 +53,7 @@ function clusterSparseGrid(
   const next = new Int32Array(n).fill(-1);
   /** Points per slot, up to one more than the limit. */
   const count = new Uint8Array(cap);
-  /** 1 = the point belongs to the result. */
+  /** 1 = the point came to a crowded cell, 2 = it lies in one. */
   let left: Uint8Array | null = null;
 
   for (let i = 0; i < n; i += 1) {
@@ -116,15 +117,21 @@ function clusterSparseGrid(
       s = (s + 1) & mask;
     }
   }
-  if (!left) return new Int32Array(0);
+  if (!left) return { members: new Int32Array(0), crowded: 0 };
   for (let s = 0; s < cap; s += 1) {
-    if (count[s] > limit) for (let j = head[s]; j !== -1; j = next[j]) left[j] = 1;
+    if (count[s] > limit) for (let j = head[s]; j !== -1; j = next[j]) left[j] = 2;
   }
-  let size = 0;
-  for (let i = 0; i < n; i += 1) size += left[i];
+  let size = 0, crowded = 0;
+  for (let i = 0; i < n; i += 1) {
+    if (left[i] > 0) size += 1;
+    if (left[i] === 2) crowded += 1;
+  }
   const members = new Int32Array(size);
-  for (let i = 0, k = 0; i < n; i += 1) if (left[i]) members[k++] = i;
-  return members;
+  for (let i = 0, inside = 0, near = crowded; i < n; i += 1) {
+    if (left[i] === 2) members[inside++] = i;
+    else if (left[i] === 1) members[near++] = i;
+  }
+  return { members, crowded };
 }
 
 /**
@@ -163,8 +170,9 @@ export function clusterBucketPoints(
         epsilonSq < Number.MAX_VALUE / 16;
       if (n < 16_000_000 && coordsWithinLimit(bucket, n, 2_000_000_000 * epsilon)) {
         const subCells = hSafe && coordsWithinLimit(bucket, n, 2_000_000_000 * h);
-        const left = clusterSparseGrid(bucket, n, epsilon, epsilonSq, subCells ? CROWDED : NEVER_CROWDED, find, union);
-        if (left.length > 0) clusterSubcellClique(bucket, left, h, epsilonSq, find, union);
+        const { members, crowded } =
+          clusterSparseGrid(bucket, n, epsilon, epsilonSq, subCells ? CROWDED : NEVER_CROWDED, find, union);
+        if (crowded > 0) clusterSubcellClique(bucket, members, crowded, h, epsilonSq, find, union);
         return;
       }
 

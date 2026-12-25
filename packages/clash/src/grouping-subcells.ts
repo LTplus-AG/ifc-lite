@@ -29,32 +29,32 @@ function grown(source: Int32Array, limit: number): Int32Array {
   return out;
 }
 
-/** Lexicographically-positive offsets in `[-2, +2]^3` (62 triples = 186 ints) so each neighbor pair is checked once. */
-const FWD_OFFSETS = (() => {
-  const out: number[] = [];
-  for (let dx = -2; dx <= 2; dx += 1) {
+/** All 124 offsets in `[-2, +2]^3` but `(0, 0, 0)`, as triples. The second half is the first one negated. */
+const OFFSETS = (() => {
+  const forward: number[] = [];
+  for (let dx = 0; dx <= 2; dx += 1) {
     for (let dy = -2; dy <= 2; dy += 1) {
       for (let dz = -2; dz <= 2; dz += 1) {
-        if (dx > 0 || (dx === 0 && dy > 0) || (dx === 0 && dy === 0 && dz > 0)) {
-          out.push(dx, dy, dz);
-        }
+        if (dx > 0 || dy > 0 || (dy === 0 && dz > 0)) forward.push(dx, dy, dz);
       }
     }
   }
-  return new Int8Array(out);
+  return new Int8Array([...forward, ...forward.map((d) => -d)]);
 })();
 
 /**
  * Exact dense clustering of the points `members` via `h`-sub-cell cliques (`h = epsilon * INV_SQRT3_SAFE`).
- * Every occupied sub-cell is collapsed to a single union-find component on insert, then
- * occupied sub-cells probe only their 62 forward `[-2, +2]^3` neighbors, skipping already-
- * united cells and pruning disjoint cells via exact monotone AABB distance bounds. Two
- * crowded cells that pass the bounds without a pair in reach are still compared point by point.
+ * Every occupied sub-cell is collapsed to a single union-find component on insert. Only the
+ * sub-cells with one of the first `crowded` members then look at their neighbors (pairs without
+ * such a member are the caller's), skipping already-united cells and pruning disjoint cells via
+ * exact monotone AABB distance bounds. Two cells that pass the bounds without a pair in reach
+ * are still compared point by point.
  * Per-cell storage follows the number of occupied cells, not the number of points.
  */
 export function clusterSubcellClique(
   bucket: readonly Clash[],
   members: Int32Array,
+  crowded: number,
   h: number,
   epsilonSq: number,
   find: (x: number) => number,
@@ -72,6 +72,8 @@ export function clusterSubcellClique(
   let cellZ: Int32Array = new Int32Array(cellX.length);
   let head: Int32Array = new Int32Array(cellX.length);
   let cellCount = 0;
+  /** Cells with a crowded member have the lowest numbers, because those members come first. */
+  let crowdedCells = 0;
 
   for (let i = 0; i < n; i += 1) {
     const p = bucket[members[i]].point;
@@ -104,6 +106,7 @@ export function clusterSubcellClique(
       }
       s = (s + 1) & mask;
     }
+    if (i < crowded) crowdedCells = cellCount;
   }
 
   const cMinX = new Float64Array(cellCount), cMaxX = new Float64Array(cellCount);
@@ -126,23 +129,26 @@ export function clusterSubcellClique(
     cMinZ[cid] = minZ; cMaxZ[cid] = maxZ;
   }
 
-  const offLen = FWD_OFFSETS.length;
-  for (let cid = 0; cid < cellCount; cid += 1) {
+  /** Two crowded cells meet once, in the forward half. */
+  const half = OFFSETS.length / 2;
+  const offsets = crowdedCells < cellCount ? OFFSETS.length : half;
+  for (let cid = 0; cid < crowdedCells; cid += 1) {
     const cx = cellX[cid], cy = cellY[cid], cz = cellZ[cid];
     const repA = head[cid];
     const aMinX = cMinX[cid], aMinY = cMinY[cid], aMinZ = cMinZ[cid];
     const aMaxX = cMaxX[cid], aMaxY = cMaxY[cid], aMaxZ = cMaxZ[cid];
 
-    for (let k = 0; k < offLen; k += 3) {
-      const nx = (cx + FWD_OFFSETS[k]) | 0;
-      const ny = (cy + FWD_OFFSETS[k + 1]) | 0;
-      const nz = (cz + FWD_OFFSETS[k + 2]) | 0;
+    for (let k = 0; k < offsets; k += 3) {
+      const nx = (cx + OFFSETS[k]) | 0;
+      const ny = (cy + OFFSETS[k + 1]) | 0;
+      const nz = (cz + OFFSETS[k + 2]) | 0;
       let sB = hashCell(nx, ny, nz) & mask;
       while (true) {
         const cidB = slots[sB];
         if (cidB === -1) break;
         if (cellX[cidB] === nx && cellY[cidB] === ny && cellZ[cidB] === nz) {
           const repB = head[cidB];
+          if (k >= half && cidB < crowdedCells) break;
           if (find(members[repA]) !== find(members[repB])) {
             const bMinX = cMinX[cidB], bMaxX = cMaxX[cidB];
             const bMinY = cMinY[cidB], bMaxY = cMaxY[cidB];

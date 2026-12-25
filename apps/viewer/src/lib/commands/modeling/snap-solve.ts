@@ -137,6 +137,8 @@ export interface CommandSnapInput {
   metresPerPixel: number;
   sources: readonly SnapSource[];
   mods: PointerModifiers;
+  /** The element the pointer ray hit (3D only), whatever the point then snaps to. */
+  pointed?: SnapResult['pointed'];
   /** Overrides the command's profile (the plan adds its own source ids). */
   profile?: SnapProfile;
   /** How the pointer aims; the default is `snap`. */
@@ -183,5 +185,7 @@ export function solveCommandSnap(runtime: CommandRuntimeState, plane: Workplane,
     render: plane.localToRender([solved.local[0], solved.local[1], 0]),
     modifiers: { shift: input.mods.shiftKey, alt: input.mods.altKey },
     metresPerPixel: input.metresPerPixel,
+    cursor: input.cursor,
+    pointed: input.pointed,
   };
 }

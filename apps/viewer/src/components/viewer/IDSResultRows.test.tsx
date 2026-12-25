@@ -170,7 +170,7 @@ describe('keyboard focus in the failing elements', () => {
     assert.ok(firstRow(ui) > 1_000, `the first mounted row is Wall ${firstRow(ui)}`);
   });
 
-  it('lets a row go whose own focused control disappears', () => {
+  it('lets a row go whose own focused control disappears, also far outside the visible part', async () => {
     const Row = ({ n }: { n: number }) => {
       const [hidden, setHidden] = useState(false);
       return <div>{!hidden && <button onClick={() => setHidden(true)}>Hide</button>}<button>Wall {n} </button></div>;
@@ -179,8 +179,9 @@ describe('keyboard focus in the failing elements', () => {
     const ui = render(<AnalysisResultList items={walls} getKey={String} estimateSize={() => 30} renderRow={(n) => <Row n={n} />} />);
     const hide = ui.querySelectorAll('button')[4]!;
     act(() => hide.focus());
-    click(hide);
     scrollBox(ui, 100_000);
+    assert.ok(hide.isConnected, 'the focused control stays mounted');
+    await act(async () => { hide.click(); });
     assert.ok(firstRow(ui) > 1_000, `the first mounted row is Wall ${firstRow(ui)}`);
   });
 

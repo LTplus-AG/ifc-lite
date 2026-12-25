@@ -79,11 +79,16 @@ export function AnalysisResultList<T>({
   });
 
   // A focused row or control that is removed takes the focus with it without a
-  // blur event, for any reason of the row's own: so look after every render.
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- settles after one more render: null stays null
+  // blur event. A row can do that on its own, without a render of this list.
   useEffect(() => {
-    if (focused && !scrollRef.current?.contains(document.activeElement)) setFocused(null);
-  });
+    const list = scrollRef.current;
+    if (!focused || !list) return;
+    const letGo = () => { if (!list.contains(document.activeElement)) setFocused(null); };
+    letGo();
+    const removals = new MutationObserver(letGo);
+    removals.observe(list, { childList: true, subtree: true });
+    return () => removals.disconnect();
+  }, [items, focused]);
 
   return (
     <div ref={scrollRef} className={cn('overflow-auto', className)} {...rest}>

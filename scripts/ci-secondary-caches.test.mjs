@@ -98,6 +98,8 @@ test('server-binaries.yml drops unused stable toolchain and caches Cargo per tar
 
     const cacheStep = steps[cacheIdx];
     assertPinned(cacheStep, `${jobId} rust-cache`);
+    // Literal GitHub Actions expression in YAML, not a JS template literal.
+    // eslint-disable-next-line no-template-curly-in-string
     assert.equal(cacheStep.with?.['prefix-key'], 'ci-server-bin-${{ matrix.target }}');
     assert.equal(cacheStep.with?.['shared-key'], 'main');
     assert.ok(cacheStep.with?.['save-if'], `${jobId}: rust-cache must define save-if`);

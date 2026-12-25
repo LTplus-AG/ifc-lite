@@ -2,12 +2,24 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as Y from 'yjs';
-import { FilePersistence, MemoryPersistence } from '../src/persistence.js';
+import {
+  FilePersistence,
+  MemoryPersistence,
+  mergeUpdateFrames,
+} from '../src/persistence.js';
+
+vi.mock('yjs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('yjs')>();
+  return {
+    ...actual,
+    mergeUpdates: vi.fn(actual.mergeUpdates),
+  };
+});
 
 /** Real per-transaction update frames, mirroring the server's onDocUpdate. */
 function makeFrames(values: number[]): Uint8Array[] {
@@ -108,5 +120,146 @@ describe('FilePersistence', () => {
     // file is still readable and non-empty (independent docs don't merge into
     // one array); the key guarantees are the fallback read + the rename above.
     expect(await p.load('project/model')).not.toBeNull();
+  });
+});
+
+function docStateSnapshot(update: Uint8Array): {
+  bytes: Uint8Array;
+  map: Record<string, unknown>;
+  array: unknown[];
+  text: string;
+} {
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, update);
+  const res = {
+    bytes: Y.encodeStateAsUpdate(doc),
+    map: doc.getMap('entities').toJSON(),
+    array: doc.getArray('order').toArray(),
+    text: doc.getText('notes').toString(),
+  };
+  doc.destroy();
+  return res;
+}
+
+describe('mergeUpdateFrames', () => {
+  it('merges large frame lists in bounded chunks rather than one flat Y.mergeUpdates call', () => {
+    const frames = makeFrames(Array.from({ length: 300 }, (_, i) => i));
+    const spy = vi.mocked(Y.mergeUpdates);
+    spy.mockClear();
+
+    const merged = mergeUpdateFrames(frames);
+
+    expect(replay(merged)).toEqual(Array.from({ length: 300 }, (_, i) => i));
+    // Regression: on main, mergeUpdateFrames passed all 300 frames in a single
+    // quadratic Y.mergeUpdates call. Chunking bounds each call to <= 64 frames.
+    const maxBatch = Math.max(...spy.mock.calls.map((c) => c[0].length));
+    expect(spy.mock.calls.length).toBeGreaterThan(1);
+    expect(maxBatch).toBeLessThanOrEqual(64);
+  });
+
+  it('produces identical document state and bytes across multi-client edits, deletes, duplicates, and out-of-order frames', () => {
+    const docs = [new Y.Doc(), new Y.Doc(), new Y.Doc()];
+    const frames: Uint8Array[] = [];
+    for (const d of docs) {
+      d.on('update', (u: Uint8Array, origin: unknown) => {
+        if (origin === 'local') frames.push(u);
+      });
+    }
+    for (let i = 0; i < 200; i++) {
+      const d = docs[i % 3];
+      d.transact(() => {
+        const m = d.getMap<string>('entities');
+        m.set(`e-${i % 40}`, `c${i % 3}-v${i}`);
+        if (i % 7 === 0 && i > 7) m.delete(`e-${(i - 7) % 40}`);
+        const a = d.getArray<string>('order');
+        a.push([`item-${i}`]);
+        if (i % 11 === 0 && a.length > 2) a.delete(0, 1);
+        const t = d.getText('notes');
+        t.insert(0, `${i % 10}`);
+        if (i % 13 === 0 && t.length > 3) t.delete(1, 1);
+      }, 'local');
+    }
+    for (const d of docs) d.destroy();
+
+    // Add duplicates and shuffle into deterministic out-of-order sequence.
+    const mixed = [...frames, frames[0], frames[50], frames[199]];
+    for (let i = mixed.length - 1; i > 0; i--) {
+      const j = (i * 37 + 13) % (i + 1);
+      [mixed[i], mixed[j]] = [mixed[j], mixed[i]];
+    }
+
+    const flat = Y.mergeUpdates(mixed);
+    const chunked = mergeUpdateFrames(mixed);
+
+    const expected = docStateSnapshot(flat);
+    const actual = docStateSnapshot(chunked);
+    expect(actual.map).toEqual(expected.map);
+    expect(actual.array).toEqual(expected.array);
+    expect(actual.text).toEqual(expected.text);
+    expect(Buffer.compare(Buffer.from(actual.bytes), Buffer.from(expected.bytes))).toBe(0);
+  });
+
+  it('preserves pending structs when a dependency update is missing or arrives later', () => {
+    const d1 = new Y.Doc();
+    const d2 = new Y.Doc();
+    const updates: Uint8Array[] = [];
+    d1.on('update', (u: Uint8Array) => updates.push(u));
+    const arr1 = d1.getArray<number>('log');
+    for (let i = 0; i < 150; i++) d1.transact(() => arr1.push([i]));
+    // d2 applies the first 10 updates, then produces dependent edits on top of them.
+    for (let i = 0; i < 10; i++) Y.applyUpdate(d2, updates[i]);
+    const depUpdates: Uint8Array[] = [];
+    d2.on('update', (u: Uint8Array, origin: unknown) => {
+      if (origin === 'd2') depUpdates.push(u);
+    });
+    const arr2 = d2.getArray<number>('log');
+    for (let i = 0; i < 20; i++) d2.transact(() => arr2.push([1000 + i]), 'd2');
+
+    // Omit update[0] (the root dependency) from the merged frames so later structs
+    // from d1 and d2 remain pending across chunk boundaries.
+    const missing = updates[0];
+    const withoutRoot = [...updates.slice(1), ...depUpdates];
+
+    const flat = Y.mergeUpdates(withoutRoot);
+    const chunked = mergeUpdateFrames(withoutRoot);
+
+    // Apply without root first (pending structs stay queued inside each Y.Doc),
+    // then deliver the missing root dependency and verify identical final state.
+    const docFlat = new Y.Doc();
+    const docChunked = new Y.Doc();
+    Y.applyUpdate(docFlat, flat);
+    Y.applyUpdate(docChunked, chunked);
+    expect(docChunked.getArray<number>('log').toArray()).toEqual(
+      docFlat.getArray<number>('log').toArray(),
+    );
+
+    Y.applyUpdate(docFlat, missing);
+    Y.applyUpdate(docChunked, missing);
+    expect(docChunked.getArray<number>('log').toArray()).toEqual(
+      docFlat.getArray<number>('log').toArray(),
+    );
+    expect(docChunked.getArray<number>('log').length).toBe(170);
+    expect(
+      Buffer.compare(
+        Buffer.from(Y.encodeStateAsUpdate(docChunked)),
+        Buffer.from(Y.encodeStateAsUpdate(docFlat)),
+      ),
+    ).toBe(0);
+
+    d1.destroy();
+    d2.destroy();
+    docFlat.destroy();
+    docChunked.destroy();
+  });
+
+  it('handles edge counts: empty, single, and chunk boundary sizes (64, 65)', () => {
+    expect(mergeUpdateFrames([]).byteLength).toBe(Y.mergeUpdates([]).byteLength);
+    const single = makeFrames([42])[0];
+    expect(mergeUpdateFrames([single])).toBe(single);
+    for (const n of [64, 65]) {
+      const vals = Array.from({ length: n }, (_, i) => i);
+      const frames = makeFrames(vals);
+      expect(replay(mergeUpdateFrames(frames))).toEqual(vals);
+    }
   });
 });

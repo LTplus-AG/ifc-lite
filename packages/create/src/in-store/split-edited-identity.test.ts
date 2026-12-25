@@ -64,7 +64,9 @@ describe.each(Object.keys(splits))('a room split by the %s', how => {
   ])('passes over the GlobalId of a record %s', async (_, change) => {
     const { s, room } = await start();
     change(s);
-    expect(savedRoom(s, splits[how](s, room))[0]).toBe(`'${SECOND}'`);
+    const [globalId] = savedRoom(s, splits[how](s, room));
+    expect(globalId).not.toBe(`'${FIRST}'`);
+    expect(globalId).toBe(`'${SECOND}'`);
   });
 
   it.each(['#42', '$', '*', '.A.'])('keeps %s as text', async text => {

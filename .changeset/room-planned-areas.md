@@ -2,7 +2,7 @@
 "@ifc-lite/create": patch
 ---
 
-Splitting or merging rooms, or giving a room a new boundary, now updates `GrossPlannedArea` and `NetPlannedArea` in `Pset_SpaceCommon` together with the measured areas. This happens only if the planned area was equal to the measured one before; a planned area that someone entered stays, without a message. A new room from a split gets its own areas as planned areas. In a session without a property reader, the planned areas keep their old values.
+Splitting or merging rooms, or giving a room a new boundary, now updates `GrossPlannedArea` and `NetPlannedArea` in `Pset_SpaceCommon` together with the measured areas. This happens only if the planned area was equal to the measured one before; a planned area with another value stays, without a message. A new room from a split gets its own areas as planned areas. In a session without a property reader, the planned areas keep their old values.
 
 An imported room's `NetVolume` follows its net area in the same way, so it is never larger than the gross volume.
 

@@ -171,7 +171,8 @@ ENDSEC;\nEND-ISO`)) };
     const volumes = (id: number) => reopened.view.getQuantitiesForEntity(id).flatMap(set => set.quantities)
       .filter(({ name }) => name.endsWith('Volume')).map(({ name, value }) => [name, Number(value.toFixed(6))]).sort();
     expect(volumes(west)).toEqual([['GrossVolume', 22.5], ['NetVolume', 22.5]]);
-    for (const [, value] of volumes(added)) expect(value).toBe(13.5);
+    // The new room keeps the set it is made with, which has no net volume.
+    expect(volumes(added)).toEqual([['GrossVolume', 13.5]]);
   });
 
   it('without a property reader, the planned areas stay and the set keeps its other properties', async () => {

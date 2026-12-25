@@ -15,6 +15,7 @@ import {
   configureCrsDiagnostics,
   createCrsEngine,
   resolveCrs,
+  type CrsTransformer,
 } from './index.js';
 import {
   computeGridPointFactors,
@@ -206,34 +207,58 @@ function constantShiftGrid(latSeconds: number, lonSeconds: number): ArrayBuffer 
   return view.buffer;
 }
 
-describe('compiled point projection: datum grids', () => {
+describe('compiled point projection: what is loaded between two runs', () => {
+  const point: [number, number] = [500000, 5246000];
+
+  /** Runs `check` with the registered definition of a transformer replaced by `definition`. */
+  async function withRegistered(
+    definition: string,
+    check: (crs: CrsTransformer, expected: () => [number, number], key: string) => Promise<void>,
+  ): Promise<void> {
+    const crs = await resolveCrs({ wkt: UTM32_WKT });
+    assert.ok(crs);
+    const key = projectedDefinitionInMetres(crs.definition);
+    const original = proj4.defs(key);
+    const previous = configureCrsDiagnostics(() => {});
+    try {
+      proj4.defs(key, definition);
+      await check(crs, () => proj4(key, 'WGS84', point), key);
+    } finally {
+      proj4.defs(key, original);
+      configureCrsDiagnostics(previous);
+    }
+  }
+  const loadGrid = (key: string, latSeconds: number) =>
+    Promise.resolve().then(() => Reflect.apply(Reflect.get(proj4, 'nadgrid'), proj4, [key, constantShiftGrid(latSeconds, 0)]));
+
   for (const [kind, prefix] of [['required', ''], ['optional', '@']] as const) {
-    it(`uses a datum grid (${kind}) that is loaded after the first point`, async () => {
-      const crs = await resolveCrs({ wkt: UTM32_WKT });
-      assert.ok(crs);
-      const key = `late-${kind}-grid`;
-      const metreKey = projectedDefinitionInMetres(crs.definition);
-      const originalDef = proj4.defs(metreKey);
-      const previous = configureCrsDiagnostics(() => {});
-      try {
-        proj4.defs(metreKey, `+proj=utm +zone=32 +ellps=bessel +nadgrids=${prefix}${key} +units=m +no_defs`);
-        assert.equal(crs.toWgs84([500000, 5246000]), null);
-        assert.equal(crs.fromWgs84([9, 47]), null);
-        Reflect.apply(Reflect.get(proj4, 'nadgrid'), proj4, [key, constantShiftGrid(30, 0)]);
-        const shifted = crs.toWgs84([500000, 5246000]);
-        assert.ok(shifted);
-        assert.deepEqual(shifted, proj4(metreKey, 'WGS84', [500000, 5246000]));
-        assert.deepEqual(crs.fromWgs84([9, 47]), proj4('WGS84', metreKey, [9, 47]));
-        proj4.defs(metreKey, '+proj=utm +zone=32 +ellps=bessel +units=m +no_defs');
-        const plain = crs.toWgs84([500000, 5246000]);
-        assert.ok(plain);
-        assert.ok(Math.abs(shifted[1] - plain[1] - 30 / 3600) < 1e-6, 'the 30 second shift is applied');
-      } finally {
-        proj4.defs(metreKey, originalDef);
-        configureCrsDiagnostics(previous);
-      }
+    it(`uses a datum grid (${kind}) that is loaded late, and its replacement`, async () => {
+      const grid = `late-${kind}-grid`;
+      await withRegistered(`+proj=utm +zone=32 +ellps=bessel +nadgrids=${prefix}${grid} +units=m +no_defs`, async (crs, expected) => {
+        assert.equal(crs.toWgs84(point), null);
+        await loadGrid(grid, 30);
+        const first = crs.toWgs84(point);
+        assert.deepEqual(first, expected());
+        await loadGrid(grid, 60);
+        const second = crs.toWgs84(point);
+        assert.deepEqual(second, expected());
+        assert.ok(first && second && Math.abs(second[1] - first[1] - 30 / 3600) < 1e-6, 'the replacement shifts by 30 seconds more');
+      });
     });
   }
+
+  it('uses a registered definition that is changed in place', async () => {
+    await withRegistered('+proj=utm +zone=32 +datum=WGS84 +units=m +no_defs', async (crs, expected, key) => {
+      const before = crs.toWgs84(point);
+      const registered = proj4.defs(key);
+      assert.ok(before && registered);
+      await Promise.resolve();
+      registered.zone = 33;
+      const after = crs.toWgs84(point);
+      assert.deepEqual(after, expected());
+      assert.ok(after && Math.abs(after[0] - before[0] - 6) < 1e-6);
+    });
+  });
 });
 
 describe('compiled point projection: bit-exact equivalence against fresh proj4', () => {

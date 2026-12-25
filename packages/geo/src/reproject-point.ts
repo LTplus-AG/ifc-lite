@@ -33,10 +33,12 @@ export interface PointReprojector {
 
 /**
  * Reprojects points of one definition with one compiled proj4 converter,
- * because compiling costs far more than transforming a point. The converter is
- * compiled again when a registered definition it was built from changes, and
- * not kept while a datum grid it names is not loaded, so a later
- * `proj4.defs` or `proj4.nadgrid` call takes effect.
+ * because compiling costs far more than transforming a point.
+ *
+ * proj4 does not tell when a definition or a datum grid is registered again,
+ * so the converter is kept only until the running synchronous code ends: a
+ * loop over points compiles once, and whatever is loaded between two loops
+ * takes effect.
  */
 export function createPointReprojector(definition: string): PointReprojector {
   let kept: { converter: Converter; definitions: readonly unknown[] } | null = null;
@@ -45,10 +47,10 @@ export function createPointReprojector(definition: string): PointReprojector {
     const metreDefinition = projectedDefinitionInMetres(definition);
     const definitions = [metreDefinition, 'WGS84', 'EPSG:3857'].map((name) => proj4.defs(name));
     if (kept && definitions.every((entry, i) => entry === kept?.definitions[i])) return kept.converter;
+    if (!kept) queueMicrotask(() => { kept = null; });
     kept = null;
-    const source = new proj4.Proj(metreDefinition);
-    const compiled = proj4(source, 'WGS84');
-    if (!namesUnloadedGrid(source)) kept = { converter: compiled, definitions };
+    const compiled = proj4(metreDefinition, 'WGS84');
+    kept = { converter: compiled, definitions };
     return compiled;
   }
 
@@ -76,13 +78,6 @@ export function createPointReprojector(definition: string): PointReprojector {
       }
     },
   };
-}
-
-/** Whether a compiled projection names a datum grid that proj4 has not loaded (`grid: null`). */
-function namesUnloadedGrid(projection: object): boolean {
-  const datum: unknown = Reflect.get(projection, 'datum');
-  const grids: unknown = datum && typeof datum === 'object' ? Reflect.get(datum, 'grids') : undefined;
-  return Array.isArray(grids) && grids.some((entry) => entry && !entry.isNull && !entry.grid);
 }
 
 /** Inputs are degrees for geographic CRSs, metres for projected CRSs. */

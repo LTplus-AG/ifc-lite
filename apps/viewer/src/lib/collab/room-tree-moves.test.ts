@@ -641,6 +641,65 @@ describe('elements of the file that move to another storey in a shared room (#14
     assert.ok(Object.values(assemChildren).includes(roomPath(WALLS.A)), 'unplaced A moves under the assembly once containment was edited away');
   });
 
+  for (const kind of ['IfcRelAggregates', 'IfcRelNests'] as const) {
+    it(`reparent, drop, delete, undo and redo a hydrated ${kind} from a storey to a wall`, async () => {
+      const unplacedA = STEP.replace('(#50,#51,#52)', '(#51,#52)');
+      const relPath = roomPath(`ifc-lite-ref-${kind.toLowerCase()}`);
+      const room = await joinRoom(unplacedA, {
+        beforeJoin: (doc) => {
+          collab.setChild(doc, roomPath(STOREYS['Level 0']), roomPath(WALLS.A), roomPath(WALLS.A));
+          collab.createEntity(doc, relPath, {
+            ifcClass: kind,
+            attributes: {
+              'bsi::ifc::class': { code: kind },
+              'bsi::ifc::prop::RelatingObject': { 'ifc-lite::entityPath': roomPath(STOREYS['Level 0']) },
+              'bsi::ifc::prop::RelatedObjects': [{ 'ifc-lite::entityPath': roomPath(WALLS.A) }],
+            },
+          });
+        },
+      });
+      const present = room.person(), script = createStoreAdapter(useViewerStore);
+      const everyone = async (expected: string, when: string) => {
+        assert.equal(storeys(await present.now()), expected, `${when}: already in the room`);
+        assert.equal(storeys(await room.late()), expected, `${when}: late joiner`);
+        assert.equal(olderViewer(room.doc), expected, `${when}: older viewer`);
+      };
+      const modelStore = state().models.get(room.modelId)!.ifcDataStore!;
+      const relId = entityForPath(modelStore, relPath)!;
+      const level0Id = entityForPath(modelStore, roomPath(STOREYS['Level 0']))!;
+      const level1Id = entityForPath(modelStore, roomPath(STOREYS['Level 1']))!;
+      await everyone('000', `${kind}: initial`);
+
+      // Reparent RelatingObject (slot 4) from Level 0 to Level 1, then back, with undo/redo.
+      script.setPositionalAttribute({ modelId: room.modelId, expressId: relId }, 4, `#${level1Id}`);
+      await everyone('100', `${kind}: reparented to Level 1`);
+      recordModellingCommit(useViewerStore, room.modelId, (editor) => editor.setPositionalAttribute(relId, 4, `#${level0Id}`));
+      await everyone('000', `${kind}: reparented back to Level 0`);
+      assert.equal(state().undo(room.modelId), true);
+      await everyone('100', `${kind}: undo reparent`);
+      assert.equal(state().redo(room.modelId), true);
+      await everyone('000', `${kind}: redo reparent`);
+
+      // Drop A from RelatedObjects (slot 5), with undo/redo.
+      recordModellingCommit(useViewerStore, room.modelId, (editor) => editor.setPositionalAttribute(relId, 5, []));
+      await everyone('-00', `${kind}: dropped A`);
+      assert.equal(state().undo(room.modelId), true);
+      await everyone('000', `${kind}: undo drop`);
+      assert.equal(state().redo(room.modelId), true);
+      await everyone('-00', `${kind}: redo drop`);
+      assert.equal(state().undo(room.modelId), true);
+      await everyone('000', `${kind}: restored before delete`);
+
+      // Delete the hydrated base relation, with undo/redo.
+      assert.equal(script.removeEntity({ modelId: room.modelId, expressId: relId }), true);
+      await everyone('-00', `${kind}: deleted`);
+      assert.equal(state().undo(room.modelId), true);
+      await everyone('000', `${kind}: undo delete`);
+      assert.equal(state().redo(room.modelId), true);
+      await everyone('-00', `${kind}: redo delete`);
+    });
+  }
+
   it('place an element on a new user move even when a peer already removed its old edge', async () => {
     const { room, everyone } = await sharedRoom();
     const lowerPath = roomPath(STOREYS['Level 0']), wallC = roomPath(WALLS.C);

@@ -133,8 +133,7 @@ export function treeMoves(store: IfcDataStore, view: MutablePropertyView, before
         if (store.sourceKind === 'tabular') {
           const base = relationFrom(store, BASE_EDITS, entity.expressId, entity);
           if (base) {
-            const kind = base.type === CONTAINMENT ? 'c' : 'p';
-            for (const item of base.children) ownedBySource.add(`${kind}:${base.parent}:${item}`);
+            for (const item of base.children) ownedBySource.add(`${base.parent}:${item}`);
           }
         }
         if (before.relations.has(entity.expressId)) continue;
@@ -150,7 +149,7 @@ export function treeMoves(store: IfcDataStore, view: MutablePropertyView, before
     const found = others.get(child) ?? {};
     // In a reconstructed IFCX room model, a file element's storey or assembly place rides `children` edges into
     // `store.relationships` even when no IfcRel* entity was ever materialized in the room. Fall back to those
-    // implicit edges unless an explicit source relationship already owned that edge (and was edited or deleted).
+    // implicit edges unless an explicit source relationship already owned that parent/child edge (regardless of kind).
     if (store.sourceKind !== 'tabular' || !store.relationships) return found;
     let { contained, part } = found;
     if (contained === undefined || part === undefined) {
@@ -160,10 +159,10 @@ export function treeMoves(store: IfcDataStore, view: MutablePropertyView, before
         ...store.relationships.getRelated(child, RelationshipType.Aggregates, 'inverse'),
       ];
       for (const parent of parents) {
-        if (view.isDeleted(parent)) continue;
+        if (view.isDeleted(parent) || ownedBySource!.has(`${parent}:${child}`)) continue;
         if (isSpatial(parent) && !childSpatial) {
-          if (contained === undefined && !ownedBySource!.has(`c:${parent}:${child}`)) contained = parent;
-        } else if (part === undefined && !ownedBySource!.has(`p:${parent}:${child}`)) {
+          if (contained === undefined) contained = parent;
+        } else if (part === undefined) {
           part = parent;
         }
       }

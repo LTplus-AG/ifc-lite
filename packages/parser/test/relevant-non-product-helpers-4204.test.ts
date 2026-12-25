@@ -11,7 +11,7 @@ import { getInheritanceChain } from '../src/ifc-schema.js';
 // 22 non-product helper entity names (`RELEVANT_NON_PRODUCT_HELPERS`) even
 // though they are not IfcRoot descendants — on-demand extraction and
 // StepExporter need them addressable in `byId` (findPreferredGeometric
-// RepresentationContextId(), findLengthUnitReference(), material/
+// RepresentationContextId(), unitChoices(), material/
 // classification/document resolution). Nothing in the existing suite drives
 // `prepareColumnarEntities`/`parseLite` over one of these types and checks
 // it survives: removing `RELEVANT_NON_PRODUCT_HELPERS.has(upper)` from the

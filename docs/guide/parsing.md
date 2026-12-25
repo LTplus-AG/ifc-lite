@@ -1264,7 +1264,11 @@ quantity classes or unreadable values also produce unavailable coverage. Explici
 quantity units use the same canonical resolver with current native records,
 including newly allocated unit entities. Unreadable/deleted/unsupported units,
 cycles, or more than 512 unit dependency reads refuse current coverage instead
-of falling back to an obsolete scale or default SI. Source-only reads retain
+of falling back to an obsolete scale or default SI. That concerns the units of
+the records. A unit that an edit of the type's own quantity names is read as STEP
+export writes it: the file's unit of that kind and size, or a standard unit. If
+the export cannot write it, only that quantity has `explicitUnitUnresolved`: its
+value is shown, but must not be used in a calculation. Source-only reads retain
 their existing unit conventions.
 
 ```typescript
@@ -1365,17 +1369,15 @@ The Type quantity journal projection preserves native quantity-set order when
 replacing an existing GUID-owned set, so the live volume basis and saved model
 use the same first matching quantity. New definitions follow existing sets.
 
-`findSourceProjectLengthUnit` and `normalizeMapUnitName` expose the STEP
-writer's existing replacement-unit eligibility to canonical reader consumers.
-The resolver uses the first effective source `IfcProject`, its source
+`findSourceProjectLengthUnit` finds a length unit of the project by its name in
+the file as it was read, without the session's edits. To find the unit an edit
+names, use `unitChoices`, which reads the project and its units as the session
+has them. `normalizeMapUnitName` spells a name the way both compare it.
+The source resolver uses the first effective source `IfcProject`, its source
 `UnitsInContext`, and source assigned length units. Deleted units, unassigned
 units, overlay-created units, and unsupported labels cannot supply a source
 replacement reference. Labels compare whole canonical unit names rather than
 substrings; the physical scale is retained.
-
-This lower layer shares the existing STEP writer resolver without changing
-its accepted replacement units. Type quantity journal projection consumes it
-in the subsequent fix for #7355.
 
 Pass current effective `IfcProject` ids as `projectIds`, excluding deleted or
 retyped projects with the canonical `iterateEffectiveEntities` inventory. The

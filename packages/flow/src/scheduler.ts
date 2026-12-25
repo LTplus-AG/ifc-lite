@@ -239,7 +239,7 @@ export async function runFlow<H>(doc: FlowDocument, opts: RunOptions<H>): Promis
       // from an empty set. Planning against it would overwrite `nodeType`
       // and leave the old type's elements to nobody.
       if (previous.nodeType !== undefined && previous.nodeType !== node.type) {
-        const gone = await removeSet(previous, registry, opts.host, opts.signal, log, nodeId);
+        const gone = await removeSet(previous, registry, opts.host, opts.signal, log, nodeId, opts.onError);
         if (gone.removed > 0) {
           writesThisRun += 1;
           if (opts.cache) opts.cache.writeGeneration += 1;
@@ -382,7 +382,7 @@ export async function runFlow<H>(doc: FlowDocument, opts: RunOptions<H>): Promis
     });
   }
 
-  const orphans = opts.signal?.aborted ? { removed: 0, errors: 0 } : await removeOrphanedSets(doc, opts.host, opts.tracking, registry, log, opts.signal);
+  const orphans = opts.signal?.aborted ? { removed: 0, errors: 0 } : await removeOrphanedSets(doc, opts.host, opts.tracking, registry, log, opts.signal, opts.onError);
   if (orphans.errors > 0) failed.add(ORPHAN_NODE_ID);
   if (orphans.removed > 0) {
     writesThisRun += 1;

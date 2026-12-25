@@ -98,7 +98,8 @@ export function ChatPanel({ onClose }: ChatPanelProps) {
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (el && !userScrolledUp) el.scrollTop = el.scrollHeight;
+    // Before the first message, the example questions show from the top.
+    if (el && !userScrolledUp && (messages.length > 0 || streamingContent)) el.scrollTop = el.scrollHeight;
   }, [messages.length, streamingContent, userScrolledUp]);
 
   useEffect(() => {

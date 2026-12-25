@@ -129,6 +129,34 @@ test('the top bit of two words changed together is noticed', () => {
   }
 });
 
+function savedImage(image: Uint8Array): Uint8Array | undefined {
+  const saved = encodeBcfProject(projectWithImage(image));
+  return decodeBcfProject(saved.ok ? saved.data : '')?.topics.get('t')?.viewpoints[0]?.snapshotData;
+}
+
+test('an image that shrinks to nothing or loses its buffer is saved empty, not from the last save', () => {
+  // The compiler's library predates resizable buffers.
+  const shrinking: ArrayBuffer & { resize(length: number): void } = Reflect.construct(ArrayBuffer, [4, { maxByteLength: 16 }]);
+  const view = new Uint8Array(shrinking);
+  view.set([4, 0, 0, 0]);
+  assert.deepEqual(savedImage(view), Uint8Array.of(4, 0, 0, 0));
+  shrinking.resize(0);
+  assert.deepEqual(savedImage(view), new Uint8Array(0));
+
+  for (const image of [makeBytes(16), makeBytes(17).subarray(1)]) {
+    assert.equal(savedImage(image)?.length, 16);
+    structuredClone(image.buffer, { transfer: [image.buffer as ArrayBuffer] });
+    assert.deepEqual(savedImage(image), new Uint8Array(0));
+  }
+});
+
+test('images around and beyond the encoding chunk are saved byte for byte', () => {
+  for (const size of [0, 1, 2, 3, 12_287, 12_288, 12_289, 24_577, 100_000]) {
+    const image = makeBytes(size, size + 1);
+    assert.deepEqual(savedImage(image), image);
+  }
+});
+
 test('a project that cannot be read back is refused and the last good save stays', async () => {
   const { getState } = createStore(createBcfSlice);
   await getState().initializeBcfAutosave();

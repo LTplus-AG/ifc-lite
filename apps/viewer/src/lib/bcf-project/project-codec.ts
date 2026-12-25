@@ -113,34 +113,39 @@ export function decodeBcfProject(data: unknown): BCFProject | null {
   }
 }
 
-/** A checksum over every byte. Each step can be undone, so one changed word always changes the result. */
-function checksum(bytes: Uint8Array): number {
-  const aligned = bytes.byteOffset % 4 === 0;
-  const words = aligned ? new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length >>> 2) : [];
-  let hash = bytes.length;
+interface ImageMark { length: number; a: number; b: number }
+
+/** The length and two independent 32-bit checksums over every byte. */
+function markOf(bytes: Uint8Array): ImageMark {
+  // Whole words only on an aligned view with content: a detached buffer reads as empty and allows no view at all.
+  const words = bytes.length >= 4 && bytes.byteOffset % 4 === 0
+    ? new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length >>> 2) : [];
+  let a = 0x811c9dc5;
+  let b = 0x2f0b4c47;
   const mix = (value: number) => {
-    hash ^= value;
-    hash = Math.imul((hash << 13) | (hash >>> 19), 0x9e3779b1);
+    a ^= value;
+    a = (Math.imul((a << 13) | (a >>> 19), 0x9e3779b1) + 0x7f4a7c15) | 0;
+    b = (Math.imul(b ^ (b >>> 15), 0x85ebca6b) + value) | 0;
   };
   for (let i = 0; i < words.length; i++) mix(words[i]);
   for (let i = words.length * 4; i < bytes.length; i++) mix(bytes[i]);
-  return hash;
+  return { length: bytes.length, a, b };
 }
 
 /**
  * The base64 of images already saved: every autosave writes the whole project,
- * and an edit rarely touches an image. The checksum is taken on each save,
- * because nothing stops a caller from changing an image's bytes in place. An
- * entry lives as long as its image.
+ * and an edit rarely touches an image. The mark is taken on each save, because
+ * nothing stops a caller from changing an image's bytes in place. An entry
+ * lives as long as its image.
  */
-const encodedImages = new WeakMap<Uint8Array, { checksum: number; base64: string }>();
+const encodedImages = new WeakMap<Uint8Array, { mark: ImageMark; base64: string }>();
 
 function encodeImage(bytes: Uint8Array): string {
-  const current = checksum(bytes);
+  const mark = markOf(bytes);
   const known = encodedImages.get(bytes);
-  if (known?.checksum === current) return known.base64;
+  if (known && known.mark.length === mark.length && known.mark.a === mark.a && known.mark.b === mark.b) return known.base64;
   const base64 = encodeBytes(bytes);
-  encodedImages.set(bytes, { checksum: current, base64 });
+  encodedImages.set(bytes, { mark, base64 });
   return base64;
 }
 

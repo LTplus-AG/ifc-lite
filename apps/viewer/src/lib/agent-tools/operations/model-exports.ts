@@ -5,7 +5,7 @@ import { useViewerStore } from '@/store';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { resolve as t } from '@/i18n/registry';
 import { isFeatureEnabled } from '@/lib/features';
-import { buildChangedArtifacts, collectChangedModels, exportableChangeCount } from '@/lib/export/model-changes';
+import { buildChangedArtifacts, collectExportableModels, exportableChangeCount } from '@/lib/export/changed-artifacts';
 import { defaultBuildArtifactsDeps } from '@/lib/export/changed-model-export';
 import { zipArtifacts } from '@/lib/export/artifact-bundle';
 import { viewerOperation, emptySchema } from './contract';
@@ -39,7 +39,7 @@ export const modelExportOperations = [
         || [now.scheduleData, now.scheduleIsEdited, now.scheduleSourceModelId].some((value, index) => value !== schedule[index])) throw stale('Model/federation changed during export; discard and retry.');
       if (!isFeatureEnabled('export.files')) throw disabled('Export was switched off.');
     };
-    const changed = collectChangedModels(state).models;
+    const changed = collectExportableModels(state).models;
     if (!changed.some(model => exportableChangeCount(model) > 0)) {
       throw unavailable(`No models have pending exportable changes.${[...new Set(changed.flatMap(model => model.georefLeftOut ?? []))].map(note => ` ${t(note)}`).join('')}`);
     }

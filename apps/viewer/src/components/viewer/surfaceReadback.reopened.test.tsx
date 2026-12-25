@@ -26,7 +26,7 @@ import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { storedMeasureFeeder } from '@/lib/geometry-backing/stored-measure-readback';
 import type { SnapResult } from '@/lib/snap/types';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type SectionPlane } from '@/store';
 import { getDefaultEdgeLockState } from '@/store/slices/measurementSlice';
 import { disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, wall } from '@/test/reopened-model-fixture';
 import { fixtureModel } from '@/test/store-fixture';
@@ -198,19 +198,20 @@ function verticalSectionWorkplane(): Workplane {
   };
 }
 
-function makeSpaceSketchCommand(onMove: (snap: SnapResult) => void, onDown: (snap: SnapResult) => void): ModelingCommand<number> {
+function makeSpaceSketchCommand(onMove: (snap: SnapResult) => void, onDown: (snap: SnapResult) => void): ModelingCommand<unknown> {
   return {
     id: 'space.envelope',
-    labelKey: 'spaceEnvelope.label',
+    labelKey: 'modelingCommand.closeAria',
+    hud: {},
     workplane: () => verticalSectionWorkplane(),
     snap: { radiusPx: 12, tiers: [['endpoint', 'vertex'], ['midpoint', 'intersection'], ['edge'], ['face']], sources: ['mesh'], hysteresisPx: 3 },
     init: () => 0,
-    pointerMove(g, s) { onMove(s); return g + 1; },
-    pointerDown(g, s) { onDown(s); return g + 1; },
+    pointerMove(g: unknown, s: SnapResult) { onMove(s); return Number(g) + 1; },
+    pointerDown(g: unknown, s: SnapResult) { onDown(s); return Number(g) + 1; },
     validate: () => ({ ok: true }),
     commit: () => ({ modelId: MODEL, created: [], deleted: [], remesh: [] }),
     cancel: () => 'exit',
-  } as unknown as ModelingCommand<number>;
+  };
 }
 
 describe('#14770 non-Measure CPU raycast on reopened flat shapes', () => {
@@ -279,17 +280,19 @@ describe('#14770 non-Measure CPU raycast on reopened flat shapes', () => {
     };
 
     const fresh = await captureFresh();
-    assert.ok(fresh.hoverPreview?.faceKey.startsWith('1:'), 'fresh section hover hits Wall 1');
+    assert.ok(fresh.hoverPreview, 'fresh section hover hits Wall 1');
+    assert.ok(fresh.hoverPreview.faceKey.startsWith('1:'), 'fresh section hover hits Wall 1');
     assert.ok(fresh.sectionPlane, 'fresh section face-pick places plane on Wall 1');
-    assert.equal(fresh.draft?.entityExpressId, 1, 'fresh annotate pin anchors to Wall 1');
-    assert.equal(fresh.draft?.modelId, MODEL);
+    assert.ok(fresh.draft, 'fresh annotate pin creates draft');
+    assert.equal(fresh.draft.entityExpressId, 1, 'fresh annotate pin anchors to Wall 1');
+    assert.equal(fresh.draft.modelId, MODEL);
     assert.ok(fresh.walkStart, 'fresh walk-from-point resolves on Wall 1');
 
     // Reopen from OPFS — must do ZERO eager OPFS flat-mesh reads.
     await reopen();
     const readSpy = spyOpfsMeshReads();
     assert.equal(readSpy.count(), 0, 'reopen performs zero eager OPFS flat-mesh reads');
-    assert.equal(useViewerStore.getState().models.get(MODEL)?.geometryResult.meshes.length, 0);
+    assert.equal(useViewerStore.getState().models.get(MODEL)?.geometryResult?.meshes.length, 0);
 
     const { renderer, camera, canvas } = wireRaycastRenderer([0.5, 0.5, 5], [0.5, 0.5, 0.5]);
     const screen = projectToCssScreen(camera, canvas, { x: 0.5, y: 0.5, z: 1 });
@@ -344,7 +347,7 @@ describe('#14770 non-Measure CPU raycast on reopened flat shapes', () => {
     assert.equal(useViewerStore.getState().activeTool, 'walk');
 
     // Leaving tools retains zero flat meshes in store
-    assert.equal(useViewerStore.getState().models.get(MODEL)?.geometryResult.meshes.length, 0, 'flat meshes stay out of store');
+    assert.equal(useViewerStore.getState().models.get(MODEL)?.geometryResult?.meshes.length, 0, 'flat meshes stay out of store');
     assert.ok(readSpy.count() >= 1, 'stored flat meshes were read on demand');
   });
 
@@ -366,10 +369,10 @@ describe('#14770 non-Measure CPU raycast on reopened flat shapes', () => {
       const cmd = makeSpaceSketchCommand((s) => moves.push(s), (s) => downs.push(s));
       const cmdCtx: CommandContext = {
         modelId: MODEL,
+        storeyId: null,
         workplane: verticalSectionWorkplane(),
         get: useViewerStore.getState,
-        set: useViewerStore.setState,
-      } as unknown as CommandContext;
+      };
       beginCommandRuntime(cmd, cmdCtx, useViewerStore, { onPhase() {}, onExit() {} });
       const { ctx } = makeToolContext(renderer, camera, canvas, 'command');
       routeCommandPointer(ctx, 'down', target.x, target.y, { shiftKey: false, altKey: false, detail: 1 });
@@ -380,12 +383,16 @@ describe('#14770 non-Measure CPU raycast on reopened flat shapes', () => {
     };
 
     const freshSnap = await runCommandSnap(false);
-    assert.equal(freshSnap?.winner?.entity?.expressId, 1, 'fresh modeling snap hits Wall 1');
+    assert.ok(freshSnap, 'fresh modeling snap exists');
+    assert.ok(freshSnap.render, 'fresh modeling snap has render point');
+    assert.equal(freshSnap.winner?.entity?.expressId, 1, 'fresh modeling snap hits Wall 1');
 
     const reopenedSnap = await runCommandSnap(true);
-    assert.equal(reopenedSnap?.winner?.entity?.expressId, 1, 'reopened modeling snap hits Wall 1');
-    assert.ok(Math.abs((reopenedSnap?.render[0] ?? 99) - freshSnap!.render[0]) < 1e-4);
-    assert.ok(Math.abs((reopenedSnap?.render[1] ?? 99) - freshSnap!.render[1]) < 1e-4);
+    assert.ok(reopenedSnap, 'reopened modeling snap exists');
+    assert.ok(reopenedSnap.render, 'reopened modeling snap has render point');
+    assert.equal(reopenedSnap.winner?.entity?.expressId, 1, 'reopened modeling snap hits Wall 1');
+    assert.ok(Math.abs(reopenedSnap.render[0] - freshSnap.render[0]) < 1e-4);
+    assert.ok(Math.abs(reopenedSnap.render[1] - freshSnap.render[1]) < 1e-4);
   });
 
   it('#14770 mounted useRepositionPicking picks reopened flat wall with fresh-load parity', async () => {
@@ -559,7 +566,7 @@ describe('#14770 non-Measure CPU raycast on reopened flat shapes', () => {
         const selectedEntityIdRef = useRef<number | null>(null);
         const selectedModelIndexRef = useRef<number | undefined>(undefined);
         const clearColorRef = useRef<[number, number, number, number]>([0, 0, 0, 1]);
-        const sectionPlaneRef = useRef({ axis: 'down' as const, position: 50, enabled: false, flipped: false });
+        const sectionPlaneRef = useRef<SectionPlane>(useViewerStore.getState().sectionPlane);
         const sectionRangeRef = useRef<{ min: number; max: number } | null>(null);
         const geometryRef = useRef<MeshData[] | null>(null);
         const isInteractingRef = useRef(false);
@@ -607,7 +614,7 @@ describe('#14770 non-Measure CPU raycast on reopened flat shapes', () => {
 
   it('#14770 mounted useRepositionPicking target click succeeds while a hover OPFS read is in flight', async () => {
     await firstOpening([]);
-    await reopen();
+    const scene = await reopen();
     const annexId = 'annex';
     const models = new Map(useViewerStore.getState().models);
     models.set(annexId, {
@@ -617,8 +624,7 @@ describe('#14770 non-Measure CPU raycast on reopened flat shapes', () => {
     } as typeof models extends Map<string, infer V> ? V : never);
     useViewerStore.setState({ models });
 
-    const { renderer, camera, canvas } = wireRaycastRenderer([20.5, 0.5, 5], [20.5, 0.5, 0.5]);
-    const scene = renderer.getScene();
+    const { camera, canvas } = wireRaycastRenderer([20.5, 0.5, 5], [20.5, 0.5, 0.5]);
     const hoverScreen = projectToCssScreen(camera, canvas, { x: 20.2, y: 0.5, z: 1 });
     const clickScreen = projectToCssScreen(camera, canvas, { x: 20.8, y: 0.5, z: 1 });
     assert.ok(hoverScreen && clickScreen);
@@ -689,7 +695,7 @@ describe('#14770 non-Measure CPU raycast on reopened flat shapes', () => {
 
   it('#14770 reuses decoded cpu.bin across Reposition placement moves and modeling ghost swaps, and drops it on tool exit', async () => {
     await firstOpening([]);
-    await reopen();
+    const scene = await reopen();
     const annexId = 'annex';
     const models = new Map(useViewerStore.getState().models);
     models.set(annexId, {
@@ -701,7 +707,6 @@ describe('#14770 non-Measure CPU raycast on reopened flat shapes', () => {
 
     const readSpy = spyOpfsMeshReads();
     const { renderer, camera, canvas } = wireRaycastRenderer([20.5, 0.5, 5], [20.5, 0.5, 0.5]);
-    const scene = renderer.getScene();
     const unsubPlacement = useViewerStore.subscribe((state, prev) => {
       if (state.modelPlacement === prev.modelPlacement) return;
       scene.setModelTranslation(1, toRenderTranslation(displayedTranslation(state.modelPlacement, annexId)));
@@ -754,10 +759,10 @@ describe('#14770 non-Measure CPU raycast on reopened flat shapes', () => {
     const cmd = makeSpaceSketchCommand((s) => moves.push(s), (s) => downs.push(s));
     const cmdCtx: CommandContext = {
       modelId: MODEL,
+      storeyId: null,
       workplane: verticalSectionWorkplane(),
       get: useViewerStore.getState,
-      set: useViewerStore.setState,
-    } as unknown as CommandContext;
+    };
     beginCommandRuntime(cmd, cmdCtx, useViewerStore, { onPhase() {}, onExit() {} });
     const { ctx } = makeToolContext(cam2.renderer, cam2.camera, cam2.canvas, 'command');
     routeCommandPointer(ctx, 'move', wall1.x, wall1.y, { shiftKey: false, altKey: false, detail: 0 });
@@ -766,9 +771,8 @@ describe('#14770 non-Measure CPU raycast on reopened flat shapes', () => {
 
     // Ghost swap bumps pickGeometryRevision and fires scene.onGeometryChange.
     const revBeforeGhost = cam2.renderer.getPickGeometryRevision();
-    const cmdScene = cam2.renderer.getScene();
-    cmdScene.addMeshData(wall(9999, 50, [0, 1, 1, 0.5]));
-    cmdScene.removeMeshesForEntities([9999]);
+    scene.addMeshData(wall(9999, 50, [0, 1, 1, 0.5]));
+    scene.removeMeshesForEntities([9999]);
     assert.ok(cam2.renderer.getPickGeometryRevision() > revBeforeGhost, 'ghost swap bumped pickGeometryRevision');
 
     routeCommandPointer(ctx, 'down', wall1.x, wall1.y, { shiftKey: false, altKey: false, detail: 1 });

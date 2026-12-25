@@ -16,7 +16,7 @@ use crate::generated::step_log_tables::{DEFINED_TYPE_BASES, SELECT_LEAVES, SELEC
 use crate::step_text::quoted;
 
 use super::attrs::{is_real_slot, is_step_number, reference_token};
-use super::counts::{integer_digits, whole_slot, WriteAs};
+use super::counts::{integer_digits, whole_slot, WriteAs, COUNT_SLOTS};
 use super::jsval::{integral_token, js_number_to_string, js_to_number, json_number, json_to_js_string, to_step_real};
 use super::rounded::{note, Notes};
 
@@ -138,29 +138,40 @@ fn whole_token(value: &Value, notes: &mut Notes) -> Result<String, Unwritable> {
 }
 
 /// How a slot writes its numbers (`SlotForm`): as each one is, as REAL
-/// literals only, or as whole numbers only.
+/// literals only, as whole numbers only, or as count numbers (IFC2X3/IFC4).
 #[derive(Clone, Copy, PartialEq)]
 enum Form {
     AsGiven,
     Real,
     Whole,
+    Number,
 }
 
-fn slot_form(real: bool, whole: bool) -> Form {
-    if whole { Form::Whole } else if real { Form::Real } else { Form::AsGiven }
+impl Form {
+    fn is_numeric(self) -> bool {
+        self != Form::AsGiven
+    }
 }
 
-/// `serializeSlotValue(value, form)`.
-fn step_value(value: &Value, form: Form, to: WriteAs, notes: &mut Notes) -> Result<String, Unwritable> {
-    step_value_at(value, form, to, notes, false, true)
+fn slot_form(real: bool, whole: bool, number: bool) -> Form {
+    if whole { Form::Whole } else if real { Form::Real } else if number { Form::Number } else { Form::AsGiven }
 }
 
-fn step_value_at(value: &Value, form: Form, to: WriteAs, notes: &mut Notes, in_list: bool, top: bool) -> Result<String, Unwritable> {
+/// `serializeSlotValue(value, form)`. `Ok(None)` is a non-number refused by a numeric slot (#15069).
+fn step_value(value: &Value, form: Form, to: WriteAs, notes: &mut Notes, rejected: &mut Option<Value>) -> Result<Option<String>, Unwritable> {
+    step_value_at(value, form, to, notes, rejected, false, true)
+}
+
+fn step_value_at(value: &Value, form: Form, to: WriteAs, notes: &mut Notes, rejected: &mut Option<Value>, in_list: bool, top: bool) -> Result<Option<String>, Unwritable> {
     if value.is_null() {
-        return Ok("$".to_string());
+        return Ok(Some("$".to_string()));
     }
     if let Some(b) = value.as_bool() {
-        return Ok(if b { ".T." } else { ".F." }.to_string());
+        if form.is_numeric() {
+            *rejected = Some(value.clone());
+            return Ok(None);
+        }
+        return Ok(Some(if b { ".T." } else { ".F." }.to_string()));
     }
     if let Some(n) = as_number(value, top) {
         if !n.is_finite() {
@@ -171,50 +182,80 @@ fn step_value_at(value: &Value, form: Form, to: WriteAs, notes: &mut Notes, in_l
                 )));
             }
             notes.push((js_number_to_string(n), None));
-            return Ok("$".to_string());
+            return Ok(Some("$".to_string()));
         }
         match form {
-            Form::Real => return to_step_real(n),
-            Form::Whole => return whole_token(value, notes),
-            Form::AsGiven => {}
+            Form::Real => return to_step_real(n).map(Some),
+            Form::Whole => return whole_token(value, notes).map(Some),
+            Form::AsGiven | Form::Number => {}
         }
-        return if n.fract() == 0.0 { Ok(integral_token(n)) } else { to_step_real(n) };
+        return if n.fract() == 0.0 { Ok(Some(integral_token(n))) } else { to_step_real(n).map(Some) };
     }
     if let Value::Array(items) = value {
-        let parts: Result<Vec<String>, Unwritable> =
-            items.iter().map(|v| step_value_at(v, form, to, notes, true, false)).collect();
-        return Ok(format!("({})", parts?.join(",")));
+        let mut parts = Vec::with_capacity(items.len());
+        for v in items {
+            let Some(part) = step_value_at(v, form, to, notes, rejected, true, false)? else {
+                return Ok(None);
+            };
+            parts.push(part);
+        }
+        return Ok(Some(format!("({})", parts.join(","))));
     }
     if let Value::Object(m) = value {
         if let Some(real) = m.get("real") {
-            return to_step_real(js_to_number(real));
+            return to_step_real(js_to_number(real)).map(Some);
         }
         if let Some(typed) = m.get("typed") {
             let ty = typed.get("type").map(json_to_js_string).unwrap_or_default();
             let inner = typed.get("value").cloned().unwrap_or(Value::Null);
-            return typed_marker_in(&ty, &inner, to, notes);
+            return typed_marker_in(&ty, &inner, to, notes).map(Some);
         }
-        return Ok("'[object Object]'".to_string());
+        if let Some(literal) = m.get("literal") {
+            if form.is_numeric() {
+                *rejected = Some(literal.clone());
+                return Ok(None);
+            }
+            return Ok(Some(quoted(&json_to_js_string(literal))));
+        }
+        if form.is_numeric() {
+            *rejected = Some(Value::from("[object Object]"));
+            return Ok(None);
+        }
+        return Ok(Some("'[object Object]'".to_string()));
     }
     let text = json_to_js_string(value);
     let trimmed = text.trim();
-    if form == Form::Whole && is_step_number(trimmed) {
-        return whole_token(&Value::from(trimmed), notes);
-    }
     if trimmed == "$" || trimmed == "*" {
-        return Ok(trimmed.to_string());
+        return Ok(Some(trimmed.to_string()));
+    }
+    if form.is_numeric() {
+        if is_step_number(trimmed) {
+            if form == Form::Whole {
+                return whole_token(&Value::from(trimmed), notes).map(Some);
+            }
+            if form == Form::Number {
+                if let Some(digits) = large_integer_digits(&Value::from(trimmed)) {
+                    return Ok(Some(digits));
+                }
+            }
+            if let Some(n) = ifc_lite_core::parse_step_real(trimmed.as_bytes()) {
+                return to_step_real(n).map(Some);
+            }
+        }
+        *rejected = Some(Value::from(text));
+        return Ok(None);
     }
     if let Some(reference) = reference_token(trimmed) {
-        return Ok(reference);
+        return Ok(Some(reference));
     }
     if trimmed.len() >= 3
         && trimmed.starts_with('.')
         && trimmed.ends_with('.')
         && trimmed[1..trimmed.len() - 1].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
     {
-        return Ok(trimmed.to_uppercase());
+        return Ok(Some(trimmed.to_uppercase()));
     }
-    Ok(quoted(&text))
+    Ok(Some(quoted(&text)))
 }
 
 /// `serializeQualifiedSelectSlot`: a scalar in a SELECT slot written as the
@@ -286,25 +327,31 @@ fn token_is_real_literal(token: &str) -> bool {
 }
 
 /// `serializePositionalOverride`. A number written as another, whole one is in `notes`.
-pub(crate) fn positional_override(upper: &str, index: usize, value: &Value, current: &str, to: WriteAs, notes: &mut Notes) -> Result<String, Unwritable> {
+/// `Ok(None)` refuses a non-number in a numeric slot and records the bad value in `rejected`.
+pub(crate) fn positional_override(upper: &str, index: usize, value: &Value, current: &str, to: WriteAs, notes: &mut Notes, rejected: &mut Option<Value>) -> Result<Option<String>, Unwritable> {
     if is_marker(value) {
-        return step_value(value, Form::AsGiven, to, notes);
+        return step_value(value, Form::AsGiven, to, notes, rejected);
     }
     if let Some(q) = qualified_select(upper, index, value, to, notes)? {
-        return Ok(q);
+        return Ok(Some(q));
     }
-    let real = is_real_slot(upper, index, to.schema) || token_is_real_literal(current);
-    step_value(value, slot_form(real, whole_slot(upper, index, to).is_some()), to, notes)
+    let whole = whole_slot(upper, index, to).is_some();
+    let real = !whole && (is_real_slot(upper, index, to.schema) || token_is_real_literal(current));
+    let number = !whole && !real && COUNT_SLOTS.contains(&(upper, index));
+    step_value(value, slot_form(real, whole, number), to, notes, rejected)
 }
 
 /// `serializeAttributeSlot`: one authored attribute of a created entity.
-pub(crate) fn attribute_slot(upper: &str, index: usize, value: &Value, to: WriteAs, notes: &mut Notes) -> Result<String, Unwritable> {
+/// `Ok(None)` refuses a non-number in a numeric slot and records the bad value in `rejected`.
+pub(crate) fn attribute_slot(upper: &str, index: usize, value: &Value, to: WriteAs, notes: &mut Notes, rejected: &mut Option<Value>) -> Result<Option<String>, Unwritable> {
     if is_marker(value) {
-        return step_value(value, Form::AsGiven, to, notes);
+        return step_value(value, Form::AsGiven, to, notes, rejected);
     }
     if let Some(q) = qualified_select(upper, index, value, to, notes)? {
-        return Ok(q);
+        return Ok(Some(q));
     }
-    let form = slot_form(is_real_slot(upper, index, to.schema), whole_slot(upper, index, to).is_some());
-    step_value(value, form, to, notes).map_err(|e| Unwritable(format!("{upper} attribute {index}: {}", e.0)))
+    let whole = whole_slot(upper, index, to).is_some();
+    let real = !whole && is_real_slot(upper, index, to.schema);
+    let number = !whole && !real && COUNT_SLOTS.contains(&(upper, index));
+    step_value(value, slot_form(real, whole, number), to, notes, rejected).map_err(|e| Unwritable(format!("{upper} attribute {index}: {}", e.0)))
 }

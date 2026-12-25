@@ -326,22 +326,17 @@ export function serializeStepValue(value: IfcAttributeValue, forceReal = false):
   return serializeSlotValue(value, { real: forceReal });
 }
 
-/** How a slot is written: REAL literals only, or whole numbers only (rounded, also from text; refused from 1e21, #14817). `note` is told of each whole number; `registry` has the types of the file, if not IFC4's. */
-export interface SlotForm { real?: boolean; whole?: boolean; note?: NoteWhole; registry?: SchemaRegistry }
+/** How a slot is written: REAL, whole, or count numbers; `reject` is told of a non-number in a numeric slot (#15069). */
+export interface SlotForm { real?: boolean; whole?: boolean; number?: boolean; note?: NoteWhole; registry?: SchemaRegistry; reject?: (value: unknown) => void }
 
-/**
- * `inList` separates the two places a non-finite number can arrive. As a
- * whole attribute, `$` is the ISO 10303-21 token for "omitted", which is
- * what an optional REAL slot fed `NaN` means (`IfcMapConversion.Scale`,
- * pinned by `real-slot-non-numeric.test.ts`). As a list member there is no
- * such reading: `$` omits a whole attribute and is not a legal element, so
- * `IfcCartesianPoint((NaN,0,0))` would ship as `(($,0,0))`, a malformed
- * `LIST [1:3] OF IfcLengthMeasure` (#5217). That case throws.
- */
+/** Serialize one STEP value; non-finite numbers become `$` at top level and throw in lists (#5217). */
 export function serializeSlotValue(value: IfcAttributeValue, form: SlotForm, inList = false): string {
-  if (value && typeof value === 'object' && 'literal' in value) return serializeValue(value);
   if (value === null || value === undefined) return '$';
-  if (typeof value === 'boolean') return value ? '.T.' : '.F.';
+  const numeric = Boolean(form.real || form.whole || form.number);
+  if (typeof value === 'boolean') {
+    if (numeric) { form.reject?.(value); return '$'; }
+    return value ? '.T.' : '.F.';
+  }
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) {
       if (inList) {
@@ -355,21 +350,34 @@ export function serializeSlotValue(value: IfcAttributeValue, form: SlotForm, inL
     return Number.isInteger(value) ? integralToken(value) : toStepReal(value);
   }
   if (Array.isArray(value)) {
-    return `(${value.map(v => serializeSlotValue(v, form, true)).join(',')})`;
+    const parts: string[] = [];
+    for (const v of value) {
+      let bad = false;
+      const part = serializeSlotValue(v, numeric ? { ...form, reject: (x) => { bad = true; form.reject?.(x); } } : form, true);
+      if (bad) return '$';
+      parts.push(part);
+    }
+    return `(${parts.join(',')})`;
   }
-  if (typeof value === 'object' && 'real' in value) {
-    // Write-only typed-real marker (see `IfcAttributeValue`): always a REAL
-    // literal with a decimal point, even for whole numbers.
-    return toStepReal(value.real);
-  }
-  if (typeof value === 'object' && 'typed' in value) {
-    // Write-only typed-value marker (see `IfcAttributeValue`): a type-qualified
-    // token `IFC<TYPE>(<value>)` for SELECT members / the IfcValue family.
-    return serializeTypedMarker(value.typed.type, value.typed.value, form);
+  if (typeof value === 'object' && 'real' in value) return toStepReal(value.real);
+  if (typeof value === 'object' && 'typed' in value) return serializeTypedMarker(value.typed.type, value.typed.value, form);
+  if (typeof value === 'object' && 'literal' in value) {
+    if (numeric) { form.reject?.(value.literal); return '$'; }
+    return serializeValue(value);
   }
   const trimmed = String(value).trim();
-  if (form.whole && isCompleteStepNumericLiteral(trimmed)) return serializeInnerByBase(trimmed, 'INTEGER', form.note);
   if (trimmed === '$' || trimmed === '*') return trimmed;
+  if (numeric) {
+    if (isCompleteStepNumericLiteral(trimmed)) {
+      if (form.whole) return serializeInnerByBase(trimmed, 'INTEGER', form.note);
+      const large = form.number ? largeIntegerDigits(trimmed) : null;
+      if (large !== null) return large;
+      const n = Number(trimmed);
+      if (Number.isFinite(n)) return toStepReal(n);
+    }
+    form.reject?.(typeof value === 'string' ? value : String(value));
+    return '$';
+  }
   if (/^#\d+$/.test(trimmed)) return trimmed.replace(/^#0+(?=\d)/, '#');
   if (/^\.[A-Z0-9_]+\.$/i.test(trimmed)) return trimmed.toUpperCase();
   return `'${escapeStepString(String(value))}'`;

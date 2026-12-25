@@ -324,6 +324,37 @@ test('lazy-barrel core allowlists stay self-contained so non-core files cannot o
   }
   assert.ok(schemaTables.priority > families[0]!.core.priority, 'schema-tables outranks parser-core');
   assert.ok(schemaTables.test.test('/repo/packages/parser/src/schema-family.ts'), 'schema-tables claims schema-family so it never imports parser-lazy');
+  assert.equal(schemaTables.test.test('/repo/packages/parser/src/generated/serializers.ts'), false, 'generated/serializers stays in parser-lazy so schema-tables never imports step-serializers');
+  // Every file claimed by schema-tables must only import schema-tables or parser-core (boot) leaves, never parser-lazy or unclaimed data siblings.
+  const parserCore = families[0]!.core;
+  const repoRoot = resolve(dirname(new URL(import.meta.url).pathname), '../../../..');
+  const walkTs = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walkTs(full));
+      else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')) out.push(full);
+    }
+    return out;
+  };
+  const schemaCandidates = [
+    ...walkTs(join(repoRoot, 'packages/data/src/ifc-schema')),
+    ...walkTs(join(repoRoot, 'packages/parser/src')),
+  ].filter((file) => schemaTables.test.test(file));
+  assert.ok(schemaCandidates.length > 0, 'schema-tables must match real source files');
+  for (const file of schemaCandidates) {
+    const emitted = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext } }).outputText;
+    for (const node of ts.createSourceFile(`${file}.js`, emitted, ts.ScriptTarget.Latest).statements) {
+      if (!(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) || !node.moduleSpecifier || !ts.isStringLiteral(node.moduleSpecifier)) continue;
+      const spec = node.moduleSpecifier.text;
+      if (!spec.startsWith('.')) continue;
+      const target = resolve(dirname(file), spec.replace(/\.js$/, '.ts'));
+      assert.ok(
+        schemaTables.test.test(target) || parserCore.test.test(target),
+        `${file} imports ${target}, outside schema-tables and parser-core`,
+      );
+    }
+  }
 });
 
 test('generateBundle rejects static import cycles involving lazyBarrelChunkGroups and allows benign vendor cycles', () => {

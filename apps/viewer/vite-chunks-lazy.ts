@@ -36,8 +36,8 @@ export const schemaTablesChunkGroup = {
   priority: 60,
   includeDependenciesRecursively: false,
   test: new RegExp([
-    '/packages/data/(?:src|dist)/ifc-schema/(?:generated/(?!entity-names\\.)[^/]+|attribute-xsd-types|descendants|entity-attribute-names|entities-ifc4-express|entities-by-version)\\.(?:ts|js)$',
-    '|/packages/parser/(?:src|dist)/(?:generated/|ifc-schema\\.|schema-exports\\.|schema-entity-name\\.|schema-family\\.)',
+    '/packages/data/(?:src|dist)/ifc-schema/(?:generated/(?!entity-names\\.)[^/]+|attribute-xsd-types|descendants|entity-aliases|entity-attribute-names|entities-ifc4-express|entities-by-version|ifc4-express-corrections|table-codec)\\.(?:ts|js)$',
+    '|/packages/parser/(?:src|dist)/(?:generated/(?!serializers\\.|index\\.|test-compile\\.)|ifc-schema\\.|schema-exports\\.|schema-entity-name\\.|schema-family\\.)',
   ].join('')),
 };
 

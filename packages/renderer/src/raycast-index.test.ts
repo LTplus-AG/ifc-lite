@@ -199,7 +199,7 @@ function bruteForceRaycastMesh(
 }
 
 describe('RaycastInstancedIndex — work-count regressions and deferred build', () => {
-  it('pays for the build with plain scans first, builds once, then makes zero bound lookups on warm rays', () => {
+  it('pays for the build with plain scans first, builds once, then looks up only the few boxes near a warm ray', () => {
     const N = 400;
     const scene = new Scene();
     const entries = Array.from({ length: N }, (_, i) => ({
@@ -229,15 +229,57 @@ describe('RaycastInstancedIndex — work-count regressions and deferred build', 
 
     // 6th ray at the same revision: builds the BVH in one pass
     assert.equal(engine.raycastScene(screen.x, screen.y)?.intersection.expressId, 105);
-    assert.equal(boundsCalls, N * 6, '6th ray builds the index in one pass');
+    assert.ok(boundsCalls >= N * 6 && boundsCalls <= N * 6 + 32, '6th ray builds the index in one pass');
     assert.ok(bvhArrayCount(engine) > 0, '6th ray installs the instanced BVH');
 
-    // Warm rays (several rays at the same revision): zero bound lookups
+    // Warm rays (several rays at the same revision): only the boxes the tree leaves over
     const callsAfterBuild = boundsCalls;
     for (let r = 0; r < 15; r++) {
       assert.equal(engine.raycastScene(screen.x, screen.y)?.intersection.expressId, 105);
     }
-    assert.equal(boundsCalls - callsAfterBuild, 0, 'warm rays must not re-scan every instanced entity bound');
+    const perRay = (boundsCalls - callsAfterBuild) / 15;
+    assert.ok(perRay >= 1 && perRay <= 32, `a warm ray looks up few boxes, not all ${N} (got ${perRay})`);
+  });
+
+  it('picks the same part as a plain scan in axis views, whose rays run along box faces', () => {
+    let seed = 0x51ed270b;
+    const rnd = (n: number): number => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return Math.floor((seed / 4294967296) * n);
+    };
+    const cube = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1]);
+    const faces = new Uint32Array([0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3]);
+    let hits = 0;
+    for (let round = 0; round < 12; round++) {
+      const scene = new Scene();
+      // Parts on whole metres, the last rounds far from the origin in x.
+      const base = round < 9 ? 0 : 100_000.05;
+      scene.addInstancedShard(makeDevice(), makeInstancedShard(Array.from({ length: 200 }, (_, i) => ({
+        entityId: i + 1,
+        offset: [base + rnd(12), rnd(12), rnd(12)] as [number, number, number],
+        scale: [1 + rnd(3), 1 + rnd(3), 1 + rnd(3)] as [number, number, number],
+        positions: cube,
+        indices: faces,
+      }))), 0);
+      for (let turn = 0; turn < 4; turn++) {
+        // Turned by quarter circles, a camera keeps a rest near 1e-15 on the other axis.
+        const target: [number, number, number] = [base + rnd(12), rnd(12), rnd(12)];
+        const angle = (turn * Math.PI) / 2 + 2 * Math.PI;
+        const distance = 30 + rnd(12);
+        const cam = orthoCamera([target[0] + distance * Math.sin(angle), target[1], target[2] + distance * Math.cos(angle)], target, 12);
+        const warm = new RaycastEngine(cam, scene, fakeCanvas());
+        warmInstanced(() => warm.raycastScene(1, 1));
+        assert.ok(bvhArrayCount(warm) > 0);
+        for (let i = 0; i < 40; i++) {
+          const y = i * 15 + 0.5;
+          // A new engine has no index yet, so its first ray is the plain scan.
+          const plain = new RaycastEngine(cam, scene, fakeCanvas()).raycastScene(400, y);
+          assert.deepEqual(warm.raycastScene(400, y), plain, `round ${round} turn ${turn} row ${y}`);
+          if (plain) hits++;
+        }
+      }
+    }
+    assert.ok(hits > 200);
   });
 
   it('never builds an instanced BVH for one ray or one magnetic call per revision change (streaming/drag)', () => {

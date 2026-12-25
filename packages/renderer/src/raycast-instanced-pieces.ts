@@ -119,11 +119,8 @@ interface FreshKey {
 interface InstancedSnapshot {
   key: FreshKey;
   eids: Int32Array | Float64Array;
-  /** Outward-rounded f32 bounds (6 per ordinal), shared with `tree.meshAABBs`. */
-  f32Bounds: Float32Array;
-  /** Non-finite or inverted boxes kept out of the BVH and tested with exact f64 bounds. */
+  /** Parts whose box is non-finite or inverted: not in the tree, checked on every ray. */
   unindexedOrdinals: Int32Array | null;
-  unindexedBounds: Float64Array | null;
   tree: FlatBvhState;
 }
 
@@ -152,7 +149,6 @@ export class RaycastInstancedIndex {
     let indexedOrdinals = new Int32Array(cap);
     let count = 0, indexedCount = 0;
     let unindexedOrd: number[] | null = null;
-    let unindexedBox: number[] | null = null;
 
     for (const eid of this.scene.getInstancedEntityIds(true)) {
       const b = this.scene.getInstancedEntityBounds(eid);
@@ -182,7 +178,6 @@ export class RaycastInstancedIndex {
         indexedOrdinals[indexedCount++] = ordinal;
       } else {
         (unindexedOrd ??= []).push(ordinal);
-        (unindexedBox ??= []).push(mnX, mnY, mnZ, mxX, mxY, mxZ);
       }
     }
 
@@ -199,9 +194,7 @@ export class RaycastInstancedIndex {
     const snap: InstancedSnapshot = {
       key,
       eids: finalEids,
-      f32Bounds: finalF32,
       unindexedOrdinals: unindexedOrd ? Int32Array.from(unindexedOrd) : null,
-      unindexedBounds: unindexedBox ? Float64Array.from(unindexedBox) : null,
       tree,
     };
     this.snapshot = snap;
@@ -263,31 +256,25 @@ export class RaycastInstancedIndex {
     const px = Math.abs(dx) < 1e-12, py = Math.abs(dy) < 1e-12, pz = Math.abs(dz) < 1e-12;
     const ix = px ? 0 : 1 / dx, iy = py ? 0 : 1 / dy, iz = pz ? 0 : 1 / dz;
     const hidden = options?.hiddenIds, isolated = options?.isolatedIds;
-    const eids = snap.eids, bounds = snap.f32Bounds;
+    const eids = snap.eids;
 
+    // The tree only narrows the choice. It treats a direction component as
+    // parallel at exactly 0, the box test below 1e-12, and a camera looking
+    // along an axis has components near 1e-17: give it the same parallel axes,
+    // or it can drop a part the box test accepts.
     const hits: number[] = [];
-    queryFlatBvh(snap.tree, ray, hits);
+    queryFlatBvh(snap.tree, { origin: ray.origin, direction: { x: px ? 0 : dx, y: py ? 0 : dy, z: pz ? 0 : dz } }, hits);
+    if (snap.unindexedOrdinals) for (const ordinal of snap.unindexedOrdinals) hits.push(ordinal);
+    // The part's own box decides, as in the plain scan: tree boxes are rounded outward.
     let write = 0;
-    for (let i = 0; i < hits.length; i++) {
-      const ordinal = hits[i];
+    for (const ordinal of hits) {
       if (!isEntityVisible(eids[ordinal], hidden, isolated)) continue;
-      const o = ordinal * 6;
-      if (rayHitsBoundsScalar(ox, oy, oz, px, py, pz, ix, iy, iz, bounds[o], bounds[o + 1], bounds[o + 2], bounds[o + 3], bounds[o + 4], bounds[o + 5])) {
+      const b = this.scene.getInstancedEntityBounds(eids[ordinal]);
+      if (b && rayHitsBoundsScalar(ox, oy, oz, px, py, pz, ix, iy, iz, b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z)) {
         hits[write++] = ordinal;
       }
     }
     hits.length = write;
-    const unindexed = snap.unindexedOrdinals, uBounds = snap.unindexedBounds;
-    if (unindexed !== null && uBounds !== null) {
-      for (let i = 0; i < unindexed.length; i++) {
-        const ordinal = unindexed[i];
-        if (!isEntityVisible(eids[ordinal], hidden, isolated)) continue;
-        const o = i * 6;
-        if (rayHitsBoundsScalar(ox, oy, oz, px, py, pz, ix, iy, iz, uBounds[o], uBounds[o + 1], uBounds[o + 2], uBounds[o + 3], uBounds[o + 4], uBounds[o + 5])) {
-          hits.push(ordinal);
-        }
-      }
-    }
     if (hits.length === 0) return;
     if (hits.length > 1) hits.sort((a, b) => a - b);
     const seen = new Set<string>();
@@ -310,6 +297,5 @@ export class RaycastInstancedIndex {
     visit('pick.bvh', s.eids, 'other');
     visitFlatBvhArrays(s.tree, (array) => visit('pick.bvh', array, 'other'));
     if (s.unindexedOrdinals) visit('pick.bvh', s.unindexedOrdinals, 'other');
-    if (s.unindexedBounds) visit('pick.bvh', s.unindexedBounds, 'other');
   }
 }

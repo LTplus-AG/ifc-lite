@@ -11,7 +11,7 @@ import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutat
 import { roomSymbolicSource } from './room-symbolic-source';
 import { holdsFileUnits, inUnitOfFile, quantityInRoom, roomUnitsOf } from './room-units';
 import { propertyValueTypeFor } from './mutation-bridge';
-import { placementIntoSource } from './placement-into-file';
+import { placementIntoSource, turnedAncestorPlacements } from './placement-into-file';
 
 export interface RoomStepExportSource {
   dataStore: IfcDataStore;
@@ -55,6 +55,7 @@ function snapshotView(
 ): MutablePropertyView {
   const view = createModelMutationView(portable.dataStore, modelId), units = roomUnitsOf(portable.dataStore);
   const editor = new StoreEditor(portable.dataStore, view);
+  const turnedAncestors = turnedAncestorPlacements(portable, view, editor);
   const attrs = [
     ['Name', (id: number) => portable.dataStore.entities.getName(id)],
     ['Description', (id: number) => portable.dataStore.entities.getDescription(id)],
@@ -144,7 +145,7 @@ function snapshotView(
     }
 
     const placement = portable.placements.get(sourceId);
-    if (placement && !placementIntoSource(portable, view, editor, sourceId, placement, portable.baselines.get(sourceId), portable.points?.has(sourceId) === true)) {
+    if (placement && !placementIntoSource(portable, view, editor, sourceId, placement, portable.baselines.get(sourceId), portable.points?.has(sourceId) === true, turnedAncestors)) {
       const name = roomAttributes['bsi::ifc::prop::Name'] ?? portable.dataStore.entities.getName(sourceId);
       unplaced.push(typeof name === 'string' && name ? `${name} (#${sourceId})` : `#${sourceId}`);
     }

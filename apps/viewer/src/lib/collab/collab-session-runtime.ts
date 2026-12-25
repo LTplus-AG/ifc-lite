@@ -65,6 +65,7 @@ export {
   moveAlongModel,
   reconcilePlacement,
   takeEarlierPlacements,
+  yawAlongModel,
 } from '@/store/slices/collabSlice.placement';
 
 export async function runOwnerSeedPhase(params: {

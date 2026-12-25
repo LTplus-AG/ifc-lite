@@ -150,3 +150,16 @@ it('a turn in a room that does not say what it goes about is left out and named 
   near(file.point, [2, 1, 0]); near(file.direction, [1, 0, 0]);
   assert.match(file.left.join(), /W \(#50\)/);
 });
+
+it('a child moved in a room whose parent was turned is flagged instead of silently disagreeing (#14949)', async () => {
+  const storeyPath = `${SLOT.pathPrefix}/2hQBAVPOr5VxhS3Jl0O47h`;
+  const file = await joinedFile((doc) => {
+    move([1, 0, 0])(doc);
+    collab.setEntityPlacement(doc, storeyPath, { location: [0, 0, 0], refDirection: [0, 1, 0] });
+  });
+  near(file.point, [2, 1, 0]);
+  assert.match(file.left.join(), /W \(#50\)/);
+  const row = (id: string) => new RegExp(`^#${id}=\\w+\\((.*)\\);`, 'm').exec(file.text)![1];
+  const [, , storeyDirRef] = row(/#(\d+)$/.exec(row(/IFCBUILDINGSTOREY\('2hQB[^\n]*?,#(\d+),/.exec(file.text)![1]))![1]).split(',');
+  near(row(storeyDirRef.slice(1)).replace(/[()]/g, '').split(',').map(Number), [0, 1, 0]);
+});

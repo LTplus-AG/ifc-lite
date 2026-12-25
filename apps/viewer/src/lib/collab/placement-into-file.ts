@@ -116,6 +116,40 @@ export function placementIntoFile(
   finally { noteOrigin(view, view.getMutations(before).map(({ id }) => id), 'theirs'); }
 }
 
+/** Own `IfcLocalPlacement` expressId of every entity in `portable.ownerIds` that the room turned. */
+export function turnedAncestorPlacements(
+  portable: Pick<RoomSymbolicSource, 'dataStore' | 'ownerIds' | 'placements' | 'baselines'>,
+  view: MutablePropertyView,
+  editor: StoreEditor,
+): Set<number> {
+  const out = new Set<number>();
+  for (const [sourceId] of portable.ownerIds) {
+    const placement = portable.placements.get(sourceId);
+    if (!placement) continue;
+    const change = placementChange(portable.baselines.get(sourceId) ?? null, placement);
+    if (!change || change.yaw === 0) continue;
+    const localId = asExpressIdRef(readPlacementAttributes(portable.dataStore, view, editor, sourceId)?.[5]);
+    if (localId !== null && editor.getEntityType(localId)?.toUpperCase() === 'IFCLOCALPLACEMENT') out.add(localId);
+  }
+  return out;
+}
+
+/** Whether any ancestor `IfcLocalPlacement` of `entityId` is in `targets`. */
+function hasAncestorPlacement(
+  store: IfcDataStore, view: MutablePropertyView, editor: StoreEditor, entityId: number, targets: ReadonlySet<number>,
+): boolean {
+  if (targets.size === 0) return false;
+  let cur = asExpressIdRef(readPlacementAttributes(store, view, editor, entityId)?.[5]);
+  const seen = new Set<number>();
+  while (cur !== null && !seen.has(cur)) {
+    seen.add(cur);
+    const parent = asExpressIdRef(readPlacementAttributes(store, view, editor, cur)?.[0]);
+    if (parent !== null && targets.has(parent)) return true;
+    cur = parent;
+  }
+  return false;
+}
+
 /**
  * Bring an element of the source file a room carries to where the room has it.
  * False when that is not certain, and nothing was written: the element then
@@ -125,11 +159,13 @@ export function placementIntoSource(
   { dataStore: store, movesAlongModel }: Pick<RoomSymbolicSource, 'dataStore' | 'movesAlongModel'>, view: MutablePropertyView, editor: StoreEditor,
   entityId: number, placement: LocalPlacement, start: LocalPlacement | undefined,
   /** The room says which point its turns go about. */ hasPoint: boolean,
+  /** Ancestor placements turned in this room, whose order relative to a child's edit is unknown. */ turnedAncestors?: ReadonlySet<number>,
 ): boolean {
   const change = placementChange(start ?? null, placement);
   // A shared file starts at zero. An older version took the first move of a part without a mesh for the start.
   const clear = !start || (start.location.every((value) => value === 0) && yawOf(start) === 0);
   if (!change || !clear) return clear;
+  if (turnedAncestors && hasAncestorPlacement(store, view, editor, entityId, turnedAncestors)) return false;
   // Shown turned about its middle then, by everyone. Without a shape in the room nothing is shown.
   if (change.yaw !== 0 && start && !hasPoint) return false;
   // Shared by an older version, its owner's moves are along the element's own axes and those of the others along the model's.

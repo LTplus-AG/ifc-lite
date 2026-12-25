@@ -27,6 +27,12 @@ export function moveAlongModel(state: ViewerState, modelId: string, entityId: nu
   return [x, 0 - z, y];
 }
 
+/** A turn about the element's own vertical axis, about the model's vertical axis, as the room holds it. */
+export function yawAlongModel(state: ViewerState, modelId: string, entityId: number, yaw: number): number {
+  if (yaw === 0) return 0;
+  return moveInModelAxes(state, modelId, entityId, [0, 0, 1])[1] < 0 ? -yaw : yaw;
+}
+
 /**
  * Make the picture, and the edits where the model has a file of its own, hold
  * `placement`. Only what was added since the last time is applied to both.

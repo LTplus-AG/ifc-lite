@@ -456,3 +456,50 @@ it('a new shape does not take a move off the screen that is not in the file (#14
   near(shown(), [1, 0, 0]);
   near((await saved()).point, [2, 1, 0]);
 });
+
+it('an owner turn on an upside-down storey agrees between owner export, joiner export and room (#14949)', async () => {
+  const inverted = (step: string) => step
+    .replace('#41=IFCLOCALPLACEMENT($,#21);', '#41=IFCLOCALPLACEMENT($,#42);\n#42=IFCAXIS2PLACEMENT3D(#22,#43,#55);\n#43=IFCDIRECTION((0.,0.,-1.));')
+    .replace('ENDSEC;\nEND-ISO', "#90=IFCANNOTATION('1bbbbbbbbbbbbbbbbbbbbb',$,'Note',$,$,#91,$);\n#91=IFCLOCALPLACEMENT(#41,#21);\nENDSEC;\nEND-ISO");
+  await seedRectangleWall(WALL_UNITS[0].unit, 1, inverted);
+  const { ifcDataStore: store, geometryResult, idOffset } = model();
+  await state().startCollab({ roomId: `inv-${crypto.randomUUID()}`, role: 'admin', seed: { models: [{
+    modelId: WALL_MODEL, name: 'wall.ifc', store: store!, isIfcx: false, meshes: geometryResult!.meshes, idOffset, schemaVersion: 'IFC4',
+    portableStepSource: store!.source.materialize(), portableStepSourceFormat: 'step',
+  }] } });
+  assert.ok(state().rotateEntity(WALL_MODEL, WALL, 0.5).ok);
+  const ownerFile = await saved();
+  near(ownerFile.direction!, [Math.cos(0.5), Math.sin(0.5), 0]);
+  assert.ok(Math.abs(yawOf(collab.getEntityPlacement(room(), pathOf())) - (-0.5)) < 1e-6, 'room holds the turn in model axes');
+  assert.ok(Math.abs([...state().pendingMeshRotations!.values()][0].angle - (-0.5)) < 1e-6, 'owner picture turns in model axes');
+
+  const guest = joiner(room(), await liveCollabAttempt()!.blobStore(), `inv-joiner-${crypto.randomUUID()}`);
+  try {
+    await guest.reconstructor.reconstruct();
+    const joined = guest.store.state().models.values().next().value!;
+    const { content, stats } = await exportModelStep({ modelId: joined.id, dataStore: joined.ifcDataStore!, scheduleState: null,
+      options: { schema: 'IFC4', applyMutations: true, includeGeometry: true } as never });
+    const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
+    const row = (id: string) => new RegExp(`^#${id}=\\w+\\((.*)\\);`, 'm').exec(text)![1];
+    const [,, dirRef] = row(/#(\d+)$/.exec(row(new RegExp(`IFCWALL\\('${GUID}',[^\\n]*?,#(\\d+),#\\d+,`).exec(text)![1]))![1]).split(',');
+    const joinerDir = row(dirRef.slice(1)).replace(/[()]/g, '').split(',').map(Number);
+    near(joinerDir, [Math.cos(0.5), Math.sin(0.5), 0]);
+    assert.deepEqual(stats.warnings.filter((line) => line.includes('old place')), []);
+  } finally { guest.reconstructor.teardown(); }
+});
+
+for (const [where, rewrite] of [
+  ['in place', undefined],
+  ['on a turned storey away from the origin', (step: string) => step.replace('#41=IFCLOCALPLACEMENT($,#21);', '#41=IFCLOCALPLACEMENT($,#42);\n#42=IFCAXIS2PLACEMENT3D(#44,#54,#43);\n#43=IFCDIRECTION((0.,1.,0.));\n#44=IFCCARTESIANPOINT((10.,20.,0.));')],
+] as const) it(`an owner turn pivots about the placement point, matching peers and the file, ${where} (#14949)`, async () => {
+  await seedRectangleWall(WALL_UNITS[0].unit, 1, rewrite);
+  const [x, y, dx, dy] = rewrite ? [9, 22, 0, 1] : [2, 1, 1, 0], [mesh] = model().geometryResult!.meshes;
+  mesh.positions.set([x, 0, -y, x + 4 * dx, 0, -(y + 4 * dy), x + 4 * dx, 3, -(y + 4 * dy), x, 3, -y]);
+  await start();
+  assert.ok(state().rotateEntity(WALL_MODEL, WALL, Math.PI / 2).ok);
+  const turned = drawn();
+  near(turned, [x, 0, -y, x - 4 * dy, 0, -(y + 4 * dx), x - 4 * dy, 3, -(y + 4 * dx), x, 3, -y], 1e-5);
+  near(await seenByNewcomer(), turned, 1e-5);
+  const file = await saved();
+  near(file.point, [2, 1, 0]); near(file.direction!, [0, 1, 0]);
+});

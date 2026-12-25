@@ -14,7 +14,7 @@ import { collectDetachedSets, retainDetachedReferences } from './step-detached-s
 import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { isTypeClass } from './type-owned-psets.js';
-import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySetIds } from './step-property-set-readers.js';
+import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySetIds, hasEmptySourceProperties } from './step-property-set-readers.js';
 import { SharedSetDetachments, retainReusedSourceMembers, noteSourceSet, unmodifiedSourceMembers, editedSourceMemberUnits, type SourceMember, type SourceSetMap } from './step-pset-copy-on-write.js';
 import { editedSourceEnumerations, type SourceEnumeration } from './step-property-set-enumerations.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
@@ -22,12 +22,14 @@ import { overlayPropertyBase } from './step-overlay-property-base.js'; import { 
 import { collectRenameSources, memberReuseDestination } from './step-renamed-members.js';
 import { liveSetMembers, refuseUnwritableMembers } from './step-pset-live-members.js';
 import { collectTypeQuantitySources, projectTypeQuantityEdits } from './step-type-owned-quantities.js';
+import { attributeEdit } from './step-native-set-record.js';
 
 /** The mutation groupings `export()` builds before the collection phase runs. */
 export interface PropertyMutationGroups {
   readonly detachedSets: readonly EffectiveChange[];
   readonly renamedOwners: ReadonlySet<number>;
   readonly entityPropMutations: Map<number, Set<string>>;
+  readonly deletedPropertySets: ReadonlyMap<number, ReadonlySet<string>>;
   readonly entityQuantMutations: Map<number, Set<string>>;
   readonly relDefinesByEntity: Map<number, Array<{ relId: number; psetId: number }>>;
   /** Every effective IfcRelDefinesByProperties → its related objects and sets. */
@@ -128,6 +130,11 @@ export function collectPropertyAndQuantitySetMutations(
           relDefinedPsetNames.add(psetName);
         }
         if (psetName !== null && psetName.length > 0 && psetNames.has(psetName)) {
+          // The view omits empty source sets. A member edit must not detach that namesake.
+          if (!groups.deletedPropertySets.get(entityId)?.has(psetName)
+            && !mutationView.isPropertySetDeleted?.(entityId, psetName)
+            && attributeEdit(mutationView, relatedPsetId, 4, 'HasProperties') === undefined
+            && hasEmptySourceProperties(ctx, relatedPsetId)) continue;
           // Copy on write: this element leaves the relation, which with its
           // set is withheld only if nobody else is left on it (#5794).
           detachments.detach(relId, relatedPsetId, entityId);

@@ -320,11 +320,12 @@ impl Overlay {
                 self.prop_keys.remove(&e);
             }
         }
+        // The parsed base omits source sets with no members. A name-wide delete still reaches them.
+        self.deleted_psets.insert((e, set.to_string()));
         for pset in base.psets(self, e) {
             if pset.name != set {
                 continue;
             }
-            self.deleted_psets.insert((e, set.to_string()));
             for p in pset.properties {
                 self.set_prop(e, set, &p.name, PropMut { op: Op::Delete, value: Value::Null, value_type: None, unit: None, data_type: None });
             }

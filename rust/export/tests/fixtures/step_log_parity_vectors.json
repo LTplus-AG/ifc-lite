@@ -1556,6 +1556,102 @@
    ]
   },
   {
+   "name": "active-delete-removes-filled-and-empty-source-sets-15105",
+   "why": "An active name-wide deletion removes the filled set, empty set and their relations (#15105).",
+   "source": "empty-source-pset",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "DELETE_PROPERTY_SET",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 10,
+      "psetName": "Pset_O'Brien"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 1 modification'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#10=IFCWALL('0wall00000000000000001',$,'W',$,$,$,$,$,$);",
+    "#11=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+    "#12=IFCPROPERTYSINGLEVALUE('Edit',$,IFCLABEL('old'),$);",
+    "#13=IFCPROPERTYSET('0pset00000000000000001',$,'Pset_\\X2\\0103\\X0\\',$,(#11,#12));",
+    "#14=IFCRELDEFINESBYPROPERTIES('0rel000000000000000001',$,$,$,(#10),#13);",
+    "#20=IFCELEMENTQUANTITY('0qset0000000000000001',$,'Qto_O''BrienQ',$,$,(#21));",
+    "#21=IFCQUANTITYLENGTH('Len',$,$,1.,$);",
+    "#22=IFCRELDEFINESBYPROPERTIES('0rel000000000000000003',$,$,$,(#10),#20);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "session-created-empty-set-stays-omitted-15105",
+   "why": "An empty set created during editing is omitted while the empty set read from source is kept (#5199, #15105).",
+   "source": "empty-source-pset",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 10,
+      "psetName": "Pset_O'Brien",
+      "propName": "Edit",
+      "oldValue": "old",
+      "newValue": "new",
+      "valueType": 0
+     },
+     {
+      "id": "m2",
+      "type": "CREATE_PROPERTY_SET",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 10,
+      "psetName": "Session only",
+      "oldValue": null,
+      "newValue": []
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 4 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#10=IFCWALL('0wall00000000000000001',$,'W',$,$,$,$,$,$);",
+    "#11=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+    "#12=IFCPROPERTYSINGLEVALUE('Edit',$,IFCLABEL('old'),$);",
+    "#13=IFCPROPERTYSET('0pset00000000000000001',$,'Pset_\\X2\\0103\\X0\\',$,(#11,#12));",
+    "#14=IFCRELDEFINESBYPROPERTIES('0rel000000000000000001',$,$,$,(#10),#13);",
+    "#15=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+    "#20=IFCELEMENTQUANTITY('0qset0000000000000001',$,'Qto_O''BrienQ',$,$,(#21));",
+    "#21=IFCQUANTITYLENGTH('Len',$,$,1.,$);",
+    "#22=IFCRELDEFINESBYPROPERTIES('0rel000000000000000003',$,$,$,(#10),#20);",
+    "#31=IFCPROPERTYSET('0EmptySetGlobalId00031',$,'Pset_O''Brien',$,());",
+    "#32=IFCRELDEFINESBYPROPERTIES('0EmptyRelGlobalId00032',$,$,$,(#10),#31);",
+    "#33=IFCPROPERTYSINGLEVALUE('Edit',$,IFCLABEL('new'),$);",
+    "#34=IFCPROPERTYSET('0pset00000000000000002',$,'Pset_O''Brien',$,(#15,#33));",
+    "#35=IFCRELDEFINESBYPROPERTIES('0rel000000000000000002',$,$,$,(#10),#34);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
    "name": "raw-log-ignores-undone-deletion-next-to-live-edit-15105",
    "why": "Raw getMutations rows can include an undone deletion. A later live edit is saved as though that deletion were absent (#15105).",
    "source": "empty-source-pset",

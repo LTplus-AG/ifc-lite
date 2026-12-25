@@ -12,7 +12,7 @@ use ifc_lite_core::slot;
 use crate::generated::step_log_tables::TYPE_OBJECT_CLASSES;
 
 use super::base::{BaseSets, PSet};
-use super::cow::{attribute_edit, retain_reused_source_members, ReuseByName, SharedSetDetachments};
+use super::cow::{attribute_edit, is_deleted_self_set, retain_reused_source_members, ReuseByName, SharedSetDetachments};
 use super::effective::psets_for;
 use super::extract::extract_entity;
 use super::jsval::JsVal;
@@ -123,6 +123,13 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
             let Some(name) = name.filter(|n| !n.is_empty()) else { continue };
             rel_defined.insert(name.clone());
             if names.contains(&name) {
+                // The view omits empty source sets. A member edit leaves the source relation in place.
+                if !is_deleted_self_set(pass, entity, &name)
+                    && attribute_edit(pass, set, slot::IfcPropertySet::HAS_PROPERTIES.index(), "HasProperties").is_none()
+                    && pass.src.line(set).is_some_and(|line| readers::has_empty_source_properties(&line))
+                {
+                    continue;
+                }
                 detachments.detach(rel, set, entity);
                 offers.push((name.clone(), set, Some(rel)));
                 pass.ledger.record_withheld(entity, Kind::PropertySet);

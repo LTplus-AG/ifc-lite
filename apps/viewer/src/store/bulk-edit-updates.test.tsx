@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * An action that edits many elements updates the store once, not once per
- * element. Counts store notifications, no clock. Also compares the resulting
+ * PR #15323: an action that edits many elements updates the store once, not
+ * once per element. Counts store notifications, no clock. Also compares the resulting
  * state, undo, redo and exported file with the same edits made one by one.
  */
 

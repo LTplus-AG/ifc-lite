@@ -907,6 +907,31 @@ it('#14889 a heading of a model that is not drawn yet goes into a file with the 
   assert.deepEqual([entry?.rotation, entry?.pivotOffset], [{ angle: QUARTER, pivot: PIVOT }, [FAR.x, FAR.y, FAR.z]]);
 });
 
+it('#14889 a heading followed when a load ends without a word is still taken back when a second copy arrives', async () => {
+  await openOldRecord('roof');
+  markModelLoadEnded('roof');
+  await wait();
+  assert.equal(placementFor(state().modelPlacement, 'roof').unread, 'failed');
+  // A single atomic undoable edit on another model makes the store subscriber run with a changed undo stack,
+  // so only the update inside `follow()` keeps `roof` tracked as automatically restored.
+  state().setModelRotation(['far'], { angle: 1, pivot: [0, 0, 0] });
+  await wait();
+  assert.equal(heading('roof').angle, QUARTER);
+  state().addModel({ ...model('roof-copy', 5, null), sourceContentHash: 'roof' });
+  await wait();
+  assert.deepEqual([corners('roof'), heading('roof').angle], [PLAIN, 0]);
+});
+
+it('#14889 finishing a load in the same frame where its old record was read does not save again', async () => {
+  await openOldRecord('porch');
+  assert.equal(placementFor(state().modelPlacement, 'porch').unread, 'loading');
+  localStorage.removeItem(key());
+  state().updateModel('porch', { loadState: 'complete' });
+  await wait();
+  assert.equal(placementFor(state().modelPlacement, 'porch').unread, undefined);
+  assert.equal(localStorage.getItem(key()), null);
+});
+
 // Last: a model id that ever had instanced shapes counts as having them for good.
 it('#14889 a house that cannot be moved onto the shared frame keeps its heading, in either order and in a file', async () => {
   // An earlier viewer saved the point in the house's own frame, and only a part of it says that it cannot be moved.

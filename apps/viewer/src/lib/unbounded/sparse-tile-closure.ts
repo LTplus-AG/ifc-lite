@@ -207,12 +207,13 @@ export async function installTileClosure(
     const wanted = api.sparseExpand(ids, 0);
     if (wanted.length === 0) return;
     const { cached, reads } = planSparseReads(source.index, wanted, budget, blockCache);
-    for (const { block, bytes } of cached) {
-      api.sparseInstallFiltered(bytes, wanted, block.start >>> 0, Math.floor(block.start / U32));
-    }
-    for (const span of reads) {
-      const bytes = await readSlice(span.start, span.start + span.byteLength);
-      api.sparseInstallFiltered(bytes, wanted, span.start >>> 0, Math.floor(span.start / U32));
+    // Of two records with the same number the one installed first counts. In file order that does not depend on the cache.
+    const hits = cached.map(({ block, bytes }) => ({ start: block.start, bytes, span: undefined }));
+    const misses = reads.map(span => ({ start: span.start, bytes: undefined, span }));
+    for (const { start, bytes: hit, span } of [...hits, ...misses].sort((a, b) => a.start - b.start)) {
+      const bytes = hit ?? await readSlice(start, start + span!.byteLength);
+      api.sparseInstallFiltered(bytes, wanted, start >>> 0, Math.floor(start / U32));
+      if (!span) continue;
       if (span.blocks.length === 1 && span.blocks[0]!.byteLength === bytes.byteLength) {
         blockCache.set(span.start, bytes);
       } else {

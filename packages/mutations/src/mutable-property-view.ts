@@ -19,7 +19,7 @@ import { PARAMETER_VALUES_SET, refuseDerivedParameterValues } from './parameter-
 import { encodeNonFiniteNumbers, decodeNonFiniteNumbers } from './nonfinite-json.js';
 import type { IfcAttributeValue, PropertyValue, PropertyMutation, PropertyPath, EntityTypeMutation, Mutation, NewEntity, EffectiveChange } from './types.js';
 import { quantityKey, attributeKey, generateMutationId } from './types.js';
-import { changesForEntity } from './effective-entity-changes.js';
+import { changesForEntity, editedIds } from './effective-entity-changes.js';
 import { collectEffectiveChanges, type AttributeExtractor } from './effective-changes.js';
 import { applyMutationsBatch } from './apply-mutations.js';
 import { MutableOverlayState } from './mutable-overlay-state.js';
@@ -67,6 +67,7 @@ export class MutablePropertyView extends MutableOverlayState {
         for (const id of draft.getAttributeOverrideEntityIds()) draft.indexAttributeOverride(id);
         return draft.overlayState();
       },
+      reindex: ids => { for (const id of ids) this.indexAttributeOverride(id); },
       matches: snapshot => this.matchesOverlayState(snapshot),
       publish: (snapshot, changedIds, shapeless) => this.restoreOverlayState(snapshot, undefined, changedIds, shapeless),
       draft: (snapshot, minNextExpressId = 1) => {
@@ -240,9 +241,7 @@ export class MutablePropertyView extends MutableOverlayState {
   }
   createEntity(type: string, attributes: IfcAttributeValue[]): NewEntity {
     if (!type || typeof type !== 'string') throw new Error('createEntity: type is required');
-    if (!Array.isArray(attributes)) {
-      throw new TypeError(`createEntity: attributes must be an array, got ${attributes === null ? 'null' : typeof attributes}`);
-    }
+    if (!Array.isArray(attributes)) throw new TypeError(`createEntity: attributes must be an array, got ${attributes === null ? 'null' : typeof attributes}`);
     return this.withDeferredAllocatorNotification(() => {
       const expressId = ++this.nextAllocatedId;
       const creationId = generateMutationId();
@@ -317,10 +316,9 @@ export class MutablePropertyView extends MutableOverlayState {
       + this.newEntities.size + this.tombstones.size;
   }
   getModifiedEntityCount(): number {
-    const ids = new Set<number>();
-    for (const change of this.getEffectiveChanges()) ids.add(change.entityId);
-    return ids.size;
+    return new Set(this.getEffectiveChanges().map(change => change.entityId)).size;
   }
+  getEditedEntityIds(): Set<number> { return editedIds(this.overlayState()); }
   getEffectiveChanges(entityId?: number): EffectiveChange[] {
     const state = this.overlayState();
     return collectEffectiveChanges(entityId === undefined ? state : changesForEntity(state, entityId, this.attributeKeysByEntity.get(entityId) ?? []), {
@@ -339,8 +337,9 @@ export class MutablePropertyView extends MutableOverlayState {
         entityId => draft.newEntities.has(entityId),
         (entityId, qsetName) => draft.deletedQsets.add(`${entityId}:${qsetName}`),
         (mutation, qsetName, quantName, retainHistory) => {
+          const record: Mutation = { ...mutation }, before = draft.captureSetOverlay('quantity', mutation.entityId, qsetName);
           draft.setQuantityMutation(mutation.entityId, quantityKey(mutation.entityId, qsetName, quantName), { operation: 'DELETE' }, [qsetName, quantName]);
-          if (retainHistory) draft.mutationHistory.push(mutation);
+          if (retainHistory) { draft.stampSetOverlay(record, before); draft.mutationHistory.push(record); } // undo needs this view's set, not the sender's
         },
         // A read-only set stays visible whatever a selector names; refusing it would drop the whole journal (#14584).
         (id, kind, name, guid, record) => detachSet({ ...draft.overlayContext(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),

@@ -6,7 +6,8 @@
   "Run by rust/export/tests/step_log_parity.rs and packages/export/src/step-log.parity.test.ts. Regenerate `expected` from the TypeScript exporter when its output changes on purpose; never by hand.",
   "`mergedCases` run MergedExporter.exportAsync over models with mutation views (each baked through StepExporter first) against export_merged_models_with_logs; `expected` is the DATA section, GlobalIds not present in any source replaced by <GUID>.",
   "`refusedCases` are logs the Rust writer refuses where the TypeScript replay writes a file WITHOUT one record (`skipped` is that record's index): the TypeScript half pins that skip, the Rust half and the wasm contract pin the refusal (`error` is a substring of the message).",
-  "`refusedByBothCases` are logs BOTH writers refuse: the Rust writer errs and the TypeScript StepExporter throws, each with a message containing `error`, and neither writes a file."
+  "`refusedByBothCases` are logs BOTH writers refuse: the Rust writer errs and the TypeScript StepExporter throws, each with a message containing `error`, and neither writes a file.",
+  "`wholeWarnings` lists the warnings for values rounded, or left out, where only whole numbers can stand (#14870); a case without it has none. The Rust merge names a model `Model \"<id>\"`, the TypeScript one by its name."
  ],
  "timeStamp": "2020-01-01T00:00:00",
  "sources": {
@@ -1236,6 +1237,105 @@
    "#13=IFCCARTESIANPOINT((0.,0.,0.));",
    "#14=IFCAXIS2PLACEMENT3D(#13,$,$);",
    "#15=IFCREPRESENTATIONMAP(#14,$);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
+  ],
+  "whole-numbers": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+   "#2=IFCORGANIZATION($,'Org',$,$,$);",
+   "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+   "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+   "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+   "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+   "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+   "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+   "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+   "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+   "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+   "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+   "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+   "#14=IFCLOCALPLACEMENT($,#11);",
+   "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(47,22,3,0),$,$,$,$);",
+   "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+   "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+   "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+   "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+   "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+   "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,12,11,0.17,0.28,$);",
+   "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$,.STANDARD.);",
+   "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+   "#24=IFCMATERIAL('Brick',$,$);",
+   "#25=IFCMATERIALLAYER(#24,200.,$,$,$,$,50);",
+   "#26=IFCMATERIALLAYERSET((#25),$,$);",
+   "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+   "#28=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(4),$);",
+   "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#28));",
+   "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#29);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
+  ],
+  "walls-unreadable": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+   "#2=IFCORGANIZATION($,'Org',$,$,$);",
+   "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+   "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+   "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+   "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+   "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+   "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+   "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+   "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+   "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+   "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+   "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+   "#14=IFCLOCALPLACEMENT($,#11);",
+   "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+   "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+   "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+   "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+   "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+   "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+   "#21=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXz',#5,'Wall A','A wall',$,$,$,'W-A',.STANDARD.);",
+   "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpA',#5,'Wall B',$,$,$,$,/* gap */,.STANDARD.);",
+   "#23=IFCSLAB('2w1QZ7m8b3ExpQ1LwVfq3K',#5,'Slab',$,$,$,$,$,.FLOOR.);",
+   "#24=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1X',#5,$,$,(#21,#22,#23),#17);",
+   "#25=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
+   "#26=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);",
+   "#27=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.25),$);",
+   "#28=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('W01'),$);",
+   "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Pset_WallCommon',$,(#25,#26,#27,#28));",
+   "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#21),#29);",
+   "#31=IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('Long note'),$);",
+   "#32=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(3),$);",
+   "#33=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(200.),$);",
+   "#34=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#5,'Custom',$,(#31,#32,#33));",
+   "#35=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5F',#5,$,$,(#21,#22),#34);",
+   "#36=IFCQUANTITYLENGTH('Length',$,$,5000.,$);",
+   "#37=IFCQUANTITYAREA('NetSideArea',$,$,15.5,$);",
+   "#38=IFCQUANTITYVOLUME('NetVolume',$,$,3.1,$);",
+   "#39=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kL',#5,'Qto_WallBaseQuantities',$,$,(#36,#37,#38));",
+   "#40=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#5,$,$,(#21),#39);",
+   "#41=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.F.),$);",
+   "#42=IFCPROPERTYSET('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#5,'Pset_WallCommon',$,(#41));",
+   "#43=IFCWALLTYPE('3Gg4Ff5Ee6Dd7Cc8Bb9Aa0',#5,'Basic Wall',$,$,(#42),$,/* gap */,'b',.STANDARD.);",
+   "#44=IFCRELDEFINESBYTYPE('1Zz2Yy3Xx4Ww5Vv6Uu7Tt8',#5,$,$,(#21,#22),#43);",
+   "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+   "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
+   "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
    "ENDSEC;",
    "END-ISO-10303-21;"
   ]
@@ -2777,6 +2877,9 @@
     "#62=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#5,$,$,(#21),#61);",
     "ENDSEC;",
     "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Property 'Count' in 'Custom' of #21 (3nZ2y9nY9FExK3Wg9nLvXz): 2.7 was written as 3, because this property holds whole numbers only."
    ]
   },
   {
@@ -5342,6 +5445,8 @@
     "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
     "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
     "#14=IFCLOCALPLACEMENT($,#11);",
+    "#48=IFCPROJECTEDCRS('EPSG:2056','null','CH1903+',$,$,$,#50);",
+    "#49=IFCMAPCONVERSION(#12,#48,2600000.5,1200000.,400.,1.,0.,1.);",
     "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
     "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
     "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
@@ -5372,8 +5477,6 @@
     "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
     "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
     "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
-    "#48=IFCPROJECTEDCRS('EPSG:2056','null','CH1903+',$,$,$,#50);",
-    "#49=IFCMAPCONVERSION(#12,#48,2600000.5,1200000.,400.,1.,0.,1.);",
     "#51=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('3HR'),$);",
     "#52=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Pset_WallCommon',$,(#51,#26,#27,#28));",
     "#53=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#21),#52);",
@@ -6141,6 +6244,8 @@
     "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
     "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
     "#14=IFCLOCALPLACEMENT($,#11);",
+    "#48=IFCPROJECTEDCRS('EPSG:2056',$,'$','#12','*',$,#6);",
+    "#49=IFCMAPCONVERSION(#12,#48,2600000.,1200000.,400.,1.,0.,1.);",
     "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
     "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
     "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
@@ -6171,8 +6276,6 @@
     "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
     "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
     "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
-    "#48=IFCPROJECTEDCRS('EPSG:2056',$,'$','#12','*',$,#6);",
-    "#49=IFCMAPCONVERSION(#12,#48,2600000.,1200000.,400.,1.,0.,1.);",
     "#50=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('3HR'),$);",
     "#51=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Pset_WallCommon',$,(#50,#26,#27,#28));",
     "#52=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#21),#51);",
@@ -6234,6 +6337,8 @@
     "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
     "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
     "#14=IFCLOCALPLACEMENT($,#11);",
+    "#48=IFCPROJECTEDCRS('^','^@','\\X2\\0000\\X0\\ab','#5','*','$',#6);",
+    "#49=IFCMAPCONVERSION(#12,#48,2600000.,1200000.,400.,1.,0.,1.);",
     "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
     "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
     "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
@@ -6264,8 +6369,6 @@
     "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
     "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
     "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
-    "#48=IFCPROJECTEDCRS('^','^@','\\X2\\0000\\X0\\ab','#5','*','$',#6);",
-    "#49=IFCMAPCONVERSION(#12,#48,2600000.,1200000.,400.,1.,0.,1.);",
     "#50=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('3HR'),$);",
     "#51=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Pset_WallCommon',$,(#50,#26,#27,#28));",
     "#52=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#21),#51);",
@@ -7196,7 +7299,6 @@
     "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
     "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
     "#21=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXz',#5,'Wall A','A wall',$,$,$,'W-A',.STANDARD.);",
-    "#22=IFCWALL('2Aa3Bb4Cc5Dd6Ee7Ff8Gg1',#5,'Wall B (later record)','edited',$,$,$,'W-B2',.STANDARD.);",
     "#23=IFCSLAB('2w1QZ7m8b3ExpQ1LwVfq3K',#5,'Slab',$,$,$,$,$,.FLOOR.);",
     "#24=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1X',#5,$,$,(#21,#22,#23),#17);",
     "#25=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
@@ -7222,6 +7324,7 @@
     "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
     "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
     "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
+    "#22=IFCWALL('2Aa3Bb4Cc5Dd6Ee7Ff8Gg1',#5,'Wall B (later record)','edited',$,$,$,'W-B2',.STANDARD.);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
@@ -7362,6 +7465,12 @@
     "#54=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#21),#53);",
     "ENDSEC;",
     "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Property 'IntText' in 'Pset_WallCommon' of #21 (3nZ2y9nY9FExK3Wg9nLvXz): \"abc\" cannot be written as a whole number, so the property was written without a value.",
+    "Property 'IntHuge' in 'Pset_WallCommon' of #21 (3nZ2y9nY9FExK3Wg9nLvXz): 1e+21 cannot be written as a whole number, so the property was written without a value.",
+    "Property 'IntInfinity' in 'Pset_WallCommon' of #21 (3nZ2y9nY9FExK3Wg9nLvXz): Infinity cannot be written as a whole number, so the property was written without a value.",
+    "Property 'IntOk' in 'Pset_WallCommon' of #21 (3nZ2y9nY9FExK3Wg9nLvXz): 41.5 was written as 42, because this property holds whole numbers only."
    ]
   },
   {
@@ -10116,11 +10225,11 @@
     "ENDSEC;",
     "DATA;",
     "#30=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('EI30'),$);",
-    "#34=IFCDOORLININGPROPERTIES('0DoorLiningGlobalId034',$,'Lining',$,0.1,0.05,$,$,$,$,$,$,$,$,$);",
     "#40=IFCPROPERTYSINGLEVALUE('Glazing',$,IFCLABEL('double'),$);",
     "#41=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
     "#42=IFCPROPERTYSET('0WindowSetGlobalId0042',$,'Pset_WindowCommon',$,(#40,#41));",
     "#43=IFCWINDOWSTYLE('0WindowStyleGlobalId43',$,'Window style',$,$,(#42),$,$,.NOTDEFINED.,.SINGLE_PANEL.,.F.,.F.);",
+    "#34=IFCDOORLININGPROPERTIES('0DoorLiningGlobalId034',$,'Lining',$,0.1,0.05,$,$,$,$,$,$,$,$,$);",
     "#44=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('changed'),$);",
     "#45=IFCPROPERTYSET('0DoorSetGlobalId000032',$,'Pset_DoorCommon',$,(#30,#44));",
     "#33=IFCDOORSTYLE('0DoorStyleGlobalId0033',$,'Door style',$,$,(#45),$,$,.SINGLE_SWING_LEFT.,.WOOD.,.F.,.F.);",
@@ -10168,11 +10277,11 @@
     "ENDSEC;",
     "DATA;",
     "#30=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('EI30'),$);",
-    "#34=IFCDOORLININGPROPERTIES('0DoorLiningGlobalId034',$,'Lining',$,0.1,0.05,$,$,$,$,$,$,$,$,$);",
     "#40=IFCPROPERTYSINGLEVALUE('Glazing',$,IFCLABEL('double'),$);",
     "#41=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
     "#42=IFCPROPERTYSET('0WindowSetGlobalId0042',$,'Pset_WindowCommon',$,(#40,#41));",
     "#43=IFCWINDOWSTYLE('0WindowStyleGlobalId43',$,'Window style',$,$,(#42),$,$,.NOTDEFINED.,.SINGLE_PANEL.,.F.,.F.);",
+    "#34=IFCDOORLININGPROPERTIES('0DoorLiningGlobalId034',$,'Lining',$,0.1,0.05,$,$,$,$,$,$,$,$,$);",
     "#44=IFCPROPERTYSET('0DoorSetGlobalId000032',$,'Next',$,(#30));",
     "#33=IFCDOORSTYLE('0DoorStyleGlobalId0033',$,'Door style',$,$,(#44,#34),$,$,.SINGLE_SWING_LEFT.,.WOOD.,.F.,.F.);",
     "ENDSEC;",
@@ -10669,6 +10778,1843 @@
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
+  },
+  {
+   "name": "counts-are-whole-in-ifc4x3",
+   "why": "#14817: IfcCountMeasure is an INTEGER in IFC4X3, so a whole count has no decimal point and a fraction is rounded.",
+   "source": "uri-ifc4x3",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "CREATE_QUANTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 22,
+      "psetName": "Qto_New",
+      "propName": "Whole",
+      "oldValue": null,
+      "newValue": 3,
+      "quantityType": 3
+     },
+     {
+      "id": "m2",
+      "type": "CREATE_QUANTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 22,
+      "psetName": "Qto_New",
+      "propName": "Fraction",
+      "oldValue": null,
+      "newValue": 2.5,
+      "quantityType": 3
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 5 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4X3'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXz',#5,'Wall A','A wall',$,$,$,'W-A',.STANDARD.);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpA',#5,'Wall B',$,$,$,$,'W-B',.STANDARD.);",
+    "#23=IFCSLAB('2w1QZ7m8b3ExpQ1LwVfq3K',#5,'Slab',$,$,$,$,$,.FLOOR.);",
+    "#24=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1X',#5,$,$,(#21,#22,#23),#17);",
+    "#25=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
+    "#26=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);",
+    "#27=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.25),$);",
+    "#28=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('W01'),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Pset_WallCommon',$,(#25,#26,#27,#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#21),#29);",
+    "#31=IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('Long note'),$);",
+    "#32=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(3),$);",
+    "#33=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(200.),$);",
+    "#34=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#5,'Custom',$,(#31,#32,#33,#48));",
+    "#35=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5F',#5,$,$,(#21,#22),#34);",
+    "#36=IFCQUANTITYLENGTH('Length',$,$,5000.,$);",
+    "#37=IFCQUANTITYAREA('NetSideArea',$,$,15.5,$);",
+    "#38=IFCQUANTITYVOLUME('NetVolume',$,$,3.1,$);",
+    "#39=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kL',#5,'Qto_WallBaseQuantities',$,$,(#36,#37,#38));",
+    "#40=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#5,$,$,(#21),#39);",
+    "#41=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.F.),$);",
+    "#42=IFCPROPERTYSET('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#5,'Pset_WallCommon',$,(#41));",
+    "#43=IFCWALLTYPE('3Gg4Ff5Ee6Dd7Cc8Bb9Aa0',#5,'Basic Wall',$,$,(#42),$,$,$,.STANDARD.);",
+    "#44=IFCRELDEFINESBYTYPE('1Zz2Yy3Xx4Ww5Vv6Uu7Tt8',#5,$,$,(#21,#22),#43);",
+    "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+    "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
+    "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
+    "#48=IFCPROPERTYSINGLEVALUE('Link',$,IFCURIREFERENCE('http://a'),$);",
+    "#49=IFCQUANTITYCOUNT('Whole',$,$,3,$);",
+    "#50=IFCQUANTITYCOUNT('Fraction',$,$,3,$);",
+    "#51=IFCELEMENTQUANTITY('<GUID>',#5,'Qto_New',$,$,(#49,#50));",
+    "#52=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#22),#51);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Quantity 'Fraction' in 'Qto_New' of #22 (0uK8j9R5T5E8Gf7Ybq5ZpA): 2.5 was written as 3, because this quantity holds whole numbers only."
+   ]
+  },
+  {
+   "name": "counts-keep-a-fraction-in-ifc4",
+   "why": "#14817: IfcCountMeasure is a NUMBER in IFC4.",
+   "source": "walls-without-quantities",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "CREATE_QUANTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 22,
+      "psetName": "Qto_New",
+      "propName": "Fraction",
+      "oldValue": null,
+      "newValue": 2.5,
+      "quantityType": 3
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 4 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXz',#5,'Wall A','A wall',$,$,$,'W-A',.STANDARD.);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpA',#5,'Wall B',$,$,$,$,'W-B',.STANDARD.);",
+    "#23=IFCSLAB('2w1QZ7m8b3ExpQ1LwVfq3K',#5,'Slab',$,$,$,$,$,.FLOOR.);",
+    "#24=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1X',#5,$,$,(#21,#22,#23),#17);",
+    "#25=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
+    "#26=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);",
+    "#27=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.25),$);",
+    "#28=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('W01'),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Pset_WallCommon',$,(#25,#26,#27,#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#21),#29);",
+    "#31=IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('Long note'),$);",
+    "#32=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(3),$);",
+    "#33=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(200.),$);",
+    "#34=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#5,'Custom',$,(#31,#32,#33));",
+    "#35=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5F',#5,$,$,(#21,#22),#34);",
+    "#41=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.F.),$);",
+    "#42=IFCPROPERTYSET('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#5,'Pset_WallCommon',$,(#41));",
+    "#43=IFCWALLTYPE('3Gg4Ff5Ee6Dd7Cc8Bb9Aa0',#5,'Basic Wall',$,$,(#42),$,$,$,.STANDARD.);",
+    "#44=IFCRELDEFINESBYTYPE('1Zz2Yy3Xx4Ww5Vv6Uu7Tt8',#5,$,$,(#21,#22),#43);",
+    "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+    "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
+    "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
+    "#48=IFCQUANTITYCOUNT('Fraction',$,$,2.5,$);",
+    "#49=IFCELEMENTQUANTITY('<GUID>',#5,'Qto_New',$,$,(#48));",
+    "#50=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#22),#49);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "typed-count-is-whole-in-ifc4x3",
+   "why": "#14817: an IfcCountMeasure set directly on a record follows the schema of the file too.",
+   "source": "uri-ifc4x3",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 32,
+      "attributeName": "@2",
+      "oldValue": null,
+      "newValue": {
+       "typed": {
+        "type": "IfcCountMeasure",
+        "value": 2.5
+       }
+      }
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 1 modification'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4X3'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXz',#5,'Wall A','A wall',$,$,$,'W-A',.STANDARD.);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpA',#5,'Wall B',$,$,$,$,'W-B',.STANDARD.);",
+    "#23=IFCSLAB('2w1QZ7m8b3ExpQ1LwVfq3K',#5,'Slab',$,$,$,$,$,.FLOOR.);",
+    "#24=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1X',#5,$,$,(#21,#22,#23),#17);",
+    "#25=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
+    "#26=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);",
+    "#27=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.25),$);",
+    "#28=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('W01'),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Pset_WallCommon',$,(#25,#26,#27,#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#21),#29);",
+    "#31=IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('Long note'),$);",
+    "#32=IFCPROPERTYSINGLEVALUE('Count',$,IFCCOUNTMEASURE(3),$);",
+    "#33=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(200.),$);",
+    "#34=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#5,'Custom',$,(#31,#32,#33,#48));",
+    "#35=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5F',#5,$,$,(#21,#22),#34);",
+    "#36=IFCQUANTITYLENGTH('Length',$,$,5000.,$);",
+    "#37=IFCQUANTITYAREA('NetSideArea',$,$,15.5,$);",
+    "#38=IFCQUANTITYVOLUME('NetVolume',$,$,3.1,$);",
+    "#39=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kL',#5,'Qto_WallBaseQuantities',$,$,(#36,#37,#38));",
+    "#40=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#5,$,$,(#21),#39);",
+    "#41=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.F.),$);",
+    "#42=IFCPROPERTYSET('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#5,'Pset_WallCommon',$,(#41));",
+    "#43=IFCWALLTYPE('3Gg4Ff5Ee6Dd7Cc8Bb9Aa0',#5,'Basic Wall',$,$,(#42),$,$,$,.STANDARD.);",
+    "#44=IFCRELDEFINESBYTYPE('1Zz2Yy3Xx4Ww5Vv6Uu7Tt8',#5,$,$,(#21,#22),#43);",
+    "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+    "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
+    "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
+    "#48=IFCPROPERTYSINGLEVALUE('Link',$,IFCURIREFERENCE('http://a'),$);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Attribute NominalValue of #32 (IfcPropertySingleValue): 2.5 was written as 3, because this attribute holds whole numbers only."
+   ]
+  },
+  {
+   "name": "quantity-number-is-left-out-in-ifc4",
+   "why": "#14882: IFC4 has no IfcQuantityNumber, so the quantity is left out and the rest of its set stays.",
+   "source": "walls",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "CREATE_QUANTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 22,
+      "psetName": "Qto_New",
+      "propName": "Ratio",
+      "oldValue": null,
+      "newValue": 0.5,
+      "quantityType": 6
+     },
+     {
+      "id": "m2",
+      "type": "CREATE_QUANTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 22,
+      "psetName": "Qto_New",
+      "propName": "Length",
+      "oldValue": null,
+      "newValue": 2,
+      "quantityType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 4 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXz',#5,'Wall A','A wall',$,$,$,'W-A',.STANDARD.);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpA',#5,'Wall B',$,$,$,$,'W-B',.STANDARD.);",
+    "#23=IFCSLAB('2w1QZ7m8b3ExpQ1LwVfq3K',#5,'Slab',$,$,$,$,$,.FLOOR.);",
+    "#24=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1X',#5,$,$,(#21,#22,#23),#17);",
+    "#25=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
+    "#26=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);",
+    "#27=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.25),$);",
+    "#28=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('W01'),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Pset_WallCommon',$,(#25,#26,#27,#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#21),#29);",
+    "#31=IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('Long note'),$);",
+    "#32=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(3),$);",
+    "#33=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(200.),$);",
+    "#34=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#5,'Custom',$,(#31,#32,#33));",
+    "#35=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5F',#5,$,$,(#21,#22),#34);",
+    "#36=IFCQUANTITYLENGTH('Length',$,$,5000.,$);",
+    "#37=IFCQUANTITYAREA('NetSideArea',$,$,15.5,$);",
+    "#38=IFCQUANTITYVOLUME('NetVolume',$,$,3.1,$);",
+    "#39=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kL',#5,'Qto_WallBaseQuantities',$,$,(#36,#37,#38));",
+    "#40=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#5,$,$,(#21),#39);",
+    "#41=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.F.),$);",
+    "#42=IFCPROPERTYSET('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#5,'Pset_WallCommon',$,(#41));",
+    "#43=IFCWALLTYPE('3Gg4Ff5Ee6Dd7Cc8Bb9Aa0',#5,'Basic Wall',$,$,(#42),$,$,$,.STANDARD.);",
+    "#44=IFCRELDEFINESBYTYPE('1Zz2Yy3Xx4Ww5Vv6Uu7Tt8',#5,$,$,(#21,#22),#43);",
+    "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+    "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
+    "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
+    "#49=IFCQUANTITYLENGTH('Length',$,$,2.,$);",
+    "#50=IFCELEMENTQUANTITY('<GUID>',#5,'Qto_New',$,$,(#49));",
+    "#51=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#22),#50);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "whole-number-attributes-are-rounded-and-listed",
+   "why": "#14870: a fraction set in an INTEGER slot, by position or by name, alone or in a list, is rounded, and each one has a warning (`wholeWarnings`).",
+   "source": "whole-numbers",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 15,
+      "attributeName": "@9",
+      "oldValue": null,
+      "newValue": [
+       47.4,
+       22.6,
+       3
+      ]
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 15,
+      "attributeName": "@10",
+      "oldValue": null,
+      "newValue": [
+       8,
+       "32.5",
+       0
+      ]
+     },
+     {
+      "id": "m3",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 21,
+      "attributeName": "NumberOfRisers",
+      "newValue": "12.5",
+      "oldValue": null
+     },
+     {
+      "id": "m4",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 21,
+      "attributeName": "@9",
+      "oldValue": null,
+      "newValue": "9007199254740993"
+     },
+     {
+      "id": "m5",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 28,
+      "attributeName": "@2",
+      "oldValue": null,
+      "newValue": {
+       "typed": {
+        "type": "IfcInteger",
+        "value": 6.5
+       }
+      }
+     },
+     {
+      "id": "m6",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 25,
+      "attributeName": "@6",
+      "oldValue": null,
+      "newValue": 49.5
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 3 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(47,23,3),(8,33,0),$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,13,9007199254740993,0.17,0.28,$);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$,.STANDARD.);",
+    "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+    "#24=IFCMATERIAL('Brick',$,$);",
+    "#25=IFCMATERIALLAYER(#24,200.,$,$,$,$,50);",
+    "#26=IFCMATERIALLAYERSET((#25),$,$);",
+    "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+    "#28=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(7),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#29);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Attribute RefLatitude of #15 (IfcSite): 47.4 was written as 47, because this attribute holds whole numbers only.",
+    "Attribute RefLatitude of #15 (IfcSite): 22.6 was written as 23, because this attribute holds whole numbers only.",
+    "Attribute RefLongitude of #15 (IfcSite): \"32.5\" was written as 33, because this attribute holds whole numbers only.",
+    "Attribute NumberOfRisers of #21 (IfcStairFlight): \"12.5\" was written as 13, because this attribute holds whole numbers only.",
+    "Attribute Priority of #25 (IfcMaterialLayer): 49.5 was written as 50, because this attribute holds whole numbers only.",
+    "Attribute NominalValue of #28 (IfcPropertySingleValue): 6.5 was written as 7, because this attribute holds whole numbers only."
+   ]
+  },
+  {
+   "name": "whole-number-properties-are-rounded-and-listed",
+   "why": "#14870: a fraction in an INTEGER property is rounded and a value from 1e21 up is left out; both have a warning, a whole value has none.",
+   "source": "whole-numbers",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Custom",
+      "propName": "Layers",
+      "oldValue": null,
+      "newValue": 2.5,
+      "valueType": 2
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Pset_New",
+      "propName": "Down",
+      "oldValue": null,
+      "newValue": -2.5,
+      "valueType": 2
+     },
+     {
+      "id": "m3",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Pset_New",
+      "propName": "Whole",
+      "oldValue": null,
+      "newValue": 3,
+      "valueType": 2
+     },
+     {
+      "id": "m4",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Pset_New",
+      "propName": "Huge",
+      "oldValue": null,
+      "newValue": 1e+21,
+      "valueType": 2
+     },
+     {
+      "id": "m5",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Pset_New",
+      "propName": "Exact",
+      "oldValue": null,
+      "newValue": "9007199254740993",
+      "valueType": 2
+     },
+     {
+      "id": "m6",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Pset_New",
+      "propName": "Text",
+      "oldValue": null,
+      "newValue": "1.00000000000000001",
+      "valueType": 2
+     },
+     {
+      "id": "m7",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Pset_New",
+      "propName": "Real",
+      "oldValue": null,
+      "newValue": 2.5,
+      "valueType": 1
+     },
+     {
+      "id": "m8",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Pset_New",
+      "propName": "Declared",
+      "oldValue": null,
+      "newValue": 7.5,
+      "valueType": 2,
+      "dataType": "IfcInteger"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 13 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(47,22,3,0),$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,12,11,0.17,0.28,$);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$,.STANDARD.);",
+    "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+    "#24=IFCMATERIAL('Brick',$,$);",
+    "#25=IFCMATERIALLAYER(#24,200.,$,$,$,$,50);",
+    "#26=IFCMATERIALLAYERSET((#25),$,$);",
+    "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+    "#31=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(3),$);",
+    "#32=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#31));",
+    "#33=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#32);",
+    "#34=IFCPROPERTYSINGLEVALUE('Down',$,IFCINTEGER(-2),$);",
+    "#35=IFCPROPERTYSINGLEVALUE('Whole',$,IFCINTEGER(3),$);",
+    "#36=IFCPROPERTYSINGLEVALUE('Huge',$,$,$);",
+    "#37=IFCPROPERTYSINGLEVALUE('Exact',$,IFCINTEGER(9007199254740993),$);",
+    "#38=IFCPROPERTYSINGLEVALUE('Text',$,IFCINTEGER(1),$);",
+    "#39=IFCPROPERTYSINGLEVALUE('Real',$,IFCREAL(2.5),$);",
+    "#40=IFCPROPERTYSINGLEVALUE('Declared',$,IFCINTEGER(8),$);",
+    "#41=IFCPROPERTYSET('<GUID>',#5,'Pset_New',$,(#34,#35,#36,#37,#38,#39,#40));",
+    "#42=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#22),#41);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Property 'Layers' in 'Custom' of #22 (0uK8j9R5T5E8Gf7Ybq5ZpB): 2.5 was written as 3, because this property holds whole numbers only.",
+    "Property 'Down' in 'Pset_New' of #22 (0uK8j9R5T5E8Gf7Ybq5ZpB): -2.5 was written as -2, because this property holds whole numbers only.",
+    "Property 'Huge' in 'Pset_New' of #22 (0uK8j9R5T5E8Gf7Ybq5ZpB): 1e+21 cannot be written as a whole number, so the property was written without a value.",
+    "Property 'Text' in 'Pset_New' of #22 (0uK8j9R5T5E8Gf7Ybq5ZpB): \"1.00000000000000001\" was written as 1, because this property holds whole numbers only.",
+    "Property 'Declared' in 'Pset_New' of #22 (0uK8j9R5T5E8Gf7Ybq5ZpB): 7.5 was written as 8, because this property holds whole numbers only."
+   ]
+  },
+  {
+   "name": "whole-numbers-of-created-records-are-listed",
+   "why": "#14870: created records are listed like edited ones; a retype moves the value to the slot of its name or drops it with its warning, and an edit replaces the warning of what it overwrites.",
+   "source": "whole-numbers",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 31,
+      "attributeName": "IfcCartesianPointList3D"
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 32,
+      "attributeName": "IfcTriangulatedFaceSet"
+     },
+     {
+      "id": "m3",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 33,
+      "attributeName": "IfcStairFlight"
+     },
+     {
+      "id": "m4",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 34,
+      "attributeName": "IfcStairFlight"
+     },
+     {
+      "id": "m5",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 35,
+      "attributeName": "IfcStairFlight"
+     },
+     {
+      "id": "m6",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 33,
+      "attributeName": "NumberOfRisers",
+      "newValue": "14",
+      "oldValue": null
+     },
+     {
+      "id": "m7",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ENTITY_TYPE",
+      "entityId": 34,
+      "attributeName": "IfcWall",
+      "newValue": "IfcWall",
+      "oldValue": "IfcStairFlight"
+     },
+     {
+      "id": "m8",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 35,
+      "attributeName": "@9",
+      "oldValue": null,
+      "newValue": 7.5
+     }
+    ],
+    "exportedAt": 0,
+    "newEntities": [
+     {
+      "expressId": 31,
+      "type": "IfcCartesianPointList3D",
+      "attributes": [
+       [
+        [
+         0,
+         0,
+         0
+        ],
+        [
+         1000,
+         0,
+         0
+        ],
+        [
+         0,
+         1000,
+         0
+        ]
+       ]
+      ]
+     },
+     {
+      "expressId": 32,
+      "type": "IfcTriangulatedFaceSet",
+      "attributes": [
+       "#31",
+       null,
+       null,
+       [
+        [
+         1,
+         2.4,
+         2.6
+        ]
+       ],
+       null
+      ]
+     },
+     {
+      "expressId": 33,
+      "type": "IfcStairFlight",
+      "attributes": [
+       "2Aa3Bb4Cc5Dd6Ee7Ff8Gg1",
+       "#5",
+       "New flight",
+       null,
+       null,
+       null,
+       null,
+       null,
+       14.5,
+       13.5,
+       0.17,
+       0.28,
+       null
+      ]
+     },
+     {
+      "expressId": 34,
+      "type": "IfcStairFlight",
+      "attributes": [
+       "2Aa3Bb4Cc5Dd6Ee7Ff8Gg2",
+       "#5",
+       "New flight",
+       null,
+       null,
+       null,
+       null,
+       null,
+       14.5,
+       13.5,
+       0.17,
+       0.28,
+       null
+      ]
+     },
+     {
+      "expressId": 35,
+      "type": "IfcStairFlight",
+      "attributes": [
+       "2Aa3Bb4Cc5Dd6Ee7Ff8Gg3",
+       "#5",
+       "New flight",
+       null,
+       null,
+       null,
+       null,
+       null,
+       14,
+       13,
+       0.17,
+       0.28,
+       null
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 5 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(47,22,3,0),$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,12,11,0.17,0.28,$);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$,.STANDARD.);",
+    "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+    "#24=IFCMATERIAL('Brick',$,$);",
+    "#25=IFCMATERIALLAYER(#24,200.,$,$,$,$,50);",
+    "#26=IFCMATERIALLAYERSET((#25),$,$);",
+    "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+    "#28=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(4),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#29);",
+    "#31=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1000.,0.,0.),(0.,1000.,0.)));",
+    "#32=IFCTRIANGULATEDFACESET(#31,$,$,((1,2,3)),$);",
+    "#33=IFCSTAIRFLIGHT('<GUID>',#5,'New flight',$,$,$,$,$,14,14,0.17,0.28,$);",
+    "#34=IFCWALL('<GUID>',#5,'New flight',$,$,$,$,$,$);",
+    "#35=IFCSTAIRFLIGHT('<GUID>',#5,'New flight',$,$,$,$,$,14,8,0.17,0.28,$);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Attribute CoordIndex of #32 (IfcTriangulatedFaceSet): 2.4 was written as 2, because this attribute holds whole numbers only.",
+    "Attribute CoordIndex of #32 (IfcTriangulatedFaceSet): 2.6 was written as 3, because this attribute holds whole numbers only.",
+    "Attribute NumberOfTreads of #33 (IfcStairFlight): 13.5 was written as 14, because this attribute holds whole numbers only.",
+    "Attribute NumberOfTreads of #35 (IfcStairFlight): 7.5 was written as 8, because this attribute holds whole numbers only."
+   ]
+  },
+  {
+   "name": "whole-numbers-a-conversion-drops-are-not-listed",
+   "why": "#14870: IFC2X3 has no Priority on IfcMaterialLayer, so its rounded value is not in the file and has no warning; the riser count stays under its other name.",
+   "source": "whole-numbers",
+   "schema": "IFC2X3",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 15,
+      "attributeName": "@9",
+      "oldValue": null,
+      "newValue": [
+       47.4,
+       22.6,
+       3
+      ]
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 15,
+      "attributeName": "@10",
+      "oldValue": null,
+      "newValue": [
+       8,
+       "32.5",
+       0
+      ]
+     },
+     {
+      "id": "m3",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 21,
+      "attributeName": "NumberOfRisers",
+      "newValue": "12.5",
+      "oldValue": null
+     },
+     {
+      "id": "m4",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 21,
+      "attributeName": "@9",
+      "oldValue": null,
+      "newValue": "9007199254740993"
+     },
+     {
+      "id": "m5",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 25,
+      "attributeName": "@6",
+      "oldValue": null,
+      "newValue": 49.5
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 2 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC2X3'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(47,23,3),(8,33,0),$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,13,9007199254740993,0.17,0.28);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$);",
+    "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+    "#24=IFCMATERIAL('Brick');",
+    "#25=IFCMATERIALLAYER(#24,200.,$);",
+    "#26=IFCMATERIALLAYERSET((#25),$);",
+    "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+    "#28=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(4),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#29);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Attribute RefLatitude of #15 (IfcSite): 47.4 was written as 47, because this attribute holds whole numbers only.",
+    "Attribute RefLatitude of #15 (IfcSite): 22.6 was written as 23, because this attribute holds whole numbers only.",
+    "Attribute RefLongitude of #15 (IfcSite): \"32.5\" was written as 33, because this attribute holds whole numbers only.",
+    "Attribute NumberOfRisers of #21 (IfcStairFlight): \"12.5\" was written as 13, because this attribute holds whole numbers only."
+   ]
+  },
+  {
+   "name": "whole-lengths-keep-the-decimal-point-in-ifc2x3",
+   "why": "#14996: a whole number in a length attribute keeps its decimal point, given on creation or set later, also on IfcChamferEdgeFeature.",
+   "source": "ifc2x3",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 25,
+      "attributeName": "IfcCartesianPoint"
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 26,
+      "attributeName": "IfcAxis2Placement3D"
+     },
+     {
+      "id": "m3",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 27,
+      "attributeName": "IfcLShapeProfileDef"
+     },
+     {
+      "id": "m4",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 28,
+      "attributeName": "IfcCShapeProfileDef"
+     },
+     {
+      "id": "m5",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 29,
+      "attributeName": "IfcRectangularPyramid"
+     },
+     {
+      "id": "m6",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 30,
+      "attributeName": "IfcRightCircularCone"
+     },
+     {
+      "id": "m7",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 31,
+      "attributeName": "IfcRightCircularCylinder"
+     },
+     {
+      "id": "m8",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 32,
+      "attributeName": "IfcLShapeProfileDef"
+     },
+     {
+      "id": "m9",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 33,
+      "attributeName": "IfcRightCircularCylinder"
+     },
+     {
+      "id": "m10",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 34,
+      "attributeName": "IfcChamferEdgeFeature"
+     },
+     {
+      "id": "m11",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 32,
+      "attributeName": "Width",
+      "newValue": "90",
+      "oldValue": null
+     },
+     {
+      "id": "m12",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 33,
+      "attributeName": "@1",
+      "oldValue": null,
+      "newValue": 4
+     }
+    ],
+    "exportedAt": 0,
+    "newEntities": [
+     {
+      "expressId": 25,
+      "type": "IfcCartesianPoint",
+      "attributes": [
+       [
+        0,
+        0,
+        0
+       ]
+      ]
+     },
+     {
+      "expressId": 26,
+      "type": "IfcAxis2Placement3D",
+      "attributes": [
+       "#25",
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 27,
+      "type": "IfcLShapeProfileDef",
+      "attributes": [
+       ".AREA.",
+       "L",
+       null,
+       120,
+       100,
+       10,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 28,
+      "type": "IfcCShapeProfileDef",
+      "attributes": [
+       ".AREA.",
+       "C",
+       null,
+       200,
+       80,
+       5,
+       20,
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 29,
+      "type": "IfcRectangularPyramid",
+      "attributes": [
+       "#26",
+       3,
+       4,
+       5
+      ]
+     },
+     {
+      "expressId": 30,
+      "type": "IfcRightCircularCone",
+      "attributes": [
+       "#26",
+       3,
+       1
+      ]
+     },
+     {
+      "expressId": 31,
+      "type": "IfcRightCircularCylinder",
+      "attributes": [
+       "#26",
+       3,
+       1
+      ]
+     },
+     {
+      "expressId": 32,
+      "type": "IfcLShapeProfileDef",
+      "attributes": [
+       ".AREA.",
+       "L edited",
+       null,
+       120,
+       null,
+       10,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 33,
+      "type": "IfcRightCircularCylinder",
+      "attributes": [
+       "#26",
+       null,
+       1
+      ]
+     },
+     {
+      "expressId": 34,
+      "type": "IfcChamferEdgeFeature",
+      "attributes": [
+       "1wT3m2S5v0Nw1LqG8Y3y2P",
+       null,
+       "Chamfer",
+       null,
+       null,
+       null,
+       null,
+       null,
+       200,
+       10,
+       20
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [CoordinationView_V2.0]','Re-exported by ifc-lite, 10 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('A'),('B'),'ifc-lite','Tool 2','');",
+    "FILE_SCHEMA(('IFC2X3'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCOWNERHISTORY(#3,#4,$,.MODIFIED.,$,$,$,1714557601);",
+    "#7=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#8=IFCUNITASSIGNMENT((#7));",
+    "#9=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,$,#8);",
+    "#10=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#11=IFCWALLSTANDARDCASE('3nZ2y9nY9FExK3Wg9nLvXz',#6,'Wall',$,$,$,$,'W1');",
+    "#12=IFCDOOR('1hA2b3C4d5E6f7G8h9I0jK',#6,'Door',$,$,$,$,$,2.1,0.9);",
+    "#13=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1X',#5,$,$,(#11,#12),#10);",
+    "#14=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.T.),$);",
+    "#15=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(0.24),#7);",
+    "#16=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#6,'Pset_WallCommon',$,(#14,#15));",
+    "#17=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#6,$,$,(#11),#16);",
+    "#18=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('EI30'),$);",
+    "#19=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#5,'Pset_DoorCommon',$,(#18));",
+    "#20=IFCDOORSTYLE('2kL3m4N5o6P7q8R9s0T1uV',#5,'Door style',$,$,(#19),$,$,.SINGLE_SWING_LEFT.,.WOOD.,.F.,.F.);",
+    "#21=IFCRELDEFINESBYTYPE('1Zz2Yy3Xx4Ww5Vv6Uu7Tt8',#5,$,$,(#12),#20);",
+    "#22=IFCQUANTITYLENGTH('Length',$,$,5.,$);",
+    "#23=IFCELEMENTQUANTITY('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#5,'BaseQuantities',$,$,(#22));",
+    "#24=IFCRELDEFINESBYPROPERTIES('0uK8j9R5T5E8Gf7Ybq5ZpA',#5,$,$,(#11),#23);",
+    "#25=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#26=IFCAXIS2PLACEMENT3D(#25,$,$);",
+    "#27=IFCLSHAPEPROFILEDEF(.AREA.,'L',$,120.,100.,10.,$,$,$,$,$);",
+    "#28=IFCCSHAPEPROFILEDEF(.AREA.,'C',$,200.,80.,5.,20.,$,$);",
+    "#29=IFCRECTANGULARPYRAMID(#26,3.,4.,5.);",
+    "#30=IFCRIGHTCIRCULARCONE(#26,3.,1.);",
+    "#31=IFCRIGHTCIRCULARCYLINDER(#26,3.,1.);",
+    "#32=IFCLSHAPEPROFILEDEF(.AREA.,'L edited',$,120.,90.,10.,$,$,$,$,$);",
+    "#33=IFCRIGHTCIRCULARCYLINDER(#26,4.,1.);",
+    "#34=IFCCHAMFEREDGEFEATURE('1wT3m2S5v0Nw1LqG8Y3y2P',$,'Chamfer',$,$,$,$,$,200.,10.,20.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "whole-lengths-keep-the-decimal-point-in-ifc4",
+   "why": "#14996: a whole number in a length attribute keeps its decimal point, given on creation or set later.",
+   "source": "walls",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 48,
+      "attributeName": "IfcLShapeProfileDef"
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 49,
+      "attributeName": "IfcCShapeProfileDef"
+     },
+     {
+      "id": "m3",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 50,
+      "attributeName": "IfcRectangularPyramid"
+     },
+     {
+      "id": "m4",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 51,
+      "attributeName": "IfcRightCircularCone"
+     },
+     {
+      "id": "m5",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 52,
+      "attributeName": "IfcRightCircularCylinder"
+     },
+     {
+      "id": "m6",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 53,
+      "attributeName": "IfcLShapeProfileDef"
+     },
+     {
+      "id": "m7",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 54,
+      "attributeName": "IfcRightCircularCylinder"
+     },
+     {
+      "id": "m8",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 53,
+      "attributeName": "Width",
+      "newValue": "90",
+      "oldValue": null
+     },
+     {
+      "id": "m9",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 54,
+      "attributeName": "@1",
+      "oldValue": null,
+      "newValue": 4
+     }
+    ],
+    "exportedAt": 0,
+    "newEntities": [
+     {
+      "expressId": 48,
+      "type": "IfcLShapeProfileDef",
+      "attributes": [
+       ".AREA.",
+       "L",
+       null,
+       120,
+       100,
+       10,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 49,
+      "type": "IfcCShapeProfileDef",
+      "attributes": [
+       ".AREA.",
+       "C",
+       null,
+       200,
+       80,
+       5,
+       20,
+       null
+      ]
+     },
+     {
+      "expressId": 50,
+      "type": "IfcRectangularPyramid",
+      "attributes": [
+       "#11",
+       3,
+       4,
+       5
+      ]
+     },
+     {
+      "expressId": 51,
+      "type": "IfcRightCircularCone",
+      "attributes": [
+       "#11",
+       3,
+       1
+      ]
+     },
+     {
+      "expressId": 52,
+      "type": "IfcRightCircularCylinder",
+      "attributes": [
+       "#11",
+       3,
+       1
+      ]
+     },
+     {
+      "expressId": 53,
+      "type": "IfcLShapeProfileDef",
+      "attributes": [
+       ".AREA.",
+       "L edited",
+       null,
+       120,
+       null,
+       10,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 54,
+      "type": "IfcRightCircularCylinder",
+      "attributes": [
+       "#11",
+       null,
+       1
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 7 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXz',#5,'Wall A','A wall',$,$,$,'W-A',.STANDARD.);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpA',#5,'Wall B',$,$,$,$,'W-B',.STANDARD.);",
+    "#23=IFCSLAB('2w1QZ7m8b3ExpQ1LwVfq3K',#5,'Slab',$,$,$,$,$,.FLOOR.);",
+    "#24=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1X',#5,$,$,(#21,#22,#23),#17);",
+    "#25=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
+    "#26=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);",
+    "#27=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.25),$);",
+    "#28=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('W01'),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Pset_WallCommon',$,(#25,#26,#27,#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#21),#29);",
+    "#31=IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('Long note'),$);",
+    "#32=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(3),$);",
+    "#33=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(200.),$);",
+    "#34=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#5,'Custom',$,(#31,#32,#33));",
+    "#35=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5F',#5,$,$,(#21,#22),#34);",
+    "#36=IFCQUANTITYLENGTH('Length',$,$,5000.,$);",
+    "#37=IFCQUANTITYAREA('NetSideArea',$,$,15.5,$);",
+    "#38=IFCQUANTITYVOLUME('NetVolume',$,$,3.1,$);",
+    "#39=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kL',#5,'Qto_WallBaseQuantities',$,$,(#36,#37,#38));",
+    "#40=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#5,$,$,(#21),#39);",
+    "#41=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.F.),$);",
+    "#42=IFCPROPERTYSET('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#5,'Pset_WallCommon',$,(#41));",
+    "#43=IFCWALLTYPE('3Gg4Ff5Ee6Dd7Cc8Bb9Aa0',#5,'Basic Wall',$,$,(#42),$,$,$,.STANDARD.);",
+    "#44=IFCRELDEFINESBYTYPE('1Zz2Yy3Xx4Ww5Vv6Uu7Tt8',#5,$,$,(#21,#22),#43);",
+    "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+    "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
+    "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
+    "#48=IFCLSHAPEPROFILEDEF(.AREA.,'L',$,120.,100.,10.,$,$,$);",
+    "#49=IFCCSHAPEPROFILEDEF(.AREA.,'C',$,200.,80.,5.,20.,$);",
+    "#50=IFCRECTANGULARPYRAMID(#11,3.,4.,5.);",
+    "#51=IFCRIGHTCIRCULARCONE(#11,3.,1.);",
+    "#52=IFCRIGHTCIRCULARCYLINDER(#11,3.,1.);",
+    "#53=IFCLSHAPEPROFILEDEF(.AREA.,'L edited',$,120.,90.,10.,$,$,$);",
+    "#54=IFCRIGHTCIRCULARCYLINDER(#11,4.,1.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "whole-lengths-keep-the-decimal-point-in-ifc4x3",
+   "why": "#14996: a whole number in a length attribute keeps its decimal point, given on creation or set later, also on IfcRigidOperation.",
+   "source": "uri-ifc4x3",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 49,
+      "attributeName": "IfcLShapeProfileDef"
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 50,
+      "attributeName": "IfcCShapeProfileDef"
+     },
+     {
+      "id": "m3",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 51,
+      "attributeName": "IfcRectangularPyramid"
+     },
+     {
+      "id": "m4",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 52,
+      "attributeName": "IfcRightCircularCone"
+     },
+     {
+      "id": "m5",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 53,
+      "attributeName": "IfcRightCircularCylinder"
+     },
+     {
+      "id": "m6",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 54,
+      "attributeName": "IfcLShapeProfileDef"
+     },
+     {
+      "id": "m7",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 55,
+      "attributeName": "IfcRightCircularCylinder"
+     },
+     {
+      "id": "m8",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 56,
+      "attributeName": "IfcProjectedCRS"
+     },
+     {
+      "id": "m9",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 57,
+      "attributeName": "IfcProjectedCRS"
+     },
+     {
+      "id": "m10",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 58,
+      "attributeName": "IfcRigidOperation"
+     },
+     {
+      "id": "m11",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 54,
+      "attributeName": "Width",
+      "newValue": "90",
+      "oldValue": null
+     },
+     {
+      "id": "m12",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 55,
+      "attributeName": "@1",
+      "oldValue": null,
+      "newValue": 4
+     }
+    ],
+    "exportedAt": 0,
+    "newEntities": [
+     {
+      "expressId": 49,
+      "type": "IfcLShapeProfileDef",
+      "attributes": [
+       ".AREA.",
+       "L",
+       null,
+       120,
+       100,
+       10,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 50,
+      "type": "IfcCShapeProfileDef",
+      "attributes": [
+       ".AREA.",
+       "C",
+       null,
+       200,
+       80,
+       5,
+       20,
+       null
+      ]
+     },
+     {
+      "expressId": 51,
+      "type": "IfcRectangularPyramid",
+      "attributes": [
+       "#11",
+       3,
+       4,
+       5
+      ]
+     },
+     {
+      "expressId": 52,
+      "type": "IfcRightCircularCone",
+      "attributes": [
+       "#11",
+       3,
+       1
+      ]
+     },
+     {
+      "expressId": 53,
+      "type": "IfcRightCircularCylinder",
+      "attributes": [
+       "#11",
+       3,
+       1
+      ]
+     },
+     {
+      "expressId": 54,
+      "type": "IfcLShapeProfileDef",
+      "attributes": [
+       ".AREA.",
+       "L edited",
+       null,
+       120,
+       null,
+       10,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 55,
+      "type": "IfcRightCircularCylinder",
+      "attributes": [
+       "#11",
+       null,
+       1
+      ]
+     },
+     {
+      "expressId": 56,
+      "type": "IfcProjectedCRS",
+      "attributes": [
+       "EPSG:2056",
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 57,
+      "type": "IfcProjectedCRS",
+      "attributes": [
+       "EPSG:21781",
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 58,
+      "type": "IfcRigidOperation",
+      "attributes": [
+       "#56",
+       "#57",
+       {
+        "typed": {
+         "type": "IfcLengthMeasure",
+         "value": 10
+        }
+       },
+       {
+        "typed": {
+         "type": "IfcLengthMeasure",
+         "value": 20
+        }
+       },
+       5
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 10 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4X3'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXz',#5,'Wall A','A wall',$,$,$,'W-A',.STANDARD.);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpA',#5,'Wall B',$,$,$,$,'W-B',.STANDARD.);",
+    "#23=IFCSLAB('2w1QZ7m8b3ExpQ1LwVfq3K',#5,'Slab',$,$,$,$,$,.FLOOR.);",
+    "#24=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1X',#5,$,$,(#21,#22,#23),#17);",
+    "#25=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
+    "#26=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);",
+    "#27=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.25),$);",
+    "#28=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('W01'),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Pset_WallCommon',$,(#25,#26,#27,#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#21),#29);",
+    "#31=IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('Long note'),$);",
+    "#32=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(3),$);",
+    "#33=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(200.),$);",
+    "#34=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#5,'Custom',$,(#31,#32,#33,#48));",
+    "#35=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5F',#5,$,$,(#21,#22),#34);",
+    "#36=IFCQUANTITYLENGTH('Length',$,$,5000.,$);",
+    "#37=IFCQUANTITYAREA('NetSideArea',$,$,15.5,$);",
+    "#38=IFCQUANTITYVOLUME('NetVolume',$,$,3.1,$);",
+    "#39=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kL',#5,'Qto_WallBaseQuantities',$,$,(#36,#37,#38));",
+    "#40=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#5,$,$,(#21),#39);",
+    "#41=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.F.),$);",
+    "#42=IFCPROPERTYSET('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#5,'Pset_WallCommon',$,(#41));",
+    "#43=IFCWALLTYPE('3Gg4Ff5Ee6Dd7Cc8Bb9Aa0',#5,'Basic Wall',$,$,(#42),$,$,$,.STANDARD.);",
+    "#44=IFCRELDEFINESBYTYPE('1Zz2Yy3Xx4Ww5Vv6Uu7Tt8',#5,$,$,(#21,#22),#43);",
+    "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+    "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
+    "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
+    "#48=IFCPROPERTYSINGLEVALUE('Link',$,IFCURIREFERENCE('http://a'),$);",
+    "#49=IFCLSHAPEPROFILEDEF(.AREA.,'L',$,120.,100.,10.,$,$,$);",
+    "#50=IFCCSHAPEPROFILEDEF(.AREA.,'C',$,200.,80.,5.,20.,$);",
+    "#51=IFCRECTANGULARPYRAMID(#11,3.,4.,5.);",
+    "#52=IFCRIGHTCIRCULARCONE(#11,3.,1.);",
+    "#53=IFCRIGHTCIRCULARCYLINDER(#11,3.,1.);",
+    "#54=IFCLSHAPEPROFILEDEF(.AREA.,'L edited',$,120.,90.,10.,$,$,$);",
+    "#55=IFCRIGHTCIRCULARCYLINDER(#11,4.,1.);",
+    "#56=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);",
+    "#57=IFCPROJECTEDCRS('EPSG:21781',$,$,$,$,$,$);",
+    "#58=IFCRIGIDOPERATION(#56,#57,IFCLENGTHMEASURE(10.),IFCLENGTHMEASURE(20.),5.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
   }
  ],
  "mergedCases": [
@@ -10820,6 +12766,9 @@
     "#103=IFCRELDEFINESBYPROPERTIES('<GUID>',#55,$,$,(#68),#102);",
     "ENDSEC;",
     "END-ISO-10303-21;"
+   ],
+   "warnings": [
+    "m1: Relationship #54 (IfcRelDefinesByProperties) was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted). Anything else that relationship associated is no longer associated in the output."
    ]
   },
   {
@@ -10962,6 +12911,9 @@
     "#102=IFCWALL('<GUID>',#52,'Merged new');",
     "ENDSEC;",
     "END-ISO-10303-21;"
+   ],
+   "warnings": [
+    "m1: Relationship #54 (IfcRelDefinesByProperties) was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted). Anything else that relationship associated is no longer associated in the output."
    ]
   },
   {
@@ -11313,6 +13265,819 @@
     "#60=IFCSTYLEDITEM(#52,(#59),$);",
     "ENDSEC;",
     "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "merged-whole-numbers-in-the-finished-file-are-listed",
+   "why": "#14870: both models are rounded. The second site joins the first and is not written, so only its other values are listed.",
+   "models": [
+    {
+     "source": "whole-numbers",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+        "entityId": 15,
+        "attributeName": "@9",
+        "oldValue": null,
+        "newValue": [
+         47.4,
+         22.6,
+         3
+        ]
+       }
+      ],
+      "exportedAt": 0
+     }
+    },
+    {
+     "source": "whole-numbers",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+        "entityId": 15,
+        "attributeName": "@9",
+        "oldValue": null,
+        "newValue": [
+         47.4,
+         22.6,
+         3
+        ]
+       },
+       {
+        "id": "m2",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_ATTRIBUTE",
+        "entityId": 21,
+        "attributeName": "NumberOfRisers",
+        "newValue": "12.5",
+        "oldValue": null
+       },
+       {
+        "id": "m3",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "CREATE_PROPERTY",
+        "entityId": 22,
+        "psetName": "Pset_New",
+        "propName": "Down",
+        "oldValue": null,
+        "newValue": 2.5,
+        "valueType": 2
+       },
+       {
+        "id": "m4",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "CREATE_PROPERTY",
+        "entityId": 22,
+        "psetName": "Pset_New",
+        "propName": "Huge",
+        "oldValue": null,
+        "newValue": 1e+21,
+        "valueType": 2
+       }
+      ],
+      "exportedAt": 0
+     }
+    }
+   ],
+   "expected": [
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(47,23,3),$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,12,11,0.17,0.28,$);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$,.STANDARD.);",
+    "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+    "#24=IFCMATERIAL('Brick',$,$);",
+    "#25=IFCMATERIALLAYER(#24,200.,$,$,$,$,50);",
+    "#26=IFCMATERIALLAYERSET((#25),$,$);",
+    "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+    "#28=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(4),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#29);",
+    "#31=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#32=IFCORGANIZATION($,'Org',$,$,$);",
+    "#33=IFCPERSONANDORGANIZATION(#31,#32,$);",
+    "#35=IFCOWNERHISTORY(#33,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#36=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#37=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#38=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#51=IFCSTAIRFLIGHT('<GUID>',#35,'Flight',$,$,$,$,$,13,11,0.17,0.28,$);",
+    "#53=IFCRELCONTAINEDINSPATIALSTRUCTURE('<GUID>',#35,$,$,(#51),#17);",
+    "#54=IFCMATERIAL('Brick',$,$);",
+    "#55=IFCMATERIALLAYER(#54,200.,$,$,$,$,50);",
+    "#56=IFCMATERIALLAYERSET((#55),$,$);",
+    "#57=IFCRELASSOCIATESMATERIAL('<GUID>',#35,$,$,(#22),#56);",
+    "#60=IFCRELDEFINESBYPROPERTIES('<GUID>',#35,$,$,(#22),#29);",
+    "#61=IFCPROPERTYSINGLEVALUE('Down',$,IFCINTEGER(3),$);",
+    "#62=IFCPROPERTYSINGLEVALUE('Huge',$,$,$);",
+    "#63=IFCPROPERTYSET('<GUID>',#35,'Pset_New',$,(#61,#62));",
+    "#64=IFCRELDEFINESBYPROPERTIES('<GUID>',#35,$,$,(#22),#63);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "warnings": [
+    "m0: Attribute RefLatitude of #15 (IfcSite): 22.6 was written as 23, because this attribute holds whole numbers only.",
+    "m0: Attribute RefLatitude of #15 (IfcSite): 47.4 was written as 47, because this attribute holds whole numbers only.",
+    "m1: Attribute NumberOfRisers of #21 (IfcStairFlight): \"12.5\" was written as 13, because this attribute holds whole numbers only.",
+    "m1: Property 'Down' in 'Pset_New' of #22 (0uK8j9R5T5E8Gf7Ybq5ZpB): 2.5 was written as 3, because this property holds whole numbers only.",
+    "m1: Property 'Huge' in 'Pset_New' of #22 (0uK8j9R5T5E8Gf7Ybq5ZpB): 1e+21 cannot be written as a whole number, so the property was written without a value."
+   ]
+  },
+  {
+   "name": "merged-refused-edits-are-listed",
+   "why": "#14870: a merge names the edits its models refused: a text in a REAL slot of a source record and of a created one.",
+   "models": [
+    {
+     "source": "placed",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_ATTRIBUTE",
+        "entityId": 25,
+        "attributeName": "Name",
+        "newValue": "Renamed",
+        "oldValue": null
+       }
+      ],
+      "exportedAt": 0
+     }
+    },
+    {
+     "source": "walls",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_ATTRIBUTE",
+        "entityId": 17,
+        "attributeName": "Elevation",
+        "newValue": "high",
+        "oldValue": null
+       },
+       {
+        "id": "m2",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "CREATE_ENTITY",
+        "entityId": 60,
+        "attributeName": "IfcBuildingStorey"
+       },
+       {
+        "id": "m3",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_ATTRIBUTE",
+        "entityId": 60,
+        "attributeName": "Elevation",
+        "newValue": "low",
+        "oldValue": null
+       }
+      ],
+      "exportedAt": 0,
+      "newEntities": [
+       {
+        "expressId": 60,
+        "type": "IfcBuildingStorey",
+        "attributes": [
+         "3Zz9Yy8Xx7Ww6Vv5Uu4Tt3",
+         "#5",
+         "New"
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "expected": [
+    "DATA;",
+    "#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#2=IFCUNITASSIGNMENT((#1));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9P',$,'Project',$,$,$,$,(#12),#2);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhP',$,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#16=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2P',$,$,$,#13,(#15));",
+    "#17=IFCCARTESIANPOINT((1.,0.,0.));",
+    "#18=IFCAXIS2PLACEMENT3D(#17,$,$);",
+    "#19=IFCLOCALPLACEMENT(#14,#18);",
+    "#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);",
+    "#21=IFCDIRECTION((0.,0.,1.));",
+    "#22=IFCEXTRUDEDAREASOLID(#20,#11,#21,3.);",
+    "#23=IFCSHAPEREPRESENTATION(#12,'Body','SweptSolid',(#22));",
+    "#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));",
+    "#25=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXP',$,'Renamed',$,$,#19,#24,'W-1',.STANDARD.);",
+    "#26=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1P',$,$,$,(#25),#15);",
+    "#27=IFCCOLOURRGB($,1.,0.,0.);",
+    "#28=IFCSURFACESTYLESHADING(#27,$);",
+    "#29=IFCSURFACESTYLE('s',.BOTH.,(#28));",
+    "#30=IFCSTYLEDITEM(#22,(#29),$);",
+    "#31=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#32=IFCORGANIZATION($,'Org',$,$,$);",
+    "#33=IFCPERSONANDORGANIZATION(#31,#32,$);",
+    "#34=IFCAPPLICATION(#32,'1.0','Tool','Tool');",
+    "#35=IFCOWNERHISTORY(#33,#34,$,.ADDED.,$,$,$,1714557600);",
+    "#36=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#37=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#38=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#39=IFCUNITASSIGNMENT((#36,#37,#38));",
+    "#40=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#41=IFCAXIS2PLACEMENT3D(#40,$,$);",
+    "#42=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#41,$);",
+    "#43=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#35,'Project',$,$,$,$,(#42),#39);",
+    "#44=IFCLOCALPLACEMENT($,#41);",
+    "#45=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#35,'Site',$,$,#44,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#46=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#35,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#47=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#35,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#48=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#35,$,$,#43,(#45));",
+    "#49=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#35,$,$,#45,(#46));",
+    "#50=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#35,$,$,#46,(#47));",
+    "#51=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXz',#35,'Wall A','A wall',$,$,$,'W-A',.STANDARD.);",
+    "#52=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpA',#35,'Wall B',$,$,$,$,'W-B',.STANDARD.);",
+    "#53=IFCSLAB('2w1QZ7m8b3ExpQ1LwVfq3K',#35,'Slab',$,$,$,$,$,.FLOOR.);",
+    "#54=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1X',#35,$,$,(#51,#52,#53),#47);",
+    "#55=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
+    "#56=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);",
+    "#57=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.25),$);",
+    "#58=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('W01'),$);",
+    "#59=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#35,'Pset_WallCommon',$,(#55,#56,#57,#58));",
+    "#60=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#35,$,$,(#51),#59);",
+    "#61=IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('Long note'),$);",
+    "#62=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(3),$);",
+    "#63=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(200.),$);",
+    "#64=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#35,'Custom',$,(#61,#62,#63));",
+    "#65=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5F',#35,$,$,(#51,#52),#64);",
+    "#66=IFCQUANTITYLENGTH('Length',$,$,5000.,$);",
+    "#67=IFCQUANTITYAREA('NetSideArea',$,$,15.5,$);",
+    "#68=IFCQUANTITYVOLUME('NetVolume',$,$,3.1,$);",
+    "#69=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kL',#35,'Qto_WallBaseQuantities',$,$,(#66,#67,#68));",
+    "#70=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#35,$,$,(#51),#69);",
+    "#71=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.F.),$);",
+    "#72=IFCPROPERTYSET('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#35,'Pset_WallCommon',$,(#71));",
+    "#73=IFCWALLTYPE('3Gg4Ff5Ee6Dd7Cc8Bb9Aa0',#35,'Basic Wall',$,$,(#72),$,$,$,.STANDARD.);",
+    "#74=IFCRELDEFINESBYTYPE('1Zz2Yy3Xx4Ww5Vv6Uu7Tt8',#35,$,$,(#51,#52),#73);",
+    "#75=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+    "#76=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#35,'Pset_SlabCommon',$,(#75));",
+    "#77=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#35,$,$,(#53),#76);",
+    "#90=IFCBUILDINGSTOREY('<GUID>',#35,'New',$,$,$,$,$,$,$);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "warnings": [
+    "m1: entity #17: attribute Elevation not written - \"high\" is not a number and the slot is REAL-typed",
+    "m1: entity #60: attribute Elevation not written - \"low\" is not a number and the slot is REAL-typed"
+   ]
+  },
+  {
+   "name": "merged-withheld-records-are-listed",
+   "why": "#14870: a merge names the relationships and style records a deletion took with it, source and created ones.",
+   "models": [
+    {
+     "source": "placed",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "DELETE_ENTITY",
+        "entityId": 22
+       }
+      ],
+      "exportedAt": 0
+     }
+    },
+    {
+     "source": "walls",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "DELETE_ENTITY",
+        "entityId": 17
+       },
+       {
+        "id": "m2",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "CREATE_ENTITY",
+        "entityId": 60,
+        "attributeName": "IfcRelAggregates"
+       },
+       {
+        "id": "m3",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "CREATE_ENTITY",
+        "entityId": 61,
+        "attributeName": "IfcStyledItem"
+       }
+      ],
+      "exportedAt": 0,
+      "newEntities": [
+       {
+        "expressId": 60,
+        "type": "IfcRelAggregates",
+        "attributes": [
+         "3Zz9Yy8Xx7Ww6Vv5Uu4Tt3",
+         "#5",
+         null,
+         null,
+         "#17",
+         [
+          "#21"
+         ]
+        ]
+       },
+       {
+        "expressId": 61,
+        "type": "IfcStyledItem",
+        "attributes": [
+         "#17",
+         [
+          "#10"
+         ],
+         null
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "expected": [
+    "DATA;",
+    "#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#2=IFCUNITASSIGNMENT((#1));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9P',$,'Project',$,$,$,$,(#12),#2);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhP',$,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#16=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2P',$,$,$,#13,(#15));",
+    "#17=IFCCARTESIANPOINT((1.,0.,0.));",
+    "#18=IFCAXIS2PLACEMENT3D(#17,$,$);",
+    "#19=IFCLOCALPLACEMENT(#14,#18);",
+    "#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);",
+    "#21=IFCDIRECTION((0.,0.,1.));",
+    "#23=IFCSHAPEREPRESENTATION(#12,'Body','SweptSolid',(#22));",
+    "#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));",
+    "#25=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXP',$,'Wall',$,$,#19,#24,'W-1',.STANDARD.);",
+    "#26=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1P',$,$,$,(#25),#15);",
+    "#27=IFCCOLOURRGB($,1.,0.,0.);",
+    "#28=IFCSURFACESTYLESHADING(#27,$);",
+    "#29=IFCSURFACESTYLE('s',.BOTH.,(#28));",
+    "#30=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#31=IFCORGANIZATION($,'Org',$,$,$);",
+    "#32=IFCPERSONANDORGANIZATION(#30,#31,$);",
+    "#33=IFCAPPLICATION(#31,'1.0','Tool','Tool');",
+    "#34=IFCOWNERHISTORY(#32,#33,$,.ADDED.,$,$,$,1714557600);",
+    "#35=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#36=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#37=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#38=IFCUNITASSIGNMENT((#35,#36,#37));",
+    "#39=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#40=IFCAXIS2PLACEMENT3D(#39,$,$);",
+    "#41=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#40,$);",
+    "#42=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#34,'Project',$,$,$,$,(#41),#38);",
+    "#43=IFCLOCALPLACEMENT($,#40);",
+    "#44=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#34,'Site',$,$,#43,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#45=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#34,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#47=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#34,$,$,#42,(#44));",
+    "#48=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#34,$,$,#44,(#45));",
+    "#50=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXz',#34,'Wall A','A wall',$,$,$,'W-A',.STANDARD.);",
+    "#51=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpA',#34,'Wall B',$,$,$,$,'W-B',.STANDARD.);",
+    "#52=IFCSLAB('2w1QZ7m8b3ExpQ1LwVfq3K',#34,'Slab',$,$,$,$,$,.FLOOR.);",
+    "#54=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
+    "#55=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);",
+    "#56=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.25),$);",
+    "#57=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('W01'),$);",
+    "#58=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#34,'Pset_WallCommon',$,(#54,#55,#56,#57));",
+    "#59=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#34,$,$,(#50),#58);",
+    "#60=IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('Long note'),$);",
+    "#61=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(3),$);",
+    "#62=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(200.),$);",
+    "#63=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#34,'Custom',$,(#60,#61,#62));",
+    "#64=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5F',#34,$,$,(#50,#51),#63);",
+    "#65=IFCQUANTITYLENGTH('Length',$,$,5000.,$);",
+    "#66=IFCQUANTITYAREA('NetSideArea',$,$,15.5,$);",
+    "#67=IFCQUANTITYVOLUME('NetVolume',$,$,3.1,$);",
+    "#68=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kL',#34,'Qto_WallBaseQuantities',$,$,(#65,#66,#67));",
+    "#69=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#34,$,$,(#50),#68);",
+    "#70=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.F.),$);",
+    "#71=IFCPROPERTYSET('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#34,'Pset_WallCommon',$,(#70));",
+    "#72=IFCWALLTYPE('3Gg4Ff5Ee6Dd7Cc8Bb9Aa0',#34,'Basic Wall',$,$,(#71),$,$,$,.STANDARD.);",
+    "#73=IFCRELDEFINESBYTYPE('1Zz2Yy3Xx4Ww5Vv6Uu7Tt8',#34,$,$,(#50,#51),#72);",
+    "#74=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+    "#75=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#34,'Pset_SlabCommon',$,(#74));",
+    "#76=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#34,$,$,(#52),#75);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "warnings": [
+    "m0: Entity #30 (IfcStyledItem) was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted).",
+    "m1: Entity #61 (IfcStyledItem) was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted).",
+    "m1: Relationship #20 (IfcRelAggregates) was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted). Anything else that relationship associated is no longer associated in the output.",
+    "m1: Relationship #24 (IfcRelContainedInSpatialStructure) was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted). Anything else that relationship associated is no longer associated in the output.",
+    "m1: Relationship #60 (IfcRelAggregates) was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted). Anything else that relationship associated is no longer associated in the output."
+   ]
+  },
+  {
+   "name": "merged-lost-type-assignments-are-listed",
+   "why": "#14870: a merge names the type assignment a retype ended, for one of two elements and for both.",
+   "models": [
+    {
+     "source": "walls",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_ENTITY_TYPE",
+        "entityId": 21,
+        "attributeName": "type",
+        "oldValue": "IfcWall",
+        "newValue": "IfcSlab"
+       }
+      ],
+      "exportedAt": 0
+     }
+    },
+    {
+     "source": "walls",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_ENTITY_TYPE",
+        "entityId": 21,
+        "attributeName": "type",
+        "oldValue": "IfcWall",
+        "newValue": "IfcSlab"
+       },
+       {
+        "id": "m2",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_ENTITY_TYPE",
+        "entityId": 22,
+        "attributeName": "type",
+        "oldValue": "IfcWall",
+        "newValue": "IfcSlab"
+       }
+      ],
+      "exportedAt": 0
+     }
+    }
+   ],
+   "expected": [
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCSLAB('3nZ2y9nY9FExK3Wg9nLvXz',#5,'Wall A','A wall',$,$,$,'W-A',$);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpA',#5,'Wall B',$,$,$,$,'W-B',.STANDARD.);",
+    "#23=IFCSLAB('2w1QZ7m8b3ExpQ1LwVfq3K',#5,'Slab',$,$,$,$,$,.FLOOR.);",
+    "#24=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1X',#5,$,$,(#21,#22,#23),#17);",
+    "#25=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
+    "#26=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);",
+    "#27=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.25),$);",
+    "#28=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('W01'),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Pset_WallCommon',$,(#25,#26,#27,#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#21),#29);",
+    "#31=IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('Long note'),$);",
+    "#32=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(3),$);",
+    "#33=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(200.),$);",
+    "#34=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#5,'Custom',$,(#31,#32,#33));",
+    "#35=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5F',#5,$,$,(#21,#22),#34);",
+    "#36=IFCQUANTITYLENGTH('Length',$,$,5000.,$);",
+    "#37=IFCQUANTITYAREA('NetSideArea',$,$,15.5,$);",
+    "#38=IFCQUANTITYVOLUME('NetVolume',$,$,3.1,$);",
+    "#39=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kL',#5,'Qto_WallBaseQuantities',$,$,(#36,#37,#38));",
+    "#40=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#5,$,$,(#21),#39);",
+    "#41=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.F.),$);",
+    "#42=IFCPROPERTYSET('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#5,'Pset_WallCommon',$,(#41));",
+    "#43=IFCWALLTYPE('3Gg4Ff5Ee6Dd7Cc8Bb9Aa0',#5,'Basic Wall',$,$,(#42),$,$,$,.STANDARD.);",
+    "#44=IFCRELDEFINESBYTYPE('1Zz2Yy3Xx4Ww5Vv6Uu7Tt8',#5,$,$,(#22),#43);",
+    "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+    "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
+    "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
+    "#48=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#49=IFCORGANIZATION($,'Org',$,$,$);",
+    "#50=IFCPERSONANDORGANIZATION(#48,#49,$);",
+    "#52=IFCOWNERHISTORY(#50,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#53=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#54=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#55=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#69=IFCSLAB('<GUID>',#52,'Wall B',$,$,$,$,'W-B',$);",
+    "#71=IFCRELCONTAINEDINSPATIALSTRUCTURE('<GUID>',#52,$,$,(#69),#17);",
+    "#77=IFCRELDEFINESBYPROPERTIES('<GUID>',#52,$,$,(#21),#29);",
+    "#82=IFCRELDEFINESBYPROPERTIES('<GUID>',#52,$,$,(#21,#69),#34);",
+    "#87=IFCRELDEFINESBYPROPERTIES('<GUID>',#52,$,$,(#21),#39);",
+    "#94=IFCRELDEFINESBYPROPERTIES('<GUID>',#52,$,$,(#23),#46);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "warnings": [
+    "m0: Relationship #44 (IFCRELDEFINESBYTYPE) lost its type assignment to #43 for #21 after retyping.",
+    "m1: Relationship #44 (IFCRELDEFINESBYTYPE) lost its type assignment to #43 for #21, #22 after retyping. The empty relationship was withheld."
+   ]
+  },
+  {
+   "name": "merged-unreadable-records-are-listed",
+   "why": "#14870: a merge names the edits dropped because the record they change cannot be read, the property set of a type object too.",
+   "models": [
+    {
+     "source": "placed",
+     "log": {
+      "modelId": "model",
+      "mutations": [],
+      "exportedAt": 0
+     }
+    },
+    {
+     "source": "walls-unreadable",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_ATTRIBUTE",
+        "entityId": 22,
+        "attributeName": "Name",
+        "newValue": "Renamed",
+        "oldValue": null
+       },
+       {
+        "id": "m2",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_PROPERTY",
+        "entityId": 43,
+        "psetName": "Pset_WallCommon",
+        "propName": "LoadBearing",
+        "oldValue": false,
+        "newValue": true,
+        "valueType": 3
+       }
+      ],
+      "exportedAt": 0
+     }
+    }
+   ],
+   "expected": [
+    "DATA;",
+    "#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#2=IFCUNITASSIGNMENT((#1));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9P',$,'Project',$,$,$,$,(#12),#2);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhP',$,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#16=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2P',$,$,$,#13,(#15));",
+    "#17=IFCCARTESIANPOINT((1.,0.,0.));",
+    "#18=IFCAXIS2PLACEMENT3D(#17,$,$);",
+    "#19=IFCLOCALPLACEMENT(#14,#18);",
+    "#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);",
+    "#21=IFCDIRECTION((0.,0.,1.));",
+    "#22=IFCEXTRUDEDAREASOLID(#20,#11,#21,3.);",
+    "#23=IFCSHAPEREPRESENTATION(#12,'Body','SweptSolid',(#22));",
+    "#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));",
+    "#25=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXP',$,'Wall',$,$,#19,#24,'W-1',.STANDARD.);",
+    "#26=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1P',$,$,$,(#25),#15);",
+    "#27=IFCCOLOURRGB($,1.,0.,0.);",
+    "#28=IFCSURFACESTYLESHADING(#27,$);",
+    "#29=IFCSURFACESTYLE('s',.BOTH.,(#28));",
+    "#30=IFCSTYLEDITEM(#22,(#29),$);",
+    "#31=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#32=IFCORGANIZATION($,'Org',$,$,$);",
+    "#33=IFCPERSONANDORGANIZATION(#31,#32,$);",
+    "#34=IFCAPPLICATION(#32,'1.0','Tool','Tool');",
+    "#35=IFCOWNERHISTORY(#33,#34,$,.ADDED.,$,$,$,1714557600);",
+    "#36=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#37=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#38=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#39=IFCUNITASSIGNMENT((#36,#37,#38));",
+    "#40=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#41=IFCAXIS2PLACEMENT3D(#40,$,$);",
+    "#42=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#41,$);",
+    "#43=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#35,'Project',$,$,$,$,(#42),#39);",
+    "#44=IFCLOCALPLACEMENT($,#41);",
+    "#45=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#35,'Site',$,$,#44,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#46=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#35,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#47=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#35,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#48=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#35,$,$,#43,(#45));",
+    "#49=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#35,$,$,#45,(#46));",
+    "#50=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#35,$,$,#46,(#47));",
+    "#51=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXz',#35,'Wall A','A wall',$,$,$,'W-A',.STANDARD.);",
+    "#52=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpA',#35,'Wall B',$,$,$,$,/* gap */,.STANDARD.);",
+    "#53=IFCSLAB('2w1QZ7m8b3ExpQ1LwVfq3K',#35,'Slab',$,$,$,$,$,.FLOOR.);",
+    "#54=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1X',#35,$,$,(#51,#52,#53),#47);",
+    "#55=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
+    "#56=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);",
+    "#57=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.25),$);",
+    "#58=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('W01'),$);",
+    "#59=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#35,'Pset_WallCommon',$,(#55,#56,#57,#58));",
+    "#60=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#35,$,$,(#51),#59);",
+    "#61=IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('Long note'),$);",
+    "#62=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(3),$);",
+    "#63=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(200.),$);",
+    "#64=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#35,'Custom',$,(#61,#62,#63));",
+    "#65=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5F',#35,$,$,(#51,#52),#64);",
+    "#66=IFCQUANTITYLENGTH('Length',$,$,5000.,$);",
+    "#67=IFCQUANTITYAREA('NetSideArea',$,$,15.5,$);",
+    "#68=IFCQUANTITYVOLUME('NetVolume',$,$,3.1,$);",
+    "#69=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kL',#35,'Qto_WallBaseQuantities',$,$,(#66,#67,#68));",
+    "#70=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#35,$,$,(#51),#69);",
+    "#74=IFCRELDEFINESBYTYPE('1Zz2Yy3Xx4Ww5Vv6Uu7Tt8',#35,$,$,(#51,#52),#73);",
+    "#75=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+    "#76=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#35,'Pset_SlabCommon',$,(#75));",
+    "#77=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#35,$,$,(#53),#76);",
+    "#78=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.T.),$);",
+    "#79=IFCPROPERTYSET('<GUID>',#35,'Pset_WallCommon',$,(#78));",
+    "#73=IFCWALLTYPE('3Gg4Ff5Ee6Dd7Cc8Bb9Aa0',#35,'Basic Wall',$,$,(#72),$,/* gap */,'b',.STANDARD.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "warnings": [
+    "m1: Entity #22 (IFCWALL): its argument list could not be read as a list of attributes, so every edit queued for it (attribute, retype and positional alike) was dropped rather than applied to a slot that may not be the one meant. The usual cause is an apostrophe inside a string attribute that was not doubled.",
+    "m1: Type object #43: its source line does not parse as a STEP record with a HasPropertySets slot (slot 5), so its property-set change was not applied. The line was kept as it stands, carrying the session's other edits, rather than dropped — but any replacement property set this export generated for it is unreferenced. Repair the record in the source file and export again."
+   ]
+  },
+  {
+   "name": "merged-repeated-id-of-an-edited-model-is-listed",
+   "why": "#14870: an edited model with two records under one id loses the earlier one, and the merge names it. Once the id is deleted no record of it is written, so nothing is named.",
+   "models": [
+    {
+     "source": "walls-duplicate-id",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "DELETE_ENTITY",
+        "entityId": 22
+       }
+      ],
+      "exportedAt": 0
+     }
+    },
+    {
+     "source": "walls-duplicate-id",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_ATTRIBUTE",
+        "entityId": 21,
+        "attributeName": "Name",
+        "newValue": "Renamed",
+        "oldValue": null
+       }
+      ],
+      "exportedAt": 0
+     }
+    }
+   ],
+   "expected": [
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXz',#5,'Wall A','A wall',$,$,$,'W-A',.STANDARD.);",
+    "#23=IFCSLAB('2w1QZ7m8b3ExpQ1LwVfq3K',#5,'Slab',$,$,$,$,$,.FLOOR.);",
+    "#24=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1X',#5,$,$,(#21,#23),#17);",
+    "#25=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
+    "#26=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);",
+    "#27=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.25),$);",
+    "#28=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('W01'),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Pset_WallCommon',$,(#25,#26,#27,#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#21),#29);",
+    "#31=IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('Long note'),$);",
+    "#32=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(3),$);",
+    "#33=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(200.),$);",
+    "#34=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#5,'Custom',$,(#31,#32,#33));",
+    "#35=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5F',#5,$,$,(#21),#34);",
+    "#36=IFCQUANTITYLENGTH('Length',$,$,5000.,$);",
+    "#37=IFCQUANTITYAREA('NetSideArea',$,$,15.5,$);",
+    "#38=IFCQUANTITYVOLUME('NetVolume',$,$,3.1,$);",
+    "#39=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kL',#5,'Qto_WallBaseQuantities',$,$,(#36,#37,#38));",
+    "#40=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#5,$,$,(#21),#39);",
+    "#41=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.F.),$);",
+    "#42=IFCPROPERTYSET('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#5,'Pset_WallCommon',$,(#41));",
+    "#43=IFCWALLTYPE('3Gg4Ff5Ee6Dd7Cc8Bb9Aa0',#5,'Basic Wall',$,$,(#42),$,$,$,.STANDARD.);",
+    "#44=IFCRELDEFINESBYTYPE('1Zz2Yy3Xx4Ww5Vv6Uu7Tt8',#5,$,$,(#21,#68,#69),#43);",
+    "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+    "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
+    "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
+    "#48=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#49=IFCORGANIZATION($,'Org',$,$,$);",
+    "#50=IFCPERSONANDORGANIZATION(#48,#49,$);",
+    "#52=IFCOWNERHISTORY(#50,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#53=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#54=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#55=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#68=IFCWALL('<GUID>',#52,'Renamed','A wall',$,$,$,'W-A',.STANDARD.);",
+    "#71=IFCRELCONTAINEDINSPATIALSTRUCTURE('<GUID>',#52,$,$,(#68,#69),#17);",
+    "#77=IFCRELDEFINESBYPROPERTIES('<GUID>',#52,$,$,(#68),#29);",
+    "#82=IFCRELDEFINESBYPROPERTIES('<GUID>',#52,$,$,(#68,#69),#34);",
+    "#87=IFCRELDEFINESBYPROPERTIES('<GUID>',#52,$,$,(#68),#39);",
+    "#94=IFCRELDEFINESBYPROPERTIES('<GUID>',#52,$,$,(#23),#46);",
+    "#69=IFCWALL('2Aa3Bb4Cc5Dd6Ee7Ff8Gg1',#52,'Wall B (later record)',$,$,$,$,'W-B2',.STANDARD.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "warnings": [
+    "m1: Entity #22 appears more than once in the source; only its last record was written, and every earlier record with that id was dropped."
    ]
   }
  ],

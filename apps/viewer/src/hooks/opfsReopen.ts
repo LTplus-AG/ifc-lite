@@ -179,11 +179,13 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     const georefModPromise = importOptionalChunk(() => import('../lib/geo/georef-diagnosis.js'), error => {
       console.warn('[OPFS Cache] Georeference facts unavailable:', error);
     });
+    let unreadable = false; // then the file is read anew, which need not wait for the 3D view
+    const needed = async (part: Promise<ArrayBuffer | null>) => { const buffer = await part; unreadable ||= !buffer; return buffer; };
     const [gpuBuf, metaBuf, sourceBuf, renderer] = await Promise.all([
-      trace.span('cache.snapshotRead', () => stream.gpu),
-      trace.span('cache.read', () => stream.meta),
-      stream.source,
-      waitRendererReady(isStale),
+      needed(trace.span('cache.snapshotRead', () => stream.gpu)),
+      needed(trace.span('cache.read', () => stream.meta)),
+      needed(stream.source),
+      waitRendererReady(() => unreadable || isStale(), trace),
     ]);
     if (isStale()) return 'stale';
     const device = renderer?.getGPUDevice();
@@ -355,20 +357,19 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     }, snapshotFromGeometry(fileSizeMB, geometryResult), trace);
     void reportRenderStats({ fileName: file.name, fileSizeMB, isStale: () => isStale() });
 
-    const supersession = revalidateAgainst ? watchLoadSupersession('any') : null;
+    const supersession = watchLoadSupersession('any');
     runAfterModelSettled(
       { job: 'opfs-revalidate', modelId, store: dataStore },
       () => {
-        if (isStale()) { supersession?.stop(); return; }
+        if (isStale()) { supersession.stop(); return; }
         const identity = startLoadSourceIdentity(modelId, file, isStale);
-        if (!revalidateAgainst || !supersession) return;
         void revalidateServedCacheHit({
           file, target, modelId, identity, cacheKey: adoptedEntry.key, expectedHash: revalidateAgainst,
           supersession,
           deleteEntry: () => deleteOpfsSnapshotEntry(adoptedEntry.key, adoptedEntry.dirName),
         });
       },
-      () => supersession?.stop(),
+      () => supersession.stop(),
     );
     if (useViewerStore.getState().models.get(modelId)?.ifcDataStore === dataStore) {
       const release = stream.release;

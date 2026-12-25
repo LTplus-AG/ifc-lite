@@ -11,8 +11,8 @@ import type { TileFrame } from './unbounded-sparse-tile.js';
 import { deserializeSpatialTree } from './unbounded-spatial-tree.js';
 import { expectedStripeCount, STRIPE_SAMPLE_BYTES, verifyFileStripeHashes } from './unbounded-stripe-hash.js';
 
-/** The key names the storage directory. Keep `local-ifc-v1`: nothing removes old directories, so another key would
- * leave up to 1.5 GiB per file behind. An entry is retired in place by its manifest: raise `GEOMETRY_OUTPUT_REVISION`
+/** The key names the storage directory. Keep `local-ifc-v1`: another key would leave the old directory behind until
+ * `opfs-folder-cleanup.ts` needs its space. An entry is retired in place by its manifest: raise `GEOMETRY_OUTPUT_REVISION`
  * when meshes change, `UNBOUNDED_MANIFEST_VERSION` when a stored layout or the inverse-edge semantics change.
  * Background stripe verification also samples the interior of large files. */
 export async function streamingFileKey(file: File): Promise<string> {

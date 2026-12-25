@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { resolve as translate } from '../../i18n/registry.js';
+import { isMissingWorkerScript, recoverMissingFile } from '../missing-file.js';
 import type { SerializedEntityBlocks } from './entity-block-index.js';
 import { isRecoverableClosureLimitMessage, type LookupSides, type SideData } from './sparse-tile-closure.js';
 import { scanTransfers } from './unbounded-scan-protocol.js';
@@ -80,7 +82,11 @@ export class RecyclingMesherPool {
       const abort = () => fail(signal.reason);
       slot.fail = fail;
       signal.addEventListener('abort', abort, { once: true });
-      worker.onerror = event => fail(new Error(event.message || 'IFC mesher failed'));
+      worker.onerror = event => {
+        if (!isMissingWorkerScript(event)) { fail(new Error(event.message || 'IFC mesher failed')); return; }
+        void recoverMissingFile({ shownByCaller: true });
+        fail(new Error(translate('viewerShell.missingFile.message')));
+      };
       worker.onmessageerror = () => fail(new Error('Could not deserialize IFC tile'));
       worker.onmessage = ({ data }: MessageEvent<MeshReply>) => {
         if (data.kind === 'error') return fail(new Error(data.message));

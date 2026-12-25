@@ -22,6 +22,7 @@ import { sceneSnapshotKey } from '../components/viewer/sceneSnapshotOwnership.js
 import { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
 import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
 import { buildGeometryCacheKey, buildOpfsOptionsKey } from '../hooks/geometryCacheKey.js';
+import type { ServedCacheHit } from '../hooks/ingest/cacheRevalidation.js';
 import { tryOpfsFastReopen } from '../hooks/opfsReopen.js';
 import { setGlobalRendererRef } from '../hooks/useBCF.js';
 import { endGeometryRestore } from '../lib/geometry-restore-gate.js';
@@ -72,7 +73,7 @@ const shard = (occurrences: [number, number, number?][]) => encodeInstancedShard
 );
 
 /** The stand-in disk the reopen's I/O worker reads. */
-export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>() };
+export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>(), /** Stored copies a reopen asked to delete. */ deleted: 0 };
 class DiskWorker {
   onmessage?: (event: { data: OpfsWorkerResponse }) => void;
   onerror?: (event: { message: string }) => void;
@@ -80,6 +81,7 @@ class DiskWorker {
   postMessage(request: OpfsWorkerRequest) {
     const { id } = request;
     const send = (data: OpfsWorkerResponse) => this.onmessage?.({ data });
+    if (request.kind === 'deleteEntry') disk.deleted++;
     if (request.kind === 'readFiles') {
       for (const name of request.files) send({ kind: 'fileReady', id, name, buffer: disk.files.get(name)?.slice(0) ?? null });
       send({ kind: 'done', id, ok: true });
@@ -107,7 +109,7 @@ function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult): vo
   useViewerStore.setState(fixtureModels({ ...fixtureModel(MODEL), ifcDataStore, maxExpressId: 7, geometryResult }));
 }
 
-let file: File;
+export let file: File;
 /** Open the model the first time and store its copy, as the writer lays it out. */
 export async function firstOpening(occurrences = OCCURRENCES, more: MeshData[] = []): Promise<Scene> {
   const text = `ISO-10303-21;
@@ -165,7 +167,7 @@ END-ISO-10303-21;`;
 }
 
 /** Open the same file again: served from the stored copy, into an empty scene. */
-export async function reopen(): Promise<Scene> {
+export async function reopen(revalidate: (hit: ServedCacheHit) => void = () => {}): Promise<Scene> {
   const scene = newScene();
   show(scene);
   federationRegistry.clear();
@@ -176,7 +178,7 @@ export async function reopen(): Promise<Scene> {
     wasHidden: () => false, isResourceRetryLoad: false, isStale: () => false, trace: NOOP_LOAD_TRACE,
     preflightReplacement: () => true, beginLoad() {}, setProgress() {}, setGeometryResult: g => { geometry = g; }, updateModel() {},
     finalizeModel: async (store, result) => { assert.ok(store && result); publish(store, result); },
-    settleLoadUi() {}, revalidateServedCacheHit: async () => {},
+    settleLoadUi() {}, revalidateServedCacheHit: async (hit) => { revalidate(hit); },
     watchLoadSupersession: () => ({ signal: new AbortController().signal, stop() {} }),
   });
   assert.equal(outcome, 'served', 'the stored copy was used');
@@ -216,6 +218,11 @@ export function addStoredModel(id: string, meshes: MeshData[] | null, visible = 
     readMeshes: async () => { if (!meshes) throw new Error('no copy'); return meshes; } });
   const model = { ...fixtureModel(id, { idOffset }), ifcDataStore, maxExpressId: 7, visible, geometryResult };
   useViewerStore.setState(({ models }) => ({ models: new Map(models).set(id, model) }));
+}
+
+/** Upload instanced shapes of another model, in global ids, as the drain of a streamed load does. */
+export function addOccurrences(scene: Pick<Scene, 'addInstancedShard'>, occurrences: [number, number, number?][], modelIndex: number): void {
+  scene.addInstancedShard(device, decodeInstancedShard(shard(occurrences)), modelIndex);
 }
 
 /** Give the model a view of edits, as the panels and a shared session do before the first one. */

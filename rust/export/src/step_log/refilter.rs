@@ -146,13 +146,15 @@ fn rebuild(text: &str, args: &[String]) -> String {
 }
 
 fn withheld(id: u32, upper: &str, rel: bool) -> String {
+    let class = ifc_lite_core::IfcType::from_str(upper);
+    let class = class.name();
     if rel {
         format!(
-            "Relationship #{id} ({upper}) was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted). Anything else that relationship associated is no longer associated in the output."
+            "Relationship #{id} ({class}) was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted). Anything else that relationship associated is no longer associated in the output."
         )
     } else {
         format!(
-            "Entity #{id} ({upper}) was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted)."
+            "Entity #{id} ({class}) was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted)."
         )
     }
 }

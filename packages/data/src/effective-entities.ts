@@ -148,6 +148,8 @@ export interface DerivedEntities {
   readonly retyped: ReadonlyMap<number, string>;
   /** Express ids of table rows with no source node of their own class. */
   readonly added: ReadonlySet<number>;
+  /** Express ids of entities with parametric data (`ifcxparam::*`), stated on the node or inherited from its type. */
+  readonly parametric?: ReadonlySet<number>;
 }
 
 /** The parser's source index shape, without a parser dependency. */

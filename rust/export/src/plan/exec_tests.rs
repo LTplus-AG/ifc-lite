@@ -1080,17 +1080,21 @@ fn an_in_place_edit_keeps_its_own_unit_slot_when_the_target_is_type_owned_8142()
     assert!(lines[&41].contains("'2HR'"), "the type's record is untouched: {}", lines[&41]);
 }
 
-/// (#8142) Known gap, pinned as `main` behaves: a count is written as a real
-/// in IFC4X3 as in IFC4, though IFC4X3 declares `IfcCountMeasure` over
-/// INTEGER. The fix is the follow-up on `fix/ifc4x3-count-measure`.
+/// (#14817) A count is a real in IFC4 and an integer in IFC4X3, whose
+/// `IfcCountMeasure` is an INTEGER.
 #[test]
-fn a_count_write_is_still_a_real_in_ifc4x3_known_gap_8142() {
-    let count = PropWrite::new("Pset_X", "N", "IFCCOUNTMEASURE", "3", PsetKind::Property, PropScope::Occurrence);
-    for schema in ["IFC4", "IFC4X3"] {
-        let (out, report) = patch_one(&wall_with_own_pset(schema), vec![count.clone()]);
-        assert!(report.refusals.is_empty(), "{schema}: {:?}", report.refusals);
-        assert!(String::from_utf8(out).unwrap().contains("IFCCOUNTMEASURE(3.),"), "{schema}");
+fn a_count_write_is_an_integer_in_ifc4x3_14817() {
+    let count = |literal: &str| PropWrite::new("Pset_X", "N", "IFCCOUNTMEASURE", literal, PsetKind::Property, PropScope::Occurrence);
+    for (schema, written) in [("IFC4", "IFCCOUNTMEASURE(3.),"), ("IFC4X3", "IFCCOUNTMEASURE(3),")] {
+        for literal in ["3", "3."] {
+            let (out, report) = patch_one(&wall_with_own_pset(schema), vec![count(literal)]);
+            assert!(report.refusals.is_empty(), "{schema}: {:?}", report.refusals);
+            assert!(String::from_utf8(out).unwrap().contains(written), "{schema} {literal}");
+        }
     }
+    // A fraction is refused by name, as for every other INTEGER measure.
+    let (_, report) = patch_one(&wall_with_own_pset("IFC4X3"), vec![count("2.5")]);
+    assert_eq!(report.refusals.len(), 1, "{:?}", report.refusals);
 }
 
 /// (#8142) An override targeting a record in the type's second set of a name

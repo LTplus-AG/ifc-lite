@@ -18,6 +18,15 @@ import { formatLoadError } from '@/lib/load-error-message';
 import { surfaceStaleDeployment } from '@/lib/missing-file';
 import { isStaleDeploymentLoadFailure, noteStaleDeploymentLoadFailure } from '@/lib/reload-resume';
 import { instancedShardRevision } from '@/store/instancedShardModels';
+import { getUnboundedStreamingModel, UNBOUNDED_FEDERATION_REASON } from '@/store/unboundedStreaming';
+import { toast } from '@/components/ui/toast';
+import { resolve as translate } from '@/i18n/registry';
+
+/** The card says why the open streamed model failed. An add beside it is refused, and leaves that message and its Retry in place (#14726). */
+export function streamedFailureShown(): boolean {
+  const { models, error } = useViewerStore.getState();
+  return error !== null && getUnboundedStreamingModel(models)?.loadError === error;
+}
 
 /**
  * Show `message` as this load's failure; `retry` defaults to re-running this
@@ -41,6 +50,11 @@ export function loadFailureReporter(
     const noSimd = rawSimd || code === 'wasm_simd_unsupported';
     const shown = activity.fail(rawSimd ? formatLoadError(message) : message);
     if (surroundings) { onLoadError?.(shown); return; }
+    if (code === 'unbounded_federation_unsupported' && streamedFailureShown()) {
+      onLoadError?.(shown);
+      toast.error(translate(UNBOUNDED_FEDERATION_REASON));
+      return;
+    }
     reportLoadFailure(shown, noSimd ? 'wasm_simd_unsupported' : code, noSimd ? null : retry, onLoadError, file);
   };
 }

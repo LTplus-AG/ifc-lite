@@ -4,7 +4,8 @@
 
 use super::{AttrKind, AttrSlot};
 use crate::generated::schema_registry::SchemaVersion;
-use crate::generated::{ifc2x3, ifc4, ifc4x1, ifc4x2, IFC_TYPES};
+use crate::generated::{ifc2x3, ifc4, ifc4x1, ifc4x2, IfcType, IFC_TYPES, SUPPLEMENTAL_IFC_TYPES};
+use crate::hash::Fnv1a64;
 
 pub(crate) const ALL_SCHEMAS: [SchemaVersion; 5] = [
     SchemaVersion::Ifc2x3,
@@ -35,20 +36,25 @@ pub(crate) fn declared(schema: SchemaVersion) -> Vec<&'static str> {
     }
 }
 
-/// The per-schema `IfcType`s are distinct types with the same method.
+/// The per-schema `IfcType`s are distinct types with the same methods.
 trait NamedType {
     fn known(&self) -> Option<&'static str>;
+    /// Display name, attribute names and flag bytes.
+    fn layout_row(&self) -> (&str, &'static [&'static str], &'static [u8]);
 }
 macro_rules! named {
-    ($($m:ident),*) => {$(
-        impl NamedType for $m::IfcType {
+    ($($t:ty),*) => {$(
+        impl NamedType for $t {
             fn known(&self) -> Option<&'static str> {
                 self.known_as_str()
+            }
+            fn layout_row(&self) -> (&str, &'static [&'static str], &'static [u8]) {
+                (self.name(), self.attribute_names(), self.attribute_flags())
             }
         }
     )*};
 }
-named!(ifc2x3, ifc4, ifc4x1, ifc4x2);
+named!(ifc2x3::IfcType, ifc4::IfcType, ifc4x1::IfcType, ifc4x2::IfcType, IfcType);
 
 fn slot(index: usize, kind: AttrKind, aggregate: bool, optional: bool) -> Option<AttrSlot> {
     Some(AttrSlot { index, kind, aggregate, optional })
@@ -77,6 +83,33 @@ fn lookup_matches_attribute_names_for_every_entity_of_every_schema() {
             }
         }
     }
+}
+
+/// Count and hash of every class with its attribute names and flags, one line
+/// each: `IfcRoot GlobalId,OwnerHistory,Name,Description 5,32,37,37`.
+fn layout_fingerprint<'a, T: NamedType + 'a>(all: impl Iterator<Item = &'a T>) -> (usize, u64) {
+    let mut hash = Fnv1a64::new();
+    let mut count = 0;
+    for class in all {
+        let (class, names, flags) = class.layout_row();
+        let flags: Vec<String> = flags.iter().map(u8::to_string).collect();
+        hash.write(format!("{class} {} {}\n", names.join(","), flags.join(",")).as_bytes());
+        count += 1;
+    }
+    (count, hash.finish())
+}
+
+/// All 4,067 classes still answer what the generated `match` arms answered
+/// before the lookup became a table: the expected hashes come from that code.
+/// Only a changed EXPRESS file or flag encoding may change them.
+#[test]
+fn every_layout_equals_the_former_match_arms() {
+    assert_eq!(layout_fingerprint(ifc2x3::ALL.iter()), (653, 0x6037_6a71_6cae_1c4c));
+    assert_eq!(layout_fingerprint(ifc4::ALL.iter()), (776, 0x7408_ac83_f1e3_4b31));
+    assert_eq!(layout_fingerprint(ifc4x1::ALL.iter()), (801, 0x833f_9cde_133e_28f1));
+    assert_eq!(layout_fingerprint(ifc4x2::ALL.iter()), (816, 0x80a8_01c9_949c_2233));
+    let canonical = IFC_TYPES.iter().chain(SUPPLEMENTAL_IFC_TYPES);
+    assert_eq!(layout_fingerprint(canonical), (1021, 0x9fb2_ab1e_b18b_48c9));
 }
 
 #[test]

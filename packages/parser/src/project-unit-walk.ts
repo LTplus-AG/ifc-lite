@@ -43,8 +43,9 @@
  * kept by id ({@link once}). An element id read a second time is charged:
  * `Elements` is a SET, so a real unit never repeats one. So the free reads of
  * one walk parse each record at most twice (as a `Unit` and as a
- * `UnitComponent`), plus the top-level unit's own reads (at most three
- * records). Their bytes stay within twice the file size plus those three. A
+ * `UnitComponent`), plus the top-level unit's own reads: at most three
+ * records, or two for each unit of a conversion chain (YARD as 3 FOOT), which
+ * the depth cap ends. Their bytes stay within twice the file size plus those. A
  * nested unit is charged on every visit and never kept. A unit's SYMBOL
  * concatenates its elements' symbols, so a fan-out that a memo made cheap to
  * walk would still compose an output exponential in the depth. Bounding
@@ -59,11 +60,10 @@
  * A trip is sticky (`refused`). The top level then refuses the whole authored
  * unit, rather than hand back a symbol and scale composed of the elements the
  * walk happened to reach. A refused unit is reported the way any unit this
- * reader cannot resolve already is, so nothing throws. One difference from
- * Rust follows. `resolve_declared_unit` there skips every refused unit in the
- * project assignment. `extractProjectUnits` keeps one declared without a
- * scale when some of its elements composed, as its "incomplete" rule (#4833)
- * already does for a derived unit with an element it cannot read.
+ * reader cannot resolve already is, so nothing throws. In the project
+ * assignment, `extractProjectUnits` keeps it declared without a scale, as its
+ * "incomplete" rule (#4833) does for a derived unit with an element it cannot
+ * read; `resolve_declared_unit` in Rust does the same.
  */
 
 import type { EntityRef } from './types.js';

@@ -293,11 +293,12 @@ describe('room-model-target', () => {
       state.upsertModel(model(ROOM_MODEL_ID, 0));
       state.collabRoomModels = new Map([[ROOM_MODEL_ID, SLOT_M0]]);
       state.collabRoomId = 'r1';
-      state.setGeometryResult(buildGeometryResultFromMeshes([cubeAt(ENTITY_ID, 10)]));
+      state.setGeometryResult(ROOM_MODEL_ID, buildGeometryResultFromMeshes([cubeAt(ENTITY_ID, 10)]));
 
       state.upsertModel(model(OWN_MODEL_ID, OWN_OFFSET));
       state.setActiveModel(OWN_MODEL_ID);
       state.setGeometryResult(
+        OWN_MODEL_ID,
         buildGeometryResultFromMeshes([cubeAt(OWN_OFFSET + ENTITY_ID, 500)]),
       );
     }
@@ -336,14 +337,14 @@ describe('room-model-target', () => {
 
     it('with no session, reduces to the active model’s meshes', () => {
       state.upsertModel(model(OWN_MODEL_ID, OWN_OFFSET));
-      state.setGeometryResult(buildGeometryResultFromMeshes([cubeAt(OWN_OFFSET + ENTITY_ID, 500)]));
+      state.setGeometryResult(OWN_MODEL_ID, buildGeometryResultFromMeshes([cubeAt(OWN_OFFSET + ENTITY_ID, 500)]));
       assert.equal(state.collabRoomModels.size, 0);
       assert.equal(roomMeshesFor(target(), OWN_MODEL_ID), state.geometryResult?.meshes);
     });
 
     it('yields no meshes (not the user’s) while the room model is unregistered', () => {
       state.upsertModel(model(OWN_MODEL_ID, OWN_OFFSET));
-      state.setGeometryResult(buildGeometryResultFromMeshes([cubeAt(OWN_OFFSET + ENTITY_ID, 500)]));
+      state.setGeometryResult(OWN_MODEL_ID, buildGeometryResultFromMeshes([cubeAt(OWN_OFFSET + ENTITY_ID, 500)]));
       state.collabRoomModels = new Map([[ROOM_MODEL_ID, SLOT_M0]]);
       state.collabRoomId = 'r1';
       assert.ok(state.geometryResult?.meshes.length, 'the user’s meshes would be the fallback');
@@ -389,7 +390,7 @@ describe('room-model-target', () => {
 
     it('roomMeshesFor resolves no meshes, even with geometry loaded afterward', () => {
       state.upsertModel(model(OWN_MODEL_ID, 1_000_000));
-      state.setGeometryResult(buildGeometryResultFromMeshes([cubeAt(1_000_007, 500)]));
+      state.setGeometryResult(OWN_MODEL_ID, buildGeometryResultFromMeshes([cubeAt(1_000_007, 500)]));
       assert.ok(state.geometryResult?.meshes.length, 'meshes now exist and would be the (wrong) fallback');
       assert.equal(roomMeshesFor(target(), OWN_MODEL_ID), null);
     });
@@ -426,7 +427,7 @@ describe('room-model-target: two slots, same local ids', () => {
   beforeEach(() => {
     state = buildState();
     state.upsertModel(model(COPY_A, 0));
-    state.setGeometryResult(buildGeometryResultFromMeshes([cubeAt(ENTITY_ID, 10)]));
+    state.setGeometryResult(COPY_A, buildGeometryResultFromMeshes([cubeAt(ENTITY_ID, 10)]));
     state.upsertModel({ ...model(COPY_B, B_OFFSET), geometryResult: buildGeometryResultFromMeshes([cubeAt(B_OFFSET + ENTITY_ID, 20)]) });
     state.collabRoomModels = new Map([
       [COPY_A, SLOT_M0],

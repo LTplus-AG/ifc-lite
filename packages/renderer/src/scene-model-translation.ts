@@ -130,14 +130,17 @@ export function rotateSceneModelInstances(scene: TranslationScene, modelIndex: n
 }
 
 /** Release template vertices while retaining the occurrence records required for
- * model placement, visibility and bounds in GPU-resident mode. */
-export function releaseInstanceVertices(templates: readonly ({ positions: Float32Array; normals: Float32Array; indices: Uint32Array } | undefined)[]): void {
+ * model placement, visibility and bounds in GPU-resident mode. Returns whether any template held some. */
+export function releaseInstanceVertices(templates: readonly ({ positions: Float32Array; normals: Float32Array; indices: Uint32Array } | undefined)[]): boolean {
+  let released = false;
   for (const template of templates) {
     if (!template) continue;
+    released ||= template.positions.length > 0;
     template.positions = new Float32Array();
     template.normals = new Float32Array();
     template.indices = new Uint32Array();
   }
+  return released;
 }
 
 /** Entity edits rewrite textured vertices independently of model origins. */

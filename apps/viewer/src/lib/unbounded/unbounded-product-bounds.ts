@@ -3,8 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { isStorageLost } from './opfs-storage-error.js';
+import type { MeasuredBounds, ProductBounds } from './unbounded-bounds-probe.js';
 import type { UnboundedDataStore } from './unbounded-data-store.js';
-import { isPermanentTileBudgetError, type MeasuredBounds, type ProductBounds, type TileDemand } from './unbounded-tile-demand.js';
+import type { TileDemand } from './unbounded-tile-demand.js';
+import { isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
 
 /** Products per mesh job. Between two jobs the tiles of the view get their turn. */
 const CHUNK = 128;

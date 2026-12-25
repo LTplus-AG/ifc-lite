@@ -223,4 +223,88 @@ describe('viewer model.units and quantity explicit units (#15257)', () => {
       volume: { unresolved: true },
     });
   });
+
+  it('preserves declaredProjectUnits on an IFC5 store (including unknown dimensions and live edit refusal) in both viewer and headless', async () => {
+    // Shared-room stores rebuilt from STEP are IFC5 and carry declared ft² or explicitly unknown units.
+    const viewerStore = { ...(await parse(IMPERIAL_FIXTURE)), schemaVersion: 'IFC5' as const };
+    declareProjectUnits(
+      viewerStore.entityIndex,
+      new Map([
+        ['LENGTHUNIT', { symbol: 'ft', siScale: 0.3048 }],
+        ['AREAUNIT', { symbol: 'ft²', siScale: 0.09290304 }],
+        ['VOLUMEUNIT', null],
+      ]),
+    );
+    const viewerModel = { ...fixtureModel('m-ifcx'), ifcDataStore: viewerStore } as unknown as FederatedModel;
+    const view = new MutablePropertyView(viewerStore.properties || null, 'm-ifcx');
+    configureMutationView(view, viewerStore);
+    useViewerStore.setState({
+      ...fixtureModels(viewerModel),
+      activeModelId: 'm-ifcx',
+      mutationViews: new Map([['m-ifcx', view]]),
+    });
+    const viewerBim = createBimContext({
+      backend: { model: createModelAdapter(useViewerStore) } as never,
+    });
+    assert.deepEqual(viewerBim.model.units('m-ifcx'), {
+      length: { symbol: 'ft', siScale: 0.3048 },
+      area: { symbol: 'ft²', siScale: 0.09290304 },
+      volume: { unresolved: true },
+    });
+    view.setPositionalAttribute(1, 8, null);
+    assert.deepEqual(viewerBim.model.units('m-ifcx'), {
+      length: { unresolved: true },
+      area: { unresolved: true },
+      volume: { unresolved: true },
+    });
+
+    const headlessStore = { ...(await parse(IMPERIAL_FIXTURE)), schemaVersion: 'IFC5' as const };
+    declareProjectUnits(
+      headlessStore.entityIndex,
+      new Map([
+        ['LENGTHUNIT', { symbol: 'ft', siScale: 0.3048 }],
+        ['AREAUNIT', { symbol: 'ft²', siScale: 0.09290304 }],
+        ['VOLUMEUNIT', null],
+      ]),
+    );
+    const backend = new HeadlessLikeBackend(headlessStore, 'room.ifcx', 'm-ifcx');
+    const headlessBim = createBimContext({ backend });
+    assert.deepEqual(headlessBim.model.units('m-ifcx'), {
+      length: { symbol: 'ft', siScale: 0.3048 },
+      area: { symbol: 'ft²', siScale: 0.09290304 },
+      volume: { unresolved: true },
+    });
+    backend.getOrCreateMutationView().setPositionalAttribute(1, 8, null);
+    assert.deepEqual(headlessBim.model.units('m-ifcx'), {
+      length: { unresolved: true },
+      area: { unresolved: true },
+      volume: { unresolved: true },
+    });
+
+    // Shared-room IFC5 store with completely unknown units (`declareProjectUnits(..., new Map())`,
+    // as emitted by applyRoomUnits for an unstated STEP room) must stay unresolved, not SI.
+    const unknownViewerStore = { ...(await parse(SI_FIXTURE)), schemaVersion: 'IFC5' as const };
+    declareProjectUnits(unknownViewerStore.entityIndex, new Map());
+    const unknownModel = { ...fixtureModel('m-ifcx-unknown'), ifcDataStore: unknownViewerStore } as unknown as FederatedModel;
+    useViewerStore.setState({
+      ...fixtureModels(unknownModel),
+      activeModelId: 'm-ifcx-unknown',
+      mutationViews: new Map(),
+    });
+    assert.deepEqual(viewerBim.model.units('m-ifcx-unknown'), {
+      length: { unresolved: true },
+      area: { unresolved: true },
+      volume: { unresolved: true },
+    });
+
+    const unknownHeadlessStore = { ...(await parse(SI_FIXTURE)), schemaVersion: 'IFC5' as const };
+    declareProjectUnits(unknownHeadlessStore.entityIndex, new Map());
+    const unknownBackend = new HeadlessLikeBackend(unknownHeadlessStore, 'unknown.ifcx', 'm-ifcx-unknown');
+    const unknownHeadlessBim = createBimContext({ backend: unknownBackend });
+    assert.deepEqual(unknownHeadlessBim.model.units('m-ifcx-unknown'), {
+      length: { unresolved: true },
+      area: { unresolved: true },
+      volume: { unresolved: true },
+    });
+  });
 });

@@ -52,8 +52,12 @@ const AREA_PRIORITY = ['GrossSideArea', 'NetSideArea', 'GrossArea', 'NetArea', '
 const SAMPLE_CAP = 500
 
 type UnitDim = 'length' | 'area' | 'volume'
-type QuantityKind = UnitDim | 'other'
+type QuantityKind = UnitDim | 'count' | 'weight' | 'time' | 'number' | 'other'
 type RawQuantity = BimQuantitySet['quantities'][number]
+
+function isUnitDim(kind: QuantityKind): kind is UnitDim {
+  return kind === 'length' || kind === 'area' || kind === 'volume'
+}
 
 const SI_FALLBACK: Record<UnitDim, { symbol: string; siScale: number }> = {
   length: { symbol: 'm', siScale: 1 },
@@ -104,12 +108,17 @@ const targetUnits: Record<UnitDim, { symbol: string; siScale: number }> = {
   volume: resolveTargetUnit(primaryModelId, 'volume'),
 }
 
-function quantityDimension(q: RawQuantity): QuantityKind {
-  // QuantityType: Length = 0, Area = 1, Volume = 2. Prefer the quantity's own
-  // kind and fall back to its name only when `type` is absent.
+function quantityKind(q: RawQuantity): QuantityKind {
+  // QuantityType: Length = 0, Area = 1, Volume = 2, Count = 3, Weight = 4, Time = 5, Number = 6.
+  // Check the IFC kind first so a name cannot override a dimension; fall back
+  // to the name only when `type` is absent.
   if (q.type === 0) return 'length'
   if (q.type === 1) return 'area'
   if (q.type === 2) return 'volume'
+  if (q.type === 3) return 'count'
+  if (q.type === 4) return 'weight'
+  if (q.type === 5) return 'time'
+  if (q.type === 6) return 'number'
   if (q.type !== undefined) return 'other'
   const lower = q.name.toLowerCase()
   if (lower.includes('area')) return 'area'
@@ -118,23 +127,47 @@ function quantityDimension(q: RawQuantity): QuantityKind {
   return 'other'
 }
 
-function convertQuantity(
-  modelId: string,
-  q: RawQuantity,
-  dim: QuantityKind,
-): { ok: true; value: number; unit: string } | { ok: false } {
+type ResolvedQuantity =
+  | { ok: true; bucketKey: string; label: string; value: number; unit: string }
+  | { ok: false }
+
+function resolveQuantity(modelId: string, q: RawQuantity, kind: QuantityKind): ResolvedQuantity {
   if (q.value === null || q.explicitUnitUnresolved) return { ok: false }
-  if (dim === 'other') return { ok: true, value: q.value, unit: '' }
-  let sourceScale: number
-  if (q.explicitUnitSiScale !== undefined) {
-    sourceScale = q.explicitUnitSiScale
-  } else {
-    const projectUnit = getModelUnits(modelId)?.[dim]
-    if (!projectUnit || projectUnit.unresolved) return { ok: false }
-    sourceScale = projectUnit.siScale
+  if (isUnitDim(kind)) {
+    let sourceScale: number
+    if (q.explicitUnitSiScale !== undefined) {
+      sourceScale = q.explicitUnitSiScale
+    } else {
+      const projectUnit = getModelUnits(modelId)?.[kind]
+      if (!projectUnit || projectUnit.unresolved) return { ok: false }
+      sourceScale = projectUnit.siScale
+    }
+    if (!Number.isFinite(sourceScale) || sourceScale <= 0) return { ok: false }
+    return {
+      ok: true,
+      bucketKey: kind + ':' + q.name,
+      label: q.name,
+      value: q.value * (sourceScale / targetUnits[kind].siScale),
+      unit: targetUnits[kind].symbol,
+    }
   }
-  if (!Number.isFinite(sourceScale) || sourceScale <= 0) return { ok: false }
-  return { ok: true, value: q.value * (sourceScale / targetUnits[dim].siScale), unit: targetUnits[dim].symbol }
+  if (q.explicitUnitSiScale !== undefined && (!Number.isFinite(q.explicitUnitSiScale) || q.explicitUnitSiScale <= 0)) {
+    return { ok: false }
+  }
+  // Keep each non-L/A/V kind on its own row, and never combine values whose
+  // unit differs (different explicit units, explicit vs project unit, or
+  // project-unit weights/times from different models).
+  const hasExplicit = q.explicitUnit !== undefined || q.explicitUnitSiScale !== undefined
+  const unitKey = hasExplicit
+    ? 'u:' + (q.explicitUnit ?? '') + ':' + (q.explicitUnitSiScale ?? '')
+    : (kind === 'count' || kind === 'number') ? 'd' : 'm:' + modelId
+  return {
+    ok: true,
+    bucketKey: kind + ':' + q.name + ':' + unitKey,
+    label: q.name + ' (' + kind + ')',
+    value: q.value,
+    unit: q.explicitUnit ?? '',
+  }
 }
 
 const takeoffs: TypeTakeoff[] = []
@@ -150,28 +183,35 @@ for (const [type, entities] of byClass) {
   }
 
   for (const entity of sample) {
-    // Keyed by `${dim}:${name}` so unlike kinds never collide; `null` records a
-    // quantity whose unit could not be read so lower-priority siblings do not
-    // silently replace it (even when the unreadable value is 0).
+    // Keyed by `${dim}:${name}` for length/area/volume so unlike kinds never
+    // collide; `null` records an unreadable unit so lower-priority siblings do
+    // not silently replace it (even when the unreadable value is 0).
     const byDimName = new Map<string, number | null>()
     for (const qset of bim.query.quantities(entity)) {
       for (const q of qset.quantities) {
         if (q.value === null) continue
         const lower = q.name.toLowerCase()
         if (!QTY_KEYS.some(k => lower.includes(k))) continue
-        const dim = quantityDimension(q)
-        const slotKey = dim + ':' + q.name
-        const converted = convertQuantity(entity.ref.modelId, q, dim)
-        if (!converted.ok) {
+        const kind = quantityKind(q)
+        const resolved = resolveQuantity(entity.ref.modelId, q, kind)
+        if (!resolved.ok) {
           omittedUnreadableUnits++
-          if (!byDimName.has(slotKey)) byDimName.set(slotKey, null)
+          if (isUnitDim(kind)) {
+            const dimSlot = kind + ':' + q.name
+            if (!byDimName.has(dimSlot)) byDimName.set(dimSlot, null)
+          }
           continue
         }
-        if (converted.value === 0) continue
-        if (!takeoff.quantities[slotKey]) takeoff.quantities[slotKey] = { name: q.name, sum: 0, count: 0, unit: converted.unit }
-        takeoff.quantities[slotKey].sum += converted.value
-        takeoff.quantities[slotKey].count++
-        if (!byDimName.has(slotKey)) byDimName.set(slotKey, converted.value)
+        if (resolved.value === 0) continue
+        if (!takeoff.quantities[resolved.bucketKey]) {
+          takeoff.quantities[resolved.bucketKey] = { name: resolved.label, sum: 0, count: 0, unit: resolved.unit }
+        }
+        takeoff.quantities[resolved.bucketKey].sum += resolved.value
+        takeoff.quantities[resolved.bucketKey].count++
+        if (isUnitDim(kind)) {
+          const dimSlot = kind + ':' + q.name
+          if (!byDimName.has(dimSlot)) byDimName.set(dimSlot, resolved.value)
+        }
         quantityColumns.add(qset.name + '.' + q.name)
       }
     }

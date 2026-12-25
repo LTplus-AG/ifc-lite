@@ -455,6 +455,63 @@ END-ISO-10303-21;
     assert.equal(wall[3], '-');
     assert.ok(lines.some((l) => l.includes('Omitted 1 quantity value with an unreadable unit.')), lines.join('\n'));
   });
+
+  it('quantity-takeoff separates Count, Weight and differing weight units on their own rows and omits unreadable weights', async () => {
+    const ifc = `ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0ProjUnsup000000000001',$,'Kind Separation Test',$,$,$,$,(#2),#10);
+#2=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#3,$);
+#3=IFCAXIS2PLACEMENT3D(#4,$,$);
+#4=IFCCARTESIANPOINT((0.,0.,0.));
+#5=IFCLOCALPLACEMENT($,#3);
+#10=IFCUNITASSIGNMENT((#11,#12,#13));
+#11=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#12=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+#13=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);
+#14=IFCSIUNIT(*,.MASSUNIT.,.KILO.,.GRAM.);
+#15=IFCDIMENSIONALEXPONENTS(0,1,0,0,0,0,0);
+#16=IFCMEASUREWITHUNIT(IFCMASSMEASURE(0.45359237),#14);
+#17=IFCCONVERSIONBASEDUNIT(#15,.MASSUNIT.,'POUND',#16);
+#18=IFCCONTEXTDEPENDENTUNIT($,.MASSUNIT.,'stone');
+#20=IFCBUILDINGSTOREY('0StoreyUnsup0000000001',$,'L1',$,$,#5,$,$,.ELEMENT.,0.);
+#21=IFCRELAGGREGATES('0RelAggUnsup0000000001',$,$,$,#1,(#20));
+#50=IFCWALL('0WallUnsup000000000001',$,'W1',$,$,#5,$,$,.SOLIDWALL.);
+#51=IFCQUANTITYCOUNT('GrossArea',$,$,2.,$);
+#52=IFCQUANTITYAREA('GrossSideArea',$,$,15.,$);
+#53=IFCELEMENTQUANTITY('0QtoUnsupA000000000001',$,'Qto_SetA',$,$,(#51,#52));
+#54=IFCRELDEFINESBYPROPERTIES('0RelUnsupA000000000001',$,$,$,(#50),#53);
+#55=IFCQUANTITYWEIGHT('GrossArea',$,#14,10.,$);
+#56=IFCELEMENTQUANTITY('0QtoUnsupB000000000001',$,'Qto_SetB',$,$,(#55));
+#57=IFCRELDEFINESBYPROPERTIES('0RelUnsupB000000000001',$,$,$,(#50),#56);
+#58=IFCQUANTITYWEIGHT('GrossArea',$,#17,5.,$);
+#59=IFCELEMENTQUANTITY('0QtoUnsupC000000000001',$,'Qto_SetC',$,$,(#58));
+#60=IFCRELDEFINESBYPROPERTIES('0RelUnsupC000000000001',$,$,$,(#50),#59);
+#61=IFCQUANTITYWEIGHT('GrossArea',$,#18,0.,$);
+#62=IFCQUANTITYWEIGHT('GrossArea',$,#18,7.,$);
+#63=IFCELEMENTQUANTITY('0QtoUnsupD000000000001',$,'Qto_SetD',$,$,(#61,#62));
+#64=IFCRELDEFINESBYPROPERTIES('0RelUnsupD000000000001',$,$,$,(#50),#63);
+#79=IFCRELCONTAINEDINSPATIALSTRUCTURE('0RelCtUnsup00000000001',$,$,$,(#50),#20);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const buf = new TextEncoder().encode(ifc).buffer as ArrayBuffer;
+    const lines = await runTemplate('Quantity takeoff', buf);
+    const wall = summaryRow(lines, 'IfcWall');
+    // Only the real Area enters the summary; Count and Weight stay out of Area.
+    assert.equal(wall[2], '15.0');
+    assert.ok(lines.some((l) => l.includes('GrossSideArea: total=15.00 m²')), lines.join('\n'));
+    // Count and Weight stay on separate rows, and differing weight units (kg vs lb) never add up.
+    const grossAreaLines = lines.filter((l) => l.includes('GrossArea'));
+    assert.equal(grossAreaLines.length, 3, lines.join('\n'));
+    assert.ok(grossAreaLines.some((l) => l.includes('GrossArea (count): total=2.00 ')), lines.join('\n'));
+    assert.ok(grossAreaLines.some((l) => l.includes('GrossArea (weight): total=10.00 kg')), lines.join('\n'));
+    assert.ok(grossAreaLines.some((l) => l.includes('GrossArea (weight): total=5.00 lb')), lines.join('\n'));
+    // Both unreadable weights (including the unreadable 0) are omitted and counted.
+    assert.ok(lines.some((l) => l.includes('Omitted 2 quantity values with an unreadable unit.')), lines.join('\n'));
+  });
 });
 
 describe('the module-boundary line users see is stripped', () => {

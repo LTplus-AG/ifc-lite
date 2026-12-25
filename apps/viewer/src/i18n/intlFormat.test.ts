@@ -81,6 +81,10 @@ test('a locale or option that spells out another key does not get its formatter'
   }
   formatLocaleNumber('fr', 1.5, { style: 'currency', currency: 'EUR', ...zero });
   assert.throws(() => formatLocaleNumber('fr', 1.5, { style: 'currency', currency: 'EUR|maximumFractionDigits:number:0' }), RangeError);
+
+  assert.equal(formatLocaleNumber('en', 0.5, { style: 'percent', ...zero }), '50%');
+  const unknownOption: object = { 'style:string:7:percent|maximumFractionDigits': 0 };
+  assert.equal(formatLocaleNumber('en', 0.5, unknownOption), '0.5');
 });
 
 test('invalid number options fail on every call, not only the first', () => {

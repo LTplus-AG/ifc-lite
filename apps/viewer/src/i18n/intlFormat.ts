@@ -25,11 +25,11 @@ const numberFormatters = new Map<string, Intl.NumberFormat>();
  */
 function numberFormatter(locale: string, options: Intl.NumberFormatOptions = {}): Intl.NumberFormat {
   // Built per formatted number, so by hand: serialising the options costs more than the formatting.
-  // Each text carries its length, so no locale or option value can read as another key.
+  // Each text carries its length, so no locale, option name or option value can read as another key.
   let key = `${locale.length}:${locale}`;
   for (const [name, value] of Object.entries(options)) {
     const text = String(value);
-    key += `|${name}:${typeof value}:${text.length}:${text}`;
+    key += `|${name.length}:${name}:${typeof value}:${text.length}:${text}`;
   }
   const cached = numberFormatters.get(key);
   if (cached) return cached;

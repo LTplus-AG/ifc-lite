@@ -115,10 +115,13 @@ class Line {
   /** When the last new shader was done, and when the first one after a break was begun. */
   private last = -Infinity;
   private since = 0;
+  /** Set when the page is closed. From then on nothing is begun, and nobody hears that something failed. */
+  private closed: DOMException | null = null;
 
   constructor(private readonly renderer: Card) {}
 
   add(key: object, steps: readonly Step[], turn: Turn): Promise<void> {
+    if (this.closed) return Promise.reject(this.closed);
     return new Promise((resolve, reject) => {
       const job: Job = {
         key, turn, steps, begun: 0, handed: [],
@@ -128,7 +131,7 @@ class Line {
           void Promise.allSettled(job.handed).then((all) => {
             const failed = all.find((one) => one.status === 'rejected');
             if (error === undefined && !failed) resolve();
-            else reject(error ?? failed?.reason);
+            else reject(this.closed ?? error ?? failed?.reason);
           });
         },
       };
@@ -213,7 +216,7 @@ class Line {
       this.done += 1;
       if (performance.now() - begun > NEW) this.last = performance.now();
     }).then(() => {
-      if (performance.now() - begun > NEW && !job.turn.signal?.aborted) job.turn.onBuilt?.(step);
+      if (performance.now() - begun > NEW && !this.closed && !job.turn.signal?.aborted) job.turn.onBuilt?.(step);
     });
     job.handed.push(all);
     all.catch((error: unknown) => job.end(error));
@@ -236,7 +239,8 @@ class Line {
   }
 
   async close(): Promise<void> {
-    for (const job of this.jobs) job.end(new DOMException('The page is closed.', 'AbortError'));
+    this.closed ??= new DOMException('The page is closed.', 'AbortError');
+    for (const job of this.jobs) job.end(this.closed);
     while (this.open.size > 0) await pause(10);
   }
 }

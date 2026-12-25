@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 import { STOPS } from './journey.js';
 import { testPage } from './test-page.js';
-import { asked, driver, Engine, PAINTS, pass, slow } from './test/slow.js';
+import { asked, driver, Engine, FILES, PAINTS, pass, slow } from './test/slow.js';
 
 test('a level that waits for a shader of its own while it loads is given up after a minute, not after three', async () => {
   const { id } = STOPS[1];
@@ -42,5 +42,32 @@ test('a page that is closed while its shaders are built tells nobody that someth
       assert.deepEqual(told, [], `closed after ${after} milliseconds, ${mode}`);
       warned.mock.restore();
     }
+  }
+});
+
+test('a page that is closed while a shader hangs hears nothing of it later, and nothing more is begun for it', async () => {
+  const { id } = STOPS[1];
+  // The level comes only after the page was closed, and has shaders of its own while it loads.
+  FILES.set(id, 300);
+  PAINTS.add(id);
+  for (const after of [100, 15_000]) for (const never of ['plateFeather', id]) {
+    asked.length = 0;
+    const { canvas, renderer, frame } = testPage();
+    const card = slow(renderer, (name) => name.includes(never));
+    const told: string[] = [];
+    const warned = mock.method(console, 'warn', (...said: unknown[]) => told.push(said.join(' ')));
+    const engine = new Engine(canvas, renderer, { start: 1, quality: 'high', onFail: (reason) => told.push(reason), onLost: (stop) => told.push(`lost ${stop}`), onFrame: () => told.push('a picture') });
+    await pass(frame, after);
+    assert.ok(asked.includes(id));
+    const freed = mock.method(renderer, 'dispose');
+    const handed = card.handed.length;
+    told.length = 0;
+    engine.dispose();
+    await pass(frame, 40_000, undefined, 40);
+    if (after > 1000) assert.equal(freed.mock.callCount(), 0, 'the shader that hangs is still being built');
+    await pass(frame, 40_000, undefined, 40);
+    const name = `closed after ${after} milliseconds, ${never} hangs`;
+    assert.deepEqual([told, card.handed.slice(handed), freed.mock.callCount()], [[], [], 1], name);
+    warned.mock.restore();
   }
 });

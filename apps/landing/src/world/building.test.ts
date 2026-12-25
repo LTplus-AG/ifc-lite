@@ -316,7 +316,8 @@ test('building that goes on without a break is no excuse for a slow pace after f
 
 test('closing the page begins nothing more, and waits for what the driver has in hand', async () => {
   const renderer = card();
-  const [first, second] = ['a', 'b'].map((name) => build(renderer, thing(name), eye, renderer.screen).then(() => 'done', (error: Error) => error.name));
+  const news = mock.fn();
+  const [first, second] = ['a', 'b'].map((name) => build(renderer, thing(name), eye, renderer.screen, { rank: () => 0, onBuilt: news }).then(() => 'done', (error: Error) => error.name));
   let over = false;
   const end = allBuilt(renderer).then(() => { over = true; });
   assert.equal(await second, 'AbortError');
@@ -326,7 +327,8 @@ test('closing the page begins nothing more, and waits for what the driver has in
   await pass(100);
   await end;
   assert.equal(await first, 'done');
-  assert.equal(renderer.names(), 'a');
+  await assert.rejects(build(renderer, thing('c'), eye, renderer.screen), { name: 'AbortError' });
+  assert.deepEqual([renderer.names(), news.mock.callCount()], ['a', 0], 'something is begun, or drawn, for a page that is gone');
   assert.equal(isIdle(renderer), true);
 });
 

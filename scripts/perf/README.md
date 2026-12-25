@@ -20,8 +20,8 @@ sets, type-level quantities, attributes, materials, and classifications), keyed
 per `IfcDataStore` and discarded when the run ends. Type property sets and own
 quantities were dropped after ablation showed no net gain. Failed reads are
 never stored, so repeated failing rules report the same errors. Property sets are
-the largest reads and grow with the model, so the run stops keeping them at a
-fixed number of properties and reads the rest per rule, as before.
+the largest reads and grow with the model, so the run keeps at most a
+fixed number of properties and list entries and reads the rest per rule, as before.
 
 Lesson: caching extracted per-entity object graphs unconditionally slows down
 small or non-overlapping rule sets through extra old-space GC promotion;

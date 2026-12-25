@@ -33,13 +33,14 @@ export interface StoreReadCache {
 
 export interface RunCache {
   stores: Map<IfcDataStore, StoreReadCache>;
-  /** Properties `mergedPsets` may still take in, over all models of the run. */
+  /** Properties and list entries `mergedPsets` may still take in, over all models of the run. */
   psetRoom: number;
 }
 
 /**
- * Property sets are by far the largest reads (kilobytes per element). Once a run holds this many
- * properties, further elements are read again for each rule, so a large model cannot fill the heap.
+ * Property sets are by far the largest reads (kilobytes per element). An element that would take a
+ * run past this many properties and list entries is read again for each rule, so a large model
+ * cannot fill the heap.
  */
 const MAX_CACHED_PROPERTIES = 500_000;
 
@@ -76,31 +77,43 @@ export function cachedGet<T>(map: Map<number, T> | undefined, id: number, read: 
   return value;
 }
 
+type SizedProperty = { readonly values?: readonly unknown[]; readonly members?: readonly SizedProperty[] };
+
+/** Properties, plus the entries of their lists and tables and the properties nested in them. */
+function propertyCount(properties: readonly SizedProperty[]): number {
+  return properties.reduce(
+    (sum, p) => sum + 1 + (p.values?.length ?? 0) + (p.members ? propertyCount(p.members) : 0), 0,
+  );
+}
+
 /** {@link cachedGet} for an element's merged property sets, within the room the run has for them. */
 export function cachedPsets(cache: RunCache | undefined, store: IfcDataStore, id: number, read: () => PsetSets): PsetSets {
   const map = storeCacheOf(cache, store)?.mergedPsets;
   const hit = map?.get(id);
   if (hit !== undefined) return hit;
   const sets = read();
-  if (cache && map && cache.psetRoom > 0) {
-    map.set(id, sets);
-    cache.psetRoom -= sets.reduce((sum, set) => sum + set.properties.length, 1);
+  if (cache && map) {
+    const size = sets.reduce((sum, set) => sum + propertyCount(set.properties), 1);
+    if (size <= cache.psetRoom) {
+      map.set(id, sets);
+      cache.psetRoom -= size;
+    }
   }
   return sets;
 }
 
 export function applicabilityCacheKey(rule: InformationRule, caseSensitive: boolean): string | null {
-  const groups = rule.applicability?.groups;
-  if (!Array.isArray(groups)) return null;
-  let hasExact = false;
-  for (const g of groups) {
-    if (!g || !Array.isArray(g.rules)) return null;
-    for (const r of g.rules) {
-      if (!r || typeof r !== 'object' || r.kind === 'listCondition' || r.kind === 'customGrouping') return null;
-      if (r.kind === 'ifcType' && r.exactClass) hasExact = true;
-    }
-  }
   try {
+    const groups = rule.applicability?.groups;
+    if (!Array.isArray(groups)) return null;
+    let hasExact = false;
+    for (const g of groups) {
+      if (!g || !Array.isArray(g.rules)) return null;
+      for (const r of g.rules) {
+        if (!r || typeof r !== 'object' || r.kind === 'listCondition' || r.kind === 'customGrouping') return null;
+        if (r.kind === 'ifcType' && r.exactClass) hasExact = true;
+      }
+    }
     let invalid = false;
     const json = JSON.stringify(groups, (key, value) => {
       if (key === 'id') return undefined;
@@ -109,7 +122,7 @@ export function applicabilityCacheKey(rule: InformationRule, caseSensitive: bool
     });
     return !invalid && json ? (hasExact ? `${json}|${caseSensitive ? 1 : 0}` : json) : null;
   } catch {
-    // swallow-ok: non-serializable or damaged rule blocks stay on the uncached path
+    // swallow-ok: a rule that cannot be read or serialized stays on the uncached path, which reports it
     return null;
   }
 }

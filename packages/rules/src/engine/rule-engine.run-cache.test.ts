@@ -244,35 +244,56 @@ describe('runRuleSet run-scoped cache — regression work counters', () => {
     assert.equal(typeQtyReads, 1, `expected 1 cached typeQty read for #200 across 6 rules × 3 walls, got ${typeQtyReads}`);
   });
 
-  it('stops keeping property sets once a run holds half a million properties, so a large model cannot fill the heap', async () => {
+  it('keeps at most half a million properties and list entries, so a large model cannot fill the heap', async () => {
     const store = await parseStep(RICH_IFC);
-    const reads = new Map<number, number>();
     const property = { name: 'Other', value: 'x', type: PropertyValueType.String };
-    const huge = new Array<typeof property>(500_000).fill(property);
-    const fakeStore: IfcDataStore = {
-      ...store,
-      source: asSourceBytes(new Uint8Array(0)),
-      properties: {
-        ...store.properties,
-        getForEntity: (id: number) => {
-          reads.set(id, (reads.get(id) ?? 0) + 1);
-          return [
-            { name: 'Pset_WallCommon', globalId: 'g', properties: [{ name: 'FireRating', value: '2HR', type: PropertyValueType.String }] },
-            ...(id === 401 ? [{ name: 'Pset_Huge', globalId: 'h', properties: huge }] : []),
-          ];
+    const many = new Array<typeof property>(300_000).fill(property);
+    const list = { ...property, values: new Array<string>(300_000).fill('x') };
+    // The same amount as single properties, as one list, and as a list inside a complex property.
+    for (const large of [many, [list], [{ ...property, members: [list] }]]) {
+      const reads = new Map<number, number>();
+      const fakeStore: IfcDataStore = {
+        ...store,
+        source: asSourceBytes(new Uint8Array(0)),
+        properties: {
+          ...store.properties,
+          getForEntity: (id: number) => {
+            reads.set(id, (reads.get(id) ?? 0) + 1);
+            return [
+              { name: 'Pset_WallCommon', globalId: 'g', properties: [{ name: 'FireRating', value: '2HR', type: PropertyValueType.String }] },
+              ...(id !== 401 && id !== 402 ? [] : [{ name: 'Pset_Large', globalId: 'h', properties: large }]),
+            ];
+          },
         },
-      },
-    };
-    const rules: InformationRule[] = Array.from({ length: 12 }, (_, i) => ({
+      };
+      const rules: InformationRule[] = Array.from({ length: 12 }, (_, i) => ({
+        id: `r-${i}`,
+        name: `prop check ${i}`,
+        applicability: appBlock([Rule.ifcType(['IfcWall'])]),
+        requirement: { kind: 'element', block: appBlock([Rule.property('Pset_WallCommon', 'FireRating', 'eq', '2HR')]) },
+      }));
+      const report = await runRuleSet({ ruleSet: { version: 1, name: '12 rules', rules }, models: [{ id: 'm1', store: fakeStore }] });
+      assert.deepEqual(report.specificationResults.map((r) => r.passedCount), new Array(12).fill(3));
+      // #401 and #402 are 300 000 each, so only the first fits; the small #403 still does.
+      assert.deepEqual([401, 402, 403].map((id) => reads.get(id)), [1, 12, 1]);
+    }
+  });
+
+  it('reports a rule whose applicability cannot be read and still runs the others', async () => {
+    const store = await parseStep(RICH_IFC);
+    const good: InformationRule[] = Array.from({ length: 11 }, (_, i) => ({
       id: `r-${i}`,
       name: `prop check ${i}`,
       applicability: appBlock([Rule.ifcType(['IfcWall'])]),
       requirement: { kind: 'element', block: appBlock([Rule.property('Pset_WallCommon', 'FireRating', 'eq', '2HR')]) },
     }));
-    const report = await runRuleSet({ ruleSet: { version: 1, name: '12 rules', rules }, models: [{ id: 'm1', store: fakeStore }] });
-    assert.deepEqual(report.specificationResults.map((r) => r.passedCount), new Array(12).fill(3));
-    // #401 takes all the room, so it is read once and the two walls after it once per rule.
-    assert.deepEqual([401, 402, 403].map((id) => reads.get(id)), [1, 12, 12]);
+    const damaged = { get kind(): never { throw new Error('damaged rule'); } } as unknown as FilterRule;
+    const bad: InformationRule = { ...good[0], id: 'bad', applicability: appBlock([damaged]) };
+    const models: EvaluatorModel[] = [{ id: 'm1', store }];
+    const ruleSet: RuleSetFile = { version: 1, name: 'one damaged', rules: [good[0], bad, ...good.slice(1)] };
+    const report = await runRuleSet({ ruleSet, models });
+    assert.deepEqual(report.specificationResults, (await runIndividuallyReference(ruleSet, models)).specs);
+    assert.equal(report.specificationResults.length, 12);
   });
 });
 

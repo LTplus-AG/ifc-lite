@@ -1,0 +1,225 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Georeference writes asked for while the authoring runtime is still loading:
+ * what the user withdraws is never written, what they entered is written
+ * complete, and a runtime that does not load is reported.
+ */
+
+import '@/test/setup-dom.js';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { registerHooks } from 'node:module';
+import { afterEach, beforeEach, it } from 'node:test';
+import { act } from 'react';
+import { IfcParser } from '@ifc-lite/parser';
+import { dismiss, getToasts } from '@/components/ui/toast-store';
+import { resolve } from '@/i18n/registry';
+import { markMapWebglUnsupported, resetMapWebglSupportForTests } from '@/lib/geo/map-webgl-support';
+import { useViewerStore } from '@/store';
+import { cleanup, click, press, render, settle, type, waitFor } from '@/test/render.js';
+import { seedGeorefModel } from '@/test/georef-check-fixture.js';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
+import { stubTerrainTiles } from '@/test/terrain-tiles.js';
+
+function deferred() {
+  let resolve!: () => void, reject!: (error: Error) => void;
+  const promise = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+/** The runtime as the georeference panel sees it; the store itself is the real, loaded one. */
+const runtime = {
+  loaded: false,
+  loading: deferred(),
+};
+Object.assign(globalThis, { __georefRuntime: runtime });
+const STUB = `data:text/javascript,${encodeURIComponent(`
+const runtime = globalThis.__georefRuntime;
+export const isMutationAuthoringRuntimeLoaded = () => runtime.loaded;
+export const ensureMutationAuthoringRuntime = () => runtime.loading.promise;
+`)}`;
+const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+  const stubbed = specifier === '@/store/slices/mutationSlice.entry' && context.parentURL?.includes('/georef-authoring.ts');
+  return stubbed ? { url: STUB, format: 'module', shortCircuit: true } : nextResolve(specifier, context);
+} });
+const { GeoreferencingPanel } = await import('./GeoreferencingPanel');
+const { default: GeorefSiteSection } = await import('./georef-site-section');
+hooks.deregister();
+
+async function arrive() {
+  runtime.loaded = true;
+  runtime.loading.resolve();
+  await settle();
+}
+async function failToLoad() {
+  runtime.loading.reject(new TypeError('Failed to fetch dynamically imported module'));
+  await settle();
+}
+
+const initial = useViewerStore.getState();
+let tiles: ReturnType<typeof stubTerrainTiles> | undefined;
+beforeEach(() => { runtime.loaded = false; runtime.loading = deferred(); });
+afterEach(async () => {
+  cleanup();
+  tiles?.restore();
+  tiles = undefined;
+  for (const { id } of getToasts()) dismiss(id);
+  resetMapWebglSupportForTests();
+  initial.storeEditors.clear(); // cached in place, so a plain reset keeps the last test's editor
+  useViewerStore.setState(initial, true);
+  await settle();
+});
+
+const messages = () => getToasts().map(({ message }) => message);
+const NOT_SAVED = resolve('properties.georef.changeNotSaved');
+const button = (label: string) => [...document.body.querySelectorAll('button')].find((b) => b.textContent?.startsWith(label));
+async function choose(label: string) {
+  await waitFor(() => !!button(label), label);
+  click(button(label)!);
+}
+
+async function parseSample() {
+  const file = await readFile(new URL('../../../../public/samples/hello-wall.ifc', import.meta.url));
+  return new IfcParser().parseColumnar(Uint8Array.from(file).buffer, { disableWorkerScan: true });
+}
+
+async function seed() {
+  useViewerStore.setState({
+    ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: await parseSample() }),
+    editEnabled: false, workspaceMode: 'view', georefMutations: new Map(),
+  });
+}
+
+/** Asks for the city to be placed, with the runtime still loading. */
+async function askToPlace(city: string) {
+  markMapWebglUnsupported('probe_no_context');
+  await seed();
+  tiles = stubTerrainTiles(null, { status: 503 });
+  const ui = render(<GeoreferencingPanel georef={null} modelId="m" schemaVersion="IFC4" enableEditing lengthUnitScale={0.001} />);
+  await choose('Add Georeferencing');
+  await choose(city);
+  await choose(`Place at ${city}`);
+  assert.equal(useViewerStore.getState().georefMutations.size, 0, 'nothing is written before the runtime is there');
+  return ui;
+}
+
+function assertUntouched() {
+  const state = useViewerStore.getState();
+  assert.equal(state.georefMutations.size, 0);
+  assert.equal(state.workspaceMode, 'view');
+  assert.equal(state.cesiumPlacementEditMode, false);
+}
+
+it('a placement cancelled while the runtime loads is never written', async () => {
+  await askToPlace('Paris');
+  await choose('Cancel');
+  await arrive();
+  assertUntouched();
+  assert.deepEqual(messages(), [], 'the user withdrew it, so there is nothing to report');
+});
+
+it('a placement whose panel was closed while the runtime loads is never written', async () => {
+  await askToPlace('Paris');
+  cleanup();
+  await arrive();
+  assertUntouched();
+});
+
+it('a placement is not written to a model that replaced the one it was asked for', async () => {
+  await askToPlace('Paris');
+  const ifcDataStore = await parseSample();
+  act(() => useViewerStore.setState(({ models }) => ({ models: new Map(models).set('m', { ...models.get('m')!, ifcDataStore }) })));
+  await arrive();
+  assertUntouched();
+  assert.deepEqual(messages(), [NOT_SAVED]);
+});
+
+it('a placement that waited is written once, however often it was asked for', async () => {
+  await askToPlace('Paris');
+  await choose('Place at Paris');
+  await arrive();
+  assert.equal(useViewerStore.getState().georefMutations.get('m')?.projectedCRS?.name, 'EPSG:2154');
+  act(() => useViewerStore.getState().undo('m'));
+  assert.equal(useViewerStore.getState().georefMutations.size, 0, 'one undo step');
+});
+
+it('a runtime that does not load is reported, and the draft stays open to place again', async () => {
+  await askToPlace('Paris');
+  await failToLoad();
+  assertUntouched();
+  assert.deepEqual(messages(), [NOT_SAVED]);
+
+  runtime.loading = deferred();
+  await choose('Place at Paris');
+  await arrive();
+  assert.equal(useViewerStore.getState().georefMutations.get('m')?.projectedCRS?.name, 'EPSG:2154');
+});
+
+/** The site rows of a model whose IfcSite has no location. */
+async function openSite() {
+  seedGeorefModel(await parseSample());
+  const ui = render(<GeorefSiteSection modelId="m" editable />);
+  click(ui.querySelector('button')!);
+  const row = (label: string) => {
+    const found = [...ui.querySelectorAll('span')].find((s) => s.textContent === label)?.parentElement;
+    assert.ok(found, label);
+    return found;
+  };
+  const enter = (label: string, value: string) => {
+    click(row(label).querySelector('button')!);
+    const input = row(label).querySelector('input');
+    assert.ok(input);
+    type(input, value);
+    press(input, 'Enter');
+  };
+  return { row, enter };
+}
+const siteEdits = () => {
+  const store = useViewerStore.getState().models.get('m')?.ifcDataStore;
+  const [siteId] = store?.entityIndex.byType.get('IFCSITE') ?? [];
+  return [...useViewerStore.getState().mutationViews.get('m')?.getPositionalMutationsForEntity(siteId) ?? []];
+};
+
+it('both site coordinates entered while the runtime loads are written together', async () => {
+  const { row, enter } = await openSite();
+  enter('RefLatitude', '47.5');
+  enter('RefLongitude', '8.25');
+  assert.match(row('RefLatitude').textContent ?? '', /47\.5/, 'shown while it waits');
+  assert.deepEqual(siteEdits(), []);
+  await arrive();
+  assert.deepEqual(new Map(siteEdits()), new Map([[9, [47, 30, 0, 0]], [10, [8, 15, 0, 0]]]));
+  assert.match(row('RefLatitude').textContent ?? '', /47\.5/);
+  assert.match(row('RefLongitude').textContent ?? '', /8\.25/);
+  assert.deepEqual(messages(), [], 'nothing is missing, so nothing is asked for');
+  act(() => useViewerStore.getState().undo('m'));
+  assert.deepEqual(siteEdits(), [], 'one undo step');
+});
+
+it('a site coordinate entered alone while the runtime loads is held for the other one', async () => {
+  const { enter } = await openSite();
+  enter('RefLatitude', '47.5');
+  await arrive();
+  assert.deepEqual(siteEdits(), []);
+  assert.deepEqual(messages(), [resolve('properties.georef.site.needsBoth')]);
+  enter('RefLongitude', '8.25');
+  assert.equal(siteEdits().length, 2);
+});
+
+it('site coordinates are taken back and reported when the runtime does not load', async () => {
+  const { row, enter } = await openSite();
+  enter('RefLatitude', '47.5');
+  enter('RefLongitude', '8.25');
+  await failToLoad();
+  assert.deepEqual(messages(), [NOT_SAVED]);
+  assert.doesNotMatch(row('RefLatitude').textContent ?? '', /47\.5/, 'an unsaved value is not shown as edited');
+  assert.doesNotMatch(row('RefLongitude').textContent ?? '', /8\.25/);
+
+  runtime.loading = deferred();
+  enter('RefLatitude', '47.5');
+  enter('RefLongitude', '8.25');
+  await arrive();
+  assert.equal(siteEdits().length, 2, 'and can be entered again');
+});

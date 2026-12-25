@@ -125,6 +125,7 @@ export const georeferencingRu = {
   "properties.georef.site.heading": "Положение участка (IfcSite)",
   "properties.georef.site.needsBoth": "Значение сохранено: введите RefLatitude и RefLongitude, и они будут записаны вместе.",
   "properties.georef.site.writeRefused": "Положение участка не записано: {message}",
+  "properties.georef.changeNotSaved": "Не удалось изменить геопривязку, поэтому изменение не сохранено. Попробуйте ещё раз.",
   "properties.georef.check.shownInPanelDouble": "Объяснено в примечании о двойной геопривязке на этой панели: просмотрщик уже размещает модель правильно.",
   "properties.georef.check.shownInPanelScale": "Объяснено в примечании о масштабе в разделе «Операция координат».",
   "properties.georef.check.severity.error": "Ошибка",

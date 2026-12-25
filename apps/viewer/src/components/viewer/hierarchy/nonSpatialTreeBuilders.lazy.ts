@@ -7,37 +7,51 @@
  * `ifc-type`, `material`, `groups`), mirroring `usePresentationLayerBuilder`.
  */
 
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import type * as Impl from './nonSpatialTreeBuilders.impl.js';
 
 export type NonSpatialTreeBuilders = typeof Impl;
 
-let cached: NonSpatialTreeBuilders | undefined;
-let pending: Promise<NonSpatialTreeBuilders> | undefined;
+interface Loaded { builders?: NonSpatialTreeBuilders; error: Error | null }
 
-function loadBuilders(): Promise<NonSpatialTreeBuilders> {
-  if (cached) return Promise.resolve(cached);
-  pending ??= import('./nonSpatialTreeBuilders.impl.js').then(
-    (mod) => { cached = mod; return mod; },
-    (error: unknown) => { pending = undefined; throw error; },
-  );
-  return pending;
+let state: Loaded = { error: null };
+let pending: Promise<void> | undefined;
+const listeners = new Set<() => void>();
+
+function publish(next: Loaded): void {
+  state = next;
+  for (const listener of listeners) listener();
 }
 
+/** Requests the module unless it is here or on its way. A failed request is forgotten, so the next call asks again. */
+function load(): void {
+  if (state.builders || pending) return;
+  if (state.error) publish({ error: null });
+  pending = import('./nonSpatialTreeBuilders.impl.js').then(
+    (builders) => { pending = undefined; publish({ builders, error: null }); },
+    (error: unknown) => {
+      pending = undefined;
+      console.warn('[hierarchy] non-spatial tree builders unavailable:', error);
+      publish({ error: error instanceof Error ? error : new Error(String(error)) });
+    },
+  );
+}
+
+function subscribeAndLoad(listener: () => void): () => void {
+  listeners.add(listener);
+  load();
+  return () => { listeners.delete(listener); };
+}
+const subscribeToNothing = () => () => {};
+const read = () => state;
+
+/** A failed load ends in `error`, never in an endless `ready: false`; `retry` requests the module again. */
 export function useNonSpatialTreeBuilders(enabled: boolean): {
   builders: NonSpatialTreeBuilders | undefined;
   ready: boolean;
+  error: Error | null;
+  retry: () => void;
 } {
-  const [loaded, setLoaded] = useState<NonSpatialTreeBuilders | undefined>(() => cached);
-  useEffect(() => {
-    if (!enabled || cached) return;
-    let active = true;
-    void loadBuilders().then(
-      (mod) => { if (active) setLoaded(mod); },
-      (error: unknown) => { console.warn('[hierarchy] non-spatial tree builders unavailable:', error); },
-    );
-    return () => { active = false; };
-  }, [enabled]);
-  const builders = cached ?? loaded;
-  return { builders, ready: !enabled || Boolean(builders) };
+  const { builders, error } = useSyncExternalStore(enabled ? subscribeAndLoad : subscribeToNothing, read, read);
+  return { builders, ready: !enabled || Boolean(builders), error: enabled ? error : null, retry: load };
 }

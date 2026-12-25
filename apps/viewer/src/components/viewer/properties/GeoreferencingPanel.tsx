@@ -202,7 +202,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
   const handleSave = useCallback((entity: 'projectedCRS' | 'mapConversion', field: string, value: string | number) => {
     if (!modelId) return;
     const oldValue = entity === 'projectedCRS' ? mergedCRS?.[field as keyof ProjectedCRS] : mergedConversion?.[field as keyof MapConversion];
-    withGeorefMutationRuntime(() => {
+    withGeorefMutationRuntime(modelId, t, () => {
       if (!saveGeorefField(modelId, t, entity, field, value, oldValue as string | number | undefined)) return;
       posthog.capture('georeference_set', { method: 'crs_field', entity, field });
       requestAlignmentReload();
@@ -211,7 +211,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
 
   const handleAngleChange = useCallback((abscissa: number, ordinate: number) => {
     if (!modelId) return;
-    withGeorefMutationRuntime(() => {
+    withGeorefMutationRuntime(modelId, t, () => {
       const write = useViewerStore.getState().setGeorefFields;
       if (!write || !beginGeorefEdit(modelId, t)) return;
       write(modelId, 'mapConversion', [
@@ -232,7 +232,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
     if (position.terrainHeight !== null) {
       fields.push({ field: 'orthogonalHeight', value: oHeightForBaseAltitude(position.terrainHeight), oldValue: mergedConversion?.orthogonalHeight });
     }
-    withGeorefMutationRuntime(() => {
+    withGeorefMutationRuntime(modelId, t, () => {
       const write = useViewerStore.getState().setGeorefFields;
       if (!write || !beginGeorefEdit(modelId, t)) return;
       write(modelId, 'mapConversion', fields);
@@ -244,7 +244,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
 
   const initializeMapConversionDefaults = useCallback((batch?: string) => {
     if (!modelId) return;
-    withGeorefMutationRuntime(() => {
+    withGeorefMutationRuntime(modelId, t, () => {
       const write = useViewerStore.getState().setGeorefFields;
       if (!write || !beginGeorefEdit(modelId, t)) return;
       write(modelId, 'mapConversion', [
@@ -263,7 +263,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
   const handleEpsgSelect = useCallback((result: EpsgResult) => {
     if (!modelId) return;
     const fieldUpdates = epsgFields(result, mergedCRS);
-    withGeorefMutationRuntime(() => {
+    withGeorefMutationRuntime(modelId, t, () => {
       const write = useViewerStore.getState().setGeorefFields;
       if (!write || !beginGeorefEdit(modelId, t)) return;
       // The CRS and its default conversion are one undo step: undoing only the conversion would leave a CRS with no position.

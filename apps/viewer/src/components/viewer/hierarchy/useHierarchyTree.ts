@@ -19,7 +19,8 @@ import { buildUnifiedStoreys, getUnifiedStoreyElements as getUnifiedStoreyElemen
 import { filterNodes, splitNodes } from './treeProjection';
 import type { GroupSubFilter } from './groupEntityTypes';
 import { useRevealGlobalId } from './useRevealGlobalId';
-import { useNonSpatialTreeBuilders } from './nonSpatialTreeBuilders.entry';
+// Only this exact specifier is aliased to the lazy module in browser builds (`vite-aliases.ts`).
+import { useNonSpatialTreeBuilders } from '@/components/viewer/hierarchy/nonSpatialTreeBuilders.entry';
 import {
   buildGeometricIdSet,
   collectAnnotationEntityIds,
@@ -293,8 +294,8 @@ export function useHierarchyTree({ models, ifcDataStore, isMultiModel, geometryR
     setGroupFilter,
     unifiedStoreys,
     groupingReady,
-    presentationLayerError: presentationLayers.error,
-    retryPresentationLayers: presentationLayers.retry,
+    groupingError: presentationLayers.error ?? nonSpatial.error,
+    retryGrouping: presentationLayers.error ? presentationLayers.retry : nonSpatial.retry,
     treeData,
     filteredNodes,
     storeysNodes,

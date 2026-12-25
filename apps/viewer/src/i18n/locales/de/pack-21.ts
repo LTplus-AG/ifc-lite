@@ -164,6 +164,7 @@ export const pack21De = {
   "hierarchy.panel.grouping.presentationLayersTooltip": "Darstellungsebenen",
   "hierarchy.panel.loadingPresentationLayers": "Darstellungsebenen werden geladen…",
   "hierarchy.panel.presentationLayersError": "Darstellungsebenen konnten nicht geladen werden",
+  "hierarchy.panel.groupingError": "Diese Gruppierung konnte nicht geladen werden",
   "hierarchy.panel.noPresentationLayersTitle": "Keine Darstellungsebenen",
   "hierarchy.panel.noPresentationLayersHint": "Dieses Modell hat keine Darstellungsebenenzuweisungen mit Bauteilen als Mitgliedern.",
   "hierarchy.panel.groupFilter.systems": "Systeme",

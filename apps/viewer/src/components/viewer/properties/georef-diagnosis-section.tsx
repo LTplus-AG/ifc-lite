@@ -184,7 +184,7 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
   const apply = useCallback((item: DiagnosisItem) => {
     if (!item.fix) return;
     const { projectedCRS, mapConversion, site } = item.fix.writes;
-    withGeorefMutationRuntime(() => {
+    withGeorefMutationRuntime(modelId, t, () => {
       const liveStore = useViewerStore.getState().models.get(modelId)?.ifcDataStore;
       // Before the site is written: one fix is applied whole or not at all.
       const refused = projectedCRS.length || mapConversion.length ? georefEditRefusal(liveStore) : null;

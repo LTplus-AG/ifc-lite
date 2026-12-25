@@ -15,6 +15,8 @@ export type NonSpatialTreeBuilders = typeof impl;
 export function useNonSpatialTreeBuilders(_enabled: boolean): {
   builders: NonSpatialTreeBuilders | undefined;
   ready: boolean;
+  error: Error | null;
+  retry: () => void;
 } {
-  return { builders: impl, ready: true };
+  return { builders: impl, ready: true, error: null, retry: () => {} };
 }

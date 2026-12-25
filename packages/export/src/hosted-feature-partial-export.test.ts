@@ -14,6 +14,7 @@ import { EMPTY_SOURCE_BYTES, IfcParser, type IfcDataStore } from '@ifc-lite/pars
 import { exportAnonymizedSubset } from './anonymize-export.js';
 import type { RelatedEntityOptions } from './anonymize-types.js';
 import { Ifc5Exporter, type Ifc5ExportOptions } from './ifc5-exporter.js';
+import { MergedExporter } from './merged-exporter.js';
 import { collectRelatedEntities } from './related-entities.js';
 import { StepExporter } from './step-exporter.js';
 
@@ -81,8 +82,9 @@ const CASES: [string, Visibility, number[], number[]][] = [
   ['an isolated host brings its features', { isolated: [1, 10, 30] }, [30, 40, 41, 42, 43], [40]],
   ['a feature hidden itself stays out', { isolated: [1, 10, 30], hidden: [41, 43] }, [30, 40, 42], [40]],
   ['a hidden host takes its features out', { hidden: [30] }, [31, 44], []],
-  ['a hidden host takes them out of an isolation too', { isolated: [1, 10, 30, 31, 40, 42], hidden: [30] }, [31, 44], [40]],
-  ['a feature isolated without its host stays out', { isolated: [1, 10, 31, 42] }, [31, 44], []],
+  ['a hidden host takes them out of an isolation too', { isolated: [1, 10, 30, 31, 40, 42], hidden: [30] }, [31, 44], [40, 42]],
+  ['a feature isolated without its host stays out', { isolated: [1, 10, 31, 42] }, [31, 44], [42]],
+  ['a projection isolated without its host stays out', { isolated: [1, 10, 31, 41] }, [31, 44], [41]],
   ['an opening isolated without its host stays out', { isolated: [1, 10, 31, 40] }, [31, 44], [40]],
   ['a hidden feature does not hide its host', { hidden: [40, 44] }, [30, 31, 41, 42, 43], []],
 ];
@@ -157,5 +159,126 @@ describe('hosted features in an anonymized extract (#14627)', () => {
     const count = (type: string) => step.match(new RegExp(`=\\s*${type}\\(`, 'g'))?.length ?? 0;
     expect(['IFCWALL', 'IFCOPENINGELEMENT', 'IFCPROJECTIONELEMENT', 'IFCSURFACEFEATURE', 'IFCRELPROJECTSELEMENT', 'IFCRELADHERESTOELEMENT']
       .map(count)).toEqual([1, 1, 1, 2, 1, 1]);
+  });
+});
+
+describe('reporting selected hosted features omitted with their host (#15096)', () => {
+  it('names selected opening, projection, and surface feature when their host is not isolated', async () => {
+    const store = await parse();
+    const visibility = visibleOnly({ isolated: [1, 10, 31, 40, 41, 42] });
+
+    const step = new StepExporter(store).export({ schema: 'IFC4X3', ...visibility });
+    expect(step.stats.warnings).toEqual([
+      "IfcOpeningElement #40 '40' was left out of the export because its host element is not in the export.",
+      "IfcProjectionElement #41 '41' was left out of the export because its host element is not in the export.",
+      "IfcSurfaceFeature #42 '42' was left out of the export because its host element is not in the export.",
+    ]);
+
+    const ifcx = new Ifc5Exporter(store).export(visibility);
+    expect(ifcx.stats.leftOutElements).toEqual([
+      { entityId: 40, type: 'IFCOPENINGELEMENT', name: '40', reason: 'host-excluded' },
+      { entityId: 41, type: 'IFCPROJECTIONELEMENT', name: '41', reason: 'host-excluded' },
+      { entityId: 42, type: 'IFCSURFACEFEATURE', name: '42', reason: 'host-excluded' },
+    ]);
+
+    const merged = await new MergedExporter([{ id: 'm1', name: 'Model A', dataStore: store }]).exportAsync({
+      schema: 'IFC4X3',
+      visibleOnly: true,
+      isolatedEntityIdsByModel: new Map([['m1', new Set([1, 10, 31, 40, 41, 42])]]),
+    });
+    expect(merged.stats.warnings).toEqual([
+      "Model A: IfcOpeningElement #40 '40' was left out of the export because its host element is not in the export.",
+      "Model A: IfcProjectionElement #41 '41' was left out of the export because its host element is not in the export.",
+      "Model A: IfcSurfaceFeature #42 '42' was left out of the export because its host element is not in the export.",
+    ]);
+  });
+
+  it('names selected features when their host is hidden, and omits unselected or self-hidden features', async () => {
+    const store = await parse();
+    // #40 and #42 are selected while host #30 is hidden; #41 is unselected, #43 is hidden itself.
+    const visibility = visibleOnly({ isolated: [1, 10, 30, 31, 40, 42, 43], hidden: [30, 43] });
+
+    const step = new StepExporter(store).export({ schema: 'IFC4X3', ...visibility });
+    expect(step.stats.warnings).toEqual([
+      "IfcOpeningElement #40 '40' was left out of the export because its host element is not in the export.",
+      "IfcSurfaceFeature #42 '42' was left out of the export because its host element is not in the export.",
+    ]);
+
+    const ifcx = new Ifc5Exporter(store).export(visibility);
+    expect(ifcx.stats.leftOutElements).toEqual([
+      { entityId: 40, type: 'IFCOPENINGELEMENT', name: '40', reason: 'host-excluded' },
+      { entityId: 42, type: 'IFCSURFACEFEATURE', name: '42', reason: 'host-excluded' },
+    ]);
+  });
+
+  it('says nothing for features that were not selected themselves or whose host is visible', async () => {
+    const store = await parse();
+    // Host #30 hidden without isolation: features #40-#43 were not selected.
+    expect(new StepExporter(store).export({ schema: 'IFC4X3', ...visibleOnly({ hidden: [30] }) }).stats.warnings).toEqual([]);
+    expect(new Ifc5Exporter(store).export(visibleOnly({ hidden: [30] })).stats.leftOutElements).toEqual([]);
+
+    // Host #30 isolated and visible: STEP emits no warnings; IFCX reports only the opening with reason 'opening'.
+    expect(new StepExporter(store).export({ schema: 'IFC4X3', ...visibleOnly({ isolated: [1, 10, 30] }) }).stats.warnings).toEqual([]);
+    expect(new Ifc5Exporter(store).export(visibleOnly({ isolated: [1, 10, 30] })).stats.leftOutElements).toEqual([
+      { entityId: 40, type: 'IFCOPENINGELEMENT', name: '40', reason: 'opening' },
+    ]);
+  });
+
+  it('uses exporter Name precedence for positional slot-2 edits, clears, competing edits and newly created features (#15096)', async () => {
+    const store = await parse();
+    const view = new MutablePropertyView(store.properties, 'm');
+    const editor = new StoreEditor(store, view);
+
+    // Existing #40: positional rename overrides original file Name.
+    editor.setPositionalAttribute(40, 2, 'Positional Opening');
+    // Existing #41: competing named + positional edits -> positional at slot 2 wins.
+    editor.setAttribute(41, 'Name', 'Named Projection');
+    editor.setPositionalAttribute(41, 2, 'Positional Projection');
+    // Existing #42: competing named edit cleared by positional null -> no name in warning.
+    editor.setAttribute(42, 'Name', 'Named Marking');
+    editor.setPositionalAttribute(42, 2, null);
+    // Existing #43: cleared by positional '$' -> no name in warning.
+    editor.setPositionalAttribute(43, 2, '$');
+
+    // Newly created hosted features on hidden/excluded host #30:
+    const rawGuid = (id: number) => String(id).padStart(22, '0');
+    const createdPos = editor.addEntity('IfcSurfaceFeature', [rawGuid(90), '$', null, '$', '$', '$', '$', '$', '$']).expressId;
+    editor.addEntity('IfcRelAdheresToElement', [rawGuid(91), '$', '$', '$', '#30', [`#${createdPos}`]]);
+    editor.setPositionalAttribute(createdPos, 2, 'Created Positional');
+
+    const createdCompeting = editor.addEntity('IfcProjectionElement', [rawGuid(92), '$', 'Authored', '$', '$', '$', '$', '$', '$']).expressId;
+    editor.addEntity('IfcRelProjectsElement', [rawGuid(93), '$', '$', '$', '#30', `#${createdCompeting}`]);
+    editor.setAttribute(createdCompeting, 'Name', 'Created Named');
+    editor.setPositionalAttribute(createdCompeting, 2, 'Created Winner');
+
+    const createdCleared = editor.addEntity('IfcSurfaceFeature', [rawGuid(94), '$', 'Authored Clear', '$', '$', '$', '$', '$', '$']).expressId;
+    editor.addEntity('IfcRelAdheresToElement', [rawGuid(95), '$', '$', '$', '#30', [`#${createdCleared}`]]);
+    editor.setAttribute(createdCleared, 'Name', 'Named Before Clear');
+    editor.setPositionalAttribute(createdCleared, 2, null);
+
+    const visibility = visibleOnly({
+      isolated: [1, 10, 31, 40, 41, 42, 43, createdPos, createdCompeting, createdCleared],
+    });
+    const step = new StepExporter(store, view).export({ schema: 'IFC4X3', ...visibility });
+    expect(step.stats.warnings).toEqual([
+      "IfcOpeningElement #40 'Positional Opening' was left out of the export because its host element is not in the export.",
+      "IfcProjectionElement #41 'Positional Projection' was left out of the export because its host element is not in the export.",
+      'IfcSurfaceFeature #42 was left out of the export because its host element is not in the export.',
+      'IfcSurfaceFeature #43 was left out of the export because its host element is not in the export.',
+      `IfcSurfaceFeature #${createdPos} 'Created Positional' was left out of the export because its host element is not in the export.`,
+      `IfcProjectionElement #${createdCompeting} 'Created Winner' was left out of the export because its host element is not in the export.`,
+      `IfcSurfaceFeature #${createdCleared} was left out of the export because its host element is not in the export.`,
+    ]);
+
+    const ifcx = new Ifc5Exporter(store, null, view).export(visibility);
+    expect(ifcx.stats.leftOutElements).toEqual([
+      { entityId: 40, type: 'IFCOPENINGELEMENT', name: 'Positional Opening', reason: 'host-excluded' },
+      { entityId: 41, type: 'IFCPROJECTIONELEMENT', name: 'Positional Projection', reason: 'host-excluded' },
+      { entityId: 42, type: 'IFCSURFACEFEATURE', name: '', reason: 'host-excluded' },
+      { entityId: 43, type: 'IFCSURFACEFEATURE', name: '', reason: 'host-excluded' },
+      { entityId: createdPos, type: 'IFCSURFACEFEATURE', name: 'Created Positional', reason: 'host-excluded' },
+      { entityId: createdCompeting, type: 'IFCPROJECTIONELEMENT', name: 'Created Winner', reason: 'host-excluded' },
+      { entityId: createdCleared, type: 'IFCSURFACEFEATURE', name: '', reason: 'host-excluded' },
+    ]);
   });
 });

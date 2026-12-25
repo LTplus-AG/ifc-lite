@@ -339,6 +339,7 @@ fn warn_set_rename(o: &mut Overlay, base: &BaseSets<'_, '_>, record: u32, warnin
         edit(o); return;
     }
     let Some((quantity, before, _)) = live_rename_set(base, o, record) else { edit(o); return; };
+    let first_rename = !o.renames(record);
     let mut entities: Vec<u32> = o.prop_keys.keys().chain(o.quant_keys.keys()).chain(o.new_psets.keys()).chain(o.new_qsets.keys()).copied()
         .chain(o.deleted_psets.iter().chain(&o.deleted_qsets).map(|(e, _)| *e)).collect();
     entities.sort_unstable();
@@ -353,7 +354,10 @@ fn warn_set_rename(o: &mut Overlay, base: &BaseSets<'_, '_>, record: u32, warnin
     let mut push = |msg: String| if !warnings.contains(&msg) { warnings.push(msg); };
     for (entity, src_members) in owners {
         if deleted.contains(&(entity, before.clone())) {
-            push(format!("Renamed set \"{before}\" (#{record}) to {target}, leaving a pending set deletion on #{entity} under \"{before}\"."));
+            // #14842 keeps this source quantity-set deletion across its first rename.
+            if !(quantity && first_rename && o.deleted_before_rename.contains(&(entity, record))) {
+                push(format!("Renamed set \"{before}\" (#{record}) to {target}, leaving a pending set deletion on #{entity} under \"{before}\"."));
+            }
         } else if !src_members.is_empty() {
             push(format!("Renamed set \"{before}\" (#{record}) to {target}, leaving pending edits ({}) on #{entity} under \"{before}\".", src_members.join(", ")));
         }

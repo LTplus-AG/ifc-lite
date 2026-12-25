@@ -75,6 +75,19 @@ const readQuants = (s: Awaited<ReturnType<typeof open>>, id = 1): string[] =>
   s.view.getQuantitiesForEntity(id).map(q => `${q.name}{${q.quantities.map(x => `${x.name}=${x.value}`).sort().join()}}`).sort();
 
 describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#15089 Step 1 export (%s)', schema => {
+  it('keeps a recreated quantity set under its own name when the journal renames the deleted original', async () => {
+    const s = await open(model(schema));
+    s.view.importMutations(JSON.stringify({ modelId: 'm', mutations: [
+      { id: 'delete-q', type: 'DELETE_QUANTITY_SET', timestamp: 0, modelId: 'm', entityId: 1, psetName: 'Q' },
+      { id: 'create-q', type: 'CREATE_QUANTITY', timestamp: 0, modelId: 'm', entityId: 1, psetName: 'Q',
+        newValue: [{ name: 'X', value: 7, quantityType: QuantityType.Length }] },
+      { id: 'rename-q', type: 'UPDATE_ATTRIBUTE', timestamp: 0, modelId: 'm', entityId: 15, attributeName: 'Name', newValue: 'R' },
+    ] }));
+    const { text, warnings } = save(s, schema);
+    expect(readQuants(await open(text))).toEqual(['Q{X=7}']);
+    expect(warnings.filter(w => w.startsWith('Renamed set '))).toEqual([]);
+  });
+
   it('plain renames (once, twice, back) and property edit-after-rename save cleanly', async () => {
     const s = await open(model(schema));
     s.view.setAttribute(11, 'Name', 'R1');

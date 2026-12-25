@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
-import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { MutablePropertyView, runWithoutRenameRefusal, SetRenameConflictError, StoreEditor } from '@ifc-lite/mutations';
 import { StepExporter } from './step-exporter.js';
 
 type Schema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
@@ -151,8 +151,9 @@ describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#14842 a renamed quantity 
   it.each(['Name', 'position'])('a set deleted before its rename (by %s) stays deleted', async how => {
     const s = await open(model(schema));
     s.view.deleteQuantitySet(1, 'Q');
-    if (how === 'Name') s.view.setAttribute(QSET, 'Name', 'R');
-    else s.view.setPositionalAttribute(QSET, 2, 'R');
+    const rename = () => how === 'Name' ? s.view.setAttribute(QSET, 'Name', 'R') : s.view.setPositionalAttribute(QSET, 2, 'R');
+    expect(rename).toThrow(SetRenameConflictError);
+    runWithoutRenameRefusal(s.view, rename);
     const text = save(s, schema);
     expect(quantities(await open(text))).toEqual([]);
     expect(text).not.toContain('IFCELEMENTQUANTITY');

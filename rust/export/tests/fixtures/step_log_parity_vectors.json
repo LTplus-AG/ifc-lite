@@ -16182,6 +16182,7 @@
    "name": "quantity-set-deleted-then-renamed",
    "why": "#14842: a rename does not bring back a deleted set.",
    "source": "quantity-members",
+   "renameWarnings": [],
    "log": {
     "modelId": "model",
     "mutations": [
@@ -18112,6 +18113,51 @@
    "renameWarnings": [
     "Renamed set \"DupQ\" (#80) to \"R\", leaving pending edits (X) on #8 under \"DupQ\"."
    ]
+  },
+  {
+   "name": "rename-deleted-quantity-set-after-recreating-its-name",
+   "why": "#14842 and #15089: the deleted source remains deleted after rename; the recreated set keeps its name and no pending deletion warning is emitted.",
+   "source": "quantity-members",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "DELETE_QUANTITY_SET",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 10,
+      "psetName": "Q",
+      "newValue": null
+     },
+     {
+      "id": "m2",
+      "type": "CREATE_QUANTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 10,
+      "psetName": "Q",
+      "newValue": [
+       {
+        "name": "L",
+        "value": 7,
+        "quantityType": 0
+       }
+      ]
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 15,
+      "attributeName": "Name",
+      "newValue": "R"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "renameWarnings": []
   }
  ],
  "mergedCases": [

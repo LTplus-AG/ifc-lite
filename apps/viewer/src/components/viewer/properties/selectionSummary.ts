@@ -46,7 +46,11 @@ interface SelectionSummary {
   quantityUnavailable: Array<{ modelId: string; expressId: number; reason: string }>;
 }
 
-/** One element's values, keyed `group\u0000name`. Formatted on demand: most are not shared, so never shown. */
+/**
+ * One element's values, keyed `group\u0000name`. Formatted on demand: most are
+ * not shared, so never shown. That happens after every element is read, so a
+ * reader must return its own records and not reuse them for the next element.
+ */
 type ElementValues = Map<string, () => string>;
 
 /**
@@ -151,6 +155,7 @@ export function summarizeSelection(
     // Asked for by a value being formatted: reading a model's units walks its source.
     const unitContext = () => unitsFor(ref.modelId, store, source?.view);
     const data = effectiveElementData(ref.expressId, queryFor(ref.modelId, store), source?.view, {
+      attributes: !sharedAttributes.empty,
       psets: !sharedProperties.empty,
       // A session view can refuse a quantity read, and every refusal is reported below; a plain source read cannot.
       qsets: !sharedQuantities.empty || source?.view !== undefined,

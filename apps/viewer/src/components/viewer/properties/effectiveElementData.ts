@@ -33,12 +33,14 @@ export function effectiveElementData(
   query: IfcQuery | null,
   view: MutablePropertyView | null | undefined,
   /** Set false what the caller has no use for: it is not read, and comes back empty and available. */
-  read: { psets: boolean; qsets: boolean } = { psets: true, qsets: true },
+  read: { attributes: boolean; psets: boolean; qsets: boolean } = { attributes: true, psets: true, qsets: true },
 ): EffectiveElementData {
   const node = query?.entity(expressId) ?? null;
   const attributes = new Map<string, string | number | boolean>();
-  for (const attr of node?.allAttributes() ?? []) attributes.set(attr.name, attr.value);
-  for (const attr of view?.getAttributeMutationsForEntity(expressId) ?? []) attributes.set(attr.name, attr.value);
+  if (read.attributes) {
+    for (const attr of node?.allAttributes() ?? []) attributes.set(attr.name, attr.value);
+    for (const attr of view?.getAttributeMutationsForEntity(expressId) ?? []) attributes.set(attr.name, attr.value);
+  }
   const quantities = readOccurrenceQuantityResult(() => (read.qsets ? effectiveQuantitySets(view, expressId,
     (baseId) => query?.entity(baseId).quantities() ?? []) : []));
   return {

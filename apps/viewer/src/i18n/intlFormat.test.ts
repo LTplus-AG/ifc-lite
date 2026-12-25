@@ -73,6 +73,16 @@ test('a stored formatter is only used for the same locale and all the same optio
   }
 });
 
+test('a locale or option that spells out another key does not get its formatter', () => {
+  const zero = { maximumFractionDigits: 0 };
+  assert.equal(formatLocaleNumber('fr', 1.5, zero), '2');
+  for (const locale of ['maximumFractionDigits:number:0|fr', 'fr|maximumFractionDigits:number:1:0']) {
+    assert.equal(formatLocaleNumber(locale, 1.5), '1.5', locale);
+  }
+  formatLocaleNumber('fr', 1.5, { style: 'currency', currency: 'EUR', ...zero });
+  assert.throws(() => formatLocaleNumber('fr', 1.5, { style: 'currency', currency: 'EUR|maximumFractionDigits:number:0' }), RangeError);
+});
+
 test('invalid number options fail on every call, not only the first', () => {
   for (let i = 0; i < 2; i += 1) {
     assert.throws(() => formatLocaleNumber('en', 1, { maximumFractionDigits: 101 }), RangeError);

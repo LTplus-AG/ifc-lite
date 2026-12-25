@@ -76,6 +76,25 @@ describe('multi-selection summary', () => {
     assert.deepEqual([summary.compared, summary.properties], [31, []]);
   });
 
+  it('stops reading attributes once none can be shared, and still reports a refused quantity after that', async () => {
+    const store = await walls(30);
+    const { MutablePropertyView } = await import('@ifc-lite/mutations');
+    const view = new MutablePropertyView(null, 'm');
+    view.getQuantitiesForEntity = (id) => {
+      if (id === 130) throw new OccurrenceQuantityReadError('over the limit');
+      return [];
+    };
+    const read: number[] = [];
+    const getAttributeMutations = view.getAttributeMutationsForEntity.bind(view);
+    view.getAttributeMutationsForEntity = (id) => { read.push(id); return getAttributeMutations(id); };
+    // An element that is not in the file has no attribute.
+    const selected = [refs(1)[0]!, { modelId: 'm', expressId: 999_999 }, ...refs(30).slice(1)];
+    const summary = summarizeSelection(selected, () => ({ store, view, modelName: 'Model' }), {}, 'en');
+    assert.deepEqual(read, [101, 999_999]);
+    assert.deepEqual([summary.compared, summary.attributes], [31, []]);
+    assert.deepEqual(summary.quantityUnavailable, [{ modelId: 'm', expressId: 130, reason: 'over the limit' }]);
+  });
+
   it('still reports an unreadable quantity set when no quantity is shared', async () => {
     const store = await walls(3);
     const { MutablePropertyView } = await import('@ifc-lite/mutations');

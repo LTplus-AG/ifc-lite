@@ -20,7 +20,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -581,4 +581,81 @@ test('#15067 G3: failed cleanup of newly created *.tsbuildinfo reports RESTORE-F
   } finally {
     if (match) rmSync(match[1], { recursive: true, force: true });
   }
+});
+
+function writeFakePlaywright(repoDir, specFile) {
+  const binDir = join(repoDir, 'node_modules', '.bin');
+  mkdirSync(binDir, { recursive: true });
+  const binPath = join(binDir, 'playwright');
+  writeFileSync(
+    binPath,
+    `#!/usr/bin/env node
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log('Version 1.63.0'); process.exit(0); }
+const spec = ${JSON.stringify(specFile)};
+const makeReport = (status, errors = []) => ({
+  config: { rootDir: process.cwd() },
+  errors: [],
+  suites: [{ title: spec, file: spec, specs: [{ title: 'observes fix', file: spec, tests: [{ projectName: 'viewer-e2e-ci', status, annotations: [], results: [{ status: status === 'expected' ? 'passed' : 'failed', errors }] }] }] }],
+});
+if (args.includes('--list')) { console.log(JSON.stringify(makeReport('expected'))); process.exit(0); }
+const built = readFileSync(join(process.cwd(), 'packages/p/dist/index.js'), 'utf8');
+const ok = built.includes('FIXED');
+const report = ok ? makeReport('expected') : makeReport('unexpected', [{ message: 'Error: expect(received).toBe(expected)\\nExpected: FIXED\\nReceived: BUGGY' }]);
+writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, JSON.stringify(report));
+process.exit(ok ? 0 : 1);
+`,
+  );
+  chmodSync(binPath, 0o755);
+}
+
+test('#15067 G4: browser plan with runner.build is not gapped or redundantly rebuilt; browser plan without runner.build still flags incomplete helper discovery', (t) => {
+  const specFile = 'tests/e2e/sample.e2e.spec.ts';
+  const helperSrc = 'export async function loadOptional(s) { return import(s); }\n';
+  const specSrc = "import { test, expect } from '@playwright/test';\nimport { loadOptional } from './helper.mjs';\nvoid test; void expect; void loadOptional;\n";
+  const buildE2e = "import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';\nmkdirSync('packages/p/dist', { recursive: true });\nwriteFileSync('packages/p/dist/index.js', readFileSync('packages/p/src/calc.js', 'utf8'));\n";
+
+  const withBuild = createFixtureRepo(t, {
+    before: {
+      'package.json': { name: 'fixture-root', private: true, scripts: { 'test:e2e:ci': 'playwright test', 'build:e2e': 'node build-e2e.mjs' } },
+      'build-e2e.mjs': buildE2e,
+      'packages/p/package.json': pkgManifest('p'),
+      'packages/p/src/calc.js': BUGGY,
+      'tests/e2e/helper.mjs': helperSrc,
+    },
+    after: {
+      'packages/p/src/calc.js': FIXED,
+      [specFile]: specSrc,
+    },
+    links: ['p'],
+    buildAtHead: ['p'],
+    seed: (dir) => writeFakePlaywright(dir, specFile),
+  });
+  const runWithBuild = runOracle(withBuild.dir);
+  assert.equal(runWithBuild.status, 0, `expected OBSERVED (exit 0) for browser plan with build:e2e, got exit ${runWithBuild.status} (${runWithBuild.record.verdict}): ${runWithBuild.record.reason}`);
+  assert.equal(runWithBuild.record.verdict, 'OBSERVED');
+  assert.ok(!runWithBuild.stdout.includes('[dist] rebuilt'), `expected no redundant [dist] rebuild when build:e2e runs:\n${runWithBuild.stdout}`);
+
+  const withoutBuild = createFixtureRepo(t, {
+    before: {
+      'package.json': { name: 'fixture-root', private: true, scripts: { 'test:e2e:ci': 'playwright test' } },
+      'packages/p/package.json': pkgManifest('p'),
+      'packages/p/src/calc.js': BUGGY,
+      'tests/e2e/helper.mjs': helperSrc,
+    },
+    after: {
+      'packages/p/src/calc.js': FIXED,
+      [specFile]: specSrc,
+    },
+    links: ['p'],
+    buildAtHead: ['p'],
+    seed: (dir) => writeFakePlaywright(dir, specFile),
+  });
+  const runWithoutBuild = runOracle(withoutBuild.dir);
+  assert.equal(runWithoutBuild.status, 3, `expected INCONCLUSIVE (exit 3) for browser plan without build:e2e, got exit ${runWithoutBuild.status} (${runWithoutBuild.record.verdict}): ${runWithoutBuild.record.reason}`);
+  assert.equal(runWithoutBuild.record.verdict, 'INCONCLUSIVE');
+  assert.match(runWithoutBuild.record.reason, /tests\/e2e\/sample\.e2e\.spec\.ts/);
+  assert.match(runWithoutBuild.record.reason, /dynamic import/);
 });

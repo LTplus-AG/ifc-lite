@@ -278,7 +278,7 @@ export function planRevertedWorkspaceDeps({ root, plans, revertedPaths, preSnaps
   const rootIncompleteGaps = new Map();
   const neededNames = new Set();
   for (const plan of plans) {
-    if (plan.crate || plan.runner?.family === 'python') continue;
+    if (plan.crate || plan.runner?.family === 'python' || (plan.browser && plan.runner?.build)) continue;
     const planDir = safeReal(plan.dir);
     const owner = workspace.byDir.get(planDir);
     let directDeps;

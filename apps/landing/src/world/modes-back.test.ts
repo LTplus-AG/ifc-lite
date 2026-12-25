@@ -127,16 +127,16 @@ test('in the middle of a wipe the photograph is there at once, and what was chos
   const meshes = (mode: string): boolean => mode === 'mesh';
   const modes = new Modes();
   modes.choose('mesh');
-  modes.step(0.1, false, () => true, no);
-  modes.step(0.1, false, () => true, no);
+  modes.step(0.1, false, () => true, no, () => true);
+  modes.step(0.1, false, () => true, no, () => true);
   assert.ok(modes.to === 'mesh' && modes.wipe > 0 && modes.wipe < 1);
   modes.choose('drawing');
-  assert.equal(modes.step(0.02, false, no, meshes), true, 'nobody draws or tells it');
+  assert.equal(modes.step(0.02, false, no, meshes, () => true), true, 'nobody draws or tells it');
   assert.deepEqual([modes.from, modes.to, modes.wipe, modes.chosen], ['render', 'render', 1, 'drawing']);
-  modes.step(0.02, false, () => true, meshes);
+  modes.step(0.02, false, () => true, meshes, () => true);
   assert.deepEqual([modes.from, modes.to, modes.wipe], ['render', 'drawing', 0]);
   // From here on the meshes are gone, and their failing takes nothing back.
-  modes.step(0.45, false, () => true, meshes);
+  modes.step(0.45, false, () => true, meshes, () => true);
   assert.deepEqual([modes.from, modes.to, modes.wipe], ['render', 'drawing', 0.5]);
 });
 

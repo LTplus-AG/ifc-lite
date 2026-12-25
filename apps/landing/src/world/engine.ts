@@ -244,7 +244,7 @@ export class Engine implements World {
     const exact = settle === 1 && !swaying && this.modes.plain && this.parts.plates.hasFull(near);
     const refine = step(this.refine, exact && calm, 0.9, 0.14);
     const { composer } = this.parts;
-    const turned = this.modes.step(dt, this.still, (mode) => composer.draws(mode), (mode) => composer.lacks(this.position, mode));
+    const turned = this.modes.step(dt, this.still, (mode) => composer.draws(mode), (mode) => composer.lacks(this.position, mode), (mode) => composer.has(this.position, mode));
     busy ||= swaying || settle !== this.settle || refine !== this.refine || turned;
     this.settle = settle;
     this.refine = refine;

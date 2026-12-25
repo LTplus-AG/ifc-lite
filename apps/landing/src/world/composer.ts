@@ -87,12 +87,19 @@ export class Composer {
    * mode. Only looks: nothing is put in the line for it.
    */
   lacks(p: number, mode: Mode): boolean {
+    return this.placed(p).some((layer) => this.can.fails(layer, mode));
+  }
+
+  /** Whether every level that has its place in the picture at p can be drawn in this mode now. */
+  has(p: number, mode: Mode): boolean {
+    return this.placed(p).every((layer) => this.can.shows(layer, mode));
+  }
+
+  /** The levels that are loaded and have their place in the picture at p. */
+  private placed(p: number): LevelScene[] {
     const base = Math.floor(p);
-    const [outer, inner] = [this.streamer.layer(base), this.streamer.layer(base + 1)];
-    const [outerFails, innerFails] = [outer, inner].map((layer) => layer !== null && this.can.fails(layer, mode));
-    if (!outerFails && !innerFails) return false;
-    const { parentWeight, childWeight } = this.pair(outer, inner, wrap(base + 1) === 0, p - base);
-    return (outerFails && parentWeight > 0) || (innerFails && childWeight > 0);
+    const { outer, inner, parentWeight, childWeight } = this.pair(this.streamer.layer(base), this.streamer.layer(base + 1), wrap(base + 1) === 0, p - base);
+    return [parentWeight > 0 ? outer : null, childWeight > 0 ? inner : null].filter((layer) => layer !== null);
   }
 
   pose(k: number, view: View): Pose {

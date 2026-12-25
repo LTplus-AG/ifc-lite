@@ -39,15 +39,17 @@ export class Modes {
    * `can` tells whether what is on screen can be drawn in a mode; null: it never can, and the choice is taken back.
    * `lacks` tells whether a level is missing on screen because it can never be drawn in the mode shown: then the
    * photograph comes back at once, for a wipe would begin without that level. What else was chosen meanwhile stays so.
+   * `has` tells whether all levels on screen can be drawn in a mode now. Where the mode a wipe comes from has not, there
+   * is nothing to wipe away, and the new one is there at once: a wipe draws both, and would leave that level out.
    * Returns whether there is something new to draw or to tell.
    */
-  step(dt: number, still: boolean, can: (mode: Mode) => boolean | null, lacks: (mode: Mode) => boolean): boolean {
+  step(dt: number, still: boolean, can: (mode: Mode) => boolean | null, lacks: (mode: Mode) => boolean, has: (mode: Mode) => boolean): boolean {
     if (this.to !== 'render' && lacks(this.to)) {
       [this.from, this.to, this.wipe] = ['render', 'render', 1];
       return true;
     }
     const before = this.wipe;
-    this.wipe = Math.min(1, before + dt / WIPE_SECONDS);
+    this.wipe = before === 1 || !has(this.from) ? 1 : Math.min(1, before + dt / WIPE_SECONDS);
     const ready = this.next && can(this.next);
     if (!this.next || ready === false) return this.wipe !== before;
     if (ready === null) {
@@ -55,7 +57,7 @@ export class Modes {
       return true;
     }
     [this.from, this.to, this.next] = [this.to, this.next, null];
-    this.wipe = still ? 1 : 0;
+    this.wipe = still || !has(this.from) ? 1 : 0;
     return true;
   }
 }

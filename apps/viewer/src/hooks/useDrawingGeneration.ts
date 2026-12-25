@@ -69,6 +69,7 @@ export const ANNOTATION_VIEW_DEPTH = 1.2;
 
 export function useDrawingGeneration({
   geometryResult,
+  placeGeometry,
   ifcDataStore,
   sectionPlane,
   displayOptions,
@@ -117,8 +118,15 @@ export function useDrawingGeneration({
   // meshless model still clears the drawing.
   const symbolicPlanPossible = displayOptions.useSymbolicRepresentations && !!ifcDataStore?.source && models.size === 0;
 
+  const cutGeometry = useCallback(() => (placeGeometry ? placeGeometry() : geometryResult), [placeGeometry, geometryResult]);
   const computeDrawing = useCallback(async (isRegenerate: boolean, isCurrent: () => boolean, signal: AbortSignal) => {
     if (isGeometryHeld(useViewerStore.getState())) return;
+    // Geometry, annotations and grid are cut at this render's placement. A model that moved since ends the attempt, and
+    // `useDrawingRequests` cuts again with the next render's, whether or not a drawing view is open (#15204).
+    const moved = () => useViewerStore.getState().modelPlacement !== modelPlacement;
+    const assertUnmoved = () => { if (moved()) throw new ShapesMovedError(); };
+    assertUnmoved();
+    const geometryResult = cutGeometry();
     // An instanced-only model has no flat meshes but still draws (#10264). A single model whose
     // symbolic representations are on may still draw curve-only IfcAnnotation linework, which
     // needs no mesh (#12725): the annotation check below decides once the symbols are parsed.
@@ -223,15 +231,12 @@ export function useDrawingGeneration({
       const instancedAtStart = instancedEpoch(), drawingSource = await import('@/lib/drawing/drawing-geometry-context');
       if (!isCurrent()) return;
       assertInstancedReady(useViewerStore.getState(), getGlobalRenderer()); // every instanced occurrence is visible to it
-      // Keep cut geometry, annotations, and grid on this render's modelPlacement snapshot; abandon if placement moved mid-cut.
-      const placementAtStart = modelPlacement;
-      const placementStale = () => useViewerStore.getState().modelPlacement !== placementAtStart;
-      if (placementStale()) { setDrawingStatus(useViewerStore.getState().drawing2D ? 'ready' : 'idle'); return; }
+      assertUnmoved();
       const geometry = await drawingSource.liveDrawingGeometry(geometryResult.meshes, isCurrent);
       if (!isCurrent()) return;
-      if (placementStale()) { setDrawingStatus(useViewerStore.getState().drawing2D ? 'ready' : 'idle'); return; }
+      assertUnmoved();
 
-      const placedSymbolicLines = placeDrawingSymbolicLines(symbolicLines, symbolicStore, placementAtStart);
+      const placedSymbolicLines = placeDrawingSymbolicLines(symbolicLines, symbolicStore, modelPlacement);
 
       const { axis, position, config } = await resolveDrawingSectionConfig({
         sectionPlane, displayOptions, geometryResult, geometry, modelMesh, meshless,
@@ -258,10 +263,7 @@ export function useDrawingGeneration({
 
       // If visibility filtered every mesh out, clear the drawing, unless a visible in-slab plan
       // annotation remains to be drawn (it has no mesh to cut).
-      if (placementStale()) {
-        if (isCurrent()) setDrawingStatus(useViewerStore.getState().drawing2D ? 'ready' : 'idle');
-        return;
-      }
+      assertUnmoved();
       if (geometry.isEmpty(keep, { instanced: true }) && !placedSymbolicLines.some((line) => annotationInPlan(line) && inAnnotationSlab(line))) {
         setDrawing(null);
         setDrawingStatus('idle');
@@ -277,14 +279,11 @@ export function useDrawingGeneration({
         projectionOn, projectionProfiles, symbolicLines: placedSymbolicLines,
         gridSymbolicLines: symbolicLines, entitiesWithSymbols, inAnnotationSlab,
         annotationInPlan, toGlobal, combinedHiddenIds, symbolicStore, ifcDataStore,
-        modelPlacement: placementAtStart, instancedAtStart, signal, isCurrent, onProgress: progressCallback, drawingWithGrid,
+        modelPlacement, instancedAtStart, signal, isCurrent, onProgress: progressCallback, drawingWithGrid,
       });
       if (!generated || !isCurrent()) return;
       assertInstancedReady(useViewerStore.getState(), getGlobalRenderer(), instancedAtStart);
-      if (placementStale()) {
-        if (isCurrent()) setDrawingStatus(useViewerStore.getState().drawing2D ? 'ready' : 'idle');
-        return;
-      }
+      assertUnmoved();
       publishDrawingWithPlanSymbols(
         generated.drawing, generated.planSymbols,
         { store: symbolicStore, entities: generated.authoredSymbols }, sectionPlane, recordTrueNorth,
@@ -304,6 +303,7 @@ export function useDrawingGeneration({
         throw error;
       }
       if (error instanceof ShapesMovedError) throw error;
+      if (moved()) throw new ShapesMovedError(); // a read that failed because of the move
       console.error('Drawing generation failed:', error);
       if (isCurrent()) setDrawingError(error instanceof Error ? error.message : 'Generation failed');
     } finally {
@@ -311,7 +311,7 @@ export function useDrawingGeneration({
       generator?.dispose();
     }
   }, [
-    geometryResult,
+    cutGeometry,
     ifcDataStore,
     symbolicStore,
     sectionPlane,

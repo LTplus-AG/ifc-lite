@@ -52,6 +52,9 @@ export function useDrawingRequests({
   // Updated before the caller's effects run, so a cancel in them sees this commit's drawing.
   const drawingRef = useRef(drawing);
   useEffect(() => { drawingRef.current = drawing; });
+  // A cut that starts again needs the inputs as they are then, not those of the render that asked for it.
+  const latestCompute = useRef(computeDrawing);
+  useEffect(() => { latestCompute.current = computeDrawing; });
   /** A cut in the unended chain set 'generating'; only its ending lowers it. */
   const overlayRaised = useRef(false);
   const [isRegenerating, setIsRegenerating] = useState(false);
@@ -64,13 +67,15 @@ export function useDrawingRequests({
       try {
         // Instanced shards still queued: cut again once the queue moves, whether or not the panel
         // is open to re-request it; a queue that stops moving rejects (r4661532635).
-        // Shapes moved while they were read back: cut again too, a few times, then say so.
-        for (let moved = 0; ;) {
-          try { await computeDrawing(isRegenerate, isCurrent, signal); break; } catch (error) {
-            if (error instanceof ShapesMovedError && ++moved < MOVED_ATTEMPTS && isCurrent()) continue;
-            if (!(error instanceof DrawingGeometryPendingError)) throw error;
+        // Shapes or a model moved during the cut: cut again too, a few times, then say so (#14895, #15204).
+        for (let moved = 0, compute = computeDrawing; ; compute = latestCompute.current) {
+          try { await compute(isRegenerate, isCurrent, signal); break; } catch (error) {
+            const shapesMoved = error instanceof ShapesMovedError;
+            if (!shapesMoved && !(error instanceof DrawingGeometryPendingError)) throw error;
             if (!isCurrent()) return;
-            await instancedDrainSettled(isCurrent);
+            if (shapesMoved && ++moved >= MOVED_ATTEMPTS) throw error;
+            // After a move React renders the new placement first. An open view then asks for its own cut.
+            await (shapesMoved ? new Promise((resolve) => setTimeout(resolve, 0)) : instancedDrainSettled(isCurrent));
             if (!isCurrent()) return;
           }
         }

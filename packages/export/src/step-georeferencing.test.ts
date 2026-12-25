@@ -19,8 +19,8 @@
  * Three near-misses stayed behind deliberately. `rejects georeferencing edits
  * for IFC2X3 export` (`step-exporter.test.ts`) throws in `export()`'s setup,
  * before this phase runs. `reuses the project length unit when exporting
- * property units` (same file) reaches `findLengthUnitReference` through
- * `findUnitId` on the property-set path, not through georeferencing. And
+ * property units` (same file) finds the unit with `unitChoices` of the parser on
+ * the property-set path, not through georeferencing. And
  * `unit-normalize.test.ts`'s "excludes unit-definition and georeferencing
  * entities" exercises an unrelated classification table and touches none of
  * this module.

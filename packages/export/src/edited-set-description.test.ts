@@ -90,6 +90,10 @@ const record = (text: string, type: string, name: string): string => {
   return line;
 };
 
+/** Description and MethodOfMeasurement of every quantity set `name`. */
+const quantitySets = (text: string, name: string): string[] =>
+  [...text.matchAll(new RegExp(`IFCELEMENTQUANTITY\\([^,]*,\\$,'${name}',([^,]*,[^,]*),`, 'g'))].map((match) => match[1]).sort();
+
 describe('an edited set keeps its Description and MethodOfMeasurement', () => {
   it('property set: the source Description survives an edited member, escapes intact', async () => {
     const text = await exportEdited((v) => v.setProperty(WALL, 'Pset_Described', 'A', 'changed', PropertyValueType.Label));
@@ -119,16 +123,16 @@ describe('an edited set keeps its Description and MethodOfMeasurement', () => {
     expect(record(text, 'IFCELEMENTQUANTITY', 'Qto_WallBaseQuantities')).toContain("'Quantity text','BaseQuantities'");
   });
 
-  it('two source sets of one name say different things, so the regenerated set claims neither', async () => {
+  it('two source property sets of one name say different things, so the regenerated set claims neither; quantity sets each keep their own (#15056)', async () => {
     const text = await exportEdited((v) => {
       v.setProperty(WALL, 'Pset_Twin', 'T1', 'x', PropertyValueType.Label);
       v.setQuantity(WALL, 'Qto_Twin', 'Width', 3, QuantityType.Length);
     }, TWINS);
     expect(record(text, 'IFCPROPERTYSET', 'Pset_Twin')).toContain("'Pset_Twin',$,(");
-    expect(record(text, 'IFCELEMENTQUANTITY', 'Qto_Twin')).toContain("'Qto_Twin',$,$,(");
+    expect(quantitySets(text, 'Qto_Twin')).toEqual(["'First','M1'", "'Second','M2'"]);
   });
 
-  it('two source quantity sets with the same Description but different MethodOfMeasurement claim neither (#12512)', async () => {
+  it('two source quantity sets with the same Description but different MethodOfMeasurement keep their own, and claim none when nothing tells them apart (#12512, #15056)', async () => {
     const methodConflict = SOURCE.replace('ENDSEC;\nEND-ISO', `#82=IFCQUANTITYLENGTH('Width',$,$,1.,$);
 #83=IFCELEMENTQUANTITY('0x8Q_7Can5hOwBoiPhy1R1',$,'Qto_MethodDiff','Same desc','MethodA',(#82));
 #84=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1R2',$,$,$,(#8),#83);
@@ -137,10 +141,15 @@ describe('an edited set keeps its Description and MethodOfMeasurement', () => {
 #87=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1R4',$,$,$,(#8),#86);
 ENDSEC;
 END-ISO`);
-    const text = await exportEdited((v) => {
-      v.setQuantity(WALL, 'Qto_MethodDiff', 'Width', 3, QuantityType.Length);
+    const edit = (v: MutablePropertyView) => { v.setQuantity(WALL, 'Qto_MethodDiff', 'Width', 3, QuantityType.Length); };
+    expect(quantitySets(await exportEdited(edit, methodConflict), 'Qto_MethodDiff')).toEqual(["'Same desc','MethodA'", "'Same desc','MethodB'"]);
+    // A caller's own base without GlobalIds does not say which set is which.
+    const unnamed = await exportEdited((v) => {
+      const quantity = (name: string) => ({ name: 'Qto_MethodDiff', quantities: [{ name, type: QuantityType.Length, value: 1 }] });
+      v.setQuantityExtractor((id) => (id === WALL ? [quantity('Width'), quantity('Depth')] : []));
+      edit(v);
     }, methodConflict);
-    expect(record(text, 'IFCELEMENTQUANTITY', 'Qto_MethodDiff')).toContain("'Qto_MethodDiff',$,$,(");
+    expect(quantitySets(unnamed, 'Qto_MethodDiff')).toEqual(['$,$', '$,$']);
   });
 
   it('two source sets of one name that say the same thing keep it on the regenerated set', async () => {

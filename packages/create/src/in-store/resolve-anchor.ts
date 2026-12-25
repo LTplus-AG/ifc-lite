@@ -16,7 +16,7 @@ import { createSchemaEntityNameSnapshot, EntityExtractor, getSchemaRegistryForVe
 import { iterateEffectiveEntities, type EffectiveEntityOverlay } from '@ifc-lite/data';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import type { SpatialAnchor, SpatialAnchorSchema } from './anchor.js';
-import { projectMeasureScales, writableLengthUnitScale } from './project-measure-scales.js';
+import { projectMeasureScales, readableMeasureScale, writableLengthUnitScale } from './project-measure-scales.js';
 
 export function resolveSpatialAnchor(
   store: IfcDataStore,
@@ -68,7 +68,8 @@ export function resolveSpatialAnchor(
     );
   }
 
-  return { ownerHistoryId, bodyContextId, axisContextId, rootContextId, storeyId: storeyExpressId, storeyPlacementId, schema, lengthUnitScale, getMeasureUnitScales: () => projectMeasureScales(store) };
+  return { ownerHistoryId, bodyContextId, axisContextId, rootContextId, storeyId: storeyExpressId, storeyPlacementId, schema, lengthUnitScale, getMeasureUnitScales: () => projectMeasureScales(store),
+    readMeasureUnitScale: measure => readableMeasureScale(store, measure) };
 }
 
 /**

@@ -16,11 +16,11 @@ import { useViewerStore } from '@/store';
 export function useSkippedGridAxes<G>(command: ModelingCommand<G> | null, gesture: G, plane: Workplane | null, altHeld: boolean): number {
   const session = useViewerStore((s) => s.session);
   const models = useViewerStore((s) => s.models);
+  const mutationView = useViewerStore((s) => (session ? s.mutationViews.get(session.modelId) : undefined));
   const snapEnabled = useViewerStore((s) => s.snapEnabled);
   useViewerStore((s) => s.mutationVersion); // The view is edited in place; `storeyGrids` caches by its revision.
   if (!command || !plane || !session?.storeyId || plane.spec.kind === 'section') return 0;
   if (pointerAim(command, gesture, plane, snapEnabled, altHeld) !== 'snap') return 0;
   const store = models.get(session.modelId)?.ifcDataStore;
-  const view = useViewerStore.getState().mutationViews.get(session.modelId);
-  return store && view ? storeyGrids(store, view, session.storeyId).skippedAxes : 0;
+  return store ? storeyGrids(store, mutationView, session.storeyId).skippedAxes : 0;
 }

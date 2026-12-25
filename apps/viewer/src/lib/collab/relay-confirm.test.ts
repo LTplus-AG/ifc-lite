@@ -60,6 +60,32 @@ function inputFor(
   };
 }
 
+/**
+ * Runs `run` on a virtual clock that starts at 0, for at most `limitMs`, and
+ * says how long it took. Real timers fire late on a busy machine, so the number
+ * of probes within a real budget depends on the load.
+ */
+async function onVirtualClock<T>(limitMs: number, run: () => Promise<T>): Promise<{ result: T; tookMs: number }> {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    let tookMs = -1;
+    const pending = run().finally(() => { tookMs = Date.now(); });
+    // In 1 ms steps, so that each `setTimeout` of the production loop gets its
+    // own turn to schedule the next one.
+    for (let ms = 0; ms < limitMs && tookMs < 0; ms++) {
+      mock.timers.tick(1);
+      // Drain the microtask queue fully (via a REAL setImmediate, not the
+      // mocked clock) before the next tick, so the production loop's
+      // `await` chain settles at each 1 ms mark instead of racing ahead.
+      await new Promise((resolve) => { setImmediate(resolve); });
+    }
+    assert.ok(tookMs >= 0, `still waiting after ${limitMs} ms`);
+    return { result: await pending, tookMs };
+  } finally {
+    mock.timers.reset();
+  }
+}
+
 describe('confirmRelayHoldsState (#4446)', () => {
   it('polls until the relay has caught up, then confirms', async () => {
     const owner = await ownerWith(2);
@@ -76,12 +102,11 @@ describe('confirmRelayHoldsState (#4446)', () => {
     const owner = await ownerWith(1);
     try {
       const relay = laggingRelay(owner.clientId, 0, 0);
-      const t0 = Date.now();
-      const ok = await confirmRelayHoldsState(
+      const { result: ok, tookMs } = await onVirtualClock(200, () => confirmRelayHoldsState(
         inputFor(owner, relay.collab, { unreachableMs: 5, maxWaitMs: 60, intervalMs: 2, maxIntervalMs: 4 }),
-      );
+      ));
       assert.equal(ok, false);
-      assert.ok(Date.now() - t0 >= 55, 'the 5 ms unreachable budget did not apply to a relay that answered');
+      assert.ok(tookMs >= 60, `the 5 ms unreachable budget did not apply to a relay that answered, took ${tookMs}`);
       assert.ok(relay.probes() >= 5, 'it kept asking until the cap');
     } finally {
       owner.dispose();
@@ -99,10 +124,10 @@ describe('confirmRelayHoldsState (#4446)', () => {
           throw new Error('ECONNREFUSED');
         },
       };
-      const t0 = Date.now();
-      const ok = await confirmRelayHoldsState(inputFor(owner, collab, { unreachableMs: 30, maxWaitMs: 5_000, intervalMs: 2, maxIntervalMs: 4 }));
+      const { result: ok, tookMs } = await onVirtualClock(6_000, () =>
+        confirmRelayHoldsState(inputFor(owner, collab, { unreachableMs: 30, maxWaitMs: 5_000, intervalMs: 2, maxIntervalMs: 4 })));
       assert.equal(ok, false);
-      assert.ok(Date.now() - t0 < 2_000, 'the unreachable budget, not the hard cap, ended the wait');
+      assert.ok(tookMs >= 30 && tookMs < 100, `the unreachable budget, not the hard cap, ended the wait, took ${tookMs}`);
       assert.ok(calls >= 3, 'it retried while the budget lasted');
     } finally {
       owner.dispose();
@@ -127,27 +152,9 @@ describe('confirmRelayHoldsState (#4446)', () => {
           return relay.collab.fetchRoomStateVector();
         },
       };
-      mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-      let ok: boolean;
-      try {
-        const resultPromise = confirmRelayHoldsState(
-          inputFor(owner, collab, { intervalMs: 20, maxIntervalMs: 80, maxWaitMs: 300 }),
-        );
-        // Advance the virtual clock in 1 ms steps so each `setTimeout` in the
-        // production backoff loop gets its own turn to schedule the next one,
-        // and the recorded gaps land on exact millisecond boundaries; 400 steps
-        // of virtual time comfortably covers the 300 ms cap.
-        for (let i = 0; i < 400; i++) {
-          mock.timers.tick(1);
-          // Drain the microtask queue fully (via a REAL setImmediate, not the
-          // mocked clock) before the next tick, so the production loop's
-          // `await` chain settles at each 1 ms mark instead of racing ahead.
-          await new Promise((resolve) => { setImmediate(resolve); });
-        }
-        ok = await resultPromise;
-      } finally {
-        mock.timers.reset();
-      }
+      const { result: ok } = await onVirtualClock(400, () => confirmRelayHoldsState(
+        inputFor(owner, collab, { intervalMs: 20, maxIntervalMs: 80, maxWaitMs: 300 }),
+      ));
       assert.equal(ok, false, 'the relay never catches up, so the wait times out');
       assert.equal(at[0], 0, 'first probe fired immediately');
       const gaps = at.slice(1).map((t, i) => t - at[i]);

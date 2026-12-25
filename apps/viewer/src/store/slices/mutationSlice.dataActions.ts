@@ -27,6 +27,13 @@ import { recordMutationBatch } from './mutation-history-replay.js';
 import { historyRecorder } from './mutation-held-history.js';
 import { dropFromChangeSets, recordHistory } from './mutation-history-record.js';
 import { positionalMutations } from './mutation-positional-batch.js';
+import {
+  applyMapConversionOrigin,
+  readMapConversionOrigin,
+  recordGeorefFieldOrigin,
+  type MapConversionField,
+  type MapConversionOrigin,
+} from './georef-explicit-notes.js';
 import { getOrCreateStoreEditor, writeView, type MutationGet, type MutationSet } from './mutationSlice.editor.js';
 import type { GeorefMutationData, MutationSlice } from './mutationSlice.types.js';
 
@@ -62,30 +69,55 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
         entityMuts[entry.field] = entry.value;
       }
       // An edit that leaves the map position incomplete completes it here, in the same undo step (see complete-position.ts).
-      type Written = { entity: 'projectedCRS' | 'mapConversion'; field: string; value: string | number; oldValue?: string | number };
-      const written: Written[] = fields.map((f) => ({ entity, ...f }));
+      type Written = {
+        entity: 'projectedCRS' | 'mapConversion';
+        field: string;
+        value: string | number;
+        oldValue?: string | number;
+        origin?: MapConversionOrigin | 'preserve';
+      };
+      const written: Written[] = fields.map((f) => ({
+        entity,
+        ...f,
+        ...(entity === 'mapConversion' ? { origin: f.explicit === false ? ('preserve' as const) : ('explicit' as const) } : {}),
+      }));
       const pending = { ...modelMuts, [entity]: entityMuts } as GeorefMutationData;
       const completion = positionCompletion(state.models.get(modelId)?.ifcDataStore, pending, state.mutationViews.get(modelId));
       const conversionMuts = { ...(entity === 'mapConversion' ? entityMuts : modelMuts.mapConversion) } as Record<string, unknown>;
       for (const done of completion) {
         conversionMuts[done.field] = done.value;
-        written.push({ entity: 'mapConversion', field: done.field, value: done.value });
+        written.push({ entity: 'mapConversion', field: done.field, value: done.value, origin: 'implicit' });
       }
-      newGeorefMuts.set(modelId, { ...modelMuts, [entity]: entityMuts, ...(completion.length ? { mapConversion: conversionMuts as Partial<MapConversion> } : {}) });
+      const nextModelMuts: GeorefMutationData = {
+        ...modelMuts,
+        [entity]: entityMuts,
+        ...(completion.length ? { mapConversion: conversionMuts as Partial<MapConversion> } : {}),
+      };
 
       // Track undo
-      const nextMutations: Mutation[] = written.map(entry => ({
-        id: `mut_georef_${entry.entity}_${entry.field}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-        type: 'UPDATE_ATTRIBUTE',
-        timestamp: Date.now(),
-        modelId,
-        entityId: 0, // georef entities don't map to a specific element
-        attributeName: `georef.${entry.entity}.${entry.field}`,
-        oldValue: entry.oldValue,
-        newValue: entry.value,
-        propName: entry.field,
-        psetName: entry.entity,
-      }));
+      const nextMutations: Mutation[] = written.map(entry => {
+        const mutation: Mutation = {
+          id: `mut_georef_${entry.entity}_${entry.field}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+          type: 'UPDATE_ATTRIBUTE',
+          timestamp: Date.now(),
+          modelId,
+          entityId: 0, // georef entities don't map to a specific element
+          attributeName: `georef.${entry.entity}.${entry.field}`,
+          oldValue: entry.oldValue,
+          newValue: entry.value,
+          propName: entry.field,
+          psetName: entry.entity,
+        };
+        if (entry.entity === 'mapConversion' && entry.origin) {
+          const mapField = entry.field as MapConversionField;
+          const prev = readMapConversionOrigin(nextModelMuts, mapField);
+          const next: MapConversionOrigin = entry.origin === 'preserve' ? prev : entry.origin;
+          recordGeorefFieldOrigin(mutation, { prev, next });
+          applyMapConversionOrigin(nextModelMuts, mapField, next);
+        }
+        return mutation;
+      });
+      newGeorefMuts.set(modelId, nextModelMuts);
       // An edit and its completion are one undo step (and one row in the Changes panel).
       const batchId = batch ?? (nextMutations.length > 1 ? newMutationBatchId() : null);
       return {

@@ -8,6 +8,8 @@ export const siteLayersRu = {
   "siteContext.worldwide.confirmHeightHint": "Только если высоты модели уже заданы в этой системе. Пересчёт не выполняется.",
   "siteContext.worldwide.sourceHeightsEmptyHint": "3D-здания не загружены, так как здесь отсутствуют исходные высоты. Выберите «Оценочное 3D» или «Плоское 2D» для явной загрузки контуров.",
   "siteContext.worldwide.sourceHeightsKeptPreviousHint": "Предыдущие здания сохранены, так как здесь отсутствуют исходные высоты. Выберите «Оценочное 3D» или «Плоское 2D», чтобы явно заменить их.",
+  "siteContext.worldwide.noBuildingsInArea": "В Overture Maps нет зданий в этой области.",
+  "siteContext.worldwide.undergroundBuildingsOnly": { one: "В Overture Maps в этой области указано только {count} подземное здание; подземные здания пропускаются.", few: "В Overture Maps в этой области указано только {count} подземных здания; подземные здания пропускаются.", many: "В Overture Maps в этой области указано только {count} подземных зданий; подземные здания пропускаются.", other: "В Overture Maps в этой области указано только {count} подземных здания; подземные здания пропускаются." },
   "siteContext.worldwide.tryEstimated3d": "Загрузить оценочное 3D",
   "siteContext.worldwide.tryFlat2d": "Загрузить плоское 2D",
   "siteContext.worldwide.hideContextBuilding": "Скрыть здание окружения",

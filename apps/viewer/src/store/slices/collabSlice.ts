@@ -121,7 +121,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     if (!current()) return;
     const rejectRemoteWrite = (rejected: string) => {
       console.warn('[collab] rejected remote write:', rejected);
-      set({ collabGeometryNotice: `A collaborative edit could not be applied: ${rejected}` });
+      set({ collabGeometryNotice: translate('notices.collab.editNotApplied', { reason: rejected }) });
     };
     const onPlacement = (modelId: string, entityId: number, placement: LocalPlacement) => {
       const store = roomStoreFor(get(), modelId);

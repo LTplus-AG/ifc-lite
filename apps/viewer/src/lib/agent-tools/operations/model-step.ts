@@ -9,10 +9,12 @@ import { packagePortableIfcAsync, assertPortableMergeSupported } from '@/lib/exp
 import { sectionExportOptions, sectionMergeInputs } from '@/lib/export/section-export';
 import { resolveExportVisibility } from '@/store/exportVisibility';
 import { hasRetainedSectionExport } from '@/store/retainedGeometry';
+import { resolve as translate } from '@/i18n/registry';
 import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { modelExportFilename } from '@/lib/export/download';
+import { mergedScheduleRefusal } from '@/sdk/adapters/export-schedule-splice';
 import { buildMergeInputs } from '@/components/viewer/export-merge-inputs';
-import { roomMergeVisibility } from '@/lib/collab/room-merged-export';
+import { mergedOmissions, roomMergeVisibility } from '@/lib/collab/room-merged-export';
 import { operation, viewerOperation } from './contract';
 import { exportMetadata } from './exports-common';
 import { exportGuard } from './export-native-runtime';
@@ -78,7 +80,7 @@ export const stepExportOperations = [
     current();
     const file = await packagePortableIfcAsync(id, result.content, result.resources);
     current();
-    return { artifact: await c.artifacts.create({ data: file.content, filename: modelExportFilename(c.model.name, file.ext), mimeType: file.mime }), diagnostics_json: JSON.stringify(result.stats) };
+    return { artifact: await c.artifacts.create({ data: file.content, filename: modelExportFilename(c.model.name, file.ext), mimeType: file.mime }), diagnostics_json: JSON.stringify({ ...result.stats, schedule_refused: result.scheduleRefused ? translate(result.scheduleRefused) : null }) };
   }),
   viewerOperation<MergedOptions>(exportMetadata('exports.mergedStep', 'Produce an explicit set of native merged STEP models, using the Export dialog merge-input, room visibility, unit reconciliation and section-cropping services. Skipped sources remain explicit diagnostics. Captures are rejected as inputs; no implicit active-model target and no download.'), mergedSchema, async (i, c) => {
     if (!i.include_geometry) throw invalidInput('conflict', 'The native merged STEP workflow always includes its source geometry; use the single-model geometry option instead.');
@@ -90,6 +92,7 @@ export const stepExportOperations = [
     const hydrated = [];
     for (const model of models) { hydrated.push({ model, dataStore: await ensureModelExportReady(model.id) }); current(); }
     const { inputs, portableByModel, skipped, warnings } = buildMergeInputs(hydrated, { applyMutations: i.apply_mutations, getMutationView: state.getMutationView, georefMutations: state.georefMutations });
+    const scheduleRefused = i.apply_mutations ? mergedScheduleRefusal(inputs, i.schema, { ...state, loadedModelCount: state.models.size }) : null;
     if (!inputs.length) throw unavailable(`No native STEP input was writable: ${JSON.stringify(skipped)}`);
     const resolved = new Map<string, ReturnType<typeof resolveExportVisibility>>();
     const visibilityFor = (id: string) => { let v = resolved.get(id); if (!v) { v = resolveExportVisibility(state, id); resolved.set(id, v); } return v; };
@@ -106,6 +109,6 @@ export const stepExportOperations = [
       visibleOnly: i.visible_only, hiddenEntityIdsByModel: prepared.visibility.hidden, isolatedEntityIdsByModel: prepared.visibility.isolated,
       application: 'ifc-lite', description: 'Merged export through native viewer operations', onProgress: () => current() });
     current();
-    return { artifact: await c.artifacts.create({ data: result.content, filename: modelExportFilename(inputs[0].name, 'ifc', '_merged'), mimeType: 'text/plain' }), diagnostics_json: JSON.stringify({ stats: result.stats, skipped, section_warnings: prepared.warnings, placement_warnings: warnings }) };
+    return { artifact: await c.artifacts.create({ data: result.content, filename: modelExportFilename(inputs[0].name, 'ifc', '_merged'), mimeType: 'text/plain' }), diagnostics_json: JSON.stringify({ stats: result.stats, skipped, section_warnings: prepared.warnings, placement_warnings: warnings, omitted_quantities: mergedOmissions(portableByModel), schedule_refused: scheduleRefused ? translate(scheduleRefused) : null }) };
   }),
 ];

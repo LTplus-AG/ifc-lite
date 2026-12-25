@@ -20,6 +20,7 @@ import { ExportWarningDetails } from './ExportWarningDetails';
 /** Announce a finished export and open the list of its warnings. Only an export without any loss is a success. */
 export function reportChangesExport(
   files: readonly ArtifactFile[], skipped: readonly SkippedModel[], changes: number, t: UseTranslationResult['t'],
+  scheduleRefused: string | null = null,
 ): void {
   const leftOut = leftOutNote(files, skipped);
   const warned = files.filter((file) => file.warnings.length > 0)
@@ -32,8 +33,9 @@ export function reportChangesExport(
     : files.length === 1
       ? t('notices.export.file', { file: `${files[0].base}.${files[0].ext}`, count: changes })
       : t('notices.export.models', { models: files.length, count: changes })) + leftOut;
-  // The dialog lists the warnings, so the notice stays the plain summary.
-  if (skipped.length > 0 || leftOut || warned.length > 0) toast.info(message);
+  // A refused schedule is an error: that message stays. The dialog lists file warnings, so the notice stays the plain summary.
+  if (scheduleRefused && skipped.some(({ reason }) => reason.includes(scheduleRefused))) toast.error(message);
+  else if (skipped.length > 0 || leftOut || warned.length > 0) toast.info(message);
   else toast.success(message);
   useExportChangesWarnings.setState({ files: warned });
 }

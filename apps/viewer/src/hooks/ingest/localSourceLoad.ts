@@ -53,6 +53,7 @@ import type { localStreamingMode } from './unboundedEligibility.js';
 import { loadWasmModel } from './wasmModelLoad.js';
 import type { LoadTarget } from '../useIfcLoader.js';
 import type { useIfcCache } from '../useIfcCache.js';
+import { fileOpeningText } from '@/lib/file-opening-text';
 
 export type LoadFormat = ReturnType<typeof detectFormat> | NonNullable<ReturnType<typeof detectPointCloudFormat>> | 'landxml' | 'cityjson' | 'citygml';
 export type LoadStage = 'read-file' | 'cache-lookup' | 'server-fetch' | 'engine-init' | 'parse' | 'geometry-stream' | 'finalize';
@@ -221,7 +222,7 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
       onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel,
       onError: (message, error) => {
         updateModel(modelId, { loadState: 'error', loadError: message });
-        showLoadError(`LandXML parsing failed: ${message}`, 'landxml_parse_failed');
+        showLoadError(fileOpeningText('error.parsing', { format: 'LandXML', reason: message }), 'landxml_parse_failed');
         // A units (#5175) or georef-assumption prompt, only for the failure its choice can fix.
         publishLandXmlRefusalPrompts(message, error, file.name, (retry) => { void loadFileRef.current?.(file, target, { ...options, replacedScene: undefined, supersessionExempt: undefined, freedBefore: undefined, ...retry }); }); // the user's choice starts a fresh load, as Retry does
       },
@@ -231,7 +232,7 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
 
   if (contextFormat) {
     b.format = contextFormat === 'context-source' ? 'glb' : contextFormat;
-    await (await import('./cityModelLoad.js')).runContextModelBranch({ file, contentKind: contextFormat, onSourcePrepared: prepareContextSource, onIdentity: (id, pi) => { identity.modelSourceIdentity = id; identity.placementIdentity = pi; if (target.kind === 'primary') updateModel(modelId, { sourceFingerprint: id }); }, signal: metadataAbort.signal, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, loadSibling: (sibling, name) => { void loadFileRef.current?.(sibling, { kind: 'federated', modelId: crypto.randomUUID(), name, loadedAt: Date.now() }); }, onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `city_model_${code.replace(/-/g, '_')}`); }, ...(options?.siteContextArrival ? { arrival: options.siteContextArrival } : {}) }); return;
+    await (await import('./cityModelLoad.js')).runContextModelBranch({ file, contentKind: contextFormat, onSourcePrepared: prepareContextSource, onIdentity: (id, pi) => { identity.modelSourceIdentity = id; identity.placementIdentity = pi; if (target.kind === 'primary') updateModel(modelId, { sourceFingerprint: id }); }, signal: metadataAbort.signal, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, loadSibling: (sibling, name) => { void loadFileRef.current?.(sibling, { kind: 'federated', modelId: crypto.randomUUID(), name, loadedAt: Date.now() }); }, onHandledEmpty: () => activity.completeWithoutModel(), onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `city_model_${code.replace(/-/g, '_')}`); }, ...(options?.siteContextArrival ? { arrival: options.siteContextArrival } : {}) }); return;
   }
 
   if (!pointCloudFormat && (headFormat === 'ifc' || headIsZip(headBuf))) {
@@ -304,7 +305,7 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
     return;
   }
 
-  if (b.format === 'glb' && (await import('../../lib/site-context/site-context-glb.js')).isSiteContextGlbHead(headBuf)) { await (await import('./siteContextLoad.js')).loadSiteContextModel({ buffer, onSourcePrepared: prepareContextSource, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, loadSibling: (sibling, name) => { void loadFileRef.current?.(sibling, { kind: 'federated', modelId: crypto.randomUUID(), name, loadedAt: Date.now() }); }, ...(options?.siteContextArrival ? { arrival: options.siteContextArrival } : {}), onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `site_context_${code.replace(/-/g, '_')}`); } }); return; } // before the generic GLB branch: a site-context GLB carries its own frame and semantics
+  if (b.format === 'glb' && (await import('../../lib/site-context/site-context-glb.js')).isSiteContextGlbHead(headBuf)) { await (await import('./siteContextLoad.js')).loadSiteContextModel({ buffer, onSourcePrepared: prepareContextSource, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, loadSibling: (sibling, name) => { void loadFileRef.current?.(sibling, { kind: 'federated', modelId: crypto.randomUUID(), name, loadedAt: Date.now() }); }, ...(options?.siteContextArrival ? { arrival: options.siteContextArrival } : {}), onHandledEmpty: () => activity.completeWithoutModel(), onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `site_context_${code.replace(/-/g, '_')}`); } }); return; } // before the generic GLB branch: a site-context GLB carries its own frame and semantics
   // GLB files: parse directly to MeshData (no data model, geometry only)
   if (b.format === 'glb') {
     const { loadGlbModel } = await import('./glbModelLoad.js');

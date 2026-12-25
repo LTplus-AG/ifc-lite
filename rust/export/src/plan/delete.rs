@@ -342,14 +342,20 @@ pub(crate) fn resolve_deletes(
 
 /// The records losing a record of `entity_type` with attributes `attrs` can
 /// orphan: every record it names that the file declares, except the members
-/// of its mandatory member lists when it is a relationship.
+/// of its mandatory member lists when it is a relationship, and what it names
+/// as a feature: a real one goes by [`Cascade::unhost`], anything else a
+/// malformed file names there stays (#15055).
 fn released_by(index: &FileIndex, file_schema: &str, entity_type: &str, attrs: &[AttrRefs]) -> FxHashSet<u32> {
     let is_rel = entity_type.starts_with("IFCREL");
+    let features = feature_slot(file_schema, entity_type).map(|(idx, _)| idx);
     let mut members: FxHashSet<u32> = FxHashSet::default();
     let mut targets: FxHashSet<u32> = FxHashSet::default();
     for (idx, slot) in attrs.iter().enumerate() {
         if is_rel && slot.list.is_some() && is_mandatory_members_attr(file_schema, entity_type, idx) {
             members.extend(slot.list.iter().flatten().flatten());
+        }
+        if features == Some(idx) {
+            members.extend(slot.refs());
         }
         targets.extend(slot.refs());
     }

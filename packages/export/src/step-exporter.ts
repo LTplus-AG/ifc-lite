@@ -22,6 +22,7 @@ import { writeSourceEntityLines } from './step-source-iteration.js';
 import { reportRoundedRecords } from './rounded-records.js';
 import { writeOverlayCreatedEntities } from './step-overlay-entities.js';
 import { convertAppendedLines, generatePropertyAndQuantitySetEntities } from './step-property-sets.js';
+import { placeAnchoredQuantityRelations } from './step-quantity-set-sources.js';
 import {
   allocatedExpressId,
   resolveFallbackOwnerHistoryRef,
@@ -240,7 +241,7 @@ export class StepExporter {
     // just below — after the quantity-set loop inside it, as it always was.
     const generatedSetsStart = pass.entities.length;
     generatePropertyAndQuantitySetEntities(pass, options, this.propertySetContext(), mayNameOmittedRefs, isOmittedFromOutput);
-    const generatedSetsEnd = pass.entities.length;
+    const generatedRanges = placeAnchoredQuantityRelations(pass, generatedSetsStart, pass.entities.length);
 
     // The rewritten type-object lines, then the new georeferencing entities
     // (IfcProjectedCRS, IfcMapConversion), through the one emit path every
@@ -264,7 +265,7 @@ export class StepExporter {
     // Complete map metadata adaptation before optional Rust planning and assembly.
     normalizeCoordinateMetadata(pass, options, () => allocatedExpressId(this.nextExpressId++));
     this.nextExpressId = finishStepConversion(pass, this.nextExpressId, [
-      [generatedSetsStart, generatedSetsEnd], [appendedStart, pass.entities.length],
+      ...generatedRanges, [appendedStart, pass.entities.length],
     ], options.keepQuantityNumbers, applyMutations ? this.mutationView?.getTypeMutations?.() : undefined);
     reportRoundedRecords(pass);
     return { pass };

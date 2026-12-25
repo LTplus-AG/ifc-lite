@@ -8,6 +8,8 @@ import { resolveGltfModelFiles } from '@/services/gltf-bundle';
 import { resolveGeoRasterBundles } from '@/lib/terrain-imagery/raster-bundle';
 import { toast } from '@/components/ui/toast';
 import { markLoadIntent } from '@/lib/load-intent';
+import { fileOpeningRefusal } from '@/lib/file-opening-text';
+import { RefusalError, refusalFrom, shownRefusal } from '@/lib/refusal';
 
 type Handles = (FileSystemFileHandle | undefined)[];
 type RouteFiles = (files: File[], handles?: Handles) => void;
@@ -60,8 +62,7 @@ export function prepareModelFiles(files: readonly File[], handles: Handles | und
     if (!resolved.length) {
       if (rasters.rest.length) {
         const images = rasters.rest.every((file) => /\.(png|jpe?g)$/i.test(file.name));
-        throw new Error('Select the .gltf document together with its .bin and texture files.'
-          + (images ? ' To drape a georeferenced image on a terrain, select its world file (.pgw, .jgw or .wld) with it.' : ''));
+        throw new RefusalError(fileOpeningRefusal(images ? 'gltf.sidecarsOrWorldFile' : 'gltf.sidecars'));
       }
       return;
     }
@@ -78,7 +79,7 @@ export function prepareModelFiles(files: readonly File[], handles: Handles | und
 export function usePreparedModelFileRoute(route: RouteFiles): RouteFiles {
   return useCallback((files, handles) => {
     prepareModelFiles(files, handles, route).catch((error: unknown) => {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(shownRefusal(refusalFrom(error)));
     });
   }, [route]);
 }

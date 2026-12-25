@@ -138,6 +138,49 @@ function fullLensValue(store: IfcDataStore, id: number, column: ColumnDefinition
 
 const payload = (result: Awaited<ReturnType<ReturnType<typeof lists>>>) => ({ ...result, executionTime: 0 });
 
+test('#15259 a chart with five set names starts with the full read', async (t) => {
+  const store = await parse(withoutComplex);
+  const fields = [propertySet, 'A', 'B', 'C', 'D'].map(psetName =>
+    ({ kind: 'property', psetName, propertyName: 'Value', valueKind: 'category' } as const));
+  const decoded = decodedEntityIds(t);
+  const reader = createElementFieldReader(store, undefined, fields);
+  assert.equal(reader.read(wall, fields[0]), 'First');
+  assert.equal(decoded.filter(id => id === 25).length, 1);
+  for (const field of fields.slice(1)) assert.equal(reader.read(wall, field), null);
+  assert.equal(decoded.filter(id => id === 25).length, 1);
+});
+
+test('#12590 charts prefer exact occurrence quantities, then legacy occurrence quantities, then type quantities', async () => {
+  const store = await parse([
+    "#50=IFCQUANTITYLENGTH('Length',$,$,7.,$);",
+    "#51=IFCQUANTITYLENGTH('Width',$,$,9.,$);",
+    "#52=IFCQUANTITYLENGTH('Length',$,$,11.,$);",
+    "#53=IFCQUANTITYLENGTH('Length',$,$,13.,$);",
+    "#60=IFCELEMENTQUANTITY('Set0000000000000000060',$,'BaseQuantities',$,$,(#50));",
+    "#61=IFCELEMENTQUANTITY('Set0000000000000000061',$,'Qto_WallBaseQuantities',$,$,(#51));",
+    "#62=IFCELEMENTQUANTITY('Set0000000000000000062',$,'Qto_WallBaseQuantities',$,$,(#52));",
+    "#63=IFCELEMENTQUANTITY('Set0000000000000000063',$,'Qto_WallBaseQuantities',$,$,(#53));",
+    "#70=IFCRELDEFINESBYPROPERTIES('Rel0000000000000000070',$,$,$,(#10,#11),#60);",
+    "#71=IFCRELDEFINESBYPROPERTIES('Rel0000000000000000071',$,$,$,(#10),#61);",
+    "#72=IFCRELDEFINESBYPROPERTIES('Rel0000000000000000072',$,$,$,(#11),#62);",
+    "#82=IFCWALLTYPE('Wall000000000000000082',$,'Type',$,$,(#63),$,$,$,.STANDARD.);",
+    "#83=IFCRELDEFINESBYTYPE('Rel0000000000000000083',$,$,$,(#10,#11),#82);",
+  ]);
+  const name = 'Qto_WallBaseQuantities';
+  const binding = { kind: 'quantity', qsetName: name, quantityName: 'Length', valueKind: 'number' } as const;
+  const fresh = createElementFieldReader(store);
+  const discovered = createElementFieldReader(store);
+  discovered.discover([wall, secondWall]);
+  for (const [id, value] of [[wall, 7], [secondWall, 11]]) {
+    assert.equal(fresh.read(id, binding), value);
+    assert.deepEqual(fresh.readResolved(id, binding), discovered.readResolved(id, binding));
+  }
+  assert.equal(fresh.read(wall, { ...binding, qsetName: 'qto_WallBaseQuantities' }), null);
+  // Lens and Lists use exact set names in this path and inherit from the type.
+  assert.equal(lens(store).getQuantityValue(wall, name, 'Length'), 13);
+  assert.deepEqual((await lists(store)([quantity(name)])).rows[0].values, [13]);
+});
+
 function decodedEntityIds(t: TestContext): number[] {
   const decoded: number[] = [];
   const extract = EntityExtractor.prototype.extractEntity;

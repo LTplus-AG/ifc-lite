@@ -113,7 +113,7 @@ export function buildElementsDataset(
     const include = includes?.get(model.id) ?? (includes ? new Set<number>() : undefined);
     // The store's federation id rule, not offset arithmetic of our own.
     const modelId = model.id;
-    const reader = resolvedFields.length > 0 ? createElementFieldReader(store, state.mutationViews.get(modelId)) : undefined;
+    const reader = resolvedFields.length > 0 ? createElementFieldReader(store, state.mutationViews.get(modelId), resolvedFields) : undefined;
     const mutationView = state.mutationViews.get(modelId);
     const bindingModel = { id: modelId, name: model.name ?? modelId, store, view: mutationView };
     models.push({

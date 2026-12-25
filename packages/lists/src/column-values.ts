@@ -118,6 +118,9 @@ export function getSpatialValue(
 type RowSets<T> = (name: string) => T[];
 type ColumnSetReader<T> = (entityId: number) => RowSets<T>;
 
+/** At wider selections, reading the entity's sets once costs less than probing each name. */
+export const MAX_NAMED_SET_READ_NAMES = 4;
+
 // Let the existing matcher handle all slash-prefixed selectors, including
 // malformed patterns whose warning is emitted when first evaluated.
 const canReadNamedSet = (name: string) => !name.startsWith('/');
@@ -132,7 +135,7 @@ function columnSetReader<T>(
   if (names.size === 0) return undefined;
   // Once many names are requested, visiting each candidate for each name can
   // cost more than decoding the entity's sets in a single pass.
-  if (!readNamed || names.size >= 5) return id => {
+  if (!readNamed || names.size > MAX_NAMED_SET_READ_NAMES) return id => {
     const sets = readAll(id);
     return () => sets;
   };

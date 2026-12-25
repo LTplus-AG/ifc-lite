@@ -17,7 +17,8 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { getAttributeNamesForSchema, getRawNamedAttributes, normalizeIfcTypeName, resolveEffectiveEntityRecord } from '@ifc-lite/parser';
 import { PropertyValueType, RelationshipType, roundedPropertyValue, type Property, type PropertySet } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { findPropertyInSets } from '@ifc-lite/query';
+import { findPropertyInSets, legacyQuantitySetName } from '@ifc-lite/query';
+import { MAX_NAMED_SET_READ_NAMES } from '@ifc-lite/lists';
 import { createListDataProvider } from '@/lib/lists/adapter';
 import { createNamedSourceSetReader } from '../named-source-sets.js';
 import { createElementAttributeSchema } from './element-field-schema';
@@ -58,16 +59,44 @@ export interface ElementFieldReader {
 
 const UNSUPPORTED: ResolvedElementFieldValue = { value: null, status: 'unsupported' };
 
+function limitNamedReads<T>(read: (id: number, name: string) => T[] | undefined, names: Set<string>) {
+  if (names.size > MAX_NAMED_SET_READ_NAMES) return undefined;
+  return (id: number, name: string): T[] | undefined => {
+    if (names.size <= MAX_NAMED_SET_READ_NAMES) names.add(name);
+    return names.size <= MAX_NAMED_SET_READ_NAMES ? read(id, name) : undefined;
+  };
+}
+
 /** Cached model-local reader. Recreate it when the store or mutation revision changes. */
-export function createElementFieldReader(store: IfcDataStore, mutationView?: MutablePropertyView): ElementFieldReader {
+export function createElementFieldReader(
+  store: IfcDataStore,
+  mutationView?: MutablePropertyView,
+  fields: readonly ElementFieldBinding[] = [],
+): ElementFieldReader {
   const provider = createListDataProvider(store, '', undefined, mutationView);
   // Live quantities supply values; unchanged explicit units come from the
   // native source provider, before numeric overlays discard that metadata (#7210).
   const sourceProvider = mutationView ? createListDataProvider(store) : provider;
   const schema = createElementAttributeSchema(store);
   const named = mutationView ? undefined : createNamedSourceSetReader(store);
-  const families = createElementFamilyReader(provider, (id) => definingTypeId(id), sourceProvider, mutationView,
-    named && ((id, name) => named.quantitySets?.(id, name)));
+  const propertyNames = new Set<string>();
+  const quantityNames = new Set<string>();
+  for (const field of fields) {
+    if (field.kind === 'property') propertyNames.add(field.psetName);
+    if (field.kind === 'quantity') quantityNames.add(field.qsetName);
+  }
+  const readProperties = named && limitNamedReads((id, name) => named.propertySets?.(id, name), propertyNames);
+  const quantityQueries = new Map<string, string | ((setName: string) => boolean)>();
+  const readQuantities = named && limitNamedReads((id, name) => {
+    let query = quantityQueries.get(name);
+    if (query === undefined) {
+      const legacy = legacyQuantitySetName(name);
+      query = legacy === undefined ? name : (candidate: string) => candidate === name || candidate === legacy;
+      quantityQueries.set(name, query);
+    }
+    return named.quantitySets?.(id, query);
+  }, quantityNames);
+  const families = createElementFamilyReader(provider, (id) => definingTypeId(id), sourceProvider, mutationView, readQuantities);
   const attributes = new Map<number, Map<string, unknown>>();
   const occurrenceSets = new Map<number, PropertySet[]>();
   const typeSets = new Map<number, PropertySet[]>();
@@ -156,7 +185,7 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
     if (mutation?.operation === 'DELETE') {
       return { name: propertyName, type: PropertyValueType.String, value: null };
     }
-    const occurrence = findPropertyInSets(occurrenceSets.get(id) ?? named?.propertySets?.(id, psetName) ?? setsFor(id), psetName, propertyName);
+    const occurrence = findPropertyInSets(occurrenceSets.get(id) ?? readProperties?.(id, psetName) ?? setsFor(id), psetName, propertyName);
     // A present null/empty occurrence is authoritative and suppresses type fallback.
     if (occurrence) return occurrence;
     const typeId = definingTypeId(id);

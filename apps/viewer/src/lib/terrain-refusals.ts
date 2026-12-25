@@ -7,6 +7,7 @@
  * comparison and BCF publication review (#14777). Must never be imported at startup.
  */
 
+import type { ContextBudgetReservation } from '@ifc-lite/renderer/core';
 import { registerEnglish } from '@/i18n/registry';
 import { terrainRefusalsEn } from '@/i18n/catalogues/terrain-refusals.en';
 import { refusal, RefusalError, type Refusal, type RefusalMessage } from './refusal';
@@ -26,6 +27,30 @@ export function terrainRefusalError(key: Tail, params?: RefusalMessage['params']
 }
 
 const CLIPPER_BUDGET_RE = /invalid terrain clipping geometry|terrain (?:clipping (?:work|output|JSON)|intermediate) budget exceeded/i;
+
+type BudgetRefusalDecision = Exclude<ReturnType<ContextBudgetReservation['adjust']>, { ok: true }>;
+type BudgetResource = Extract<BudgetRefusalDecision, { reason: 'capacity' }>['resource'];
+
+const BUDGET_RESOURCE_KEY = {
+  inFlightBytes: 'terrain.budget.inFlightBytes',
+  decodedBytes: 'terrain.budget.decodedBytes',
+  gpuBytes: 'terrain.budget.gpuBytes',
+  textureBytes: 'terrain.budget.textureBytes',
+  gpuTextureBytes: 'terrain.budget.gpuTextureBytes',
+  entityIds: 'terrain.budget.entityIds',
+  reservations: 'terrain.budget.reservations',
+} as const satisfies Record<BudgetResource, Tail>;
+
+/** Map a context-budget ledger refusal (`tryReserve` / `adjust`) to a localized refusal without exposing raw ledger codes. */
+export function budgetLedgerRefusal(decision: BudgetRefusalDecision): Refusal {
+  switch (decision.reason) {
+    case 'capacity': return terrainRefusal(BUDGET_RESOURCE_KEY[decision.resource]);
+    case 'stale-generation': return terrainRefusal('terrain.budget.staleGeneration');
+    case 'disposed': return terrainRefusal('terrain.budget.disposed');
+    case 'released': return terrainRefusal('terrain.budget.released');
+    case 'already-adopted': return terrainRefusal('terrain.budget.alreadyAdopted');
+  }
+}
 
 /** Map raw Rust `terrain_clip.rs` budget/geometry errors to a localized user refusal. */
 export function clipTerrainRefusalError(error: unknown): unknown {

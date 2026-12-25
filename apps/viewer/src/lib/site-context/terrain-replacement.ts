@@ -12,7 +12,7 @@ import { missingFileRefusal } from '../missing-file';
 import { subtractTerrain, terrainTriangles } from './terrain-replacement-geometry';
 import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
 import { featureRefusal } from '../feature-refusals';
-import { terrainRefusal } from '../terrain-refusals';
+import { budgetLedgerRefusal, terrainRefusalError } from '../terrain-refusals';
 import { RefusalError, refusalFrom, type Refusal } from '../refusal';
 import { viewerIssue } from './shown-issue';
 import { uploadTerrainReplacement } from './terrain-replacement-upload';
@@ -200,12 +200,12 @@ export async function reconcileTerrainReplacement(): Promise<void> {
             const decision = contextBudgetLedger.tryReserve(contextBudgetLedger.generation, {
               inFlightBytes: 0, decodedBytes: 64 * 1024 * 1024, gpuBytes: 32 * 1024 * 1024, textureBytes: 0, entityIds: 0,
             });
-            if (!decision.ok) throw new RefusalError(terrainRefusal('terrain.budgetRefused', { reason: decision.reason }));
+            if (!decision.ok) throw terrainRefusalError('terrain.budgetRefused', { reason: budgetLedgerRefusal(decision) });
             reservation = decision.reservation;
             const maskTriangles = overlays.reduce((count, [otherId]) => count +
               (replacements.get(otherId)?.original.meshes ?? state.models.get(otherId)!.geometryResult!.meshes)
                 .reduce((sum, mesh) => sum + mesh.indices.length / 3, 0), 0);
-            if (maskTriangles > 2048) throw new RefusalError(terrainRefusal('terrain.aggregateLimit'));
+            if (maskTriangles > 2048) throw terrainRefusalError('terrain.aggregateLimit');
             const masks = overlays.flatMap(([otherId]) => {
               const other = state.models.get(otherId)!;
               return terrainTriangles(replacements.get(otherId)?.original.meshes ?? other.geometryResult!.meshes,
@@ -217,7 +217,7 @@ export async function reconcileTerrainReplacement(): Promise<void> {
             if (getGlobalRenderer() !== renderer || seen !== revision || useViewerStore.getState().models.get(id)?.geometryResult !== model.geometryResult) { reservation.release(); continue; }
             const costs = measuredContextGeometry(meshes);
             const adjusted = reservation.adjust({ ...reservation.amounts, ...costs });
-            if (!adjusted.ok) throw new RefusalError(terrainRefusal('terrain.retainedRefused', { reason: adjusted.reason }));
+            if (!adjusted.ok) throw terrainRefusalError('terrain.retainedRefused', { reason: budgetLedgerRefusal(adjusted) });
           }
           const scene = renderer.getScene();
           const uploaded = uploadTerrainReplacement(renderer, modelIndex, next, original, original);

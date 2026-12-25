@@ -68,14 +68,31 @@ it('#14777 terrain replacement geometry refusals render in German and keep Engli
   assert.match(deTri, /zu viele Dreiecke/);
   assert.doesNotMatch(deTri, /triangle budget/i);
 
-  const { clipTerrainRefusalError } = await requiredModule(
+  const { budgetLedgerRefusal, clipTerrainRefusalError, terrainRefusalError } = await requiredModule(
     () => import('../terrain-refusals'),
-    'terrain clipper budget errors map to a localized refusal',
+    'terrain clipper and budget ledger errors map to localized refusals',
   );
   const clipped = clipTerrainRefusalError(new Error('terrain clipping work budget exceeded'));
   const deClip = shownRefusal(refusalFrom(clipped));
   assert.match(deClip, /zu detailliert zum Ausschneiden/);
   assert.doesNotMatch(deClip, /work budget/i);
+
+  const gpuErr = terrainRefusalError('terrain.budgetRefused', {
+    reason: budgetLedgerRefusal({ ok: false, reason: 'capacity', resource: 'gpuBytes' }),
+  });
+  assert.equal(gpuErr.name, 'Error');
+  assert.match(refusalFrom(gpuErr).reason, /graphics memory limit reached/);
+  const deGpu = shownRefusal(refusalFrom(gpuErr));
+  assert.match(deGpu, /Speicherbudget für die Geländeersetzung abgelehnt: Grafikspeicher-Limit erreicht/);
+  assert.doesNotMatch(deGpu, /\bcapacity\b|gpuBytes/i);
+
+  const staleErr = terrainRefusalError('terrain.retainedRefused', {
+    reason: budgetLedgerRefusal({ ok: false, reason: 'stale-generation' }),
+  });
+  assert.equal(staleErr.name, 'Error');
+  const deStale = shownRefusal(refusalFrom(staleErr));
+  assert.match(deStale, /Szene hat sich geändert/);
+  assert.doesNotMatch(deStale, /stale-generation/i);
 });
 
 it('#14777 zone emission refusals render in German and switch back to English', () => {

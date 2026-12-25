@@ -97,7 +97,8 @@ export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, mo
     const stack = state[stackKeys(direction).source].get(modelId) ?? [];
     const before = store && view ? treeBefore(store, view, recordsOfTop(api, stack, state.mutationBatchTags)) : null;
     replayHistoryBatch(get, set, api, modelId, direction);
-    // Last: a parent that comes back has to be in the room before what belongs to it.
+    // Last: a parent that comes back has to be in the room before what belongs to it. Also after a step that failed: it
+    // compares what is, so there is nothing to send when all was taken back, and what stayed otherwise.
     if (store && view && before) mirrorTreeMoves(get(), modelId, store, view, before);
   };
   if (session) session.transact(replay);

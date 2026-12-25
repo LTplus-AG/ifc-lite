@@ -159,6 +159,39 @@ describe('elements of the file that move to another storey in a shared room (#14
     assert.equal(view.getPositionalMutationsForEntity(41)?.size ?? 0, 0, 'the file of the owner is as before');
   });
 
+  it('stay, and nothing is brought back, when deleting their storey fails before anything is gone', async () => {
+    const { room, everyone } = await sharedRoom(), { mirrorAttributeEdit, mirrorEntityRestore } = state(), restored: number[] = [];
+    // The room has the record of the storey since this move, so the delete sends an edit of it.
+    recordModellingCommit(useViewerStore, room.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], LOWER, UPPER));
+    state().undo(room.modelId);
+    let refused = 0;
+    useViewerStore.setState({
+      mirrorAttributeEdit: () => { refused += 1; return false; },
+      mirrorEntityRestore: (modelId, id, meshes) => { restored.push(id); return mirrorEntityRestore(modelId, id, meshes); },
+    });
+    const outcome = commitStoreyOp(useViewerStore, room.modelId, { kind: 'delete', storeyId: LOWER, mode: { kind: 'move', targetStoreyId: UPPER } });
+    useViewerStore.setState({ mirrorAttributeEdit, mirrorEntityRestore });
+    assert.equal(outcome.ok, false);
+    assert.equal(refused, 1, 'the room refused the edit');
+    assert.deepEqual(restored, []);
+    await everyone('000', 'as before');
+  });
+
+  it('stay where they are when an undo fails and is taken back, and move with the next one', async () => {
+    const { room, everyone } = await sharedRoom(), { mirrorEntityRestore } = state();
+    const outcome = commitStoreyOp(useViewerStore, room.modelId, { kind: 'delete', storeyId: LOWER, mode: { kind: 'move', targetStoreyId: UPPER } });
+    assert.ok(outcome.ok, outcome.ok ? '' : outcome.reason);
+    let refused = 0;
+    useViewerStore.setState({ mirrorEntityRestore: () => { refused += 1; throw new Error('the room refused'); } });
+    state().undo(room.modelId);
+    useViewerStore.setState({ mirrorEntityRestore });
+    assert.ok(refused > 0, 'the undo failed');
+    assert.ok(state().canUndo(room.modelId), 'it is there to try again');
+    await everyone('111', 'as before the undo');
+    state().undo(room.modelId);
+    await everyone('000', 'undo');
+  });
+
   it('come back to their storey, and move, when a delete from before the share is undone', async () => {
     const { room, everyone } = await sharedRoom(STEP.split('\n').filter((line) => !line.startsWith('#50=')).join('\n').replace('(#50,#51,#52)', '(#51,#52)'));
     const { mirrorEntityRemove } = state();

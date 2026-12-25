@@ -23,6 +23,7 @@ import { copyMeshShell } from '@ifc-lite/geometry/compact';
 import type { Renderer } from '@ifc-lite/renderer';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { placementFor } from '@/lib/model-placement/state';
+import { walkStartStore } from '@/components/viewer/walk/walkStart';
 import { getViewerState, peekViewerStore } from '@/store/viewerStoreHandle';
 import type { FeedOutcome } from './readback-raycast-feeder';
 import {
@@ -78,9 +79,15 @@ function storedMeasureSignature(renderer: Pick<Renderer, 'getPickGeometryRevisio
   return `${state.geometryContentVersion}|${pickRev}|${parts.join(';')}`;
 }
 
-function isMeasureActive(): boolean {
-  const state = peekViewerStore()?.getState();
-  return !state || state.activeTool === 'measure';
+function isRaycastToolActive(state = peekViewerStore()?.getState()): boolean {
+  if (!state) return true;
+  return state.activeTool === 'measure'
+    || state.activeTool === 'command'
+    || state.activeTool === 'annotate'
+    || state.activeTool === 'appearance-face'
+    || (state.activeTool === 'section' && state.sectionPickMode)
+    || state.repositionPicking
+    || (state.activeTool === 'select' && walkStartStore.isArmed());
 }
 
 export class StoredMeasureFeeder {
@@ -95,11 +102,19 @@ export class StoredMeasureFeeder {
     const store = peekViewerStore();
     if (store) {
       const weak = new WeakRef(this);
+      let wasActive = isRaycastToolActive(store.getState());
       const unsub = store.subscribe((state, previous) => {
         const self = weak.deref();
         if (!self) { unsub(); return; }
-        const leftMeasure = previous.activeTool === 'measure' && state.activeTool !== 'measure';
-        if (leftMeasure) self.measureSession++;
+        const nowActive = isRaycastToolActive(state);
+        const leftTool = wasActive && !nowActive;
+        const switchedTool = wasActive && nowActive && (
+          previous.activeTool !== state.activeTool
+          || previous.sectionPickMode !== state.sectionPickMode
+          || previous.repositionPicking !== state.repositionPicking
+        );
+        wasActive = nowActive;
+        if (leftTool || switchedTool) self.measureSession++;
         if (
           state.models !== previous.models
           || state.geometryContentVersion !== previous.geometryContentVersion
@@ -107,8 +122,20 @@ export class StoredMeasureFeeder {
           || state.appliedEntityLevelOffsets !== previous.appliedEntityLevelOffsets
           || state.mutationVersion !== previous.mutationVersion
           || state.mutationViews !== previous.mutationViews
-          || leftMeasure
+          || leftTool
+          || switchedTool
         ) {
+          self.clear();
+        }
+      });
+      const unsubWalk = walkStartStore.subscribe(() => {
+        const self = weak.deref();
+        if (!self) { unsubWalk(); return; }
+        const nowActive = isRaycastToolActive();
+        const leftWalkStart = wasActive && !nowActive;
+        wasActive = nowActive;
+        if (leftWalkStart) {
+          self.measureSession++;
           self.clear();
         }
       });
@@ -125,15 +152,15 @@ export class StoredMeasureFeeder {
 
   /** Read and install stored flat meshes for raycast/snap, coalescing concurrent calls. */
   async prepare(): Promise<FeedOutcome> {
-    if (!isMeasureActive()) {
+    if (!isRaycastToolActive()) {
       this.clear(false);
       return this.finish('cancelled');
     }
     const session = this.measureSession;
-    const active = () => isMeasureActive() && this.measureSession === session;
+    const active = () => isRaycastToolActive() && this.measureSession === session;
     for (let attempt = 0; attempt < MAX_PREPARE_ATTEMPTS; attempt++) {
       if (!active()) {
-        if (!isMeasureActive()) this.clear(false);
+        if (!isRaycastToolActive()) this.clear(false);
         return this.finish('cancelled');
       }
       const unread = storedSceneRead();
@@ -142,7 +169,7 @@ export class StoredMeasureFeeder {
           await unread;
         } catch (error) {
           if (!active()) {
-            if (!isMeasureActive()) this.clear(false);
+            if (!isRaycastToolActive()) this.clear(false);
             return this.finish('cancelled');
           }
           this.clear();
@@ -150,7 +177,7 @@ export class StoredMeasureFeeder {
           return this.finish('unavailable');
         }
         if (!active()) {
-          if (!isMeasureActive()) this.clear(false);
+          if (!isRaycastToolActive()) this.clear(false);
           return this.finish('cancelled');
         }
         continue;
@@ -204,7 +231,7 @@ export class StoredMeasureFeeder {
 
   /** Whether stored flat meshes for the current state are still installed on the renderer. */
   isInstalled(): boolean {
-    if (!isMeasureActive() || storedSceneRead()) return false;
+    if (!isRaycastToolActive() || storedSceneRead()) return false;
     const targetSig = storedMeasureSignature(this.renderer);
     if (!targetSig || !this.cached || this.cached.sig !== targetSig) return false;
     try {
@@ -250,7 +277,7 @@ export class StoredMeasureFeeder {
         }
       };
 
-      const stopped = () => !isMeasureActive() || this.measureSession !== session || this.generation !== startGen;
+      const stopped = () => !isRaycastToolActive() || this.measureSession !== session || this.generation !== startGen;
       const stored = await readStoredModels(bound, stopped);
       assertSameRoster();
       assertBoundInPlace(bound);
@@ -288,8 +315,8 @@ export class StoredMeasureFeeder {
 
       assertSameRoster();
       assertBoundInPlace(bound);
-      if (!isMeasureActive() || this.measureSession !== session) {
-        if (!isMeasureActive()) this.clear(false);
+      if (!isRaycastToolActive() || this.measureSession !== session) {
+        if (!isRaycastToolActive()) this.clear(false);
         return this.finish('cancelled');
       }
       if (this.generation !== startGen || storedMeasureSignature(this.renderer) !== targetSig) {
@@ -300,8 +327,8 @@ export class StoredMeasureFeeder {
       this.renderer.setReadbackRaycastMeshes(placedMeshes);
       return this.finish('fed');
     } catch (error) {
-      if (!isMeasureActive() || this.measureSession !== session) {
-        if (!isMeasureActive()) this.clear(false);
+      if (!isRaycastToolActive() || this.measureSession !== session) {
+        if (!isRaycastToolActive()) this.clear(false);
         return this.finish('cancelled');
       }
       const stale = this.generation !== startGen;

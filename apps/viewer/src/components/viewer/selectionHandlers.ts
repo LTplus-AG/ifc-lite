@@ -21,7 +21,7 @@ import { raycastForPolylinePoint, isNearPolylineStart,
 } from './measureHandlers.js';
 import { handlePointClick } from './measurePointMode.js';
 import { pressOutlivedReset } from './distanceClick.js';
-import { viaReadback } from './measureReadback.js';
+import { viaReadback, viaSurfaceReadback } from './measureReadback.js';
 import { rememberVertexPress, unsnapFromPrevious } from './measurePress.js';
 import { pickViewportAppearanceFace, viewportFacePickError } from './appearance/face-mask/viewport-face-picker.js';
 import { resolve as translate } from '@/i18n/registry';
@@ -65,8 +65,17 @@ export async function handleSelectionClick(ctx: MouseHandlerContext, e: MouseEve
   }
 
   if (tool === 'appearance-face') {
-    const message = viewportFacePickError(pickViewportAppearanceFace(renderer.raycastScene(x, y, ctx.getPickOptions())?.intersection ?? null));
-    if (message) toast.error(translate(message));
+    const run = () => {
+      const message = viewportFacePickError(pickViewportAppearanceFace(renderer.raycastScene(x, y, ctx.getPickOptions())?.intersection ?? null));
+      if (message) toast.error(translate(message));
+    };
+    if (viaSurfaceReadback(
+      { renderer, canvas, visibility: () => ctx.getPickOptions() },
+      x, y,
+      () => ctx.activeToolRef.current === 'appearance-face',
+      run,
+    )) return;
+    run();
     return;
   }
 

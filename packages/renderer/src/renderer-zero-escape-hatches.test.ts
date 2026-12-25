@@ -555,6 +555,7 @@ const REPLAY_ACCESS_LOG: readonly string[] = [
   'set boundingBoxes', 'get streamingFragments', 'get replayEpoch', 'get replayEpoch',
   'get streamingFragments', 'get replayEpoch', 'get replayEpoch', 'get streamingFragments',
   'get batchedMeshes', 'get streamingFragments', 'get replayEpoch', 'get replayEpoch',
+  'get replayEpoch', 'get replayEpoch',
   'get batchedMeshes', 'get modelTranslations', 'set batchedMeshes', 'get replayEpoch',
   'get modelTranslations', 'get streamingFragments', 'get modelTranslations', 'set streamingFragments',
   'get replayEpoch', 'get replayEpoch', 'get boundingBoxes', 'get boundingBoxes',

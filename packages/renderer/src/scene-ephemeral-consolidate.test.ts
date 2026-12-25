@@ -35,7 +35,7 @@ interface MockBuffer {
   size: number;
   usage: number;
   destroyed: boolean;
-  data: Uint8Array;
+  data: Uint8Array<ArrayBuffer>;
   destroy(): void;
   getMappedRange(): ArrayBuffer;
   unmap(): void;
@@ -417,18 +417,29 @@ describe('Ephemeral streaming replay consolidates fragments into bucket batches 
     h.scene.appendToBatches([triangleMesh(999, [0.9, 0.9, 0.9, 1], [0, 0, 0], { modelIndex: 2 })], h.device, h.pipeline, false);
     const preexisting = h.scene.getBatchedMeshes()[0]!;
 
+    const smallFarMesh = (expressId: number, xOffset: number): MeshData => ({
+      expressId,
+      modelIndex: 0,
+      origin: [500_000, 0, 0],
+      positions: new Float32Array([xOffset, 0, 0, xOffset + 0.01, 0, 0, xOffset, 0.01, 0]),
+      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      indices: new Uint32Array([0, 1, 2]),
+      color: PALETTE[0]!,
+      material: { metallic: 0.5, roughness: 0.4 },
+    });
+
     const slices: MeshData[][] = [
       [
         triangleMesh(1, PALETTE[0]!, [0, 0, 0], { modelIndex: 0, material: { metallic: 0.5, roughness: 0.4 }, entityIds: new Uint32Array([1, 101, 102]) }),
         triangleMesh(10, PALETTE[0]!, [0, 0, 0], { modelIndex: 1, material: { metallic: 0.5, roughness: 0.4 } }),
-        // Far georeferenced origin forces a different precision frame from model 0's [0,0,0].
-        triangleMesh(20, PALETTE[0]!, [0, 0, 0], { modelIndex: 0, origin: [500_000, 0, 0], material: { metallic: 0.5, roughness: 0.4 } }),
       ],
       [
         triangleMesh(2, PALETTE[0]!, [2, 0, 0], { modelIndex: 0, material: { metallic: 0.5, roughness: 0.4 }, entityIds: new Uint32Array([2, 102, 103]) }),
         triangleMesh(11, PALETTE[0]!, [2, 0, 0], { modelIndex: 1, material: { metallic: 0.5, roughness: 0.4 } }),
-        triangleMesh(21, PALETTE[0]!, [2, 0, 0], { modelIndex: 0, origin: [500_000, 0, 0], material: { metallic: 0.5, roughness: 0.4 } }),
       ],
+      // 1 cm triangle at 500 km fails originPreservesTriangleTopology at [0,0,0] (f32 ULP 0.03125 m), forcing a distinct frame.
+      [smallFarMesh(20, 0)],
+      [smallFarMesh(21, 0.5)],
     ];
     const result = await replayReleasedGeometry(h.adapter, asBatches(slices));
     assert.equal(result.status, 'complete');
@@ -444,12 +455,14 @@ describe('Ephemeral streaming replay consolidates fragments into bucket batches 
     assert.deepEqual(m0Local.modelIndices, [0, 0]);
     assert.deepEqual(m0Local.laneIds, [101, 102, 103]);
     assert.deepEqual(m0Local.finish, { metallic: 0.5, roughness: 0.4 });
+    assert.deepEqual(m0Local.origin, [0, 0, 0]);
     assert.ok(m0Local.quantized !== undefined);
     assert.equal((m0Local.vertexBuffer.usage & GPUBufferUsage.COPY_SRC) !== 0, true);
     assert.equal((m0Local.indexBuffer.usage & GPUBufferUsage.COPY_SRC) !== 0, true);
     assert.deepEqual(m1Local.expressIds, [10, 11]);
     assert.deepEqual(m1Local.modelIndices, [1, 1]);
     assert.deepEqual(m0Far.expressIds, [20, 21]);
+    assert.ok(m0Far.origin !== undefined && Math.abs(m0Far.origin[0] - 500_000) < 1);
     assert.notEqual(m0Local, m1Local);
     assert.notEqual(m0Local, m0Far);
   });
@@ -608,7 +621,11 @@ describe('Ephemeral streaming replay consolidates fragments into bucket batches 
       [triangleMesh(2, PALETTE[0]!, [4, 0, 0])],
     ];
     const replayPromise = replayReleasedGeometry(h.adapter, asBatches(slices));
-    await paused;
+    const settled = await Promise.race([
+      paused.then(() => 'paused' as const),
+      replayPromise.then(() => 'finished-without-scope' as const),
+    ]);
+    assert.equal(settled, 'paused', 'consolidation must open an error scope before finishing');
 
     // Move model 0 while consolidation awaits WebGPU error scopes.
     assert.equal(h.scene.setModelTranslation(0, [10, 20, 30]), true);

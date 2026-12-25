@@ -252,17 +252,38 @@ describe('compiled point projection: what is loaded between two runs', () => {
     });
   }
 
-  it('uses the replacement of a datum grid that a second parameter of a plain definition names', async () => {
-    const definition = '+proj=utm +zone=32 +ellps=bessel +nadgrids=@null +nadgrids=late-second-grid +units=m +no_defs';
-    await loadGrid('late-second-grid', 30);
-    const crs = await createCrsEngine({ loaders: { epsgDefinition: async () => definition } }).resolveCrs({ epsg: 999994 });
-    assert.ok(crs);
-    const first = crs.toWgs84(point);
-    Reflect.apply(Reflect.get(proj4, 'nadgrid'), proj4, ['late-second-grid', constantShiftGrid(60, 0)]);
-    const second = crs.toWgs84(point);
-    assert.deepEqual(second, proj4(definition, 'WGS84', point));
-    assert.ok(first && second && Math.abs(second[1] - first[1] - 30 / 3600) < 1e-6);
-  });
+  // However a plain definition names the grid, proj4 decides whether it is used.
+  const utm32 = '+proj=utm +zone=32 +ellps=bessel +units=m +no_defs';
+  const boundWkt = 'BOUNDCRS[SOURCECRS[PROJCRS["Site grid",BASEGEOGCRS["Bessel",DATUM["Bessel",'
+    + 'ELLIPSOID["Bessel 1841",6377397.155,299.1528128]]],CONVERSION["tm",METHOD["Transverse Mercator"],'
+    + 'PARAMETER["Latitude of natural origin",0,ANGLEUNIT["degree",0.0174532925199433]],'
+    + 'PARAMETER["Longitude of natural origin",9,ANGLEUNIT["degree",0.0174532925199433]],'
+    + 'PARAMETER["Scale factor at natural origin",0.9996,SCALEUNIT["unity",1]],'
+    + 'PARAMETER["False easting",500000,LENGTHUNIT["metre",1]],'
+    + 'PARAMETER["False northing",0,LENGTHUNIT["metre",1]]],'
+    + 'CS[Cartesian,2],AXIS["E",east],AXIS["N",north],LENGTHUNIT["metre",1]]],'
+    + 'TARGETCRS[GEOGCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],'
+    + 'CS[ellipsoidal,2],AXIS["lat",north],AXIS["lon",east],ANGLEUNIT["degree",0.0174532925199433]]],'
+    + 'ABRIDGEDTRANSFORMATION["shift",METHOD["NTv2"],'
+    + 'PARAMETERFILE["Latitude and longitude difference file","late-wkt-grid"]]]';
+  for (const [kind, grid, definition] of [
+    ['a second parameter', 'late-second-grid', `${utm32} +nadgrids=@null +nadgrids=late-second-grid`],
+    ['a list with a space in it', 'late-space-grid', `${utm32} +nadgrids=@null ,late-space-grid`],
+    ['the parameter file of a WKT', 'late-wkt-grid', boundWkt],
+  ] as const) {
+    it(`uses the replacement of a datum grid named by ${kind}`, async () => {
+      const replace = (latSeconds: number) =>
+        Reflect.apply(Reflect.get(proj4, 'nadgrid'), proj4, [grid, constantShiftGrid(latSeconds, 0)]);
+      replace(30);
+      const crs = await createCrsEngine({ loaders: { epsgDefinition: async () => definition } }).resolveCrs({ epsg: 999994 });
+      assert.ok(crs);
+      const first = crs.toWgs84(point);
+      replace(60);
+      const second = crs.toWgs84(point);
+      assert.deepEqual(second, proj4(projectedDefinitionInMetres(crs.definition), 'WGS84', point));
+      assert.ok(first && second && Math.abs(second[1] - first[1] - 30 / 3600) < 1e-6);
+    });
+  }
 
   it('uses a registered definition that is changed in place', async () => {
     await withRegistered('+proj=utm +zone=32 +datum=WGS84 +units=m +no_defs', async (crs, expected, key) => {

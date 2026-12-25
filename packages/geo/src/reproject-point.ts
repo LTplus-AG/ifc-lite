@@ -33,18 +33,19 @@ export interface PointReprojector {
 }
 
 /**
- * True when a definition names a datum grid that this package did not load.
- * proj4 looks grids up while it compiles and does not tell when one is loaded
- * or replaced later.
+ * True when a compiled projection uses a datum grid that this package did not
+ * load. proj4 looks grids up while it compiles and does not tell when one is
+ * loaded or replaced later. The projection lists its grids however the
+ * definition names them (proj string, WKT, registered object).
  */
-function namesForeignGrid(name: string, registered: unknown): boolean {
-  const own = (grids: string) => grids.split(',').every((grid) => grid === '@null' || isPrecisionGrid(grid.replace(/^@/, '')));
-  if (typeof registered === 'object' && registered !== null) {
-    const grids: unknown = Reflect.get(registered, 'nadgrids');
-    return Boolean(grids) && !(typeof grids === 'string' && own(grids));
-  }
-  // Repeated or unusual parameters count as foreign, whichever of them proj4 uses.
-  return /nadgrids/i.test(name.replace(/\+nadgrids=([^\s+]+)(?=\s|$)/g, (parameter, grids: string) => (own(grids) ? '' : parameter)));
+function usesForeignGrid(projection: object): boolean {
+  const datum: unknown = Reflect.get(projection, 'datum');
+  if (typeof datum !== 'object' || datum === null) return false;
+  const grids: unknown = Reflect.get(datum, 'grids');
+  if (grids === undefined || grids === null) return false;
+  return !Array.isArray(grids) || !grids.every((grid: { name?: unknown; isNull?: unknown } | null) => (
+    grid === null || grid.isNull === true || (typeof grid.name === 'string' && isPrecisionGrid(grid.name))
+  ));
 }
 
 /**
@@ -66,8 +67,10 @@ export function createPointReprojector(definition: string, keep = true): PointRe
     if (kept && definitions.every((entry, i) => entry === kept?.definitions[i])) return kept.converter;
     const scheduled = kept !== null;
     kept = null;
-    const compiled = proj4(metreDefinition, 'WGS84');
-    if (names.some((name, i) => namesForeignGrid(name, definitions[i]))) return compiled;
+    const source = new proj4.Proj(metreDefinition);
+    const target = new proj4.Proj('WGS84');
+    const compiled = proj4(source, target);
+    if (usesForeignGrid(source) || usesForeignGrid(target)) return compiled;
     if (!scheduled) queueMicrotask(() => { kept = null; });
     kept = { converter: compiled, definitions };
     return compiled;

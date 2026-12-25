@@ -109,58 +109,49 @@ export class ExtensionHostService {
   readonly sdk: BimContext;
 
   private initialized = false;
+  private initializing: Promise<LoadedExtensionStatus[]> | null = null;
+  private disposing: Promise<void> | null = null;
+  private generation = 0;
   private listeners = new Set<() => void>();
+  private readonly onMine = (event: MineEvent): void => { void this.suggestionFeed.handle(event); };
 
   constructor(opts: ExtensionHostServiceOptions) {
     this.sdk = opts.sdk;
     this.runtime = createHostRuntime(opts.sdk);
-    this.loader = new ExtensionLoader({
-      storage: this.storage,
-      registry: this.slotRegistry,
-      dispatcher: this.dispatcher,
-    });
-
+    this.loader = new ExtensionLoader({ storage: this.storage, registry: this.slotRegistry, dispatcher: this.dispatcher });
     this.miner = new IdleMineScheduler();
     persistHostLogs(this.logDeps());
-    // When the miner fires, filter against currently-installed tools
-    // and notify listeners. The filter call is async (it reads
-    // storage); store the most recent event so late subscribers can
-    // still see the latest suggestions.
-    this.miner.subscribe((event) => {
-      void this.suggestionFeed.handle(event);
-    });
-
-    this.dispatcher.onActivate((id) => activateStoredExtension({
-      storage: this.storage,
-      loader: this.loader,
-      runtime: this.runtime,
-      audit: this.audit,
-    }, id));
+    this.miner.subscribe(this.onMine);
+    this.dispatcher.onActivate((id) => activateStoredExtension({ storage: this.storage, loader: this.loader, runtime: this.runtime, audit: this.audit }, id));
   }
 
   async init(): Promise<LoadedExtensionStatus[]> {
+    // Wait for any in-flight teardown before checking `initialized` (#15240).
+    while (this.disposing) await this.disposing.catch(() => { /* swallow-ok: dispose() surfaced its error to its caller */ });
     if (this.initialized) return [];
+    if (this.initializing) return this.initializing;
+    const gen = this.generation;
     // StrictMode re-invokes init() on this SAME instance after dispose() (#4505 finding C).
     this.regex.reset();
-    // Only set initialized after startup succeeds — otherwise a failed
-    // loadAll() / fire() leaves the service stuck and later init()
-    // calls return [] without actually loading anything.
-    try {
-      await hydrateHostLogs(this.logDeps());
-
-      const statuses = await this.loader.loadAll();
-      // Seed a baseline flavor on first run so the Flavors dialog
-      // never opens to an empty state. Existing users keep whatever
-      // they had — we only create the Default if the library is empty.
-      await seedBaselineFlavor(this.flavors);
-      await this.dispatcher.fire('onStartup');
-      this.initialized = true;
-      this.emit();
-      return statuses;
-    } catch (err) {
-      this.initialized = false;
-      throw err;
-    }
+    this.miner.subscribe(this.onMine);
+    const run = (async (): Promise<LoadedExtensionStatus[]> => {
+      try {
+        await hydrateHostLogs(this.logDeps());
+        if (this.generation !== gen) return [];
+        const statuses = await this.loader.loadAll();
+        if (this.generation !== gen) return [];
+        await seedBaselineFlavor(this.flavors);
+        if (this.generation !== gen) return [];
+        await this.dispatcher.fire('onStartup');
+        if (this.generation !== gen) return [];
+        this.initialized = true;
+        this.emit();
+        return statuses;
+      } catch (err) { this.initialized = false; throw err; }
+      finally { if (this.initializing === run) this.initializing = null; }
+    })();
+    this.initializing = run;
+    return run;
   }
 
   /** Inspect a `.iflx` byte string without installing it. */
@@ -367,20 +358,30 @@ export class ExtensionHostService {
   }
 
   /** Tear down everything. Called on flavor switch / sign-out. */
-  async dispose(): Promise<void> {
+  dispose(): Promise<void> {
+    if (this.disposing) return this.disposing;
+    this.generation += 1;
+    // Clear listeners synchronously so a remount subscribing while teardown flushes keeps them (#15240).
+    this.listeners.clear();
     this.miner.dispose();
     this.regex.dispose();
     this.suggestionFeed.clear();
-    // Flush debounced log writes before teardown so events from the
-    // last ~250 ms aren't lost and the debounce timers don't leak.
-    await this.logStorage.flush();
-    await this.runtime.disposeAll();
-    for (const id of this.dispatcher.listExtensions()) {
-      this.dispatcher.unregister(id);
-    }
-    this.slotRegistry.clear();
-    this.listeners.clear();
-    this.initialized = false;
+    const activeInit = this.initializing;
+    const pending = (async () => {
+      try {
+        if (activeInit) await activeInit.catch(() => { /* swallow-ok: init() surfaced its error to its caller */ });
+        // Flush debounced log writes (~250 ms window) before teardown so entries aren't lost.
+        await this.logStorage.flush();
+        await this.runtime.disposeAll();
+      } finally {
+        for (const id of this.dispatcher.listExtensions()) this.dispatcher.unregister(id);
+        this.slotRegistry.clear();
+        this.initialized = false;
+        if (this.disposing === pending) this.disposing = null;
+      }
+    })();
+    this.disposing = pending;
+    return pending;
   }
 
   private emit(): void {

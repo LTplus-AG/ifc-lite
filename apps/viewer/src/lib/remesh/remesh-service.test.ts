@@ -27,6 +27,7 @@ import { convergeFederationRtcFrame } from '@/hooks/ingest/federationRtcRebase';
 import { createModelFinalizer, type ModelFinalizerContext } from '@/hooks/ingest/modelFinalize';
 import { instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { whenSceneSettled } from '@/lib/scene-settled';
+import { prepareNativeAlignmentGeometry } from '@/lib/element-transform/prepare-alignment';
 import { disposeRemeshClient, requestRemesh, setRemeshClientFactory, watchModelUnloads, type RemeshClientLike } from './remesh-service';
 
 const MODEL_ID = 'ifc';
@@ -623,5 +624,36 @@ describe('requestRemesh (#6232)', () => {
     calls[0].resolve(answer([mesh(50, 15)]));
     await flush();
     assert.equal(wallMeshes(50)[0].positions[0], 15);
+  });
+
+  it('prepareNativeAlignmentGeometry refuses a partly superseded remesh instead of reading an old box (#14913)', async () => {
+    const wallA = await addWall();
+    const wallB = await addWall();
+    // Resize wall B and leave its replacement mesh in flight.
+    useViewerStore.getState().resizeWall(MODEL_ID, wallB, [2, 0, 0], [7, 0, 0]);
+    await flush();
+    const resizeCall = clients[0].calls.shift()!;
+
+    // Align prepares [wallA, wallB], then a gpu-fallback request supersedes wallB without a new edit.
+    const prepared = prepareNativeAlignmentGeometry(useViewerStore.getState, MODEL_ID, STOREY, [wallA, wallB]);
+    await flush();
+    const alignCall = clients[0].calls.shift()!;
+    assert.deepEqual([...alignCall.request.targets].sort((a, b) => a - b), [wallA, wallB].sort((a, b) => a - b));
+
+    const fallback = requestRemesh(useViewerStore.getState, MODEL_ID, [wallB], 'gpu-fallback');
+    await flush();
+    const fallbackCall = clients[0].calls.shift()!;
+
+    // Let Align's first pass return so it retries only wallA; fallback stays in flight so wallB still holds its old mesh.
+    resizeCall.resolve(answer([mesh(wallB, 2)]));
+    alignCall.resolve(answer([mesh(wallA, 0), mesh(wallB, 0)]));
+    await flush();
+    const retryA = clients[0].calls.shift()!;
+    assert.deepEqual([...retryA.request.targets], [wallA]);
+    retryA.resolve(answer([mesh(wallA, 1)]));
+
+    await assert.rejects(prepared, /Align native geometry preparation stale; retry/);
+    fallbackCall.resolve(answer([mesh(wallB, 2)]));
+    await fallback;
   });
 });

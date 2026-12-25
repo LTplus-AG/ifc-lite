@@ -16,6 +16,7 @@ import { usePlacementMutationDrain } from '@/components/viewer/usePlacementMutat
 import { Scene } from '../../../../../packages/renderer/src/scene.js';
 import { modelRotationBaker } from './rotation-bake.js';
 import { emptyPlacementState } from './state.js';
+import { clearPendingPlacementQueues } from '@/lib/collab/placement-sweep';
 import { holdElementMoves, moveElementMesh, movesInFile, releaseElementMoves } from './move-element.js';
 import { settleQueuedMoves, turnQueuedMoves } from './settle-moves.js';
 
@@ -182,6 +183,17 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
     turn(0.3); // added onto the same undrained entry (total 0.8)
     second(new Set([1]));
     assert.ok(Math.abs((state().pendingMeshRotations?.get(1)?.angle ?? 0) - 0.3) < 1e-9, 'only the delta added after snapshot stays');
+  });
+
+  it('a room sweep for another entity keeps a waiting turn recognisable to movesInFile (#14913)', () => {
+    state().setPendingMeshRotations(new Map([
+      [1, { angle: 0.5, pivot: [0, 0, 0] }],
+      [2, { angle: 0.5, pivot: [0, 0, 0] }],
+    ]));
+    const meshed = movesInFile(state, 'ifc');
+    clearPendingPlacementQueues(state(), [2]);
+    meshed(new Set([1]));
+    assert.equal(state().pendingMeshRotations, null, 'entity 1 turn was dropped with its new mesh, not re-stamped by sweeping entity 2');
   });
 
   it('stays when it was made after the file was read for the new mesh', () => {

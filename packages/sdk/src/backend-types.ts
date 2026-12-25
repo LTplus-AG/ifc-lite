@@ -66,6 +66,10 @@ export interface ModelBackendMethods {
 }
 export interface QueryBackendMethods {
   entities(descriptor: QueryDescriptor): EntityData[];
+  /** Optional fast count matching `entities(descriptor).length` without materialising rows. */
+  count?(descriptor: QueryDescriptor): number;
+  /** Optional fast containing-storey resolution matching `QueryNamespace.storey(ref)`. */
+  storey?(ref: EntityRef): EntityData | null;
   /** Host-specific: entities matching the active advanced filter, or `null` when none is active (not the same as zero matches). */
   entitiesMatchingActiveFilter(): EntityData[] | null;
   entityData(ref: EntityRef): EntityData | null;

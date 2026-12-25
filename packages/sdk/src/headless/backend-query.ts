@@ -33,12 +33,19 @@ import {
 } from '@ifc-lite/parser';
 import { attributeNamesForSchema } from './schema-tables.js';
 import { EntityNode, matchesPropertyFilter } from '@ifc-lite/query';
-import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 
 import type { CreatedEntity, PendingOverlay } from './overlay.js';
 import { authoredValue } from './authored-attribute-value.js';
 import { foldRelationshipRows } from './backend-query-relationships.js';
 import { createTypePropertiesReader, quantityData } from './backend-query-type-properties.js';
+import {
+  countQueryEntities,
+  iterateQueryCandidates,
+  resolveStoreyFast,
+  validatePagination,
+  type CachedStoreyFields,
+} from './backend-query-fast.js';
 // `expandTypes` used to be defined here; it now comes from `@ifc-lite/parser`,
 // shared with the other query backends (see `query-backend-maps.ts`). Re-exported
 // so this module's consumers are unaffected by where it lives.
@@ -225,17 +232,32 @@ export function createQueryAdapter(
   }
 
   const readTypeProperties = createTypePropertiesReader(store, liveView, normalizeTypePropertyValue);
+  const storeyCache = new Map<number, CachedStoreyFields>();
 
   const adapter: QueryBackendMethods = {
+    count(descriptor: QueryDescriptor): number {
+      return countQueryEntities(store, mutationView(), descriptor, PaginationError, () => adapter.entities(descriptor).length);
+    },
+    storey(ref: EntityRef): EntityData | null {
+      return resolveStoreyFast(store, ref, overlay(), entityData, adapter.related, storeyCache);
+    },
     entities(descriptor: QueryDescriptor): EntityData[] {
       const pending = overlay();
       const requested = descriptor.types && descriptor.types.length > 0
         ? expandTypes(descriptor.types, store.schemaVersion)
         : null;
+      const hasFilters = Boolean(descriptor.filters && descriptor.filters.length > 0);
+      const window = hasFilters ? null : validatePagination(descriptor, PaginationError);
+      if (window && window.maxLimit === 0) return [];
 
       const results: EntityData[] = [];
-      for (const { expressId, type, overlayCreated } of iterateEffectiveEntityIds(store, mutationView(), requested ?? undefined)) {
-        if (!requested && !isProductType(type)) continue;
+      let seen = 0;
+      for (const { expressId, overlayCreated } of iterateQueryCandidates(store, mutationView(), requested)) {
+        if (window) {
+          if (seen < window.skipOffset) { seen++; continue; }
+          if (results.length >= window.maxLimit) break;
+          seen++;
+        }
         const ref = { modelId, expressId };
         if (overlayCreated) {
           const created = pending?.createdEntity(expressId);
@@ -254,7 +276,7 @@ export function createQueryAdapter(
         }, pending, expressId));
       }
       let filtered = results;
-      if (descriptor.filters && descriptor.filters.length > 0) {
+      if (hasFilters) {
         const propsCache = new Map<number, PropertySetData[]>();
         const cachedProps = (ref: EntityRef): PropertySetData[] => {
           let cached = propsCache.get(ref.expressId);
@@ -282,25 +304,16 @@ export function createQueryAdapter(
           }
           return cached;
         };
-        for (const filter of descriptor.filters) {
+        for (const filter of descriptor.filters!) {
           filtered = filtered.filter((entity) =>
             matchesPropertyFilter(cachedProps(entity.ref), filter, cachedQuantities(entity.ref))
           );
         }
-      }
-      // An explicit zero limit is empty. Reject invalid bounds rather than
-      // quietly serving more rows than the caller requested (#2298).
-      if (descriptor.offset != null) {
-        if (!Number.isFinite(descriptor.offset) || descriptor.offset < 0) {
-          throw new PaginationError(`Invalid offset: ${descriptor.offset} (must be a non-negative finite number)`);
-        }
-        if (descriptor.offset > 0) filtered = filtered.slice(descriptor.offset);
-      }
-      if (descriptor.limit != null) {
-        if (!Number.isFinite(descriptor.limit) || descriptor.limit < 0) {
-          throw new PaginationError(`Invalid limit: ${descriptor.limit} (must be a non-negative finite number)`);
-        }
-        filtered = filtered.slice(0, descriptor.limit);
+        // An explicit zero limit is empty. Reject invalid bounds rather than
+        // quietly serving more rows than the caller requested (#2298).
+        const filteredWindow = validatePagination(descriptor, PaginationError);
+        if (filteredWindow.skipOffset > 0) filtered = filtered.slice(filteredWindow.skipOffset);
+        if (filteredWindow.maxLimit !== Infinity) filtered = filtered.slice(0, filteredWindow.maxLimit);
       }
       return filtered;
     },

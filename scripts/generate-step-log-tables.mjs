@@ -166,12 +166,11 @@ for (const upper of [...universe.keys()].sort()) {
     const n = getAttributeNamesForSchema(type, v);
     return n.length > 0 ? n : null;
   });
-  const enums = mask(getEnumTypedSlots(type), type);
-  const strings = mask(getStringTypedSlots(type), type);
-  const reals = ['IFC2X3', 'IFC4', 'IFC4X3'].map((v) => mask(getRealTypedSlots(type, v), type));
-  if (names.every((n) => n === null) && registryNames.every((n) => n === null) && enums === 0n && strings === 0n && reals.every((r) => r === 0n)) continue;
+  const perSchema = (slots) => ['IFC2X3', 'IFC4', 'IFC4X3'].map((v) => mask(slots(type, v), type));
+  const [enums, strings, reals] = [getEnumTypedSlots, getStringTypedSlots, getRealTypedSlots].map(perSchema);
+  if (names.every((n) => n === null) && registryNames.every((n) => n === null) && [...enums, ...strings, ...reals].every((m) => m === 0n)) continue;
   rows.push(
-    `    (${JSON.stringify(upper)}, [${[...names, ...registryNames].map(listIndex).join(', ')}], &SlotMasks { enums: ${enums}, strings: ${strings}, reals: [${reals.join(', ')}] }),`,
+    `    (${JSON.stringify(upper)}, [${[...names, ...registryNames].map(listIndex).join(', ')}], &SlotMasks { enums: [${enums.join(', ')}], strings: [${strings.join(', ')}], reals: [${reals.join(', ')}] }),`,
   );
 }
 
@@ -266,11 +265,11 @@ ${listRows.join('\n')}
 /// Index into [\`NAME_LISTS\`], or none.
 pub const NONE: u16 = u16::MAX;
 
-/// Shared masks for serializing named edits. Identical masks have one static representation.
+/// Shared masks for serializing named edits, each for IFC2X3, IFC4 and IFC4X3.
+/// Identical masks have one static representation.
 pub struct SlotMasks {
-    pub enums: u64,
-    pub strings: u64,
-    /// REAL slots in IFC2X3, IFC4 and IFC4X3.
+    pub enums: [u64; 3],
+    pub strings: [u64; 3],
     pub reals: [u64; 3],
 }
 

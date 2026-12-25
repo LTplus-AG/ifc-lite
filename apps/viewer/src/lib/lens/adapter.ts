@@ -100,7 +100,6 @@ export function createLensDataProvider(
 
   const groupOverlays = new Map<string, EffectiveGroups | null>();
   const namedSets = new Map<ModelEntry, NamedSetReader | undefined>();
-  const typeProperties = new Map<ModelEntry, Map<number, PropertySetInfo[]>>();
   const namedSetsOf = (entry: ModelEntry) => {
     // Even an unedited view uses the live readers, with their own definition
     // sources and read limits.
@@ -187,14 +186,7 @@ export function createLensDataProvider(
           ?? ownPropertySetsFor(store, id, mutationView) as PropertySetInfo[]);
         if (own !== undefined) return own;
         // Type-inherited (Pset_*Common is typically on IfcSpaceType/IfcWallType).
-        if (!named?.propertySets) return findValue(resolveTypePropertySets(store, id, mutationView));
-        const typeId = store.relationships?.getRelated(id, RelationshipType.DefinesByType, 'inverse')[0];
-        if (typeId === undefined) return undefined;
-        let byType = typeProperties.get(resolved.entry);
-        if (!byType) typeProperties.set(resolved.entry, (byType = new Map()));
-        let sets = byType.get(typeId);
-        if (!sets) byType.set(typeId, (sets = resolveTypePropertySets(store, id, undefined)));
-        return findValue(sets);
+        return findValue(resolveTypePropertySets(store, id, mutationView));
       }
 
       return store.properties?.getPropertyValue?.(id, propertySetName, propertyName);

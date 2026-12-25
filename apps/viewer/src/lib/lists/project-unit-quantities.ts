@@ -86,11 +86,13 @@ export function createProjectUnitListDataProvider(
 /** Attach a source-only reader for one list run. The provider can outlive it. */
 export function withNamedListSetReads(provider: ListDataProvider, store: IfcDataStore): ListDataProvider {
   const named = createNamedSourceSetReader(store);
-  if (!named?.propertySets && !named?.quantitySets) return provider;
-  const readQuantities = named.quantitySets;
+  if (!named) return provider;
   return {
     ...provider,
-    getPropertySetsByName: named.propertySets,
-    getQuantitySetsByName: readQuantities && ((id, name) => quantitySetsInProjectUnits(store, readQuantities(id, name))),
+    getPropertySetsByName: (id, name) => named.propertySets?.(id, name),
+    getQuantitySetsByName: (id, name) => {
+      const sets = named.quantitySets?.(id, name);
+      return sets && quantitySetsInProjectUnits(store, sets);
+    },
   };
 }

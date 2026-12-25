@@ -62,7 +62,7 @@ export function createElementFamilyReader(
   definingTypeId: (expressId: number) => number,
   sourceProvider: ListDataProvider,
   mutationView?: MutablePropertyView,
-  namedQuantities?: (expressId: number, setName: string) => QuantitySet[],
+  namedQuantities?: (expressId: number, setName: string) => QuantitySet[] | undefined,
 ): ElementFamilyReader {
   const occurrenceQsets = new Map<number, QuantitySet[]>();
   const typeQsets = new Map<number, QuantitySet[]>();

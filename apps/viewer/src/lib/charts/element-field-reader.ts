@@ -66,7 +66,8 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
   const sourceProvider = mutationView ? createListDataProvider(store) : provider;
   const schema = createElementAttributeSchema(store);
   const named = mutationView ? undefined : createNamedSourceSetReader(store);
-  const families = createElementFamilyReader(provider, (id) => definingTypeId(id), sourceProvider, mutationView, named?.quantitySets);
+  const families = createElementFamilyReader(provider, (id) => definingTypeId(id), sourceProvider, mutationView,
+    named && ((id, name) => named.quantitySets?.(id, name)));
   const attributes = new Map<number, Map<string, unknown>>();
   const occurrenceSets = new Map<number, PropertySet[]>();
   const typeSets = new Map<number, PropertySet[]>();

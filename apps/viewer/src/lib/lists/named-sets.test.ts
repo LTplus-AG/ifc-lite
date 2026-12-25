@@ -3,10 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { IfcTypeEnum } from '@ifc-lite/data';
 import type { ColumnDefinition, ListDefinition } from '@ifc-lite/lists';
-import { EntityExtractor, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import {
+  attachDataStoreAccessors, EntityExtractor, extractPropertiesOnDemand, extractQuantitiesOnDemand,
+  extractTypePropertiesOnDemand, extractTypeQuantitiesOnDemand, IfcParser, type IfcDataStore,
+} from '@ifc-lite/parser';
 import { Rule } from '@ifc-lite/rules';
 import { createElementFieldReader } from '@/lib/charts/element-field-reader';
 import { createLensDataProvider } from '@/lib/lens/adapter';
@@ -84,9 +87,11 @@ const records = [
 ];
 const withoutComplex = records.filter(row => !row.startsWith('#23=')).map(row => row.replace('#23,', ''));
 
-function parse(rows: string[] = records, deferPropertyAtomIndex = false): Promise<IfcDataStore> {
+async function parse(rows: string[] = records, deferPropertyAtomIndex = false): Promise<IfcDataStore> {
   const text = ['ISO-10303-21;', 'HEADER;', "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;', ...base, ...rows, 'ENDSEC;', 'END-ISO-10303-21;'].join('\n');
-  return new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true, deferPropertyAtomIndex });
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true, deferPropertyAtomIndex });
+  // Workers and caches attach these accessors when reconstructing the parsed fields.
+  return attachDataStoreAccessors({ ...store });
 }
 
 function lens(store: IfcDataStore, view?: MutablePropertyView) {
@@ -95,35 +100,57 @@ function lens(store: IfcDataStore, view?: MutablePropertyView) {
   return { ...provider, getQuantityValue: provider.getQuantityValue };
 }
 
-function lists(store: IfcDataStore, view?: MutablePropertyView) {
+function lists(store: IfcDataStore, view?: MutablePropertyView, full = false) {
   const state = {
     ...useViewerStore.getState(),
     ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
     mutationViews: view ? new Map([['m', view]]) : new Map(),
   };
-  const { pairs } = prepareListProviders(state, {});
+  const prepared = prepareListProviders(state, {}).pairs;
+  const pairs = full ? prepared.map(({ modelId, store, provider, mutationView }) => ({ modelId, store, provider, mutationView })) : prepared;
   return (columns: ColumnDefinition[], groups: ListDefinition['groups'] = []) => runListFederated({
     id: 'x', name: 'Wall quantities', createdAt: 0, updatedAt: 0, columns, entityTypes: [IfcTypeEnum.IfcWall], groups,
   }, pairs, state);
 }
 
-function chartValue(store: IfcDataStore, column: ColumnDefinition, id = wall, view?: MutablePropertyView) {
+function chartValue(store: IfcDataStore, column: ColumnDefinition, id = wall, view?: MutablePropertyView, full = false) {
   const reader = createElementFieldReader(store, view);
+  if (full) reader.discover([id]);
   return column.source === 'quantity'
     ? reader.readResolved(id, { kind: 'quantity', qsetName: column.psetName ?? '', quantityName: column.propertyName, valueKind: 'number' })
     : reader.readResolved(id, { kind: 'property', psetName: column.psetName ?? '', propertyName: column.propertyName, valueKind: 'category' });
 }
 
+function fullLensValue(store: IfcDataStore, id: number, column: ColumnDefinition) {
+  const names = (set: { name: string }) => set.name === column.psetName;
+  const members = (member: { name: string }) => member.name === column.propertyName;
+  if (column.source === 'quantity') {
+    const find = (sets: ReturnType<typeof extractQuantitiesOnDemand>) =>
+      sets.filter(names).flatMap(set => set.quantities).find(members)?.value;
+    const own = find(extractQuantitiesOnDemand(store, id));
+    return own !== undefined ? own : find(extractTypeQuantitiesOnDemand(store, id)?.quantities ?? []);
+  }
+  const find = (sets: ReturnType<typeof extractPropertiesOnDemand>) =>
+    sets.filter(names).flatMap(set => set.properties).find(members)?.value;
+  const own = find(extractPropertiesOnDemand(store, id));
+  return own !== undefined ? own : find(extractTypePropertiesOnDemand(store, id)?.properties ?? []);
+}
+
 const payload = (result: Awaited<ReturnType<ReturnType<typeof lists>>>) => ({ ...result, executionTime: 0 });
 
-test('#15259 named values skip unrelated records through the lens, list and chart', async (t) => {
-  const store = await parse(withoutComplex);
+function decodedEntityIds(t: TestContext): number[] {
   const decoded: number[] = [];
   const extract = EntityExtractor.prototype.extractEntity;
   t.mock.method(EntityExtractor.prototype, 'extractEntity', function (this: EntityExtractor, ref: Parameters<typeof extract>[0]) {
     decoded.push(ref.expressId);
     return extract.call(this, ref);
   });
+  return decoded;
+}
+
+test('#15259 named values skip unrelated records in worker stores', async (t) => {
+  const store = await parse(withoutComplex);
+  const decoded = decodedEntityIds(t);
   const provider = lens(store);
   assert.equal(provider.getPropertyValue(wall, propertySet, 'Value'), 'First');
   assert.equal(provider.getQuantityValue(wall, quantitySet, 'Length'), 7);
@@ -158,22 +185,66 @@ test('#15259 selected sets agree with full occurrence and type reads', async () 
   ];
   for (const rows of [withoutComplex, records]) {
     const store = await parse(rows);
-    // A replaced accessor keeps consumers on the full path over the same input.
-    const full = { ...store, getProperties: (id: number) => store.getProperties(id) };
     for (const id of [wall, secondWall, 1234]) {
       for (const column of columns) {
         const read = column.source === 'quantity' ? 'getQuantityValue' : 'getPropertyValue';
-        assert.deepEqual(lens(store)[read](id, column.psetName ?? '', column.propertyName),
-          lens(full)[read](id, column.psetName ?? '', column.propertyName));
-        assert.deepEqual(chartValue(store, column, id), chartValue(full, column, id));
+        assert.deepEqual(lens(store)[read](id, column.psetName ?? '', column.propertyName), fullLensValue(store, id, column));
+        assert.deepEqual(chartValue(store, column, id), chartValue(store, column, id, undefined, true));
       }
     }
     for (const [id, name, depth] of [[90, 'Door Lining', 100], [94, 'Window Lining', 60]] as const) {
       assert.equal(lens(store).getPropertyValue(id, name, 'LiningDepth'), depth);
-      assert.deepEqual(chartValue(store, property(name, 'LiningDepth'), id), chartValue(full, property(name, 'LiningDepth'), id));
+      assert.deepEqual(chartValue(store, property(name, 'LiningDepth'), id), chartValue(store, property(name, 'LiningDepth'), id, undefined, true));
     }
-    assert.deepEqual(payload(await lists(store)(columns)), payload(await lists(full)(columns)));
+    assert.deepEqual(payload(await lists(store)(columns)), payload(await lists(store, undefined, true)(columns)));
   }
+});
+
+test('#15259 lens reads only the named sets and materialize just the requested cache map', async (t) => {
+  const store = await parse(withoutComplex);
+  const lazy = { ...store };
+  const built: string[] = [];
+  for (const name of ['onDemandPropertyMap', 'onDemandQuantityMap'] as const) {
+    Object.defineProperty(lazy, name, { configurable: true, enumerable: true, get() {
+      built.push(name);
+      const value = store[name];
+      Object.defineProperty(lazy, name, { value, configurable: true, enumerable: true });
+      return value;
+    } });
+  }
+  const provider = lens(attachDataStoreAccessors(lazy, { directLazyLookup: true }));
+  const decoded = decodedEntityIds(t);
+  assert.equal(provider.getEntityType(wall), 'IfcWall');
+  assert.deepEqual(built, []);
+  assert.equal(provider.getPropertyValue(wall, propertySet, 'Value'), 'First');
+  assert.deepEqual(built, ['onDemandPropertyMap']);
+  assert.equal(provider.getQuantityValue(wall, quantitySet, 'Length'), 7);
+  assert.deepEqual(built, ['onDemandPropertyMap', 'onDemandQuantityMap']);
+  assert.deepEqual(decoded.filter(id => id === 25 || id === 52), []);
+});
+
+test('#15259 empty occurrence maps still use the defining type', async () => {
+  const store = await parse(withoutComplex);
+  const empty = attachDataStoreAccessors({ ...store, onDemandPropertyMap: new Map(), onDemandQuantityMap: new Map() });
+  assert.equal(lens(empty).getPropertyValue(wall, propertySet, 'Value'), 'Second');
+  assert.equal(lens(empty).getQuantityValue(wall, quantitySet, 'Length'), 11);
+  assert.equal(chartValue(empty, property()).value, 'Second');
+  assert.equal(chartValue(empty, quantity()).value, 11);
+  assert.deepEqual((await lists(empty)([property(), quantity()])).rows[0].values, ['Second', 11]);
+});
+
+test('#15259 the viewer source path still reads STEP when a host supplies accessors', async () => {
+  const store = await parse(withoutComplex);
+  const host = {
+    ...store,
+    getProperties() { throw new Error('host property accessor'); },
+    getQuantities() { throw new Error('host quantity accessor'); },
+  };
+  assert.equal(lens(host).getPropertyValue(wall, propertySet, 'Value'), 'First');
+  assert.equal(lens(host).getQuantityValue(wall, quantitySet, 'Length'), 7);
+  assert.equal(chartValue(host, property()).value, 'First');
+  assert.equal(chartValue(host, quantity()).value, 7);
+  assert.deepEqual(payload(await lists(host)([property(), quantity()])), payload(await lists(store, undefined, true)([property(), quantity()])));
 });
 
 test('#15259 an unrequested complex property still reports budget truncation', async (t) => {

@@ -2,7 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** Rows under an expanded requirement or set check: complete, reachable, and not all mounted at once. */
+/**
+ * Rows under an expanded requirement or set check: complete, reachable, and not all mounted at once.
+ * Regression tests for #15259 (PR #15286): long lists mount only the visible rows, and the keyboard
+ * focus must survive that.
+ */
 
 import '@/test/setup-dom.js';
 import { installLayout } from '@/test/dom-layout.js';
@@ -44,7 +48,6 @@ function openFailures(count: number, onEntityClick: (modelId: string, expressId:
   return { ui, toggle, rows: () => [...ui.querySelectorAll('button')].slice(1) };
 }
 
-// #15259: long lists mount only the visible rows, and the focus must survive that.
 describe('failing elements of a requirement', () => {
   it('mounts about as many rows for 5,000 failures as fit the list, not all of them', () => {
     const { rows } = openFailures(5_000);

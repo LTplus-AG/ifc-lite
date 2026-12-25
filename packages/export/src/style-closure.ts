@@ -17,8 +17,9 @@
  * referenced id is already in the closure, and if so rescue it.
  */
 
-import type { IfcSourceBytes } from '@ifc-lite/parser';
-import { collectRefsInByteRange } from './reference-collector.js';
+import { asSourceBytes, type IfcSourceBytes } from '@ifc-lite/parser';
+import { collectRefsInByteRange, refGroupFromArg } from './reference-collector.js';
+import { readEntityArgs } from './subset-entity-reader.js';
 import { isGeometryEntity } from './step-geometry-types.js';
 import { PRESENTATION_MAP_TYPES, presentationMapTarget } from './presentation-map-closure.js';
 import type { EffectiveEntityIndex } from './effective-index.js';
@@ -121,18 +122,46 @@ export function collectStyleEntities(
     byId: {
       get(expressId: number): { type: string; byteOffset: number; byteLength: number } | undefined;
       has(expressId: number): boolean;
+      typeOf?(expressId: number): string | undefined;
       refsOf?(expressId: number): readonly number[] | undefined;
       refGroupsOf?: EffectiveEntityIndex['refGroupsOf'];
+      hasSourceMutation?: EffectiveEntityIndex['hasSourceMutation'];
+      effectiveAttributeRef?: EffectiveEntityIndex['effectiveAttributeRef'];
+      schema?: string;
     };
     byType: Map<string, number[]>;
   },
   excludeIds?: ReadonlySet<number>,
+  schema?: string,
 ): void {
   const queue: number[] = [];
-  const refsOf = (expressId: number, ref: { byteOffset: number; byteLength: number }): number[] => {
-    // @raw-entity-enumeration-ok point read from the caller-supplied index; Step passes its effective index, merged export uses an overlay-free model
+  const src = asSourceBytes(source);
+  const flattenGroups = (groups: ReadonlyArray<number | readonly number[]>): number[] => {
+    const out: number[] = [];
+    for (const group of groups) {
+      if (typeof group === 'number') out.push(group);
+      else for (let i = 0; i < group.length; i++) out.push(group[i]);
+    }
+    return out;
+  };
+  const refsOf = (expressId: number, ref: { type: string; byteOffset: number; byteLength: number }): number[] => {
+    // @raw-entity-enumeration-ok effective groups for an overlay-created record on the caller-supplied index (returns undefined for source-backed records when sourceGroups is omitted)
+    const createdGroups = entityIndex.byId.refGroupsOf?.(expressId);
+    if (createdGroups) return flattenGroups(createdGroups);
+    // @raw-entity-enumeration-ok fallback for test doubles implementing refsOf without refGroupsOf on the same caller-supplied index
     const authored = entityIndex.byId.refsOf?.(expressId);
     if (authored) return authored.slice();
+    // @raw-entity-enumeration-ok effective type for a source-backed record on the same caller-supplied index
+    const effectiveType = entityIndex.byId.typeOf?.(expressId);
+    const retyped = effectiveType !== undefined && effectiveType !== ref.type.toUpperCase();
+    // @raw-entity-enumeration-ok effective groups for a mutated or retyped source record on the same caller-supplied index
+    if (entityIndex.byId.refGroupsOf && (retyped || entityIndex.byId.hasSourceMutation?.(expressId))) {
+      // @raw-entity-enumeration-ok point read of source args for a single mutated or retyped record
+      const sourceGroups = readEntityArgs({ source: src }, entityIndex.byId, expressId)?.args.map(refGroupFromArg);
+      // @raw-entity-enumeration-ok splice queued mutations onto parsed source groups for the same single record
+      const effective = entityIndex.byId.refGroupsOf(expressId, sourceGroups);
+      if (effective) return flattenGroups(effective);
+    }
     return collectRefsInByteRange(source, ref.byteOffset, ref.byteLength);
   };
 
@@ -177,13 +206,15 @@ export function collectStyleEntities(
 
   // Texture/colour maps are inverse attachments too; sharing an appearance
   // resource never proves their MappedTo geometry is visible (#4243/#7711).
+  // @raw-entity-enumeration-ok schema version carried on the caller-supplied index when the caller did not pass it explicitly
+  const effectiveSchema = schema ?? entityIndex.byId.schema;
   for (const type of PRESENTATION_MAP_TYPES) {
     // @raw-entity-enumeration-ok candidate membership comes from the caller-supplied effective or overlay-free index
     for (const id of entityIndex.byType.get(type) ?? []) {
       // @raw-entity-enumeration-ok membership and liveness are checked against that same caller-supplied index
       if (closure.has(id) || excludeIds?.has(id) || !entityIndex.byId.has(id)) continue;
       // @raw-entity-enumeration-ok presentationMapTarget receives the same caller-supplied index for a single accepted candidate
-      const target = presentationMapTarget(source, entityIndex.byId, id);
+      const target = presentationMapTarget(source, entityIndex.byId, id, effectiveSchema);
       if (target !== undefined && closure.has(target)) { closure.add(id); queue.push(id); }
     }
   }
@@ -209,7 +240,8 @@ export function collectStyleEntities(
       const targetRef = entityIndex.byId.get(referencedId);
       if (!targetRef) continue;
 
-      const targetType = targetRef.type.toUpperCase();
+      // @raw-entity-enumeration-ok effective class of that single referenced id on the same caller-supplied index
+      const targetType = (entityIndex.byId.typeOf?.(referencedId) ?? targetRef.type).toUpperCase();
       if (isGeometryEntity(targetType) && !STYLE_RESOURCE_EXEMPT_TYPES.has(targetType)) {
         // A representation/geometry id this pass has not already proven
         // visible — refusing it is what stops a shared layer assignment or

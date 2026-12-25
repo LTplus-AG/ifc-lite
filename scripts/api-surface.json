@@ -8315,6 +8315,7 @@
     "parseFederatedIfcx: function",
     "parseIfcx: function",
     "parseIfcxJson: function",
+    "parseIfcxLayerJson: function",
     "parsePath: function",
     "parseV5aKey: function",
     "readExportScene: function",

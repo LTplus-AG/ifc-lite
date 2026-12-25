@@ -12,28 +12,14 @@ import { isExpressibleMapUnit } from '@ifc-lite/export';
 import { normalizeMapUnitName } from '@ifc-lite/parser';
 import { degreesOf } from './read-helpers.js';
 import { GeoreferencingError, type GeorefMapConversionAttributes } from './types.js';
+import { requireNumber, requirePresent, requireText } from './validate-primitives.js';
+
+export { rejectUnknownKeys, requireNumber, requirePresent, requireText } from './validate-primitives.js';
 
 export { degreesOf };
 
 /** Two rotations closer than this (radians, ~0.2 arc-seconds) are the same rotation. */
 const ROTATION_TOLERANCE_RAD = 1e-6;
-
-export function requireNumber(value: unknown, path: string, opts: { positive?: boolean } = {}): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new GeoreferencingError('INVALID_INPUT', `${path} must be a finite number, got ${JSON.stringify(value)}.`, [path]);
-  }
-  if (opts.positive && !(value > 0)) {
-    throw new GeoreferencingError('INVALID_INPUT', `${path} must be greater than 0, got ${value}.`, [path]);
-  }
-  return value;
-}
-
-export function requireText(value: unknown, path: string): string {
-  if (typeof value !== 'string' || value.trim() === '') {
-    throw new GeoreferencingError('INVALID_INPUT', `${path} must be a non-empty string, got ${JSON.stringify(value)}.`, [path]);
-  }
-  return value;
-}
 
 /**
  * A map unit the writer can express, in the canonical spelling the readers
@@ -49,33 +35,6 @@ export function requireMapUnit(value: unknown, path = 'ProjectedCRS.MapUnit'): s
     );
   }
   return normalizeMapUnitName(unit);
-}
-
-/**
- * Refuse a key `fields` does not list, so a typo or a guessed name
- * (`Rotation`, `scale`, `Zone`) is never silently dropped. `path` prefixes
- * the key in the message and in `missing`; '' for the top level.
- */
-export function rejectUnknownKeys(obj: object | undefined, fields: readonly string[], path: string): void {
-  // `Object.keys(42)` is empty, so a number, text or list would pass for "nothing to refuse" and be dropped silently.
-  if (obj !== undefined && obj !== null && (typeof obj !== 'object' || Array.isArray(obj))) {
-    throw new GeoreferencingError('INVALID_INPUT', `${path || 'the input'} must be an object, got ${JSON.stringify(obj)}.`, [path]);
-  }
-  for (const key of Object.keys(obj ?? {})) {
-    if (!fields.includes(key)) {
-      const at = path ? `${path}.${key}` : key;
-      const what = path ? 'an attribute bim.georef writes' : 'a bim.georef input';
-      throw new GeoreferencingError('INVALID_INPUT', `${at} is not ${what} (known: ${fields.join(', ')}).`, [at]);
-    }
-  }
-}
-
-/** Throw MISSING_INPUT for every listed path whose value is undefined. */
-export function requirePresent(entries: Array<[string, unknown]>, what: string): void {
-  const missing = entries.filter(([, v]) => v === undefined).map(([k]) => k);
-  if (missing.length > 0) {
-    throw new GeoreferencingError('MISSING_INPUT', `${what} needs ${missing.join(', ')}.`, missing);
-  }
 }
 
 export interface ResolvedRotation {

@@ -7,12 +7,32 @@ import { toast } from '@/components/ui/toast';
 import type { useTranslation } from '@/i18n';
 import { posthog } from '@/lib/analytics';
 import { useViewerStore } from '@/store';
+import { ensureMutationAuthoringRuntime, isMutationAuthoringRuntimeLoaded } from '@/store/slices/mutationSlice.entry';
 import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
 import { dataMutationPermission, mutationDenialKey, mutationPermission } from '@/store/mutation-permission';
 import { georefEditRefusal } from '@/lib/geo/georef-edit-refusal';
 import { shownRefusal } from '@/lib/refusal';
 import { getModelForRef } from '@/sdk/adapters/model-compat';
 import type { EpsgResult } from './epsg-lookup-results';
+
+/** Run a georeference write synchronously when the authoring runtime is loaded, else hydrate it first. */
+export function withGeorefMutationRuntime(action: () => void): void {
+  if (isMutationAuthoringRuntimeLoaded()) {
+    action();
+    return;
+  }
+  void ensureMutationAuthoringRuntime().then(action, (error: unknown) => {
+    console.warn('[georef] mutation authoring runtime unavailable:', error);
+  });
+}
+
+/** Pre-warm the authoring runtime when an editable georef section or dialog opens. */
+export function preloadGeorefMutationRuntime(): void {
+  if (isMutationAuthoringRuntimeLoaded()) return;
+  void ensureMutationAuthoringRuntime().catch((error: unknown) => {
+    console.warn('[georef] mutation authoring runtime unavailable:', error);
+  });
+}
 
 // Placement still requires Model. Only enter on an explicit write, and keep
 // the panel the user was working in visible when Model opens its inspector.
@@ -65,10 +85,12 @@ export function saveGeorefField(
 export function declareVerticalDatum(
   modelId: string, t: ReturnType<typeof useTranslation>['t'], verticalCrs: string, oldValue: string | undefined,
 ): void {
-  const wasEditing = useViewerStore.getState().editEnabled;
-  if (!saveGeorefField(modelId, t, 'projectedCRS', 'verticalDatum', verticalCrs, oldValue)) return;
-  posthog.capture('georeference_set', { method: 'crs_field', entity: 'projectedCRS', field: 'verticalDatum' });
-  if (!wasEditing) useViewerStore.getState().exitModelWorkspace();
+  withGeorefMutationRuntime(() => {
+    const wasEditing = useViewerStore.getState().editEnabled;
+    if (!saveGeorefField(modelId, t, 'projectedCRS', 'verticalDatum', verticalCrs, oldValue)) return;
+    posthog.capture('georeference_set', { method: 'crs_field', entity: 'projectedCRS', field: 'verticalDatum' });
+    if (!wasEditing) useViewerStore.getState().exitModelWorkspace();
+  });
 }
 
 export function epsgFields(result: EpsgResult, original?: ProjectedCRS) {

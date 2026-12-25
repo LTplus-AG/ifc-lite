@@ -23,7 +23,7 @@ import type { FederatedModel } from '@/store';
 import { gridAxisOwners } from '@/lib/grids/grid-axis-owners';
 import { isPhysicalObjectType } from '@/lib/physical-objects';
 import { makeAssemblyGeometry, resolveTreeGlobalId } from './productTree';
-import { effectiveTreeEntityName } from './effectiveTypeEntities.js';
+import { effectiveTreeEntityName } from './effectiveTreeEntityName.js';
 import { effectiveRowType } from './treeOverlay.js';
 import type { TreeNode, HierarchySortMode, ExpansionLookup } from './types';
 

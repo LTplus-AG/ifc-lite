@@ -2,9 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
+import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { createElementFieldReader } from '@/lib/charts/element-field-reader';
 import { effectiveScheduleGroups } from '@/lib/effective-spatial-groups';
 import type { OverlayRtcContext } from '../lib/overlay-parse/rtc-context.js';
 
@@ -77,6 +77,57 @@ let SPATIAL_SNAPSHOTS = new WeakMap<IfcDataStore, {
 let VIEW_IDS = new WeakMap<MutablePropertyView, number>();
 let nextViewId = 1;
 
+function unwrapLiteral(value: unknown): unknown {
+  return value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string'
+    ? value.literal
+    : value;
+}
+
+/**
+ * Schema-free read of `IfcBuildingStorey.Elevation` (always positional slot 9
+ * across IFC2X3, IFC4, and IFC4X3), avoiding `createElementFieldReader` so
+ * symbolic overlays and OPFS reopen never pull `rules-engine`, `@ifc-lite/ids`,
+ * `schema-tables`, or `parser-lazy`.
+ */
+function readEditedStoreyElevationMeters(
+  store: IfcDataStore,
+  view: MutablePropertyView,
+  storeyId: number,
+  scale: number,
+): number | undefined {
+  const created = view.readNewEntity?.(storeyId) ?? view.getNewEntity(storeyId);
+  const retype = view.getEntityTypeMutation(storeyId)?.newType;
+  const named = view.getAttributeMutationsForEntity(storeyId) ?? [];
+  const positional = view.getPositionalMutationsForEntity(storeyId);
+  if (!created && !retype && !positional?.has(9) && !named.some(({ name }) => name === 'Elevation')) {
+    return store.spatialHierarchy?.storeyElevations.get(storeyId);
+  }
+  // @raw-entity-enumeration-ok point lookup for an edited storey's source record
+  const ref = created ? undefined : store.entityIndex.byId.get(storeyId) ?? store.deferredEntityIndex?.get(storeyId);
+  const source = ref && store.source.byteLength > 0 ? new EntityExtractor(store.source).extractEntity(ref) : null;
+  const entity = created ?? source;
+  if (entity) {
+    const srcUpper = entity.type.toUpperCase();
+    const effUpper = (retype ?? entity.type).toUpperCase();
+    const knownInSchema = (srcUpper in IFC_ENTITY_NAMES) && (effUpper in IFC_ENTITY_NAMES);
+    let value: unknown = (!retype || srcUpper === effUpper || !knownInSchema) ? entity.attributes[9] : null;
+    if (effUpper === 'IFCBUILDINGSTOREY') {
+      for (const { name, value: next } of named) if (name === 'Elevation') value = next;
+    }
+    if (positional?.has(9)) value = positional.get(9);
+    const unwrapped = unwrapLiteral(value);
+    const tupleValue = Array.isArray(unwrapped) ? unwrapLiteral(unwrapped[1]) : undefined;
+    const raw = typeof unwrapped === 'number' ? unwrapped
+      : typeof unwrapped === 'string' && unwrapped.trim() ? Number(unwrapped)
+      : unwrapped && typeof unwrapped === 'object' && 'real' in unwrapped && typeof unwrapped.real === 'number' ? unwrapped.real
+      : typeof tupleValue === 'number' ? tupleValue
+      : typeof tupleValue === 'string' && tupleValue.trim() ? Number(tupleValue)
+      : undefined;
+    if (raw !== undefined && Number.isFinite(raw)) return raw * scale;
+  }
+  return store.spatialHierarchy?.storeyElevations.get(storeyId);
+}
+
 /**
  * Copy and digest live bucket lookups once per map identity / mutationVersion.
  * Hook renders call this from getParseFor, so a render only does O(1) work;
@@ -108,12 +159,10 @@ export function spatialBucketSnapshotFor(
     const groups = effectiveScheduleGroups(store, view, 'IfcBuildingStorey', { includeSpatialNodes: true });
     elementToStorey = new Map();
     storeyElevations = new Map();
-    const reader = createElementFieldReader(store, view);
     const scale = store.lengthUnitScale ?? 1;
     for (const [storeyId, owners] of groups) {
       for (const ownerId of owners) elementToStorey.set(ownerId, storeyId);
-      const value = reader.read(storeyId, { kind: 'attribute', attributeName: 'Elevation', valueKind: 'number' });
-      const elevation = typeof value === 'number' ? value * scale : store.spatialHierarchy?.storeyElevations.get(storeyId);
+      const elevation = readEditedStoreyElevationMeters(store, view, storeyId, scale);
       if (elevation !== undefined && Number.isFinite(elevation)) storeyElevations.set(storeyId, elevation);
     }
   }

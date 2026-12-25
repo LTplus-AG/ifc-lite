@@ -36,6 +36,13 @@ export async function checkGeoreferencing(
   return checkGeorefFacts(facts, options, includesSessionEdits);
 }
 
+/** Whether any CRS name or WKT exists in `facts` that the EPSG catalogue could inspect. */
+function hasDeclaredCrs(facts: GeorefFacts): boolean {
+  if (crsNames(facts).length > 0) return true;
+  if (facts.entities?.crs?.wellKnownText?.trim() || facts.ePSet?.crs?.wellKnownText?.trim()) return true;
+  return (facts.additionalMapConversions ?? []).some((s) => Boolean(s.crs?.wellKnownText?.trim()));
+}
+
 /**
  * The check over facts the caller already holds: a host that keeps its own
  * unsaved georeference edits (the viewer, #10608) collects the facts once,
@@ -48,15 +55,18 @@ export async function checkGeorefFacts(
 ): Promise<GeorefCheckReport> {
   const network = options.allowNetwork === true;
   const engine = crsEngine(network);
+  const needsCatalog = hasDeclaredCrs(facts);
   let catalog: LoadedCatalog | null = null;
-  try {
-    catalog = await loadEpsgCatalog();
-  } catch (error) {
-    // The catalogue is bundled; failing to load it is reported, not fatal: the
-    // checks that need it are listed as skipped.
-    console.warn(`[georef check] EPSG catalogue unavailable: ${error instanceof Error ? error.message : String(error)}`);
+  if (needsCatalog) {
+    try {
+      catalog = await loadEpsgCatalog();
+    } catch (error) {
+      // The catalogue is bundled; failing to load it is reported, not fatal: the
+      // checks that need it are listed as skipped.
+      console.warn(`[georef check] EPSG catalogue unavailable: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
-  const crsCatalog = composeCatalog(catalog?.catalog ?? null, await geoNameIndex(engine, crsNames(facts)));
+  const crsCatalog = composeCatalog(catalog?.catalog ?? null, needsCatalog ? await geoNameIndex(engine, crsNames(facts)) : new Map());
   const requirements = crsRequirements(facts, { crsCatalog });
   const { reprojector, transformers, resolutions } = await resolveRequirements(engine, requirements, network);
   const report = diagnoseGeoreference(facts, { reprojector, crsCatalog });

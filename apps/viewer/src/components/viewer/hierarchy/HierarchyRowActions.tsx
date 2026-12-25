@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { TreeNode } from './types';
-import { isClassificationRow } from './classificationTreeBuilder';
+import { isClassificationRow } from './isClassificationRow';
 import { isLayerSubgroup } from './nodeVisibility';
 import { Eye, ListFilter, MoreHorizontal, SquareStack } from 'lucide-react';
 import { useTranslation } from '@/i18n';

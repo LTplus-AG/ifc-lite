@@ -228,8 +228,8 @@ pub(crate) fn owner_history_ref(line: &str) -> Option<u32> {
     line[digits..i].parse().ok()
 }
 
-/// `authoredEntityRefs` over an authored string value: exactly one `#<id>`,
-/// canonically spelled, or nothing.
+/// `authoredEntityRefs` over an authored string value: exactly one `#<id>` in
+/// every spelling the writer takes for a reference (`#0028` is record 28), or nothing.
 pub(crate) fn authored_entity_refs(value: &str) -> Vec<u32> {
     let t = value.trim();
     let Some(digits) = t.strip_prefix('#') else { return Vec::new() };
@@ -237,7 +237,7 @@ pub(crate) fn authored_entity_refs(value: &str) -> Vec<u32> {
         return Vec::new();
     }
     match digits.parse::<u32>() {
-        Ok(id) if id > 0 && id.to_string() == digits => vec![id],
+        Ok(id) if id > 0 => vec![id],
         _ => Vec::new(),
     }
 }

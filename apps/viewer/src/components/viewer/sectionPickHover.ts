@@ -135,7 +135,14 @@ export function createSectionPickHoverController(deps: SectionPickHoverDeps): Se
       () => !disposed && epoch === hoverEpoch && useViewerStore.getState().sectionPickMode && useViewerStore.getState().activeTool === 'section',
       castAt,
       () => cancel(true),
-    )) return;
+    )) {
+      if (dwellTimer) {
+        clearTimeout(dwellTimer);
+        dwellTimer = null;
+        lastFaceKey = null;
+      }
+      return;
+    }
     castAt();
   };
 

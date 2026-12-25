@@ -174,10 +174,10 @@ export function useRepositionPicking(role: PickRole, finish: (role: PickRole) =>
     let nextRole: PickRole | undefined;
     let pendingCapture: { hit: PlacementAnchor; revision: number } | undefined;
     const down = (event: PointerEvent) => {
-      if (event.button !== 0) return;
-      event.preventDefault(); event.stopImmediatePropagation(); nextRole = undefined; pendingCapture = undefined;
       moveEpoch++;
       cancelMeasureReadbacks();
+      if (event.button !== 0) return;
+      event.preventDefault(); event.stopImmediatePropagation(); nextRole = undefined; pendingCapture = undefined;
       if (isGeometryRestoreHeld(useViewerStore.getState())) {
         return;
       }

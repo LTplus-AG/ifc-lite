@@ -34,6 +34,7 @@ import { projectToCssScreen } from '@/utils/projectScreen';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { registerViewportFacePicker } from './appearance/face-mask/viewport-face-picker.js';
 import { routeCommandPointer } from './commandPointer.js';
+import { createCommandPressController } from './commandPress.js';
 import { measureReadbacksIdle } from './measureReadbackGate.js';
 import type { MouseHandlerContext } from './mouseHandlerTypes.js';
 import { useRepositionPicking, type PickRole } from './reposition/useRepositionPicking.js';
@@ -783,5 +784,212 @@ describe('#14770 non-Measure CPU raycast on reopened flat shapes', () => {
     endCommandRuntime();
     useViewerStore.setState({ workspaceMode: 'view', session: null, editEnabled: false, activeTool: 'select' });
     assert.equal(storedMeasureFeeder(cam2.renderer).isInstalled(), false, 'exiting command tool drops readback cache');
+  });
+
+  it('#14770 cancelled command press does not fire after deferred readback while normal press+release preserves down/up order', async () => {
+    await firstOpening([]);
+    await reopen();
+    const { renderer, camera, canvas } = wireRaycastRenderer([0.5, 0.5, 5], [0.5, 0.5, 0.5]);
+    const corner = projectToCssScreen(camera, canvas, { x: 0.02, y: 0.98, z: 1 });
+    assert.ok(corner);
+
+    const store = useViewerStore.getState().models.get(MODEL)?.ifcDataStore;
+    assert.ok(store);
+    const backing = getOpfsAnalysisBacking(store);
+    assert.ok(backing);
+
+    let releaseRead: () => void = () => {};
+    let readStarted: Promise<void> = Promise.resolve();
+    const armReadGate = () => {
+      let markStarted!: () => void;
+      readStarted = new Promise<void>((resolve) => { markStarted = resolve; });
+      const gate = new Promise<void>((resolve) => { releaseRead = resolve; });
+      setOpfsAnalysisBacking(store, {
+        ...backing,
+        async readMeshes() {
+          markStarted();
+          await gate;
+          return backing.readMeshes();
+        },
+      });
+    };
+
+    const events: string[] = [];
+    const cmd: ModelingCommand<unknown> = {
+      id: 'room.place',
+      labelKey: 'modelingCommand.closeAria',
+      hud: {},
+      workplane: () => verticalSectionWorkplane(),
+      snap: { radiusPx: 12, tiers: [['endpoint', 'vertex'], ['midpoint', 'intersection'], ['edge'], ['face']], sources: ['mesh'], hysteresisPx: 3 },
+      init: () => 0,
+      pointerDownOnPress: () => true,
+      pointerMove(g: unknown) { return g; },
+      pointerDown(g: unknown, s: SnapResult) { events.push(`down:${s.winner?.entity?.expressId ?? 'none'}`); return Number(g) + 1; },
+      pointerUp(g: unknown, s: SnapResult) { events.push(`up:${s.winner?.entity?.expressId ?? 'none'}`); return Number(g) + 1; },
+      pointerCancel(g: unknown) { events.push('cancel'); return g; },
+      validate: () => ({ ok: true }),
+      commit: () => ({ modelId: MODEL, created: [], deleted: [], remesh: [] }),
+      cancel: () => 'exit',
+    };
+    const cmdCtx: CommandContext = {
+      modelId: MODEL,
+      storeyId: null,
+      workplane: verticalSectionWorkplane(),
+      get: useViewerStore.getState,
+    };
+
+    useViewerStore.getState().enterModelWorkspace({ modelId: MODEL });
+    useViewerStore.setState((s) => ({
+      session: s.session ? { ...s.session, activeCommandId: 'room.place' } : s.session,
+      activeTool: 'command',
+    }));
+    beginCommandRuntime(cmd, cmdCtx, useViewerStore, { onPhase() {}, onExit() {} });
+    const { ctx } = makeToolContext(renderer, camera, canvas, 'command');
+    const ctrl = createCommandPressController(ctx);
+    const makePointerEvent = (pointerId: number, buttons: number): PointerEvent => new window.PointerEvent(
+      buttons ? 'pointerdown' : 'pointerup',
+      { pointerId, buttons, clientX: corner.x, clientY: corner.y, shiftKey: false, altKey: false, detail: 1 },
+    );
+
+    try {
+      // (a) Press cancelled while OPFS readback is in flight: deferred down must NOT grab after cancel.
+      armReadGate();
+      ctrl.begin(makePointerEvent(1, 1));
+      const startedA = await Promise.race([
+        readStarted.then(() => true),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 500)),
+      ]);
+      assert.equal(startedA, true, 'command press starts on-demand OPFS readback');
+      ctrl.cancel();
+      releaseRead();
+      await settleReadback();
+      assert.deepEqual(events, ['cancel'], 'cancelled press must not fire deferred pointerDown after readback resolves');
+
+      // (b) Normal press + release while OPFS readback is in flight: preserves down -> up order.
+      events.length = 0;
+      storedMeasureFeeder(renderer).clear();
+      armReadGate();
+      ctrl.begin(makePointerEvent(2, 1));
+      const startedB = await Promise.race([
+        readStarted.then(() => true),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 500)),
+      ]);
+      assert.equal(startedB, true, 'second press starts on-demand OPFS readback');
+      ctrl.end(makePointerEvent(2, 0));
+      releaseRead();
+      await settleReadback();
+      assert.deepEqual(events, ['down:1', 'up:1'], 'normal press+release preserves down then up order on reopened flat wall');
+    } finally {
+      releaseRead();
+      ctrl.dispose();
+      endCommandRuntime();
+      useViewerStore.setState({ workspaceMode: 'view', session: null, editEnabled: false, activeTool: 'select' });
+    }
+  });
+
+  it('#14770 right-button navigation cancels pending Reposition hover and new section hover cancels pending dwell during readback', async () => {
+    await firstOpening([]);
+    await reopen();
+    const annexId = 'annex';
+    const models = new Map(useViewerStore.getState().models);
+    models.set(annexId, {
+      ...fixtureModel(annexId, { idOffset: 1000 }),
+      maxExpressId: 1,
+      geometryResult: { meshes: [wall(1001, -50, [0, 1, 0, 1])] },
+    } as typeof models extends Map<string, infer V> ? V : never);
+    useViewerStore.setState({ models });
+
+    const { camera, canvas } = wireRaycastRenderer([20.5, 0.5, 5], [20.5, 0.5, 0.5]);
+    const hoverScreen = projectToCssScreen(camera, canvas, { x: 20.5, y: 0.5, z: 1 });
+    assert.ok(hoverScreen);
+
+    const store = useViewerStore.getState().models.get(MODEL)?.ifcDataStore;
+    assert.ok(store);
+    const backing = getOpfsAnalysisBacking(store);
+    assert.ok(backing);
+
+    let releaseRead: () => void = () => {};
+    let readStarted: Promise<void> = Promise.resolve();
+    const armReadGate = () => {
+      let markStarted!: () => void;
+      readStarted = new Promise<void>((resolve) => { markStarted = resolve; });
+      const gate = new Promise<void>((resolve) => { releaseRead = resolve; });
+      setOpfsAnalysisBacking(store, {
+        ...backing,
+        async readMeshes() {
+          markStarted();
+          await gate;
+          return backing.readMeshes();
+        },
+      });
+    };
+
+    // (a) Reposition right-button press cancels in-flight hover readback without moving the target anchor.
+    armReadGate();
+    useViewerStore.getState().openReposition([annexId]);
+    useViewerStore.getState().setMoveAnchor('source', { modelId: annexId, point: [-50, 0, 0], kind: 'point' });
+    const noop = () => {};
+    function NavHarness() {
+      useRepositionPicking('target', noop, noop);
+      return null;
+    }
+    try {
+      render(<NavHarness />);
+      canvas.dispatchEvent(new MouseEvent('pointermove', { buttons: 0, clientX: hoverScreen.x, clientY: hoverScreen.y, bubbles: true }));
+      const started = await Promise.race([
+        readStarted.then(() => true),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 500)),
+      ]);
+      assert.equal(started, true, 'Reposition hover starts OPFS readback');
+      canvas.dispatchEvent(new MouseEvent('pointerdown', { button: 2, buttons: 2, clientX: hoverScreen.x, clientY: hoverScreen.y, bubbles: true }));
+      releaseRead();
+      await settleReadback();
+      assert.equal(useViewerStore.getState().modelPlacement.preview?.target, null, 'right-button navigation must cancel pending Reposition hover');
+    } finally {
+      releaseRead();
+      cleanup();
+      useViewerStore.getState().closeReposition();
+    }
+
+    // (b) Section hover cancels an active 200ms dwell timer as soon as a new deferred readback starts,
+    // and still re-arms cleanly if the new read resolves on the same face.
+    setOpfsAnalysisBacking(store, backing);
+    const secRig = wireRaycastRenderer([0.5, 0.5, 5], [0.5, 0.5, 0.5]);
+    const faceA = projectToCssScreen(secRig.camera, secRig.canvas, { x: 0.25, y: 0.5, z: 1 });
+    const faceB = projectToCssScreen(secRig.camera, secRig.canvas, { x: 0.75, y: 0.5, z: 1 });
+    assert.ok(faceA && faceB);
+    useViewerStore.setState({ activeTool: 'section', sectionPickMode: true });
+    const previews: Array<{ faceKey: string } | null> = [];
+    const hoverCtrl = createSectionPickHoverController({
+      renderer: secRig.renderer,
+      hiddenEntitiesRef: { current: new Set() },
+      isolatedEntitiesRef: { current: null },
+      setSectionPickPreview: (p) => { previews.push(p); },
+    });
+    try {
+      // First hover completes quickly and arms the 200ms dwell timer for faceA.
+      hoverCtrl.handleHover({ clientX: faceA.x, clientY: faceA.y } as MouseEvent, faceA.x, faceA.y);
+      await settleReadback();
+      // Drop cached readback so the next hover starts a gated OPFS read while faceA's 200ms dwell is pending.
+      storedMeasureFeeder(secRig.renderer).clear();
+      armReadGate();
+      await new Promise((r) => setTimeout(r, 25));
+      hoverCtrl.handleHover({ clientX: faceB.x, clientY: faceB.y } as MouseEvent, faceB.x, faceB.y);
+      const startedB = await Promise.race([
+        readStarted.then(() => true),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 500)),
+      ]);
+      assert.equal(startedB, true, 'second section hover starts gated OPFS readback');
+      // Wait past faceA's 200ms dwell while the second read is still blocked: faceA must NOT publish.
+      await new Promise((r) => setTimeout(r, 230));
+      assert.equal(previews.some((p) => p !== null), false, 'stale dwell timer must not publish previous face during new readback');
+      // Release the second read and wait for its own 200ms dwell: it must re-arm and publish even if same face.
+      releaseRead();
+      const published = await waitFor(() => previews.find((p) => p !== null) ?? null, 1000);
+      assert.ok(published, 'new hover re-arms dwell and publishes after readback completes');
+    } finally {
+      releaseRead();
+      hoverCtrl.dispose();
+    }
   });
 });

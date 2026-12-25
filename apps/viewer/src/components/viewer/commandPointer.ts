@@ -53,7 +53,7 @@ import { alignCornerHighlight, screenCornerSnapConfig } from '@/lib/snap/corner-
 
 /** Ghost ids a command preview may use (`ghost.ts` allocates from `commandGhostId`). */
 const GHOST_PICK_GUARD = 4;
-const latest = new WeakMap<MouseHandlerContext, { x: number; y: number; mods: PointerModifiers; runtime: CommandRuntimeState }>();
+const latest = new WeakMap<MouseHandlerContext, { x: number; y: number; mods: PointerModifiers; runtime: CommandRuntimeState; stillValid: () => boolean }>();
 
 /**
  * Discard a coalesced preview before a press, release, cancellation or teardown.
@@ -236,6 +236,7 @@ export function routeCommandPointer(
   x: number,
   y: number,
   mods: PointerModifiers = NO_MODIFIERS,
+  stillValid: () => boolean = () => true,
 ): boolean {
   const runtime = getCommandRuntime();
   if (!runtime.command || !runtime.ctx) return false;
@@ -248,7 +249,7 @@ export function routeCommandPointer(
     cancelCommandPointer(ctx);
     const dispatchPress = () => {
       const current = getCommandRuntime();
-      if (current.command !== runtime.command || current.ctx !== runtime.ctx || isGeometryHeld(useViewerStore.getState())) return;
+      if (!stillValid() || current.command !== runtime.command || current.ctx !== runtime.ctx || isGeometryHeld(useViewerStore.getState())) return;
       const snap = resolveCommandSnap(ctx, current, x, y, savedMods);
       if (snap) (kind === 'up' ? commandPointerUp : (savedMods.detail ?? 1) >= 2 ? commandDoubleClick : commandPointerDown)(snap);
       else commandPointerMissed();
@@ -258,14 +259,14 @@ export function routeCommandPointer(
       x, y,
       () => {
         const current = getCommandRuntime();
-        return ctx.activeToolRef.current === 'command' && current.command === runtime.command && current.ctx === runtime.ctx && !isGeometryHeld(useViewerStore.getState());
+        return stillValid() && ctx.activeToolRef.current === 'command' && current.command === runtime.command && current.ctx === runtime.ctx && !isGeometryHeld(useViewerStore.getState());
       },
       dispatchPress,
     )) return true;
     dispatchPress();
     return true;
   }
-  latest.set(ctx, { x, y, mods: savedMods, runtime });
+  latest.set(ctx, { x, y, mods: savedMods, runtime, stillValid });
   if (ctx.measureRaycastPendingRef.current) return true;
   ctx.measureRaycastPendingRef.current = true;
   ctx.measureRaycastFrameRef.current = requestAnimationFrame(() => {
@@ -273,12 +274,12 @@ export function routeCommandPointer(
     ctx.measureRaycastFrameRef.current = null;
     const at = latest.get(ctx);
     latest.delete(ctx);
-    if (!at || isGeometryHeld(useViewerStore.getState())) return;
+    if (!at || !at.stillValid() || isGeometryHeld(useViewerStore.getState())) return;
     const current = getCommandRuntime();
     if (current.command !== at.runtime.command || current.ctx !== at.runtime.ctx) return;
     const dispatchMove = () => {
       const live = getCommandRuntime();
-      if (live.command !== at.runtime.command || live.ctx !== at.runtime.ctx || isGeometryHeld(useViewerStore.getState())) return;
+      if (!at.stillValid() || live.command !== at.runtime.command || live.ctx !== at.runtime.ctx || isGeometryHeld(useViewerStore.getState())) return;
       const snap = resolveCommandSnap(ctx, live, at.x, at.y, at.mods);
       if (snap) commandPointerMove(snap);
       else commandPointerMissed();
@@ -288,7 +289,7 @@ export function routeCommandPointer(
       at.x, at.y,
       () => {
         const live = getCommandRuntime();
-        return ctx.activeToolRef.current === 'command' && live.command === at.runtime.command && live.ctx === at.runtime.ctx && !isGeometryHeld(useViewerStore.getState());
+        return at.stillValid() && ctx.activeToolRef.current === 'command' && live.command === at.runtime.command && live.ctx === at.runtime.ctx && !isGeometryHeld(useViewerStore.getState());
       },
       dispatchMove,
       () => { ctx.renderer.cornerMarkers?.set(null); ctx.setSnapTarget(null); },

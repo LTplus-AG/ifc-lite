@@ -161,6 +161,10 @@ export function settlePendingQuantityUnits(
     row.unit = unit;
     row.unitRemoved = unitRemoved;
     delete row.pendingUnit;
+    const rowScale = !fromFile && unit !== undefined && unit === recorded.symbol && ownUnitSize(own, qType, unit) === undefined
+      ? recorded.siScale : undefined;
+    if (rowScale !== undefined) row.unitSiScale = rowScale;
+    else delete row.unitSiScale;
 
     const authored = ctx.newQsets.get(entityId)?.get(qsetName)?.quantities.find(q => q.name === quantName);
     if (authored) authored.unit = unit;
@@ -171,7 +175,8 @@ export function settlePendingQuantityUnits(
       && (m.unit === prevUnit || (prevUnit === undefined && m.unitFromFile === true))) {
       const inherited = inheritedFileUnit(own, qType, unit, unitRemoved);
       const nextUnit = unit ?? inherited?.symbol;
-      const nextSiScale = ownUnitSize(own, qType, nextUnit);
+      const nextSiScale = ownUnitSize(own, qType, nextUnit)
+        ?? (nextUnit !== undefined && nextUnit === recorded.symbol ? recorded.siScale : undefined);
       m.unit = nextUnit;
       m.unitRemoved = unitRemoved;
       if (inherited) m.unitFromFile = inherited.fromFile;

@@ -224,6 +224,12 @@ export function writeQuantityOverlay(
   const pendingUnit: RecordedUnit | undefined = !hasSource && effectiveRecorded
     ? { symbol: effectiveRecorded.symbol, ...(effectiveRecorded.siScale !== undefined ? { siScale: effectiveRecorded.siScale } : {}), ...(effectiveRecorded.named ? { named: true } : {}) }
     : undefined;
+  const carriedScale = requested === undefined && !unitRemoved && existing?.quantityType === qType && effectiveUnit !== undefined && effectiveUnit === existing.unit
+    ? existing.unitSiScale : undefined;
+  const recordedScale = effectiveUnit !== undefined && effectiveUnit === effectiveRecorded?.symbol
+    ? effectiveRecorded.siScale : carriedScale;
+  const rowSiScale = effectiveUnit !== undefined && ownUnitSize(own, qType, effectiveUnit) === undefined
+    ? recordedScale : undefined;
 
   const qsetExistsInBase = baseQsets.some(q => q.name === qsetName);
   const qsetExistsInNew = ctx.newQsets.get(entityId)?.has(qsetName);
@@ -251,11 +257,13 @@ export function writeQuantityOverlay(
     quantityType: qType,
     unit: effectiveUnit,
     unitRemoved,
+    ...(rowSiScale !== undefined ? { unitSiScale: rowSiScale } : {}),
     ...(pendingUnit ? { pendingUnit } : {}),
   }, [qsetName, quantName]);
 
   const recordedUnit = effectiveUnit ?? inherited?.symbol;
-  const unitSiScale = ownUnitSize(own, qType, recordedUnit) ?? (!hasSource ? effectiveRecorded?.siScale : undefined);
+  const unitSiScale = ownUnitSize(own, qType, recordedUnit)
+    ?? (recordedUnit !== undefined && recordedUnit === effectiveUnit ? recordedScale : undefined);
   const mutation: Mutation = {
     id: generateMutationId(),
     type: before.isUpdate ? 'UPDATE_QUANTITY' : 'CREATE_QUANTITY',

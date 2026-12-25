@@ -10,6 +10,7 @@ use nalgebra::{Point3, Vector3};
 mod rebuild;
 
 mod cleanup;
+mod cleanup_peel;
 mod clipping;
 mod subdivision;
 mod submesh;
@@ -126,6 +127,9 @@ pub struct Mesh {
     /// `consolidate_coplanar`. `None` is always safe; callers fall back to the
     /// geometric re-derivation.
     pub plane_tags: Option<Vec<PlaneTag>>,
+    /// Triangle indices put back by `close_needle_gaps` (#14623). Empty unless
+    /// consolidation restored a needle; cleared on index compaction or final cleanup.
+    pub restored_needles: Vec<u32>,
 }
 
 impl Mesh {
@@ -142,6 +146,7 @@ impl Mesh {
             local_to_world: None,
             welded_in_object_frame: false,
             plane_tags: None,
+            restored_needles: Vec::new(),
         }
     }
 
@@ -158,6 +163,7 @@ impl Mesh {
             local_to_world: None,
             welded_in_object_frame: false,
             plane_tags: None,
+            restored_needles: Vec::new(),
         }
     }
 
@@ -239,6 +245,8 @@ impl Mesh {
         ];
 
         let vertex_offset = (self.positions.len() / 3) as u32;
+        let triangle_offset = (self.indices.len() / 3) as u32;
+        let aligned = self.indices.len().is_multiple_of(3);
 
         // Pre-allocate for the incoming data
         self.positions.reserve(other.positions.len());
@@ -263,6 +271,9 @@ impl Mesh {
         // Preserve RTC state: if either mesh has RTC applied, the merged result does too
         if other.rtc_applied {
             self.rtc_applied = true;
+        }
+        if !other.restored_needles.is_empty() || (!aligned && !self.restored_needles.is_empty()) {
+            self.append_restored_needles(&other.restored_needles, triangle_offset, aligned);
         }
     }
 
@@ -366,6 +377,7 @@ impl Mesh {
         self.local_bounds = None;
         self.local_to_world = None;
         self.welded_in_object_frame = false;
+        self.restored_needles.clear();
     }
 }
 

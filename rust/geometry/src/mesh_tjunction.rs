@@ -137,6 +137,7 @@ fn split_across_dropped_slivers(
         // Triangle count and order changed: a stale tag would mis-bucket
         // `consolidate_coplanar` (see `Mesh::plane_tags`).
         mesh.plane_tags = None;
+        mesh.restored_needles.clear();
     }
 }
 

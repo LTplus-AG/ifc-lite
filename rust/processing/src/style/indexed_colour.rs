@@ -295,6 +295,7 @@ pub fn split_mesh_by_indexed_colour(
                 local_to_world,
                 welded_in_object_frame: false,
                 plane_tags: None,
+                restored_needles: Vec::new(),
             };
             Some((palette, map.colours[palette], mesh))
         })
@@ -319,13 +320,7 @@ mod tests {
             positions,
             normals: Vec::new(),
             indices: vec![0, 1, 2, 3, 4, 5, 0, 1, 99],
-            rtc_applied: false,
-            origin: [0.0; 3],
-            instance_meta: None,
-            local_bounds: None,
-            local_to_world: None,
-            welded_in_object_frame: false,
-            plane_tags: None,
+            ..Default::default()
         };
         let map = FullIndexedColourMap {
             map_id: 0,

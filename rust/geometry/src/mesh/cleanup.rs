@@ -6,6 +6,9 @@
 
 use super::{mesh_position_weld::weld_impl, tjunction, Mesh};
 
+/// Longest over shortest edge, above which a triangle is a collapse leftover.
+const MAX_ASPECT: f64 = 1.0e5;
+
 impl Mesh {
     /// Remove triangle indices that reference vertices beyond the positions array.
     /// This prevents panics from malformed IFC data (e.g. Revit exports with invalid indices).
@@ -38,6 +41,7 @@ impl Mesh {
     pub(super) fn forget_plane_tags_unless(&mut self, every_triangle_kept: bool) {
         if !every_triangle_kept {
             self.plane_tags = None;
+            self.restored_needles.clear();
         }
     }
 
@@ -99,21 +103,27 @@ impl Mesh {
     /// is not exempt. The same exemption guards the void-output hygiene
     /// (`clean_void_output`, #7292).
     pub fn drop_degenerate_triangles_unless_closed(&mut self) {
+        self.drop_duplicate_restored_needles();
         // An incomplete trailing triangle is discarded as before (#3988).
         let candidate = !self.indices.len().is_multiple_of(3)
+            || !self.restored_needles.is_empty()
             || self
                 .indices
                 .chunks_exact(3)
                 .any(|t| self.is_degenerate_triangle([t[0], t[1], t[2]]));
         if candidate && !crate::exact_topology::strict_closed_mesh(self) {
-            self.drop_degenerate_triangles();
+            self.drop_degenerate_triangles_that_close_nothing();
         }
+        self.restored_needles.clear();
     }
 
     /// The backstop's test: an out-of-range index, a bit-identical f32 vertex
     /// pair (exact zero area), or a longest/shortest edge ratio above 1e5.
-    fn is_degenerate_triangle(&self, [ia, ib, ic]: [u32; 3]) -> bool {
-        const MAX_ASPECT: f64 = 1.0e5;
+    pub(crate) fn is_degenerate_triangle(&self, t: [u32; 3]) -> bool {
+        self.is_collapsed_or_longer_than(t, MAX_ASPECT)
+    }
+
+    fn is_collapsed_or_longer_than(&self, [ia, ib, ic]: [u32; 3], max_aspect: f64) -> bool {
         let vertex_count = self.positions.len() / 3;
         // Guard before indexing positions; invalid triangles are dropped.
         if [ia, ib, ic].iter().any(|&i| i as usize >= vertex_count) {
@@ -136,7 +146,19 @@ impl Mesh {
         let min_edge = e0.min(e1).min(e2);
         let max_edge = e0.max(e1).max(e2);
         // Catastrophic needles; bit-identical zero edges were handled above.
-        min_edge > 0.0 && max_edge / min_edge > MAX_ASPECT
+        min_edge > 0.0 && max_edge / min_edge > max_aspect
+    }
+
+    /// Whether a later cleanup may drop triangle `t` of this mesh in metres: the
+    /// aspect test above, or a height below the grid of [`Self::clean_degenerate`].
+    /// Both limits are doubled, because placing the mesh rounds its corners again.
+    pub(crate) fn a_cleanup_may_drop(&self, t: [u32; 3]) -> bool {
+        self.is_collapsed_or_longer_than(t, 0.5 * MAX_ASPECT) || self.is_below_the_grid(t)
+    }
+
+    pub(crate) fn is_below_the_grid(&self, t: [u32; 3]) -> bool {
+        let [a, b, c] = t.map(|i| tjunction::pos_of(self, i));
+        tjunction::height(a, b, c).is_none_or(|h| h < 2.0 * crate::kernel::mesh_bridge::SNAP_GRID)
     }
 
     /// Weld vertices that share a position, regardless of normal.

@@ -96,6 +96,7 @@ pub(super) fn finish(sink: Sink, hygiene: SourceHygiene) -> Result<Prepared> {
                 merged.combined.instance_meta = merged.single_instance_meta;
             }
             merged.combined.local_bounds = merged.bounds;
+            merged.combined.drop_duplicate_restored_needles();
             hygiene.apply(&mut merged.combined);
             Ok(Prepared::Merged {
                 primary: merged.combined,

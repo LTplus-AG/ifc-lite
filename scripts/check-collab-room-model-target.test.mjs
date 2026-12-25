@@ -37,6 +37,7 @@ const ROOT = join(SCRIPTS, '..');
 const CHECKER = join(SCRIPTS, 'check-collab-room-model-target.mjs');
 
 const COLLAB_REL = 'apps/viewer/src/store/slices/collabSlice.ts';
+const COLLAB_PLACEMENT_REL = 'apps/viewer/src/store/slices/collabSlice.placement.ts';
 const SLICES_REL = 'apps/viewer/src/store/slices';
 // Every module of the mutation slice (#13379): mutationSlice.ts and each
 // `mutationSlice.*.ts` split out of it, tests aside. Found by name, the same
@@ -57,6 +58,7 @@ const RECONSTRUCT_REL = 'apps/viewer/src/lib/collab/room-reconstruct.ts';
 const ROOM_STORE_LOOKUP = '    const store = roomStoreFor(get(), modelId);';
 
 const realCollab = readFileSync(join(ROOT, COLLAB_REL), 'utf8');
+const realCollabPlacement = readFileSync(join(ROOT, COLLAB_PLACEMENT_REL), 'utf8');
 const realSlice = Object.fromEntries(
   SLICE_MODULES.map((name) => [name, readFileSync(join(ROOT, SLICES_REL, name), 'utf8')]),
 );
@@ -76,13 +78,13 @@ const realReconstruct = readFileSync(join(ROOT, RECONSTRUCT_REL), 'utf8');
  * nothing else needs to exist in the tree. `slice` overrides or adds slice
  * modules by file name; `null` leaves one out.
  */
-function runOn({ collab = realCollab, slice = {}, wallResize = realWallResize, remesh = realRemesh, rotate = realRotate, publish = realPublish, reconstruct = realReconstruct }) {
+function runOn({ collab = realCollab, collabPlacement = realCollabPlacement, slice = {}, wallResize = realWallResize, remesh = realRemesh, rotate = realRotate, publish = realPublish, reconstruct = realReconstruct }) {
   const dir = mkdtempSync(join(tmpdir(), 'collab-room-model-target-'));
   const sliceFiles = Object.entries({ ...realSlice, ...slice })
     .filter(([, content]) => content !== null)
     .map(([name, content]) => [`${SLICES_REL}/${name}`, content]);
   try {
-    for (const [rel, content] of [[COLLAB_REL, collab], ...sliceFiles, [WALL_RESIZE_REL, wallResize], [REMESH_REL, remesh], [ROTATE_REL, rotate], [PUBLISH_REL, publish], [RECONSTRUCT_REL, reconstruct]]) {
+    for (const [rel, content] of [[COLLAB_REL, collab], [COLLAB_PLACEMENT_REL, collabPlacement], ...sliceFiles, [WALL_RESIZE_REL, wallResize], [REMESH_REL, remesh], [ROTATE_REL, rotate], [PUBLISH_REL, publish], [RECONSTRUCT_REL, reconstruct]]) {
       const abs = join(dir, rel);
       mkdirSync(dirname(abs), { recursive: true });
       writeFileSync(abs, content);
@@ -112,11 +114,22 @@ test('the unmutated repo passes', () => {
   assert.match(out, /check-collab-room-model-target: OK/);
 });
 
+test('a placement by someone else must reach the named model, in the picture and in the file (#14949)', () => {
+  for (const [anchor, replacement] of [
+    ['roomMeshesFor(get(), modelId)', 'get().geometryResult.meshes'],
+    ['placementIntoFile(get, modelId, entityId,', 'placementIntoFile(get, get().activeModelId, entityId,'],
+  ]) {
+    const { status, out } = runOn({ collabPlacement: replaceOnce(realCollabPlacement, anchor, replacement) });
+    assert.equal(status, 1, out);
+    assert.match(out, /collab placement (reconciler|into the file)/);
+  }
+});
+
 test('the re-mesh geometry mirror must target the edited model (#6233, #6232)', () => {
   const remesh = replaceOnce(
     realRemesh,
-    'get().mirrorEntityGeometry(modelId, id, meshes)',
-    'get().mirrorEntityGeometry(get().activeModelId, id, meshes)',
+    'get().mirrorEntityGeometry(modelId, id, meshes',
+    'get().mirrorEntityGeometry(get().activeModelId, id, meshes',
   );
   const { status, out } = runOn({ remesh });
   assert.equal(status, 1, out);
@@ -126,8 +139,8 @@ test('the re-mesh geometry mirror must target the edited model (#6233, #6232)', 
 test('removing the re-mesh geometry mirror call fails the call-site floor (#6233, #6232)', () => {
   const remesh = replaceOnce(
     realRemesh,
-    'get().mirrorEntityGeometry(modelId, id, meshes)',
-    'void meshes',
+    'get().mirrorEntityGeometry(',
+    'void (',
   );
   const { status, out } = runOn({ remesh });
   assert.equal(status, 1, out);

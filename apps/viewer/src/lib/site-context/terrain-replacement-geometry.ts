@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { clipContextTerrain } from '@ifc-lite/tiles3d';
 import type { MeshData } from '@ifc-lite/geometry';
+import { clipTerrainRefusalError, terrainRefusalError } from '../terrain-refusals';
 
 export type TerrainTriangle = [[number, number], [number, number], [number, number]];
 /** Vertices sent to the clipper, over all meshes. */
@@ -13,7 +14,7 @@ const MAX_OUTPUT_VERTICES = 100_000;
 const MAX_VALUE = 1e12;
 const usable = (value: number) => Math.abs(value) <= MAX_VALUE; // Not a number is not usable either.
 export function terrainTriangles(meshes: readonly MeshData[], translation: readonly number[]): TerrainTriangle[] {
-  if (meshes.reduce((n, m) => n + m.indices.length / 3, 0) > MAX_TRIANGLES) throw new Error('Terrain replacement triangle budget exceeded');
+  if (meshes.reduce((n, m) => n + m.indices.length / 3, 0) > MAX_TRIANGLES) throw terrainRefusalError('terrain.triangleLimit');
   const out: TerrainTriangle[] = [];
   for (const mesh of meshes) {
     const point = (i: number): [number, number] => [mesh.positions[i * 3] + (mesh.origin?.[0] ?? 0) + translation[0],
@@ -57,7 +58,7 @@ function clipPart(mesh: MeshData, bounds: readonly number[], translation: readon
   const [minX, minZ, maxX, maxZ] = bounds;
   const { positions, normals, uvs } = mesh;
   const offset = [0, 1, 2].map(axis => (mesh.origin?.[axis] ?? 0) + translation[axis]);
-  if (!offset.every(usable)) throw new Error('The position of the terrain is not a number, or is too large to cut.');
+  if (!offset.every(usable)) throw terrainRefusalError('terrain.positionInvalid');
   const isUsable = (i: number) => usable(positions[i * 3] + offset[0]) && usable(positions[i * 3 + 1] + offset[1]) && usable(positions[i * 3 + 2] + offset[2])
     && usable(normals[i * 3]) && usable(normals[i * 3 + 1]) && usable(normals[i * 3 + 2]) && (!uvs || (usable(uvs[i * 2]) && usable(uvs[i * 2 + 1])));
   const kept = collector();
@@ -69,7 +70,7 @@ function clipPart(mesh: MeshData, bounds: readonly number[], translation: readon
     const cx = positions[c * 3] + offset[0], cz = positions[c * 3 + 2] + offset[2];
     const clear = (ax <= minX && bx <= minX && cx <= minX) || (ax >= maxX && bx >= maxX && cx >= maxX)
       || (az <= minZ && bz <= minZ && cz <= minZ) || (az >= maxZ && bz >= maxZ && cz >= maxZ);
-    if (!isUsable(a) || !isUsable(b) || !isUsable(c)) throw new Error('The terrain has a point with a value that is not a number, or is too large to cut.');
+    if (!isUsable(a) || !isUsable(b) || !isUsable(c)) throw terrainRefusalError('terrain.pointInvalid');
     const { add } = clear ? kept : sent;
     add(a); add(b); add(c);
   }
@@ -83,8 +84,8 @@ function clipPart(mesh: MeshData, bounds: readonly number[], translation: readon
  * longer used are dropped. So neither the clipper's input nor the result has more vertices
  * than with the whole surface sent. */
 export async function subtractTerrain(meshes: readonly MeshData[], coverage: TerrainTriangle[], translation: readonly number[]): Promise<MeshData[]> {
-  if (coverage.length > MAX_TRIANGLES) throw new Error('Terrain replacement input budget exceeded');
-  if (!coverage.flat(2).every(usable)) throw new Error('The outline to cut out has a coordinate that is not a number, or is too large to cut.');
+  if (coverage.length > MAX_TRIANGLES) throw terrainRefusalError('terrain.inputLimit');
+  if (!coverage.flat(2).every(usable)) throw terrainRefusalError('terrain.outlineInvalid');
   const bounds = [Infinity, Infinity, -Infinity, -Infinity];
   for (const [x, z] of coverage.flat()) {
     bounds[0] = Math.min(bounds[0], x); bounds[1] = Math.min(bounds[1], z);
@@ -94,23 +95,28 @@ export async function subtractTerrain(meshes: readonly MeshData[], coverage: Ter
   let sentVertices = 0;
   let verticesUsed = 0;
   for (const mesh of meshes) {
-    if (mesh.entityIds || mesh.textureRef) throw new Error('Terrain replacement does not support merged or textured vertex channels');
+    if (mesh.entityIds || mesh.textureRef) throw terrainRefusalError('terrain.unsupportedChannels');
     const part = clipPart(mesh, bounds, translation);
     sentVertices += part.sent.from.length;
-    if (sentVertices > MAX_INPUT_VERTICES) throw new Error('Terrain replacement input budget exceeded');
+    if (sentVertices > MAX_INPUT_VERTICES) throw terrainRefusalError('terrain.inputLimit');
     verticesUsed += part.kept.from.length;
-    if (verticesUsed > MAX_OUTPUT_VERTICES) throw new Error('Terrain replacement output budget exceeded');
+    if (verticesUsed > MAX_OUTPUT_VERTICES) throw terrainRefusalError('terrain.outputLimit');
     parts.push(part);
   }
   const out: MeshData[] = [];
   for (const { mesh, offset, kept, sent } of parts) {
     const vertices = sent.from.map(i => [mesh.positions[i * 3] + offset[0], mesh.positions[i * 3 + 1] + offset[1], mesh.positions[i * 3 + 2] + offset[2],
       mesh.normals[i * 3], mesh.normals[i * 3 + 1], mesh.normals[i * 3 + 2], ...(mesh.uvs ? [mesh.uvs[i * 2], mesh.uvs[i * 2 + 1]] : [])]);
-    const result = vertices.length
-      ? JSON.parse(await clipContextTerrain(JSON.stringify({ vertices, indices: sent.indices, coverage }))) as { vertices: number[][]; indices: number[] }
-      : { vertices: [], indices: [] };
+    let result: { vertices: number[][]; indices: number[] };
+    try {
+      result = vertices.length
+        ? JSON.parse(await clipContextTerrain(JSON.stringify({ vertices, indices: sent.indices, coverage }))) as { vertices: number[][]; indices: number[] }
+        : { vertices: [], indices: [] };
+    } catch (error) {
+      throw clipTerrainRefusalError(error);
+    }
     verticesUsed += result.vertices.length;
-    if (verticesUsed > MAX_OUTPUT_VERTICES) throw new Error('Terrain replacement output budget exceeded');
+    if (verticesUsed > MAX_OUTPUT_VERTICES) throw terrainRefusalError('terrain.outputLimit');
     const first = kept.from.length;
     const count = first + result.vertices.length;
     const positions = new Float32Array(count * 3);

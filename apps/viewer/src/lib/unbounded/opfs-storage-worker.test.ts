@@ -138,8 +138,10 @@ describe('storage worker while tiles load (#14653)', () => {
     const first = tab(opfs), second = tab(opfs);
     await indexStreamed(first.client, 3);
     await first.client.writeCachedTile(1, tile(1), true);
-    assert.equal((await reopen(second.client)).hit, false);
-    await assert.rejects(second.client.beginCold(STREAMED.key), /locked/);
+    const { hit, inUse } = await reopen(second.client);
+    assert.deepEqual([hit, inUse], [false, true]);
+    const refused = await second.client.beginCold(STREAMED.key).catch((error: unknown) => error);
+    assert.equal(storageFailure(refused)?.code, 'unbounded_already_open', String(refused));
     second.client.dispose();
     assert.equal(await first.client.writeCachedTile(2, tile(2), true), true);
     first.client.dispose();
@@ -147,6 +149,120 @@ describe('storage worker while tiles load (#14653)', () => {
     assert.equal((await reopen(third.client)).hit, true);
     assert.deepEqual(await third.client.readCachedTile(1), tile(1));
     assert.deepEqual(await third.client.readCachedTile(2), tile(2));
+  });
+
+  it('keeps the index the first tab is saving when a second tab opens the same file at that moment (#14916)', async () => {
+    const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs);
+    let refused: unknown;
+    // blocks.bin and tiles_meta.bin are written and closed by now, and manifest.json is about to be.
+    opfs.onOpen = async name => {
+      if (name !== 'manifest.json' || refused) return;
+      refused = 'pending';
+      refused = await second.client.beginCold(STREAMED.key).catch((error: unknown) => error);
+    };
+    await indexStreamed(first.client, 3);
+    assert.equal(storageFailure(refused)?.code, 'unbounded_already_open', String(refused));
+    second.client.dispose();
+    first.client.dispose();
+    assert.equal((await reopen(tab(opfs).client)).hit, true, 'the file opens from its stored index afterwards');
+  });
+
+  for (const [what, act] of [
+    ['builds a new index', (client: OpfsStorageClient) => client.beginCold(STREAMED.key)],
+    ['discards the index', (client: OpfsStorageClient) => client.invalidate(STREAMED.key)],
+  ] as const) it(`keeps the index the first tab is opening when a second tab ${what} at that moment (#14916)`, async () => {
+    const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs), stored = tab(opfs);
+    await indexStreamed(stored.client, 3);
+    stored.client.dispose();
+    let seen: unknown[] | undefined;
+    // The tables are open by now, and manifest.json is about to be.
+    opfs.onOpen = async name => {
+      if (name !== 'manifest.json' || seen) return;
+      seen = [];
+      const { hit, inUse } = await reopen(second.client);
+      seen = [hit, inUse, storageFailure(await act(second.client).catch((error: unknown) => error))?.code];
+    };
+    assert.equal((await reopen(first.client)).hit, true);
+    assert.deepEqual(seen, [false, true, 'unbounded_already_open']);
+    second.client.dispose();
+    first.client.dispose();
+    assert.equal((await reopen(tab(opfs).client)).hit, true, 'the first tab saved no tile, and the index is still there');
+  });
+
+  it('discards no index when it cannot tell who has the file (#14916)', async () => {
+    const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs), stored = tab(opfs);
+    await indexStreamed(stored.client, 3);
+    stored.client.dispose();
+    let refused: unknown;
+    opfs.onOpen = async name => {
+      if (name !== 'manifest.json' || refused) return;
+      opfs.onOpen = () => { throw Object.assign(new Error('the disk is busy'), { name: 'NotReadableError' }); };
+      refused = await second.client.invalidate(STREAMED.key).catch((error: unknown) => error);
+      opfs.onOpen = undefined;
+    };
+    assert.equal((await reopen(first.client)).hit, true);
+    assert.match(String(refused), /the disk is busy/);
+    first.client.dispose();
+    assert.equal((await reopen(second.client)).hit, true);
+  });
+
+  it('knows that a file is open while its index is built, opened and used, and reads nothing for it (#14916)', async () => {
+    const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs);
+    const reads: string[] = [];
+    opfs.onRead = name => { reads.push(name); };
+    assert.equal(await second.client.isInUse(STREAMED.key), false, 'never stored');
+    await first.client.beginCold(STREAMED.key);
+    assert.equal(await second.client.isInUse(STREAMED.key), true, 'no manifest yet');
+    first.client.dispose();
+    const next = tab(opfs);
+    await indexStreamed(next.client, 3);
+    reads.length = 0;
+    assert.equal(await second.client.isInUse(STREAMED.key), true);
+    next.client.dispose();
+    assert.equal(await second.client.isInUse(STREAMED.key), false);
+    assert.deepEqual(reads, []);
+    assert.equal((await reopen(second.client)).hit, true, 'asking changed nothing');
+  });
+
+  it('leaves no gap in which another tab opens the index that the first one is discarding (#14916)', async () => {
+    const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs);
+    await indexStreamed(first.client, 3);
+    const discarded = first.client.invalidate(STREAMED.key), taken = reopen(second.client);
+    await discarded;
+    assert.equal((await taken).hit, false);
+    assert.ok(!opfs.files.has('manifest.json'));
+    assert.equal(await second.client.isInUse(STREAMED.key), false, 'and it is free afterwards');
+  });
+
+  for (const [what, act] of [
+    ['discards', async () => {}],
+    ['replaces', (client: OpfsStorageClient) => indexStreamed(client, 5)],
+  ] as const) it(`does not open an index that another tab ${what} after it was read (#14916)`, async () => {
+    const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs);
+    await indexStreamed(first.client, 3);
+    // The manifest has been read by now, and no table is open yet.
+    opfs.onRead = async name => {
+      if (name !== 'blocks.bin') return;
+      opfs.onRead = undefined;
+      await first.client.invalidate(STREAMED.key);
+      await act(first.client);
+      first.client.dispose();
+    };
+    const { hit, inUse } = await reopen(second.client);
+    assert.deepEqual([hit, inUse], [false, false]);
+    assert.equal(await second.client.isInUse(STREAMED.key), false, 'nothing stays open');
+    await indexStreamed(second.client, 4);
+  });
+
+  it('frees every file when a new index cannot replace the old one (#14916)', async () => {
+    const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs), folder = opfs.folder.bind(opfs);
+    opfs.folder = owner => Object.assign(folder(owner), {
+      removeEntry: async (name: string) => { if (name === 'hlod.bin') throw Object.assign(new Error('no access'), { name: 'NoAccessError' }); },
+    });
+    const failing = new OpfsStorageClient(undefined, new MemoryStorageWorker(opfs));
+    await assert.rejects(failing.beginCold(STREAMED.key), /no access/);
+    assert.equal(await second.client.isInUse(STREAMED.key), false);
+    await first.client.beginCold(STREAMED.key);
   });
 
   for (const dropped of ['normal', 'private'] as const) {

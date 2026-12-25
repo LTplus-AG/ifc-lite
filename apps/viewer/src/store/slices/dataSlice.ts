@@ -13,6 +13,7 @@ import type { GeometryResult, CoordinateInfo, MeshData } from '@ifc-lite/geometr
 import type { FederatedModel } from '../types.js';
 import type { AppliedEntityLevelOffsets } from './levelDisplaySlice.js';
 import { appendGeometryBatchPatch } from './dataSlice.appendGeometryBatch.js';
+import { scheduleAfterFileChange } from './schedule-owner.js';
 import { backupWithout, modelDataPatch, modelGeometry, recolouredGeometry, recolouredModelsPatch } from './dataSlice.modelWrites.js';
 
 /**
@@ -197,7 +198,13 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
   pendingMeshRotations: null,
 
   // Actions
-  setIfcDataStore: (modelId, ifcDataStore) => set((state) => modelDataPatch(state, modelId, { ifcDataStore }) ?? {}),
+  setIfcDataStore: (modelId, ifcDataStore) => set((state) => {
+    const patch = modelDataPatch(state, modelId, { ifcDataStore });
+    if (!patch) return {};
+    return modelId === null || !state.models.has(modelId)
+      ? { ...patch, ...scheduleAfterFileChange(state, ifcDataStore) }
+      : patch;
+  }),
 
   setGeometryResult: (modelId, geometryResult) => set((state) => {
     const patch = modelDataPatch(state, modelId, { geometryResult });

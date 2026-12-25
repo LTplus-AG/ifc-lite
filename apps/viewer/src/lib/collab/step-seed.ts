@@ -29,6 +29,7 @@ import { PropertyValueType } from '@ifc-lite/data';
 import { unroundedPropertyValue } from '@ifc-lite/export/step-records';
 import type { ModelSlotRef, StepSeedEntity, StepSeedSource } from '@ifc-lite/collab';
 import { LEGACY_ROOM_SLOT, roomSlotPath } from './model-slot-ref';
+import { declarationForSeed } from './quantity-declaration';
 import { inUnitOfFile, roomUnitsOf } from './room-units';
 import { ifcClassUri } from './schema-attribute-names';
 
@@ -167,12 +168,15 @@ export function buildStepSeedSource(
         }
       }
       const quantities: NonNullable<StepSeedEntity['quantities']> = Object.create(null);
+      const quantityTypes: NonNullable<StepSeedEntity['quantityTypes']> = Object.create(null);
       for (const qset of store.getQuantities?.(expressId) ?? store.quantities?.getForEntity?.(expressId) ?? []) {
         for (const quantity of qset.quantities) {
           const value = inUnitOfFile(quantity, units);
-          if (value === null) continue;
+          // One that cannot be given in the file's unit is sent as it is, and what is known of its unit is said beside it.
           const values = quantities[qset.name] ?? (quantities[qset.name] = Object.create(null));
-          values[quantity.name] = value;
+          values[quantity.name] = value ?? quantity.value;
+          const types = quantityTypes[qset.name] ?? (quantityTypes[qset.name] = Object.create(null));
+          types[quantity.name] = declarationForSeed(qset.name, quantity, value !== null);
         }
       }
 
@@ -199,6 +203,7 @@ export function buildStepSeedSource(
         attributes,
         psets: Object.keys(psets).length ? psets : undefined,
         quantities: Object.keys(quantities).length ? quantities : undefined,
+        quantityTypes,
         children: childrenByPath.get(roomSlotPath(slot, guid)),
       };
     }

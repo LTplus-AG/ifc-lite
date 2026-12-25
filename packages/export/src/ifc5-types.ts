@@ -12,6 +12,7 @@ import type { StepGeoreferencingOptions } from './step-coordinate-options.js';
 import type { PropertyCollision } from './ifc5-pset-properties.js';
 import type { Ifc5GeoreferenceLeftOut } from './ifc5-georeference.js';
 import type { Ifc5ElementRef, Ifc5LeftOutElement } from './ifc5-left-out.js';
+import type { Ifc5LeftOutProperty } from './ifc5-property-units.js';
 import type { Ifc5LeftOutQuantity } from './ifc5-quantities.js';
 
 /** Options for IFC5 export */
@@ -97,6 +98,8 @@ export interface Ifc5ExportResult {
     quantitiesLeftOut: Ifc5LeftOutQuantity[];
     /** What of the georeferencing is not in the file, and why (#14805). */
     georeferencingLeftOut: Ifc5GeoreferenceLeftOut[];
+    /** Properties that are not in the file because of their unit or value, each with its set and the reason (#14990). */
+    propertiesLeftOut: Ifc5LeftOutProperty[];
   };
 }
 

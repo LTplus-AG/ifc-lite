@@ -45,14 +45,19 @@ export function getAggregatedChildren(
  * and excluding `rootId` itself. Cycle-guarded against malformed files
  * (A aggregates B, B aggregates A) so it always terminates. Order is a stable
  * pre-order so callers can rely on it for display.
+ *
+ * Pass one `seen` set to walk several roots: a part an earlier root listed is
+ * left out, with what is below it, so parts chained or shared between the roots
+ * are walked once (#14614).
  */
 export function collectAggregatedDescendants(
   relationships: DecompositionRelationships | undefined,
-  rootId: number
+  rootId: number,
+  seen: Set<number> = new Set()
 ): number[] {
-  if (!relationships) return [];
+  if (!relationships || seen.has(rootId)) return [];
   const out: number[] = [];
-  const seen = new Set<number>([rootId]);
+  seen.add(rootId);
   // DFS with an explicit stack; push children in reverse so siblings keep
   // their authored order in the pre-order output.
   const stack: number[] = [];

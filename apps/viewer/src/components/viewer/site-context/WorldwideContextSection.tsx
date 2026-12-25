@@ -30,7 +30,11 @@ import {
 import { PLAN_SOURCE_EPSG } from '@/lib/site-context/streetscape-plan';
 import { datumGridCredits } from '@/lib/geo/datum-grid-credits';
 import { loadWorldwideContext } from '@/lib/site-context/worldwide-context-load';
-import { FOOTPRINT_SOURCE_HEIGHTS_EMPTY } from '@/lib/site-context/site-context-snapshot';
+import {
+  FOOTPRINT_SOURCE_HEIGHTS_EMPTY,
+  OVERTURE_BUILDINGS_EMPTY,
+  OVERTURE_BUILDINGS_UNDERGROUND_ONLY,
+} from '@/lib/site-context/site-context-snapshot';
 import { shownIssue } from '@/lib/site-context/shown-issue';
 import { isKeptLayer, worldwideAnchorDeclaration } from '@/lib/site-context/worldwide-context-lifetime';
 import { IssueList } from './IssueList';
@@ -170,6 +174,9 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
               const unplacedIssue = kind === 'buildings' && footprints && result?.status !== 'error'
                 ? result?.issues.find(issue => issue.code === FOOTPRINT_SOURCE_HEIGHTS_EMPTY)
                 : undefined;
+              const emptyAreaIssue = kind === 'buildings' && footprints && result?.status !== 'error'
+                ? result?.issues.find(issue => issue.code === OVERTURE_BUILDINGS_EMPTY || issue.code === OVERTURE_BUILDINGS_UNDERGROUND_ONLY)
+                : undefined;
               const loadFootprintsAs = (mode: FootprintMassingMode) => {
                 if (!footprints) return;
                 choose({ massing: mode });
@@ -200,10 +207,24 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                     </div>
                   )}
                   {source?.standsIn && <p className="text-2xs text-warn">{t('siteContext.worldwide.standsIn')}</p>}
-                  {result && !(result.status === 'idle' && unplacedIssue) && (
+                  {result && !(result.status === 'idle' && (unplacedIssue || emptyAreaIssue)) && (
                     <output className="block text-2xs text-muted-foreground">{t(`siteContext.status.${result.status}`)}</output>
                   )}
                   {result?.status === 'error' && <p role="alert" className="text-2xs text-error">{t('siteContext.worldwide.loadFailed')}</p>}
+                  {emptyAreaIssue && (
+                    <div
+                      data-testid="worldwide-footprints-empty-area-notice"
+                      className="rounded border border-border p-1.5 text-2xs text-muted-foreground break-words"
+                    >
+                      <output className="block text-foreground">
+                        {emptyAreaIssue.code === OVERTURE_BUILDINGS_EMPTY
+                          ? t('siteContext.worldwide.noBuildingsInArea')
+                          : typeof emptyAreaIssue.count === 'number' && emptyAreaIssue.count > 0
+                            ? t('siteContext.worldwide.undergroundBuildingsOnly', { count: emptyAreaIssue.count })
+                            : emptyAreaIssue.message}
+                      </output>
+                    </div>
+                  )}
                   {unplacedIssue && (
                     <div
                       data-testid="worldwide-footprints-unplaced-notice"
@@ -221,7 +242,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                       </div>
                     </div>
                   )}
-                  <IssueList summary={t('siteContext.card.issues')} messages={result?.issues.filter(issue => issue !== unplacedIssue).map(issue => shownIssue(issue, t)) ?? []} />
+                  <IssueList summary={t('siteContext.card.issues')} messages={result?.issues.filter(issue => issue !== unplacedIssue && issue !== emptyAreaIssue).map(issue => shownIssue(issue, t)) ?? []} />
                   {credits.size > 0 && (
                     <details className="text-2xs text-muted-foreground break-words">
                       <summary>{t('siteContext.card.attribution')}</summary>

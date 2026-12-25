@@ -18,6 +18,8 @@ import { roomPropertyApi } from '@/lib/collab/room-property-api.js';
 import { pathForEntity } from '@/lib/collab/entity-paths.js';
 import { noteSentTogether } from '@/lib/collab/sent-edits.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
+import { collabNotice } from '@/lib/collab/collab-notices.js';
+import { resolve } from '@/i18n/registry';
 import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import { rememberRemesh } from '@/lib/remesh/remesh-registry.js';
 import { modelEditTarget, recordResolvedModellingCommit, type ModelEditTarget, type ModellingStore } from './mutation-modelling-records.js';
@@ -42,9 +44,9 @@ export function editRoofIn(store: ModellingStore, modelId: string, expressId: nu
     const batch = last ? state.mutationBatchTags.get(last.id) : undefined;
     if (batch) rememberRemesh(store.getState, batch, modelId, [expressId], 'hostsChanged',
       () => mirrorRoofHistoryDefinition(store, modelId, expressId), error => {
-        const roomId = store.getState().collabSession?.roomId ?? 'the active room';
+        const roomId = store.getState().collabSession?.roomId ?? resolve('notices.collab.activeRoom');
         const detail = error instanceof Error ? ` (${error.message})` : '';
-        store.setState({ collabGeometryNotice: `Roof #${expressId} history was restored and remeshed locally, but its shared definition could not be updated in room "${roomId}"${detail}.` });
+        store.setState({ collabGeometryNotice: collabNotice.roofHistoryNotShared(expressId, roomId, detail) });
       });
     return { ok: true, remesh };
   } catch (error) {
@@ -136,7 +138,7 @@ function withRoofDefinitionRollback<T>(store: ModellingStore, target: ModelEditT
       // A refused draft is unchanged locally and in the room. Surface the
       // publication failure through the layout's existing notice channel.
       if (before.size > 0) store.setState({ collabGeometryNotice:
-        `Roof #${id} was not changed because it could not be shared with room "${room.session.roomId}". The previous shared roof was restored.` });
+        collabNotice.roofNotShared(id, room.session.roomId) });
       throw publicationFailure ?? error;
     }
   });

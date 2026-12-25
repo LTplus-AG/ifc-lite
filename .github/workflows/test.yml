@@ -1369,6 +1369,12 @@ jobs:
       - name: Verify default viewer is retained-free
         run: node scripts/check-viewer-retained-free.mjs
 
+      # Vercel writes the viewer's chunks to assets/<deploymentId>/, CI to
+      # assets/. A build check that knows only the second passes here and stops
+      # the deployment, so run every one of them on Vercel's layout too.
+      - name: Run the viewer build checks on Vercel's asset layout
+        run: node scripts/check-viewer-vercel-layout.mjs
+
       # Fail the build if shared modules or a later static import pull these
       # on-demand features back into the HTML/static-import startup closure.
       - name: Verify viewer deferred panels remain lazy
@@ -2735,6 +2741,7 @@ jobs:
             scripts/check-test-teardown-order.test.mjs \
             scripts/check-test-wiring.test.mjs \
             scripts/check-tla-chunk-await.test.mjs \
+            scripts/check-viewer-vercel-layout.test.mjs \
             scripts/check-workflow-report-paths.test.mjs \
             scripts/check-yield-copies.test.mjs \
             scripts/docs/check-package-readmes.test.mjs \

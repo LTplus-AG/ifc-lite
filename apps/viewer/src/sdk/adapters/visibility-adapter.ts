@@ -7,21 +7,21 @@ import type { StoreApi } from './types.js';
 import { getModelForRef, type ModelLike } from './model-compat.js';
 import { collectSpatialSubtreeElementsWithIfcSpace } from '../../store/basketVisibleSet.js';
 import { toGlobalIdForRef, toGlobalIdFromModels } from '../../store/globalId.js';
-import { expandsToContents, spatialSubtreeRelationships } from '../../store/basketVisibleSet.refs.js';
+import { entityWithRoomParts, expandsToContents, spatialSubtreeRelationships } from '../../store/basketVisibleSet.refs.js';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { resolvePresentationIds } from '../../lib/presentation/resolvePresentationIds.js';
 
 /**
  * If `ref` points to a spatial structure element (storey, building, etc.),
- * expand it to the local expressIds of all contained elements.
- * Otherwise return the original expressId as-is.
+ * expand it to the local expressIds of all contained elements. A room gives
+ * itself and the elements it aggregates directly; any other entity itself.
  */
 function expandSpatialRef(ref: EntityRef, model: ModelLike, view: MutablePropertyView | null): number[] {
   const dataStore = model.ifcDataStore;
   // Native-metadata-only models have no parsed data store — visibility
   // expansion isn't possible, fall back to the single ref.
   if (!dataStore) return [ref.expressId];
-  if (!expandsToContents(dataStore, view, ref.expressId)) return [ref.expressId];
+  if (!expandsToContents(dataStore, view, ref.expressId)) return entityWithRoomParts(dataStore, view, ref.expressId);
 
   const hierarchy = dataStore.spatialHierarchy;
   if (!hierarchy) return [ref.expressId];

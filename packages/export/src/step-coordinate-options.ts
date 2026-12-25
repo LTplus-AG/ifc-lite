@@ -36,6 +36,8 @@ export interface StepGeoreferencingOptions {
   georefMutations?: {
     projectedCRS?: Partial<ProjectedCRS>;
     mapConversion?: Partial<MapConversion>;
+    /** `mapConversion` fields explicitly supplied/confirmed by the user, even when equal to the source value (#15192). */
+    explicitMapConversion?: readonly (keyof MapConversion)[];
     /**
      * The IfcGeometricRepresentationContexts a created IfcMapConversion may convert from, in the planner's order of
      * preference (`bim.georef` ranks them on the session's created, deleted and edited contexts). The exporter takes

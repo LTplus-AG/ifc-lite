@@ -22,6 +22,7 @@ import {
   exportIfcxToStep,
   type Ifc5GeoreferenceLeftOut,
   type Ifc5LeftOutElement,
+  type Ifc5LeftOutProperty,
   type Ifc5LeftOutQuantity,
   type IfcSchemaVersion,
 } from '@ifc-lite/export';
@@ -34,6 +35,13 @@ const QUANTITY_REASONS: Record<Ifc5LeftOutQuantity['reason'], string> = {
   'not-writable': 'its name or value cannot be written',
   grouped: 'it groups other quantities, and IFCX has no form for that',
   unreadable: 'the model has no readable value for it',
+};
+
+/** Why a property is not among the IFC5 attributes (#14990). */
+const PROPERTY_REASONS: Record<Ifc5LeftOutProperty['reason'], string> = {
+  'unknown-unit': 'its unit is not known',
+  'not-writable': 'its value would lose a unit or a part of it',
+  'other-meaning': 'its official IFC5 name stands for something else',
 };
 
 /** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
@@ -159,6 +167,7 @@ export async function convertCommand(args: string[]): Promise<void> {
       ...result.stats.propertyCollisions.map((c) => `Property "${c.propertyName}" on #${c.entityId} collided across ${c.psetNames.join(', ')}${c.valueLost ? ' (value overwritten)' : ''}.`),
       ...result.stats.roundedIntegers.map((r) => `Integer "${r.propertyName}" of ${r.psetName} on #${r.entityId} is beyond 2^53${r.valueLost ? ' and was written rounded' : ': the file has every digit, but a reader that parses JSON numbers as doubles rounds it'}.`),
       ...result.stats.quantitiesLeftOut.map((q) => `Quantity "${q.quantityName}" of "${q.setName}" on #${q.entityId} is not among the IFC5 attributes: ${QUANTITY_REASONS[q.reason]} (preserved in STEP provenance).`),
+      ...result.stats.propertiesLeftOut.map((p) => `Property "${p.propertyName}" of "${p.setName}" on #${p.entityId} is not among the IFC5 attributes: ${PROPERTY_REASONS[p.reason]} (preserved in STEP provenance).`),
     ];
     const content = Buffer.from(result.content, 'utf-8');
     await writeFile(outPath, content);

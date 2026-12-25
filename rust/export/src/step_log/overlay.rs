@@ -43,6 +43,8 @@ pub(crate) struct QuantMut {
     pub(crate) op: Op,
     pub(crate) value: Option<f64>,
     pub(crate) quantity_type: Option<u8>,
+    /// The edit names a unit, so the record of the file does not say it (#14673).
+    pub(crate) names_unit: bool,
 }
 
 /// A set-level history entry: which name an entity touched, and whether the
@@ -73,6 +75,8 @@ pub(crate) struct Overlay {
     pub(crate) quants: HashMap<(u32, String, String), QuantMut>,
     pub(crate) new_qsets: HashMap<u32, Vec<QSet>>,
     pub(crate) deleted_qsets: HashSet<(u32, String)>,
+    /// The quantity-set records of the file deleted before the log gave them a new name.
+    pub(crate) deleted_before_rename: HashSet<(u32, u32)>,
     /// Named attribute edits, per entity in insertion order (last value wins
     /// in place, as `Map.set` on an existing key does).
     pub(crate) attributes: HashMap<u32, Vec<(String, String)>>,

@@ -9,6 +9,7 @@ import { editableMember } from './base-property-sets.js';
 import { deletedPropertyBefore, propertyHistoryBefore, rowsOfEdit, unitKept, withFileUnit } from './property-history-before.js';
 import { computeSetClaims, hiddenIdsForSet, mutatedMembersForInstance, targetedMutation, targetsSet } from './same-name-set-claims.js';
 import { memberHiddenByRemoval, memberId, preservedRenameRemoval, resolveDeleteMutation, survivingBaseMember, type RenameHiddenIds } from './rename-member-visibility.js';
+import { dropReplacedProperties } from './replaced-set-members.js';
 import { historyRows, type PropertyRow } from './set-history-rows.js';
 import { generateMutationId, propertyKey, type Mutation, type PropertyMutation, type PropertyValue, type SetOverlaySnapshot } from './types.js';
 
@@ -16,7 +17,7 @@ export type OverlayPropertySet = PropertySet & { renamedFrom?: string };
 
 export interface PropertyOverlayContext {
   detachedSets: DetachedSets;
-  originalPropertySets(id: number): PropertySet[];
+  originalPropertySets(id: number): PropertySet[]; listedInFile(id: number): ReturnType<Parameters<typeof attached>[4]>;
   modelId: string;
   propertyMutations: Map<string, PropertyMutation>;
   propertyTargets: Map<string, readonly [string, string]>;
@@ -25,6 +26,7 @@ export interface PropertyOverlayContext {
   newPsets: Map<number, Map<string, OverlayPropertySet>>;
   resolveBaseEntityId: (entityId: number) => number;
   getBasePropertiesForEntity: (entityId: number) => PropertySet[];
+  hasPropertyBase: () => boolean;
   refuseParameterValues: (entityId: number, name: string, action: string) => void; refusePredefinedSet: (entityId: number, psetName: string, action: string, propName?: string, preferOrdinary?: boolean) => void;
   setPropertyMutation: (entityId: number, key: string, mutation: PropertyMutation, target: readonly [string, string]) => void;
   deletePropertyMutation: (entityId: number, key: string) => void;
@@ -57,7 +59,7 @@ export function readPropertiesForEntity(
   const result: OverlayPropertySet[] = [];
   const seenPsets = new Set<string>();
   const basePsets = baseProvider
-    ? attached(ctx.detachedSets, entityId, 'property', baseProvider(ctx.resolveBaseEntityId(entityId)), () => ctx.originalPropertySets(entityId))
+    ? attached(ctx.detachedSets, entityId, 'property', baseProvider(ctx.resolveBaseEntityId(entityId)), () => ctx.listedInFile(entityId))
     : ctx.getBasePropertiesForEntity(entityId);
 
   const hiddenBySet = new Map<string, RenameHiddenIds | undefined>();
@@ -280,17 +282,8 @@ export function removePropertyOverlay(
   }
 
   const mutation: Mutation = {
-    id: generateMutationId(),
-    type: 'DELETE_PROPERTY',
-    ...removal,
-    timestamp: Date.now(),
-    modelId: ctx.modelId,
-    entityId,
-    psetName,
-    propName,
-    oldValue,
-    newValue: null,
-    valueType: row?.type, dataType: row?.dataType, unit: row?.unit,
+    id: generateMutationId(), type: 'DELETE_PROPERTY', ...removal, timestamp: Date.now(), modelId: ctx.modelId, entityId, psetName, propName,
+    oldValue, newValue: null, valueType: row?.type, dataType: row?.dataType, unit: row?.unit,
     ...deletedPropertyBefore(prior, newPset !== undefined), ...(!skipHistory && rowsOfEdit(prior, next)),
   };
 
@@ -314,6 +307,7 @@ export function createPropertySetOverlay(
     return preservedRenameRemoval(prior, rename?.origins.get(prop.name), { psetName, propName: prop.name });
   });
   const before = ctx.captureSetOverlay('property', entityId, psetName);
+  if (!rename) dropReplacedProperties(ctx, entityId, psetName);
   // Mask a vacated base row only after capturing the original destination.
   if (rename?.maskBase) ctx.deletedPsets.add(`${entityId}:${psetName}`);
 

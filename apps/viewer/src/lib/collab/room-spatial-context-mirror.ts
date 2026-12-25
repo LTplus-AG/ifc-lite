@@ -12,12 +12,16 @@ import { createRoomSpatialContext, decodeRoomSpatialContext, receivedGeorefMutat
 import { applyRoomModelData } from './room-model-apply';
 import { invalidateHistoryPatch } from '@/store/slices/mutation-redo-remote-guard';
 import { isGeorefMutation } from '@/store/slices/mutation-history-prune';
+import { collabNotice, isRoomNoticeError } from './collab-notices';
 
 /** #6499: edit, undo and redo all publish through the same slot metadata. */
 export function attachRoomSpatialContextMirror(api: StoreApi<ViewerState>, session: CollabSession): () => void {
   const models = session.doc.getMap<unknown>('models');
   let applying = false, publishing = false;
-  const notice = (error: unknown) => api.setState({ collabGeometryNotice: error instanceof Error ? error.message : String(error) });
+  const notice = (error: unknown) => {
+    if (!isRoomNoticeError(error)) console.warn('[collab] room spatial context update failed:', error);
+    api.setState({ collabGeometryNotice: isRoomNoticeError(error) ? error.message : collabNotice.spatialNotApplied() });
+  };
   const receive: Parameters<typeof models.observe>[0] = event => {
     if (publishing || api.getState().collabSession !== session) return;
     applying = true; // Applying remote facts must never echo through the local edit subscription.
@@ -49,7 +53,7 @@ export function attachRoomSpatialContextMirror(api: StoreApi<ViewerState>, sessi
           const current = api.getState();
           api.setState(invalidateHistoryPatch(current.undoStacks, current.redoStacks, current.mutationBatchTags,
             current.mutationMeshTranslations, modelId, isGeorefMutation,
-            'A collaborator changed georeferencing. Conflicting local undo and redo history was cleared.'));
+            collabNotice.georefHistoryCleared()));
           applyRoomModelData(api.getState(), modelId, { ifcDataStore: store });
         } catch (error) { notice(error); }
       }

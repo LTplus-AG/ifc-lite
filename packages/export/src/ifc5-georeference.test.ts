@@ -155,6 +155,17 @@ describe('an IFCX file keeps the place of the model on the map (#14805)', () => 
   });
 });
 
+describe('a rotation of which only one value is stated (#14849)', () => {
+  it.each([{ xAxisAbscissa: -1 }, { xAxisAbscissa: 0.6 }, { xAxisOrdinate: 1 }])('%j is no rotation, and an edit of the other value completes it', async (axis) => {
+    const store = await load({ operation: conversion({ ...swiss, ...axis }) });
+    expect((await read(write(store).content))?.mapConversion).toMatchObject({ ...swiss, xAxisAbscissa: 1, xAxisOrdinate: 0 });
+    const other = axis.xAxisOrdinate === undefined ? { xAxisOrdinate: 0.8 } : { xAxisAbscissa: 0 };
+    const map = (await read(write(store, { georefMutations: { mapConversion: other } }).content))!.mapConversion!;
+    const stated = { xAxisAbscissa: 0, xAxisOrdinate: 0, ...axis, ...other };
+    expect(Math.atan2(map.xAxisOrdinate!, map.xAxisAbscissa!)).toBeCloseTo(Math.atan2(stated.xAxisOrdinate, stated.xAxisAbscissa), 12);
+  });
+});
+
 describe('edits are merged over the source (#14805)', () => {
   const georefMutations = { projectedCRS: { name: 'EPSG:25832' }, mapConversion: { eastings: 500000 } };
   it('writes the edited values beside the ones of the source', async () => {
@@ -277,6 +288,15 @@ describe('what the format cannot hold is left out and named (#14805)', () => {
     const { content, leftOut } = write(await load(spec), { georefMutations });
     expect(leftOut).toEqual([]);
     expect((await read(content))?.mapConversion).toMatchObject({ eastings: 2600000, northings: 1200000, orthogonalHeight: orthogonalHeight ?? 0 });
+  });
+
+  it('writes a renamed geographic source when the old height number is explicitly confirmed (#15192)', async () => {
+    const store = await load(GEOGRAPHIC);
+    const base = { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 2600000, northings: 1200000, orthogonalHeight: 400 } };
+    expect(write(store, { georefMutations: base }).leftOut).toEqual([{ reason: 'geographic', attributes: ['OrthogonalHeight'] }]);
+    const confirmed = write(store, { georefMutations: { ...base, explicitMapConversion: ['orthogonalHeight'] } });
+    expect(confirmed.leftOut).toEqual([]);
+    expect((await read(confirmed.content))?.mapConversion).toMatchObject({ eastings: 2600000, northings: 1200000, orthogonalHeight: 400 });
   });
 
   it('writes a factor of zero that was edited to 1', async () => {

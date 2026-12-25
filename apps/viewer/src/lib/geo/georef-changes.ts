@@ -16,7 +16,7 @@ import {
   type IfcDataStore, type MapConversion,
 } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { getIfcLengthUnitScale, mergeMapConversion, mergeProjectedCRS, type GeorefMutationDataLike } from './effective-georef';
+import { foreignPositionFields, getIfcLengthUnitScale, mergeMapConversion, mergeProjectedCRS, type GeorefMutationDataLike } from './effective-georef';
 import { resolveMapAxisDirection } from './map-axis-direction';
 import { asInFile, editsOfFile, MAP_CONVERSION_FIELDS, PROJECTED_CRS_FIELDS } from './pending-georef-fields';
 
@@ -88,7 +88,21 @@ export function changesGeoreferencing(
     && (file?.source !== 'ePSetMapConversion' || lengthUnitScale === 1)
     ? { ...edits.projectedCRS, mapUnit: shownCrs.mapUnit }
     : edits.projectedCRS;
-  const { xAxisAbscissa, xAxisOrdinate, ...others } = edits.mapConversion ?? {};
+  const { xAxisAbscissa, xAxisOrdinate, ...rawOthers } = edits.mapConversion ?? {};
+  const isGeographicSource = file?.projectedCRS?.kind === 'geographic' || file?.source === 'siteLocation';
+  const sourceUnstated = file?.mapConversion?.unstated;
+  const isUnstated = (field: string): boolean =>
+    sourceUnstated?.includes(field as NonNullable<MapConversion['unstated']>[number]) === true;
+  const effectiveCrs = crsEdits?.name !== undefined ? { name: crsEdits.name } : file?.projectedCRS;
+  const foreign = foreignPositionFields(file, effectiveCrs);
+  if (schemaVersion === 'IFC5' && edits.explicitMapConversion?.some((field) =>
+    edits.mapConversion?.[field] !== undefined && (foreign.includes(field) || isUnstated(field)))) {
+    return true;
+  }
+  const others = schemaVersion === 'IFC5' && edits.implicitMapConversion?.length
+    ? Object.fromEntries(Object.entries(rawOthers).filter(([field]) =>
+      !(edits.implicitMapConversion!.includes(field as keyof MapConversion) && (isGeographicSource || isUnstated(field)))))
+    : rawOthers;
   return changesAxis(conversion, { xAxisAbscissa, xAxisOrdinate })
     || differs(MAP_CONVERSION_FIELDS, others, conversion && { ...conversion, ...scales(conversion) })
     || differs(PROJECTED_CRS_FIELDS, crsEdits, shownCrs);

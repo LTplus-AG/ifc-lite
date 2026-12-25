@@ -22,10 +22,10 @@ import type { Tracked } from './store-backing-tap-model';
 const whollyReleased = (meshes: readonly MeshData[] | undefined): boolean =>
   !!meshes?.some(isReleasedMesh) && meshes.every((mesh) => isReleasedMesh(mesh) || (!mesh.compact && mesh.positions.length === 0));
 
-/** Not whole, or not where its shapes are: a shape in memory was moved after it was stored next to released ones. */
+/** Not whole, or not where its shapes are: a shape in memory was moved after it was stored. */
 const isOpen = ({ meshes, backing, stale, failure, instancedLost, flatSealed, rewritten }: Tracked): boolean =>
-  meshes !== undefined && !stale && !failure && !(instancedLost && flatSealed)
-  && (!backing?.isComplete || (!!rewritten && meshes.some(isReleasedMesh)));
+  meshes !== undefined && !stale && !failure
+  && ((!backing?.isComplete && !(instancedLost && flatSealed)) || !!rewritten);
 
 export class ReplacementFinisher {
   private enabled = false;
@@ -56,6 +56,7 @@ export class ReplacementFinisher {
       this.running.set(modelId, this.finish(modelId, isOpen));
       waited = true;
     }
+    if (this.busy) waited = true;
     await this.done();
     return waited;
   }

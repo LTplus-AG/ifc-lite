@@ -135,9 +135,10 @@ export async function load(t: TestContext, lift = 0, instancedAt?: [number, numb
   const release = async (): Promise<void> => { if (releaseInApp) await releaseInApp(); else await releaseVerifiedGeometry(tap, store, renderer); };
   return { scene, tap, mesh, model, renderer, redrawn, loseDevice, release };
 }
-/** A parsed file with one wall. */
-export const storeOf = (wall: number) => new IfcParser().parseColumnar(new TextEncoder().encode(['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
-  "FILE_NAME('','',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;', `#${wall}=IFCWALL('0aaaTW4LLX4xv5uCqZZG05',$,'Wall',$,$,#53,$,$,.STANDARD.);`,
+/** A parsed file with one wall per given id. */
+export const storeOf = (...walls: number[]) => new IfcParser().parseColumnar(new TextEncoder().encode(['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
+  "FILE_NAME('','',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+  ...walls.map((wall, i) => `#${wall}=IFCWALL('0aaaTW4LLX4xv5uCqZZG${String(i).padStart(2, '0')}',$,'Wall',$,$,#53,$,$,.STANDARD.);`),
   '#51=IFCCARTESIANPOINT((0.,0.,0.));', '#52=IFCAXIS2PLACEMENT3D(#51,$,$);', '#53=IFCLOCALPLACEMENT($,#52);',
   'ENDSEC;', 'END-ISO-10303-21;', ''].join('\n')).buffer as ArrayBuffer, { disableWorkerScan: true });
 export type Loaded = Awaited<ReturnType<typeof load>>;

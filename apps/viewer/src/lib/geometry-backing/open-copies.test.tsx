@@ -15,7 +15,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { gatherReleasedElements } from '@/lib/clash/clash-released-shapes';
 import { liveDrawingGeometry } from '@/lib/drawing/drawing-geometry-context';
 import { useViewerStore, type FederatedModel } from '@/store';
-import { FLAT, INSTANCED, SECOND, addMesh, addSecond, at, cleanUp, load, storeOf, triangle } from '@/test/moved-shapes-fixture';
+import { FLAT, INSTANCED, SECOND, addMesh, addSecond, at, cleanUp, load, move, storeOf, triangle } from '@/test/moved-shapes-fixture';
 import { withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport';
 import { withCutGeometry } from './cut-readback';
 import { feedReadbackAt } from './readback-measure';
@@ -39,7 +39,7 @@ const exported = async ({ id, idOffset }: FederatedModel): Promise<Places> => pl
 /** The app released the first model, the second one joined, and the scene drew the first one again: that ends with a release of the whole scene. */
 async function secondJoined(t: TestContext, loadState?: FederatedModel['loadState']) {
   const loaded = await load(t, 0, undefined, true);
-  Object.assign(loaded.model, { ifcDataStore: await storeOf(INSTANCED) });
+  Object.assign(loaded.model, { ifcDataStore: await storeOf(FLAT, INSTANCED) });
   await loaded.release();
   const second = await addSecond(loaded, loadState);
   loaded.scene.releaseGeometryData();
@@ -70,7 +70,8 @@ it('#15013 an export has a model that joined a released one', { timeout: 30_000 
 it('#15013 a clash run has a model that joined a released one', { timeout: 30_000 }, async (t) => {
   await secondJoined(t);
   const { elements } = await gatherReleasedElements();
-  assert.deepEqual(elements.filter(({ ref }) => ref === INSTANCED).map(({ positions }) => Math.round(positions[0])).sort(), [0, 3]);
+  const xOf = (id: number) => elements.filter(({ ref }) => ref === id).map(({ positions }) => Math.round(positions[0])).sort();
+  assert.deepEqual({ flat: xOf(FLAT), instanced: xOf(INSTANCED) }, { flat: [0, 0], instanced: [0, 3] });
 });
 
 it('#15013 the measure tool meets a shape of a model that joined a released one', { timeout: 30_000 }, async (t) => {
@@ -82,13 +83,36 @@ it('#15013 the measure tool meets a shape of a model that joined a released one'
   assert.deepEqual(places(fed), { [SECOND + INSTANCED]: [3, 0, 0] });
 });
 
+it('#15013 the measure tool meets a moved flat shape of a resident model beside a released one', { timeout: 30_000 }, async (t) => {
+  const { renderer, second } = await secondJoined(t);
+  assert.deepEqual(await drawn(), { ...FIRST_PLACES, ...SECOND_PLACES });
+  assert.equal(second.geometryResult!.meshes[0].positions.length, 9, 'setup: the second model still keeps its flat shape in memory');
+  await move([[SECOND + FLAT, [4, 0, 0]]]);
+  const fed: MeshData[] = [];
+  Object.assign(renderer, { getPickGeometryRevision: () => 0, pick: async () => ({ expressId: SECOND + FLAT, modelIndex: 1 }),
+    setReadbackRaycastMeshes: (meshes: readonly MeshData[] | null) => { fed.splice(0, fed.length, ...meshes ?? []); } });
+  assert.equal(await feedReadbackAt(renderer, 0, 0, {}), 'fed');
+  assert.deepEqual(places(fed), { [SECOND + FLAT]: [4, 0, 0] });
+});
+
+it('#15013 a concurrent drawing refreshes state after waiting for another reader to complete an open copy', { timeout: 30_000 }, async (t) => {
+  const { second } = await secondJoined(t);
+  const first = drawn(), other = drawn();
+  // Both read state before their first await; hiding the second model while they wait must show up in both drawings.
+  useViewerStore.setState((state) => ({ models: new Map([...state.models].map(([id, m]) => [id, id === second.id ? { ...m, visible: false } : m])) }));
+  const [a, b] = await Promise.all([first, other]);
+  const expected: Places = { ...FIRST_PLACES, [SECOND + FLAT]: [0, 0, 0] };
+  assert.deepEqual(a, expected);
+  assert.deepEqual(b, expected);
+});
+
 const readers: Record<string, (model: FederatedModel) => Promise<Places>> = {
   exported, drawn: () => drawn(), cut: () => withCutGeometry(allMeshes(), { axis: 'y', position: 0.5 }, 0, async (meshes) => places(meshes)),
 };
 for (const [reader, read] of Object.entries(readers)) {
   it(`#15013 an element made in a released model is ${reader} with it`, { timeout: 30_000 }, async (t) => {
     const MADE = 5, loaded = await load(t, 0, undefined, true);
-    Object.assign(loaded.model, { ifcDataStore: await storeOf(INSTANCED) });
+    Object.assign(loaded.model, { ifcDataStore: await storeOf(FLAT, INSTANCED) });
     await loaded.release();
     await addMesh(loaded, triangle(MADE));
     // A cut is one of the ordinary meshes alone.

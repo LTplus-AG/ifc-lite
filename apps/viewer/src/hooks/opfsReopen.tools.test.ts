@@ -915,4 +915,38 @@ it('#14770/#14752 resident model A posts synchronously and applies despite early
     endA(true);
     mesher2.restore();
   }
+
+  // Phase 3: with reads A (target), B, and C, withdrawing B then A synchronously while C stays pending
+  // must settle A immediately as stale / ModelShapesChangedError without hanging on C or succeeding silently.
+  const earlyC = { ...fixtureModel('early-c', { idOffset: 200 }), ifcDataStore: null, geometryResult: null };
+  useViewerStore.setState({
+    models: new Map([
+      [MODEL, { ...reopenedA, ifcDataStore: null, geometryResult: null }],
+      ['early-b', earlyB],
+      ['early-c', earlyC],
+    ]),
+    ifcDataStore: null,
+    geometryResult: null,
+  });
+  const endA3 = storedSceneDrawn({ id: MODEL, name: MODEL });
+  const endB3 = storedSceneDrawn({ id: 'early-b', name: 'early-b' });
+  const endC3 = storedSceneDrawn({ id: 'early-c', name: 'early-c' });
+  try {
+    const remeshA3 = requestRemesh(useViewerStore.getState, MODEL, [1], 'shape');
+    const appearanceA3 = ensureExactSourceGeometry(MODEL, [2], new AbortController().signal);
+    const anchorA3 = resolveSiteContextAnchor(MODEL);
+
+    // Withdraw B then A synchronously while C stays pending.
+    endB3(false);
+    endA3(false);
+
+    const [remeshRes, anchorRes] = await Promise.all([remeshA3, anchorA3]);
+    assert.deepEqual(remeshRes, { status: 'stale' }, 'target A returns stale immediately while C stays pending');
+    assert.deepEqual(anchorRes, { ok: false, reason: 'stale' }, 'target A site-context returns stale while C stays pending');
+    await assert.rejects(appearanceA3, ModelShapesChangedError, 'target A appearance rejects while C stays pending');
+  } finally {
+    endB3(false);
+    endA3(false);
+    endC3(false);
+  }
 });

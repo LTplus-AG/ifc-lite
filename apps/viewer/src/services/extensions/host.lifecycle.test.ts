@@ -398,4 +398,65 @@ describe('ExtensionHostService lifecycle (#15240)', () => {
     const actionsAfterRestart = await logs.loadActions();
     assert.ok(actionsAfterRestart.some((e) => e.intent === 'flavor.import'), 'restart must restore log persistence');
   });
+
+  it('waits in dispose() for an already-started debounced IDB log write to commit', async () => {
+    const host = createHost();
+    await host.init();
+
+    const txStarted = deferred();
+    const txGate = deferred();
+    const origTransaction = IDBDatabase.prototype.transaction;
+    let intercepted = false;
+    IDBDatabase.prototype.transaction = function (
+      this: IDBDatabase,
+      storeNames: string | Iterable<string>,
+      mode?: IDBTransactionMode,
+      options?: IDBTransactionOptions,
+    ): IDBTransaction {
+      const tx = origTransaction.call(this, storeNames, mode, options);
+      if (!intercepted && storeNames === 'action-events' && mode === 'readwrite') {
+        intercepted = true;
+        txStarted.resolve();
+        let wrappedOnComplete: ((this: IDBTransaction, ev: Event) => unknown) | null = null;
+        Object.defineProperty(tx, 'oncomplete', {
+          configurable: true,
+          get: () => wrappedOnComplete,
+          set: (fn: ((this: IDBTransaction, ev: Event) => unknown) | null) => {
+            wrappedOnComplete = fn
+              ? function (this: IDBTransaction, ev: Event) {
+                void txGate.promise.then(() => fn.call(this, ev));
+              }
+              : null;
+          },
+        });
+      }
+      return tx;
+    };
+
+    try {
+      // Queue a debounced action and wait until the 250 ms timer has started its IDB write
+      // (at which point actionPending is already empty while the transaction is still in flight).
+      host.emitAction('flavor.export', {});
+      await txStarted.promise;
+
+      let disposeSettled = false;
+      const disposePromise = host.dispose();
+      void disposePromise.then(() => {
+        disposeSettled = true;
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      assert.equal(disposeSettled, false, 'dispose() must not resolve before an already-started log write commits');
+
+      txGate.resolve();
+      await disposePromise;
+      assert.equal(disposeSettled, true);
+
+      const persisted = await new IdbLogStorage().loadActions();
+      assert.ok(persisted.some((e) => e.intent === 'flavor.export'), 'in-flight debounced action must be committed');
+    } finally {
+      txGate.resolve();
+      IDBDatabase.prototype.transaction = origTransaction;
+    }
+  });
 });

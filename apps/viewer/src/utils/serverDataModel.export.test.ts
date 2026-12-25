@@ -233,10 +233,12 @@ describe('convertServerDataModel export units and STEP refusal (#15311)', () => 
       propertySet: { type: 'simpleValue' as const, value: 'Pset_WallCommon' },
       baseName: { type: 'simpleValue' as const, value: 'Width' },
       value: { type: 'simpleValue' as const, value: expected },
-      dataType: 'IFCLENGTHMEASURE',
+      dataType: { type: 'simpleValue' as const, value: 'IFCLENGTHMEASURE' },
     });
     assert.equal(checkPropertyFacet(widthFacet('3'), 11, accessor).passed, true);
-    assert.equal(checkPropertyFacet(widthFacet('0.003'), 11, accessor).passed, false);
+    const wrongMulti = checkPropertyFacet(widthFacet('0.003'), 11, accessor);
+    assert.equal(wrongMulti.passed, false);
+    assert.equal(wrongMulti.failure?.type, 'PROPERTY_VALUE_MISMATCH');
   });
 
   it('metre server model still writes area 25 and volume 10 without the own-unit note; refused/missing scale leaves out lengths too; IFCX and .3dm stay unchanged', async () => {
@@ -267,17 +269,20 @@ describe('convertServerDataModel export units and STEP refusal (#15311)', () => 
       const q = wallQuantitiesByName(await readIfcx(out.content));
       assert.equal(q.size, 0, 'unknown/refused length unit must not emit file quantities as metres');
       assert.equal(out.stats.serverLengthUnitNote, undefined);
-      assert.deepEqual(out.stats.quantitiesLeftOut.map(({ quantityName, reason }) => [quantityName, reason]), [
-        ['Height', 'unknown-unit'],
-        ['Length', 'unknown-unit'],
-        ['NetSideArea', 'unknown-unit'],
-        ['GrossVolume', 'unknown-unit'],
+      // Includes entity #20's type-owned Qto_WallBaseQuantities.Width (length with unknown unit).
+      assert.deepEqual(out.stats.quantitiesLeftOut.map(({ entityId, quantityName, reason }) => [entityId, quantityName, reason]), [
+        [10, 'Height', 'unknown-unit'],
+        [10, 'Length', 'unknown-unit'],
+        [10, 'NetSideArea', 'unknown-unit'],
+        [10, 'GrossVolume', 'unknown-unit'],
+        [20, 'Width', 'unknown-unit'],
       ]);
       setLocale('en');
       const note = quantityNotes(out.stats.quantitiesLeftOut).join(' ');
       assert.match(note, /Height/);
       assert.match(note, /NetSideArea/);
       assert.match(note, /GrossVolume/);
+      assert.match(note, /Width/);
     }
 
     // .3dm-shaped tabular SI store: unchanged.
@@ -344,17 +349,21 @@ describe('convertServerDataModel export units and STEP refusal (#15311)', () => 
       propertySet: { type: 'simpleValue' as const, value: pset },
       baseName: { type: 'simpleValue' as const, value: name },
       value: { type: 'simpleValue' as const, value: expected },
-      dataType,
+      dataType: { type: 'simpleValue' as const, value: dataType },
     });
+    const expectMismatch = (res: ReturnType<typeof checkPropertyFacet>) => {
+      assert.equal(res.passed, false);
+      assert.equal(res.failure?.type, 'PROPERTY_VALUE_MISMATCH');
+    };
     assert.equal(checkPropertyFacet(facet('Pset_WallCommon', 'Width', 'IFCLENGTHMEASURE', '3'), 10, accessor).passed, true);
-    assert.equal(checkPropertyFacet(facet('Pset_WallCommon', 'Width', 'IFCLENGTHMEASURE', '3000'), 10, accessor).passed, false);
-    assert.equal(checkPropertyFacet(facet('Pset_WallCommon', 'Width', 'IFCLENGTHMEASURE', '0.003'), 10, accessor).passed, false);
+    expectMismatch(checkPropertyFacet(facet('Pset_WallCommon', 'Width', 'IFCLENGTHMEASURE', '3000'), 10, accessor));
+    expectMismatch(checkPropertyFacet(facet('Pset_WallCommon', 'Width', 'IFCLENGTHMEASURE', '0.003'), 10, accessor));
     assert.equal(checkPropertyFacet(facet('Pset_WallCommon', 'GrossArea', 'IFCAREAMEASURE', '25'), 10, accessor).passed, true);
-    assert.equal(checkPropertyFacet(facet('Pset_WallCommon', 'GrossArea', 'IFCAREAMEASURE', '0.000025'), 10, accessor).passed, false);
+    expectMismatch(checkPropertyFacet(facet('Pset_WallCommon', 'GrossArea', 'IFCAREAMEASURE', '0.000025'), 10, accessor));
     assert.equal(checkPropertyFacet(facet('Qto_WallBaseQuantities', 'NetSideArea', 'IFCAREAMEASURE', '25'), 10, accessor).passed, true);
-    assert.equal(checkPropertyFacet(facet('Qto_WallBaseQuantities', 'NetSideArea', 'IFCAREAMEASURE', '0.000025'), 10, accessor).passed, false);
+    expectMismatch(checkPropertyFacet(facet('Qto_WallBaseQuantities', 'NetSideArea', 'IFCAREAMEASURE', '0.000025'), 10, accessor));
     assert.equal(checkPropertyFacet(facet('Qto_WallBaseQuantities', 'GrossVolume', 'IFCVOLUMEMEASURE', '10'), 10, accessor).passed, true);
-    assert.equal(checkPropertyFacet(facet('Qto_WallBaseQuantities', 'GrossVolume', 'IFCVOLUMEMEASURE', '0.00000001'), 10, accessor).passed, false);
+    expectMismatch(checkPropertyFacet(facet('Qto_WallBaseQuantities', 'GrossVolume', 'IFCVOLUMEMEASURE', '0.00000001'), 10, accessor));
 
     // Unchanged server storey elevation is already in metres (3.0 m) and must not be multiplied again.
     assert.deepEqual(effectiveStoreyOption(store, null, 2), ['Level 1', 3]);

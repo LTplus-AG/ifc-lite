@@ -299,7 +299,7 @@ describe('tabular server-opened quantity units (#15311)', () => {
     const view = new MutablePropertyView(store.properties, 'm');
     view.setExpressIdWatermark(100);
     view.setQuantity(20, 'Qto_WallBaseQuantities', 'EnteredArea', 8, QuantityType.Area, 'm²');
-    view.setQuantityBaseRevisions(() => [{ entityId: 20, setName: 'Qto_WallBaseQuantities', quantityNames: ['SessionArea'] }]);
+    view.setQuantityBaseRevisions(() => [{ entityId: 20, setName: 'Qto_WallBaseQuantities', measured: ['SessionArea'] }]);
     view.setQuantity(20, 'Qto_WallBaseQuantities', 'SessionArea', 18, QuantityType.Area);
     const created = view.createEntity('IFCWALL', [guid(101), null, 'created-wall', null, null, null, null, null, null]);
     view.setQuantityExtractor((id) => (

@@ -377,7 +377,7 @@ describe('tabular store STEP refusal (#15311)', () => {
 
     const exporter = new MergedExporter([
       { id: 'local', name: 'Local.ifc', dataStore: parsed },
-      { id: 'server', name: 'ServerModel.ifc', dataStore: tabular, mutationView: view, applyMutations: true },
+      { id: 'server', name: 'ServerModel.ifc', dataStore: tabular, mutationView: view },
     ]);
 
     expect(() => exporter.export({ schema: 'IFC4' })).toThrow(/ServerModel\.ifc.*no IFC STEP source records/i);

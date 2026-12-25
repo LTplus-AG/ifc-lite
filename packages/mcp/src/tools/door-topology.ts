@@ -7,6 +7,7 @@ import {
   findDoorTopologyRoute,
   analyzeSpatialTopology,
   findSpatialTopologyRoute,
+  type DoorTopologyEvidence,
   type DoorTopologyGraph,
   type DoorTopologyRoute,
   type SpatialTopologyGraph,
@@ -152,7 +153,7 @@ export const doorTopologyTool: Tool = {
         throw new ToolExecutionError({ code: ToolErrorCode.ENTITY_NOT_FOUND, message: `#${doorId} has no door evidence in ${model.name}.` });
       }
       return okResult(`Door #${doorId} with ${fmtCount(door.authored_boundaries.length, 'authored boundary', 'authored boundaries')}.`, {
-        door: { ...door, authored_boundary_count: door.authored_boundaries.length },
+        door: cloneDoorEvidence(door),
       });
     }
     const offset = (input.offset as number | undefined) ?? 0;
@@ -183,9 +184,12 @@ export const doorTopologyTool: Tool = {
         graph.shared_walls.length, graph.circulation.length);
       return okResult(`Spatial evidence for ${model.name}.`, {
         ...doorPage(graph.doors, offset, end),
-        occupancy: graph.occupancy.slice(offset, end),
-        shared_walls: graph.shared_walls.slice(offset, end),
-        circulation: graph.circulation.slice(offset, end),
+        occupancy: graph.occupancy.slice(offset, end).map((row) => ({ ...row })),
+        shared_walls: graph.shared_walls.slice(offset, end).map((row) => ({
+          wall: row.wall,
+          spaces: [...row.spaces] as [number, number],
+        })),
+        circulation: graph.circulation.slice(offset, end).map((row) => ({ ...row })),
         work_limit_reached: graph.work_limit_reached,
         next_offset: end < total ? end : null,
       });
@@ -217,12 +221,24 @@ export const doorTopologyTool: Tool = {
   },
 };
 
+function cloneDoorEvidence(door: DoorTopologyEvidence) {
+  return {
+    ...door,
+    spaces: door.spaces ? ([...door.spaces] as [number, number]) : null,
+    sides: door.sides ? ([...door.sides] as [number | null, number | null]) : null,
+    authored_boundaries: door.authored_boundaries.map((b) => ({ ...b })),
+    authored_boundary_count: door.authored_boundaries.length,
+  };
+}
+
 function doorPage(graph: DoorTopologyGraph, offset: number, end: number) {
   return {
     spaces: graph.spaces.slice(offset, end),
     doors: graph.doors.slice(offset, end).map(({ authored_boundaries, ...door }) => ({
       ...door,
-      authored_boundaries: authored_boundaries.slice(0, end - offset),
+      spaces: door.spaces ? ([...door.spaces] as [number, number]) : null,
+      sides: door.sides ? ([...door.sides] as [number | null, number | null]) : null,
+      authored_boundaries: authored_boundaries.slice(0, end - offset).map((b) => ({ ...b })),
       authored_boundary_count: authored_boundaries.length,
     })),
     unavailable_spaces: graph.unavailable_spaces.slice(offset, end),

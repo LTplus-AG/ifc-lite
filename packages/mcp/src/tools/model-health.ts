@@ -34,11 +34,13 @@ interface DiagnosticsCacheEntry {
 const diagnosticsCache = new WeakMap<LoadedModel, DiagnosticsCacheEntry>();
 
 async function cachedGeometryDiagnostics(model: LoadedModel): Promise<GeometryDiagnosticsResult | null> {
-  const cacheable = model.store.source.byteLength > 0;
+  const store = model.store;
+  const source = store.source;
+  const cacheable = source.byteLength > 0;
   const rev = model.backend.getMutationView()?.getMutationRevision() ?? 0;
   if (cacheable) {
     const hit = diagnosticsCache.get(model);
-    if (hit && hit.store === model.store && hit.source === model.store.source && hit.rev === rev) {
+    if (hit && hit.store === store && hit.source === source && hit.rev === rev) {
       return hit.diagnostics;
     }
   }
@@ -46,10 +48,12 @@ async function cachedGeometryDiagnostics(model: LoadedModel): Promise<GeometryDi
   if (
     cacheable
     && diagnostics
+    && model.store === store
+    && model.store.source === source
     && !model.backend.hasPendingChanges()
     && (model.backend.getMutationView()?.getMutationRevision() ?? 0) === rev
   ) {
-    diagnosticsCache.set(model, { store: model.store, source: model.store.source, rev, diagnostics });
+    diagnosticsCache.set(model, { store, source, rev, diagnostics });
   }
   return diagnostics;
 }
@@ -133,7 +137,7 @@ const diagnoseGeometry: Tool = {
     }
     const worstHosts = filterWorstHosts(diagnostics.worstHosts, { productId, ifcType: input.type as string | undefined });
     return okResult(`Geometry diagnostics for ${model.name}. ${worstHosts.length} matching entries in the bounded worst-host list.`,
-      { diagnostics: { ...diagnostics, worstHosts } });
+      { diagnostics: structuredClone({ ...diagnostics, worstHosts }) });
   },
 };
 

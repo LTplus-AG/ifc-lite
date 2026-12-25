@@ -236,3 +236,89 @@ it.skipIf(!existsSync(wasmPath))('reuses cached geometry diagnostics across filt
     spy.mockRestore();
   }
 });
+
+it.skipIf(!existsSync(wasmPath) || !existsSync(duplexFixture))('isolates cached topology and diagnostics from caller mutation', async () => {
+  ctx.registry.add(await loadIfcModel(duplexFixture));
+  const firstDoor = await run('model_door_topology', { door: 35413 });
+  const doorData = (firstDoor.structuredContent as { door: { spaces: number[]; authored_boundaries: Array<{ space: number }> } }).door;
+  const origSpaces = [...doorData.spaces];
+  const origBoundarySpace = doorData.authored_boundaries[0].space;
+  doorData.spaces[0] = 999_999;
+  doorData.authored_boundaries[0].space = 888_888;
+
+  const secondDoor = await run('model_door_topology', { door: 35413 });
+  const secondData = (secondDoor.structuredContent as { door: { spaces: number[]; authored_boundaries: Array<{ space: number }> } }).door;
+  expect(secondData.spaces).toEqual(origSpaces);
+  expect(secondData.authored_boundaries[0].space).toBe(origBoundarySpace);
+
+  const firstPage = await run('model_door_topology', { limit: 5 });
+  const pageDoor = (firstPage.structuredContent as { doors: Array<{ spaces: number[] | null }> }).doors.find((d) => d.spaces !== null);
+  if (pageDoor?.spaces) {
+    const saved = [...pageDoor.spaces];
+    pageDoor.spaces[0] = 777_777;
+    const nextPage = await run('model_door_topology', { limit: 5 });
+    const reloaded = (nextPage.structuredContent as { doors: Array<{ spaces: number[] | null }> }).doors.find((d) => d.spaces !== null);
+    expect(reloaded?.spaces).toEqual(saved);
+  }
+
+  const firstDiag = await run('model_diagnose_geometry', {});
+  const diagObj = (firstDiag.structuredContent as { diagnostics: { worstHosts: Array<{ productId: number; ifcType: string }> } }).diagnostics;
+  if (diagObj.worstHosts.length > 0) {
+    const origProductId = diagObj.worstHosts[0].productId;
+    diagObj.worstHosts[0].productId = 999_999;
+    const secondDiag = await run('model_diagnose_geometry', {});
+    const secondHosts = (secondDiag.structuredContent as { diagnostics: { worstHosts: Array<{ productId: number }> } }).diagnostics.worstHosts;
+    expect(secondHosts[0].productId).toBe(origProductId);
+  }
+});
+
+it.skipIf(!existsSync(wasmPath) || !existsSync(topologyFixture))('does not cache diagnostics or topology under a store swapped mid-await', async () => {
+  const model = await loadIfcModel(wallPath);
+  const replacement = await loadIfcModel(topologyFixture);
+  ctx.registry.add(model);
+  const diagSpy = vi.spyOn(GeometryProcessor.prototype, 'diagnoseGeometry');
+  const topoSpy = vi.spyOn(GeometryProcessor.prototype, 'doorTopology');
+  try {
+    const origWithMat = model.store.source.withMaterializedAsync.bind(model.store.source);
+    let swapped = false;
+    vi.spyOn(model.store.source, 'withMaterializedAsync').mockImplementation(async (fn) => {
+      const result = await origWithMat(fn);
+      if (!swapped) {
+        swapped = true;
+        model.store = replacement.store;
+      }
+      return result;
+    });
+
+    await run('model_diagnose_geometry', {});
+    expect(diagSpy).toHaveBeenCalledTimes(1);
+    // Second call sees replacement.store and must NOT reuse wallPath's diagnostics.
+    await run('model_diagnose_geometry', {});
+    expect(diagSpy).toHaveBeenCalledTimes(2);
+
+    // Same in-flight store swap check for model_door_topology.
+    const model2 = await loadIfcModel(wallPath);
+    ctx.registry.add({ ...model2, id: 'm2' });
+    const loaded2 = ctx.registry.get('m2')!;
+    const origWithMat2 = loaded2.store.source.withMaterializedAsync.bind(loaded2.store.source);
+    let swapped2 = false;
+    vi.spyOn(loaded2.store.source, 'withMaterializedAsync').mockImplementation(async (fn) => {
+      const result = await origWithMat2(fn);
+      if (!swapped2) {
+        swapped2 = true;
+        loaded2.store = replacement.store;
+      }
+      return result;
+    });
+    const firstTopo = await run('model_door_topology', { model_id: 'm2', limit: 5 });
+    expect(topoSpy).toHaveBeenCalledTimes(1);
+    const secondTopo = await run('model_door_topology', { model_id: 'm2', limit: 5 });
+    expect(topoSpy).toHaveBeenCalledTimes(2);
+    expect((secondTopo.structuredContent as { total_spaces: number }).total_spaces)
+      .not.toBe((firstTopo.structuredContent as { total_spaces: number }).total_spaces);
+  } finally {
+    diagSpy.mockRestore();
+    topoSpy.mockRestore();
+    replacement.backend.dispose();
+  }
+});

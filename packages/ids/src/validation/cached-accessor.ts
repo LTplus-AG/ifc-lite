@@ -9,6 +9,12 @@
 import type { IFCDataAccessor, PartOfRelation } from '../types.js';
 import { BoundedCache } from '../bounded-cache.js';
 
+/** Memoize a lookup over the whole model. A call that throws keeps nothing, so the next one tries again. */
+function memoOnce<T>(fn: () => T): () => T {
+  let kept: { value: T } | undefined;
+  return () => (kept ??= { value: fn() }).value;
+}
+
 /** Memoize a single-argument accessor lookup keyed by express ID. */
 function memoById<T>(fn: (expressId: number) => T): (expressId: number) => T {
   const cache = new Map<number, T>();
@@ -110,37 +116,13 @@ export function createCachedAccessor(accessor: IFCDataAccessor): IFCDataAccessor
     cached.getTypeEntityType = memoById((id) => accessor.getTypeEntityType!(id));
   }
   if (accessor.getEntitiesWithProperties) {
-    let result: number[] | undefined;
-    let computed = false;
-    cached.getEntitiesWithProperties = () => {
-      if (!computed) {
-        computed = true;
-        result = accessor.getEntitiesWithProperties!();
-      }
-      return result;
-    };
+    cached.getEntitiesWithProperties = memoOnce(() => accessor.getEntitiesWithProperties!());
   }
   if (accessor.getEntitiesWithClassifications) {
-    let result: number[] | undefined;
-    let computed = false;
-    cached.getEntitiesWithClassifications = () => {
-      if (!computed) {
-        computed = true;
-        result = accessor.getEntitiesWithClassifications!();
-      }
-      return result;
-    };
+    cached.getEntitiesWithClassifications = memoOnce(() => accessor.getEntitiesWithClassifications!());
   }
   if (accessor.getEntitiesWithMaterials) {
-    let result: number[] | undefined;
-    let computed = false;
-    cached.getEntitiesWithMaterials = () => {
-      if (!computed) {
-        computed = true;
-        result = accessor.getEntitiesWithMaterials!();
-      }
-      return result;
-    };
+    cached.getEntitiesWithMaterials = memoOnce(() => accessor.getEntitiesWithMaterials!());
   }
   if (accessor.getEntitiesWithPartOf) {
     const partOfCache = new Map<string, number[] | undefined>();

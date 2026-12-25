@@ -77,13 +77,14 @@ let keepRefusals = false;
  * gesture, so it is transient and scoped to the command (#6233): it
  * auto-dismisses, and ending the command (Esc, K, a tool switch, another
  * command) clears it — a stale "Couldn't split" must not outlive the tool.
- * Only `releaseCommandDrag` lets it stay after the end.
+ * Only `releaseCommandDrag` lets it stay after the end, while the session keeps its model.
  */
 export function notifyCommandRefusal(message: string): void {
   openRefusals.add(toast.transientError(message, REFUSAL_MS));
 }
 
-function dismissCommandRefusals(): void {
+/** Take down the refusals still on screen, also when their command is over: the session does it when its model goes. */
+export function dismissCommandRefusals(): void {
   for (const dismiss of openRefusals) dismiss();
   openRefusals.clear();
 }
@@ -296,10 +297,12 @@ export function commitCommand(): boolean {
  * The release of a handle whose command is the drag itself: commit it when it
  * changed something, and end the command. If the commit was refused, the
  * element is back in its place and only the notice says why, so the notice
- * stays until its time is up or the next command starts.
+ * stays until its time is up, the next command starts or the session leaves
+ * the model. A notice from earlier in the drag (Enter) is not about the release.
  */
 export function releaseCommandDrag(changed: boolean): void {
   const { command } = state;
+  dismissCommandRefusals();
   if (changed) commitCommand();
   if (!command || state.command !== command) return; // committed: it ended itself
   keepRefusals = true;

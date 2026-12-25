@@ -30,6 +30,7 @@ import { modelWorkspaceTarget } from '@/lib/commands/modeling/workspace-target';
 import { getModelingCommand, resolveRoofHeight, resolveWorkplane } from '@/lib/commands/modeling/registry';
 import {
   beginCommandRuntime,
+  dismissCommandRefusals,
   endCommandRuntime,
   getCommandRuntime,
   rebindCommandContext,
@@ -178,6 +179,8 @@ function sameCommandContext(before: AuthoringSession | null, after: AuthoringSes
 /** Keep the runtime in step with the tool and the session, whoever changed them. */
 function syncRuntime(api: StoreApi<ViewerState>): void {
   api.subscribe((s, prev) => {
+    // A refusal can outlive its command (`releaseCommandDrag`), but not the work on its model.
+    if (prev.session && s.session?.modelId !== prev.session.modelId) dismissCommandRefusals();
     if (drawingRoof(s) !== drawingRoof(prev)) settleRoofPlane(api.setState, api.getState);
     if (s.models !== prev.models && hasUnboundedStreamingModel(s.models)) {
       if (s.anonymizedExportRequested) api.getState().setAnonymizedExportRequested(false);

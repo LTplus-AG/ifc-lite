@@ -19,13 +19,13 @@ import { placedBodyExtent } from '@ifc-lite/create';
 import { useViewerStore } from '@/store';
 import { addHostedFillIn, editHostedFillIn } from '@/store/slices/mutation-hosted-fill';
 import { toGlobalIdFromModels } from '@/store/globalId';
-import { dismiss, getToasts } from '@/components/ui/toast-store';
+import { getToasts } from '@/components/ui/toast-store';
 import { resolve as translate } from '@/i18n/registry';
 import { cleanup } from '@/test/render.js';
 import { MODEL_ID, seedModelingSession } from '@/test/modeling-session-fixture';
 import type { SnapResult } from '@/lib/snap/types';
 import '../builtin.js';
-import { commandPointerDown, commandPointerMove, getCommandRuntime } from '../runtime.js';
+import { commandPointerDown, commandPointerMove, commitCommand, getCommandRuntime } from '../runtime.js';
 import { setRequestRemesh } from '../transaction.js';
 import type { CommandContext } from '../types.js';
 import { DOOR_PLACE, type HostedPlaceGesture } from './hosted-place.js';
@@ -73,7 +73,6 @@ beforeEach(() => { restoreRemesh = setRequestRemesh(() => {}); });
 afterEach(() => {
   restoreRemesh();
   s().exitModelWorkspace();
-  for (const { id } of getToasts()) dismiss(id);
   cleanup();
 });
 
@@ -166,6 +165,41 @@ describe('hosted placement in a wall that is not a box (#15251)', () => {
       s().exitModelWorkspace();
     }
   });
+
+  it('a refusal by Enter goes with a release back at the start, which writes nothing', async () => {
+    await openWall(L);
+    click(3.1);
+    const door = doors()[0].expressId, start = readHostedSlide(s(), MODEL_ID, door)!.offset;
+    act(() => s().setSelectedEntityId(toGlobalIdFromModels(s().models, MODEL_ID, door)));
+    act(() => beginHostedSlide());
+    move(0.8);
+    act(() => { commitCommand(); });
+    assert.deepEqual(notices(), [translate('hostedPlace.unevenWall')], 'Enter says why');
+    move(3.1);
+    act(() => { window.dispatchEvent(new window.PointerEvent('pointerup')); });
+    assert.equal(getCommandRuntime().command, null);
+    assert.equal(readHostedSlide(s(), MODEL_ID, door)!.offset, start);
+    assert.deepEqual(notices(), []);
+  });
+
+  for (const [name, leave] of [
+    ['the workspace is left', () => s().exitModelWorkspace()],
+    ['the model is closed', () => s().removeModel(MODEL_ID)],
+    ['another model is edited', () => assert.ok(s().enterModelWorkspace({ modelId: 'other', storeyId: GROUND }))],
+  ] as const) {
+    it(`the reason for a refused slide goes when ${name}`, async () => {
+      await openWall(L);
+      click(3.1);
+      act(() => useViewerStore.setState(({ models }) => ({ models: new Map(models).set('other', { ...models.get(MODEL_ID)!, id: 'other' }) })));
+      act(() => s().setSelectedEntityId(toGlobalIdFromModels(s().models, MODEL_ID, doors()[0].expressId)));
+      act(() => beginHostedSlide());
+      move(0.8);
+      act(() => { window.dispatchEvent(new window.PointerEvent('pointerup')); });
+      assert.deepEqual(notices(), [translate('hostedPlace.unevenWall')]);
+      act(() => { leave(); });
+      assert.deepEqual(notices(), []);
+    });
+  }
 
   it('a door cannot be moved onto the leg, with a message to translate', async () => {
     await openWall(L);

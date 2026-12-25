@@ -7,12 +7,14 @@ import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { toast } from '../../components/ui/toast.js';
 import { dismiss, getToasts } from '../../components/ui/toast-store.js';
 import { resolve } from '../../i18n/registry.js';
+import { refusalFrom, shownRefusal } from '../../lib/refusal.js';
 import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../../lib/renderer-ref.js';
+import { lengthUnitFailure } from '../../lib/unbounded/length-unit-refusal.js';
 import { storageFailure, storageRefusal } from '../../lib/unbounded/opfs-storage-error.js';
-import { captureCameraPose } from '../../lib/unbounded/unbounded-layer-binding.js';
+import { captureCameraPose, UnboundedPreAdmissionError } from '../../lib/unbounded/unbounded-layer-binding.js';
 import { formatSize, type UnboundedStorageCheckResult } from '../../lib/unbounded/opfs-quota-guard.js';
 import type { UnboundedDataStore } from '../../lib/unbounded/unbounded-data-store.js';
-import { UnboundedPreAdmissionError, UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
+import { UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
 import { readMixedProjectUnits } from '../../lib/unbounded/unbounded-project-units.js';
 import { mixedProjectUnitMessages } from '../../lib/units/mixed-project-units.js';
 import { useViewerStore } from '../../store/index.js';
@@ -146,13 +148,14 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
     session.dispose();
   };
   const fail = (error: Error) => {
-    const storage = storageFailure(error);
-    const message = storage ? resolve(storage.key) : error.message;
+    const unit = lengthUnitFailure(error);
+    const known = unit ?? storageFailure(error);
+    const message = known ? resolve(known.key) : shownRefusal(refusalFrom(error));
     if (owns()) {
       useViewerStore.getState().updateModel(modelId, { loadState: 'error', loadError: message,
         interactiveReady: false, geometryLoadState: 'error', metadataLoadState: 'error' });
     }
-    args.onError(message, storage?.code ?? 'unbounded_error');
+    args.onError(message, known?.code ?? 'unbounded_error', unit?.retry);
   };
   signal.addEventListener('abort', dispose, { once: true });
   try {
@@ -245,7 +248,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
       },
       onWarning(error) {
         if (!owns()) return;
-        if (!warned) toast.info(error.message);
+        if (!warned) toast.info(shownRefusal(refusalFrom(error)));
         warned = true;
       },
       onError(error) {
@@ -262,7 +265,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
       return 'fallback';
     }
     if (!isCurrent() || signal.aborted) throw error;
-    if (error instanceof Error && storageFailure(error)) {
+    if (error instanceof Error && (lengthUnitFailure(error) || storageFailure(error))) {
       fail(error);
       args.settle();
       return 'handled';

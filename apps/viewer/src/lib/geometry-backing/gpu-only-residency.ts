@@ -126,8 +126,8 @@ export class GpuOnlyResidency {
     }
     if (state.models.size !== 1) return;
     const [[modelId, model]] = state.models;
-    // The placeholder a primary load registers before any of its geometry reaches the store.
-    if (modelId === this.lastArmed || model.loadState !== 'pending' || model.geometryResult || !this.deps.requested(model.fileSize ?? 0)) return;
+    // The placeholder a primary load registers before any of its geometry reaches the store (`ingest/modelInitialize.ts`).
+    if (modelId === this.lastArmed || model.loadState !== 'streaming-geometry' || model.geometryResult || !this.deps.requested(model.fileSize ?? 0)) return;
     this.arm(modelId);
   }
 

@@ -245,7 +245,7 @@ const cards = option('cards', 1);
 if (cards < 1) {
   for (const node of doc.getRoot().listNodes().filter((n) => /^leaves-.*trees|(survey|aside\d*)$/.test(n.getName()))) {
     // Through birches one sees the sky.
-    const dense = /^leaves-/.test(node.getName()) ? 0.5 : 1;
+    const dense = node.getName().startsWith('leaves-') ? 0.5 : 1;
     node.getMesh().listPrimitives().forEach((primitive) => sparse(primitive, cards * (dense < 1 ? 0.85 : 1), dense));
   }
 }

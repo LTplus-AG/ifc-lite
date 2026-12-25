@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import { GEOMETRY_OUTPUT_REVISION } from '../../hooks/geometryCacheKey.js';
 import { EntityBlockIndex, serializeBlocksToBuffer } from './entity-block-index.js';
 import { isValidUnboundedManifest, UNBOUNDED_MANIFEST_VERSION, type UnboundedManifest } from './opfs-storage-host.js';
@@ -61,6 +61,20 @@ describe('streaming cache boundary (#13165)', () => {
     assert.equal(isValidUnboundedManifest(manifest, manifest.fileSize, manifest.lastModified), true);
     // Version 3, in viewer 18.0.0, has a tile at the origin for each product whose placement the scanner could not follow.
     assert.equal(isValidUnboundedManifest({ ...manifest, version: 3 }, manifest.fileSize, manifest.lastModified), false);
+  });
+
+  it('repeats what the scan reported about the units, which a saved index does not read again (#14664)', () => {
+    const warm = warmRecord();
+    const warn = mock.method(console, 'warn', () => undefined);
+    const open = (unitReports?: string[]) => {
+      warn.mock.resetCalls();
+      const hit = decodeWarmIndex({ ...warm, manifest: { ...warm.manifest, unitReports } }, 'key');
+      return [hit !== null, ...warn.mock.calls.map(call => (call.arguments as unknown[])[0])];
+    };
+    const reports = ['units: Unrecognized SI prefix "BANANA"', 'units: Unrecognized SI prefix "CHERRY"'];
+    assert.deepEqual([open(reports), open([]), open()], [[true, ...reports], [true], [true]]);
+    for (const damaged of [[7], 7, {}, null]) assert.deepEqual(open(damaged as unknown as string[]), [false]);
+    warn.mock.restore();
   });
 
   it('checks the coordinate frame, STEP preamble, index offsets and tile counts before hydration', () => {

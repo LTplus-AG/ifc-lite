@@ -91,6 +91,7 @@ const api: CollabDocApi = {
     setPropertyValue(doc, path, pset, prop, { type: value.type, value: value.value, source: value.source }),
   deletePropertyValue: (doc, path, pset, prop) => deletePropertyValue(doc, path, pset, prop),
   setAttribute: (doc, path, name, value) => setAttribute(doc, path, name, value),
+  deleteAttribute: (doc, path, name) => deleteAttribute(doc, path, name),
   setEntityPlacement: (doc, path, placement) => setEntityPlacement(doc, path, placement),
   deleteEntity: (doc, path) => deleteEntity(doc, path),
   createEntity: (doc, path, options) => { createEntity(doc, path, options); },

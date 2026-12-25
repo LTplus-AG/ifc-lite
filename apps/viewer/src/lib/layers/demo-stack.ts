@@ -23,6 +23,7 @@ import {
   computeStackHash,
   createProvenanceManifest,
   setProvenance,
+  stringifyIfcx,
   IFCX_VERSION,
 } from '@ifc-lite/ifcx';
 
@@ -71,7 +72,10 @@ export async function buildDemoLayerFiles(signal?: AbortSignal): Promise<File[]>
   const res = await fetch(SAMPLE_PATH, signal ? { signal } : undefined);
   if (!res.ok) throw new Error(`demo stack fetch failed: ${res.status} ${SAMPLE_PATH}`);
   const baseText = await res.text();
-  const base = JSON.parse(baseText) as IfcxFile;
+  signal?.throwIfAborted();
+  const { parseIfcxLayerJson } = await import('@ifc-lite/ifcx');
+  signal?.throwIfAborted();
+  const base = parseIfcxLayerJson(baseText) as IfcxFile;
   const baseId = base.header.id;
 
   const agentPass = publishable(
@@ -99,7 +103,7 @@ export async function buildDemoLayerFiles(signal?: AbortSignal): Promise<File[]>
   );
 
   const toFile = (doc: IfcxFile | string, name: string) =>
-    new File([typeof doc === 'string' ? doc : JSON.stringify(doc)], name, { type: 'application/json' });
+    new File([typeof doc === 'string' ? doc : stringifyIfcx(doc, false)], name, { type: 'application/json' });
   return [
     toFile(baseText, 'hello-wall.ifcx'),
     toFile(agentPass, 'agent-fire-safety.ifcx'),

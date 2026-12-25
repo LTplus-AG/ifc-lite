@@ -29,6 +29,9 @@ export function streamedFailureShown(): boolean {
   return error !== null && getUnboundedStreamingModel(models)?.loadError === error;
 }
 
+/** Failures that clearing the stored models may end (#14851). */
+const STORAGE_FULL: ReadonlySet<string> = new Set(['unbounded_storage_full', 'unbounded_storage_too_small']);
+
 /**
  * Show `message` as this load's failure; `retry` defaults to re-running this
  * load. A browser without WebAssembly SIMD (#10784) gets the translated
@@ -71,6 +74,7 @@ export function reportLoadFailure(
   onLoadError?.(message);
   const { setError, setLastLoadRetry } = useViewerStore.getState();
   reportLoadError(setError, setLastLoadRetry, message, code, retry, file);
+  if (STORAGE_FULL.has(code)) useViewerStore.setState(({ loadErrorSeq }) => ({ storageFullErrorSeq: loadErrorSeq }));
 }
 
 /**

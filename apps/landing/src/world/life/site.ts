@@ -6,6 +6,7 @@
  * the city on their real lines, and early cars string along the motorways.
  */
 import { BufferAttribute, BufferGeometry, DynamicDrawUsage, Points, Scene } from 'three';
+import { fetchJson } from '../again.js';
 import type { LevelContext } from '../contract.js';
 import { DAYLIGHT_GLSL, Daylight, daylightUniforms } from '../levels/site/daylight.js';
 import type { MistMaps } from '../levels/site/lamps.js';
@@ -103,9 +104,7 @@ const scatter = (n: number): number => {
  */
 export async function siteLife(context: LevelContext, maps?: MistMaps): Promise<Life> {
   const low = context.quality === 'low';
-  const response = await fetch(context.asset('life/site-routes.json'), { signal: context.signal });
-  if (!response.ok) throw new Error(`site-routes.json: ${response.status}`);
-  const file = (await response.json()) as Record<string, Point[]>;
+  const file = await fetchJson<Record<string, Point[]>>(context.asset('life/site-routes.json'), context);
   const ways = new Map(Object.entries(file).map(([name, points]) => [name, new Way(points)]));
   const wayOf = (name: string): Way => {
     const way = ways.get(name);

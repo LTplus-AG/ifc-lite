@@ -110,7 +110,7 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
     () => sortedRows.map((r) => ({ ...r, values: r.values.map((v, i) => unitResolver.convertCell(i, v, r.modelId)) })),
     [sortedRows, unitResolver],
   );
-  const unknownUnits = useMemo(() => leavesOutNumbers(sortedRows, displayRows), [sortedRows, displayRows]);
+  const unknownUnits = useMemo(() => leavesOutNumbers(sortedRows, displayRows, columns), [sortedRows, displayRows, columns]);
 
   // ── Grouping / aggregation derived from the definition ──
   // Multi-criteria grouping (issue #1790): ordered group-by columns,

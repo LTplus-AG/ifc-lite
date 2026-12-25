@@ -766,6 +766,18 @@ Quantity 'Ratio' in 'Qto_A' of #10 (2Z2BGIG3j5fRzbeoRb82Lt): 0.5 was left out, b
 Export to IFC4X3 to keep it. A file saved in its own schema keeps such a record if
 it was already in there.
 
+#### Warnings about single records
+
+`stats.recordWarnings` says which records a line in `stats.warnings` is about,
+such as an edit that was not written or a relation that was left out. It has one
+entry with `recordId` and `message` for each record. If you remove records from
+the exported file, drop a line when all its records are gone. An entry with
+`elementGroup: true` belongs to a line about a group of elements, such as those
+with a unit that was not written: the line can name only the first few, and has
+an entry for each of them. A line that is neither here nor in
+`stats.changedValues` is about the whole file, or about records counted
+together.
+
 #### Save with source bytes preserved
 
 Set `preserveSource: true` on `StepExporter.export()` or `exportAsync()` for a whole-file save to the loaded schema. When the loaded STEP file passes the Part 21 terminator tail check (`ENDSEC; END-ISO-10303-21;`), a save with no edits and no header overrides (including `timeStamp`) copies the original STEP file verbatim, including the header timestamp; missing terminators or header overrides on an unchanged save use the regular STEP writer. A single edit to a privately owned `IfcPropertySingleValue` can replace only the `FILE_NAME` timestamp (using `timeStamp` when supplied) and `NominalValue` in the original record. Editing a shared set for one occurrence still uses copy-on-write so other occurrences retain their values.
@@ -967,7 +979,7 @@ When `visibleOnly` is enabled, the exporter:
 2. Checks each product entity against `hiddenEntityIds` / `isolatedEntityIds`
 3. Walks `#ID` references transitively to include all dependent geometry, properties, and materials
 4. Collects `IfcStyledItem` entities via reverse reference pass (preserves colors/materials)
-5. Propagates visibility to hosted openings (`IfcRelVoidsElement`), projections (`IfcRelProjectsElement`) and surface features (`IfcRelAdheresToElement`): hiding a host excludes them, and isolating a host promotes them unless explicitly hidden in `hiddenEntityIds`
+5. Propagates visibility to hosted openings (`IfcRelVoidsElement`), projections (`IfcRelProjectsElement`) and surface features (`IfcRelAdheresToElement`): hiding a host excludes them, and isolating a host promotes them unless explicitly hidden in `hiddenEntityIds`. When a feature itself is selected in `isolatedEntityIds` (and not hidden) while its host is excluded, `StepExporter` and `MergedExporter` leave it out and record a warning in `stats.warnings` (prefixed with the model label in merged exports)
 
 Supports every `IfcProduct` subtype declared in the IFC2X3, IFC4 and IFC4X3 schema tables, including IFC2X3-only products and infrastructure types (bridges, roads, railways, marine facilities). The set is derived from the schema tables, so it follows schema updates.
 
@@ -1309,9 +1321,12 @@ attribute, property, property-set, and entity-deletion edits.
 
 With `visibleOnly`, openings, projections and surface features follow their host
 as in the [visible-only export](#visible-only-export) of an IFC file. An opening
-itself is written only with `onlyTreeEntities: false`. Otherwise
-`stats.leftOutElements` names it, also when it was selected without its host.
-With `changesOnly` each edited element counts for itself.
+itself is written only with `onlyTreeEntities: false`; otherwise
+`stats.leftOutElements` names it with `reason: 'opening'` when its host is in
+the export. When a selected, non-hidden opening, projection or surface feature
+is left out because its host element is excluded, `stats.leftOutElements` names
+it with `reason: 'host-excluded'`. With `changesOnly` each edited element counts
+for itself.
 
 A single integer value beyond 2^53, such as `1234567890123456789`, keeps every
 digit; a bounded value is written as `null`. Under a pset-qualified key
@@ -1327,10 +1342,13 @@ only as a rounded number.
 `user::*` keys, and integer records under pset-qualified keys. Quantities, also
 those under a flat key such as `bsi::ifc::prop::Count`, and values under any
 other key, such as `vendor::serial`, are read as `JSON.parse` reads them.
-`parseIfcx`, `parseFederatedIfcx` and `exportIfcxToStep` use it. The
-`ifc-lite layer` commands and the layer registry use `JSON.parse`, so a layer
-keeps the digits of a pset-qualified property, but not those of a flat one
-([#15106](https://github.com/LTplus-AG/ifc-lite/issues/15106)).
+`parseIfcx`, `parseFederatedIfcx` and `exportIfcxToStep` use it. For
+content-addressed layer files, `parseIfcxLayerJson` (used by `ifc-lite layer`,
+the layer registry, and the viewer's layer client alongside `stringifyIfcx` and
+`canonicalizeLayer`) keeps the digits of bare flat/user integers, quoted integer
+records, and non-round-trippable unquoted typed integers while preserving
+unquoted typed numbers whose JSON spelling already round-trips through JS
+`Number` so existing stored layers keep their `blake3` layer IDs.
 
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
 It does not write georeferencing.
@@ -1997,6 +2015,10 @@ crossing elements whole. Elements entirely outside the combined crop are omitted
 in either mode. Spatial containers retain their metadata without excluded bodies.
 The option applies to STEP IFC exports with geometry, for both a
 single model and a merged federation.
+Export warnings about elements that the section cut away are left out; warnings
+about the whole file stay. Some warnings are about a group of elements, such as
+those with a unit that was not written. If the section cut away some of them, the
+warning also says which are left: `The section kept 4 of these 6 elements: #51, #52, #53 and 1 more.`
 
 The export works on a temporary copy after applying the selected edits and
 visibility filters. Fully inside elements keep their original representations.

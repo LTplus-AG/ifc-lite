@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { refusalFrom } from '../refusal.js';
 import { deserializeTilesMeta, encodeTilePayload, serializeTilesMeta, type UnboundedTileMeta } from './tile-codec.js';
 import { TileDemand } from './unbounded-tile-demand.js';
 
@@ -31,9 +32,9 @@ async function count(tiles: readonly UnboundedTileMeta[], faults: {
   const told: Counts[] = [], unshown = new UnshownObjects(counts => told.push(counts));
   const has = (ids: number[] | undefined, id: number) => ids?.includes(id) === true;
   function renderer() {
-    const visible = new Set<number>(), controller = new AbortController(), full = () => visible.size >= (faults.room ?? Infinity);
+    const visible = new Set<number>(), warnings: Error[] = [], meshed: number[] = [], controller = new AbortController(), full = () => visible.size >= (faults.room ?? Infinity);
     const demand = new TileDemand(tiles, {
-      signal: controller.signal, unshown, onWarning: () => {}, onUpload: () => {},
+      signal: controller.signal, unshown, onWarning: error => { warnings.push(error); }, onUpload: () => {},
       cache: {
         readCachedTile: async () => null, writeCachedTile: async () => true,
         readTileProducts: async id => Uint32Array.from(products(id, tiles[id - 1]!.productCount)),
@@ -44,6 +45,7 @@ async function count(tiles: readonly UnboundedTileMeta[], faults: {
       },
       meshers: {
         async mesh({ tileId, productIds }) {
+          meshed.push(tileId);
           if (faults.broken?.has(tileId)) throw new Error('The mesher stopped');
           const ids = [...productIds];
           if (ids.some(id => has(faults.tooLarge, id))) throw new Error('RangeError: IFC tile mesh budget exceeded');
@@ -58,7 +60,7 @@ async function count(tiles: readonly UnboundedTileMeta[], faults: {
       },
     });
     let time = 0;
-    return { visible, close: () => controller.abort(), look: async () => { demand.update([time, 0, 0], 800, time += 200); for (let i = 0; i < 200; i++) await setImmediate(); } };
+    return { visible, warnings, meshed, demand, close: () => controller.abort(), look: async () => { demand.update([time, 0, 0], 800, time += 200); for (let i = 0; i < 200; i++) await setImmediate(); } };
   }
   return { told, renderer };
 }
@@ -97,6 +99,24 @@ describe('objects of a streamed file that cannot be shown (#14800)', () => {
       close();
     }
     assert.deepEqual(told, [{ undrawable: 0, unplaced: 0, uncertain: true }], 'once, for all tiles and renderers');
+  });
+
+  it('counts the objects of an incomplete tile, warns with a text that can be translated, and gives up only a tile that shows nothing (#14777)', async () => {
+    // Both lack a record and have an object that can't be read. Nothing in tile 1 is drawn, tile 2 shows its other object.
+    const { told, renderer } = await count([meta(1, products(1, 2)), meta(2, products(2, 2))], { dangling: [1, 2], unreadable: [11, 21], empty: [12] });
+    const { demand, visible, warnings, meshed, look, close } = renderer();
+    await look();
+    assert.deepEqual(told, [{ undrawable: 2, unplaced: 0, uncertain: true }], 'object 12 may be missing, too');
+    const said = warnings.map(warning => refusalFrom(warning)).sort((a, b) => a.reason.localeCompare(b.reason));
+    assert.deepEqual(said, [1, 2].map(tile => ({
+      reason: `Incomplete IFC tile ${tile} (1 missing references, 0 missing products, 1 failed products)`,
+      message: { labelKey: 'storageRefusal.incompleteTile', params: { tile, references: 1, missing: 0, failed: 1 } },
+    })));
+    assert.deepEqual([demand.hasFailed(1), demand.hasFailed(2)], [true, false]);
+    assert.deepEqual([...visible], [2]);
+    await look();
+    assert.deepEqual(meshed.sort(), [1, 2], 'neither is read again for the next view');
+    close();
   });
 
   it('gives only the number when every object of a tile that shows nothing is known to be unreadable', async () => {

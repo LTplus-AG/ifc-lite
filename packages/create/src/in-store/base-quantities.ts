@@ -27,8 +27,8 @@ import { additionalQuantityRows } from './base-quantities-additional.js';
 import { QuantityType, type QuantitySet } from '@ifc-lite/data';
 import { uuidToIfcGuid, uuidV5 } from '@ifc-lite/encoding';
 import { StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
-import { extractProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
-import { toNativeLength, type HostBounds } from './anchor.js';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import type { HostBounds } from './anchor.js';
 import {
   axisOverlap,
   clippedPolygonArea,
@@ -45,12 +45,10 @@ import { localBodyExtent, placedBodyExtent } from './resolve-host.js';
 import { fileOpeningsOf } from './base-quantities-openings.js';
 import { baseQuantitySetName, BASE_QUANTITY_TYPES, LINEAR_TYPES, SLAB_TYPES, WALL_TYPES, effectiveElementType } from './base-quantities-kinds.js';
 import { roofQuantityRows } from './base-quantities-roof.js';
+import { toQuantitySet, type QuantityRow } from './base-quantities-units.js';
 import { wallBodyOutline } from './wall-join.js';
 import { ROOF_ATTACHMENT } from './edit/wall-base-solid.js';
 import { readWallJoinTarget } from './wall-join-read.js';
-
-/** A quantity in SI, on its way to the file's own units. */
-type Row = readonly [name: string, type: QuantityType.Length | QuantityType.Area | QuantityType.Volume, value: number];
 
 interface Reading {
   readonly dataStore: IfcDataStore;
@@ -105,25 +103,6 @@ function overlayOpenings(dataStore: IfcDataStore, view: MutablePropertyView, edi
   return byHost;
 }
 
-const projectUnitScales = new WeakMap<IfcDataStore, { area: number; volume: number }>();
-
-/** IfcQuantityArea and IfcQuantityVolume are written in the project's own units for those measures. */
-function unitScales(dataStore: IfcDataStore): { area: number; volume: number } {
-  let scales = projectUnitScales.get(dataStore);
-  if (!scales) {
-    const units = dataStore.source?.length && dataStore.entityIndex ? extractProjectUnits(dataStore.source, dataStore.entityIndex) : null;
-    scales = {
-      area: units?.resolvedForUnitType('AREAUNIT')?.siScale ?? 1,
-      volume: units?.resolvedForUnitType('VOLUMEUNIT')?.siScale ?? 1,
-    };
-    projectUnitScales.set(dataStore, scales);
-  }
-  return scales;
-}
-
-/** Twelve significant figures: 5 x 0.2 x 3 reads 3, not 3.0000000000000004. */
-const clean = (value: number): number => Number(value.toPrecision(12));
-
 /** ifc-lite's fixed namespace for derived quantity set GlobalIds. Never change it: saved models depend on it. */
 const DERIVED_SET_NAMESPACE = 'b8e0d7a4-5f2c-4e1b-8c3d-6a9f1e2b7c45';
 
@@ -132,15 +111,6 @@ function setGlobalId(reading: Reading, id: number, name: string): string | undef
   const elementGlobalId = readAttributes(reading.dataStore, reading.view, reading.editor, id)?.[0];
   return typeof elementGlobalId === 'string' && elementGlobalId.length > 0
     ? uuidToIfcGuid(uuidV5(DERIVED_SET_NAMESPACE, `${elementGlobalId}/${name}`)) : undefined;
-}
-
-function toQuantitySet(dataStore: IfcDataStore, scale: number, name: string, rows: readonly Row[]): QuantitySet {
-  const { area, volume } = unitScales(dataStore);
-  const native = (type: Row[1], metric: number): number => {
-    if (type === QuantityType.Length) return toNativeLength({ lengthUnitScale: scale }, metric);
-    return metric / (type === QuantityType.Area ? area : volume);
-  };
-  return { name, quantities: rows.map(([quantity, type, value]) => ({ name: quantity, type, value: clean(native(type, value)) })) };
 }
 
 const boxVolume = (box: HostBounds): number => (box.max[0] - box.min[0]) * (box.max[1] - box.min[1]) * (box.max[2] - box.min[2]);
@@ -188,7 +158,7 @@ function wallSet(reading: Reading, id: number): QuantitySet | null {
   const side = length * height;
   const volume = footprint * height;
   const footprintKey = reading.dataStore.schemaVersion?.startsWith('IFC4X3') ? 'FootPrintArea' : 'FootprintArea';
-  const rows: Row[] = [
+  const rows: QuantityRow[] = [
     ['Length', QuantityType.Length, length],
     ['Width', QuantityType.Length, wall.thickness],
     ['Height', QuantityType.Length, height],
@@ -258,11 +228,11 @@ function slabLikeSet(reading: Reading, id: number, isRoof: boolean): QuantitySet
     .filter((cut) => cut.area > 0 && cut.depth > 0) : [];
   const netArea = readable ? Math.max(0, area - cuts.reduce((sum, cut) => sum + cut.area, 0)) : null;
   if (isRoof) {
-    const rows: Row[] = [['GrossArea', QuantityType.Area, area], ['ProjectedArea', QuantityType.Area, area]];
+    const rows: QuantityRow[] = [['GrossArea', QuantityType.Area, area], ['ProjectedArea', QuantityType.Area, area]];
     if (netArea !== null) rows.push(['NetArea', QuantityType.Area, netArea]);
     return toQuantitySet(dataStore, scale, 'Qto_RoofBaseQuantities', rows);
   }
-  const rows: Row[] = [['Width', QuantityType.Length, chain.thickness]];
+  const rows: QuantityRow[] = [['Width', QuantityType.Length, chain.thickness]];
   if (chain.profileKind === 'rectangle') {
     // Length and Depth are the rectangle's two sides, read off its edges so a turned solid keeps them;
     // the schema gives them only for a rectangle.
@@ -307,7 +277,7 @@ function linearSet(reading: Reading, id: number, type: string): QuantitySet | nu
   const outer = section.perimeter * chain.depth;
   const gross = outer + 2 * section.area;
   const volume = section.area * chain.depth;
-  const rows: Row[] = [
+  const rows: QuantityRow[] = [
     ['Length', QuantityType.Length, chain.depth],
     ['CrossSectionArea', QuantityType.Area, section.area],
     ['OuterSurfaceArea', QuantityType.Area, outer],

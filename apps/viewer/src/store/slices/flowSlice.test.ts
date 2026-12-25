@@ -95,7 +95,7 @@ describe('flowSlice', () => {
       setItem(key, value);
     });
     assert.equal(state.deleteFlow(id), false);
-    assert.match(useViewerStore.getState().flowStorageError ?? '', /could not record/);
+    assert.match(useViewerStore.getState().flowStorageError?.reason ?? '', /could not record/);
     assert.equal(useViewerStore.getState().flowDoc?.id, id);
     assert.equal(useViewerStore.getState().savedFlows[0]?.doc.id, id);
     assert.equal(loadSavedFlows()[0]?.doc.id, id);
@@ -168,7 +168,7 @@ describe('flowSlice', () => {
 
   it('a session reset closes the panel and drops the last run, but keeps the saved graphs and the working copy', () => {
     useViewerStore.getState().createFlow('Kept');
-    useViewerStore.setState({ flowPanelVisible: true, flowRunning: true, flowLastError: 'x', flowLastRunWindow: { start: 1, end: 2, doc: newFlowDocument('x'), mutationIds: new Set() } });
+    useViewerStore.setState({ flowPanelVisible: true, flowRunning: true, flowLastError: { reason: 'x' }, flowLastRunWindow: { start: 1, end: 2, doc: newFlowDocument('x'), mutationIds: new Set() } });
     useViewerStore.setState(viewerTeardown({ kind: 'session-reset' }, useViewerStore.getState()));
     const s = useViewerStore.getState();
     assert.equal(s.flowPanelVisible, false);
@@ -189,7 +189,7 @@ describe('flowSlice', () => {
     // Both ends, not just the start: an open-ended window would sweep in the
     // user's own later edits and publish them under the graph's provenance.
     assert.deepEqual(useViewerStore.getState().flowLastRunWindow, { start: 999, end: 1005, doc: ranDoc, mutationIds: new Set(['m1']) });
-    useViewerStore.getState().setFlowLastRun(null, 'boom');
+    useViewerStore.getState().setFlowLastRun(null, { reason: 'boom' });
     assert.equal(useViewerStore.getState().flowLastRunWindow, null, 'an omitted window defaults to null, not the previous run\'s');
   });
 

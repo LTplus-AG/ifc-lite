@@ -139,7 +139,6 @@ export const pack14De = {
   "document.block.topicNotLoaded": "{guid} (nicht geladen)",
   "document.block.pickTopicOption": "Thema wählen ...",
   "document.block.topicSnapshotLabel": "Momentaufnahme vom Standpunkt",
-  "document.block.imageReadError": "Das Bild konnte nicht gelesen werden",
   "document.addBlock.text": "Text mit Feldern",
   "document.addBlock.image": "Bild/Logo",
   "document.addBlock.chart": "Diagramm",

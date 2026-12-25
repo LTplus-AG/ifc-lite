@@ -8,14 +8,16 @@ import { setImmediate } from 'node:timers/promises';
 import { FolderOpfs } from '../../test/folder-opfs.js';
 import { indexStreamed, MemoryOpfs, MemoryStorageWorker, STREAMED } from '../../test/memory-opfs.js';
 import { streamTiles } from '../../test/streamed-tiles.js';
+import { clearFolders } from './opfs-folder-cleanup.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
 import { isStorageLost } from './opfs-storage-error.js';
+import { UNBOUNDED_OPFS_ROOT_DIR } from './opfs-storage-host.js';
 
 /** Seconds without a sign of life after which the worker of an open index counts as stuck. */
 const LIMIT = 10;
 const GIB = 1024 ** 3;
 
-const saved = (['Worker', 'document'] as const).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+const saved = (['Worker', 'document', 'navigator'] as const).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
 const { warn } = console;
 let warnings: string[] = [];
 beforeEach(() => { warnings = []; console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(' ')); }; });
@@ -440,6 +442,35 @@ describe('a storage worker that stops answering while a model streams (#14653)',
       assert.deepEqual([...opfs.folders.keys()], folders);
       assert.deepEqual((await opfs.env({}).locks.query()).held?.map(lock => lock.name), [`ifc-lite:unbounded:${folders[0]}`], 'no other tab may remove it');
       client.dispose();
+    });
+
+    for (const spare of [false, true]) it(`#14851 clearing the stored models in another tab leaves the ${spare ? 'spare ' : ''}folder alone while the new one is still starting`, async t => {
+      const opfs = new FolderOpfs();
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: opfs.env({}) });
+      const users = async () => ((await opfs.env({}).locks.query()).held ?? []).map(lock => lock.name);
+      // As above: another tab removes the usual folder for longer than the load waits.
+      let removed = () => {};
+      if (spare) void opfs.env({}).locks.request(`ifc-lite:unbounded:m_${A}`, () => new Promise<void>(resolve => { removed = resolve; }));
+      let cleared: ReturnType<typeof clearFolders> | undefined;
+      const opening = streamed(t, { opfs, key: A, prepare: (worker, nth) => {
+        if (nth === 1) return;
+        const post = worker.postMessage.bind(worker), done = cleared = clearFolders(opfs.env({}), UNBOUNDED_OPFS_ROOT_DIR);
+        worker.postMessage = (...message) => { void done.then(() => post(...message)); };
+      } });
+      if (spare) { await settled(); t.mock.timers.tick(5_000); }
+      const { workers, client, failures, awake } = await opening;
+      removed();
+      await settled();
+      const folders = [...opfs.folders.keys()];
+      assert.match(folders.join(), spare ? /^x_[0-9a-f]{64}$/ : /^m_a{64}$/);
+      workers[0]!.stuck = true;
+      const products = outcome(client.readTileProducts(3));
+      await awake(LIMIT + 5);
+      assert.equal((await cleared)?.inUse, 1);
+      assert.deepEqual([products, failures], [{ value: Uint32Array.of(1003) }, []]);
+      assert.deepEqual(await users(), [`ifc-lite:unbounded:${folders[0]}`], 'only the new worker holds it now');
+      client.dispose();
+      assert.deepEqual(await users(), []);
     });
 
     it('ends the session with an error when another tab removes the folder during the change', async t => {

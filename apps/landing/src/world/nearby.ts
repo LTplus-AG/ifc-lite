@@ -28,6 +28,11 @@ export class Lost {
     return this.stops.has(stop);
   }
 
+  /** The network is back: whatever failed is worth another try. */
+  clear(): void {
+    this.stops.clear();
+  }
+
   /** Takes what the visitor needs now, and returns what of it is worth loading. */
   among(wanted: readonly number[]): number[] {
     for (const stop of this.stops) if (!wanted.includes(stop)) this.stops.delete(stop);

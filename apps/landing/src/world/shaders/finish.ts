@@ -28,10 +28,7 @@ ${DRAWING}
 ${ALIVE}
 
 vec3 photograph() {
-  vec3 light = texture(source, vUv).rgb;
-  // A broken pixel looks like the one beside it, not like a hole.
-  if (broken(light)) light = texture(source, vUv + vec2(2.0 * texel.x, 0.0)).rgb;
-  light = finite(light);
+  vec3 light = mended(source, vUv);
   if (blur > 0.0) {
     vec4 soft = texture(lens, vUv);
     light = mix(light, soft.rgb, smoothstep(0.06, 0.4, soft.a));

@@ -4,8 +4,9 @@
 
 import { isSpatialStructureTypeName } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { effectiveSpatialMemberIds, normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
-import { effectiveMutationRelationships } from '@/sdk/adapters/query-overlay-relations';
+import { effectiveSpatialMemberIds, type IfcDataStore } from '@ifc-lite/parser';
+import { readEffectiveMutationRelationships } from '@/store/slices/mutationRuntimeBridge.entry';
+import { canonicalEntityType } from '@/lib/canonical-entity-type';
 import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
 import { getAggregatedChildren } from '@/utils/aggregation';
 import { entityOwnership, ownedAggregationRelationships } from '@/utils/entity-ownership';
@@ -14,7 +15,7 @@ import { entityOwnership, ownedAggregationRelationships } from '@/utils/entity-o
 export function originalType(store: IfcDataStore, view: MutablePropertyView | null | undefined, expressId: number): string {
   // @raw-entity-enumeration-ok the parsed class of one entity: `getTypeName` reports a retype made in the app
   const type = view?.getNewEntity(expressId)?.type ?? store.entityIndex?.byId?.get(expressId)?.type ?? store.entities.getTypeName(expressId);
-  return normalizeIfcTypeName(type ?? '');
+  return canonicalEntityType(type ?? '');
 }
 
 /**
@@ -29,7 +30,7 @@ export function effectiveSpatialMembers(
   if (!view?.hasPendingChanges()) return effectiveSpatialMemberIds(store, containerId).filter(entityOwnership(store, view));
   const isContainer = (id: number) => isSpatialStructureTypeName(effectiveContextType(store, view, id));
   const contained = effectiveSpatialMemberIds(store, containerId, {
-    relationships: effectiveMutationRelationships(store, view),
+    relationships: readEffectiveMutationRelationships(store, view),
     isDeleted: (id: number) => view.isDeleted(id),
     typeName: (id: number) => effectiveContextType(store, view, id),
   }).filter(entityOwnership(store, view));

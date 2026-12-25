@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ViewerState } from '@/store/index.js';
-import { moveInModelAxes } from './parent-axes.js';
+import { resolveMoveInModelAxes as moveInModelAxes } from '@/store/slices/mutationRuntimeBridge.entry';
 import { placementFor } from './state.js';
 
 /** Metres in the renderer's Y-up axes. */

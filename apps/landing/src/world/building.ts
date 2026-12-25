@@ -7,30 +7,45 @@
  * of it is running. The browser itself still has a question open for each such program, and a program that is gone by
  * the time it asks is an error on the graphics card.
  */
-import type { Camera, Object3D, WebGLRenderer, WebGLRenderTarget } from 'three';
+import type { Camera, Material, Object3D, WebGLRenderer, WebGLRenderTarget } from 'three';
 
-type Card = Pick<WebGLRenderer, 'compileAsync' | 'getRenderTarget' | 'setRenderTarget'> & { info?: { programs: readonly object[] | null } };
+export type Card = Pick<WebGLRenderer, 'compile' | 'getRenderTarget' | 'setRenderTarget' | 'properties'>;
+
+/** Milliseconds a build is waited for. A shader that never says it is done must not keep a level from being shown. */
+export const LONGEST = 60_000;
 
 const running = new Map<object, Promise<unknown>>();
 
 const isReady = (program: object): boolean => !('isReady' in program) || typeof program.isReady !== 'function' || program.isReady() !== false;
 
 /**
- * three waits for one variant of each material, but glass drawn from both sides has two, and one that is not done would
- * hold the page up when it is first used. So once three has finished, every shader on the card has to be done, and this
- * waits three seconds for that at most. three's own wait before it has no limit.
+ * Every shader of these materials, and no others: another level may be building too. three's own `compileAsync` waits
+ * for one variant of each material only, but glass drawn from both sides has two, and it waits without a limit. The
+ * limit here is real time, because a hidden tab runs its timers once a second.
  */
-async function settled({ info }: Card): Promise<void> {
-  for (let i = 0; i < 300 && !(info?.programs ?? []).every(isReady); i += 1) await new Promise((resolve) => { setTimeout(resolve, 10); });
+async function settled({ properties }: Card, materials: Iterable<Material>): Promise<void> {
+  const programs = [...materials].flatMap((material) => {
+    const { programs: made } = properties.get(material) as { programs?: Map<string, object> };
+    return made ? [...made.values()] : [];
+  });
+  const end = performance.now() + LONGEST;
+  while (!programs.every(isReady) && performance.now() < end) await new Promise((resolve) => { setTimeout(resolve, 10); });
 }
 
-/** For shaders that somebody else hands to three: `start` does so, `key` stands for them until they are done. */
-export function buildBy(renderer: Card, key: object, target: WebGLRenderTarget, start: () => unknown): Promise<unknown> {
-  const before = renderer.getRenderTarget();
-  renderer.setRenderTarget(target);
-  const started = start();
-  renderer.setRenderTarget(before);
-  const built = Promise.resolve(started).then(() => settled(renderer)).finally(() => {
+/** For shaders that somebody else hands to three: `start` does so and tells the materials, `key` stands for them until they are done. */
+export function buildBy(renderer: Card, key: object, target: WebGLRenderTarget, start: () => Iterable<Material>): Promise<void> {
+  const build = async (): Promise<void> => {
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    let materials: Iterable<Material>;
+    try {
+      materials = start();
+    } finally {
+      renderer.setRenderTarget(before);
+    }
+    await settled(renderer, materials);
+  };
+  const built = build().finally(() => {
     if (running.get(key) === built) running.delete(key);
   });
   running.set(key, built);
@@ -38,8 +53,8 @@ export function buildBy(renderer: Card, key: object, target: WebGLRenderTarget, 
 }
 
 /** Builds the shaders `scene` needs to be drawn into a target like this one. */
-export function build(renderer: Card, scene: Object3D, camera: Camera, target: WebGLRenderTarget): Promise<unknown> {
-  return buildBy(renderer, scene, target, () => renderer.compileAsync(scene, camera));
+export function build(renderer: Card, scene: Object3D, camera: Camera, target: WebGLRenderTarget): Promise<void> {
+  return buildBy(renderer, scene, target, () => renderer.compile(scene, camera));
 }
 
 export function isBuilding(scene: Object3D | undefined): boolean {

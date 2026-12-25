@@ -1112,6 +1112,8 @@ Most read one entity from an `IfcDataStore`. The table lists the common ones;
 | `extractTypeEntityOwnProperties(store, typeEntityId, view?)` | A type's own property sets, the property counterpart of `extractTypeEntityOwnQuantities` |
 | `mergeInheritedQuantitySets(ownSets, inheritedSets)` | Occurrence quantity sets merged over inherited ones, the quantity counterpart of `mergeInheritedPropertySets` |
 | `extractProjectUnits(source, entityIndex, projectId?)` | The project's unit assignment, read from source bytes without a full store |
+| `resolveLengthUnit(source, entityIndex, projectId?, onDiagnostic?)` | The project's length unit as geometry reads it (`ResolvedLengthUnit`): `scale` in metres, `source`, and `unusableFactor: true` when a conversion factor in its chain is unusable, so that no geometry can be built |
+| `declaredPlaneAngleToRadians(source, entityIndex, projectId, onDiagnostic?)` | The size of the project's angle unit in radians as geometry reads it, or `undefined` when it declares none that can be used, where the radian applies |
 | `extractCostOnDemand(store, options?)` | The 5D cost graph (`CostGraphExtraction`) |
 
 ## Error Handling
@@ -1391,6 +1393,15 @@ If an explicit native unit is present but cannot be resolved, the collected
 quantity retains `explicitUnitUnresolved: true`; its scale is unavailable
 (`NaN`), rather than silently inheriting a project scale. Consumers must not
 publish that raw value as a physical SI measurement.
+
+The same holds for the project's own unit. `ProjectUnits` tells two cases
+apart: a kind the file leaves out (`isOmitted`) may be taken as SI, or as the
+square and cube of the length unit, while a kind it declares in a way that
+cannot be read (`isUnreadable`) has no scale. `projectUnitSiScale` and
+`quantitySiScale` then answer `NaN`. To compare two files, `scaledPropertyValue`
+and `scaledQuantityValue` answer such a number as text together with how the
+file writes the unit, so that it equals neither the same number in metres nor
+one in another unknown unit.
 
 Structural reads via `extractStructuralOnDemand` preserve IFC2X3 action
 references (`CausedBy`, `VaryingAppliedLoadLocation`, ordered

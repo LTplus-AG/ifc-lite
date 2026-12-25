@@ -36,6 +36,7 @@ import { mirrorTreeMoves } from '@/lib/collab/room-tree-moves.js';
 import { treeBefore } from '@/lib/collab/tree-relations.js';
 import { ElementInUseError, PartsInUse } from './mutation-parts-in-use.js';
 import { mirrorSlotStep } from './mutation-room-slots.js';
+import { mirrorMetadataReplayStep } from '@/sdk/adapters/store-adapter-metadata.js';
 
 type Get = () => ViewerState;
 type Set = (partial: Partial<ViewerState> | ((s: ViewerState) => Partial<ViewerState>)) => void;
@@ -154,9 +155,11 @@ function replayStep(replay: Replay, mutation: Mutation, direction: Direction): b
     applyUndoToView(get, set, modelId, view, target, stash);
     // What the batch added is on its way out; only the records it edited go back to a value of their own.
     if (created && !created.has(target.entityId)) mirrorSlotStep(get(), modelId, view, target, created);
+    if (!created?.has(target.entityId)) mirrorMetadataReplayStep(get(), modelId, view, target);
   } else {
     applyRedoToView(get, set, modelId, view, target);
     if (created) mirrorSlotStep(get(), modelId, view, target, created);
+    mirrorMetadataReplayStep(get(), modelId, view, target);
   }
   return true;
 }

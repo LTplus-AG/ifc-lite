@@ -160,6 +160,28 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
+      onQuantity: (modelId, entityId, qset, qty, value, declaration) => {
+        const view = roomMutationViewFor(get(), modelId), store = roomStoreFor(get(), modelId);
+        if (!view || !store) return;
+        const rejected = rt.applyRemoteQuantity(view, store, entityId, qset, qty, value, declaration);
+        if (rejected) return rejectRemoteWrite(rejected);
+        get().invalidateHistoryForEntity(modelId, entityId);
+        set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
+      },
+      onQuantityDelete: (modelId, entityId, qset, qty) => {
+        const view = roomMutationViewFor(get(), modelId);
+        if (!view) return;
+        view.deleteQuantity(entityId, qset, qty);
+        get().invalidateHistoryForEntity(modelId, entityId);
+        set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
+      },
+      onQsetDelete: (modelId, entityId, qset) => {
+        const view = roomMutationViewFor(get(), modelId);
+        if (!view) return;
+        view.deleteQuantitySet(entityId, qset);
+        get().invalidateHistoryForEntity(modelId, entityId);
+        set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
+      },
       onAttribute: (modelId, entityId, attrName, value) => {
         const view = roomMutationViewFor(get(), modelId), store = roomStoreFor(get(), modelId);
         if (!view || !store) return;

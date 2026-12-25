@@ -7,8 +7,13 @@
 /** Milliseconds before the second and the third try. */
 export const WAITS: readonly number[] = [400, 1500];
 
-/** A file that three tries did not bring, or that the server says is not there. Trying whatever needed it again would only ask for it three times more. */
-export class LostFile extends Error {
+/** What has had all its time already: `again` does not try whatever needed it once more. */
+export class GivenUp extends Error {
+  override name = 'GivenUp';
+}
+
+/** A file that three tries did not bring, or that the server says is not there. */
+export class LostFile extends GivenUp {
   override name = 'LostFile';
 }
 
@@ -38,7 +43,7 @@ export async function again<T>(work: (attempt: number) => Promise<T>, { signal, 
     try {
       return await work(attempt);
     } catch (error) {
-      if (signal?.aborted || attempt >= waits.length || error instanceof LostFile) throw error;
+      if (signal?.aborted || attempt >= waits.length || error instanceof GivenUp) throw error;
       onFailure?.(error);
       await pause(waits[attempt], signal);
     }

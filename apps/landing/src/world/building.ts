@@ -11,6 +11,7 @@
  * open for each such program, and a program that is gone by the time it asks is an error on the graphics card.
  */
 import type { Camera, Material, Object3D, Scene, WebGLRenderer, WebGLRenderTarget } from 'three';
+import { GivenUp } from './again.js';
 
 export type Card = Pick<WebGLRenderer, 'compile' | 'getRenderTarget' | 'setRenderTarget' | 'properties'>;
 
@@ -176,7 +177,7 @@ class Line {
     this.open.set(job.key, (this.open.get(job.key) ?? 0) + 1);
     const inTime = within(PATIENCE);
     const all = inTime.then(async (ready) => {
-      if (!ready && !(await within(LONGEST))) throw new Error('A shader was not ready in time.');
+      if (!ready && !(await within(LONGEST))) throw new GivenUp('A shader was not ready in time.');
     }).finally(() => {
       const left = (this.open.get(job.key) ?? 1) - 1;
       if (left > 0) this.open.set(job.key, left);

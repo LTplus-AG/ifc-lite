@@ -4,20 +4,27 @@
 /** For tests: the whole engine on a card that takes its time. Importing this also sets the clock back before each test. */
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock } from 'node:test';
-import { BoxGeometry, Color, Group, type Material, Mesh, MeshBasicMaterial, type Object3D, Scene, Texture, type WebGLRenderer } from 'three';
+import { BoxGeometry, Color, Group, type Material, Mesh, MeshBasicMaterial, type Object3D, PerspectiveCamera, Scene, Texture, type WebGLRenderer, WebGLRenderTarget } from 'three';
+import { build } from '../building.js';
 import type { Level, LevelContext } from '../contract.js';
 import { STOPS } from '../journey.js';
 import { testPage, withoutVite } from '../test-page.js';
 
 /** Milliseconds the files of a level take, by its name. */
 export const FILES = new Map<string, number>();
+/** Levels that paint something for themselves while they load, by name: the shader for it is called `paint of` that name. */
+export const PAINTS = new Set<string>();
 /** The levels that were asked for, by name, one entry for each time. */
 export const asked: string[] = [];
 const level = (id: string) => async (): Promise<{ load(context: LevelContext): Promise<Level> }> => ({
-  load: async () => {
+  load: async ({ renderer, turn }) => {
     asked.push(id);
     const wait = FILES.get(id);
     if (wait) await new Promise((resolve) => { setTimeout(resolve, wait); });
+    if (PAINTS.has(id)) {
+      const paint = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ name: `paint of ${id}` }));
+      await build(renderer, new Scene().add(paint), new PerspectiveCamera(), new WebGLRenderTarget(4, 4), turn);
+    }
     const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ name: id, map: new Texture({ width: 1, height: 1 }) }));
     // Another set of attributes is another shader, also for the passes that draw a level's shapes in their own material.
     if (id === STOPS[2].id) mesh.geometry.deleteAttribute('uv');
@@ -94,6 +101,7 @@ export function slow(renderer: WebGLRenderer, never: (name: string, attributes: 
 const failures = { warn: mock.fn(), error: mock.fn() };
 beforeEach(() => {
   FILES.clear();
+  PAINTS.clear();
   asked.length = 0;
   driver.takes = 100;
   driver.sideBySide = false;

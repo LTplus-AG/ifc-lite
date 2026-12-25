@@ -1,0 +1,26 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** What is given up: a shader that does not get ready in time. */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { STOPS } from './journey.js';
+import { testPage } from './test-page.js';
+import { asked, driver, Engine, PAINTS, pass, slow } from './test/slow.js';
+
+test('a level that waits for a shader of its own while it loads is given up after a minute, not after three', async () => {
+  const { id } = STOPS[1];
+  PAINTS.add(id);
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer, (name) => name === `paint of ${id}`);
+  const lost: { stop: number; at: number }[] = [];
+  const begun = driver.now;
+  const engine = new Engine(canvas, renderer, { start: 1, quality: 'high', onLost: (stop) => lost.push({ stop, at: driver.now - begun }) });
+  await pass(frame, 240_000, undefined, 100);
+  assert.deepEqual(lost.map(({ stop }) => stop), [1]);
+  assert.ok(lost[0].at > 59_000 && lost[0].at < 75_000, `it was given up after ${lost[0].at} milliseconds`);
+  assert.deepEqual([asked.filter((name) => name === id).length, card.handed.filter((name) => name === `paint of ${id}`).length], [1, 1], 'it was tried again');
+  engine.dispose();
+  await pass(frame, 500);
+});

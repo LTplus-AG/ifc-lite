@@ -132,4 +132,57 @@ describe('IFCX layer files keep every digit of large integers (#15106)', () => {
     expect(bakedText).toContain(`"bsi::ifc::prop::NumberOfStoreys": ${BIG}`);
     expect(bakedText).not.toContain('1234567890123456800');
   });
+
+  it('publish/store/reload passes integrity checks for typed values on quantity-named and baked paths (#15106)', () => {
+    const dir = makeDir();
+    const store = openStore(join(dir, '.ifc-lite'));
+    const typed = { type: 'IfcInteger', value: BIG };
+    const published = publishLayer(store, {
+      delta: {
+        header: {
+          id: 'x',
+          ifcxVersion: 'ifcx_alpha',
+          dataVersion: '1',
+          author: 'a',
+          timestamp: '2026-12-24T00:00:00Z',
+        },
+        imports: [],
+        schemas: {},
+        data: [
+          { path: 'q', attributes: { 'bsi::ifc::prop::Count': typed, 'user::Count': typed } },
+          { path: 'b', attributes: { 'ifcxparam::baked': {}, 'bsi::ifc::prop::Tag': typed } },
+          { path: 'b', attributes: { 'bsi::ifc::prop::NumberOfStoreys': typed } },
+        ],
+      },
+      baseRef: null,
+      intent: 'typed quantity and baked path',
+      principal: 'alice',
+      created: '2026-12-24T00:00:00Z',
+    });
+
+    // Must reload cleanly through loadLayer's blake3 content-address verification.
+    const reloaded = loadLayer(store, published.layerId);
+    expect(reloaded.data[0].attributes).toEqual({ 'bsi::ifc::prop::Count': typed, 'user::Count': typed });
+    expect(reloaded.data[1].attributes).toEqual({ 'ifcxparam::baked': {}, 'bsi::ifc::prop::Tag': typed });
+    expect(reloaded.data[2].attributes).toEqual({ 'bsi::ifc::prop::NumberOfStoreys': typed });
+
+    // Bare quantity and bare baked numbers keep double semantics and also reload cleanly.
+    const barePath = join(dir, 'bare-special.ifcx');
+    writeFileSync(
+      barePath,
+      `{"header":{"id":"x","ifcxVersion":"ifcx_alpha","dataVersion":"1","author":"a","timestamp":"2026-12-24T00:00:00Z"},"imports":[],"schemas":{},"data":[{"path":"q","attributes":{"bsi::ifc::prop::Count":${BIG}}},{"path":"b","attributes":{"ifcxparam::baked":{},"bsi::ifc::prop::Tag":${BIG}}},{"path":"b","attributes":{"bsi::ifc::prop::NumberOfStoreys":${BIG}}}]}`,
+      'utf-8'
+    );
+    const barePub = publishLayer(store, {
+      delta: readIfcxFile(barePath),
+      baseRef: null,
+      intent: 'bare quantity and baked path',
+      principal: 'alice',
+      created: '2026-12-24T00:00:00Z',
+    });
+    const bareReloaded = loadLayer(store, barePub.layerId);
+    expect(bareReloaded.data[0].attributes?.['bsi::ifc::prop::Count']).toBe(Number(BIG));
+    expect(bareReloaded.data[1].attributes?.['bsi::ifc::prop::Tag']).toBe(Number(BIG));
+    expect(bareReloaded.data[2].attributes?.['bsi::ifc::prop::NumberOfStoreys']).toBe(Number(BIG));
+  });
 });

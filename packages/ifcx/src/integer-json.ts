@@ -119,6 +119,18 @@ function keepPropertyDigits(attributes: Record<string, unknown>, marker: string)
   }
 }
 
+/** Paths that carry `ifcxparam::baked` on any node in `data`; numbers on those paths stay doubles. */
+export function bakedNodePaths(data: readonly ({ path?: unknown; attributes?: unknown } | null)[]): Set<unknown> {
+  return new Set(
+    data
+      .filter((node) => {
+        const attributes = paramRecord(node?.attributes);
+        return Boolean(attributes && PARAM_BAKED in attributes);
+      })
+      .map((node) => node?.path)
+  );
+}
+
 /** `JSON.parse` for an IFCX document that keeps the digits of property integers beyond 2^53. Throws what `JSON.parse` throws. */
 export function parseIfcxJson(text: string): unknown {
   const marker = newMarker();
@@ -127,19 +139,21 @@ export function parseIfcxJson(text: string): unknown {
   const document = JSON.parse(marked) as { data?: unknown } | null;
   const holder = { document };
   if (Array.isArray(document?.data)) {
-    const nodes = (document.data as Array<{ path?: unknown; attributes?: unknown } | null>)
-      .map((node) => ({ path: node?.path, attributes: paramRecord(node?.attributes) }));
+    const nodes = document.data as Array<{ path?: unknown; attributes?: unknown } | null>;
     // The stored digest of a baked node covers its attributes as JSON.parse reads them.
-    const baked = new Set(nodes.filter(({ attributes }) => attributes && PARAM_BAKED in attributes).map(({ path }) => path));
-    for (const { path, attributes } of nodes) if (attributes && !baked.has(path)) keepPropertyDigits(attributes, marker);
+    const baked = bakedNodePaths(nodes);
+    for (const node of nodes) {
+      const attributes = paramRecord(node?.attributes);
+      if (attributes && !baked.has(node?.path)) keepPropertyDigits(attributes, marker);
+    }
   }
   toNumbers(holder, marker);
   return holder.document;
 }
 
-/** Canonical JSON integer literal for an in-memory large integer carried under a bare-value key, or `null`. */
+/** Canonical JSON integer literal for an in-memory large integer carried under a bare-value property key, or `null`. */
 export function bareIntegerLiteral(key: string, value: unknown): string | null {
-  if (!holdsBareValue(key) || !isTypedPropertyValue(value) || value.type !== 'IfcInteger') return null;
+  if (!holdsBareValue(key) || namesQuantity(key) || !isTypedPropertyValue(value) || value.type !== 'IfcInteger') return null;
   const digits = largeIntegerDigits(value.value);
   // STEP writes `+1` and `01`; JSON has neither.
   return digits === null ? null : String(BigInt(digits));
@@ -148,8 +162,10 @@ export function bareIntegerLiteral(key: string, value: unknown): string | null {
 /** `JSON.stringify` for an IFCX document, the inverse of {@link parseIfcxJson}. */
 export function stringifyIfcx(file: Pick<IfcxFile, 'data'>, pretty: boolean): string {
   const marker = newMarker();
+  const baked = bakedNodePaths(file.data);
   let marked = false;
   const data = file.data.map((node) => {
+    if (baked.has(node.path)) return node;
     let attributes = node.attributes;
     for (const [key, value] of Object.entries(attributes ?? {})) {
       const literal = bareIntegerLiteral(key, value);

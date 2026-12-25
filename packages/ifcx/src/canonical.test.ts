@@ -195,6 +195,42 @@ describe('computeLayerId', () => {
     assert.strictEqual(computeLayerId(roundTripped), computeLayerId(exact));
     assert.deepStrictEqual(canonicalizeLayer(roundTripped), canonicalizeLayer(exact));
   });
+
+  it('preserves typed form on quantity-named flat/user keys and ifcxparam::baked paths across round-trip (#15106)', () => {
+    const typed = { type: 'IfcInteger', value: '1234567890123456789' };
+    const doc = makeFile([
+      {
+        path: 'q',
+        attributes: {
+          'bsi::ifc::prop::Count': typed,
+          'user::Count': typed,
+        },
+      },
+      {
+        path: 'baked-path',
+        attributes: {
+          'ifcxparam::baked': {},
+          'bsi::ifc::prop::Tag': typed,
+        },
+      },
+      {
+        path: 'baked-path',
+        attributes: {
+          'bsi::ifc::prop::NumberOfStoreys': typed,
+        },
+      },
+    ]);
+    const canonicalText = new TextDecoder().decode(canonicalizeLayer(doc));
+    const serialized = stringifyIfcx(doc, false);
+    for (const key of ['bsi::ifc::prop::Count', 'user::Count', 'bsi::ifc::prop::Tag', 'bsi::ifc::prop::NumberOfStoreys']) {
+      const expected = `"${key}":{"type":"IfcInteger","value":"1234567890123456789"}`;
+      assert.ok(canonicalText.includes(expected), canonicalText);
+      assert.ok(serialized.includes(expected), serialized);
+    }
+    const reloaded = parseIfcxJson(serialized) as IfcxFile;
+    assert.strictEqual(computeLayerId(reloaded), computeLayerId(doc));
+    assert.deepStrictEqual(canonicalizeLayer(reloaded), canonicalizeLayer(doc));
+  });
 });
 
 describe('computeStackHash', () => {

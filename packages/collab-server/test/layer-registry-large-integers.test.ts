@@ -126,4 +126,58 @@ describe('layer registry preserves large integers (#15106)', () => {
     expect(registry.push(layer)).toBe(layer.header.id);
     expect(registry.push(prefixed)).toBe(layer.header.id);
   });
+
+  it('HTTP and FsLayerRegistry round-trip typed integers on quantity-named and baked paths without ID mismatch (#15106)', async () => {
+    const dir = tmpDir();
+    const typed = { type: 'IfcInteger', value: BIG };
+    const bare: IfcxFile = {
+      header: {
+        id: '',
+        ifcxVersion: 'ifcx_alpha',
+        dataVersion: '1',
+        author: 'alice',
+        timestamp: '2026-12-24T00:00:00Z',
+      },
+      imports: [],
+      schemas: {},
+      data: [
+        { path: 'q', attributes: { 'bsi::ifc::prop::Count': typed, 'user::Count': typed } },
+        { path: 'b', attributes: { 'ifcxparam::baked': {}, 'bsi::ifc::prop::Tag': typed } },
+        { path: 'b', attributes: { 'bsi::ifc::prop::NumberOfStoreys': typed } },
+      ],
+    };
+    const manifest = createProvenanceManifest({
+      author: { kind: 'human', principal: 'alice' },
+      intent: 'typed quantity and baked path',
+      base: null,
+      created: '2026-12-24T00:00:00Z',
+    });
+    const withManifest = setProvenance(bare, manifest);
+    const layer: IfcxFile = { ...withManifest, header: { ...withManifest.header, id: computeLayerId(withManifest) } };
+    const wire = stringifyIfcx(layer, false);
+
+    handle = await startCollabServer({
+      port: 0,
+      layerRegistry: { store: new FsLayerRegistry(dir) },
+      authorizeRegistry: null,
+    });
+    const { port } = handle.httpServer.address() as { port: number };
+    const api = `http://127.0.0.1:${port}/api/v1`;
+
+    const pushed = await fetch(`${api}/layers`, { method: 'POST', body: wire });
+    expect(pushed.status).toBe(201);
+
+    const reopened = new FsLayerRegistry(dir);
+    const reloaded = reopened.loadLayer(layer.header.id);
+    expect(computeLayerId(reloaded)).toBe(layer.header.id);
+    expect(reloaded.data[0].attributes).toEqual({ 'bsi::ifc::prop::Count': typed, 'user::Count': typed });
+    expect(reloaded.data[1].attributes).toEqual({ 'ifcxparam::baked': {}, 'bsi::ifc::prop::Tag': typed });
+    expect(reloaded.data[2].attributes).toEqual({ 'bsi::ifc::prop::NumberOfStoreys': typed });
+
+    const pulled = await fetch(`${api}/layers/${encodeURIComponent(layer.header.id)}`);
+    expect(pulled.status).toBe(200);
+    const pulledText = await pulled.text();
+    expect(pulledText).toContain(`"bsi::ifc::prop::Count":{"type":"IfcInteger","value":"${BIG}"}`);
+    expect(pulledText).toContain(`"bsi::ifc::prop::NumberOfStoreys":{"type":"IfcInteger","value":"${BIG}"}`);
+  });
 });

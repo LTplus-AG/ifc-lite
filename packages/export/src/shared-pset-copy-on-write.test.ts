@@ -515,3 +515,29 @@ END-ISO`);
   expect([50, 51, 55, 56].filter(id => recs.has(id)), 'orphaned source quantity members').toEqual([]);
   expect(recs.get(52)?.type).toBe('IFCQUANTITYLENGTH');
 });
+
+it('keeps a member that a written complex property still uses (#14891)', async () => {
+  const source = SHARED_PSET_IFC.replace('ENDSEC;\nEND-ISO', `
+#42=IFCCOMPLEXPROPERTY('NestedRef',$,'Usage',(#30));
+#43=IFCPROPERTYSET('1yqM3I0Wn6ah7BCQg6Cf_U',$,'Nested',$,(#42));
+#44=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1M2',$,$,$,(#21),#43);
+ENDSEC;
+END-ISO`);
+  const { text, store } = await exportEdited(view => {
+    view.deleteProperty(WALL_A, 'Custom_B', 'Range');
+    view.setProperty(WALL_B, 'Custom_B', 'B1', 'only-b', PropertyValueType.Label);
+  }, source, new Set([WALL_A, WALL_C]));
+  expect(customBValues(store, WALL_B)).toMatchObject({ B1: 'only-b' });
+  const recs = records(text);
+  expect(recs.get(42)?.args).toContain('(#30)');
+  expect(recs.get(30)?.args).toContain("IFCLABEL('b1')");
+});
+
+it('preserves an already unreferenced property in a full edited export (#14891)', async () => {
+  const source = SHARED_PSET_IFC.replace('ENDSEC;\nEND-ISO',
+    "#45=IFCPROPERTYSINGLEVALUE('Unattached',$,IFCLABEL('existing'),$);\nENDSEC;\nEND-ISO");
+  const { text } = await exportEdited(view => {
+    view.setProperty(WALL_B, 'Custom_B', 'B1', 'only-b', PropertyValueType.Label);
+  }, source);
+  expect(records(text).get(45)?.args).toBe("'Unattached',$,IFCLABEL('existing'),$");
+});

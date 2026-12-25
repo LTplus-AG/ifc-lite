@@ -367,6 +367,8 @@ export interface ExportPass {
   readonly rewrittenEntityLines: Map<number, string>;
   readonly overlayTypeOwnedPsets: Map<number, IfcAttributeValue>;
   readonly skipPropertySetIds: Set<number>;
+  readonly sourceMembersOfWithheldSets: Set<number>;
+  readonly membersRetainedForOmittedOwners: Set<number>;
   readonly skipRelationshipIds: Set<number>;
   readonly relationSplits: Map<number, RelationSplit>; readonly anchoredQuantityRels: { readonly positions: Map<number, { before: number; after: number }>; readonly pending: Array<{ anchorRelId: number; index: number; before: boolean }> }; // shared rel splits (#5794, #14583) and same-name quantity rel order (#15056)
   readonly newGeorefLines: string[];

@@ -5,6 +5,10 @@
 /** Keep source property atoms only when an emitted effective container needs them. */
 import { resolveEffectiveEntityRecord, type IfcAttributeValue } from '@ifc-lite/parser';
 import { authoredEntityRefs, type EffectiveEntityIndex } from './effective-index.js';
+import { outputRecordId } from './schema-converter-unrooted-upgrade.js';
+import { stepRecordHead } from './step-record-frame.js';
+import { forEachExpressRef } from './step-ref-scan.js';
+import type { ExportPass } from './step-export-types.js';
 import { getPropertyIdsInSet, type PropertySetContext } from './step-property-set-readers.js';
 
 const MEMBER_ATTRIBUTE = new Map([
@@ -67,4 +71,35 @@ export function retainSharedAtoms(
       for (const atomId of memberIds(ctx, effective, containerId, type)) skipIds.delete(atomId);
     }
   }
+}
+
+/** Track source members rescued by a regenerated set that visibility excludes. */
+export function retainReusedMember(pass: ExportPass, entityId: number, memberId: number): void {
+  const restored = pass.skipPropertySetIds.delete(memberId);
+  if (
+    restored && pass.sourceMembersOfWithheldSets.has(memberId) && !pass.willBeEmitted(entityId) &&
+    !pass.effective.hasSourceMutation?.(memberId)
+  ) {
+    pass.membersRetainedForOmittedOwners.add(memberId);
+  }
+}
+
+/** An omitted set cannot keep its source members alive. Every emitted record can. */
+export function pruneUnusedMembersForOmittedOwners(pass: ExportPass): void {
+  const candidates = pass.membersRetainedForOmittedOwners;
+  if (candidates.size === 0) return;
+  const { entities } = pass;
+  for (const line of entities) {
+    const head = stepRecordHead(line);
+    // Scan past the declaration. For an unreadable head, preserve references
+    // conservatively, including the declaration if the scan encounters it.
+    forEachExpressRef(head ? line.slice(head.open + 1) : line, id => {
+      candidates.delete(id);
+      return candidates.size === 0;
+    });
+    if (candidates.size === 0) return;
+  }
+  let write = 0;
+  for (const line of entities) if (!candidates.has(outputRecordId(line))) entities[write++] = line;
+  entities.length = write;
 }

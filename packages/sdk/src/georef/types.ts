@@ -20,7 +20,7 @@ export interface GeorefProjectedCRSAttributes {
   VerticalDatum?: string;
   MapProjection?: string;
   MapZone?: string;
-  /** A length unit name: `METRE` (any SI prefix), `FOOT` or `US SURVEY FOOT`. */
+  /** A length unit name: `METRE` (any SI prefix), `INCH`, `FOOT`, `YARD`, `MILE`, `US SURVEY FOOT` or a survey unit by its EPSG name. */
   MapUnit?: string;
 }
 

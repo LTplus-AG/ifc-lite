@@ -18,6 +18,9 @@ interface AttemptStore {
   subscribe: (onChange: () => void) => () => void;
 }
 
+const noopUnsubscribe = () => {};
+const noopSubscribe = () => noopUnsubscribe;
+
 export function lazyToolComponent(
   load: () => Promise<ComponentType>,
   chunk?: string,
@@ -37,12 +40,20 @@ export function lazyToolComponent(
   };
 
   function createAttemptStore(hasBoundary: boolean): AttemptStore {
+    if (loaded) {
+      const settled: AttemptSnapshot = { status: 'loaded', component: loaded };
+      return { getSnapshot: () => settled, subscribe: noopSubscribe };
+    }
     let snapshot: AttemptSnapshot = { status: 'idle' };
     const listeners = new Set<() => void>();
     const notify = () => {
       for (const listener of listeners) listener();
     };
     const begin = () => {
+      if (loaded) {
+        if (snapshot.status !== 'loaded') snapshot = { status: 'loaded', component: loaded };
+        return;
+      }
       if (snapshot.status !== 'idle') return;
       const promise = start().then(
         (component) => {
@@ -73,7 +84,7 @@ export function lazyToolComponent(
     };
   }
 
-  function PendingTool() {
+  const Component: ComponentType = () => {
     const hasBoundary = useContext(ChunkBoundaryContext);
     const [store] = useState(() => createAttemptStore(hasBoundary));
     const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
@@ -92,14 +103,6 @@ export function lazyToolComponent(
       return <Loaded />;
     }
     return null;
-  }
-
-  const Component: ComponentType = () => {
-    if (loaded) {
-      const Loaded = loaded;
-      return <Loaded />;
-    }
-    return <PendingTool />;
   };
 
   return { Component, ready: async () => { await start(); } };

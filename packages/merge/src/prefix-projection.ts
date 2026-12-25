@@ -215,7 +215,6 @@ function scanPrefixGraph(prefix: readonly IfcxFile[]): {
         for (const [slot, child] of Object.entries(node.children)) {
           if (child === null) {
             cmap?.delete(slot);
-            if (cmap && cmap.size === 0) ancChildren.delete(node.path);
           } else {
             if (!cmap) {
               cmap = new Map();
@@ -224,6 +223,7 @@ function scanPrefixGraph(prefix: readonly IfcxFile[]): {
             cmap.set(slot, child);
           }
         }
+        if (cmap && cmap.size === 0) ancChildren.delete(node.path);
       }
       if (hasDeletedAttr(node.attributes)) {
         if (node.attributes?.[IFCLITE_ATTR.DELETED] === true) ancExplicitDel.add(node.path);

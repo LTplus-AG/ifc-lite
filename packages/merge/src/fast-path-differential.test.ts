@@ -83,26 +83,72 @@ function applyAll(ours: readonly IfcxFile[], plan: MergePlan, choice: 'ours' | '
 }
 
 function randomNode(rand: () => number, path: string, tag: string, entityCount: number, allowDeletes: boolean): IfcxNode {
-  const roll = rand();
-  if (allowDeletes && roll < 0.14) return { path, attributes: { [IFCLITE_ATTR.DELETED]: true } };
-  if (allowDeletes && roll < 0.22) return { path, attributes: { [IFCLITE_ATTR.DELETED]: false } };
-  if (allowDeletes && roll < 0.27) return { path, attributes: { [IFCLITE_ATTR.DELETED]: true, [FIRE]: `${tag}-de` } };
-  if (allowDeletes && roll < 0.31) return { path, attributes: { [IFCLITE_ATTR.DELETED]: false, [FIRE]: `${tag}-re` } };
-  if (roll < 0.38) return { path, attributes: { [FIRE]: null, [CLASS]: null, [ACOUSTIC]: null } };
-  if (roll < 0.48) return { path, attributes: { [FIRE]: null } };
-  if (roll < 0.58) return { path, attributes: { [ACOUSTIC]: `${tag}-ac` } };
-  if (roll < 0.78) {
-    const slot = SLOTS[Math.floor(rand() * SLOTS.length)];
-    const r2 = rand();
-    if (r2 < 0.3) return { path, children: { [slot]: null } };
-    if (r2 < 0.4) return { path, children: { [slot]: `missing-${Math.floor(rand() * 4)}` } };
-    return { path, children: { [slot]: `e-${Math.floor(rand() * entityCount)}` } };
+  const node: IfcxNode = { path };
+  const attrs: Record<string, unknown> = {};
+  let hasAttrs = false;
+
+  // Attributes: mix of live values, nulls, and multi-attribute opinions.
+  if (rand() < 0.55) {
+    const k = 1 + Math.floor(rand() * 3);
+    for (let i = 0; i < k; i++) {
+      const pick = Math.floor(rand() * 4);
+      if (pick === 0) attrs[FIRE] = rand() < 0.35 ? null : `${tag}-fire-${i}`;
+      else if (pick === 1) attrs[ACOUSTIC] = rand() < 0.35 ? null : `${tag}-ac-${i}`;
+      else if (pick === 2) attrs[CLASS] = rand() < 0.3 ? null : { code: 'IfcWall', uri: 'u' };
+      else attrs['custom::a'] = rand() < 0.35 ? null : { v: Math.floor(rand() * 3) };
+    }
+    hasAttrs = true;
   }
-  if (roll < 0.85) return { path, inherits: { Type: rand() < 0.5 ? 'type-a' : null } };
-  if (roll < 0.92) {
+
+  // Delete opinions: true, false, plus non-boolean values (null, strings).
+  if (allowDeletes && rand() < 0.28) {
+    const delChoices: unknown[] = [true, true, false, null, 'deleted'];
+    attrs[IFCLITE_ATTR.DELETED] = delChoices[Math.floor(rand() * delChoices.length)];
+    hasAttrs = true;
+  }
+  if (hasAttrs) node.attributes = attrs;
+
+  // Children: single or multi-slot, explicitly covering null+new in both orders.
+  if (rand() < 0.42) {
+    const children: Record<string, string | null> = {};
+    const mode = rand();
+    if (mode < 0.35) {
+      // Null first, then new child in the same object.
+      const sNull = SLOTS[Math.floor(rand() * SLOTS.length)];
+      const sNew = SLOTS[(SLOTS.indexOf(sNull) + 1) % SLOTS.length];
+      children[sNull] = null;
+      children[sNew] = `e-${Math.floor(rand() * entityCount)}`;
+    } else if (mode < 0.65) {
+      // New child first, then null in the same object.
+      const sNew = SLOTS[Math.floor(rand() * SLOTS.length)];
+      const sNull = SLOTS[(SLOTS.indexOf(sNew) + 1) % SLOTS.length];
+      children[sNew] = `e-${Math.floor(rand() * entityCount)}`;
+      children[sNull] = null;
+    } else {
+      const count = 1 + Math.floor(rand() * 3);
+      for (let i = 0; i < count; i++) {
+        const slot = SLOTS[Math.floor(rand() * SLOTS.length)];
+        const r2 = rand();
+        if (r2 < 0.3) children[slot] = null;
+        else if (r2 < 0.4) children[slot] = `missing-${Math.floor(rand() * 4)}`;
+        else children[slot] = `e-${Math.floor(rand() * entityCount)}`;
+      }
+    }
+    node.children = children;
+  }
+
+  // Inherits: add, remove (null), and remove+re-add in one object.
+  if (rand() < 0.2) {
+    const r = rand();
+    if (r < 0.35) node.inherits = { Type: null, Alt: `e-${Math.floor(rand() * entityCount)}` };
+    else if (r < 0.7) node.inherits = { Type: `type-${Math.floor(rand() * 3)}`, Alt: null };
+    else node.inherits = { Type: rand() < 0.5 ? 'type-a' : null };
+  }
+
+  if (!node.attributes && !node.children && !node.inherits) {
     return { path: `${path}-new-${tag}`, attributes: { [CLASS]: { code: 'IfcWall', uri: 'u' }, [FIRE]: tag } };
   }
-  return { path, attributes: { [FIRE]: `${tag}-fire` } };
+  return node;
 }
 
 function adversarialScenario(seed: number, allowDeletes: boolean, layersPerSide = 2) {
@@ -129,11 +175,15 @@ function adversarialScenario(seed: number, allowDeletes: boolean, layersPerSide 
 
   const ancestor: IfcxFile[] = [layer(baseNodes, 'base')];
   if (allowDeletes) {
-    const ancDelta: IfcxNode[] = [];
-    for (let i = 0; i < entityCount; i++) {
-      if (rand() < 0.25) ancDelta.push(randomNode(rand, `e-${i}`, 'anc', entityCount, true));
+    for (let al = 0; al < 2; al++) {
+      const ancDelta: IfcxNode[] = [];
+      for (let i = 0; i < entityCount; i++) {
+        if (rand() < 0.25) ancDelta.push(randomNode(rand, `e-${i}`, `anc-${al}`, entityCount, true));
+        // Several nodes for the same path in one layer (e.g. remove then re-add inherits/children).
+        if (rand() < 0.12) ancDelta.push(randomNode(rand, `e-${i}`, `anc-${al}-b`, entityCount, true));
+      }
+      ancestor.push(layer(ancDelta, `anc-${al}`));
     }
-    ancestor.push(layer(ancDelta, 'anc-1'));
     if (rand() < 0.25) ancestor.push(layer([], 'anc-empty'));
   }
 
@@ -147,6 +197,7 @@ function adversarialScenario(seed: number, allowDeletes: boolean, layersPerSide 
       const nodes: IfcxNode[] = [];
       for (let i = 0; i < entityCount; i++) {
         if (rand() < 0.3) nodes.push(randomNode(rand, `e-${i}`, `${tag}-${l}`, entityCount, allowDeletes));
+        if (rand() < 0.12) nodes.push(randomNode(rand, `e-${i}`, `${tag}-${l}-b`, entityCount, allowDeletes));
       }
       if (rand() < 0.25) {
         nodes.push({ path: `shell-${Math.floor(rand() * entityCount)}`, children: { Part: `e-${Math.floor(rand() * entityCount)}` } });
@@ -319,6 +370,44 @@ describe('fast path ≡ reference (differential fuzz)', () => {
     expect(planThreeWayMerge({ ancestor: [massBase], ours: massOurs, theirs: massTheirs })).toEqual(
       referencePlan([massBase], massOurs, massTheirs)
     );
+  });
+
+  it('scanPrefixGraph keeps a new child added in the same node after removing the last child (plan)', () => {
+    const l0 = layer([{ path: 'e2', children: { s1: 'e2' } }], 'l0');
+    const l1 = layer(
+      [
+        { path: 'e2', children: { s1: null, s0: 'e0' } },
+        { path: 'e0', children: { s3: 'e1' } },
+      ],
+      'l1'
+    );
+    const l2 = layer([{ path: 'e2', attributes: { [IFCLITE_ATTR.DELETED]: true } }], 'l2');
+    const fast = planThreeWayMerge({ ancestor: [l0, l1], ours: [l0, l1], theirs: [l0, l1, l2] });
+    const ref = referencePlan([l0, l1], [l0, l1], [l0, l1, l2]);
+    expect(fast).toEqual(ref);
+    expect(fast.stats.touched).toBe(2);
+  });
+
+  it('scanPrefixGraph keeps a new child added in the same node after removing the last child (buildRevertLayer)', () => {
+    const b0 = layer([{ path: 'e7', children: { s3: 'e6' } }], 'b0');
+    const b1 = layer([{ path: 'e7', children: { s3: null, s0: 'e4' } }], 'b1');
+    const b2 = layer(
+      [
+        { path: 'e5', children: { s3: 'e7' } },
+        { path: 'e5', attributes: { [IFCLITE_ATTR.DELETED]: true } },
+      ],
+      'b2'
+    );
+    const revTarget = layer([{ path: 'e4', inherits: { t: 'e7' } }], 'rev-target');
+    const fast = buildRevertLayer({
+      base: [b0, b1, b2],
+      layer: revTarget,
+      author: AUTHOR,
+      created: '2026-06-10T00:00:00Z',
+    });
+    const refOps = buildInverseOps(extractStackState([b0, b1, b2]), extractStackState([b0, b1, b2, revTarget]));
+    expect(fast.ops).toEqual(refOps);
+    expect(fast.ops).toEqual([]);
   });
 
   it('blake3-id prefix equality enables the fast path across separately loaded documents (including with tombstones)', () => {

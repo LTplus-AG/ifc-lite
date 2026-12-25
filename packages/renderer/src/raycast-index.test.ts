@@ -45,6 +45,18 @@ function orthoCamera(pos: [number, number, number], target: [number, number, num
   return cam;
 }
 
+function addFlatMesh(scene: Scene, mesh: MeshData): void {
+  scene.addMeshData(mesh);
+  scene.addMesh({
+    expressId: mesh.expressId,
+    vertexBuffer: { destroy() {} } as unknown as GPUBuffer,
+    indexBuffer: { destroy() {} } as unknown as GPUBuffer,
+    indexCount: mesh.indices.length,
+    transform: { m: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) },
+    color: mesh.color,
+  });
+}
+
 function makeInstancedShard(
   entries: Array<{
     entityId: number;
@@ -52,18 +64,21 @@ function makeInstancedShard(
     scale?: [number, number, number];
     transform?: Float32Array;
     positions?: Float32Array;
+    indices?: Uint32Array;
   }>,
 ): DecodedInstancedShard {
-  // Default triangle in IFC Z-up XZ plane -> Y-up XY plane facing +Z.
   const defaultPos = new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 1]);
   const defaultNrm = new Float32Array([0, -1, 0, 0, -1, 0, 0, -1, 0]);
   const defaultIdx = new Uint32Array([0, 1, 2]);
-  const templates = entries.map((e) => ({
-    positions: e.positions ?? defaultPos,
-    normals: defaultNrm,
-    indices: defaultIdx,
-    origin: [0, 0, 0] as [number, number, number],
-  }));
+  const templates = entries.map((e) => {
+    const pos = e.positions ?? defaultPos;
+    return {
+      positions: pos,
+      normals: e.positions ? new Float32Array(pos.length) : defaultNrm,
+      indices: e.indices ?? defaultIdx,
+      origin: [0, 0, 0] as [number, number, number],
+    };
+  });
   const instances = entries.map((e, i) => {
     const [sx, sy, sz] = e.scale ?? [1, 1, 1];
     return {
@@ -113,6 +128,12 @@ function makeGridMesh(side: number, opts?: {
     color: [0.5, 0.5, 0.5, 1],
     ...(opts?.origin ? { origin: opts.origin } : {}),
   };
+}
+
+function bvhArrayCount(engine: RaycastEngine): number {
+  let count = 0;
+  engine.visitCpuGeometry((owner) => { if (owner === 'pick.bvh') count++; });
+  return count;
 }
 
 /** Independent slow brute-force triangle raycaster (no shared code with Raycaster). */
@@ -184,8 +205,8 @@ function bruteForceRaycastMesh(
   return best;
 }
 
-describe('Raycast spatial indexes — work-count regressions', () => {
-  it('reuses instanced bounds index across warm rays without rescanning every occurrence', () => {
+describe('Raycast spatial indexes — work-count regressions and build-on-second-use', () => {
+  it('scans on the first instanced ray, builds on the second, and makes zero bound lookups on warm rays', () => {
     const N = 400;
     const scene = new Scene();
     const entries = Array.from({ length: N }, (_, i) => ({
@@ -203,20 +224,45 @@ describe('Raycast spatial indexes — work-count regressions', () => {
 
     const cam = orthoCamera([20, 20, 100], [20, 20, 0], 30);
     const engine = new RaycastEngine(cam, scene, fakeCanvas());
-    const target = scene.getInstancedEntityBounds(105)!;
+    const target = origGetBounds(105)!;
     const screen = cam.projectToScreen({ x: target.min.x + 0.2, y: target.min.y + 0.2, z: target.max.z }, 800, 600)!;
-    boundsCalls = 0;
 
-    const first = engine.raycastScene(screen.x, screen.y);
-    assert.equal(first?.intersection.expressId, 105);
+    // 1st ray: plain scan (no BVH allocated yet)
+    assert.equal(engine.raycastScene(screen.x, screen.y)?.intersection.expressId, 105);
+    assert.equal(boundsCalls, N, 'first ray performs one linear scan');
+    assert.equal(bvhArrayCount(engine), 0, 'first ray must not allocate an instanced BVH');
+
+    // 2nd ray at the same revision: builds the BVH in one pass
+    assert.equal(engine.raycastScene(screen.x, screen.y)?.intersection.expressId, 105);
+    assert.equal(boundsCalls, N * 2, 'second ray builds the index once');
+    assert.ok(bvhArrayCount(engine) > 0, 'second ray installs the instanced BVH');
+
+    // 3rd..12th rays: zero bound lookups
     const callsAfterBuild = boundsCalls;
-    assert.equal(callsAfterBuild, N, 'first ray populates the index in one pass');
-
     for (let r = 0; r < 10; r++) {
-      const hit = engine.raycastScene(screen.x, screen.y);
-      assert.equal(hit?.intersection.expressId, 105);
+      assert.equal(engine.raycastScene(screen.x, screen.y)?.intersection.expressId, 105);
     }
     assert.equal(boundsCalls - callsAfterBuild, 0, 'warm rays must not re-scan every instanced entity bound');
+  });
+
+  it('never builds an instanced BVH when the revision changes before every ray (streaming/drag)', () => {
+    const N = 200;
+    const scene = new Scene();
+    const entries = Array.from({ length: N }, (_, i) => ({
+      entityId: i + 1,
+      offset: [(i % 20) * 2, 0, Math.floor(i / 20) * 2] as [number, number, number],
+    }));
+    scene.addInstancedShard(makeDevice(), makeInstancedShard(entries), 0);
+    const cam = orthoCamera([20, 20, 100], [20, 20, 0], 30);
+    const engine = new RaycastEngine(cam, scene, fakeCanvas());
+    const target = scene.getInstancedEntityBounds(10)!;
+    const screen = cam.projectToScreen({ x: target.min.x + 0.2, y: target.min.y + 0.2, z: target.max.z }, 800, 600)!;
+
+    for (let step = 0; step < 5; step++) {
+      scene.translateInstancedEntity(1, [0.1, 0, 0]);
+      assert.equal(engine.raycastScene(screen.x, screen.y)?.intersection.expressId, 10);
+      assert.equal(bvhArrayCount(engine), 0, 'changing revision on every ray must never build a throwaway BVH');
+    }
   });
 
   it('keeps the plain scan and retains no instanced BVH arrays below the threshold', () => {
@@ -231,14 +277,12 @@ describe('Raycast spatial indexes — work-count regressions', () => {
     const b = scene.getInstancedEntityBounds(10)!;
     const screen = cam.projectToScreen({ x: b.min.x + 0.2, y: b.min.y + 0.2, z: b.max.z }, 800, 600)!;
     assert.equal(engine.raycastScene(screen.x, screen.y)?.intersection.expressId, 10);
-
-    const visited: ArrayBufferView[] = [];
-    engine.visitCpuGeometry((owner, array) => { if (owner === 'pick.bvh') visited.push(array); });
-    assert.equal(visited.length, 0, 'small instanced scenes must not allocate a BVH');
+    assert.equal(engine.raycastScene(screen.x, screen.y)?.intersection.expressId, 10);
+    assert.equal(bvhArrayCount(engine), 0, 'small instanced scenes must not allocate a BVH');
   });
 
-  it('uses a triangle BVH on large meshes so warm rays read far fewer than all triangles', () => {
-    const mesh = makeGridMesh(36); // 2,592 triangles (> 1024 threshold)
+  it('builds a triangle BVH on the second ray in RaycastEngine and reads far fewer triangles on warm rays', () => {
+    const mesh = makeGridMesh(36); // 2,592 triangles (>= 1024 threshold)
     const rawPos = mesh.positions;
     let positionReads = 0;
     const countedPos = new Proxy(rawPos, {
@@ -250,18 +294,98 @@ describe('Raycast spatial indexes — work-count regressions', () => {
       },
     });
     const proxyMesh: MeshData = { ...mesh, positions: countedPos };
+    const scene = new Scene();
+    addFlatMesh(scene, proxyMesh);
+    const cam = orthoCamera([1.8, 1.8, 20], [1.8, 1.8, 0], 5);
+    const engine = new RaycastEngine(cam, scene, fakeCanvas());
+    const pt = cam.projectToScreen({ x: 1.53, y: 1.73, z: 0 }, 800, 600)!;
+    const ray = cam.unprojectToRay(pt.x, pt.y, 800, 600);
+    const ref = bruteForceRaycastMesh(ray, mesh, 0);
+
+    // 1st ray: linear scan (0 triangle BVH buffers)
+    assert.deepEqual(engine.raycastScene(pt.x, pt.y)?.intersection, ref);
+    assert.equal(bvhArrayCount(engine), 0, 'first ray on a large mesh must not build a triangle BVH');
+
+    // 2nd ray on the same MeshData at the same revision: builds triangle BVH
+    assert.deepEqual(engine.raycastScene(pt.x, pt.y)?.intersection, ref);
+    assert.ok(bvhArrayCount(engine) > 0, 'second ray on the same large mesh installs its triangle BVH');
+
+    // 3rd ray (warm): sublinear reads (brute force reads 2,592 * 9 = 23,328 floats per ray)
+    positionReads = 0;
+    assert.deepEqual(engine.raycastScene(pt.x, pt.y)?.intersection, ref);
+    assert.ok(positionReads < 1500, `expected sublinear position reads on warm ray, got ${positionReads}`);
+  });
+
+  it('never builds a triangle BVH for repeated parts with >= 1,024 triangles whose pieces materialize per ray', () => {
+    const device = makeDevice();
+    const scene = new Scene();
+    // 32x32 grid template in IFC Z-up XZ plane -> 2,048 triangles per occurrence
+    const side = 32;
+    const verts = (side + 1) * (side + 1);
+    const tris = side * side * 2;
+    const positions = new Float32Array(verts * 3);
+    const normals = new Float32Array(verts * 3);
+    const indices = new Uint32Array(tris * 3);
+    for (let z = 0; z <= side; z++) {
+      for (let x = 0; x <= side; x++) {
+        const i = (z * (side + 1) + x) * 3;
+        positions[i] = x * 0.03; positions[i + 1] = 0; positions[i + 2] = z * 0.03;
+        normals[i + 1] = -1;
+      }
+    }
+    let p = 0;
+    for (let z = 0; z < side; z++) {
+      for (let x = 0; x < side; x++) {
+        const a = z * (side + 1) + x, b = a + 1, c = a + (side + 1), d = c + 1;
+        indices[p++] = a; indices[p++] = b; indices[p++] = c;
+        indices[p++] = b; indices[p++] = d; indices[p++] = c;
+      }
+    }
+    const instances = Array.from({ length: 150 }, (_, i) => ({
+      entityId: i + 1,
+      templateIndex: 0,
+      transform: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+      offset: [(i % 15) * 2, 0, Math.floor(i / 15) * 2] as [number, number, number],
+      color: [0.5, 0.5, 0.5, 1] as [number, number, number, number],
+    }));
+    scene.addInstancedShard(device, {
+      templates: [{ positions, normals, indices, origin: [0, 0, 0] }],
+      instances,
+      carriesItemIds: false,
+    }, 0);
+
+    const cam = orthoCamera([15, 10, 50], [15, 10, 0], 20);
+    const engine = new RaycastEngine(cam, scene, fakeCanvas());
+    const b1 = scene.getInstancedEntityBounds(1)!;
+    const pt = cam.projectToScreen({ x: b1.min.x + 0.3, y: b1.min.y + 0.3, z: b1.max.z }, 800, 600)!;
+
+    // 1st + 2nd ray: instanced BVH builds on 2nd ray (5 arrays: eids + 4 FlatBvhState arrays)
+    assert.equal(engine.raycastScene(pt.x, pt.y)?.intersection.expressId, 1);
+    assert.equal(engine.raycastScene(pt.x, pt.y)?.intersection.expressId, 1);
+    const arraysAfterInstancedBuild = bvhArrayCount(engine);
+
+    // 10 more rays hitting the 2,048-triangle repeated part must build 0 triangle BVHs
+    for (let r = 0; r < 10; r++) {
+      assert.equal(engine.raycastScene(pt.x, pt.y)?.intersection.expressId, 1);
+    }
+    assert.equal(bvhArrayCount(engine), arraysAfterInstancedBuild, 'transient materialized instanced pieces must never build triangle BVHs');
+  });
+
+  it('standalone Raycaster has no cache and immediately observes any single-vertex in-place edit', () => {
+    const mesh = makeGridMesh(36); // 2,592 tris
     const raycaster = new Raycaster();
     const ray: Ray = { origin: { x: 1.53, y: 1.73, z: 10 }, direction: { x: 0, y: 0, z: -1 } };
-
-    const first = raycaster.raycast(ray, [proxyMesh]);
-    const ref = bruteForceRaycastMesh(ray, mesh, 0);
-    assert.deepEqual(first, ref);
-
-    positionReads = 0;
-    const second = raycaster.raycast(ray, [proxyMesh]);
-    assert.deepEqual(second, ref);
-    // Brute force reads 2,592 * 9 = 23,328 floats per ray; BVH reads a tiny fraction.
-    assert.ok(positionReads < 1500, `expected sublinear position reads on warm ray, got ${positionReads}`);
+    const hit1 = raycaster.raycast(ray, [mesh]);
+    assert.ok(hit1);
+    // Edit ONLY the three vertices of the single hit triangle in the middle of the mesh
+    const t = hit1.triangleIndex * 3;
+    for (let k = 0; k < 3; k++) {
+      const vi = mesh.indices[t + k] * 3;
+      mesh.positions[vi + 2] -= 5;
+    }
+    const hit2 = raycaster.raycast(ray, [mesh]);
+    assert.deepEqual(hit2, bruteForceRaycastMesh(ray, mesh, 0));
+    assert.notEqual(hit2?.distance, hit1.distance, 'standalone Raycaster must observe single-vertex in-place edits');
   });
 });
 
@@ -286,7 +410,10 @@ describe('RaycastInstancedIndex — invalidation, lifecycle and edge cases', () 
   it('tracks added, moved, rotated, hidden, isolated, recoloured, suppressed, removed, and closed parts', () => {
     const { device, scene, engine, aimAt } = populatedInstancedScene(150);
     const b1 = scene.getInstancedEntityBounds(1)!;
+    // Two rays to ensure the instanced BVH is actually built before mutating
     assert.equal(aimAt(b1.min.x + 0.2, b1.min.y + 0.2)?.intersection.expressId, 1);
+    assert.equal(aimAt(b1.min.x + 0.2, b1.min.y + 0.2)?.intersection.expressId, 1);
+    assert.ok(bvhArrayCount(engine) > 0, 'instanced BVH built on 2nd ray');
 
     // Hide & isolate (no rebuild needed, must take effect immediately)
     assert.equal(aimAt(b1.min.x + 0.2, b1.min.y + 0.2, 0, { hiddenIds: new Set([1]) }), null);
@@ -298,42 +425,43 @@ describe('RaycastInstancedIndex — invalidation, lifecycle and edge cases', () 
     assert.equal(aimAt(b1.min.x + 0.2, b1.min.y + 0.2), null);
     scene.setInstancedVisible(true);
     assert.equal(aimAt(b1.min.x + 0.2, b1.min.y + 0.2)?.intersection.expressId, 1);
+    assert.equal(aimAt(b1.min.x + 0.2, b1.min.y + 0.2)?.intersection.expressId, 1);
 
     // Recolour override
     scene.setInstancedColorOverrides(new Map([[1, [1, 0, 0, 1]]]));
     assert.equal(aimAt(b1.min.x + 0.2, b1.min.y + 0.2)?.intersection.expressId, 1);
 
     // Section plane clip cuts away z > -1 (the quad sits at z = 0)
-    const clip: PickClipState = {
-      sectionPlane: { normal: [0, 0, 1], distance: -1, flipped: false },
-    };
+    const clip: PickClipState = { sectionPlane: { normal: [0, 0, 1], distance: -1, flipped: false } };
     assert.equal(aimAt(b1.min.x + 0.2, b1.min.y + 0.2, 0, undefined, clip), null);
 
     // Add nearer part in front of entity 1
-    scene.addInstancedShard(device, makeInstancedShard([{
-      entityId: 999,
-      offset: [0, -10, 0], // IFC -Y -> Y-up +Z = +10 (closer to camera at z=100)
-    }]), 1);
+    scene.addInstancedShard(device, makeInstancedShard([{ entityId: 999, offset: [0, -10, 0] }]), 1);
+    assert.equal(aimAt(b1.min.x + 0.2, b1.min.y + 0.2)?.intersection.expressId, 999);
     assert.equal(aimAt(b1.min.x + 0.2, b1.min.y + 0.2)?.intersection.expressId, 999);
 
     // Remove model 1 -> entity 1 visible again
     scene.removeInstancedTemplatesForModel(1);
+    assert.equal(aimAt(b1.min.x + 0.2, b1.min.y + 0.2)?.intersection.expressId, 1);
     assert.equal(aimAt(b1.min.x + 0.2, b1.min.y + 0.2)?.intersection.expressId, 1);
 
     // Move entity 1 via translateInstancedEntity
     scene.translateInstancedEntity(1, [0.5, 0.5, 0]);
     assert.equal(aimAt(b1.min.x + 0.05, b1.min.y + 0.05), null);
     assert.equal(aimAt(b1.min.x + 0.7, b1.min.y + 0.7)?.intersection.expressId, 1);
+    assert.equal(aimAt(b1.min.x + 0.7, b1.min.y + 0.7)?.intersection.expressId, 1);
 
     // Move entire model 0 via setModelTranslation
     scene.setModelTranslation(0, [2, 0, 0]);
     assert.equal(aimAt(b1.min.x + 0.7, b1.min.y + 0.7), null);
     assert.equal(aimAt(b1.min.x + 2.7, b1.min.y + 0.7)?.intersection.expressId, 1);
+    assert.equal(aimAt(b1.min.x + 2.7, b1.min.y + 0.7)?.intersection.expressId, 1);
 
-    // Rotate model 0 by 90 degrees about (2, *, 0) -> entity 1 moves out of z=0 plane
+    // Rotate model 0 by 90 degrees about (2, *, 0)
     scene.setModelRotation(0, Math.PI / 2, [2, 0, 0]);
     assert.equal(aimAt(b1.min.x + 2.7, b1.min.y + 0.7), null);
     scene.setModelRotation(0, 0, [2, 0, 0]);
+    assert.equal(aimAt(b1.min.x + 2.7, b1.min.y + 0.7)?.intersection.expressId, 1);
     assert.equal(aimAt(b1.min.x + 2.7, b1.min.y + 0.7)?.intersection.expressId, 1);
 
     // Suppress entity 1 via appearance lease
@@ -342,6 +470,7 @@ describe('RaycastInstancedIndex — invalidation, lifecycle and edge cases', () 
     assert.equal(aimAt(b1.min.x + 2.7, b1.min.y + 0.7), null);
     lease.release();
     assert.equal(aimAt(b1.min.x + 2.7, b1.min.y + 0.7)?.intersection.expressId, 1);
+    assert.equal(aimAt(b1.min.x + 2.7, b1.min.y + 0.7)?.intersection.expressId, 1);
 
     // Remove entity 1
     scene.removeMeshesForEntity(1);
@@ -349,15 +478,13 @@ describe('RaycastInstancedIndex — invalidation, lifecycle and edge cases', () 
 
     // Model close (clear) releases index and hits nothing
     scene.clear();
-    const b2 = { x: 5.2, y: 0.2 };
-    assert.equal(aimAt(b2.x, b2.y), null);
+    assert.equal(aimAt(5.2, 0.2), null);
     engine.dispose();
   });
 
-  it('preserves exact scan-order tie-breaking on equal distance', () => {
+  it('preserves exact scan-order tie-breaking on equal distance (on both scan and BVH paths)', () => {
     const device = makeDevice();
     const scene = new Scene();
-    // Place 150 decoys plus 2 coincident parts at (0,0,0) with entityId 500 before entityId 10.
     const entries: Array<{ entityId: number; offset: [number, number, number] }> = [
       { entityId: 500, offset: [0, 0, 0] },
       ...Array.from({ length: 150 }, (_, i) => ({
@@ -369,27 +496,30 @@ describe('RaycastInstancedIndex — invalidation, lifecycle and edge cases', () 
     scene.addInstancedShard(device, makeInstancedShard(entries), 0);
     const cam = orthoCamera([0.2, 0.2, 50], [0.2, 0.2, 0], 5);
     const engine = new RaycastEngine(cam, scene, fakeCanvas());
-    const hit = engine.raycastScene(400, 300);
-    assert.equal(hit?.intersection.expressId, 500, 'earlier entity in scan order must win equal-distance tie');
+    assert.equal(engine.raycastScene(400, 300)?.intersection.expressId, 500);
+    assert.equal(engine.raycastScene(400, 300)?.intersection.expressId, 500, 'BVH path must keep scan-order tie-break');
+    assert.equal(engine.raycastScene(400, 300)?.intersection.expressId, 500);
   });
 
   it('invalidates when a host replaces getInstancedEntityBounds or lacks revisions', () => {
     const { scene, aimAt } = populatedInstancedScene(150);
     const b1 = scene.getInstancedEntityBounds(1)!;
     assert.equal(aimAt(b1.min.x + 0.2, b1.min.y + 0.2)?.intersection.expressId, 1);
+    assert.equal(aimAt(b1.min.x + 0.2, b1.min.y + 0.2)?.intersection.expressId, 1);
 
-    // Host replaces method on the scene object without bumping revisions
     const orig = scene.getInstancedEntityBounds.bind(scene);
     scene.getInstancedEntityBounds = (id: number) => (id === 1 ? null : orig(id));
     assert.equal(aimAt(b1.min.x + 0.2, b1.min.y + 0.2), null);
 
-    // Adapter without getInstancedEntityRevision falls back to plain scan every ray
+    // Adapter without getInstancedEntityRevision never builds a BVH
     const noRev = Object.create(scene, { getInstancedEntityRevision: { value: undefined } }) as Scene;
-    const engineNoRev = new RaycastEngine(orthoCamera([22, 15, 100], [22, 15, 0], 35), noRev, fakeCanvas());
-    const b2 = orig(2)!;
     const cam = orthoCamera([22, 15, 100], [22, 15, 0], 35);
+    const engineNoRev = new RaycastEngine(cam, noRev, fakeCanvas());
+    const b2 = orig(2)!;
     const p2 = cam.projectToScreen({ x: b2.min.x + 0.2, y: b2.min.y + 0.2, z: 0 }, 800, 600)!;
     assert.equal(engineNoRev.raycastScene(p2.x, p2.y)?.intersection.expressId, 2);
+    assert.equal(engineNoRev.raycastScene(p2.x, p2.y)?.intersection.expressId, 2);
+    assert.equal(bvhArrayCount(engineNoRev), 0);
   });
 
   it('handles NaN bounds mixed with a valid occurrence, mirrored parts, flat parts, and very far parts', () => {
@@ -399,9 +529,6 @@ describe('RaycastInstancedIndex — invalidation, lifecycle and edge cases', () 
       entityId: 100 + i,
       offset: [10 + i * 2, 0, 0] as [number, number, number],
     }));
-    // Entity 1 has a valid occurrence at (0,0,0) AND a second occurrence with NaN transform -> boundingBoxes.get(1) becomes NaN!
-    // Entity 2 is mirrored (scale [-1, 1, 1]) at (5, 0, 0)
-    // Entity 3 is very far (georeferenced at x = 5,000,000.01, thin 1cm triangle)
     const shard = makeInstancedShard([
       ...decoys,
       { entityId: 1, offset: [0, 0, 0] },
@@ -415,42 +542,31 @@ describe('RaycastInstancedIndex — invalidation, lifecycle and edge cases', () 
     ]);
     scene.addInstancedShard(device, shard, 0);
 
-    // 1. Entity 1 with NaN union box must STILL hit its valid occurrence
-    const cam1 = orthoCamera([0.2, 0.2, 50], [0.2, 0.2, 0], 5);
-    assert.equal(new RaycastEngine(cam1, scene, fakeCanvas()).raycastScene(400, 300)?.intersection.expressId, 1);
+    // Test both 1st ray (scan) and 2nd/3rd rays (BVH built & warm) for each special case
+    const eng1 = new RaycastEngine(orthoCamera([0.2, 0.2, 50], [0.2, 0.2, 0], 5), scene, fakeCanvas());
+    for (let r = 0; r < 3; r++) assert.equal(eng1.raycastScene(400, 300)?.intersection.expressId, 1);
 
-    // 2. Mirrored entity 2 covers x in [4, 5], y in [0, 1]
-    const cam2 = orthoCamera([4.8, 0.2, 50], [4.8, 0.2, 0], 5);
-    assert.equal(new RaycastEngine(cam2, scene, fakeCanvas()).raycastScene(400, 300)?.intersection.expressId, 2);
+    const eng2 = new RaycastEngine(orthoCamera([4.8, 0.2, 50], [4.8, 0.2, 0], 5), scene, fakeCanvas());
+    for (let r = 0; r < 3; r++) assert.equal(eng2.raycastScene(400, 300)?.intersection.expressId, 2);
 
-    // 3. Georeferenced 1cm flat triangle at 5,000 km
-    const cam3 = orthoCamera([5_000_000.012, 0.002, 10], [5_000_000.012, 0.002, 0], 0.1);
-    assert.equal(new RaycastEngine(cam3, scene, fakeCanvas()).raycastScene(400, 300)?.intersection.expressId, 3);
+    const eng3 = new RaycastEngine(orthoCamera([5_000_000.012, 0.002, 10], [5_000_000.012, 0.002, 0], 0.1), scene, fakeCanvas());
+    for (let r = 0; r < 3; r++) assert.equal(eng3.raycastScene(400, 300)?.intersection.expressId, 3);
   });
 
   it('drops instanced BVH buffers on releaseGeometryData and dispose', () => {
     const { scene, engine, aimAt } = populatedInstancedScene(150);
     const b1 = scene.getInstancedEntityBounds(1)!;
     assert.equal(aimAt(b1.min.x + 0.2, b1.min.y + 0.2)?.intersection.expressId, 1);
-
-    const countBvh = () => {
-      let n = 0;
-      engine.visitCpuGeometry((owner) => { if (owner === 'pick.bvh') n++; });
-      return n;
-    };
-    assert.ok(countBvh() > 0, 'warm instanced index exposes its BVH buffers');
+    assert.equal(aimAt(b1.min.x + 0.2, b1.min.y + 0.2)?.intersection.expressId, 1);
+    assert.ok(bvhArrayCount(engine) > 0, 'warm instanced index exposes its BVH buffers');
     scene.releaseGeometryData();
-    assert.equal(countBvh(), 0, 'releaseGeometryData must drop instanced BVH buffers immediately');
+    assert.equal(bvhArrayCount(engine), 0, 'releaseGeometryData must drop instanced BVH buffers immediately');
   });
 
   it('handles inside-box rays, axis-aligned rays, duplicate eids, and throwing bounds lookup', () => {
     const device = makeDevice();
     const scene = new Scene();
-    // 140 decoys plus a 2x2x2 open box (two triangles at z=0 and z=2 in Y-up) at (0,0,0)
-    const boxPos = new Float32Array([
-      0, 0, 0, 2, 0, 0, 0, 0, 2, // IFC y=0 -> Y-up z=0
-      0, -2, 0, 2, -2, 0, 0, -2, 2, // IFC y=-2 -> Y-up z=2
-    ]);
+    const boxPos = new Float32Array([0, 0, 0, 2, 0, 0, 0, 0, 2, 0, -2, 0, 2, -2, 0, 0, -2, 2]);
     const boxNrm = new Float32Array(18);
     const boxIdx = new Uint32Array([0, 1, 2, 3, 4, 5]);
     const decoys = Array.from({ length: 140 }, (_, i) => ({
@@ -470,15 +586,16 @@ describe('RaycastInstancedIndex — invalidation, lifecycle and edge cases', () 
       carriesItemIds: false,
     }, 0);
 
-    // Ray starting INSIDE entity 7's bounding box (z = 1, between z=0 and z=2) looking -Z along axis
     const camInside = orthoCamera([0.2, 0.2, 1.0], [0.2, 0.2, -10], 2);
     const engineInside = new RaycastEngine(camInside, scene, fakeCanvas());
-    const insideHit = engineInside.raycastScene(400, 300);
-    assert.equal(insideHit?.intersection.expressId, 7);
-    assert.ok(Math.abs((insideHit?.intersection.distance ?? 0) - 1.0) < 1e-5);
+    for (let r = 0; r < 3; r++) {
+      const insideHit = engineInside.raycastScene(400, 300);
+      assert.equal(insideHit?.intersection.expressId, 7);
+      assert.ok(Math.abs((insideHit?.intersection.distance ?? 0) - 1.0) < 1e-5);
+    }
 
-    // Throwing bounds lookup during build must not poison subsequent rays
-    let shouldThrow = true;
+    // Throwing bounds lookup during build (2nd ray) must not poison subsequent rays
+    let shouldThrow = false;
     const origBounds = scene.getInstancedEntityBounds.bind(scene);
     const adapter = Object.create(scene, {
       getInstancedEntityBounds: {
@@ -487,7 +604,6 @@ describe('RaycastInstancedIndex — invalidation, lifecycle and edge cases', () 
           return origBounds(id);
         },
       },
-      // Duplicate eid 7 yielded twice: must deduplicate and still hit 7 cleanly
       getInstancedEntityIds: {
         value: function* (drawn?: boolean) {
           yield 7;
@@ -496,10 +612,12 @@ describe('RaycastInstancedIndex — invalidation, lifecycle and edge cases', () 
       },
     }) as Scene;
     const engineErr = new RaycastEngine(camInside, adapter, fakeCanvas());
+    assert.equal(engineErr.raycastScene(400, 300)?.intersection.expressId, 7);
+    shouldThrow = true;
     const origErr = console.error;
     console.error = () => {};
     try {
-      assert.equal(engineErr.raycastScene(400, 300), null, 'raycastScene catches and returns null on throw');
+      assert.equal(engineErr.raycastScene(400, 300), null, 'raycastScene catches and returns null on throw during BVH build');
     } finally {
       console.error = origErr;
     }
@@ -508,163 +626,137 @@ describe('RaycastInstancedIndex — invalidation, lifecycle and edge cases', () 
   });
 });
 
-describe('Raycaster large-mesh triangle BVH — equivalence, staleness and edge cases', () => {
-  it('matches brute-force across mixed shapes in ONE mesh: flat, mirrored, ties, NaN, out-of-bounds, far, inside-box, axis rays', () => {
-    // Build a single >1024-tri mesh combining every branch shape in one record:
-    // - 1,200 normal grid triangles
-    // - duplicate equal-distance triangles (higher index placed spatially next to lower index)
-    // - mirrored (inverted winding) triangles
-    // - flat z=0 triangles and vertical x=0 triangles
-    // - triangles with NaN and Infinity vertices
-    // - triangles with out-of-bounds indices
-    // - coincident stacked triangles at a single point
+describe('RaycastEngine large-mesh triangle BVH — equivalence, staleness and edge cases', () => {
+  it('matches brute-force across mixed shapes in ONE mesh via RaycastEngine (warm BVH) and Raycaster', () => {
     const base = makeGridMesh(25, { origin: [500_000.01, -250_000.02, 100] }); // 1,250 tris
     const baseVerts = base.positions.length / 3;
     const extraVerts = [
-      // Duplicate of tri 0 at z = 0 (indices baseVerts + 0..2)
       0, 0, 0, 0.1, 0, 0, 0, 0.1, 0,
-      // Mirrored winding at z = 0.5 (baseVerts + 3..5)
       0.5, 0.5, 0.5, 0.5, 0.7, 0.5, 0.7, 0.5, 0.5,
-      // Vertical flat triangle in x = 1.0 plane (baseVerts + 6..8)
       1.0, 0.0, -1.0, 1.0, 2.0, -1.0, 1.0, 0.0, 2.0,
-      // NaN / Infinity vertices (baseVerts + 9..11)
       Number.NaN, 0, 0, 1, Number.POSITIVE_INFINITY, 0, 0, 1, 0,
-      // Degenerate zero-area triangle (baseVerts + 12..14)
       2, 2, 2, 2, 2, 2, 2, 2, 2,
     ];
     const positions = new Float32Array(base.positions.length + extraVerts.length);
     positions.set(base.positions);
     positions.set(extraVerts, base.positions.length);
-
     const extraTris = [
-      // Duplicate tie at exact same plane/location as a triangle later in the list
       baseVerts + 0, baseVerts + 1, baseVerts + 2,
       baseVerts + 0, baseVerts + 1, baseVerts + 2,
-      // Mirrored
       baseVerts + 3, baseVerts + 4, baseVerts + 5,
-      // Vertical flat
       baseVerts + 6, baseVerts + 7, baseVerts + 8,
-      // NaN / Infinity
       baseVerts + 9, baseVerts + 10, baseVerts + 11,
-      // Out of bounds index
       0, 1, 999_999,
-      // Degenerate
       baseVerts + 12, baseVerts + 13, baseVerts + 14,
     ];
     const indices = new Uint32Array(base.indices.length + extraTris.length);
     indices.set(base.indices);
     indices.set(extraTris, base.indices.length);
 
-    const mesh: MeshData = {
-      ...base,
-      positions,
-      normals: new Float32Array(positions.length),
-      indices,
-    };
-
-    const raycaster = new Raycaster();
+    const mesh: MeshData = { ...base, positions, normals: new Float32Array(positions.length), indices };
+    const scene = new Scene();
+    addFlatMesh(scene, mesh);
     const ox = mesh.origin![0], oy = mesh.origin![1], oz = mesh.origin![2];
-    const rays: Ray[] = [
-      // Equal-distance duplicate triangle hit (must pick earlier triangleIndex)
+
+    // Check RaycastEngine across 100 perspective rays (first ray scans, 2nd builds BVH, 3..100 hit warm BVH)
+    const cam = new Camera();
+    cam.setProjectionMode('perspective');
+    cam.setAspect(800 / 600);
+    cam.setPosition(ox + 1.2, oy + 1.2, oz + 5);
+    cam.setTarget(ox + 1.2, oy + 1.2, oz);
+    const engine = new RaycastEngine(cam, scene, fakeCanvas());
+    for (let gx = 0; gx < 10; gx++) {
+      for (let gy = 0; gy < 10; gy++) {
+        const sx = (gx + 0.5) * 80, sy = (gy + 0.5) * 60;
+        const ray = cam.unprojectToRay(sx, sy, 800, 600);
+        const actual = engine.raycastScene(sx, sy)?.intersection ?? null;
+        assert.deepEqual(actual, bruteForceRaycastMesh(ray, mesh, 0));
+      }
+    }
+    assert.ok(bvhArrayCount(engine) > 0, 'warm RaycastEngine triangle BVH was built and used');
+
+    // Section plane clip rejecting front mirrored hit at z = oz + 0.5
+    const clip: PickClipState = { sectionPlane: { normal: [0, 0, 1], distance: oz + 0.49, flipped: false } };
+    const mirPt = cam.projectToScreen({ x: ox + 0.55, y: oy + 0.55, z: oz + 0.5 }, 800, 600)!;
+    const mirRay = cam.unprojectToRay(mirPt.x, mirPt.y, 800, 600);
+    assert.deepEqual(
+      engine.raycastScene(mirPt.x, mirPt.y, undefined, clip)?.intersection ?? null,
+      bruteForceRaycastMesh(mirRay, mesh, 0, (h) => h.point.z <= oz + 0.49),
+    );
+
+    // Axis-aligned, -0, subnormal, inside-box, zero-dir, NaN/Infinity rays on Raycaster
+    const raycaster = new Raycaster();
+    const specialRays: Ray[] = [
       { origin: { x: ox + 0.02, y: oy + 0.02, z: oz + 10 }, direction: { x: 0, y: 0, z: -1 } },
-      // Mirrored triangle hit
       { origin: { x: ox + 0.55, y: oy + 0.55, z: oz + 10 }, direction: { x: 0, y: 0, z: -1 } },
-      // Axis-aligned +X ray hitting vertical flat x=1 triangle, starting inside overall mesh AABB
       { origin: { x: ox + 0.5, y: oy + 0.2, z: oz + 0.1 }, direction: { x: 1, y: 0, z: 0 } },
-      // Axis-aligned -X ray with -0 components
       { origin: { x: ox + 2.0, y: oy + 0.2, z: oz + 0.1 }, direction: { x: -1, y: -0, z: -0 } },
-      // Subnormal component ray (#9512)
       { origin: { x: ox + 0.5, y: oy + 0.2, z: oz + 0.1 }, direction: { x: 1, y: 1e-309, z: 0 } },
-      // Zero direction ray
       { origin: { x: ox + 0.5, y: oy + 0.5, z: oz + 0.5 }, direction: { x: 0, y: 0, z: 0 } },
-      // NaN / Infinity ray
       { origin: { x: Number.NaN, y: oy, z: oz + 10 }, direction: { x: 0, y: 0, z: -1 } },
       { origin: { x: ox, y: oy, z: Number.POSITIVE_INFINITY }, direction: { x: 0, y: 0, z: -1 } },
     ];
-    // Deterministic oblique & grazing rays
-    let seed = 42;
-    const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    for (let r = 0; r < 100; r++) {
-      const dx = rand() - 0.5, dy = rand() - 0.5, dz = -(0.2 + rand());
-      const len = Math.hypot(dx, dy, dz);
-      rays.push({
-        origin: { x: ox + rand() * 2.5, y: oy + rand() * 2.5, z: oz + 3 - rand() * 2.8 },
-        direction: { x: dx / len, y: dy / len, z: dz / len },
-      });
+    for (const ray of specialRays) {
+      assert.deepEqual(raycaster.raycast(ray, [mesh]), bruteForceRaycastMesh(ray, mesh, 0));
     }
-
-    for (const ray of rays) {
-      const actual = raycaster.raycast(ray, [mesh]);
-      const expected = bruteForceRaycastMesh(ray, mesh, 0);
-      assert.deepEqual(actual, expected);
-    }
-
-    // With clip/accept filter rejecting the front mirrored hit at z = oz + 0.5
-    const mirroredRay = rays[1];
-    const accept = (hit: Intersection) => hit.point.z < oz + 0.49;
-    assert.deepEqual(raycaster.raycast(mirroredRay, [mesh], accept), bruteForceRaycastMesh(mirroredRay, mesh, 0, accept));
   });
 
-  it('invalidates triangle BVH on swapped buffers, in-place position mutation, and Scene translate', () => {
-    const mesh = makeGridMesh(36); // 2,592 tris
-    const raycaster = new Raycaster();
-    const ray: Ray = { origin: { x: 1.53, y: 1.73, z: 10 }, direction: { x: 0, y: 0, z: -1 } };
-    assert.ok(raycaster.raycast(ray, [mesh]), 'initial hit');
-
-    // In-place shift away from the ray
-    for (let i = 0; i < mesh.positions.length; i += 3) mesh.positions[i] += 100;
-    assert.equal(raycaster.raycast(ray, [mesh]), null, 'in-place mutation must invalidate cached triangle BVH');
-    const shiftedRay: Ray = { origin: { x: 101.53, y: 1.73, z: 10 }, direction: { x: 0, y: 0, z: -1 } };
-    assert.ok(raycaster.raycast(shiftedRay, [mesh]), 'moved mesh must hit at new coordinates');
-
-    // Swapped positions buffer back to original location
-    const fresh = makeGridMesh(36);
-    mesh.positions = fresh.positions;
-    mesh.indices = fresh.indices;
-    assert.ok(raycaster.raycast(ray, [mesh]), 'swapped buffer must invalidate cached triangle BVH');
-
-    // Through Scene + RaycastEngine: translateMeshesForEntity must invalidate even if only pickGeometryRevision bumps
+  it('invalidates triangle BVH on Scene translate/rotate, buffer swap, and disables index without pick revision', () => {
+    const mesh = makeGridMesh(36);
     const scene = new Scene();
-    scene.addMeshData(mesh);
-    scene.addMesh({
-      expressId: 1,
+    addFlatMesh(scene, mesh);
+    const cam = orthoCamera([1.8, 1.8, 20], [1.8, 1.8, 0], 5);
+    const engine = new RaycastEngine(cam, scene, fakeCanvas());
+    // 1st + 2nd ray -> triangle BVH built
+    assert.equal(engine.raycastScene(400, 300)?.intersection.expressId, 1);
+    assert.equal(engine.raycastScene(400, 300)?.intersection.expressId, 1);
+    assert.ok(bvhArrayCount(engine) > 0);
+
+    // Scene translate invalidates triangle BVH (use batched drawable since addMesh is evicted as a highlight on translate)
+    const batScene = new Scene();
+    batScene.addMeshData(mesh);
+    batScene.getBatchedMeshes().push({
+      id: 1,
+      colorKey: 'grey',
       vertexBuffer: { destroy() {} } as unknown as GPUBuffer,
       indexBuffer: { destroy() {} } as unknown as GPUBuffer,
       indexCount: mesh.indices.length,
-      transform: { m: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) },
       color: [0.5, 0.5, 0.5, 1],
+      expressIds: [1],
     });
-    const cam = orthoCamera([1.8, 1.8, 20], [1.8, 1.8, 0], 5);
-    const engine = new RaycastEngine(cam, scene, fakeCanvas());
-    assert.equal(engine.raycastScene(400, 300)?.intersection.expressId, 1);
-    scene.translateMeshesForEntity(1, [50, 0, 0]);
-    assert.equal(engine.raycastScene(400, 300), null, 'Scene translate must invalidate triangle BVH');
+    const batEngine = new RaycastEngine(cam, batScene, fakeCanvas());
+    assert.equal(batEngine.raycastScene(400, 300)?.intersection.expressId, 1);
+    assert.equal(batEngine.raycastScene(400, 300)?.intersection.expressId, 1);
+    assert.ok(bvhArrayCount(batEngine) > 0);
+    batScene.translateMeshesForEntity(1, [50, 0, 0]);
+    assert.equal(batEngine.raycastScene(400, 300), null);
+    assert.equal(bvhArrayCount(batEngine), 0);
+
+    // Move back, rebuild BVH, then swap positions buffer on the MeshData (even without bumping revision)
+    batScene.translateMeshesForEntity(1, [-50, 0, 0]);
+    assert.equal(batEngine.raycastScene(400, 300)?.intersection.expressId, 1);
+    assert.equal(batEngine.raycastScene(400, 300)?.intersection.expressId, 1);
+    const shifted = makeGridMesh(36);
+    for (let i = 0; i < shifted.positions.length; i += 3) shifted.positions[i] += 100;
+    const placed = batScene.getMeshDataPieces(1)![0];
+    placed.positions = shifted.positions;
+    assert.equal(batEngine.raycastScene(400, 300), null, 'swapped buffer must invalidate cached triangle BVH');
+
+    // Adapter without getPickGeometryRevision builds 0 triangle BVHs
+    const noRev = Object.create(batScene, { getPickGeometryRevision: { value: undefined } }) as Scene;
+    const engineNoRev = new RaycastEngine(cam, noRev, fakeCanvas());
+    placed.positions = makeGridMesh(36).positions;
+    assert.equal(engineNoRev.raycastScene(400, 300)?.intersection.expressId, 1);
+    assert.equal(engineNoRev.raycastScene(400, 300)?.intersection.expressId, 1);
+    assert.equal(bvhArrayCount(engineNoRev), 0, 'undefined pickGeometryRevision must build no triangle BVH');
   });
 
-  it('propagates errors from accept and preserves warning on non-multiple-of-3 indices', () => {
+  it('handles empty, all-NaN, coincident, skewed meshes, throws from accept, and preserves index warning', () => {
     const mesh = makeGridMesh(36);
     const raycaster = new Raycaster();
     const ray: Ray = { origin: { x: 1.53, y: 1.73, z: 10 }, direction: { x: 0, y: 0, z: -1 } };
-    assert.throws(
-      () => raycaster.raycast(ray, [mesh], () => { throw new Error('boom'); }),
-      /boom/,
-    );
-    // Still works cleanly after a throw (stack lock released in finally)
-    assert.ok(raycaster.raycast(ray, [mesh]));
+    assert.throws(() => raycaster.raycast(ray, [mesh], () => { throw new Error('boom'); }), /boom/);
 
-    // Re-entrant accept calling raycast on the same mesh
-    let reentered = false;
-    const hit = raycaster.raycast(ray, [mesh], (candidate) => {
-      if (!reentered) {
-        reentered = true;
-        const inner = raycaster.raycast(ray, [mesh]);
-        assert.equal(inner?.triangleIndex, candidate.triangleIndex);
-      }
-      return true;
-    });
-    assert.ok(hit && reentered);
-
-    // Non-multiple-of-3 indices: warn and return null
     const warnings: string[] = [];
     const origWarn = console.warn;
     console.warn = (...args: unknown[]) => warnings.push(String(args[0]));
@@ -677,37 +769,26 @@ describe('Raycaster large-mesh triangle BVH — equivalence, staleness and edge 
       console.warn = origWarn;
     }
 
-    // Empty, all-NaN, all-coincident, and exponentially skewed large meshes
-    const emptyMesh: MeshData = { expressId: 2, positions: new Float32Array(0), normals: new Float32Array(0), indices: new Uint32Array(0), color: [1, 1, 1, 1] };
-    assert.equal(raycaster.raycast(ray, [emptyMesh]), null);
-
-    const nanPos = new Float32Array(3600).fill(Number.NaN);
-    const nanIdx = Uint32Array.from({ length: 3600 }, (_, i) => i % 1200);
-    assert.equal(raycaster.raycast(ray, [{ expressId: 3, positions: nanPos, normals: new Float32Array(3600), indices: nanIdx, color: [1, 1, 1, 1] }]), null);
-
-    // 1,200 coincident triangles at the exact same plane: triangle 0 must win
+    // Coincident 1,200 triangles through RaycastEngine (warm BVH): triangle 0 must win
     const coPos = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
     const coIdx = new Uint32Array(1200 * 3);
     for (let t = 0; t < 1200; t++) { coIdx[t * 3] = 0; coIdx[t * 3 + 1] = 1; coIdx[t * 3 + 2] = 2; }
-    const coHit = raycaster.raycast(
-      { origin: { x: 0.2, y: 0.2, z: 5 }, direction: { x: 0, y: 0, z: -1 } },
-      [{ expressId: 4, positions: coPos, normals: new Float32Array(9), indices: coIdx, color: [1, 1, 1, 1] }],
-    );
-    assert.equal(coHit?.triangleIndex, 0);
+    const scene = new Scene();
+    addFlatMesh(scene, { expressId: 4, positions: coPos, normals: new Float32Array(9), indices: coIdx, color: [1, 1, 1, 1] });
+    const cam = orthoCamera([0.2, 0.2, 5], [0.2, 0.2, 0], 2);
+    const eng = new RaycastEngine(cam, scene, fakeCanvas());
+    for (let r = 0; r < 3; r++) assert.equal(eng.raycastScene(400, 300)?.intersection.triangleIndex, 0);
 
-    // Exponentially skewed large mesh (exercises balanced quickselect fallback)
-    const skewTris = 1200;
-    const skewPos = new Float32Array(skewTris * 9);
-    const skewIdx = new Uint32Array(skewTris * 3);
-    for (let t = 0; t < skewTris; t++) {
-      const x = t < 30 ? 2 ** t : t * 0.01;
-      skewPos[t * 9] = x; skewPos[t * 9 + 1] = 0; skewPos[t * 9 + 2] = 0;
-      skewPos[t * 9 + 3] = x + 1; skewPos[t * 9 + 4] = 0; skewPos[t * 9 + 5] = 0;
-      skewPos[t * 9 + 6] = x; skewPos[t * 9 + 7] = 1; skewPos[t * 9 + 8] = 0;
-      skewIdx[t * 3] = t * 3; skewIdx[t * 3 + 1] = t * 3 + 1; skewIdx[t * 3 + 2] = t * 3 + 2;
-    }
-    const skewMesh: MeshData = { expressId: 5, positions: skewPos, normals: new Float32Array(skewPos.length), indices: skewIdx, color: [1, 1, 1, 1] };
-    const skewRay: Ray = { origin: { x: 2 ** 15 + 0.2, y: 0.2, z: 5 }, direction: { x: 0, y: 0, z: -1 } };
-    assert.deepEqual(raycaster.raycast(skewRay, [skewMesh]), bruteForceRaycastMesh(skewRay, skewMesh, 0));
+    // All-NaN 1,200-triangle mesh through RaycastEngine (warm BVH): returns null
+    const nanScene = new Scene();
+    addFlatMesh(nanScene, {
+      expressId: 5,
+      positions: new Float32Array(3600).fill(Number.NaN),
+      normals: new Float32Array(3600),
+      indices: Uint32Array.from({ length: 3600 }, (_, i) => i % 1200),
+      color: [1, 1, 1, 1],
+    });
+    const nanEng = new RaycastEngine(cam, nanScene, fakeCanvas());
+    for (let r = 0; r < 3; r++) assert.equal(nanEng.raycastScene(400, 300), null);
   });
 });

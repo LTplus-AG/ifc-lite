@@ -5,32 +5,76 @@
 /**
  * Ray-culled GPU-instanced candidates for `RaycastEngine`.
  *
- * Mirrors `RaycastFlatIndex` (#9504): builds a flat typed-array spatial index
- * over instanced entity world AABBs (visibility NOT applied), keyed on both
- * `getPickGeometryRevision()` and `getInstancedEntityRevision()` plus method
- * identity and count. Below `bvhThreshold` or for adapters without revisions,
- * runs the plain scalar scan with zero retained memory.
+ * Mirrors `RaycastFlatIndex` (#9504), reusing `bvh.ts`'s flat typed-array BVH.
+ * Builds on the SECOND ray at an unchanged `(pickRevision, instancedRevision,
+ * entityCount, method identity)` so streaming loads and active drags stay on
+ * the zero-allocation plain scan without paying a throwaway build.
  */
 
-import { isEntityVisible } from './entity-visibility.js';
+import {
+  buildFlatBvhFromAabbs,
+  clearFlatBvh,
+  createFlatBvhState,
+  f32Ceil,
+  f32Floor,
+  queryFlatBvhLeaves,
+  visitFlatBvhArrays,
+  type FlatBvhState,
+} from './bvh.js';
 import type { CpuGeometryVisitor } from './cpu-geometry-visit.js';
+import { isEntityVisible } from './entity-visibility.js';
 import type { Ray } from './raycaster.js';
-import { buildFlatAabbBvh, rayBoxEntryT, type FlatAabbBvh } from './raycast-bvh-core.js';
 import type { RaycastScene } from './raycast-flat-index.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { PickOptions } from './types.js';
 
 const MAX_ENTITIES_PER_LEAF = 16;
 
+/** Exact scalar equivalent of main's `rayHitsBounds` (`Math.abs(d) < 1e-12` parallel rule). */
+function rayHitsBoundsScalar(
+  ox: number, oy: number, oz: number,
+  px: boolean, py: boolean, pz: boolean,
+  ix: number, iy: number, iz: number,
+  mnX: number, mnY: number, mnZ: number,
+  mxX: number, mxY: number, mxZ: number,
+): boolean {
+  let tmin = -Infinity, tmax = Infinity;
+  if (px) {
+    if (ox < mnX || ox > mxX) return false;
+  } else {
+    let t1 = (mnX - ox) * ix, t2 = (mxX - ox) * ix;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return false;
+  }
+  if (py) {
+    if (oy < mnY || oy > mxY) return false;
+  } else {
+    let t1 = (mnY - oy) * iy, t2 = (mxY - oy) * iy;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return false;
+  }
+  if (pz) {
+    if (oz < mnZ || oz > mxZ) return false;
+  } else {
+    let t1 = (mnZ - oz) * iz, t2 = (mxZ - oz) * iz;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return false;
+  }
+  return tmax >= Math.max(tmin, 0);
+}
+
 function appendPieces(scene: RaycastScene, eid: number, seenInstancedKeys: Set<string>, out: MeshData[]): void {
   const pieces = scene.getVisibleInstancedMeshDataPieces
     ? scene.getVisibleInstancedMeshDataPieces(eid)
     : scene.getInstancedMeshDataPieces(eid);
   if (!pieces) return;
-  // Key by piece INDEX, not buffer sizes: an entity can have several
-  // sub-pieces with identical position/index lengths, which a
-  // size-based key would collide → the later piece dropped → raycast
-  // / snap silently misses part of the instance. (#1238 review)
+  // Key by piece INDEX, not buffer sizes (#1238 review).
   for (let p = 0; p < pieces.length; p++) {
     const piece = pieces[p];
     const key = `${piece.expressId}:inst:${p}`;
@@ -40,74 +84,66 @@ function appendPieces(scene: RaycastScene, eid: number, seenInstancedKeys: Set<s
   }
 }
 
-/**
- * Plain linear scan over visible instanced entities whose world AABB the ray crosses.
- * Used directly below the BVH threshold and for custom adapters without revisions.
- */
+/** Plain scalar linear scan over visible instanced entities whose world AABB the ray crosses. */
 export function pushInstancedPiecesOnRay(scene: RaycastScene, ray: Ray, options: PickOptions | undefined, out: MeshData[]): void {
   const ox = ray.origin.x, oy = ray.origin.y, oz = ray.origin.z;
   const dx = ray.direction.x, dy = ray.direction.y, dz = ray.direction.z;
-  const px = dx === 0, py = dy === 0, pz = dz === 0;
+  const px = Math.abs(dx) < 1e-12, py = Math.abs(dy) < 1e-12, pz = Math.abs(dz) < 1e-12;
   const ix = px ? 0 : 1 / dx, iy = py ? 0 : 1 / dy, iz = pz ? 0 : 1 / dz;
-  const finX = Number.isFinite(ix), finY = Number.isFinite(iy), finZ = Number.isFinite(iz);
   const hidden = options?.hiddenIds, isolated = options?.isolatedIds;
   const seenInstancedKeys = new Set<string>();
   for (const eid of scene.getInstancedEntityIds(true)) {
     if (!isEntityVisible(eid, hidden, isolated)) continue;
     const b = scene.getInstancedEntityBounds(eid);
-    if (!b || Number.isNaN(rayBoxEntryT(
-      ox, oy, oz, dx, dy, dz, px, py, pz, ix, iy, iz, finX, finY, finZ,
-      b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z,
-    ))) continue;
+    if (!b || !rayHitsBoundsScalar(ox, oy, oz, px, py, pz, ix, iy, iz, b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z)) continue;
     appendPieces(scene, eid, seenInstancedKeys, out);
   }
 }
 
-interface InstancedSnapshot {
+interface FreshKey {
   pickRevision: number;
   instancedRevision: number;
   entityCount: number;
   getIds: RaycastScene['getInstancedEntityIds'];
   getBounds: RaycastScene['getInstancedEntityBounds'];
-  eids: Int32Array | Float64Array;
-  aabbs: Float64Array;
-  count: number;
-  unindexedOrdinals: Int32Array | null;
-  bvh: FlatAabbBvh<Float64Array> | null;
 }
 
-/**
- * Spatial index over GPU-instanced entity world AABBs for `RaycastEngine`.
- * Matches `RaycastFlatIndex` invalidation semantics and preserves exact scan
- * order so equal-distance tie-breaking matches the linear path.
- */
+interface InstancedSnapshot {
+  key: FreshKey;
+  eids: Int32Array | Float64Array;
+  count: number;
+  /** Outward-rounded f32 bounds (6 per ordinal) shared with `tree.meshAABBs` when indexed. */
+  f32Bounds: Float32Array;
+  /** Non-finite or inverted boxes kept out of the BVH and tested with exact f64 bounds. */
+  unindexedOrdinals: Int32Array | null;
+  unindexedBounds: Float64Array | null;
+  tree: FlatBvhState | null;
+}
+
+/** Spatial index over GPU-instanced entity world AABBs for `RaycastEngine`. */
 export class RaycastInstancedIndex {
+  private seenKey: FreshKey | null = null;
   private snapshot: InstancedSnapshot | null = null;
-  private stack = new Int32Array(64);
-  private stackInUse = false;
 
   constructor(private readonly scene: RaycastScene, private readonly bvhThreshold: number) {}
 
-  private isFresh(pickRevision: number, instancedRevision: number, entityCount: number): boolean {
-    const s = this.snapshot;
-    return s !== null
-      && s.pickRevision === pickRevision
-      && s.instancedRevision === instancedRevision
-      && s.entityCount === entityCount
-      && s.getIds === this.scene.getInstancedEntityIds
-      && s.getBounds === this.scene.getInstancedEntityBounds;
+  private keyMatches(k: FreshKey | null, pickRevision: number, instancedRevision: number, entityCount: number): boolean {
+    return k !== null
+      && k.pickRevision === pickRevision
+      && k.instancedRevision === instancedRevision
+      && k.entityCount === entityCount
+      && k.getIds === this.scene.getInstancedEntityIds
+      && k.getBounds === this.scene.getInstancedEntityBounds;
   }
 
-  private build(pickRevision: number, instancedRevision: number, entityCount: number): InstancedSnapshot {
-    let cap = Math.max(entityCount, 16);
+  private build(key: FreshKey): InstancedSnapshot {
+    let cap = Math.max(key.entityCount, 16);
     let eids: Int32Array | Float64Array = new Int32Array(cap);
-    let aabbs = new Float64Array(cap * 6);
-    let count = 0;
-    let indexedCount = 0;
+    let f32Bounds = new Float32Array(cap * 6);
     let indexedOrdinals = new Int32Array(cap);
-    let unindexed: number[] | null = null;
-    let cMinX = Infinity, cMinY = Infinity, cMinZ = Infinity;
-    let cMaxX = -Infinity, cMaxY = -Infinity, cMaxZ = -Infinity;
+    let count = 0, indexedCount = 0;
+    let unindexedOrd: number[] | null = null;
+    let unindexedBox: number[] | null = null;
 
     for (const eid of this.scene.getInstancedEntityIds(true)) {
       const b = this.scene.getInstancedEntityBounds(eid);
@@ -115,117 +151,50 @@ export class RaycastInstancedIndex {
       if (count >= cap) {
         cap *= 2;
         const nextEids: Int32Array | Float64Array = eids instanceof Int32Array ? new Int32Array(cap) : new Float64Array(cap);
-        nextEids.set(eids);
-        eids = nextEids;
-        const nextAabbs = new Float64Array(cap * 6);
-        nextAabbs.set(aabbs);
-        aabbs = nextAabbs;
-        const nextOrd = new Int32Array(cap);
-        nextOrd.set(indexedOrdinals);
-        indexedOrdinals = nextOrd;
+        nextEids.set(eids); eids = nextEids;
+        const nextF32 = new Float32Array(cap * 6); nextF32.set(f32Bounds); f32Bounds = nextF32;
+        const nextOrd = new Int32Array(cap); nextOrd.set(indexedOrdinals); indexedOrdinals = nextOrd;
       }
       if (eids instanceof Int32Array && (eid | 0) !== eid) {
-        const wide = new Float64Array(cap);
-        wide.set(eids);
-        eids = wide;
+        const wide = new Float64Array(cap); wide.set(eids); eids = wide;
       }
       const ordinal = count++;
       eids[ordinal] = eid;
       const mnX = b.min.x, mnY = b.min.y, mnZ = b.min.z;
       const mxX = b.max.x, mxY = b.max.y, mxZ = b.max.z;
       const o = ordinal * 6;
-      aabbs[o] = mnX; aabbs[o + 1] = mnY; aabbs[o + 2] = mnZ;
-      aabbs[o + 3] = mxX; aabbs[o + 4] = mxY; aabbs[o + 5] = mxZ;
       if (
         Number.isFinite(mnX) && Number.isFinite(mnY) && Number.isFinite(mnZ) &&
         Number.isFinite(mxX) && Number.isFinite(mxY) && Number.isFinite(mxZ) &&
         mnX <= mxX && mnY <= mxY && mnZ <= mxZ
       ) {
+        f32Bounds[o] = f32Floor(mnX); f32Bounds[o + 1] = f32Floor(mnY); f32Bounds[o + 2] = f32Floor(mnZ);
+        f32Bounds[o + 3] = f32Ceil(mxX); f32Bounds[o + 4] = f32Ceil(mxY); f32Bounds[o + 5] = f32Ceil(mxZ);
         indexedOrdinals[indexedCount++] = ordinal;
-        const cx = mnX + mxX, cy = mnY + mxY, cz = mnZ + mxZ;
-        if (cx < cMinX) cMinX = cx; if (cx > cMaxX) cMaxX = cx;
-        if (cy < cMinY) cMinY = cy; if (cy > cMaxY) cMaxY = cy;
-        if (cz < cMinZ) cMinZ = cz; if (cz > cMaxZ) cMaxZ = cz;
       } else {
-        (unindexed ??= []).push(ordinal);
+        (unindexedOrd ??= []).push(ordinal);
+        (unindexedBox ??= []).push(mnX, mnY, mnZ, mxX, mxY, mxZ);
       }
     }
 
     const finalEids = count < eids.length ? eids.slice(0, count) : eids;
-    const finalAabbs = count * 6 < aabbs.length ? aabbs.slice(0, count * 6) : aabbs;
-    const bvh = indexedCount > this.bvhThreshold
-      ? buildFlatAabbBvh(finalAabbs, indexedOrdinals.slice(0, indexedCount), MAX_ENTITIES_PER_LEAF, cMinX, cMinY, cMinZ, cMaxX, cMaxY, cMaxZ)
-      : null;
+    const finalF32 = count * 6 < f32Bounds.length ? f32Bounds.slice(0, count * 6) : f32Bounds;
+    let tree: FlatBvhState | null = null;
+    if (indexedCount > this.bvhThreshold) {
+      tree = createFlatBvhState();
+      buildFlatBvhFromAabbs(tree, finalF32, indexedCount, indexedOrdinals.slice(0, indexedCount), MAX_ENTITIES_PER_LEAF, true);
+    }
     const snap: InstancedSnapshot = {
-      pickRevision,
-      instancedRevision,
-      entityCount,
-      getIds: this.scene.getInstancedEntityIds,
-      getBounds: this.scene.getInstancedEntityBounds,
+      key,
       eids: finalEids,
-      aabbs: finalAabbs,
       count,
-      unindexedOrdinals: unindexed ? Int32Array.from(unindexed) : null,
-      bvh,
+      f32Bounds: finalF32,
+      unindexedOrdinals: unindexedOrd ? Int32Array.from(unindexedOrd) : null,
+      unindexedBounds: unindexedBox ? Float64Array.from(unindexedBox) : null,
+      tree,
     };
     this.snapshot = snap;
     return snap;
-  }
-
-  private queryTree(
-    bvh: FlatAabbBvh<Float64Array>,
-    aabbs: Float64Array,
-    eids: Int32Array | Float64Array,
-    ox: number, oy: number, oz: number,
-    dx: number, dy: number, dz: number,
-    px: boolean, py: boolean, pz: boolean,
-    ix: number, iy: number, iz: number,
-    finX: boolean, finY: boolean, finZ: boolean,
-    hidden: ReadonlySet<number> | undefined,
-    isolated: ReadonlySet<number> | null | undefined,
-    hits: number[],
-  ): void {
-    if (bvh.nodeCount === 0) return;
-    const bounds = bvh.nodeBounds, links = bvh.nodeLinks, order = bvh.order;
-    const ownsStack = !this.stackInUse;
-    if (ownsStack) this.stackInUse = true;
-    let stack = ownsStack ? this.stack : new Int32Array(64);
-    let top = 0;
-    stack[top++] = 0;
-    try {
-      while (top > 0) {
-        const node = stack[--top], b = node * 6;
-        if (Number.isNaN(rayBoxEntryT(
-          ox, oy, oz, dx, dy, dz, px, py, pz, ix, iy, iz, finX, finY, finZ,
-          bounds[b], bounds[b + 1], bounds[b + 2], bounds[b + 3], bounds[b + 4], bounds[b + 5],
-        ))) continue;
-        const a = links[node * 2], c = links[node * 2 + 1];
-        if (c < 0) {
-          for (let i = a, end = a - c; i < end; i++) {
-            const ordinal = order[i];
-            if (!isEntityVisible(eids[ordinal], hidden, isolated)) continue;
-            const o = ordinal * 6;
-            if (!Number.isNaN(rayBoxEntryT(
-              ox, oy, oz, dx, dy, dz, px, py, pz, ix, iy, iz, finX, finY, finZ,
-              aabbs[o], aabbs[o + 1], aabbs[o + 2], aabbs[o + 3], aabbs[o + 4], aabbs[o + 5],
-            ))) {
-              hits.push(ordinal);
-            }
-          }
-          continue;
-        }
-        if (top + 2 > stack.length) {
-          const grown = new Int32Array(stack.length * 2);
-          grown.set(stack);
-          stack = grown;
-          if (ownsStack) this.stack = grown;
-        }
-        stack[top++] = c;
-        stack[top++] = a;
-      }
-    } finally {
-      if (ownsStack) this.stackInUse = false;
-    }
   }
 
   pushOnRay(ray: Ray, options: PickOptions | undefined, out: MeshData[]): void {
@@ -242,9 +211,23 @@ export class RaycastInstancedIndex {
       pushInstancedPiecesOnRay(this.scene, ray, options, out);
       return;
     }
-    const snap = this.isFresh(pickRevision, instancedRevision, entityCount)
-      ? this.snapshot!
-      : this.build(pickRevision, instancedRevision, entityCount);
+    // Build on the SECOND ray at the same revision so streaming/dragging pays no throwaway build.
+    if (!this.keyMatches(this.seenKey, pickRevision, instancedRevision, entityCount)) {
+      this.invalidate();
+      this.seenKey = {
+        pickRevision,
+        instancedRevision,
+        entityCount,
+        getIds: this.scene.getInstancedEntityIds,
+        getBounds: this.scene.getInstancedEntityBounds,
+      };
+      pushInstancedPiecesOnRay(this.scene, ray, options, out);
+      return;
+    }
+
+    const snap = this.snapshot && this.keyMatches(this.snapshot.key, pickRevision, instancedRevision, entityCount)
+      ? this.snapshot
+      : this.build(this.seenKey!);
     if (snap.count === 0) return;
 
     const ox = ray.origin.x, oy = ray.origin.y, oz = ray.origin.z;
@@ -256,39 +239,41 @@ export class RaycastInstancedIndex {
       pushInstancedPiecesOnRay(this.scene, ray, options, out);
       return;
     }
-    const px = dx === 0, py = dy === 0, pz = dz === 0;
+    const px = Math.abs(dx) < 1e-12, py = Math.abs(dy) < 1e-12, pz = Math.abs(dz) < 1e-12;
     const ix = px ? 0 : 1 / dx, iy = py ? 0 : 1 / dy, iz = pz ? 0 : 1 / dz;
-    const finX = Number.isFinite(ix), finY = Number.isFinite(iy), finZ = Number.isFinite(iz);
     const hidden = options?.hiddenIds, isolated = options?.isolatedIds;
-    const eids = snap.eids, aabbs = snap.aabbs;
+    const eids = snap.eids, bounds = snap.f32Bounds;
 
-    if (snap.bvh === null) {
+    if (snap.tree === null) {
       const seen = new Set<string>();
       for (let i = 0; i < snap.count; i++) {
         const eid = eids[i];
         if (!isEntityVisible(eid, hidden, isolated)) continue;
         const o = i * 6;
-        if (Number.isNaN(rayBoxEntryT(
-          ox, oy, oz, dx, dy, dz, px, py, pz, ix, iy, iz, finX, finY, finZ,
-          aabbs[o], aabbs[o + 1], aabbs[o + 2], aabbs[o + 3], aabbs[o + 4], aabbs[o + 5],
-        ))) continue;
+        if (!rayHitsBoundsScalar(ox, oy, oz, px, py, pz, ix, iy, iz, bounds[o], bounds[o + 1], bounds[o + 2], bounds[o + 3], bounds[o + 4], bounds[o + 5])) continue;
         appendPieces(this.scene, eid, seen, out);
       }
       return;
     }
 
     const hits: number[] = [];
-    this.queryTree(snap.bvh, aabbs, eids, ox, oy, oz, dx, dy, dz, px, py, pz, ix, iy, iz, finX, finY, finZ, hidden, isolated, hits);
-    const unindexed = snap.unindexedOrdinals;
-    if (unindexed !== null) {
+    queryFlatBvhLeaves(snap.tree, ray, (order, start, end) => {
+      for (let i = start; i < end; i++) {
+        const ordinal = order[i];
+        if (!isEntityVisible(eids[ordinal], hidden, isolated)) continue;
+        const o = ordinal * 6;
+        if (rayHitsBoundsScalar(ox, oy, oz, px, py, pz, ix, iy, iz, bounds[o], bounds[o + 1], bounds[o + 2], bounds[o + 3], bounds[o + 4], bounds[o + 5])) {
+          hits.push(ordinal);
+        }
+      }
+    });
+    const unindexed = snap.unindexedOrdinals, uBounds = snap.unindexedBounds;
+    if (unindexed !== null && uBounds !== null) {
       for (let i = 0; i < unindexed.length; i++) {
         const ordinal = unindexed[i];
         if (!isEntityVisible(eids[ordinal], hidden, isolated)) continue;
-        const o = ordinal * 6;
-        if (!Number.isNaN(rayBoxEntryT(
-          ox, oy, oz, dx, dy, dz, px, py, pz, ix, iy, iz, finX, finY, finZ,
-          aabbs[o], aabbs[o + 1], aabbs[o + 2], aabbs[o + 3], aabbs[o + 4], aabbs[o + 5],
-        ))) {
+        const o = i * 6;
+        if (rayHitsBoundsScalar(ox, oy, oz, px, py, pz, ix, iy, iz, uBounds[o], uBounds[o + 1], uBounds[o + 2], uBounds[o + 3], uBounds[o + 4], uBounds[o + 5])) {
           hits.push(ordinal);
         }
       }
@@ -302,20 +287,18 @@ export class RaycastInstancedIndex {
   }
 
   invalidate(): void {
+    if (this.snapshot?.tree) clearFlatBvh(this.snapshot.tree);
     this.snapshot = null;
-    if (this.stack.length > 64) this.stack = new Int32Array(64);
+    this.seenKey = null;
   }
 
   visitCpuGeometry(visit: CpuGeometryVisitor): void {
     const s = this.snapshot;
     if (!s) return;
     visit('pick.bvh', s.eids, 'other');
-    visit('pick.bvh', s.aabbs, 'other');
+    if (s.tree) visitFlatBvhArrays(s.tree, (array) => visit('pick.bvh', array, 'other'));
+    else visit('pick.bvh', s.f32Bounds, 'other');
     if (s.unindexedOrdinals) visit('pick.bvh', s.unindexedOrdinals, 'other');
-    if (s.bvh) {
-      visit('pick.bvh', s.bvh.order, 'other');
-      visit('pick.bvh', s.bvh.nodeBounds, 'other');
-      visit('pick.bvh', s.bvh.nodeLinks, 'other');
-    }
+    if (s.unindexedBounds) visit('pick.bvh', s.unindexedBounds, 'other');
   }
 }

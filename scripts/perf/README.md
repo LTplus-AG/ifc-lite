@@ -10,29 +10,36 @@ bundles left the tree in #9054.
 
 ## Raycast spatial indexes for instanced parts and large meshes (Refs #15259)
 
-**Shipped: flat typed-array BVHs for GPU-instanced occurrences and dense meshes.**
+**Shipped: flat typed-array BVHs (reusing `bvh.ts`) for GPU-instanced occurrences and dense meshes, built on the second use.**
 `RaycastInstancedIndex` indexes instanced entity world AABBs above the BVH
-threshold using the same revision-gated freshness rules as `RaycastFlatIndex`
-(keyed on both `getPickGeometryRevision()` and `getInstancedEntityRevision()`,
-method identity, and count; plain scan below threshold or without revisions)
-and sorts hit ordinals back into scan order before materializing pieces so
-equal-distance tie-breaking matches the linear scan. `Raycaster.raycastMesh`
-switches to scalar Möller–Trumbore on small meshes and builds a lazy per-mesh
-triangle BVH above the triangle threshold, discarding per-triangle AABBs after
-construction and dropping cached trees on `pickGeometryRevision` changes, buffer
-swaps, in-place vertex edits, and geometry release. Output hashes match across
-real IFC models and synthetic edge cases.
+threshold using `bvh.ts`'s outward-rounded `Float32Array` median-split tree,
+keyed on both `getPickGeometryRevision()` and `getInstancedEntityRevision()`,
+method identity, and count (plain scalar scan below threshold or without
+revisions), sorting hit ordinals back into scan order before materializing
+pieces so equal-distance tie-breaking matches the linear scan. `Raycaster`
+switches to a stateless zero-allocation scalar Möller–Trumbore scan for all
+public callers; `RaycastEngine` attaches a revision-scoped `RaycastTriangleIndex`
+that builds a per-mesh triangle BVH (also reusing `bvh.ts`, discarding
+per-triangle AABBs after build) above the triangle threshold when
+`getPickGeometryRevision()` is defined. Both indexes build on the **second**
+ray at the same revision (per `MeshData` object for triangles), so streaming
+loads, drags, and per-ray materialized instanced pieces stay on the scalar scan
+with zero throwaway builds. Output hashes match across real IFC models and
+synthetic edge cases.
 
 Lesson:
 
-- **Key every raycast index on every revision channel that moves its inputs, and
-  keep tie-break order explicit.** Instanced suppression moves
-  `instancedEntityRevision` without moving `pickGeometryRevision`, while
-  transforms and pass visibility move `pickGeometryRevision` without moving
-  `instancedEntityRevision`; a triangle BVH also faces in-place vertex mutation
-  and buffer swaps on the same `MeshData`. Sorting the small per-ray hit set by
-  scan ordinal and keeping strict tie-break comparisons (`t < best || (t === best && idx < bestIdx)`)
-  preserves identical winners at negligible cost.
+- **Build lazy raycast indexes on the second use and keep public `Raycaster` stateless.**
+  Building on the first ray penalises streaming loads, gizmo drags (where the
+  revision moves every frame), and dense instanced templates (whose
+  `getVisibleInstancedMeshDataPieces` returns a fresh `MeshData` per ray).
+  Deferring index construction to the second hit at an unchanged revision keeps
+  single-use paths faster than a linear scan with object allocations, while
+  scoping triangle caching strictly to `RaycastEngine`'s `pickGeometryRevision`
+  prevents stale hits from external in-place edits without heuristic sampling.
+  Key instanced freshness on both `pickGeometryRevision` (transforms, pass
+  visibility) and `instancedEntityRevision` (suppression), and sort per-ray
+  hits by scan ordinal to preserve equal-distance tie-breaking.
 
 ## Detaching the five-schema attribute registries from core WASM
 

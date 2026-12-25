@@ -3,195 +3,37 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Lazy flat-array triangle BVH for large meshes in `Raycaster.raycastMesh`,
- * plus scalar Möller–Trumbore intersection. Kept package-internal so
- * `Raycaster` adds no public surface while `RaycastEngine` can clear or
- * inspect its buffers on invalidation and geometry release.
+ * Per-mesh triangle BVH owned by `RaycastEngine` (valid for one
+ * `getPickGeometryRevision()`), plus zero-allocation scalar Möller–Trumbore.
+ *
+ * Builds on the SECOND hit against the same `MeshData` object at the same
+ * revision: streaming loads, drags, and freshly materialized instanced pieces
+ * (which return a new `MeshData` object per ray) stay on the scalar linear scan
+ * and never pay a throwaway build. Public `Raycaster` instances never attach
+ * this index, so external in-place mesh edits can never see stale geometry.
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
 import { appearanceSourceTriangle } from './appearance-uvs.js';
+import {
+  buildFlatBvhFromAabbs,
+  clearFlatBvh,
+  createFlatBvhState,
+  f32Ceil,
+  f32Floor,
+  queryFlatBvhNearFirst,
+  visitFlatBvhArrays,
+  type FlatBvhState,
+} from './bvh.js';
 import type { CpuGeometryVisitor } from './cpu-geometry-visit.js';
 import { reportableItemId } from './pick-resolve.js';
-import { buildFlatAabbBvh, rayBoxEntryT, type AabbArray, type FlatAabbBvh } from './raycast-bvh-core.js';
-import type { Intersection, Ray, Raycaster, Vec3 } from './raycaster.js';
+import type { Intersection, Ray, Vec3 } from './raycaster.js';
 
 /** Below this triangle count a linear scalar scan beats building a tree. */
 export const TRIANGLE_BVH_THRESHOLD = 1024;
 const MAX_TRIS_PER_LEAF = 12;
-const POS_SAMPLE_COUNT = 16;
-const IDX_SAMPLE_COUNT = 8;
 
-interface TriangleBvhEntry {
-  positions: ArrayLike<number>;
-  indices: ArrayLike<number>;
-  posLen: number;
-  idxLen: number;
-  posSampleIdx: Int32Array;
-  posSampleVal: Float64Array;
-  idxSampleIdx: Int32Array;
-  idxSampleVal: Float64Array;
-  bvh: TriangleBvh;
-}
-
-class TriangleBvh {
-  private readonly tree: FlatAabbBvh<AabbArray>;
-  private stack = new Int32Array(64);
-  private inUse = false;
-
-  constructor(positions: ArrayLike<number>, indices: ArrayLike<number>) {
-    const triCount = (indices.length / 3) | 0;
-    const maxIndex = positions.length / 3 - 1;
-    const useF32 = positions instanceof Float32Array;
-    const aabbs: AabbArray = useF32 ? new Float32Array(triCount * 6) : new Float64Array(triCount * 6);
-    const validTris = new Int32Array(triCount);
-    let validCount = 0;
-    let cMinX = Infinity, cMinY = Infinity, cMinZ = Infinity;
-    let cMaxX = -Infinity, cMaxY = -Infinity, cMaxZ = -Infinity;
-
-    for (let t = 0; t < triCount; t++) {
-      const base = t * 3;
-      const idx0 = indices[base];
-      const idx1 = indices[base + 1];
-      const idx2 = indices[base + 2];
-      if (!(idx0 >= 0 && idx0 <= maxIndex && idx1 >= 0 && idx1 <= maxIndex && idx2 >= 0 && idx2 <= maxIndex)) {
-        continue;
-      }
-      const i0 = idx0 * 3, i1 = idx1 * 3, i2 = idx2 * 3;
-      const x0 = positions[i0], y0 = positions[i0 + 1], z0 = positions[i0 + 2];
-      const x1 = positions[i1], y1 = positions[i1 + 1], z1 = positions[i1 + 2];
-      const x2 = positions[i2], y2 = positions[i2 + 1], z2 = positions[i2 + 2];
-      if (
-        !Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(z0) ||
-        !Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(z1) ||
-        !Number.isFinite(x2) || !Number.isFinite(y2) || !Number.isFinite(z2)
-      ) {
-        continue;
-      }
-      const minX = x0 < x1 ? (x0 < x2 ? x0 : x2) : (x1 < x2 ? x1 : x2);
-      const minY = y0 < y1 ? (y0 < y2 ? y0 : y2) : (y1 < y2 ? y1 : y2);
-      const minZ = z0 < z1 ? (z0 < z2 ? z0 : z2) : (z1 < z2 ? z1 : z2);
-      const maxX = x0 > x1 ? (x0 > x2 ? x0 : x2) : (x1 > x2 ? x1 : x2);
-      const maxY = y0 > y1 ? (y0 > y2 ? y0 : y2) : (y1 > y2 ? y1 : y2);
-      const maxZ = z0 > z1 ? (z0 > z2 ? z0 : z2) : (z1 > z2 ? z1 : z2);
-      const slot = validCount++;
-      validTris[slot] = t;
-      const o = slot * 6;
-      aabbs[o] = minX; aabbs[o + 1] = minY; aabbs[o + 2] = minZ;
-      aabbs[o + 3] = maxX; aabbs[o + 4] = maxY; aabbs[o + 5] = maxZ;
-      const cx = minX + maxX, cy = minY + maxY, cz = minZ + maxZ;
-      if (cx < cMinX) cMinX = cx; if (cx > cMaxX) cMaxX = cx;
-      if (cy < cMinY) cMinY = cy; if (cy > cMaxY) cMaxY = cy;
-      if (cz < cMinZ) cMinZ = cz; if (cz > cMaxZ) cMaxZ = cz;
-    }
-
-    const perm = new Int32Array(validCount);
-    for (let i = 0; i < validCount; i++) perm[i] = i;
-    this.tree = buildFlatAabbBvh(aabbs, perm, MAX_TRIS_PER_LEAF, cMinX, cMinY, cMinZ, cMaxX, cMaxY, cMaxZ);
-    // Remap slot permutation to actual triangle indices and release transient AABBs.
-    for (let i = 0; i < validCount; i++) perm[i] = validTris[perm[i]];
-  }
-
-  visitArrays(visit: (array: ArrayBufferView) => void): void {
-    visit(this.tree.order);
-    visit(this.tree.nodeBounds);
-    visit(this.tree.nodeLinks);
-  }
-
-  query(
-    localRay: Ray,
-    mesh: MeshData,
-    meshIndex: number,
-    epsilon: number,
-    accept?: (intersection: Intersection, mesh: MeshData) => boolean,
-  ): Intersection | null {
-    const { nodeCount, nodeBounds: bounds, nodeLinks: links, order } = this.tree;
-    if (nodeCount === 0) return null;
-    const ox = localRay.origin.x, oy = localRay.origin.y, oz = localRay.origin.z;
-    const dx = localRay.direction.x, dy = localRay.direction.y, dz = localRay.direction.z;
-    const px = dx === 0, py = dy === 0, pz = dz === 0;
-    const ix = px ? 0 : 1 / dx, iy = py ? 0 : 1 / dy, iz = pz ? 0 : 1 / dz;
-    const finX = Number.isFinite(ix), finY = Number.isFinite(iy), finZ = Number.isFinite(iz);
-    const positions = mesh.positions, indices = mesh.indices;
-    const o = mesh.origin;
-    const geometryItemId = reportableItemId(mesh, mesh.expressId);
-
-    const hitBox = (node: number): number => {
-      const b = node * 6;
-      return rayBoxEntryT(
-        ox, oy, oz, dx, dy, dz, px, py, pz, ix, iy, iz, finX, finY, finZ,
-        bounds[b], bounds[b + 1], bounds[b + 2], bounds[b + 3], bounds[b + 4], bounds[b + 5],
-      );
-    };
-    if (Number.isNaN(hitBox(0))) return null;
-
-    let closestIntersection: Intersection | null = null;
-    let closestDistance = Infinity;
-    let closestTri = Infinity;
-    const ownsStack = !this.inUse;
-    if (ownsStack) this.inUse = true;
-    let stack = ownsStack ? this.stack : new Int32Array(64);
-    let top = 0;
-    stack[top++] = 0;
-
-    try {
-      while (top > 0) {
-        const node = stack[--top];
-        const a = links[node * 2], c = links[node * 2 + 1];
-        if (c < 0) {
-          for (let i = a, end = a - c; i < end; i++) {
-            const triIdx = order[i];
-            const base = triIdx * 3;
-            const hit = intersectTriangleScalar(
-              ox, oy, oz, dx, dy, dz,
-              positions, indices[base], indices[base + 1], indices[base + 2],
-              epsilon, closestDistance, triIdx, closestTri,
-            );
-            if (!hit) continue;
-            const exact = buildIntersection(hit, mesh, meshIndex, triIdx, o, geometryItemId);
-            if (!accept || accept(exact, mesh)) {
-              closestDistance = exact.distance;
-              closestTri = triIdx;
-              closestIntersection = exact;
-            }
-          }
-          continue;
-        }
-
-        const dLeft = hitBox(a);
-        const dRight = hitBox(c);
-        const limit = closestDistance < Infinity ? closestDistance + 1e-12 * (1 + closestDistance) : Infinity;
-        const keepLeft = dLeft <= limit;
-        const keepRight = dRight <= limit;
-        if (keepLeft && keepRight) {
-          if (top + 2 > stack.length) {
-            const grown = new Int32Array(stack.length * 2);
-            grown.set(stack);
-            stack = grown;
-            if (ownsStack) this.stack = grown;
-          }
-          if (dLeft <= dRight) {
-            stack[top++] = c;
-            stack[top++] = a;
-          } else {
-            stack[top++] = a;
-            stack[top++] = c;
-          }
-        } else if (keepLeft) {
-          stack[top++] = a;
-        } else if (keepRight) {
-          stack[top++] = c;
-        }
-      }
-    } finally {
-      if (ownsStack) this.inUse = false;
-    }
-
-    return closestIntersection;
-  }
-}
-
-interface RawTriHit {
+export interface RawTriHit {
   t: number; u: number; v: number;
   px: number; py: number; pz: number;
   nx: number; ny: number; nz: number;
@@ -276,98 +118,152 @@ export function buildIntersection(
   };
 }
 
-function captureSamples(data: ArrayLike<number>, count: number): { idx: Int32Array; val: Float64Array } {
-  const len = data.length;
-  const n = Math.min(len, count);
-  const idx = new Int32Array(n);
-  const val = new Float64Array(n);
-  if (n === 0) return { idx, val };
-  if (n === 1) { idx[0] = 0; val[0] = data[0]; return { idx, val }; }
-  for (let i = 0; i < n; i++) {
-    const pos = i < 3 && i < len ? i : i >= n - 3 ? len - (n - i) : Math.floor((i * (len - 1)) / (n - 1));
-    idx[i] = pos;
-    val[i] = data[pos];
-  }
-  return { idx, val };
+interface TriangleEntry {
+  positions: ArrayLike<number>;
+  indices: ArrayLike<number>;
+  tree: FlatBvhState;
 }
 
-function samplesMatch(data: ArrayLike<number>, idx: Int32Array, val: Float64Array): boolean {
-  for (let i = 0; i < idx.length; i++) {
-    if (!Object.is(data[idx[i]], val[i])) return false;
-  }
-  return true;
-}
+function buildTriangleTree(positions: ArrayLike<number>, indices: ArrayLike<number>): FlatBvhState {
+  const triCount = (indices.length / 3) | 0;
+  const maxIndex = positions.length / 3 - 1;
+  const exactF32 = positions instanceof Float32Array;
+  const aabbs = new Float32Array(triCount * 6);
+  const validTris = new Int32Array(triCount);
+  let validCount = 0;
 
-class TriangleBvhCache {
-  private byMesh = new WeakMap<MeshData, TriangleBvhEntry>();
-  private liveRefs: WeakRef<TriangleBvh>[] = [];
-
-  getOrBuild(mesh: MeshData): TriangleBvh {
-    const positions = mesh.positions;
-    const indices = mesh.indices;
-    const cached = this.byMesh.get(mesh);
+  for (let t = 0; t < triCount; t++) {
+    const base = t * 3;
+    const idx0 = indices[base], idx1 = indices[base + 1], idx2 = indices[base + 2];
+    if (!(idx0 >= 0 && idx0 <= maxIndex && idx1 >= 0 && idx1 <= maxIndex && idx2 >= 0 && idx2 <= maxIndex)) continue;
+    const i0 = idx0 * 3, i1 = idx1 * 3, i2 = idx2 * 3;
+    const x0 = positions[i0], y0 = positions[i0 + 1], z0 = positions[i0 + 2];
+    const x1 = positions[i1], y1 = positions[i1 + 1], z1 = positions[i1 + 2];
+    const x2 = positions[i2], y2 = positions[i2 + 1], z2 = positions[i2 + 2];
     if (
-      cached &&
-      cached.positions === positions &&
-      cached.indices === indices &&
-      cached.posLen === positions.length &&
-      cached.idxLen === indices.length &&
-      samplesMatch(positions, cached.posSampleIdx, cached.posSampleVal) &&
-      samplesMatch(indices, cached.idxSampleIdx, cached.idxSampleVal)
-    ) {
-      return cached.bvh;
+      !Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(z0) ||
+      !Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(z1) ||
+      !Number.isFinite(x2) || !Number.isFinite(y2) || !Number.isFinite(z2)
+    ) continue;
+    const minX = x0 < x1 ? (x0 < x2 ? x0 : x2) : (x1 < x2 ? x1 : x2);
+    const minY = y0 < y1 ? (y0 < y2 ? y0 : y2) : (y1 < y2 ? y1 : y2);
+    const minZ = z0 < z1 ? (z0 < z2 ? z0 : z2) : (z1 < z2 ? z1 : z2);
+    const maxX = x0 > x1 ? (x0 > x2 ? x0 : x2) : (x1 > x2 ? x1 : x2);
+    const maxY = y0 > y1 ? (y0 > y2 ? y0 : y2) : (y1 > y2 ? y1 : y2);
+    const maxZ = z0 > z1 ? (z0 > z2 ? z0 : z2) : (z1 > z2 ? z1 : z2);
+    const slot = validCount++;
+    validTris[slot] = t;
+    const o = slot * 6;
+    if (exactF32) {
+      aabbs[o] = minX; aabbs[o + 1] = minY; aabbs[o + 2] = minZ;
+      aabbs[o + 3] = maxX; aabbs[o + 4] = maxY; aabbs[o + 5] = maxZ;
+    } else {
+      aabbs[o] = f32Floor(minX); aabbs[o + 1] = f32Floor(minY); aabbs[o + 2] = f32Floor(minZ);
+      aabbs[o + 3] = f32Ceil(maxX); aabbs[o + 4] = f32Ceil(maxY); aabbs[o + 5] = f32Ceil(maxZ);
     }
-    const bvh = new TriangleBvh(positions, indices);
-    const posS = captureSamples(positions, POS_SAMPLE_COUNT);
-    const idxS = captureSamples(indices, IDX_SAMPLE_COUNT);
-    this.byMesh.set(mesh, {
-      positions, indices,
-      posLen: positions.length, idxLen: indices.length,
-      posSampleIdx: posS.idx, posSampleVal: posS.val,
-      idxSampleIdx: idxS.idx, idxSampleVal: idxS.val,
-      bvh,
+  }
+
+  const tree = createFlatBvhState();
+  if (validCount === 0) return tree;
+  const perm = new Int32Array(validCount);
+  for (let i = 0; i < validCount; i++) perm[i] = i;
+  buildFlatBvhFromAabbs(tree, aabbs, validCount, perm, MAX_TRIS_PER_LEAF, false);
+  // Remap slot permutation to actual triangle indices; transient `aabbs` is released.
+  for (let i = 0; i < validCount; i++) perm[i] = validTris[perm[i]];
+  return tree;
+}
+
+/** Revision-scoped triangle BVH cache owned by `RaycastEngine`. */
+export class RaycastTriangleIndex {
+  private revision: number | undefined;
+  private seen = new WeakSet<MeshData>();
+  private built = new WeakMap<MeshData, TriangleEntry>();
+  private liveRefs: WeakRef<FlatBvhState>[] = [];
+
+  syncRevision(pickRevision: number | undefined): void {
+    if (pickRevision === undefined || pickRevision !== this.revision) {
+      this.clear();
+      this.revision = pickRevision;
+    }
+  }
+
+  /**
+   * Returns `Intersection | null` when handled by the triangle BVH, or
+   * `undefined` when the caller should run the plain linear scan (unknown
+   * revision or first ray on this `MeshData` object).
+   */
+  raycastMesh(
+    localRay: Ray,
+    mesh: MeshData,
+    meshIndex: number,
+    epsilon: number,
+    accept?: (intersection: Intersection, mesh: MeshData) => boolean,
+  ): Intersection | null | undefined {
+    if (this.revision === undefined) return undefined;
+    const positions = mesh.positions, indices = mesh.indices;
+    let entry = this.built.get(mesh);
+    if (!entry || entry.positions !== positions || entry.indices !== indices) {
+      if (!this.seen.has(mesh)) {
+        this.seen.add(mesh);
+        return undefined;
+      }
+      const tree = buildTriangleTree(positions, indices);
+      entry = { positions, indices, tree };
+      this.built.set(mesh, entry);
+      if (this.liveRefs.length > 64) {
+        this.liveRefs = this.liveRefs.filter((ref) => ref.deref() !== undefined);
+      }
+      this.liveRefs.push(new WeakRef(tree));
+    }
+
+    const ox = localRay.origin.x, oy = localRay.origin.y, oz = localRay.origin.z;
+    const dx = localRay.direction.x, dy = localRay.direction.y, dz = localRay.direction.z;
+    const o = mesh.origin;
+    const geometryItemId = reportableItemId(mesh, mesh.expressId);
+    let closestIntersection: Intersection | null = null;
+    let closestDistance = Infinity;
+    let closestTri = Infinity;
+
+    queryFlatBvhNearFirst(entry.tree, localRay, () => closestDistance, (order, start, end) => {
+      for (let i = start; i < end; i++) {
+        const triIdx = order[i];
+        const base = triIdx * 3;
+        const hit = intersectTriangleScalar(
+          ox, oy, oz, dx, dy, dz,
+          positions, indices[base], indices[base + 1], indices[base + 2],
+          epsilon, closestDistance, triIdx, closestTri,
+        );
+        if (!hit) continue;
+        const exact = buildIntersection(hit, mesh, meshIndex, triIdx, o, geometryItemId);
+        if (!accept || accept(exact, mesh)) {
+          closestDistance = exact.distance;
+          closestTri = triIdx;
+          closestIntersection = exact;
+        }
+      }
     });
-    if (this.liveRefs.length > 64) {
-      this.liveRefs = this.liveRefs.filter((ref) => ref.deref() !== undefined);
+    return closestIntersection;
+  }
+
+  clear(): void {
+    for (const ref of this.liveRefs) {
+      const tree = ref.deref();
+      if (tree) clearFlatBvh(tree);
     }
-    this.liveRefs.push(new WeakRef(bvh));
-    return bvh;
+    this.liveRefs = [];
+    this.seen = new WeakSet<MeshData>();
+    this.built = new WeakMap<MeshData, TriangleEntry>();
+    this.revision = undefined;
   }
 
   visitCpuGeometry(visit: CpuGeometryVisitor): void {
-    const alive: WeakRef<TriangleBvh>[] = [];
+    const alive: WeakRef<FlatBvhState>[] = [];
     for (const ref of this.liveRefs) {
-      const bvh = ref.deref();
-      if (!bvh) continue;
+      const tree = ref.deref();
+      if (!tree) continue;
       alive.push(ref);
-      bvh.visitArrays((array) => visit('pick.bvh', array, 'other'));
+      visitFlatBvhArrays(tree, (array) => visit('pick.bvh', array, 'other'));
     }
     this.liveRefs = alive;
   }
-}
-
-const raycasterCaches = new WeakMap<Raycaster, TriangleBvhCache>();
-
-export function raycastLargeMesh(
-  raycaster: Raycaster,
-  localRay: Ray,
-  mesh: MeshData,
-  meshIndex: number,
-  epsilon: number,
-  accept?: (intersection: Intersection, mesh: MeshData) => boolean,
-): Intersection | null {
-  let cache = raycasterCaches.get(raycaster);
-  if (!cache) {
-    cache = new TriangleBvhCache();
-    raycasterCaches.set(raycaster, cache);
-  }
-  return cache.getOrBuild(mesh).query(localRay, mesh, meshIndex, epsilon, accept);
-}
-
-export function clearRaycasterTriangleCache(raycaster: Raycaster): void {
-  raycasterCaches.delete(raycaster);
-}
-
-export function visitRaycasterTriangleCache(raycaster: Raycaster, visit: CpuGeometryVisitor): void {
-  raycasterCaches.get(raycaster)?.visitCpuGeometry(visit);
 }

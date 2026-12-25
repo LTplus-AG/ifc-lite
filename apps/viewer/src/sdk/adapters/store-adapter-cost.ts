@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import type { MutablePropertyView, NewEntity, StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { createCostStoreBackend, EntityRef } from '@ifc-lite/sdk';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
@@ -10,6 +10,8 @@ import { encodeRoomAttributeValue, normalizeStepRealAttribute, referencedExpress
 import { pathForEntity } from '@/lib/collab/entity-paths.js';
 import { rememberRoomAttributes } from '@/lib/collab/room-attribute-restore.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
+import { mirrorTreeMoves } from '@/lib/collab/room-tree-moves.js';
+import { isTreeRelation, treeBefore } from '@/lib/collab/tree-relations.js';
 import { getMutationViewForModel, normalizeMutationModelId } from './mutation-view.js';
 import { ensureSourceRoomEntities } from './store-adapter-collab.js';
 import type { StoreApi } from './types.js';
@@ -21,13 +23,15 @@ export interface OverlaySnapshot {
   created: ReadonlySet<number>;
   deleted: ReadonlySet<number>;
   positional: ReadonlyMap<number, string>;
+  /** The added records that place elements in the tree: an edit can leave nothing of one. */
+  relations: ReadonlyMap<number, NewEntity>;
 }
 
 export function snapshotOverlay(view: MutablePropertyView | null): OverlaySnapshot {
-  if (!view) return { created: new Set(), deleted: new Set(), positional: new Map() };
-  const positional = new Map<number, string>();
+  if (!view) return { created: new Set(), deleted: new Set(), positional: new Map(), relations: new Map() };
+  const positional = new Map<number, string>(), added = view.getNewEntities();
   const ids = new Set([
-    ...view.getNewEntities().map(entity => entity.expressId),
+    ...added.map(entity => entity.expressId),
     ...view.getMutations().map(mutation => mutation.entityId),
   ]);
   for (const id of ids) {
@@ -35,9 +39,10 @@ export function snapshotOverlay(view: MutablePropertyView | null): OverlaySnapsh
     if (entries.length > 0) positional.set(id, JSON.stringify(entries));
   }
   return {
-    created: new Set(view.getNewEntities().map(entity => entity.expressId)),
+    created: new Set(added.map(entity => entity.expressId)),
     deleted: new Set(view.getTombstones()),
     positional,
+    relations: new Map(added.filter(({ type }) => isTreeRelation(type)).map(entity => [entity.expressId, entity])),
   };
 }
 
@@ -92,12 +97,17 @@ export function mirrorStoreOverlayDelta(
   if (created.length + removed.length + edits.length === 0) return;
   const editedIds = [...new Set(edits.map(edit => edit.id))];
   const alreadyMaterialized = new Set(editedIds.filter(id => pathForEntity(dataStore, id) !== null));
-  // One room transaction: what was sent before a refusal is taken back before anyone sees it (#14700). A removal
-  // cannot be, so those go last.
+  const tree = treeBefore(dataStore, {
+    isDeleted: id => before.deleted.has(id),
+    getNewEntity: id => before.relations.get(id),
+    getPositionalMutationsForEntity: id => new Map<number, unknown>(JSON.parse(before.positional.get(id) ?? '[]')),
+  }, [...created, ...editedIds, ...removed]);
+  // One room transaction: what was sent before a refusal is taken back before anyone sees it (#14700).
   let failure: unknown;
   const published = ensureSourceRoomEntities(store, modelId, editor, roots, dataStore, undefined, () => {
     // What the room held, not what the file says: that can name records the room never got.
     const restore = [...alreadyMaterialized].map(id => rememberRoomAttributes(state.collabSession, dataStore, id));
+    let takeBackMoves = () => {}, gone = 0;
     try {
       if (created.length > 0) afterCreate?.();
       for (const id of editedIds) {
@@ -111,9 +121,18 @@ export function mirrorStoreOverlayDelta(
           throw new Error(`bim.store: the ${label} edit on #${id}.${name} could not be published to the room`);
         }
       }
-      for (const id of removed) state.mirrorEntityRemove(modelId, id);
+      // Before the removals: a storey takes the places of all it still holds with it.
+      takeBackMoves = mirrorTreeMoves(state, modelId, dataStore, view, tree);
+      for (; gone < removed.length; gone++) state.mirrorEntityRemove(modelId, removed[gone]);
     } catch (error) {
       failure = error;
+      // First what is gone, for the rest to go back to. The one that failed too: it can have left the room before it did.
+      for (const id of removed.slice(0, gone + 1).reverse()) {
+        try { state.mirrorEntityRestore(modelId, id); }
+        catch (restoreError) { console.error(`could not bring back #${id}`, restoreError); }
+      }
+      try { takeBackMoves(); }
+      catch (restoreError) { console.error('could not take back where the moved elements belong', restoreError); }
       for (const putBack of restore) putBack();
       throw error;
     }

@@ -37,15 +37,15 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;`;
 
-async function open(lookup: 'sets' | 'names' = 'sets') {
-  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(file).buffer);
+async function open(lookup: 'sets' | 'names' = 'sets', text = file) {
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer);
   const view = new MutablePropertyView(null, 'm');
   view.setOnDemandExtractor((id, current = view, occurrence = id) => extractPropertiesOnDemand(store, id, current, occurrence));
   view.setPredefinedSetNames((id, occurrence, current = view) => lookup === 'names'
     ? extractPredefinedPropertySetNames(store, id, current, occurrence) : extractPredefinedPropertySetRefs(store, id, current, occurrence));
   const refs = (id: number) => extractPredefinedPropertySetRefs(store, id, view);
   const save = () => new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true, timeStamp: '2026-12-23T08:00:00' }).content);
-  return { view, refs, save };
+  return { store, view, refs, save };
 }
 /** A detach recorded without a reader, as an older change file has it. */
 function detached(id: number, globalId: string, setName = NAME): string {
@@ -100,6 +100,38 @@ describe.each([['an ordinary element', DOOR], ['a type', TYPE]])('a replayed det
       expect(view.hasChanges(id)).toBe(true);
       expect(refs(id).map(set => set.globalId)).toEqual([ORDINARY, BLANK]);
     });
+
+  /** The sets that the element has in a file, by GlobalId. */
+  const inFile = async (text: string) => {
+    const { store } = await open('sets', text), reader = new MutablePropertyView(null, 'm');
+    return [...extractPropertiesOnDemand(store, id, reader, id), ...extractPredefinedPropertySetRefs(store, id, reader)].map(set => set.globalId);
+  };
+
+  it.each([['with the record number', true], ['without a record number', false]])(
+    'counts %s, and is saved, when the session made the predefined set an ordinary one', async (_which, inSession) => {
+      const { view, save } = await open();
+      view.setEntityType(21, 'IfcPropertySet');
+      view.setPositionalAttribute(21, 4, ['#24']);
+      expect(await inFile(save())).toContain(LINING);
+      if (inSession) expect(view.deletePropertySet(id, NAME, { globalId: LINING }).setExpressId).toBe(21);
+      else view.importMutations(detached(id, LINING));
+      expect(listed(view, id)).toEqual([LINING]);
+      expect(view.getForEntity(id).map(set => set.globalId)).not.toContain(LINING);
+      const saved = await inFile(save());
+      expect(saved).not.toContain(LINING);
+      expect(saved).toContain(ORDINARY);
+    });
+
+  it('counts nothing once the session made the ordinary set a predefined one, which stays', async () => {
+    const { view, refs, save } = await open();
+    view.importMutations(detached(id, ORDINARY));
+    expect(await inFile(save())).not.toContain(ORDINARY);
+    view.setEntityType(25, 'IfcDoorLiningProperties');
+    view.setPositionalAttribute(25, 4, 0.2);
+    expect(listed(view, id)).toEqual([]);
+    expect(refs(id).map(set => set.globalId)).toContain(ORDINARY);
+    expect(await inFile(save())).toContain(ORDINARY);
+  });
 
   it('compares a predefined set by what it was called in the file', async () => {
     const { view } = await open();

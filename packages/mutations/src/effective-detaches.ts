@@ -50,12 +50,19 @@ export class EffectiveDetaches {
   }
 }
 
-/** The file decides: a predefined set may have taken over the GlobalId of a detached ordinary
- * one since. Only a set that the file does not have is compared as the session made it. */
+/** The file says which record a detach names: a predefined set may have taken over the GlobalId of a
+ * detached ordinary one since. What that record is now says whether it can be hidden: a session can turn
+ * a predefined set into an ordinary one, or the reverse. Only a set that the file does not have is
+ * compared as the session made it. */
 function namesReadOnly(row: DetachedSet, read: (inFile: boolean) => ListedSets): boolean {
   if (row.kind !== 'property') return false;
-  const inFile = read(true), records = new Set(inFile.map(recordId));
-  return selectsReadOnly(row, inFile)
-    ?? selectsReadOnly(row, read(false).filter(set => recordId(set) === undefined || !records.has(recordId(set))))
+  const inFile = read(true), now = read(false), records = new Set(inFile.map(recordId));
+  const predefinedNow = new Set(now.filter(set => set.predefined).map(recordId));
+  const asNow = inFile.map(set => {
+    const expressId = recordId(set);
+    return expressId === undefined ? set : { name: set.name, globalId: set.globalId, expressId, predefined: predefinedNow.has(expressId) };
+  });
+  return selectsReadOnly(row, asNow)
+    ?? selectsReadOnly(row, now.filter(set => recordId(set) === undefined || !records.has(recordId(set))))
     ?? false;
 }

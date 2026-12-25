@@ -34,6 +34,7 @@ import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
 import { isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
 import { effectiveContextType } from './EntityContextMenu.effective-selection';
 import { storeyContents } from '@/store/basketVisibleSet.refs';
+import { shownPhase } from '@/lib/file-opening-text';
 
 /** One loaded model's store paired with the geometry produced from it. */
 interface CountedModel {
@@ -231,7 +232,7 @@ export function StatusBar() {
         {/* A load error shows once, in the viewport's load-error card
             (#5851) — not here too. */}
         {loading ? (
-          <span className="text-primary">{progress?.phase || t('shellChrome.statusBar.loadingFallback')}</span>
+          <span className="text-primary">{(progress && shownPhase(progress, t)) || t('shellChrome.statusBar.loadingFallback')}</span>
         ) : (
           <span>{t('shellChrome.statusBar.ready')}</span>
         )}

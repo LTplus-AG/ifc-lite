@@ -106,11 +106,12 @@ test('both arms of a conditional label are counted, in JSX text and in a policed
   assert.equal(countLiterals(`<div className={on ? 'a' : 'b'} />`), 0);
 });
 
+/** Fixtures are assembled so the test source itself carries no `${` in a plain string (oxlint no-template-curly-in-string). */
+const hole = (name) => '$' + '{' + name + '}';
+
 test('static concatenation and template-literal text are counted as copy (#4973 review)', () => {
   assert.deepEqual(findLiterals(`<b>{'Save ' + 'changes'}</b>`).map((l) => l.text), ['Save', 'changes']);
   assert.equal(countLiterals(`<b>{'Count: ' + n}</b>`), 1);
-  // Fixtures are assembled so the test source itself carries no `${` in a plain string (oxlint no-template-curly-in-string).
-  const hole = (name) => '$' + '{' + name + '}';
   assert.equal(countLiterals('<a aria-label={`View ' + hole('path') + '`} />'), 1);
   assert.equal(countLiterals('<a title={`' + hole('a') + hole('b') + '`} />'), 0);
 });
@@ -241,6 +242,11 @@ test('a helper that passes its message on to a toast counts', () => {
   assert.deepEqual(notices(`notifyCommandRefusal('Cannot split this wall')`), ['Cannot split this wall']);
   assert.deepEqual(notices(`notifyDeviceHealth('error', 'The device was lost.')`), ['The device was lost.']);
   assert.deepEqual(notices(`notifyDeviceHealth('error', translate('notices.gpu.lost'))`), []);
+  assert.deepEqual(notices('showLoadError(`GLB parsing failed: ' + hole('message') + '`, "glb_parse_failed")').length, 1); // #14777
+  assert.deepEqual(notices("showLoadError(state.setError, state.setLastLoadRetry, 'No model in this link', 'no_model', null)"), ['No model in this link'], 'the one of lib/analytics');
+  assert.deepEqual(notices("showLoadError(setError, setLastLoadRetry, t('a'), 'no_model', retry); showLoadError(t('a'), 'no_model', () => load('again now'))"), []);
+  assert.deepEqual(notices("reportFederationError('No files provided', 'no_files', null)"), ['No files provided']);
+  assert.deepEqual(notices("showLoadError(fileOpeningText('error.parsing', { format: 'GLB', reason }), 'glb_parse_failed')"), []);
 });
 
 test('shorthand properties and an action in a variable are found', () => {

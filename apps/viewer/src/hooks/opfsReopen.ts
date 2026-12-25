@@ -56,6 +56,7 @@ import { decodeOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js'
 import { backOpfsAnalysis, decodeOpfsSections, needsWorldView, opfsGeometryResult, seedOpfsSymbolicFlat, type OpfsSections } from './opfsReopenSections.js';
 import { endUnusedOpfsRead, exceedsBufferLimit, policyNeedsQuantized, policyOfKey, readStoredCopy } from './opfsReopenRead.js';
 import { registerOpfsFastReopen, type OpfsFastReopenHookParams } from './opfsReopenBridge.js';
+import { loadPhase } from '@/lib/file-opening-text';
 
 const OPFS_MIN_BYTES = 4096;
 const OPFS_MAX_BYTES = 400 * 1024 * 1024;
@@ -264,7 +265,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       return modelGone() ? 'stale' : 'miss';
     }
 
-    setProgress({ phase: 'Loading from cache', percent: 15 });
+    setProgress({ ...loadPhase('fromCache'), percent: 15 });
     setGeometryResult(null);
     committedAdoption = commitOpfsSceneSnapshot(renderer, device, pipeline, decodedGpu, modelId, trace);
     committedShards = instancedShardRevision(modelId); committedFor = owned;
@@ -328,7 +329,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
           publish();
           trace.milestone('cache.storeReady');
           totalMs = trace.finish({ journey: 'J2', loadPath: 'cache', cacheTier: 'opfs' });
-          trace.span('load.settleUi', () => settleLoadUi({ phase: 'Complete', percent: 100 }));
+          trace.span('load.settleUi', () => settleLoadUi({ ...loadPhase('complete'), percent: 100 }));
         },
       },
       decodedGpu.instancedShards,

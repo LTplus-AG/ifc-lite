@@ -22,6 +22,7 @@ export type {
   ExportStepOptions,
   ExportHbjsonOptions,
   ExportDfjsonOptions,
+  ExportUsdzOptions,
 } from '../namespaces/export.js';
 
 // Georeferencing

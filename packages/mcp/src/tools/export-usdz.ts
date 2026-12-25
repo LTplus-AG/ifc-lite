@@ -1,0 +1,125 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * MCP `export_usdz` tool.
+ */
+
+import { readFile } from 'node:fs/promises';
+import { basename } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import {
+  UsdzExportError,
+  exportUsdzFromIfc,
+  type UsdzUnits,
+  type UsdzUpAxis,
+} from '@ifc-lite/export';
+import { unwrapIfcZipWithResources } from '@ifc-lite/parser';
+import { ToolErrorCode, ToolExecutionError } from '../errors.js';
+import { resolveSafePath } from '../safe-path.js';
+import { withIfcBytes } from './export-source.js';
+import { writeTransformOutput } from './transform-schema.js';
+import type { Tool } from './types.js';
+import { fmtInt, resolveModel } from './util.js';
+
+const FILE_WRITE = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: false,
+};
+
+export const exportUsdzTool: Tool = {
+  name: 'export_usdz',
+  title: 'Export USDZ',
+  annotations: FILE_WRITE,
+  scope: 'export',
+  description:
+    'Save to .usdz (uncompressed, 64-byte-aligned OpenUSD package) with Y-up orientation, phone AR units (centimetres or metres), and embedded textures.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      model_id: { type: 'string' },
+      file_path: { type: 'string', description: 'Output .usdz file path.' },
+      units: { type: 'string', enum: ['centimeters', 'meters'], default: 'centimeters' },
+      up_axis: { type: 'string', enum: ['Y', 'Z'], default: 'Y' },
+      center_at_origin: { type: 'boolean', default: true },
+      include_textures: { type: 'boolean', default: true },
+    },
+    required: ['file_path'],
+    additionalProperties: false,
+  },
+  outputSchema: {
+    type: 'object',
+    properties: {
+      filePath: { type: 'string' },
+      bytes: { type: 'integer' },
+      units: { type: 'string' },
+      metersPerUnit: { type: 'number' },
+      upAxis: { type: 'string' },
+      meshCount: { type: 'integer' },
+      textureCount: { type: 'integer' },
+      warnings: { type: 'array', items: { type: 'string' } },
+    },
+    required: ['filePath', 'bytes', 'units', 'metersPerUnit', 'upAxis', 'meshCount', 'textureCount', 'warnings'],
+    additionalProperties: false,
+  },
+  async handler(input, ctx) {
+    const model = resolveModel(ctx, input.model_id as string | undefined);
+    const filePath = await resolveSafePath(input.file_path, ctx, 'write');
+    let resources: ReadonlyMap<string, Uint8Array> | undefined;
+    if (model.filePath && /\.ifczip$/i.test(model.filePath)) {
+      const raw = await readFile(model.filePath);
+      const unwrapped = await unwrapIfcZipWithResources(raw.slice().buffer);
+      if (unwrapped.resources.size > 0) resources = unwrapped.resources;
+    }
+    const exported = await withIfcBytes(model, async (bytes, sourceWarnings) => {
+      try {
+        const result = await exportUsdzFromIfc(bytes, {
+          units: typeof input.units === 'string' ? (input.units as UsdzUnits) : undefined,
+          upAxis: typeof input.up_axis === 'string' ? (input.up_axis as UsdzUpAxis) : undefined,
+          centerAtOrigin: typeof input.center_at_origin === 'boolean' ? input.center_at_origin : undefined,
+          includeTextures: typeof input.include_textures === 'boolean' ? input.include_textures : undefined,
+          ...(resources ? { resources } : {}),
+        });
+        return { ...result, warnings: [...sourceWarnings, ...result.warnings] };
+      } catch (err) {
+        if (err instanceof UsdzExportError) {
+          throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: err.message });
+        }
+        throw err;
+      }
+    });
+
+    await writeTransformOutput(ctx, [model], await resolveSafePath(filePath, ctx, 'write'), exported.bytes);
+    return {
+      content: [
+        {
+          type: 'text' as const,
+          text: [
+            `Wrote ${fmtInt(exported.bytes.byteLength)} bytes to ${filePath} (upAxis=${exported.upAxis}, metersPerUnit=${exported.metersPerUnit}, ${exported.textureCount} textures).`,
+            ...exported.warnings,
+          ].join('\n'),
+        },
+        {
+          type: 'resource_link' as const,
+          uri: pathToFileURL(filePath).href,
+          name: basename(filePath),
+          mimeType: 'model/vnd.usdz+zip',
+          size: exported.bytes.byteLength,
+        },
+      ],
+      structuredContent: {
+        filePath,
+        bytes: exported.bytes.byteLength,
+        units: exported.units,
+        metersPerUnit: exported.metersPerUnit,
+        upAxis: exported.upAxis,
+        meshCount: exported.meshCount,
+        textureCount: exported.textureCount,
+        warnings: exported.warnings,
+      },
+    };
+  },
+};

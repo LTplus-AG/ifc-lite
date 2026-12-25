@@ -15,7 +15,7 @@ import { provideCliAlignGeometry } from './headless-align-geometry.js';
 import { createStoreAuthoring } from './headless-backend-store-authoring.js';
 import { createStructuralAdapter } from './headless-backend-structural.js';
 import { createScheduleAdapter } from './headless-backend-schedule.js';
-import { exportHbjson, exportDfjson } from './energy-export.js';
+import { exportHbjson, exportDfjson, exportUsdz } from './energy-export.js';
 
 const MODEL_ID = 'default';
 
@@ -81,6 +81,7 @@ export class HeadlessBackend implements BimBackend {
       ...this.shared.export,
       hbjson: name => exportHbjson(dataStore, this.mutationView, name ?? fallbackName),
       dfjson: name => exportDfjson(dataStore, this.mutationView, name ?? fallbackName),
+      usdz: options => exportUsdz(dataStore, this.mutationView, options ?? {}),
     };
   }
 

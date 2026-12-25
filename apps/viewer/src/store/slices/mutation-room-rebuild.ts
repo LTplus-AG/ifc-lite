@@ -17,7 +17,8 @@ import type { StoreApi } from 'zustand';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths.js';
 import { decodeRoomAttributeValue, encodeRoomAttributeValue, referencedExpressIds } from '@/lib/collab/entity-reference-wire.js';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
-import { editedAttribute, editsToCarry, noteOrigin, wasSent, type CarriedEdit } from '@/lib/collab/sent-edits.js';
+import { describeEdit } from '@/lib/collab/dropped-edits-notice.js';
+import { droppedByRemoteSetDelete, editedAttribute, editsToCarry, noteOrigin, wasSent, type CarriedEdit } from '@/lib/collab/sent-edits.js';
 import type { ViewerState } from '../index.js';
 import { applyUndoToView, syncTypeOverride } from './mutation-history-apply.js';
 import { fileLike } from './mutation-history-record.js';
@@ -201,14 +202,6 @@ function restoreHistory(before: History, now: ViewerState, modelId: string, reco
   };
 }
 
-/** An edit as its author knows it: the element's name, and what was changed on it. */
-function describeEdit(mutation: Mutation, view: MutablePropertyView, store: IfcDataStore): string {
-  const { entityId, psetName, propName, entityType } = mutation, type = view.getNewEntityType(entityId) ?? store.entities.getTypeName(entityId);
-  const what = psetName ? [psetName, propName].filter(Boolean).join('.') : editedAttribute(mutation, view, store) ?? entityType;
-  const name = store.entities.getName(entityId) || type;
-  return what ? `${name} (${what})` : name;
-}
-
 /**
  * Exchange the data of a room's model for its rebuilt data, which `install` puts in place, and keep the edits the
  * document does not hold. Names those that had to go, because their element or something they refer to is gone.
@@ -216,6 +209,7 @@ function describeEdit(mutation: Mutation, view: MutablePropertyView, store: IfcD
 export function rebuildKeepingEdits(api: StoreApi<ViewerState>, modelId: string, install: () => void): string[] {
   const get = api.getState, before = get(), old = before.getMutationView(modelId), from = before.models.get(modelId)?.ifcDataStore;
   const reverted = revertedMutationIds(api, modelId);
+  const droppedBySet = old ? droppedByRemoteSetDelete(old, reverted) : [];
   const edits = old && from ? editsToCarry(old, from, reverted) : [];
   const unsentIds = new Set(edits.filter(({ origin }) => origin === undefined).map(({ mutation }) => mutation.id));
   const undone = (before.redoStacks.get(modelId) ?? []).filter(({ id }) => reverted.has(id));
@@ -223,9 +217,10 @@ export function rebuildKeepingEdits(api: StoreApi<ViewerState>, modelId: string,
   before.clearMutationView(modelId, { keepGeoref: true });
   install();
   const target = edits.length > 0 || undone.length > 0 ? modelEditTarget(get(), modelId) : null;
-  const lost = (kept: ReadonlyMap<string, Mutation>): string[] => old && from ? [...new Set(edits
-    .filter(({ mutation }) => unsentIds.has(mutation.id) && !kept.has(mutation.id))
-    .map(({ mutation }) => describeEdit(mutation, old, from)))] : [];
+  const lost = (kept: ReadonlyMap<string, Mutation>): string[] => old && from ? [...new Set([
+    ...droppedBySet,
+    ...edits.filter(({ mutation }) => unsentIds.has(mutation.id) && !kept.has(mutation.id)).map(({ mutation }) => mutation),
+  ].map((mutation) => describeEdit(mutation, old, from)))] : [];
   if (!target || !old || !from) return lost(new Map());
   const ids = new Renumbering(from, target.dataStore, old);
   const records = createRecords(target, edits, old, ids);

@@ -24,7 +24,8 @@ export type SentPart =
   | { kind: 'record' };
 
 interface SentNote { view: () => MutablePropertyView | null; store: IfcDataStore; entityId: number; part: SentPart }
-export type EditOrigin = 'sent' | 'theirs';
+export type EditOrigin = 'sent' | 'theirs' | 'dropped';
+export type SetGroup = 'property' | 'quantity';
 
 const origins = new WeakMap<MutablePropertyView, Map<string, EditOrigin>>();
 let collecting: SentNote[] | null = null;
@@ -124,13 +125,14 @@ export function noteTheirs(viewOf: (modelId: string) => MutablePropertyView | nu
     try { return run(); }
     finally { if (view) noteOrigin(view, view.getMutations(from).map(({ id }) => id), 'theirs'); }
   };
-  const { onPsetDelete, onEntityDelete, onEntityCreate } = handlers;
+  const { onPsetDelete, onQsetDelete, onEntityDelete, onEntityCreate } = handlers;
   return {
     ...handlers,
     onProperty: (modelId, ...rest) => follow(modelId, () => handlers.onProperty(modelId, ...rest)),
     onPropertyDelete: (modelId, ...rest) => follow(modelId, () => handlers.onPropertyDelete(modelId, ...rest)),
     onAttribute: (modelId, ...rest) => follow(modelId, () => handlers.onAttribute(modelId, ...rest)),
     onPsetDelete: onPsetDelete && ((modelId, ...rest) => follow(modelId, () => onPsetDelete(modelId, ...rest))),
+    onQsetDelete: onQsetDelete && ((modelId, ...rest) => follow(modelId, () => onQsetDelete(modelId, ...rest))),
     onEntityDelete: onEntityDelete && ((modelId, ...rest) => follow(modelId, () => onEntityDelete(modelId, ...rest))),
     onEntityCreate: onEntityCreate && ((target, ...rest) => {
       const write = follow(target.modelId, () => onEntityCreate(target, ...rest));
@@ -161,22 +163,108 @@ function placeOf(mutation: Mutation, view: MutablePropertyView, store: IfcDataSt
 const overlap = (a: EditPlace, b: EditPlace): boolean => a.group === b.group && a.set === b.set
   && (a.name === undefined || b.name === undefined || a.name === b.name);
 
+const isWholeSetDelete = (mutation: Mutation): boolean =>
+  (mutation.type === 'DELETE_PROPERTY_SET' || mutation.type === 'DELETE_QUANTITY_SET')
+  && !mutation.setGlobalId && !mutation.besidePredefined;
+
+const isMemberDelete = (mutation: Mutation): boolean =>
+  mutation.type === 'DELETE_PROPERTY' || mutation.type === 'DELETE_QUANTITY';
+
+const isSetRemoval = (mutation: Mutation): boolean =>
+  mutation.type === 'DELETE_PROPERTY_SET' || mutation.type === 'DELETE_QUANTITY_SET'
+  || mutation.type === 'DETACH_PROPERTY_SET' || mutation.type === 'DETACH_QUANTITY_SET';
+
+const matchesSet = (mutation: Mutation, entityId: number, group: SetGroup, set: string): boolean =>
+  mutation.entityId === entityId && mutation.psetName === set
+  && mutation.type.includes(group === 'property' ? 'PROPERTY' : 'QUANTITY');
+
+function scanSetEdits(
+  mutations: readonly Mutation[],
+  notes: ReadonlyMap<string, EditOrigin> | undefined,
+  entityId: number,
+  group: SetGroup,
+  set: string,
+  reverted: ReadonlySet<string>,
+): { toDrop: string[]; lost: Mutation[] } {
+  const toDrop: string[] = [];
+  let lost: Mutation[] = [];
+  for (const mutation of mutations) {
+    if (reverted.has(mutation.id) || !matchesSet(mutation, entityId, group, set)) continue;
+    const origin = notes?.get(mutation.id);
+    if (origin === 'dropped') continue;
+    if (origin === undefined) toDrop.push(mutation.id);
+    if (isWholeSetDelete(mutation)) {
+      lost = [];
+    } else if (isMemberDelete(mutation)) {
+      if (mutation.propName !== undefined) lost = lost.filter((each) => each.propName !== mutation.propName);
+    } else if (origin === undefined && !isSetRemoval(mutation)) {
+      lost.push(mutation);
+    } else if (origin === 'sent' && mutation.propName !== undefined) {
+      lost = lost.filter((each) => each.propName !== mutation.propName);
+    }
+  }
+  return { toDrop, lost };
+}
+
+/**
+ * Mark every active unsent edit in one set as dropped after a peer deleted the whole set (#15110).
+ * Returns the unsent edits whose values or creations were lost (not ones already deleted locally).
+ */
+export function dropSetEdits(
+  view: MutablePropertyView,
+  entityId: number,
+  group: SetGroup,
+  set: string,
+  reverted: ReadonlySet<string>,
+): Mutation[] {
+  const { toDrop, lost } = scanSetEdits(view.getMutations(), origins.get(view), entityId, group, set, reverted);
+  if (toDrop.length > 0) noteOrigin(view, toDrop, 'dropped');
+  return lost;
+}
+
+/**
+ * Active unsent edits in `view` superseded by a remote whole-set deletion that was recorded without calling
+ * `dropSetEdits` first. Matches `dropSetEdits` so live and rebuild report the exact same lost edits (#15110).
+ */
+export function droppedByRemoteSetDelete(view: MutablePropertyView, reverted: ReadonlySet<string>): Mutation[] {
+  const notes = origins.get(view), all = view.getMutations(), lost: Mutation[] = [];
+  const seen = new Set<string>();
+  for (let index = 0; index < all.length; index++) {
+    const mutation = all[index];
+    if (reverted.has(mutation.id) || notes?.get(mutation.id) !== 'theirs' || !isWholeSetDelete(mutation) || !mutation.psetName) continue;
+    const group: SetGroup = mutation.type === 'DELETE_QUANTITY_SET' ? 'quantity' : 'property';
+    for (const dropped of scanSetEdits(all.slice(0, index), notes, mutation.entityId, group, mutation.psetName, reverted).lost) {
+      if (!seen.has(dropped.id)) { seen.add(dropped.id); lost.push(dropped); }
+    }
+  }
+  return lost;
+}
+
 export interface CarriedEdit { mutation: Mutation; origin?: EditOrigin }
 
 /**
  * What a rebuild must apply again, in order: every edit the document does not hold, and the later writes to the same
- * place, or an unsent edit would come back over a newer one. A change by someone else does not hide an unsent edit.
+ * place, or an unsent edit would come back over a newer one. A peer's single-value change does not hide an unsent edit,
+ * but a peer's whole-set deletion drops earlier edits in that set so the deleted set does not come back (#15110).
  */
 export function editsToCarry(view: MutablePropertyView, store: IfcDataStore, reverted: ReadonlySet<string>): CarriedEdit[] {
   const unsent = new Set(unsentEdits(view, reverted).map(({ id }) => id));
   if (unsent.size === 0) return [];
   const notes = origins.get(view);
-  const carried: CarriedEdit[] = [], places = new Map<number, Array<{ place: EditPlace; local: boolean; unsent: boolean }>>();
+  let carried: CarriedEdit[] = [];
+  const places = new Map<number, Array<{ place: EditPlace; local: boolean; unsent: boolean }>>();
   for (const mutation of view.getMutations()) {
     if (reverted.has(mutation.id)) continue;
-    const origin = notes?.get(mutation.id), own = places.get(mutation.entityId) ?? [];
+    const origin = notes?.get(mutation.id);
+    if (origin === 'dropped') continue;
     if (origin === undefined && !unsent.has(mutation.id)) continue;
+    const own = places.get(mutation.entityId) ?? [];
     const place = placeOf(mutation, view, store);
+    if (origin === 'theirs' && isWholeSetDelete(mutation)) {
+      places.set(mutation.entityId, own.filter((each) => !overlap(each.place, place)));
+      carried = carried.filter((each) => each.mutation.entityId !== mutation.entityId || !overlap(placeOf(each.mutation, view, store), place));
+      continue;
+    }
     if (origin !== undefined) {
       const earlier = own.filter((each) => overlap(each.place, place));
       if (earlier.length === 0 || (origin === 'theirs' && earlier.filter((each) => each.local).at(-1)?.unsent)) continue;

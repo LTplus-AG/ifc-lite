@@ -130,7 +130,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       get().invalidateHistoryForEntity(modelId, entityId);
       set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
     };
-    const { attachRemoteApply, noteTheirs, watchUnsentEdits } = rt;
+    const { attachRemoteApply, createRemoteSetDeleter, noteTheirs, watchUnsentEdits } = rt;
+    const deleteRemoteSet = createRemoteSetDeleter(api);
     const detachRemoteApply = attachRemoteApply(apis.doc, session, (path) => roomEntityTargetForPath(get(), path), noteTheirs((modelId) => roomMutationViewFor(get(), modelId) ?? null, {
       isLocallyDeleted: (modelId, entityId) => roomMutationViewFor(get(), modelId)?.isDeleted(entityId) ?? false,
       onRejectedWrite: rejectRemoteWrite,
@@ -153,13 +154,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
-      onPsetDelete: (modelId, entityId, pset) => {
-        const view = roomMutationViewFor(get(), modelId);
-        if (!view) return;
-        view.deletePropertySet(entityId, pset);
-        get().invalidateHistoryForEntity(modelId, entityId);
-        set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
-      },
+      onPsetDelete: (modelId, entityId, pset) => deleteRemoteSet(modelId, entityId, 'property', pset),
+      onQsetDelete: (modelId, entityId, qset) => deleteRemoteSet(modelId, entityId, 'quantity', qset),
       onAttribute: (modelId, entityId, attrName, value) => {
         const view = roomMutationViewFor(get(), modelId), store = roomStoreFor(get(), modelId);
         if (!view || !store) return;

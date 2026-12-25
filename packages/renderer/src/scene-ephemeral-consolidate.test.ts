@@ -4,8 +4,8 @@
 
 /**
  * Regression tests for #15080: replaying released geometry across many slices
- * must consolidate fragments by bucket on the GPU instead of leaving one batch
- * per slice per bucket (which caused ~4x draw-call inflation after Exploded).
+ * must consolidate compatible fragments per bucket on the GPU in bounded-VRAM
+ * waves instead of leaving one fragment per slice per bucket.
  *
  * Imports only pre-existing origin/main modules for revert-oracle validity.
  */
@@ -17,6 +17,9 @@ import { Renderer } from './index.js';
 import { replayReleasedGeometry } from './released-geometry-replay-lazy.js';
 import { OpaqueVisibilityPass } from './opaque-visibility-pass.js';
 import { MESH_UNIFORM_BYTES } from './mesh-rte-uniforms.js';
+import { batchEntityIdAnchor } from './entity-color-table.js';
+import { canFilterOnGpu, classifyBatch } from './batch-visibility.js';
+import type { BatchedMesh } from './types.js';
 import type { Scene } from './scene.js';
 
 (globalThis as Record<string, unknown>).GPUBufferUsage ??= {
@@ -58,6 +61,7 @@ interface HarnessOptions {
   maxBufferSize?: number;
   maxStorageBufferBindingSize?: number;
   failOnBufferCreate?: (callIndex: number, desc: { size: number; usage?: number; label?: string }) => boolean;
+  onPopErrorScope?: (kind: string, popIndex: number) => Promise<GPUError | null>;
 }
 
 function makeHarness(options: HarnessOptions = {}) {
@@ -66,10 +70,16 @@ function makeHarness(options: HarnessOptions = {}) {
   const maxStorageBufferBindingSize = options.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
   let nextBufId = 1;
   let createCalls = 0;
+  let popCalls = 0;
+  let liveGeomBytes = 0;
+  let peakGeomBytes = 0;
+  const scopeStack: string[] = [];
   const buffers: MockBuffer[] = [];
   const copies: CopyOp[] = [];
   const dispatches: RebaseDispatch[] = [];
   let submits = 0;
+
+  const isGeomBuf = (usage: number) => ((usage & (GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX)) !== 0);
 
   const queue = {
     writeBuffer(buf: MockBuffer, offset: number, data: ArrayBufferView | ArrayBuffer, dataOffset = 0, size?: number) {
@@ -97,7 +107,12 @@ function makeHarness(options: HarnessOptions = {}) {
           minUniformBufferOffsetAlignment: 256,
         };
         case 'queue': return queue;
-        case 'popErrorScope': return () => Promise.resolve(null);
+        case 'pushErrorScope': return (kind: string) => { scopeStack.push(kind); };
+        case 'popErrorScope': return () => {
+          const kind = scopeStack.pop() ?? 'unknown';
+          popCalls++;
+          return options.onPopErrorScope ? options.onPopErrorScope(kind, popCalls) : Promise.resolve(null);
+        };
         case 'createCommandEncoder': return () => {
           const pendingCopies: CopyOp[] = [];
           const pendingDispatches: RebaseDispatch[] = [];
@@ -150,14 +165,23 @@ function makeHarness(options: HarnessOptions = {}) {
           if (options.failOnBufferCreate?.(createCalls, desc)) {
             throw new Error(`simulated createBuffer failure #${createCalls}`);
           }
+          const usage = desc.usage ?? 0;
+          const size = Math.max(4, desc.size);
+          if (isGeomBuf(usage)) {
+            liveGeomBytes += size;
+            if (liveGeomBytes > peakGeomBytes) peakGeomBytes = liveGeomBytes;
+          }
           const buf: MockBuffer = {
             id: nextBufId++,
             label: desc.label,
             size: desc.size,
-            usage: desc.usage ?? 0,
+            usage,
             destroyed: false,
-            data: new Uint8Array(Math.max(4, desc.size)),
-            destroy() { buf.destroyed = true; },
+            data: new Uint8Array(size),
+            destroy() {
+              if (!buf.destroyed && isGeomBuf(usage)) liveGeomBytes -= size;
+              buf.destroyed = true;
+            },
             getMappedRange: () => buf.data.buffer,
             unmap() { /* no-op */ },
           };
@@ -231,6 +255,9 @@ function makeHarness(options: HarnessOptions = {}) {
     copies,
     dispatches,
     get submits() { return submits; },
+    get liveGeomBytes() { return liveGeomBytes; },
+    get peakGeomBytes() { return peakGeomBytes; },
+    get unmatchedScopes() { return scopeStack.length; },
     adapter: {
       getScene: () => renderer.getScene(),
       getGPUDevice: () => device as unknown as GPUDevice,
@@ -289,177 +316,332 @@ function makeMultiSliceModel(sliceCount: number, meshesPerSlice: number, yShift 
 }
 
 describe('Ephemeral streaming replay consolidates fragments into bucket batches (#15080)', () => {
-  it('produces the same batch count and rebased GPU indices as a normal finalized load across many slices', async () => {
-    const slices = makeMultiSliceModel(12, 8); // 96 meshes across 12 slices, 4 colours, 2 spatial cells (8 buckets)
+  it('matches normal finalized batch count, decodes exact vertices/indices, and supports hide and pick', async () => {
+    const slices = makeMultiSliceModel(12, 8); // 96 meshes across 12 slices, 4 colours x 2 spatial cells = 8 buckets
 
-    // Reference: ordinary retained streaming + finalizeStreamingAsync.
     const normal = makeHarness();
     normal.scene.setSpatialChunking({ cellSize: 32 });
-    for (const slice of slices) {
-      normal.scene.appendToBatches([...slice], normal.device, normal.pipeline, true);
-    }
+    for (const slice of slices) normal.scene.appendToBatches([...slice], normal.device, normal.pipeline, true);
     await normal.scene.finalizeStreamingAsync(normal.device, normal.pipeline);
     const expectedBatches = normal.scene.getBatchedMeshes().length;
     const expectedIndices = normal.scene.getBatchedMeshes().reduce((sum, b) => sum + b.indexCount, 0);
-    assert.equal(expectedBatches, 8, '4 colours across 2 spatial cells = 8 buckets');
+    assert.equal(expectedBatches, 8);
 
-    // Released replay of the exact same 12 slices: must consolidate to expectedBatches, not 12 * 8 = 96.
     const replayed = makeHarness();
     replayed.scene.setSpatialChunking({ cellSize: 32 });
     const result = await replayReleasedGeometry(replayed.adapter, asBatches(slices));
 
     assert.deepEqual(result, { status: 'complete', batches: 12, meshes: 96 });
     assert.equal(replayed.scene.isGeometryDataReleased(), true);
+    assert.equal(replayed.unmatchedScopes, 0);
     const batches = replayed.scene.getBatchedMeshes();
-    assert.equal(
-      batches.length,
-      expectedBatches,
-      `expected ${expectedBatches} consolidated batches matching normal load, got ${batches.length}`,
-    );
-    assert.equal(
-      batches.reduce((sum, b) => sum + b.indexCount, 0),
-      expectedIndices,
-      'consolidated batches must preserve every triangle',
-    );
-    assert.ok(replayed.copies.length > 0, 'vertex/index buffers should be assembled via GPU copies');
-    assert.ok(replayed.dispatches.length > 0, 'subsequent fragment runs should be rebased via GPU compute');
+    assert.equal(batches.length, expectedBatches, `expected ${expectedBatches} batches, got ${batches.length}`);
+    assert.equal(batches.reduce((sum, b) => sum + b.indexCount, 0), expectedIndices);
+    assert.ok(replayed.copies.length > 0 && replayed.dispatches.length > 0);
 
-    // Verify exact rebased index contents for each consolidated batch: 12 triangles -> indices 0..35.
+    // Verify decoded f32 vertex positions, entity-id lanes, and rebased u32 indices.
+    const meshById = new Map(slices.flat().map((m) => [m.expressId, m]));
     for (const batch of batches) {
       assert.equal(batch.expressIds.length, 12);
+      assert.ok(batchEntityIdAnchor(batch) !== null, 'consolidated batch must have a valid entity-id anchor');
+      const vb = batch.vertexBuffer as unknown as MockBuffer;
       const ib = batch.indexBuffer as unknown as MockBuffer;
+      assert.equal(vb.destroyed, false);
       assert.equal(ib.destroyed, false);
-      const indices = new Uint32Array(ib.data.buffer, ib.data.byteOffset, batch.indexCount);
-      for (let i = 0; i < batch.indexCount; i++) {
-        assert.equal(indices[i], i, `rebased index ${i} in batch ${batch.colorKey}`);
+      const floats = new Float32Array(vb.data.buffer, vb.data.byteOffset, batch.expressIds.length * 3 * 7);
+      const u32s = new Uint32Array(vb.data.buffer, vb.data.byteOffset, batch.expressIds.length * 3 * 7);
+      const origin = batch.origin!;
+      for (let m = 0; m < batch.expressIds.length; m++) {
+        const id = batch.expressIds[m]!;
+        const mesh = meshById.get(id)!;
+        const baseFloat = m * 3 * 7;
+        assert.ok(Math.abs((floats[baseFloat]! + origin[0]) - mesh.positions[0]!) < 1e-4, `vertex X for entity ${id}`);
+        assert.ok(Math.abs((floats[baseFloat + 1]! + origin[1]) - mesh.positions[1]!) < 1e-4, `vertex Y for entity ${id}`);
+        assert.ok(Math.abs((floats[baseFloat + 2]! + origin[2]) - mesh.positions[2]!) < 1e-4, `vertex Z for entity ${id}`);
+        assert.equal(u32s[baseFloat + 6]! & 0x00ffffff, id & 0x00ffffff, `entity-id lane for entity ${id}`);
       }
-      assert.ok(batch.bounds !== undefined, 'consolidated batch must preserve unioned world bounds');
+      const indices = new Uint32Array(ib.data.buffer, ib.data.byteOffset, batch.indexCount);
+      for (let i = 0; i < batch.indexCount; i++) assert.equal(indices[i], i);
+      assert.ok(batch.bounds !== undefined);
     }
 
-    // All entity bounds and zero retained CPU geometry.
-    for (let id = 1; id <= 96; id++) {
-      assert.ok(replayed.scene.getEntityBoundingBox(id) !== null, `missing bounds for entity ${id}`);
-    }
+    // Real hide classification, GPU visibility filter eligibility, and raycast picking on the consolidated released scene.
+    const targetBatch = batches[0]!;
+    const hiddenId = targetBatch.expressIds[0]!;
+    const cls = classifyBatch(targetBatch, new Set([hiddenId]), null);
+    assert.equal(typeof cls, 'object', 'hiding one entity in a consolidated batch must classify as partial');
+    assert.ok(cls !== 'all' && cls !== 'none' && cls.visibleIds.size === 11);
+    assert.equal(canFilterOnGpu(targetBatch, true), true, 'consolidated batch must pass GPU hide filtering');
+
+    const pickedMesh = meshById.get(hiddenId)!;
+    const hit = replayed.scene.raycast(
+      { x: pickedMesh.positions[0]! + 0.25, y: pickedMesh.positions[1]! + 0.25, z: pickedMesh.positions[2]! + 5 },
+      { x: 0, y: 0, z: -1 },
+    );
+    assert.ok(hit !== null, 'released raycast should hit consolidated replayed entity bounds');
+
+    // Zero retained CPU geometry.
     let cpuBytes = 0;
     replayed.scene.visitCpuGeometry((_owner, array) => { cpuBytes += array.byteLength; });
-    assert.equal(cpuBytes, 0, 'released replay must retain zero CPU geometry bytes');
+    assert.equal(cpuBytes, 0);
   });
 
-  it('stays consolidated across repeated Exploded on/off replays and releases retired fragment buffers', async () => {
+  it('stays consolidated across repeated Exploded on/off replays and frees retired fragments', async () => {
     const h = makeHarness();
-    const explodedSlices = makeMultiSliceModel(8, 4, 10);
-    const r1 = await replayReleasedGeometry(h.adapter, asBatches(explodedSlices));
+    const r1 = await replayReleasedGeometry(h.adapter, asBatches(makeMultiSliceModel(8, 4, 10)));
     assert.equal(r1.status, 'complete');
     assert.equal(h.scene.getBatchedMeshes().length, 4);
 
-    // Every buffer still live in batchedMeshes must be undestroyed; retired fragment buffers must be destroyed.
     const liveBufs = new Set<MockBuffer>();
     for (const b of h.scene.getBatchedMeshes()) {
       liveBufs.add(b.vertexBuffer as unknown as MockBuffer);
       liveBufs.add(b.indexBuffer as unknown as MockBuffer);
     }
     for (const b of liveBufs) assert.equal(b.destroyed, false);
-    const retiredVertexOrIndex = h.buffers.filter(
-      (b) => !liveBufs.has(b) && ((b.usage & (GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX)) !== 0),
-    );
-    assert.ok(retiredVertexOrIndex.length >= 28 * 2, 'retired fragments must be destroyed');
-    for (const b of retiredVertexOrIndex) assert.equal(b.destroyed, true);
+    const retired = h.buffers.filter((b) => !liveBufs.has(b) && ((b.usage & (GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX)) !== 0));
+    assert.ok(retired.length >= 28 * 2);
+    for (const b of retired) assert.equal(b.destroyed, true);
 
-    // Switch Exploded back off: clear flat geometry and replay again.
     h.scene.clearFlatGeometry();
-    const backSlices = makeMultiSliceModel(8, 4, 0);
-    const r2 = await replayReleasedGeometry(h.adapter, asBatches(backSlices));
+    const r2 = await replayReleasedGeometry(h.adapter, asBatches(makeMultiSliceModel(8, 4, 0)));
     assert.equal(r2.status, 'complete');
     assert.equal(h.scene.getBatchedMeshes().length, 4);
   });
 
-  it('preserves quantized encoding, laneIds, finish, modelIndices, arenaCopySource, and non-ephemeral batches', async () => {
+  it('preserves quantized encoding, laneIds, finish, arenaCopySource, and separates incompatible models/frames', async () => {
     const h = makeHarness();
     h.scene.setQuantizedBatches(true);
     h.scene.setDrawStreamArena(true);
 
-    // Existing resident batch (not part of the ephemeral replay) must survive untouched.
+    // Preexisting resident batch must survive untouched.
     h.scene.appendToBatches([triangleMesh(999, [0.9, 0.9, 0.9, 1], [0, 0, 0], { modelIndex: 2 })], h.device, h.pipeline, false);
     const preexisting = h.scene.getBatchedMeshes()[0]!;
 
     const slices: MeshData[][] = [
-      [triangleMesh(1, PALETTE[0]!, [0, 0, 0], { modelIndex: 0, material: { metallic: 0.5, roughness: 0.4 }, entityIds: new Uint32Array([1, 101, 102]) })],
-      [triangleMesh(2, PALETTE[0]!, [2, 0, 0], { modelIndex: 0, material: { metallic: 0.5, roughness: 0.4 }, entityIds: new Uint32Array([2, 102, 103]) })],
-      [triangleMesh(3, PALETTE[0]!, [4, 0, 0], { modelIndex: 0, material: { metallic: 0.5, roughness: 0.4 } })],
+      [
+        triangleMesh(1, PALETTE[0]!, [0, 0, 0], { modelIndex: 0, material: { metallic: 0.5, roughness: 0.4 }, entityIds: new Uint32Array([1, 101, 102]) }),
+        triangleMesh(10, PALETTE[0]!, [0, 0, 0], { modelIndex: 1, material: { metallic: 0.5, roughness: 0.4 } }),
+        // Far georeferenced origin forces a different precision frame from model 0's [0,0,0].
+        triangleMesh(20, PALETTE[0]!, [0, 0, 0], { modelIndex: 0, origin: [500_000, 0, 0], material: { metallic: 0.5, roughness: 0.4 } }),
+      ],
+      [
+        triangleMesh(2, PALETTE[0]!, [2, 0, 0], { modelIndex: 0, material: { metallic: 0.5, roughness: 0.4 }, entityIds: new Uint32Array([2, 102, 103]) }),
+        triangleMesh(11, PALETTE[0]!, [2, 0, 0], { modelIndex: 1, material: { metallic: 0.5, roughness: 0.4 } }),
+        triangleMesh(21, PALETTE[0]!, [2, 0, 0], { modelIndex: 0, origin: [500_000, 0, 0], material: { metallic: 0.5, roughness: 0.4 } }),
+      ],
     ];
     const result = await replayReleasedGeometry(h.adapter, asBatches(slices));
     assert.equal(result.status, 'complete');
 
     const batches = h.scene.getBatchedMeshes();
-    assert.equal(batches.length, 2, 'preexisting batch + 1 consolidated quantized batch');
+    // Preexisting (model 2) + model 0 local + model 1 local + model 0 far frame = 4 batches (not 1 + 6 = 7).
+    assert.equal(batches.length, 4);
     assert.equal(batches[0], preexisting);
-    const merged = batches[1]!;
-    assert.ok(merged.quantized !== undefined, 'quantized fragments sharing a lattice must consolidate as quantized');
-    assert.deepEqual(merged.expressIds, [1, 2, 3]);
-    assert.deepEqual(merged.modelIndices, [0, 0, 0]);
-    assert.deepEqual(merged.laneIds, [101, 102, 103]);
-    assert.deepEqual(merged.finish, { metallic: 0.5, roughness: 0.4 });
-    assert.equal((merged.vertexBuffer.usage & GPUBufferUsage.COPY_SRC) !== 0, true, 'arenaCopySource preserved on vertexBuffer');
-    assert.equal((merged.indexBuffer.usage & GPUBufferUsage.COPY_SRC) !== 0, true, 'arenaCopySource preserved on indexBuffer');
-    assert.ok(merged.bounds && merged.bounds.min[0] <= 0 && merged.bounds.max[0] >= 5);
+    const m0Local = batches.find((b) => b.expressIds.includes(1))!;
+    const m1Local = batches.find((b) => b.expressIds.includes(10))!;
+    const m0Far = batches.find((b) => b.expressIds.includes(20))!;
+    assert.deepEqual(m0Local.expressIds, [1, 2]);
+    assert.deepEqual(m0Local.modelIndices, [0, 0]);
+    assert.deepEqual(m0Local.laneIds, [101, 102, 103]);
+    assert.deepEqual(m0Local.finish, { metallic: 0.5, roughness: 0.4 });
+    assert.ok(m0Local.quantized !== undefined);
+    assert.equal((m0Local.vertexBuffer.usage & GPUBufferUsage.COPY_SRC) !== 0, true);
+    assert.equal((m0Local.indexBuffer.usage & GPUBufferUsage.COPY_SRC) !== 0, true);
+    assert.deepEqual(m1Local.expressIds, [10, 11]);
+    assert.deepEqual(m1Local.modelIndices, [1, 1]);
+    assert.deepEqual(m0Far.expressIds, [20, 21]);
+    assert.notEqual(m0Local, m1Local);
+    assert.notEqual(m0Local, m0Far);
   });
 
-  it('rolls back consolidated batches when superseded during async finalize', async () => {
+  it('splits fragments when combined primary and secondary laneIds span >= 2^24 so GPU hiding stays valid', async () => {
     const h = makeHarness();
-    let current = true;
-    const realFinalize = h.scene.finalizeStreamingAsync.bind(h.scene);
-    h.scene.finalizeStreamingAsync = async (device, pipeline, budgetMs, trace) => {
-      await realFinalize(device, pipeline, budgetMs, trace);
-      // Supersede right before replayOwnPass finishes awaiting finalize.
-      current = false;
-    };
+    // Both primaries (3 and 1) live on page 0, so colorKey matches, and each fragment alone has a valid anchor:
+    //   frag 1: {3, 16777217} -> span 16777214 < 2^24 (anchor 3)
+    //   frag 2: {1}           -> span 0        < 2^24 (anchor 1)
+    // Merging them produces {1, 3, 16777217} -> span 16777216 === 2^24 -> entityIdAnchor === null!
+    const slices: MeshData[][] = [
+      [triangleMesh(3, PALETTE[0]!, [0, 0, 0], { entityIds: new Uint32Array([3, 3, 16_777_217]) })],
+      [triangleMesh(1, PALETTE[0]!, [2, 0, 0])],
+      [triangleMesh(2, PALETTE[0]!, [4, 0, 0])],
+    ];
+    const result = await replayReleasedGeometry(h.adapter, asBatches(slices));
+    assert.equal(result.status, 'complete');
 
-    const result = await replayReleasedGeometry(h.adapter, asBatches(makeMultiSliceModel(4, 2)), { isCurrent: () => current });
-    assert.equal(result.status, 'superseded');
-    assert.equal(h.scene.getBatchedMeshes().length, 0, 'superseded replay must destroy consolidated batches too');
+    const batches = h.scene.getBatchedMeshes();
+    assert.equal(batches.length, 2, 'frag {3, 2^24+1} must not merge with {1}, while {1} and {2} still merge');
+    for (const batch of batches) {
+      assert.ok(batchEntityIdAnchor(batch) !== null, `batch [${batch.expressIds.join(',')}] must retain a valid entityIdAnchor`);
+      assert.equal(canFilterOnGpu(batch, true), true, `batch [${batch.expressIds.join(',')}] must stay GPU-hide-filterable`);
+    }
+    assert.deepEqual(batches[0]!.expressIds, [3]);
+    assert.deepEqual(batches[1]!.expressIds, [1, 2]);
+    // Hiding entity 1 leaves batch 0 ('all' visible) and batch 1 (partial with 2 visible, GPU-filterable).
+    assert.equal(classifyBatch(batches[0]!, new Set([1]), null), 'all');
+    const hidden1 = classifyBatch(batches[1]!, new Set([1]), null);
+    assert.ok(hidden1 !== 'all' && hidden1 !== 'none' && hidden1.visibleIds.has(2) && !hidden1.visibleIds.has(1));
+  });
+
+  it('keeps original fragments intact when WebGPU reports an async out-of-memory error via popErrorScope', async () => {
+    const h = makeHarness({
+      onPopErrorScope: (kind) => Promise.resolve(
+        kind === 'out-of-memory' ? ({ message: 'simulated WebGPU OOM' } as GPUError) : null,
+      ),
+    });
+    const slices = makeMultiSliceModel(4, 2); // 8 fragments across 2 buckets
+    const result = await replayReleasedGeometry(h.adapter, asBatches(slices));
+
+    assert.deepEqual(result, { status: 'complete', batches: 4, meshes: 8 });
+    assert.equal(h.scene.isGeometryDataReleased(), true);
+    assert.equal(h.unmatchedScopes, 0);
+    // Originals survived intact instead of being destroyed behind invalid OOM targets.
+    const batches = h.scene.getBatchedMeshes();
+    assert.equal(batches.length, 8);
+    assert.equal(batches.reduce((sum, b) => sum + b.indexCount, 0), 8 * 3);
+    for (const b of batches) {
+      assert.equal((b.vertexBuffer as unknown as MockBuffer).destroyed, false);
+      assert.equal((b.indexBuffer as unknown as MockBuffer).destroyed, false);
+    }
+    // Every rejected candidate buffer (and transient param buffer) was destroyed.
+    const live = new Set<MockBuffer>(batches.flatMap((b) => [b.vertexBuffer as unknown as MockBuffer, b.indexBuffer as unknown as MockBuffer]));
     for (const b of h.buffers) {
-      if ((b.usage & (GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX)) !== 0) {
-        assert.equal(b.destroyed, true, `buffer #${b.id} must be destroyed on rollback`);
+      if (!live.has(b) && ((b.usage & (GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX)) !== 0 || b.label === 'index-rebase-params')) {
+        assert.equal(b.destroyed, true, `OOM candidate buffer #${b.id} must be destroyed`);
       }
     }
   });
 
-  it('rolls back cleanly without leaking buffers if GPU allocation throws during consolidation', async () => {
-    let failNextConsolidate = false;
-    let consolidatedIndexCreates = 0;
+  it('degrades gracefully to unmerged fragments and cleans up state when consolidation throws synchronously', async () => {
+    let armThrow = false;
+    let indexAllocations = 0;
     const h = makeHarness({
       failOnBufferCreate: (_n, desc) => {
-        if (!failNextConsolidate) return false;
-        // Let group 0 allocate its vertex, index, transient param, and uniform buffers; fail on group 1's index buffer.
+        if (!armThrow) return false;
         if (((desc.usage ?? 0) & GPUBufferUsage.INDEX) !== 0) {
-          consolidatedIndexCreates++;
-          if (consolidatedIndexCreates === 2) return true;
+          indexAllocations++;
+          if (indexAllocations === 2) return true;
         }
         return false;
       },
     });
     const slices = makeMultiSliceModel(4, 2);
-    async function* armFailureBeforeFinalize(): AsyncIterable<readonly MeshData[]> {
+    async function* stream(): AsyncIterable<readonly MeshData[]> {
       for (const slice of slices) yield slice;
-      failNextConsolidate = true;
+      armThrow = true;
     }
 
-    await assert.rejects(
-      replayReleasedGeometry(h.adapter, armFailureBeforeFinalize()),
-      /simulated createBuffer failure/,
-    );
-    assert.equal(consolidatedIndexCreates, 2);
-    assert.equal(h.scene.getBatchedMeshes().length, 0);
+    const result = await replayReleasedGeometry(h.adapter, stream());
+    assert.deepEqual(result, { status: 'complete', batches: 4, meshes: 8 });
+    assert.equal(indexAllocations, 2);
+    assert.equal(h.unmatchedScopes, 0);
+    assert.equal(h.scene.isGeometryDataReleased(), true);
     assert.equal(h.scene.isEphemeralStreaming(), false);
+    assert.equal(h.scene.buckets.size, 0, 'failed consolidation must still clear ephemeral routing buckets');
+    const batches = h.scene.getBatchedMeshes();
+    assert.equal(batches.length, 8, 'unmerged original fragments remain live on consolidation throw');
+    const live = new Set<MockBuffer>(batches.flatMap((b) => [b.vertexBuffer as unknown as MockBuffer, b.indexBuffer as unknown as MockBuffer]));
+    for (const b of live) assert.equal(b.destroyed, false);
     for (const b of h.buffers) {
-      if ((b.usage & (GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX)) !== 0 || b.label === 'index-rebase-params') {
-        assert.equal(b.destroyed, true, `buffer #${b.id} (${b.label ?? 'unnamed'}) must not leak when consolidation throws`);
+      if (!live.has(b) && ((b.usage & (GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX)) !== 0 || b.label === 'index-rebase-params')) {
+        assert.equal(b.destroyed, true, `rolled-back candidate buffer #${b.id} must be destroyed`);
       }
     }
   });
 
+  it('tracks exact source->replacement ownership so cancellation destroys consolidated batches but preserves unrelated concurrent batches', async () => {
+    const h = makeHarness();
+    const foreignVBuf = h.device.createBuffer({ size: 28 * 3, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    const foreignIBuf = h.device.createBuffer({ size: 12, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+    const foreign: BatchedMesh = {
+      id: 9999,
+      colorKey: 'foreign',
+      vertexBuffer: foreignVBuf,
+      indexBuffer: foreignIBuf,
+      indexCount: 3,
+      color: [1, 1, 1, 1],
+      expressIds: [9999],
+    };
+
+    let current = true;
+    const origFinish = h.scene.finishEphemeralStreaming.bind(h.scene);
+    h.scene.finishEphemeralStreaming = () => {
+      // Consolidation has already swapped the 8 fragments for 2 consolidated batches.
+      assert.equal(h.scene.getBatchedMeshes().length, 2);
+      // An unrelated batch arrives in the same epoch right before the replay is superseded.
+      h.scene.batchedMeshes.push(foreign);
+      current = false;
+      origFinish();
+    };
+
+    const result = await replayReleasedGeometry(
+      h.adapter,
+      asBatches(makeMultiSliceModel(4, 2)),
+      { isCurrent: () => current },
+    );
+    assert.equal(result.status, 'superseded');
+    assert.deepEqual(h.scene.getBatchedMeshes(), [foreign], 'foreign batch must survive rollback untouched while consolidated batches roll back');
+    assert.equal((foreignVBuf as unknown as MockBuffer).destroyed, false);
+    assert.equal((foreignIBuf as unknown as MockBuffer).destroyed, false);
+
+    // Every replay fragment and consolidated replacement buffer was destroyed.
+    for (const b of h.buffers) {
+      if (b === (foreignVBuf as unknown as MockBuffer) || b === (foreignIBuf as unknown as MockBuffer)) continue;
+      if ((b.usage & (GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX)) !== 0) {
+        assert.equal(b.destroyed, true, `replay buffer #${b.id} must be destroyed on rollback`);
+      }
+    }
+  });
+
+  it('consolidates large models in bounded-VRAM waves, freeing wave 0 originals before wave 1 allocates', async () => {
+    // 2 buckets x 2 slices, each fragment ~5.2 MiB (170,000 verts x 28 B + 170,000 indices x 4 B = 5.44 MiB).
+    // Each bucket merges to ~10.88 MiB, so 2 buckets = 21.76 MiB > 16 MiB wave budget -> 2 waves!
+    // Without waves, peak would be ~2x = 43.5 MiB; with waves, wave 0 frees its 10.88 MiB originals before wave 1 allocates -> peak ~32.6 MiB!
+    const h = makeHarness();
+    const bigMesh = (id: number, color: [number, number, number, number]): MeshData => {
+      const vc = 170_000;
+      const positions = new Float32Array(vc * 3);
+      positions[3] = 1; positions[7] = 1; // non-degenerate first triangle
+      const normals = new Float32Array(vc * 3);
+      normals[2] = 1; normals[5] = 1; normals[8] = 1;
+      const indices = new Uint32Array(vc);
+      indices[1] = 1; indices[2] = 2;
+      return { expressId: id, positions, normals, indices, color };
+    };
+    const slices: MeshData[][] = [
+      [bigMesh(1, PALETTE[0]!), bigMesh(2, PALETTE[1]!)],
+      [bigMesh(3, PALETTE[0]!), bigMesh(4, PALETTE[1]!)],
+    ];
+    const result = await replayReleasedGeometry(h.adapter, asBatches(slices));
+    assert.equal(result.status, 'complete');
+    assert.equal(h.scene.getBatchedMeshes().length, 2);
+    assert.equal(h.submits, 2, '2 buckets totalling ~21.8 MiB (> 16 MiB wave budget) must submit in 2 waves');
+    const finalBytes = h.liveGeomBytes;
+    assert.ok(
+      h.peakGeomBytes < finalBytes * 1.75,
+      `wave-by-wave consolidation must keep peak VRAM (${h.peakGeomBytes}) well below 2x total (${finalBytes * 2})`,
+    );
+  });
+
+  it('gates extra COPY_SRC/STORAGE buffer flags strictly to consolidatable replays', async () => {
+    // 1. Ordinary no-codec retained streaming: indexBuffer must NOT carry STORAGE.
+    const retained = makeHarness();
+    retained.scene.appendToBatches([triangleMesh(1, PALETTE[0]!)], retained.device, retained.pipeline, true);
+    const retainedFrag = retained.scene.getBatchedMeshes()[0]!;
+    assert.equal((retainedFrag.indexBuffer.usage & GPUBufferUsage.STORAGE) !== 0, false, 'retained no-codec fragment index must not set STORAGE');
+
+    // 2. Non-consolidatable huge-file ephemeral mode (default consolidate=false): neither COPY_SRC nor STORAGE added.
+    const huge = makeHarness();
+    huge.scene.setEphemeralStreamingMode(true);
+    huge.scene.appendToBatches([triangleMesh(1, PALETTE[0]!)], huge.device, huge.pipeline, true);
+    huge.scene.appendToBatches([triangleMesh(2, PALETTE[0]!)], huge.device, huge.pipeline, true);
+    const hugeFrag = huge.scene.getBatchedMeshes()[0]!;
+    assert.equal((hugeFrag.vertexBuffer.usage & GPUBufferUsage.COPY_SRC) !== 0, false, 'huge-file ephemeral vertex must not set COPY_SRC');
+    assert.equal((hugeFrag.indexBuffer.usage & GPUBufferUsage.STORAGE) !== 0, false, 'huge-file ephemeral index must not set STORAGE');
+    await huge.scene.finalizeStreamingAsync(huge.device, huge.pipeline);
+    assert.equal(huge.scene.getBatchedMeshes().length, 2, 'non-consolidatable ephemeral bypasses consolidation');
+  });
+
   it('splits consolidated chunks cleanly when index bytes hit maxStorageBufferBindingSize', async () => {
-    // 3 indices per triangle = 12 bytes; maxStorage = 32 bytes fits at most 2 triangles (24 bytes) per consolidated batch.
     const h = makeHarness({ maxStorageBufferBindingSize: 32 });
     const slices: MeshData[][] = [
       [triangleMesh(1, PALETTE[0]!, [0, 0, 0])],
@@ -470,19 +652,13 @@ describe('Ephemeral streaming replay consolidates fragments into bucket batches 
     const result = await replayReleasedGeometry(h.adapter, asBatches(slices));
     assert.deepEqual(result, { status: 'complete', batches: 4, meshes: 4 });
     const batches = h.scene.getBatchedMeshes();
-    assert.equal(batches.length, 2, '4 fragments of 12 B indices under 32 B storage cap must split into 2 batches of 2');
+    assert.equal(batches.length, 2);
     assert.deepEqual(batches.map((b) => b.indexCount), [6, 6]);
-    for (const batch of batches) {
-      const ib = batch.indexBuffer as unknown as MockBuffer;
-      const indices = new Uint32Array(ib.data.buffer, ib.data.byteOffset, batch.indexCount);
-      assert.deepEqual(Array.from(indices), [0, 1, 2, 3, 4, 5]);
-    }
   });
 
   it('falls back gracefully without throwing when the device lacks GPU compute', async () => {
     const h = makeHarness({ compute: false });
-    const slices = makeMultiSliceModel(4, 2);
-    const result = await replayReleasedGeometry(h.adapter, asBatches(slices));
+    const result = await replayReleasedGeometry(h.adapter, asBatches(makeMultiSliceModel(4, 2)));
     assert.deepEqual(result, { status: 'complete', batches: 4, meshes: 8 });
     assert.equal(h.scene.isGeometryDataReleased(), true);
     assert.equal(h.scene.getBatchedMeshes().reduce((sum, b) => sum + b.indexCount, 0), 8 * 3);

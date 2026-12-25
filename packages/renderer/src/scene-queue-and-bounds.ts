@@ -122,11 +122,13 @@ export function createStreamingFragmentsInScene(
       scene.streamingFragments.push(fragment);
       scene.bumpPickGeometryRevision();
       // Ephemeral mode registers no meshes to filter, and keeps no geometry alive —
-      // only the fragment's vertex count so finalize can consolidate on the GPU (#15080).
+      // consolidatable replays record only the fragment's vertex count for GPU merge (#15080).
       if (scene.ephemeralStreamingMode) {
-        let vertexCount = 0;
-        for (const piece of chunk) vertexCount += piece.positions.length / 3;
-        scene.streamWork.recordEphemeral(fragment, vertexCount);
+        if (scene.ephemeralConsolidate) {
+          let vertexCount = 0;
+          for (const piece of chunk) vertexCount += piece.positions.length / 3;
+          scene.streamWork.recordEphemeral(fragment, vertexCount);
+        }
       } else {
         scene.fragmentPieces.record(fragment, chunk, sourceOf);
         if (!chunk.some((piece) => sourceOf.has(piece))) scene.streamWork.record(fragment, chunk);

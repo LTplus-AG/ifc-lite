@@ -441,7 +441,7 @@ describe('replayReleasedGeometry keeps origin/main outcomes beyond the renderer\
     });
     const result = await replayReleasedGeometry(adapterRenderer(logged, h.device, h.pipeline), meshBatches([triangleMesh(48)], [triangleMesh(49)]));
     assert.deepEqual(result, { status: 'complete', batches: 2, meshes: 2 });
-    assert.deepEqual(log, READ_LOG_ON_MAIN);
+    assert.deepEqual(log, REPLAY_ACCESS_LOG);
   });
 
   it('makes the cast\'s scene accesses for an adapter scene without replay state before its TypeError', async () => {
@@ -541,8 +541,8 @@ describe('replayReleasedGeometry keeps origin/main outcomes beyond the renderer\
   });
 });
 
-/** The scene accesses for the two-batch replay above (including GPU-side ephemeral consolidation at finalize, #15080). */
-const READ_LOG_ON_MAIN: readonly string[] = [
+/** The scene accesses for the two-batch replay above (including wave-confirmed GPU consolidation at finalize, #15080). */
+const REPLAY_ACCESS_LOG: readonly string[] = [
   'get replayEpoch', 'get replayEpoch', 'get replayEpoch', 'get modelTranslations',
   'get streamingFragments', 'get boundingBoxes', 'set boundingBoxes', 'get modelTranslations',
   'get modelTranslations', 'get modelTranslations', 'get modelTranslations', 'get modelTranslations',
@@ -553,10 +553,10 @@ const READ_LOG_ON_MAIN: readonly string[] = [
   'get modelTranslations', 'get modelTranslations', 'get modelTranslations', 'get modelTranslations',
   'get batchedMeshes', 'get streamingFragments', 'get boundingBoxes', 'get modelTranslations',
   'set boundingBoxes', 'get streamingFragments', 'get replayEpoch', 'get replayEpoch',
+  'get streamingFragments', 'get replayEpoch', 'get replayEpoch', 'get streamingFragments',
   'get batchedMeshes', 'get streamingFragments', 'get replayEpoch', 'get replayEpoch',
-  'get streamingFragments', 'get batchedMeshes', 'get streamingFragments', 'get modelTranslations',
-  'get batchedMeshes', 'set batchedMeshes', 'get modelTranslations', 'get streamingFragments',
-  'get modelTranslations', 'set streamingFragments', 'get replayEpoch', 'get batchedMeshes',
+  'get batchedMeshes', 'get modelTranslations', 'set batchedMeshes', 'get replayEpoch',
+  'get modelTranslations', 'get streamingFragments', 'get modelTranslations', 'set streamingFragments',
   'get replayEpoch', 'get replayEpoch', 'get boundingBoxes', 'get boundingBoxes',
   'get boundingBoxes', 'get boundingBoxes', 'get modelTranslations', 'get modelTranslations',
   'get modelTranslations', 'get modelTranslations',

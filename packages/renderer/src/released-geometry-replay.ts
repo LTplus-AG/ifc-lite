@@ -29,6 +29,7 @@ import type { Renderer } from './renderer.js';
 import { destroyGpuResources } from './scene-geometry.js';
 import {
   boundsMap, entityBoundsMap, fragments, fragmentSet, fragmentsInclude, fragmentsWithout, sceneReplayEpoch, sceneReplayHost,
+  setEphemeralConsolidateScope,
   type BatchedFragment, type SceneReplayHost,
 } from './scene-replay-host.js';
 import { unionBox } from './released-entity-bounds.js';
@@ -59,22 +60,24 @@ class ReplayTransaction {
     }
   }
 
-  /** Run finalize and adopt any consolidated batches it replaced this replay's fragments with (#15080). */
-  async finalize(run: () => Promise<void>): Promise<void> {
+  /** Run finalize with exact source→replacement ownership so only this replay's fragments consolidate and roll back (#15080). */
+  async finalize(run: () => Promise<void>, shouldCommit: () => boolean): Promise<void> {
     if (this.fragments.size === 0) {
       await run();
       return;
     }
-    const { host } = this;
-    const before = fragmentSet(host.batchedMeshes);
+    setEphemeralConsolidateScope(this.scene, {
+      allowed: this.fragments,
+      onReplaced: (sources, replacement) => {
+        for (const source of sources) this.fragments.delete(source);
+        this.fragments.add(replacement);
+      },
+      shouldCommit,
+    });
     try {
       await run();
     } finally {
-      if (this.currentEpoch() === this.epoch) {
-        for (const fragment of fragments(host.batchedMeshes)) {
-          if (!before.has(fragment)) this.fragments.add(fragment);
-        }
-      }
+      setEphemeralConsolidateScope(this.scene, undefined);
     }
   }
 
@@ -163,7 +166,7 @@ async function replayOwnPass(
   let stopped = reason();
   if (stopped) return { status: stopped, batches: 0, meshes: 0 };
   let ok = false, failure: { error: unknown } | undefined;
-  scene.setEphemeralStreamingMode(true);
+  scene.setEphemeralStreamingMode(true, true);
   try {
     for await (const batch of batches) {
       stopped = reason();
@@ -184,7 +187,7 @@ async function replayOwnPass(
   if (!ok) tx.rollBack();
   try {
     if (tx.currentEpoch() === tx.epoch && scene.isEphemeralStreaming()) {
-      await tx.finalize(() => scene.finalizeStreamingAsync(device, pipeline));
+      await tx.finalize(() => scene.finalizeStreamingAsync(device, pipeline), () => reason() === undefined);
     }
   } catch (error) {
     tx.rollBack(); // a replay whose finalize failed is not complete either

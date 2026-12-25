@@ -130,14 +130,73 @@ async function hydrateNow(modelId: string): Promise<boolean> {
 }
 
 /**
+ * Whether `modelId` is waiting on an early-draw stored-scene read (`#14752`):
+ * present in `models` without data/geometry yet while a read is active.
+ */
+function targetNeedsSceneRead(get: () => ViewerState, modelId: string): boolean {
+  const target = get().models.get(modelId);
+  return Boolean(target && (!target.ifcDataStore || !target.geometryResult) && storedSceneRead());
+}
+
+function waitUntilTargetPublished(modelId: string, unread: Promise<unknown>): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      unsub();
+      fn();
+    };
+    const unsub = useViewerStore.subscribe((state) => {
+      const target = state.models.get(modelId);
+      if (target?.ifcDataStore && target.geometryResult) finish(() => resolve(undefined));
+    });
+    void unread.then(
+      (value) => finish(() => resolve(value)),
+      (err) => finish(() => reject(err)),
+    );
+  });
+}
+
+/**
+ * Wait for an early-draw stored-scene read (`#14752`) scoped to `modelId`.
+ * Returns `null` synchronously when `modelId` is already resident or absent
+ * (keeping synchronous worker dispatch on resident models even while another
+ * model is in early-draw), ignores withdrawals of unrelated models, and
+ * unblocks as soon as `modelId` itself publishes.
+ */
+export function awaitTargetStoredSceneRead(
+  get: () => ViewerState,
+  modelId: string,
+  signal?: AbortSignal,
+): Promise<void> | null {
+  if (!targetNeedsSceneRead(get, modelId)) return null;
+  return (async () => {
+    while (targetNeedsSceneRead(get, modelId)) {
+      const unread = storedSceneRead(signal);
+      if (!unread) return;
+      try {
+        await waitUntilTargetPublished(modelId, unread);
+        return;
+      } catch (error) {
+        if (error instanceof ModelShapesChangedError && error.modelId && error.modelId !== modelId) {
+          continue;
+        }
+        throw error;
+      }
+    }
+  })();
+}
+
+/**
  * Hydrate a reopened model's stored flat meshes into `geometryResult.meshes`.
  * Returns `true` if hydration ran, `false` if the model was already resident.
  * Throws `ModelShapesUnreadableError` / `ModelShapesChangedError` if the stored
  * shapes cannot be read, are displaced, or the model changed while reading.
  */
 export async function hydrateStoredModelMeshes(modelId: string, signal?: AbortSignal): Promise<boolean> {
-  const unread = storedSceneRead(signal);
-  if (unread) await unread;
+  const wait = awaitTargetStoredSceneRead(useViewerStore.getState, modelId, signal);
+  if (wait) await wait;
   const model = useViewerStore.getState().models.get(modelId);
   const store = model?.ifcDataStore;
   if (!model || !store || !keepsFlatMeshesStored(model)) return false;
@@ -155,14 +214,14 @@ export type StoredRemeshStep =
   | { ok: false; outcome: { status: 'stale' } | { status: 'failed'; message: string } };
 
 /**
- * Return `null` synchronously when no early-draw stored-scene read (`#14752`)
- * is active (keeping remesh's synchronous fast path intact), or a promise that
- * resolves once the read publishes / returns `'stale'` if withdrawn.
+ * Return `null` synchronously when `modelId` is not waiting on an early-draw
+ * stored-scene read (`#14752`), keeping remesh's synchronous fast path intact;
+ * otherwise await `modelId`'s read and return `'stale'` if `modelId` withdraws.
  */
-export function awaitStoredSceneForRemesh(): Promise<'ok' | 'stale'> | null {
-  const unread = storedSceneRead();
-  if (!unread) return null;
-  return unread.then(
+export function awaitStoredSceneForRemesh(get: () => ViewerState, modelId: string): Promise<'ok' | 'stale'> | null {
+  const wait = awaitTargetStoredSceneRead(get, modelId);
+  if (!wait) return null;
+  return wait.then(
     () => 'ok' as const,
     (error) => {
       if (error instanceof ModelShapesChangedError) return 'stale' as const;

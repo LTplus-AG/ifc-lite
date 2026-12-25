@@ -34,7 +34,7 @@ import { moveElementMesh } from '../lib/model-placement/move-element.js';
 import { modelRotationBaker } from '../lib/model-placement/rotation-bake.js';
 import { settleQueuedMoves } from '../lib/model-placement/settle-moves.js';
 import { emptyPlacementState, importPlacements } from '../lib/model-placement/state.js';
-import { requestRemesh } from '../lib/remesh/remesh-service.js';
+import { requestRemesh, setRemeshClientFactory } from '../lib/remesh/remesh-service.js';
 import { getGlobalRenderer } from '../lib/renderer-ref.js';
 import { resolveSiteContextAnchor } from '../lib/site-context/site-context-anchor.js';
 import { modelFootprint } from '../lib/site-context/site-context-subject.js';
@@ -801,4 +801,118 @@ it('#14770/#15112 moved elements in a reopened model stay moved when another ele
   }
   assert.equal(Math.round(wall1MinX), 4, 'queued move on flat wall 1 landed on hydrated wall 1 mesh at x=4');
   state().clearPendingMeshTranslations();
+});
+
+it('#14770/#14752 resident model A posts synchronously and applies despite early-draw model B withdrawal, while early-draw target A waits past B withdrawal', async () => {
+  // Phase 1: resident model A stays synchronous and applies even when unrelated early-draw model B is active and withdraws.
+  await firstOpening(OCCURRENCES, roomAndOpening());
+  georeferenceSwiss();
+  attachWasmRtcFrame();
+  useViewerStore.setState({ editEnabled: true });
+  editable();
+
+  let remeshPosts = 0;
+  let releaseWorker: (() => void) | null = null;
+  setRemeshClientFactory(async () => ({
+    alive: true,
+    setConfig: () => {},
+    dispose: () => {},
+    styleWire: async () => ({
+      styleIds: new Uint32Array(), styleColors: new Uint8Array(),
+      materialElementIds: new Uint32Array(), materialColorCounts: new Uint32Array(), materialColors: new Uint8Array(),
+    }),
+    remesh: (request) => {
+      remeshPosts += 1;
+      const meshes = [...request.targets].map((id) => ({ ...triangleFor(id), ifcType: 'IfcWall' }));
+      if (remeshPosts === 1) return Promise.resolve({ meshes, csgFailures: 0, ms: { prepass: 0, produce: 0 } });
+      return new Promise((resolve) => {
+        releaseWorker = () => resolve({ meshes, csgFailures: 0, ms: { prepass: 0, produce: 0 } });
+      });
+    },
+  }));
+  try {
+    // Warm worker + style wire once on resident model A.
+    const warmup = await requestRemesh(useViewerStore.getState, MODEL, [1], 'shape');
+    assert.equal(warmup.status, 'applied');
+    assert.equal(remeshPosts, 1);
+
+    const modelA = model();
+    const earlyB = { ...fixtureModel('early-b', { idOffset: 100 }), ifcDataStore: null, geometryResult: null };
+    useViewerStore.setState({ models: new Map([[MODEL, modelA], ['early-b', earlyB]]) });
+    const endB = storedSceneDrawn({ id: 'early-b', name: 'early-b' });
+    try {
+      const remeshA = requestRemesh(useViewerStore.getState, MODEL, [2], 'shape');
+      // Synchronous fast path: resident model A must post to the warm worker before any microtask yield.
+      assert.equal(remeshPosts, 2, 'resident model A posted to remesh worker synchronously despite early-draw model B');
+
+      // Withdraw unrelated model B while A is in flight; A must still apply rather than returning stale.
+      endB(false);
+      assert.ok(releaseWorker);
+      releaseWorker!();
+      const outcomeA = await remeshA;
+      assert.equal(outcomeA.status, 'applied', 'resident model A applied despite unrelated model B withdrawal');
+
+      // Site-context anchor for resident model A also succeeds while early-draw model B is active and withdraws.
+      const endB2 = storedSceneDrawn({ id: 'early-b', name: 'early-b' });
+      try {
+        const anchorA = await resolveSiteContextAnchor(MODEL);
+        assert.equal(anchorA.ok, true, 'resident model A site-context anchor does not stall on early-draw model B');
+      } finally {
+        endB2(false);
+      }
+    } finally {
+      endB(false);
+    }
+  } finally {
+    setRemeshClientFactory(null);
+  }
+
+  // Phase 2: target model A in early-draw waits past unrelated model B's withdrawal, then applies when A itself publishes.
+  await firstOpening(OCCURRENCES, roomAndOpening());
+  await reopen();
+  attachWasmRtcFrame();
+  useViewerStore.setState({ editEnabled: true });
+  editable();
+  const reopenedA = model();
+  const earlyB = { ...fixtureModel('early-b', { idOffset: 100 }), ifcDataStore: null, geometryResult: null };
+  useViewerStore.setState({
+    models: new Map([
+      [MODEL, { ...reopenedA, ifcDataStore: null, geometryResult: null }],
+      ['early-b', earlyB],
+    ]),
+    ifcDataStore: null,
+    geometryResult: null,
+  });
+  const endA = storedSceneDrawn({ id: MODEL, name: MODEL });
+  const endB = storedSceneDrawn({ id: 'early-b', name: 'early-b' });
+  const mesher2 = installScriptedMesher((request) =>
+    [...request.targets].map((id) => ({ ...triangleFor(id), ifcType: 'IfcWall' })));
+  try {
+    let settledA = false;
+    const remeshA = requestRemesh(useViewerStore.getState, MODEL, [1], 'shape').then((outcome) => {
+      settledA = true;
+      return outcome;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.equal(settledA, false, 'early-draw target A waits before publishing');
+
+    // Withdrawing unrelated model B must not turn target A stale.
+    endB(false);
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.equal(settledA, false, 'early-draw target A keeps waiting after unrelated model B withdraws');
+
+    // Publishing target A lets target A hydrate and apply cleanly.
+    useViewerStore.setState({
+      models: new Map([[MODEL, reopenedA]]),
+      ifcDataStore: reopenedA.ifcDataStore,
+      geometryResult: reopenedA.geometryResult,
+    });
+    endA(true);
+    const outcomeA = await remeshA;
+    assert.equal(outcomeA.status, 'applied', 'early-draw target A applies after publishing despite earlier B withdrawal');
+  } finally {
+    endB(false);
+    endA(true);
+    mesher2.restore();
+  }
 });

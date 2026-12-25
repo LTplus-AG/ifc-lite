@@ -67,3 +67,23 @@ it('requires explicit target and refuses conflicting generation options', async 
   }
   expect(stderr).toContain('--import-footprints requires');
 });
+
+it('surfaces explicit warnings and an empty buildings layer when importing an empty footprint intermediate (#15131)', async () => {
+  const input = join(directory, 'empty.json'), output = join(directory, 'empty.glb');
+  await writeFile(input, JSON.stringify({
+    version: '2.0', complete: true,
+    diagnostics: [{ code: 'overture-buildings-empty', object_id: null, message: 'Overture lists no buildings in this area.' }],
+    metadata: { artifact_kind: 'context-footprint-intermediate-v1', horizontal_crs: 'OGC:CRS84', height_reference: 'unknown', massing: 'disabled', trusted_placement: false },
+    features: [],
+  }));
+  await siteContextCommand(['--import-footprints', input, '--target-crs', 'EPSG:32632', '--out', output, '--json']);
+  const report = JSON.parse(stdout) as { objects: number; warnings: string[] };
+  expect(report.objects).toBe(0);
+  expect(report.warnings.some(warning => warning.includes('Overture lists no buildings in this area.'))).toBe(true);
+  const snapshot = await decodeContextSnapshotGlb(await readFile(output));
+  expect(snapshot.layers).toHaveLength(1);
+  expect(snapshot.layers[0].kind).toBe('buildings');
+  expect(snapshot.layers[0].features).toEqual([]);
+  expect(snapshot.layers[0].complete).toBe(false);
+  expect(snapshot.layers[0].issues.some(issue => issue.code === 'overture-buildings-empty')).toBe(true);
+});

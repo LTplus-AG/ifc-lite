@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { expandTypeNamesToDescendants } from '@ifc-lite/data';
 import type { MeshData } from '@ifc-lite/geometry';
 import { createRoomCommandBackend, type createModellingStoreBackend, type PreparedRoomCommand, type RoomCommand } from '@ifc-lite/sdk';
 import { SpacePlateHandle } from '@ifc-lite/wasm';
@@ -23,6 +24,18 @@ import { expandAffectedSet } from '@/lib/remesh/affected-set';
 import { requestRemesh } from '@/lib/remesh/remesh-service';
 import { missingRoomWallGeometry, roomGeometryLease, type StoredRoomGeometry } from './store-adapter-room-geometry';
 import { nativeLengthUnitAvailable, readOnlyModelEditTarget } from '@/lib/actions/model-authoring-read-target';
+import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
+
+const productTypesBySchema = new Map<string, ReadonlySet<string>>();
+function productTypesForSchema(schemaVersion: string | undefined): ReadonlySet<string> {
+  const key = schemaVersion ?? '';
+  let types = productTypesBySchema.get(key);
+  if (!types) {
+    types = new Set(expandTypeNamesToDescendants(['IfcProduct'], schemaVersion));
+    productTypesBySchema.set(key, types);
+  }
+  return types;
+}
 
 type Methods = ReturnType<typeof createModellingStoreBackend>;
 
@@ -73,6 +86,14 @@ function createNativeRoomService(store: StoreApi) {
           if (!view || view.getShapeRevision() === 0 || !initialModel.ifcDataStore) return [];
           const edited = new Set(view.getEffectiveChanges().map((c) => c.entityId));
           if (edited.size === 0) return [];
+          // Non-product source edits (e.g. a wall profile or placement record edited via setPositionalAttribute)
+          // are not walked back to their owning products by expandAffectedSet, so remesh the storey's room inputs.
+          const productTypes = productTypesForSchema(initialModel.ifcDataStore.schemaVersion);
+          for (const id of edited) {
+            if (view.getNewEntity(id)) continue;
+            const type = effectiveContextType(initialModel.ifcDataStore, view, id);
+            if (!type || !productTypes.has(type.toUpperCase())) return ids;
+          }
           const affected = expandAffectedSet(initialModel.ifcDataStore, view, edited, 'shape');
           return ids.filter((id) => affected.has(id));
         })()

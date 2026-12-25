@@ -31,8 +31,9 @@ import {
 } from '@/lib/geometry-backing/stored-scene-read';
 import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
 import { modelIndices } from '@/lib/model-placement/model-indices';
-import { displayedTranslation } from '@/lib/model-placement/state';
-import { toRenderTranslation } from '@/lib/model-placement/translation';
+import { isZeroRotation, workspacePointToModelFrame } from '@/lib/model-placement/rotation';
+import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
+import { fromRenderTranslation, toRenderTranslation } from '@/lib/model-placement/translation';
 import { instancedModelRangeOf } from '@/utils/instancedExport';
 import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
 import { localIdInParseRange } from '@/store/globalId';
@@ -64,8 +65,13 @@ export function instancedRoomMeshes(
   const ownerIndex = range.rendererModelIndex ?? modelIndices(state.models).get(modelId);
   const singleModel = state.models.size <= 1;
   const view = state.mutationViews.get(modelId) ?? null;
-  const [sx, sy, sz] = toRenderTranslation(displayedTranslation(state.modelPlacement, modelId));
+  const placement = {
+    translation: displayedTranslation(state.modelPlacement, modelId),
+    rotation: placementFor(state.modelPlacement, modelId).rotation,
+  };
+  const [sx, sy, sz] = toRenderTranslation(placement.translation);
   const hasShift = sx !== 0 || sy !== 0 || sz !== 0;
+  const hasRotation = !isZeroRotation(placement.rotation);
   const out: MeshData[] = [];
   for (const globalId of scene.getInstancedEntityIds()) {
     if (skipGlobalIds?.has(globalId)) continue;
@@ -80,7 +86,27 @@ export function instancedRoomMeshes(
       if (ownerIndex !== undefined && pieceOwner !== ownerIndex) continue;
       const copy = copyMeshShell(piece);
       copy.ifcType = ifcType;
-      if (hasShift) {
+      if (hasRotation) {
+        const o = piece.origin ?? [0, 0, 0];
+        const base = toRenderTranslation(
+          workspacePointToModelFrame(fromRenderTranslation({ x: o[0], y: o[1], z: o[2] }), placement),
+        );
+        const src = piece.positions;
+        const dst = new Float32Array(src.length);
+        for (let i = 0; i < src.length; i += 3) {
+          const p = toRenderTranslation(
+            workspacePointToModelFrame(
+              fromRenderTranslation({ x: src[i] + o[0], y: src[i + 1] + o[1], z: src[i + 2] + o[2] }),
+              placement,
+            ),
+          );
+          dst[i] = p[0] - base[0];
+          dst[i + 1] = p[1] - base[1];
+          dst[i + 2] = p[2] - base[2];
+        }
+        copy.origin = base;
+        copy.positions = dst;
+      } else if (hasShift) {
         const o = piece.origin ?? [0, 0, 0];
         copy.origin = [o[0] - sx, o[1] - sy, o[2] - sz];
       }
@@ -128,11 +154,21 @@ function filterRoomFlatMeshes(
 ): MeshData[] {
   const out: MeshData[] = [];
   for (const mesh of stored) {
-    const ifcType = mesh.ifcType ?? effectiveContextType(store, view ?? null, mesh.expressId);
+    const ifcType = effectiveContextType(store, view ?? null, mesh.expressId) ?? mesh.ifcType;
     if (!isRoomMeshType(ifcType)) continue;
     out.push(detachRoomMesh(mesh, ifcType));
   }
   return out;
+}
+
+function typeMutationKey(view: ReturnType<ViewerState['getMutationView']>): string {
+  if (!view) return '';
+  const mutations = view.getTypeMutations();
+  if (mutations.size === 0) return '';
+  return [...mutations.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([id, mutation]) => `${id}:${mutation.newType}`)
+    .join(',');
 }
 
 /**
@@ -162,8 +198,8 @@ export async function readRoomModelMeshes(
 }
 
 type CacheEntry =
-  | { status: 'loading' }
-  | { status: 'ready'; storedFlat: readonly MeshData[]; allFlatLocalIds: readonly number[] }
+  | { status: 'loading'; typeKey: string }
+  | { status: 'ready'; typeKey: string; storedFlat: readonly MeshData[]; allFlatLocalIds: readonly number[] }
   | { status: 'read-error'; reason: string };
 
 let cache = new WeakMap<IfcDataStore, CacheEntry>();
@@ -221,25 +257,27 @@ export function resolveStoredRoomMeshes(state: ViewerState, modelId: string): St
   }
   const store = model.ifcDataStore;
   if (!store) return { status: 'unavailable', reason: new ModelShapesUnreadableError(model).message };
+  const typeKey = typeMutationKey(state.getMutationView(modelId));
   const entry = cache.get(store);
-  if (!entry) {
+  if (!entry || (entry.status !== 'read-error' && entry.typeKey !== typeKey)) {
     const targetCache = cache;
-    targetCache.set(store, { status: 'loading' });
+    const loadingEntry: CacheEntry = { status: 'loading', typeKey };
+    targetCache.set(store, loadingEntry);
     void readStoredFlatMeshes(model).then(
       (stored) => {
-        if (cache !== targetCache) return;
+        if (cache !== targetCache || targetCache.get(store) !== loadingEntry) return;
         if (!stored) {
           targetCache.set(store, { status: 'read-error', reason: new ModelShapesUnreadableError(model).message });
         } else {
           const liveView = getViewerState().getMutationView(modelId);
           const storedFlat = filterRoomFlatMeshes(store, liveView, stored);
           const allFlatLocalIds = [...new Set(stored.map((mesh) => mesh.expressId))];
-          targetCache.set(store, { status: 'ready', storedFlat, allFlatLocalIds });
+          targetCache.set(store, { status: 'ready', typeKey: typeMutationKey(liveView), storedFlat, allFlatLocalIds });
         }
         notifyCache();
       },
       (error: unknown) => {
-        if (cache !== targetCache) return;
+        if (cache !== targetCache || targetCache.get(store) !== loadingEntry) return;
         const reason = error instanceof ModelShapesUnreadableError ? error.message : new ModelShapesUnreadableError(model, error).message;
         targetCache.set(store, { status: 'read-error', reason });
         notifyCache();

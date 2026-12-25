@@ -106,7 +106,16 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
   const deletion = mutation.type.startsWith('DELETE');
   const start = deletion ? live.after : live.before;
   const own: Rows = new Map(live.after.entries);
-  const had: Rows = new Map(start.entries), rows: Rows = new Map(had), edits: Rows = new Map();
+  const had: Rows = new Map(start.entries);
+  if (!deletion && (after.created || before.created)) {
+    // Keep any drop or tombstone that `write()` applied when this record actually replaces `start.created` (#14667).
+    for (const [key, prior] of had) {
+      const afterWrite = own.get(key);
+      if (!afterWrite) had.delete(key);
+      else if (afterWrite.operation === 'DELETE' && prior.operation !== 'DELETE') had.set(key, afterWrite);
+    }
+  }
+  const rows: Rows = new Map(had), edits: Rows = new Map();
   const created = after.created && ('properties' in after.created ? after.created.properties : after.created.quantities);
   const members = new Set(created?.map(member => from + member.name));
   const stays = new Set<string>(after.entries.map(([key]) => key));

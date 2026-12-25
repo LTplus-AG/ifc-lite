@@ -208,7 +208,7 @@ export const pack24It = {
   "hostedPlace.outsideHost": "Non entra in questo elemento ospitante: modifica posizione o dimensioni",
   "hostedPlace.unevenWall": "Qui il muro ha un angolo, un risvolto o un gradino: indica un tratto dritto",
   "hostedPlace.splitWall": "Un'altra parte di questo muro si trova in linea: indica un punto di lato",
-  "hostedPlace.angledWall": "Questo muro è obliquo rispetto al proprio sistema di posizionamento, quindi un'apertura non può essere allineata con esso",
+  "hostedPlace.angledWall": "Questo muro è disegnato obliquo nel file, quindi una porta o una finestra non può essere allineata con esso",
   "hostedPlace.shallowCut": "L'apertura non è abbastanza profonda per il muro in quel punto: inseriscine una nuova lì",
   'commandPalette.tool.opening.label': 'Ritaglia aperture',
   'commandPalette.tool.door.label': 'Posiziona porte',

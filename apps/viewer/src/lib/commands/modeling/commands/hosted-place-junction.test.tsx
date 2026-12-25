@@ -213,6 +213,24 @@ describe('hosted placement where walls meet (#15206)', () => {
     assert.equal(planHost([2.9, 0.45], 0.01), thick);
     assert.notEqual(snappedTo(), thick);
   });
+
+  it('plan: a body that reaches far from its axis still holds the cursor', async () => {
+    const [deep] = await openWalls([[0, 0, 0], [6, 0, 0], 12]);
+    assert.equal(planHost([3, 5.5], 0.01), deep);
+  });
+
+  it('plan: the corner an L-shaped wall leaves empty is not in the wall, so the snap decides', async () => {
+    // INT_4 with a second leg, 0.24 m thick, from its start to y = 6.25.
+    const step = FZK.replace(/^#14992=.*$/m, '#14992= IFCPOLYLINE((#14984,#14986,#14988,#14990,#99990001,#99990002,#14984));\n'
+      + '#99990001= IFCCARTESIANPOINT((0.24,2.));\n#99990002= IFCCARTESIANPOINT((0.,2.));');
+    assert.notEqual(step, FZK);
+    await openHouse('door.place', true, step);
+    const other = s().addWall(MODEL_ID, GROUND, { Start: [9, 4.8, 0], End: [9, 5.6, 0], Thickness: 0.2, Height: 2.5 });
+    assert.ok('expressId' in other);
+    assert.equal(planHost([8.85, 5.1], 0.02), other.expressId, 'in the empty corner, 5 cm beside the other wall');
+    assert.equal(snappedTo(), other.expressId);
+    assert.equal(planHost([8.5, 4.1], 0.005), INT_4, 'in the L-shaped wall');
+  });
 });
 
 describe('an opening beside a wall that stands on a slab (#15206)', () => {

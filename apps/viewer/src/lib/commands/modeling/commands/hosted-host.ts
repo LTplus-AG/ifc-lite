@@ -57,8 +57,10 @@ export interface HostHit {
 const REACH = 0.05;
 /** Rounding on "inside a body": a pointer exactly on a wall's face is on that wall. */
 const FACE_EPS = 1e-6;
-/** No wall is so thick that its axis is farther than this from a point in it, metres. */
-const MAX_THICKNESS = 5;
+/** Walls whose axis is farther than this from the point are not read, metres, except the `NEAREST` ones. */
+const MAX_AXIS_DISTANCE = 5;
+/** So many nearest walls are read at any distance: a body can lie far from its axis. */
+const NEAREST = 4;
 
 /**
  * Per loaded model: its parsed store is the cache key, so a model that is
@@ -126,7 +128,7 @@ function hostCache(s: ViewerState, store: IfcDataStore): HostCache {
   return cache.hosts;
 }
 
-/** The host's plan outline in its own frame, or null when it has none to read; read when first asked for. */
+/** The host's plan outline in its own frame, or null when it has none that says what is in the wall; read when first asked for. */
 function outlineOf(s: ViewerState, modelId: string, host: HostHit): readonly Vec2[] | null {
   const store = s.models.get(modelId)?.ifcDataStore;
   if (!store) return null;
@@ -206,11 +208,11 @@ function over(host: HostHit, p: Vec2, reach: number): boolean {
   return u >= host.x[0] - reach && u <= host.x[1] + reach && v >= host.y[0] - reach && v <= host.y[1] + reach;
 }
 
-/** Whether `p` is in the wall's body in plan, up to rounding. */
+/** Whether `p` is surely in the wall's body in plan, up to rounding; never for a wall without a convex outline. */
 function inBody(s: ViewerState, modelId: string, host: HostHit, p: Vec2): boolean {
   if (!over(host, p, FACE_EPS)) return false;
   const outline = outlineOf(s, modelId, host);
-  return !outline || inConvexOutline(outline, toHostLocal(host, p), FACE_EPS);
+  return outline !== null && inConvexOutline(outline, toHostLocal(host, p), FACE_EPS);
 }
 
 function slabCandidates(ctx: Pick<CommandContext, 'get' | 'modelId' | 'storeyId'>, state: ViewerState, s: SnapResult): HostHit[] {
@@ -240,7 +242,7 @@ function slabCandidates(ctx: Pick<CommandContext, 'get' | 'modelId' | 'storeyId'
  * The host under the pointer on the session storey, first match wins:
  *   1. with `slabs`, a slab the point snapped to (#9296);
  *   2. the wall (or slab, with `slabs`) the 3D ray hit;
- *   3. the wall whose body the unsnapped cursor is inside, also when the ray hit
+ *   3. the wall whose (convex) body the unsnapped cursor is inside, also when the ray hit
  *      something in it that is no host, like a window; where bodies overlap at a
  *      corner, the snapped one, else the nearest axis;
  *   4. the wall the point snapped to;
@@ -250,15 +252,18 @@ export function hostUnderCursor(ctx: Pick<CommandContext, 'get' | 'modelId' | 's
   if (ctx.storeyId === null) return null;
   const state = ctx.get();
   const axes = storeyAxes(state, ctx.modelId, ctx.storeyId);
-  const slabsHere = slabs ? slabCandidates(ctx, state, s) : [];
+  let slabsRead: readonly HostHit[] | undefined;
+  /** The slabs under the point; the storey's slabs are read only when a slab can be the answer. */
+  const slabsHere = () => slabsRead ??= slabs ? slabCandidates(ctx, state, s) : [];
+  const isWall = (expressId: number) => axes.some((w) => w.expressId === expressId);
   const wallOf = (entity: SnapResult['pointed']): HostHit | null =>
-    entity?.modelId === ctx.modelId && axes.some((w) => w.expressId === entity.expressId) ? readHost(state, ctx.modelId, entity.expressId) : null;
+    entity?.modelId === ctx.modelId && isWall(entity.expressId) ? readHost(state, ctx.modelId, entity.expressId) : null;
   const slabOf = (entity: SnapResult['pointed']): HostHit | null =>
-    (entity?.modelId === ctx.modelId && slabsHere.find((slab) => slab.expressId === entity.expressId)) || null;
+    (entity?.modelId === ctx.modelId && !isWall(entity.expressId) && slabsHere().find((slab) => slab.expressId === entity.expressId)) || null;
   /** The first wall, nearest axis first, that passes `accepts`; no further wall is read. */
   const nearestWall = (p: Vec2, accepts: (host: HostHit) => boolean): HostHit | null => {
     const near = axes.map((w) => ({ id: w.expressId, d: distanceToAxis(p, w) }))
-      .filter(({ d }) => d <= MAX_THICKNESS + REACH).sort((a, b) => a.d - b.d);
+      .sort((a, b) => a.d - b.d).filter(({ d }, i) => i < NEAREST || d <= MAX_AXIS_DISTANCE);
     for (const { id } of near) {
       const host = readHost(state, ctx.modelId, id);
       if (host && accepts(host)) return host;
@@ -274,5 +279,5 @@ export function hostUnderCursor(ctx: Pick<CommandContext, 'get' | 'modelId' | 's
   const holdsCursor = (host: HostHit) => cursor !== undefined && inBody(state, ctx.modelId, host, cursor);
   if (snapped && holdsCursor(snapped)) return snapped;
   return (cursor && nearestWall(cursor, holdsCursor))
-    ?? snapped ?? nearestWall(s.local, (host) => over(host, s.local, REACH)) ?? slabsHere[0] ?? null;
+    ?? snapped ?? nearestWall(s.local, (host) => over(host, s.local, REACH)) ?? slabsHere()[0] ?? null;
 }

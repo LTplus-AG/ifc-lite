@@ -2,12 +2,12 @@
 diff --git a/apps/viewer/src/lib/collab/room-units.ts b/apps/viewer/src/lib/collab/room-units.ts
 --- a/apps/viewer/src/lib/collab/room-units.ts
 +++ b/apps/viewer/src/lib/collab/room-units.ts
-@@ -70,7 +70,7 @@ export const quantityInRoom = (roomStore: IfcDataStore, quantity: Quantity, unit
+@@ -98,7 +98,7 @@ function unitsByFile(source: RoomSymbolicSource): SlotUnits | undefined {
   */
  export function applyRoomUnits(store: IfcDataStore, slot: ModelSlot): void {
-   const file = roomSymbolicSource(store)?.dataStore;
--  const units = file && roomUnitsOf(file);
-+  const units = slot.units ?? (file && roomUnitsOf(file));
+   const source = roomSymbolicSource(store);
+-  const units = source && unitsByFile(source);
++  const units = slot.units ?? (source && unitsByFile(source));
    if (!units && slot.schemaVersion === 'IFC5') return;
    if (slot.units) seededInFileUnits.add(store);
    declareProjectUnits(store.entityIndex, new Map(Object.entries(units ?? {})));

@@ -9,7 +9,7 @@ import { getAttributeNamesAcrossSchemas, type IfcDataStore } from '@ifc-lite/par
 import type { Property, PropertyValue, Quantity } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
 import { roomSymbolicSource } from './room-symbolic-source';
-import { quantityInRoom, roomUnitsOf } from './room-units';
+import { holdsFileUnits, inUnitOfFile, quantityInRoom, roomUnitsOf } from './room-units';
 import { propertyValueTypeFor } from './mutation-bridge';
 import { asExpressIdRef, readAttributes, resolvePlacementChain } from '@/lib/placement-core';
 import { resolveRotationState } from '@/lib/placement-rotate';
@@ -32,6 +32,19 @@ function propertyEqual(left: Property, right: Property): boolean {
     return left.value === JSON.stringify(right.value);
   }
   return valuesEqual(left.value, right.value) && (left.dataType ?? PROPERTY_TYPE_NAMES[left.type])?.toUpperCase() === (right.dataType ?? PROPERTY_TYPE_NAMES[right.type])?.toUpperCase();
+}
+
+const hasOwnUnit = ({ explicitUnit, explicitUnitUnresolved }: Quantity): boolean => Boolean(explicitUnit || explicitUnitUnresolved);
+
+/**
+ * The number to write for an edit of a quantity that has a unit of its own in the file. That unit goes with the edit, and
+ * the number is written in the unit of the file. The room holds it in that already, except in an older version's room,
+ * where it is still in the quantity's own unit. `null`, with a warning, when that unit cannot be read.
+ */
+function writtenInUnitOfFile(roomStore: IfcDataStore, original: Quantity, value: number, units: ReturnType<typeof roomUnitsOf>, place: string): number | null {
+  const written = holdsFileUnits(roomStore) ? value : inUnitOfFile({ ...original, value }, units);
+  if (written === null) console.warn(`[room export] ${place} was edited, but its unit cannot be read: left as in the file`);
+  return written;
 }
 
 function snapshotView(
@@ -116,14 +129,16 @@ function snapshotView(
       const displayed = roomQsetDisplay.get(qsetName)?.quantities.find(item => item.name === quantityName);
       const current: Quantity = { name: quantityName, type: original?.type ?? displayed?.type ?? 0, value };
       if (original && quantityInRoom(roomStore, original, units) === value) continue;
+      const ownUnit = original !== undefined && hasOwnUnit(original);
+      const written = ownUnit ? writtenInUnitOfFile(roomStore, original, value, units, `${qsetName}.${quantityName}`) : value;
+      if (written === null) continue;
       view.setQuantity(
         sourceId,
         qsetName,
         quantityName,
-        value,
+        written,
         original?.type ?? current.type,
-        // The room's number is in the unit of the file, also where the file has the quantity in another.
-        original?.explicitUnit || original?.explicitUnitUnresolved ? null : original?.unit ?? displayed?.unit,
+        ownUnit ? null : original?.unit ?? displayed?.unit,
       );
     }
 
@@ -187,6 +202,16 @@ export function roomStepExportSource(
     return out;
   };
   const view = snapshotView(roomStore, portable, modelId);
+  const units = roomUnitsOf(portable.dataStore);
+  /** An edit nobody was sent names no unit, because the room's model has none for the quantity. In the file it can have one. */
+  const inFileUnit = (mutation: Mutation): Mutation[] => {
+    const { type, entityId, psetName, propName, newValue } = mutation;
+    if ((type !== 'CREATE_QUANTITY' && type !== 'UPDATE_QUANTITY') || mutation.unit !== undefined || typeof newValue !== 'number') return [mutation];
+    const original = portable.dataStore.getQuantities(entityId).find(({ name }) => name === psetName)?.quantities.find(({ name }) => name === propName);
+    if (!original || !hasOwnUnit(original)) return [mutation];
+    const written = writtenInUnitOfFile(roomStore, original, newValue, units, `${psetName}.${propName}`);
+    return written === null ? [] : [{ ...mutation, newValue: written, unitRemoved: true }];
+  };
   const mutations: Mutation[] = (roomView?.getMutations() ?? []).map(({ setExpressId: _roomRecord, ...mutation }) => ({
     // A detachment also pins the room's own set record. In the source file that
     // id is another record, so the set's GlobalId alone selects it (#14641).
@@ -194,7 +219,7 @@ export function roomStepExportSource(
     modelId,
     entityId: sourceIdByRoomId.get(mutation.entityId)!,
   }));
-  view.applyMutations(mutations);
+  view.applyMutations(mutations.flatMap(inFileUnit));
   return {
     dataStore: portable.dataStore,
     mutationView: view.hasPendingChanges() ? view : undefined,

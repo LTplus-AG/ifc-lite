@@ -5,7 +5,7 @@
 /**
  * `useProjectorTick`: wakes a React re-render on the shared `SceneProjector`'s
  * dirty tick, replacing a component's own private `requestAnimationFrame`
- * polling loop (the `useCameraTickSubscription` pattern `GizmoOverlay`,
+ * polling loop (the `useCameraTickSubscription` pattern
  * `WallEndpointOverlay` and `PlacementGizmo` each ran independently, #5510;
  * `ZoneOverlay` and `SplitOverlay` followed, #5512 —
  * `useCameraTickSubscription` itself is deleted once every consumer is off
@@ -41,7 +41,7 @@ import { useSceneProjector } from './SceneProjectorProvider';
 
 export function useProjectorTick(active: boolean): number {
   const projector = useSceneProjector();
-  // Each hook instance needs its own anchor id — `GizmoOverlay` and
+  // Each hook instance needs its own anchor id — `TransformHandles` and
   // `WallEndpointOverlay` both mount under the same `ToolOverlays`
   // `SceneOverlayRoot` and both call this hook concurrently; a shared
   // fixed id would collide in the projector's anchor map (`Map.set`

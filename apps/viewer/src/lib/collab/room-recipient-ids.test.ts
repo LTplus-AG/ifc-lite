@@ -212,6 +212,25 @@ describe('the numbers of a recipient\'s elements (#14699)', () => {
     assert.notEqual(r.idOf('f', 'next'), brief);
   });
 
+  it('return with an element that was made and deleted before a rebuild and is undone after it', async () => {
+    const r = await room({ f: ['wall'] }), path = r.pathOf('f', 'brief');
+    await r.rebuild();
+    const store = r.model('f').ifcDataStore!, view = new MutablePropertyView(store.properties, 'ids');
+    r.person.store.get().mutationViews.set(r.model('f').id, view);
+    r.create(path, 'IfcWall');
+    assert.ok(createRemoteOverlayEntity(store, view, path, 'IfcWall', {}));
+    const brief = entityForPath(store, path)!;
+    collab.deleteEntity(r.doc, path);
+    assert.ok(deleteRemoteOverlayEntity(store, view, brief));
+    await r.rebuild();
+    r.create(path, 'IfcWall');
+    registerEntityPath(r.model('f').ifcDataStore!, brief, path);
+    for (let count = 0; count < 2; count++) {
+      await r.rebuild();
+      assert.equal(r.idOf('f', 'brief'), brief);
+    }
+  });
+
   it('never reach those of the next model when an element is added on screen, by anyone', async (t) => {
     const r = await room({ a: ['wall'], b: ['other'] });
     await r.rebuild();
@@ -367,6 +386,27 @@ describe('the shapes of a recipient\'s elements (#14699)', () => {
     await r.shape(wall, 2);
     await r.rebuild();
     assert.deepEqual(r.shapes('f'), [[wall, 2]]);
+  });
+
+  it('are kept decoded only while a file of the room shows them', async (t) => {
+    const r = await room({ a: ['wall'], b: ['wall'] }), fetched: string[] = [], get = r.blobs.get.bind(r.blobs);
+    t.mock.method(r.blobs, 'get', (hash: string) => { fetched.push(hash); return get(hash); });
+    const [a, b] = ['a', 'b'].map((file) => r.pathOf(file, 'wall'));
+    const first = await r.shape(a, 1);
+    await r.shape(b, 1);
+    await r.rebuild();
+    assert.deepEqual([...new Set(fetched)], [first]);
+    fetched.length = 0;
+    // Still in the other file: not fetched again when it comes back.
+    const second = await r.shape(a, 2);
+    await r.rebuild();
+    await r.shape(a, 1);
+    await r.rebuild();
+    assert.deepEqual(fetched, [second]);
+    // The second one was in no file any more, so it was not kept.
+    await r.shape(a, 2);
+    await r.rebuild();
+    assert.deepEqual(fetched, [second, second]);
   });
 
   it('are left alone in one file when another file changes', async () => {

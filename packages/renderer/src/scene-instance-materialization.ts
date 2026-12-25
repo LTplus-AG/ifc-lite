@@ -3,6 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import type { SceneInstancedPiece } from './scene-contents.js';
+import { frameInstanceRecords, type InstanceFrame } from './instance-frame.js';
+import { templateLocalBox } from './scene-instance-upload.js';
+import { instanceNormalMatrix } from './instance-normal-matrix.js';
 import { INSTANCE_COLOR_OFFSET, INSTANCE_STRIDE_BYTES, prepareInstancedRender } from './instanced-render.js';
 interface Occurrence { templateIndex: number; byteOffset: number; originalColor: [number, number, number, number]; itemId?: number; appearanceStyleId?: number }
 export interface Template { modelIndex: number; positions: Float32Array; normals: Float32Array; indices: Uint32Array; instanceData: ArrayBuffer; canonicalAnchors?: Float64Array; canonicalMatrixTranslations?: Float32Array }
@@ -116,6 +119,7 @@ export function materializeInstances(expressId: number, occ: readonly Occurrence
       const m0 = dv.getFloat32(b + 0, true), m1 = dv.getFloat32(b + 4, true), m2 = dv.getFloat32(b + 8, true);
       const m4 = dv.getFloat32(b + 16, true), m5 = dv.getFloat32(b + 20, true), m6 = dv.getFloat32(b + 24, true);
       const m8 = dv.getFloat32(b + 32, true), m9 = dv.getFloat32(b + 36, true), m10 = dv.getFloat32(b + 40, true);
+      const [n0, n1, n2, n4, n5, n6, n8, n9, n10] = instanceNormalMatrix([m0, m1, m2, m4, m5, m6, m8, m9, m10]);
       const [m12, m13, m14] = occurrenceOrigin(tpl, b, dv);
       const n = tpl.positions.length;
       const positions = new Float32Array(n);
@@ -129,12 +133,10 @@ export function materializeInstances(expressId: number, occ: readonly Occurrence
         positions[i + 1] = m1 * x + m5 * y + m9 * z;
         positions[i + 2] = m2 * x + m6 * y + m10 * z;
         if (i + 2 < tpl.normals.length) {
-          // Rotate normals by the upper-3×3 (instancing transforms are rigid +
-          // uniform scale, so this is correct up to a renormalize).
           const nx = tpl.normals[i], ny = tpl.normals[i + 1], nz = tpl.normals[i + 2];
-          let rx = m0 * nx + m4 * ny + m8 * nz;
-          let ry = m1 * nx + m5 * ny + m9 * nz;
-          let rz = m2 * nx + m6 * ny + m10 * nz;
+          let rx = n0 * nx + n4 * ny + n8 * nz;
+          let ry = n1 * nx + n5 * ny + n9 * nz;
+          let rz = n2 * nx + n6 * ny + n10 * nz;
           const len = Math.hypot(rx, ry, rz) || 1;
           rx /= len; ry /= len; rz /= len;
           normals[i] = rx; normals[i + 1] = ry; normals[i + 2] = rz;
@@ -174,12 +176,18 @@ export function materializeInstances(expressId: number, occ: readonly Occurrence
  * With `budgetBytes`, each occurrence's bytes (its template's positions, normals and indices) are charged
  * BEFORE it is expanded, and a `RangeError` is thrown as soon as the total would exceed the budget: a read
  * too large is refused without allocating it first.
+ *
+ * `frame`: the alignment the model's occurrences are drawn in (`setModelInstanceFrame`), so the copies
+ * stand where the picture shows them.
  */
 export function materializeShardOccurrences(
   shard: DecodedInstancedShard, modelIndex: number, keyPrefix: string,
-  wanted?: (entityId: number) => boolean, budgetBytes?: number,
+  wanted?: (entityId: number) => boolean, budgetBytes?: number, frame?: InstanceFrame | null,
 ): MeshData[] {
   const prepared = prepareInstancedRender(shard);
+  if (frame) for (const t of prepared) {
+    frameInstanceRecords(frame.map, t.instanceBuffer, t.canonicalAnchors, t.canonicalMatrixTranslations, templateLocalBox(t.positions));
+  }
   const templates = prepared.map((t) => ({ modelIndex, positions: t.positions, normals: t.normals, indices: t.indices,
     instanceData: t.instanceBuffer, canonicalAnchors: t.canonicalAnchors, canonicalMatrixTranslations: t.canonicalMatrixTranslations }));
   const byEntity = new Map<number, Occurrence[]>();

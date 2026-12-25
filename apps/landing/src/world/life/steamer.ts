@@ -121,7 +121,8 @@ void main() {
   float stem = 30.5 - vAt.x;
   float curl = abs(vAt.y) - (0.35 + 0.30 * stem);
   white += 0.7 * exp(-curl * curl * 2.2) * smoothstep(0.0, 2.0, stem) * exp(-stem * 0.13) * (0.5 + foam);
-  float road = exp(-pow(vAt.y / (5.0 + 0.05 * max(back, 0.0)), 2.0)) * smoothstep(20.0, 50.0, back) * exp(-age * 0.03);
+  float aside = vAt.y / (5.0 + 0.05 * max(back, 0.0));
+  float road = exp(-aside * aside) * smoothstep(20.0, 50.0, back) * exp(-age * 0.03);
   float rim = smoothstep(${ABEAM.toFixed(1)}, ${(ABEAM * 0.7).toFixed(1)}, abs(vAt.y)) * smoothstep(${ASTERN.toFixed(1)}, ${(ASTERN * 0.55).toFixed(1)}, -vAt.x);
   white = clamp(white, 0.0, 1.0) * rim * strength;
   float wave = slope * rim * strength;

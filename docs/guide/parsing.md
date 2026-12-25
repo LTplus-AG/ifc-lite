@@ -115,6 +115,8 @@ try {
 
 Existing tolerant `IfcParser.parseColumnar` behavior is unchanged. Its optional `onScanReport` callback exposes the same report without validating the envelope. Existing `onDiagnostic` string messages remain available.
 
+`store.dropCensus` counts the records the load kept and skipped, per class. A store from `WorkerParser` carries the same census as a direct parse. When the field is absent, the counts are unknown: do not read that as "nothing was skipped".
+
 ## Client-Side Parsing
 
 ### Basic Parsing
@@ -1187,7 +1189,10 @@ worker transport preserves these fields when reconstructing a store.
 `'declared'` when the first `IFCPROJECT`'s `IFCUNITASSIGNMENT` declares a
 `LENGTHUNIT` that resolves, and `'default'` when the scale is the unconfirmed
 `1.0` (metres) assumed otherwise, for example with no `IFCPROJECT`, no
-`UnitsInContext` or no `LENGTHUNIT`. A defaulted unit is also reported once per
+`UnitsInContext` or no `LENGTHUNIT`. An SI prefix IFC does not define, such as
+`.BANANA.`, is left out and also gives `'default'`; if a conversion factor is
+stated in such a unit, `lengthUnitScale` is that factor rather than `1.0`.
+Prefixes and unit types are read in any case. A defaulted unit is also reported once per
 parse through `onDiagnostic`, as a line starting with `units: `. A caller that
 compares lengths, areas or volumes, such as an IDS check, can use it to
 qualify or withhold a result. The worker transport carries the field; it is

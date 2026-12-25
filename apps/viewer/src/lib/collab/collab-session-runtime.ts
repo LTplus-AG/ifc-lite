@@ -9,6 +9,18 @@
  * initial viewer boot bundle.
  */
 
+import type { CollabSession, LocalPlacement, ModelSlotRef } from '@ifc-lite/collab';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
+import { resolve as translate } from '@/i18n/registry';
+import { collabServerUrl } from './config';
+import type { CollabAttempt, CollabAttemptApis } from './session-attempt';
+import type { ViewerState } from '@/store/index.js';
+import type { CollabSeedInput, CollabSessionRuntime } from '@/store/slices/collabSlice.types.js';
+import type { BootstrappedCollabSession, CollabSliceSet } from '@/store/slices/collabSlice.session.js';
+
+type RoomIfcxParser = (buffer: ArrayBuffer, knownIds?: ReadonlyMap<string, number>) => Promise<ViewerModelPayload>;
+
 export { attachRoomSpatialContextMirror } from './room-spatial-context-mirror';
 export {
   attachRemoteApply,
@@ -36,3 +48,120 @@ export {
   attachAnnotationInbound,
   annotationToCrdtFields,
 } from './annotation-sync';
+export { noteSent, noteTheirs } from './sent-edits';
+export { bindRoomPropertyApi } from './room-property-api';
+export { watchUnsentEdits } from '@/store/slices/unsent-edit-watch';
+export {
+  applyCollabRotateEntity,
+  applyCollabTranslateEntity,
+  applyMirroredPlacementEdit,
+  runMirrorEntityGeometry,
+  runMirrorEntityRestore,
+} from '@/store/slices/collabSlice.mirrors';
+
+export async function runOwnerSeedPhase(params: {
+  bootstrapped: BootstrappedCollabSession;
+  seed: CollabSeedInput;
+  roomId: string;
+  token?: string;
+  roomModels: Map<string, ModelSlotRef>;
+  parseIfcx: RoomIfcxParser;
+  isCurrent: () => boolean;
+  set: CollabSliceSet;
+}): Promise<void> {
+  const { bootstrapped, seed, roomId, token, roomModels, parseIfcx, isCurrent, set } = params;
+  const { session, collabMod, apis, rt } = bootstrapped;
+  const outcome = await rt.runOwnerSeed(
+    rt.buildOwnerSeedDeps({
+      session,
+      seed,
+      collab: collabMod,
+      geomApi: apis.geom,
+      serverUrl: collabServerUrl(),
+      roomId,
+      token,
+      roomModels,
+      parseIfcx,
+      isCurrent,
+      onPhase: (phase) => {
+        if (isCurrent()) set({ collabSeedPhase: phase });
+      },
+      onProgress: (progress) => {
+        if (isCurrent()) set({ collabSeedProgress: progress });
+      },
+    }),
+  );
+  if (outcome && isCurrent()) {
+    set({ collabSeedPhase: outcome.phase, collabSeedFailure: outcome.failure });
+  }
+}
+
+export async function runRecipientReconstructPhase(params: {
+  bootstrapped: BootstrappedCollabSession;
+  attempt: CollabAttempt;
+  roomId: string;
+  token?: string;
+  loadParseIfcx: () => Promise<RoomIfcxParser>;
+  isCurrent: () => boolean;
+  get: () => ViewerState;
+  set: CollabSliceSet;
+  reconcile: (modelId: string, store: IfcDataStore, entityId: number, placement: LocalPlacement) => void;
+}): Promise<void> {
+  const { bootstrapped, attempt, roomId, token, loadParseIfcx, isCurrent, get, set, reconcile } = params;
+  const { session, collabMod, apis, rt, sweepApi } = bootstrapped;
+  try {
+    await session.whenSynced;
+    const parseIfcx = await loadParseIfcx();
+    const blobStore = await rt.createSharedBlobStore(collabMod, collabServerUrl(), token);
+    const reconstructor = rt.createRoomReconstructor({
+      roomId,
+      session,
+      collab: collabMod,
+      geomApi: apis.geom,
+      sweepApi,
+      blobStore,
+      parseIfcx,
+      get,
+      setRoomModels: (models) => {
+        if (isCurrent()) set({ collabRoomModels: models });
+      },
+      notify: (message) => {
+        if (isCurrent()) set({ collabGeometryNotice: message });
+      },
+      applied: () => ({ loc: attempt.placementAppliedLoc, yaw: attempt.placementAppliedYaw }),
+      reconcile,
+    });
+    // First of all, so that a change during the first build is followed, and a later one when that build fails (#14858).
+    reconstructor.attachLive();
+    attempt.onRetire(reconstructor.teardown);
+    if (isCurrent() && !get().ifcDataStore) await reconstructor.refresh();
+  } catch (err) {
+    if (!isCurrent()) return;
+    console.error('[collab] model reconstruction failed:', err);
+    set({ collabGeometryNotice: translate('notices.collab.modelNotLoaded', { reason: err instanceof Error ? err.message : String(err) }) });
+  }
+}
+
+export function attachCollabAnnotations(
+  attempt: CollabAttempt,
+  session: CollabSession,
+  apis: CollabAttemptApis,
+  rt: CollabSessionRuntime,
+  get: () => ViewerState,
+): void {
+  try {
+    attempt.onRetire(rt.attachAnnotationInbound(session, apis.annotation, {
+      myId: () => get().collabIdentity.id,
+      getLocal: () => get().annotations,
+      upsertRemote: (a) => get().upsertRemoteAnnotation(a),
+      removeRemote: (id) => get().removeRemoteAnnotation(id),
+    }));
+    if (get().canCollabComment()) {
+      for (const a of get().annotations.values()) {
+        if (!a.remote) get().mirrorAnnotationUpsert(a);
+      }
+    }
+  } catch (err) {
+    console.error('[collab] annotation sync setup failed:', err);
+  }
+}

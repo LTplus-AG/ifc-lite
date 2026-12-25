@@ -94,7 +94,7 @@ describe('IFCX export names the elements it leaves out (#14869)', () => {
     await open(7);
     assert.deepEqual(await run(), ['P', 'Loose wall']);
     assert.match(said[0], /^info: .*1 warning/);
-    await waitFor(() => shell().includes('7 openings are not written as elements, because the shapes they cut already have the holes: #60, Hole 1, Hole 2, Hole 3, Hole 4 and 2 more'), 'the dialog does not name the openings');
+    await waitFor(() => shell().includes('7 openings are not written as elements of their own: #60, Hole 1, Hole 2, Hole 3, Hole 4 and 2 more'), 'the dialog does not name the openings');
   });
 
   it('changes only: names the changed opening and type, and only those', async () => {
@@ -102,7 +102,7 @@ describe('IFCX export names the elements it leaves out (#14869)', () => {
     edit(50); edit(51); edit(61);
     assert.deepEqual(await run(true), ['Loose wall']);
     assert.match(said[0], /^info: /);
-    await waitFor(() => shell().includes('1 opening is not written as an element, because the shape it cuts already has the hole: Hole 1'), 'the opening is missing');
+    await waitFor(() => shell().includes('1 opening is not written as an element of its own: Hole 1'), 'the opening is missing');
     assert.ok(shell().includes('1 changed type is not in the file, which holds only the elements themselves: Type W'));
   });
 
@@ -150,7 +150,7 @@ describe('IFCX export names the elements it leaves out (#14869)', () => {
 
   it('a type that was not edited is not called changed', () => {
     const type = { entityId: 51, type: 'IFCWALLTYPE', name: 'Type W', reason: 'type' as const };
-    assert.deepEqual(ifcxElementNotes({ leftOutElements: [type], parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [], quantitiesLeftOut: [] }, false),
+    assert.deepEqual(ifcxElementNotes({ leftOutElements: [type], parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [], quantitiesLeftOut: [], georeferencingLeftOut: [] }, false),
       ['1 type is not in the file, which holds only the elements themselves: Type W']);
   });
 

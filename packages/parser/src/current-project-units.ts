@@ -6,7 +6,9 @@ import { iterateEffectiveEntities } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { declaredProjectUnits } from './project-unit-set.js';
+import { getReference } from './attribute-helpers.js';
 import { extractProjectUnits, ProjectUnits, ProjectUnitReadError, type UnitEntityReader } from './project-units.js';
+import { isOtherUnit } from './unit-record-type.js';
 
 export const MAX_PROJECTS = 256;
 
@@ -20,10 +22,37 @@ export function liveProjectIds(store: IfcDataStore, view?: MetadataReadView, lim
     return ids;
 }
 
+/** Whether the view takes away a project the store holds or its unit assignment, or puts another assignment in its place. */
+function unitContextEdited(store: IfcDataStore, view: MetadataReadView): boolean {
+    const live = new Set(liveProjectIds(store, view));
+    for (const { expressId } of iterateEffectiveEntities(store, undefined, ['IfcProject'])) {
+        if (!live.has(expressId) || editsUnitContext(view, expressId)) return true;
+    }
+    return false;
+}
+
+function editsUnitContext(view: MetadataReadView, projectId: number): boolean {
+    return view.getPositionalMutationsForEntity(projectId)?.has(8) === true
+        || view.getAttributeMutationsForEntity(projectId).some(edit => edit.name === 'UnitsInContext');
+}
+
 export interface CurrentProjectUnitResult {
     status: 'available' | 'unavailable';
     reason: string | null;
     value: ProjectUnits | null;
+}
+
+/**
+ * The members of a unit assignment that a read of only some unit types has to look at. A deleted unit has no current
+ * record that says its type, so the one of the file does: a deleted angle unit is no reason to refuse lengths (#15039).
+ * Only the list is shortened. A unit that is built from a deleted one stays unreadable.
+ */
+function neededMembers(store: IfcDataStore, view: MetadataReadView, members: readonly unknown[], types: ReadonlySet<string>): readonly unknown[] {
+    const needed = members.filter(member => {
+        const id = getReference(member);
+        return id === undefined || !view.isDeleted(id) || !isOtherUnit(effectiveMetadataRecord(store, id), types);
+    });
+    return needed.length > 0 ? needed : members;
 }
 
 /** Strict native display context for the model and its optional overlay (#7353). */
@@ -31,7 +60,9 @@ export function readCurrentProjectUnits(
     store: IfcDataStore, view?: MetadataReadView, projectId?: number, types?: ReadonlySet<string>,
 ): CurrentProjectUnitResult {
     const stated = declaredProjectUnits(store.entityIndex);
-    if (stated) return { status: 'available', reason: null, value: stated };
+    if (stated) return view && unitContextEdited(store, view)
+        ? { status: 'unavailable', reason: 'Native project unit context was edited', value: null }
+        : { status: 'available', reason: null, value: stated };
     if (!view && !store.source?.length) {
         return { status: 'unavailable', reason: 'Native project units require source or a surviving mutation view', value: null };
     }
@@ -51,10 +82,12 @@ export function readCurrentProjectUnits(
             const record = effectiveMetadataRecord(store, id, view);
             if (!record) throw new ProjectUnitReadError('Native project unit dependency is unreadable');
             // A clear remains explicit in the session overlay, even when the saved slot was $.
-            if (view && id === selected && record.attributes[8] === null &&
-                (view.getPositionalMutationsForEntity(id)?.has(8) ||
-                 view.getAttributeMutationsForEntity(id).some(edit => edit.name === 'UnitsInContext'))) {
+            if (view && id === selected && record.attributes[8] === null && editsUnitContext(view, id)) {
                 throw new ProjectUnitReadError('Native project unit context is unset');
+            }
+            const members = record.attributes[0];
+            if (view && types && Array.isArray(members) && record.type.toUpperCase() === 'IFCUNITASSIGNMENT') {
+                return { type: record.type, attributes: [neededMembers(store, view, members, types)] };
             }
             return record;
         };

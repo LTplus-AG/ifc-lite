@@ -1638,6 +1638,117 @@ describe('CsvConnector.match: created entities follow the model schema (#14984)'
     expect(view.getPropertyValue(created, 'Pset_Review', 'Status')).toBe('ApprovalOnly');
     expect(view.getPropertyValue(1, 'Pset_Review', 'Status')).toBeNull();
   });
+
+  it('positional overrides (including null clears) and retypes win over named edits on parsed source entities', () => {
+    const { entities, strings } = makeEntities([
+      { expressId: 1, globalId: 'guid-wall-1', name: 'OriginalWall' },
+    ]);
+    const view = new MutablePropertyView(null, 'model-1');
+    view.setOnDemandExtractor(() => []);
+    const connector = new CsvConnector(entities, view, strings, undefined, 'IFC2X3');
+
+    // IfcWall Name is slot 2: positional edit wins over a subsequent named rename.
+    view.setPositionalAttribute(1, 2, 'PositionalWall');
+    view.setAttribute(1, 'Name', 'NamedWall');
+    expect(matchByName(connector, 'PositionalWall')).toEqual([1]);
+    expect(matchByName(connector, 'NamedWall')).toEqual([]);
+    expect(matchByName(connector, 'OriginalWall')).toEqual([]);
+
+    // Explicit positional null clear wins over the named rename too.
+    view.setPositionalAttribute(1, 2, null);
+    expect(matchByName(connector, 'PositionalWall')).toEqual([]);
+    expect(matchByName(connector, 'NamedWall')).toEqual([]);
+    expect(matchByName(connector, 'OriginalWall')).toEqual([]);
+
+    // Undo positional edit falls back to the pending named rename.
+    view.removePositionalMutation(1, 2);
+    expect(matchByName(connector, 'NamedWall')).toEqual([1]);
+
+    // Retyping to an IFC2X3 class without Name drops the key; undo restores it.
+    view.setEntityType(1, 'IfcMaterialLayer');
+    expect(matchByName(connector, 'NamedWall')).toEqual([]);
+    view.removeTypeMutation(1);
+    expect(matchByName(connector, 'NamedWall')).toEqual([1]);
+  });
+
+  it('unedited source entities never ask for their class and keep table values even for classes without Name in schema tables', () => {
+    const { entities, strings } = makeEntities([
+      { expressId: 1, globalId: 'guid-layer-1', name: 'Layer-1' },
+    ]);
+    entities.getTypeName = () => 'IfcMaterialLayer';
+    const getExactTypeName = vi.fn(() => 'IfcMaterialLayer');
+    entities.getExactTypeName = getExactTypeName;
+
+    const view = new MutablePropertyView(null, 'model-1');
+    view.setOnDemandExtractor(() => []);
+    const connector = new CsvConnector(entities, view, strings, undefined, 'IFC2X3');
+
+    // No retype and no positional edit: getExactTypeName is never called and table Name is kept.
+    expect(matchByName(connector, 'Layer-1')).toEqual([1]);
+    expect(getExactTypeName).not.toHaveBeenCalled();
+
+    // Named-only edit also skips class lookup.
+    view.setAttribute(1, 'Name', 'Layer-2');
+    expect(matchByName(connector, 'Layer-2')).toEqual([1]);
+    expect(getExactTypeName).not.toHaveBeenCalled();
+  });
+
+  it('#15086: retyping a parsed IfcWall to known 0-attribute IfcVertex drops Name and GlobalId matches across IFC2X3/IFC4/IFC4X3, while unknown and non-entity types keep fallback', () => {
+    const nonEntityTypes = [
+      'IfcLengthMeasure',
+      'IfcBinary',
+      'IfcArcIndex',
+      'IfcLineIndex',
+      'IfcComplexNumber',
+      'IfcCompoundPlaneAngleMeasure',
+      'IfcPropertySetDefinitionSet',
+    ];
+
+    for (const schema of ['IFC2X3', 'IFC4', 'IFC4X3'] as const) {
+      const { entities, strings } = makeEntities([
+        { expressId: 1, globalId: 'guid-wall-1', name: 'OriginalWall' },
+      ]);
+      entities.getTypeName = () => 'IfcWall';
+      const view = new MutablePropertyView(null, 'model-1');
+      view.setOnDemandExtractor(() => []);
+      const connector = new CsvConnector(entities, view, strings, undefined, schema);
+
+      const matchByGlobalId = (globalId: string) =>
+        connector
+          .match(connector.parse(`GlobalId,Note\n${globalId},ok`), {
+            matchStrategy: { type: 'globalId', column: 'GlobalId' },
+            propertyMappings: [],
+          })
+          .flatMap((m) => m.matchedEntityIds);
+
+      view.setAttribute(1, 'Name', 'RenamedWall');
+      expect(matchByName(connector, 'RenamedWall'), schema).toEqual([1]);
+      expect(matchByGlobalId('guid-wall-1'), schema).toEqual([1]);
+
+      // Known IFC class with zero explicit attributes: neither Name nor GlobalId matches.
+      view.setEntityType(1, 'IfcVertex');
+      expect(matchByName(connector, 'RenamedWall'), schema).toEqual([]);
+      expect(matchByName(connector, 'OriginalWall'), schema).toEqual([]);
+      expect(matchByGlobalId('guid-wall-1'), schema).toEqual([]);
+
+      // Undo restores Name and GlobalId matching.
+      view.removeTypeMutation(1);
+      expect(matchByName(connector, 'RenamedWall'), schema).toEqual([1]);
+      expect(matchByGlobalId('guid-wall-1'), schema).toEqual([1]);
+
+      // Genuinely unknown class keeps the existing fallback behavior.
+      view.setEntityType(1, 'IfcUnknownVendorClass');
+      expect(matchByName(connector, 'RenamedWall'), schema).toEqual([1]);
+      expect(matchByGlobalId('guid-wall-1'), schema).toEqual([1]);
+
+      // EXPRESS defined types (not entity classes) are unknown layouts, not 0-attribute entities.
+      for (const definedType of nonEntityTypes) {
+        view.setEntityType(1, definedType);
+        expect(matchByName(connector, 'RenamedWall'), `${schema}:${definedType}`).toEqual([1]);
+        expect(matchByGlobalId('guid-wall-1'), `${schema}:${definedType}`).toEqual([1]);
+      }
+    }
+  });
 });
 
 /**

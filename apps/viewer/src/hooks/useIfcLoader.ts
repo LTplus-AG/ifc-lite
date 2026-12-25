@@ -12,6 +12,7 @@ import { gpuOnlyRequested, installGpuOnlyResidency } from '@/lib/geometry-backin
 import { useCallback, useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
+import { modelDataWriters } from './ingest/modelDataWriters.js';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { gpuParametricGeneration, gpuParametricModelGeneration } from '@/store/gpuParametricQueue';
@@ -97,12 +98,8 @@ export function useIfcLoader() {
     setProgress,
     setGeometryProgress,
     setMetadataProgress,
-    setIfcDataStore,
-    setGeometryResult,
     setBoundedGeometryMode,
     appendGeometryBatch,
-    updateMeshColors,
-    updateCoordinateInfo,
     upsertModel,
     updateModel,
     registerModelOffset,
@@ -113,12 +110,8 @@ export function useIfcLoader() {
     setProgress: s.setProgress,
     setGeometryProgress: s.setGeometryProgress,
     setMetadataProgress: s.setMetadataProgress,
-    setIfcDataStore: s.setIfcDataStore,
-    setGeometryResult: s.setGeometryResult,
     setBoundedGeometryMode: s.setBoundedGeometryMode,
     appendGeometryBatch: s.appendGeometryBatch,
-    updateMeshColors: s.updateMeshColors,
-    updateCoordinateInfo: s.updateCoordinateInfo,
     upsertModel: s.upsertModel,
     updateModel: s.updateModel,
     registerModelOffset: s.registerModelOffset,
@@ -157,6 +150,7 @@ export function useIfcLoader() {
     if (primarySession) pendingPrimarySessionRef.current = primarySession;
     let currentSession = sessionOwner.value;
     const modelId = target.modelId ?? crypto.randomUUID();
+    const writers = modelDataWriters(modelId); // this load's data goes to its own model, whichever is active (#14847)
     const processedModel = source.processedModel && normalizedProcessedModel(source.processedModel); // one hash spelling for the record and the server
     let cancelled = false;
     const isCurrent = () => !cancelled && (target.kind === 'primary' && !primaryCommitted
@@ -178,7 +172,7 @@ export function useIfcLoader() {
 
     const { retryOperation: retryThisLoad = () => { void loadModel(source, target, { ...options, replacedScene: undefined, supersessionExempt: undefined, freedBefore: undefined }); } } = options ?? {}; // a Retry records the scene open then, and is a load the user started
     const showLoadError = loadFailureReporter(file, activity, retryThisLoad, options?.onLoadError, options?.siteContextArrival !== undefined);
-    const localAdmission = file && createLocalIfcLoadAdmission(file, { isCurrent, signal: metadataAbort.signal, onCancel: () => { activity.cancelled = true; primarySession?.settle(false); settleLoadUi(); },
+    const localAdmission = file && createLocalIfcLoadAdmission(file, { isCurrent, signal: metadataAbort.signal, onCancel: () => { activity.cancelled = true; if (initialized) updateModel(modelId, { loadState: 'error', loadError: 'declined' }); primarySession?.settle(false); settleLoadUi(); }, // a row begun before the prompt is discarded like a failed one
       onFailure: async error => {
         const candidate = useViewerStore.getState().models.get(modelId);
         if (!initialized && candidate?.sourceFile === file && candidate.loadState === 'pending' && !candidate.geometryResult) updateModel(modelId, { sourceReadRefused: true });
@@ -316,13 +310,13 @@ export function useIfcLoader() {
       let serverAttempted = false;
       const tryServer = async (source: Pick<ArrayBuffer, 'byteLength'>): Promise<boolean> => {
         if (isStale() || !localAdmission.allowsServer()) return false;
-        earlyScout?.clearProvisionalIfActive(setGeometryResult);
+        earlyScout?.clearProvisionalIfActive(writers.setGeometryResult);
         earlyScout?.supersede();
         serverAttempted = true;
         setLoading(true);
         useViewerStore.getState().setLoadingFileName(file.name);
         loadedBufferByteLength = source.byteLength;
-        loadStage = 'server-fetch';
+        loadStage = 'server-fetch'; if (initialized) primarySession?.settle(true); // a withdrawn snapshot already reset the viewer
         return handleServerLoadAttempt(() => loadFromServer(file, source, () => isStale(), metadataAbort.signal, modelId, initialized ? undefined : initializeModel), isStale, completeServerLoad);
       };
       localAdmission.setServer(async parsedBytes => !serverAttempted && target.kind === 'primary' && !useViewerStore.getState().mergeLayers && serverUploadsEnabled() && geometryKernel.serverEnabled
@@ -330,7 +324,7 @@ export function useIfcLoader() {
       const beginLoad = (skipPickStart = false) => { // normal admission or a decoded snapshot may start the primary
         commitPrimarySession(); // supersede old work before the new pick starter installs its own watchers
         if (!skipPickStart) runPickStart({ file, target, kernel: geometryKernel, retry: options?.isResourceRetry === true || options?.tierOverride !== undefined, isCurrent });
-        initializeModel();
+        initializeModel(skipPickStart ? 'snapshot' : undefined);
       };
       // The hook's per-load bindings, for the local-file path (ingest/localSourceLoad.ts → ingest/wasmModelLoad.ts).
       const b: LoadBindings = {
@@ -361,8 +355,8 @@ export function useIfcLoader() {
         describeSession: () => `mine=${currentSession}, current=${loadSessionRef.current}`, identity: sourceIdentity, session, firstPaint, facts, live, streamingMode,
         federatedHead, earlyScout, geometryKernel, localAdmission, loadFileRef,
         adoptPreparedSource: (prepared) => { finalizedSourceFile = prepared; placeholderSourceFile = prepared; }, initializeModel, beginLoad, tryServer, tryResourceRetry, finalizeModel, announceFrame: primarySession?.announceFrame, showLoadError,
-        settleLoadUi, revalidateServedCacheHit, loadFromCache, loadFederatedFromCache, saveToCache, setProgress, setError, setGeometryResult, setIfcDataStore,
-        updateModel, setGeometryStreamingActive, appendGeometryBatch, updateMeshColors, updateCoordinateInfo,
+        settleLoadUi, revalidateServedCacheHit, loadFromCache, loadFederatedFromCache, saveToCache, setProgress, setError, ...writers,
+        updateModel, setGeometryStreamingActive, appendGeometryBatch,
       });
     } catch (err) {
       console.error(`[useIfc] loadFile THREW (session=${currentSession}, current=${loadSessionRef.current}):`, err);
@@ -370,7 +364,7 @@ export function useIfcLoader() {
         settleLoadUi: () => settleLoadUi() }, err);
     } finally {
       primarySession?.settle(false); // before the scout clears the slot: it claims the ids of what is drawn there or still queued (#14549)
-      if (!activity.published && isCurrent()) earlyScout?.clearProvisionalIfActive(setGeometryResult);
+      if (!activity.published && isCurrent()) earlyScout?.clearProvisionalIfActive(writers.setGeometryResult);
       earlyScout?.cancel();
       settleResumable?.();
       if (target.kind === 'primary' && pendingPrimarySessionRef.current === sessionOwner) pendingPrimarySessionRef.current = null;
@@ -380,7 +374,7 @@ export function useIfcLoader() {
       finally { oocSession.cleanup(() => geometryHandle?.parseSettled(), true); geometryHandle?.release(); const restore = target.kind === 'primary' ? planReplacedSceneRestore(replacedScene, { initialized, current: isCurrent(), cancelled, modelId, file, freed: Promise.all([options?.freedBefore, geometryHandle?.disposed]) }, (source, reopen, kept) => loadModel(source, reopen, { ...kept, workflowOwner: options?.workflowOwner })) : undefined;
         if (target.kind === 'primary') discardPhantom(file, placeholderSourceFile); if (restore) void restore(); } // decided before discardPhantom drops the failed row; the restore defers itself, so this load's caller reads the failure first
     }
-  }, [setLoading, setGeometryStreamingActive, setGeometryProgress, setMetadataProgress, setBoundedGeometryMode, registerModelOffset, upsertModel, updateModel, loadFederatedFromCache, setError, setProgress, setIfcDataStore, setGeometryResult, appendGeometryBatch, updateMeshColors, updateCoordinateInfo, loadFromCache, saveToCache, loadFromServer, revalidateServedCacheHit]);
+  }, [setLoading, setGeometryStreamingActive, setGeometryProgress, setMetadataProgress, setBoundedGeometryMode, registerModelOffset, upsertModel, updateModel, loadFederatedFromCache, setError, setProgress, appendGeometryBatch, loadFromCache, saveToCache, loadFromServer, revalidateServedCacheHit]);
 
   const loadFile = useCallback((file: File, target?: LoadTarget, options?: ModelLoadOptions) => { hydrateMutations(); return loadModel({ file }, target, options); }, [loadModel]);
   const loadProcessedModel = useCallback(({ name, ...processedModel }: FiledProcessedModelRequest, target?: LoadTarget, options?: ModelLoadOptions) => {

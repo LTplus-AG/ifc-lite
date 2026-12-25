@@ -51,9 +51,11 @@ const show = () => render(<TooltipProvider><RoomPanel onClose={() => { closed++;
 describe('leaving a room (#14875)', () => {
   it('asks when an edit was never sent, stays on cancel, and leaves once confirmed', async () => {
     measure();
+    view.setQuantity(1, 'Qto', 'Width', 2, QuantityType.Length);
+    noteOrigin(view, [view.setQuantity(1, 'Qto', 'Height', 3, QuantityType.Length).id], 'sent');
     show();
     await press('Leave session');
-    assert.match(question()?.textContent ?? '', /have not been sent to the session/);
+    assert.match(question()?.textContent ?? '', /have not been sent to the session\. Number of these changes: 2\./);
     assert.equal(left, 0);
     await press('Cancel');
     assert.equal(question(), null);
@@ -89,5 +91,16 @@ describe('leaving a room (#14875)', () => {
     act(() => useViewerStore.setState({ collabRoomId: 'another' }));
     await press('Leave and discard changes');
     assert.equal(left, 0);
+  });
+
+  it('does not end a new session of the same room that began while the question was open', async () => {
+    const session = () => ({}) as NonNullable<ReturnType<typeof useViewerStore.getState>['collabSession']>;
+    useViewerStore.setState({ collabSession: session() });
+    measure();
+    show();
+    await press('Leave session');
+    act(() => useViewerStore.setState({ collabSession: session() }));
+    await press('Leave and discard changes');
+    assert.deepEqual([left, closed], [0, 0]);
   });
 });

@@ -46,6 +46,12 @@ export function sameShapes(a: ReadonlyMap<string, string>, b: ReadonlyMap<string
   return true;
 }
 
+/** Drop decoded meshes that none of `drawn` shows any more. Files share meshes, so call it once all of them are drawn. */
+export function dropReplacedMeshes(cache: Map<string, unknown>, drawn: readonly ReadonlyMap<string, string>[]): void {
+  const shown = new Set(drawn.flatMap((shapes) => [...shapes.values()].flatMap((shape) => shape.slice(shape.indexOf(':') + 1).split(','))));
+  for (const blob of cache.keys()) if (!shown.has(blob)) cache.delete(blob);
+}
+
 /** The room's geometry records and the references to them, in number: once they change, a failed download is worth another try. */
 export function geometryCount(api: CollabGeomApi, doc: RoomDoc): string {
   let refs = 0;

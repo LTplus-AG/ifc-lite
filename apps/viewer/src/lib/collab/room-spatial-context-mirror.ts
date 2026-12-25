@@ -4,6 +4,7 @@
 
 import type { StoreApi } from 'zustand';
 import type { CollabSession } from '@ifc-lite/collab';
+import { extractGeoreferencingOnDemand } from '@ifc-lite/parser';
 import type { ViewerState } from '@/store';
 import { canMutate } from '@/store/mutation-permission';
 import { roomSlotFor, roomStoreFor, roomMutationViewFor } from './room-model-target';
@@ -36,6 +37,8 @@ export function attachRoomSpatialContextMirror(api: StoreApi<ViewerState>, sessi
           const store = roomStoreFor(api.getState(), modelId);
           if (!decoded || !store) continue;
           const context = structuredClone(decoded);
+          // The edits of a collaborator are edits of this file too: an export compares them with what it states (#14805).
+          if (store.sourceGeoreferencing === undefined) store.sourceGeoreferencing = extractGeoreferencingOnDemand(store);
           restoreRoomSpatialFacts(store, context);
           // Replace the stale local overlay with the received facts. Native
           // owners also retain these fields for the canonical STEP exporter.

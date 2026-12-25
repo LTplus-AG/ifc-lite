@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { downloadFile, modelExportFilename } from '@/lib/export/download.js';
-import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
+import { recordsInEffect, type MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
 import { changeOperations } from '@/lib/changes/change-operations.js';
 import type { StoreApi } from 'zustand';
 import type { ViewerState } from '@/store';
@@ -47,8 +47,15 @@ function activeViewRecords(modelId: string, raw: Mutation[], store: StoreApi<Vie
   // An added record can outlast the undo or Revert of its edit, because something else uses it by then (#14743).
   const view = state.getMutationView(modelId);
   const isKept = ({ type, entityId }: Mutation) => type === 'CREATE_ENTITY' && view?.hasNewEntity(entityId) === true;
-  const records = raw.filter(mutation => !isVoid(mutation) && (visible.has(mutation.id) || isKept(mutation)
-    || (!tracked.has(mutation.id) && !reverted.has(mutation.id))));
+  // The view marks what it saw undone (#14640). For tracked records the stacks decide.
+  const inEffect = new Map(recordsInEffect(raw).map(mutation => [mutation.id, mutation]));
+  const records = raw.flatMap((mutation): Mutation[] => {
+    if (isVoid(mutation)) return [];
+    const { undone: _, ...record } = mutation;
+    if (visible.has(mutation.id) || isKept(mutation)) return recordsInEffect([record]); // Without the rows a rename keeps for Undo.
+    const direct = inEffect.get(mutation.id);
+    return direct && !tracked.has(mutation.id) && !reverted.has(mutation.id) ? [direct] : [];
+  });
   // Redo deletes the element once more in the view, which records it once more. The last record is the deletion in
   // effect: the element can have been restored and edited after an earlier one.
   const lastDeletion = new Map(records.filter(({ type }) => type === 'DELETE_ENTITY').map(({ entityId, id }) => [entityId, id]));
@@ -88,7 +95,7 @@ export function changesJsonCount(
 }
 
 /** The elements a changes-only IFCX file holds: those with an edit still in effect (#14717).
- * Without georeference edits, which that file does not carry. */
+ * Edited georeferencing is no element: `pendingGeoreferencing` tells whether that file holds it (#14805). */
 export function changedEntityIds(
   modelId: string, view: MutablePropertyView | null | undefined, store: StoreApi<ViewerState>,
 ): Set<number> {

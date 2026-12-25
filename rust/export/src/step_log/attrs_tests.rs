@@ -23,7 +23,7 @@ fn attribute_value_reads_numbers_by_the_core_grammar() {
         ("5", "'x'", "'5'"),
         ("5", "$", "'5'"),
     ] {
-        assert_eq!(attribute_value(value, current), expected, "{value} over {current}");
+        assert_eq!(attribute_value(value, current, &mut Notes::new()), expected, "{value} over {current}");
     }
 }
 
@@ -35,4 +35,12 @@ fn only_the_null_marker_is_a_token_in_a_text_slot() {
     for (value, expected) in [("$", "$"), ("*", "'*'"), ("#12", "'#12'"), ("", "''")] {
         assert_eq!(string_slot(value), expected, "{value}");
     }
+}
+
+/// Twin of the `1e400` test in `packages/export/src/text-in-number-attribute.test.ts`.
+#[test]
+fn a_count_no_double_holds_is_refused_in_an_older_file_15053() {
+    let set = |value| named_attribute("IFCQUANTITYCOUNT", "CountValue", 3, value, "4.", WriteAs::own("IFC4"), &mut Notes::new());
+    assert!(matches!(set("1e400"), Ok(None)));
+    assert!(matches!(set("1e21"), Ok(Some(_))));
 }

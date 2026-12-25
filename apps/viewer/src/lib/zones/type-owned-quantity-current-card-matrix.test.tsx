@@ -171,7 +171,7 @@ for (const explicitIntent of [false, true]) test(`#7355 supported explicit Volum
   assert.match(render(<PropertiesPanel />).textContent ?? '', /netNetVolume35 m³/);
 });
 
-for (const overlayUnit of [false, true]) test(`#7355 current unit replacement refuses native unassigned unit overlay=${overlayUnit}`, async t => {
+for (const overlayUnit of [false, true]) test(`#7355 #14672 a unit replacement outside the project assignment is written and read alike overlay=${overlayUnit}`, async t => {
   const f = await inheritedSource(t); if (!f) return;
   const editor = new StoreEditor(f.store, f.view);
   const metre = editor.addEntity('IfcSIUnit', ['*', '.LENGTHUNIT.', null, '.METRE.']).expressId;
@@ -186,9 +186,10 @@ for (const overlayUnit of [false, true]) test(`#7355 current unit replacement re
   if (overlayUnit) new StoreEditor(source, current).addEntity('IfcSIUnit', ['*', '.LENGTHUNIT.', '.MILLI.', '.METRE.']);
   current.setQuantity(f.a.type, 'Qto_WallBaseQuantities', 'NetVolume', 35, QuantityType.Length, 'MILLIMETRE');
   const read = readCurrentTypeQuantities(source, f.f.id, current);
-  assert.throws(() => editedModelBytes(source, current), /unit/i, 'native writer refuses replacement outside its source project assignment');
-  console.log('WRITER_UNASSIGNED_UNIT_CURRENT_BEFORE', JSON.stringify({ overlayUnit, read }));
-  assert.equal(read.status, 'unavailable', 'unsupported native replacement cannot be shown as current available physical facts');
+  const native = extractTypeQuantitiesOnDemand(await parse(editedModelBytes(source, current)), f.f.id)?.quantities[0]?.quantities[0]; assert.ok(native);
+  assert.equal(native.value, 35); assert.equal(native.explicitUnitSiScale, 0.001);
+  assert.equal(read.status, 'available');
+  assert.deepEqual(read.value?.quantities[0]?.quantities[0], native, 'the card shows what the export writes');
 });
 
 test('#7355 distinct named Type sets preserve native precedence after editing the first set', async t => {
@@ -216,23 +217,31 @@ test('#7355 distinct named Type sets preserve native precedence after editing th
 });
 
 
+/** The current reader and the exported file state the new quantity alike: 35 in a unit of `scale`. */
+async function sameAsExported(f: NonNullable<Awaited<ReturnType<typeof inheritedSource>>>, name: string, scale: number): Promise<void> {
+  const find = (sets: readonly { quantities: readonly { name: string; value: number; explicitUnitSiScale?: number }[] }[] | undefined) =>
+    sets?.flatMap(set => [...set.quantities]).find(quantity => quantity.name === name);
+  const native = find(extractTypeQuantitiesOnDemand(await parse(editedModelBytes(f.store, f.view)), f.f.id)?.quantities);
+  assert.ok(native);
+  assert.equal(native.value, 35);
+  assert.ok(Math.abs((native.explicitUnitSiScale ?? 0) / scale - 1) < 1e-9);
+  const read = readCurrentTypeQuantities(f.store, f.f.id, f.view);
+  assert.equal(read.status, 'available');
+  assert.deepEqual(find(read.value?.quantities), native);
+}
+
 // #7378 review: both new-set and copied-member paths share scalar unit admission.
-for (const newSet of [true, false]) test(`#7355 new Length unassigned MILLIMETRE refuses newSet=${newSet}`, async t => {
+for (const newSet of [true, false]) test(`#7355 #14672 new Length in an unassigned MILLIMETRE is written and read alike newSet=${newSet}`, async t => {
   const f = await inheritedSource(t); if (!f) return;
   const setName = newSet ? 'New length quantities' : 'Qto_WallBaseQuantities';
   f.view.setQuantity(f.a.type, setName, 'NewLength', 35, QuantityType.Length, 'MILLIMETRE');
-  assert.equal(readCurrentTypeQuantities(f.store, f.f.id, f.view).status, 'unavailable');
-  assert.throws(() => editedModelBytes(f.store, f.view), /explicit unit cannot resolve a native reference/);
-  assert.equal(f.store.getEntity(f.a.volume)?.attributes[3], 10, 'refusal retains native source value');
-  assert.throws(() => editedModelBytes(f.store, f.view), /explicit unit cannot resolve a native reference/);
+  await sameAsExported(f, 'NewLength', 0.001);
 });
 
-test('#7355 newly added explicit cm³ Volume refuses instead of emitting project m³', async t => {
+test('#7355 #14672 a newly added explicit cm³ Volume is written in cm³, not in the project m³', async t => {
   const f = await inheritedSource(t); if (!f) return;
   f.view.setQuantity(f.a.type, 'Qto_WallBaseQuantities', 'NewVolume', 35, QuantityType.Volume, 'cm³');
-  assert.equal(readCurrentTypeQuantities(f.store, f.f.id, f.view).status, 'unavailable');
-  assert.throws(() => editedModelBytes(f.store, f.view), /explicit unit cannot resolve a native reference/);
-  assert.equal(f.store.getEntity(f.a.volume)?.attributes[3], 10);
+  await sameAsExported(f, 'NewVolume', 1e-6);
 });
 
 test('#7355 sole native set missing GlobalId refuses live edit and export consistently', async t => {

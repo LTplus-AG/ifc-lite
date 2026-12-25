@@ -6,7 +6,8 @@ import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { createCostStoreBackend, EntityRef } from '@ifc-lite/sdk';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
-import { encodeRoomAttributeValue, withStepReferences } from '@/lib/collab/entity-reference-wire.js';
+import { encodeRoomAttributeValue } from '@/lib/collab/entity-reference-wire.js';
+import { rememberRoomAttributes } from '@/lib/collab/room-attribute-restore.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { getMutationViewForModel, normalizeMutationModelId } from './mutation-view.js';
 import { ensureSourceRoomEntities } from './store-adapter-collab.js';
@@ -64,44 +65,34 @@ export function mirrorStoreOverlayDelta(
   const created = view.getNewEntities().map(entity => entity.expressId).filter(id => !before.created.has(id));
   const isNew = new Set(created);
   const removed = [...view.getTombstones()].filter(id => !before.deleted.has(id));
-  const edits: Array<{ id: number; name: string; value: unknown; prior: unknown; mayRefer: boolean }> = [];
+  const edits: Array<{ id: number; name: string; value: unknown; mayRefer: boolean }> = [];
   for (const id of new Set(view.getMutations().map(mutation => mutation.entityId))) {
     if (isNew.has(id) || view.isDeleted(id)) continue;
     const positions = view.getPositionalMutationsForEntity(id), previous = before.positional.get(id);
     if (!positions || JSON.stringify([...positions]) === previous) continue;
-    const added = view.getNewEntity(id), record = added ?? dataStore.getEntity?.(id);
-    const type = record?.type ?? dataStore.entities.getTypeName(id);
+    const type = (view.getNewEntity(id) ?? dataStore.getEntity?.(id))?.type ?? dataStore.entities.getTypeName(id);
     const names = attributeNamesForStore(dataStore, type);
     const referenceSlots = referenceAttributeSlotsForStore(dataStore, type);
-    const earlier = new Map<number, unknown>(previous ? JSON.parse(previous) : []);
     for (const [index, value] of positions) {
-      if (!names[index]) continue;
-      const mayRefer = referenceSlots[index] ?? false, own = record?.attributes[index];
-      edits.push({
-        id, name: `bsi::ifc::prop::${names[index]}`, value: value ?? null, mayRefer,
-        prior: (earlier.has(index) ? earlier.get(index) : added ? own : withStepReferences(own, mayRefer)) ?? null,
-      });
+      if (names[index]) edits.push({ id, name: `bsi::ifc::prop::${names[index]}`, value: value ?? null, mayRefer: referenceSlots[index] ?? false });
     }
   }
   if (created.length + removed.length + edits.length === 0) return;
-  const send = ({ id, name, mayRefer }: typeof edits[number], value: unknown) =>
-    state.mirrorAttributeEdit(modelId, id, name, encodeRoomAttributeValue(dataStore, value, mayRefer));
   // One room transaction: what was sent before a refusal is taken back before anyone sees it (#14700). A removal
   // cannot be, so those go last.
   let failure: unknown;
   const published = ensureSourceRoomEntities(store, modelId, editor, created, dataStore, undefined, () => {
-    let sent = 0;
+    // What the room held, not what the file says: that can name records the room never got.
+    const restore = [...new Set(edits.map(edit => edit.id))].map(id => rememberRoomAttributes(state.collabSession, dataStore, id));
     try {
       if (created.length > 0) afterCreate?.();
-      for (; sent < edits.length; sent++) send(edits[sent], edits[sent].value);
+      for (const { id, name, value, mayRefer } of edits) {
+        state.mirrorAttributeEdit(modelId, id, name, encodeRoomAttributeValue(dataStore, value, mayRefer));
+      }
       for (const id of removed) state.mirrorEntityRemove(modelId, id);
     } catch (error) {
       failure = error;
-      // The one that failed too: it can have reached the room before it did.
-      for (const edit of edits.slice(0, sent + 1).reverse()) {
-        try { send(edit, edit.prior); }
-        catch (restoreError) { console.error(`could not take back ${edit.name} of #${edit.id}`, restoreError); }
-      }
+      for (const putBack of restore) putBack();
       throw error;
     }
   });

@@ -10,7 +10,7 @@ import * as collab from '@ifc-lite/collab';
 import { QuantityType } from '@ifc-lite/data';
 import { StepExporter } from '@ifc-lite/export';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { IfcParser, declaredProjectUnits, extractLengthUnitScale, extractProjectUnits, extractQuantitiesOnDemand, quantitySiScale, type IfcDataStore } from '@ifc-lite/parser';
+import { IfcParser, declaredProjectUnits, extractLengthUnitScale, extractProjectUnits, extractQuantitiesOnDemand, quantitySiScale, readCurrentProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
 import type { CollabSeedModel } from './owner-seed.js';
 import { createRoomSpatialContext } from './room-spatial-context.js';
 import { roomStepExportSource } from './room-step-export.js';
@@ -194,6 +194,10 @@ describe('the units of a shared file', () => {
     const [store] = await join(old);
     assert.equal(shown(store!), '3000 null');
     assert.equal(shown(store!, { LENGTHUNIT: 'cm' }), '3000 null');
+    // Shared again by someone who does not know the unit either, they are still not metres.
+    const again = await room(seed('b', store!, { isIfcx: true, schemaVersion: 'IFC5', spatialContext: createRoomSpatialContext(store!) }));
+    assert.deepEqual(collab.getModelSlot(again.doc, 'm0')?.units, {});
+    assert.equal(shown((await join(again))[0]!), '3000 null');
   });
 
   it('reads them from the file itself where an old room holds it', async () => {
@@ -260,12 +264,12 @@ describe('the units of a shared file', () => {
       [['Qto_WallBaseQuantities', [['Length', 200], ['Height', 3000]]]]);
   });
 
-  it('exports quantities with a unit of their own as the file has them, and an edited one in the unit of the file', async () => {
+  it('exports quantities with a unit of their own as the file has them, and an edited one in the unit of the file', async (t) => {
     const text = new TextEncoder().encode(OWN), shared = await room(seed('a', await parse(OWN), { portableStepSource: text, portableStepSourceFormat: 'step' }));
-    const own = (await parse(OWN)), lengths = async (store: IfcDataStore, height?: number) => {
+    const own = (await parse(OWN)), lengths = async (store: IfcDataStore, height?: number, name = 'Height') => {
       const wall = [...store.entities.expressId].find((id) => store.quantities.getForEntity(id).length > 0)!;
       const view = new MutablePropertyView(store.properties, 'a');
-      if (height !== undefined) view.setQuantity(wall, 'Qto_WallBaseQuantities', 'Height', height, QuantityType.Length);
+      if (height !== undefined) view.setQuantity(wall, 'Qto_WallBaseQuantities', name, height, QuantityType.Length);
       const source = roomStepExportSource(store, view, 'a')!;
       const { content } = await new StepExporter(source.dataStore, source.mutationView).exportAsync({ schema: 'IFC4', applyMutations: true, includeGeometry: true });
       const file = await parse(typeof content === 'string' ? content : new TextDecoder().decode(content));
@@ -282,7 +286,23 @@ describe('the units of a shared file', () => {
     for (const [set, name, value] of [['Qto_WallBaseQuantities', 'Height', 3], ['Qto_WallBaseQuantities', 'Depth', 2], ['Qto_Odd', 'Depth', 2]] as const) {
       collab.setQuantityValue(shared.doc, wall, set, name, value);
     }
+    const [old] = await join(shared), ofWall = (sets: typeof untouched.sets) => sets.find(({ name }) => name === 'Qto_WallBaseQuantities')!.quantities;
+    assert.deepEqual((await lengths(old!)).sets, untouched.sets);
+    // 3 is 3 m and 200 is 200 mm there, and nothing tells them apart: no length gets the unit of the file.
+    const shownUnit = (type: QuantityType) => resolveQuantityDisplay(3, type, currentProjectUnitContext(old!, null).value!, {}).unit;
+    assert.deepEqual([shownUnit(QuantityType.Length), shown(old!)], [null, '200 null']);
+    // An edit there is in the unit the number was sent in: 4 is 4 m. One in a unit nobody can read is not written as millimetres.
+    const change = (name: string, value: number) => collab.setQuantityValue(shared.doc, wall, 'Qto_WallBaseQuantities', name, value);
+    t.mock.method(console, 'warn', () => {});
+    change('Depth', 5);
     assert.deepEqual((await lengths((await join(shared))[0]!)).sets, untouched.sets);
+    // The same for an edit that was not sent.
+    assert.deepEqual((await lengths(old!, 5, 'Depth')).sets, untouched.sets);
+    const unsent = ofWall((await lengths(old!, 4)).sets).find(({ name }) => name === 'Height')!;
+    assert.equal(unsent.value * quantitySiScale(unsent, extractProjectUnits(own.source, own.entityIndex)), 4);
+    change('Height', 4);
+    const metres = ofWall((await lengths((await join(shared))[0]!)).sets).find(({ name }) => name === 'Height')!;
+    assert.equal(metres.value * quantitySiScale(metres, extractProjectUnits(own.source, own.entityIndex)), 4);
   });
 
   it('exports the quantity the room was never given when all others of its set were removed there', async () => {
@@ -332,6 +352,18 @@ describe('the units of a shared file', () => {
     assert.match(model.warning!, /not in the totals/);
   });
 
+  it('does not work an area out from the length unit where the file has an area unit nobody can read', async () => {
+    const units = async (text: string) => { const store = await parse(text); return extractProjectUnits(store.source, store.entityIndex); };
+    const square = '#21=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);', two = (more: string) => ifc(MM, '3000.', more).replace('((#3))', '((#3,#21))');
+    const [joined] = await join(await room(seed('a', await parse(two(LOCAL_AREA)))));
+    const column = [{ id: 'a', source: 'quantity', psetName: 'Q', propertyName: 'Area', quantityType: QuantityType.Area }] as never;
+    const list = resolveListColumnUnits(column, new Map([
+      ['known', await units(two(square))], ['unread', extractProjectUnits(joined!.source, joined!.entityIndex)], ['left out', await units(ifc(MM))],
+    ]), {});
+    assert.deepEqual(['known', 'unread', 'left out'].map((model) => list.convertCell(0, 1_000_000, model)), [1_000_000, '1000000 ?', 1]);
+    assert.equal(list.sourceUnitSymbol(0, 'unread'), null);
+  });
+
   it('keeps layer thickness in metres, whatever the models know', async () => {
     const old = await room(seed('a', await parse(ifc(MM))), seed('b', await parse(ifc(MM))));
     for (const slot of ['m0', 'm1']) without(old.doc, slot, 'units');
@@ -351,5 +383,22 @@ describe('the units of a shared file', () => {
     const length = pickElementQuantities(sets(QuantityType.Length), toSi);
     assert.deepEqual([length.unreadable, length.picked[0]?.value], [0, 3]);
     assert.deepEqual(pickElementQuantities(sets(QuantityType.Area), toSi), { picked: [], unreadable: 1 });
+  });
+
+  it('are no longer known once the unit assignment of the project is taken away or replaced', async () => {
+    const [store] = await join(await room(seed('a', await parse(ifc(MM)))));
+    const project = [...store!.entities.expressId].find((id) => store!.entities.getTypeName(id) === 'IfcProject')!;
+    const read = (edit: (view: MutablePropertyView) => void) => {
+      const view = new MutablePropertyView(store!.properties, 'a');
+      edit(view);
+      const { status, value } = readCurrentProjectUnits(store!, view);
+      return [status, value?.resolvedForUnitType('LENGTHUNIT')?.symbol];
+    };
+    assert.deepEqual(read((view) => view.setPositionalAttribute(project, 2, 'Renamed')), ['available', 'mm']);
+    assert.deepEqual(read((view) => view.setPositionalAttribute(project, 8, null)), ['unavailable', undefined]);
+    assert.deepEqual(read((view) => view.setPositionalAttribute(project, 8, '#99')), ['unavailable', undefined]);
+    assert.deepEqual(read((view) => view.setAttribute(project, 'UnitsInContext', '$')), ['unavailable', undefined]);
+    assert.deepEqual(read((view) => view.deleteEntity(project)), ['unavailable', undefined]);
+    assert.deepEqual(read((view) => view.setEntityType(project, 'IFCPROJECTLIBRARY')), ['unavailable', undefined]);
   });
 });

@@ -55,16 +55,17 @@ vec4 sheetAt(vec2 bay, vec2 slot, vec2 dx, vec2 dy) {
 }
 
 void main() {
-  vec3 normal = normalize(cross(dFdx(vMetres), dFdy(vMetres)));
   vec3 eye = cameraPosition * toKm * 1000.0;
   vec3 ray = normalize(vMetres - eye);
+  // A wall that shows no slope is seen edge on: it stands across the view.
+  vec3 normal = facet(vMetres, headed(vec3(-ray.x, 0.0, -ray.z), vec3(0.0, 0.0, 1.0)));
   if (dot(normal, ray) > 0.0) normal = -normal;
   float kind = floor(vHouse.g * 255.0 / 60.0);
   vec2 slot = vec2(mod(kind, 2.0), floor(kind / 2.0));
   vec2 dx = dFdx(vBay) * vec2(0.125, -0.125), dy = dFdy(vBay) * vec2(0.125, -0.125);
   vec4 bay = sheetAt(vBay, slot, dx, dy);
   // Panes lie a hand and a half behind the render: look through the opening at them, and let its edge shade them.
-  vec3 along = normalize(cross(vec3(0.0, 1.0, 0.0), normal));
+  vec3 along = headed(cross(vec3(0.0, 1.0, 0.0), normal), vec3(1.0, 0.0, 0.0));
   float way = sign(dot(dFdx(vMetres), along) * dFdx(vBay.x) + dot(dFdy(vMetres), along) * dFdy(vBay.x));
   vec2 perMetre = vec2(way / 3.0, 1.0 / 2.95);
   float drawn = 1.0 - smoothstep(0.10, 0.34, max(fwidth(vBay.x), fwidth(vBay.y)));
@@ -98,7 +99,7 @@ void main() {
   // Panes hang a little crooked, so a wall of windows never mirrors as one sheet.
   vec3 tilt = normalize(normal + (vec3(dice, fract(dice * 7.3), fract(dice * 13.7)) - 0.5) * 0.045);
   vec3 up = reflect(ray, tilt);
-  float fresnel = 0.05 + 0.95 * pow(1.0 - max(0.0, dot(-ray, tilt)), 5.0);
+  float fresnel = 0.05 + 0.95 * pow(1.0 - clamp(dot(-ray, tilt), 0.0, 1.0), 5.0);
   // Looking down, a pane mirrors the street and gardens opposite; half of them show a pale curtain.
   vec3 below = (ambient + sunLight * 0.22) * vec3(0.30, 0.32, 0.25);
   vec3 seen = mix(below, skyColour(vec3(up.x, max(up.y, 0.02), up.z)), smoothstep(-0.05, 0.16, up.y));

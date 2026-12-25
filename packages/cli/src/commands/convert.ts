@@ -20,6 +20,7 @@ import {
   StepExporter,
   analyzeConversionLoss,
   exportIfcxToStep,
+  type Ifc5GeoreferenceLeftOut,
   type Ifc5LeftOutElement,
   type Ifc5LeftOutQuantity,
   type IfcSchemaVersion,
@@ -31,6 +32,8 @@ const QUANTITY_REASONS: Record<Ifc5LeftOutQuantity['reason'], string> = {
   'name-taken': 'another value has the same name',
   'unknown-unit': 'its unit cannot be read',
   'not-writable': 'its name or value cannot be written',
+  grouped: 'it groups other quantities, and IFCX has no form for that',
+  unreadable: 'the model has no readable value for it',
 };
 
 /** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
@@ -151,8 +154,10 @@ export async function convertCommand(args: string[]): Promise<void> {
     const warnings = [
       ...(leftOutElements.length ? [openingsWarning(leftOutElements)] : []),
       ...(groupMembersLeftOut.length ? [groupsWarning(groupMembersLeftOut)] : []),
+      ...result.stats.georeferencingLeftOut.map(georeferencingWarning),
       ...result.stats.unrepresentedPropertySets.map((u) => `Property set "${u.psetName}" on #${u.entityId} has no native IFC5 properties (preserved in STEP provenance).`),
       ...result.stats.propertyCollisions.map((c) => `Property "${c.propertyName}" on #${c.entityId} collided across ${c.psetNames.join(', ')}${c.valueLost ? ' (value overwritten)' : ''}.`),
+      ...result.stats.roundedIntegers.map((r) => `Integer "${r.propertyName}" of ${r.psetName} on #${r.entityId} is beyond 2^53${r.valueLost ? ' and was written rounded' : ': the file has every digit, but a reader that parses JSON numbers as doubles rounds it'}.`),
       ...result.stats.quantitiesLeftOut.map((q) => `Quantity "${q.quantityName}" of "${q.setName}" on #${q.entityId} is not among the IFC5 attributes: ${QUANTITY_REASONS[q.reason]} (preserved in STEP provenance).`),
     ];
     const content = Buffer.from(result.content, 'utf-8');
@@ -224,9 +229,25 @@ function groupsWarning(groups: Parameters<typeof namesOf>[0]): string {
     + `${groups.length === 1 ? 'group has' : 'groups have'} no members in the file: ${namesOf(groups)}.`;
 }
 
+const GEOREFERENCING_REASONS: Record<Exclude<Ifc5GeoreferenceLeftOut['reason'], 'notCarried'>, (named: string, value: string) => string> = {
+  epsgCode: (_, value) => `the name of the coordinate reference system has to hold one EPSG code and is ${JSON.stringify(value)}`,
+  geographic: (_, value) => `IFCX holds no coordinates in degrees, and ${JSON.stringify(value)} is a geographic system`,
+  mapUnit: (_, value) => `the map unit${value && ` ${JSON.stringify(value)}`} cannot be converted to metres`,
+  incomplete: (named) => `the file does not state ${named}`,
+  invalid: (named) => `IFCX does not allow the value of ${named}`,
+  factors: (named) => `IFCX has one scale, and ${named} differ`,
+  recordEdits: () => 'its records were edited',
+};
+
+function georeferencingWarning({ reason, attributes, value = '' }: Ifc5GeoreferenceLeftOut): string {
+  const named = attributes.join(', ');
+  return reason === 'notCarried' ? `IFCX has no place for ${named} of the coordinate reference system (preserved in STEP provenance).`
+    : `The georeferencing is not written (preserved in STEP provenance): ${GEOREFERENCING_REASONS[reason](named, value)}.`;
+}
+
 /** A conversion of a whole model leaves out openings only (see `Ifc5LeftOutElement`). */
 function openingsWarning(openings: readonly Ifc5LeftOutElement[]): string {
-  return `${openings.length} ${openings.length === 1 ? 'opening is' : 'openings are'} not written as elements, because the shapes they cut already have the holes`
+  return `${openings.length} ${openings.length === 1 ? 'opening is' : 'openings are'} not written as ${openings.length === 1 ? 'an element of its own' : 'elements of their own'}`
     + ` (preserved in STEP provenance): ${namesOf(openings)}.`;
 }
 

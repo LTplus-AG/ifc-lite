@@ -100,12 +100,15 @@ export function revertChangeOperation(store: StoreApi<ViewerState>, requested: C
       && !state.mutationViews.get(modelId)) return { ok: false, reason: 'missing-view' };
   }
   if (live.isTop) {
-    const ids = new Set(live.mutations.map(mutation => mutation.id));
+    const ids = new Set(live.mutations.map(mutation => mutation.id)), undone: string[] = [];
     for (const modelId of live.modelIds) {
-      const current = store.getState();
-      if (ids.has(current.undoStacks.get(modelId)?.at(-1)?.id ?? '')) current.undo(modelId);
-      // Refused, since something else still uses what it would remove; the undo has said so.
-      if (ids.has(store.getState().undoStacks.get(modelId)?.at(-1)?.id ?? '')) return { ok: false, reason: 'newer-conflict' };
+      const onTop = () => ids.has(store.getState().undoStacks.get(modelId)?.at(-1)?.id ?? '');
+      if (!onTop()) continue;
+      store.getState().undo(modelId);
+      if (!onTop()) { undone.push(modelId); continue; }
+      // Refused, since something else still uses what it would remove; the undo has said so. All models or none.
+      for (const each of undone.reverse()) store.getState().redo(each);
+      return { ok: false, reason: 'newer-conflict' };
     }
     // The viewer's Ctrl+Y addresses the active model. Keep the just-undone
     // operation reachable even when the drawer row belonged to another model.

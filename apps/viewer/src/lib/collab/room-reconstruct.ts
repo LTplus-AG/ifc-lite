@@ -30,7 +30,7 @@ import { highestExpressId, raisedMaxExpressId } from './express-id-bounds';
 import { clearAppliedPlacements, sweepPlacements, type PlacementSweepApi } from './placement-sweep';
 import { roomModelIdFor, roomModelNameFor } from './model-slot-ref';
 import { RoomEntityIds } from './room-entity-ids';
-import { geometryCount, sameShapes, shapesIn, slotGeometry } from './room-slot-shapes';
+import { dropReplacedMeshes, geometryCount, sameShapes, shapesIn, slotGeometry } from './room-slot-shapes';
 import type { ParsedRoomStepSource } from './room-step-source';
 import { applyRoomSpatialContext } from './room-spatial-context';
 import { applyRoomUnits } from './room-units';
@@ -122,7 +122,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
   // Publish only when slots change; subscribers compare Map references.
   let publishedSlots = '';
   const publishRoomModels = (listed: ModelSlotRef[]): void => {
-    const signature = listed.map((s) => `${s.slotId}=${s.pathPrefix}`).join(',');
+    const signature = listed.map((s) => `${s.slotId}=${s.pathPrefix}:${s.paths ?? ''}`).join(',');
     if (signature === publishedSlots) return;
     publishedSlots = signature;
     const next = new Map<string, ModelSlotRef>();
@@ -330,6 +330,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
       if (!await reconstructSlot(slot, roomModelNameFor(listed, slot.slotId), count)) return;
     }
     if (!live()) return;
+    dropReplacedMeshes(geomCache, [...slots.values()].flatMap((state) => state.drawn ?? []));
     // Warn about a room that rendered nothing. The old guard was
     // `geomCount > 0`, which cannot fire in the case that actually breaks a
     // room: a failed upload leaves no geometry records at all. The owner's
@@ -355,7 +356,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
   // guard and leave that update cleared from the mutation overlay.
   const reconstruct = createCoalescingRunner(live, reconstructOnce);
 
-  const follower = createRoomFollower({ doc: session.doc, reconstruct, live, hasModel: () => slots.size > 0, notify: deps.notify });
+  const follower = createRoomFollower({ doc: session.doc, reconstruct, live, hasModel: () => [...slots.values()].some((state) => state.created), notify: deps.notify });
 
   return {
     reconstruct,

@@ -20,6 +20,11 @@ export function completeTile(result: EncodedTile): boolean {
   return !result.missingDependencies && !result.missingProducts.length && !result.failedProducts.length;
 }
 
+/** What to say about a tile that is not complete. */
+export function incompleteTile(id: number, { missingDependencies, missingProducts, failedProducts }: EncodedTile): Error {
+  return new Error(`Incomplete IFC tile ${id} (${missingDependencies} missing references, ${missingProducts.length} missing products, ${failedProducts.length} failed products)`);
+}
+
 export function isPermanentTileBudgetError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return PERMANENT_TILE_BUDGET_PATTERN.test(message);

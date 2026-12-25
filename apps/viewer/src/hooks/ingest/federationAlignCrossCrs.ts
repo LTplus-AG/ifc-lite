@@ -10,6 +10,7 @@ import type { CoordinateInfo, ModelSpatialReference } from '@ifc-lite/geometry';
 import type { FederatedModel } from '../../store/index.js';
 import { atLoadedHeight, copyLiftedPositions, replacePositions } from '../../lib/held-lift.js';
 import { totalYupOffset } from '../../lib/geo/coordinate-frame.js';
+import { alignNormals, linearMapAt } from './alignment-normals.js';
 import { buildCrossCrsPointMap, type UnknownVerticalPolicy } from './federationSpatialTransform.js';
 import {
   alignEntityWorldAabbs,
@@ -19,6 +20,7 @@ import {
   toAbsoluteFrameMap,
   type EntityBoundsAccumulator,
 } from './federationAlignAabb.js';
+import { growBounds, type InstanceAlignmentPass } from '../../lib/geo/instance-alignment.js';
 import { emptyAlignedCoordinateInfo } from './federationEmptyFrame.js';
 import {
   captureInlineClouds,
@@ -79,12 +81,13 @@ export function updateBounds(bounds: ReturnType<typeof emptyBounds>, x: number, 
  * datum transforms (no NTv2/gtx grids), so unknown or mismatched vertical
  * references are refused for explicit manual placement instead.
  *
- * Normals are NOT rotated. Cross-CRS rotations between projected systems in the
- * same locality are sub-degree, and recomputing per-vertex would require a
- * Jacobian per mesh — acceptable trade-off for now, document if it bites.
+ * Normals take the inverse transpose of the map around the mesh (#14914). The two
+ * coordinate systems are turned against each other by less than a degree, but the
+ * models' own axes (XAxisAbscissa / XAxisOrdinate) by anything up to 180.
  */
 export async function alignGeometryAcrossCrs(geometry: FederatedGeometryResult, source: ModelSpatialPlacement,
-  reference: ModelSpatialPlacement, allowEmptyGeometry: boolean, unknownVertical: UnknownVerticalPolicy): Promise<boolean> {
+  reference: ModelSpatialPlacement, allowEmptyGeometry: boolean, unknownVertical: UnknownVerticalPolicy,
+  instances?: InstanceAlignmentPass): Promise<boolean> {
   // Before anything is read: during this wait a switch to Exploded can move the vertices (#14935).
   const pointMap = await buildCrossCrsPointMap(source, reference, unknownVertical);
   if (!pointMap) return false;
@@ -93,6 +96,7 @@ export async function alignGeometryAcrossCrs(geometry: FederatedGeometryResult, 
   // repair: its pre-alignment snapshot contains one object in two frames.
   // Keep the originals until every vertex has a target coordinate.
   const originalPositions = geometry.meshes.map((mesh) => copyLiftedPositions(mesh.positions));
+  const originalNormals = geometry.meshes.map((mesh) => mesh.normals);
   const originalOrigins = geometry.meshes.map((mesh) => mesh.origin ? [...mesh.origin] as [number, number, number] : undefined);
   const originalAabbs = geometry.meshes.map((mesh) => mesh.geometryAabb ? structuredClone(mesh.geometryAabb) : undefined);
   const originalCoordinateInfo = structuredClone(geometry.coordinateInfo);
@@ -104,6 +108,7 @@ export async function alignGeometryAcrossCrs(geometry: FederatedGeometryResult, 
     restoreInlineClouds(geometry.pointClouds, originalClouds);
     for (let index = 0; index < geometry.meshes.length; index++) {
       replacePositions(geometry.meshes[index], originalPositions[index]);
+      geometry.meshes[index].normals = originalNormals[index];
       geometry.meshes[index].origin = originalOrigins[index];
       const aabb = originalAabbs[index];
       if (aabb) geometry.meshes[index].geometryAabb = structuredClone(aabb);
@@ -128,7 +133,7 @@ export async function alignGeometryAcrossCrs(geometry: FederatedGeometryResult, 
   const entityBounds = new Map<number, EntityBoundsAccumulator>();
   const toReferenceFrame = pointMap.map;
 
-  const stagedMeshes: Array<{ positions: Float32Array; origin: [number, number, number] } | undefined> = new Array(geometry.meshes.length);
+  const stagedMeshes: Array<{ positions: Float32Array; normals: Float32Array; origin: [number, number, number] } | undefined> = new Array(geometry.meshes.length);
   for (const [meshIndex, mesh] of geometry.meshes.entries()) {
     const { positions } = atLoadedHeight(mesh); // the next upload adds the current Exploded lift
     // Fold the per-element local-frame origin into the world coord before the
@@ -194,7 +199,17 @@ export async function alignGeometryAcrossCrs(geometry: FederatedGeometryResult, 
       const base = index * 3;
       staged[base] = nx; staged[base + 1] = ny; staged[base + 2] = nz;
     }
-    stagedMeshes[meshIndex] = { positions: staged, origin: [transformedOrigin[0], transformedOrigin[1], transformedOrigin[2]] };
+    const normals = new Float32Array(mesh.normals);
+    if (normals.length >= 3) {
+      const linear = linearMapAt(toReferenceFrame, positions[0] + oox, positions[1] + ooy, positions[2] + ooz);
+      if (!linear) {
+        restoreSourceFrame();
+        console.warn('[ifc-lite] Cross-CRS alignment refused: mesh normals could not be transformed.');
+        return false;
+      }
+      alignNormals(normals, linear);
+    }
+    stagedMeshes[meshIndex] = { positions: staged, normals, origin: [transformedOrigin[0], transformedOrigin[1], transformedOrigin[2]] };
   }
 
   const stagedClouds = stageInlineClouds(geometry.pointClouds, toReferenceFrame,
@@ -205,6 +220,15 @@ export async function alignGeometryAcrossCrs(geometry: FederatedGeometryResult, 
     console.warn(`[ifc-lite] Cross-CRS alignment refused: an inline point cloud's origin or a point could not be reprojected, or its f32 residual would overflow (${projFailures}/${attempts} vertex transforms failed).`, pointMap.firstError());
     return false;
   }
+  // A repeated part has no vertices here: it is measured under the same map and moves with the
+  // model's instance frame. A model may consist of nothing else.
+  const instanced = instances?.stage(toReferenceFrame);
+  if (instanced === null) {
+    restoreSourceFrame();
+    console.warn('[ifc-lite] Cross-CRS alignment refused: a repeated part could not be reprojected.', pointMap.firstError());
+    return false;
+  }
+  if (instanced) found = growBounds(bounds, instanced) || found;
   if (!found) {
     if (allowEmptyGeometry && attempts === 0) {
       geometry.coordinateInfo = emptyAlignedCoordinateInfo(originalCoordinateInfo, reference.coordinateInfo);
@@ -238,6 +262,7 @@ export async function alignGeometryAcrossCrs(geometry: FederatedGeometryResult, 
       const staged = stagedMeshes[index];
       if (!staged) continue;
       replacePositions(mesh, staged.positions);
+      mesh.normals = staged.normals;
       mesh.origin = staged.origin;
     }
     commitInlineClouds(stagedClouds);

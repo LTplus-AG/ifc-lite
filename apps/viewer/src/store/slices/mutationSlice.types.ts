@@ -67,7 +67,8 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
    */
   mutationBatchTags: Map<string, string>;
   /**
-   * Maps mutationId → the renderer-frame mesh translation that
+   * Maps mutationId → the mesh translation (metres, renderer axes, before
+   * the model's alignment and heading: see `displayedMove`) that
    * accompanied a placement-move mutation (`translateEntity` /
    * `setEntityPosition`). The mutation itself only records the
    * IfcCartesianPoint coordinate change; the rendered mesh moves

@@ -84,13 +84,21 @@ export function giveExpressId(last: number, limit?: ExpressIdLimit): number {
 /** Whether a draft is an edit, or a trial of which only the result is looked at (a preview, a dry run). */
 export type DraftPurpose = 'edit' | 'trial';
 
-/** The limit for a draft: the same ids. An edit reports a refusal once, however deep the drafts are nested; a trial never. */
+/** Of a draft's limit: the limit of the model itself, and whether a trial is among the drafts around it. */
+const drafts = new WeakMap<ExpressIdLimit, { model: ExpressIdLimit; trial: boolean }>();
+
+/** The limit for a draft: the same ids. An edit reports a refusal once, however deep the drafts are nested; a trial
+ * never, nor any draft inside it. */
 export function draftExpressIdLimit(limit: ExpressIdLimit | undefined, purpose: DraftPurpose): ExpressIdLimit | undefined {
-  return limit && { message: limit.message, mayGive: (id) => {
-    if (limit.mayGive(id)) return true;
-    if (purpose === 'edit') limit.onDraftRefused?.();
+  if (!limit) return undefined;
+  const around = drafts.get(limit), model = around?.model ?? limit, trial = purpose === 'trial' || around?.trial === true;
+  const draft: ExpressIdLimit = { message: model.message, mayGive: (id) => {
+    if (model.mayGive(id)) return true;
+    if (!trial) model.onDraftRefused?.();
     return false;
   } };
+  drafts.set(draft, { model, trial });
+  return draft;
 }
 
 /** Scan every source index and replace the per-store cached maximum. */

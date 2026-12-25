@@ -48,7 +48,7 @@ export async function finalizeIfcx(
   startTime: number,
   options: IfcxParseOptions
 ): Promise<IfcxParseResult> {
-  const georeferencing = extractGeoreference(composed);
+  const { georeference: georeferencing, paths: georeferencePaths } = extractGeoreference(composed);
   const types = typeDefinitions(composed);
   const getDefinition = embeddedDefinitionReader(composed);
 
@@ -114,6 +114,7 @@ export async function finalizeIfcx(
     entityCount: entities.count,
     parseTime,
     georeferencing,
+    ...(georeferencing ? { georeferencePaths } : {}),
   };
 }
 

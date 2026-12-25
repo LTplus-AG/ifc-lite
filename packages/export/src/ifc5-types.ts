@@ -6,9 +6,11 @@
  * Shared option, result, and document types for IFC5 (IFCX) export.
  */
 
-import type { IfcxEncodedImage } from '@ifc-lite/ifcx';
+import type { IfcxEncodedImage, RoundedInteger } from '@ifc-lite/ifcx';
 import type { UnrepresentedPropertySet } from './ifc5-export-helpers.js';
+import type { StepGeoreferencingOptions } from './step-coordinate-options.js';
 import type { PropertyCollision } from './ifc5-pset-properties.js';
+import type { Ifc5GeoreferenceLeftOut } from './ifc5-georeference.js';
 import type { Ifc5ElementRef, Ifc5LeftOutElement } from './ifc5-left-out.js';
 import type { Ifc5LeftOutQuantity } from './ifc5-quantities.js';
 
@@ -26,13 +28,17 @@ export interface Ifc5ExportOptions {
   includeProperties?: boolean;
   /** Apply mutations (default: true if mutation view provided) */
   applyMutations?: boolean;
+  /** Georeferencing edits, merged over the source unless `applyMutations` is false. What IFCX cannot hold is named in the result (#14805). */
+  georefMutations?: StepGeoreferencingOptions['georefMutations'];
   /** Pretty print JSON (default: true) */
   prettyPrint?: boolean;
   /** Only export visible entities */
   visibleOnly?: boolean;
   /** The file is laid over its source: of the entities in `isolatedEntityIds` it holds what they state, but no parent or
-   *  root entry, except for elements the session created or moved. An element of the source keeps its path, so an edited
-   *  GlobalId is not in the file but named in the result. Not together with `preserveStep` (default: false). */
+   *  root entry, except for elements the session created or moved. A
+   *  move is in it if they name the element, a relation that places it or the parent whose removal moved it. An element of the source keeps its path, so an edited
+   *  GlobalId is not in the file but named in the result. Not together with `preserveStep`, nor with geometry:
+   *  the shapes stay those of the source, so set `includeGeometry` to false when the exporter has any (default: false). */
   changesOnly?: boolean;
   /** Hidden entity IDs (local expressIds) */
   hiddenEntityIds?: Set<number>;
@@ -51,8 +57,10 @@ export interface Ifc5ExportOptions {
    * A namespace prefix to remove from GlobalId-derived node paths (#4444). A
    * store reconstructed from a shared room keys its entities by room path,
    * `/<slotId>/<GlobalId>`; the slot is the room's namespace, not the
-   * model's, so the exported file carries `/<GlobalId>` — the same paths a
-   * single-model room exports. GlobalIds outside the prefix are untouched.
+   * model's. `/m1` leaves the slash after it (`/<GlobalId>`, the paths a
+   * single-model room exports), `/m1/` takes it as well (`<GlobalId>`, the
+   * path in the original file, #14966). GlobalIds outside the prefix are
+   * untouched.
    */
   stripPathPrefix?: string;
   /** Preserve lossless STEP provenance under inline-schema `ifclite::step::*` attributes (default: false). */
@@ -67,6 +75,7 @@ export interface Ifc5ExportResult {
   stats: {
     nodeCount: number;
     propertyCount: number;
+    /** Mesh nodes written: one per element in one colour, else one per colour, or per piece when textured (#14901). */
     meshCount: number;
     fileSize: number;
     /** Psets the exporter could not represent (see {@link recordIfEmptyPset}, #5201); check this is 0 before treating the export as complete. `unrepresentedPropertySets` names each one. */
@@ -74,6 +83,8 @@ export interface Ifc5ExportResult {
     unrepresentedPropertySets: UnrepresentedPropertySet[];
     /** Official-schema flat keys two psets on one entity disagreed on (#5376). With `onlyKnownProperties: false` every value also went out pset-qualified (`valueLost: false`). */
     propertyCollisions: PropertyCollision[];
+    /** Integer properties beyond 2^53 that are, or will be read as, rounded numbers (#14585). */
+    roundedIntegers: RoundedInteger[];
     /** Elements asked for that are not in the file, with the reason; what `visibleOnly` filters out is not listed (#14869). */
     leftOutElements: Ifc5LeftOutElement[];
     /** Elements in the file without the parametric data (`ifcxparam::*`) they have in the IFCX source (#14872). */
@@ -84,6 +95,8 @@ export interface Ifc5ExportResult {
     groupMembersLeftOut: Ifc5ElementRef[];
     /** Quantities that are not in the file, each with its set and the reason (#14955). */
     quantitiesLeftOut: Ifc5LeftOutQuantity[];
+    /** What of the georeferencing is not in the file, and why (#14805). */
+    georeferencingLeftOut: Ifc5GeoreferenceLeftOut[];
   };
 }
 

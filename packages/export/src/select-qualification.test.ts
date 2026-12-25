@@ -16,7 +16,9 @@
 
 import { describe, it, expect } from 'vitest';
 import { getSchemaRegistryForVersion } from '@ifc-lite/parser';
+import { getRealTypedSlots, serializeAttributeSlot } from './attribute-real-slots.js';
 import { getSelectDefinedLeaves, getSelectMembers, serializeQualifiedSelectSlot } from './select-qualification.js';
+import { serializePositionalOverride } from './step-attribute-serializers.js';
 
 describe('serializeQualifiedSelectSlot — unambiguous members', () => {
   it('qualifies a bare boolean as IfcBoolean, not IfcLogical', () => {
@@ -93,5 +95,62 @@ describe('getSelectDefinedLeaves with a registry', () => {
   it('lists aggregate members, which have no base, among the select members', () => {
     expect(getSelectMembers('IfcValue')).toContain('IfcComplexNumber');
     expect(getSelectDefinedLeaves('IfcValue').has('IfcComplexNumber')).toBe(false);
+  });
+});
+
+// (#14981) IFC2X3 declares stiffness attributes on the four boundary-condition
+// classes as direct REAL measures, not SELECTs. Wrapping them in a type name
+// produces schema-invalid STEP.
+describe('serializeQualifiedSelectSlot with a schema registry (#14981)', () => {
+  const ifc2x3 = getSchemaRegistryForVersion('IFC2X3');
+  const ifc4 = getSchemaRegistryForVersion('IFC4');
+  const ifc4x3 = getSchemaRegistryForVersion('IFC4X3');
+
+  it.each([
+    ['IFCBOUNDARYNODECONDITION', [1, 2, 3, 4, 5, 6], 'IFCLINEARSTIFFNESSMEASURE(2000.)'],
+    ['IFCBOUNDARYNODECONDITIONWARPING', [1, 2, 3, 4, 5, 6, 7], 'IFCLINEARSTIFFNESSMEASURE(2000.)'],
+    ['IFCBOUNDARYEDGECONDITION', [1, 2, 3, 4, 5, 6], 'IFCMODULUSOFLINEARSUBGRADEREACTIONMEASURE(2000.)'],
+    ['IFCBOUNDARYFACECONDITION', [1, 2, 3], 'IFCMODULUSOFSUBGRADEREACTIONMEASURE(2000.)'],
+  ] as const)('does not type-qualify %s stiffness slots in IFC2X3, while IFC4 still qualifies them', (entity, slots, expectedSlot1Ifc4) => {
+    for (const slot of slots) {
+      expect(serializeQualifiedSelectSlot(entity, slot, 2000, { registry: ifc2x3 })).toBeNull();
+      expect(serializeQualifiedSelectSlot(entity, slot, true, { registry: ifc2x3 })).toBeNull();
+    }
+    expect(serializeQualifiedSelectSlot(entity, 1, 2000, { registry: ifc4 })).toBe(expectedSlot1Ifc4);
+    expect(serializeQualifiedSelectSlot(entity, 1, true, { registry: ifc4 })).toBe('IFCBOOLEAN(.T.)');
+  });
+
+  it('uses IFC2X3 SELECT members for IfcAppliedValue, IfcCostValue, and IfcMetric', () => {
+    // In IFC2X3 neither IfcAppliedValueSelect nor IfcMetricValueSelect includes IfcBoolean.
+    expect(serializeQualifiedSelectSlot('IFCAPPLIEDVALUE', 2, true, { registry: ifc2x3 })).toBeNull();
+    expect(serializeQualifiedSelectSlot('IFCCOSTVALUE', 2, true, { registry: ifc2x3 })).toBeNull();
+    expect(serializeQualifiedSelectSlot('IFCMETRIC', 9, true, { registry: ifc2x3 })).toBeNull();
+    // In IFC2X3 IfcMetricValueSelect has IfcText as its sole STRING leaf.
+    expect(serializeQualifiedSelectSlot('IFCMETRIC', 9, 'pass', { registry: ifc2x3 })).toBe("IFCTEXT('pass')");
+    // In IFC4 IfcAppliedValueSelect includes IfcValue -> IfcBoolean.
+    expect(serializeQualifiedSelectSlot('IFCAPPLIEDVALUE', 2, true, { registry: ifc4 })).toBe('IFCBOOLEAN(.T.)');
+  });
+
+  it('qualifies IFC4X3-only SELECT slots against the IFC4X3 registry', () => {
+    expect(serializeQualifiedSelectSlot('IFCRIGIDOPERATION', 2, 'note', { registry: ifc4x3 })).toBe(
+      "IFCDESCRIPTIVEMEASURE('note')",
+    );
+  });
+
+  it('keeps the IFC2X3 registry while following a different countSchema (#14981, #15053)', () => {
+    const boundaryReal = getRealTypedSlots('IfcBoundaryNodeCondition', 'IFC2X3');
+    const propReal = getRealTypedSlots('IfcPropertySingleValue', 'IFC2X3');
+    const count = { typed: { type: 'IfcCountMeasure', value: 2.5 } };
+
+    // IFC2X3 -> IFC4X3: IFC2X3 boundary stiffness stays a bare REAL, while countSchema rounds IfcCountMeasure.
+    expect(serializeAttributeSlot('IfcBoundaryNodeCondition', 1, 2000, 'IFC2X3', undefined, 'IFC4X3')).toBe('2000.');
+    expect(serializePositionalOverride('IfcBoundaryNodeCondition', 1, 2000, '$', boundaryReal, 'IFC2X3', undefined, 'IFC4X3')).toBe('2000.');
+    expect(serializeAttributeSlot('IfcPropertySingleValue', 2, count, 'IFC2X3', undefined, 'IFC4X3')).toBe('IFCCOUNTMEASURE(3)');
+    expect(serializePositionalOverride('IfcPropertySingleValue', 2, count, '$', propReal, 'IFC2X3', undefined, 'IFC4X3')).toBe('IFCCOUNTMEASURE(3)');
+
+    // IFC2X3 -> IFC4: IFC2X3 boundary stiffness still uses IFC2X3 (not IFC4's SELECT), and countSchema keeps fractions.
+    expect(serializeAttributeSlot('IfcBoundaryNodeCondition', 1, 2000, 'IFC2X3', undefined, 'IFC4')).toBe('2000.');
+    expect(serializePositionalOverride('IfcBoundaryNodeCondition', 1, 2000, '$', boundaryReal, 'IFC2X3', undefined, 'IFC4')).toBe('2000.');
+    expect(serializeAttributeSlot('IfcPropertySingleValue', 2, count, 'IFC2X3', undefined, 'IFC4')).toBe('IFCCOUNTMEASURE(2.5)');
   });
 });

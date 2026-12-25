@@ -207,6 +207,23 @@ describe('undo of an added element (#14743)', () => {
     assert.deepEqual(session(), added);
   });
 
+  it('lists a record that outlasts its undo, and in the same export no direct edit that was undone (#14743, #14640)', () => {
+    const column = add(adds.column), shape = String(view.getNewEntity(column)!.attributes[6]), shapeId = Number(shape.slice(1));
+    view.createEntity('IFCCOLUMN', ['0aaaaaaaaaaaaaaaaaaaaa', null, 'copy', null, null, null, shape, null, null]);
+    // Past the undo history as well, and written back to what the file has.
+    view.setAttribute(STOREY, 'Name', 'direct', 'L0');
+    view.setAttribute(STOREY, 'Name', 'L0', undefined, true);
+    store().undo(MODEL_ID);
+    assert.ok(view.getNewEntity(shapeId) && !view.getNewEntity(column));
+    assert.ok(view.getMutations().some(({ entityId, undone }) => entityId === STOREY && undone));
+    const listed = activeChangesJsonMutations(MODEL_ID, view.getMutations(), useViewerStore);
+    const changed = changedEntityIds(MODEL_ID, view, useViewerStore);
+    for (const ids of [listed.map(({ entityId }) => entityId), [...changed]]) {
+      assert.deepEqual([shapeId, column, STOREY].map((id) => ids.includes(id)), [true, false, false]);
+    }
+    assert.ok(listed.every((mutation) => !('undone' in mutation)));
+  });
+
   const addRoomWalls = () => {
     const corners: [number, number, number][] = [[0, 0, 0], [4, 0, 0], [4, 3, 0], [0, 3, 0]];
     corners.forEach((Start, i) => add(() => store().addWall(MODEL_ID, STOREY, { Start, End: corners[(i + 1) % 4], Thickness: 0.2, Height: 3 })));

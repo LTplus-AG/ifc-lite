@@ -164,6 +164,7 @@ export async function* processStreamingBytes(
       const batch = convertMeshCollectionToBatch(collection);
       if (batch.length === 0 && !gp.gpuParametricBlobs) { await yieldForPaint(); continue; }
       coordinateHandler.processMeshesIncremental(batch);
+      if (gp.gpuParametricBlobs) coordinateHandler.processGpuParametricBlobs(gp.gpuParametricBlobs);
       totalMeshes += batch.length + (gp.gpuParametricItems ?? 0);
       const currentCoordinateInfo = coordinateHandler.getCurrentCoordinateInfo();
       const coordinateInfo = currentCoordinateInfo ? withBuildingRotation(currentCoordinateInfo, buildingRotation) : null;
@@ -209,6 +210,7 @@ export function parseGridAxesViaBridge(
           gridId: a.gridId,
           axisId: a.axisId,
           tag: a.tag,
+          points: a.points,
           start: [start[0], start[1], start[2]],
           end: [end[0], end[1], end[2]],
         });

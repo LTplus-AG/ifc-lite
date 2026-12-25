@@ -112,6 +112,27 @@ describe('reverting an older add from the changes panel (#14700)', () => {
   });
 });
 
+describe('reverting one step in several models (#14700)', () => {
+  it('changes none of them when one cannot go back', () => {
+    const other = 'n', own = new MutablePropertyView(store.properties, other);
+    useViewerStore.setState({
+      ...fixtureModels({ ...fixtureModel(MODEL), ifcDataStore: store }, { ...fixtureModel(other), ifcDataStore: store }),
+      mutationViews: new Map([[MODEL, view()], [other, own]]),
+    });
+    recordModellingCommit(useViewerStore, MODEL, (editor) => editor.setPositionalAttribute(30, 2, 'Renamed'), 'both');
+    const wall = recordModellingCommit(useViewerStore, other, (editor) => editor.addEntity('IFCWALL', ['0wall00000000000000000', null, 'W']).expressId, 'both');
+    // Named by a record whose own step is no longer in the history.
+    own.createEntity('IFCRELASSIGNSTOGROUP', ['0relgrp000000000000000', null, null, null, [`#${wall}`], null, '#30']);
+    const [row, ...more] = rows(), depths = () => [MODEL, other].map((id) => [state().undoStacks.get(id)?.length, state().redoStacks.get(id)?.length]);
+    assert.deepEqual([more.length, row.modelIds], [0, [MODEL, other]]);
+    const before = depths();
+    assert.deepEqual(revertChangeOperation(useViewerStore, row), { ok: false, reason: 'newer-conflict' });
+    assert.equal(view().getPositionalMutationsForEntity(30)?.get(2), 'Renamed');
+    assert.ok(own.getNewEntity(wall));
+    assert.deepEqual(depths(), before);
+  });
+});
+
 describe('reverting an element a newer record names (#14700)', () => {
   it('refuses while a newer group holds it, and allows it once the group is gone', () => {
     const first = wall(30, 'First');

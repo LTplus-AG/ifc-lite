@@ -25,7 +25,7 @@ import { useDialogs } from '@/components/ui/confirm-dialog';
 import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import type { CollabRole } from '@/store/slices/collabSlice';
-import { leavingLosesEdits } from '@/store/slices/unsent-edit-leave';
+import { editsLostByLeaving } from '@/store/slices/unsent-edit-leave';
 import { buildShareUrl, mintRoomToken } from '@/lib/collab/share-link';
 import { describeSeedPhase, isCollabSeedInFlight } from '@/lib/collab/seed-phase';
 import { peerViewpoint, type PeerCamera } from '@/lib/collab/peer-viewpoint';
@@ -220,14 +220,17 @@ export function RoomPanel({ onClose }: RoomPanelProps) {
   }, [kickPeer, t]);
 
   const handleLeave = useCallback(async () => {
-    if (leavingLosesEdits(useViewerStore) && !(await confirmDialog({
+    const asked = useViewerStore.getState().collabSession;
+    const lost = editsLostByLeaving(useViewerStore);
+    if (lost > 0 && !(await confirmDialog({
       title: t('zonesPanel.roomPanel.leaveUnsentTitle'),
-      description: t('zonesPanel.roomPanel.leaveUnsentDescription'),
+      description: t('zonesPanel.roomPanel.leaveUnsentDescription', { count: lost }),
       confirmLabel: t('zonesPanel.roomPanel.leaveUnsentConfirm'),
       destructive: true,
     }))) return;
-    // The session may have ended, or another begun, while the question was open.
-    if (useViewerStore.getState().collabRoomId !== collabRoomId) return;
+    // The session may have ended, or another begun, also of the same room, while the question was open.
+    const now = useViewerStore.getState();
+    if (now.collabRoomId !== collabRoomId || now.collabSession !== asked) return;
     stopCollab();
     onClose();
   }, [confirmDialog, t, collabRoomId, stopCollab, onClose]);

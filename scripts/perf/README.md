@@ -8,6 +8,13 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Compiled per-transformer point projection (`@ifc-lite/geo`)
+
+**Shipped: each `CrsTransformer` compiles its `proj4` converter lazily once and reuses it across `toWgs84`, `fromWgs84`, and `gridFactors`; `computeGridPointFactors` compiles once instead of four times.**
+Previously every point call re-ran `isGeographicProj4`, `projectedDefinitionInMetres`, and `proj4(from, to, coords)`, re-parsing the PROJ definition and constructing new `Projection` objects per vertex. The compiled converter lives on the `CrsTransformer` instance (no global cache), snapshots `proj4.defs` references for the source definition, `WGS84`, and `EPSG:3857` so runtime definition edits invalidate it immediately, and never caches a failed compile so broken definitions keep reporting the same error on every call. Output is bit-identical across projected, geographic, foot, and bounded-WKT CRSs.
+
+Lesson: scope compiled converters to the resolved transformer object instead of a process-wide map, validate external definition table references by identity on each call, and keep input validation ahead of lazy compilation so invalid coordinates on broken definitions stay silent.
+
 ## Detaching the five-schema attribute registries from core WASM
 
 **Shipped: remove the last two core-WASM roots reaching `SchemaVersion::attribute_layout` / `attribute_names`.**

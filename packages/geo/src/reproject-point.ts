@@ -6,7 +6,7 @@
  * Point reprojection between a resolved CRS and WGS84.
  */
 
-import proj4 from 'proj4';
+import proj4, { type Converter, type ProjectionDefinition } from 'proj4';
 import { resolveMapUnitToMetreScale } from './map-unit.js';
 import { isGeographicProj4, projectedDefinitionInMetres } from './proj4-utils.js';
 import { resolveProjection, type CrsDescriptor } from './resolve-projection.js';
@@ -22,6 +22,86 @@ export interface LatLon {
 function validLatLon(lon: number, lat: number): boolean {
   return Number.isFinite(lon) && Number.isFinite(lat)
     && lon >= -180 && lon <= 180 && lat >= -90 && lat <= 90;
+}
+
+interface CompiledConverter {
+  converter: Converter;
+  inverted: boolean;
+  sourceDef: ProjectionDefinition | undefined;
+  wgs84Def: ProjectionDefinition | undefined;
+  mercatorDef: ProjectionDefinition | undefined;
+}
+
+/** Per-transformer point reprojector; compiles proj4 lazily and re-checks proj4.defs. */
+export interface PointReprojector {
+  toLatLon(x: number, y: number): LatLon | null;
+  fromLatLon(lon: number, lat: number): { x: number; y: number } | null;
+  forwardToWgs84(point: [number, number]): [number, number];
+}
+
+/**
+ * Compile one proj4 converter for a single CRS definition and reuse it across
+ * points. Checks `proj4.defs` references on each call so runtime definition
+ * updates invalidate the compiled converter, and never caches a failed compile.
+ */
+export function createPointReprojector(definition: string): PointReprojector {
+  const geographic = isGeographicProj4(definition);
+  const metreDef = projectedDefinitionInMetres(definition);
+  let compiled: CompiledConverter | null = null;
+
+  function getCompiled(inverse: boolean): CompiledConverter {
+    const sourceDef = proj4.defs(metreDef);
+    const wgs84Def = proj4.defs('WGS84');
+    const mercatorDef = proj4.defs('EPSG:3857');
+    if (
+      compiled === null
+      || compiled.sourceDef !== sourceDef
+      || compiled.wgs84Def !== wgs84Def
+      || compiled.mercatorDef !== mercatorDef
+    ) {
+      compiled = null;
+      const converter = inverse ? proj4('WGS84', metreDef) : proj4(metreDef, 'WGS84');
+      compiled = {
+        converter,
+        inverted: inverse,
+        sourceDef,
+        wgs84Def,
+        mercatorDef,
+      };
+    }
+    return compiled;
+  }
+
+  function forwardToWgs84(point: [number, number]): [number, number] {
+    const active = getCompiled(false);
+    return active.inverted ? active.converter.inverse(point) : active.converter.forward(point);
+  }
+
+  function toLatLon(x: number, y: number): LatLon | null {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    if (geographic && !validLatLon(x, y)) return null;
+    try {
+      const [lon, lat] = forwardToWgs84([x, y]);
+      return validLatLon(lon, lat) && isWithinWktDefinitionExtent(definition, lon, lat) ? { lat, lon } : null;
+    } catch (error) {
+      reportCrsDiagnostic('[reproject] coordinate transformation failed', error);
+      return null;
+    }
+  }
+
+  function fromLatLon(lon: number, lat: number): { x: number; y: number } | null {
+    if (!validLatLon(lon, lat) || !isWithinWktDefinitionExtent(definition, lon, lat)) return null;
+    try {
+      const active = getCompiled(true);
+      const [x, y] = active.inverted ? active.converter.forward([lon, lat]) : active.converter.inverse([lon, lat]);
+      return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
+    } catch (error) {
+      reportCrsDiagnostic('[reproject] inverse coordinate transformation failed', error);
+      return null;
+    }
+  }
+
+  return { toLatLon, fromLatLon, forwardToWgs84 };
 }
 
 /** Inputs are degrees for geographic CRSs, metres for projected CRSs. */

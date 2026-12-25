@@ -24,8 +24,7 @@ import {
   readStoredFlatMeshes,
 } from '@/lib/geometry-backing/stored-flat-meshes';
 import {
-  awaitStoredSceneRead,
-  storedSceneRead,
+  storedSceneReadFor,
   storedSceneReadRevision,
   subscribeStoredSceneRead,
 } from '@/lib/geometry-backing/stored-scene-read';
@@ -178,8 +177,11 @@ function typeMutationKey(view: ReturnType<ViewerState['getMutationView']>): stri
  */
 export async function readRoomModelMeshes(
   modelId: string,
+  signal?: AbortSignal,
 ): Promise<{ storedFlat: readonly MeshData[]; meshes: readonly MeshData[] } | null> {
-  await awaitStoredSceneRead();
+  signal?.throwIfAborted();
+  const pending = storedSceneReadFor(modelId, signal);
+  if (pending) await pending;
   const initial = getViewerState().models.get(modelId);
   if (!initial || !keepsFlatMeshesStored(initial)) return null;
   const stored = await readStoredFlatMeshes(initial);
@@ -248,7 +250,7 @@ export type StoredRoomMeshesResult =
  */
 export function resolveStoredRoomMeshes(state: ViewerState, modelId: string): StoredRoomMeshesResult {
   const model = state.models.get(modelId);
-  if (storedSceneRead() && (!model || !model.ifcDataStore || !model.geometryResult)) {
+  if (storedSceneReadFor(modelId) && (!model || !model.ifcDataStore || !model.geometryResult)) {
     return { status: 'loading' };
   }
   if (!model || !keepsFlatMeshesStored(model)) return { status: 'resident' };

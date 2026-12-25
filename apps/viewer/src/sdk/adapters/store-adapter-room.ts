@@ -7,7 +7,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { createRoomCommandBackend, type createModellingStoreBackend, type PreparedRoomCommand, type RoomCommand } from '@ifc-lite/sdk';
 import { SpacePlateHandle } from '@ifc-lite/wasm';
 import type { StoreApi } from './types.js';
-import { normalizeMutationModelId } from './mutation-view.js';
+import { isLegacyMutationRef, normalizeMutationModelId } from './mutation-view.js';
 import { trackBackendWrite } from './backend-write-capture.js';
 import { completePhysicalEdit } from './store-adapter-physical.js';
 import { recordModellingCommit } from '@/store/slices/mutation-modelling-records';
@@ -18,7 +18,7 @@ import { roomLayoutCache, undoHead } from '@/lib/rooms/room-layout';
 import { storeyWalls, storeySpaces, storeyOccupancy, storeyRoomGeometryIds } from '@/lib/rooms/storey-rooms';
 import { readRoomModelMeshes } from '@/lib/rooms/stored-room-meshes';
 import { assertBoundInPlace, bindStoredModels, keepsFlatMeshesStored, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
-import { awaitStoredSceneRead } from '@/lib/geometry-backing/stored-scene-read';
+import { storedSceneRead, storedSceneReadFor } from '@/lib/geometry-backing/stored-scene-read';
 import { buildStoreyWorkplane } from '@/lib/commands/modeling/workplane';
 import { expandAffectedSet } from '@/lib/remesh/affected-set';
 import { requestRemesh } from '@/lib/remesh/remesh-service';
@@ -142,7 +142,13 @@ function createNativeRoomService(store: StoreApi) {
     },
   });
   const prepare = async (modelId: string, storeyId: number, command: RoomCommand): Promise<PreparedRoomCommand> => {
-    await awaitStoredSceneRead();
+    command.signal?.throwIfAborted();
+    const stateBefore = store.getState();
+    const waitTarget = normalizeMutationModelId(stateBefore, modelId);
+    const pending = storedSceneReadFor(waitTarget, command.signal)
+      ?? (waitTarget !== modelId ? storedSceneReadFor(modelId, command.signal) : undefined)
+      ?? (isLegacyMutationRef(stateBefore, modelId) ? storedSceneRead(command.signal) : undefined);
+    if (pending) await pending;
     const normalized = normalizeMutationModelId(store.getState(), modelId);
     const prepared = await service.prepareRoomCommand(normalized, storeyId, command);
     return { ...prepared, commit: () => {

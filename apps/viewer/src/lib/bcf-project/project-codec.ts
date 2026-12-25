@@ -48,114 +48,76 @@ function strictShape<T>(fields: { [K in keyof T]-?: Check }) {
 }
 
 const optionalText = optional(text);
-const optionalTexts = optional(list(text));
-const strictOptionalTexts = optional(strictList(text));
-const extensionsFields = {
-  topicTypes: optionalTexts, topicStatuses: optionalTexts, priorities: optionalTexts,
-  topicLabels: optionalTexts, users: optionalTexts, stages: optionalTexts,
-};
-const extensions = shape<BCFExtensions>(extensionsFields);
-const strictExtensions = strictShape<BCFExtensions>({
-  topicTypes: strictOptionalTexts, topicStatuses: strictOptionalTexts, priorities: strictOptionalTexts,
-  topicLabels: strictOptionalTexts, users: strictOptionalTexts, stages: strictOptionalTexts,
-});
-const pointFields = { x: number, y: number, z: number };
-const point = shape<BCFPoint>(pointFields);
-const strictPoint = strictShape<BCFPoint>(pointFields);
-const camera = { cameraViewPoint: point, cameraDirection: point, cameraUpVector: point, aspectRatio: optional(number) };
-const strictCamera = { cameraViewPoint: strictPoint, cameraDirection: strictPoint, cameraUpVector: strictPoint, aspectRatio: optional(number) };
-const perspective = shape<BCFPerspectiveCamera>({ ...camera, fieldOfView: number });
-const strictPerspective = strictShape<BCFPerspectiveCamera>({ ...strictCamera, fieldOfView: number });
-const orthogonal = shape<BCFOrthogonalCamera>({ ...camera, viewToWorldScale: number });
-const strictOrthogonal = strictShape<BCFOrthogonalCamera>({ ...strictCamera, viewToWorldScale: number });
-const componentFields = { ifcGuid: optionalText, authoringToolId: optionalText, originatingSystem: optionalText };
-const component = shape<BCFComponent>(componentFields);
-const strictComponent = strictShape<BCFComponent>(componentFields);
-const viewHintsFields = {
-  spacesVisible: optional(boolean), spaceBoundariesVisible: optional(boolean), openingsVisible: optional(boolean),
-};
-const viewHints = shape<BCFViewSetupHints>(viewHintsFields);
-const strictViewHints = strictShape<BCFViewSetupHints>(viewHintsFields);
-const visibility = shape<BCFVisibility>({
-  defaultVisibility: boolean, exceptions: optional(list(component)), viewSetupHints: optional(viewHints),
-});
-const strictVisibility = strictShape<BCFVisibility>({
-  defaultVisibility: boolean, exceptions: optional(strictList(strictComponent)), viewSetupHints: optional(strictViewHints),
-});
-const coloring = shape<BCFColoring>({ color: text, components: list(component) });
-const strictColoring = strictShape<BCFColoring>({ color: text, components: strictList(strictComponent) });
-const components = shape<BCFComponents>({
-  selection: optional(list(component)), visibility: optional(visibility), coloring: optional(list(coloring)),
-});
-const strictComponents = strictShape<BCFComponents>({
-  selection: optional(strictList(strictComponent)), visibility: optional(strictVisibility), coloring: optional(strictList(strictColoring)),
-});
-const line = shape<BCFLine>({ startPoint: point, endPoint: point });
-const strictLine = strictShape<BCFLine>({ startPoint: strictPoint, endPoint: strictPoint });
-const plane = shape<BCFClippingPlane>({ location: point, direction: point });
-const strictPlane = strictShape<BCFClippingPlane>({ location: strictPoint, direction: strictPoint });
-const bitmap = shape<BCFBitmap>({
-  format: v => v === 'PNG' || v === 'JPG', reference: text, location: point, normal: point, up: point, height: number,
-});
-const strictBitmap = strictShape<BCFBitmap>({
-  format: v => v === 'PNG' || v === 'JPG', reference: text, location: strictPoint, normal: strictPoint, up: strictPoint, height: number,
-});
 const base64 = (v: unknown) => text(v) && v.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(v);
 const isUint8Array = (v: unknown): v is Uint8Array => v instanceof Uint8Array;
-const viewpoint = shape<SavedViewpoint>({
-  guid, perspectiveCamera: optional(perspective), orthogonalCamera: optional(orthogonal), lines: optional(list(line)),
-  clippingPlanes: optional(list(plane)), bitmaps: optional(list(bitmap)), snapshot: optionalText,
-  snapshotData: optional(base64), components: optional(components),
-});
-const strictViewpoint = strictShape<BCFViewpoint>({
-  guid, perspectiveCamera: optional(strictPerspective), orthogonalCamera: optional(strictOrthogonal), lines: optional(strictList(strictLine)),
-  clippingPlanes: optional(strictList(strictPlane)), bitmaps: optional(strictList(strictBitmap)), snapshot: optionalText,
-  snapshotData: optional(isUint8Array), components: optional(strictComponents),
-});
-const commentFields = {
-  guid, date: optionalText, author: optionalText, comment: text, viewpointGuid: optionalText,
-  modifiedDate: optionalText, modifiedAuthor: optionalText,
-};
-const comment = shape<BCFComment>(commentFields);
-const strictComment = strictShape<BCFComment>(commentFields);
-const headerFields = {
-  ifcProject: optionalText, ifcSpatialStructureElement: optionalText, isExternal: optional(boolean),
-  filename: optionalText, date: optionalText, reference: optionalText,
-};
-const header = shape<BCFHeaderFile>(headerFields);
-const strictHeader = strictShape<BCFHeaderFile>(headerFields);
-const snippetFields = { snippetType: text, isExternal: boolean, reference: text, referenceSchema: optionalText };
-const snippet = shape<BCFBimSnippet>(snippetFields);
-const strictSnippet = strictShape<BCFBimSnippet>(snippetFields);
-const documentReferenceFields = {
-  guid: optionalText, isExternal: optional(boolean), referencedDocument: optionalText,
-  documentGuid: optionalText, url: optionalText, description: optionalText,
-};
-const documentReference = shape<BCFDocumentReference>(documentReferenceFields);
-const strictDocumentReference = strictShape<BCFDocumentReference>(documentReferenceFields);
-const topic = shape<SavedTopic>({
-  guid, serverAssignedId: optionalText, title: text, description: optionalText, topicType: optionalText, topicStatus: optionalText, priority: optionalText,
-  index: optional(number), creationDate: optionalText, creationAuthor: optionalText, modifiedDate: optionalText,
-  modifiedAuthor: optionalText, dueDate: optionalText, assignedTo: optionalText, stage: optionalText, labels: optionalTexts,
-  bimSnippet: optional(snippet), documentReferences: optional(list(documentReference)), relatedTopics: optionalTexts,
-  comments: list(comment), viewpoints: list(viewpoint), header: optional(list(header)),
-});
-const strictTopic = strictShape<BCFTopic>({
-  guid, serverAssignedId: optionalText, title: text, description: optionalText, topicType: optionalText, topicStatus: optionalText, priority: optionalText,
-  index: optional(number), creationDate: optionalText, creationAuthor: optionalText, modifiedDate: optionalText,
-  modifiedAuthor: optionalText, dueDate: optionalText, assignedTo: optionalText, stage: optionalText, labels: strictOptionalTexts,
-  bimSnippet: optional(strictSnippet), documentReferences: optional(strictList(strictDocumentReference)), relatedTopics: strictOptionalTexts,
-  comments: strictList(strictComment), viewpoints: strictList(strictViewpoint), header: optional(strictList(strictHeader)),
-});
-const project = shape<SavedProject>({
-  version: v => v === '2.1' || v === '3.0', projectId: optionalText, name: optionalText,
-  extensions: optional(extensions), topics: list(topic),
-});
-const PROJECT_KEYS = new Set(['version', 'projectId', 'name', 'extensions', 'topics']);
+
+function buildSchema(strict: boolean) {
+  const arr = strict ? strictList : list;
+  const obj = <T>(fields: { [K in keyof T]-?: Check }) =>
+    strict ? strictShape<T>(fields) : shape<T>(fields);
+  const optionalTexts = optional(arr(text));
+  const extensions = obj<BCFExtensions>({
+    topicTypes: optionalTexts, topicStatuses: optionalTexts, priorities: optionalTexts,
+    topicLabels: optionalTexts, users: optionalTexts, stages: optionalTexts,
+  });
+  const point = obj<BCFPoint>({ x: number, y: number, z: number });
+  const camera = { cameraViewPoint: point, cameraDirection: point, cameraUpVector: point, aspectRatio: optional(number) };
+  const perspective = obj<BCFPerspectiveCamera>({ ...camera, fieldOfView: number });
+  const orthogonal = obj<BCFOrthogonalCamera>({ ...camera, viewToWorldScale: number });
+  const component = obj<BCFComponent>({ ifcGuid: optionalText, authoringToolId: optionalText, originatingSystem: optionalText });
+  const viewHints = obj<BCFViewSetupHints>({
+    spacesVisible: optional(boolean), spaceBoundariesVisible: optional(boolean), openingsVisible: optional(boolean),
+  });
+  const visibility = obj<BCFVisibility>({
+    defaultVisibility: boolean, exceptions: optional(arr(component)), viewSetupHints: optional(viewHints),
+  });
+  const coloring = obj<BCFColoring>({ color: text, components: arr(component) });
+  const components = obj<BCFComponents>({
+    selection: optional(arr(component)), visibility: optional(visibility), coloring: optional(arr(coloring)),
+  });
+  const line = obj<BCFLine>({ startPoint: point, endPoint: point });
+  const plane = obj<BCFClippingPlane>({ location: point, direction: point });
+  const bitmap = obj<BCFBitmap>({
+    format: v => v === 'PNG' || v === 'JPG', reference: text, location: point, normal: point, up: point, height: number,
+  });
+  const viewpoint = obj<SavedViewpoint>({
+    guid, perspectiveCamera: optional(perspective), orthogonalCamera: optional(orthogonal), lines: optional(arr(line)),
+    clippingPlanes: optional(arr(plane)), bitmaps: optional(arr(bitmap)), snapshot: optionalText,
+    snapshotData: optional(strict ? isUint8Array : base64), components: optional(components),
+  });
+  const comment = obj<BCFComment>({
+    guid, date: optionalText, author: optionalText, comment: text, viewpointGuid: optionalText,
+    modifiedDate: optionalText, modifiedAuthor: optionalText,
+  });
+  const header = obj<BCFHeaderFile>({
+    ifcProject: optionalText, ifcSpatialStructureElement: optionalText, isExternal: optional(boolean),
+    filename: optionalText, date: optionalText, reference: optionalText,
+  });
+  const snippet = obj<BCFBimSnippet>({ snippetType: text, isExternal: boolean, reference: text, referenceSchema: optionalText });
+  const documentReference = obj<BCFDocumentReference>({
+    guid: optionalText, isExternal: optional(boolean), referencedDocument: optionalText,
+    documentGuid: optionalText, url: optionalText, description: optionalText,
+  });
+  const topic = obj<SavedTopic>({
+    guid, serverAssignedId: optionalText, title: text, description: optionalText, topicType: optionalText, topicStatus: optionalText, priority: optionalText,
+    index: optional(number), creationDate: optionalText, creationAuthor: optionalText, modifiedDate: optionalText,
+    modifiedAuthor: optionalText, dueDate: optionalText, assignedTo: optionalText, stage: optionalText, labels: optionalTexts,
+    bimSnippet: optional(snippet), documentReferences: optional(arr(documentReference)), relatedTopics: optionalTexts,
+    comments: arr(comment), viewpoints: arr(viewpoint), header: optional(arr(header)),
+  });
+  const project = obj<SavedProject>({
+    version: v => v === '2.1' || v === '3.0', projectId: optionalText, name: optionalText,
+    extensions: optional(extensions), topics: strict ? (v => v instanceof Map) : arr(topic),
+  });
+  return { topic, project };
+}
+
+const parsedSchema = buildSchema(false);
+const inMemorySchema = buildSchema(true);
 
 function parseProject(data: string): SavedProject | null {
   const value: unknown = JSON.parse(data);
-  if (!record(value) || value.version !== 1 || !project(value.project)) return null;
+  if (!record(value) || value.version !== 1 || !parsedSchema.project(value.project)) return null;
   const saved = value.project;
   if (new Set(saved.topics.map(item => item.guid)).size !== saved.topics.length) return null;
   return saved;
@@ -231,24 +193,10 @@ function encodeBytes(bytes: Uint8Array): string {
  * to pass `parseProject`, so we can skip re-parsing and re-regexing it.
  */
 function tryBuildVerifiedSavedProject(value: BCFProject, count: (length: number) => void): SavedProject | null {
-  if (!plainRecord(value) || !(value.topics instanceof Map)) return null;
-  for (const key of Object.keys(value)) {
-    if (!PROJECT_KEYS.has(key)) return null;
-  }
-  for (const key of PROJECT_KEYS) {
-    if (Object.hasOwn(value, key) && !Object.prototype.propertyIsEnumerable.call(value, key)) return null;
-  }
-  if (
-    (value.version !== '2.1' && value.version !== '3.0')
-    || !optionalText(value.projectId)
-    || !optionalText(value.name)
-    || !optional(strictExtensions)(value.extensions)
-  ) {
-    return null;
-  }
+  if (!inMemorySchema.project(value)) return null;
   const savedTopics: SavedTopic[] = [];
   for (const item of value.topics.values()) {
-    if (!strictTopic(item)) return null;
+    if (!inMemorySchema.topic(item)) return null;
     count(item.title.length + (item.description?.length ?? 0));
     for (const c of item.comments) count(c.comment.length);
     let hasBinarySnapshot = false;

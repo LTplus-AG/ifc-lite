@@ -8800,6 +8800,14 @@ less than ~180 ms on a 0.5 s load cannot be accepted by a timed A/B. Size the
 expected gain against the A/A floor before spending a slot, and give a unit's
 cap room for every arm it plans to run.
 
+## LandXML terrain in pieces
+
+A LandXML surface is drawn in pieces, and every piece read all points of the surface again. On the direct path the whole geometry was also built twice, once only to measure it. Each surface now has one index of its points for all its pieces, and the direct path measures while it builds.
+
+**Keep:** the two passes when a file is read as a stream. They limit the memory, and joining them would hold the whole surface at once.
+
+**Lesson:** of two points with one id, the last gives the position, and both stay in the list of corners in file order. An index has to keep all places of an id, not only the last one.
+
 ## Rejected: extras WASM compiled for speed
 
 The lazy bundle for exports, clash and 2D tools is compiled for size. Compiling its engine crates for speed made the download about a fifth larger, and clash detection became slower, not faster. Also compiling the clash crate for speed only brought clash back to where it was. Exports gained too little on a small model to pay for that. The output was the same in all variants. Larger models were not measured.

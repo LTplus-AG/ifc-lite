@@ -29,9 +29,17 @@ import { parse as parseYaml } from 'yaml';
 import { measurePackages } from './lib/unused-locals-pool.mjs';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
-const baselinePath = join(repoRoot, 'scripts', 'unused-locals-baseline.json');
+const rootFlagIdx = process.argv.indexOf('--root');
+const targetRoot =
+  rootFlagIdx >= 0 && process.argv[rootFlagIdx + 1]
+    ? resolve(process.argv[rootFlagIdx + 1])
+    : repoRoot;
+const baselinePath = join(targetRoot, 'scripts', 'unused-locals-baseline.json');
 const update = process.argv.includes('--update');
 const listPackages = process.argv.includes('--list-packages');
+
+/** Glob metacharacters that expandWorkspaceGlob intentionally does not interpret. */
+const UNSUPPORTED_GLOB_RE = /[*?[\]{}]|[?!+@*]\(/;
 
 function isDirectoryEntry(parentDir, entry) {
   if (entry.isDirectory()) return true;
@@ -46,8 +54,11 @@ function isDirectoryEntry(parentDir, entry) {
 
 function expandWorkspaceGlob(root, pattern) {
   const clean = pattern.replace(/\/+$/, '');
-  if (clean.endsWith('/*') && !clean.slice(0, -2).includes('*')) {
+  if (clean.endsWith('/*')) {
     const parent = clean.slice(0, -2);
+    if (UNSUPPORTED_GLOB_RE.test(parent)) {
+      throw new Error(`check-unused-locals: unsupported pnpm-workspace.yaml glob ${JSON.stringify(pattern)}`);
+    }
     const parentDir = join(root, parent);
     if (!existsSync(parentDir)) return [];
     const matched = [];
@@ -60,18 +71,18 @@ function expandWorkspaceGlob(root, pattern) {
     }
     return matched;
   }
-  if (!clean.includes('*')) {
-    const pkgDir = resolve(root, clean);
-    if (pkgDir !== resolve(root) && existsSync(join(pkgDir, 'package.json'))) {
-      return [relative(root, pkgDir).split('\\').join('/')];
-    }
-    return [];
+  if (UNSUPPORTED_GLOB_RE.test(clean)) {
+    throw new Error(`check-unused-locals: unsupported pnpm-workspace.yaml glob ${JSON.stringify(pattern)}`);
   }
-  throw new Error(`check-unused-locals: unsupported pnpm-workspace.yaml glob ${JSON.stringify(pattern)}`);
+  const pkgDir = resolve(root, clean);
+  if (pkgDir !== resolve(root) && existsSync(join(pkgDir, 'package.json'))) {
+    return [relative(root, pkgDir).split('\\').join('/')];
+  }
+  return [];
 }
 
 /** Workspace packages with a tsconfig, read directly from pnpm-workspace.yaml. */
-function packageDirs(root = repoRoot) {
+function packageDirs(root = targetRoot) {
   const workspacePath = join(root, 'pnpm-workspace.yaml');
   const workspace = parseYaml(readFileSync(workspacePath, 'utf8'));
   const patterns = workspace?.packages;

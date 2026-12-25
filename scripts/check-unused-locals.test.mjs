@@ -115,3 +115,37 @@ test('check-unused-locals discovers workspace packages from pnpm-workspace.yaml 
     assert.deepEqual(discovered, Object.keys(baseline).sort());
   });
 });
+
+test('check-unused-locals rejects unsupported pnpm-workspace.yaml glob syntax instead of silently skipping packages', () => {
+  for (const badGlob of ['tools/{one,two}', 'tools/?', 'tools/[ab]', 'tools/+(a|b)', 'packages/**', 'tools/?/*']) {
+    withTempDir('ifclite-unused-locals-badglob-', (root) => {
+      const binDir = join(root, 'bin');
+      mkdirSync(binDir, { recursive: true });
+      const fakePnpm = join(binDir, 'pnpm');
+      writeFileSync(fakePnpm, '#!/bin/sh\necho unexpected-pnpm >&2\nexit 99\n');
+      chmodSync(fakePnpm, 0o755);
+
+      mkdirSync(join(root, 'packages', 'ok'), { recursive: true });
+      writeFileSync(join(root, 'packages', 'ok', 'package.json'), '{"name":"ok"}\n');
+      writeFileSync(join(root, 'packages', 'ok', 'tsconfig.json'), '{}\n');
+      writeFileSync(join(root, 'pnpm-workspace.yaml'), `packages:\n  - "packages/*"\n  - "${badGlob}"\n`);
+
+      const run = spawnSync(
+        process.execPath,
+        [join(REPO_ROOT, 'scripts/check-unused-locals.mjs'), '--list-packages', '--root', root],
+        {
+          cwd: root,
+          encoding: 'utf8',
+          env: { ...process.env, PATH: `${binDir}${delimiter}${process.env.PATH ?? ''}` },
+        },
+      );
+
+      assert.notEqual(run.status, 0, `expected ${badGlob} to fail closed`);
+      assert.match(
+        `${run.stdout}${run.stderr}`,
+        /unsupported pnpm-workspace\.yaml glob/,
+        `expected unsupported-glob error for ${badGlob}, got:\n${run.stdout}${run.stderr}`,
+      );
+    });
+  }
+});

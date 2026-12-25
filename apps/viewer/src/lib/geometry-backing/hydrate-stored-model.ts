@@ -23,6 +23,7 @@ import { copyMeshShell, meshTriangleCount, meshVertexCount } from '@ifc-lite/geo
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { toast } from '@/components/ui/toast';
+import { modelIndices } from '@/lib/model-placement/model-indices';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import { clearOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { FederatedModel } from '@/store/types';
@@ -92,16 +93,19 @@ async function hydrateNow(modelId: string): Promise<boolean> {
   let nextRemovedMeshes: Map<string, RemovedMeshStash> | undefined;
   if (edits) {
     const deletedByKey = new Map<string, MeshData[]>();
+    const modelIndex = modelIndices(state.models).get(modelId);
     for (const mesh of stored) {
       const localId = mesh.expressId;
       if (!edits.isDeleted(localId) || hostsOtherEntities(mesh)) continue;
       const key = `${modelId}:${localId}`;
       if (state.removedMeshes.get(key)?.meshes.length) continue;
       const globalId = state.toGlobalId(modelId, localId);
+      const indexStale = modelIndex !== undefined && mesh.modelIndex !== modelIndex;
       let globalMesh = mesh;
-      if (globalId !== localId) {
+      if (globalId !== localId || indexStale) {
         globalMesh = copyMeshShell(mesh);
         globalMesh.expressId = globalId;
+        if (modelIndex !== undefined) globalMesh.modelIndex = modelIndex;
       }
       const pristine = modelRotationBaker.inModelFrame(globalMesh);
       const list = deletedByKey.get(key);

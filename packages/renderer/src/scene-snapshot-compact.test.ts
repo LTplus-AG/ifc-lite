@@ -37,11 +37,14 @@ const BLUE: Rgba = [0, 0, 1, 1];
 
 interface FakeBuffer { size: number; data: Uint8Array; destroyed: boolean; destroy(): void }
 
-function fakeGpu(): { device: GPUDevice; pipeline: RenderPipeline } {
+function fakeGpu(): { device: GPUDevice; pipeline: RenderPipeline; buffers: FakeBuffer[] } {
+  const buffers: FakeBuffer[] = [];
   const device = {
     limits: { maxBufferSize: 1 << 30, maxStorageBufferBindingSize: 1 << 30 },
     createBuffer(descriptor: GPUBufferDescriptor): FakeBuffer {
-      return { size: descriptor.size, data: new Uint8Array(descriptor.size), destroyed: false, destroy() { this.destroyed = true; } };
+      const buf: FakeBuffer = { size: descriptor.size, data: new Uint8Array(descriptor.size), destroyed: false, destroy() { this.destroyed = true; } };
+      buffers.push(buf);
+      return buf;
     },
     createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}), createShaderModule: () => ({}), createComputePipeline: () => ({}),
     pushErrorScope() {}, popErrorScope: async () => null,
@@ -66,7 +69,7 @@ function fakeGpu(): { device: GPUDevice; pipeline: RenderPipeline } {
       submit(commands: Array<Array<() => void>>) { for (const copies of commands) for (const copy of copies) copy(); },
     },
   } as unknown as GPUDevice;
-  return { device, pipeline: { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline };
+  return { device, pipeline: { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline, buffers };
 }
 
 interface Box { expressId: number; at: [number, number, number]; color: Rgba }
@@ -666,15 +669,22 @@ describe('direct scene snapshot lifecycle, compact pages, and federated ownershi
 
   it('#14770 clearDirectSnapshot(true) drops direct flat batches while keeping GPU-instanced templates alive', async () => {
     const gpu = fakeGpu(), target = await newScene(); assert.equal(target.setGpuInstancing(true, 0), true);
-    const adoption = target.adoptSceneSnapshot(await roundTrip((await coldLoad(pair(), gpu)).captured!.snapshot), gpu.device, gpu.pipeline);
+    const cold = await roundTrip((await coldLoad(pair(), fakeGpu())).captured!.snapshot);
+    const adoption = target.adoptSceneSnapshot(cold, gpu.device, gpu.pipeline);
     assert.ok(adoption && target.commitDirectSnapshot(adoption, 0));
+    const snapshotBuffers = gpu.buffers.slice();
+    assert.ok(snapshotBuffers.length > 0, 'direct snapshot allocated GPU buffers');
     target.addInstancedShard(gpu.device, instShard(10, 500), 0);
+    const instancedBuffers = gpu.buffers.slice(snapshotBuffers.length);
+    assert.ok(instancedBuffers.length > 0, 'instanced shard allocated GPU buffers');
     assert.equal(target.hasDirectSnapshot(), true);
     assert.equal(target.isInstancedEntity(500), true);
     const revBefore = target.getPickGeometryRevision();
     target.clearDirectSnapshot(true);
     assert.equal(target.hasDirectSnapshot(), false);
     assert.equal(target.getBatchedMeshes().length, 0);
+    assert.ok(snapshotBuffers.every((b) => b.destroyed), 'direct snapshot GPU buffers were destroyed');
+    assert.ok(instancedBuffers.every((b) => !b.destroyed), 'instanced shard GPU buffers remain alive');
     assert.equal(target.isInstancedEntity(500), true, 'instanced templates survive direct-snapshot hydration');
     assert.deepEqual(target.getInstancedModelIndices(), [0]);
     assert.ok(target.getPickGeometryRevision() > revBefore);

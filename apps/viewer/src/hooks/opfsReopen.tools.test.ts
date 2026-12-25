@@ -950,3 +950,106 @@ it('#14770/#14752 resident model A posts synchronously and applies despite early
     endC3(false);
   }
 });
+
+it('#14770 hydration preserves shared colour-merged meshes when their host is deleted and stamps current modelIndex on stashed undo meshes', async () => {
+  await firstOpening(OCCURRENCES, roomAndOpening());
+  await reopen();
+  useViewerStore.setState({ editEnabled: true });
+  editable();
+
+  // 1. Colour-merged stored mesh (host 1 also hosts sibling 2): deleting host 1 before hydration must keep the shared mesh for sibling 2.
+  const store1 = model().ifcDataStore;
+  const backing1 = getOpfsAnalysisBacking(store1)!;
+  setOpfsAnalysisBacking(store1, {
+    ...backing1,
+    readMeshes: async () => (await backing1.readMeshes()).map((m) =>
+      m.expressId === 1 ? { ...m, entityIds: new Uint32Array([1, 2, 1]) } : m),
+  });
+  state().removeEntity(MODEL, 1);
+  await ensureExactSourceGeometry(MODEL, [2], new AbortController().signal);
+  const keptShared = model().geometryResult.meshes.find((m) => m.expressId === 1);
+  assert.ok(keptShared, 'shared colour-merged stored mesh survives hydration for live sibling 2');
+  assert.equal(state().removedMeshes.has(`${MODEL}:1`), false, 'shared mesh is kept rather than duplicated into removedMeshes');
+
+  // 2. Stashed undo mesh gets the current modelIndex (not stale saved index 0) when another model precedes it in models.
+  useViewerStore.setState({ editEnabled: false, removedMeshes: new Map(), mutationViews: new Map(), storeEditors: new Map(), undoStacks: new Map() });
+  await firstOpening(OCCURRENCES, roomAndOpening());
+  await reopen();
+  const current = model();
+  const peerBefore = fixtureModel('peer-before', { idOffset: 0 });
+  const shiftedModel: FederatedModel = { ...current, idOffset: 100 };
+  useViewerStore.setState({
+    models: new Map<string, FederatedModel>([['peer-before', peerBefore], [MODEL, shiftedModel]]),
+    editEnabled: true,
+  });
+  editable();
+  const backing2 = getOpfsAnalysisBacking(shiftedModel.ifcDataStore)!;
+  setOpfsAnalysisBacking(shiftedModel.ifcDataStore, {
+    ...backing2,
+    readMeshes: async () => (await backing2.readMeshes()).map((m) => ({ ...m, modelIndex: 0 })),
+  });
+  state().removeEntity(MODEL, 1);
+  await ensureExactSourceGeometry(MODEL, [2], new AbortController().signal);
+  const stashed = state().removedMeshes.get(`${MODEL}:1`);
+  assert.ok(stashed?.meshes.length, 'dedicated deleted mesh was stashed for undo');
+  assert.equal(stashed.meshes[0].expressId, 101, 'stashed mesh carries current global id');
+  assert.equal(stashed.meshes[0].modelIndex, 1, 'stashed mesh carries current modelIndex (1), not stale saved 0');
+});
+
+it('#14770 useSiteContextAnchor ignores lock toggles and unrelated moves, and restarts after a mid-read shape deletion', async () => {
+  await firstOpening(OCCURRENCES, roomAndOpening());
+  await reopen();
+  georeferenceSwiss();
+  useViewerStore.setState({ editEnabled: true });
+  editable();
+
+  const store = model().ifcDataStore;
+  const origBacking = getOpfsAnalysisBacking(store)!;
+  let reads = 0;
+  let holdSecondRead = false;
+  let releaseHeldRead: () => void = () => {};
+  let heldReadStarted: () => void = () => {};
+  const waitForHeldRead = new Promise<void>((resolve) => { heldReadStarted = resolve; });
+  setOpfsAnalysisBacking(store, {
+    ...origBacking,
+    readMeshes: async () => {
+      reads += 1;
+      if (holdSecondRead && reads === 2) {
+        heldReadStarted();
+        await new Promise<void>((resolve) => { releaseHeldRead = resolve; });
+      }
+      return origBacking.readMeshes();
+    },
+  });
+
+  const { container } = renderCommits(createElement(AnchorProbe, { modelId: MODEL }));
+  await waitFor(() => assert.equal(readProbeAnchor(container)?.ok, true));
+  assert.equal(reads, 1);
+
+  // 1. Lock toggle on MODEL and moving an unrelated peer model must NOT drop the anchor or re-read OPFS.
+  await act(async () => {
+    state().setModelPositionLocked(MODEL, true);
+    useViewerStore.setState({
+      modelPlacement: importPlacements(state().modelPlacement, new Map([
+        ['unrelated-peer', { translation: [5, 0, 0], locked: false }],
+      ])),
+    });
+  });
+  assert.equal(readProbeAnchor(container)?.ok, true, 'anchor stays resolved after lock toggle and unrelated move');
+  assert.equal(reads, 1, 'no extra OPFS read on lock toggle or unrelated model move');
+
+  // 2. Deleting a stored-only wall during an in-flight footprint read rejects the stale read and restarts resolution via shapeRevision.
+  holdSecondRead = true;
+  await act(async () => {
+    translateModel(2);
+  });
+  await waitForHeldRead;
+  await act(async () => {
+    state().removeEntity(MODEL, 1);
+  });
+  releaseHeldRead();
+  await waitFor(() => {
+    const anchor = readProbeAnchor(container);
+    assert.ok(anchor && anchor.ok && anchor.subject?.footprint, 'anchor restarted and recovered after mid-read wall deletion');
+  });
+});

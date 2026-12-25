@@ -11,7 +11,9 @@ import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 
 import type { ProjectedCRS } from '@ifc-lite/parser';
 import { useChanged } from '@/hooks/useChanged';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
-import { queryTerrainElevation, reprojectFromLatLon, type LatLon } from '@/lib/geo/reproject';
+import { reprojectFromLatLon, type LatLon } from '@/lib/geo/reproject';
+import { queryGroundHeight, type GroundHeight } from '@/lib/geo/ground-height';
+import { groundInModelFrame } from '@/lib/geo/cesium-placement';
 import { geocodeSearch, type GeocodeResult } from './location-map-geocode';
 import { pickedPinElement } from './location-map-ink';
 import { loadMaplibre } from './location-map-lifecycle';
@@ -20,6 +22,7 @@ import { loadMaplibre } from './location-map-lifecycle';
 export interface PickedPosition {
   easting: number;
   northing: number;
+  /** Ground height in the model's own height frame (metres). */
   terrainHeight: number | null;
 }
 
@@ -28,6 +31,7 @@ export interface UseLocationMapEditingParams {
   pickingOrigin: boolean;
   projectedCRS: ProjectedCRS | undefined;
   lengthUnitScale: number;
+  heightsAreEllipsoidal?: boolean;
   onPinChange?: (picked: boolean) => void;
   onApplyPosition: ((position: PickedPosition) => void) | undefined;
   mapRef: MutableRefObject<InstanceType<typeof import('maplibre-gl').Map> | null>;
@@ -45,6 +49,7 @@ export function useLocationMapEditing({
   pickingOrigin,
   projectedCRS,
   lengthUnitScale,
+  heightsAreEllipsoidal,
   onApplyPosition,
   onPinChange,
   mapRef,
@@ -55,7 +60,7 @@ export function useLocationMapEditing({
   // Picked position state (user-placed pin)
   const [pickedLatLon, setPickedLatLon] = useState<LatLon | null>(null);
   const pendingPin = useRef<{ position: LatLon; zoomTo: boolean } | null>(null);
-  const [pickedElevation, setPickedElevation] = useState<number | null>(null);
+  const [pickedGround, setPickedGround] = useState<GroundHeight | null>(null);
   const [elevationLoading, setElevationLoading] = useState(false);
   const [projectedCoords, setProjectedCoords] = useState<{ easting: number; northing: number } | null>(null);
   const [projectionLoading, setProjectionLoading] = useState(false);
@@ -76,7 +81,7 @@ export function useLocationMapEditing({
     setSearchLoading(false);
     setPickedLatLon(null);
     setProjectedCoords(null);
-    setPickedElevation(null);
+    setPickedGround(null);
     setElevationLoading(false);
     setProjectionLoading(false);
   }
@@ -113,7 +118,7 @@ export function useLocationMapEditing({
 
   if (useChanged([pickedLatLon, projectedCRS, lengthUnitScale])) {
     setProjectedCoords(null);
-    setPickedElevation(null);
+    setPickedGround(null);
     setProjectionLoading(!!pickedLatLon && !!projectedCRS);
     setElevationLoading(!!pickedLatLon && !!projectedCRS);
   }
@@ -123,6 +128,7 @@ export function useLocationMapEditing({
     if (!pickedLatLon || !projectedCRS) return;
 
     let cancelled = false;
+    const terrainRead = new AbortController();
 
     // Reverse-project to get IfcMapConversion eastings/northings
     // The pin edits the declared origin, so do not subtract the mesh centre (#6677).
@@ -137,15 +143,14 @@ export function useLocationMapEditing({
       setProjectionLoading(false);
     });
 
-    // Query terrain elevation
-    queryTerrainElevation(pickedLatLon).then(elev => {
+    queryGroundHeight(pickedLatLon, terrainRead.signal).then(ground => {
       if (!cancelled) {
-        setPickedElevation(elev);
+        setPickedGround(ground);
         setElevationLoading(false);
       }
     });
 
-    return () => { cancelled = true; };
+    return () => { cancelled = true; terrainRead.abort(); };
   }, [pickedLatLon, projectedCRS, lengthUnitScale, onPinChange]);
 
   // Place or move the picked marker on the map
@@ -204,19 +209,19 @@ export function useLocationMapEditing({
     pickedMarkerRef.current = null;
     setPickedLatLon(null);
     setProjectedCoords(null);
-    setPickedElevation(null);
+    setPickedGround(null);
   }, [pickedMarkerRef]);
 
   // Handle apply position (waits for elevation to finish loading)
   const handleApply = useCallback(() => {
-    if (!projectedCoords || !onApplyPosition || elevationLoading) return;
+    if (!pickedLatLon || !projectedCoords || !onApplyPosition || elevationLoading) return;
     onApplyPosition({
       easting: Math.round(projectedCoords.easting * 1000) / 1000,
       northing: Math.round(projectedCoords.northing * 1000) / 1000,
-      terrainHeight: pickedElevation,
+      terrainHeight: pickedGround?.ok ? groundInModelFrame(pickedGround.height, pickedLatLon, heightsAreEllipsoidal) : null,
     });
     handleClearPick();
-  }, [projectedCoords, pickedElevation, onApplyPosition, elevationLoading, handleClearPick]);
+  }, [pickedLatLon, projectedCoords, pickedGround, heightsAreEllipsoidal, onApplyPosition, elevationLoading, handleClearPick]);
 
   const toggleSearch = useCallback(() => {
     setSearchOpen(open => !open);
@@ -232,7 +237,7 @@ export function useLocationMapEditing({
 
   return {
     pickedLatLon,
-    pickedElevation,
+    pickedGround,
     elevationLoading,
     projectedCoords,
     projectionLoading,

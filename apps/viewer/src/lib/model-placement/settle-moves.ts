@@ -5,7 +5,7 @@
 import { materializeCompactMesh } from '@ifc-lite/geometry/compact';
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { getViewerStoreApi, settledStoreOf } from '@/store';
-import { moveShapes } from '@/lib/geometry-backing/moved-shapes';
+import { moveShapes } from '@/lib/geometry-backing/shape-moves';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { alignedMove, displayedMove } from './displayed-move.js';
 import { standsAt } from './move-element.js';

@@ -23,6 +23,8 @@ import { chooseAlignedReference, ownPlacement, reportNotRealigned } from './real
 let latestRequest = 0;
 /** The request that has published nothing yet, or 0. */
 let openRequest = 0;
+/** How many requests have published. */
+let published = 0;
 /** Models that finished loading beside another reference while a request was open. */
 const lateModels = new Set<string>();
 
@@ -48,10 +50,19 @@ const lateModels = new Set<string>();
  * former reference is then chosen again, unless the user chose another one
  * meanwhile (#14950).
  */
-export async function realignLoadedFederation(requiredAnchorId?: string): Promise<boolean> {
-  try { return await realign(requiredAnchorId); } finally {
+export function realignLoadedFederation(requiredAnchorId?: string): Promise<boolean> {
+  return runRealignment(requiredAnchorId);
+}
+
+async function runRealignment(requiredAnchorId?: string, outcome = { aligned: false, superseded: false }): Promise<boolean> {
+  try {
+    outcome.aligned = await realign(requiredAnchorId);
+    return outcome.aligned;
+  } finally {
+    // Another request took over while this one was open; recorded before draining lateModels starts a retry of its own.
+    outcome.superseded = openRequest !== 0;
     // The request it relied on published nothing: it still stands beside the former reference.
-    if (openRequest === 0) {
+    if (!outcome.superseded) {
       const late = [...lateModels].find((id) => useViewerStore.getState().models.has(id));
       lateModels.clear();
       if (late !== undefined) realignLateModel(late);
@@ -91,7 +102,7 @@ async function realign(requiredAnchorId: string | undefined): Promise<boolean> {
     georefEdits: () => useViewerStore.getState().georefMutations,
     // Manual offsets remain explicit workspace vectors after re-alignment.
     // Picked anchors were cancelled above; exchange files must name the new frame.
-    commit: (patches, anchorGeoref) => { openRequest = 0; lateModels.clear(); commitRealignmentFrame(anchorGeoref, patches); },
+    commit: (patches, anchorGeoref) => { openRequest = 0; published += 1; lateModels.clear(); commitRealignmentFrame(anchorGeoref, patches); },
     prepare: (anchorGeoref) => realignPointCloudsToAnchor(getGlobalRenderer(), anchorGeoref),
     isCurrent: () => isLatest() && stillChosen(),
   })).finally(liftStoreToScene).catch((error: unknown) => {
@@ -150,11 +161,13 @@ async function realign(requiredAnchorId: string | undefined): Promise<boolean> {
  */
 export function realignLateModel(modelId: string): void {
   if (openRequest !== 0) { lateModels.add(modelId); return; }
-  void realignLoadedFederation().catch((error: unknown) => {
+  const before = published, outcome = { aligned: false, superseded: false };
+  void runRealignment(undefined, outcome).catch((error: unknown) => {
     console.error('[federation] a model that loaded during a re-alignment was not aligned:', error);
     return false;
   }).then((aligned) => {
-    // While another request is open, that one brings the model along.
-    if (!aligned && openRequest === 0) toast.error(translate('notices.federation.lateModelNotAligned'));
+    if (aligned || published !== before) return; // a newer request may have brought the model along
+    if (outcome.superseded) lateModels.add(modelId); // the newer one is still to bring it along, and may fail as well
+    else toast.error(translate('notices.federation.lateModelNotAligned'));
   });
 }

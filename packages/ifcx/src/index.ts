@@ -35,7 +35,7 @@ export { detectFormat } from './detect-format.js';
 export * from './types.js';
 export { QUANTITY_TYPE_NAMES } from './quantity-records.js';
 export { storedBakeDiagnostics } from './param/stored-bake-diagnostics.js';
-export { EXPORTED_VALUES_PREFIX } from './param/parameter-values.js';
+export { EXPORTED_VALUES_PREFIX, isQuantityProperty } from './integer-json-constants.js';
 export { IDENTITY_NAMESPACE } from './param/generated-use.js';
 export { readExportScene } from './param/export-scene.js';
 export { parseBakedName } from './param/export-meshes.js';
@@ -45,6 +45,7 @@ export type {
 export type { Matrix } from './param/matrix.js';
 export { encodeIfcxImage, IFCX_APPEARANCE, IFCX_IMAGE, IFCX_APPEARANCE_SCHEMAS, type IfcxPixels, type IfcxEncodedImage } from './appearance-wire.js';
 export { composeIfcx, findRoots, getDescendants } from './composition.js';
+export { resolveNodePaths } from './composition-paths.js';
 export { applyTombstones, isTombstoned } from './tombstones.js';
 export { bakeLayers, type BakeOptions } from './bake.js';
 export {
@@ -72,9 +73,10 @@ export {
   type WaivedCheck,
 } from './provenance.js';
 export { readProvenance, type StoredProvenance, type StoredProvenanceAuthor } from './provenance-read.js';
-export { ifcxPropertyValue, integerRounding, parseIfcxJson, stringifyIfcx, type RoundedInteger } from './integer-json.js';
+export { ifcxPropertyValue, integerRounding, stringifyIfcx, type RoundedInteger } from './integer-json-write.js';
+export { parseIfcxJson, parseIfcxLayerJson } from './integer-json.js';
 export { extractEntities } from './entity-extractor.js';
-export { extractProperties, isQuantityProperty } from './property-extractor.js';
+export { extractProperties } from './property-extractor.js';
 export { extractGeometry, type MeshData } from './geometry-extractor.js';
 export {
   extractPointClouds,

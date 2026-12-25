@@ -63,4 +63,5 @@ export async function* materializeBackedOccurrences(
       if (pieces.length > 0) yield pieces;
     }
   }
+  if (instanceFrameAt(modelIndex) !== frame) throw new ShapesMovedError(); // after the last group
 }

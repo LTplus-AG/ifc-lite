@@ -65,7 +65,7 @@ if (args.includes('--expect-lazy')) {
     '/hooks/ingest/dxfIngest.ts',
     '/hooks/useDrawingGeneration.ts',
     '/hooks/useDrawing2DPersistence.ts',
-    '/lib/geo/terrain-elevation.ts',
+    '/lib/geo/ground-height.ts',
     '/lib/geo/reproject.ts',
     '/lib/geo/pick-to-geo.ts',
     '/lib/geo/cesium-placement.ts',

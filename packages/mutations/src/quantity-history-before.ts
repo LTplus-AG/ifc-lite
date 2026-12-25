@@ -31,16 +31,26 @@ export function quantityHistoryBefore(
   const oldQuantityType = existingMutation?.quantityType ?? quantity?.type;
   // The unit a quantity has in the file is no unit of an edit, but undo has to leave it there (#14755), also while
   // another kind does not use it, or a set created over the one in the file has the value.
+  // Before a source connects (#15109), carry the existing row's deferred `pendingUnit` into undo metadata as well.
+  const pending = existingMutation?.pendingUnit;
+  const pendingFromFile: Mutation['oldUnitFromFile'] = pending && !pending.named
+    ? (pending.symbol === undefined ? 'unused' : true)
+    : undefined;
   const inherited = inheritedFileUnit(own, oldQuantityType, namedUnit, existingMutation?.unitRemoved);
-  const oldUnit = namedUnit ?? inherited?.symbol ?? null;
+  const oldUnitFromFile = inherited?.fromFile ?? pendingFromFile;
+  const oldUnit = namedUnit ?? inherited?.symbol ?? (typeof pending?.symbol === 'string' ? pending.symbol : null);
+  const oldUnitSiScale = ownUnitSize(own, oldQuantityType, oldUnit)
+    ?? (oldUnit !== null && oldUnit === pending?.symbol ? pending.siScale
+      : oldUnit !== null && oldUnit === existingMutation?.unit ? existingMutation.unitSiScale : undefined);
+  const oldUnitRemoved = existingMutation?.unitRemoved === true && !pendingFromFile;
   return {
     oldValue: existingMutation ? existingMutation.value ?? null : quantity?.value ?? null,
     isUpdate: existingMutation !== undefined || quantity !== undefined,
     oldQuantityType,
     oldUnit,
-    oldUnitSiScale: ownUnitSize(own, oldQuantityType, oldUnit),
-    ...(inherited ? { oldUnitFromFile: inherited.fromFile } : {}),
-    ...(existingMutation?.unitRemoved ? { oldUnitRemoved: true } : {}),
+    oldUnitSiScale,
+    ...(oldUnitFromFile ? { oldUnitFromFile } : {}),
+    ...(oldUnitRemoved ? { oldUnitRemoved: true } : {}),
     namedUnit,
   };
 }

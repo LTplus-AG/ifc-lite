@@ -45,20 +45,20 @@ export const schemaTablesChunkGroup = {
 export const parserCoreModules = [
   'attribute-helpers', 'block-store', 'checked-byte-span',
   'compact-entity-index-columns', 'compact-entity-index-membership', 'compact-entity-index-pack', 'compact-entity-index',
-  'declared-length-unit', 'decoded-step-kind', 'deterministic-global-id',
+  'conversion-factor-scale', 'declared-length-unit', 'decoded-step-kind', 'deterministic-global-id',
   'effective-spatial-members', 'entity-extractor', 'entity-source', 'express-id',
   'georef-candidates', 'georef-coordinate-operation', 'georef-epset', 'georef-extractor',
   'georef-map-conversion', 'georef-projected-crs', 'georef-transform',
   'ifc-input-error', 'ifcx-data-store', 'ifczip',
   'lazy-by-type-map', 'length-unit-source', 'lz4-block', 'map-unit-label',
   'on-demand-cache', 'on-demand-georeferencing', 'owning-project',
-  'project-unit-walk', 'project-units-symbols', 'project-units',
+  'project-unit-set', 'project-unit-walk', 'project-units-symbols', 'project-units',
   'quantity-scale', 'record-width',
   'schedule-task-products', 'schedule-types',
   'source-bytes-contract', 'source-bytes', 'source-compress', 'source-header',
-  'step-entity-parameters', 'step-lexing', 'step-trivia',
+  'step-entity-parameters', 'step-lexing', 'step-ref-attribute', 'step-trivia',
   'synthetic-data-store', 'table-data-store-accessors', 'tabular-data-store',
-  'unit-extractor', 'unit-record-type', 'wasm-source-limit',
+  'unit-by-name', 'unit-extractor', 'unit-record-text', 'unit-record-type', 'wasm-source-limit',
 ] as const;
 export const parserCoreChunkGroup = packageCoreGroup('parser-core', 'parser', parserCoreModules);
 

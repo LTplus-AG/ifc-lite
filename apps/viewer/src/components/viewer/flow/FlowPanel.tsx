@@ -23,6 +23,7 @@ import { addNode } from '@/lib/flow/editor-ops';
 import { downloadBlob, sanitizeFilename } from '@/lib/export/download';
 import { flowToJson } from '@/lib/flow/persistence';
 import { ensureFlowAiNodes, flowRegistry } from '@/lib/flow/runner';
+import { handleChunkImportError } from '@/lib/lazy-chunk';
 import { useContributedFlows } from '@/hooks/useContributedFlows';
 import { isContributedFlowId } from '@/services/extensions/host-flows.js';
 import { FlowCanvas, useCanvasDropPosition } from './FlowCanvas';
@@ -82,7 +83,11 @@ export function FlowPanel() {
   const registry = flowRegistry();
   // The AI nodes load with this panel; re-render once they are in the palette.
   const [, setAiNodesLoaded] = useState(false);
-  useEffect(() => { void ensureFlowAiNodes().then(() => setAiNodesLoaded(true)); }, []);
+  useEffect(() => {
+    void ensureFlowAiNodes()
+      .then(() => setAiNodesLoaded(true))
+      .catch((error: unknown) => handleChunkImportError(error, 'flow-nodes/ai'));
+  }, []);
 
   // Extension-contributed graphs (#5167 phase 4.2): read-only until the
   // user duplicates one into their own saved graphs.

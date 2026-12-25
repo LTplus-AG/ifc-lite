@@ -7620,7 +7620,7 @@
   },
   {
    "name": "regenerated-member-uses-ifc4-membership-ifc2x3",
-   "why": "#8142: in an IFC2X3 file a regenerated property still reads IFC4 membership, keeping IfcPositiveInteger and IfcDate",
+   "why": "#8142 and #14986: in an IFC2X3 file a regenerated property still reads IFC4 membership, keeping IfcPositiveInteger after rounding and IfcDate",
    "source": "ifc2x3-ifc4-members",
    "log": {
     "modelId": "model",
@@ -7635,7 +7635,7 @@
       "psetName": "Pset_WallCommon",
       "propName": "Grade",
       "oldValue": 2,
-      "newValue": 5,
+      "newValue": 4.5,
       "valueType": 2
      },
      {
@@ -7688,6 +7688,9 @@
     "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#6,$,$,(#11),#29);",
     "ENDSEC;",
     "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Property 'Grade' in 'Pset_WallCommon' of #11 (3nZ2y9nY9FExK3Wg9nLvXz): 4.5 was written as 5, because this property holds whole numbers only."
    ]
   },
   {

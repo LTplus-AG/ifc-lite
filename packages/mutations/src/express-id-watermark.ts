@@ -19,6 +19,17 @@ interface WatermarkKey {
   max: number;
 }
 const watermarks = new WeakMap<object, WatermarkKey>();
+const reserved = new WeakMap<object, number>();
+
+/**
+ * Keep every express id up to `highest` out of the ids given to new entities of `store`, for a store whose earlier
+ * versions used ids it no longer has: selection and visibility may still hold those of entities deleted since (#14699).
+ * Call it before the first editor of the store.
+ */
+export function reserveExpressIds(store: MutationStoreShape, highest: number): void {
+  if (highest > (reserved.get(store) ?? 0)) reserved.set(store, highest);
+  watermarks.delete(store);
+}
 
 function watermarkKey(store: MutationStoreShape, max: number): WatermarkKey {
   // @raw-entity-enumeration-ok index identities and sizes only; no ids are read
@@ -46,6 +57,50 @@ export function highestExistingExpressId(store: MutationStoreShape): number {
   return rescanHighestExpressId(store);
 }
 
+/** The model has no express id left for a new entity. Nothing was created. */
+export class ExpressIdsExhaustedError extends RangeError {
+  readonly reason = 'id-space-exhausted';
+  constructor(readonly expressId: number, message = 'This model does not have enough safe entity IDs for edits in this session') {
+    super(message);
+    this.name = 'ExpressIdsExhaustedError';
+  }
+}
+
+/** Which ids are a model's to give, where several models share one range of numbers. */
+export interface ExpressIdLimit {
+  mayGive: (id: number) => boolean;
+  /** The text of the error, in the person's language. */
+  message?: () => string;
+  /** An edit (not a trial) made in a draft needs an id the model does not have. Tell the person: the error ends the edit. */
+  onDraftRefused?: () => void;
+}
+
+/** The id after `last`, for a new entity. Every id is given out here, and none beyond the limit. */
+export function giveExpressId(last: number, limit?: ExpressIdLimit): number {
+  if (limit && !limit.mayGive(last + 1)) throw new ExpressIdsExhaustedError(last + 1, limit.message?.());
+  return last + 1;
+}
+
+/** Whether a draft is an edit, or a trial of which only the result is looked at (a preview, a dry run). */
+export type DraftPurpose = 'edit' | 'trial';
+
+/** Of a draft's limit: the limit of the model itself, and whether a trial is among the drafts around it. */
+const drafts = new WeakMap<ExpressIdLimit, { model: ExpressIdLimit; trial: boolean }>();
+
+/** The limit for a draft: the same ids. An edit reports a refusal once, however deep the drafts are nested; a trial
+ * never, nor any draft inside it. */
+export function draftExpressIdLimit(limit: ExpressIdLimit | undefined, purpose: DraftPurpose): ExpressIdLimit | undefined {
+  if (!limit) return undefined;
+  const around = drafts.get(limit), model = around?.model ?? limit, trial = purpose === 'trial' || around?.trial === true;
+  const draft: ExpressIdLimit = { message: model.message, mayGive: (id) => {
+    if (model.mayGive(id)) return true;
+    if (!trial) model.onDraftRefused?.();
+    return false;
+  } };
+  drafts.set(draft, { model, trial });
+  return draft;
+}
+
 /** Scan every source index and replace the per-store cached maximum. */
 export function rescanHighestExpressId(store: MutationStoreShape): number {
   const max = scanHighestExpressId(store);
@@ -54,12 +109,12 @@ export function rescanHighestExpressId(store: MutationStoreShape): number {
 }
 
 function scanHighestExpressId(store: MutationStoreShape): number {
-  let max = 0;
+  let max = reserved.get(store) ?? 0;
   // Indexless stores (IFCX, collab tables) own their table rows, read below.
   // @raw-entity-enumeration-ok allocator watermark must include tombstoned source IDs so a new entity never reuses one
   const index = store.entityIndex?.byId;
   const compactMax = index && 'maxExpressId' in index ? index.maxExpressId : undefined;
-  if (typeof compactMax === 'number') max = compactMax;
+  if (typeof compactMax === 'number') max = Math.max(max, compactMax);
   else if (index) for (const id of index.keys()) {
     if (id > max) max = id;
   }

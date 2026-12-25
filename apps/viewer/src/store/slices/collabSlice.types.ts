@@ -197,6 +197,8 @@ export interface CollabSlice {
     psetName: string,
     propName: string,
   ) => void;
+  /** Give the room this property set as the model has it now: made, removed, or changed back by an undo. */
+  mirrorPropertySet: (modelId: string, entityId: number, psetName: string) => void;
   mirrorAttributeEdit: (modelId: string, entityId: number, attrName: string, value: unknown) => void;
   /**
    * Mirror a geometry move/rotate to the CRDT after a local STEP edit. Composes
@@ -204,14 +206,14 @@ export interface CollabSlice {
    * onto the entity's current `usd::xformop` (= baseline ∘ cumulative), and
    * records the resulting baked offset so a later *remote* edit computes the
    * right incremental translation rather than re-applying our move (the local
-   * mesh was already moved by the STEP edit path).
+   * mesh was already moved by the STEP edit path). Returns true when the room took it.
    */
   mirrorPlacementEdit: (
     modelId: string,
     entityId: number,
     deltaIfc: [number, number, number],
     deltaYaw?: number,
-  ) => void;
+  ) => boolean | void;
   /**
    * Read an entity's current local placement from the CRDT (`usd::xformop`),
    * for stores with no STEP placement chain (a recipient's reconstructed IFCX
@@ -245,6 +247,8 @@ export interface CollabSlice {
    * or edit rights.
    */
   mirrorEntityRemove: (modelId: string, entityId: number) => void;
+  /** Give the room back an element whose deletion here is undone, as it was. False when it was not deleted in this room. */
+  mirrorEntityRestore: (modelId: string, entityId: number, meshes?: readonly MeshData[]) => boolean;
   /**
    * Mirror a local element creation (addElement) to the room: creates the
    * entity node + records an identity placement baseline (the mesh blob is

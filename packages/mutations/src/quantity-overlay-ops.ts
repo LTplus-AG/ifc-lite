@@ -12,8 +12,9 @@ import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import { quantityHistoryBefore } from './quantity-history-before.js';
 import { findQuantityInBaseSets, rememberQuantitySource } from './base-qset-lookup.js';
 import { computeSetClaims, mutatedMembersForInstance } from './same-name-set-claims.js';
-import { inheritedFileUnit, isRecordedFileUnit, keptExplicitUnit } from './quantity-explicit-unit.js';
-import { ownUnitSize, symbolKeepsSize, type RecordedUnit } from './quantity-unit-size.js';
+import { inheritedFileUnit, keptExplicitUnit, resolveRecordedQuantityUnit, settlePendingQuantityUnits } from './quantity-explicit-unit.js';
+export { settlePendingQuantityUnits };
+import { ownUnitSize, type RecordedUnit } from './quantity-unit-size.js';
 import { deleteQuantityMember, deleteQuantitySetOverlay as runDeleteQuantitySetOverlay } from './quantity-member-delete.js';
 import { rowsOfOtherSets } from './other-set-rows.js';
 import { historyRows, type QuantityRow } from './set-history-rows.js';
@@ -59,6 +60,13 @@ export function readQuantitiesForEntity(
     : ctx.getBaseQuantitiesForEntity(entityId);
   const claims = computeSetClaims(baseQsets, qset => qset.quantities);
 
+  const checkPending = baseProvider !== undefined || ctx.hasQuantityBase();
+  const resolvePendingRow = (qsetName: string, quantName: string, qType: QuantityType, mutation: QuantityMutation, own: Quantity | undefined): QuantityMutation => {
+    if (!checkPending || !mutation.pendingUnit) return mutation;
+    const resolved = resolveRecordedQuantityUnit(entityId, qsetName, quantName, qType, mutation.pendingUnit, own, true);
+    return { ...mutation, unit: resolved.fromFile ? undefined : resolved.unit ?? undefined, unitRemoved: resolved.unit === null };
+  };
+
   for (const qset of baseQsets) {
     if (ctx.deletedQsets.has(`${entityId}:${qset.name}`)) continue;
     seenQsets.add(qset.name);
@@ -71,20 +79,26 @@ export function readQuantitiesForEntity(
       ctx.quantityMutations,
       ctx.quantityKeysByEntity.get(entityId),
       quantityKey,
-      (q, mutation) => ({
-        name: q.name,
-        type: mutation.quantityType ?? q.type,
-        value: mutation.value ?? q.value,
-        unit: mutation.unitRemoved ? undefined : mutation.unit ?? q.unit,
-        ...keptExplicitUnit(q, mutation),
-      }),
+      (q, mutation) => {
+        const effective = resolvePendingRow(qset.name, q.name, (mutation.quantityType ?? q.type) as QuantityType, mutation, q);
+        return {
+          name: q.name,
+          type: effective.quantityType ?? q.type,
+          value: effective.value ?? q.value,
+          unit: effective.unitRemoved ? undefined : effective.unit ?? q.unit,
+          ...keptExplicitUnit(q, effective),
+        };
+      },
       q => q,
-      (name, mutation) => ({
-        name,
-        type: mutation.quantityType ?? QuantityType.Count,
-        value: mutation.value ?? 0,
-        unit: mutation.unit ?? undefined,
-      }),
+      (name, mutation) => {
+        const effective = resolvePendingRow(qset.name, name, (mutation.quantityType ?? QuantityType.Count) as QuantityType, mutation, undefined);
+        return {
+          name,
+          type: effective.quantityType ?? QuantityType.Count,
+          value: effective.value ?? 0,
+          unit: effective.unit ?? undefined,
+        };
+      },
     );
 
     if (mutatedQuantities.length > 0 || includeEmptyInstances) {
@@ -95,7 +109,16 @@ export function readQuantitiesForEntity(
   const newQsetsForEntity = ctx.newQsets.get(entityId);
   if (newQsetsForEntity) {
     for (const [qsetName, qset] of newQsetsForEntity) {
-      if (!seenQsets.has(qsetName)) result.push(qset);
+      if (seenQsets.has(qsetName)) continue;
+      if (checkPending) {
+        for (const q of qset.quantities) {
+          const row = ctx.quantityMutations.get(quantityKey(entityId, qsetName, q.name));
+          if (row?.operation === 'SET' && row.pendingUnit) {
+            resolveRecordedQuantityUnit(entityId, qsetName, q.name, (row.quantityType ?? q.type) as QuantityType, row.pendingUnit, undefined, true);
+          }
+        }
+      }
+      result.push(qset);
     }
   }
 
@@ -106,6 +129,18 @@ export function readQuantitiesForEntity(
       : baseQsets);
   }
   return result;
+}
+
+/** One quantity as {@link readQuantitiesForEntity} shows it, without building the others of its set. */
+export function readQuantity(ctx: QuantityOverlayContext, entityId: number, qsetName: string, name: string): Quantity | undefined {
+  const key = quantityKey(entityId, qsetName, name);
+  const sets = ctx.getBaseQuantitiesForEntity(entityId).filter(set => set.name === qsetName)
+    .map(set => ({ ...set, quantities: set.quantities.filter(quantity => quantity.name === name) }));
+  const only = {
+    ...ctx, getBaseQuantitiesForEntity: () => sets,
+    quantityKeysByEntity: new Map(ctx.quantityMutations.has(key) ? [[entityId, new Set([key])]] : []),
+  };
+  return findQuantityInBaseSets(readQuantitiesForEntity(only, entityId), qsetName, name);
 }
 
 /** Create a new quantity set in the overlay and stamp before/after snapshots for undo. */
@@ -173,20 +208,21 @@ export function writeQuantityOverlay(
   const baseQsets = ctx.getBaseQuantitiesForEntity(entityId);
 
   const own = ctx.deletedQsets.has(`${entityId}:${qsetName}`) ? undefined : findQuantityInBaseSets(baseQsets, qsetName, quantName);
-  const recorded = typeof requested === 'object' && requested !== null ? requested : undefined;
-  // Before the source is connected, a unit without a symbol cannot be checked; it is left to the file.
-  const fromFile = recorded !== undefined && !recorded.named && (isRecordedFileUnit(own, qType, recorded) || (recorded.symbol === null && !ctx.hasQuantityBase()));
-  if (recorded?.symbol === null && !fromFile) {
-    throw new Error(`Cannot restore the unit of quantity "${qsetName}.${quantName}" on #${entityId}: the record has no symbol for it, and this file does not state such a unit there.`);
+  const existing = ctx.quantityMutations.get(key);
+  const hasSource = ctx.hasQuantityBase();
+  let effectiveRecorded = typeof requested === 'object' && requested !== null ? requested : undefined;
+  if (!effectiveRecorded && !hasSource && requested === undefined && existing?.pendingUnit) {
+    if (existing.quantityType === qType) effectiveRecorded = existing.pendingUnit;
+    else if (!existing.pendingUnit.named) effectiveRecorded = { symbol: undefined };
   }
-  if (recorded && !fromFile && !symbolKeepsSize(own, qType, recorded, ctx.hasQuantityBase())) {
-    throw new Error(`Cannot restore the unit of quantity "${qsetName}.${quantName}" on #${entityId}: the recorded "${recorded.symbol}" is ${recorded.siScale} in SI units, and it would have another size in this file.`);
-  }
-  // In a file that states another unit there, or none, the recorded symbol is written like one an edit names.
-  const unit = fromFile ? undefined : typeof requested === 'object' ? requested?.symbol ?? null : requested;
+  const resolved = effectiveRecorded
+    ? resolveRecordedQuantityUnit(entityId, qsetName, quantName, qType, effectiveRecorded, own, hasSource)
+    : undefined;
+  const fromFile = resolved?.fromFile ?? false;
+  const unit = resolved ? resolved.unit : (requested as string | null | undefined);
 
   const before = quantityHistoryBefore(
-    ctx.quantityMutations.get(key),
+    existing,
     baseQsets,
     ctx.newQsets.get(entityId)?.get(qsetName)?.quantities.find(q => q.name === quantName),
     qsetName,
@@ -194,9 +230,18 @@ export function writeQuantityOverlay(
     own,
   );
 
-  const unitRemoved = unit === null || (!fromFile && unit === undefined && ctx.quantityMutations.get(key)?.unitRemoved === true);
+  const unitRemoved = unit === null || (!fromFile && unit === undefined && existing?.unitRemoved === true);
   const effectiveUnit = fromFile ? undefined : unit === undefined ? before.namedUnit : unit ?? undefined;
   const inherited = inheritedFileUnit(own, qType, effectiveUnit, unitRemoved) ?? (fromFile ? { fromFile: true as const } : undefined);
+  const pendingUnit: RecordedUnit | undefined = !hasSource && effectiveRecorded
+    ? { symbol: effectiveRecorded.symbol, ...(effectiveRecorded.siScale !== undefined ? { siScale: effectiveRecorded.siScale } : {}), ...(effectiveRecorded.named ? { named: true } : {}) }
+    : undefined;
+  const carriedScale = requested === undefined && !unitRemoved && existing?.quantityType === qType && effectiveUnit !== undefined && effectiveUnit === existing.unit
+    ? existing.unitSiScale : undefined;
+  const recordedScale = effectiveUnit !== undefined && effectiveUnit === effectiveRecorded?.symbol
+    ? effectiveRecorded.siScale : carriedScale;
+  const rowSiScale = effectiveUnit !== undefined && ownUnitSize(own, qType, effectiveUnit) === undefined
+    ? recordedScale : undefined;
 
   const qsetExistsInBase = baseQsets.some(q => q.name === qsetName);
   const qsetExistsInNew = ctx.newQsets.get(entityId)?.has(qsetName);
@@ -224,9 +269,13 @@ export function writeQuantityOverlay(
     quantityType: qType,
     unit: effectiveUnit,
     unitRemoved,
+    ...(rowSiScale !== undefined ? { unitSiScale: rowSiScale } : {}),
+    ...(pendingUnit ? { pendingUnit } : {}),
   }, [qsetName, quantName]);
 
-  const recordedUnit = effectiveUnit ?? inherited?.symbol, unitSiScale = ownUnitSize(own, qType, recordedUnit);
+  const recordedUnit = effectiveUnit ?? inherited?.symbol;
+  const unitSiScale = ownUnitSize(own, qType, recordedUnit)
+    ?? (recordedUnit !== undefined && recordedUnit === effectiveUnit ? recordedScale : undefined);
   const mutation: Mutation = {
     id: generateMutationId(),
     type: before.isUpdate ? 'UPDATE_QUANTITY' : 'CREATE_QUANTITY',

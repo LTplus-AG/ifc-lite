@@ -24,6 +24,7 @@
 import type { IfcxFile } from '@ifc-lite/ifcx';
 import * as Y from 'yjs';
 import { createCollabDoc } from '../doc/schema.js';
+import { readableLayer, readableSnapshot } from './readable.js';
 import { snapshotToIfcx, type SnapshotOptions } from './to-ifcx.js';
 
 export interface LayerExtractionOptions {
@@ -68,10 +69,11 @@ export function extractUserLayer(
   if (filtered.byteLength > 0) {
     Y.applyUpdate(replay, filtered);
   }
-  return snapshotToIfcx(replay, {
+  const layer = snapshotToIfcx(replay, {
     author: options.clientId !== undefined ? `client-${options.clientId}` : undefined,
     ...options.snapshot,
   });
+  return options.clientId === undefined ? readableSnapshot(layer) : readableLayer(layer, snapshotToIfcx(doc, options.snapshot));
 }
 
 /**

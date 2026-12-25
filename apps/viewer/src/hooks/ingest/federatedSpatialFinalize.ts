@@ -15,7 +15,7 @@ import type { LandXmlTinDocument } from './landXmlSemantics';
 import { alignGeometryToReference, alignmentReferenceRecord, extractModelSpatialPlacement, type ModelSpatialPlacement } from './federationAlign';
 import { capturePreAlignment, restorePreAlignment } from './federationRealign';
 import { sameFrame, standingReference } from './realignReference';
-import { InstanceAlignmentPass, measureShardBytes, type ModelInstanceAlignment } from '@/lib/geo/instance-alignment';
+import { InstanceAlignmentPass, type ModelInstanceAlignment } from '@/lib/geo/instance-alignment';
 import { applyLandXmlRenderedLineUpdates, buildLandXmlRenderedLineUpdates } from './landXmlSpatialLines';
 import type { FederatedLandXmlStreamingFinalization } from './federatedLandXmlStreaming';
 import { unknownVerticalPolicy, type LandXmlGeorefAssumption, type LandXmlGeorefAssumptions } from './landXmlGeorefAssumptions';
@@ -199,6 +199,8 @@ export async function finalizeFederatedSpatialPlacement(options: {
       : parsed && reference ? ifcUnknownVerticalPolicy(parsed.spatialReference, reference.spatialReference, assumeIfcSharedVertical) : 'refuse';
     if (!reference || !parsed) return { reference, parsed, unknownVertical, status: parsed ? 'anchor' as const : 'none' as const };
     options.setProgress({ phase: 'Aligning georeferenced model', percent: 90 });
+    // Before anything is moved. A reference that changes during the load is noticed below, like one that changes during a download.
+    const { measureShardBytes } = await import('@/lib/geo/instance-measure');
     captured ??= capturePreAlignment(options.geometry);
     const { instancedShards = [] } = options;
     const instances = new InstanceAlignmentPass((map) => measureShardBytes(instancedShards, map));

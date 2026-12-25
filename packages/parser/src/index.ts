@@ -69,9 +69,14 @@ export {
   CONVERSION_BASED_UNIT_FACTORS,
   SI_PREFIX_MULTIPLIERS, extractLengthUnitScale, declareLengthUnitScale,
   resolveEntityLengthUnitScale,
+  resolveLengthUnit,
   resolveOwningIfcProjectId,
   type LengthUnitSource,
+  type ResolvedLengthUnit,
 } from './unit-extractor.js';
+export { declareProjectUnits, declaredProjectUnits } from './project-unit-set.js';
+export { measureUnitTypes } from './project-units-symbols.js';
+export { declaredPlaneAngleToRadians } from './plane-angle-unit.js';
 export {
   extractProjectUnits,
   measureUnit,
@@ -79,8 +84,9 @@ export {
   type ResolvedUnit,
   type MeasureUnit,
 } from './project-units.js';
-export { quantitySiScale } from './quantity-scale.js';
-export { scaleMeasureValue, scaledPropertyValue, roundToScale } from './measure-unit-scale.js';
+export { fileUnitByName } from './unit-by-name.js';
+export { projectUnitSiScale, quantitySiScale } from './quantity-scale.js';
+export { scaleMeasureValue, scaledPropertyValue, scaledQuantityValue, roundToScale } from './measure-unit-scale.js';
 export { ColumnarParser, type IfcDataStore, type EntityByIdIndex, extractPropertiesOnDemand, extractPredefinedPropertySetNames, extractQuantitiesOnDemand, extractEntityAttributesOnDemand, extractAllEntityAttributes, getRawNamedAttributes, extractRootAttributesFromEntity, extractClassificationsOnDemand, extractClassificationSystemsOnDemand, extractMaterialsOnDemand, extractAllMaterialsOnDemand, extractMaterialPropertiesOnDemand, extractMaterialPropertiesForMaterialId, resolveMaterialDefId, resolveAllMaterialDefIds, collectMaterialLeaves, buildMaterialUsageIndex, getMaterialDisplay, extractTypePropertiesOnDemand, extractTypeEntityOwnProperties, extractTypeQuantitiesOnDemand, extractTypeEntityOwnQuantities, extractPsetMemberRows, mergeInheritedPropertySets, mergeInheritedQuantitySets, extractDocumentsOnDemand, extractRelationshipsOnDemand, extractExactRelatedIds, extractGroupMembersOnDemand, extractGroupAssignmentFactorOnDemand, extractGeoreferencingOnDemand, type ClassificationInfo, type ClassificationSystemNames, type MaterialInfo, type MaterialLayerInfo, type MaterialProfileInfo, type MaterialConstituentInfo, type MaterialPsetGroup, type MaterialLeaf, type MaterialUsage, type TypePropertyInfo, type TypeQuantityInfo, type DocumentInfo, type EntityRelationships, type GroupMember } from './columnar-parser.js';
 export { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
 export { extractMaterialVolumes, type MaterialVolumeShare, type MaterialVolumeAssociation, type ElementMaterialVolumes } from './material-volumes.js';
@@ -296,6 +302,8 @@ export async function parseAuto(
 
 export { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
 export { findFileUnit, readFileUnits, standardUnit, unitNameStatesScale, type FileUnit, type StandardUnit, type UnitRequest } from './named-units.js';
+export { editedQuantityUnit, quantityUnitNeed, unitChoices, type UnitChoice, type UnitChoices, type UnitNeed, type UnitScope } from './unit-choice.js';
+export { editsInSets, quantitySetsUnchanged, type QuantityUnitEdit } from './quantity-journal-match.js';
 export { WASM_SOURCE_BYTE_LIMIT, WasmSourceSizeError, assertWasmSourceSize } from './wasm-source-limit.js';
 
 export { buildTabularDataStore, type TabularStoreMeta, type TabularStoreTables } from './tabular-data-store.js';

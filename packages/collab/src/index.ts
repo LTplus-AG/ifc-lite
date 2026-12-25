@@ -16,6 +16,7 @@ export * from './doc/relationship.js';
 export * from './doc/geometry.js';
 export * from './doc/annotation.js';
 export * from './doc/model-slot.js';
+export type { SlotUnit, SlotUnits } from './doc/slot-units.js';
 
 // Snapshot / IFCX bridge
 export * from './snapshot/index.js';

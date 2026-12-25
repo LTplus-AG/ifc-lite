@@ -5,8 +5,11 @@
 import { isTypedPropertyValue, parseV5aKey, type IfcxFile } from '@ifc-lite/ifcx';
 import { validatePropertyDataType } from '@ifc-lite/export';
 
-/** Quarantine rejected declarations in the derived snapshot; preserve the peer's original CRDT record. */
-export function validatedRoomPropertySnapshot(snapshot: IfcxFile, onReject: (message: string) => void): IfcxFile {
+/**
+ * The room snapshot a recipient's model is built from. Properties with an invalid type are left out of it, while the
+ * peer's original record stays in the room.
+ */
+export function snapshotForRecipient(snapshot: IfcxFile, onReject: (message: string) => void): IfcxFile {
   return { ...snapshot, data: snapshot.data.map(node => {
     if (!node.attributes) return node;
     const attributes = { ...node.attributes };

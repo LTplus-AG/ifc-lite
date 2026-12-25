@@ -103,9 +103,8 @@ import {
   extractRootAttributesFromEntity,
   spatialContainerPath,
   getAttributeNamesAcrossSchemas,
-  quantitySiScale,
-  roundToScale,
   scaledPropertyValue,
+  scaledQuantityValue,
   type IfcDataStore, type ProjectUnits,
 } from '@ifc-lite/parser';
 import { attributeAcrossSchemas, authoredKeyResolver, override, type FingerprintAdapterOptions } from './diff-authored-keys.js';
@@ -257,7 +256,7 @@ function createdFingerprint(
       name: set.name,
       quantities: set.quantities.map((quantity) => ({
         name: quantity.name,
-        value: roundToScale(quantity.value * quantitySiScale(quantity, units)),
+        value: scaledQuantityValue(quantity, units),
       })),
     })),
     typeAssignments: [],
@@ -343,7 +342,7 @@ function buildDataInput(
     name: set.name,
     // Scaled to base SI, then rounded — both stored and overlaid values, a
     // queued edit being authored in the project unit same as a parsed one.
-    quantities: set.quantities.map((quantity) => ({ name: quantity.name, value: roundToScale(quantity.value * quantitySiScale(quantity, units)) })),
+    quantities: set.quantities.map((quantity) => ({ name: quantity.name, value: scaledQuantityValue(quantity, units) })),
   }));
 
   const typeAssignments = store.relationships

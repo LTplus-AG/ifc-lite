@@ -17,6 +17,12 @@ export const PLATE_ASPECT = 16 / 9;
 export const halfHeight = (fov: number, aspect: number): number =>
   Math.tan((fov * Math.PI) / 360) * Math.min(1, PLATE_ASPECT / aspect);
 
+/** How far a flight leans towards a click, as a share of the camera distance, right and up. */
+export function leanTo(x: number, y: number, { width, height }: { width: number; height: number }, fov: number): { x: number; y: number } {
+  const size = halfHeight(fov, width / height) * 0.55;
+  return { x: ((x / width) * 2 - 1) * size * (width / height), y: (1 - (y / height) * 2) * size };
+}
+
 /** Points a camera at a pose in the units the pose is given in. */
 export function aim(camera: PerspectiveCamera, pose: Pose, aspect: number, near = NEAR): void {
   const focus = new Vector3(...pose.focus);

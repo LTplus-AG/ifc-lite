@@ -48,7 +48,7 @@ export const fileOpeningIt = {
   'fileOpening.phase.pointsLoaded': 'Caricamento dei punti ({loaded} / {total})',
   'fileOpening.phase.pointsComplete': 'Caricamento dei punti completato',
   'fileOpening.phase.unboundedHeader': 'Lettura dell’intestazione IFC e dei primi elementi…',
-  'fileOpening.phase.unboundedIndexing': { one: 'Indicizzazione di {count} entità…', other: 'Indicizzazione di {count} entità…' },
+  'fileOpening.phase.unboundedIndexing': { one: 'Indicizzazione: {countDisplay} entità…', many: 'Indicizzazione: {countDisplay} di entità…', other: 'Indicizzazione: {countDisplay} entità…' },
   'fileOpening.phase.unboundedMergeIndex': 'Unione degli indici OPFS esterni…',
   // Why a load failed (`lib/load-error-message.ts`). `subject` is the quoted file name or `theModel`
   'fileOpening.theModel': 'Modello',

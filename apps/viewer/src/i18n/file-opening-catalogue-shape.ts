@@ -49,7 +49,7 @@ const shape = {
   'phase.pointsLoaded': ['loaded', 'total'],
   'phase.pointsComplete': [],
   'phase.unboundedHeader': [],
-  'phase.unboundedIndexing': ['count'],
+  'phase.unboundedIndexing': ['countDisplay'],
   'phase.unboundedMergeIndex': [],
   'theModel': [],
   'error.unknown': [],

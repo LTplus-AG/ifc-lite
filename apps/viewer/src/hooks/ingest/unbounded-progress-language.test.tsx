@@ -194,11 +194,12 @@ it('#14777 background scan indexing and OPFS merge phases translate across local
 
   // Singular: 1 entity
   send({ kind: 'scanBatch', batch: { propKeys: Uint32Array.of(1), propVals: Uint32Array.of(2) }, bytesScanned: 2, totalEntities: 1 });
+  acks.shift()?.();
   const singular = {
     en: 'Indexing 1 entity…',
     de: '1 Entität wird indiziert…',
-    fr: 'Indexation de 1 entité…',
-    it: 'Indicizzazione di 1 entità…',
+    fr: 'Indexation : 1 entité…',
+    it: 'Indicizzazione: 1 entità…',
     ru: 'Индексация (1 сущность)…',
   };
   for (const [tag, text] of Object.entries(singular)) {
@@ -208,13 +209,14 @@ it('#14777 background scan indexing and OPFS merge phases translate across local
   }
   assert.equal(state().progress?.phase, singular.en);
 
-  // Plural: 42 entities (bytesScanned === file.size so scanComplete validates)
-  send({ kind: 'scanBatch', batch: { propKeys: Uint32Array.of(3), propVals: Uint32Array.of(4) }, bytesScanned: 10, totalEntities: 42 });
+  // Plural: 42 entities
+  send({ kind: 'scanBatch', batch: { propKeys: Uint32Array.of(3), propVals: Uint32Array.of(4) }, bytesScanned: 4, totalEntities: 42 });
+  acks.shift()?.();
   const plural = {
     en: 'Indexing 42 entities…',
     de: '42 Entitäten werden indiziert…',
-    fr: 'Indexation de 42 entités…',
-    it: 'Indicizzazione di 42 entità…',
+    fr: 'Indexation : 42 entités…',
+    it: 'Indicizzazione: 42 entità…',
     ru: 'Индексация (42 сущности)…',
   };
   for (const [tag, text] of Object.entries(plural)) {
@@ -224,12 +226,46 @@ it('#14777 background scan indexing and OPFS merge phases translate across local
   }
   assert.equal(state().progress?.phase, plural.en);
 
+  // Exact million: triggers CLDR "many" in French (d’entités) and Italian (di entità) with locale grouping
+  send({ kind: 'scanBatch', batch: { propKeys: Uint32Array.of(5), propVals: Uint32Array.of(6) }, bytesScanned: 6, totalEntities: 1_000_000 });
+  acks.shift()?.();
+  const million = {
+    en: 'Indexing 1,000,000 entities…',
+    de: '1.000.000 Entitäten werden indiziert…',
+    fr: 'Indexation : 1\u202f000\u202f000 d’entités…',
+    it: 'Indicizzazione: 1.000.000 di entità…',
+    ru: 'Индексация (1\u00a0000\u00a0000 сущностей)…',
+  };
+  for (const [tag, text] of Object.entries(million)) {
+    act(() => setLocale(tag));
+    await settle();
+    assert.ok(root.textContent?.includes(text), `million ${tag}: ${root.textContent}`);
+  }
+  assert.equal(state().progress?.phase, million.en);
+
+  // Grouped non-million > 1M: locale grouping + "other" in French/Italian (bytesScanned === file.size)
+  send({ kind: 'scanBatch', batch: { propKeys: Uint32Array.of(7), propVals: Uint32Array.of(8) }, bytesScanned: 10, totalEntities: 1_234_567 });
+  acks.shift()?.();
+  const grouped = {
+    en: 'Indexing 1,234,567 entities…',
+    de: '1.234.567 Entitäten werden indiziert…',
+    fr: 'Indexation : 1\u202f234\u202f567 entités…',
+    it: 'Indicizzazione: 1.234.567 entità…',
+    ru: 'Индексация (1\u00a0234\u00a0567 сущностей)…',
+  };
+  for (const [tag, text] of Object.entries(grouped)) {
+    act(() => setLocale(tag));
+    await settle();
+    assert.ok(root.textContent?.includes(text), `grouped ${tag}: ${root.textContent}`);
+  }
+  assert.equal(state().progress?.phase, grouped.en);
+
   // Merge OPFS indices phase
   for (const ack of acks) ack();
   send({
     kind: 'scanComplete',
     result: {
-      totalEntities: 42, totalProducts: 0, truncatedRecordCount: 0, oversizedIdCount: 0,
+      totalEntities: 1_234_567, totalProducts: 0, truncatedRecordCount: 0, oversizedIdCount: 0,
       stripeHashes: ['0000000000000000'], knownRepMapIds: empty,
       blocks, tiles: [], boundsMinYup: [0, 0, 0], boundsMaxYup: [0, 0, 0],
       spatialTree: { nodes: [], truncated: false },

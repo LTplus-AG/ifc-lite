@@ -5,10 +5,12 @@
 import { noteSentTogether } from '@/lib/collab/sent-edits.js';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
+import { attributeNamesForStore, entityOnlyReferenceSlotsForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
 import {
   encodeRoomAttributeValue,
+  normalizeStepRealAttribute,
   referencedExpressIds,
+  withStepReferences,
   type ReferenceTraversalBudget,
 } from '@/lib/collab/entity-reference-wire.js';
 import { entityForPath, pathForEntity, pathForGuid, unregisterEntityPath } from '@/lib/collab/entity-paths.js';
@@ -34,7 +36,7 @@ export function initialRoomAttributes(
     const name = names[index];
     if (name && name !== 'GlobalId' && value !== undefined) {
       attributes[`bsi::ifc::prop::${name}`] = encodeRoomAttributeValue(
-        dataStore, value, referenceSlots[index] ?? false, resolvePath, budget,
+        dataStore, normalizeStepRealAttribute(type, name, value), referenceSlots[index] ?? false, resolvePath, budget,
       );
     }
   });
@@ -124,7 +126,13 @@ export function ensureSourceRoomEntities(
     const entity = overlay ?? dataStore.getEntity?.(expressId);
     if (!entity) continue;
     const names = attributeNamesForStore(dataStore, entity.type);
-    const values = [...entity.attributes];
+    const values: unknown[] = [...entity.attributes];
+    if (!overlay) {
+      const entityOnlySlots = entityOnlyReferenceSlotsForStore(dataStore, entity.type);
+      for (let index = 0; index < values.length; index += 1) {
+        if (entityOnlySlots[index]) values[index] = withStepReferences(values[index], true, budget);
+      }
+    }
     for (const [index, value] of mutationView?.getPositionalMutationsForEntity(expressId) ?? []) {
       values[index] = value;
     }
@@ -164,7 +172,9 @@ export function ensureSourceRoomEntities(
       }
       entries.forEach((entry, index) => {
         for (const [name, value] of Object.entries(encoded[index])) {
-          store.getState().mirrorAttributeEdit(modelId, entry.expressId, name, value);
+          if (store.getState().mirrorAttributeEdit(modelId, entry.expressId, name, value) === false) {
+            throw new Error(`A room attribute edit on #${entry.expressId}.${name} was not published`);
+          }
         }
       });
       afterPublish?.();

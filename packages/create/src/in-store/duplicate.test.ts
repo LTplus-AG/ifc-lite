@@ -81,7 +81,7 @@ describe('duplicateInStore', () => {
     expect(wall?.type).toBe('IFCWALL');
     expect(wall?.attributes[0]).not.toBe('oldGuidXXXXXXXXXXXXXXX'); // fresh GUID
     expect(typeof wall?.attributes[0]).toBe('string');
-    expect((wall?.attributes[0] as string).length).toBe(22);
+    expect(wall?.attributes[0]).toHaveLength(22);
     expect(wall?.attributes[1]).toBe('#5');           // OwnerHistory preserved
     expect(wall?.attributes[2]).toBe('Wall A (copy)'); // Name suffix
     expect(wall?.attributes[5]).toBe(`#${result.newPlacementId}`);
@@ -151,6 +151,33 @@ describe('duplicateInStore', () => {
 
     const tiny: SourceAttributes = { ...baseSource(), attributes: ['guid', '#1', null] };
     expect(() => duplicateInStore(editor, tiny)).toThrow(/need ≥7/);
+  });
+
+  it('refuses spatial structure sources such as IfcBuildingStorey so it cannot emit an orphan storey (#15103)', () => {
+    const store = makeStore(100);
+    const view = new MutablePropertyView(null, 'm1');
+    const editor = new StoreEditor(store, view);
+
+    const storey: SourceAttributes = {
+      ...baseSource(),
+      type: 'IfcBuildingStorey',
+      attributes: [
+        '0storeyGuid00000000000',
+        '#5',
+        'Level 0',
+        null,
+        null,
+        '#42',
+        null,
+        null,
+        '.ELEMENT.',
+        0,
+      ],
+      representationId: null,
+      storeyId: null,
+    };
+    expect(() => duplicateInStore(editor, storey)).toThrow(/spatial|storey/i);
+    expect(view.getNewEntities()).toHaveLength(0);
   });
 
   describe('association rel cloning', () => {

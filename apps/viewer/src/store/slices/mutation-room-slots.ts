@@ -4,9 +4,9 @@
 
 import type { Mutation, MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { encodeRoomAttributeValue, referencedExpressIds, withStepReferences } from '@/lib/collab/entity-reference-wire.js';
+import { encodeRoomAttributeValue, normalizeStepRealAttribute, referencedExpressIds, withStepReferences } from '@/lib/collab/entity-reference-wire.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
-import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
+import { attributeNamesForStore, entityOnlyReferenceSlotsForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
 import { getModelForRef } from '@/sdk/adapters/model-compat';
 import { ensureSourceRoomEntities } from '@/sdk/adapters/store-adapter-collab.js';
 import { StoreEditor } from '@ifc-lite/mutations';
@@ -38,8 +38,11 @@ export function mirrorSlotStep(state: ViewerState, modelId: string, view: Mutabl
   const name = attributeNamesForStore(store, record.type)[index], mayRefer = referenceAttributeSlotsForStore(store, record.type)[index] ?? false;
   if (!name) return;
   const overrides = view.getPositionalMutationsForEntity(entityId);
-  const own = added ? record.attributes[index] : withStepReferences(record.attributes[index], mayRefer);
-  const value = (overrides?.has(index) ? overrides.get(index) : own) ?? null;
-  shareRecords(state, modelId, store, view, referencedExpressIds(value, mayRefer));
-  state.mirrorAttributeEdit(modelId, entityId, `bsi::ifc::prop::${name}`, encodeRoomAttributeValue(store, value, mayRefer));
+  const entityOnly = entityOnlyReferenceSlotsForStore(store, record.type)[index] ?? false;
+  const own = added ? record.attributes[index] : withStepReferences(record.attributes[index], entityOnly);
+  const value = normalizeStepRealAttribute(record.type, name, overrides?.has(index) ? overrides.get(index) : own) ?? null;
+  shareRecords(state, modelId, store, view, [entityId, ...referencedExpressIds(value, mayRefer)]);
+  if (state.mirrorAttributeEdit(modelId, entityId, `bsi::ifc::prop::${name}`, encodeRoomAttributeValue(store, value, mayRefer)) === false) {
+    throw new Error(`the room did not take #${entityId}.${name}`);
+  }
 }

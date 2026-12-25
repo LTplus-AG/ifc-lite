@@ -34,7 +34,7 @@ import { toast } from '@/components/ui/toast';
 import { toGlobalIdFromModels } from '../globalId.js';
 import { getEntityCenter } from '@/utils/viewportUtils';
 import type { CollabRole, CollabSessionRuntime, CollabSlice } from './collabSlice.types.js';
-import { readRoomEntityPlacement, runMirrorEntityCreate } from './collabSlice.createMirror.js';
+import { readRoomEntityPlacement, reportUnpublishedRoomEdit, runMirrorEntityCreate } from './collabSlice.createMirror.js';
 import {
   bootstrapCollabSession,
   createCollabRestState,
@@ -267,13 +267,17 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
   mirrorPropertyEdit: (modelId, entityId, psetName, propName, value, valueType, dataType) => {
     const session = get().collabSession, store = roomStoreFor(get(), modelId), docApi = liveCollabAttempt()?.apis?.doc, rt = collabSessionRuntime;
     if (!session || !store || !docApi || !rt) return;
-    if (rt.mirrorProperty(docApi, session, store, entityId, psetName, propName, value, valueType, dataType)) took(get, modelId, store, entityId, { kind: 'property', set: psetName, name: propName });
+    if (!rt.mirrorProperty(docApi, session, store, entityId, psetName, propName, value, valueType, dataType)) return reportUnpublishedRoomEdit((msg) => set({ collabGeometryNotice: msg }), modelId, entityId, 'property');
+    took(get, modelId, store, entityId, { kind: 'property', set: psetName, name: propName });
+    return true;
   },
 
   mirrorPropertyDelete: (modelId, entityId, psetName, propName) => {
     const session = get().collabSession, store = roomStoreFor(get(), modelId), docApi = liveCollabAttempt()?.apis?.doc, rt = collabSessionRuntime;
     if (!session || !store || !docApi || !rt) return;
-    if (rt.mirrorPropertyDelete(docApi, session, store, entityId, psetName, propName)) took(get, modelId, store, entityId, { kind: 'property', set: psetName, name: propName });
+    if (!rt.mirrorPropertyDelete(docApi, session, store, entityId, psetName, propName)) return reportUnpublishedRoomEdit((msg) => set({ collabGeometryNotice: msg }), modelId, entityId, 'property delete');
+    took(get, modelId, store, entityId, { kind: 'property', set: psetName, name: propName });
+    return true;
   },
 
   mirrorPropertySet: (modelId, entityId, psetName) => {
@@ -286,17 +290,15 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
   mirrorAttributeEdit: (modelId, entityId, attrName, value) => {
     const session = get().collabSession, store = roomStoreFor(get(), modelId), docApi = liveCollabAttempt()?.apis?.doc, rt = collabSessionRuntime;
     if (!session || !store || !docApi || !rt) return;
-    if (rt.mirrorAttribute(docApi, session, store, entityId, attrName, value)) took(get, modelId, store, entityId, { kind: 'attribute', name: attrName });
+    if (!rt.mirrorAttribute(docApi, session, store, entityId, attrName, value)) return reportUnpublishedRoomEdit((msg) => set({ collabGeometryNotice: msg }), modelId, entityId, `attribute ${attrName}`);
+    took(get, modelId, store, entityId, { kind: 'attribute', name: attrName });
+    return true;
   },
 
   mirrorPlacementEdit: (modelId, entityId, deltaIfc, deltaYaw = 0) => {
-    const session = get().collabSession;
-    const store = roomStoreFor(get(), modelId);
-    const attempt = liveCollabAttempt();
-    const apis = attempt?.apis;
-    const rt = collabSessionRuntime;
+    const session = get().collabSession, store = roomStoreFor(get(), modelId), attempt = liveCollabAttempt(), apis = attempt?.apis, rt = collabSessionRuntime;
     if (!session || !store || !attempt || !apis || !rt || !get().canCollabEdit()) return false;
-    return rt.applyMirroredPlacementEdit({ session, store, attempt, apis, rt, models: get().models, modelId, entityId, deltaIfc, deltaYaw });
+    return rt.applyMirroredPlacementEdit({ session, store, attempt, apis, rt, models: get().models, modelId, entityId, deltaIfc, deltaYaw, setNotice: (msg) => set({ collabGeometryNotice: msg }) });
   },
 
   readCollabPlacement: (modelId, entityId) => {

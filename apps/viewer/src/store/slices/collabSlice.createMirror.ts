@@ -16,16 +16,20 @@
 
 import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { MeshData } from '@ifc-lite/geometry';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
 import { pathForEntity, pathForGuid, registerEntityPath, unregisterEntityPath } from '@/lib/collab/entity-paths';
 import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import type { CollabSessionRuntime } from './collabSlice.types.js';
 
-/** Normalize a builder's STEP-uppercase type ('IFCWALL') to IFC case ('IfcWall'). */
-function normalizeIfcClass(stepType: string): string {
-  if (!stepType.toUpperCase().startsWith('IFC')) return stepType;
-  const rest = stepType.slice(3);
-  return `Ifc${rest.charAt(0).toUpperCase()}${rest.slice(1).toLowerCase()}`;
+export function reportUnpublishedRoomEdit(
+  setNotice: (message: string) => void,
+  modelId: string,
+  entityId: number,
+  kind: string,
+): boolean {
+  console.warn(`[collab] ${kind} edit on ${modelId}#${entityId} could not be published to the room`);
+  setNotice('An edit could not be shared with the room.');
+  return false;
 }
 
 /** The entity's live placement, else its baseline, else the origin. The result
@@ -73,9 +77,12 @@ export function runMirrorEntityCreate(params: {
   // Register the overlay identity before publication; roll it back if create fails.
   const existingPath = pathForEntity(store, entityId);
   const path = existingPath ?? (guid ? pathForGuid(store, guid) : null);
-  if (!path) return;
+  if (!path) {
+    reportUnpublishedRoomEdit(setGeometryNotice, 'room', entityId, 'create');
+    return;
+  }
   const generatedPath = !existingPath;
-  const ifcClass = normalizeIfcClass(ifcType);
+  const ifcClass = normalizeIfcTypeName(ifcType);
   const api = apis.doc;
   if (generatedPath) registerEntityPath(store, entityId, path);
   try {

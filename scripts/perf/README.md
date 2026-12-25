@@ -8,6 +8,15 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Extension action and audit log at startup (#15259)
+
+**Shipped: `ActionLog.hydrate` and `AuditLog.hydrate` walk back from the newest stored row and stop at the limit.**
+Both used to copy, freeze and measure every stored row and then trim the excess one row at a time from the front of a large array, which is quadratic. Stored rows are only removed by a manual clear, so this grew with the age of the profile. The kept rows, their order, the byte size and the next sequence number are unchanged.
+
+**Tried, not shipped: reading only the newest rows from IndexedDB.** It gained much less than the change above, needed a reader of its own with a fallback for unusual keys, and changed what the pattern miner receives at startup (it gets every stored row, not only the kept ones). A reverse `openCursor` row by row was slower than one `getAll()`.
+
+**Lesson:** look at how a capped log trims itself before looking at how it is read.
+
 ## Detaching the five-schema attribute registries from core WASM
 
 **Shipped: remove the last two core-WASM roots reaching `SchemaVersion::attribute_layout` / `attribute_names`.**

@@ -105,13 +105,15 @@ export async function plainStepModelBytes(input: Uint8Array | ArrayBuffer): Prom
 
 const PLAIN_SCHEMA = /^FILE_SCHEMA\s*\(\s*\(\s*'(?:IFC2X3|IFC4|IFC4X3|IFC4X3_ADD2)'\s*\)\s*\)\s*;/;
 
-/** One FILE_SCHEMA in any spelling, with no comment before it, naming a released schema without escapes. */
+/** One FILE_SCHEMA in any spelling, outside comments, naming a released schema without escapes. */
 function namesPlainSchema(bytes: Uint8Array): boolean {
   const head = LATIN1.decode(bytes.slice(0, 256 * 1024));
   const found = [...head.matchAll(/\w*FILE_SCHEMA/gi)];
   if (found.length !== 1) return false;
   const at = found[0].index;
-  return !head.slice(0, at).includes('/*') && PLAIN_SCHEMA.test(head.slice(at, at + 200));
+  const comment = head.lastIndexOf('/*', at);
+  const outside = comment < 0 || head.lastIndexOf('*/', at) >= comment + 2;
+  return outside && PLAIN_SCHEMA.test(head.slice(at, at + 200));
 }
 
 /**

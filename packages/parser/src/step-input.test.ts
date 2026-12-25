@@ -47,12 +47,18 @@ describe('plainStepModelBytes', () => {
     expect(await plainStepModelBytes(model(WALL, schema))).toBeUndefined();
   });
 
-  it('leaves a model whose FILE_SCHEMA may be a comment to the parser', async () => {
-    const text = new TextDecoder().decode(model(WALL)).replace('FILE_SCHEMA', "/* FILE_SCHEMA(('IFC4')); */\nFILE_SCHEMA");
-    for (const schema of ['FILE_SCHEMA', 'file_schema']) {
-      expect(await plainStepModelBytes(new TextEncoder().encode(text.replace('*/\nFILE_SCHEMA', `*/\n${schema}`)))).toBeUndefined();
-    }
-    expect(await plainStepModelBytes(new TextEncoder().encode(text.replace(/\*\/\nFILE_SCHEMA.*\n/, '*/\n')))).toBeUndefined();
+  it('tells a FILE_SCHEMA in a comment from one behind it', async () => {
+    const accepted = async (before: string, schema = "FILE_SCHEMA(('IFC4'));") => {
+      const text = new TextDecoder().decode(model(WALL)).replace("FILE_SCHEMA(('IFC4'));", before + schema);
+      return await plainStepModelBytes(new TextEncoder().encode(text)) !== undefined;
+    };
+    // Revit starts every header with a comment.
+    expect(await accepted('/****\n* STEP Physical File\n****/\n')).toBe(true);
+    const commented = "/* FILE_SCHEMA(('IFC4')); */\n";
+    expect(await accepted(commented)).toBe(false);
+    expect(await accepted(commented, '')).toBe(false);
+    expect(await accepted("/*/ FILE_SCHEMA(('IFC4')); */", '')).toBe(false);
+    expect(await accepted(commented, "file_schema(('IFC4X4_DEV_20250101'));")).toBe(false);
   });
 
   it('leaves input that is no complete STEP file to the parser', async () => {

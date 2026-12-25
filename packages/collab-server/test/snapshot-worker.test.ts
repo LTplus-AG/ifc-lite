@@ -79,6 +79,17 @@ describe('SnapshotWorker', () => {
     await mgr.unloadAll();
   });
 
+  it('writes a name held as { literal } as plain text (#14568)', async () => {
+    const mgr = new RoomManager({ persistence: new MemoryPersistence() });
+    const room = await mgr.getOrCreate('room-x');
+    createEntity(room.doc, '/m0/0wall', { ifcClass: 'IfcWall', attributes: { 'bsi::ifc::prop::Name': { literal: '#12' } } });
+    const worker = new SnapshotWorker({ roomManager: mgr, outputDir: tmpDir, intervalMs: 60_000, includeIdle: true });
+    const [{ filePath }] = await worker.runOnce();
+    const file = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as { data: { path: string; attributes: Record<string, unknown> }[] };
+    expect(file.data.find((node) => node.path === '/m0/0wall')?.attributes['bsi::ifc::prop::Name']).toBe('#12');
+    await mgr.unloadAll();
+  });
+
   it('gives rooms that differ only in unsafe characters distinct snapshot files', async () => {
     // `FilePersistence.logPath` deliberately encodes room ids rather than
     // replacing unsafe characters, because a lossy `[^a-zA-Z0-9._-] -> _`

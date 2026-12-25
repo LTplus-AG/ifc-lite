@@ -82,7 +82,7 @@ pub(crate) fn typed_token(type_name: &str) -> String {
 }
 
 /// [`typed_marker`] in a record written as `to`.
-fn typed_marker_in(type_name: &str, value: &Value, to: WriteAs, notes: &mut Notes) -> Result<String, Unwritable> {
+pub(super) fn typed_marker_in(type_name: &str, value: &Value, to: WriteAs, notes: &mut Notes) -> Result<String, Unwritable> {
     let token = typed_token(type_name);
     // The token is written bare, outside any string quotes: a `(`, `;` or
     // newline in an untrusted `typed.type` would close the attribute list and

@@ -203,9 +203,10 @@ retypeRows.sort();
 
 // Select qualification (`select-qualification.ts`): non-aggregate SELECT slots
 // and each select's defined-type leaves across IFC2X3, IFC4 and IFC4X3 (#14981).
-const { selectSlotRows, selectLeafRows } = selectQualificationRows({
+const { selectSlotRows, selectLeafRows, selectEntityBearingRows } = selectQualificationRows({
   getSchemaRegistryForVersion,
   getSelectDefinedLeaves,
+  getSelectMembers,
 });
 const definedBaseRows = Object.keys(SCHEMA_REGISTRY.types)
   .map((t) => [t, resolveExpressBase(t)])
@@ -298,6 +299,12 @@ ${selectSlotRows.join('\n')}
 /// sorted by SELECT, members in the registries' order. Mask bits: 1 = IFC2X3, 2 = IFC4, 4 = IFC4X3.
 pub static SELECT_LEAVES: &[(&str, &str, &str, u8)] = &[
 ${selectLeafRows.join('\n')}
+];
+
+/// \`(SELECT, schema mask)\` for every SELECT in \`SELECT_SLOTS\` that admits at
+/// least one entity reference member (#14985), sorted. Mask bits: 1 = IFC2X3, 2 = IFC4, 4 = IFC4X3.
+pub static SELECT_ENTITY_BEARING: &[(&str, u8)] = &[
+${selectEntityBearingRows.join('\n')}
 ];
 
 /// \`(defined type, EXPRESS base)\` (\`resolveExpressBase\`), sorted.

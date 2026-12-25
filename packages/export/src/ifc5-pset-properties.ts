@@ -34,15 +34,18 @@
  * since a reader that parses JSON numbers as doubles rounds it.
  */
 
-import { IFC_ENTITY_NAMES, PropertyValueType, type PropertyValue } from '@ifc-lite/data';
-import { extractPropertiesOnDemand, measureUnit, type IfcDataStore } from '@ifc-lite/parser';
+import { IFC_ENTITY_NAMES, PropertyValueType, StringTable, type Property, type PropertySet, type PropertyValue } from '@ifc-lite/data';
+import {
+  extractPropertiesOnDemand, extractTypeEntityOwnProperties, getInheritanceChainAcrossSchemas, measureUnit, type IfcDataStore,
+} from '@ifc-lite/parser';
 import { PARAMETER_VALUES_SET, type MutablePropertyView } from '@ifc-lite/mutations';
 import {
-  EXPORTED_VALUES_PREFIX, PROPERTY_TYPE_NAMES, V5A_ATTR_PREFIX, ifcxPropertyValue, integerRounding, isTypedPropertyValue,
-  type RoundedInteger, type TypedPropertyValue,
+  EXPORTED_VALUES_PREFIX, PROPERTY_TYPE_NAMES, V5A_ATTR_PREFIX, extractProperties, ifcxPropertyValue, integerRounding, isTypedPropertyValue,
+  type ComposedNode, type RoundedInteger, type TypedPropertyValue,
 } from '@ifc-lite/ifcx';
 import type { Ifc5LeftOutProperty, Ifc5PropertyUnits, UnitProperty } from './ifc5-property-units.js';
 import { IFC5_KNOWN_PROP_NAMES, recordIfEmptyPset, type UnrepresentedPropertySet } from './ifc5-export-helpers.js';
+import { asMetadataReadView, copySetIdentity } from './step-overlay-property-base.js';
 import { unroundedPropertyValue } from './unrounded-property-value.js';
 
 /** A flat official-schema key two psets on one entity disagreed on (#5376). */
@@ -120,10 +123,119 @@ function typeNameOf(type: PropertyValueType, dataType: string | undefined, value
   return PROPERTY_TYPE_NAMES[type] ?? 'IfcLabel';
 }
 
+const IFCX_PROJECTED_SET = 'IFC Properties';
+const IFCX_ROOT_PROP_NAMES: ReadonlySet<string> = new Set(['Name', 'Description', 'ObjectType', 'Tag', 'LongName']);
+const TYPED_VALUE_TYPES: Readonly<Record<string, PropertyValueType>> = {
+  IFCLABEL: PropertyValueType.Label,
+  IFCIDENTIFIER: PropertyValueType.Identifier,
+  IFCTEXT: PropertyValueType.Text,
+  IFCREAL: PropertyValueType.Real,
+  IFCINTEGER: PropertyValueType.Integer,
+  IFCBOOLEAN: PropertyValueType.Boolean,
+  IFCLOGICAL: PropertyValueType.Logical,
+};
+
+/**
+ * Decode an authored `bsi::ifc::v5a::IFC Properties::<name>` directly from the composed
+ * IFCX node so a later flat `bsi::ifc::prop::<name>` (in the same or a higher layer)
+ * cannot overwrite its value, dataType, or unit (#15115).
+ * Returns `null` when the qualified attribute routes to quantities instead of properties.
+ */
+function qualifiedIfcxProperty(name: string, v5aKey: string, raw: unknown): (UnitProperty & { type: PropertyValueType }) | null {
+  const probe: ComposedNode = { path: '', attributes: new Map([[v5aKey, raw]]), children: new Map() };
+  const extracted = extractProperties(new Map([['', probe]]), new Map([['', 1]]), new StringTable())
+    .getForEntity(1)[0]?.properties[0];
+  if (!extracted) return null;
+  if (!isTypedPropertyValue(raw)) return extracted;
+  const upper = raw.type.toUpperCase();
+  const explicitType = TYPED_VALUE_TYPES[upper];
+  const type = explicitType !== undefined
+    ? explicitType
+    : (typeof extracted.value === 'number' && measureUnit(upper) ? PropertyValueType.Real : extracted.type);
+  return {
+    ...extracted,
+    name,
+    type,
+    dataType: upper,
+    ...(raw.unit !== undefined ? { unit: raw.unit } : {}),
+  };
+}
+
+/**
+ * Strip root attributes (`Name`, `Description`, `ObjectType`, `Tag`, `LongName`) that the
+ * IFCX reader projected from flat `bsi::ifc::prop::*` keys into the synthetic `IFC Properties`
+ * set, while restoring any independently authored `bsi::ifc::v5a::IFC Properties::*` value,
+ * type, and unit directly from the composed source node regardless of key/layer order (#15115).
+ */
+export function filterProjectedIfcxRootPsets(
+  dataStore: IfcDataStore,
+  view: MutablePropertyView | null,
+  entityId: number,
+  psets: readonly PsetLike[],
+  ifcxNodeOf?: (id: number) => ComposedNode | undefined,
+): PsetLike[] {
+  if (dataStore.schemaVersion !== 'IFC5') return [...psets];
+  const ifcxNode = ifcxNodeOf?.(entityId);
+  const authoredSet = view && typeof view.getForEntity === 'function'
+    ? view.getForEntity(entityId, () => []).find((set) => set.name === IFCX_PROJECTED_SET)
+    : undefined;
+  const authoredNames = new Set(authoredSet?.properties.map((prop) => prop.name) ?? []);
+  const result: PsetLike[] = [];
+  for (const pset of psets) {
+    if (pset.name !== IFCX_PROJECTED_SET || pset.properties.length === 0) {
+      result.push(pset);
+      continue;
+    }
+    const kept: Array<UnitProperty & { type: PropertyValueType }> = [];
+    for (const prop of pset.properties) {
+      if (!IFCX_ROOT_PROP_NAMES.has(prop.name) || authoredNames.has(prop.name)) {
+        kept.push(prop);
+        continue;
+      }
+      const v5aKey = `${V5A_ATTR_PREFIX}${IFCX_PROJECTED_SET}::${prop.name}`;
+      const mut = view?.getPropertyMutation?.(entityId, IFCX_PROJECTED_SET, prop.name);
+      if (mut?.operation === 'SET') {
+        if (ifcxNode?.attributes.has(v5aKey) && mut.unit === undefined && mut.dataType === undefined && typeof prop.value === 'number') {
+          const qualified = qualifiedIfcxProperty(prop.name, v5aKey, ifcxNode.attributes.get(v5aKey));
+          if (qualified && typeof qualified.value === 'number') {
+            kept.push({ ...qualified, ...prop, dataType: prop.dataType ?? qualified.dataType, unit: prop.unit ?? qualified.unit });
+            continue;
+          }
+        }
+        kept.push(prop);
+        continue;
+      }
+      if (ifcxNode) {
+        if (ifcxNode.attributes.has(v5aKey)) {
+          const qualified = qualifiedIfcxProperty(prop.name, v5aKey, ifcxNode.attributes.get(v5aKey));
+          if (qualified) kept.push(qualified);
+          continue;
+        }
+        if (ifcxNode.attributes.has(`bsi::ifc::prop::${prop.name}`)
+          || (prop.name === 'Name' && ifcxNode.attributes.has('bsi::ifc::name'))) {
+          continue;
+        }
+        kept.push(prop);
+        continue;
+      }
+      if (prop.dataType !== undefined || prop.unit !== undefined) kept.push(prop);
+    }
+    if (kept.length > 0) result.push({ ...pset, properties: kept });
+  }
+  return result;
+}
+
 /** Read an entity's effective psets, falling back to on-demand extraction when the parser deferred properties. */
-export function readPsetsForIfc5(dataStore: IfcDataStore, mutationView: MutablePropertyView | null, entityId: number, applyMutations: boolean): readonly PsetLike[] {
+export function readPsetsForIfc5(
+  dataStore: IfcDataStore,
+  mutationView: MutablePropertyView | null,
+  entityId: number,
+  applyMutations: boolean,
+  ifcxNodeOf?: (id: number) => ComposedNode | undefined,
+): readonly PsetLike[] {
   const view = applyMutations ? mutationView : null;
-  return effectivePsets(dataStore, view, entityId).map((pset) => ({
+  const sets = filterProjectedIfcxRootPsets(dataStore, view, entityId, effectivePsets(dataStore, view, entityId), ifcxNodeOf);
+  return sets.map((pset) => ({
     name: pset.name,
     properties: pset.properties.map((prop) => {
       const value = unroundedPropertyValue(dataStore, view, entityId, pset.name, prop);
@@ -134,7 +246,42 @@ export function readPsetsForIfc5(dataStore: IfcDataStore, mutationView: MutableP
   }));
 }
 
+const typeClassCache = new Map<string, boolean>();
+
+/** True when `entityId` is a STEP-backed `IfcTypeObject` subtype that may own sets via `HasPropertySets` (#15115). */
+export function isStepTypeObject(dataStore: IfcDataStore, view: MutablePropertyView | null, entityId: number): boolean {
+  if (dataStore.schemaVersion === 'IFC5' || !dataStore.source?.length) return false;
+  const type = (view?.getEntityTypeMutation?.(entityId)?.newType
+    ?? view?.readNewEntity?.(entityId)?.type
+    ?? view?.getNewEntity?.(entityId)?.type
+    ?? dataStore.entities.getTypeName(entityId)) || '';
+  if (!type || type === 'Unknown') return false;
+  let isType = typeClassCache.get(type);
+  if (isType === undefined) {
+    isType = getInheritanceChainAcrossSchemas(type).includes('IfcTypeObject');
+    typeClassCache.set(type, isType);
+  }
+  return isType;
+}
+
+function normalizeTypePsets(sets: ReturnType<typeof extractTypeEntityOwnProperties>): PropertySet[] {
+  return sets.map((set) => copySetIdentity(set, {
+    name: set.name,
+    globalId: set.globalId ?? '',
+    properties: set.properties as Property[],
+    ...(set.predefined ? { predefined: true as const } : {}),
+  }));
+}
+
 function effectivePsets(dataStore: IfcDataStore, view: MutablePropertyView | null, entityId: number): readonly PsetLike[] {
+  if (isStepTypeObject(dataStore, view, entityId)) {
+    if (view) {
+      const metadataView = asMetadataReadView(view);
+      return view.getForEntity(entityId, (baseId) => normalizeTypePsets(extractTypeEntityOwnProperties(dataStore, baseId, metadataView)));
+    }
+    const own = extractTypeEntityOwnProperties(dataStore, entityId);
+    return own.length > 0 ? own : (dataStore.properties?.getForEntity(entityId) ?? []);
+  }
   if (view) return view.getForEntity(entityId);
   const eager = dataStore.properties?.getForEntity(entityId) ?? [];
   return eager.length > 0 ? eager : (dataStore.onDemandPropertyMap?.has(entityId) ? extractPropertiesOnDemand(dataStore, entityId) : eager);

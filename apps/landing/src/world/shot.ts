@@ -11,7 +11,10 @@ export interface PlateView {
   texture: Texture;
   /** Plate coordinates from screen ones: scale x, y and shift x, y, both in -1..1 space. */
   frame: [number, number, number, number];
+  /** How much of it lies over the photograph: at rest it takes the place of the live one. */
   alpha: number;
+  /** How much of it lies over the drawing or the meshes: only as far as it stands in for a level that is not there. */
+  instead: number;
   feather: number;
 }
 

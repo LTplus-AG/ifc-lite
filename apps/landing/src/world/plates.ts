@@ -132,7 +132,7 @@ export class Plates {
    * Lays a stop's still over the screen where the camera would see it. At the rest pose that is the exact cover
    * crop; away from it the still grows or shrinks about the stop's origin like a flat picture hung there.
    */
-  view(index: number, pose: Pose, aspect: number, alpha: number, aim: (camera: PerspectiveCamera, pose: Pose, aspect: number) => void): PlateView | null {
+  view(index: number, pose: Pose, aspect: number, alpha: number, aim: (camera: PerspectiveCamera, pose: Pose, aspect: number) => void): Omit<PlateView, 'instead'> | null {
     const texture = this.get(index);
     if (!texture || alpha <= 0) return null;
     const rest = restAt(index, aspect);

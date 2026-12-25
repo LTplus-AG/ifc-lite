@@ -121,6 +121,13 @@ export class Composer {
     return p - base >= 1 + STILL_IN[1] && plates.get(wrap(base + 1)) !== null;
   }
 
+  /** How the nearest stop is on screen when the picture is drawn in this mode: a photograph where its still stands in. */
+  shownAs(p: number, mode: Mode): Mode {
+    const near = Math.round(p);
+    const there = mode === 'render' || this.layer(near, { modeFrom: mode, modeTo: mode, wipe: 1 });
+    return there || !this.plates.get(wrap(near)) ? mode : 'render';
+  }
+
   compose(asked: View): Shot {
     const view = { ...asked, ...afloat(asked) };
     const base = Math.floor(view.p);
@@ -196,18 +203,18 @@ export class Composer {
     const views: PlateView[] = [];
     for (const k of [base, base + 1]) {
       const t = k === base ? f : f - 1;
-      let alpha = k === near ? view.refine : 0;
+      let instead = 0;
       if (!(k === base ? outer : inner)) {
         // Enlarged it soon turns to blur, so it leaves as early as the next level can fill the picture. The next still
         // cannot: it has soft edges until it arrives, and with nothing under them the picture would go black.
         const next = k === base ? inner : null;
-        const over = t < 0 ? within(STILL_IN, t) : next ? 1 - within(next.level.fade?.veil ? STILL_OUT_LATE : STILL_OUT, t) : 1;
-        alpha = Math.max(alpha, over);
+        instead = t < 0 ? within(STILL_IN, t) : next ? 1 - within(next.level.fade?.veil ? STILL_OUT_LATE : STILL_OUT, t) : 1;
       }
+      const alpha = Math.max(instead, k === near ? view.refine : 0);
       const still = alpha > 0 ? this.plates.view(wrap(k), this.pose(k, view), view.aspect, alpha, aim) : null;
       // The lowest one has to fill the screen where neither level is there: see `alone` in shaders/finish.ts.
       const alone = views.length === 0 && !outer && !inner;
-      if (still) views.push(alone ? { ...still, feather: -1 } : still);
+      if (still) views.push({ ...still, instead, feather: alone ? -1 : still.feather });
     }
     return views;
   }

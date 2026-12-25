@@ -61,7 +61,7 @@ export class Pipeline {
     texel: { value: new Vector2() }, exposure: { value: 1 }, bloom: { value: 0 }, blur: { value: 0 },
     modeFrom: { value: 0 }, modeTo: { value: 0 }, wipe: { value: 1 },
     plateA: tex(), plateB: tex(), frameA: { value: new Vector4() }, frameB: { value: new Vector4() },
-    plateAlpha: { value: new Vector2() }, plateFeather: { value: new Vector2() }, life: tex(), lifeOn: { value: 0 },
+    plateAlpha: { value: new Vector2() }, plateInstead: { value: new Vector2() }, plateFeather: { value: new Vector2() }, life: tex(), lifeOn: { value: 0 },
     toLevel: { value: new Matrix4() }, levelDistance: { value: 1 }, pixelAngle: { value: 0.001 }, stroke: { value: 1 }, contours: { value: 0 },
   });
   effects = { occlusion: true, lens: true, bloom: true, smaa: true, steady: false };
@@ -238,6 +238,7 @@ export class Pipeline {
       const plate = shot.plates[i];
       slot.value = plate?.texture ?? null;
       uniforms.plateAlpha.value.setComponent(i, plate?.alpha ?? 0);
+      uniforms.plateInstead.value.setComponent(i, plate?.instead ?? 0);
       uniforms.plateFeather.value.setComponent(i, plate?.feather ?? 0);
       if (plate) [uniforms.frameA, uniforms.frameB][i].value.set(...plate.frame);
     });

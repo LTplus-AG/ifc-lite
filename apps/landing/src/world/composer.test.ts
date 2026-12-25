@@ -87,3 +87,32 @@ test('a level, or the still of the stop just passed, is a picture', () => {
   assert.equal(pictured(0.02, [], [0]), true);
   assert.equal(pictured(0.02, []), false);
 });
+
+/** The stills of a frame at p, as they lie over the photograph and over the other modes. */
+const over = (p: number, levels: number[], view: Partial<View> = {}): { alpha: number; instead: number; feather: number }[] => {
+  const streamer = { layer: (k: number) => (levels.includes(k) ? layerWith({}) : null) };
+  const plates = { get: () => still, view: (_k: number, _pose: unknown, _aspect: number, alpha: number) => ({ texture: still, alpha, frame: [1, 1, 0, 0] as [number, number, number, number], feather: 0.2 }) };
+  return new Composer(streamer, plates).compose({ ...viewAt(p), ...view }).plates.map(({ alpha, instead, feather }) => ({ alpha, instead, feather }));
+};
+
+test('a still stands in for a missing level in the other modes as it does in the photograph', () => {
+  for (const modeTo of ['drawing', 'mesh'] as const) {
+    for (let p = 5; p < 6; p += 0.05) {
+      for (const levels of [[], [5], [6]]) for (const { alpha, instead } of over(p, levels, { modeFrom: modeTo, modeTo })) assert.equal(instead, alpha, `p = ${p}, ${modeTo}`);
+      // Where neither level is there, one still fills the whole screen, or it would be empty ground.
+      assert.deepEqual(over(p, [], { modeFrom: modeTo, modeTo })[0], { alpha: 1, instead: 1, feather: -1 });
+    }
+  }
+});
+
+test('the still that takes the place of the photograph at rest covers no drawing and no meshes', () => {
+  assert.deepEqual(over(5, [5], { refine: 0.7 }), [{ alpha: 0.7, instead: 0, feather: 0.2 }]);
+});
+
+test('the nearest stop counts as a photograph only where its still stands in', () => {
+  const as = (p: number, levels: number[], stills: number[], mode: View['modeTo']): string => new Composer(
+    { layer: (k: number) => (levels.includes(k) ? layerWith({}) : null) }, { get: (k: number) => (stills.includes(k) ? still : null), view: () => null }).shownAs(p, mode);
+  assert.deepEqual([as(5.4, [5], [5], 'mesh'), as(5.4, [6], [5], 'mesh'), as(5.6, [5], [6], 'drawing'), as(5.4, [], [5], 'render')], ['mesh', 'render', 'render', 'render']);
+  // Without a still the last picture stays, or there is only paper.
+  assert.equal(as(5.4, [], [], 'drawing'), 'drawing');
+});

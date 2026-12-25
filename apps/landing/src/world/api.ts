@@ -30,7 +30,10 @@ export interface WorldState {
   resting: boolean;
   /** The way of drawing that was chosen. It goes back if that one cannot be had. */
   mode: Mode;
-  /** The one the picture shows, or turns to now. Behind `mode` while the shaders for that are built. */
+  /**
+   * The one the picture shows at the nearest stop, or turns to now. Not `mode` while the shaders for that are built, nor
+   * where the still of a level stands in: that is a photograph.
+   */
   shown: Mode;
   quality: Quality;
 }

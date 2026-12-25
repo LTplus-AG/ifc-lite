@@ -264,8 +264,9 @@ export class Engine implements World {
 
   private tell(p: number): void {
     const { width, height } = this.size;
-    tell(this.state, this.parts.streamer, {
-      p, height, aspect: width / height, laps: this.laps, mode: this.modes.chosen, shown: this.modes.to, refine: this.refine, start: this.options.start ?? 0,
+    const { streamer, composer } = this.parts;
+    tell(this.state, streamer, {
+      p, height, aspect: width / height, laps: this.laps, mode: this.modes.chosen, shown: composer.shownAs(p, this.modes.to), refine: this.refine, start: this.options.start ?? 0,
     });
   }
 

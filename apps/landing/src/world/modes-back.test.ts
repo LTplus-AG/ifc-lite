@@ -10,7 +10,6 @@ import { testPage } from './test-page.js';
 import { drew, driver, Engine, pass, slow } from './test/slow.js';
 
 const [GOOD, BAD] = [1, 2];
-/** A shader counts as failed after a minute. Four are asked for here, and each lets the next one begin after ten seconds. */
 /** The lines have one material for all levels. That of the one level without `uv` is known by its attributes. */
 const lines = (name: string, attributes: readonly string[]): boolean => name === 'MeshBasicMaterial' && !attributes.includes('uv');
 
@@ -30,9 +29,11 @@ test('a visitor who waits at a level whose lines fail gets the photograph back, 
     await pass(frame, 3000);
     assert.deepEqual(ways(), ['mesh', 'mesh']);
     engine.setPosition(BAD);
-    // Not ready is no reason to go back: they may still come.
-    await pass(frame, 50_000, () => assert.deepEqual(ways(), ['mesh', 'mesh']));
-    card.drawn.clear();
+    // Not ready is no reason to go back: they may still come. Four are asked for, each lets the next begin after ten
+    // seconds, and the last one counts as failed a minute later.
+    await pass(frame, 50_000);
+    assert.deepEqual(ways(), ['mesh', 'render'], 'the still stands in until then');
+    assert.ok(!card.drawn.has(STOPS[BAD].id));
     await pass(frame, 60_000);
     assert.deepEqual(ways(), ['render', 'render'], `reduced motion: ${reducedMotion}`);
     assert.ok(card.drawn.has(STOPS[BAD].id), 'the level can be drawn, and its still stays');
@@ -77,7 +78,7 @@ test('after a lost card the meshes are tried once more, and taken back once more
   lose();
   const told: string[] = [];
   await pass(frame, 200_000, () => { if (told.at(-1) !== ways().join()) told.push(ways().join()); }, 40);
-  assert.deepEqual(told, ['mesh,mesh', 'mesh,render', 'render,render']);
+  assert.deepEqual(told, ['mesh,render', 'render,render']);
   assert.equal(card.handed.filter((name) => name === 'MeshBasicMaterial').length, 2, 'the filled faces and the lines, once each');
   // Now that the photograph is what was left, nobody asks for lines after another loss.
   lose();
@@ -131,7 +132,9 @@ test('a level that is left before its lines are ready is not one whose lines fai
   await pass(frame, 3000);
   for (const stop of [BAD, 6, BAD, GOOD]) {
     engine.setPosition(stop);
-    await pass(frame, 900, () => assert.deepEqual(ways(), ['mesh', 'mesh']));
+    await pass(frame, 900, () => assert.equal(engine.state.mode, 'mesh'));
   }
+  await pass(frame, 3000);
+  assert.deepEqual(ways(), ['mesh', 'mesh']);
   engine.dispose();
 });

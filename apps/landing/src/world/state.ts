@@ -44,7 +44,7 @@ export function tell(state: WorldState, streamer: Loaded, { p, aspect, height, l
   state.lap = laps + Math.floor(near / COUNT);
   state.metresPerPixel = (pose.distance * STOPS[state.stop].unit * 2 * halfHeight(pose.fov, aspect)) / height;
   state.scaleDenominator = (state.metresPerPixel * 96) / 0.0254;
-  state.ink = shown === 'drawing' ? 'dark' : shown === 'mesh' ? 'light' : streamer.layer(near)?.level.look.ink ?? state.ink;
+  state.ink = shown === 'drawing' ? 'dark' : shown === 'mesh' ? 'light' : streamer.layer(near)?.level.look.ink ?? 'light';
   state.ready = streamer.isReal(near);
   state.progress = Math.max(state.progress, streamer.progress(start));
   state.resting = refine === 1;

@@ -86,7 +86,7 @@ export function georefPatch(s: ViewerState, modelId: string, mutation: Mutation,
       applyMapConversionOrigin(modelMuts, mapField, 'none');
     } else if (note) {
       const target = direction === 'undo'
-        ? (note.prev === 'none' ? 'implicit' : note.prev)
+        ? (note.prev === 'none' && note.next === 'explicit' ? 'implicit' : note.prev)
         : note.next;
       applyMapConversionOrigin(modelMuts, mapField, target);
     }

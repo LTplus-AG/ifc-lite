@@ -252,14 +252,24 @@ export function receivedGeorefMutations(
   georeferencing: Pick<GeoreferenceInfo, 'mapConversion' | 'projectedCRS'>,
   store?: IfcDataStore | null,
   view?: { isDeleted(id: number): boolean },
-) {
+): GeorefMutationDataLike {
   const pending = { mapConversion: georeferencing.mapConversion, projectedCRS: georeferencing.projectedCRS };
   const completion = positionCompletion(store, pending, view, { inheritSourcePosition: false });
+  const mapConversion = completion.length
+    ? { ...pending.mapConversion, ...Object.fromEntries(completion.map(({ field, value }) => [field, value])) }
+    : pending.mapConversion;
+  const roomMap = georeferencing.mapConversion;
+  const roomUnstated = roomMap?.unstated ?? [];
+  const positionFields = ['eastings', 'northings', 'orthogonalHeight'] as const;
+  const explicit = roomMap
+    ? positionFields.filter((field) => finite(roomMap[field]) && !roomUnstated.includes(field))
+    : [];
+  const implicit = [...new Set([...roomUnstated, ...completion.map(({ field }) => field)])];
   return {
     ...pending,
-    mapConversion: completion.length
-      ? { ...pending.mapConversion, ...Object.fromEntries(completion.map(({ field, value }) => [field, value])) }
-      : pending.mapConversion,
+    mapConversion,
+    ...(explicit.length ? { explicitMapConversion: explicit } : {}),
+    ...(implicit.length ? { implicitMapConversion: implicit } : {}),
   };
 }
 

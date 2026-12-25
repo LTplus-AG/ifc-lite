@@ -47,13 +47,14 @@ export function editsOfFile(dataStore: IfcDataStore | null | undefined, edits: G
   const sourceUnstated = dataStore.sourceGeoreferencing?.mapConversion?.unstated ?? [];
   const roomUnstated = mapConversion?.unstated ?? [];
   const roomExplicit = sourceUnstated.filter((field) => mapConversion && !roomUnstated.includes(field));
-  const explicit = [...new Set([...roomExplicit, ...(edits?.explicitMapConversion ?? [])])];
-  const implicit = edits?.implicitMapConversion;
+  const localExplicit = edits?.explicitMapConversion ?? [];
+  const implicit = (edits?.implicitMapConversion ?? []).filter((field) => !localExplicit.includes(field));
+  const explicit = [...new Set([...roomExplicit.filter((field) => !implicit.includes(field)), ...localExplicit])];
   return {
     ...(mergedMap ? { mapConversion: mergedMap } : {}),
     ...(mergedCrs ? { projectedCRS: mergedCrs } : {}),
     ...(explicit.length ? { explicitMapConversion: explicit } : {}),
-    ...(implicit?.length ? { implicitMapConversion: implicit } : {}),
+    ...(implicit.length ? { implicitMapConversion: implicit } : {}),
   };
 }
 

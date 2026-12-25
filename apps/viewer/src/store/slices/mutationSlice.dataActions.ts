@@ -71,12 +71,12 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
         field: string;
         value: string | number;
         oldValue?: string | number;
-        origin?: MapConversionOrigin;
+        origin?: MapConversionOrigin | 'preserve';
       };
       const written: Written[] = fields.map((f) => ({
         entity,
         ...f,
-        ...(entity === 'mapConversion' ? { origin: 'explicit' as const } : {}),
+        ...(entity === 'mapConversion' ? { origin: f.explicit === false ? ('preserve' as const) : ('explicit' as const) } : {}),
       }));
       const pending = { ...modelMuts, [entity]: entityMuts } as GeorefMutationData;
       const completion = positionCompletion(state.models.get(modelId)?.ifcDataStore, pending, state.mutationViews.get(modelId));
@@ -108,8 +108,9 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
         if (entry.entity === 'mapConversion' && entry.origin) {
           const mapField = entry.field as MapConversionField;
           const prev = readMapConversionOrigin(nextModelMuts, mapField);
-          recordGeorefFieldOrigin(mutation, { prev, next: entry.origin });
-          applyMapConversionOrigin(nextModelMuts, mapField, entry.origin);
+          const next: MapConversionOrigin = entry.origin === 'preserve' ? prev : entry.origin;
+          recordGeorefFieldOrigin(mutation, { prev, next });
+          applyMapConversionOrigin(nextModelMuts, mapField, next);
         }
         return mutation;
       });

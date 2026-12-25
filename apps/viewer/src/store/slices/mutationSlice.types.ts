@@ -105,7 +105,7 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
   setGeorefFields: (
     modelId: string,
     entity: 'projectedCRS' | 'mapConversion',
-    fields: Array<{ field: string; value: string | number; oldValue?: string | number }>,
+    fields: Array<{ field: string; value: string | number; oldValue?: string | number; explicit?: boolean }>,
     /** One undo step with other writes made under the same id (the EPSG pick writes the CRS and its conversion). */
     batch?: string,
   ) => void;

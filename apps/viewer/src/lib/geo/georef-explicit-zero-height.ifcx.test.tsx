@@ -12,20 +12,25 @@ import '@/test/setup-dom.js';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
+import * as collab from '@ifc-lite/collab';
 import { Ifc5Exporter } from '@ifc-lite/export';
 import { parseIfcx } from '@ifc-lite/ifcx';
-import { buildIfcxDataStore, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { buildIfcxDataStore, extractGeoreferencingOnDemand, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { useCesiumPlacementController } from '@/components/viewer/placement/useCesiumPlacementController';
 import { GeorefRow } from '@/components/viewer/properties/georef-rows';
 import { resolve } from '@/i18n/registry.js';
 import { changeOperations } from '@/lib/changes/change-operations';
 import { revertChangeOperation } from '@/lib/changes/revert-change-operation';
+import { roomSlotRef } from '@/lib/collab/model-slot-ref';
 import { createRoomSpatialContext, decodeRoomSpatialContext, restoreRoomSpatialFacts } from '@/lib/collab/room-spatial-context';
+import { attachRoomSpatialContextMirror } from '@/lib/collab/room-spatial-context-mirror';
+import { getEffectiveGeoreference } from '@/lib/geo/effective-georef';
 import { editsGeoreferencing } from '@/lib/geo/georef-changes';
 import { ifcxGeorefEdits, pendingGeoreferencing } from '@/lib/geo/georef-in-file';
 import { useViewerStore } from '@/store';
 import { inverseMutationTargets } from '@/store/slices/mutation-inverse-registry';
 import { model, seed } from '@/test/agent-tools-fixture';
-import { cleanup, click, render } from '@/test/render';
+import { cleanup, click, render, settle, waitFor } from '@/test/render';
 
 const initial = useViewerStore.getState();
 const store = () => useViewerStore.getState();
@@ -364,5 +369,118 @@ describe('IFCX export of explicit zero OrthogonalHeight vs undo (#15192)', () =>
     click(document.querySelector('button[aria-label="OrthogonalHeight: 0"]')!);
     click(document.querySelector(`button[aria-label="${resolve('properties.georef.saveField', { field: 'OrthogonalHeight' })}"]`)!);
     assert.deepEqual(savedStated, []);
+  });
+
+  it('Cesium placement horizontal-only Apply does not confirm unstated height, while preserving a deliberate 0', async () => {
+    const dataStore = await open(PROJECTED_UNSTATED_HEIGHT);
+    useViewerStore.setState({ cesiumPlacementEditMode: true });
+    let controller!: ReturnType<typeof useCesiumPlacementController>;
+    function Harness() {
+      const edits = useViewerStore((s) => s.georefMutations.get(MODEL_ID));
+      const effective = getEffectiveGeoreference(dataStore, undefined, edits)!;
+      controller = useCesiumPlacementController({
+        modelId: MODEL_ID,
+        mapConversion: effective.mapConversion!,
+        baseMapConversion: effective.mapConversion!,
+        projectedCRS: effective.projectedCRS,
+      });
+      return <output data-testid="can-edit">{String(controller.canEdit)}</output>;
+    }
+    const ui = render(<Harness />);
+    await waitFor(() => ui.querySelector('[data-testid="can-edit"]')?.textContent === 'true', 'projected CRS resolves');
+
+    // Horizontal-only nudge + Apply leaves untouched placeholder OrthogonalHeight unstated.
+    act(() => { controller.nudge(1, 0); });
+    act(() => { controller.handleApply(); });
+    await settle();
+    assert.equal(store().georefMutations.get(MODEL_ID)?.mapConversion?.eastings, 2600001);
+    const afterHorizontalOnly = await exportIfcx(dataStore);
+    assert.equal(afterHorizontalOnly.georeferencing, undefined);
+    assert.deepEqual(afterHorizontalOnly.leftOut, [{ reason: 'incomplete', attributes: ['OrthogonalHeight'] }]);
+
+    // Deliberately confirming OrthogonalHeight = 0 makes it explicit and exports cleanly.
+    act(() => { store().setGeorefField(MODEL_ID, 'mapConversion', 'orthogonalHeight', 0, 0); });
+    await settle();
+    const afterConfirm = await exportIfcx(dataStore);
+    assert.deepEqual(afterConfirm.leftOut, []);
+    assert.deepEqual(
+      [afterConfirm.georeferencing?.mapConversion?.eastings, afterConfirm.georeferencing?.mapConversion?.orthogonalHeight],
+      [2600001, 0],
+    );
+
+    // A later horizontal-only Apply preserves the deliberate 0 (including after undoing that Apply).
+    act(() => { controller.nudge(1, 0); });
+    act(() => { controller.handleApply(); });
+    await settle();
+    const afterSecondNudge = await exportIfcx(dataStore);
+    assert.deepEqual(afterSecondNudge.leftOut, []);
+    assert.deepEqual(
+      [afterSecondNudge.georeferencing?.mapConversion?.eastings, afterSecondNudge.georeferencing?.mapConversion?.orthogonalHeight],
+      [2600002, 0],
+    );
+    act(() => { store().undo(MODEL_ID); });
+    await settle();
+    const afterUndoSecondNudge = await exportIfcx(dataStore);
+    assert.deepEqual(afterUndoSecondNudge.leftOut, []);
+    assert.deepEqual(
+      [afterUndoSecondNudge.georeferencing?.mapConversion?.eastings, afterUndoSecondNudge.georeferencing?.mapConversion?.orthogonalHeight],
+      [2600001, 0],
+    );
+  });
+
+  it('live room receive preserves peer explicit 0 across local edit and undo, while peer unstated height still refuses', async () => {
+    const dataStore = await open(PROJECTED_UNSTATED_HEIGHT);
+    const slot = roomSlotRef(0);
+    const doc = collab.createCollabDoc();
+    doc.getMap('models').set(slot.slotId, { name: 'A', order: 0, spatialContext: createRoomSpatialContext(dataStore) });
+    const session = await collab.createCollabSession({
+      roomId: 'explicit-zero-room',
+      provider: 'memory',
+      doc,
+      user: { id: 'local', name: 'Local', color: '#123456' },
+    });
+    useViewerStore.setState({
+      collabRoomId: 'explicit-zero-room',
+      collabSession: session,
+      collabRoomModels: new Map([[MODEL_ID, slot]]),
+    });
+    const detach = attachRoomSpatialContextMirror(useViewerStore, session);
+    try {
+      // Peer sends an explicit 0 height (not unstated).
+      const peerSource = await parse(PROJECTED_UNSTATED_HEIGHT);
+      const peerExplicitCtx = createRoomSpatialContext(peerSource, undefined, {
+        mapConversion: { orthogonalHeight: 0 },
+        explicitMapConversion: ['orthogonalHeight'],
+      });
+      doc.getMap('models').set(slot.slotId, { name: 'A', order: 0, spatialContext: peerExplicitCtx });
+      assert.equal((await exportIfcx(dataStore)).georeferencing?.mapConversion?.orthogonalHeight, 0);
+
+      // Local edit to 450, then undo -> restores peer's explicit 0 instead of dropping it as implicit.
+      act(() => { store().setGeorefField(MODEL_ID, 'mapConversion', 'orthogonalHeight', 450, 0); });
+      assert.equal((await exportIfcx(dataStore)).georeferencing?.mapConversion?.orthogonalHeight, 450);
+      act(() => { store().undo(MODEL_ID); });
+      for (const changesOnly of [false, true]) {
+        const restored = await exportIfcx(dataStore, changesOnly);
+        assert.deepEqual(restored.leftOut, []);
+        assert.equal(restored.georeferencing?.mapConversion?.orthogonalHeight, 0);
+      }
+
+      // Contrast: peer sends an Eastings-only edit leaving OrthogonalHeight unstated.
+      const peerUnstatedCtx = createRoomSpatialContext(await parse(PROJECTED_UNSTATED_HEIGHT), undefined, {
+        mapConversion: { eastings: 2600500 },
+        explicitMapConversion: ['eastings'],
+      });
+      assert.ok(extractGeoreferencingOnDemand(peerSource)?.mapConversion?.unstated?.includes('orthogonalHeight'));
+      doc.getMap('models').set(slot.slotId, { name: 'A', order: 0, spatialContext: peerUnstatedCtx });
+      act(() => { store().setGeorefField(MODEL_ID, 'mapConversion', 'orthogonalHeight', 450, 0); });
+      act(() => { store().undo(MODEL_ID); });
+      const refused = await exportIfcx(dataStore, false);
+      assert.equal(refused.georeferencing, undefined);
+      assert.deepEqual(refused.leftOut, [{ reason: 'incomplete', attributes: ['OrthogonalHeight'] }]);
+    } finally {
+      detach();
+      session.dispose();
+      doc.destroy();
+    }
   });
 });

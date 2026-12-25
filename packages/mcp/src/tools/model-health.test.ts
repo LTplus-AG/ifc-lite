@@ -7,8 +7,10 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { GeometryProcessor } from '@ifc-lite/geometry';
 import type { DoorTopologyEvidence } from '@ifc-lite/sdk';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { undoPendingMutations } from './mutation-undo.js';
 import { fullScope } from '../auth/scope.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER, type ToolContext } from '../context.js';
 import { loadIfcModel } from '../loader.js';
@@ -179,4 +181,58 @@ it.skipIf(!existsSync(wasmPath) || !existsSync(topologyFixture))('pages spatial 
     status: 'found', spaces: [34191, 21283], connectors: [19199],
     total_connectors: 2, work_limit_reached: false, next_offset: null,
   });
+});
+
+it.skipIf(!existsSync(wasmPath))('reuses cached door topology across pages/routes and invalidates on mutation and undo', async () => {
+  const model = await loadIfcModel(wallPath);
+  ctx.registry.add(model);
+  const spy = vi.spyOn(GeometryProcessor.prototype, 'doorTopology');
+  try {
+    const p1 = await run('model_door_topology', { offset: 0, limit: 1 });
+    const p2 = await run('model_door_topology', { offset: 1, limit: 1 });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(p1.structuredContent).toMatchObject({ spaces: [1494], total_spaces: 1 });
+    expect(p2.structuredContent).toMatchObject({ spaces: [], total_spaces: 1 });
+
+    await run('model_door_topology', { spatial: true, offset: 0, limit: 1 });
+    await run('model_door_topology', { spatial: true, offset: 1, limit: 1 });
+    expect(spy).toHaveBeenCalledTimes(2);
+
+    await run('model_door_topology', { from_space: 1, to_space: 2, offset: 0, limit: 1 });
+    await run('model_door_topology', { from_space: 1, to_space: 2, offset: 1, limit: 1 });
+    expect(spy).toHaveBeenCalledTimes(3);
+
+    // Mutate the model: cache must invalidate, then reuse at the new revision.
+    model.backend.ensureEditor();
+    const view = model.backend.getMutationView()!;
+    view.setAttribute(1222, 'Name', 'Renamed Wall');
+    await run('model_door_topology', { offset: 0, limit: 1 });
+    await run('model_door_topology', { offset: 1, limit: 1 });
+    expect(spy).toHaveBeenCalledTimes(4);
+
+    // Undo the mutation: cache must invalidate again.
+    undoPendingMutations(view, 1);
+    await run('model_door_topology', { offset: 0, limit: 1 });
+    expect(spy).toHaveBeenCalledTimes(5);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it.skipIf(!existsSync(wasmPath))('reuses cached geometry diagnostics across filtered follow-up calls', async () => {
+  ctx.registry.add(await loadIfcModel(wallPath));
+  const spy = vi.spyOn(GeometryProcessor.prototype, 'diagnoseGeometry');
+  try {
+    const all = await run('model_diagnose_geometry', {});
+    const byType = await run('model_diagnose_geometry', { type: 'IfcWall' });
+    const byId = await run('model_diagnose_geometry', { express_id: 1222 });
+    expect(spy).toHaveBeenCalledTimes(1);
+    const allDiag = (all.structuredContent as { diagnostics: { totalCsgFailures: number } }).diagnostics;
+    const typeDiag = (byType.structuredContent as { diagnostics: { totalCsgFailures: number } }).diagnostics;
+    const idDiag = (byId.structuredContent as { diagnostics: { totalCsgFailures: number } }).diagnostics;
+    expect(typeDiag.totalCsgFailures).toBe(allDiag.totalCsgFailures);
+    expect(idDiag.totalCsgFailures).toBe(allDiag.totalCsgFailures);
+  } finally {
+    spy.mockRestore();
+  }
 });

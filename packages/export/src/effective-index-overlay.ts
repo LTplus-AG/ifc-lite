@@ -17,7 +17,7 @@ import { registerCreatedRows, type CreatedRows } from './effective-index-created
 import type { CompleteEntityIndex, ExportEntityRef } from './entity-iteration.js';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import {
-  authoredEntityRefs,
+  appendAuthoredEntityRefs,
   groupsFromAttributeValues,
   hasQueuedSourceMutation,
   effectiveListRefs,
@@ -121,14 +121,14 @@ export class OverlayIndex implements EffectiveEntityIndex {
     const cached = this.cachedRefs.get(id);
     if (cached) return cached;
     const out: number[] = [];
-    for (const value of entity.attributes) out.push(...authoredEntityRefs(value));
+    for (const value of entity.attributes) appendAuthoredEntityRefs(value, out);
     if (typeof this.view.getPositionalMutationsForEntity === 'function') {
       const positional = this.view.getPositionalMutationsForEntity(id);
-      if (positional) for (const value of positional.values()) out.push(...authoredEntityRefs(value));
+      if (positional) for (const value of positional.values()) appendAuthoredEntityRefs(value, out);
     }
     if (typeof this.view.getAttributeMutationsForEntity === 'function') {
       for (const { value } of this.view.getAttributeMutationsForEntity(id)) {
-        out.push(...authoredEntityRefs(value));
+        appendAuthoredEntityRefs(value, out);
       }
     }
     this.cachedRefs.set(id, out);
@@ -203,18 +203,18 @@ export class OverlayIndex implements EffectiveEntityIndex {
     return hasQueuedSourceMutation(this.view, id);
   }
 
-  effectiveAttributeRef(id: number, attrName: string, sourceRef?: number): number | undefined {
+  effectiveAttributeRef(id: number, attrName: string, sourceRef?: number, matchWriterRetype?: boolean): number | undefined {
     if (this.tombstones.has(id)) return undefined;
     const entity = this.created.get(id);
     const type = this.retypes.get(id)?.newType ?? entity?.type ?? this.base.get(id)?.type;
-    return effectiveSingleRef(this.view, id, type, attrName, sourceRef, entity?.attributes, this.schema, entity?.type);
+    return effectiveSingleRef(this.view, id, type, attrName, sourceRef, entity?.attributes, this.schema, entity?.type, matchWriterRetype);
   }
 
-  effectiveAttributeListRefs(id: number, attrName: string, sourceRefs?: readonly number[]): readonly number[] {
+  effectiveAttributeListRefs(id: number, attrName: string, sourceRefs?: readonly number[], matchWriterRetype?: boolean): readonly number[] {
     if (this.tombstones.has(id)) return [];
     const entity = this.created.get(id);
     const type = this.retypes.get(id)?.newType ?? entity?.type ?? this.base.get(id)?.type;
-    return effectiveListRefs(this.view, id, type, attrName, sourceRefs, entity?.attributes, this.schema, entity?.type);
+    return effectiveListRefs(this.view, id, type, attrName, sourceRefs, entity?.attributes, this.schema, entity?.type, matchWriterRetype);
   }
 
   get byType(): Map<string, number[]> {

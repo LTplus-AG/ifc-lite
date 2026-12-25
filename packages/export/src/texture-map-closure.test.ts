@@ -9,6 +9,7 @@ import { describe, it, expect } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { getEffectiveEntityIndex } from './effective-index.js';
+import { presentationMapTarget } from './presentation-map-closure.js';
 import { collectRefsInByteRange } from './reference-collector.js';
 import { StepExporter } from './step-exporter.js';
 import { collectStyleEntities } from './style-closure.js';
@@ -115,9 +116,12 @@ DATA;
 #15=IFCINDEXEDTRIANGLETEXTUREMAP((#13),#12,#14,((1,2,3)));
 #16=IFCCOLOURRGBLIST(((1.,0.,0.)));
 #17=IFCINDEXEDCOLOURMAP(#12,$,#16,(1));
+#18=IFCIMAGETEXTURE(.T.,.T.,'DIFFUSE',$,$,'fresh.png');
+#19=IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(0.,1.)));
 #20=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#11));
 #21=IFCPRODUCTDEFINITIONSHAPE($,$,(#20));
 #22=IFCBUILDINGELEMENTPROXY('0000000000000000000022',$,'Visible',$,$,$,#21,$,$);
+#23=IFCCOLOURRGBLIST(((0.,1.,0.)));
 #30=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#12));
 #31=IFCPRODUCTDEFINITIONSHAPE($,$,(#30));
 #32=IFCBUILDINGELEMENTPROXY('0000000000000000000032',$,'Hidden',$,$,$,#31,$,$);
@@ -204,18 +208,19 @@ END-ISO-10303-21;`;
     const editor = new StoreEditor(store, view);
 
     // Retype #17 (colour map on hidden #12) -> texture map on visible #11.
-    // Neither #13 nor #14 is referenced by #22; only #17's post-edit attributes reference them.
+    // Fresh #18 and #19 are unreferenced in the source file; a stale raw-byte walk misses them.
     editor.setEntityType(17, 'IfcIndexedTriangleTextureMap');
-    editor.setPositionalAttribute(17, 0, ['#13']);
+    editor.setPositionalAttribute(17, 0, ['#18']);
     editor.setPositionalAttribute(17, 1, '#11');
-    editor.setPositionalAttribute(17, 2, '#14');
+    editor.setPositionalAttribute(17, 2, '#19');
     editor.setPositionalAttribute(17, 3, [[1, 2, 3]]);
 
     // Retype #15 (texture map on hidden #12) -> colour map on visible #11.
+    // Fresh #23 is unreferenced in the source file; old #13/#14/#16 must stay out.
     editor.setEntityType(15, 'IfcIndexedColourMap');
     editor.setPositionalAttribute(15, 0, '#11');
     editor.setPositionalAttribute(15, 1, null);
-    editor.setPositionalAttribute(15, 2, '#16');
+    editor.setPositionalAttribute(15, 2, '#23');
     editor.setPositionalAttribute(15, 3, [1]);
 
     const result = new StepExporter(store, view).export({
@@ -228,10 +233,63 @@ END-ISO-10303-21;`;
 
     expect(danglingRefs(back)).toEqual([]);
     expect(back.entityIndex.byId.get(17)?.type.toUpperCase()).toBe('IFCINDEXEDTRIANGLETEXTUREMAP');
-    expect(back.entityIndex.byId.has(13) && back.entityIndex.byId.has(14)).toBe(true);
+    expect(back.entityIndex.byId.has(18) && back.entityIndex.byId.has(19)).toBe(true);
     expect(back.entityIndex.byId.get(15)?.type.toUpperCase()).toBe('IFCINDEXEDCOLOURMAP');
-    expect(back.entityIndex.byId.has(16)).toBe(true);
+    expect(back.entityIndex.byId.has(23)).toBe(true);
+    expect(back.entityIndex.byId.has(13) || back.entityIndex.byId.has(14) || back.entityIndex.byId.has(16)).toBe(false);
     expect(back.entityIndex.byId.has(12)).toBe(false);
     expect(back.entityIndex.byId.has(32)).toBe(false);
+  });
+
+  it('drops unmapped attributes across known retypes including zero-attribute classes like IfcVertex (#15017)', async () => {
+    const store = await parseStep(retypeSource);
+    const view = new MutablePropertyView(null, 'model');
+    const editor = new StoreEditor(store, view);
+
+    // Created IfcStyledItem(Item=#11) retyped to IfcIndexedColourMap without MappedTo writes $.
+    const styled = editor.addEntity('IfcStyledItem', ['#11', ['#16'], null]).expressId;
+    editor.setEntityType(styled, 'IfcIndexedColourMap');
+
+    // Known zero-attribute class (IfcVertex) drops all attributes on retype for both created and source records.
+    const createdVertex = editor.addEntity('IfcIndexedColourMap', ['#11', null, '#16', [1]]).expressId;
+    editor.setEntityType(createdVertex, 'IfcVertex');
+    editor.setEntityType(17, 'IfcVertex');
+
+    const index = getEffectiveEntityIndex(store, view, true);
+    expect(presentationMapTarget(store.source, index, styled)).toBeUndefined();
+    const closure = new Set([10, 11]);
+    collectStyleEntities(closure, store.source, { byId: index, byType: index.byType });
+    expect(closure.has(styled)).toBe(false);
+    expect(index.refGroupsOf?.(createdVertex)).toEqual([]);
+    expect(index.refGroupsOf?.(17, [12, undefined, 16, undefined])).toEqual([]);
+  });
+
+  it('handles a 200,000-item IfcPresentationLayerAssignment without RangeError (#15017)', async () => {
+    const count = 200_000;
+    const refsList = new Array<string>(count).fill('#11').join(',');
+    const bigLayerSource = retypeSource.replace(
+      'ENDSEC;\nEND-ISO-10303-21;',
+      `#60=IFCPRESENTATIONLAYERASSIGNMENT('BigLayer',$,(${refsList}),$);\nENDSEC;\nEND-ISO-10303-21;`,
+    );
+    const store = await parseStep(bigLayerSource);
+    const view = new MutablePropertyView(null, 'model');
+    const editor = new StoreEditor(store, view);
+
+    // Renamed source layer with 200,000 AssignedItems exercises style-closure's mutated-source path.
+    editor.setAttribute(60, 'Name', 'BigLayerRenamed');
+    // Overlay-created layer with 200,000 AssignedItems exercises both style-closure and OverlayIndex.refsOf.
+    const createdLayer = editor.addEntity('IfcPresentationLayerAssignment', [
+      'CreatedBigLayer',
+      null,
+      new Array<string>(count).fill('#11'),
+      null,
+    ]).expressId;
+
+    const index = getEffectiveEntityIndex(store, view, true);
+    const closure = new Set([10, 11]);
+    collectStyleEntities(closure, store.source, { byId: index, byType: index.byType });
+    expect(closure.has(60)).toBe(true);
+    expect(closure.has(createdLayer)).toBe(true);
+    expect(index.refsOf(createdLayer)?.length).toBe(count);
   });
 });

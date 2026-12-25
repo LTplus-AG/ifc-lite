@@ -14,6 +14,8 @@ import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { RelationshipType } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { serializeEntitySubgraph, remeshContextRoots } from './entity-subgraph.js';
+import { getEffectiveEntityIndex } from './effective-index.js';
+import { presentationMapTarget } from './presentation-map-closure.js';
 import { collectRefsInByteRange } from './reference-collector.js';
 
 const WALL = 100;
@@ -430,8 +432,24 @@ describe('colours per triangle and textures', () => {
     // Clearing Maps on #817 must not shift MappedTo (#811) out of slot 1.
     editor.setPositionalAttribute(817, 0, null);
 
+    const index = getEffectiveEntityIndex(store, view, true);
+    expect(presentationMapTarget(store.source, index, 806)).toBeUndefined();
+    expect(presentationMapTarget(store.source, index, 817)).toBe(811);
     expect(serializeEntitySubgraph(store, view, { targets: new Set([804]) }).ids.has(806)).toBe(false);
     expect(serializeEntitySubgraph(store, view, { targets: new Set([814]) }).ids.has(817)).toBe(true);
+  });
+
+  it('do not rescue an overlay-created non-map retyped to a colour map without MappedTo (#15017)', async () => {
+    const store = await parse(model(0, [PRESENTATION]));
+    const { view, editor } = withEditor(store);
+    // IfcStyledItem.Item is at slot 0, where IfcIndexedColourMap puts MappedTo.
+    // Retyping without setting MappedTo writes $, so the map must not target #801.
+    const styled = editor.addEntity('IfcStyledItem', ['#801', ['#141'], null]).expressId;
+    editor.setEntityType(styled, 'IfcIndexedColourMap');
+
+    const index = getEffectiveEntityIndex(store, view, true);
+    expect(presentationMapTarget(store.source, index, styled)).toBeUndefined();
+    expect(serializeEntitySubgraph(store, view, { targets: new Set([804]) }).ids.has(styled)).toBe(false);
   });
 
   it('keep the order of the file, then of the session: the first map of a shape counts', async () => {

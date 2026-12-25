@@ -138,18 +138,17 @@ export function collectStyleEntities(
     const out: number[] = [];
     for (const group of groups) {
       if (typeof group === 'number') out.push(group);
-      else out.push(...group);
+      else for (let i = 0; i < group.length; i++) out.push(group[i]);
     }
     return out;
   };
   const refsOf = (expressId: number, ref: { type: string; byteOffset: number; byteLength: number }): number[] => {
-    // @raw-entity-enumeration-ok point read from the caller-supplied index; Step passes its effective index, merged export uses an overlay-free model
+    // @raw-entity-enumeration-ok effective groups for an overlay-created record on the caller-supplied index (returns undefined for source-backed records when sourceGroups is omitted)
+    const createdGroups = entityIndex.byId.refGroupsOf?.(expressId);
+    if (createdGroups) return flattenGroups(createdGroups);
+    // @raw-entity-enumeration-ok fallback for test doubles implementing refsOf without refGroupsOf on the same caller-supplied index
     const authored = entityIndex.byId.refsOf?.(expressId);
-    if (authored) {
-      // @raw-entity-enumeration-ok effective groups for an overlay-created record on the same caller-supplied index
-      const effective = entityIndex.byId.refGroupsOf?.(expressId);
-      return effective ? flattenGroups(effective) : authored.slice();
-    }
+    if (authored) return authored.slice();
     // @raw-entity-enumeration-ok effective type for a source-backed record on the same caller-supplied index
     const effectiveType = entityIndex.byId.typeOf?.(expressId);
     const retyped = effectiveType !== undefined && effectiveType !== ref.type.toUpperCase();

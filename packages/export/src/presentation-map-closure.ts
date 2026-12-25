@@ -7,7 +7,8 @@ import { refGroupFromArg } from './reference-collector.js';
 import { readEntityArgs, type EntityByteRangeIndex } from './subset-entity-reader.js';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { getCompleteEntityIndex } from './entity-iteration.js';
-import { schemaAttributeNames } from './schema-attribute-names.js';
+import { writerRetypeSchema } from './effective-index-refs.js';
+import { lookupEntityInfo } from './retype.js';
 
 export const PRESENTATION_MAP_TYPES = ['IFCINDEXEDTRIANGLETEXTUREMAP', 'IFCINDEXEDPOLYGONALTEXTUREMAP', 'IFCTEXTUREMAP', 'IFCINDEXEDCOLOURMAP'] as const;
 
@@ -36,12 +37,14 @@ export function presentationMapTarget(
   if (record) {
     let slot: number;
     if (sourceType && effectiveType && sourceType !== effectiveType) {
-      const sourceNames = schemaAttributeNames(sourceType, schema);
-      const targetNames = schemaAttributeNames(effectiveType, schema);
-      // Match retypeArgTokens: known classes carry MappedTo over by name;
-      // unknown classes fall back to keyword-only swap preserving slot order.
-      slot = sourceNames.length > 0 && targetNames.length > 0
-        ? sourceNames.indexOf('MappedTo')
+      const s = writerRetypeSchema(schema);
+      const sourceInfo = lookupEntityInfo(s, sourceType);
+      const targetInfo = lookupEntityInfo(s, effectiveType);
+      // Match retypeArgTokens: known classes (including zero-attribute classes
+      // like IfcVertex) carry MappedTo over by name; unknown classes fall back
+      // to keyword-only swap preserving slot order.
+      slot = sourceInfo && targetInfo
+        ? sourceInfo.attributes.indexOf('MappedTo')
         : mappedToSlot(effectiveType);
     } else {
       slot = mappedToSlot(effectiveType);
@@ -53,7 +56,7 @@ export function presentationMapTarget(
   // Do not narrow IfcTextureMap's IfcFace target by concrete type:
   // IfcFaceSurface and IfcAdvancedFace are valid targets too.
   if (typeof index.effectiveAttributeRef === 'function') {
-    return index.effectiveAttributeRef(expressId, 'MappedTo', sourceTarget);
+    return index.effectiveAttributeRef(expressId, 'MappedTo', sourceTarget, true);
   }
 
   if (typeof index.refGroupsOf === 'function') {

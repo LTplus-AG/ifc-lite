@@ -344,6 +344,19 @@ describe.each([['metres', 1], ['millimetres', 1000]] as const)('#14972 surfaces 
     expect(after.get(ids.faces)!.args.slice(4, 7)).toEqual([`#${m.large}`, `#${m.walls.stub}`, '$']);
   });
 
+  it('tell it by the segments of a curve, not by the other points in its list', async () => {
+    let id = 0;
+    const m = await start('file', model => {
+      const { s, add, boundary, small, walls } = model, own = surface(model, 'extrusion', [23.9, 20.1], [23.9, 22.9], [20, 20]);
+      const profile = s.view.getNewEntities().find(({ expressId }) => expressId === ref(own))!.attributes[0];
+      const points = add('IfcCartesianPointList2D', [[[0, 0], [unit, unit], [2.8 * unit, 0]]]);
+      s.editor.setPositionalAttribute(ref(String(profile)), 2, `#${add('IfcIndexedPolyCurve', [`#${points}`, [{ typed: { type: 'IfcLineIndex', value: [1, 3] } }], null])}`);
+      id = boundary(small, walls.partition, 'INTERNAL', own);
+    }, unit);
+    expect(read(m.s.save()).has(id)).toBe(true);
+    expect(mergedFile(m).has(id)).toBe(false);
+  });
+
   it('tell it for an element that only the merged room names, if that divides rooms', async () => {
     const ids: Record<string, number> = {};
     const m = await start('file', model => {

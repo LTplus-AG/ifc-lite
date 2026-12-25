@@ -7,6 +7,7 @@
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { refToken } from '../copy-frame.js';
 import { applyFrame, axis3d, composeFrame, num, pointOf, refId, type Frame3, type GeometryEntityReader, type Vec3 } from '../host-geometry-frame.js';
+import { segmentOrder } from '../structural-derive-shape.js';
 
 const refs = (value: unknown): number[] => (Array.isArray(value) ? value : []).map(refId).filter((id): id is number => id !== null);
 const typed = (reader: GeometryEntityReader, ref: unknown) => {
@@ -52,7 +53,11 @@ function corners(reader: GeometryEntityReader, ref: unknown, left = { parts: MAX
     if (x === null || y === null) return null;
     points.push([x, y, 0]);
   }
-  return points.length > 1 ? points : null;
+  // Segments name the points of the curve. The list can hold more: other curves can use it too.
+  const order = segmentOrder(curve.attributes[1], points.length);
+  if (typeof order === 'string' || (order && (left.parts -= order.length) < 0)) return null;
+  const named = order ? order.map(i => points[i]) : points;
+  return named.length > 1 ? named : null;
 }
 
 /** The corners of the surface in the frame of its space, in the unit of the file; null when it has none or they cannot be read. */

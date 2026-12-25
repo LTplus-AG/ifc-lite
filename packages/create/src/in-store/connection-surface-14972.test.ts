@@ -35,5 +35,34 @@ describe('#14972 the outline of a boundary', () => {
     expect(read(2)).toEqual(Array.from({ length: 4 }, () => [[1, 0, 0], [3, 0, 0]]).flat());
   });
 
+  describe('from a list of points', () => {
+    const LIST = [[0, 0], [1, 5], [2, 0]];
+    const indexed = (segments: unknown) => {
+      const records = new Map<number, { type: string; attributes: unknown[] }>([
+        [1, { type: 'IfcConnectionSurfaceGeometry', attributes: ['#2', null] }],
+        [2, { type: 'IfcCurveBoundedPlane', attributes: ['#3', '#6', []] }],
+        [3, { type: 'IfcPlane', attributes: ['#4'] }],
+        [4, { type: 'IfcAxis2Placement3D', attributes: ['#5', null, null] }],
+        [5, { type: 'IfcCartesianPoint', attributes: [[1, 0, 0]] }],
+        [6, { type: 'IfcIndexedPolyCurve', attributes: ['#7', segments, null] }],
+        [7, { type: 'IfcCartesianPointList2D', attributes: [LIST] }],
+      ]);
+      return connectionCorners({ entity: id => records.get(id) ?? null }, 1);
+    };
+
+    it.each([
+      ['read from the file', [['IFCLINEINDEX', [1, 3]]]],
+      ['made in the session', [{ typed: { type: 'IfcLineIndex', value: [1, 3] } }]],
+    ])('has only the points that its segments name, %s', (_, segments) => expect(indexed(segments)).toEqual([[1, 0, 0], [3, 0, 0]]));
+
+    it('has all points without segments', () => expect(indexed(null)).toEqual([[1, 0, 0], [2, 5, 0], [3, 0, 0]]));
+
+    it.each([
+      ['an arc', [['IFCARCINDEX', [1, 2, 3]]]],
+      ['a point that is not in the list', [['IFCLINEINDEX', [1, 4]]]],
+      ['more points than are read', [['IFCLINEINDEX', Array.from({ length: 1_001 }, (_, i) => 1 + i % 3)]]],
+    ])('is left unread with %s', (_, segments) => expect(indexed(segments)).toBeNull());
+  });
+
   it('is left unread when shared segments multiply it', () => expect(read(40)).toBeNull());
 });

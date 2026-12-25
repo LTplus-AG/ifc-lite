@@ -16,6 +16,7 @@
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { copyMeshShell } from '@ifc-lite/geometry/compact';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { resolve as t } from '@/i18n/registry';
 import { isSeededSnapshot, sharedMeshedIds } from '@/lib/object-count';
 import { modelIndices } from '@/lib/model-placement/model-indices';
@@ -92,15 +93,100 @@ export async function readStoredFlatMeshes(model: Model): Promise<MeshData[] | n
   return meshes;
 }
 
+/** Map stored local per-vertex `entityIds` to federated global ids, returning the original array when unchanged. */
+export function remapStoredEntityIds(
+  state: Pick<ViewerState, 'toGlobalId'>,
+  modelId: string,
+  entityIds: Uint32Array | undefined,
+): Uint32Array | undefined {
+  if (!entityIds || entityIds.length === 0) return entityIds;
+  let changed = false;
+  for (let i = 0; i < entityIds.length; i++) {
+    if (state.toGlobalId(modelId, entityIds[i]) !== entityIds[i]) { changed = true; break; }
+  }
+  if (!changed) return entityIds;
+  const mapped = new Uint32Array(entityIds.length);
+  for (let i = 0; i < entityIds.length; i++) mapped[i] = state.toGlobalId(modelId, entityIds[i]);
+  return mapped;
+}
+
+/** Partition a colour-merged stored mesh by live vertex owner for CPU consumers, dropping deleted/replaced owners. */
+function splitLiveSharedMesh(
+  state: Pick<ViewerState, 'toGlobalId' | 'getMutationView' | 'models'>,
+  modelId: string,
+  mesh: MeshData,
+  edited: ReadonlySet<number>,
+  modelIndex: number | undefined,
+): MeshData[] {
+  const entityIds = mesh.entityIds;
+  if (!entityIds || entityIds.length === 0) return [];
+  const edits = state.getMutationView(modelId);
+  const store = state.models.get(modelId)?.ifcDataStore;
+  const byOwner = new Map<number, number[]>();
+  const { indices, positions, normals } = mesh;
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i], b = indices[i + 1], c = indices[i + 2];
+    const localOwner = entityIds[a] ?? mesh.expressId;
+    if (edits?.isDeleted(localOwner) || edited.has(state.toGlobalId(modelId, localOwner))) continue;
+    const tris = byOwner.get(localOwner);
+    if (tris) tris.push(a, b, c);
+    else byOwner.set(localOwner, [a, b, c]);
+  }
+  if (byOwner.size === 0) return [];
+  const parts: MeshData[] = [];
+  for (const [localOwner, tris] of byOwner) {
+    const remap = new Map<number, number>();
+    const outPositions: number[] = [];
+    const outNormals: number[] = [];
+    const outIndices = new Uint32Array(tris.length);
+    for (let i = 0; i < tris.length; i++) {
+      const src = tris[i];
+      let dst = remap.get(src);
+      if (dst === undefined) {
+        dst = remap.size;
+        remap.set(src, dst);
+        const s = src * 3;
+        outPositions.push(positions[s], positions[s + 1], positions[s + 2]);
+        outNormals.push(normals[s], normals[s + 1], normals[s + 2]);
+      }
+      outIndices[i] = dst;
+    }
+    const ownerType = store?.entities.getTypeName(localOwner);
+    const part: MeshData = {
+      ...mesh,
+      expressId: state.toGlobalId(modelId, localOwner),
+      positions: new Float32Array(outPositions),
+      normals: new Float32Array(outNormals),
+      indices: outIndices,
+      ...(ownerType ? { ifcType: ownerType } : {}),
+      ...(modelIndex !== undefined ? { modelIndex } : {}),
+    };
+    delete part.entityIds;
+    delete part.compact;
+    delete part.localBounds;
+    delete part.localToWorld;
+    delete part.uvs;
+    delete part.appearanceProvenance;
+    parts.push(part);
+  }
+  return parts;
+}
+
 /**
  * `stored` and the meshes in memory as one list in global ids, with the model's index of now: a stored one has the
  * index the model had when it was saved, which may be another model's by now (#14811). A re-mesh publishes all pieces
  * of an entity at once, so resident meshes replace that entity's stored ones as a group.
  * Every reader comes through here, so here a model whose stored meshes are out of place is refused.
+ *
+ * When `preserveSharedForRenderer` is `true` (hydration into live store geometry), colour-merged meshes remain intact
+ * so the renderer hides deleted owners via `hiddenEntities` and can restore them on undo. Otherwise (CPU analysis
+ * consumers), colour-merged meshes are partitioned by live vertex ownership so deleted triangles cannot leak into
+ * footprints/bounds and surviving siblings keep their own entity id when the primary host is deleted.
  */
 export function mergeStoredFlatMeshes(
   state: Pick<ViewerState, 'toGlobalId' | 'getMutationView' | 'models' | 'modelPlacement'>, modelId: string,
   stored: readonly MeshData[], resident: readonly MeshData[],
+  preserveSharedForRenderer = false,
 ): MeshData[] {
   const model = state.models.get(modelId);
   if (model && storedShapesDisplaced(state, model)) throw new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced');
@@ -108,11 +194,22 @@ export function mergeStoredFlatMeshes(
   const edits = state.getMutationView(modelId), modelIndex = modelIndices(state.models).get(modelId);
   const merged: MeshData[] = [];
   for (const mesh of stored) {
+    const shared = hostsOtherEntities(mesh);
+    if (shared && !preserveSharedForRenderer) {
+      for (const part of splitLiveSharedMesh(state, modelId, mesh, edited, modelIndex)) merged.push(part);
+      continue;
+    }
     const globalId = state.toGlobalId(modelId, mesh.expressId);
-    if (edited.has(globalId) || edits?.isDeleted(mesh.expressId)) continue;
-    if (mesh.expressId === globalId && (modelIndex === undefined || mesh.modelIndex === modelIndex)) { merged.push(mesh); continue; }
+    if (edited.has(globalId) || (edits?.isDeleted(mesh.expressId) && !shared)) continue;
+    const mappedEntityIds = remapStoredEntityIds(state, modelId, mesh.entityIds);
+    const idsChanged = mappedEntityIds !== mesh.entityIds;
+    if (mesh.expressId === globalId && !idsChanged && (modelIndex === undefined || mesh.modelIndex === modelIndex)) {
+      merged.push(mesh);
+      continue;
+    }
     const shell = copyMeshShell(mesh); // compact meshes decode on access: a spread would decode them all
     shell.expressId = globalId;
+    if (idsChanged) shell.entityIds = mappedEntityIds;
     if (modelIndex !== undefined) shell.modelIndex = modelIndex;
     merged.push(shell);
   }

@@ -116,7 +116,9 @@ fn emit_extrusion(
         if (within_bound || exact_rect())
             && is_placed_parametric_non_degenerate_in_f32(&aff, spec.hx, spec.hy, depth, spec.kind, &spec.params)
             // Last, as it may mesh the extrusion on the CPU.
-            && (!cpu_may_drop_faces(widths.x.min(widths.y), depth, local[(2, 2)], router.unit_scale())
+            && (!cpu_may_drop_faces(
+                widths.x.min(widths.y), [spec.hx, spec.hy], depth, local[(2, 2)], router.unit_scale(),
+            )
                 || ExtrudedAreaSolidProcessor::new(router.schema().clone())
                     .lower(item, decoder, quality)
                     .is_ok_and(|plan| cpu_extrusion_closes(&plan, router)))
@@ -193,9 +195,10 @@ fn emit_extrusion(
         }
         let smooth_radial = is_smooth_radial(&region.outer);
         let thinnest = clearance.min(width).min(height);
+        let extents = [ob[2] - ob[0], ob[3] - ob[1]];
         // Last, as it meshes the extrusion on the CPU.
         if (!same_sampled_contours(region, &sanitized)
-            || cpu_may_drop_faces(thinnest, depth, local[(2, 2)], router.unit_scale()))
+            || cpu_may_drop_faces(thinnest, extents, depth, local[(2, 2)], router.unit_scale()))
             && !cpu_extrusion_closes(&plan, router)
         {
             return false;

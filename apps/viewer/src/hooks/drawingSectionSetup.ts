@@ -243,6 +243,7 @@ export async function executeDrawingCutAndOverlays(params: {
   combinedHiddenIds: Set<number>;
   symbolicStore: { source: IfcSourceBytes } | null;
   ifcDataStore: { source: IfcSourceBytes; spatialHierarchy?: SpatialHierarchy } | null;
+  modelPlacement?: ReturnType<typeof useViewerStore.getState>['modelPlacement'];
   instancedAtStart: number;
   signal: AbortSignal;
   isCurrent: () => boolean;
@@ -252,7 +253,7 @@ export async function executeDrawingCutAndOverlays(params: {
   const {
     generator, geometry, geometryResult, config, axis, position, sectionPlane, keep,
     projectionOn, projectionProfiles, symbolicLines, gridSymbolicLines, entitiesWithSymbols, inAnnotationSlab,
-    annotationInPlan, toGlobal, combinedHiddenIds, symbolicStore, ifcDataStore,
+    annotationInPlan, toGlobal, combinedHiddenIds, symbolicStore, ifcDataStore, modelPlacement,
     instancedAtStart, signal, isCurrent, onProgress, drawingWithGrid,
   } = params;
 
@@ -299,6 +300,7 @@ export async function executeDrawingCutAndOverlays(params: {
   completedDrawing = drawingWithGrid(completedDrawing, gridSymbolicLines ?? symbolicLines, {
     axis, position, flipped: sectionPlane.flipped, custom: !!sectionPlane.custom,
     elevation: { min: min.y, max: max.y }, hiddenIds: combinedHiddenIds, store: symbolicStore as IfcDataStore | null,
+    modelPlacement,
   });
   if (ifcDataStore && completedDrawing.config.plane.axis !== 'y') {
     const { drawingWithLevelMarkers } = await import('./drawingLevelMarkers.js');

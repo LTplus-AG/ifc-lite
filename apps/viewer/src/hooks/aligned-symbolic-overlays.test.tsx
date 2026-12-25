@@ -599,6 +599,8 @@ describe('aligned, turned and moved symbolic overlays and alignment lines (#1509
     assert.equal(texts.length, 1);
     assertPointClose(texts[0].origin, expectedEnd, 'turned-only bubble origin');
     assertPoint2DClose([texts[0].dirX, texts[0].dirZ], [0, -1], 'turned-only bubble direction');
+    assert.equal(texts[0].height, 0.5, 'pure rotation without scaling preserves text height');
+    assert.equal(texts[0].targetPx, 14, 'pure rotation preserves screen-space targetPx');
 
     const symbolicLines: SymbolicDrawingLine[] = [{
       line: { start: { x: 0, y: -4 }, end: { x: 10, y: -4 } },
@@ -806,6 +808,33 @@ describe('aligned, turned and moved symbolic overlays and alignment lines (#1509
     // Hatched fill spacing scales with the 1.5x map scale factor.
     const hatched = richOut!.fills.find((entry) => entry.definesExtent)!;
     assert.ok(Math.abs(hatched.hatching!.spacing - 0.375) < 1e-3, `scaled hatch spacing got ${hatched.hatching!.spacing}`);
+    // World-sized text height scales by 1.5x (0.5 -> 0.75) in both 3D and 2D drawing collector,
+    // while screen-sized targetPx (14) and normalized direction are preserved.
+    const note3D = richOut!.texts.find((entry) => entry.content === 'NOTE')!;
+    const grid3D = richOut!.texts.find((entry) => entry.content === 'A')!;
+    assert.ok(Math.abs(note3D.height - 0.75) < 1e-4, `3D scaled world text height got ${note3D.height}`);
+    assert.equal(note3D.targetPx, undefined, 'world-sized text stays world-sized');
+    assertPoint2DClose([note3D.dirX, note3D.dirZ], [1, 0], '3D scaled text baseline direction');
+    assert.equal(grid3D.targetPx, 14, '3D screen-sized text preserves targetPx');
+    const note2D = drawingOut!.texts.find((entry) => entry.content === 'NOTE')!;
+    const grid2D = drawingOut!.texts.find((entry) => entry.content === 'A')!;
+    assert.ok(Math.abs(note2D.height - 0.75) < 1e-4, `2D drawing scaled world text height got ${note2D.height}`);
+    assert.equal(note2D.targetPx, undefined);
+    assertPoint2DClose([note2D.dirX, note2D.dirY], [1, 0], '2D drawing scaled text direction');
+    assert.equal(grid2D.targetPx, 14, '2D drawing screen-sized text preserves targetPx');
+
+    // Manual 90 deg turn on top of 1.5x alignment keeps the 1.5x world height and rotates baseline direction cleanly.
+    await act(async () => {
+      useViewerStore.getState().setModelRotation(['loose-aligned'], { angle: Math.PI / 2, pivot: [70, 20, 12] });
+    });
+    const turnedNote3D = richOut!.texts.find((entry) => entry.content === 'NOTE')!;
+    const turnedNote2D = drawingOut!.texts.find((entry) => entry.content === 'NOTE')!;
+    const turnedGrid2D = drawingOut!.texts.find((entry) => entry.content === 'A')!;
+    assert.ok(Math.abs(turnedNote3D.height - 0.75) < 1e-4, `turned 3D scaled height got ${turnedNote3D.height}`);
+    assert.ok(Math.abs(turnedNote2D.height - 0.75) < 1e-4, `turned 2D scaled height got ${turnedNote2D.height}`);
+    assertPoint2DClose([turnedNote3D.dirX, turnedNote3D.dirZ], [0, -1], 'turned 3D scaled text direction');
+    assertPoint2DClose([turnedNote2D.dirX, turnedNote2D.dirY], [0, -1], 'turned 2D scaled text direction');
+    assert.equal(turnedGrid2D.targetPx, 14, 'turned 2D screen-sized text preserves targetPx');
   });
 
   it('keeps aligned overlay RTC/elevation frames in the model native frame across distant RTC rebase', () => {

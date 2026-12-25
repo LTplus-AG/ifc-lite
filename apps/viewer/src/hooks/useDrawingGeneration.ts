@@ -86,6 +86,7 @@ export function useDrawingGeneration({
   setDrawingError,
 }: UseDrawingGenerationParams): UseDrawingGenerationResult {
   const structuralViewMode = useViewerStore((s) => s.structuralViewMode);
+  const modelPlacement = useViewerStore((s) => s.modelPlacement);
   const retypedClasses = useRetypedClasses();
   const materialMutationKey = useMaterialJoinMutationKey((ifcDataStore as IfcDataStore | null) ?? null);
   const publishDrawingWithPlanSymbols = usePlanOpeningMetadataSync(drawing, setDrawing);
@@ -222,10 +223,15 @@ export function useDrawingGeneration({
       const instancedAtStart = instancedEpoch(), drawingSource = await import('@/lib/drawing/drawing-geometry-context');
       if (!isCurrent()) return;
       assertInstancedReady(useViewerStore.getState(), getGlobalRenderer()); // every instanced occurrence is visible to it
+      // Keep cut geometry, annotations, and grid on this render's modelPlacement snapshot; abandon if placement moved mid-cut.
+      const placementAtStart = modelPlacement;
+      const placementStale = () => useViewerStore.getState().modelPlacement !== placementAtStart;
+      if (placementStale()) { setDrawingStatus(useViewerStore.getState().drawing2D ? 'ready' : 'idle'); return; }
       const geometry = await drawingSource.liveDrawingGeometry(geometryResult.meshes, isCurrent);
       if (!isCurrent()) return;
+      if (placementStale()) { setDrawingStatus(useViewerStore.getState().drawing2D ? 'ready' : 'idle'); return; }
 
-      const placedSymbolicLines = placeDrawingSymbolicLines(symbolicLines, symbolicStore);
+      const placedSymbolicLines = placeDrawingSymbolicLines(symbolicLines, symbolicStore, placementAtStart);
 
       const { axis, position, config } = await resolveDrawingSectionConfig({
         sectionPlane, displayOptions, geometryResult, geometry, modelMesh, meshless,
@@ -252,6 +258,10 @@ export function useDrawingGeneration({
 
       // If visibility filtered every mesh out, clear the drawing, unless a visible in-slab plan
       // annotation remains to be drawn (it has no mesh to cut).
+      if (placementStale()) {
+        if (isCurrent()) setDrawingStatus(useViewerStore.getState().drawing2D ? 'ready' : 'idle');
+        return;
+      }
       if (geometry.isEmpty(keep, { instanced: true }) && !placedSymbolicLines.some((line) => annotationInPlan(line) && inAnnotationSlab(line))) {
         setDrawing(null);
         setDrawingStatus('idle');
@@ -267,10 +277,14 @@ export function useDrawingGeneration({
         projectionOn, projectionProfiles, symbolicLines: placedSymbolicLines,
         gridSymbolicLines: symbolicLines, entitiesWithSymbols, inAnnotationSlab,
         annotationInPlan, toGlobal, combinedHiddenIds, symbolicStore, ifcDataStore,
-        instancedAtStart, signal, isCurrent, onProgress: progressCallback, drawingWithGrid,
+        modelPlacement: placementAtStart, instancedAtStart, signal, isCurrent, onProgress: progressCallback, drawingWithGrid,
       });
       if (!generated || !isCurrent()) return;
       assertInstancedReady(useViewerStore.getState(), getGlobalRenderer(), instancedAtStart);
+      if (placementStale()) {
+        if (isCurrent()) setDrawingStatus(useViewerStore.getState().drawing2D ? 'ready' : 'idle');
+        return;
+      }
       publishDrawingWithPlanSymbols(
         generated.drawing, generated.planSymbols,
         { store: symbolicStore, entities: generated.authoredSymbols }, sectionPlane, recordTrueNorth,
@@ -307,6 +321,7 @@ export function useDrawingGeneration({
     combinedIsolatedIds,
     computedIsolatedIds,
     models,
+    modelPlacement,
     symbolicPlanPossible,
     drawingRtcContext,
     drawingRtcContextKey,
@@ -341,7 +356,7 @@ export function useDrawingGeneration({
       sectionPlane.custom]);
     const inputs = [geometryResult, geometryResult?.meshes.length, ifcDataStore,
       displayOptions, typeVisibility, structuralViewMode, retypedClasses, materialMutationKey, combinedHiddenIds, combinedIsolatedIds,
-      computedIsolatedIds, models, drawingRtcContextKey, isGeometryHeld(useViewerStore.getState()), instancedRevision];
+      computedIsolatedIds, models, modelPlacement, drawingRtcContextKey, isGeometryHeld(useViewerStore.getState()), instancedRevision];
     const changed = inputs.some((value, index) => value !== previousInputs.current[index]);
     const planeChanged = plane !== previousPlane.current;
     const activated = drawingActive && !wasActive.current;

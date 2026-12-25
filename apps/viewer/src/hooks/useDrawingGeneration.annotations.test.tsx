@@ -15,7 +15,7 @@
 import '@/test/setup-dom.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { act } from 'react';
+import { act, useMemo } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { contiguousSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 import type { Drawing2D } from '@ifc-lite/drawing-2d';
@@ -26,6 +26,7 @@ import { createEmptyFlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
 import { convergeFederationRtcFrame } from './ingest/federationRtcRebase.js';
 import { capturePreAlignment, realignFederationModels } from './ingest/federationRealign.js';
 import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
+import { placedViewGeometry } from '@/lib/model-placement/view-geometry';
 import { useDrawingGeneration } from './useDrawingGeneration.js';
 import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 
@@ -454,5 +455,209 @@ describe('IfcAnnotation linework in the plan (#12725)', () => {
     const vertGrid = vert.drawing.gridSymbols?.find((g) => g.entityId === GRID_AXIS);
     assert.ok(vertGrid, 'grid axis present after vertical shift');
     assert.equal(vertGrid.line.start.x, 110);
+  });
+
+  it('keeps geometry, non-grid annotations, and grid axes on one placement when a live move happens mid-cut (#15099)', async () => {
+    const GRID_AXIS = 14;
+    const flatData = createEmptyFlatSymbolic();
+    flatData.typeNames = ['IfcWall', 'IfcAnnotation', 'IfcGridAxis'];
+    const ti = (t: string) => flatData.typeNames.indexOf(t);
+    const rows = [
+      { id: IN_SLAB, type: 'IfcAnnotation', worldY: 0, pts: [10, -2, 11, -2] },
+      { id: GRID_AXIS, type: 'IfcGridAxis', worldY: 0, pts: [10, -4, 10, 4] },
+    ];
+    flatData.polyPoints = Float32Array.from(rows.flatMap((r) => r.pts));
+    flatData.polyStart = Uint32Array.from([0, 2, 4]);
+    flatData.polyOwner = Uint32Array.from(rows.map((r) => r.id));
+    flatData.polyWorldY = Float32Array.from(rows.map((r) => r.worldY));
+    flatData.polyFlags = new Uint8Array(rows.length);
+    flatData.polyType = Uint16Array.from(rows.map((r) => ti(r.type)));
+    flatData.textOwner = Uint32Array.from([GRID_AXIS]);
+    flatData.textType = Uint16Array.from([ti('IfcGridAxis')]);
+    flatData.textContent = ['A'];
+    flatData.textAlignment = ['center'];
+    flatData.textX = Float32Array.from([10]);
+    flatData.textY = Float32Array.from([-4]);
+    flatData.textWorldY = Float32Array.from([0]);
+    flatData.textDirX = Float32Array.from([1]);
+    flatData.textDirY = Float32Array.from([0]);
+    flatData.textHeight = Float32Array.from([0.4]);
+    flatData.textTargetPx = Float32Array.from([12]);
+    flatData.textColor = Float32Array.from([0, 0, 0, 1]);
+
+    const storeB = {
+      source: contiguousSourceBytes(new TextEncoder().encode('mid-cut-placement-15099')),
+      spatialHierarchy: undefined,
+    } as unknown as IfcDataStore;
+    const geomB: GeometryResult = {
+      meshes: [wall()], totalVertices: 8, totalTriangles: 12,
+      coordinateInfo: structuredClone(geometry.coordinateInfo),
+    };
+    const modelB: FederatedModel = {
+      id: 'b', name: 'modelB.ifc', ifcDataStore: storeB, geometryResult: geomB,
+      visible: true, collapsed: false, schemaVersion: 'IFC4', loadedAt: 1, fileSize: 100, idOffset: 0, maxExpressId: 100,
+      loadState: 'complete',
+    };
+
+    const previous = __setOverlayWorkerFactoryForTest(() => {
+      const worker = {
+        onmessage: null as ((event: { data: unknown }) => void) | null,
+        postMessage(request: { id: number }) {
+          setTimeout(() => worker.onmessage?.({ data: { id: request.id, ok: true, flat: flatData } }), 0);
+        },
+        terminate() {},
+      };
+      return worker as unknown as Worker;
+    });
+
+    useViewerStore.getState().clearDrawing2D();
+    useViewerStore.setState({
+      models: new Map([['b', modelB]]),
+      activeModelId: 'b',
+      ifcDataStore: null,
+      geometryResult: null,
+      loading: false,
+      typeVisibility: { ...useViewerStore.getState().typeVisibility, ifcGrid: true },
+    } as never);
+
+    // Sub-case A: imperative cut (panelVisible: false, or live move landing before React flushes a re-render).
+    // Without the placement snapshot + stale-placement guard, drawingWithGrid reads the moved placement
+    // after the cut and publishes a mixed drawing (wall=[0..2], annotation=[10..11], grid=35).
+    const imperativePublished: Drawing2D[] = [];
+    let imperativeMoved = false;
+    let runImperative: (() => Promise<void>) | null = null;
+    function ImperativeProbe(): null {
+      const hook = useDrawingGeneration({
+        activeTool: 'select',
+        geometryResult: geomB,
+        ifcDataStore: storeB,
+        sectionPlane: SECTION_PLANE,
+        displayOptions: DISPLAY_OPTIONS,
+        typeVisibility: TYPE_VISIBILITY,
+        combinedHiddenIds: HIDDEN_IDS,
+        combinedIsolatedIds: null,
+        computedIsolatedIds: null,
+        models: useViewerStore.getState().models,
+        panelVisible: false,
+        drawing: null,
+        setDrawing: (d, plane) => {
+          if (d) imperativePublished.push(d);
+          useViewerStore.getState().setDrawing2D(d, plane);
+        },
+        setDrawingStatus: (s) => { useViewerStore.getState().setDrawing2DStatus(s); },
+        setDrawingProgress: (prog) => {
+          if (!imperativeMoved && prog >= 20) {
+            imperativeMoved = true;
+            useViewerStore.getState().openReposition(['b']);
+            useViewerStore.getState().previewModelTranslation([25, 0, 0]);
+          }
+        },
+        setDrawingError: (e) => { useViewerStore.getState().setDrawing2DError(e); },
+      });
+      runImperative = hook.generateDrawing;
+      return null;
+    }
+
+    let root: Root | null = null;
+    let container: HTMLElement | null = null;
+    try {
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      await act(async () => { root!.render(<ImperativeProbe />); });
+      await act(async () => { await runImperative!(); });
+    } finally {
+      if (root) await act(async () => root!.unmount());
+      container?.remove();
+      useViewerStore.getState().closeReposition();
+      useViewerStore.getState().clearDrawing2D();
+    }
+
+    assert.equal(imperativeMoved, true, 'imperative cut saw mid-cut live translation preview');
+    assert.equal(imperativePublished.length, 0, 'mid-cut placement change must invalidate stale imperative cut rather than publishing mixed wall/annotation/grid placements');
+
+    // Sub-case B: open panel (panelVisible: true, mirroring DrawingGenerationActive's placedViewGeometry).
+    const published: Drawing2D[] = [];
+    let movedMidCut = false;
+    let resolveSettled: (() => void) | null = null;
+    const settled = new Promise<void>((resolve) => { resolveSettled = resolve; });
+
+    function Probe(): null {
+      // Mirrors DrawingGenerationActive: re-derives placed geometry whenever modelPlacement changes.
+      const placement = useViewerStore((s) => s.modelPlacement);
+      const liveModels = useViewerStore((s) => s.models);
+      const placedGeom = useMemo(() => {
+        void placement;
+        return placedViewGeometry(geomB);
+      }, [placement]);
+      useDrawingGeneration({
+        activeTool: 'select',
+        geometryResult: placedGeom,
+        ifcDataStore: storeB,
+        sectionPlane: SECTION_PLANE,
+        displayOptions: DISPLAY_OPTIONS,
+        typeVisibility: TYPE_VISIBILITY,
+        combinedHiddenIds: HIDDEN_IDS,
+        combinedIsolatedIds: null,
+        computedIsolatedIds: null,
+        models: liveModels,
+        panelVisible: true,
+        drawing: null,
+        setDrawing: (d, plane) => {
+          if (d) {
+            published.push(d);
+            if (movedMidCut) resolveSettled?.();
+          }
+          useViewerStore.getState().setDrawing2D(d, plane);
+        },
+        setDrawingStatus: (s) => { useViewerStore.getState().setDrawing2DStatus(s); },
+        setDrawingProgress: (prog) => {
+          // Trigger a live move once mid-cut (after placeDrawingSymbolicLines, before drawingWithGrid).
+          if (!movedMidCut && prog >= 20) {
+            movedMidCut = true;
+            useViewerStore.getState().openReposition(['b']);
+            useViewerStore.getState().previewModelTranslation([25, 0, 0]);
+          }
+        },
+        setDrawingError: (e) => { useViewerStore.getState().setDrawing2DError(e); },
+      });
+      return null;
+    }
+
+    root = null;
+    container = null;
+    try {
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      await act(async () => { root!.render(<Probe />); });
+      await act(async () => {
+        await Promise.race([settled, new Promise<void>((resolve) => setTimeout(resolve, 600))]);
+      });
+    } finally {
+      if (root) await act(async () => root!.unmount());
+      container?.remove();
+      __setOverlayWorkerFactoryForTest(previous);
+      useViewerStore.getState().closeReposition();
+      useViewerStore.setState({ models: new Map(), activeModelId: null } as never);
+    }
+
+    assert.equal(movedMidCut, true, 'live translation preview fired mid-cut');
+    assert.ok(published.length >= 1, 'a consistent drawing was published after the mid-cut move');
+    for (const d of published) {
+      const wallXs = d.lines.filter((l) => l.entityId === WALL).flatMap((l) => [l.line.start.x, l.line.end.x]);
+      const ann = d.lines.find((l) => l.entityId === IN_SLAB);
+      const grid = d.gridSymbols?.find((g) => g.entityId === GRID_AXIS);
+      assert.ok(wallXs.length > 0 && ann && grid, 'wall, annotation, and grid all present');
+      const wallMinX = Math.min(...wallXs);
+      assert.equal(ann.line.start.x - wallMinX, 10, 'annotation never lags behind cut wall');
+      assert.equal(grid.line.start.x - wallMinX, 10, 'grid never jumps ahead of cut wall/annotation');
+    }
+    const finalDrawing = published[published.length - 1];
+    const finalWallXs = finalDrawing.lines.filter((l) => l.entityId === WALL).flatMap((l) => [l.line.start.x, l.line.end.x]);
+    assert.equal(Math.min(...finalWallXs), 25, 'final wall cut reflects the live +25 m move');
+    assert.equal(Math.max(...finalWallXs), 27);
+    assert.deepEqual(finalDrawing.lines.find((l) => l.entityId === IN_SLAB)?.line, { start: { x: 35, y: -2 }, end: { x: 36, y: -2 } });
+    assert.equal(finalDrawing.gridSymbols?.find((g) => g.entityId === GRID_AXIS)?.line.start.x, 35);
   });
 });

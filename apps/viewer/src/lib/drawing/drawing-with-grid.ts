@@ -12,6 +12,8 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
 import { buildRenderPointTransform, overlayAlignmentMap, overlaySourceCoordinateInfo, type RenderPointTransform } from '@/lib/model-placement/render-point-transform';
 
+type ViewerModelPlacement = ReturnType<typeof useViewerStore.getState>['modelPlacement'];
+
 /**
  * The model the symbolic stream was parsed from (`store`): its id, for the global ids the
  * hidden set holds, and its workspace placement transform (alignment, manual turn and
@@ -19,8 +21,9 @@ import { buildRenderPointTransform, overlayAlignmentMap, overlaySourceCoordinate
  * through `placedSymbols`.
  */
 function gridOwner(
-  { models, modelPlacement }: ReturnType<typeof useViewerStore.getState>,
+  { models, modelPlacement: livePlacement }: ReturnType<typeof useViewerStore.getState>,
   store: object | null,
+  modelPlacement: ViewerModelPlacement = livePlacement,
 ): { modelId: string; visible: boolean; transform: RenderPointTransform | null; fallbackY: number } {
   for (const [modelId, model] of models) {
     if (model.ifcDataStore === store) {
@@ -53,9 +56,10 @@ function gridOwner(
 export function placeDrawingSymbolicLines(
   symbolicLines: readonly SymbolicDrawingLine[],
   store: object | null,
+  modelPlacement?: ViewerModelPlacement,
 ): SymbolicDrawingLine[] {
   if (symbolicLines.length === 0) return symbolicLines as SymbolicDrawingLine[];
-  const { transform, fallbackY } = gridOwner(useViewerStore.getState(), store);
+  const { transform, fallbackY } = gridOwner(useViewerStore.getState(), store, modelPlacement);
   if (!transform) return symbolicLines as SymbolicDrawingLine[];
   const placed: SymbolicDrawingLine[] = [];
   for (const line of symbolicLines) {
@@ -148,13 +152,15 @@ export function drawingWithGrid(
     hiddenIds: ReadonlySet<number>;
     /** The data store the symbolic stream was parsed from. */
     store: IfcDataStore | null;
+    /** Placement snapshot captured at the start of the cut so grid and geometry agree. */
+    modelPlacement?: ViewerModelPlacement;
   },
 ): Drawing2D {
   if (view.custom || symbolicLines.length === 0) return drawing;
   const owned: Drawing2D = { ...drawing, gridSymbols: [] };
   const state = useViewerStore.getState();
   if (state.typeVisibility?.ifcGrid === false) return owned;
-  const { modelId, visible, transform } = gridOwner(state, view.store);
+  const { modelId, visible, transform } = gridOwner(state, view.store, view.modelPlacement);
   if (!visible) return owned;
   // Hides and lens hides apply, as on the 3D grid overlay.
   const isHidden = (expressId: number) => {

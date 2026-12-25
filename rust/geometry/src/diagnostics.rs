@@ -125,14 +125,12 @@ pub enum BoolFailureReason {
     },
     /// Catch-all for kernel-specific errors (free-form string).
     KernelError(String),
-    /// `IfcBooleanResult.DIFFERENCE` produced an empty mesh from a non-empty
-    /// host. Almost always a buggy export — a clip plane authored AT the
-    /// wall's top with `AgreementFlag = .T.` (issue #821, Revit IFC2x3
-    /// TallBuilding.ifc) makes the half-space material region exactly cover
-    /// the wall body, so the strict-spec subtract yields nothing. The caller
-    /// falls back to the un-cut host (matching what BIMVision and similar
-    /// viewers do in practice) and records this so the loss surfaces in
-    /// diagnostics rather than as a silently missing element.
+    /// A polygonal-bounded half-space removed the whole host. That is most often
+    /// what the file says, and the result stands. It is on record because the
+    /// kernel takes faces within a few steps of its grid for one (about 0.12 mm
+    /// in a file in metres): a boundary that ends just short of the host removes
+    /// the strip beside it too. Until #14808 this named a half-space whose cut
+    /// was ignored because it emptied a host near its own faces (#821).
     DifferenceEmptiedHost,
     /// A boolean operand's `IfcRepresentationItem` type has no meshing branch
     /// in `BooleanClippingProcessor::leaf_operand`, so the operand
@@ -245,7 +243,7 @@ impl fmt::Display for BoolFailureReason {
                 "boolean operand walk exhausted its per-item node visit budget; the item is dropped",
             ),
             BoolFailureReason::DifferenceEmptiedHost => f.write_str(
-                "DIFFERENCE removed the entire host; reverted to un-cut",
+                "a bounded half-space removed the entire host",
             ),
             BoolFailureReason::ManifoldOutputDegenerate {
                 host_tris,

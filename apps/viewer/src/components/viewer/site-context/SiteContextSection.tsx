@@ -22,6 +22,7 @@ import {
   captureSiteContextAnchorInputs,
   resolveSiteContextAnchor,
   siteContextAnchorInputsCurrent,
+  siteContextPlacementKey,
   type SiteContextAnchor,
 } from '@/lib/site-context/site-context-anchor';
 import { RegionalCoverageSummary } from './RegionalCoverageSummary';
@@ -41,7 +42,11 @@ const importContextLoader: SwissContextLoader = () => import('@/lib/site-context
 export function useSiteContextAnchor(modelId: string): SiteContextAnchor | null {
   const models = useViewerStore((s) => s.models);
   const mutations = useViewerStore((s) => s.georefMutations);
-  const modelPlacement = useViewerStore((s) => s.modelPlacement);
+  const placementKey = useViewerStore((s) => siteContextPlacementKey(s, modelId));
+  const shapeRevision = useViewerStore((s) => {
+    void s.mutationVersion;
+    return s.getMutationView(modelId)?.getShapeRevision() ?? 0;
+  });
   const override = useViewerStore((s) => s.anchorModelIdOverride);
   const inputs = captureSiteContextAnchorInputs(modelId);
   const starts = useSyncExternalStore(subscribeCrsNetworkStarts, crsNetworkStarts);
@@ -54,7 +59,7 @@ export function useSiteContextAnchor(modelId: string): SiteContextAnchor | null 
       (error: unknown) => { console.warn('[site-context] anchor resolution failed:', error); if (live) setResult({ inputs: captured, starts, anchor: null }); },
     );
     return () => { live = false; };
-  }, [modelId, models, mutations, modelPlacement, override, inputs.placement, starts]);
+  }, [modelId, models, mutations, placementKey, shapeRevision, override, inputs.placement, starts]);
   if (!result || result.inputs.modelId !== modelId || !siteContextAnchorInputsCurrent(result.inputs)) return null;
   const retrying = result.starts !== starts && result.anchor?.ok === false && result.anchor.reason === 'position-unknown';
   return retrying ? { ok: false, reason: 'loading' } : result.anchor;

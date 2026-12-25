@@ -16,6 +16,7 @@
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { copyMeshShell } from '@ifc-lite/geometry/compact';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { resolve as t } from '@/i18n/registry';
 import { isSeededSnapshot, sharedMeshedIds } from '@/lib/object-count';
 import { modelIndices } from '@/lib/model-placement/model-indices';
@@ -92,6 +93,23 @@ export async function readStoredFlatMeshes(model: Model): Promise<MeshData[] | n
   return meshes;
 }
 
+/** Map stored local per-vertex `entityIds` to federated global ids, returning the original array when unchanged. */
+export function remapStoredEntityIds(
+  state: Pick<ViewerState, 'toGlobalId'>,
+  modelId: string,
+  entityIds: Uint32Array | undefined,
+): Uint32Array | undefined {
+  if (!entityIds || entityIds.length === 0) return entityIds;
+  let changed = false;
+  for (let i = 0; i < entityIds.length; i++) {
+    if (state.toGlobalId(modelId, entityIds[i]) !== entityIds[i]) { changed = true; break; }
+  }
+  if (!changed) return entityIds;
+  const mapped = new Uint32Array(entityIds.length);
+  for (let i = 0; i < entityIds.length; i++) mapped[i] = state.toGlobalId(modelId, entityIds[i]);
+  return mapped;
+}
+
 /**
  * `stored` and the meshes in memory as one list in global ids, with the model's index of now: a stored one has the
  * index the model had when it was saved, which may be another model's by now (#14811). A re-mesh publishes all pieces
@@ -109,10 +127,16 @@ export function mergeStoredFlatMeshes(
   const merged: MeshData[] = [];
   for (const mesh of stored) {
     const globalId = state.toGlobalId(modelId, mesh.expressId);
-    if (edited.has(globalId) || edits?.isDeleted(mesh.expressId)) continue;
-    if (mesh.expressId === globalId && (modelIndex === undefined || mesh.modelIndex === modelIndex)) { merged.push(mesh); continue; }
+    if (edited.has(globalId) || (edits?.isDeleted(mesh.expressId) && !hostsOtherEntities(mesh))) continue;
+    const mappedEntityIds = remapStoredEntityIds(state, modelId, mesh.entityIds);
+    const idsChanged = mappedEntityIds !== mesh.entityIds;
+    if (mesh.expressId === globalId && !idsChanged && (modelIndex === undefined || mesh.modelIndex === modelIndex)) {
+      merged.push(mesh);
+      continue;
+    }
     const shell = copyMeshShell(mesh); // compact meshes decode on access: a spread would decode them all
     shell.expressId = globalId;
+    if (idsChanged) shell.entityIds = mappedEntityIds;
     if (modelIndex !== undefined) shell.modelIndex = modelIndex;
     merged.push(shell);
   }

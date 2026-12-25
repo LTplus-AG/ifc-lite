@@ -338,6 +338,11 @@ export async function runGitMerge(input: GitMergeInput): Promise<GitMergeResult>
       if (warning !== undefined) warnings.push(warning);
     }
   }
+  if (input.resolve !== undefined) {
+    for (const notice of extraPlan.unindexedRels.resolutionNotices) {
+      if (notice.resolve === input.resolve) warnings.push(notice.message);
+    }
+  }
   const materialized = applyStepMergePlan(oursCtx, theirsCtx, plan, input.resolve, {
     blockedAutoPaths,
     blockedTargets,

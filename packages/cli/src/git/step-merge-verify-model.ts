@@ -27,6 +27,7 @@ import {
   hashSlotInline,
   independentRecordHash,
   recordRelEndpointsKey,
+  recordRelIdentityKey,
   VERIFY_GEOREF_TYPES,
   verifyContextKey,
   type VerifyHashContext,
@@ -56,8 +57,9 @@ export interface VerifySetView {
 
 export interface VerifyUnindexedRelRecord {
   readonly relType: string;
-  readonly componentKey: string;
+  readonly guid: string | null;
   readonly sig: string;
+  readonly identityKey: string | null;
   readonly record: StepRecord;
 }
 
@@ -94,8 +96,8 @@ export interface IndependentModelView {
   readonly indexedRelAttrsByGuid: Map<string, { readonly relType: string; readonly attrs: string; readonly endpointKey: string }>;
   /** Indexed `IFCREL*` `(relType, canonicalEndpoints)` -> `Name|Description` signatures (for recreated rels with new GlobalIds). */
   readonly indexedRelAttrs: Map<string, string[]>;
-  /** Per-record unindexed `IFCREL*` (plus classifications targeting non-entities) keyed by unique GlobalId or signature (`I1`, `I2`, `V4`). */
-  readonly unindexedRelRecords: Map<string, VerifyUnindexedRelRecord[]>;
+  /** Per-type unindexed `IFCREL*` (plus classifications targeting non-entities) for GlobalId-free content verification (`I1`, `I2`, `I4`, `V4`). */
+  readonly unindexedRelsByType: Map<string, VerifyUnindexedRelRecord[]>;
   /** Sorted hashes of model-level georeferencing records (`H3 #4d`). */
   readonly georef: string[];
   /** Representation contexts by canonical context key -> sorted hashes (`H4 #3`). */
@@ -178,13 +180,21 @@ export function extractIndependentView(
   const classifications = new Map<string, string[]>();
   const indexedRelAttrsByGuid = new Map<string, { readonly relType: string; readonly attrs: string; readonly endpointKey: string }>();
   const indexedRelAttrs = new Map<string, string[]>();
-  const rawUnindexedRels: Array<{ readonly rec: StepRecord; readonly slots: readonly string[]; readonly guid: string | null }> = [];
-  const unindexedGuidCounts = new Map<string, number>();
+  const unindexedRelsByType = new Map<string, VerifyUnindexedRelRecord[]>();
   const pushUnindexed = (rec: StepRecord, slots: readonly string[]): void => {
     const g = decodeSlotString(slots[0] ?? '');
     const guid = g && g.length > 0 ? g : null;
-    if (guid) unindexedGuidCounts.set(`${rec.type}\0${guid}`, (unindexedGuidCounts.get(`${rec.type}\0${guid}`) ?? 0) + 1);
-    rawUnindexedRels.push({ rec, slots, guid });
+    const sig = `${recordRelEndpointsKey(rec, slots, hashCtx)}|${normalizeStepToken(slots[2] ?? '$')}|${normalizeStepToken(slots[3] ?? '$')}`;
+    const entry: VerifyUnindexedRelRecord = {
+      relType: rec.type,
+      guid,
+      sig,
+      identityKey: recordRelIdentityKey(rec, slots, hashCtx),
+      record: rec,
+    };
+    const list = unindexedRelsByType.get(rec.type);
+    if (list) list.push(entry);
+    else unindexedRelsByType.set(rec.type, [entry]);
   };
   const georef: string[] = [];
   const contexts = new Map<string, string[]>();
@@ -348,19 +358,6 @@ export function extractIndependentView(
     }
   }
 
-  const unindexedRelRecords = new Map<string, VerifyUnindexedRelRecord[]>();
-
-  for (const { rec, slots, guid } of rawUnindexedRels) {
-    const sig = `${recordRelEndpointsKey(rec, slots, hashCtx)}|${normalizeStepToken(slots[2] ?? '$')}|${normalizeStepToken(slots[3] ?? '$')}`;
-    const uniqueGuid = guid !== null && unindexedGuidCounts.get(`${rec.type}\0${guid}`) === 1;
-    const key = uniqueGuid ? `guid:${rec.type}:${guid}` : `sig:${rec.type}:${sig}`;
-    const componentKey = uniqueGuid ? `rel:${rec.type}:${guid}` : `rel:${rec.type}`;
-    const list = unindexedRelRecords.get(key);
-    const entry: VerifyUnindexedRelRecord = { relType: rec.type, componentKey, sig, record: rec };
-    if (list) list.push(entry);
-    else unindexedRelRecords.set(key, [entry]);
-  }
-
   for (const looseId of hashCtx.looseHeadIds) {
     const rec = parsed.instances.get(looseId);
     if (!rec) continue;
@@ -378,7 +375,7 @@ export function extractIndependentView(
   return {
     parsed, hashCtx, keyById, entities, sets, predefinedSets, containedIn, containedInAll,
     aggregatedBy, aggregatedByAll, nestedIn, nestedInAll, nestedOrder, voidsHost, projectsHost, fillsOpening,
-    typeOf, typeOfAll, materials, classifications, indexedRelAttrsByGuid, indexedRelAttrs, unindexedRelRecords,
+    typeOf, typeOfAll, materials, classifications, indexedRelAttrsByGuid, indexedRelAttrs, unindexedRelsByType,
     georef, contexts, looseRecords, danglingRefs, duplicateGuids,
   };
 }

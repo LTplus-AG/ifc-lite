@@ -554,7 +554,7 @@ describe('randomized 3-way edit generation fuzzing against verifyMergeResult', (
       mergedStep: docOurs, // kept ours D1 (covered by conflict) but dropped theirs D2!
       conflicts: [{ kind: 'concurrent-edit', globalId: guid('PROJ'), ifcType: 'IfcProject', componentKey: `rel:IFCRELASSOCIATESDOCUMENT:${guid('DOC1')}` }],
     });
-    expect(v4.some((v) => v.code === 'missing-relation-change' && v.detail.includes(guid('DOC2')))).toBe(true);
+    expect(v4.some((v) => v.code === 'missing-relation-change' && v.detail.includes(guid('WALB')) && v.detail.includes('content count mismatch'))).toBe(true);
 
     // V6: unresolved conflict on attr:Name must still preserve ours value in mergedStep
     const nameOurs = base.replace("'W'", "'O'");
@@ -567,5 +567,30 @@ describe('randomized 3-way edit generation fuzzing against verifyMergeResult', (
       conflicts: [{ kind: 'concurrent-edit', globalId: guid('WALA'), ifcType: 'IfcWall', componentKey: 'attr:Name' }],
     });
     expect(v6.some((v) => v.code === 'missing-attribute-change' && v.detail.includes('did not preserve ours value'))).toBe(true);
+
+    // I4 verifier checks (GlobalId-free content multiset):
+    // 1. Resurrected deleted connection with a new GlobalId (`x7`) is caught.
+    const conBase = model([...INFRA1, W, WB, C1, `#90= IFCRELCONNECTSPATHELEMENTS('${guid('CBASE')}',$,$,$,$,#70,#75,(),(),.ATEND.,.ATSTART.);`]);
+    const conTheirsNewGuid = model([...INFRA1, W, WB, C1, `#90= IFCRELCONNECTSPATHELEMENTS('${guid('CTHRS')}',$,$,$,$,#70,#75,(),(),.ATEND.,.ATSTART.);`]);
+    const vResurrect = verifyMergeResult({
+      base: parseStep(conBase), ours: parseStep(base), theirs: parseStep(conTheirsNewGuid),
+      mergedStep: conTheirsNewGuid, conflicts: [],
+    });
+    expect(vResurrect.some((v) => v.code === 'missing-relation-change' && v.detail.includes('expected 0, got 1'))).toBe(true);
+
+    // 2. Duplicated identical connection under two different GlobalIds (`x1`/`x4`) is caught.
+    const dupConMerged = model([
+      ...INFRA1, W, WB, C1,
+      `#90= IFCRELCONNECTSPATHELEMENTS('${guid('CONO')}',$,$,$,$,#70,#75,(),(),.ATEND.,.ATSTART.);`,
+      `#91= IFCRELCONNECTSPATHELEMENTS('${guid('CONT')}',$,$,$,$,#70,#75,(),(),.ATEND.,.ATSTART.);`,
+    ]);
+    const vDupCon = verifyMergeResult({
+      base: parseStep(base),
+      ours: parseStep(model([...INFRA1, W, WB, C1, `#90= IFCRELCONNECTSPATHELEMENTS('${guid('CONO')}',$,$,$,$,#70,#75,(),(),.ATEND.,.ATSTART.);`])),
+      theirs: parseStep(model([...INFRA1, W, WB, C1, `#90= IFCRELCONNECTSPATHELEMENTS('${guid('CONT')}',$,$,$,$,#70,#75,(),(),.ATEND.,.ATSTART.);`])),
+      mergedStep: dupConMerged,
+      conflicts: [],
+    });
+    expect(vDupCon.some((v) => v.code === 'missing-relation-change' && v.detail.includes('expected 1, got 2'))).toBe(true);
   });
 });

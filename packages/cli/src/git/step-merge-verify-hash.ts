@@ -330,3 +330,23 @@ export function scrubUnindexedRelSignature(
   }
   return `${rec.type}(${parts.join('|')})|${normalizeStepToken(slots[2] ?? '$')}|${normalizeStepToken(slots[3] ?? '$')}`;
 }
+
+/** Independent `#id`-free semantic anchor key (without GlobalId) for an unindexed `IFCREL*` record (`I4`). */
+export function recordRelIdentityKey(rec: StepRecord, slots: readonly string[], hashCtx: VerifyHashContext): string | null {
+  const h = (idx: number) => (idx < slots.length ? hashSlotInline(slots[idx], hashCtx) : '$');
+  if (rec.type === 'IFCRELASSIGNSTOGROUP' && slots.length > 6) return `grp:${h(6)}`;
+  if (rec.type === 'IFCRELASSOCIATESDOCUMENT' && slots.length > 5) return `doc:${h(5)}`;
+  if (rec.type === 'IFCRELASSOCIATESCLASSIFICATION' && slots.length > 5) return `cls:${h(5)}`;
+  if (
+    (rec.type === 'IFCRELCONNECTSPATHELEMENTS' || rec.type === 'IFCRELCONNECTSELEMENTS' || rec.type === 'IFCRELCONNECTSWITHREALIZINGELEMENTS') &&
+    slots.length > 6
+  ) {
+    return `con:${[h(5), h(6)].sort().join('|')}`;
+  }
+  if (rec.type.startsWith('IFCRELSPACEBOUNDARY') && slots.length > 5) return `sb:${h(4)}|${h(5)}`;
+  const scalarRefs: string[] = [];
+  for (let i = 4; i < slots.length; i++) {
+    if (slotRefId(slots[i]) !== null) scalarRefs.push(`${i}:${h(i)}`);
+  }
+  return scalarRefs.length > 0 ? `ref:${scalarRefs.join('|')}` : null;
+}

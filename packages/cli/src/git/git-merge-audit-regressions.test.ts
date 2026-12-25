@@ -863,4 +863,88 @@ describe('git-merge cross-family audit regressions (A1–A4, B1–B9, C, D)', ()
     expect(resReGuid.exitCode).toBe(0);
     expect(resReGuid.warnings.some((w) => w.includes('re-GUIDed') && w.includes(guid('WALA')) && w.includes(guid('WALZ')))).toBe(true);
   });
+
+  it('I4 & should-fixes: aligns re-exported relation GlobalIds (x1, x2 all modes, x4, x6, x7), handles duplicate rel GlobalIds (x8–x10), and warns on --resolve relation drops', async () => {
+    const WA = `#70= IFCWALL('${guid('WALA')}',$,'A',$,$,#50,$,$,$);`;
+    const WB = `#75= IFCWALL('${guid('WALB')}',$,'B',$,$,#50,$,$,$);`;
+    const WC = `#76= IFCWALL('${guid('WALC')}',$,'C',$,$,#50,$,$,$);`;
+    const WD = `#77= IFCWALL('${guid('WALD')}',$,'D',$,$,#50,$,$,$);`;
+    const baseWalls = [...INFRA_ONE_STOREY, WA, WB, WC, WD, `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70,#75,#76,#77),#41);`];
+    const mk = (...extra: string[]) => model([...baseWalls, ...extra]);
+    const con = (id: number, tag: string, a: number, b: number, end = '.ATEND.') =>
+      `#${id}= IFCRELCONNECTSPATHELEMENTS('${guid(tag)}',$,$,$,$,#${a},#${b},(),(),${end},.ATSTART.);`;
+    const grp = (tag: string, relTag: string, members: string) => [
+      `#200= IFCGROUP('${guid(tag)}',$,'g1',$,$);`,
+      `#201= IFCRELASSIGNSTOGROUP('${guid(relTag)}',$,$,$,(${members}),$,#200);`,
+    ];
+
+    // x1: both re-export with new relation GlobalIds -> single copy, exit 0
+    const resX1 = await mergeThree(
+      mk(con(220, 'BA', 70, 75), ...grp('GR1', 'RGR1', '#70,#75')),
+      mk(con(220, 'OA', 70, 75), ...grp('GR1', 'ORG1', '#70,#75')).replace("'B'", "'B9'"),
+      mk(con(220, 'TA', 70, 75), ...grp('GR1', 'TRG1', '#70,#75')).replace("'C'", "'C9'"),
+    );
+    expect(resX1.exitCode).toBe(0);
+    expect(resX1.verificationFailed).toBeFalsy();
+    expect([...parseStep(resX1.mergedStep).instances.values()].filter((r) => r.type === 'IFCRELCONNECTSPATHELEMENTS')).toHaveLength(1);
+    expect([...parseStep(resX1.mergedStep).instances.values()].filter((r) => r.type === 'IFCRELASSIGNSTOGROUP')).toHaveLength(1);
+
+    // x2: ours removes B from group; theirs re-exports with new relation id -> B stays removed in all 3 modes
+    const bX2 = mk(...grp('GR1', 'RGR1', '#70,#75'));
+    const oX2 = mk(...grp('GR1', 'RGR1', '#70'));
+    const tX2 = mk(...grp('GR1', 'TRG1', '#70,#75')).replace("'C'", "'C9'");
+    for (const resolve of [undefined, 'ours' as const, 'theirs' as const]) {
+      const r = await mergeThree(bX2, oX2, tX2, resolve ? { resolve } : {});
+      expect(r.exitCode).toBe(0);
+      expect(r.verificationFailed).toBeFalsy();
+      const rels = [...parseStep(r.mergedStep).instances.values()].filter((rec) => rec.type === 'IFCRELASSIGNSTOGROUP');
+      expect(rels).toHaveLength(1);
+      expect(slotRefList(parseStepRecordSlots(rels[0])[4])).toHaveLength(1);
+    }
+
+    // x4: both add identical connection with different ids -> single copy, exit 0
+    const resX4 = await mergeThree(mk(), mk(con(220, 'OA', 70, 75)), mk(con(220, 'TA', 70, 75)));
+    expect(resX4.exitCode).toBe(0);
+    expect([...parseStep(resX4.mergedStep).instances.values()].filter((r) => r.type === 'IFCRELCONNECTSPATHELEMENTS')).toHaveLength(1);
+
+    // x6: both flip same connection differently and re-export ids -> conflict, exit 1
+    const resX6 = await mergeThree(mk(con(220, 'BA', 70, 75)), mk(con(220, 'OA', 70, 75, '.ATPATH.')), mk(con(220, 'TA', 70, 75, '.ATSTART.')));
+    expect(resX6.exitCode).toBe(1);
+    expect(resX6.verificationFailed).toBeFalsy();
+    expect(resX6.conflicts.some((c) => c.componentKey?.startsWith('rel:IFCRELCONNECTSPATHELEMENTS'))).toBe(true);
+
+    // x7: ours deletes connection; theirs re-exports with new id + rename -> stays deleted, exit 0
+    const resX7 = await mergeThree(mk(con(220, 'BA', 70, 75)), mk(), mk(con(220, 'TA', 70, 75)).replace("'C'", "'C9'"));
+    expect(resX7.exitCode).toBe(0);
+    expect(resX7.verificationFailed).toBeFalsy();
+    expect([...parseStep(resX7.mergedStep).instances.values()].filter((r) => r.type === 'IFCRELCONNECTSPATHELEMENTS')).toHaveLength(0);
+
+    // x8 & x10: duplicate relation GlobalIds merge cleanly without verifier failure
+    const resX8 = await mergeThree(
+      mk(con(220, 'SA', 70, 75), con(221, 'SA', 75, 76)),
+      mk(con(220, 'SA', 70, 75), con(221, 'SA', 75, 76)).replace("'D'", "'D9'"),
+      mk(con(220, 'SA', 70, 75), con(221, 'SA', 75, 76), con(222, 'SA', 76, 77)),
+    );
+    expect(resX8.exitCode).toBe(0);
+    expect([...parseStep(resX8.mergedStep).instances.values()].filter((r) => r.type === 'IFCRELCONNECTSPATHELEMENTS')).toHaveLength(3);
+
+    const resX10 = await mergeThree(
+      mk(con(220, 'BA', 70, 75)),
+      mk(con(220, 'BA', 70, 75, '.ATPATH.')),
+      mk(con(220, 'BA', 70, 75), con(221, 'BA', 76, 77)),
+    );
+    expect(resX10.exitCode).toBe(0);
+    expect(resX10.mergedStep).toContain('.ATPATH.');
+    expect([...parseStep(resX10.mergedStep).instances.values()].filter((r) => r.type === 'IFCRELCONNECTSPATHELEMENTS')).toHaveLength(2);
+
+    // Resolution warning when --resolve theirs replaces ours group edit (g5) or drops ours relation to deleted wall (c3)
+    const g5Res = await mergeThree(
+      mk(...grp('GR1', 'RGR1', '#70,#76')),
+      mk(...grp('GR1', 'RGR1', '#70,#75,#76')),
+      model([...INFRA_ONE_STOREY, WB, WC, WD, `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#75,#76,#77),#41);`, ...grp('GR1', 'RGR1', '#76')]),
+      { resolve: 'theirs' },
+    );
+    expect(g5Res.exitCode).toBe(0);
+    expect(g5Res.warnings.some((w) => w.includes('--resolve theirs') && w.includes('IFCRELASSIGNSTOGROUP'))).toBe(true);
+  });
 });

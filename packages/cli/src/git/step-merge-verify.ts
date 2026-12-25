@@ -32,9 +32,9 @@ import {
   buildConflictCoverage,
   checkStructuralIntegrity,
   matchesConflictCoverage,
+  verifyUnindexedRelTypes,
   type MergeVerificationViolation,
 } from './step-merge-verify-checks.js';
-import { scrubUnindexedRelSignature } from './step-merge-verify-hash.js';
 import { extractIndependentView } from './step-merge-verify-model.js';
 
 export type { MergeVerificationViolation };
@@ -283,52 +283,8 @@ export function verifyMergeResult(input: VerifyMergeInput): MergeVerificationVio
     }
   }
 
-  // 4. Per-record unindexed `IFCREL*` (`I1`, `I2`, `V4`), indexed rel `Name`/`Description`, georef, contexts, and loose records.
-  const survivingEntityKeys = new Set<string>(merged.entities.keys());
-  const allUnindexedKeys = new Set([
-    ...base.unindexedRelRecords.keys(),
-    ...ours.unindexedRelRecords.keys(),
-    ...theirs.unindexedRelRecords.keys(),
-    ...merged.unindexedRelRecords.keys(),
-  ]);
-  for (const relKey of allUnindexedKeys) {
-    const [bList, oList, tList, mList] = [
-      base.unindexedRelRecords.get(relKey),
-      ours.unindexedRelRecords.get(relKey),
-      theirs.unindexedRelRecords.get(relKey),
-      merged.unindexedRelRecords.get(relKey),
-    ];
-    const sample = (mList ?? tList ?? oList ?? bList)![0];
-    const [bS, oS, tS, mS] = [
-      jArr(bList?.map((r) => r.sig).sort()),
-      jArr(oList?.map((r) => r.sig).sort()),
-      jArr(tList?.map((r) => r.sig).sort()),
-      jArr(mList?.map((r) => r.sig).sort()),
-    ];
-    const modelKeys = [sample.componentKey];
-    if (
-      input.resolve === 'theirs' &&
-      tS === undefined &&
-      oList && oList.length > 0 &&
-      !matchesConflictCoverage(unresolved, sample.relType, [], modelKeys) &&
-      matchesConflictCoverage(resolved, sample.relType, [], modelKeys)
-    ) {
-      const scrubbed = oList
-        .map((r) => scrubUnindexedRelSignature(r.record, ours.hashCtx, survivingEntityKeys))
-        .filter((s): s is string => s !== undefined)
-        .sort();
-      const expected = jArr(scrubbed);
-      if (mS !== expected) {
-        violations.push({
-          code: 'missing-relation-change',
-          entityKey: sample.relType,
-          detail: `--resolve theirs mismatch on ${sample.componentKey} (expected ${expected ?? '<absent>'}, got ${mS ?? '<absent>'})`,
-        });
-      }
-      continue;
-    }
-    checkThreeWay('missing-relation-change', sample.relType, sample.componentKey, bS, oS, tS, mS, [], { modelKeys });
-  }
+  // 4. GlobalId-free per-type unindexed `IFCREL*` (`I1`, `I2`, `I4`, `V4`, `x1–x10`), indexed rel `Name`/`Description`, georef, contexts, and loose records.
+  verifyUnindexedRelTypes(base, ours, theirs, merged, unresolved, resolved, input.resolve, violations);
   const checkedEndpointsByGuid = new Set<string>();
   for (const [relGuid, mEntry] of merged.indexedRelAttrsByGuid) {
     const [bEntry, oEntry, tEntry] = [base.indexedRelAttrsByGuid.get(relGuid), ours.indexedRelAttrsByGuid.get(relGuid), theirs.indexedRelAttrsByGuid.get(relGuid)];

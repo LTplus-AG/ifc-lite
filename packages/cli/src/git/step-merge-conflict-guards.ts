@@ -144,7 +144,10 @@ export function filterUnsafeAutoOps(
       if (parsedSet) {
         const hdrKey = `${parsedSet.prefix.startsWith('qset') ? 'qset' : 'pset'}:${parsedSet.setName}`;
         if (oursMeta?.duplicateMemberSets.has(hdrKey) || theirsMeta?.duplicateMemberSets.has(hdrKey)) {
-          escalateOp(op, true, `duplicate member name in set ${parsedSet.setName}`);
+          const note = isNewInTheirs
+            ? `duplicate member name in set ${parsedSet.setName}; set left out on added element`
+            : `duplicate member name in set ${parsedSet.setName}`;
+          escalateOp(op, true, note);
           continue;
         }
         if (!isNewInTheirs && (oursMeta?.ambiguousSets.has(hdrKey) || theirsMeta?.ambiguousSets.has(hdrKey))) {

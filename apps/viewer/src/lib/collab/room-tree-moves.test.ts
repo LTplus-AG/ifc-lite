@@ -450,6 +450,107 @@ describe('elements of the file that move to another storey in a shared room (#14
     await everyone('0--', 'B and C stay unplaced, in the model and in every download');
   });
 
+  it('roll back a failed script addEntity when mirrorEntityCreate registers then throws', async () => {
+    const { room, everyone, script } = await sharedRoom(), { mirrorEntityCreate } = state();
+    script.setPositionalAttribute({ modelId: room.modelId, expressId: 41 }, 4, ['#50', '#51']);
+    await everyone('00-', 'C unplaced');
+    const newGuid = '1relcon000000000000000';
+    let refused = 0;
+    useViewerStore.setState({
+      mirrorEntityCreate: (...args) => {
+        mirrorEntityCreate(...args);
+        refused += 1;
+        throw new Error('the room refused create');
+      },
+    });
+    try {
+      assert.throws(() => script.addEntity(room.modelId, {
+        type: 'IfcRelContainedInSpatialStructure',
+        attributes: [newGuid, null, null, null, ['#52'], `#${UPPER}`],
+      }));
+    } finally {
+      useViewerStore.setState({ mirrorEntityCreate });
+    }
+    assert.equal(refused, 1);
+    assert.equal(collab.getEntity(room.doc, roomPath(newGuid)), undefined, 'room record removed');
+    assert.equal(entityForPath(state().models.get(room.modelId)!.ifcDataStore!, roomPath(newGuid)), null, 'path unregistered');
+    assert.equal(state().mutationViews.get(room.modelId)!.getNewEntities().length, 0, 'local entity rolled back');
+    await everyone('00-', 'edges untouched');
+  });
+
+  it('roll back a joined viewer removing a reconstructed base record on tree or remove failure', async () => {
+    const room = await joinRoom(STEP, {
+      beforeJoin: (doc) => collab.createEntity(doc, RECORD, {
+        ifcClass: 'IfcRelContainedInSpatialStructure',
+        attributes: {
+          'bsi::ifc::class': { code: 'IfcRelContainedInSpatialStructure' },
+          'bsi::ifc::prop::RelatedElements': Object.values(WALLS).map((guid) => ({ 'ifc-lite::entityPath': roomPath(guid) })),
+          'bsi::ifc::prop::RelatingStructure': { 'ifc-lite::entityPath': roomPath(STOREYS['Level 0']) },
+        },
+      }),
+    });
+    const present = room.person(), script = createStoreAdapter(useViewerStore);
+    const everyone = async (expected: string, when: string) => {
+      assert.equal(storeys(await present.now()), expected, `${when}: already in the room`);
+      assert.equal(storeys(await room.late()), expected, `${when}: late joiner`);
+      assert.equal(olderViewer(room.doc), expected, `${when}: older viewer`);
+    };
+    const modelStore = state().models.get(room.modelId)!.ifcDataStore!;
+    const relId = entityForPath(modelStore, RECORD);
+    assert.ok(relId !== null, 'reconstructed base record has a local id');
+    const view = state().mutationViews.get(room.modelId)!;
+    const { mirrorEntityRemove } = state(), tree = liveCollabAttempt()?.apis?.tree;
+    assert.ok(tree, 'room tree API is available');
+    const { setChild } = tree;
+
+    // 1. Tree move throws before mirrorEntityRemove.
+    let treeFailed = 0;
+    tree.setChild = (...args) => {
+      if (treeFailed === 0) { treeFailed += 1; throw new Error('tree refused'); }
+      return setChild(...args);
+    };
+    try { assert.throws(() => script.removeEntity({ modelId: room.modelId, expressId: relId })); }
+    finally { tree.setChild = setChild; }
+    assert.equal(treeFailed, 1);
+    assert.equal(view.isDeleted(relId), false, 'local tombstone rolled back after tree throw');
+    assert.equal(state().canUndo(room.modelId), false, 'no undo history recorded after tree throw');
+    assert.ok(collab.getEntity(room.doc, RECORD), 'room record still live');
+    await everyone('000', 'after tree throw');
+
+    // 2. mirrorEntityRemove throws before deleting the room record.
+    let preFailed = 0;
+    useViewerStore.setState({ mirrorEntityRemove: () => { preFailed += 1; throw new Error('remove refused before delete'); } });
+    try { assert.throws(() => script.removeEntity({ modelId: room.modelId, expressId: relId })); }
+    finally { useViewerStore.setState({ mirrorEntityRemove }); }
+    assert.equal(preFailed, 1);
+    assert.equal(view.isDeleted(relId), false, 'local tombstone rolled back after pre-delete throw');
+    assert.equal(state().canUndo(room.modelId), false, 'no undo history recorded after pre-delete throw');
+    assert.ok(collab.getEntity(room.doc, RECORD), 'room record still live');
+    await everyone('000', 'after pre-delete throw');
+
+    // 3. mirrorEntityRemove deletes the room record, then throws.
+    let postFailed = 0;
+    useViewerStore.setState({
+      mirrorEntityRemove: (modelId, id) => {
+        mirrorEntityRemove(modelId, id);
+        postFailed += 1;
+        throw new Error('remove refused after delete');
+      },
+    });
+    try { assert.throws(() => script.removeEntity({ modelId: room.modelId, expressId: relId })); }
+    finally { useViewerStore.setState({ mirrorEntityRemove }); }
+    assert.equal(postFailed, 1);
+    assert.equal(view.isDeleted(relId), false, 'local tombstone rolled back after post-delete throw');
+    assert.equal(state().canUndo(room.modelId), false, 'no undo history recorded after post-delete throw');
+    assert.ok(collab.getEntity(room.doc, RECORD), 'room record restored');
+    await everyone('000', 'after post-delete throw');
+
+    // 4. Clean removal succeeds.
+    assert.equal(script.removeEntity({ modelId: room.modelId, expressId: relId }), true);
+    assert.equal(collab.getEntity(room.doc, RECORD), undefined);
+    await everyone('---', 'removed cleanly');
+  });
+
   it('are not looked for when an element is added, which has no place to leave', async () => {
     const { room, everyone, script } = await sharedRoom(), entities = room.doc.getMap('entities');
     const each = entities.forEach.bind(entities);

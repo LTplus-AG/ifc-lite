@@ -220,62 +220,57 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
     const dataStore = resolveDataStore(modelId);
     return editor && dataStore ? { editor, dataStore } : null;
   };
-
+  const inRoom = (shared: boolean, fn: () => void) => {
+    const session = shared ? store.getState().collabSession : null;
+    if (session) session.transact(fn);
+    else fn();
+  };
 
   return {
     addEntity(modelId: string, def: { type: string; attributes: unknown[] }): EntityRef {
       assertCanEdit('addEntity', modelId);
       const normalizedId = normalizeMutationModelId(store.getState(), modelId);
-      const editor = getEditor(modelId);
-      if (!editor) {
-        throw new Error(`bim.store.addEntity: no model loaded for id "${modelId}"`);
-      }
-      const dataStore = resolveDataStore(modelId);
-      if (!dataStore) {
-        throw new Error(`bim.store.addEntity: no model loaded for id "${modelId}"`);
-      }
+      const editor = getEditor(modelId), dataStore = resolveDataStore(modelId);
+      if (!editor || !dataStore) throw new Error(`bim.store.addEntity: no model loaded for id "${modelId}"`);
       const names = attributeNamesForStore(dataStore, def.type);
-      const globalId = names[0] === 'GlobalId' && typeof def.attributes[0] === 'string'
-        ? def.attributes[0]
-        : null;
+      const globalId = names[0] === 'GlobalId' && typeof def.attributes[0] === 'string' ? def.attributes[0] : null;
       if (globalId) assertAvailableGlobalId('addEntity', modelId, editor, dataStore, -1, globalId);
       if (isSharedRoomModel(modelId)) {
-        const referenceSlots = referenceAttributeSlotsForStore(dataStore, def.type);
-        const referenced = new Set<number>();
-        def.attributes.forEach((value, index) => referencedExpressIds(
-          value, referenceSlots[index] ?? false, referenced,
-        ));
+        const referenceSlots = referenceAttributeSlotsForStore(dataStore, def.type), referenced = new Set<number>();
+        def.attributes.forEach((value, index) => referencedExpressIds(value, referenceSlots[index] ?? false, referenced));
         ensureSourceRoomEntities(store, modelId, editor, referenced, dataStore);
       }
       return withWallAutojoinAppend(dataStore, editor.getMutationView(), def.type, () => {
-        const ref = editor.addEntity(def.type, def.attributes as Parameters<StoreEditor['addEntity']>[1]);
+        const view = editor.getMutationView(), shared = isSharedRoomModel(modelId);
+        const attrs = def.attributes as Parameters<StoreEditor['addEntity']>[1];
+        const prepared = shared ? view.prepareAtomic((draft) => new StoreEditor(dataStore, draft).addEntity(def.type, attrs), 'edit') : null;
+        const ref = prepared ? (prepared.commit(), prepared.result) : editor.addEntity(def.type, attrs);
+        if (!shared) return { modelId: normalizedId, expressId: ref.expressId };
         const publish = () => {
-          mirrorCreatedEntity(modelId, editor, ref.expressId, dataStore);
-          if (!pathForEntity(dataStore, ref.expressId)) return;
           try {
-            mirrorTreeMoves(store.getState(), normalizedId, dataStore, editor.getMutationView(), { relations: new Map([[ref.expressId, null]]), deleted: [] });
+            mirrorCreatedEntity(modelId, editor, ref.expressId, dataStore);
+            if (!pathForEntity(dataStore, ref.expressId)) return;
+            mirrorTreeMoves(store.getState(), normalizedId, dataStore, view, { relations: new Map([[ref.expressId, null]]), deleted: [] });
           } catch (error) {
-            store.getState().mirrorEntityRemove(modelId, ref.expressId);
-            unregisterEntityPath(dataStore, ref.expressId);
-            editor.getMutationView().deleteEntity(ref.expressId);
+            if (pathForEntity(dataStore, ref.expressId)) {
+              try { store.getState().mirrorEntityRemove(modelId, ref.expressId); }
+              catch (restoreError) { console.error(`could not remove #${ref.expressId} after create failure`, restoreError); }
+              unregisterEntityPath(dataStore, ref.expressId);
+            }
             throw error;
           }
         };
-        const session = isSharedRoomModel(modelId) ? store.getState().collabSession : null;
-        if (session) session.transact(publish);
-        else publish();
+        try { inRoom(true, publish); }
+        catch (error) { prepared!.rollback(); throw error; }
         return { modelId: normalizedId, expressId: ref.expressId };
       });
     },
     removeEntity(ref: EntityRef): boolean {
       assertCanEdit('removeEntity', ref.modelId);
-      const editor = getEditor(ref.modelId);
-      if (!editor) return false;
-      const dataStore = resolveDataStore(ref.modelId);
-      if (!dataStore) return false;
+      const editor = getEditor(ref.modelId), dataStore = resolveDataStore(ref.modelId);
+      if (!editor || !dataStore) return false;
       const shared = isSharedRoomModel(ref.modelId);
-      const roomEntityReady = !shared
-        || ensureSourceRoomEntities(store, ref.modelId, editor, [ref.expressId], dataStore);
+      const roomEntityReady = !shared || ensureSourceRoomEntities(store, ref.modelId, editor, [ref.expressId], dataStore);
       // StoreEditor deliberately validates STEP membership through
       // entityIndex.byId, which is empty for reconstructed IFCX stores.
       // Those base entities are real and deletable through getEntity().
@@ -293,40 +288,47 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
         // STEP entity index does not hold, takes the single-entity tombstone.
         && !storeHasSourceEntity(dataStore, ref.expressId);
       const tree = base && shared ? treeBefore(dataStore, view!, [ref.expressId]) : null;
-      const removed = base
-        ? view!.deleteEntity(ref.expressId)
+      const prepared = base ? view!.prepareAtomic((draft) => draft.deleteEntity(ref.expressId), 'edit') : null;
+      const removed = prepared
+        ? (prepared.commit(), prepared.result)
         : removeProductWithHistory({ ...store, setState }, { modelId: normalizedModelId, editor, dataStore, view: editor.getMutationView() }, ref.expressId);
-      if (removed) {
-        // The product path books its own history, the retired records included (#12372).
-        store.getState().recordEntityRemoval?.(normalizedModelId, ref.expressId, overlayRecord, !base);
-      }
       if (removed && roomEntityReady) {
-        const publish = () => {
-          const takeBack = tree ? mirrorTreeMoves(store.getState(), normalizedModelId, dataStore, view!, tree) : null;
-          try { store.getState().mirrorEntityRemove(ref.modelId, ref.expressId); }
-          catch (error) { takeBack?.(); throw error; }
-        };
-        const session = shared ? store.getState().collabSession : null;
-        if (session) session.transact(publish);
-        else publish();
+        if (base) {
+          const publish = () => {
+            let takeBack = () => {}, triedRemove = false;
+            try {
+              if (tree) takeBack = mirrorTreeMoves(store.getState(), normalizedModelId, dataStore, view!, tree);
+              triedRemove = true;
+              store.getState().mirrorEntityRemove(ref.modelId, ref.expressId);
+            } catch (error) {
+              if (triedRemove) {
+                try { store.getState().mirrorEntityRestore?.(ref.modelId, ref.expressId); }
+                catch (restoreError) { console.error(`could not bring back #${ref.expressId}`, restoreError); }
+              }
+              try { takeBack(); } catch (restoreError) { console.error('could not take back where the moved elements belong', restoreError); }
+              throw error;
+            }
+          };
+          try { inRoom(shared, publish); }
+          catch (error) { prepared!.rollback(); throw error; }
+        } else {
+          store.getState().mirrorEntityRemove(ref.modelId, ref.expressId);
+        }
       }
+      if (removed) store.getState().recordEntityRemoval?.(normalizedModelId, ref.expressId, overlayRecord, !base);
       return removed;
     },
     setPositionalAttribute(ref: EntityRef, index: number, value: unknown): void {
       assertCanEdit('setPositionalAttribute', ref.modelId);
       const editor = getEditor(ref.modelId);
-      if (!editor) {
-        throw new Error(`bim.store.setPositionalAttribute: no model loaded for id "${ref.modelId}"`);
-      }
+      if (!editor) throw new Error(`bim.store.setPositionalAttribute: no model loaded for id "${ref.modelId}"`);
       const dataStore = resolveDataStore(ref.modelId);
       const type = editor.getNewEntity(ref.expressId)?.type
         ?? dataStore?.getEntity?.(ref.expressId)?.type
         ?? dataStore?.entities.getTypeName(ref.expressId);
       const name = type && dataStore ? attributeNamesForStore(dataStore, type)[index] : undefined;
       const shared = isSharedRoomModel(ref.modelId);
-      if (name === 'GlobalId' && shared) {
-        throw new Error('bim.store.setPositionalAttribute: GlobalId is immutable in a shared room');
-      }
+      if (name === 'GlobalId' && shared) throw new Error('bim.store.setPositionalAttribute: GlobalId is immutable in a shared room');
       const nextValue = value as Parameters<StoreEditor['setPositionalAttribute']>[2];
       if (!dataStore || !shared) {
         editor.setPositionalAttribute(ref.expressId, index, nextValue);

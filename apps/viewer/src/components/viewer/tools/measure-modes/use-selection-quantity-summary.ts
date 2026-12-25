@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // Canonical native selection/summary lifetime retained from MeasureQuantities (#7184).
-import { useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { resolve as resolveI18n } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import { useIfc } from '@/hooks/useIfc';
@@ -14,9 +14,10 @@ import { geometryVolumesSurviveAlignment } from '@/lib/compare/alignmentTrust';
 import { pickElementQuantities, rollupQuantities, rollupGeometryVolumes, rollupMeshArea, MEASURABLE_QUANTITY_TYPES, type PickedQuantity } from './quantities';
 import { collectMeshAreas, type MeshAreaEntry } from './mesh-area';
 import {
+  planStoredMeshAreaTargets,
   resolveSelectionMeshAreas,
   storedMeshAreasRevision,
-  subscribeStoredMeshAreas,
+  subscribeStoredMeshAreaPlan,
   type StoredAreaModel,
 } from './stored-mesh-areas';
 import type { MeshData } from '@ifc-lite/geometry';
@@ -30,7 +31,6 @@ import { siConverterFor, densitySiConverterFor, quantitySetsFor } from './quanti
 export function useSelectionQuantitySummary() {
   const selectedEntity = useViewerStore((s) => s.selectedEntity);
   const selectedEntitiesSet = useViewerStore((s) => s.selectedEntitiesSet);
-  const storedAreasRev = useSyncExternalStore(subscribeStoredMeshAreas, storedMeshAreasRevision);
   const mutationViews = useViewerStore((s) => s.mutationViews);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const { models, ifcDataStore, geometryResult, activeModelId } = useIfc();
@@ -97,6 +97,27 @@ export function useSelectionQuantitySummary() {
         }
       : undefined
   ), [models.size, ifcDataStore, geometryResult]);
+
+  // Identify reopened models whose OPFS flat meshes are needed for the current
+  // selection and not yet cached on their store. Reads start only when React
+  // commits the subscription below, keeping render pure.
+  const storedAreaPlan = useMemo(() => ({
+    request: {},
+    targets: planStoredMeshAreaTargets({
+      refs,
+      models,
+      legacyModel,
+      residentByModel: residentAreasByModel,
+      mutationViews,
+    }),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- mutationViews is edited in place; mutationVersion signals deletions/restores.
+  }), [refs, models, legacyModel, residentAreasByModel, mutationViews, mutationVersion]);
+
+  const subscribeStoredAreas = useCallback(
+    (onStoreChange: () => void) => subscribeStoredMeshAreaPlan(storedAreaPlan, onStoreChange),
+    [storedAreaPlan],
+  );
+  const storedAreasRev = useSyncExternalStore(subscribeStoredAreas, storedMeshAreasRevision);
 
   const summary = useMemo(() => {
     if (refs.length === 0) return null;
@@ -170,6 +191,7 @@ export function useSelectionQuantitySummary() {
       residentByModel: residentAreasByModel,
       meshAreasByModel,
       mutationViews,
+      request: storedAreaPlan.request,
     });
 
     const unitsCache = new Map<string, ProjectUnits>();
@@ -316,7 +338,7 @@ export function useSelectionQuantitySummary() {
       unknownUnits,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a mutation view is edited in place, so only mutationVersion shows that a quantity changed.
-  }, [refs, models, legacyModel, ifcDataStore, geometryResult, residentAreasByModel, meshAreasByModel, mutationViews, mutationVersion, storedAreasRev]);
+  }, [refs, models, legacyModel, ifcDataStore, geometryResult, residentAreasByModel, meshAreasByModel, storedAreaPlan, mutationViews, mutationVersion, storedAreasRev]);
 
   return { summary, refs, models, activeModelId };
 }

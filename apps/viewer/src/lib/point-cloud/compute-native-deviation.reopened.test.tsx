@@ -607,6 +607,7 @@ it('#14770/#14752 pointclouds.computeDeviation and DeviationPanel wait during st
   const computeOp = analyticsDeviationOperations.find((op) => op.id === 'pointclouds.computeDeviation')!;
   const opCtx = {
     signal: new AbortController().signal,
+    model: { id: MODEL, name: MODEL, expressIdOffset: 0, maxExpressId: 7 },
     commitAsync: <T,>(fn: () => Promise<T>) => fn(),
   } as unknown as OperationExecutionContext;
 
@@ -624,7 +625,7 @@ it('#14770/#14752 pointclouds.computeDeviation and DeviationPanel wait during st
     assert.equal(settled, false, 'computeDeviation operation waits while storedSceneRead is active');
     assert.equal(harness.bvhUploads, 0);
 
-    const movedPlacement = importPlacements(emptyPlacementState(), { [MODEL]: { translation: [0.5, 0, 0] } });
+    const movedPlacement = importPlacements(emptyPlacementState(), new Map([[MODEL, { translation: [0.5, 0, 0], locked: false }]]));
     useViewerStore.setState((s) => ({
       models: new Map([[MODEL, reopenedModel]]),
       ifcDataStore: reopenedModel.ifcDataStore,
@@ -666,7 +667,7 @@ it('#14770/#14752 pointclouds.computeDeviation and DeviationPanel wait during st
     await advance(15);
     assert.equal(panelHarness.bvhUploads, 0);
 
-    const nextPlacement = importPlacements(state().modelPlacement, { [MODEL]: { translation: [1.0, 0, 0] } });
+    const nextPlacement = importPlacements(state().modelPlacement, new Map([[MODEL, { translation: [1.0, 0, 0], locked: false }]]));
     useViewerStore.setState((s) => ({
       models: new Map([[MODEL, reopenedModel]]),
       ifcDataStore: reopenedModel.ifcDataStore,
@@ -697,6 +698,7 @@ it('#14770/#14752 pointclouds.computeDeviation answers stale and DeviationPanel 
   const computeOp = analyticsDeviationOperations.find((op) => op.id === 'pointclouds.computeDeviation')!;
   const opCtx = {
     signal: new AbortController().signal,
+    model: { id: MODEL, name: MODEL, expressIdOffset: 0, maxExpressId: 7 },
     commitAsync: <T,>(fn: () => Promise<T>) => fn(),
   } as unknown as OperationExecutionContext;
 
@@ -712,7 +714,7 @@ it('#14770/#14752 pointclouds.computeDeviation answers stale and DeviationPanel 
     endOpRead(false);
     await assert.rejects(
       pending,
-      (err: unknown) => err instanceof ToolExecutionError && err.code === ToolErrorCode.STALE_STATE,
+      (err: unknown) => err instanceof ToolExecutionError && err.code === ToolErrorCode.STATE_CHANGED,
     );
     assert.equal(harness.bvhUploads, 0);
     assert.equal(state().pointCloudDeviationComputed, false);

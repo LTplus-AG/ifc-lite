@@ -128,7 +128,11 @@ export function isSimpleRing(ring: readonly Point2[], eps: number): boolean {
   return true;
 }
 
-/** Collapse collinear vertices along straight edges without drifting off curves or dropping spikes. */
+/**
+ * Collapse collinear vertices along straight edges in linear O(n) time using an
+ * angular tolerance cone from the current run anchor so curves stay within
+ * `collinearEps` and 180-degree spikes are never dropped.
+ */
 export function simplifyCollinear(ring: readonly Point2[], collinearEps: number): Point2[] {
   const n = ring.length;
   if (n <= 3) return [...ring];
@@ -146,26 +150,48 @@ export function simplifyCollinear(ring: readonly Point2[], collinearEps: number)
       break;
     }
   }
+  const wrapAngle = (a: number) => {
+    while (a > Math.PI) a -= 2 * Math.PI;
+    while (a <= -Math.PI) a += 2 * Math.PI;
+    return a;
+  };
   const out: Point2[] = [ring[start]!];
   let runStart = ring[start]!;
-  let dropped: Point2[] = [];
   let curr = ring[(start + 1) % n]!;
+  let baseAngle = Math.atan2(curr[1] - runStart[1], curr[0] - runStart[0]);
+  let coneLo = -Math.PI, coneHi = Math.PI;
   for (let step = 2; step <= n; step++) {
     const next = ring[(start + step) % n]!;
     const ux = curr[0] - runStart[0], uy = curr[1] - runStart[1];
     const vx = next[0] - curr[0], vy = next[1] - curr[1];
     const forward = ux * vx + uy * vy > 0;
-    const flat = forward
-      && distPointToSegSq(curr, runStart, next) <= eps2
-      && dropped.every((p) => distPointToSegSq(p, runStart, next) <= eps2);
+    let flat = false;
+    if (forward) {
+      const rCurr = Math.hypot(ux, uy);
+      let nextLo = coneLo, nextHi = coneHi;
+      if (rCurr > collinearEps) {
+        const relCurr = wrapAngle(Math.atan2(uy, ux) - baseAngle);
+        const delta = Math.asin(Math.min(1, collinearEps / rCurr));
+        if (relCurr - delta > nextLo) nextLo = relCurr - delta;
+        if (relCurr + delta < nextHi) nextHi = relCurr + delta;
+      }
+      const nx = next[0] - runStart[0], ny = next[1] - runStart[1];
+      const relNext = wrapAngle(Math.atan2(ny, nx) - baseAngle);
+      if (nextLo <= nextHi && relNext >= nextLo && relNext <= nextHi && distPointToSegSq(curr, runStart, next) <= eps2) {
+        coneLo = nextLo;
+        coneHi = nextHi;
+        flat = true;
+      }
+    }
     if (flat) {
-      dropped.push(curr);
       curr = next;
     } else {
       out.push(curr);
       runStart = curr;
-      dropped = [];
       curr = next;
+      baseAngle = Math.atan2(curr[1] - runStart[1], curr[0] - runStart[0]);
+      coneLo = -Math.PI;
+      coneHi = Math.PI;
     }
   }
   if (out.length > 3) {

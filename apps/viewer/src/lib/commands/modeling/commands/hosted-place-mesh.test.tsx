@@ -27,10 +27,10 @@ import { MODEL_ID, seedModelingSession } from '@/test/modeling-session-fixture';
 import { routePlanPointer } from '@/components/viewer/plan/PlanPointer';
 import type { SnapResult, Vec2 } from '@/lib/snap/types';
 import '../builtin.js';
-import { commandPointerDown, commandPointerMove, getCommandRuntime } from '../runtime.js';
+import { commandPointerDown, commandPointerMove, getCommandRuntime, writeCommandField } from '../runtime.js';
 import { setRequestRemesh } from '../transaction.js';
 import type { CommandContext } from '../types.js';
-import { DOOR_PLACE, type HostedPlaceGesture } from './hosted-place.js';
+import { DOOR_PLACE, OPENING_PLACE, type HostedPlaceGesture } from './hosted-place.js';
 import { readHostedSlide, slideHandlePoint } from './hosted-slide.js';
 
 const FZK = readFileSync(new URL('../../../../../public/_fixtures/AC20-FZK-Haus.ifc', import.meta.url), 'latin1');
@@ -347,6 +347,65 @@ describe('mesh wall host selection and door placement (#15254)', () => {
     assert.deepEqual(DOOR_PLACE.validate!(gesture(), ctx()), { ok: true });
     click(3.1, WALL_Y + 1.85);
     assert.equal(doors().length, 1);
+  });
+
+  it('90° wall (0.9 m door and narrow opening) and 45° cavity wall get hostedPlace.angledWall; short stub stays accepted', async () => {
+    const rotate = (ring: readonly P2[], deg: number): P2[] => {
+      const r = (deg * Math.PI) / 180, c = Math.cos(r), sn = Math.sin(r);
+      return ring.map(([x, y]): P2 => [x * c - y * sn, x * sn + y * c]);
+    };
+
+    // 1. 90° mesh wall on #18698 (0.24 m along X at x = 3.0..3.24, 7 m along Y, clear of west wall #21966):
+    // both 0.9 m door and 0.15 m narrow opening get angledWall.
+    const { step: step90 } = replaceWallBodyWithMesh(FZK, 18676, 'tri', prismSpec([[3, 0], [3.24, 0], [3.24, 7], [3, 7]], 2.5, 'tri'));
+    await openFzk(step90);
+    move(3.12, WALL_Y + 1.5);
+    assert.equal(gesture().host?.expressId, WALL);
+    assert.deepEqual(DOOR_PLACE.validate!(gesture(), ctx()), { ok: false, reasonKey: 'hostedPlace.angledWall' });
+    assert.deepEqual(DOOR_PLACE.ghost!(gesture(), ctx()), []);
+    const refDoor90 = addHostedFillIn(useViewerStore, MODEL_ID, WALL, { kind: 'door', params: { Offset: 3.12, Width: 0.9, Height: 2 } });
+    assert.ok('error' in refDoor90);
+    assert.deepEqual(refDoor90.message, { labelKey: 'hostedPlace.angledWall' });
+
+    s().startCommand('opening.place');
+    const widthField = OPENING_PLACE.fields!.findIndex((f) => f.id === 'width');
+    act(() => { writeCommandField(widthField, 0.15); });
+    move(3.12, WALL_Y + 1.5);
+    assert.equal(gesture().host?.expressId, WALL);
+    assert.deepEqual(OPENING_PLACE.validate!(gesture(), ctx()), { ok: false, reasonKey: 'hostedPlace.angledWall' });
+    const refNarrow90 = addHostedFillIn(useViewerStore, MODEL_ID, WALL, { kind: 'opening', params: { Offset: 3.12, Sill: 0, Width: 0.15, Height: 1 } });
+    assert.ok('error' in refNarrow90);
+    assert.deepEqual(refNarrow90.message, { labelKey: 'hostedPlace.angledWall' });
+    s().exitModelWorkspace();
+
+    // 2. 45° two-leaf cavity mesh wall: refused as angledWall (not unevenWall).
+    const l1 = prismSpec(rotate([[0, 0], [7, 0], [7, 0.1], [0, 0.1]], 45), 2.5, 'tri');
+    const l2 = prismSpec(rotate([[0, 0.15], [7, 0.15], [7, 0.3], [0, 0.3]], 45), 2.5, 'tri');
+    const cavCoords = [...l1.coords, ...l2.coords];
+    const cavFaces = [...l1.faces, ...l2.faces.map((f) => f.map((v) => v + l1.coords.length))];
+    const { step: stepCav45 } = replaceWallBodyWithMesh(FZK, 18676, 'tri', { coords: cavCoords, faces: cavFaces, closed: true });
+    await openFzk(stepCav45);
+    move(3.1, WALL_Y + 3.1);
+    assert.equal(gesture().host?.expressId, WALL);
+    assert.deepEqual(DOOR_PLACE.validate!(gesture(), ctx()), { ok: false, reasonKey: 'hostedPlace.angledWall' });
+    s().exitModelWorkspace();
+
+    // 3. Short stub (0.5 m long along X × 0.6 m thick along Y) accepts a 0.3 m opening.
+    const { step: stepStub } = replaceWallBodyWithMesh(
+      FZK.replace(/^#(18771|18839)=IFCRELVOIDSELEMENT.*$/gm, ''),
+      18676,
+      'tri',
+      prismSpec([[3, 0], [3.5, 0], [3.5, 0.6], [3, 0.6]], 2.5, 'tri'),
+    );
+    await openFzk(stepStub);
+    s().startCommand('opening.place');
+    act(() => { writeCommandField(widthField, 0.3); });
+    move(3.25, WALL_Y + 0.3);
+    assert.equal(gesture().host?.expressId, WALL);
+    assert.deepEqual(OPENING_PLACE.validate!(gesture(), ctx()), { ok: true });
+    click(3.25, WALL_Y + 0.3);
+    const openings = (s().mutationViews.get(MODEL_ID)?.getNewEntities() ?? []).filter((e) => e.type.toUpperCase() === 'IFCOPENINGELEMENT');
+    assert.equal(openings.length, 1);
   });
 
   it('extruded walls: two-leaf cavity wall keeps cavity hits; L-shaped and curved walls win inside their body', async () => {

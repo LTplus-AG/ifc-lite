@@ -508,6 +508,35 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
     expect(placedBodyExtent(s30.store, placed30.openingId, s30.view)).not.toBeNull();
   });
 
+  it('90° wall refuses both 0.9 m door and narrow opening as angled; 45° cavity refuses as angled; short stub stays accepted', async () => {
+    const rotate = (ring: readonly P2[], deg: number): P2[] => {
+      const r = (deg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+      return ring.map(([x, y]): P2 => [x * c - y * s, x * s + y * c]);
+    };
+
+    // 90° wall: 0.2 m along X, 10 m along Y.
+    const s90 = await meshWallSession('tri', prismMesh([[0, 0], [0.2, 0], [0.2, 10], [0, 10]], 0, 3, 'tri'));
+    expect(resolveHostAnchor(s90.store, WALL, s90.view).hostOutlines).toHaveLength(1);
+    expect(() => place(s90, 'door', 0.1)).toThrow(SECTION_REFUSAL.angled);
+    expect(() => place(s90, 'opening', 0.1, { Width: 0.15 })).toThrow(SECTION_REFUSAL.angled);
+    expect(s90.view.getNewEntities()).toEqual([]);
+
+    // 45° two-leaf cavity wall (leaves y in [0, 0.10] and [0.15, 0.30], rotated 45°).
+    const leaf1 = prismMesh(rotate([[0, 0], [10, 0], [10, 0.1], [0, 0.1]], 45), 0, 3, 'tri');
+    const leaf2 = prismMesh(rotate([[0, 0.15], [10, 0.15], [10, 0.3], [0, 0.3]], 45), 0, 3, 'tri');
+    const sCav45 = await meshWallSession('tri', combineMeshes(leaf1, leaf2));
+    expect(resolveHostAnchor(sCav45.store, WALL, sCav45.view).hostOutlines).toHaveLength(2);
+    expect(() => place(sCav45, 'door', 3)).toThrow(SECTION_REFUSAL.angled);
+    expect(sCav45.view.getNewEntities()).toEqual([]);
+
+    // Short stub (0.5 m long along X, 0.6 m thick along Y): stays accepted, not misclassified as 90° angled.
+    const stub = await meshWallSession('tri', prismMesh([[0, 0], [0.5, 0], [0.5, 0.6], [0, 0.6]], 0, 3, 'tri'));
+    const placedStub = place(stub, 'opening', 0.25, { Width: 0.3 });
+    const cutStub = placedBodyExtent(stub.store, placedStub.openingId, stub.view)!;
+    expect(cutStub.min[1]).toBeCloseTo(-0.05, 5);
+    expect(cutStub.max[1]).toBeCloseTo(0.65, 5);
+  });
+
   it('refused mesh with valid PnIndex keeps only its picked bounds, matching localBodyExtent', async () => {
     for (const kind of ['tri', 'poly'] as const) {
       const openMesh = prismMesh(L_RING, 0, 3, kind);

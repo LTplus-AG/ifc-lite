@@ -39,10 +39,11 @@ export function wallOutline(store: IfcDataStore, view: MutablePropertyView | nul
   return hull.length >= 3 && !points.some((p) => inConvexOutline(hull, p, -INSIDE)) ? [hull] : null;
 }
 
-/** Whether `p` lies in a cavity (`<= MAX_CAVITY`) between two separate leaves at `x = p[0]`. */
+/** Whether `p` lies in a cavity (`<= MAX_CAVITY`) between two distinct leaves at `x = p[0]`. */
 function inLeafCavity(outlines: WallOutlineRings, p: Vec2, eps: number): boolean {
-  const intervals: Array<[number, number]> = [];
-  for (const ring of outlines) {
+  const intervals: Array<[lo: number, hi: number, ringIdx: number]> = [];
+  for (let ringIdx = 0; ringIdx < outlines.length; ringIdx++) {
+    const ring = outlines[ringIdx]!;
     if (ring.length < 3) continue;
     let minX = Infinity, maxX = -Infinity;
     for (const [rx] of ring) { if (rx < minX) minX = rx; if (rx > maxX) maxX = rx; }
@@ -56,15 +57,17 @@ function inLeafCavity(outlines: WallOutlineRings, p: Vec2, eps: number): boolean
       }
     }
     ys.sort((a, b) => a - b);
-    for (let i = 0; i + 1 < ys.length; i += 2) intervals.push([ys[i]!, ys[i + 1]!]);
+    for (let i = 0; i + 1 < ys.length; i += 2) intervals.push([ys[i]!, ys[i + 1]!, ringIdx]);
   }
   if (intervals.length < 2) return false;
   intervals.sort((a, b) => a[0] - b[0]);
-  let hi = intervals[0]![1];
+  let hi = intervals[0]![1], hiRing = intervals[0]![2];
   for (let i = 1; i < intervals.length; i++) {
-    const [lo, nextHi] = intervals[i]!;
-    if (lo > hi && p[1] >= hi - eps && p[1] <= lo + eps && lo - hi <= MAX_CAVITY + eps) return true;
-    if (nextHi > hi) hi = nextHi;
+    const [lo, nextHi, ringIdx] = intervals[i]!;
+    if (lo > hi && ringIdx !== hiRing && p[1] >= hi - eps && p[1] <= lo + eps && lo - hi <= MAX_CAVITY + eps) {
+      return true;
+    }
+    if (nextHi > hi) { hi = nextHi; hiRing = ringIdx; }
   }
   return false;
 }

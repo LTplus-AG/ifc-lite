@@ -30,19 +30,55 @@ export { NOISE, type PlanRing } from './wall-profile.js';
  */
 export type WallSection = readonly [number, number] | 'uneven' | 'split' | 'angled';
 
-/** True when every proper stretch of the wall has one straight run whose faces all lie at one angle past `CORNER`. */
-function isAngledWall(stretches: readonly Stretch[], ends: Interval, metre: number): boolean {
-  const tiny = NOISE * metre;
-  const proper = stretches.filter(({ x }) => x[1] > ends[0] + tiny && x[0] < ends[1] - tiny);
-  if (proper.length === 0 || proper.some(({ parts }) => parts.length !== 1)) return false;
-  for (let i = 1; i < proper.length; i++) {
-    if (Math.max(...growth(proper[i - 1]!.parts[0]!.at[1], proper[i]!.parts[0]!.at[0])) > FLUSH * metre) return false;
+/** Minimum share of total ring-edge length running at one steep angle (> CORNER) to classify a wall as angled. */
+const ANGLED_SHARE = 0.8;
+const ANGLED_BAND = 0.1;
+
+const angledCache = new WeakMap<readonly PlanRing[], boolean>();
+
+/**
+ * True when at least 80% of the wall's total plan-outline edge length runs in one
+ * direction (modulo 180°) that lies more than 40° off the placement +X axis.
+ * Catches both diagonal walls (single-leaf or multi-leaf cavity) and 90°-turned walls,
+ * while keeping short stubs (e.g. 0.5 m long × 0.6 m thick), L-shapes and curves out.
+ */
+export function isAngledWall(rings: readonly PlanRing[]): boolean {
+  const cached = angledCache.get(rings);
+  if (cached !== undefined) return cached;
+  let totalLen = 0, cos2 = 0, sin2 = 0;
+  const edges: Array<[len: number, theta: number]> = [];
+  for (const ring of rings) {
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i]!, b = ring[(i + 1) % ring.length]!;
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const len = Math.hypot(dx, dy);
+      if (!(len > 0)) continue;
+      let theta = Math.atan2(dy, dx);
+      if (theta < 0) theta += Math.PI;
+      if (theta >= Math.PI) theta -= Math.PI;
+      totalLen += len;
+      cos2 += len * Math.cos(2 * theta);
+      sin2 += len * Math.sin(2 * theta);
+      edges.push([len, theta]);
+    }
   }
-  const turned = proper.map((stretch) => directions(stretch, metre)).filter((d) => d !== null);
-  if (turned.length === 0) return false;
-  const angles = turned.flatMap(([a, b]) => [a, b]);
-  const lo = Math.min(...angles), hi = Math.max(...angles);
-  return hi - lo <= 0.1 && Math.abs((lo + hi) / 2) > CORNER;
+  let result = false;
+  if (totalLen > 0 && Math.hypot(cos2, sin2) > 1e-9 * totalLen) {
+    const dominant = Math.atan2(sin2, cos2) / 2; // in (-pi/2, pi/2]
+    const offX = Math.abs(dominant);
+    if (offX > CORNER) {
+      const domFold = dominant < 0 ? dominant + Math.PI : dominant;
+      let aligned = 0;
+      for (const [len, theta] of edges) {
+        let diff = Math.abs(theta - domFold);
+        if (diff > Math.PI / 2) diff = Math.PI - diff;
+        if (diff <= ANGLED_BAND) aligned += len;
+      }
+      result = aligned / totalLen >= ANGLED_SHARE;
+    }
+  }
+  angledCache.set(rings, result);
+  return result;
 }
 /** How far the wall goes on to the right of `x` without getting thinner than `least`. */
 function runTo(stretches: readonly Stretch[], x: number, least: number, tiny: number): number {
@@ -109,7 +145,7 @@ export function wallSectionAcross(rings: readonly PlanRing[], from: number, to: 
   const profile = profileOf(rings, metre);
   if (!profile) return null;
   const { stretches, ends: [whole, wholeTo] } = profile;
-  if (isAngledWall(stretches, profile.ends, metre)) return 'angled';
+  if (isAngledWall(rings)) return 'angled';
   const tiny = NOISE * metre;
   const first = stretches[0]?.x[0] ?? 0, last = stretches.at(-1)?.x[1] ?? 0;
   if (to > first && from < last) {

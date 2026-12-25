@@ -30,6 +30,7 @@ import { commandGhostId } from '../ghost.js';
 import { prismGhostMesh } from '../ghost-shapes.js';
 import type { CommandContext, CommandField, ModelingCommand } from '../types.js';
 import { defaultsField, dimOf, planeZ } from './placement-shared.js';
+import { isAngledWall } from '../../../../../../../packages/create/src/in-store/wall-section.js';
 import { SECTION_REASON } from '@/lib/wall-section-refusal';
 import { fromHostLocal, hostUnderCursor, sectionOf, toHostLocal, type HostHit } from './hosted-host.js';
 
@@ -158,6 +159,9 @@ function makeHostedPlace(kind: HostedFillKind): ModelingCommand<HostedPlaceGestu
     validate(g, ctx) {
       if (!ctx.workplane || ctx.storeyId === null) return { ok: false, reasonKey: 'modelingCommand.noPlane' };
       if (!g.host) return { ok: false, reasonKey: 'hostedPlace.noHost' };
+      if (g.host.hostKind === 'wall' && g.host.outlines && isAngledWall(g.host.outlines)) {
+        return { ok: false, reasonKey: SECTION_REASON.angled };
+      }
       if (!fits(kind, g, ctx)) return { ok: false, reasonKey: 'hostedPlace.outsideHost' };
       if (g.host.hostKind === 'slab' || g.offset === null) return { ok: true };
       const half = hostedSize(kind, g, ctx).Width / 2;

@@ -55,9 +55,11 @@ export async function sweepWithBackoff<T, R>(
   /** True when the request is still refused after its last try. */
   const staysRefused = async (index: number): Promise<boolean> => {
     for (const waitMs of BACKOFF_MS) {
-      if (retryTimeMs + waitMs >= MAX_RETRY_TIME_MS) return true;
-      const start = performance.now();
+      let start = performance.now();
       await new Promise((resolve) => setTimeout(resolve, waitMs));
+      retryTimeMs += performance.now() - start;
+      if (retryTimeMs >= MAX_RETRY_TIME_MS) return true;
+      start = performance.now();
       const again = await run(index);
       retryTimeMs += performance.now() - start;
       if (!again) return false;

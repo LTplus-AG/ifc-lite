@@ -155,7 +155,12 @@ export class Ifc5Exporter {
     let propertyCount = 0;
     let meshCount = 0;
     const quantities = new Ifc5QuantityWriter(this.dataStore, options.applyMutations !== false ? this.mutationView : null, options.onlyKnownProperties !== false);
-    const addRemovals = removedValues(this.dataStore, options.changesOnly && options.applyMutations !== false ? this.mutationView : null, options.onlyKnownProperties !== false);
+    const addRemovals = removedValues(
+      this.dataStore,
+      options.changesOnly && options.applyMutations !== false ? this.mutationView : null,
+      options.onlyKnownProperties !== false,
+      options.includeProperties !== false,
+    );
     const sinks: PsetPropertySinks = { unrepresentedPropertySets: [], propertyCollisions: [], roundedIntegers: [] };
 
     // Find the project entity so we can create a root node pointing to it
@@ -227,7 +232,7 @@ export class Ifc5Exporter {
       }
 
       addClassificationAttribute(this.dataStore, expressId, attributes);
-      if (options.includeProperties !== false) addRemovals(attributes, expressId, row);
+      addRemovals(attributes, expressId, row);
 
       // Build node
       const node: IfcxNodeOutput = { path };

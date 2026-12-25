@@ -59,7 +59,7 @@ function statedBy(key: string, value: unknown, source: Members, baseQuantities: 
 export type RemovedValues = (attributes: Attributes, entityId: number, now: { name: string; description: string }) => void;
 
 /** For a changes-only export of `view`; without one there is nothing to remove. */
-export function removedValues(store: IfcDataStore, view: MutablePropertyView | null, onlyKnown: boolean): RemovedValues {
+export function removedValues(store: IfcDataStore, view: MutablePropertyView | null, onlyKnown: boolean, includeProperties = true): RemovedValues {
   if (!view) return () => {};
   const before = new Ifc5QuantityWriter(store, null, false), after = new Ifc5QuantityWriter(store, view, false);
   const quantitiesBefore = new Ifc5QuantityReader(store, null), quantitiesAfter = new Ifc5QuantityReader(store, view);
@@ -106,21 +106,23 @@ export function removedValues(store: IfcDataStore, view: MutablePropertyView | n
     if (view.hasNewEntity(id)) return;
     const gone = cleared(id, now);
     const node = sourceNode(id);
-    if (!node) {
-      const current = written(id, view, after);
-      gone.push(...Object.keys(written(id, null, before)).filter((key) => !Object.hasOwn(current, key)));
-    } else {
-      // `nodeName()` reads legacy `bsi::ifc::name` before `bsi::ifc::prop::Name`, so any edit to Name must remove it.
-      if (node.attributes.has(LEGACY_NAME) && now.name !== store.entities.getName(id)) gone.push(LEGACY_NAME);
-      const source = members(id, null, quantitiesBefore), current = members(id, view, quantitiesAfter);
-      const baseQuantities = [...new Set(quantitiesBefore.read(id).map(({ setName }) => setName))].filter((name) => BASE_QUANTITIES.test(name));
-      if (!current.hasAll(source)) for (const [key, value] of node.attributes) {
-        if (key === NAME || key === LEGACY_NAME || key === DESCRIPTION) continue;
-        const { members: stated, repeats } = statedBy(key, value, source, baseQuantities);
-        const lost = stated.filter(([set, name]) => !current.has(set, name));
-        // The new value of an edited member is in the file under this exporter's own key.
-        const replaced = stated.length > 0 && stated.every(([set, name]) => !current.isSame(source, set, name) && Object.hasOwn(attributes, `${V5A_ATTR_PREFIX}${set}::${name}`));
-        if (replaced || (lost.length > 0 && (lost.length === stated.length || !onlyKnown)) || (repeats !== undefined && !current.hasValue(repeats, value))) gone.push(key);
+    // `nodeName()` reads legacy `bsi::ifc::name` before `bsi::ifc::prop::Name`, so any edit to Name must remove it.
+    if (node?.attributes.has(LEGACY_NAME) && now.name !== store.entities.getName(id)) gone.push(LEGACY_NAME);
+    if (includeProperties) {
+      if (!node) {
+        const current = written(id, view, after);
+        gone.push(...Object.keys(written(id, null, before)).filter((key) => !Object.hasOwn(current, key)));
+      } else {
+        const source = members(id, null, quantitiesBefore), current = members(id, view, quantitiesAfter);
+        const baseQuantities = [...new Set(quantitiesBefore.read(id).map(({ setName }) => setName))].filter((name) => BASE_QUANTITIES.test(name));
+        if (!current.hasAll(source)) for (const [key, value] of node.attributes) {
+          if (key === NAME || key === LEGACY_NAME || key === DESCRIPTION) continue;
+          const { members: stated, repeats } = statedBy(key, value, source, baseQuantities);
+          const lost = stated.filter(([set, name]) => !current.has(set, name));
+          // The new value of an edited member is in the file under this exporter's own key.
+          const replaced = stated.length > 0 && stated.every(([set, name]) => !current.isSame(source, set, name) && Object.hasOwn(attributes, `${V5A_ATTR_PREFIX}${set}::${name}`));
+          if (replaced || (lost.length > 0 && (lost.length === stated.length || !onlyKnown)) || (repeats !== undefined && !current.hasValue(repeats, value))) gone.push(key);
+        }
       }
     }
     // Without a Name a reader takes the key of the element in the tree, which is the old name. An empty one is a name.

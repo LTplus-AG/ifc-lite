@@ -256,4 +256,68 @@ END-ISO-10303-21;`;
       expect(composed.entities.getName(id)).toBe(nextName);
     }
   });
+
+  it('includeProperties: false still emits Name/Description and legacy name removals without touching excluded sets (#15040)', async () => {
+    const legacyText = JSON.stringify({
+      header: { id: 'x', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: 't' },
+      imports: [], schemas: {},
+      data: [{ path: guid(20), attributes: {
+        'bsi::ifc::class': { code: 'IfcWall', uri: 'x' },
+        'bsi::ifc::name': 'wall',
+        'bsi::ifc::prop::Description': 'a wall',
+        'bsi::ifc::prop::IsExternal': true,
+        'bsi::ifc::prop::Height': 3,
+      } }],
+    });
+    const noProps: Ifc5ExportOptions = { ...ALL, includeProperties: false };
+
+    // Clear Name + Description while also deleting a property and quantity: entity removals emit, excluded sets stay untouched.
+    const store1 = await readIfcx(legacyText);
+    const view1 = viewOf(store1);
+    const id1 = wallOf(store1);
+    view1.setAttribute(id1, 'Name', '');
+    view1.setAttribute(id1, 'Description', '');
+    view1.deleteProperty(id1, 'Pset_WallCommon', 'IsExternal');
+    view1.deleteQuantity(id1, 'Qto_WallBaseQuantities', 'Height');
+    const clearedContent = changesOf(store1, view1, noProps).content;
+    const clearedAttrs = attributesOf(clearedContent);
+    expect(clearedAttrs).toMatchObject({
+      'bsi::ifc::prop::Name': '',
+      'bsi::ifc::name': null,
+      'bsi::ifc::prop::Description': null,
+    });
+    expect(Object.hasOwn(clearedAttrs, 'bsi::ifc::prop::IsExternal')).toBe(false);
+    expect(Object.hasOwn(clearedAttrs, 'bsi::ifc::prop::Height')).toBe(false);
+    const composedCleared = await parseFederatedIfcx([
+      { name: 'source.ifcx', buffer: bytesOf(legacyText) },
+      { name: 'changes.ifcx', buffer: bytesOf(clearedContent) },
+    ]);
+    const cid1 = Array.from(composedCleared.entities.expressId).find((row) => composedCleared.entities.getGlobalId(row) === guid(20))!;
+    expect(composedCleared.entities.getName(cid1)).toBe('');
+    expect(composedCleared.entities.getDescription(cid1)).toBe('');
+    expect(composedCleared.properties.getForEntity(cid1).flatMap((s) => s.properties.map((p) => `${p.name}=${p.value}`))).toContain('IsExternal=true');
+    expect(composedCleared.quantities.getForEntity(cid1).flatMap((s) => s.quantities.map((q) => `${q.name}=${q.value}`))).toContain('Height=3');
+
+    // Rename Name with includeProperties: false removes legacy bsi::ifc::name so composed reload sees the new name.
+    const store2 = await readIfcx(legacyText);
+    const view2 = viewOf(store2);
+    view2.setAttribute(wallOf(store2), 'Name', 'renamed');
+    const renamedContent = changesOf(store2, view2, noProps).content;
+    expect(attributesOf(renamedContent)).toMatchObject({
+      'bsi::ifc::prop::Name': 'renamed',
+      'bsi::ifc::name': null,
+    });
+    const composedRenamed = await parseFederatedIfcx([
+      { name: 'source.ifcx', buffer: bytesOf(legacyText) },
+      { name: 'changes.ifcx', buffer: bytesOf(renamedContent) },
+    ]);
+    const cid2 = Array.from(composedRenamed.entities.expressId).find((row) => composedRenamed.entities.getGlobalId(row) === guid(20))!;
+    expect(composedRenamed.entities.getName(cid2)).toBe('renamed');
+
+    // applyMutations: false with includeProperties: false emits no removals.
+    const unmutated = attributesOf(changesOf(store1, view1, { ...noProps, applyMutations: false }).content);
+    expect(Object.values(unmutated)).not.toContain(null);
+    expect(unmutated['bsi::ifc::prop::Name']).toBe('wall');
+    expect(unmutated['bsi::ifc::prop::Description']).toBe('a wall');
+  });
 });

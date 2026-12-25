@@ -105,27 +105,34 @@ export async function plainStepModelBytes(input: Uint8Array | ArrayBuffer): Prom
 
 const PLAIN_SCHEMA = /^FILE_SCHEMA\s*\(\s*\(\s*'(?:IFC2X3|IFC4|IFC4X3|IFC4X3_ADD2)'\s*\)\s*\)\s*;/;
 
-/** One FILE_SCHEMA, naming a released schema without escapes. */
+/** One FILE_SCHEMA in any spelling, with no comment before it, naming a released schema without escapes. */
 function namesPlainSchema(bytes: Uint8Array): boolean {
   const head = LATIN1.decode(bytes.slice(0, 256 * 1024));
-  const at = head.indexOf('FILE_SCHEMA');
-  return at >= 0 && head.indexOf('FILE_SCHEMA', at + 1) < 0 && PLAIN_SCHEMA.test(head.slice(at, at + 200));
+  const found = [...head.matchAll(/\w*FILE_SCHEMA/gi)];
+  if (found.length !== 1) return false;
+  const at = found[0].index;
+  return !head.slice(0, at).includes('/*') && PLAIN_SCHEMA.test(head.slice(at, at + 200));
 }
 
 /**
  * Whether the record between two offsets might be refused for its width
  * (`stepRecordWidthRefusal`: 256 attributes, 2 ** 24 values) or reported for
- * its depth (`parseAttributeValue`: 100 levels). Comments count as a doubt.
+ * its depth (`parseAttributeValue`: 100 levels). Comments count as a doubt, and
+ * so does a quote that does not start a value: it opens no string there.
  */
 function mayBeRefused(bytes: Uint8Array, start: number, end: number): boolean {
   if (end - start < 200) return false; // too short for either
   if (end - start >= 2 ** 24) return true;
   let depth = 0;
   let separators = 0;
+  let before = 0; // the last byte that is not blank
   for (let i = start; i < end; i++) {
     const c = bytes[i];
+    if (c <= 0x20) continue;
     if (c === 0x27 /* ' */) {
-      i = bytes.indexOf(0x27, i + 1); // a doubled quote opens the next one
+      // A doubled quote closes one string and opens the next.
+      if (before !== 0x28 && before !== 0x2c && bytes[i - 1] !== 0x27) return true;
+      i = bytes.indexOf(0x27, i + 1);
       if (i < 0 || i >= end) return true;
     } else if (c === 0x28 /* ( */) {
       if (++depth > 100) return true;
@@ -136,6 +143,7 @@ function mayBeRefused(bytes: Uint8Array, start: number, end: number): boolean {
     } else if (c === 0x2f /* / */) {
       return true;
     }
+    before = c;
   }
   return true;
 }

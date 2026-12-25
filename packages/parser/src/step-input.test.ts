@@ -33,6 +33,8 @@ describe('plainStepModelBytes', () => {
     ['257 attributes in the last of two records', `${WALL}\n#2=IFCWALL(${values(257)});`],
     ['a list 100 levels deep', wall(nested(100) + ' '.repeat(200))],
     ['a comment inside a long record', wall(`${' '.repeat(200)}/* ) */ $`)],
+    ['257 attributes that a stray quote seems to enclose', `#2=IFCWALL(12'${values(258)}');`],
+    ['257 attributes behind two strings in one value', `#2=IFCWALL('a' '${values(258)}');`],
     ['an open string', "#2=IFCWALL('open,$);"],
   ])('leaves a model with %s to the parser', async (_name, records) => {
     expect(await plainStepModelBytes(model(records))).toBeUndefined();
@@ -40,8 +42,17 @@ describe('plainStepModelBytes', () => {
 
   it.each([
     "('IFC4X4_DEV_20250101')", "('ifc4x4_dev')", "('IFC4\\X\\584')", "('IFC4','IFC2X3')", "(/* IFC4X4 */ 'IFC4')", '($)', "('IFC4');\nFILE_SCHEMA(('IFC4X4')",
+    "('IFC4');\nfile_schema(('IFC4X4_DEV_20250101')", "('IFC4');\nMY_FILE_SCHEMA(('IFC4')",
   ])('leaves a model with FILE_SCHEMA %s to the parser', async (schema) => {
     expect(await plainStepModelBytes(model(WALL, schema))).toBeUndefined();
+  });
+
+  it('leaves a model whose FILE_SCHEMA may be a comment to the parser', async () => {
+    const text = new TextDecoder().decode(model(WALL)).replace('FILE_SCHEMA', "/* FILE_SCHEMA(('IFC4')); */\nFILE_SCHEMA");
+    for (const schema of ['FILE_SCHEMA', 'file_schema']) {
+      expect(await plainStepModelBytes(new TextEncoder().encode(text.replace('*/\nFILE_SCHEMA', `*/\n${schema}`)))).toBeUndefined();
+    }
+    expect(await plainStepModelBytes(new TextEncoder().encode(text.replace(/\*\/\nFILE_SCHEMA.*\n/, '*/\n')))).toBeUndefined();
   });
 
   it('leaves input that is no complete STEP file to the parser', async () => {

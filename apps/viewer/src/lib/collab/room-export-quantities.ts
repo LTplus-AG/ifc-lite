@@ -12,7 +12,7 @@ import type { Quantity, QuantitySet, QuantityType } from '@ifc-lite/data';
 import type { Mutation, MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { QUANTITY_TYPE_UNIT } from '@/lib/units/display.js';
-import { withNamedUnit } from './quantity-declaration.js';
+import { declarationOf, withNamedUnit } from './quantity-declaration.js';
 import { notedQuantity, quantityByNotes, type QuantityNotes } from './room-quantity-types.js';
 import { holdsFileUnits, inUnitOfFile, quantityInRoom, roomUnitsOf } from './room-units.js';
 
@@ -23,7 +23,8 @@ const UNKNOWN = 'type or unit not known', SAME_NAME = 'the set or one of its nam
 interface Edited { sourceId: number; set: string; name: string; quantity: Quantity | null | undefined }
 
 export class RoomExportQuantities {
-  private readonly omissions = new Set<string>();
+  /** Why a quantity is not in the file as it is in the room, by element, set and name. */
+  private readonly omissions = new Map<string, { sourceId: number; set: string; name: string; reason: string }>();
   private readonly edited = new Map<string, Edited>();
   private readonly units: SlotUnits;
 
@@ -40,11 +41,11 @@ export class RoomExportQuantities {
       // An earlier version left out what it could not convert, so that is not gone from the room for certain.
       const gone = missing.filter((each) => quantityInRoom(this.roomStore, each, this.units) !== null);
       for (const each of missing) if (!gone.includes(each)) this.omit(sourceId, set, each.name, NOT_IN_ROOM);
-      if (!inRoom.has(set) && gone.length === originals.size) {
+      const shared = isShared(inFile, set);
+      if (!shared && !inRoom.has(set) && gone.length === originals.size) {
         this.view.deleteQuantitySet(sourceId, set);
         continue;
       }
-      const shared = isShared(inFile, set);
       for (const { name } of gone) {
         if (shared) this.omit(sourceId, set, name, SAME_NAME);
         else removeQuantity(this.view, sourceId, set, name);
@@ -52,7 +53,7 @@ export class RoomExportQuantities {
       for (const [name, value] of values) {
         const original = originals.get(name);
         const noted = notes ? quantityByNotes(notes, sourceId, set, { name, value }) : notedQuantity(this.roomStore, roomId, set, { name, value });
-        if (original && value === (quantityInRoom(this.roomStore, original, this.units) ?? original.value)) continue;
+        if (original && value === (quantityInRoom(this.roomStore, original, this.units) ?? original.value) && this.sameMeaning(noted, original)) continue;
         if (shared) this.omit(sourceId, set, name, SAME_NAME);
         else this.write(sourceId, set, name, this.known(noted, { name, value }, original));
       }
@@ -62,18 +63,26 @@ export class RoomExportQuantities {
   /** Note this person's quantity edits on top of the room. Returns the other edits. */
   takeEdits(roomView: MutablePropertyView | undefined, edits: readonly Mutation[], sourceIdOf: ReadonlyMap<number, number>): Mutation[] {
     return edits.filter(({ type, entityId: roomId, psetName: set, propName }) => {
-      if (!type.endsWith('_QUANTITY') || !set) return true;
-      const sourceId = sourceIdOf.get(roomId)!, inFile = this.file.getQuantities(sourceId);
+      if (!set || !type.includes('_QUANTITY')) return true;
+      const sourceId = sourceIdOf.get(roomId)!, inFile = this.file.getQuantities(sourceId), shared = isShared(inFile, set);
+      if (!type.endsWith('_QUANTITY')) {
+        // A set is taken away whole. By its name alone that would take every set of the name; a detachment says which one.
+        const refused = shared && type === 'DELETE_QUANTITY_SET';
+        if (refused) for (const name of membersOf(inFile, set).keys()) this.omit(sourceId, set, name, SAME_NAME);
+        if (!shared) for (const [key, each] of this.omissions) if (each.sourceId === sourceId && each.set === set) this.omissions.delete(key);
+        return !refused;
+      }
       const now = membersOf(roomView!.getQuantitiesForEntity(roomId), set), before = membersOf(this.roomStore.getQuantities(roomId), set);
       for (const name of propName === undefined ? new Set([...now.keys(), ...before.keys()]) : [propName]) {
-        if (isShared(inFile, set)) { this.omit(sourceId, set, name, SAME_NAME); continue; }
+        if (shared) { this.omit(sourceId, set, name, SAME_NAME); continue; }
         const quantity = now.get(name);
         // One that is new, or was given another type here, is of the type this person chose.
         const known = quantity && before.get(name)?.type === quantity.type
           ? this.known(notedQuantity(this.roomStore, roomId, set, quantity), quantity, membersOf(inFile, set).get(name)) : quantity;
-        // A unit named in the edit counts over the one the number had before.
-        const named = quantity && known && withNamedUnit({ ...(quantity.unit ? quantity : known), type: known.type });
-        this.edited.set(JSON.stringify([sourceId, set, name]), { sourceId, set, name, quantity: quantity ? named ?? null : undefined });
+        // A unit named in the edit counts over the one the number had before. Without the one taken away it is in the unit of the file.
+        const unitChanged = quantity?.unit || roomView!.getQuantityMutation(roomId, set, name)?.unitRemoved;
+        const named = quantity && known && withNamedUnit({ ...(unitChanged ? quantity : known), type: known.type });
+        this.edited.set(keyOf(sourceId, set, name), { sourceId, set, name, quantity: quantity ? named ?? null : undefined });
       }
       return false;
     });
@@ -83,9 +92,12 @@ export class RoomExportQuantities {
   settle(): string[] {
     for (const { sourceId, set, name, quantity } of this.edited.values()) {
       if (quantity !== undefined) this.write(sourceId, set, name, quantity);
-      else if (membersOf(this.view.getQuantitiesForEntity(sourceId), set).has(name)) removeQuantity(this.view, sourceId, set, name);
+      else {
+        this.omissions.delete(keyOf(sourceId, set, name));
+        if (membersOf(this.view.getQuantitiesForEntity(sourceId), set).has(name)) removeQuantity(this.view, sourceId, set, name);
+      }
     }
-    return [...this.omissions];
+    return [...this.omissions.values()].map(({ sourceId, set, name, reason }) => `#${sourceId} ${set}.${name} (${reason})`);
   }
 
   /** What a number in the room measures: as the room notes it, else as the file has it. Its name says nothing. */
@@ -96,10 +108,22 @@ export class RoomExportQuantities {
     return inUnitOfFile(original, this.units) === null ? null : { name, value, type: original.type };
   }
 
+  /** Whether an equal number also measures what it does in the file. With nothing known to the contrary it does. */
+  private sameMeaning(noted: Quantity | null | undefined, original: Quantity): boolean {
+    if (!noted) return true;
+    const inRoom = inUnitOfFile(noted, this.units), inFile = inUnitOfFile(original, this.units);
+    if (inRoom !== null || inFile !== null) return noted.type === original.type && inRoom === inFile;
+    // Neither can be converted, so the units themselves have to be the same.
+    return JSON.stringify(declarationOf(noted)) === JSON.stringify(declarationOf(original));
+  }
+
   private write(sourceId: number, set: string, name: string, quantity: Quantity | null): void {
     const value = quantity && !this.unitIsUnknown(quantity.type) ? inUnitOfFile(quantity, this.units) : null;
     if (value === null) this.omit(sourceId, set, name, UNKNOWN);
-    else this.view.setQuantity(sourceId, set, name, value, quantity!.type, null);
+    else {
+      this.view.setQuantity(sourceId, set, name, value, quantity!.type, null);
+      this.omissions.delete(keyOf(sourceId, set, name));
+    }
   }
 
   private unitIsUnknown(type: QuantityType): boolean {
@@ -108,9 +132,11 @@ export class RoomExportQuantities {
   }
 
   private omit(sourceId: number, set: string, name: string, reason: string): void {
-    this.omissions.add(`#${sourceId} ${set}.${name} (${reason})`);
+    this.omissions.set(keyOf(sourceId, set, name), { sourceId, set, name, reason });
   }
 }
+
+const keyOf = (sourceId: number, set: string, name: string): string => JSON.stringify([sourceId, set, name]);
 
 /** The members of a set in the file. The room holds sets of one name as one, where the last number of a name wins. */
 const membersOf = (sets: readonly QuantitySet[], set: string): Map<string, Quantity> =>

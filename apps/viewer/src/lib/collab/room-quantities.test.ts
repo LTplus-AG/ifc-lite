@@ -144,6 +144,46 @@ describe('the file a joiner exports', () => {
     assert.deepEqual(warnings, [`1 quantity value(s) of the shared model not written: #10 ${SET}.Duration ${UNKNOWN}`]);
   });
 
+  it('has a changed type or unit also when the number is the same', async () => {
+    const shared = await share(ifc([[SET, ["IFCQUANTITYLENGTH('Length',$,$,3000.,$)", "IFCQUANTITYTIME('Duration',$,$,12.,$)", "IFCQUANTITYLENGTH('Height',$,#6,3.,$)",
+      "IFCQUANTITYLENGTH('Depth',$,#7,2.,$)", "IFCQUANTITYAREA('NetArea',$,#9,5.,$)"]]])), store = await join(shared);
+    const declare = (name: string, value: number, declaration: collab.QuantityDeclaration) => collab.setQuantityValue(shared.doc, shared.wall, SET, name, value, declaration);
+    declare('Length', 3000, { type: 'IfcQuantityLength', unit: { symbol: 'm', siScale: 1 } });
+    declare('Duration', 12, { type: 'IfcQuantityCount' });
+    declare('Height', 3000, { type: 'IfcQuantityLength', unit: { symbol: 'mm', siScale: 0.001 } });
+    declare('NetArea', 5, { type: 'IfcQuantityArea', unit: { symbol: 'cm²', siScale: 0.0001 } });
+    const { records, warnings } = await exported(store);
+    // The height is the same length as before, so the file keeps its record. The unit of the depth was never known.
+    assert.deepEqual(records, ["IFCQUANTITYAREA('NetArea',$,#9,5.)", "IFCQUANTITYCOUNT('Duration',$,$,12.)", "IFCQUANTITYLENGTH('Depth',$,#7,2.)",
+      "IFCQUANTITYLENGTH('Height',$,#6,3.)", "IFCQUANTITYLENGTH('Length',$,$,3000000.)"]);
+    assert.deepEqual(warnings, [`1 quantity value(s) of the shared model not written: #10 ${SET}.NetArea ${UNKNOWN}`]);
+  });
+
+  it('has a number in the unit of the file when this person took its own unit away', async () => {
+    const shared = await share(FILE);
+    collab.setQuantityValue(shared.doc, shared.wall, SET, 'Length', 3.5, { type: 'IfcQuantityLength', unit: { symbol: 'm', siScale: 1 } });
+    const store = await join(shared), lengthAfter = async (unit: null | undefined) =>
+      (await exported(store, (view, wall) => { view.setQuantity(wall, SET, 'Length', 2, QuantityType.Length, unit); })).records[0];
+    assert.equal(await lengthAfter(null), "IFCQUANTITYLENGTH('Length',$,$,2.)");
+    assert.equal(await lengthAfter(undefined), "IFCQUANTITYLENGTH('Length',$,$,2000.)", 'the unit stays when only the number is changed');
+  });
+
+  it('does not name a quantity as missing that this person has since put right or removed', async () => {
+    const shared = await share(ifc([[SET, ["IFCQUANTITYTIME('Duration',$,$,12.,$)", "IFCQUANTITYLENGTH('Length',$,$,3000.,$)"]], ['Q', ["IFCQUANTITYLENGTH('Depth',$,#7,2.,$)", "IFCQUANTITYLENGTH('Width',$,$,7.,$)"]]]));
+    oldWrite(shared.doc, shared.wall, SET, 'Duration', 13);
+    oldWrite(shared.doc, shared.wall, 'Qto_Custom', 'Duration', 12);
+    collab.deleteQuantityValue(shared.doc, shared.wall, 'Q', 'Depth');
+    const store = await join(shared);
+    const named = (...each: string[]) => [`${each.length} quantity value(s) of the shared model not written: ${each.join(', ')}`];
+    const duration = `#10 ${SET}.Duration ${UNKNOWN}`, custom = `#10 Qto_Custom.Duration ${UNKNOWN}`, depth = '#10 Q.Depth (not in the room, kept as in the file)';
+    assert.deepEqual((await exported(store)).warnings, named(duration, depth, custom));
+    const corrected = await exported(store, (view, wall) => { view.setQuantity(wall, SET, 'Duration', 13, QuantityType.Time); });
+    assert.ok(corrected.records.includes("IFCQUANTITYTIME('Duration',$,$,13.)"));
+    assert.deepEqual(corrected.warnings, named(depth, custom));
+    const removed = await exported(store, (view, wall) => { view.deleteQuantity(wall, SET, 'Duration'); view.deleteQuantitySet(wall, 'Qto_Custom'); view.deleteQuantitySet(wall, 'Q'); });
+    assert.deepEqual([removed.records, removed.warnings], [["IFCQUANTITYLENGTH('Length',$,$,3000.)"], []]);
+  });
+
   it('never works an area out from the length unit when the area unit cannot be read', async () => {
     const store = await join(await share(ifc([[SET, ["IFCQUANTITYAREA('NetArea',$,$,5.,$)", "IFCQUANTITYLENGTH('Length',$,$,3000.,$)"]]])));
     const added = await exported(store, (view, wall) => {
@@ -181,6 +221,14 @@ describe('the file a joiner exports', () => {
     const edited = await exported(store, (view, wall) => { view.setQuantity(wall, 'Q', 'Length', 1500, QuantityType.Length); });
     const warning = [`1 quantity value(s) of the shared model not written: #10 Q.Length ${SAME_NAME}`];
     assert.deepEqual([edited.records, edited.warnings], [file, warning]);
+    // Nor does it lose both when the set is removed, here or in the room.
+    const gone = [`2 quantity value(s) of the shared model not written: #10 Q.Length ${SAME_NAME}, #10 Q.Width ${SAME_NAME}`];
+    const removed = await exported(store, (view, wall) => { view.deleteQuantitySet(wall, 'Q'); });
+    assert.deepEqual([removed.records, removed.warnings], [file, gone]);
+    const without = await share(two);
+    for (const name of ['Length', 'Width']) collab.deleteQuantityValue(without.doc, without.wall, 'Q', name);
+    const left = await exported(await join(without));
+    assert.deepEqual([left.records, left.warnings], [file, gone]);
     oldWrite(shared.doc, shared.wall, 'Q', 'Length', 1500);
     const changed = await exported(await join(shared));
     assert.deepEqual([changed.records, changed.warnings], [file, warning]);

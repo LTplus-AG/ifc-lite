@@ -198,7 +198,10 @@ export class Ifc5Exporter {
       };
 
       // Name → bsi::ifc::prop::Name (IFC5 uses prop namespace, not bsi::ifc::name)
-      const name = row.name || maps.spatialNodeNames.get(expressId);
+      // Do not fall back to the unedited spatial-tree name when the session explicitly cleared Name (#15040).
+      const nameCleared = options.applyMutations !== false && Boolean(this.mutationView)
+        && Boolean(this.dataStore.entities.getName(expressId)) && !row.name;
+      const name = row.name || (nameCleared ? '' : maps.spatialNodeNames.get(expressId));
       if (name) {
         attributes['bsi::ifc::prop::Name'] = name;
       }

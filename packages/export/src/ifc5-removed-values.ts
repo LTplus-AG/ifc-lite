@@ -16,7 +16,7 @@ import { Ifc5QuantityWriter } from './ifc5-quantities.js';
 import { Ifc5QuantityReader } from './ifc5-quantity-read.js';
 
 type Attributes = Record<string, unknown>;
-const NAME = 'bsi::ifc::prop::Name', DESCRIPTION = 'bsi::ifc::prop::Description';
+const NAME = 'bsi::ifc::prop::Name', LEGACY_NAME = 'bsi::ifc::name', DESCRIPTION = 'bsi::ifc::prop::Description';
 /** The set the IFCX reader gives a quantity whose key names none. */
 const BASE_QUANTITIES = /^(Qto_.*)?BaseQuantities$/;
 
@@ -110,10 +110,12 @@ export function removedValues(store: IfcDataStore, view: MutablePropertyView | n
       const current = written(id, view, after);
       gone.push(...Object.keys(written(id, null, before)).filter((key) => !Object.hasOwn(current, key)));
     } else {
+      // `nodeName()` reads legacy `bsi::ifc::name` before `bsi::ifc::prop::Name`, so any edit to Name must remove it.
+      if (node.attributes.has(LEGACY_NAME) && now.name !== store.entities.getName(id)) gone.push(LEGACY_NAME);
       const source = members(id, null, quantitiesBefore), current = members(id, view, quantitiesAfter);
       const baseQuantities = [...new Set(quantitiesBefore.read(id).map(({ setName }) => setName))].filter((name) => BASE_QUANTITIES.test(name));
       if (!current.hasAll(source)) for (const [key, value] of node.attributes) {
-        if (key === NAME || key === DESCRIPTION) continue;
+        if (key === NAME || key === LEGACY_NAME || key === DESCRIPTION) continue;
         const { members: stated, repeats } = statedBy(key, value, source, baseQuantities);
         const lost = stated.filter(([set, name]) => !current.has(set, name));
         // The new value of an edited member is in the file under this exporter's own key.
@@ -122,6 +124,6 @@ export function removedValues(store: IfcDataStore, view: MutablePropertyView | n
       }
     }
     // Without a Name a reader takes the key of the element in the tree, which is the old name. An empty one is a name.
-    for (const key of gone) if (!Object.hasOwn(attributes, key)) attributes[key] = key === NAME ? '' : null;
+    for (const key of gone) if (key === NAME || !Object.hasOwn(attributes, key)) attributes[key] = key === NAME ? '' : null;
   };
 }

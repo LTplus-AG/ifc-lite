@@ -192,4 +192,68 @@ describe('a changes-only file over its source has what a full export has (#15040
     expect(content).toContain(guid(90));
     expect(content).not.toContain('null');
   });
+
+  it('clearing the name of a spatial container overrides the spatial-tree fallback (#15040)', async () => {
+    const spatialStep = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('o','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('${guid(1)}',$,'Project',$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#10=IFCBUILDINGSTOREY('${guid(10)}',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);
+#11=IFCRELAGGREGATES('${guid(11)}',$,$,$,#1,(#10));
+#20=IFCWALL('${guid(20)}',$,'wall','a wall',$,$,$,$,$);
+#12=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(12)}',$,$,$,(#20),#10);
+ENDSEC;
+END-ISO-10303-21;`;
+    const stepStore = await new IfcParser().parseColumnar(bytesOf(spatialStep), { disableWorkerScan: true });
+    const sourceText = new Ifc5Exporter(stepStore).export(ALL).content;
+    const ifcxStore = await readIfcx(sourceText);
+
+    for (const store of [stepStore, ifcxStore]) {
+      const storeyId = Array.from(store.entities.expressId).find((id) => store.entities.getGlobalId(id) === guid(10))!;
+      const view = viewOf(store);
+      view.setAttribute(storeyId, 'Name', '');
+      const { content } = new Ifc5Exporter(store, null, view).export({
+        ...ALL, changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([storeyId]),
+      });
+      const nodeAttrs = (JSON.parse(content) as { data: { path: string; attributes?: Record<string, unknown> }[] })
+        .data.find(({ path }) => path === guid(10))?.attributes ?? {};
+      expect(nodeAttrs['bsi::ifc::prop::Name']).toBe('');
+      const composed = await parseFederatedIfcx([
+        { name: 'source.ifcx', buffer: bytesOf(sourceText) },
+        { name: 'changes.ifcx', buffer: bytesOf(content) },
+      ]);
+      const composedId = Array.from(composed.entities.expressId).find((id) => composed.entities.getGlobalId(id) === guid(10))!;
+      expect(composed.entities.getName(composedId)).toBe('');
+    }
+  });
+
+  it('clearing or renaming Name removes a source legacy bsi::ifc::name key (#15040)', async () => {
+    const legacyText = JSON.stringify({
+      header: { id: 'x', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: 't' },
+      imports: [], schemas: {},
+      data: [{ path: guid(20), attributes: { 'bsi::ifc::class': { code: 'IfcWall', uri: 'x' }, 'bsi::ifc::name': 'wall' } }],
+    });
+    for (const nextName of ['', 'renamed']) {
+      const store = await readIfcx(legacyText);
+      const view = viewOf(store);
+      view.setAttribute(wallOf(store), 'Name', nextName);
+      const { content } = changesOf(store, view);
+      expect(attributesOf(content)).toMatchObject({
+        'bsi::ifc::prop::Name': nextName,
+        'bsi::ifc::name': null,
+      });
+      const composed = await parseFederatedIfcx([
+        { name: 'source.ifcx', buffer: bytesOf(legacyText) },
+        { name: 'changes.ifcx', buffer: bytesOf(content) },
+      ]);
+      const id = Array.from(composed.entities.expressId).find((row) => composed.entities.getGlobalId(row) === guid(20))!;
+      expect(composed.entities.getName(id)).toBe(nextName);
+    }
+  });
 });

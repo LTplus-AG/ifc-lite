@@ -56,6 +56,8 @@ export interface StreamedFinalizeContext {
   /** Another model's offset this one was meshed against (`sharedRtcOffsetForAdd`), if any. */
   sharedRtcOffset: Vec3 | undefined;
   cachePlan: { tier: string; shouldCache: boolean };
+  /** Resolves to false when this load has no lock on its file's stored copies (`holdStoredModel`): then it writes none. */
+  copyHeld: Promise<boolean>;
   cacheKeyFor(compactRecords: boolean): string;
   saveToCache: ReturnType<typeof useIfcCache>['saveToCache'];
   /** The load's source buffer, read when the cache write runs. */
@@ -160,7 +162,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
         loadState: 'complete', loadPath: 'wasm', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
       }, allInstancedShards, allGpuParametricBlobs));
       // Background, like the primary write; compaction waits so the write keeps the raw length.
-      if (cacheMeshes && !isStale()) void whenSceneSettled(isCurrent).then((settled) => settled && partsReadable() && withinReach() ? writeCache(cacheMeshes) : undefined).finally(() => compactSourceAfterLoad(dataStore));
+      if (cacheMeshes && !isStale()) void whenSceneSettled(isCurrent).then(async (settled) => settled && await ctx.copyHeld && partsReadable() && withinReach() ? writeCache(cacheMeshes) : undefined).finally(() => compactSourceAfterLoad(dataStore));
       else compactSourceAfterLoad(dataStore);
       return;
     }
@@ -176,7 +178,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
       }, allInstancedShards));
       if (isStale()) return; // finalize awaited the identity pass (#7022)
 
-      if ((opfsCacheable || cacheable) && await whenSceneSettled(isCurrent) && partsReadable()) {
+      if ((opfsCacheable || cacheable) && await whenSceneSettled(isCurrent) && await ctx.copyHeld && partsReadable()) {
         applyColorUpdatesToMeshes(allMeshes, cumulativeColorUpdates);
         let opfsWritten = false;
         const opfsCapturedScene = ctx.opfsCapturedScene();

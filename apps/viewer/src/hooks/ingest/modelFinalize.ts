@@ -304,8 +304,8 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): RefusableFinal
       const edits = takeEditsWhileLoading(useViewerStore.getState(), modelId);
       // The last parts may still be on their way to the scene, and they show the file as it was opened (#14913).
       // One request per edited element so one colour-merged/deleted/superseded element cannot drop the rest.
-      if (edits.length > 0) void whenSceneSettled(isCurrent).then(async () => {
-        if (!isCurrent() || useViewerStore.getState().models.get(modelId)?.ifcDataStore !== dataStore) return;
+      if (edits.length > 0) void whenSceneSettled(isCurrent, Number.POSITIVE_INFINITY).then(async (settled) => {
+        if (!settled || !isCurrent() || useViewerStore.getState().models.get(modelId)?.ifcDataStore !== dataStore) return;
         const { requestRemesh } = await (ctx.loadRemesh ? ctx.loadRemesh() : import('@/lib/remesh/remesh-service'));
         if (!isCurrent() || useViewerStore.getState().models.get(modelId)?.ifcDataStore !== dataStore) return;
         for (const id of edits) void requestRemesh(useViewerStore.getState, modelId, [id], 'hostsChanged');

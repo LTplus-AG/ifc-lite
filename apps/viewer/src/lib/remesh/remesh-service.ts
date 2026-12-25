@@ -226,13 +226,13 @@ type MeshRequestCause = EditCause | 'gpu-fallback';
 export function requestRemesh(
   get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause,
 ): Promise<RemeshOutcome> {
-  const ids = [...expressIds].sort((a, b) => a - b);
+  const ids = [...expressIds];
   if (cause !== 'gpu-fallback') noteEditWhileLoading(get(), modelId, ids);
   const store = get().models.get(modelId)?.ifcDataStore;
   if (!store) return remesh(get, modelId, ids, cause);
   let pending = inFlight.get(store);
   if (!pending) inFlight.set(store, pending = new Map());
-  const key = `${cause}|${get().mutationVersion}|${ids.join(',')}`;
+  const key = `${cause}|${get().mutationVersion}|${[...ids].sort((a, b) => a - b).join(',')}`;
   const shared = pending.get(key);
   if (shared) return shared;
   const request = remesh(get, modelId, ids, cause);
@@ -292,8 +292,9 @@ async function remeshHeld(
     // element is colour-merged (or a shape edit hits one), refuse whole so
     // hosted children never detach from an unchanged host; otherwise drop
     // only the merged elements, warn, and mesh the rest (#6232, #14913).
-    const mergedSet = new Set(merged);
-    if (cause === 'shape' || cause === 'gpu-fallback' || merged.length === targets.size || [...expressIds].every((id) => mergedSet.has(id))) {
+    const mergedSet = new Set(merged), requested = [...expressIds];
+    const primaryMerged = turned ? mergedSet.has(requested[0]) : requested.every((id) => mergedSet.has(id));
+    if (cause === 'shape' || cause === 'gpu-fallback' || merged.length === targets.size || primaryMerged) {
       return refuse(modelId, 'colourMerged', turned);
     }
     notice(modelId, 'remesh.refused.colourMerged', undefined, turned);

@@ -794,7 +794,7 @@ async function meshLands(edit: () => void): Promise<void> {
   await waitUntil(() => model().geometryResult!.meshes[0] !== before, 'the new mesh is here');
   for (let tries = 0; tries < 200; tries++) {
     const seen = await seenByNewcomer(), here = own();
-    if (seen.every((value, i) => Math.abs(value - here[i]) < 1e-5)) return;
+    if (seen.length === here.length && seen.every((value, i) => Math.abs(value - here[i]) < 1e-5)) return;
     await new Promise((done) => setTimeout(done, 10));
   }
   near(await seenByNewcomer(), own(), 1e-5);

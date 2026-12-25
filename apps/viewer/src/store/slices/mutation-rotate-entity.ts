@@ -59,6 +59,7 @@ export function presentEntityRotation(
   if (mutation && !remeshGridPlacementAfterCommit(get, modelId, expressId, mutation, continuing?.batch)) {
     const batch = continuing?.batch ?? newMutationBatchId();
     if (!continuing) get().tagMutationBatch([mutation.id], batch);
-    remeshAfterCommit(get, modelId, batch, [...withHostedFillings(get(), modelId, [expressId]), ...(continuing?.rooms ?? [])], 'turned');
+    const hosted = withHostedFillings(get(), modelId, [expressId]).filter((id) => id !== expressId);
+    remeshAfterCommit(get, modelId, batch, [expressId, ...hosted, ...(continuing?.rooms ?? [])], 'turned');
   }
 }

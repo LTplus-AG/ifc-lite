@@ -145,6 +145,10 @@ pub fn convert_step_line(
         None => {}
     }
     let Some(line) = (match checks.as_deref_mut() { Some(c) => c.materials.apply(express_id, line, cfrom, &mut c.attribute_values_dropped), None => crate::schema_material_referent::MaterialReferents::for_target(cto).apply(express_id, line, cfrom, &mut 0) }) else { return Ok(String::new()) };
+    let line = match checks.as_deref_mut().and_then(|c| c.relation_sets.stage(express_id, &line, cto)) {
+        Some(staged) => Cow::Owned(staged),
+        None => line,
+    };
     let mut converted = convert_record(&line, cfrom, cto, express_id, checks.as_deref_mut())?;
     if converted.is_empty() { return Ok(converted); }
     converted = crate::schema_retyped::apply(converted, cfrom, cto, checks.as_deref_mut().map(|c| &mut c.attribute_values_dropped)); // #10778

@@ -164,6 +164,7 @@ fn emit<W: std::io::Write>(
     // conversion, and the records this exporter writes for it still have to be
     // valid IFC2X3.
     let targets_ifc2x3 = crate::schema_convert::targets_ifc2x3(&schema);
+    checks.relation_sets.enabled = converting && targets_ifc2x3;
 
     let mut withheld_warnings: Vec<String> = Vec::new();
 

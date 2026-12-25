@@ -11,6 +11,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+#[path = "relation_settlement_order.rs"]
+mod order;
+
 /// What an `IfcRelDefinesByProperties` names.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DefinedRelation {
@@ -57,9 +60,15 @@ pub(crate) fn shared_sets<'r>(relations: impl Iterator<Item = &'r DefinedRelatio
     relations.flat_map(|r| &r.set_ids).copied().filter(|&id| !seen.insert(id)).collect()
 }
 
+/// Whether the list `related` holds every element of `own`, each once: the relation can then keep its own spelling of it.
+pub(crate) fn lists_all(related: &[u32], own: &DefinedRelation) -> bool {
+    let listed: HashSet<u32> = related.iter().copied().collect();
+    listed.len() == related.len() && own.related.iter().all(|id| listed.contains(id))
+}
+
 impl Settlement {
     /// Settle `relations`, given in the order they are written, one group per set.
-    pub(crate) fn of(relations: &[NamedSets]) -> Self {
+    fn assign(relations: &[NamedSets], wanted: &HashMap<u32, u32>) -> Self {
         let mut carriers: Vec<Carrier> = Vec::new();
         let mut at: HashMap<u32, usize> = HashMap::new();
         let mut listed: HashSet<(usize, u32)> = HashSet::new();
@@ -68,13 +77,14 @@ impl Settlement {
         for NamedSets { rel, groups } in relations {
             for group in groups {
                 let Some(&set) = group.set_ids.first() else { continue };
+                let requested = wanted.get(&set).copied().unwrap_or(*rel);
                 let carrier = *at.entry(set).or_insert_with(|| {
-                    carriers.push(Carrier { part: DefinedRelation { related: Vec::new(), set_ids: vec![set] }, first: *rel });
+                    carriers.push(Carrier { part: DefinedRelation { related: Vec::new(), set_ids: vec![set] }, first: requested });
                     carriers.len() - 1
                 });
                 let related = &mut carriers[carrier].part.related;
                 related.extend(group.related.iter().copied().filter(|&id| listed.insert((carrier, id))));
-                if !own.contains_key(rel) && taken.insert(carrier) {
+                if requested == *rel && !own.contains_key(rel) && taken.insert(carrier) {
                     own.insert(*rel, carrier);
                 }
             }
@@ -83,6 +93,15 @@ impl Settlement {
         for (carrier, Carrier { first, .. }) in carriers.iter().enumerate() {
             if !taken.contains(&carrier) {
                 added.entry(*first).or_default().push(carrier);
+            }
+        }
+        if !wanted.is_empty() {
+            for NamedSets { rel, groups } in relations {
+                let Some(parts) = added.get_mut(rel) else { continue };
+                let position: HashMap<u32, usize> = groups.iter().enumerate()
+                    .filter_map(|(i, group)| group.set_ids.first().map(|&set| (set, i)))
+                    .collect();
+                parts.sort_by_key(|&carrier| position.get(&carriers[carrier].part.set_ids[0]).copied().unwrap_or(0));
             }
         }
         Settlement { carriers, own, added }
@@ -105,66 +124,121 @@ impl Settlement {
         own.chain(added).map(|(at, home)| (self.carriers[at].part.set_ids[0], home)).collect()
     }
 
-    /// `swappedSetWarnings`: one warning for each name that two sets of an
-    /// element share which change places. A reader takes the sets in the order
-    /// of their relations, and an edit by name reaches the first one. `all` is
-    /// only called when a set has moved, and gives every relation written, in
-    /// file order; `name_of` says what a set is, as [`set_label`] spells it.
-    pub(crate) fn swapped_sets(&self, settled: &[NamedSets], all: impl FnOnce() -> Vec<NamedSets>, mut name_of: impl FnMut(u32) -> Option<String>) -> Vec<String> {
-        let homes = self.homes();
-        let mut affected: HashSet<u32> = HashSet::new();
-        for NamedSets { rel, groups } in settled {
-            for group in groups.iter().filter(|g| g.set_ids.iter().any(|id| homes.get(id).is_some_and(|home| home.0 != *rel))) {
-                affected.extend(&group.related);
-            }
-        }
+    /// The homes of the sets, and a warning for each name whose order changes.
+    /// An initial swap can be repaired if the affected sets have later homes
+    /// that respect every element's original order (#14834).
+    pub(crate) fn ordered(
+        settled: &[NamedSets],
+        all: impl FnOnce() -> Vec<NamedSets>,
+        mut label: impl FnMut(u32) -> Option<String>,
+    ) -> (Self, Vec<String>) {
+        let mut wanted = HashMap::new();
+        let mut names: HashMap<u32, Option<String>> = HashMap::new();
+        let mut name_of = |set| names.entry(set).or_insert_with(|| label(set)).clone();
+        let mut answer = Self::assign(settled, &wanted);
+        let homes = answer.homes();
+        let affected = affected_elements(settled, &homes);
         if affected.is_empty() {
-            return Vec::new();
+            return (answer, Vec::new());
         }
         let relations = all();
-        let position: HashMap<u32, usize> = relations.iter().enumerate().map(|(i, r)| (r.rel, i)).collect();
-        let movable: HashSet<u32> = settled.iter().map(|r| r.rel).collect();
-        // Element -> its sets in the order they were read, each with its place once settled.
-        let mut placed: Vec<(u32, Vec<(u32, Place)>)> = Vec::new();
-        let mut at: HashMap<u32, usize> = HashMap::new();
-        for (i, NamedSets { rel, groups }) in relations.iter().enumerate() {
-            for (part, DefinedRelation { related, set_ids }) in groups.iter().enumerate() {
-                for &element in related.iter().filter(|id| affected.contains(id)) {
-                    let slot = *at.entry(element).or_insert_with(|| {
-                        placed.push((element, Vec::new()));
-                        placed.len() - 1
-                    });
-                    for (k, set) in set_ids.iter().enumerate() {
-                        let home = homes.get(set).filter(|_| movable.contains(rel));
-                        let place = home.map_or((i, part + k), |(to, part)| (position.get(to).copied().unwrap_or(i), *part));
-                        match placed[slot].1.iter_mut().find(|(id, _)| id == set) {
-                            Some((_, known)) => *known = place.min(*known),
-                            None => placed[slot].1.push((*set, place)),
-                        }
-                    }
-                }
+        let mut swaps = find_swaps(settled, &relations, &homes, &affected, &mut name_of);
+        let mut open = swaps.clone();
+        while !open.is_empty() {
+            let before = wanted.len();
+            wanted.extend(order::homes_in_order(&open, settled, &relations, &mut name_of));
+            if wanted.len() == before {
+                break;
+            }
+            let next = Self::assign(settled, &wanted);
+            let next_homes = next.homes();
+            let next_affected = affected_elements(settled, &next_homes);
+            open = find_swaps(settled, &relations, &next_homes, &next_affected, &mut name_of);
+            if open.len() < swaps.len() {
+                answer = next;
+                swaps = open.clone();
             }
         }
-        let mut names: HashMap<u32, Option<String>> = HashMap::new();
-        let mut swapped: Vec<(String, Vec<u32>)> = Vec::new();
-        for (element, sets) in placed.iter().filter(|(_, sets)| sets.len() > 1) {
-            // Name -> the place of its last set, and whether it is reported.
-            let mut last: HashMap<String, (Place, bool)> = HashMap::new();
-            for (set, place) in sets {
-                let Some(name) = names.entry(*set).or_insert_with(|| name_of(*set)).clone() else { continue };
-                let (previous, reported) = last.get(&name).copied().unwrap_or((*place, false));
-                let swaps = *place < previous && !reported;
-                if swaps {
-                    match swapped.iter_mut().find(|(known, _)| *known == name) {
-                        Some((_, elements)) => elements.push(*element),
-                        None => swapped.push((name.clone(), vec![*element])),
-                    }
-                }
-                last.insert(name, (*place, reported || swaps));
-            }
-        }
-        swapped.iter().map(|(name, elements)| swap_warning(name, elements)).collect()
+        (answer, warning_messages(swaps))
     }
+}
+
+#[derive(Clone)]
+struct Swap {
+    element: u32,
+    name: String,
+    first: u32,
+}
+
+type SetHomes = HashMap<u32, (u32, usize)>;
+
+fn affected_elements(settled: &[NamedSets], homes: &SetHomes) -> HashSet<u32> {
+    let mut affected = HashSet::new();
+    for NamedSets { rel, groups } in settled {
+        for group in groups.iter().filter(|g| g.set_ids.iter().any(|id| homes.get(id).is_some_and(|home| home.0 != *rel))) {
+            affected.extend(&group.related);
+        }
+    }
+    affected
+}
+
+fn find_swaps(
+    settled: &[NamedSets],
+    relations: &[NamedSets],
+    homes: &SetHomes,
+    affected: &HashSet<u32>,
+    name_of: &mut impl FnMut(u32) -> Option<String>,
+) -> Vec<Swap> {
+    let position: HashMap<u32, usize> = relations.iter().enumerate().map(|(i, r)| (r.rel, i)).collect();
+    let movable: HashSet<u32> = settled.iter().map(|r| r.rel).collect();
+    // Element -> its sets in the order they were read, each with its place once settled.
+    let mut placed: Vec<(u32, Vec<(u32, Place)>)> = Vec::new();
+    let mut at: HashMap<u32, usize> = HashMap::new();
+    for (i, NamedSets { rel, groups }) in relations.iter().enumerate() {
+        for (part, DefinedRelation { related, set_ids }) in groups.iter().enumerate() {
+            for &element in related.iter().filter(|id| affected.contains(id)) {
+                let slot = *at.entry(element).or_insert_with(|| {
+                    placed.push((element, Vec::new()));
+                    placed.len() - 1
+                });
+                for (k, set) in set_ids.iter().enumerate() {
+                    let home = homes.get(set).filter(|_| movable.contains(rel));
+                    let place = home.map_or((i, part + k), |(to, part)| (position.get(to).copied().unwrap_or(i), *part));
+                    match placed[slot].1.iter_mut().find(|(id, _)| id == set) {
+                        Some((_, known)) => *known = place.min(*known),
+                        None => placed[slot].1.push((*set, place)),
+                    }
+                }
+            }
+        }
+    }
+    let mut swaps = Vec::new();
+    for (element, sets) in placed.iter().filter(|(_, sets)| sets.len() > 1) {
+        let mut last: HashMap<String, (u32, Place)> = HashMap::new();
+        for &(set, place) in sets {
+            let Some(name) = name_of(set) else { continue };
+            if let Some((first, _)) = last.get(&name).filter(|(_, previous)| place < *previous) {
+                swaps.push(Swap { element: *element, name: name.clone(), first: *first });
+            }
+            last.insert(name, (set, place));
+        }
+    }
+    swaps
+}
+
+fn warning_messages(swaps: Vec<Swap>) -> Vec<String> {
+    let mut by_name: Vec<(String, Vec<u32>)> = Vec::new();
+    let mut seen = HashSet::new();
+    for Swap { element, name, .. } in swaps {
+        if !seen.insert((name.clone(), element)) {
+            continue;
+        }
+        match by_name.iter_mut().find(|(known, _)| *known == name) {
+            Some((_, elements)) => elements.push(element),
+            None => by_name.push((name, vec![element])),
+        }
+    }
+    by_name.iter().map(|(name, elements)| swap_warning(name, elements)).collect()
 }
 
 /// What a warning calls the set named `name`.

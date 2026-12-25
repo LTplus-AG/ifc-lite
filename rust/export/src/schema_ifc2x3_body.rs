@@ -164,10 +164,10 @@ impl<'w> Body<'w> {
     /// Apply a byte-preserving pass before adaptations that read the DATA as text.
     /// Joins the held section and stops cutting it whatever `rewrite` returns;
     /// callers gate the call on the rewrite's own guard.
-    pub(crate) fn rewrite_held(&mut self, rewrite: impl FnOnce(&[u8]) -> Option<(Vec<u8>, usize)>) -> usize {
-        let Some(held) = self.held.as_mut() else { return 0 };
+    pub(crate) fn rewrite_held<T: Default>(&mut self, rewrite: impl FnOnce(&[u8]) -> Option<(Vec<u8>, T)>) -> T {
+        let Some(held) = self.held.as_mut() else { return T::default() };
         let held = held.join();
-        let Some((rewritten, added)) = rewrite(held) else { return 0 };
+        let Some((rewritten, added)) = rewrite(held) else { return T::default() };
         *held = rewritten;
         added
     }

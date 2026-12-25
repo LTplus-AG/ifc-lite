@@ -198,11 +198,22 @@ pub(super) fn normalize_record<'a>(bytes: &'a [u8], src: &KeySource<'a, '_>) -> 
         checks.merged = true;
         checks.forms.defer_temporal_values();
         checks.typed_properties.enabled = true;
+        let definition_key = if target_schema == "IFC2X3"
+            && record.as_ref().is_some_and(|record| record.keyword_is(b"IFCRELDEFINESBYPROPERTIES"))
+        {
+            crate::schema_relation_sets::definition_for_key(&text)
+        } else {
+            None
+        };
         match convert_step_line(&text, source_schema, target_schema, local_id, &mut slots, Some(&mut checks)) {
             Ok(converted) if !converted.is_empty() => text = converted,
             Ok(_) => return None,
             Err(e) if e.reason.is_none() => {}
             Err(_) => return None,
+        }
+        if let Some(key) = definition_key {
+            let slot = slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index();
+            text = crate::step_log::replace_argument(&text, slot, &key)?;
         }
         // Downgraded dates stay strings, and downgraded durations are already in seconds.
         if source_schema == "IFC2X3" && checks.forms.defers_temporal_values() {

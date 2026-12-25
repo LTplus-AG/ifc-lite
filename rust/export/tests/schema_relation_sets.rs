@@ -163,18 +163,37 @@ fn the_plain_writer_settles_shared_sets_as_step_exporter_does_14665() {
 
 #[test]
 fn two_sets_of_one_name_that_change_places_are_named_14665() {
-    // Wall #2 names #22 first, so #40 takes it for wall #1 too, ahead of its set #12.
-    let source = model("IFC4", "#22", 1)
+    // The two walls read the same two sets in opposite orders.
+    let source = model("IFC4", "(#12,#22)", 1)
         .replace("'Pset_B'", "'Pset_A'")
-        .replace("$,(#1,#2),#22", "$,(#2),#22")
-        .replace("$,(#1),#36);", "$,(#1),IFCPROPERTYSETDEFINITIONSET((#12,#22)));");
-    let message = "IFC2X3 lets only one relation name a set, so the property sets named \"Pset_A\" changed places on #1. All of them were written, but an edit by that name can now reach a different one.";
+        .replace("$,(#1,#2),(#12,#22)", "$,(#1),(#12,#22)")
+        .replace("'after',$,(#1),#36);", "'defs',$,(#2),IFCPROPERTYSETDEFINITIONSET((#22,#12)));");
+    let message = "IFC2X3 lets only one relation name a set, so the property sets named \"Pset_A\" changed places on #2. All of them were written, but an edit by that name can now reach a different one.";
     let opts = StepOptions { schema: Some("IFC2X3".into()), ..Default::default() };
     let (_, _, warnings) = export_step_with_diagnostics(source.as_bytes(), &opts).unwrap();
     assert!(warnings.iter().any(|w| w == message), "{warnings:?}");
     let opts = MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() };
     let (_, stats) = export_merged_models(&[MergedModel::new(source.as_bytes())], &opts);
     assert!(stats.warnings.iter().any(|w| w == message), "{:?}", stats.warnings);
+}
+
+/// #14834: the later relation can keep the order for wall #1, the only owner
+/// that has both sets of this name.
+#[test]
+fn a_later_home_can_keep_same_name_sets_in_order_14665() {
+    let source = model("IFC4", "#22", 1)
+        .replace("'Pset_B'", "'Pset_A'")
+        .replace("$,(#1,#2),#22", "$,(#2),#22")
+        .replace("'after',$,(#1),#36);", "'defs',$,(#1),IFCPROPERTYSETDEFINITIONSET((#12,#22)));");
+    let step = StepOptions { schema: Some("IFC2X3".into()), ..Default::default() };
+    let (plain, _, warnings) = export_step_with_diagnostics(source.as_bytes(), &step).unwrap();
+    let merge = MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() };
+    let (merged, stats) = export_merged_models(&[MergedModel::new(source.as_bytes())], &merge);
+    let actual = relations(&plain);
+    let by_owner_and_set: Vec<_> = actual.iter().map(|(_, owners, set)| (owners.as_str(), set.as_str())).collect();
+    assert_eq!(by_owner_and_set, [("#1", "#12"), ("#2,#1", "#22")]);
+    assert_eq!(actual, relations(&merged));
+    assert!(!warnings.iter().chain(&stats.warnings).any(|warning| warning.contains("changed places")));
 }
 
 /// #14648: the GlobalId of an added relation is not one any rooted record has.

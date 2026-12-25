@@ -13,6 +13,7 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
+import { registerHooks, type ResolveHookSync } from 'node:module';
 import { describe, it } from 'node:test';
 import { act, createElement } from 'react';
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
@@ -34,7 +35,6 @@ import {
   FIXTURE_WALL_C,
   parseFixtureModel,
 } from '@/components/viewer/anonymized-export/anonymized-export-fixture.test-support';
-import { levelTargetOf } from '@/lib/level-targets';
 import { fixtureModel } from '@/test/store-fixture';
 import { cleanup, render } from '@/test/render.js';
 import { toGlobalIdFromModels } from '@/store/globalId';
@@ -177,44 +177,14 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
     assert.deepEqual(physicalMismatches, [], 'Physical object classification drifted from schema inheritance');
   });
 
-  it('hydrates remaining .lazy facades (level-targets, authored-grid-meshes, mutationRuntimeBridge) and reflects moved-wall storey offsets after hydration', async () => {
+  it('hydrates remaining .lazy facades (level-targets, authored-grid-meshes, mutationRuntimeBridge) and invalidates levelTargetOf cache on bridge hydration', async () => {
     const store = await parseFixtureModel();
     const view = new MutablePropertyView(store.properties ?? null, 'm');
     // Move Wall A from Storey 1 (#4, z=0) to Storey 2 (#5, z=3).
     view.setPositionalAttribute(FIXTURE_REL_CONTAINED_1, 4, []);
     view.setPositionalAttribute(FIXTURE_REL_CONTAINED_2, 4, [FIXTURE_WALL_A, FIXTURE_WALL_B, FIXTURE_WALL_C]);
+    const revision = view.getMutationRevision();
 
-    const lazyBridge = await importOptionalLazy<{
-      isMutationRuntimeBridgeLoaded: () => boolean;
-      hydrateMutationRuntimeBridge: () => Promise<void>;
-      onMutationRuntimeBridgeHydrated?: (listener: () => void) => () => void;
-      readEffectiveMutationRelationships: (dataStore: IfcDataStore, mv: MutablePropertyView) => EffectiveRelationshipOverlay;
-    }>('../../store/slices/mutationRuntimeBridge.lazy.js');
-    if (lazyBridge) {
-      assert.equal(lazyBridge.isMutationRuntimeBridgeLoaded(), false, 'bridge starts unloaded on cold boot');
-      const before = lazyBridge.readEffectiveMutationRelationships(store, view);
-      assert.equal(before.relationships.length, 0, 'cold read returns empty overlay before hydration');
-
-      let notified = 0;
-      lazyBridge.onMutationRuntimeBridgeHydrated?.(() => { notified += 1; });
-      await lazyBridge.hydrateMutationRuntimeBridge();
-      assert.equal(lazyBridge.isMutationRuntimeBridgeLoaded(), true);
-      if (lazyBridge.onMutationRuntimeBridgeHydrated) {
-        assert.equal(notified, 1, 'hydration listener must fire when mutationRuntimeBridge.lazy hydrates');
-        lazyBridge.onMutationRuntimeBridgeHydrated(() => { notified += 1; });
-        assert.equal(notified, 2, 'subscribing after hydration must fire immediately');
-      }
-
-      const after = lazyBridge.readEffectiveMutationRelationships(store, view);
-      assert.ok(after.supersededSourceIds.has(FIXTURE_REL_CONTAINED_1), 'old storey 1 containment is superseded');
-      assert.ok(after.supersededSourceIds.has(FIXTURE_REL_CONTAINED_2), 'old storey 2 containment is superseded');
-      const storey2Rel = after.relationships.find(
-        (rel) => rel.relationshipType === 'IfcRelContainedInSpatialStructure' && rel.relating.includes(FIXTURE_STOREY_2),
-      );
-      assert.ok(storey2Rel?.related.includes(FIXTURE_WALL_A), 'moved wall appears under Storey 2 after bridge hydration');
-    }
-
-    // Verify levelTargetOf reflects the moved wall's Storey 2 Exploded offset.
     const makeMesh = (expressId: number): MeshData => ({
       expressId,
       ifcType: 'IfcWall',
@@ -241,11 +211,73 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
       },
     };
     const models = new Map([['m', model]]);
-    const baseOffsets = levelTargetOf('m', models, 5, undefined, undefined)!.entry!.offsets;
-    assert.equal(baseOffsets.get(FIXTURE_WALL_A), undefined, 'unmoved Wall A stays on Storey 1 (zero-lift omitted from offsets)');
-    assert.equal(baseOffsets.get(FIXTURE_WALL_B), 2, 'Wall B lifts on Storey 2 (gap 5 - elevation 3 = 2)');
-    const movedOffsets = levelTargetOf('m', models, 5, view, undefined)!.entry!.offsets;
-    assert.equal(movedOffsets.get(FIXTURE_WALL_A), 2, 'moved Wall A adopts Storey 2 Exploded lift (2)');
+
+    const lazyBridge = await importOptionalLazy<{
+      isMutationRuntimeBridgeLoaded: () => boolean;
+      hydrateMutationRuntimeBridge: () => Promise<void>;
+      onMutationRuntimeBridgeHydrated?: (listener: () => void) => () => void;
+      readEffectiveMutationRelationships: (dataStore: IfcDataStore, mv: MutablePropertyView) => EffectiveRelationshipOverlay;
+    }>('../../store/slices/mutationRuntimeBridge.lazy.js');
+    if (lazyBridge) {
+      // Mirror Vite production alias (`vite-aliases.ts`) so `level-targets.ts` and
+      // `effective-spatial-groups.ts` bind to `mutationRuntimeBridge.lazy.ts` instead of
+      // the eager Node test entry.
+      const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
+        const resolved = nextResolve(specifier, context);
+        if (resolved.url.endsWith('/mutationRuntimeBridge.entry.ts')) {
+          return nextResolve(new URL('./mutationRuntimeBridge.lazy.js', resolved.url).href, context);
+        }
+        return resolved;
+      };
+      const alias = registerHooks({ resolve });
+      const { levelTargetOf } = await import('@/lib/level-targets').finally(() => alias.deregister());
+
+      assert.equal(lazyBridge.isMutationRuntimeBridgeLoaded(), false, 'bridge starts unloaded on cold boot');
+      let notified = 0;
+      lazyBridge.onMutationRuntimeBridgeHydrated?.(() => { notified += 1; });
+
+      const before = lazyBridge.readEffectiveMutationRelationships(store, view);
+      assert.equal(before.relationships.length, 0, 'cold read returns empty overlay before hydration');
+
+      // Populate levelTargetOf's WeakMap cache BEFORE hydration with the exact model, view, revision, and gap.
+      const coldTarget = levelTargetOf('m', models, 5, view, undefined);
+      assert.equal(lazyBridge.isMutationRuntimeBridgeLoaded(), false, 'cold levelTargetOf call must complete before bridge hydration');
+      assert.equal(coldTarget?.entry?.offsets.get(FIXTURE_WALL_A), undefined, 'pre-hydration read keeps Wall A on Storey 1 (zero-lift omitted)');
+      assert.equal(coldTarget?.entry?.offsets.get(FIXTURE_WALL_B), 2, 'Wall B lifts on Storey 2 (gap 5 - elevation 3 = 2)');
+
+      await lazyBridge.hydrateMutationRuntimeBridge();
+      assert.equal(lazyBridge.isMutationRuntimeBridgeLoaded(), true);
+      if (lazyBridge.onMutationRuntimeBridgeHydrated) {
+        assert.equal(notified, 1, 'hydration listener must fire when mutationRuntimeBridge.lazy hydrates');
+        lazyBridge.onMutationRuntimeBridgeHydrated(() => { notified += 1; });
+        assert.equal(notified, 2, 'subscribing after hydration must fire immediately');
+      }
+
+      const after = lazyBridge.readEffectiveMutationRelationships(store, view);
+      assert.ok(after.supersededSourceIds.has(FIXTURE_REL_CONTAINED_1), 'old storey 1 containment is superseded');
+      assert.ok(after.supersededSourceIds.has(FIXTURE_REL_CONTAINED_2), 'old storey 2 containment is superseded');
+      const storey2Rel = after.relationships.find(
+        (rel) => rel.relationshipType === 'IfcRelContainedInSpatialStructure' && rel.relating.includes(FIXTURE_STOREY_2),
+      );
+      assert.ok(storey2Rel?.related.includes(FIXTURE_WALL_A), 'moved wall appears under Storey 2 after bridge hydration');
+
+      // Re-query levelTargetOf with the EXACT same model, view, mutation revision, and gap.
+      // Without `isMutationRuntimeBridgeLoaded()` in the cache key, this returns the stale `coldTarget`.
+      assert.equal(view.getMutationRevision(), revision, 'mutation revision did not change across hydration');
+      const hydratedTarget = levelTargetOf('m', models, 5, view, coldTarget?.entry);
+      assert.notEqual(hydratedTarget, coldTarget, 'bridge hydration must invalidate the pre-hydration levelTargetOf cache entry');
+      assert.equal(hydratedTarget?.entry?.offsets.get(FIXTURE_WALL_A), 2, 'moved Wall A adopts Storey 2 Exploded lift (2) after bridge hydration');
+      assert.equal(hydratedTarget?.entry?.offsets.get(FIXTURE_WALL_B), 2, 'Wall B keeps Storey 2 Exploded lift (2)');
+      assert.equal(
+        levelTargetOf('m', models, 5, undefined, undefined)?.entry?.offsets.get(FIXTURE_WALL_A),
+        undefined,
+        'unmoved Wall A stays on Storey 1 (zero-lift omitted)',
+      );
+    } else {
+      const { levelTargetOf } = await import('@/lib/level-targets');
+      const movedOffsets = levelTargetOf('m', models, 5, view, undefined)!.entry!.offsets;
+      assert.equal(movedOffsets.get(FIXTURE_WALL_A), 2, 'moved Wall A adopts Storey 2 Exploded lift (2)');
+    }
 
     // Call both .lazy loaders and wait for their subscribed hooks to return non-null modules.
     const waitUntil = async (predicate: () => boolean, getError: () => unknown, label: string): Promise<void> => {

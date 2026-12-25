@@ -34,7 +34,8 @@ use crate::{GeometryRouter, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use extrusion::{
     axis_aligned_rect_matches_cpu, extrusion_rounding_bound, parametric_widths, profile_widths,
-    cpu_extrusion_closes, cpu_may_drop_faces, same_sampled_contours, sampled_contour_matches_cpu, within_volume_budget,
+    cpu_extrusion_closes, cpu_may_drop_faces, same_sampled_contours,
+    sampled_contour_matches_cpu, slenderness, within_volume_budget,
 };
 use nalgebra::{Matrix4, Point2, Translation3, Vector3};
 use profiles::extract_parametric_spec;
@@ -117,7 +118,8 @@ fn emit_extrusion(
             && is_placed_parametric_non_degenerate_in_f32(&aff, spec.hx, spec.hy, depth, spec.kind, &spec.params)
             // Last, as it may mesh the extrusion on the CPU.
             && (!cpu_may_drop_faces(
-                widths.x.min(widths.y), [spec.hx, spec.hy], depth, local[(2, 2)], router.unit_scale(),
+                widths.x.min(widths.y), (spec.hx / spec.hy).max(spec.hy / spec.hx),
+                depth, local[(2, 2)], router.unit_scale(),
             )
                 || ExtrudedAreaSolidProcessor::new(router.schema().clone())
                     .lower(item, decoder, quality)
@@ -195,10 +197,9 @@ fn emit_extrusion(
         }
         let smooth_radial = is_smooth_radial(&region.outer);
         let thinnest = clearance.min(width).min(height);
-        let extents = [ob[2] - ob[0], ob[3] - ob[1]];
         // Last, as it meshes the extrusion on the CPU.
         if (!same_sampled_contours(region, &sanitized)
-            || cpu_may_drop_faces(thinnest, extents, depth, local[(2, 2)], router.unit_scale()))
+            || cpu_may_drop_faces(thinnest, slenderness(&sanitized), depth, local[(2, 2)], router.unit_scale()))
             && !cpu_extrusion_closes(&plan, router)
         {
             return false;

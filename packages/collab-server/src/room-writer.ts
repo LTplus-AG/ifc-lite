@@ -13,13 +13,20 @@
  * Serializing alone would let a burst queue one append per update behind a
  * slow backend (an S3 compaction takes seconds), growing memory and the
  * unpersisted window without bound. Updates that arrive while a write runs
- * are therefore merged into ONE pending append (`Y.mergeUpdates`, never byte
- * concatenation; see AGENTS.md). Closing drops that pending append: the final
- * compaction is taken from the doc, which already contains it.
+ * are therefore merged into ONE pending append (`mergeUpdateFrames`, never byte
+ * concatenation; see AGENTS.md). To avoid O(N^2) re-encoding on every
+ * `enqueue()` while still bounding queued memory, pending frames are folded in
+ * a radix-64 level stack with a per-level byte threshold. Closing drops that
+ * pending append: the final compaction is taken from the doc, which already
+ * contains it.
  */
 
-import * as Y from 'yjs';
 import type { Persistence } from './persistence.js';
+import { mergeUpdateFrames } from './persistence.js';
+
+const PENDING_CHUNK_SIZE = 64;
+const LEVEL0_MAX_BYTES = 256 * 1024;
+const MAX_LEVEL_BYTES = 4 * 1024 * 1024;
 
 export interface RoomWriterOptions {
   roomId: string;
@@ -31,7 +38,8 @@ export interface RoomWriterOptions {
 }
 
 export class RoomWriter {
-  private pending: Uint8Array | null = null;
+  private readonly pendingLevels: Uint8Array[][] = [];
+  private readonly levelBytes: number[] = [];
   private pendingCount = 0;
   private sinceCompact = 0;
   private active: Promise<void> | null = null;
@@ -42,7 +50,7 @@ export class RoomWriter {
   /** Persist `update`: now if idle, else merged into the one pending append. */
   enqueue(update: Uint8Array): void {
     if (this.closed) return; // the final compaction carries it
-    this.pending = this.pending ? Y.mergeUpdates([this.pending, update]) : update;
+    this.pushPending(update);
     this.pendingCount++;
     this.active ??= this.drain();
   }
@@ -54,7 +62,7 @@ export class RoomWriter {
    */
   async closeAndCompact(): Promise<void> {
     this.closed = true;
-    this.pending = null;
+    this.clearPending();
     await this.active;
     const { roomId, persistence } = this.opts;
     const state = this.opts.snapshot();
@@ -70,13 +78,55 @@ export class RoomWriter {
     }
   }
 
+  private pushPending(update: Uint8Array): void {
+    let frame = update;
+    let lvl = 0;
+    while (true) {
+      if (lvl >= this.pendingLevels.length) {
+        this.pendingLevels.push([]);
+        this.levelBytes.push(0);
+      }
+      const bucket = this.pendingLevels[lvl];
+      bucket.push(frame);
+      this.levelBytes[lvl] += frame.byteLength;
+      const byteCap = Math.min(MAX_LEVEL_BYTES, LEVEL0_MAX_BYTES * (1 << Math.min(lvl, 4)));
+      if (bucket.length < PENDING_CHUNK_SIZE && (bucket.length < 2 || this.levelBytes[lvl] < byteCap)) {
+        break;
+      }
+      frame = mergeUpdateFrames(bucket);
+      this.pendingLevels[lvl] = [];
+      this.levelBytes[lvl] = 0;
+      lvl++;
+    }
+  }
+
+  private takePending(): Uint8Array {
+    // Fast path: a single unmerged frame on level 0 (common uncontended write).
+    if (this.pendingLevels.length === 1 && this.pendingLevels[0].length === 1) {
+      const single = this.pendingLevels[0][0];
+      this.clearPending();
+      return single;
+    }
+    const frames: Uint8Array[] = [];
+    // Highest level holds the oldest merged frames; level 0 holds the newest.
+    for (let lvl = this.pendingLevels.length - 1; lvl >= 0; lvl--) {
+      for (const f of this.pendingLevels[lvl]) frames.push(f);
+    }
+    this.clearPending();
+    return mergeUpdateFrames(frames);
+  }
+
+  private clearPending(): void {
+    this.pendingLevels.length = 0;
+    this.levelBytes.length = 0;
+    this.pendingCount = 0;
+  }
+
   private async drain(): Promise<void> {
     try {
-      while (this.pending) { // closeAndCompact() nulls it
-        const update = this.pending;
+      while (this.pendingCount > 0) { // closeAndCompact() clears it
         const count = this.pendingCount;
-        this.pending = null;
-        this.pendingCount = 0;
+        const update = this.takePending();
         await this.writeOne(update, count);
       }
     } finally {

@@ -339,6 +339,41 @@ describe('IDS applicability broadphase — work-count regressions', () => {
     expect(matCalls).toBeLessThanOrEqual(20);
     expect(propCalls).toBeLessThanOrEqual(20);
   });
+
+  it('builds no list over the whole file for a spec that names an entity type', async () => {
+    const store = await parseStep(buildWorkCountModel(20));
+    const base = createDataAccessor(store);
+    let lists = 0;
+    const counted = <A extends unknown[], R>(list: ((...args: A) => R) | undefined) =>
+      list && ((...args: A): R => { lists++; return list(...args); });
+    const counting: IFCDataAccessor = {
+      ...base,
+      getEntitiesWithProperties: counted(base.getEntitiesWithProperties),
+      getEntitiesWithMaterials: counted(base.getEntitiesWithMaterials),
+    };
+    const spec = (facets: string) => makeIdsDoc(`
+      <specification name="S" ifcVersion="IFC4">
+        <applicability minOccurs="0" maxOccurs="unbounded">
+          ${facets}
+          <property>
+            <propertySet><simpleValue>Pset_WallCommon</simpleValue></propertySet>
+            <baseName><simpleValue>FireRating</simpleValue></baseName>
+          </property>
+          <material><value><simpleValue>Concrete</simpleValue></value></material>
+        </applicability>
+        <requirements/>
+      </specification>
+    `);
+    const run = async (facets: string) => {
+      lists = 0;
+      const report = await validateIDS(parseIDS(spec(facets)), counting, { modelId: 'm1', schemaVersion: 'IFC4', entityCount: store.entityCount });
+      return [report.specificationResults[0].applicableCount, lists];
+    };
+    const [walls] = await run('<entity><name><simpleValue>IFCWALL</simpleValue></name></entity>');
+    expect(lists).toBe(0);
+    expect(await run('')).toEqual([walls, 2]);
+    expect(walls).toBeGreaterThan(0);
+  });
 });
 
 describe('IDS applicability broadphase — differential parity & order preservation', () => {

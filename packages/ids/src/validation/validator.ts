@@ -18,7 +18,7 @@ import type {
   ValidationProgress,
 } from '../types.js';
 import { facetPasses } from '../facets/index.js';
-import { selectBroadphaseCandidates, type CandidateSetCache } from './applicability-broadphase.js';
+import { selectBroadphaseCandidates } from './applicability-broadphase.js';
 import { ApplicabilityPropertyIndex } from './property-index.js';
 import { guardHostProgress, isAbortError, unevaluableSpecificationResult } from './unevaluable-specification.js';
 import { boundedPassRate } from './pass-rate.js';
@@ -76,7 +76,6 @@ export async function validateIDS(
   const descriptionCache: DescriptionCache = new Map();
   const maybeYield = createYielder(options.yieldEveryMs ?? 40);
   const propertyIndex = new ApplicabilityPropertyIndex(cachedAccessor, document);
-  const candidateSetCache: CandidateSetCache = new WeakMap();
 
   const specificationResults: IDSSpecificationResult[] = [];
   const totalSpecs = document.specifications.length;
@@ -110,7 +109,6 @@ export async function validateIDS(
         descriptionCache,
         maybeYield,
         propertyIndex,
-        candidateSetCache,
         (progress) => {
           if (onProgress) {
             onProgress({
@@ -171,14 +169,13 @@ async function validateSpecification(
   descriptionCache: DescriptionCache,
   maybeYield: MaybeYield,
   propertyIndex: ApplicabilityPropertyIndex,
-  candidateSetCache: CandidateSetCache,
   onProgress?: (progress: Omit<ValidationProgress, 'specificationIndex' | 'totalSpecifications' | 'percentage'>) => void
 ): Promise<IDSSpecificationResult> {
   const { translator, maxEntities, includePassingEntities = true } = options;
   const modelId = modelInfo.modelId;
 
   // Phase 1: Find applicable entities
-  const applicableIds = await findApplicableEntities(spec, accessor, maybeYield, propertyIndex, candidateSetCache, onProgress);
+  const applicableIds = await findApplicableEntities(spec, accessor, maybeYield, propertyIndex, onProgress);
 
   // Apply max entities limit if specified
   const idsToCheck = maxEntities
@@ -293,7 +290,6 @@ async function findApplicableEntities(
   accessor: IFCDataAccessor,
   maybeYield: MaybeYield,
   propertyIndex: ApplicabilityPropertyIndex,
-  candidateSetCache: CandidateSetCache,
   onProgress?: (progress: Omit<ValidationProgress, 'specificationIndex' | 'totalSpecifications' | 'percentage'>) => void
 ): Promise<number[]> {
   const applicabilityFacets = spec.applicability.facets;
@@ -303,7 +299,7 @@ async function findApplicableEntities(
     return accessor.getAllEntityIds();
   }
 
-  let candidateIds = selectBroadphaseCandidates(applicabilityFacets, accessor, candidateSetCache);
+  let candidateIds = selectBroadphaseCandidates(applicabilityFacets, accessor);
   if (candidateIds.length === 0) return [];
 
   // Index-assisted narrowing: property facets with literal pset/name

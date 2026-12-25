@@ -48,9 +48,10 @@ fn overrides(
     for (index, value, text) in named {
         let name = names[index];
         let to = pass.write_as();
-        match rounded.slot(index, |notes| if text { Ok(Some(quoted(&value))) } else { named_attribute(upper, name, index, &value, &args[index], to, notes) }) {
+        let mut reason = None;
+        match rounded.slot(index, |notes| if text { Ok(Some(quoted(&value))) } else { named_attribute(upper, name, index, &value, &args[index], to, notes, &mut reason) }) {
             Some(s) => args[index] = s,
-            None => pass.warnings.push(format!("entity #{id}: attribute {name} not written - {}", not_a_number(&value, is_real_slot(upper, index, to.schema)))),
+            None => pass.warnings.push(format!("entity #{id}: attribute {name} not written - {}", reason.unwrap_or_else(|| not_a_number(&value, is_real_slot(upper, index, to.schema))))),
         }
     }
     for (index, value) in positionals {

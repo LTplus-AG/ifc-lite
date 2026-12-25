@@ -15,7 +15,7 @@ import { IFC_ENTITY_NAMES, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
 import { getEnumTypedSlots, getStringTypedSlots, serializeEnumToken, serializeStringSlot } from './attribute-slot-types.js';
 import { getWholeTypedSlots, isTypedMarker, typeRegistry } from './attribute-real-slots.js';
-import { serializeQualifiedSelectSlot } from './select-qualification.js';
+import { serializeNamedSelectSlot, serializeQualifiedSelectSlot } from './select-qualification.js';
 import {
   toStepReal,
   serializeAttributeValue,
@@ -68,9 +68,19 @@ export function serializeNamedAttribute(
   schemaVersion: IfcSchemaVersion,
   note?: NoteWhole,
   countSchema?: IfcSchemaVersion,
+  onReason?: (reason: string) => void,
 ): string | null {
   if (getEnumTypedSlots(entityType, schemaVersion).has(index)) return serializeEnumToken(value);
   if (getStringTypedSlots(entityType, schemaVersion).has(index)) return serializeStringSlot(value);
+  const selectResult = serializeNamedSelectSlot(entityType, index, value, {
+    note,
+    registry: typeRegistry(schemaVersion, countSchema),
+  });
+  if (selectResult.kind === 'written') return selectResult.token;
+  if (selectResult.kind === 'rejected') {
+    onReason?.(selectResult.reason);
+    return null;
+  }
   if (realSlots.has(index)) {
     const trimmed = value.trim();
     if (trimmed === '') return '$';
@@ -88,6 +98,7 @@ export function serializeNamedAttribute(
     // carry, which is the exact misreport #2723/#2724/#2726 were written to
     // pin. The caller turns this into a warning, so a dropped edit is visible
     // rather than inferred from absence.
+    onReason?.(notANumber(value, true));
     return null;
   }
   const whole = getWholeTypedSlots(entityType, schemaVersion, countSchema).get(index) === 'scalar';
@@ -97,9 +108,15 @@ export function serializeNamedAttribute(
     if (trimmed === '') return '$';
     if (trimmed === '$' || trimmed === '*') return trimmed;
     // Text is refused as in a REAL slot, and the slot stays as it was (#15053).
-    if (!isCompleteStepNumericLiteral(trimmed)) return null;
+    if (!isCompleteStepNumericLiteral(trimmed)) {
+      onReason?.(notANumber(value, false));
+      return null;
+    }
     // No double holds `1e400`: refused, as in a REAL slot.
-    if (!whole && !Number.isFinite(Number(trimmed))) return null;
+    if (!whole && !Number.isFinite(Number(trimmed))) {
+      onReason?.(notANumber(value, false));
+      return null;
+    }
     // Only a number tells how to write another one: `$` would have it quoted.
     if (!whole) return serializeAttributeValue(value, isCompleteStepNumericLiteral(currentToken.trim()) ? currentToken : '0.', note);
     const digits = stepIntegerDigits(trimmed);

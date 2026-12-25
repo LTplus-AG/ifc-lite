@@ -8,13 +8,6 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
-## Playback in the Gantt panel (#15259)
-
-**Shipped: a task bar gets its phase (not started, running, done) instead of the playback time, the layers that do not depend on the time are memoised, and the panel hands stable callbacks to the task tree.**
-Every playback step used to render every row, bar and grid line again. The memo around the bars and around the task tree could never hold: the bars got the time itself, and the panel made new callbacks on each step. Opening a large schedule still mounts every row and bar.
-
-**Lesson:** a `memo` only pays off if everything passed in stays the same. Count renders per step in a test, because nothing else shows that a memo stopped working.
-
 ## Detaching the five-schema attribute registries from core WASM
 
 **Shipped: remove the last two core-WASM roots reaching `SchemaVersion::attribute_layout` / `attribute_names`.**
@@ -776,6 +769,13 @@ pressed click does not, since its `pointerdown` already did, so an edit a
 drag tool commits on `pointerup` stays held. Each new edit restarts the
 close, so it gets its own drain and frames; the first edit's cap still
 bounds the window.
+
+## Playback in the Gantt panel (#15259)
+
+**Shipped: a task bar gets its phase (not started, running, done) instead of the playback time, the layers that do not depend on the time are memoised, and the panel hands stable callbacks to the task tree.**
+Every playback step used to render every row, bar and grid line again. The memo around the bars and around the task tree could never hold: the bars got the time itself, and the panel made new callbacks on each step. Opening a large schedule still mounts every row and bar.
+
+**Lesson:** a `memo` only pays off if everything passed in stays the same. Count renders per step in a test, because nothing else shows that a memo stopped working.
 
 ## Hierarchy rows survive a loaded-tower edit (#10535, part)
 

@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { GltfSplatError, type GltfSplatFailureCode, type GltfSplatFailureParams } from './gaussianGltfFailure.js';
+
 /**
  * Why a Gaussian capture cannot be read, as a code that crosses the worker
  * boundary (#14777). The English is what logs and scripts read; the interface
@@ -31,22 +33,79 @@ export const GAUSSIAN_FAILURE = {
   decode: 'Gaussian decoding failed.',
 } as const;
 
-export type GaussianFailureCode = keyof typeof GAUSSIAN_FAILURE;
+export const GAUSSIAN_DECODE_FAILURE = {
+  decodedSchema: 'Unsupported or inconsistent decoded Gaussian schema.',
+  decodedDimensions: 'Invalid decoded Gaussian dimensions.',
+  decodedAllocation: 'Decoded Gaussian allocation limit exceeded.',
+  duplicateChannel: 'Duplicate decoded Gaussian channel.',
+  invalidChannel: 'Invalid decoded Gaussian channel: {name}.',
+  nonFiniteChannel: 'Non-finite decoded Gaussian channel: {name}.',
+  nonFinitePosition: 'Non-finite decoded Gaussian channel: position.',
+  degenerateRotation: 'Degenerate Gaussian rotation.',
+  unrepresentableCovariance: 'Unrepresentable Gaussian covariance.',
+  missingHeaderEnd: 'Missing Gaussian PLY header end.',
+  positionLayout: 'Unsupported Gaussian PLY position layout.',
+  inconsistentLayout: 'Inconsistent Gaussian PLY layout.',
+  missingPositionChannel: 'Missing Gaussian position channel.',
+  missingPositionRecords: 'Missing Gaussian position records.',
+  rendererReinitialised: 'The viewer renderer was reinitialised while the capture decoded.',
+  invalidPlacement: 'A capture placement needs 16 finite matrix values.',
+  workerProtocol: 'Gaussian decoder replied out of order.',
+  sessionBusy: 'A Gaussian decode session opens one capture.',
+  sessionNotOpen: 'No Gaussian capture is open.',
+  rowRange: 'Gaussian row request outside the capture.',
+  sourceClosed: 'Source has been closed',
+  windowChunk: 'A Gaussian decode window reads whole chunks only.',
+  summaryRange: 'Gaussian summary range outside the capture.',
+  summaryMismatch: 'Gaussian summary parts disagree with the capture.',
+  captureChanged: 'The Gaussian capture changed since it was opened.',
+} as const;
+
+export type GaussianCoreFailureCode = keyof typeof GAUSSIAN_FAILURE;
+export type GaussianDecodeFailureCode = keyof typeof GAUSSIAN_DECODE_FAILURE;
+export type GaussianFailureCode = GaussianCoreFailureCode | GaussianDecodeFailureCode;
+export type GaussianFailureParams = Readonly<Record<string, string | number>>;
+
+export function formatGaussianFailure(code: GaussianFailureCode, params?: GaussianFailureParams): string {
+  const template = code in GAUSSIAN_FAILURE
+    ? GAUSSIAN_FAILURE[code as GaussianCoreFailureCode]
+    : GAUSSIAN_DECODE_FAILURE[code as GaussianDecodeFailureCode];
+  if (!params) return template;
+  return template.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (match, name: string) => {
+    const value = params[name];
+    return value === undefined ? match : String(value);
+  });
+}
 
 export class GaussianFailure extends Error {
-  constructor(readonly code: GaussianFailureCode) {
-    super(GAUSSIAN_FAILURE[code]);
+  constructor(readonly code: GaussianFailureCode, readonly params?: GaussianFailureParams) {
+    super(formatGaussianFailure(code, params));
     this.name = 'GaussianFailure';
   }
 }
 
-export interface GaussianFailureReply { ok: false; reason: string; code?: GaussianFailureCode }
+export interface GaussianFailureReply {
+  ok: false;
+  reason: string;
+  code?: GaussianFailureCode;
+  gltfCode?: GltfSplatFailureCode;
+  params?: GaussianFailureParams | GltfSplatFailureParams;
+}
 
 /** The worker's side: an error as a reply that can be posted. */
 export function gaussianFailureReply(error: unknown): GaussianFailureReply {
-  if (error instanceof GaussianFailure) return { ok: false, reason: error.message, code: error.code };
+  if (error instanceof GaussianFailure) {
+    return { ok: false, reason: error.message, code: error.code, ...(error.params ? { params: error.params } : {}) };
+  }
+  if (error instanceof GltfSplatError) {
+    return { ok: false, reason: error.message, gltfCode: error.code, ...(error.params ? { params: error.params } : {}) };
+  }
   return error instanceof Error ? { ok: false, reason: error.message } : { ok: false, reason: GAUSSIAN_FAILURE.decode, code: 'decode' };
 }
 
 /** The page's side: the reply as an error again. */
-export const gaussianReplyError = ({ reason, code }: GaussianFailureReply): Error => (code ? new GaussianFailure(code) : new Error(reason));
+export function gaussianReplyError({ reason, code, gltfCode, params }: GaussianFailureReply): Error {
+  if (code) return new GaussianFailure(code, params);
+  if (gltfCode) return new GltfSplatError(gltfCode, params);
+  return new Error(reason);
+}

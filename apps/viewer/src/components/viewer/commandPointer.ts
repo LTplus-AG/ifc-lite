@@ -195,7 +195,8 @@ function resolveCommandSnap(
   ] : [];
   if (aim === 'snap' && plane.spec.kind !== 'section') sources.push(...modelSnapSources(commandCtx.modelId));
   ctx.setSnapTarget(pick?.snapTarget ?? null);
-  const solved = solveCommandSnap(runtime, plane, { cursor, metresPerPixel, sources, mods, aim });
+  const pointed = hit && !section ? useViewerStore.getState().resolveGlobalIdFromModels(hit.expressId) : null;
+  const solved = solveCommandSnap(runtime, plane, { cursor, metresPerPixel, sources, mods, aim, pointed });
   alignCornerHighlight(ctx.renderer, solved?.render);
   return solved;
 }

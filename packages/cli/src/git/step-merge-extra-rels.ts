@@ -22,6 +22,7 @@ import type { StepRecord } from '@ifc-lite/export';
 import { GEOREF_TYPES } from './step-attachments.js';
 import {
   canonicalSubgraphHash,
+  collectForwardClosure,
   normalizeStepToken,
   parseStepRecordSlots,
   refsInStepText,
@@ -50,6 +51,8 @@ export interface ExtraRelationsPlan {
   readonly georefConflicted: boolean;
   readonly takeTheirsRelTypes: ReadonlySet<string>;
   readonly conflictedRelTypes: ReadonlySet<string>;
+  /** Relation conflicts that `--resolve theirs` cannot apply without resurrecting deleted elements. */
+  readonly manualRelKeys: ReadonlySet<string>;
   readonly contexts: ContextPlan;
   readonly loose: LooseRecordPlan;
   readonly conflicts: readonly MergeConflict[];
@@ -109,17 +112,18 @@ function unindexedRelSignature(
   anchors: ReadonlyMap<number, string>,
 ): { hash: string; count: number; referencedKeys: Set<string> } {
   const sigs: string[] = [];
-  const referencedKeys = new Set<string>();
+  const seedRefs: number[] = [];
   for (const record of ctx.model.parsed.instances.values()) {
     if (record.type !== relType) continue;
     sigs.push(canonicalRelRecordSignature(record, ctx, anchors));
     const slots = parseStepRecordSlots(record);
-    for (let i = 2; i < slots.length; i++) {
-      for (const refId of refsInStepText(slots[i])) {
-        const key = ctx.keyByExpressId.get(refId);
-        if (key !== undefined) referencedKeys.add(key);
-      }
-    }
+    for (let i = 2; i < slots.length; i++) seedRefs.push(...refsInStepText(slots[i]));
+  }
+  const referencedKeys = new Set<string>();
+  const instances = ctx.model.parsed.instances;
+  for (const refId of collectForwardClosure(seedRefs, instances, { maxNodes: instances.size + 1 })) {
+    const key = ctx.keyByExpressId.get(refId);
+    if (key !== undefined) referencedKeys.add(key);
   }
   sigs.sort();
   return {
@@ -179,9 +183,16 @@ export function planExtraRelationsAndGeoref(
   for (const op of plan.autoOps) {
     if (op.op === 'tombstone-entity') deletedByTheirs.add(op.path);
   }
+  const resurrectedOnResolveTheirs = new Set<string>();
+  for (const conflict of plan.conflicts) {
+    if (conflict.kind === 'delete-vs-modify' && conflict.componentKey === undefined) {
+      resurrectedOnResolveTheirs.add(conflict.path);
+    }
+  }
 
   const takeTheirsRelTypes = new Set<string>();
   const conflictedRelTypes = new Set<string>();
+  const manualRelKeys = new Set<string>();
 
   for (const relType of [...relTypes].sort()) {
     const bSig = unindexedRelSignature(baseCtx, relType, baseCtx.anchors);
@@ -195,11 +206,16 @@ export function planExtraRelationsAndGeoref(
     if (oSig.hash === bSig.hash && !referencesDeleted) {
       takeTheirsRelTypes.add(relType);
     } else {
-      conflictedRelTypes.add(relType);
+      const componentKey = `rel:${relType}`;
+      const blocksResolveTheirs = [...tSig.referencedKeys].some(
+        (key) => deletedByTheirs.has(key) || (deletedInOurs.has(key) && !resurrectedOnResolveTheirs.has(key)),
+      );
+      if (blocksResolveTheirs) manualRelKeys.add(componentKey);
+      else conflictedRelTypes.add(relType);
       conflicts.push({
         kind: 'concurrent-edit',
         path: projectKey,
-        componentKey: `rel:${relType}`,
+        componentKey,
         base: snapshotOf({ display: `${bSig.count} ${relType} record(s)` }),
         ours: snapshotOf({ display: `${oSig.count} ${relType} record(s)` }),
         theirs: snapshotOf({ display: `${tSig.count} ${relType} record(s)` }),
@@ -217,6 +233,7 @@ export function planExtraRelationsAndGeoref(
     georefConflicted,
     takeTheirsRelTypes,
     conflictedRelTypes,
+    manualRelKeys,
     contexts,
     loose,
     conflicts,

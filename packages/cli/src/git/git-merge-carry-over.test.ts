@@ -441,4 +441,138 @@ describe('git-merge: contexts, units and predefined property sets', () => {
     expect(depthOf(parsed, 'DOR1')).toEqual(['0.3']);
     expect(depthOf(parsed, 'DOR2')).toEqual(['0.1']);
   });
+
+  it('preserves raw Latin-1 STEP bytes across fast-path and three-way merges and refuses mixed UTF-8/Latin-1', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ifc-lite-git-latin1-'));
+    tempDirs.push(dir);
+    const toLatin1 = (s: string) => Buffer.from(s, 'latin1');
+    const latinBase = toLatin1(base.replace("'Wall B'", "'Wand S\u00fcd'"));
+    const latinOurs = toLatin1(base.replace("'Wall B'", "'Wand S\u00fcd'").replace("'Level 1'", "'Erdgeschoss'"));
+    const latinTheirs = toLatin1(base.replace("'Wall B'", "'Wand S\u00fcd'").replace("'Wall A'", "'Wand Nord-\u00dc'"));
+
+    // Fast path (theirs === base): raw 0xfc must not be corrupted into UTF-8 U+FFFD (ef bf bd).
+    const fastPaths = { basePath: join(dir, 'f-b.ifc'), oursPath: join(dir, 'f-o.ifc'), theirsPath: join(dir, 'f-t.ifc') };
+    await writeFile(fastPaths.basePath, latinBase);
+    await writeFile(fastPaths.oursPath, latinOurs);
+    await writeFile(fastPaths.theirsPath, latinBase);
+    const fastRes = await runGitMerge({ ...fastPaths, geometry: false });
+    expect(fastRes.exitCode).toBe(0);
+    const fastOut = Buffer.from(fastRes.mergedStep, fastRes.encoding);
+    expect(fastOut.includes(Buffer.from([0xef, 0xbf, 0xbd]))).toBe(false);
+    expect(fastOut.includes(Buffer.from('Wand S\xfcd', 'latin1'))).toBe(true);
+
+    // Full three-way merge with Latin-1 on all three sides.
+    const mergePaths = { basePath: join(dir, 'm-b.ifc'), oursPath: join(dir, 'm-o.ifc'), theirsPath: join(dir, 'm-t.ifc') };
+    await writeFile(mergePaths.basePath, latinBase);
+    await writeFile(mergePaths.oursPath, latinOurs);
+    await writeFile(mergePaths.theirsPath, latinTheirs);
+    const mergeRes = await runGitMerge({ ...mergePaths, geometry: false });
+    expect(mergeRes.exitCode).toBe(0);
+    const mergeOut = Buffer.from(mergeRes.mergedStep, mergeRes.encoding);
+    expect(mergeOut.includes(Buffer.from([0xef, 0xbf, 0xbd]))).toBe(false);
+    expect(mergeOut.includes(Buffer.from('Wand S\xfcd', 'latin1'))).toBe(true);
+    expect(mergeOut.includes(Buffer.from('Wand Nord-\xdc', 'latin1'))).toBe(true);
+    expect(mergeOut.includes(Buffer.from('Erdgeschoss', 'latin1'))).toBe(true);
+
+    // Mixed UTF-8 (ours) and raw Latin-1 (theirs) on diverged branches must refuse with exit code 2.
+    const mixedPaths = { basePath: join(dir, 'x-b.ifc'), oursPath: join(dir, 'x-o.ifc'), theirsPath: join(dir, 'x-t.ifc') };
+    await writeFile(mixedPaths.basePath, Buffer.from(base, 'utf-8'));
+    await writeFile(mixedPaths.oursPath, Buffer.from(base.replace("'Wall B'", "'Wand S\u00fcd'"), 'utf-8'));
+    await writeFile(mixedPaths.theirsPath, toLatin1(base.replace("'Wall A'", "'Wand Nord-\u00dc'")));
+    await expect(runGitMerge({ ...mixedPaths, geometry: false })).rejects.toMatchObject({
+      name: 'GitIfcInputError',
+      code: 'encoding-mismatch',
+      exitCode: 2,
+    });
+  });
+
+  it('merges and conflicts on property/quantity set Description, MethodOfMeasurement, and preserves new set GlobalId', async () => {
+    const psetBase = model([
+      ...INFRA, ...WALL_A, wallB(), contained('#70', '#170'),
+      "#81= IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('1HR'),$);",
+      `#80= IFCPROPERTYSET('${guid('PSTA')}',$,'Pset_WallCommon','Base Pset Desc',(#81));`,
+      `#84= IFCRELDEFINESBYPROPERTIES('${guid('RLPA')}',$,$,$,(#70),#80);`,
+      "#91= IFCQUANTITYLENGTH('Length',$,$,2.0,$);",
+      `#90= IFCELEMENTQUANTITY('${guid('QSTA')}',$,'Qto_WallBaseQuantities','Base Qto Desc','BaseMethod',(#91));`,
+      `#94= IFCRELDEFINESBYPROPERTIES('${guid('RLQA')}',$,$,$,(#70),#90);`,
+    ]);
+    const psetOurs = psetBase.replace("'Wall B'", "'Wall B Ours'");
+    const psetTheirs = psetBase
+      .replace("'Base Pset Desc'", "'Theirs Pset Desc'")
+      .replace("'Base Qto Desc'", "'Theirs Qto Desc'")
+      .replace("'BaseMethod'", "'DIN 277'");
+
+    // One-sided edit to set own attributes must be carried over cleanly.
+    const oneSided = await merge(psetBase, psetOurs, psetTheirs);
+    expect(oneSided.result.exitCode).toBe(0);
+    const mergedPset = ofType(oneSided.parsed, 'IFCPROPERTYSET').find((r) => parseStepRecordSlots(r)[2] === "'Pset_WallCommon'")!;
+    expect(parseStepRecordSlots(mergedPset)[3]).toBe("'Theirs Pset Desc'");
+    const mergedQset = ofType(oneSided.parsed, 'IFCELEMENTQUANTITY').find((r) => parseStepRecordSlots(r)[2] === "'Qto_WallBaseQuantities'")!;
+    expect(parseStepRecordSlots(mergedQset)[3]).toBe("'Theirs Qto Desc'");
+    expect(parseStepRecordSlots(mergedQset)[4]).toBe("'DIN 277'");
+
+    // Divergent edit to set own attributes must report explicit conflicts (and apply theirs on --resolve theirs).
+    const psetOursConflict = psetBase
+      .replace("'Base Pset Desc'", "'Ours Pset Desc'")
+      .replace("'BaseMethod'", "'SIA 416'");
+    const conflict = await merge(psetBase, psetOursConflict, psetTheirs);
+    expect(conflict.result.exitCode).toBe(1);
+    expect(conflict.result.conflicts.map((c) => c.componentKey)).toContain('pset-attr:Pset_WallCommon:Description');
+    expect(conflict.result.conflicts.map((c) => c.componentKey)).toContain('qset-attr:Qto_WallBaseQuantities:MethodOfMeasurement');
+
+    const resolved = await merge(psetBase, psetOursConflict, psetTheirs, { resolve: 'theirs' });
+    expect(resolved.result.exitCode).toBe(0);
+    const resPset = ofType(resolved.parsed, 'IFCPROPERTYSET').find((r) => parseStepRecordSlots(r)[2] === "'Pset_WallCommon'")!;
+    expect(parseStepRecordSlots(resPset)[3]).toBe("'Theirs Pset Desc'");
+    const resQset = ofType(resolved.parsed, 'IFCELEMENTQUANTITY').find((r) => parseStepRecordSlots(r)[2] === "'Qto_WallBaseQuantities'")!;
+    expect(parseStepRecordSlots(resQset)[4]).toBe("'DIN 277'");
+
+    // Brand-new set added by theirs preserves its GlobalId, Description, and MethodOfMeasurement.
+    const newSetGuidP = guid('NEWP');
+    const newSetGuidQ = guid('NEWQ');
+    const theirsAddedSets = model([
+      ...INFRA, ...WALL_A, wallB(), contained('#70', '#170'),
+      "#201= IFCPROPERTYSINGLEVALUE('AcousticRating',$,IFCLABEL('55dB'),$);",
+      `#200= IFCPROPERTYSET('${newSetGuidP}',$,'Pset_Acoustic','Acoustic Spec',(#201));`,
+      `#204= IFCRELDEFINESBYPROPERTIES('${guid('RLNP')}',$,$,$,(#70),#200);`,
+      "#211= IFCQUANTITYAREA('NetSideArea',$,$,6.0,$);",
+      `#210= IFCELEMENTQUANTITY('${newSetGuidQ}',$,'Qto_Acoustic','Area Qto','ISO 123',(#211));`,
+      `#214= IFCRELDEFINESBYPROPERTIES('${guid('RLNQ')}',$,$,$,(#70),#210);`,
+    ]);
+    const addedRes = await merge(base, ours, theirsAddedSets);
+    expect(addedRes.result.exitCode).toBe(0);
+    const addedPset = ofType(addedRes.parsed, 'IFCPROPERTYSET').find((r) => parseStepRecordSlots(r)[2] === "'Pset_Acoustic'")!;
+    expect(parseStepRecordSlots(addedPset)[0]).toBe(`'${newSetGuidP}'`);
+    expect(parseStepRecordSlots(addedPset)[3]).toBe("'Acoustic Spec'");
+    const addedQset = ofType(addedRes.parsed, 'IFCELEMENTQUANTITY').find((r) => parseStepRecordSlots(r)[2] === "'Qto_Acoustic'")!;
+    expect(parseStepRecordSlots(addedQset)[0]).toBe(`'${newSetGuidQ}'`);
+    expect(parseStepRecordSlots(addedQset)[3]).toBe("'Area Qto'");
+    expect(parseStepRecordSlots(addedQset)[4]).toBe("'ISO 123'");
+  });
+
+  it('does not resurrect an element deleted in ours when theirs adds an unindexed relation to it, even with --resolve theirs', async () => {
+    const oursDeletedB = model([...INFRA, ...WALL_A, contained('#70')]);
+    const theirsAddedDocOnB = model([
+      ...INFRA, ...WALL_A, wallB(), contained('#70', '#170'),
+      "#230= IFCDOCUMENTREFERENCE('https://example.org/spec.pdf',$,'Spec',$,$);",
+      `#231= IFCRELASSOCIATESDOCUMENT('${guid('RDOC')}',$,$,$,(#170),#230);`,
+    ]);
+
+    const defaultMerge = await merge(base, oursDeletedB, theirsAddedDocOnB);
+    expect(defaultMerge.result.exitCode).toBe(1);
+    expect(defaultMerge.result.conflicts.map((c) => c.componentKey)).toContain('rel:IFCRELASSOCIATESDOCUMENT');
+    expect(idOf(defaultMerge.parsed, 'WALB')).toBeUndefined();
+
+    // `--resolve theirs` must not resurrect Wall B as an uncontained orphan with exit 0.
+    const resolveTheirs = await merge(base, oursDeletedB, theirsAddedDocOnB, { resolve: 'theirs' });
+    expect(resolveTheirs.result.exitCode).toBe(1);
+    expect(resolveTheirs.result.conflicts.map((c) => c.componentKey)).toContain('rel:IFCRELASSOCIATESDOCUMENT');
+    expect(idOf(resolveTheirs.parsed, 'WALB')).toBeUndefined();
+
+    // `--resolve ours` cleanly keeps Wall B deleted.
+    const resolveOurs = await merge(base, oursDeletedB, theirsAddedDocOnB, { resolve: 'ours' });
+    expect(resolveOurs.result.exitCode).toBe(0);
+    expect(idOf(resolveOurs.parsed, 'WALB')).toBeUndefined();
+    expect(ofType(resolveOurs.parsed, 'IFCRELASSOCIATESDOCUMENT')).toHaveLength(0);
+  });
 });

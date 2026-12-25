@@ -162,8 +162,14 @@ export function applyStepMergePlan(
     if (retypeOp && theirsMeta) {
       activeType = applyEntityRetype(entityOpCtx, record, oursMeta, theirsMeta, ops);
     }
+    const isSetAttrOp = (op: MergeOp) =>
+      (op.op === 'set-component' || op.op === 'tombstone-component') &&
+      (op.componentKey.startsWith('pset-attr:') || op.componentKey.startsWith('qset-attr:'));
     for (const op of ops) {
-      applySingleEntityOp(entityOpCtx, record, activeType, key, mergedId, oursMeta, theirsMeta, op);
+      if (!isSetAttrOp(op)) applySingleEntityOp(entityOpCtx, record, activeType, key, mergedId, oursMeta, theirsMeta, op);
+    }
+    for (const op of ops) {
+      if (isSetAttrOp(op)) applySingleEntityOp(entityOpCtx, record, activeType, key, mergedId, oursMeta, theirsMeta, op);
     }
   }
 
@@ -204,10 +210,18 @@ function attachAddedEntityMetadata(
 ): void {
   if (!theirsMeta.isTypeObject) {
     for (const handle of theirsMeta.properties.values()) {
-      upsertSetMember(ws, mergedId, theirsMeta.ifcType, false, 'IFCPROPERTYSET', handle.psetName, handle.propName, handle.propId, key);
+      upsertSetMember(
+        ws, mergedId, theirsMeta.ifcType, false, 'IFCPROPERTYSET',
+        handle.psetName, handle.propName, handle.propId, key,
+        theirsMeta.setHeaders.get(`pset:${handle.psetName}`),
+      );
     }
     for (const handle of theirsMeta.quantities.values()) {
-      upsertSetMember(ws, mergedId, theirsMeta.ifcType, false, 'IFCELEMENTQUANTITY', handle.qsetName, handle.qtyName, handle.qtyId, key);
+      upsertSetMember(
+        ws, mergedId, theirsMeta.ifcType, false, 'IFCELEMENTQUANTITY',
+        handle.qsetName, handle.qtyName, handle.qtyId, key,
+        theirsMeta.setHeaders.get(`qset:${handle.qsetName}`),
+      );
     }
     const owner = { id: mergedId, ifcType: theirsMeta.ifcType, isTypeObject: false, seedTag: key };
     for (const definitionIds of theirsMeta.definitions.values()) attachDefinitions(ws, owner, definitionIds);

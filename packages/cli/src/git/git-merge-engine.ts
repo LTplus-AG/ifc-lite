@@ -88,6 +88,8 @@ export interface GitMergeResult {
   readonly exitCode: 0 | 1;
   readonly path: string;
   readonly mergedStep: string;
+  /** Output encoding to use when writing `mergedStep` back to disk. */
+  readonly encoding: 'utf-8' | 'latin1';
   readonly entityCount: number;
   readonly stats: MergePlanStats;
   readonly conflicts: readonly GitMergeConflictReport[];
@@ -244,6 +246,7 @@ export async function runGitMerge(input: GitMergeInput): Promise<GitMergeResult>
       exitCode: 0,
       path: displayPath,
       mergedStep: out.text,
+      encoding: ours.encoding === 'latin1' ? 'latin1' : 'utf-8',
       entityCount: out.entityCount,
       stats: { touched: 0, autoMerged: 0, conflicting: 0 },
       conflicts: [],
@@ -258,6 +261,7 @@ export async function runGitMerge(input: GitMergeInput): Promise<GitMergeResult>
       exitCode: 0,
       path: displayPath,
       mergedStep: out.text,
+      encoding: theirs.encoding === 'latin1' ? 'latin1' : 'utf-8',
       entityCount: out.entityCount,
       stats: { touched: 0, autoMerged: 0, conflicting: 0 },
       conflicts: [],
@@ -267,6 +271,16 @@ export async function runGitMerge(input: GitMergeInput): Promise<GitMergeResult>
   }
 
   // Past the fast paths, values of both sides end up in one file.
+  if (
+    (ours.encoding === 'utf-8' && theirs.encoding === 'latin1') ||
+    (ours.encoding === 'latin1' && theirs.encoding === 'utf-8')
+  ) {
+    throw new GitIfcInputError(
+      'encoding-mismatch',
+      `Cannot three-way merge models with different text encodings (ours=${ours.encoding}, theirs=${theirs.encoding}). Convert both branches to UTF-8 or STEP \\X2\\ escapes before merging.`,
+    );
+  }
+  const outputEncoding: 'utf-8' | 'latin1' = ours.encoding === 'latin1' || theirs.encoding === 'latin1' ? 'latin1' : 'utf-8';
   assertSameUnits(base.parsed, ours.parsed, theirs.parsed);
 
   await initDiff();
@@ -326,7 +340,10 @@ export async function runGitMerge(input: GitMergeInput): Promise<GitMergeResult>
   // `--resolve theirs` cannot re-attach these records, so they stay reported.
   const unresolved = plan.conflicts.filter((conflict) =>
     input.resolve === undefined ||
-    (input.resolve === 'theirs' && extraPlan.loose.manualKeys.has(conflict.componentKey ?? '')));
+    (input.resolve === 'theirs' && (
+      extraPlan.loose.manualKeys.has(conflict.componentKey ?? '') ||
+      extraPlan.manualRelKeys.has(conflict.componentKey ?? '')
+    )));
   const conflicts = buildConflictReports(unresolved, baseCtx, oursCtx, theirsCtx);
 
   return {
@@ -334,6 +351,7 @@ export async function runGitMerge(input: GitMergeInput): Promise<GitMergeResult>
     exitCode: conflicts.length > 0 ? 1 : 0,
     path: displayPath,
     mergedStep: materialized.text,
+    encoding: outputEncoding,
     entityCount: materialized.entityCount,
     stats: plan.stats,
     conflicts,

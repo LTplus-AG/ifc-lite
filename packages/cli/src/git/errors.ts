@@ -25,6 +25,7 @@ export type GitIfcErrorCode =
   | 'usage'
   | 'unreadable'
   | 'invalid-step'
+  | 'encoding-mismatch'
   | 'schema-mismatch'
   | 'unit-mismatch'
   | 'size-limit'
@@ -46,7 +47,7 @@ export class GitIfcError extends Error {
 /** Input, format, schema, unit, or usage refusal. Never silent loss. */
 export class GitIfcInputError extends GitIfcError {
   constructor(
-    code: Extract<GitIfcErrorCode, 'usage' | 'unreadable' | 'invalid-step' | 'schema-mismatch' | 'unit-mismatch'>,
+    code: Extract<GitIfcErrorCode, 'usage' | 'unreadable' | 'invalid-step' | 'encoding-mismatch' | 'schema-mismatch' | 'unit-mismatch'>,
     message: string,
     exitCode = 2,
   ) {
@@ -160,15 +161,37 @@ export async function readBoundedIfcBytes(
   return unwrapped;
 }
 
+export type StepTextEncoding = 'ascii' | 'utf-8' | 'latin1';
+
 export interface LoadedGitStepModel {
   readonly label: string;
   readonly bytes: Uint8Array;
   readonly text: string;
+  readonly encoding: StepTextEncoding;
   readonly store: IfcDataStore;
   readonly parsed: ParsedStep;
 }
 
-const UTF8_DECODER = new TextDecoder('utf-8');
+const UTF8_FATAL_DECODER = new TextDecoder('utf-8', { fatal: true });
+
+/** Decode STEP bytes without corrupting raw Latin-1 octets into U+FFFD. */
+export function decodeStepBytes(bytes: Uint8Array): { text: string; encoding: StepTextEncoding } {
+  let hasHighByte = false;
+  for (let i = 0; i < bytes.byteLength; i++) {
+    if (bytes[i] >= 0x80) {
+      hasHighByte = true;
+      break;
+    }
+  }
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (!hasHighByte) return { text: buf.toString('latin1'), encoding: 'ascii' };
+  try {
+    return { text: UTF8_FATAL_DECODER.decode(bytes), encoding: 'utf-8' };
+  } catch {
+    // swallow-ok: STEP files may contain raw ISO-8859-1 octets; preserve byte-for-byte via latin1
+    return { text: buf.toString('latin1'), encoding: 'latin1' };
+  }
+}
 
 /** Validate, parse, and bound-check one IFC STEP file into both `IfcDataStore` and `ParsedStep`. */
 export async function loadGitStepModel(
@@ -201,7 +224,7 @@ export async function parseGitStepBytes(
     );
   }
 
-  const text = UTF8_DECODER.decode(bytes);
+  const { text, encoding } = decodeStepBytes(bytes);
   let parsed: ParsedStep;
   try {
     parsed = parseStep(text);
@@ -215,5 +238,5 @@ export async function parseGitStepBytes(
     );
   }
 
-  return { label, bytes, text, store, parsed };
+  return { label, bytes, text, encoding, store, parsed };
 }

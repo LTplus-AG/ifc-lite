@@ -68,6 +68,16 @@ export interface QuantityMemberHandle {
   readonly qtyName: string;
 }
 
+export interface SetHeaderHandle {
+  readonly setType: 'IFCPROPERTYSET' | 'IFCELEMENTQUANTITY';
+  readonly setId: number;
+  readonly relId: number | null;
+  readonly setName: string;
+  readonly globalIdToken: string;
+  readonly descriptionToken: string;
+  readonly methodToken?: string;
+}
+
 export interface RefAttrHandle {
   readonly attrName: string;
   readonly slotIndex: number;
@@ -90,6 +100,7 @@ export interface EntityMergeMeta {
   readonly refAttrs: Map<string, RefAttrHandle>;
   readonly properties: Map<ComponentKey, PropertyMemberHandle>;
   readonly quantities: Map<ComponentKey, QuantityMemberHandle>;
+  readonly setHeaders: Map<string, SetHeaderHandle>;
   /** Predefined property sets (door linings, window panels, ...): `psetdef:<TYPE>` -> record ids. */
   readonly definitions: Map<ComponentKey, number[]>;
   typeRel?: { readonly relId: number; readonly typeId: number; readonly typeKey: string };
@@ -285,6 +296,7 @@ export function buildMergeModelContext(
       refAttrs,
       properties: new Map(),
       quantities: new Map(),
+      setHeaders: new Map(),
       definitions: new Map(),
       classifications: new Map(),
     };

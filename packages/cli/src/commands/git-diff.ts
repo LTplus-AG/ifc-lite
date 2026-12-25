@@ -41,6 +41,31 @@ export interface ParsedGitDiffArgs {
 
 /** Parse CLI argv for `ifc-lite git-diff`, supporting both 2-arg and Git 7/9-arg invocations. */
 export function parseGitDiffArgs(rawArgs: readonly string[]): ParsedGitDiffArgs {
+  // Git's external diff invocation passes 7 or 9 fixed positional arguments and
+  // no CLI options. Recognize it before flag parsing so a tracked file named
+  // like an option (e.g. `--out=x.ifc`, `--json`, `--max-bytes`) is kept intact.
+  const fromGit =
+    (rawArgs.length === 7 || rawArgs.length === 9) &&
+    HEX_OR_DOT_RE.test(rawArgs[2]) &&
+    MODE_OR_DOT_RE.test(rawArgs[3]) &&
+    HEX_OR_DOT_RE.test(rawArgs[5]) &&
+    MODE_OR_DOT_RE.test(rawArgs[6]);
+  if (fromGit) {
+    const [displayPath, oldFile, oldHex, oldMode, newFile, newHex, newMode] = rawArgs;
+    return {
+      input: {
+        displayPath,
+        oldPath: isGitNullPath(oldFile, oldHex, oldMode) ? null : oldFile,
+        newPath: isGitNullPath(newFile, newHex, newMode) ? null : newFile,
+        geometry: true,
+        maxBytes: resolveMaxBytes(),
+        maxEntities: resolveMaxEntities(),
+      },
+      json: false,
+      color: Boolean(process.stdout.isTTY),
+    };
+  }
+
   const args = splitInlineValues(rawArgs, ['--max-bytes', '--max-entities']);
   const pos = positionals(args, VALUE_FLAGS);
   const json = hasFlag(args, '--json');

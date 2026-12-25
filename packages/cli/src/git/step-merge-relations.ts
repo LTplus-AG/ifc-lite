@@ -21,7 +21,7 @@ import {
   slotRefList,
   type MutableStepRecord,
 } from './step-graph.js';
-import { parsePropertyDefinitionTargets } from './step-merge-state.js';
+import { parsePropertyDefinitionTargets, type SetHeaderHandle } from './step-merge-state.js';
 
 export interface StepMutationWorkspace {
   readonly records: Map<number, MutableStepRecord>;
@@ -217,6 +217,7 @@ export function upsertSetMember(
   memberName: string,
   theirsMemberId: number,
   seedTag: string,
+  theirsHeader?: Pick<SetHeaderHandle, 'globalIdToken' | 'descriptionToken' | 'methodToken'>,
 ): void {
   const copiedMemberId = ws.copyFromTheirs(theirsMemberId, true);
   const listSlotIndex = setType === 'IFCPROPERTYSET' ? 4 : 5;
@@ -246,10 +247,14 @@ export function upsertSetMember(
 
   const createSetRecord = (): number => {
     const newSetId = ws.allocateId();
-    const guid = deterministicGlobalId(`git-merge:new-set:${seedTag}:${setName}:${newSetId}`);
+    const guidToken = theirsHeader?.globalIdToken && theirsHeader.globalIdToken !== '$'
+      ? theirsHeader.globalIdToken
+      : `'${deterministicGlobalId(`git-merge:new-set:${seedTag}:${setName}:${newSetId}`)}'`;
+    const descToken = theirsHeader?.descriptionToken ?? '$';
+    const methodToken = theirsHeader?.methodToken ?? '$';
     const body = setType === 'IFCPROPERTYSET'
-      ? `'${guid}',${ownerHistorySlot(ws)},${stepStringLiteral(setName)},$,(#${copiedMemberId})`
-      : `'${guid}',${ownerHistorySlot(ws)},${stepStringLiteral(setName)},$,$,(#${copiedMemberId})`;
+      ? `${guidToken},${ownerHistorySlot(ws)},${stepStringLiteral(setName)},${descToken},(#${copiedMemberId})`
+      : `${guidToken},${ownerHistorySlot(ws)},${stepStringLiteral(setName)},${descToken},${methodToken},(#${copiedMemberId})`;
     ws.records.set(newSetId, { id: newSetId, type: setType, body });
     return newSetId;
   };
@@ -355,4 +360,31 @@ export function removeSetMember(
       rel.body = slots.join(',');
     }
   }
+}
+
+/** Update a property/quantity set's own Description or MethodOfMeasurement (with copy-on-write). */
+export function setPropertySetAttr(
+  ws: StepMutationWorkspace,
+  entityId: number,
+  ifcType: string,
+  isTypeObject: boolean,
+  setType: 'IFCPROPERTYSET' | 'IFCELEMENTQUANTITY',
+  setName: string,
+  attrName: string,
+  rawToken: string,
+  seedTag: string,
+): void {
+  const slotIndex = attrName === 'MethodOfMeasurement' && setType === 'IFCELEMENTQUANTITY' ? 4 : 3;
+  let setId: number | null = null;
+  if (isTypeObject) {
+    const typeRec = ws.records.get(entityId);
+    if (!typeRec) return;
+    const found = findTypeOwnedSet(ws, typeRec, ifcType, setType, setName);
+    if (found.setId !== null) setId = isolateTypeOwnedSet(ws, typeRec, { ...found, setId: found.setId }, `${seedTag}:attr:${setName}`);
+  } else {
+    const found = findPropertySetRelForEntity(ws, entityId, setType, setName);
+    if (found) setId = isolatePropertySetForEntity(ws, entityId, found, `${seedTag}:attr:${setName}`).setId;
+  }
+  const setRec = setId !== null ? ws.records.get(setId) : undefined;
+  if (setRec) updateRecordSlots(setRec, (slots) => (slotIndex < slots.length ? ((slots[slotIndex] = rawToken), true) : false));
 }

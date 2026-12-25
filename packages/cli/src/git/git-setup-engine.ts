@@ -10,7 +10,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { GitIfcInputError } from './errors.js';
 
@@ -65,19 +65,31 @@ function validateCommand(raw?: string): string {
 }
 
 function formatShellCommand(cmd: string): string {
-  if (!/\s/.test(cmd)) return cmd;
   if ((cmd.startsWith('"') && cmd.endsWith('"')) || (cmd.startsWith("'") && cmd.endsWith("'"))) {
     return cmd;
   }
+  if (cmd.startsWith('~/')) {
+    const rest = cmd.slice(2);
+    return /[\s\\]/.test(rest) ? `~/"${rest.replace(/(["\\$`])/g, '\\$1')}"` : cmd;
+  }
+  if (!/[\s\\]/.test(cmd)) return cmd;
   const looksLikePath =
     existsSync(cmd) ||
     cmd.startsWith('/') ||
     cmd.startsWith('./') ||
     cmd.startsWith('../') ||
-    cmd.startsWith('~/') ||
     /^[A-Za-z]:[\\/]/.test(cmd);
   if (!looksLikePath) return cmd;
   return `"${cmd.replace(/(["\\$`])/g, '\\$1')}"`;
+}
+
+function formatGitConfigValue(value: string): string {
+  if (!/["\\#;]|^\s|\s$/.test(value)) return value;
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+function shellSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 /** Build the deterministic Git configuration plan without touching the filesystem. */
@@ -93,17 +105,16 @@ export function buildGitSetupPlan(options: Pick<GitSetupOptions, 'command' | 'sc
 
   const gitConfigSnippet = [
     '[diff "ifc"]',
-    `\tcommand = ${diffCommand}`,
+    `\tcommand = ${formatGitConfigValue(diffCommand)}`,
     '[merge "ifc"]',
-    `\tname = ${MERGE_DRIVER_NAME}`,
-    `\tdriver = ${mergeDriver}`,
+    `\tname = ${formatGitConfigValue(MERGE_DRIVER_NAME)}`,
+    `\tdriver = ${formatGitConfigValue(mergeDriver)}`,
   ].join('\n');
 
-  const quote = (value: string) => JSON.stringify(value);
   const gitCommands = [
-    `git config ${scopeFlag} diff.ifc.command ${quote(diffCommand)}`,
-    `git config ${scopeFlag} merge.ifc.name ${quote(MERGE_DRIVER_NAME)}`,
-    `git config ${scopeFlag} merge.ifc.driver ${quote(mergeDriver)}`,
+    `git config ${scopeFlag} diff.ifc.command ${shellSingleQuote(diffCommand)}`,
+    `git config ${scopeFlag} merge.ifc.name ${shellSingleQuote(MERGE_DRIVER_NAME)}`,
+    `git config ${scopeFlag} merge.ifc.driver ${shellSingleQuote(mergeDriver)}`,
   ];
 
   return {
@@ -179,24 +190,45 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
 
   const cwd = options.repoDir ?? process.cwd();
   const repoRoot = plan.scope === 'local' ? resolveGitRepoRoot(cwd) : undefined;
+  const attributesPath = options.attributesPath ?? (repoRoot ? join(repoRoot, '.gitattributes') : undefined);
+
+  // Validate `.gitattributes` before mutating Git config so a symlink or
+  // unreadable target fails cleanly without leaving partial config behind.
+  let existingAttributes: string | null = null;
+  if (attributesPath) {
+    try {
+      const info = await lstat(attributesPath);
+      if (info.isSymbolicLink()) {
+        throw new GitIfcInputError('unreadable', `Refusing to write symlinked attributes file "${attributesPath}".`);
+      }
+      if (!info.isFile()) {
+        throw new GitIfcInputError('unreadable', `Refusing to write non-regular attributes path "${attributesPath}".`);
+      }
+      existingAttributes = await readFile(attributesPath, 'utf-8');
+    } catch (error) {
+      if (error instanceof GitIfcInputError) throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT') {
+        throw new GitIfcInputError('unreadable', `Cannot inspect "${attributesPath}": ${(error as Error).message}`);
+      }
+    }
+  }
+
   applyGitConfig(plan, repoRoot ?? cwd);
 
-  const attributesPath = options.attributesPath ?? (repoRoot ? join(repoRoot, '.gitattributes') : undefined);
   let attributesStatus: GitSetupResult['attributesStatus'] = 'skipped';
-
   if (attributesPath) {
-    if (!existsSync(attributesPath)) {
+    if (existingAttributes === null) {
       await writeFile(attributesPath, `${plan.gitattributesLine}\n`, 'utf-8');
       attributesStatus = 'created';
+    } else if (hasIfcAttributesRule(existingAttributes)) {
+      attributesStatus = 'unchanged';
     } else {
-      const existing = await readFile(attributesPath, 'utf-8');
-      if (hasIfcAttributesRule(existing)) {
-        attributesStatus = 'unchanged';
-      } else {
-        const prefix = existing.length === 0 || existing.endsWith('\n') ? existing : `${existing}\n`;
-        await writeFile(attributesPath, `${prefix}${plan.gitattributesLine}\n`, 'utf-8');
-        attributesStatus = 'updated';
-      }
+      const prefix = existingAttributes.length === 0 || existingAttributes.endsWith('\n')
+        ? existingAttributes
+        : `${existingAttributes}\n`;
+      await writeFile(attributesPath, `${prefix}${plan.gitattributesLine}\n`, 'utf-8');
+      attributesStatus = 'updated';
     }
   }
 

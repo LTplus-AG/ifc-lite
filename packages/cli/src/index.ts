@@ -33,14 +33,41 @@ async function readVersion(): Promise<string> {
  */
 const HELP_DELEGATING_COMMANDS = new Set(['layer', 'ref', 'ext', 'oci', 'georef', 'site-context', 'mcp']);
 
+const GIT_DIFF_HEX_RE = /^(?:\.|[0-9a-fA-F]{7,64})$/;
+const GIT_DIFF_MODE_RE = /^(?:\.|[0-7]{6})$/;
+
 let activeCommand = '';
 /** True when --debug was passed (stack traces on error). */
 let debugFlag = false;
 
 async function main(): Promise<void> {
+  const rawArgs = process.argv.slice(2);
+  // Recognize Git's fixed-arity driver invocations before global verbosity,
+  // --help/--version, and --out splitting so a tracked file named like an
+  // option (e.g. `--out=x.ifc`, `--help`, `--version`) is never parsed as one.
+  if (rawArgs[0] === 'git-merge' && rawArgs.length === 6 && /^\d+$/.test(rawArgs[4])) {
+    activeCommand = 'git-merge';
+    routeConsoleDiagnosticsToStderr();
+    await (await import('./commands/git-merge.js')).gitMergeCommand(rawArgs.slice(1));
+    return;
+  }
+  if (
+    rawArgs[0] === 'git-diff' &&
+    (rawArgs.length === 8 || rawArgs.length === 10) &&
+    GIT_DIFF_HEX_RE.test(rawArgs[3]) &&
+    GIT_DIFF_MODE_RE.test(rawArgs[4]) &&
+    GIT_DIFF_HEX_RE.test(rawArgs[6]) &&
+    GIT_DIFF_MODE_RE.test(rawArgs[7])
+  ) {
+    activeCommand = 'git-diff';
+    routeConsoleDiagnosticsToStderr();
+    await (await import('./commands/git-diff.js')).gitDiffCommand(rawArgs.slice(1));
+    return;
+  }
+
   // Global verbosity flags are parsed and STRIPPED before dispatch so a
   // command's positional-argument scan never mistakes them for a file path.
-  const verbosity = parseVerbosity(process.argv.slice(2));
+  const verbosity = parseVerbosity(rawArgs);
   logger.configure({ level: verbosity.level });
   debugFlag = verbosity.debug;
   const args = verbosity.rest;

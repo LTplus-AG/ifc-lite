@@ -95,6 +95,22 @@ export function attachPropertyDefinition(
   const setName = decodeSlotString(defSlots[2] ?? '') ?? defRec.type;
 
   if (defRec.type === 'IFCPROPERTYSET') {
+    const descRaw = defSlots[3] ?? '$';
+    const descNorm = normalizeStepToken(descRaw);
+    meta.setHeaders.set(`pset:${setName}`, {
+      setType: 'IFCPROPERTYSET',
+      setId: defId,
+      relId,
+      setName,
+      globalIdToken: stripSlotTrivia(defSlots[0] ?? '$'),
+      descriptionToken: stripSlotTrivia(descRaw),
+    });
+    if (descNorm !== '$') {
+      entityState.components.set(`pset-attr:${setName}:Description`, {
+        token: descNorm,
+        display: decodeSlotString(descRaw) ?? descNorm,
+      });
+    }
     const propIds = slotRefList(defSlots[4] ?? '') ?? [];
     for (const propId of propIds) {
       const propRec = parsed.instances.get(propId);
@@ -108,6 +124,31 @@ export function attachPropertyDefinition(
       meta.properties.set(compKey, { psetId: defId, relId, psetName: setName, propId, propName });
     }
   } else if (defRec.type === 'IFCELEMENTQUANTITY') {
+    const descRaw = defSlots[3] ?? '$';
+    const methodRaw = defSlots[4] ?? '$';
+    const descNorm = normalizeStepToken(descRaw);
+    const methodNorm = normalizeStepToken(methodRaw);
+    meta.setHeaders.set(`qset:${setName}`, {
+      setType: 'IFCELEMENTQUANTITY',
+      setId: defId,
+      relId,
+      setName,
+      globalIdToken: stripSlotTrivia(defSlots[0] ?? '$'),
+      descriptionToken: stripSlotTrivia(descRaw),
+      methodToken: stripSlotTrivia(methodRaw),
+    });
+    if (descNorm !== '$') {
+      entityState.components.set(`qset-attr:${setName}:Description`, {
+        token: descNorm,
+        display: decodeSlotString(descRaw) ?? descNorm,
+      });
+    }
+    if (methodNorm !== '$') {
+      entityState.components.set(`qset-attr:${setName}:MethodOfMeasurement`, {
+        token: methodNorm,
+        display: decodeSlotString(methodRaw) ?? methodNorm,
+      });
+    }
     const qtyIds = slotRefList(defSlots[5] ?? '') ?? [];
     for (const qtyId of qtyIds) {
       const qtyRec = parsed.instances.get(qtyId);

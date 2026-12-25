@@ -20,7 +20,7 @@ import { renumberStepIds } from '@ifc-lite/export';
 import { extractLengthUnitScale, extractPropertiesOnDemand, spatialContainerPath } from '@ifc-lite/parser';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -310,4 +310,122 @@ describe('git-setup and temporary Git repository end-to-end', () => {
     // The driver ran and got the plain path, without additional quotes.
     expect(merge.stderr).toContain(`IFC merge conflict in ${fileName}:`);
   }, 120_000);
+
+  it('dispatches Git merge and diff drivers before global CLI flags when a tracked file is named like an option', async () => {
+    const workRoot = await makeTempDir('ifc-lite-git-flag-name-');
+    const repoDir = join(workRoot, 'repo');
+    const wrapper = await createDriverWrapper(workRoot);
+    execFileSync('git', ['init', '-b', 'main', repoDir], { encoding: 'utf8' });
+    expect(runCli(wrapper, ['git-setup', '--write', '--repo', repoDir, '--command', wrapper]).status).toBe(0);
+
+    const trickyName = '--out=escaped.ifc';
+    const modelPath = join(repoDir, trickyName);
+    await writeFile(modelPath, modelText(), 'utf-8');
+    expect(git(repoDir, ['add', '--', '.gitattributes', trickyName]).status).toBe(0);
+    expect(git(repoDir, ['commit', '-m', 'Base']).status).toBe(0);
+
+    // `git diff` on a file named `--out=escaped.ifc` must succeed and show semantic element changes.
+    await writeFile(modelPath, modelText({ wallAName: 'Wall A FlagName' }), 'utf-8');
+    const diffRun = git(repoDir, ['diff', '--', trickyName]);
+    expect(diffRun.status, diffRun.stderr).toBe(0);
+    expect(diffRun.stdout).toContain(`diff --ifc a/${trickyName} b/${trickyName}`);
+    expect(diffRun.stdout).toContain('attr Name: "Wall A" -> "Wall A FlagName"');
+    expect(git(repoDir, ['add', '--', trickyName]).status).toBe(0);
+    expect(git(repoDir, ['commit', '-m', 'Ours']).status).toBe(0);
+
+    // `git merge` on `--out=escaped.ifc` must merge into `%A` (NOT redirect to `escaped.ifc` or drop theirs).
+    expect(git(repoDir, ['checkout', '-b', 'feature', 'HEAD~1']).status).toBe(0);
+    await writeFile(modelPath, modelText({ wallBName: 'Wall B FlagName' }), 'utf-8');
+    expect(git(repoDir, ['add', '--', trickyName]).status).toBe(0);
+    expect(git(repoDir, ['commit', '-m', 'Theirs']).status).toBe(0);
+
+    expect(git(repoDir, ['checkout', 'main']).status).toBe(0);
+    const mergeRun = git(repoDir, ['merge', '--no-edit', 'feature']);
+    expect(mergeRun.status, mergeRun.stderr).toBe(0);
+    expect(existsSync(join(repoDir, 'escaped.ifc'))).toBe(false);
+
+    const mergedStore = await parseIfcBytes(new Uint8Array(await readFile(modelPath)), trickyName);
+    const wallAId = [...mergedStore.entityIndex.byType.get('IFCWALL')!].find(
+      (id) => mergedStore.entities.getGlobalId(id) === guid('WALA'),
+    )!;
+    const wallBId = [...mergedStore.entityIndex.byType.get('IFCWALL')!].find(
+      (id) => mergedStore.entities.getGlobalId(id) === guid('WALB'),
+    )!;
+    expect(mergedStore.entities.getName(wallAId)).toBe('Wall A FlagName');
+    expect(mergedStore.entities.getName(wallBId)).toBe('Wall B FlagName');
+
+    // Direct driver calls through index.ts with `--help` or `--version` as the tracked path must run the driver.
+    const tmpBase = join(workRoot, 'o.ifc');
+    const tmpOurs = join(workRoot, 'a.ifc');
+    const tmpTheirs = join(workRoot, 'b.ifc');
+    await writeFile(tmpBase, modelText(), 'utf-8');
+    await writeFile(tmpOurs, modelText({ wallAName: 'Wall A HelpPath' }), 'utf-8');
+    await writeFile(tmpTheirs, modelText({ wallBName: 'Wall B HelpPath' }), 'utf-8');
+    const mergeHelpPath = runCli(wrapper, ['git-merge', tmpBase, tmpOurs, tmpTheirs, '7', '--help']);
+    expect(mergeHelpPath.status, mergeHelpPath.stderr).toBe(0);
+    expect(mergeHelpPath.stdout).not.toContain('Usage:');
+    const mergedHelpStore = await parseIfcBytes(new Uint8Array(await readFile(tmpOurs)), '--help');
+    const helpWalls = [...mergedHelpStore.entityIndex.byType.get('IFCWALL')!];
+    const helpWallA = helpWalls.find((id) => mergedHelpStore.entities.getGlobalId(id) === guid('WALA'))!;
+    const helpWallB = helpWalls.find((id) => mergedHelpStore.entities.getGlobalId(id) === guid('WALB'))!;
+    expect(mergedHelpStore.entities.getName(helpWallA)).toBe('Wall A HelpPath');
+    expect(mergedHelpStore.entities.getName(helpWallB)).toBe('Wall B HelpPath');
+
+    const diffVersionPath = runCli(wrapper, [
+      'git-diff', '--version', tmpBase, '1111111', '100644', tmpOurs, '2222222', '100644',
+    ]);
+    expect(diffVersionPath.status, diffVersionPath.stderr).toBe(0);
+    expect(diffVersionPath.stdout).toContain('diff --ifc a/--version b/--version');
+    expect(diffVersionPath.stdout).toContain('Wall B HelpPath');
+  }, 120_000);
+
+  it('refuses symlinked .gitattributes before mutating git config and emits valid Git config & shell quoting', async () => {
+    const workRoot = await makeTempDir('ifc-lite-git-setup-hardening-');
+    const repoDir = join(workRoot, 'repo');
+    const outsideTarget = join(workRoot, 'outside.txt');
+    const wrapper = await createDriverWrapper(workRoot);
+    execFileSync('git', ['init', '-b', 'main', repoDir], { encoding: 'utf8' });
+    await writeFile(outsideTarget, 'untouched\n', 'utf-8');
+    await symlink(outsideTarget, join(repoDir, '.gitattributes'));
+
+    const symlinkWrite = runCli(wrapper, ['git-setup', '--write', '--repo', repoDir, '--command', wrapper]);
+    expect(symlinkWrite.status).toBe(2);
+    expect(await readFile(outsideTarget, 'utf-8')).toBe('untouched\n');
+    expect(git(repoDir, ['config', '--local', '--get', 'diff.ifc.command']).status).not.toBe(0);
+    expect(git(repoDir, ['config', '--local', '--get', 'merge.ifc.driver']).status).not.toBe(0);
+
+    // Printed gitConfigSnippet for a path with spaces must round-trip through real `git config -f`.
+    const spacedRes = runCli(wrapper, ['git-setup', '--command', '/tmp/my dir/x.sh', '--json']);
+    expect(spacedRes.status, spacedRes.stderr).toBe(0);
+    const spacedPlan = JSON.parse(spacedRes.stdout).plan;
+    const cfgPath = join(workRoot, 'snippet.gitconfig');
+    await writeFile(cfgPath, spacedPlan.gitConfigSnippet + '\n', 'utf-8');
+    const readBackDiff = git(repoDir, ['config', '-f', cfgPath, '--get', 'diff.ifc.command']);
+    expect(readBackDiff.status, readBackDiff.stderr).toBe(0);
+    expect(readBackDiff.stdout.trim()).toBe(spacedPlan.diffCommand);
+    const readBackMerge = git(repoDir, ['config', '-f', cfgPath, '--get', 'merge.ifc.driver']);
+    expect(readBackMerge.status, readBackMerge.stderr).toBe(0);
+    expect(readBackMerge.stdout.trim()).toBe(spacedPlan.mergeDriver);
+
+    // Printed gitCommands must shell-quote values so `$(...)` is not executed when pasted into sh.
+    const pwnFile = join(workRoot, 'pwn');
+    const cmdSubRes = runCli(wrapper, ['git-setup', '--command', `/tmp/$(touch ${pwnFile})/ifc-lite`, '--json']);
+    expect(cmdSubRes.status, cmdSubRes.stderr).toBe(0);
+    const cmdSubPlan = JSON.parse(cmdSubRes.stdout).plan;
+    for (const cmd of cmdSubPlan.gitCommands as string[]) {
+      const pasted = spawnSync('sh', ['-c', cmd], { cwd: repoDir, encoding: 'utf8', timeout: 15_000 });
+      expect(pasted.status, pasted.stderr).toBe(0);
+    }
+    expect(existsSync(pwnFile)).toBe(false);
+    expect(git(repoDir, ['config', '--local', '--get', 'diff.ifc.command']).stdout.trim()).toBe(cmdSubPlan.diffCommand);
+    expect(git(repoDir, ['config', '--local', '--get', 'merge.ifc.driver']).stdout.trim()).toBe(cmdSubPlan.mergeDriver);
+
+    // Backslash paths are quoted with escaped backslashes; ~/ paths leave ~/ unquoted so tilde expands.
+    const winRes = runCli(wrapper, ['git-setup', '--command', 'C:\\tools\\ifc-lite.cmd', '--json']);
+    expect(winRes.status, winRes.stderr).toBe(0);
+    expect(JSON.parse(winRes.stdout).plan.diffCommand).toBe('"C:\\\\tools\\\\ifc-lite.cmd" git-diff');
+    const tildeRes = runCli(wrapper, ['git-setup', '--command', '~/my tools/ifc-lite', '--json']);
+    expect(tildeRes.status, tildeRes.stderr).toBe(0);
+    expect(JSON.parse(tildeRes.stdout).plan.diffCommand).toBe('~/"my tools/ifc-lite" git-diff');
+  }, 60_000);
 });

@@ -152,7 +152,7 @@ export async function gitMergeCommand(args: string[]): Promise<void> {
     const result = await runGitMerge(parsed.input);
 
     // Only write output once the merged STEP text is completely constructed in memory.
-    await writeFile(parsed.outputPath, result.mergedStep, 'utf-8');
+    await writeFile(parsed.outputPath, result.mergedStep, result.encoding);
 
     if (parsed.conflictsOut) {
       await writeFile(

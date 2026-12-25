@@ -232,6 +232,23 @@ test('a shader that never gets ready holds the others up for ten seconds, and fa
   assert.equal(isBuilding(renderer, stuck), false);
 });
 
+test('a computer that sleeps while a shader is built does not lose it', async () => {
+  const renderer = card();
+  const scene = new Scene().add(thing('a'), thing('b'));
+  let said = '';
+  const built = build(renderer, scene, eye, renderer.screen).catch((error: Error) => { said = error.message; });
+  await pass(300);
+  now += LONGEST * 3;
+  await pass(300);
+  assert.deepEqual([said, renderer.names()], ['', 'a'], 'the time asleep counted');
+  renderer.handed[0].done();
+  await pass(100);
+  renderer.handed[1].done();
+  await pass(100);
+  await built;
+  assert.equal(said, '');
+});
+
 test('shaders that fail are told to who asked, and hold nothing back', async () => {
   const good = card();
   const renderer = { ...good, compile: (object: Object3D) => { if (object === scene) throw new Error('no shader'); return good.compile(object); } };

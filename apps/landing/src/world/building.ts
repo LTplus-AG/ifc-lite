@@ -152,9 +152,13 @@ class Line {
   /** Waits until these are ready, though not for ever. Returns whether they were new to the card. */
   private async follow(job: Job, step: Step, programs: readonly object[]): Promise<boolean> {
     const begun = performance.now();
+    // Time in which the page itself stood still, as on a computer that slept, is not the shader's.
+    let [waited, asked] = [0, begun];
     const within = async (limit: number): Promise<boolean> => {
       while (!programs.every(isReady)) {
-        const waited = performance.now() - begun;
+        const now = performance.now();
+        waited += Math.min(1000, now - asked);
+        asked = now;
         if (waited >= limit) return false;
         // In some browsers the question itself waits for the card, so it is not asked more often than it is worth.
         await pause(waited < PATIENCE ? Math.min(12, Math.max(4, waited / 16)) : 250);

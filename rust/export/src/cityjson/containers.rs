@@ -14,6 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use ifc_lite_core::parser::skip_step_trivia;
 use ifc_lite_core::step_encoding::{decode_step_literal, step_string_literal_end};
 use ifc_lite_core::{EntityDecoder, EntityScanner, IfcType, StepListItems};
 
@@ -33,12 +34,12 @@ pub(super) struct UnreadableContainers {
     pub rows: Vec<EntityRow>,
     /// `(express_id, IfcType)` for those refused containers.
     pub types: Vec<(u32, IfcType)>,
-    /// Express ids of syntax-error containers (omitted; walk stops at them).
+    /// Express ids of syntax-error or scanner-dropped containers (omitted; walk stops at them).
     pub blocked: HashSet<u32>,
-    /// Warnings for refused containers, in file order.
-    refused_warnings: Vec<String>,
-    /// `(express_id, warning)` for syntax-error containers, in file order.
-    blocked_warnings: Vec<(u32, String)>,
+    /// `(byte_offset, warning)` for refused containers.
+    refused_warnings: Vec<(usize, String)>,
+    /// `(byte_offset, express_id, warning)` for syntax-error or scanner-dropped containers.
+    blocked_warnings: Vec<(usize, u32, String)>,
 }
 
 impl UnreadableContainers {
@@ -59,8 +60,14 @@ impl UnreadableContainers {
 
     /// Append warnings for every refused or unreadable container, in file order.
     pub(super) fn push_warnings(&self, warnings: &mut Vec<String>) {
-        warnings.extend(self.refused_warnings.iter().cloned());
-        warnings.extend(self.blocked_warnings.iter().map(|(_, w)| w.clone()));
+        let mut ordered: Vec<(usize, &str)> = self
+            .refused_warnings
+            .iter()
+            .map(|(off, w)| (*off, w.as_str()))
+            .chain(self.blocked_warnings.iter().map(|(off, _, w)| (*off, w.as_str())))
+            .collect();
+        ordered.sort_by_key(|(off, _)| *off);
+        warnings.extend(ordered.into_iter().map(|(_, w)| w.to_string()));
     }
 
     /// Refusal message when no readable `IfcBuilding` was reached in the walk.
@@ -69,11 +76,11 @@ impl UnreadableContainers {
         let mut details: Vec<&str> = self
             .blocked_warnings
             .iter()
-            .filter(|(id, _)| reached.contains(id))
-            .map(|(_, w)| w.as_str())
+            .filter(|(_, id, _)| reached.contains(id))
+            .map(|(_, _, w)| w.as_str())
             .collect();
         if details.is_empty() {
-            details.extend(self.blocked_warnings.iter().map(|(_, w)| w.as_str()));
+            details.extend(self.blocked_warnings.iter().map(|(_, _, w)| w.as_str()));
         }
         if details.is_empty() {
             "the model has no IfcBuilding in its spatial structure; CityJSON export writes buildings".into()
@@ -119,6 +126,52 @@ fn refused_container_row(id: u32, ty: &IfcType, record: &[u8]) -> EntityRow {
     }
 }
 
+/// Read `#<id><trivia>=<trivia><TYPE>` from a bounded head at a scanner-dropped
+/// record start. Returns `None` if the header is incomplete, its id overflows
+/// `u32`, or its type is not a CityJSON spatial container.
+fn parse_malformed_container_header(content: &[u8], start: usize) -> Option<(u32, IfcType)> {
+    let head = content.get(start..content.len().min(start.saturating_add(CONTAINER_HEAD_BYTES)))?;
+    if head.first() != Some(&b'#') {
+        return None;
+    }
+    let mut i = 1;
+    let mut id: u32 = 0;
+    while let Some(&b) = head.get(i) {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        id = id.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
+        i += 1;
+    }
+    if i == 1 || id == 0 {
+        return None;
+    }
+    let eq = skip_step_trivia(head, i)?;
+    if head.get(eq) != Some(&b'=') {
+        return None;
+    }
+    let ty_start = skip_step_trivia(head, eq + 1)?;
+    let mut ty_end = ty_start;
+    while head
+        .get(ty_end)
+        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    {
+        ty_end += 1;
+    }
+    if ty_end == ty_start {
+        return None;
+    }
+    if content
+        .get(start.saturating_add(ty_end))
+        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    {
+        return None;
+    }
+    let ty_str = std::str::from_utf8(&head[ty_start..ty_end]).ok()?;
+    let ty = IfcType::from_str(ty_str);
+    is_cityjson_container(&ty).then_some((id, ty))
+}
+
 /// Find spatial containers that exist in the STEP stream but have no decoded
 /// [`EntityRow`]. On a valid file every container is already in `rows`, so no
 /// record is re-decoded and the result is empty.
@@ -144,14 +197,19 @@ pub(super) fn scan_unreadable_containers(
             Ok(_) => {}
             Err(err) if err.refused_record().is_some() => {
                 out.rows.push(refused_container_row(id, &ty, &content[start..end]));
-                out.types.push((id, ty));
-                out.refused_warnings.push(format!(
-                    "{err}; kept in the CityJSON hierarchy with at most its GlobalId and Name"
+                let ty_name = ty.name();
+                out.refused_warnings.push((
+                    start,
+                    format!(
+                        "Entity #{id} ({ty_name}) at byte {start}: {err}; kept in the CityJSON hierarchy with at most its GlobalId and Name"
+                    ),
                 ));
+                out.types.push((id, ty));
             }
             Err(err) => {
                 out.blocked.insert(id);
                 out.blocked_warnings.push((
+                    start,
                     id,
                     format!(
                         "Entity #{id} ({}) at byte {start} cannot be read: {err}; omitted with its descendants",
@@ -161,5 +219,23 @@ pub(super) fn scan_unreadable_containers(
             }
         }
     }
+    for &start in scanner.malformed_record_starts() {
+        let Some((id, ty)) = parse_malformed_container_header(content, start) else {
+            continue;
+        };
+        if rows.contains_key(&id) || !seen.insert(id) {
+            continue;
+        }
+        out.blocked.insert(id);
+        out.blocked_warnings.push((
+            start,
+            id,
+            format!(
+                "Entity #{id} ({}) at byte {start} cannot be read (malformed STEP record dropped by scanner); omitted with its descendants",
+                ty.name()
+            ),
+        ));
+    }
+    out.blocked_warnings.sort_by_key(|(off, _, _)| *off);
     out
 }

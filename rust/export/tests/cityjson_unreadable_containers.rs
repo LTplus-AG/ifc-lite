@@ -100,7 +100,16 @@ fn two_buildings_first_refused_keeps_its_place_and_warns_15026() {
     let (out, doc) = export(&refused);
     assert_eq!((out.buildings, out.city_objects), (2, 4), "warnings: {:?}", out.warnings);
     assert!(!warned(&out, "outside every IfcBuilding"), "must not misreport wall as outside building: {:?}", out.warnings);
-    assert!(warned(&out, "Entity #41") && warned(&out, "256 attributes"), "must name refused building #41: {:?}", out.warnings);
+    assert!(
+        out.warnings.iter().any(|w| {
+            w.contains("Entity #41")
+                && w.contains("IfcBuilding")
+                && w.contains("at byte ")
+                && w.contains("256 attributes")
+        }),
+        "must name refused building #41, its type, and offset: {:?}",
+        out.warnings
+    );
 
     let objs = doc["CityObjects"].as_object().unwrap();
     let b = &objs["0Bld0000000000000000B1"];
@@ -137,7 +146,11 @@ fn only_building_refused_keeps_its_place_instead_of_refusing_export_15026() {
     let (out, doc) = export(&refused);
     assert_eq!((out.buildings, out.city_objects), (1, 3), "warnings: {:?}", out.warnings);
     assert!(!warned(&out, "outside every IfcBuilding"), "{:?}", out.warnings);
-    assert!(warned(&out, "Entity #41") && warned(&out, "256 attributes"), "{:?}", out.warnings);
+    assert!(
+        warned(&out, "Entity #41") && warned(&out, "IfcBuilding") && warned(&out, "256 attributes"),
+        "{:?}",
+        out.warnings
+    );
     let b = &doc["CityObjects"]["0Bld0000000000000000B1"];
     assert_eq!(b["type"], "Building");
     assert_eq!(b["attributes"]["Name"], "Main");
@@ -167,7 +180,11 @@ fn refused_building_part_keeps_its_place_and_warns_15026() {
     );
     let (out, doc) = export(&refused);
     assert_eq!((out.buildings, out.city_objects), (1, 4), "{:?}", out.warnings);
-    assert!(warned(&out, "Entity #301") && warned(&out, "256 attributes"), "{:?}", out.warnings);
+    assert!(
+        warned(&out, "Entity #301") && warned(&out, "IfcBuilding") && warned(&out, "256 attributes"),
+        "{:?}",
+        out.warnings
+    );
     let part = &doc["CityObjects"]["3Bld2ndBuilding0000002"];
     assert_eq!(part["type"], "BuildingPart");
     assert_eq!(part["parents"][0], "0Bld0000000000000000B1");
@@ -182,7 +199,11 @@ fn refused_storey_keeps_its_place_without_elevation_and_warns_15026() {
     );
     let (out, doc) = export(&refused);
     assert_eq!((out.buildings, out.city_objects), (1, 3), "{:?}", out.warnings);
-    assert!(warned(&out, "Entity #42") && warned(&out, "256 attributes"), "{:?}", out.warnings);
+    assert!(
+        warned(&out, "Entity #42") && warned(&out, "IfcBuildingStorey") && warned(&out, "256 attributes"),
+        "{:?}",
+        out.warnings
+    );
     let objs = doc["CityObjects"].as_object().unwrap();
     let storey = &objs["0Sty0000000000000000T1"];
     assert_eq!(storey["type"], "BuildingStorey");
@@ -200,7 +221,11 @@ fn refused_site_keeps_buildings_and_warns_15026() {
     );
     let (out, doc) = export(&refused);
     assert_eq!((out.buildings, out.city_objects), (1, 3), "{:?}", out.warnings);
-    assert!(warned(&out, "Entity #40") && warned(&out, "256 attributes"), "{:?}", out.warnings);
+    assert!(
+        warned(&out, "Entity #40") && warned(&out, "IfcSite") && warned(&out, "256 attributes"),
+        "{:?}",
+        out.warnings
+    );
     let b = &doc["CityObjects"]["0Bld0000000000000000B1"];
     assert_eq!(b["type"], "Building");
     assert!(b["attributes"].get("EGRID").is_none(), "site property sets unavailable when site is refused");
@@ -226,7 +251,11 @@ fn refused_space_keeps_its_place_and_furniture_parentage_15026() {
     let ifc = base_model(None).replace("ENDSEC;\nEND-ISO", &format!("{extra}ENDSEC;\nEND-ISO"));
     let (out, doc) = export(&ifc);
     assert_eq!((out.buildings, out.city_objects), (1, 5), "{:?}", out.warnings);
-    assert!(warned(&out, "Entity #52") && warned(&out, "256 attributes"), "{:?}", out.warnings);
+    assert!(
+        warned(&out, "Entity #52") && warned(&out, "IfcSpace") && warned(&out, "256 attributes"),
+        "{:?}",
+        out.warnings
+    );
     let objs = doc["CityObjects"].as_object().unwrap();
     let room = &objs["0Spc0000000000000000R1"];
     assert_eq!(room["type"], "BuildingRoom");
@@ -287,4 +316,111 @@ fn refused_container_name_crossing_head_limit_is_omitted_not_truncated_15026() {
     let b = &doc["CityObjects"]["0Bld0000000000000000B1"];
     assert_eq!(b["attributes"]["GlobalId"], "0Bld0000000000000000B1");
     assert!(b["attributes"].get("Name").is_none(), "cut name must be omitted, not truncated");
+}
+
+#[test]
+fn scanner_dropped_missing_semicolon_containers_are_blocked_and_named_15026() {
+    // Sole building missing ';': refusal names #41, its type, and byte offset.
+    let sole_no_semi = base_model(None).replace(
+        "#41=IFCBUILDING('0Bld0000000000000000B1',$,'Main',$,$,#31,$,$,.ELEMENT.,$,$,$);",
+        "#41 /* dropped */ = IFCBUILDING('0Bld0000000000000000B1',$,'Main',$,$,#31,$,$,.ELEMENT.,$,$,$)",
+    );
+    let err = try_export_cityjson(sole_no_semi.as_bytes(), &CityJsonOptions::default()).unwrap_err();
+    assert!(
+        err.reason.contains("Entity #41")
+            && err.reason.contains("IfcBuilding")
+            && err.reason.contains("at byte "),
+        "refusal should name scanner-dropped building #41 with type and offset: {err}"
+    );
+
+    // Two buildings, first missing ';': second exports, descendants excluded, warning names #41.
+    let first_no_semi = base_model(Some(false)).replace(
+        "#41=IFCBUILDING('0Bld0000000000000000B1',$,'Main',$,$,#31,$,$,.ELEMENT.,$,$,$);",
+        "#41=IFCBUILDING('0Bld0000000000000000B1',$,'Main',$,$,#31,$,$,.ELEMENT.,$,$,$)",
+    );
+    let (out, doc) = export(&first_no_semi);
+    assert_eq!((out.buildings, out.city_objects), (1, 1), "{:?}", out.warnings);
+    assert!(doc["CityObjects"].get("3Bld2ndBuilding0000002").is_some());
+    assert!(doc["CityObjects"].get("0Wal0000000000000000W1").is_none());
+    assert!(
+        !warned(&out, "outside every IfcBuilding"),
+        "must not miscount scanner-dropped building's descendants: {:?}",
+        out.warnings
+    );
+    assert!(
+        out.warnings
+            .iter()
+            .any(|w| w.contains("Entity #41") && w.contains("IfcBuilding") && w.contains("at byte ")),
+        "warning must name scanner-dropped building #41 with type and offset: {:?}",
+        out.warnings
+    );
+
+    // Sole site missing ';': refusal names #40 and IfcSite.
+    let site_no_semi = base_model(None).replace(
+        "#40=IFCSITE('0Sit0000000000000000S1',$,'Site',$,$,#30,$,$,.ELEMENT.,$,$,$,$,$);",
+        "#40=IFCSITE('0Sit0000000000000000S1',$,'Site',$,$,#30,$,$,.ELEMENT.,$,$,$,$,$)",
+    );
+    let err = try_export_cityjson(site_no_semi.as_bytes(), &CityJsonOptions::default()).unwrap_err();
+    assert!(
+        err.reason.contains("Entity #40") && err.reason.contains("IfcSite"),
+        "refusal should name scanner-dropped site #40: {err}"
+    );
+
+    // Storey missing ';': building exports without storey/wall, warning names #42 and IfcBuildingStorey.
+    let storey_no_semi = base_model(None).replace(
+        "#42=IFCBUILDINGSTOREY('0Sty0000000000000000T1',$,'Ground',$,$,#32,$,$,.ELEMENT.,1.5);",
+        "#42=IFCBUILDINGSTOREY('0Sty0000000000000000T1',$,'Ground',$,$,#32,$,$,.ELEMENT.,1.5)",
+    );
+    let (out, doc) = export(&storey_no_semi);
+    assert_eq!((out.buildings, out.city_objects), (1, 1), "{:?}", out.warnings);
+    assert!(doc["CityObjects"].get("0Sty0000000000000000T1").is_none());
+    assert!(doc["CityObjects"].get("0Wal0000000000000000W1").is_none());
+    assert!(
+        out.warnings
+            .iter()
+            .any(|w| w.contains("Entity #42") && w.contains("IfcBuildingStorey") && w.contains("at byte ")),
+        "warning must name scanner-dropped storey #42: {:?}",
+        out.warnings
+    );
+
+    // Valid row is preserved even if a later duplicate id is missing ';'.
+    let dup_valid = base_model(None).replace(
+        "ENDSEC;\nEND-ISO",
+        "#41=IFCBUILDING('DupBroken000000000000B1',$,'Broken',$,$,#31,$,$,.ELEMENT.,$,$,$)\nENDSEC;\nEND-ISO",
+    );
+    let (out, doc) = export(&dup_valid);
+    assert_eq!((out.buildings, out.city_objects), (1, 3), "{:?}", out.warnings);
+    assert_eq!(doc["CityObjects"]["0Bld0000000000000000B1"]["attributes"]["Name"], "Main");
+    assert!(!warned(&out, "Entity #41"), "valid #41 must not be warned as blocked: {:?}", out.warnings);
+}
+
+#[test]
+fn container_warnings_follow_file_order_across_refused_and_broken_15026() {
+    // #40 (refused site) < #41 (missing ';' building) < #301 (refused second building).
+    let mixed = base_model(Some(false))
+        .replace(
+            "#40=IFCSITE('0Sit0000000000000000S1',$,'Site',$,$,#30,$,$,.ELEMENT.,$,$,$,$,$);",
+            &format!("#40=IFCSITE('0Sit0000000000000000S1',$,'Site',$,$,#30,$,$,.ELEMENT.,$,$,$,$,${});", wide()),
+        )
+        .replace(
+            "#41=IFCBUILDING('0Bld0000000000000000B1',$,'Main',$,$,#31,$,$,.ELEMENT.,$,$,$);",
+            "#41=IFCBUILDING('0Bld0000000000000000B1',$,'Main',$,$,#31,$,$,.ELEMENT.,$,$,$)",
+        )
+        .replace(
+            "#301=IFCBUILDING('3Bld2ndBuilding0000002',$,'Annex',$,$,#300,$,$,.ELEMENT.,$,$,$);",
+            &format!("#301=IFCBUILDING('3Bld2ndBuilding0000002',$,'Annex',$,$,#300,$,$,.ELEMENT.,$,$,${});", wide()),
+        );
+    let (out, _) = export(&mixed);
+    assert_eq!((out.buildings, out.city_objects), (1, 1), "{:?}", out.warnings);
+    assert!(!warned(&out, "outside every IfcBuilding"), "{:?}", out.warnings);
+    let pos = |needle: &str, ty: &str| {
+        out.warnings
+            .iter()
+            .position(|w| w.contains(needle) && w.contains(ty))
+            .unwrap_or_else(|| panic!("missing warning for {needle} ({ty}): {:?}", out.warnings))
+    };
+    let i40 = pos("Entity #40", "IfcSite");
+    let i41 = pos("Entity #41", "IfcBuilding");
+    let i301 = pos("Entity #301", "IfcBuilding");
+    assert!(i40 < i41 && i41 < i301, "warnings must be in file order: {:?}", out.warnings);
 }

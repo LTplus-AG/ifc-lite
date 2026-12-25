@@ -537,6 +537,113 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
     expect(cutStub.max[1]).toBeCloseTo(0.65, 5);
   });
 
+  it('L-shaped wall with long Y leg (mesh and extrusion) and 45° long leg with 2 m straight leg still accept doors on the straight leg', async () => {
+    // 1. L-shaped wall: 2 m along X, 10 m along Y, 0.2 m thick (83% Y edge share, but usable 2 m straight X leg).
+    const longYL: P2[] = [[0, 0], [2, 0], [2, 0.2], [0.2, 0.2], [0.2, 10], [0, 10]];
+
+    // As a mesh wall:
+    const meshL = await meshWallSession('tri', prismMesh(longYL, 0, 3, 'tri'));
+    const meshPlaced = place(meshL, 'door', 1.25);
+    const meshCut = placedBodyExtent(meshL.store, meshPlaced.openingId, meshL.view)!;
+    expect(meshCut.min[1]).toBeCloseTo(-0.05, 5);
+    expect(meshCut.max[1]).toBeCloseTo(0.25, 5);
+    expect(() => place(meshL, 'opening', 0.1, { Width: 0.1 })).toThrow(SECTION_REFUSAL.uneven);
+
+    // As an extruded wall (hello-wall.ifc profile replaced directly):
+    const src = await baseHelloWall();
+    const pts = [...longYL, longYL[0]].map(([x, y]) => `(${x.toFixed(6)},${y.toFixed(6)})`).join(',');
+    const extStep = src
+      .replace(/^#1252=.*$/m, `#1252=IFCCARTESIANPOINTLIST2D((${pts}));`)
+      .replace(/^#(1328|1457)=IFCRELVOIDSELEMENT.*$/gm, '');
+    const extStore = await new IfcParser().parseColumnar(new TextEncoder().encode(extStep).buffer as ArrayBuffer, { disableWorkerScan: true });
+    const extView = new MutablePropertyView(null, 'm');
+    const extEditor = new StoreEditor(extStore, extView);
+    const extPlaced = addHostedElementInStore(extStore, extEditor, WALL, { kind: 'door', params: { Offset: 1.25, Sill: 0, Width: 0.9, Height: 2 } } as never);
+    const extCut = placedBodyExtent(extStore, extPlaced.openingId, extView)!;
+    expect(extCut.min[1]).toBeCloseTo(-0.05, 5);
+    expect(extCut.max[1]).toBeCloseTo(0.25, 5);
+    expect(() => addHostedElementInStore(extStore, extEditor, WALL, { kind: 'opening', params: { Offset: 0.1, Sill: 0, Width: 0.1, Height: 2 } } as never)).toThrow(SECTION_REFUSAL.uneven);
+
+    // 2. Long 45° leg (~10 m) joined to a 2 m straight X leg (0.2 m thick): door in the straight leg is accepted.
+    const d = 0.2 * Math.SQRT1_2; // offset perpendicular to 45° leg
+    const diagLong: P2[] = [
+      [0, 0],
+      [2, 0],
+      [2, 0.2],
+      [0.2 * (Math.SQRT2 - 1), 0.2],
+      [0.2 * (Math.SQRT2 - 1) - 7, 0.2 + 7],
+      [-d - 7, d + 7],
+    ];
+    const diagSess = await meshWallSession('tri', prismMesh(diagLong, 0, 3, 'tri'));
+    const diagPlaced = place(diagSess, 'door', 1.25);
+    const diagCut = placedBodyExtent(diagSess.store, diagPlaced.openingId, diagSess.view)!;
+    expect(diagCut.min[1]).toBeCloseTo(-0.05, 5);
+    expect(diagCut.max[1]).toBeCloseTo(0.25, 5);
+    expect(() => place(diagSess, 'door', -3)).toThrow(SECTION_REFUSAL.uneven);
+
+    // 3. T-shape with long Y bar (10 m) and 2 m X stem, and cranked/stepped wall (2 m X + 10 m Y jog + 2 m X):
+    // both accept doors on their straight X legs with local thickness (not angled, not full-bounds cut).
+    const tLongY: P2[] = [[0, 0], [0.2, 0], [0.2, 4.9], [2, 4.9], [2, 5.1], [0.2, 5.1], [0.2, 10], [0, 10]];
+    const tSess = await meshWallSession('tri', prismMesh(tLongY, 0, 3, 'tri'));
+    const tPlaced = place(tSess, 'door', 1.25);
+    const tCut = placedBodyExtent(tSess.store, tPlaced.openingId, tSess.view)!;
+    expect(tCut.min[1]).toBeCloseTo(4.85, 5);
+    expect(tCut.max[1]).toBeCloseTo(5.15, 5);
+
+    const cranked: P2[] = [[0, 0], [2, 0], [2, 9.8], [3.8, 9.8], [3.8, 10], [1.8, 10], [1.8, 0.2], [0, 0.2]];
+    const crankSess = await meshWallSession('tri', prismMesh(cranked, 0, 3, 'tri'));
+    const crankPlaced = place(crankSess, 'door', 0.9);
+    const crankCut = placedBodyExtent(crankSess.store, crankPlaced.openingId, crankSess.view)!;
+    expect(crankCut.min[1]).toBeCloseTo(-0.05, 5);
+    expect(crankCut.max[1]).toBeCloseTo(0.25, 5);
+  });
+
+  it('extruded 45° and 90° walls refuse as angled; 90° short stub (0.2×0.6) matches main for single leaf and refuses as angled for cavity leaves', async () => {
+    const extrudedSession = async (ring: readonly P2[]) => {
+      const src = await baseHelloWall();
+      const pts = [...ring, ring[0]].map(([x, y]) => `(${x.toFixed(6)},${y.toFixed(6)})`).join(',');
+      const step = src
+        .replace(/^#1252=.*$/m, `#1252=IFCCARTESIANPOINTLIST2D((${pts}));`)
+        .replace(/^#(1328|1457)=IFCRELVOIDSELEMENT.*$/gm, '');
+      const store = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer as ArrayBuffer, { disableWorkerScan: true });
+      const view = new MutablePropertyView(null, 'm');
+      return { store, view, editor: new StoreEditor(store, view) };
+    };
+    const rotate = (ring: readonly P2[], deg: number): P2[] => {
+      const r = (deg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+      return ring.map(([x, y]): P2 => [x * c - y * s, x * s + y * c]);
+    };
+
+    // Extruded 45° (was uneven on main -> now angled) and extruded 90° (was fit / 10 m cut on main -> now angled).
+    const ext45 = await extrudedSession(rotate(PLAIN, 45));
+    expect(() => addHostedElementInStore(ext45.store, ext45.editor, WALL, { kind: 'door', params: { Offset: 3.5, Sill: 0, Width: 0.9, Height: 2 } } as never))
+      .toThrow(SECTION_REFUSAL.angled);
+
+    const ext90 = await extrudedSession([[0, 0], [0.2, 0], [0.2, 10], [0, 10]]);
+    expect(() => addHostedElementInStore(ext90.store, ext90.editor, WALL, { kind: 'door', params: { Offset: 0.1, Sill: 0, Width: 0.9, Height: 2 } } as never))
+      .toThrow(SECTION_REFUSAL.angled);
+    expect(() => addHostedElementInStore(ext90.store, ext90.editor, WALL, { kind: 'opening', params: { Offset: 0.1, Sill: 0, Width: 0.15, Height: 2 } } as never))
+      .toThrow(SECTION_REFUSAL.angled);
+
+    // 90° short stub (0.2 m × 0.6 m, below 4:1): single leaf stays fit-refused for 0.9 m door and accepted for 0.15 m opening (same as main).
+    const stub90Mesh = await meshWallSession('tri', prismMesh([[0, 0], [0.2, 0], [0.2, 0.6], [0, 0.6]], 0, 3, 'tri'));
+    expect(() => place(stub90Mesh, 'door', 0.1)).toThrow(/doesn't fit/);
+    const placedStub90 = place(stub90Mesh, 'opening', 0.1, { Width: 0.15 });
+    expect(placedBodyExtent(stub90Mesh.store, placedStub90.openingId, stub90Mesh.view)).not.toBeNull();
+
+    const stub90Ext = await extrudedSession([[0, 0], [0.2, 0], [0.2, 0.6], [0, 0.6]]);
+    expect(() => addHostedElementInStore(stub90Ext.store, stub90Ext.editor, WALL, { kind: 'door', params: { Offset: 0.1, Sill: 0, Width: 0.9, Height: 2 } } as never))
+      .toThrow(/doesn't fit/);
+    const placedStub90Ext = addHostedElementInStore(stub90Ext.store, stub90Ext.editor, WALL, { kind: 'opening', params: { Offset: 0.1, Sill: 0, Width: 0.15, Height: 2 } } as never);
+    expect(placedBodyExtent(stub90Ext.store, placedStub90Ext.openingId, stub90Ext.view)).not.toBeNull();
+
+    // 90° short cavity stub (two 0.08 × 0.6 m leaves with 0.04 m cavity along Y; 7.5:1 leaves -> angled).
+    const cavStub1 = prismMesh([[0, 0], [0.08, 0], [0.08, 0.6], [0, 0.6]], 0, 3, 'tri');
+    const cavStub2 = prismMesh([[0.12, 0], [0.2, 0], [0.2, 0.6], [0.12, 0.6]], 0, 3, 'tri');
+    const cavStubSess = await meshWallSession('tri', combineMeshes(cavStub1, cavStub2));
+    expect(() => place(cavStubSess, 'opening', 0.1, { Width: 0.15 })).toThrow(SECTION_REFUSAL.angled);
+  });
+
   it('refused mesh with valid PnIndex keeps only its picked bounds, matching localBodyExtent', async () => {
     for (const kind of ['tri', 'poly'] as const) {
       const openMesh = prismMesh(L_RING, 0, 3, kind);

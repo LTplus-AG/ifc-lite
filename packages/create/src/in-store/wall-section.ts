@@ -15,6 +15,7 @@
 
 import type { HostAnchor } from './anchor.js';
 import { toNativeLength } from './anchor.js';
+import { polygonArea } from './polygon-2d.js';
 import {
   clip, CORNER, depth, directions, FLUSH, growth, MAX_POINTS, mirrored, NOISE, profileOf, SAME,
   type Interval, type PlanRing, type Profile, type Stretch,
@@ -38,16 +39,21 @@ const angledCache = new WeakMap<readonly PlanRing[], boolean>();
 
 /**
  * True when at least 80% of the wall's total plan-outline edge length runs in one
- * direction (modulo 180°) that lies more than 40° off the placement +X axis.
+ * direction (modulo 180°) that lies more than 40° off the placement +X axis, and no
+ * ring has a usable straight stretch along X (edges within 40° of X exceeding 3 × ring
+ * thickness, where thickness = 2 × area / perimeter).
  * Catches both diagonal walls (single-leaf or multi-leaf cavity) and 90°-turned walls,
- * while keeping short stubs (e.g. 0.5 m long × 0.6 m thick), L-shapes and curves out.
+ * while keeping short stubs, L/T/C shapes with a straight leg along X, and curves out.
+ * Callers check this ahead of `MAX_POINTS` (2,000) so turned walls above the section
+ * point budget still refuse new openings instead of falling back to bounding-box cuts.
  */
 export function isAngledWall(rings: readonly PlanRing[]): boolean {
   const cached = angledCache.get(rings);
   if (cached !== undefined) return cached;
-  let totalLen = 0, cos2 = 0, sin2 = 0;
+  let totalLen = 0, cos2 = 0, sin2 = 0, hasStraightLeg = false;
   const edges: Array<[len: number, theta: number]> = [];
   for (const ring of rings) {
+    let ringPerim = 0, ringXLen = 0;
     for (let i = 0; i < ring.length; i++) {
       const a = ring[i]!, b = ring[(i + 1) % ring.length]!;
       const dx = b[0] - a[0], dy = b[1] - a[1];
@@ -56,14 +62,23 @@ export function isAngledWall(rings: readonly PlanRing[]): boolean {
       let theta = Math.atan2(dy, dx);
       if (theta < 0) theta += Math.PI;
       if (theta >= Math.PI) theta -= Math.PI;
+      ringPerim += len;
+      if (Math.min(theta, Math.PI - theta) <= CORNER) ringXLen += len;
       totalLen += len;
       cos2 += len * Math.cos(2 * theta);
       sin2 += len * Math.sin(2 * theta);
       edges.push([len, theta]);
     }
+    if (ringPerim > 0) {
+      const thickness = (2 * polygonArea(ring)) / ringPerim;
+      if (ringXLen > 3 * thickness) {
+        hasStraightLeg = true;
+        break;
+      }
+    }
   }
   let result = false;
-  if (totalLen > 0 && Math.hypot(cos2, sin2) > 1e-9 * totalLen) {
+  if (!hasStraightLeg && totalLen > 0 && Math.hypot(cos2, sin2) > 1e-9 * totalLen) {
     const dominant = Math.atan2(sin2, cos2) / 2; // in (-pi/2, pi/2]
     const offX = Math.abs(dominant);
     if (offX > CORNER) {

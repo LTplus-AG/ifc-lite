@@ -406,6 +406,20 @@ describe('mesh wall host selection and door placement (#15254)', () => {
     click(3.25, WALL_Y + 0.3);
     const openings = (s().mutationViews.get(MODEL_ID)?.getNewEntities() ?? []).filter((e) => e.type.toUpperCase() === 'IFCOPENINGELEMENT');
     assert.equal(openings.length, 1);
+    s().exitModelWorkspace();
+
+    // 4. L-shaped wall with 2 m X leg and 10 m Y leg (83% Y share): validate gives { ok: true } on the straight X leg.
+    const longYL: P2[] = [[3, 0], [5, 0], [5, 0.2], [3.2, 0.2], [3.2, 10], [3, 10]];
+    const { step: stepLongYL } = replaceWallBodyWithMesh(
+      FZK.replace(/^#(18771|18839)=IFCRELVOIDSELEMENT.*$/gm, ''),
+      18676,
+      'tri',
+      prismSpec(longYL, 2.5, 'tri'),
+    );
+    await openFzk(stepLongYL);
+    move(4.25, WALL_Y + 0.1);
+    assert.equal(gesture().host?.expressId, WALL);
+    assert.deepEqual(DOOR_PLACE.validate!(gesture(), ctx()), { ok: true });
   });
 
   it('extruded walls: two-leaf cavity wall keeps cavity hits; L-shaped and curved walls win inside their body', async () => {

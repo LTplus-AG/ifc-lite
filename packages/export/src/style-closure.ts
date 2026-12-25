@@ -17,8 +17,9 @@
  * referenced id is already in the closure, and if so rescue it.
  */
 
-import type { IfcSourceBytes } from '@ifc-lite/parser';
-import { collectRefsInByteRange } from './reference-collector.js';
+import { asSourceBytes, type IfcSourceBytes } from '@ifc-lite/parser';
+import { collectRefsInByteRange, refGroupFromArg } from './reference-collector.js';
+import { readEntityArgs } from './subset-entity-reader.js';
 import { isGeometryEntity } from './step-geometry-types.js';
 import { PRESENTATION_MAP_TYPES, presentationMapTarget } from './presentation-map-closure.js';
 import type { EffectiveEntityIndex } from './effective-index.js';
@@ -121,18 +122,45 @@ export function collectStyleEntities(
     byId: {
       get(expressId: number): { type: string; byteOffset: number; byteLength: number } | undefined;
       has(expressId: number): boolean;
+      typeOf?(expressId: number): string | undefined;
       refsOf?(expressId: number): readonly number[] | undefined;
       refGroupsOf?: EffectiveEntityIndex['refGroupsOf'];
+      hasSourceMutation?: EffectiveEntityIndex['hasSourceMutation'];
+      effectiveAttributeRef?: EffectiveEntityIndex['effectiveAttributeRef'];
     };
     byType: Map<string, number[]>;
   },
   excludeIds?: ReadonlySet<number>,
 ): void {
   const queue: number[] = [];
-  const refsOf = (expressId: number, ref: { byteOffset: number; byteLength: number }): number[] => {
+  const src = asSourceBytes(source);
+  const flattenGroups = (groups: ReadonlyArray<number | readonly number[]>): number[] => {
+    const out: number[] = [];
+    for (const group of groups) {
+      if (typeof group === 'number') out.push(group);
+      else out.push(...group);
+    }
+    return out;
+  };
+  const refsOf = (expressId: number, ref: { type: string; byteOffset: number; byteLength: number }): number[] => {
     // @raw-entity-enumeration-ok point read from the caller-supplied index; Step passes its effective index, merged export uses an overlay-free model
     const authored = entityIndex.byId.refsOf?.(expressId);
-    if (authored) return authored.slice();
+    if (authored) {
+      // @raw-entity-enumeration-ok effective groups for an overlay-created record on the same caller-supplied index
+      const effective = entityIndex.byId.refGroupsOf?.(expressId);
+      return effective ? flattenGroups(effective) : authored.slice();
+    }
+    // @raw-entity-enumeration-ok effective type for a source-backed record on the same caller-supplied index
+    const effectiveType = entityIndex.byId.typeOf?.(expressId);
+    const retyped = effectiveType !== undefined && effectiveType !== ref.type.toUpperCase();
+    // @raw-entity-enumeration-ok effective groups for a mutated or retyped source record on the same caller-supplied index
+    if (entityIndex.byId.refGroupsOf && (retyped || entityIndex.byId.hasSourceMutation?.(expressId))) {
+      // @raw-entity-enumeration-ok point read of source args for a single mutated or retyped record
+      const sourceGroups = readEntityArgs({ source: src }, entityIndex.byId, expressId)?.args.map(refGroupFromArg);
+      // @raw-entity-enumeration-ok splice queued mutations onto parsed source groups for the same single record
+      const effective = entityIndex.byId.refGroupsOf(expressId, sourceGroups);
+      if (effective) return flattenGroups(effective);
+    }
     return collectRefsInByteRange(source, ref.byteOffset, ref.byteLength);
   };
 
@@ -209,7 +237,8 @@ export function collectStyleEntities(
       const targetRef = entityIndex.byId.get(referencedId);
       if (!targetRef) continue;
 
-      const targetType = targetRef.type.toUpperCase();
+      // @raw-entity-enumeration-ok effective class of that single referenced id on the same caller-supplied index
+      const targetType = (entityIndex.byId.typeOf?.(referencedId) ?? targetRef.type).toUpperCase();
       if (isGeometryEntity(targetType) && !STYLE_RESOURCE_EXEMPT_TYPES.has(targetType)) {
         // A representation/geometry id this pass has not already proven
         // visible — refusing it is what stops a shared layer assignment or

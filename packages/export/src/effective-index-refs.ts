@@ -72,17 +72,38 @@ export function groupsFromAttributeValues(
 }
 
 /**
+ * Re-lay-out a slot-indexed list across a retype by attribute name, matching
+ * `retypeArgTokens`: unknown classes keep the original slot order verbatim.
+ */
+export function retypeSlots<T>(
+  values: ReadonlyArray<T>,
+  sourceType: string,
+  newType: string,
+  schema: string | undefined,
+): Array<T | undefined> {
+  if (sourceType.toUpperCase() === newType.toUpperCase()) return values.slice();
+  const sourceNames = schemaAttributeNames(sourceType, schema);
+  const targetNames = schemaAttributeNames(newType, schema);
+  if (sourceNames.length === 0 || targetNames.length === 0) return values.slice();
+  const byName = new Map<string, T>();
+  const span = Math.min(sourceNames.length, values.length);
+  for (let i = 0; i < span; i++) byName.set(sourceNames[i], values[i]);
+  return targetNames.map((name) => byName.get(name));
+}
+
+/**
  * `refGroupsOf` for a SOURCE-backed id (one with no `NewEntity` creation
  * payload) — shared by `OverlayIndex.refGroupsOf`'s source-backed branch and
  * `sourceOnly`'s wiring, since neither has a parsed attribute list of its
  * own to start from: `sourceGroups`, already parsed from the raw STEP line
  * by the caller (`reference-collector.ts`), is the only starting point
- * either has. Splices in a queued positional or named-attribute mutation at
- * the position it names. Both STEP writers apply positional edits last.
+ * either has. Re-lays out slots across a retype by attribute name, then
+ * splices in a queued positional or named-attribute mutation at the position
+ * it names. Both STEP writers apply positional edits last.
  *
  * Returns undefined — not `sourceGroups` verbatim — when `id` has no
- * mutation at all (the overwhelmingly common case for an `IFCREL*` entity),
- * so a caller with no override to apply keeps using its own
+ * mutation or retype at all (the overwhelmingly common case for an `IFCREL*`
+ * entity), so a caller with no override to apply keeps using its own
  * already-computed answer instead of paying for a copy that changes nothing.
  */
 export function sourceBackedRefGroups(
@@ -100,12 +121,15 @@ export function sourceBackedRefGroups(
   const attributeMutations = typeof view.getAttributeMutationsForEntity === 'function'
     ? view.getAttributeMutationsForEntity(id)
     : [];
-  if ((!positional || positional.size === 0) && attributeMutations.length === 0) return undefined;
+  const retype = retypes.get(id);
+  if ((!positional || positional.size === 0) && attributeMutations.length === 0 && !retype) return undefined;
 
   const record = base.get(id);
-  const effective: Array<number | readonly number[] | undefined> = sourceGroups.slice();
+  const effective: Array<number | readonly number[] | undefined> = retype && record
+    ? retypeSlots(sourceGroups, record.type, retype.newType, schema)
+    : sourceGroups.slice();
   if (attributeMutations.length > 0 && record) {
-    const effectiveType = retypes.get(id)?.newType ?? record.type;
+    const effectiveType = retype?.newType ?? record.type;
     const names = schemaAttributeNames(effectiveType, schema);
     for (const { name, value } of attributeMutations) {
       const index = names.indexOf(name);
@@ -129,6 +153,7 @@ function authoredAttribute(
   attrName: string,
   created: readonly IfcAttributeValue[] | undefined,
   schema: string | undefined,
+  createdType?: string,
 ): { value: IfcAttributeValue | string | undefined } | undefined {
   const slot = schemaAttributeNames(type, schema).indexOf(attrName);
   if (slot < 0) return { value: undefined };
@@ -136,7 +161,12 @@ function authoredAttribute(
   if (positional?.has(slot)) return { value: positional.get(slot) };
   const named = view.getAttributeMutationsForEntity?.(id)?.find(edit => edit.name === attrName);
   if (named) return { value: named.value };
-  return created ? { value: created[slot] } : undefined;
+  if (!created) return undefined;
+  if (createdType && createdType.toUpperCase() !== type.toUpperCase()) {
+    const sourceSlot = schemaAttributeNames(createdType, schema).indexOf(attrName);
+    if (sourceSlot >= 0) return { value: created[sourceSlot] };
+  }
+  return { value: created[slot] };
 }
 
 /** A single reference on either a created row or a source row. A cleared
@@ -149,9 +179,10 @@ export function effectiveSingleRef(
   sourceRef?: number,
   created?: readonly IfcAttributeValue[],
   schema?: string,
+  createdType?: string,
 ): number | undefined {
   if (!type) return undefined;
-  const authored = authoredAttribute(view, id, type, attrName, created, schema);
+  const authored = authoredAttribute(view, id, type, attrName, created, schema, createdType);
   return authored ? authoredSingleRef(authored.value) : sourceRef;
 }
 
@@ -165,9 +196,10 @@ export function effectiveListRefs(
   sourceRefs: readonly number[] = [],
   created?: readonly IfcAttributeValue[],
   schema?: string,
+  createdType?: string,
 ): readonly number[] {
   if (!type) return [];
-  const authored = authoredAttribute(view, id, type, attrName, created, schema);
+  const authored = authoredAttribute(view, id, type, attrName, created, schema, createdType);
   if (!authored) return sourceRefs;
   return Array.isArray(authored.value) ? authoredEntityRefs(authored.value) : [];
 }

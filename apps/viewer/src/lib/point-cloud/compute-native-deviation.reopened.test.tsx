@@ -7,7 +7,7 @@
  * On reopen, flat meshes stay in OPFS (`geometryResult.meshes` is empty) while GPU-instanced
  * shapes live in the Scene. Deviation must read back stored flat meshes, include instanced
  * occurrences and placement, never mutate `geometryResult.meshes`, preserve cached BVH across
- * COPC LOD refreshes, and refuse cleanly when shapes are unreadable, displaced or changed.
+ * COPC LOD refreshes, and refuse cleanly when shapes are unreadable or changed.
  */
 
 import 'fake-indexeddb/auto';
@@ -46,7 +46,7 @@ import { useViewerStore } from '@/store';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
 import { advance, cleanup, click, render } from '@/test/render';
 import { addStoredModel, disk, editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, SHAPE_EDITS, SHAPELESS_EDITS, wall } from '@/test/reopened-model-fixture';
-import { holdReads, moveToSharedFrame, rebuildScene, turnInstancedShapes } from '@/test/reopened-model-control';
+import { holdReads, moveToSharedFrame, rebuildScene, turnInstancedShapes, turnModel } from '@/test/reopened-model-control';
 import { fixtureModel } from '@/test/store-fixture';
 import { withReleasedExportGeometry } from '@/utils/instancedExport';
 import { computeNativeDeviation, NativeDeviationError } from './compute-native-deviation';
@@ -56,7 +56,6 @@ Object.assign(globalThis, {
   GPUBufferUsage: { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512 },
 });
 
-const DISPLACED = /“house” was turned, or moved to line up with another model/;
 const UNREADABLE = /Some shapes of “house” could not be read/;
 const CHANGED = /The model changed while the result was being prepared/;
 const state = () => useViewerStore.getState();
@@ -297,16 +296,23 @@ it('#14770 active appearance preview refuses deviation on reopened model and suc
   assert.equal(run.result.bvhTriangles, 72);
 });
 
-it('#14770 turned reopened model refuses deviation until heading 0', async () => {
-  await firstOpening();
-  const scene = await reopen();
-  const harness = installDeviationRenderer(scene);
-  place(0, Math.PI / 2);
-  await assert.rejects(computeNativeDeviation(harness.renderer, 1.0), DISPLACED);
-  assert.equal(harness.dispatches, 0);
-  place(0, 0);
-  const run = await computeNativeDeviation(harness.renderer, 1.0);
-  assert.equal(run.result.bvhTriangles, 72);
+it('#14787 a turned reopened model is compared where it stands, like on a first opening', async () => {
+  const turned = async (scene: Scene, reopened = false) => {
+    const harness = installDeviationRenderer(scene);
+    const before = (await computeNativeDeviation(harness.renderer, 1.0)).result;
+    await turnModel(MODEL, Math.PI / 2, [4, 0, 0]);
+    // Of a reopened model also before the viewport draws its next frame, which the scene waits for.
+    const early = reopened && (await computeNativeDeviation(harness.renderer, 1.0)).result;
+    rebuildScene();
+    const { result } = await computeNativeDeviation(harness.renderer, 1.0);
+    if (early) assert.deepEqual([early.bvhTriangles, early.bounds], [result.bvhTriangles, result.bounds]);
+    assert.notDeepEqual(result.bounds, before.bounds);
+    return { triangles: result.bvhTriangles, bounds: result.bounds };
+  };
+  const first = await turned(await firstOpening());
+  modelRotationBaker.clear();
+  useViewerStore.setState({ modelPlacement: emptyPlacementState() });
+  assert.deepEqual(await turned(await reopen(), true), first);
 });
 
 it('#14770 model changes during async readback refuse with ModelShapesChangedError while shapeless edits succeed', async () => {

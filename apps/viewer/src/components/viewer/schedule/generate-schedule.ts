@@ -164,14 +164,11 @@ export interface GenerateModelContext {
   idOffset: number;
   /** Stored flat elements of a model reopened from OPFS (#14770), in render Y-up coordinates. */
   storedElements?: readonly StoredElementHeightBand[];
-  /** Set when a reopened model's stored shapes cannot be placed (e.g. turned model). */
-  geometryUnavailableReason?: string;
 }
 
 function hasUsableGeometry(modelContext?: GenerateModelContext | null): boolean {
   return Boolean(
     modelContext
-    && !modelContext.geometryUnavailableReason
     && ((modelContext.meshes?.length ?? 0) > 0 || (modelContext.storedElements?.length ?? 0) > 0),
   );
 }

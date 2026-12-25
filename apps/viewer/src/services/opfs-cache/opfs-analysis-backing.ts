@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { CoordinateInfo, EntityWorldAabb, MeshData } from '@ifc-lite/geometry';
+import type { EntityWorldAabb, MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { AnalysisEvidence } from './opfs-analysis-evidence.js';
 
@@ -18,8 +18,6 @@ export interface OpfsAnalysisBacking {
   /** Secondary owners carried in colour-merged flat meshes' `entityIds`; absent on older/incomplete caches. */
   sharedFlatOwners?: Iterable<number>;
   readMeshes(options?: StoredReadOptions): Promise<MeshData[]>;
-  /** The frame the stored meshes are in. */
-  coordinateInfo?: CoordinateInfo;
 }
 
 // Ownership follows the parsed IFC object, including across a federated add.

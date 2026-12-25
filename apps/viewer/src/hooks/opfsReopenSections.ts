@@ -84,7 +84,6 @@ export function backOpfsAnalysis(dataStore: IfcDataStore, { analysis, geometry }
   setOpfsAnalysisBacking(dataStore, {
     flatEvidence: analysis.flat,
     ...(analysis.sharedFlatOwners !== undefined ? { sharedFlatOwners: analysis.sharedFlatOwners } : {}),
-    coordinateInfo: geometry.coordinateInfo,
     async readMeshes(options) {
       const codec = await importOptionalChunk(() => import('../services/opfs-cache/opfs-cpu-geometry.js'), error => {
         console.warn('[OPFS Cache] CPU geometry reader unavailable:', error);

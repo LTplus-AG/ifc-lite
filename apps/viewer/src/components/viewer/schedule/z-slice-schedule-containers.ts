@@ -26,7 +26,6 @@ export function collectZSliceContainers(
   modelContext: GenerateModelContext,
   options: GenerateScheduleOptions,
 ): GroupEntry[] {
-  if (modelContext.geometryUnavailableReason) return [];
   const meshes = modelContext.meshes;
   const storedElements = modelContext.storedElements ?? [];
   if (meshes.length === 0 && storedElements.length === 0) return [];

@@ -30,7 +30,6 @@ export const analyticsScheduleGenerateOperations = [
     const modelContext = i.settings.strategy === 'IfcElement'
       ? scheduleGeometryContextForModel(state, state.models.get(c.model.id))
       : null;
-    if (modelContext?.geometryUnavailableReason) throw unavailable(modelContext.geometryUnavailableReason);
     const preview = generateScheduleFromSpatialHierarchy(c.model.store, i.settings, modelContext, c.model.mutationView());
     if (preview.datesOutOfRange) throw datesOutOfRange();
     return { extraction: generatedExtraction(preview.extraction, preview.empty ? null : i.work_plan_name.trim() || null), groups: preview.groupCount, products: preview.productCount, finish: preview.finishDate, empty: preview.empty };
@@ -49,7 +48,6 @@ export const analyticsScheduleGenerateOperations = [
     const modelContext = i.settings.strategy === 'IfcElement'
       ? scheduleGeometryContextForModel(s, s.models.get(c.model.id))
       : null;
-    if (modelContext?.geometryUnavailableReason) throw unavailable(modelContext.geometryUnavailableReason);
     const preview = generateScheduleFromSpatialHierarchy(c.model.store, i.settings, modelContext, c.model.mutationView());
     if (preview.datesOutOfRange) throw datesOutOfRange();
     if (preview.empty || !preview.groupCount) throw unavailable('The native generator found no groups/products for this strategy.');

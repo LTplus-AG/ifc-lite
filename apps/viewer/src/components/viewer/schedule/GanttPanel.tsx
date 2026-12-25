@@ -190,7 +190,6 @@ export function GanttPanel() {
     () => Boolean(activeStore && !streamed && (canGenerateScheduleFrom(activeStore) || geometryAvailability.hasGeometry)),
     [activeStore, streamed, geometryAvailability.hasGeometry],
   );
-  const generateBlockedMessage = !canGenerate && !streamed ? geometryAvailability.unavailableReason : undefined;
 
   const handleSelect = (globalId: string, multi: boolean) => {
     const current = new Set(selectedTaskGlobalIds);
@@ -276,7 +275,6 @@ export function GanttPanel() {
         onOpenImport={() => importFileInputRef.current?.click()}
         canGenerate={canGenerate}
         generateBlockedReason={streamed ? UNBOUNDED_SCHEDULE_REASON : undefined}
-        generateBlockedMessage={generateBlockedMessage}
         importBlockedReason={importBlocked ? UNBOUNDED_SCHEDULE_IMPORT_REASON : undefined}
       />
 
@@ -325,7 +323,6 @@ export function GanttPanel() {
           hasModel={!!ifcDataStore || models.size > 0}
           streamed={streamed}
           canGenerate={canGenerate}
-          generateBlockedMessage={generateBlockedMessage}
           extractionError={extractionError}
           hasWorkPlans={hasWorkPlans}
           selectedScheduleEmpty={selectedScheduleEmpty}

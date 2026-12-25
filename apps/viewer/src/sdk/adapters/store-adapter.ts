@@ -48,6 +48,8 @@ import { encodeRoomAttributeValue, referencedExpressIds } from '@/lib/collab/ent
 import { entityForPath, pathForGuid } from '@/lib/collab/entity-paths.js';
 import { ensureSourceRoomEntities, initialRoomAttributes } from './store-adapter-collab.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
+import { mirrorTreeMoves } from '@/lib/collab/room-tree-moves.js';
+import { treeBefore } from '@/lib/collab/tree-relations.js';
 import { mutationDenialMessage, mutationPermission } from '../../store/mutation-permission.js';
 import { recordResolvedModellingCommit, removeProductWithHistory } from '@/store/slices/mutation-modelling-records';
 import { mirrorNewRoofDefinition } from '@/store/slices/mutation-roof';
@@ -248,6 +250,7 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
       return withWallAutojoinAppend(dataStore, editor.getMutationView(), def.type, () => {
         const ref = editor.addEntity(def.type, def.attributes as Parameters<StoreEditor['addEntity']>[1]);
         mirrorCreatedEntity(modelId, editor, ref.expressId, dataStore);
+        mirrorTreeMoves(store.getState(), normalizedId, dataStore, editor.getMutationView(), { relations: new Map([[ref.expressId, null]]), deleted: [] });
         return { modelId: normalizedId, expressId: ref.expressId };
       });
     },
@@ -276,6 +279,7 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
         // A parsed STEP record is a product removal like any other; only a reconstructed IFCX base entity, which the
         // STEP entity index does not hold, takes the single-entity tombstone.
         && !storeHasSourceEntity(dataStore, ref.expressId);
+      const tree = base && shared ? treeBefore(dataStore, view!, [ref.expressId]) : null;
       const removed = base
         ? view!.deleteEntity(ref.expressId)
         : removeProductWithHistory({ ...store, setState }, { modelId: normalizedModelId, editor, dataStore, view: editor.getMutationView() }, ref.expressId);
@@ -285,6 +289,7 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
       }
       if (removed && roomEntityReady) {
         store.getState().mirrorEntityRemove(ref.modelId, ref.expressId);
+        if (tree) mirrorTreeMoves(store.getState(), normalizedModelId, dataStore, view!, tree);
       }
       return removed;
     },
@@ -318,6 +323,7 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
           },
         );
       }
+      const tree = dataStore && shared ? treeBefore(dataStore, editor.getMutationView(), [ref.expressId]) : null;
       editor.setPositionalAttribute(ref.expressId, index, value as Parameters<StoreEditor['setPositionalAttribute']>[2]);
       if (name && roomReferencesReady) {
         store.getState().mirrorAttributeEdit(
@@ -329,6 +335,7 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
             type ? (referenceAttributeSlotsForStore(dataStore, type)[index] ?? false) : false,
           ) : value ?? null,
         );
+        if (dataStore && tree) mirrorTreeMoves(store.getState(), normalizeMutationModelId(store.getState(), ref.modelId), dataStore, editor.getMutationView(), tree);
       }
     },
     addColumn(modelId: string, storeyExpressId: number, params: Parameters<StoreBackendMethods['addColumn']>[2]): EntityRef {

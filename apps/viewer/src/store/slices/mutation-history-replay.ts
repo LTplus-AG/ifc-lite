@@ -31,6 +31,8 @@ import { transientMutationDenialReason } from '../mutation-permission.js';
 import { toast } from '@/components/ui/toast';
 import { resolve } from '@/i18n/registry';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
+import { mirrorTreeMoves } from '@/lib/collab/room-tree-moves.js';
+import { treeBefore } from '@/lib/collab/tree-relations.js';
 import { ElementInUseError, PartsInUse } from './mutation-parts-in-use.js';
 import { mirrorSlotStep } from './mutation-room-slots.js';
 
@@ -90,7 +92,14 @@ export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, mo
   if (transientMutationDenialReason()) return;
   const state = get();
   const session = state.collabSession && roomSlotFor(state, modelId) ? state.collabSession : null;
-  const replay = () => replayHistoryBatch(get, set, api, modelId, direction);
+  const replay = () => {
+    const store = session && getModelForRef(state, modelId)?.ifcDataStore, view = session && state.getMutationView(modelId);
+    const stack = state[stackKeys(direction).source].get(modelId) ?? [];
+    const before = store && view ? treeBefore(store, view, recordsOfTop(api, stack, state.mutationBatchTags)) : null;
+    replayHistoryBatch(get, set, api, modelId, direction);
+    // Last: a parent that comes back has to be in the room before what belongs to it.
+    if (store && view && before) mirrorTreeMoves(get(), modelId, store, view, before);
+  };
   if (session) session.transact(replay);
   else replay();
 }
@@ -150,16 +159,25 @@ function commitStash(replay: Replay): void {
   if (replay.stash.size > 0) replay.set(takeStash(replay));
 }
 
-/** The records the batch on top of the stack added or, for a synthetic one, its original did. */
-function createdByTop(api: StoreApi<ViewerState>, stack: readonly Mutation[], tags: ReadonlyMap<string, string>): ReadonlySet<number> | null {
+/** The step on top of the stack: one mutation or a batch, and for a synthetic one what it reverses. */
+function* topStep(api: StoreApi<ViewerState>, stack: readonly Mutation[], tags: ReadonlyMap<string, string>): Generator<Mutation> {
   const top = stack[stack.length - 1], tag = top && tags.get(top.id);
-  if (tag === undefined) return null;
-  const created = new Set<number>();
-  for (let i = stack.length - 1; i >= 0 && tags.get(stack[i].id) === tag; i--) {
-    const target = inverseMutationTargets(api).get(stack[i].id) ?? stack[i];
-    if (target.type === 'CREATE_ENTITY') created.add(target.entityId);
+  for (let i = stack.length - 1; i >= 0 && (stack[i] === top || (tag !== undefined && tags.get(stack[i].id) === tag)); i--) {
+    yield inverseMutationTargets(api).get(stack[i].id) ?? stack[i];
   }
-  return created;
+}
+
+/** The records the batch on top of the stack added; null when it is no batch. */
+function createdByTop(api: StoreApi<ViewerState>, stack: readonly Mutation[], tags: ReadonlyMap<string, string>): ReadonlySet<number> | null {
+  const top = stack[stack.length - 1];
+  if (!top || tags.get(top.id) === undefined) return null;
+  return new Set([...topStep(api, stack, tags)].filter(({ type }) => type === 'CREATE_ENTITY').map(({ entityId }) => entityId));
+}
+
+/** The records the step on top of the stack adds, deletes or writes a slot of: a place in the tree is one of these. */
+function recordsOfTop(api: StoreApi<ViewerState>, stack: readonly Mutation[], tags: ReadonlyMap<string, string>): ReadonlySet<number> {
+  const types = ['CREATE_ENTITY', 'DELETE_ENTITY', 'UPDATE_POSITIONAL_ATTRIBUTE'];
+  return new Set([...topStep(api, stack, tags)].filter(({ type }) => types.includes(type)).map(({ entityId }) => entityId));
 }
 
 /** A step that failed part-way: put back what the run had applied, so it is still there to try again. False when part

@@ -115,7 +115,7 @@ describe('inferCapabilities — mutation patterns', () => {
     const r = inferCapabilities('const units = bim.model.units();');
     const call = r.observations.find((o) => o.call === 'bim.model.units');
     expect(call?.capabilities).toEqual(['model.read']);
-    expect(r.warnings).toEqual([]);
+    expect(call?.unknown).toBe(false);
   });
 });
 

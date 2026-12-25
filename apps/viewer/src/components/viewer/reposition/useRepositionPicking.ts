@@ -16,7 +16,7 @@ import { resolve } from '@/i18n/registry';
 import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
 import { repositionInstanceIds } from '@/lib/model-placement/pick-instance-ids';
 import { alignCornerHighlight, screenCornerSnapConfig } from '@/lib/snap/corner-assist';
-import { afterSurfaceReadbacks, viaSurfaceHoverReadback, viaSurfaceReadback } from '../measureReadback.js';
+import { afterSurfaceReadbacks, cancelMeasureReadbacks, viaSurfaceHoverReadback, viaSurfaceReadback } from '../measureReadback.js';
 import { createIsolationFor } from './repositionIsolation';
 import { useInstancedMembershipRevision } from '@/hooks/useSceneTriangleCounts';
 
@@ -144,15 +144,18 @@ export function useRepositionPicking(role: PickRole, finish: (role: PickRole) =>
         return { hiddenIds: current.hiddenEntities, isolatedIds: current.isolatedEntities };
       },
     };
+    let moveEpoch = 0;
+    let pendingDown = 0;
     const move = (event: PointerEvent) => {
-      if (event.buttons !== 0) return;
+      if (event.buttons !== 0 || pendingDown > 0) return;
       if (isGeometryHeld(useViewerStore.getState())) { setHover(null); return; }
       if (refuseCaptureHeldPick(renderer)) return;
       const pt = { clientX: event.clientX, clientY: event.clientY };
       const shiftKey = event.shiftKey;
       const rect = canvas.getBoundingClientRect();
+      const epoch = moveEpoch;
       const runMove = () => {
-        if (!alive || isGeometryHeld(useViewerStore.getState()) || refuseCaptureHeldPick(renderer)) return;
+        if (!alive || epoch !== moveEpoch || isGeometryHeld(useViewerStore.getState()) || refuseCaptureHeldPick(renderer)) return;
         const hit = pick(pt);
         setHover(hit);
         if (hit && role === 'target' && !capture) {
@@ -162,9 +165,9 @@ export function useRepositionPicking(role: PickRole, finish: (role: PickRole) =>
       };
       if (viaSurfaceHoverReadback(
         readbackHost, pt.clientX - rect.left, pt.clientY - rect.top,
-        () => alive && !isGeometryHeld(useViewerStore.getState()) && Boolean(useViewerStore.getState().modelPlacement.preview),
+        () => alive && epoch === moveEpoch && !isGeometryHeld(useViewerStore.getState()) && Boolean(useViewerStore.getState().modelPlacement.preview),
         runMove,
-        () => { if (alive) setHover(null); },
+        () => { if (alive && epoch === moveEpoch) setHover(null); },
       )) return;
       runMove();
     };
@@ -173,6 +176,8 @@ export function useRepositionPicking(role: PickRole, finish: (role: PickRole) =>
     const down = (event: PointerEvent) => {
       if (event.button !== 0) return;
       event.preventDefault(); event.stopImmediatePropagation(); nextRole = undefined; pendingCapture = undefined;
+      moveEpoch++;
+      cancelMeasureReadbacks();
       if (isGeometryRestoreHeld(useViewerStore.getState())) {
         return;
       }
@@ -196,8 +201,12 @@ export function useRepositionPicking(role: PickRole, finish: (role: PickRole) =>
       if (viaSurfaceReadback(
         readbackHost, pt.clientX - rect.left, pt.clientY - rect.top,
         () => alive && !isGeometryRestoreHeld(useViewerStore.getState()) && Boolean(useViewerStore.getState().modelPlacement.preview),
-        runDown,
-      )) return;
+        () => { pendingDown--; runDown(); },
+        () => { pendingDown--; },
+      )) {
+        pendingDown++;
+        return;
+      }
       runDown();
     };
     // Finish on click, after consuming the whole gesture. Changing the role on
@@ -227,6 +236,8 @@ export function useRepositionPicking(role: PickRole, finish: (role: PickRole) =>
     canvas.addEventListener('pointerdown', down, true);
     return () => {
       alive = false;
+      moveEpoch++;
+      cancelMeasureReadbacks();
       canvas.removeEventListener('pointerup', release, true);
       canvas.removeEventListener('click', release, true);
       canvas.removeEventListener('pointermove', move, true);

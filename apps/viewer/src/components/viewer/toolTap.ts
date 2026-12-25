@@ -14,6 +14,9 @@ import { viaSurfaceReadback } from './measureReadback.js';
 import { markTouchSelection } from './referenceSelection.js';
 import { useViewerStore } from '@/store';
 import { fromGlobalIdFromModels } from '@/store/globalId';
+import { toast } from '@/components/ui/toast';
+import { resolve as translate } from '@/i18n/registry';
+import { pickViewportAppearanceFace, viewportFacePickError } from './appearance/face-mask/viewport-face-picker.js';
 import { disarmWalkStartPick, startWalkAt, walkStartStore } from './walk/walkStart.js';
 
 /**
@@ -35,6 +38,25 @@ interface Vec3 { x: number; y: number; z: number }
 function facingCamera(n: Vec3, p: Vec3, cam: Vec3): Vec3 {
   const sign = (cam.x - p.x) * n.x + (cam.y - p.y) * n.y + (cam.z - p.z) * n.z < 0 ? -1 : 1;
   return { x: sign * n.x, y: sign * n.y, z: sign * n.z };
+}
+
+/** Viewport appearance face pick routed through on-demand readback for both mouse clicks and touch taps. */
+export function pickAppearanceFaceAt(
+  renderer: MouseHandlerContext['renderer'],
+  canvas: MouseHandlerContext['canvas'],
+  x: number,
+  y: number,
+  getPickOptions: MouseHandlerContext['getPickOptions'],
+  isActive: () => boolean,
+): void {
+  const run = () => {
+    const message = viewportFacePickError(pickViewportAppearanceFace(
+      renderer.raycastScene(x, y, getPickOptions())?.intersection ?? null,
+    ));
+    if (message) toast.error(translate(message));
+  };
+  if (viaSurfaceReadback({ renderer, canvas, visibility: getPickOptions }, x, y, isActive, run)) return;
+  run();
 }
 
 export function pickSectionFaceAt(ctx: MouseHandlerContext, x: number, y: number): void {

@@ -19,8 +19,9 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { Camera, RaycastEngine, type Renderer } from '@ifc-lite/renderer';
 import { beginCommandRuntime, endCommandRuntime } from '@/lib/commands/modeling/runtime';
 import type { CommandContext, ModelingCommand, Workplane } from '@/lib/commands/modeling/types';
-import { emptyPlacementState } from '@/lib/model-placement/state';
-import type { PlacementAnchor } from '@/lib/model-placement/state';
+import { useRef } from 'react';
+import { displayedTranslation, emptyPlacementState, type PlacementAnchor } from '@/lib/model-placement/state';
+import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { storedMeasureFeeder } from '@/lib/geometry-backing/stored-measure-readback';
 import type { SnapResult } from '@/lib/snap/types';
@@ -28,6 +29,7 @@ import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-
 import { useViewerStore } from '@/store';
 import { getDefaultEdgeLockState } from '@/store/slices/measurementSlice';
 import { disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, wall } from '@/test/reopened-model-fixture';
+import { fixtureModel } from '@/test/store-fixture';
 import { projectToCssScreen } from '@/utils/projectScreen';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { registerViewportFacePicker } from './appearance/face-mask/viewport-face-picker.js';
@@ -38,6 +40,7 @@ import { useRepositionPicking, type PickRole } from './reposition/useRepositionP
 import { createSectionPickHoverController } from './sectionPickHover.js';
 import { handleSelectionClick } from './selectionHandlers.js';
 import { pickSectionFaceAt, runToolAt } from './toolTap.js';
+import { useTouchControls, type TouchState } from './useTouchControls.js';
 import { armWalkStartPick, disarmWalkStartPick, takeWalkStart } from './walk/walkStart.js';
 
 function makeCanvas(width = 800, height = 600): HTMLCanvasElement {
@@ -492,5 +495,289 @@ describe('#14770 non-Measure CPU raycast on reopened flat shapes', () => {
     pickSectionFaceAt(sec.ctx, screen.x, screen.y);
     await settleReadback();
     assert.equal(sec.sectionPlanes.length, 0, 'must not place section plane on instanced Wall 3 behind corrupt flat Wall 2');
+  });
+
+  it('#14770 touch appearance-face tap via mounted useTouchControls hits reopened flat wall and refuses corrupt copy', async () => {
+    const dispatchTouchTap = (canvas: HTMLCanvasElement, x: number, y: number) => {
+      const touch = { identifier: 1, target: canvas, clientX: x, clientY: y } as unknown as Touch;
+      const start = new Event('touchstart', { bubbles: true, cancelable: true });
+      Object.defineProperty(start, 'touches', { value: [touch] });
+      Object.defineProperty(start, 'changedTouches', { value: [touch] });
+      canvas.dispatchEvent(start);
+      const end = new Event('touchend', { bubbles: true, cancelable: true });
+      Object.defineProperty(end, 'touches', { value: [] });
+      Object.defineProperty(end, 'changedTouches', { value: [touch] });
+      canvas.dispatchEvent(end);
+    };
+
+    const runTouchFacePick = async (reopened: boolean, corrupt = false) => {
+      if (reopened) {
+        if (corrupt) {
+          await firstOpening(OCCURRENCES, [wallInFrontOf(2, 0, 2)]);
+          await reopen();
+          disk.files.set('cpu.bin', new ArrayBuffer(16));
+        } else {
+          await reopen();
+        }
+      } else {
+        await firstOpening([]);
+      }
+      const { renderer, camera, canvas } = corrupt
+        ? wireRaycastRenderer([0.5, 0.5, 6], [0.5, 0.5, 1])
+        : wireRaycastRenderer([0.5, 0.5, 5], [0.5, 0.5, 0.5]);
+      const screen = projectToCssScreen(camera, canvas, corrupt ? { x: 0.5, y: 0.5, z: 3 } : { x: 0.5, y: 0.5, z: 1 });
+      assert.ok(screen);
+      for (const item of getToasts()) dismiss(item.id);
+      const beforeCount = getToasts().length;
+      const unregister = registerViewportFacePicker({
+        globalId: 999,
+        modelIndex: 0,
+        geometryItemIds: new Set([42]),
+        triangleCount: 12,
+        canPick: () => true,
+        onToggle: () => {},
+      });
+      function TouchHarness() {
+        const canvasRef = useRef<HTMLCanvasElement | null>(canvas);
+        const rendererRef = useRef<Renderer | null>(renderer);
+        const touchStateRef = useRef<TouchState>({
+          touches: [],
+          lastDistance: 0,
+          lastCenter: { x: 0, y: 0 },
+          tapStartTime: 0,
+          tapStartPos: { x: 0, y: 0 },
+          didMove: false,
+          multiTouch: false,
+          tapStartedHeld: false,
+          twoFingerGesture: 'none',
+          gestureDistanceAccum: 0,
+          gesturePanAccum: 0,
+        });
+        const activeToolRef = useRef('appearance-face');
+        const hiddenEntitiesRef = useRef(new Set<number>());
+        const isolatedEntitiesRef = useRef<Set<number> | null>(null);
+        const selectedEntityIdRef = useRef<number | null>(null);
+        const selectedModelIndexRef = useRef<number | undefined>(undefined);
+        const clearColorRef = useRef<[number, number, number, number]>([0, 0, 0, 1]);
+        const sectionPlaneRef = useRef({ axis: 'down' as const, position: 50, enabled: false, flipped: false });
+        const sectionRangeRef = useRef<{ min: number; max: number } | null>(null);
+        const geometryRef = useRef<MeshData[] | null>(null);
+        const isInteractingRef = useRef(false);
+        useTouchControls({
+          canvasRef,
+          rendererRef,
+          isInitialized: true,
+          touchStateRef,
+          activeToolRef,
+          hiddenEntitiesRef,
+          isolatedEntitiesRef,
+          selectedEntityIdRef,
+          selectedModelIndexRef,
+          clearColorRef,
+          sectionPlaneRef,
+          sectionRangeRef,
+          geometryRef,
+          isInteractingRef,
+          handlePickForSelection: () => {},
+          openContextMenu: () => {},
+          getPickOptions: () => ({ isStreaming: false, hiddenIds: hiddenEntitiesRef.current, isolatedIds: isolatedEntitiesRef.current }),
+        });
+        return null;
+      }
+      try {
+        useViewerStore.setState({ activeTool: 'appearance-face' });
+        render(<TouchHarness />);
+        dispatchTouchTap(canvas, screen.x, screen.y);
+        if (reopened) await settleReadback();
+      } finally {
+        cleanup();
+        unregister();
+      }
+      const added = getToasts().slice(beforeCount);
+      return added.at(-1)?.message ?? null;
+    };
+
+    const freshMessage = await runTouchFacePick(false);
+    assert.ok(freshMessage, 'fresh touch appearance-face tap reports different-surface hit on Wall 1');
+    const reopenedMessage = await runTouchFacePick(true);
+    assert.equal(reopenedMessage, freshMessage, 'reopened touch appearance-face tap hits Wall 1 instead of missing');
+    const corruptMessage = await runTouchFacePick(true, true);
+    assert.equal(corruptMessage, null, 'corrupt OPFS copy refuses touch appearance-face tap without falling through to instanced Wall 3');
+  });
+
+  it('#14770 mounted useRepositionPicking target click succeeds while a hover OPFS read is in flight', async () => {
+    await firstOpening([]);
+    await reopen();
+    const annexId = 'annex';
+    const models = new Map(useViewerStore.getState().models);
+    models.set(annexId, {
+      ...fixtureModel(annexId, { idOffset: 1000 }),
+      maxExpressId: 1,
+      geometryResult: { meshes: [wall(1001, -50, [0, 1, 0, 1])] },
+    } as typeof models extends Map<string, infer V> ? V : never);
+    useViewerStore.setState({ models });
+
+    const { renderer, camera, canvas } = wireRaycastRenderer([20.5, 0.5, 5], [20.5, 0.5, 0.5]);
+    const scene = renderer.getScene();
+    const hoverScreen = projectToCssScreen(camera, canvas, { x: 20.2, y: 0.5, z: 1 });
+    const clickScreen = projectToCssScreen(camera, canvas, { x: 20.8, y: 0.5, z: 1 });
+    assert.ok(hoverScreen && clickScreen);
+
+    // Sync modelPlacement into scene.setModelTranslation just like useModelPlacementSync does,
+    // so an uncanceled hover updateAnchor would bump pickGeometryRevision and drop the queued click.
+    const unsubPlacement = useViewerStore.subscribe((state, prev) => {
+      if (state.modelPlacement === prev.modelPlacement) return;
+      scene.setModelTranslation(1, toRenderTranslation(displayedTranslation(state.modelPlacement, annexId)));
+    });
+
+    // Gate the OPFS read so the hover read stays in flight when pointerdown/click arrive.
+    const store = useViewerStore.getState().models.get(MODEL)?.ifcDataStore;
+    assert.ok(store);
+    const backing = getOpfsAnalysisBacking(store);
+    assert.ok(backing);
+    let releaseRead!: () => void;
+    const readGate = new Promise<void>((resolve) => { releaseRead = resolve; });
+    let startedRead!: () => void;
+    const readStarted = new Promise<void>((resolve) => { startedRead = resolve; });
+    setOpfsAnalysisBacking(store, {
+      ...backing,
+      async readMeshes() {
+        startedRead();
+        await readGate;
+        return backing.readMeshes();
+      },
+    });
+
+    useViewerStore.getState().openReposition([annexId]);
+    useViewerStore.getState().setMoveAnchor('source', { modelId: annexId, point: [-50, 0, 0], kind: 'point' });
+    const errors: string[] = [];
+    const finished: Array<PickRole> = [];
+    const onFinish = (next: PickRole) => { finished.push(next); };
+    const onError = (msg: string) => { errors.push(msg); };
+    function TargetHarness() {
+      useRepositionPicking('target', onFinish, onError);
+      return null;
+    }
+
+    try {
+      render(<TargetHarness />);
+      // Hover starts the OPFS read; pointerdown + click arrive before the read finishes.
+      canvas.dispatchEvent(new MouseEvent('pointermove', { buttons: 0, clientX: hoverScreen.x, clientY: hoverScreen.y, bubbles: true }));
+      const started = await Promise.race([
+        readStarted.then(() => true),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 500)),
+      ]);
+      assert.equal(started, true, 'target hover must start on-demand OPFS readback');
+      canvas.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: clickScreen.x, clientY: clickScreen.y, bubbles: true }));
+      canvas.dispatchEvent(new MouseEvent('click', { button: 0, clientX: clickScreen.x, clientY: clickScreen.y, bubbles: true }));
+      releaseRead();
+      await settleReadback();
+
+      assert.equal(errors.length, 0, `target click should not error: ${errors.join('; ')}`);
+      assert.deepEqual(finished, [null], 'target click must not be dropped by in-flight hover');
+      const targetAnchor = useViewerStore.getState().modelPlacement.preview?.target;
+      assert.ok(targetAnchor, 'target anchor committed by click');
+      assert.equal(targetAnchor.modelId, MODEL, 'target anchor landed on stationary reopened house');
+      assert.ok(Math.abs(targetAnchor.point[0] - 20.8) < 0.05, `click landed at clickScreen (~20.8), got ${JSON.stringify(targetAnchor.point)}`);
+    } finally {
+      releaseRead();
+      cleanup();
+      unsubPlacement();
+      useViewerStore.getState().closeReposition();
+    }
+  });
+
+  it('#14770 reuses decoded cpu.bin across Reposition placement moves and modeling ghost swaps, and drops it on tool exit', async () => {
+    await firstOpening([]);
+    await reopen();
+    const annexId = 'annex';
+    const models = new Map(useViewerStore.getState().models);
+    models.set(annexId, {
+      ...fixtureModel(annexId, { idOffset: 1000 }),
+      maxExpressId: 1,
+      geometryResult: { meshes: [wall(1001, -50, [0, 1, 0, 1])] },
+    } as typeof models extends Map<string, infer V> ? V : never);
+    useViewerStore.setState({ models });
+
+    const readSpy = spyOpfsMeshReads();
+    const { renderer, camera, canvas } = wireRaycastRenderer([20.5, 0.5, 5], [20.5, 0.5, 0.5]);
+    const scene = renderer.getScene();
+    const unsubPlacement = useViewerStore.subscribe((state, prev) => {
+      if (state.modelPlacement === prev.modelPlacement) return;
+      scene.setModelTranslation(1, toRenderTranslation(displayedTranslation(state.modelPlacement, annexId)));
+    });
+
+    // (a) Reposition target hover moves update modelPlacement + scene.setModelTranslation without re-reading cpu.bin.
+    useViewerStore.getState().openReposition([annexId]);
+    useViewerStore.getState().setMoveAnchor('source', { modelId: annexId, point: [-50, 0, 0], kind: 'point' });
+    const ptA = projectToCssScreen(camera, canvas, { x: 20.2, y: 0.5, z: 1 });
+    const ptB = projectToCssScreen(camera, canvas, { x: 20.8, y: 0.5, z: 1 });
+    assert.ok(ptA && ptB);
+    const noop = () => {};
+    function HoverHarness() {
+      useRepositionPicking('target', noop, noop);
+      return null;
+    }
+    try {
+      render(<HoverHarness />);
+      canvas.dispatchEvent(new MouseEvent('pointermove', { buttons: 0, clientX: ptA.x, clientY: ptA.y, bubbles: true }));
+      await waitFor(() => useViewerStore.getState().modelPlacement.preview?.target);
+      assert.equal(readSpy.count(), 1, 'initial target hover decodes cpu.bin once');
+
+      const revBefore = renderer.getPickGeometryRevision();
+      canvas.dispatchEvent(new MouseEvent('pointermove', { buttons: 0, clientX: ptB.x, clientY: ptB.y, bubbles: true }));
+      await waitFor(() => {
+        const target = useViewerStore.getState().modelPlacement.preview?.target;
+        return target && Math.abs(target.point[0] - 20.8) < 0.05 ? target : null;
+      });
+      assert.ok(renderer.getPickGeometryRevision() > revBefore, 'hover preview moved the scene and bumped pickGeometryRevision');
+      assert.equal(readSpy.count(), 1, 'placement move re-places decoded meshes in memory without re-reading cpu.bin');
+    } finally {
+      cleanup();
+      unsubPlacement();
+      useViewerStore.getState().closeReposition();
+    }
+    assert.equal(storedMeasureFeeder(renderer).isInstalled(), false, 'leaving Reposition drops placed & decoded readback meshes');
+
+    // (b) Re-entering a modeling command reads once (proving exit dropped decoded cache),
+    // then swapping a command ghost via removeMeshesForEntities does not re-read cpu.bin.
+    const cam2 = wireRaycastRenderer([0.5, 0.5, 5], [0.5, 0.5, 0.5]);
+    const wall1 = projectToCssScreen(cam2.camera, cam2.canvas, { x: 0.25, y: 0.5, z: 1 });
+    assert.ok(wall1);
+    useViewerStore.getState().enterModelWorkspace({ modelId: MODEL });
+    useViewerStore.setState((s) => ({
+      session: s.session ? { ...s.session, activeCommandId: 'space.envelope' } : s.session,
+      activeTool: 'command',
+    }));
+    const moves: SnapResult[] = [];
+    const downs: SnapResult[] = [];
+    const cmd = makeSpaceSketchCommand((s) => moves.push(s), (s) => downs.push(s));
+    const cmdCtx: CommandContext = {
+      modelId: MODEL,
+      workplane: verticalSectionWorkplane(),
+      get: useViewerStore.getState,
+      set: useViewerStore.setState,
+    } as unknown as CommandContext;
+    beginCommandRuntime(cmd, cmdCtx, useViewerStore, { onPhase() {}, onExit() {} });
+    const { ctx } = makeToolContext(cam2.renderer, cam2.camera, cam2.canvas, 'command');
+    routeCommandPointer(ctx, 'move', wall1.x, wall1.y, { shiftKey: false, altKey: false, detail: 0 });
+    await waitFor(() => moves[0]);
+    assert.equal(readSpy.count(), 2, 're-entering after tool exit reads cpu.bin fresh (decoded cache was dropped on exit)');
+
+    // Ghost swap bumps pickGeometryRevision and fires scene.onGeometryChange.
+    const revBeforeGhost = cam2.renderer.getPickGeometryRevision();
+    const cmdScene = cam2.renderer.getScene();
+    cmdScene.addMeshData(wall(9999, 50, [0, 1, 1, 0.5]));
+    cmdScene.removeMeshesForEntities([9999]);
+    assert.ok(cam2.renderer.getPickGeometryRevision() > revBeforeGhost, 'ghost swap bumped pickGeometryRevision');
+
+    routeCommandPointer(ctx, 'down', wall1.x, wall1.y, { shiftKey: false, altKey: false, detail: 1 });
+    await settleReadback();
+    assert.equal(downs[0]?.winner?.entity?.expressId, 1, 'command snap still hits Wall 1 after ghost swap');
+    assert.equal(readSpy.count(), 2, 'ghost swap re-places decoded meshes without re-reading cpu.bin');
+
+    endCommandRuntime();
+    useViewerStore.setState({ workspaceMode: 'view', session: null, editEnabled: false, activeTool: 'select' });
+    assert.equal(storedMeasureFeeder(cam2.renderer).isInstalled(), false, 'exiting command tool drops readback cache');
   });
 });

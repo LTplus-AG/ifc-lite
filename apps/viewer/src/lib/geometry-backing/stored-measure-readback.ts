@@ -58,25 +58,31 @@ function sceneModelRotated(scene: object, modelIndex: number): boolean {
 }
 
 /**
- * Signature of every visible stored model's identity, edits, placement and
- * renderer pick-geometry revision. Empty when no visible model keeps flat
- * meshes stored.
+ * Content/roster/edit signature of every visible stored model. When `renderer`
+ * is passed, also includes model placement and pick-geometry revision; omitting
+ * `renderer` keys decoded local meshes so preview moves and command ghost swaps
+ * re-place them in memory without re-reading `cpu.bin`.
  */
-function storedMeasureSignature(renderer: Pick<Renderer, 'getPickGeometryRevision'>): string {
+function storedSignature(renderer?: Pick<Renderer, 'getPickGeometryRevision'>): string {
   const state = peekViewerStore()?.getState();
   if (!state) return '';
   const parts: string[] = [];
   for (const model of state.models.values()) {
     if (!drawsStoredMeshes(model)) continue;
-    const p = placementFor(state.modelPlacement, model.id);
     const rev = state.getMutationView(model.id)?.getShapeRevision() ?? 0;
     const frame = model.geometryResult?.coordinateInfo;
     const shift = frame ? `${frame.originShift.x},${frame.originShift.y},${frame.originShift.z}` : '';
-    parts.push(`${model.id}:${model.geometryResult?.meshes.length ?? 0}:${rev}:${p.translation.join(',')}:${p.rotation.angle}:${p.rotation.pivot.join(',')}:${shift}`);
+    let entry = `${model.id}:${model.geometryResult?.meshes.length ?? 0}:${rev}:${shift}`;
+    if (renderer) {
+      const p = placementFor(state.modelPlacement, model.id);
+      entry += `:${p.translation.join(',')}:${p.rotation.angle}:${p.rotation.pivot.join(',')}`;
+    }
+    parts.push(entry);
   }
   if (parts.length === 0) return '';
+  if (!renderer) return `${state.geometryContentVersion}|${state.mutationVersion}|${parts.join(';')}`;
   const pickRev = typeof renderer.getPickGeometryRevision === 'function' ? renderer.getPickGeometryRevision() : 0;
-  return `${state.geometryContentVersion}|${pickRev}|${parts.join(';')}`;
+  return `${state.geometryContentVersion}|${state.mutationVersion}|${pickRev}|${parts.join(';')}`;
 }
 
 function isRaycastToolActive(state = peekViewerStore()?.getState()): boolean {
@@ -91,9 +97,11 @@ function isRaycastToolActive(state = peekViewerStore()?.getState()): boolean {
 }
 
 export class StoredMeasureFeeder {
+  private decoded: { contentSig: string; flat: ReadonlyMap<string, readonly MeshData[]> } | null = null;
   private cached: { sig: string; bound: StoredBinding; meshes: readonly MeshData[] } | null = null;
   private inFlight: { sig: string; promise: Promise<FeedOutcome> } | null = null;
   private generation = 0;
+  private contentGeneration = 0;
   private measureSession = 0;
   lastOutcome: FeedOutcome = 'resident';
   lastError: Error | undefined;
@@ -118,7 +126,6 @@ export class StoredMeasureFeeder {
         if (
           state.models !== previous.models
           || state.geometryContentVersion !== previous.geometryContentVersion
-          || state.modelPlacement !== previous.modelPlacement
           || state.appliedEntityLevelOffsets !== previous.appliedEntityLevelOffsets
           || state.mutationVersion !== previous.mutationVersion
           || state.mutationViews !== previous.mutationViews
@@ -126,6 +133,8 @@ export class StoredMeasureFeeder {
           || switchedTool
         ) {
           self.clear();
+        } else if (state.modelPlacement !== previous.modelPlacement) {
+          self.clearPlaced();
         }
       });
       const unsubWalk = walkStartStore.subscribe(() => {
@@ -145,7 +154,7 @@ export class StoredMeasureFeeder {
       let revision = renderer.getPickGeometryRevision();
       scene.onGeometryChange?.(() => {
         const now = renderer.getPickGeometryRevision();
-        if (now !== revision) { revision = now; this.clear(); }
+        if (now !== revision) { revision = now; this.clearPlaced(); }
       });
     }
   }
@@ -182,7 +191,7 @@ export class StoredMeasureFeeder {
         }
         continue;
       }
-      const targetSig = storedMeasureSignature(this.renderer);
+      const targetSig = storedSignature(this.renderer);
       if (!targetSig) {
         this.clear();
         return this.finish('resident');
@@ -205,7 +214,7 @@ export class StoredMeasureFeeder {
         const gen = this.generation;
         const outcome = await running.promise;
         if (!active()) return this.finish('cancelled');
-        if (outcome !== 'cancelled' && this.generation === gen && running.sig === targetSig && storedMeasureSignature(this.renderer) === targetSig) {
+        if (outcome !== 'cancelled' && this.generation === gen && running.sig === targetSig && storedSignature(this.renderer) === targetSig) {
           return outcome;
         }
         continue;
@@ -221,7 +230,7 @@ export class StoredMeasureFeeder {
         if (this.inFlight === entry) this.inFlight = null;
       }
       if (!active()) return this.finish('cancelled');
-      if (outcome !== 'cancelled' && this.generation === gen && storedMeasureSignature(this.renderer) === targetSig) {
+      if (outcome !== 'cancelled' && this.generation === gen && storedSignature(this.renderer) === targetSig) {
         return outcome;
       }
     }
@@ -232,7 +241,7 @@ export class StoredMeasureFeeder {
   /** Whether stored flat meshes for the current state are still installed on the renderer. */
   isInstalled(): boolean {
     if (!isRaycastToolActive() || storedSceneRead()) return false;
-    const targetSig = storedMeasureSignature(this.renderer);
+    const targetSig = storedSignature(this.renderer);
     if (!targetSig || !this.cached || this.cached.sig !== targetSig) return false;
     try {
       assertBoundInPlace(this.cached.bound);
@@ -243,9 +252,19 @@ export class StoredMeasureFeeder {
     }
   }
 
-  /** Drop cached stored meshes and clear readback pieces from the renderer. */
+  /** Drop placed readback pieces from the renderer while keeping decoded local meshes for re-placement. */
+  private clearPlaced(): void {
+    this.generation++;
+    this.cached = null;
+    if (typeof this.renderer.setReadbackRaycastMeshes === 'function') {
+      this.renderer.setReadbackRaycastMeshes(null);
+    }
+  }
+
+  /** Drop decoded and placed stored meshes and clear readback pieces from the renderer. */
   clear(invalidate = true): void {
-    if (invalidate) this.generation++;
+    if (invalidate) { this.generation++; this.contentGeneration++; }
+    this.decoded = null;
     this.cached = null;
     if (typeof this.renderer.setReadbackRaycastMeshes === 'function') {
       this.renderer.setReadbackRaycastMeshes(null);
@@ -254,6 +273,7 @@ export class StoredMeasureFeeder {
 
   private async loadOnce(targetSig: string, session: number): Promise<FeedOutcome> {
     const startGen = this.generation;
+    const startContentGen = this.contentGeneration;
     try {
       const visibleNow = () => {
         const s = peekViewerStore()?.getState();
@@ -277,8 +297,18 @@ export class StoredMeasureFeeder {
         }
       };
 
-      const stopped = () => !isRaycastToolActive() || this.measureSession !== session || this.generation !== startGen;
-      const stored = await readStoredModels(bound, stopped);
+      const contentSig = storedSignature();
+      const stopped = () => !isRaycastToolActive() || this.measureSession !== session || this.contentGeneration !== startContentGen;
+      let flat: ReadonlyMap<string, readonly MeshData[]>;
+      if (this.decoded && this.decoded.contentSig === contentSig) {
+        flat = this.decoded.flat;
+      } else {
+        const stored = await readStoredModels(bound, stopped);
+        flat = stored.flat;
+        if (isRaycastToolActive() && this.measureSession === session && this.contentGeneration === startContentGen && storedSignature() === contentSig) {
+          this.decoded = { contentSig, flat };
+        }
+      }
       assertSameRoster();
       assertBoundInPlace(bound);
 
@@ -286,7 +316,7 @@ export class StoredMeasureFeeder {
       const scene = this.renderer.getScene();
       const indices = modelIndices(state.models);
       const placedMeshes: MeshData[] = [];
-      for (const [modelId, rawMeshes] of stored.flat) {
+      for (const [modelId, rawMeshes] of flat) {
         const model = state.models.get(modelId);
         if (!model) throw new ModelShapesChangedError({ id: modelId, name: modelId });
         const resident = model.geometryResult?.meshes ?? [];
@@ -319,8 +349,8 @@ export class StoredMeasureFeeder {
         if (!isRaycastToolActive()) this.clear(false);
         return this.finish('cancelled');
       }
-      if (this.generation !== startGen || storedMeasureSignature(this.renderer) !== targetSig) {
-        this.clear();
+      if (this.generation !== startGen || storedSignature(this.renderer) !== targetSig) {
+        this.clearPlaced();
         return this.finish('cancelled');
       }
       this.cached = { sig: targetSig, bound, meshes: placedMeshes };
@@ -333,7 +363,8 @@ export class StoredMeasureFeeder {
       }
       const stale = this.generation !== startGen;
       if (stale || error instanceof ModelShapesChangedError) {
-        this.clear();
+        if (this.contentGeneration === startContentGen && storedSignature() === this.decoded?.contentSig) this.clearPlaced();
+        else this.clear();
         return this.finish('cancelled');
       }
       this.clear(false);

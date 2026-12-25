@@ -674,3 +674,164 @@ it('#14770 editing a non-product source geometry record remeshes storey room inp
     prepared.dispose();
   }
 });
+
+it('#14770/#14752 room wait is scoped to the target model and honours per-command AbortSignal', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  await ensureSpaceWasm();
+  await openFirstTime();
+  await reopenFromOpfs();
+  const reopenedModel = useViewerStore.getState().models.get(MODEL)!;
+  const plane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+  assert.ok(!('refused' in plane));
+
+  const bounded = <T,>(promise: Promise<T>, label: string, ms = 2000): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([
+      promise,
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out: ${label}`)), ms); }),
+    ]).finally(() => { if (timer) clearTimeout(timer); });
+  };
+
+  // 1. Resident/reopened model A is unaffected by an unrelated pending/withdrawn model B.
+  const endB = storedSceneDrawn({ id: 'other-b', name: 'other-b' });
+  try {
+    const prepA = await bounded(prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND), 'resident A blocked on unrelated B');
+    try {
+      assert.equal(prepA.result.candidates.length, 1, 'target A prepares immediately while unrelated B is pending');
+    } finally {
+      prepA.dispose();
+    }
+    // An empty non-reopening model ID does not falsely report loading due to unrelated B.
+    assert.notEqual(storeyRooms(useViewerStore.getState(), 'absent-model', STOREY, plane).status, 'loading');
+    endB(false);
+    const prepAfterBWithdraw = await bounded(prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND), 'resident A after B withdraw');
+    try {
+      assert.equal(prepAfterBWithdraw.result.candidates.length, 1, 'target A succeeds after unrelated B withdraws');
+    } finally {
+      prepAfterBWithdraw.dispose();
+    }
+  } finally {
+    endB(false);
+  }
+
+  // 2. Target A in early-draw waits through unrelated B withdrawal, aborts one waiter independently, and succeeds for another waiter on publish.
+  useViewerStore.setState({
+    models: new Map([
+      [MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }],
+      ['other-b', { ...fixtureModel('other-b', { idOffset: 100 }), ifcDataStore: null, geometryResult: null }],
+    ]),
+    ifcDataStore: null,
+    geometryResult: null,
+  });
+  const endA = storedSceneDrawn({ id: MODEL, name: MODEL });
+  const endB2 = storedSceneDrawn({ id: 'other-b', name: 'other-b' });
+  try {
+    // Already-aborted command rejects immediately without waiting on target A.
+    const preAborted = new AbortController();
+    const preReason = new Error('pre-aborted');
+    preAborted.abort(preReason);
+    await assert.rejects(
+      bounded(prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, { ...COMMAND, signal: preAborted.signal }), 'pre-aborted command blocked'),
+      (err: unknown) => err === preReason,
+    );
+
+    const abortOne = new AbortController();
+    const cancelReason = new Error('cancelled waiter 1');
+    let waiter2Settled = false;
+    const waiter1 = prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, { ...COMMAND, signal: abortOne.signal });
+    const waiter2 = prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND).then((res) => {
+      waiter2Settled = true;
+      return res;
+    });
+
+    // Unrelated B withdraws while A stays pending: waiter2 must keep waiting, not fail with B's error.
+    endB2(false);
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.equal(waiter2Settled, false, 'target A waiter continues waiting after unrelated B withdraws');
+
+    // Aborting waiter1 releases only waiter1 immediately while waiter2 continues waiting.
+    abortOne.abort(cancelReason);
+    await assert.rejects(bounded(waiter1, 'aborted waiter1 blocked'), (err: unknown) => err === cancelReason);
+    assert.equal(waiter2Settled, false, 'aborting one waiter leaves another waiter pending on target A');
+
+    // Publishing target A resolves waiter2 with the full room candidate.
+    useViewerStore.setState({
+      models: new Map([[MODEL, reopenedModel]]),
+      ifcDataStore: reopenedModel.ifcDataStore,
+      geometryResult: reopenedModel.geometryResult,
+    });
+    endA(true);
+    const prepared2 = await bounded(waiter2, 'waiter2 after A publish');
+    try {
+      assert.equal(prepared2.result.candidates.length, 1, 'remaining waiter succeeds once target A publishes');
+    } finally {
+      prepared2.dispose();
+    }
+  } finally {
+    endB2(false);
+    endA(true);
+  }
+
+  // 3. Target A withdrawal rejects immediately with A's ModelShapesChangedError even when unrelated B withdraws first and C stays pending.
+  useViewerStore.setState({
+    models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+    ifcDataStore: null,
+    geometryResult: null,
+  });
+  const endA3 = storedSceneDrawn({ id: MODEL, name: MODEL });
+  const endB3 = storedSceneDrawn({ id: 'other-b', name: 'other-b' });
+  const endC3 = storedSceneDrawn({ id: 'other-c', name: 'other-c' });
+  try {
+    const waitingA = prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND);
+    endB3(false);
+    endA3(false);
+    await assert.rejects(
+      bounded(waitingA, 'target A withdrawal blocked on unrelated C'),
+      (err: unknown) => err instanceof ModelShapesChangedError && err.modelId === MODEL,
+      'target A rejects immediately with its own ModelShapesChangedError while unrelated C stays pending',
+    );
+  } finally {
+    endB3(false);
+    endA3(false);
+    endC3(false);
+  }
+
+  // 4. A new same-ID storedSceneRead started mid-flight (after initial wait, during remesh) rejects immediately as stale without blocking.
+  useViewerStore.setState({
+    models: new Map([[MODEL, reopenedModel]]),
+    ifcDataStore: reopenedModel.ifcDataStore,
+    geometryResult: reopenedModel.geometryResult,
+  });
+  const midStore = reopenedModel.ifcDataStore!;
+  const midView = new MutablePropertyView(null, MODEL);
+  midView.setExpressIdWatermark(100);
+  configureMutationView(midView, midStore);
+  midView.setPositionalAttribute(6, 0, [1, 0, 0]);
+  useViewerStore.setState((s) => ({
+    mutationViews: new Map([[MODEL, midView]]),
+    mutationVersion: s.mutationVersion + 1,
+  }));
+  let midReadStarted = false;
+  let endMidRead: (published: boolean) => void = () => {};
+  setRemeshClientFactory(async () => ({
+    alive: true, setConfig() {}, dispose() {},
+    styleWire: async () => ({ styleIds: new Uint32Array(), styleColors: new Uint8Array(), materialElementIds: new Uint32Array(), materialColorCounts: new Uint32Array(), materialColors: new Uint8Array() }),
+    remesh: async () => {
+      // Simulate a same-ID reload starting right before readRoomModelMeshes runs.
+      midReadStarted = true;
+      endMidRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+      return { meshes: allWalls(), csgFailures: 0, ms: { prepass: 0, produce: 0 } };
+    },
+  }));
+  try {
+    await assert.rejects(
+      bounded(prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND), 'mid-flight same-ID storedSceneRead blocked'),
+      /changed while the result was being prepared/,
+      'mid-flight same-ID storedSceneRead rejects immediately as stale without blocking',
+    );
+    assert.equal(midReadStarted, true, 'remesh triggered the mid-flight storedSceneRead');
+  } finally {
+    setRemeshClientFactory(null);
+    endMidRead(false);
+  }
+});

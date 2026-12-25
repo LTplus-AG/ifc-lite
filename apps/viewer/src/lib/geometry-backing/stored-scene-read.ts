@@ -50,6 +50,16 @@ export function storedSceneDrawn({ id, name }: { id: string; name: string }): En
   };
 }
 
+function withAbortSignal<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return pending;
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    if (signal.aborted) return stop();
+    signal.addEventListener('abort', stop, { once: true });
+    void pending.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
+}
+
 /**
  * Settles once no drawn scene waits for its data; undefined when none does, so that nobody yields for nothing.
  * Rejects when a scene was withdrawn: what is loaded instead is not what the waiting operation was started on.
@@ -59,17 +69,21 @@ export function storedSceneRead(signal?: AbortSignal): Promise<unknown> | undefi
   if (reads.size === 0) return undefined;
   const all = Promise.all(reads.values());
   all.catch(() => { /* swallow-ok: some callers only ask whether there is a read */ });
-  if (!signal) return all;
-  return new Promise((resolve, reject) => {
-    const stop = () => reject(signal.reason);
-    if (signal.aborted) return stop();
-    signal.addEventListener('abort', stop, { once: true });
-    void all.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
-  });
+  return withAbortSignal(all, signal);
+}
+
+/**
+ * Settles once the drawn scene for `modelId` finishes or withdraws; undefined when `modelId` is not being read.
+ * Captures `reads.get(modelId)` once so concurrent reads or withdrawals of unrelated models cannot mask or delay it.
+ */
+export function storedSceneReadFor(modelId: string, signal?: AbortSignal): Promise<void> | undefined {
+  const read = reads.get(modelId);
+  return read ? withAbortSignal(read, signal) : undefined;
 }
 
 /** Wait until every drawn stored scene has published its data; resolves immediately when none is reading. */
 export async function awaitStoredSceneRead(signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
   const pending = storedSceneRead(signal);
   if (pending) await pending;
 }

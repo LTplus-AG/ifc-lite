@@ -5,7 +5,7 @@
 /** Runs the world: one loop that wakes when something moves and sleeps when nothing does. */
 import type { WebGLRenderer } from 'three';
 import type { HoverPoint, World, WorldOptions, WorldState } from './api.js';
-import { allBuilt } from './building.js';
+import { allBuilt, isBusy } from './building.js';
 import { ramp, type View } from './composer.js';
 import { watchContext } from './context-loss.js';
 import type { IfcFact, Mode } from './contract.js';
@@ -170,7 +170,9 @@ export class Engine implements World {
     this.wanted = false;
     if (draw) {
       this.draw(p, dt);
-      if (moved && this.governor.frame(gap, now)) this.invalidate();
+      // While new shaders are built the pace says nothing about how much this card can draw.
+      if (isBusy(this.renderer, performance.now())) this.governor.reset();
+      else if (moved && this.governor.frame(gap, now)) this.invalidate();
     } else if ((this.parts.pipeline.life.due(performance.now()) ?? Infinity) <= 4) {
       this.parts.pipeline.refresh(this.moment(p));
     }

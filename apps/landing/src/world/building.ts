@@ -30,6 +30,8 @@ export const LONGEST = 60_000;
 const NEW = 20;
 /** The browser gets this long for shaders of its own before the next of ours. */
 const ROOM = 40;
+/** For so long after the last new shader the pace of the pictures says nothing yet about the card. */
+export const AFTER = 1000;
 
 /** One thing as it will be drawn: what, in which material, seen by which camera, and into which target. */
 export interface Step {
@@ -76,7 +78,10 @@ class Line {
   private jobs: Job[] = [];
   /** What is being built, with how many shaders. */
   readonly open = new Map<object, number>();
-  private busy = false;
+  /** One is in hand that the others wait for. */
+  busy = false;
+  /** When the last new shader was done. */
+  last = -Infinity;
 
   constructor(private readonly renderer: Card) {}
 
@@ -147,6 +152,7 @@ class Line {
       const left = (this.open.get(job.key) ?? 1) - 1;
       if (left > 0) this.open.set(job.key, left);
       else this.open.delete(job.key);
+      if (performance.now() - begun > NEW) this.last = performance.now();
     });
     job.handed.push(all);
     all.catch((error: unknown) => job.end(error));
@@ -229,6 +235,12 @@ export function isBuilding(renderer: Card, scene: Object3D | undefined): boolean
 /** Whether nothing is being built, and nothing waits for its turn either. */
 export function isIdle(renderer: Card): boolean {
   return lineOf(renderer).idle;
+}
+
+/** Whether new shaders keep the card busy, or did so a moment ago. One that hangs does not count for ever. */
+export function isBusy(renderer: Card, now: number): boolean {
+  const { busy, last } = lineOf(renderer);
+  return busy || now - last < AFTER;
 }
 
 /** The visitor has moved on, so somebody else may be first now. */

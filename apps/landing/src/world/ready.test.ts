@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { BoxGeometry, Color, Group, type Material, Mesh, MeshBasicMaterial, type Object3D, Scene, type WebGLRenderer } from 'three';
+import { isBusy } from './building.js';
 import type { Level, LevelContext } from './contract.js';
 import { STOPS } from './journey.js';
 import { testPage, withoutVite } from './test-page.js';
@@ -251,5 +252,28 @@ test('when what every picture needs never gets ready, the page is told after a m
   assert.equal(told.length, 1);
   assert.match(told[0], /cannot be drawn/);
   assert.deepEqual(card.early, []);
+  engine.dispose();
+});
+
+test('while shaders are built a slow pace costs no pixels; later on it does', async () => {
+  const { canvas, renderer, frame } = testPage();
+  slow(renderer);
+  const widths: number[] = [];
+  Object.assign(renderer, { setSize: (width: number) => { widths.push(width); } });
+  const engine = new Engine(canvas, renderer, { start: 0 });
+  let building = 0;
+  const each = (): void => { if (isBusy(renderer, now)) building += 1; };
+  for (const goal of [1, 2, 3]) {
+    void engine.flyTo(goal, { seconds: 1.4 });
+    await pass(frame, 1400, each, 40);
+  }
+  assert.ok(building > 90, `built in ${building} of 105 pictures only, so this shows nothing`);
+  assert.deepEqual(widths, [900]);
+  await pass(frame, 6000);
+  for (const goal of [2, 3, 2, 3]) {
+    void engine.flyTo(goal, { seconds: 2 });
+    await pass(frame, 2000, undefined, 40);
+  }
+  assert.ok(Math.min(...widths) < 900, 'the pace never counts');
   engine.dispose();
 });

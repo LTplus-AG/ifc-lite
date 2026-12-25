@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { BufferGeometry, Camera, type Material, Mesh, MeshBasicMaterial, type Object3D, Scene, WebGLRenderTarget } from 'three';
-import { allBuilt, build, carryOn, isBuilding, isIdle, Leaving, LONGEST, PATIENCE } from './building.js';
+import { AFTER, allBuilt, build, carryOn, isBuilding, isBusy, isIdle, Leaving, LONGEST, PATIENCE } from './building.js';
 
 interface Level { index: number; abort: AbortController }
 
@@ -202,6 +202,28 @@ test('shaders that fail are told to who asked, and hold nothing back', async () 
   good.handed[0].done();
   await pass(10);
   await next;
+});
+
+test('while new shaders are built and for a second after, the pace of the pictures does not count', async () => {
+  const renderer = card();
+  assert.equal(isBusy(renderer, now), false);
+  void build(renderer, thing(), eye, renderer.screen);
+  await pass(300);
+  assert.equal(isBusy(renderer, now), true);
+  renderer.handed[0].done();
+  await pass(AFTER - 100);
+  assert.equal(isBusy(renderer, now), true);
+  await pass(200);
+  assert.equal(isBusy(renderer, now), false);
+  void build(renderer, thing(), eye, renderer.screen);
+  renderer.handed[1].done();
+  await pass(10);
+  assert.equal(isBusy(renderer, now), false, 'that one was known already');
+  build(renderer, thing('b'), eye, new WebGLRenderTarget(2, 2)).catch(() => undefined);
+  await pass(PATIENCE - 1000);
+  assert.equal(isBusy(renderer, now), true);
+  await pass(2000);
+  assert.equal(isBusy(renderer, now), false, 'a shader that hangs keeps a slow card from getting fewer pixels');
 });
 
 test('closing the page begins nothing more, and waits for what the driver has in hand', async () => {

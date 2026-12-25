@@ -8,7 +8,7 @@
  * inside a phone-ready USDZ archive.
  */
 
-import { isNativeUsdFilename, validateUsdzEntryName } from './usdz-archive.js';
+import { validateUsdzEntryName } from './usdz-archive.js';
 import {
   USDZ_DEFAULTS,
   UsdzExportError,
@@ -16,6 +16,17 @@ import {
   type UsdzUnits,
   type UsdzUpAxis,
 } from './usdz-types.js';
+import {
+  buildDeltaAdaptMatrix,
+  composeWorldXformOps,
+  fmtUsdNum,
+  formatMatrix4d,
+  mulMat4,
+  parseMatrix4dMatch,
+  transformPoint,
+} from './usdz-xform.js';
+
+export { fmtUsdNum };
 
 export interface ResolvedUsdzStageConfig {
   units: UsdzUnits;
@@ -45,10 +56,16 @@ export function resolveUsdzOptions(options: UsdzExportOptions = {}): ResolvedUsd
   }
   const stageName = options.stageName ?? USDZ_DEFAULTS.stageName;
   validateUsdzEntryName(stageName);
-  if (!isNativeUsdFilename(stageName)) {
+  if (stageName.includes('/')) {
     throw new UsdzExportError(
       'INVALID_OPTION',
-      `USDZ stageName must end with .usda, .usd, or .usdc, got "${stageName}".`,
+      `USDZ stageName must be a root-level filename without directories, got "${stageName}".`,
+    );
+  }
+  if (!/\.(usda|usd)$/i.test(stageName)) {
+    throw new UsdzExportError(
+      'INVALID_OPTION',
+      `USDZ stageName must end with .usda or .usd (ASCII USDA output; binary .usdc is not written), got "${stageName}".`,
     );
   }
   return {
@@ -63,13 +80,6 @@ export function resolveUsdzOptions(options: UsdzExportOptions = {}): ResolvedUsd
   };
 }
 
-export function fmtUsdNum(n: number): string {
-  const v = Math.abs(n) < 5e-7 ? 0 : n;
-  return Number.isInteger(v)
-    ? String(v)
-    : v.toFixed(6).replace(/\.?0+$/, '');
-}
-
 export function escapeUsdString(s: string): string {
   return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, ' ');
 }
@@ -78,70 +88,6 @@ export function sanitizeUsdIdent(raw: string, fallback: string): string {
   const cleaned = raw.replace(/[^A-Za-z0-9_]/g, '_');
   if (!cleaned) return fallback;
   return /^[0-9]/.test(cleaned) ? `_${cleaned}` : cleaned;
-}
-
-function mulMat4(a: number[][], b: number[][]): number[][] {
-  const out = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
-  for (let r = 0; r < 4; r++) {
-    for (let c = 0; c < 4; c++) {
-      out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c] + a[r][3] * b[3][c];
-    }
-  }
-  return out;
-}
-
-function transformPoint(p: readonly [number, number, number], m: number[][]): [number, number, number] {
-  return [
-    p[0] * m[0][0] + p[1] * m[1][0] + p[2] * m[2][0] + m[3][0],
-    p[0] * m[0][1] + p[1] * m[1][1] + p[2] * m[2][1] + m[3][1],
-    p[0] * m[0][2] + p[1] * m[1][2] + p[2] * m[2][2] + m[3][2],
-  ];
-}
-
-function formatMatrix4d(rows: number[][]): string {
-  return `(${rows.map((r) => `(${r.map(fmtUsdNum).join(', ')})`).join(', ')})`;
-}
-
-/** Build the row-vector delta matrix converting `(inputAxis, inputMpu)` -> `(targetAxis, targetMpu)`. */
-function buildDeltaAdaptMatrix(
-  inputAxis: string,
-  targetAxis: UsdzUpAxis,
-  scaleRatio: number,
-): { mat: number[][]; rotateXDeg: number | null; isIdentity: boolean } {
-  const s = scaleRatio;
-  if (inputAxis === targetAxis) {
-    const isIdentity = Math.abs(s - 1) < 1e-9;
-    return {
-      mat: [[s, 0, 0, 0], [0, s, 0, 0], [0, 0, s, 0], [0, 0, 0, 1]],
-      rotateXDeg: null,
-      isIdentity,
-    };
-  }
-  if (inputAxis === 'Z' && targetAxis === 'Y') {
-    return {
-      mat: [[s, 0, 0, 0], [0, 0, -s, 0], [0, s, 0, 0], [0, 0, 0, 1]],
-      rotateXDeg: -90,
-      isIdentity: false,
-    };
-  }
-  if (inputAxis === 'Y' && targetAxis === 'Z') {
-    return {
-      mat: [[s, 0, 0, 0], [0, 0, s, 0], [0, -s, 0, 0], [0, 0, 0, 1]],
-      rotateXDeg: 90,
-      isIdentity: false,
-    };
-  }
-  // X-up fallback: X->Y via Rz(+90), X->Z via Ry(-90).
-  const mat = targetAxis === 'Y'
-    ? [[0, s, 0, 0], [-s, 0, 0, 0], [0, 0, s, 0], [0, 0, 0, 1]]
-    : [[0, 0, s, 0], [0, s, 0, 0], [-s, 0, 0, 0], [0, 0, 0, 1]];
-  return { mat, rotateXDeg: null, isIdentity: false };
-}
-
-function parseMatrix4dMatch(m: RegExpExecArray): number[][] | null {
-  const rows = [1, 2, 3, 4].map((i) => m[i].split(',').map((t) => Number(t.trim())));
-  if (rows.some((r) => r.length !== 4 || r.some((v) => !Number.isFinite(v)))) return null;
-  return rows;
 }
 
 /**
@@ -328,8 +274,10 @@ export function adaptUsdaForUsdz(
       worldHeader.slice(rustMatMatch.index + rustMatMatch[0].length);
     out = out.slice(0, worldBodyStart) + newHeader + out.slice(headerSliceEnd);
   } else if (existingOrderMatch) {
-    // Compose cleanly with existing /World xformOps via a suffixed op (never duplicate specs).
-    const shift = computeCenterShift(delta.mat);
+    // Compose cleanly with existing /World xformOps via a suffixed op (never duplicate specs),
+    // accounting for the existing root ops when measuring bounds for centerAtOrigin.
+    const existingWorldMat = composeWorldXformOps(worldHeader, existingOrderMatch[2], config.centerAtOrigin);
+    const shift = computeCenterShift(mulMat4(existingWorldMat, delta.mat));
     const hasShift = shift[0] !== 0 || shift[1] !== 0 || shift[2] !== 0;
     if (!delta.isIdentity || hasShift) {
       const mat = delta.mat.map((row) => [...row]);

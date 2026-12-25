@@ -168,8 +168,6 @@ export function writeUsdzArchive(
     view.setUint32(pos, LOCAL_FILE_HEADER_SIG, true);
     view.setUint16(pos + 4, 20, true);
     view.setUint16(pos + 6, item.flags, true);
-    view.setUint16(pos + 8, 0, true); // STORE (uncompressed)
-    view.setUint16(pos + 10, 0, true);
     view.setUint16(pos + 12, 0x5421, true);
     view.setUint32(pos + 14, item.crc, true);
     view.setUint32(pos + 18, item.data.byteLength, true);
@@ -193,18 +191,11 @@ export function writeUsdzArchive(
     view.setUint16(pos + 4, 20, true);
     view.setUint16(pos + 6, 20, true);
     view.setUint16(pos + 8, item.flags, true);
-    view.setUint16(pos + 10, 0, true);
-    view.setUint16(pos + 12, 0, true);
     view.setUint16(pos + 14, 0x5421, true);
     view.setUint32(pos + 16, item.crc, true);
     view.setUint32(pos + 20, item.data.byteLength, true);
     view.setUint32(pos + 24, item.data.byteLength, true);
     view.setUint16(pos + 28, item.nameBytes.length, true);
-    view.setUint16(pos + 30, 0, true);
-    view.setUint16(pos + 32, 0, true);
-    view.setUint16(pos + 34, 0, true);
-    view.setUint16(pos + 36, 0, true);
-    view.setUint32(pos + 38, 0, true);
     view.setUint32(pos + 42, item.localHeaderOffset, true);
     pos += 46;
     out.set(item.nameBytes, pos);
@@ -212,13 +203,10 @@ export function writeUsdzArchive(
   }
 
   view.setUint32(pos, EOCD_SIG, true);
-  view.setUint16(pos + 4, 0, true);
-  view.setUint16(pos + 6, 0, true);
   view.setUint16(pos + 8, prepared.length, true);
   view.setUint16(pos + 10, prepared.length, true);
   view.setUint32(pos + 12, centralDirSize, true);
   view.setUint32(pos + 16, centralDirOffset, true);
-  view.setUint16(pos + 20, 0, true);
 
   return out;
 }
@@ -226,9 +214,19 @@ export function writeUsdzArchive(
 /** Read a USDZ archive back into its entries and inspect USDZ spec compliance. */
 export function readUsdzArchive(
   bytes: Uint8Array,
-  limits: { maxEntries?: number } = {},
+  limits: { maxEntries?: number; maxArchiveBytes?: number } = {},
 ): { entries: UsdzArchiveEntry[]; report: UsdzArchiveReport } {
-  const maxEntries = limits.maxEntries ?? USDZ_DEFAULTS.maxEntries;
+  const maxEntries = Math.min(limits.maxEntries ?? USDZ_DEFAULTS.maxEntries, ZIP32_MAX_ENTRIES);
+  const maxArchiveBytes = Math.min(limits.maxArchiveBytes ?? USDZ_DEFAULTS.maxArchiveBytes, ZIP32_MAX_BYTES);
+  if (!Number.isInteger(maxEntries) || maxEntries < 1) {
+    throw new UsdzExportError('INVALID_OPTION', `maxEntries must be a positive integer, got ${limits.maxEntries}`);
+  }
+  if (!Number.isFinite(maxArchiveBytes) || maxArchiveBytes < 1) {
+    throw new UsdzExportError('INVALID_OPTION', `maxArchiveBytes must be a positive number, got ${limits.maxArchiveBytes}`);
+  }
+  if (bytes.byteLength > maxArchiveBytes) {
+    throw new UsdzExportError('LIMIT_EXCEEDED', `USDZ archive size (${bytes.byteLength} bytes) exceeds limit (${maxArchiveBytes} bytes).`);
+  }
   if (bytes.byteLength < 22) {
     throw new UsdzExportError('INVALID_ARCHIVE', 'USDZ archive is too small to contain a valid ZIP EOCD.');
   }
@@ -238,8 +236,11 @@ export function readUsdzArchive(
   const minOffset = Math.max(0, bytes.byteLength - 65557);
   for (let i = bytes.byteLength - 22; i >= minOffset; i--) {
     if (view.getUint32(i, true) === EOCD_SIG) {
-      eocdOffset = i;
-      break;
+      const commentLen = view.getUint16(i + 20, true);
+      if (i + 22 + commentLen <= bytes.byteLength) {
+        eocdOffset = i;
+        break;
+      }
     }
   }
   if (eocdOffset < 0) {
@@ -249,6 +250,9 @@ export function readUsdzArchive(
   const entryCount = view.getUint16(eocdOffset + 10, true);
   const centralDirSize = view.getUint32(eocdOffset + 12, true);
   const centralDirOffset = view.getUint32(eocdOffset + 16, true);
+  if (entryCount === 0xffff || centralDirSize === 0xffffffff || centralDirOffset === 0xffffffff) {
+    throw new UsdzExportError('LIMIT_EXCEEDED', 'USDZ ZIP64 archive exceeds supported ZIP32 limits.');
+  }
   if (entryCount > maxEntries) {
     throw new UsdzExportError('LIMIT_EXCEEDED', `USDZ archive entry count (${entryCount}) exceeds limit (${maxEntries}).`);
   }
@@ -260,6 +264,8 @@ export function readUsdzArchive(
   const entries: UsdzArchiveEntry[] = [];
   const infos: UsdzArchiveEntryInfo[] = [];
   const errors: string[] = [];
+  const occupiedSpans: Array<{ start: number; end: number }> = [];
+  let totalPayloadBytes = 0;
   let cdPos = centralDirOffset;
 
   for (let i = 0; i < entryCount; i++) {
@@ -279,10 +285,16 @@ export function readUsdzArchive(
     const cdCommentLen = view.getUint16(cdPos + 32, true);
     const localHeaderOffset = view.getUint32(cdPos + 42, true);
     cdPos += 46;
+    if (cdPos + cdNameLen + cdExtraLen + cdCommentLen > centralDirOffset + centralDirSize) {
+      throw new UsdzExportError('INVALID_ARCHIVE', `Truncated Central Directory metadata at index ${i}.`);
+    }
 
     const name = decoder.decode(bytes.subarray(cdPos, cdPos + cdNameLen));
     cdPos += cdNameLen + cdExtraLen + cdCommentLen;
 
+    if (cdCompSize === 0xffffffff || cdUncompSize === 0xffffffff) {
+      throw new UsdzExportError('LIMIT_EXCEEDED', `USDZ entry "${name}" uses ZIP64 size markers beyond limit.`);
+    }
     if (localHeaderOffset + 30 > centralDirOffset) {
       throw new UsdzExportError('INVALID_ARCHIVE', `Local file header out of bounds for "${name}".`);
     }
@@ -294,11 +306,22 @@ export function readUsdzArchive(
     const lfNameLen = view.getUint16(localHeaderOffset + 26, true);
     const lfExtraLen = view.getUint16(localHeaderOffset + 28, true);
     const dataOffset = localHeaderOffset + 30 + lfNameLen + lfExtraLen;
-    if (dataOffset + cdCompSize > centralDirOffset) {
+    const entryEnd = dataOffset + cdCompSize;
+    if (entryEnd > centralDirOffset) {
       throw new UsdzExportError('INVALID_ARCHIVE', `Entry payload out of bounds for "${name}".`);
     }
+    for (const span of occupiedSpans) {
+      if (localHeaderOffset < span.end && entryEnd > span.start) {
+        throw new UsdzExportError('INVALID_ARCHIVE', `Overlapping USDZ archive entry "${name}" at offset ${localHeaderOffset}.`);
+      }
+    }
+    occupiedSpans.push({ start: localHeaderOffset, end: entryEnd });
+    totalPayloadBytes += cdCompSize;
+    if (totalPayloadBytes > maxArchiveBytes) {
+      throw new UsdzExportError('LIMIT_EXCEEDED', `USDZ archive payload bytes (${totalPayloadBytes}) exceed limit (${maxArchiveBytes}).`);
+    }
 
-    const data = bytes.slice(dataOffset, dataOffset + cdCompSize);
+    const data = bytes.slice(dataOffset, entryEnd);
     const actualCrc = computeCrc32(data);
     const aligned64 = dataOffset % USDZ_ALIGNMENT === 0;
 
@@ -311,15 +334,8 @@ export function readUsdzArchive(
 
     entries.push({ name, data });
     infos.push({
-      name,
-      compressionMethod: lfMethod,
-      flags: lfFlags,
-      crc32: actualCrc,
-      expectedCrc32: cdCrc,
-      size: data.byteLength,
-      localHeaderOffset,
-      dataOffset,
-      aligned64,
+      name, compressionMethod: lfMethod, flags: lfFlags, crc32: actualCrc, expectedCrc32: cdCrc,
+      size: data.byteLength, localHeaderOffset, dataOffset, aligned64,
     });
   }
 
@@ -334,8 +350,9 @@ export function readUsdzArchive(
   const missingAssets: string[] = [];
   const entryNames = new Set(entries.map((e) => e.name));
 
-  if (entries[0] && /\.usda$/i.test(entries[0].name)) {
+  if (entries[0] && /\.(usda|usd)$/i.test(entries[0].name)) {
     const usda = decoder.decode(entries[0].data);
+    const stageDir = rootStageName.includes('/') ? rootStageName.slice(0, rootStageName.lastIndexOf('/') + 1) : '';
     const upMatch = /\bupAxis\s*=\s*"([XYZ])"/.exec(usda);
     if (upMatch) upAxis = upMatch[1];
     const mpuMatch = /\bmetersPerUnit\s*=\s*([0-9.eE+-]+)/.exec(usda);
@@ -346,7 +363,7 @@ export function readUsdzArchive(
     const assetRe = /asset\s+inputs:file\s*=\s*@([^@]+)@/g;
     let m: RegExpExecArray | null;
     while ((m = assetRe.exec(usda)) !== null) {
-      const refPath = m[1].replace(/^\.\//, '');
+      const refPath = stageDir + m[1].replace(/^\.\//, '');
       referencedAssets.push(refPath);
       if (!entryNames.has(refPath)) {
         missingAssets.push(refPath);

@@ -7,11 +7,12 @@
 import '@/test/setup-dom.js';
 import { afterEach, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { exportMeshesToUsdz, type UsdzExportOptions } from '@ifc-lite/export';
+import { encodeRgbaToPng, exportMeshesToUsdz, readUsdzArchive, type UsdzExportOptions } from '@ifc-lite/export';
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import type { FederatedModel } from '@/store';
-import { usdzEngine } from '@/lib/export/native-scenes';
+import { modelAppearanceAssets } from '@/lib/appearance/model-assets';
+import { produceNativeUsdz, usdzEngine } from '@/lib/export/native-scenes';
 import { advance, cleanup, click, render, waitFor } from '@/test/render';
 import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
@@ -62,6 +63,7 @@ afterEach(() => {
   cleanup();
   clearDownloads();
   mock.restoreAll();
+  modelAppearanceAssets.clear();
   useViewerStore.setState(initial, true);
 });
 
@@ -111,4 +113,31 @@ it('locks the format and the model while the export runs', async () => {
   assert.deepEqual(locked(), [true, true]);
   fail?.(new Error('stopped'));
   await waitFor(() => !locked().some(Boolean), 'both controls enabled again');
+});
+
+it('normalizes retained nested archive texture paths so produceNativeUsdz resolves Textures/Wood.PNG (r5057495184)', async () => {
+  const pngBytes = encodeRgbaToPng(new Uint8Array([255, 0, 0, 255]), 1, 1);
+  mock.method(modelAppearanceAssets, 'exportResources', () => ({
+    modelPath: 'nested/model.ifc',
+    resources: new Map<string, Uint8Array>([['nested/Textures/Wood.PNG', pngBytes]]),
+  }));
+
+  const m = {
+    ...fixtureModel('nested-model'),
+    name: 'model.ifczip',
+    schemaVersion: 'IFC4' as const,
+    ifcDataStore: null,
+    sourceFile: new File(['ISO-10303-21;'], 'model.ifczip'),
+  };
+  useViewerStore.setState(fixtureModels(m));
+  stubMeshing([wall(20, {
+    uvs: new Float32Array([0, 0, 1, 0, 0, 1]),
+    textureRef: { textureId: 7, url: 'Textures/Wood.PNG', repeatS: true, repeatT: true },
+  })]);
+
+  const { blob } = await produceNativeUsdz(m);
+  const { report } = readUsdzArchive(new Uint8Array(await blob.arrayBuffer()));
+  assert.equal(report.valid, true);
+  assert.equal(report.referencedAssets.length, 1);
+  assert.deepEqual(report.missingAssets, []);
 });

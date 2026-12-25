@@ -63,6 +63,10 @@ export function emitUsdMaterials(materials: Iterable<UsdMaterialSpec>): string[]
       '            }',
     );
     if (mat.texturePath) {
+      const [sr, sg, sb] = mat.diffuseLinear;
+      const sa = mat.textureHasAlpha ? mat.opacity : 1;
+      const needsScale =
+        Math.abs(sr - 1) > 1e-4 || Math.abs(sg - 1) > 1e-4 || Math.abs(sb - 1) > 1e-4 || Math.abs(sa - 1) > 1e-4;
       matLines.push(
         '', '            def Shader "STReader"', '            {',
         '                uniform token info:id = "UsdPrimvarReader_float2"',
@@ -71,6 +75,7 @@ export function emitUsdMaterials(materials: Iterable<UsdMaterialSpec>): string[]
         '            }', '', '            def Shader "DiffuseTexture"', '            {',
         '                uniform token info:id = "UsdUVTexture"',
         `                asset inputs:file = @${mat.texturePath}@`,
+        ...(needsScale ? [`                float4 inputs:scale = (${fmtUsdNum(sr)}, ${fmtUsdNum(sg)}, ${fmtUsdNum(sb)}, ${fmtUsdNum(sa)})`] : []),
         `                float2 inputs:st.connect = </World/Looks/${mat.name}/STReader.outputs:result>`,
         `                token inputs:wrapS = "${mat.wrapS ?? 'repeat'}"`,
         `                token inputs:wrapT = "${mat.wrapT ?? 'repeat'}"`,

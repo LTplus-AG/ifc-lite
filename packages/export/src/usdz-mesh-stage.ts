@@ -78,25 +78,69 @@ export function buildTexturedUsdaFromMeshes(
     const ifcType = m.ifcType || (store ? store.entities.getTypeName(m.expressId) : '');
     return GUIDE_TYPES.has(ifcType.toUpperCase());
   };
+
+  interface ValidatedMesh {
+    mesh: MeshData;
+    index: number;
+    vCount: number;
+    pts: string[];
+    extMin: [number, number, number];
+    extMax: [number, number, number];
+    validIndices: number[];
+    guide: boolean;
+  }
+
+  const validated: ValidatedMesh[] = [];
+  let skippedInvalidMeshes = 0;
+  let skippedInvalidTriangles = 0;
+
+  for (let mIdx = 0; mIdx < active.length; mIdx++) {
+    const m = active[mIdx];
+    const vCount = Math.floor(m.positions.length / 3);
+    if (vCount < 3 || m.indices.length < 3) { skippedInvalidMeshes++; continue; }
+
+    const pts: string[] = [];
+    const extMin: [number, number, number] = [Infinity, Infinity, Infinity];
+    const extMax: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+    let badVert = false;
+    for (let i = 0; i < vCount; i++) {
+      const px = m.positions[i * 3], py = m.positions[i * 3 + 1], pz = m.positions[i * 3 + 2];
+      if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz)) { badVert = true; break; }
+      if (px < extMin[0]) extMin[0] = px; if (px > extMax[0]) extMax[0] = px;
+      if (py < extMin[1]) extMin[1] = py; if (py > extMax[1]) extMax[1] = py;
+      if (pz < extMin[2]) extMin[2] = pz; if (pz > extMax[2]) extMax[2] = pz;
+      pts.push(`(${fmtUsdNum(px)}, ${fmtUsdNum(py)}, ${fmtUsdNum(pz)})`);
+    }
+    if (badVert) { warnings.push(`Skipped mesh #${m.expressId} containing non-finite vertices.`); continue; }
+
+    const validIndices: number[] = [];
+    for (let i = 0; i + 2 < m.indices.length; i += 3) {
+      const a = m.indices[i], b = m.indices[i + 1], c = m.indices[i + 2];
+      if (a < vCount && b < vCount && c < vCount) validIndices.push(a, b, c);
+      else skippedInvalidTriangles++;
+    }
+    if (validIndices.length === 0) { skippedInvalidMeshes++; continue; }
+
+    validated.push({ mesh: m, index: mIdx, vCount, pts, extMin, extMax, validIndices, guide: isGuideMesh(m) });
+  }
+
   const computeBounds = (includeGuides: boolean) => {
     let minX = Infinity, maxX = -Infinity;
     let minY = Infinity, maxY = -Infinity;
     let minZ = Infinity, maxZ = -Infinity;
     let count = 0;
-    for (const m of active) {
-      if (m.positions.length < 9 || m.indices.length < 3) continue;
-      if (!includeGuides && isGuideMesh(m)) continue;
+    for (const item of validated) {
+      if (!includeGuides && item.guide) continue;
       count++;
-      const ox = m.origin ? m.origin[0] : 0;
-      const oy = m.origin ? m.origin[1] : 0;
-      const oz = m.origin ? m.origin[2] : 0;
-      for (let i = 0; i + 2 < m.positions.length; i += 3) {
-        const x = m.positions[i] + ox, y = m.positions[i + 1] + oy, z = m.positions[i + 2] + oz;
-        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
-        if (x < minX) minX = x; if (x > maxX) maxX = x;
-        if (y < minY) minY = y; if (y > maxY) maxY = y;
-        if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
-      }
+      const ox = item.mesh.origin ? item.mesh.origin[0] : 0;
+      const oy = item.mesh.origin ? item.mesh.origin[1] : 0;
+      const oz = item.mesh.origin ? item.mesh.origin[2] : 0;
+      if (item.extMin[0] + ox < minX) minX = item.extMin[0] + ox;
+      if (item.extMax[0] + ox > maxX) maxX = item.extMax[0] + ox;
+      if (item.extMin[1] + oy < minY) minY = item.extMin[1] + oy;
+      if (item.extMax[1] + oy > maxY) maxY = item.extMax[1] + oy;
+      if (item.extMin[2] + oz < minZ) minZ = item.extMin[2] + oz;
+      if (item.extMax[2] + oz > maxZ) maxZ = item.extMax[2] + oz;
     }
     return count > 0 && Number.isFinite(minX) ? { minX, maxX, minY, maxY, minZ, maxZ } : null;
   };
@@ -183,7 +227,7 @@ export function buildTexturedUsdaFromMeshes(
     const roughness = Math.max(0, Math.min(1, mesh.material?.roughness ?? (a < 0.99 ? 0.08 : 0.5)));
     const q = (v: number) => Math.round(v * 1000);
     const key = tex
-      ? `tex_${tex.path}_${tex.wrapS}_${tex.wrapT}_${q(a)}_${q(metallic)}_${q(roughness)}`
+      ? `tex_${tex.path}_${tex.wrapS}_${tex.wrapT}_${q(r)}_${q(g)}_${q(b)}_${q(a)}_${q(metallic)}_${q(roughness)}`
       : `solid_${q(r)}_${q(g)}_${q(b)}_${q(a)}_${q(metallic)}_${q(roughness)}`;
     let spec = materials.get(key);
     if (!spec) {
@@ -203,40 +247,14 @@ export function buildTexturedUsdaFromMeshes(
   const meshLines: string[] = [];
   let emittedMeshes = 0;
   let texturedMeshes = 0;
-  let skippedInvalidMeshes = 0;
-  let skippedInvalidTriangles = 0;
 
-  for (let mIdx = 0; mIdx < active.length; mIdx++) {
-    const m = active[mIdx];
-    const vCount = Math.floor(m.positions.length / 3);
-    if (vCount < 3 || m.indices.length < 3) { skippedInvalidMeshes++; continue; }
+  for (const item of validated) {
+    const { mesh: m, index: mIdx, vCount, pts, extMin, extMax, validIndices } = item;
 
     const { spec, hasUvs } = resolveMaterial(m);
     const ox = (m.origin ? m.origin[0] : 0) - centerOffset[0];
     const oy = (m.origin ? m.origin[1] : 0) - centerOffset[1];
     const oz = (m.origin ? m.origin[2] : 0) - centerOffset[2];
-
-    const pts: string[] = [];
-    const extMin = [Infinity, Infinity, Infinity];
-    const extMax = [-Infinity, -Infinity, -Infinity];
-    let badVert = false;
-    for (let i = 0; i < vCount; i++) {
-      const px = m.positions[i * 3], py = m.positions[i * 3 + 1], pz = m.positions[i * 3 + 2];
-      if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz)) { badVert = true; break; }
-      if (px < extMin[0]) extMin[0] = px; if (px > extMax[0]) extMax[0] = px;
-      if (py < extMin[1]) extMin[1] = py; if (py > extMax[1]) extMax[1] = py;
-      if (pz < extMin[2]) extMin[2] = pz; if (pz > extMax[2]) extMax[2] = pz;
-      pts.push(`(${fmtUsdNum(px)}, ${fmtUsdNum(py)}, ${fmtUsdNum(pz)})`);
-    }
-    if (badVert) { warnings.push(`Skipped mesh #${m.expressId} containing non-finite vertices.`); continue; }
-
-    const validIndices: number[] = [];
-    for (let i = 0; i + 2 < m.indices.length; i += 3) {
-      const a = m.indices[i], b = m.indices[i + 1], c = m.indices[i + 2];
-      if (a < vCount && b < vCount && c < vCount) validIndices.push(a, b, c);
-      else skippedInvalidTriangles++;
-    }
-    if (validIndices.length === 0) { skippedInvalidMeshes++; continue; }
 
     const faceCounts = new Array<string>(validIndices.length / 3).fill('3').join(', ');
     const ifcType = m.ifcType || (store ? store.entities.getTypeName(m.expressId) : 'IfcProduct');

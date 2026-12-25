@@ -39,10 +39,30 @@ export async function produceNativeUsd(model: StepExportModel, getMutationView =
     processor.dispose();
   }
 }
+function normalizeRetainedResources(
+  retained: ReadonlyMap<string, Uint8Array>,
+  modelPath?: string,
+): Map<string, Uint8Array> {
+  const normalized = new Map<string, Uint8Array>();
+  const modelDir = modelPath ? modelPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/[^/]*$/, '') : '';
+  for (const [rawPath, bytes] of retained) {
+    const clean = rawPath.replace(/\\/g, '/').replace(/^\.\//, '');
+    normalized.set(rawPath, bytes);
+    normalized.set(clean, bytes);
+    if (modelDir && clean.startsWith(modelDir)) {
+      const rel = clean.slice(modelDir.length);
+      if (rel) normalized.set(rel, bytes);
+    }
+    const base = clean.split('/').pop()?.toLowerCase();
+    if (base && !normalized.has(base)) normalized.set(base, bytes);
+  }
+  return normalized;
+}
+
 export async function produceNativeUsdz(model: StepExportModel, options: UsdzExportOptions = {}, getMutationView = useViewerStore.getState().getMutationView, checkpoint = () => {}) {
   gate(model); checkpoint(); const bytes = await resolveStepExportBytes(model, getMutationView); checkpoint();
-  const retained = modelAppearanceAssets.exportResources(model.id).resources;
-  const mergedResources = new Map<string, Uint8Array>(retained);
+  const retainedExport = modelAppearanceAssets.exportResources(model.id);
+  const mergedResources = normalizeRetainedResources(retainedExport.resources, retainedExport.modelPath);
   if (mergedResources.size === 0 && /\.ifczip$/i.test(model.sourceFile.name)) {
     const archive = await unwrapIfcZipWithResources(await model.sourceFile.arrayBuffer());
     for (const [k, v] of archive.resources) mergedResources.set(k, v);

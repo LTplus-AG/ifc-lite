@@ -647,12 +647,13 @@ def Xform "World"
       expect(bi.max[0] - bi.min[0]).toBeCloseTo(28, 1);
     }
 
-    // 3. Unparseable matrix in USDA stage warns instead of silently skipping.
+    // 3. Unparseable /World matrix is refused when centering and warns when centerAtOrigin is false.
     const badMatUsda = SAMPLE_RUST_USDA.replace(
       'def Xform "World"\n{\n',
       'def Xform "World"\n{\n    matrix4d xformOp:transform = (MALFORMED)\n    uniform token[] xformOpOrder = ["xformOp:transform"]\n',
     );
-    const badMatOut = packageUsdaToUsdz(badMatUsda, { units: 'meters', upAxis: 'Y', centerAtOrigin: true });
+    expect(() => packageUsdaToUsdz(badMatUsda, { units: 'meters', upAxis: 'Y', centerAtOrigin: true })).toThrow(UsdzExportError);
+    const badMatOut = packageUsdaToUsdz(badMatUsda, { units: 'meters', upAxis: 'Y', centerAtOrigin: false });
     expect(badMatOut.warnings.some((w) => w.includes('/World transform matrix'))).toBe(true);
 
     // 4. Real-file unembeddable textures (missing UV map, indented E2, multi-record line E3, semicolon in filename E4, GIF, truncated PNG) warn instead of dropping silently.
@@ -780,5 +781,158 @@ def Xform "World"
     const f3Res = await exportUsdzFromIfc(f3Bytes, { units: 'meters', upAxis: 'Y' });
     expect(f3Res.textureCount).toBe(1);
     expect(f3Res.warnings.some((w) => w.includes('Textures were embedded on 1 of 2 meshes'))).toBe(true);
+  });
+
+  it('rejects overlapping ZIP entries and enforces maxArchiveBytes in readUsdzArchive (r5057495175)', () => {
+    const base = writeUsdzArchive([
+      { name: 'scene.usda', data: new TextEncoder().encode('#usda 1.0\n') },
+      { name: 'textures/a.png', data: new Uint8Array(64).fill(7) },
+      { name: 'textures/b.png', data: new Uint8Array(64).fill(9) },
+    ]);
+    // Tamper entry #2's Central Directory localHeaderOffset to point to entry #1's local header (overlap).
+    const view = new DataView(base.buffer, base.byteOffset, base.byteLength);
+    let eocd = -1;
+    for (let i = base.byteLength - 22; i >= 0; i--) {
+      if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    const cdOffset = view.getUint32(eocd + 16, true);
+    const cd0NameLen = view.getUint16(cdOffset + 28, true);
+    const cd1Pos = cdOffset + 46 + cd0NameLen;
+    const cd1LocalOff = view.getUint32(cd1Pos + 42, true);
+    const cd1NameLen = view.getUint16(cd1Pos + 28, true);
+    const cd2Pos = cd1Pos + 46 + cd1NameLen;
+
+    const overlapping = base.slice();
+    new DataView(overlapping.buffer).setUint32(cd2Pos + 42, cd1LocalOff, true);
+    try {
+      readUsdzArchive(overlapping);
+      expect.unreachable('overlapping entries must be rejected');
+    } catch (err) {
+      expect(err).toBeInstanceOf(UsdzExportError);
+      expect((err as UsdzExportError).code).toBe('INVALID_ARCHIVE');
+    }
+
+    // Total archive byte budget is enforced before copying entries.
+    try {
+      readUsdzArchive(base, { maxArchiveBytes: 64 });
+      expect.unreachable('maxArchiveBytes must be enforced');
+    } catch (err) {
+      expect(err).toBeInstanceOf(UsdzExportError);
+      expect((err as UsdzExportError).code).toBe('LIMIT_EXCEEDED');
+    }
+  });
+
+  it('preserves authored tint color and opacity on textured materials via UsdUVTexture inputs:scale (r5057495191)', () => {
+    const redTinted: MeshData = { ...texturedQuadMesh(1, { rgbaTexture: true, textureSeed: 1, offsetX: 0 }), color: [1, 0, 0, 1] };
+    const blueTinted: MeshData = { ...texturedQuadMesh(2, { rgbaTexture: true, textureSeed: 1, offsetX: 3 }), color: [0, 0, 1, 1] };
+    const semiAlpha: MeshData = {
+      ...texturedQuadMesh(3, { offsetX: 6 }),
+      color: [1, 1, 1, 0.4],
+      texture: {
+        width: 2,
+        height: 2,
+        rgba: new Uint8Array([255, 255, 255, 255, 255, 255, 255, 128, 255, 255, 255, 255, 255, 255, 255, 255]),
+        repeatS: true,
+        repeatT: true,
+      },
+    };
+
+    const result = exportMeshesToUsdz([redTinted, blueTinted, semiAlpha], { units: 'meters', upAxis: 'Y' });
+    const { entries, report } = readUsdzArchive(result.bytes);
+    expect(report.valid).toBe(true);
+    const usda = new TextDecoder().decode(entries[0].data);
+
+    // Differently tinted meshes using the same texture must NOT share a single material.
+    expect(usda).toContain('def Material "Mat_0"');
+    expect(usda).toContain('def Material "Mat_1"');
+    expect(usda).toContain('def Material "Mat_2"');
+    expect(usda).toContain('float4 inputs:scale = (1, 0, 0, 1)');
+    expect(usda).toContain('float4 inputs:scale = (0, 0, 1, 1)');
+    // Semi-transparent alpha-PNG scales texture alpha by material opacity (0.4).
+    expect(usda).toContain('float4 inputs:scale = (1, 1, 1, 0.4)');
+  });
+
+  it('centers existing /World xformOps and refuses unsupported root transforms when centering (r5057495194)', () => {
+    const translatedStage = `#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    double3 xformOp:translate = (1000, 50, -200)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+    def Mesh "Box"
+    {
+        float3[] extent = [(0, 0, 0), (4, 3, 2)]
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (4, 0, 0), (0, 3, 2)]
+    }
+}
+`;
+    const centered = packageUsdaToUsdz(translatedStage, { units: 'meters', upAxis: 'Y', centerAtOrigin: true });
+    const usda = new TextDecoder().decode(readUsdzArchive(centered.bytes).entries[0].data);
+    // Box spans X [1000, 1004], Y [50, 53], Z [-200, -198] -> center shift must be (-1002, -50, 199).
+    expect(usda).toContain('matrix4d xformOp:transform:usdzAdapt = ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (-1002, -50, 199, 1))');
+
+    const unsupportedStage = translatedStage
+      .replace('double3 xformOp:translate = (1000, 50, -200)', 'quatf xformOp:orient = (1, 0, 0, 0)')
+      .replace('["xformOp:translate"]', '["xformOp:orient"]');
+    try {
+      packageUsdaToUsdz(unsupportedStage, { units: 'meters', upAxis: 'Y', centerAtOrigin: true });
+      expect.unreachable('unsupported /World xformOp must be refused when centering');
+    } catch (err) {
+      expect(err).toBeInstanceOf(UsdzExportError);
+      expect((err as UsdzExportError).code).toBe('INVALID_ARCHIVE');
+    }
+  });
+
+  it('excludes skipped NaN and out-of-range-index meshes from centering bounds (r5057495207)', () => {
+    const valid = texturedQuadMesh(1, { offsetX: 0 }); // X in [0, 2], Y in [0, 2], Z = 0
+    const distantNan: MeshData = {
+      expressId: 2,
+      ifcType: 'IfcWall',
+      positions: new Float32Array([10000, 0, 0, 10002, 0, 0, Number.NaN, 2, 0]),
+      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      indices: new Uint32Array([0, 1, 2]),
+      color: [0.8, 0.8, 0.8, 1],
+    };
+    const distantBadIdx: MeshData = {
+      expressId: 3,
+      ifcType: 'IfcWall',
+      positions: new Float32Array([20000, 0, 0, 20002, 0, 0, 20000, 2, 0]),
+      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      indices: new Uint32Array([0, 1, 99]),
+      color: [0.8, 0.8, 0.8, 1],
+    };
+
+    const res = exportMeshesToUsdz([valid, distantNan, distantBadIdx], { units: 'meters', upAxis: 'Y', centerAtOrigin: true });
+    expect(res.meshCount).toBe(1);
+    const usda = new TextDecoder().decode(readUsdzArchive(res.bytes).entries[0].data);
+    // Valid quad X is [0, 2] -> centered translate is (-1, 0, 0), NOT shifted by 10000 or 20000.
+    expect(usda).toContain('double3 xformOp:translate = (-1, 0, 0)');
+  });
+
+  it('rejects .usdc stageName and nested directory stageName (r5057495198, r5057495204)', () => {
+    for (const badName of ['scene.usdc', 'models/scene.usda', 'sub/dir/scene.usd']) {
+      try {
+        packageUsdaToUsdz(SAMPLE_RUST_USDA, { stageName: badName });
+        expect.unreachable(`stageName "${badName}" must be refused`);
+      } catch (err) {
+        expect(err).toBeInstanceOf(UsdzExportError);
+        expect((err as UsdzExportError).code).toBe('INVALID_OPTION');
+      }
+      try {
+        exportMeshesToUsdz([texturedQuadMesh(1, { rgbaTexture: true })], { stageName: badName });
+        expect.unreachable(`stageName "${badName}" must be refused`);
+      } catch (err) {
+        expect(err).toBeInstanceOf(UsdzExportError);
+        expect((err as UsdzExportError).code).toBe('INVALID_OPTION');
+      }
+    }
   });
 });

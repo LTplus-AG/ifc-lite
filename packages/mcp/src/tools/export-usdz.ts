@@ -6,7 +6,6 @@
  * MCP `export_usdz` tool.
  */
 
-import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -17,7 +16,8 @@ import {
 } from '@ifc-lite/export';
 import { unwrapIfcZipWithResources } from '@ifc-lite/parser';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
-import { resolveSafePath } from '../safe-path.js';
+import { readRegularFile } from '../open-file.js';
+import { recheckReadFiles, resolveSafePath } from '../safe-path.js';
 import { withIfcBytes } from './export-source.js';
 import { writeTransformOutput } from './transform-schema.js';
 import type { Tool } from './types.js';
@@ -70,7 +70,19 @@ export const exportUsdzTool: Tool = {
     const filePath = await resolveSafePath(input.file_path, ctx, 'write');
     let resources: ReadonlyMap<string, Uint8Array> | undefined;
     if (model.filePath && /\.ifczip$/i.test(model.filePath)) {
-      const raw = await readFile(model.filePath);
+      const canonical = await resolveSafePath(model.filePath, ctx, 'read');
+      let raw: Buffer;
+      let opened: { readonly dev: bigint; readonly ino: bigint };
+      try {
+        ({ bytes: raw, opened } = await readRegularFile(canonical, model.filePath));
+      } catch (err) {
+        throw new ToolExecutionError({
+          code: ToolErrorCode.PERMISSION_DENIED,
+          message: err instanceof Error ? err.message : `Cannot read regular source file '${model.filePath}'.`,
+        });
+      }
+      let unchanged: () => boolean;
+      do unchanged = await recheckReadFiles([{ path: canonical, source: model.filePath, opened }], ctx); while (!unchanged());
       const unwrapped = await unwrapIfcZipWithResources(raw.slice().buffer);
       if (unwrapped.resources.size > 0) resources = unwrapped.resources;
     }

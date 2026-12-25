@@ -73,24 +73,50 @@ export function omittedQuantityWarnings(
   const quantities = records.filter((rec): rec is WrittenRecord => rec?.type === QUANTITY_NUMBER && omitted.has(rec.id));
   if (quantities.length === 0) return { warnings, owners };
 
-  // A quantity, or a complex quantity around it → the record that lists it.
-  const holders = new Map<number, WrittenRecord>();
+  // A quantity, or a complex quantity around it → first holder (for wording) and reverse children (for iterative owner propagation).
+  const firstHolder = new Map<number, WrittenRecord>();
+  const children = new Map<number, Set<number>>();
   const inside = new Set(quantities.map(({ id }) => id));
   const hold = (rec: WrittenRecord): boolean => {
     let holds = false;
     forEachExpressRef(rec.raw, (id) => {
       if (inside.has(id)) {
         holds = true;
-        if (!holders.has(id)) holders.set(id, rec);
+        if (!firstHolder.has(id)) firstHolder.set(id, rec);
+        let list = children.get(rec.id);
+        if (!list) children.set(rec.id, list = new Set());
+        list.add(id);
       }
       return false;
     });
     return holds;
   };
   const complex = records.filter((rec): rec is WrittenRecord => rec?.type === 'IFCPHYSICALCOMPLEXQUANTITY');
-  for (let before = -1; before !== inside.size;) {
-    before = inside.size;
-    for (const rec of complex) if (hold(rec)) inside.add(rec.id);
+  const complexParents = new Map<number, WrittenRecord[]>();
+  for (const rec of complex) {
+    const seenRefs = new Set<number>();
+    forEachExpressRef(rec.raw, (id) => {
+      if (seenRefs.has(id)) return false;
+      seenRefs.add(id);
+      let list = complexParents.get(id);
+      if (!list) complexParents.set(id, list = []);
+      list.push(rec);
+      return false;
+    });
+  }
+  const queue = [...inside];
+  for (let head = 0; head < queue.length; head++) {
+    const id = queue[head];
+    for (const rec of complexParents.get(id) ?? []) {
+      if (!firstHolder.has(id)) firstHolder.set(id, rec);
+      let list = children.get(rec.id);
+      if (!list) children.set(rec.id, list = new Set());
+      list.add(id);
+      if (!inside.has(rec.id)) {
+        inside.add(rec.id);
+        queue.push(rec.id);
+      }
+    }
   }
   const sets = new Set<number>();
   for (const rec of records) {
@@ -113,12 +139,23 @@ export function omittedQuantityWarnings(
   const globalIds = new Map<number, string | null>();
   for (const rec of records) if (rec && named.has(rec.id)) globalIds.set(rec.id, text(args(rec)[0]));
 
+  const outermostCache = new Map<number, WrittenRecord | undefined>();
   const outermost = (id: number): WrittenRecord | undefined => {
-    let holder = holders.get(id);
+    if (outermostCache.has(id)) return outermostCache.get(id);
+    const path: number[] = [];
     const seen = new Set<number>();
-    while (holder?.type === 'IFCPHYSICALCOMPLEXQUANTITY' && holders.has(holder.id) && !seen.has(holder.id)) {
+    let current = id;
+    let holder = firstHolder.get(current);
+    while (holder?.type === 'IFCPHYSICALCOMPLEXQUANTITY' && firstHolder.has(holder.id) && !seen.has(holder.id)) {
+      if (outermostCache.has(holder.id)) { holder = outermostCache.get(holder.id); break; }
+      path.push(current);
       seen.add(holder.id);
-      holder = holders.get(holder.id);
+      current = holder.id;
+      holder = firstHolder.get(current);
+    }
+    path.push(current);
+    if (!holder || !seen.has(holder.id)) {
+      for (const node of path) outermostCache.set(node, holder);
     }
     return holder;
   };
@@ -138,9 +175,31 @@ export function omittedQuantityWarnings(
     warnings.set(quantity.id,
       `Quantity '${text(slots[0]) ?? ''}'${place(quantity)}: ${value} was left out, because ${target} has no IfcQuantityNumber.`);
   }
+  // Process roots in file order, then each root's distinct effective owners (including fallback root
+  // ids), pruning via persistent per-node visited owner sets before descending. Preserves per-node
+  // first-reach order (matching first-holder wording) while keeping shared-suffix walks output-sensitive:
+  // each distinct owner enters any reachable node at most once regardless of set fan-out.
+  const roots: number[] = [...sets];
+  for (const rec of complex) if (inside.has(rec.id) && !firstHolder.has(rec.id)) roots.push(rec.id);
+  const propagated = new Map<number, Set<number>>();
+  for (const root of roots) {
+    for (const owner of new Set(owners.get(root) ?? [root])) {
+      const stack = [root];
+      while (stack.length > 0) {
+        const current = stack.pop()!;
+        for (const child of children.get(current) ?? []) {
+          let seen = propagated.get(child);
+          if (!seen) propagated.set(child, seen = new Set());
+          if (seen.has(owner)) continue;
+          seen.add(owner);
+          stack.push(child);
+        }
+      }
+    }
+  }
   for (const id of inside) {
-    const holder = outermost(id);
-    if (holder) owners.set(id, owners.get(holder.id) ?? [holder.id]);
+    const list = propagated.get(id);
+    if (list && list.size > 0) owners.set(id, [...list]);
   }
   return { warnings, owners };
 }

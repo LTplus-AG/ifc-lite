@@ -624,6 +624,14 @@ inconclusive. Test the topology pass separately from ordinary model loading:
 only the analysis request collects door boundary evidence and restricts jobs
 to the required space, opening and host bodies.
 
+## Sub-cells for crowded places when clashes are grouped (`@ifc-lite/clash`)
+
+**Shipped: `clusterBucketPoints` keeps its `epsilon`-grid, but leaves cells with more than 16 points, and the points that reach one, to cells of `0.577 * epsilon`.** Two points in one such cell are always in reach of each other (`3 * 0.577^2 < 1`, with room for rounding), so they are joined without a test, and all pairs in reach lie at most two cells apart. Before, every new clash in a crowded place was compared with all earlier ones there. Groups, ids, titles and order are identical.
+
+Rejected: switching the whole set to the small cells, on the fullest cell or on the work done so far. One crowded spot in a large, spread-out set then slowed down all of it, and the result depended on the order of the clashes.
+
+Lesson: treat the crowded places, not the set they are in. Pick the cell factor with explicit room for rounding (`0.577`, not `1/sqrt(3)`). Mix the cell hash axis by axis: a plain XOR of three products put regularly spaced points into one run of slots, before this change too.
+
 ## Room occupancy, shared walls, and vertical connectivity
 
 The qualified comparison on FZK-Haus measured the ordinary native geometry

@@ -13,6 +13,8 @@ import {
   computeStackHash,
   blake3Digest,
 } from './canonical.js';
+import * as integerJson from './integer-json.js';
+import { stringifyIfcx } from './integer-json.js';
 import { createProvenanceManifest, setProvenance, validateProvenance, getProvenance } from './provenance.js';
 
 function makeFile(data: IfcxNode[]): IfcxFile {
@@ -132,6 +134,176 @@ describe('computeLayerId', () => {
     const roundTripped = JSON.parse(JSON.stringify(file)) as IfcxFile;
     assert.deepStrictEqual(canonicalizeLayer(file), canonicalizeLayer(roundTripped));
     assert.strictEqual(computeLayerId(file), computeLayerId(roundTripped));
+  });
+
+  it('canonicalizes and hashes large integers under flat and user keys as exact JSON integer literals (#15106)', () => {
+    const exact = makeFile([
+      {
+        path: 'w',
+        attributes: {
+          'bsi::ifc::prop::NumberOfStoreys': { type: 'IfcInteger', value: '1234567890123456789' },
+          'user::Serial': { type: 'IfcInteger', value: '-9007199254740993' },
+          'bsi::ifc::v5a::Pset_A::Tag': { type: 'IfcInteger', value: '1234567890123456789' },
+        },
+      },
+    ]);
+    const canonicalText = new TextDecoder().decode(canonicalizeLayer(exact));
+    assert.ok(canonicalText.includes('"bsi::ifc::prop::NumberOfStoreys":1234567890123456789'), canonicalText);
+    assert.ok(canonicalText.includes('"user::Serial":-9007199254740993'), canonicalText);
+    assert.ok(
+      canonicalText.includes('"bsi::ifc::v5a::Pset_A::Tag":{"type":"IfcInteger","value":"1234567890123456789"}'),
+      canonicalText
+    );
+    assert.ok(!canonicalText.includes('1234567890123456800'), canonicalText);
+
+    // Distinct large integers that round to the same IEEE-754 double must hash differently.
+    const neighbor = makeFile([
+      {
+        path: 'w',
+        attributes: {
+          'bsi::ifc::prop::NumberOfStoreys': { type: 'IfcInteger', value: '1234567890123456788' },
+          'user::Serial': { type: 'IfcInteger', value: '-9007199254740993' },
+          'bsi::ifc::v5a::Pset_A::Tag': { type: 'IfcInteger', value: '1234567890123456789' },
+        },
+      },
+    ]);
+    const rounded = makeFile([
+      {
+        path: 'w',
+        attributes: {
+          'bsi::ifc::prop::NumberOfStoreys': 1234567890123456800,
+          'user::Serial': -9007199254740992,
+          'bsi::ifc::v5a::Pset_A::Tag': { type: 'IfcInteger', value: '1234567890123456789' },
+        },
+      },
+    ]);
+    assert.notStrictEqual(computeLayerId(exact), computeLayerId(neighbor));
+    assert.notStrictEqual(computeLayerId(exact), computeLayerId(rounded));
+
+    // Reader, writer and hash agree across stringifyIfcx -> parseIfcxJson, including STEP-style +0 prefix.
+    const prefixed = makeFile([
+      {
+        path: 'w',
+        attributes: {
+          'bsi::ifc::prop::NumberOfStoreys': { type: 'IfcInteger', value: '+01234567890123456789' },
+          'user::Serial': { type: 'IfcInteger', value: '-9007199254740993' },
+          'bsi::ifc::v5a::Pset_A::Tag': { type: 'IfcInteger', value: '1234567890123456789' },
+        },
+      },
+    ]);
+    const roundTripped = integerJson.parseIfcxLayerJson(stringifyIfcx(prefixed, false)) as IfcxFile;
+    assert.strictEqual(computeLayerId(prefixed), computeLayerId(exact));
+    assert.strictEqual(computeLayerId(roundTripped), computeLayerId(exact));
+    assert.deepStrictEqual(canonicalizeLayer(roundTripped), canonicalizeLayer(exact));
+  });
+
+  it('preserves typed form on quantity-named flat/user keys and ifcxparam::baked paths across round-trip (#15106)', () => {
+    const typed = { type: 'IfcInteger', value: '1234567890123456789' };
+    const doc = makeFile([
+      {
+        path: 'q',
+        attributes: {
+          'bsi::ifc::prop::Count': typed,
+          'user::Count': typed,
+        },
+      },
+      {
+        path: 'baked-path',
+        attributes: {
+          'ifcxparam::baked': {},
+          'bsi::ifc::prop::Tag': typed,
+        },
+      },
+      {
+        path: 'baked-path',
+        attributes: {
+          'bsi::ifc::prop::NumberOfStoreys': typed,
+        },
+      },
+    ]);
+    const canonicalText = new TextDecoder().decode(canonicalizeLayer(doc));
+    const serialized = stringifyIfcx(doc, false);
+    for (const key of ['bsi::ifc::prop::Count', 'user::Count', 'bsi::ifc::prop::Tag', 'bsi::ifc::prop::NumberOfStoreys']) {
+      const expected = `"${key}":{"type":"IfcInteger","value":"1234567890123456789"}`;
+      assert.ok(canonicalText.includes(expected), canonicalText);
+      assert.ok(serialized.includes(expected), serialized);
+    }
+    const reloaded = integerJson.parseIfcxLayerJson(serialized) as IfcxFile;
+    assert.strictEqual(computeLayerId(reloaded), computeLayerId(doc));
+    assert.deepStrictEqual(canonicalizeLayer(reloaded), canonicalizeLayer(doc));
+  });
+
+  it('keeps derived-cache invariance when a dropped ifclite::derived sibling carries ifcxparam::baked (#15106)', () => {
+    const typed = { type: 'IfcInteger', value: '1234567890123456789' };
+    const plain = makeFile([{ path: 'p', attributes: { 'bsi::ifc::prop::Tag': typed } }]);
+    const withDerivedBaked = makeFile([
+      { path: 'p', attributes: { 'bsi::ifc::prop::Tag': typed } },
+      { path: 'p', attributes: { [IFCLITE_ATTR.DERIVED]: true, 'ifcxparam::baked': {} } },
+    ]);
+    assert.deepStrictEqual(canonicalizeLayer(withDerivedBaked), canonicalizeLayer(plain));
+    assert.strictEqual(computeLayerId(withDerivedBaked), computeLayerId(plain));
+    const canonicalText = new TextDecoder().decode(canonicalizeLayer(withDerivedBaked));
+    assert.ok(canonicalText.includes('"bsi::ifc::prop::Tag":1234567890123456789'), canonicalText);
+
+    const serialized = stringifyIfcx(withDerivedBaked, false);
+    assert.ok(serialized.includes('"bsi::ifc::prop::Tag":1234567890123456789'), serialized);
+    const reloaded = integerJson.parseIfcxLayerJson(serialized) as IfcxFile;
+    assert.strictEqual(computeLayerId(reloaded), computeLayerId(plain));
+    assert.deepStrictEqual(reloaded.data[0].attributes?.['bsi::ifc::prop::Tag'], typed);
+  });
+
+  it('preserves legacy numeric typed records across parseIfcxLayerJson, stringifyIfcx, structuredClone, and computeLayerId (#15106)', () => {
+    assert.strictEqual(typeof integerJson.parseIfcxLayerJson, 'function');
+    const ROUND_TRIP = 1234567890123456800;
+    const legacyDoc = makeFile([
+      {
+        path: 'w',
+        attributes: {
+          'bsi::ifc::v5a::Pset_A::Tag': { type: 'IfcInteger', value: ROUND_TRIP },
+          'bsi::ifc::prop::Count': { type: 'IfcInteger', value: ROUND_TRIP },
+          'user::Count': { type: 'IfcInteger', value: ROUND_TRIP },
+        },
+      },
+    ]);
+    const legacyJson = JSON.stringify(legacyDoc);
+    const legacyId = computeLayerId(JSON.parse(legacyJson) as IfcxFile);
+
+    const parsed = integerJson.parseIfcxLayerJson(legacyJson) as IfcxFile;
+    assert.strictEqual(computeLayerId(parsed), legacyId);
+    assert.strictEqual(computeLayerId(structuredClone(parsed)), legacyId);
+
+    const reserialized = stringifyIfcx(parsed, false);
+    assert.ok(reserialized.includes('"bsi::ifc::v5a::Pset_A::Tag":{"type":"IfcInteger","value":1234567890123456800}'), reserialized);
+    assert.ok(reserialized.includes('"bsi::ifc::prop::Count":{"type":"IfcInteger","value":1234567890123456800}'), reserialized);
+    const reloaded = integerJson.parseIfcxLayerJson(reserialized) as IfcxFile;
+    assert.strictEqual(computeLayerId(reloaded), legacyId);
+
+    // Quoted string form remains distinct from unquoted numeric form and round-trips identically.
+    const quotedDoc = makeFile([
+      {
+        path: 'w',
+        attributes: {
+          'bsi::ifc::v5a::Pset_A::Tag': { type: 'IfcInteger', value: '1234567890123456800' },
+          'bsi::ifc::prop::Count': { type: 'IfcInteger', value: '1234567890123456800' },
+          'user::Count': { type: 'IfcInteger', value: '1234567890123456800' },
+        },
+      },
+    ]);
+    const quotedId = computeLayerId(quotedDoc);
+    assert.notStrictEqual(quotedId, legacyId);
+    const quotedReloaded = integerJson.parseIfcxLayerJson(stringifyIfcx(structuredClone(quotedDoc), false)) as IfcxFile;
+    assert.strictEqual(computeLayerId(quotedReloaded), quotedId);
+
+    // Non-round-trippable unquoted typed integer preserves all 19 digits as a string.
+    const exactTypedRaw = JSON.stringify(legacyDoc).replaceAll('1234567890123456800', '1234567890123456789');
+    const exactParsed = integerJson.parseIfcxLayerJson(exactTypedRaw) as IfcxFile;
+    assert.deepStrictEqual(exactParsed.data[0].attributes?.['bsi::ifc::v5a::Pset_A::Tag'], {
+      type: 'IfcInteger',
+      value: '1234567890123456789',
+    });
+    const exactId = computeLayerId(exactParsed);
+    const exactReloaded = integerJson.parseIfcxLayerJson(stringifyIfcx(structuredClone(exactParsed), false)) as IfcxFile;
+    assert.strictEqual(computeLayerId(exactReloaded), exactId);
   });
 });
 

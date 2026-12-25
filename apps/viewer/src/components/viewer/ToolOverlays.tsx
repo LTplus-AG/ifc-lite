@@ -39,6 +39,7 @@ import { SnapCornerMarkers } from './tools/SnapCornerMarkers';
 
 const { Component: RepositionRuntimeHost, ready: loadRepositionTool } = lazyToolComponent(
   () => import('./reposition/RepositionRuntimeHost').then(m => m.RepositionRuntimeHost),
+  'RepositionRuntimeHost',
 );
 
 export { loadRepositionTool };

@@ -16,7 +16,8 @@ import {
   type FootprintMassingOptions,
   type OvertureFootprints,
 } from '@ifc-lite/site-context';
-import { COPERNICUS_DIRECT_BUDGET, decodeTerrainTile } from './elevationContextDecode';
+import { COPERNICUS_DIRECT_BUDGET } from './elevationContextDecode';
+import { decodeTerrainTile } from '@/lib/site-context/terrain-tile-decode';
 import { sampleTerrainGroundGrid, type TerrainGroundGrid } from './terrainGroundGrid';
 import { FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED } from '@/lib/site-context/site-context-snapshot';
 

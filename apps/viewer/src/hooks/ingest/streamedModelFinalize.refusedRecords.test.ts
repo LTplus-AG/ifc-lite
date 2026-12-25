@@ -47,7 +47,7 @@ async function cachesWritten(text: string, { opfs, kind }: (typeof CACHES)[keyof
     trace: { span: (_name: string, run: () => unknown) => run(), setAttrs() {} },
     isStale: () => false, isCurrent: () => true, describeSession: () => '', session: () => 1,
     dataStorePromise: Promise.resolve(dataStore), scanOutcome, facts: { skippedHungElements: 0, omittedTypeRecords: 0 }, live: { shardGeneration: 0 },
-    cachePlan: { tier: 'idb', shouldCache: true }, cacheKeyFor: () => 'key',
+    cachePlan: { tier: 'idb', shouldCache: true }, copyHeld: Promise.resolve(true), cacheKeyFor: () => 'key',
     saveToCache: async () => { written.push('database'); return null; },
     sourceBuffer: () => new ArrayBuffer(0), placementIdentity: async () => undefined, sampledFingerprint: '', headBuf: new ArrayBuffer(0),
     mergeLayers: false, skipSmallCuts: false, opfsWriteEligible: opfs, opfsCapturedScene: () => ({}),

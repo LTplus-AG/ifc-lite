@@ -17,12 +17,17 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// Refused and unreadable records the warning names; the rest are only counted.
 const NAMED: usize = 10;
 
+/// What the data model still has of a refused spatial container.
+const KEPT: &str = ", but it keeps its place in the hierarchy, with at most its GlobalId and Name";
+
 /// The distinct records one extraction left out, shared by its decoders.
 #[derive(Default)]
 pub(super) struct RefusedRecords {
     /// Refusals by number, which is all a decoder says about a malformed point.
     /// Records too wide to build are in `failures`, by position.
     refused: Mutex<BTreeSet<u32>>,
+    /// Where the refused spatial containers start that kept a row (#14718).
+    kept: Mutex<BTreeSet<usize>>,
     failures: Arc<ReadFailures>,
 }
 
@@ -39,6 +44,11 @@ impl RefusedRecords {
         }
     }
 
+    /// The refused record at `start` has a row all the same: the warning says so.
+    pub(super) fn keeps_row(&self, start: usize) {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner).insert(start);
+    }
+
     /// Warn once for the whole extraction; silent when nothing was left out.
     /// Two records with one number count as two, as in the TypeScript parser (#14738).
     pub(super) fn warn(self, content: &[u8]) {
@@ -49,7 +59,11 @@ impl RefusedRecords {
         if refused + unreadable.len() + missing == 0 {
             return;
         }
-        let wide = too_wide.iter().map(|&(start, end)| too_wide_error(&content[start..end]));
+        let kept = self.kept.into_inner().unwrap_or_else(PoisonError::into_inner);
+        let wide = too_wide.iter().map(|&(start, end)| {
+            let error = too_wide_error(&content[start..end]);
+            if kept.contains(&start) { error + KEPT } else { error }
+        });
         let other = by_number.iter().map(|id| format!("Entity #{id} holds input the decoder refused"));
         let broken = unreadable.iter().map(|&(start, end)| syntax_error(content, start, end));
         let mut parts: Vec<String> = wide.chain(other).chain(broken).take(NAMED).collect();

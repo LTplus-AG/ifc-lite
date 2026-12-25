@@ -15,6 +15,14 @@ export interface ResolvedUnit {
   siOffset?: number;
 }
 
+/** What else is known about kinds that have no unit. */
+interface UnitNotes {
+  /** Kinds without a unit that the file is known to leave out. */
+  omitted?: ReadonlySet<string>;
+  /** How the file writes the units that cannot be read; `''` for the whole assignment. */
+  written?: ReadonlyMap<string, string>;
+}
+
 /** The file's declared units, keyed by unit-type token. */
 export class ProjectUnits {
   /** `null` for a declared unit whose scale could not be resolved (#4690): it
@@ -23,11 +31,13 @@ export class ProjectUnits {
   private readonly monetaryUnit: ResolvedUnit | null;
   /** Kinds declared in a way that cannot be read. `'rest'`: every kind without a unit, as part of the assignment is broken. */
   private readonly unreadable: ReadonlySet<string> | 'rest';
+  private readonly notes: UnitNotes;
 
-  constructor(byType: Map<string, ResolvedUnit | null>, monetary: ResolvedUnit | null, unreadable: ReadonlySet<string> | 'rest' = new Set()) {
+  constructor(byType: Map<string, ResolvedUnit | null>, monetary: ResolvedUnit | null, unreadable: ReadonlySet<string> | 'rest' = new Set(), notes: UnitNotes = {}) {
     this.byType = byType;
     this.monetaryUnit = monetary;
     this.unreadable = unreadable;
+    this.notes = notes;
   }
 
   static empty(): ProjectUnits {
@@ -49,7 +59,8 @@ export class ProjectUnits {
    *  the unit is not known and must not be shown as SI. */
   unitForType(unitType: string, defaultSymbol: string): ResolvedUnit | null {
     const declared = this.byType.get(unitType);
-    return declared !== undefined ? declared : { symbol: defaultSymbol, siScale: 1.0 };
+    if (declared !== undefined) return declared;
+    return this.isUnreadable(unitType) ? null : { symbol: defaultSymbol, siScale: 1.0 };
   }
 
   /** A declared unit whose scale could not be resolved is `undefined` here too. */
@@ -61,6 +72,17 @@ export class ProjectUnits {
   isUnreadable(unitType: string): boolean {
     if (this.byType.get(unitType)) return false;
     return this.unreadable === 'rest' || this.unreadable.has(unitType);
+  }
+
+  /** Whether the file leaves this kind out, which is the only case where its numbers may be taken as SI, or as the
+   *  square and cube of its length unit. */
+  isOmitted(unitType: string): boolean {
+    return this.byType.has(unitType) ? this.notes.omitted?.has(unitType) ?? false : !this.isUnreadable(unitType);
+  }
+
+  /** How the file writes a unit that cannot be read, so that two files can be compared; empty when that is not known. */
+  writtenAs(unitType: string): string {
+    return this.notes.written?.get(unitType) ?? this.notes.written?.get('') ?? '';
   }
 
   monetary(): ResolvedUnit | null {
@@ -77,11 +99,13 @@ const stated = new WeakMap<object, ProjectUnits>();
 /**
  * State the units of a model whose own records cannot say them, such as one rebuilt from a shared room (#14923).
  * `extractProjectUnits` answers with these for that `entityIndex` from then on. A unit type missing in `known` counts
- * as not known, and never as SI; one that is `null` was declared, but cannot be read.
+ * as not known and shows no unit; one that is `null` was declared, but cannot be read.
  */
 export function declareProjectUnits(entityIndex: object, known: ReadonlyMap<string, ResolvedUnit | null>): void {
   const types = measureUnitTypes(), unreadable = new Set(types.filter((type) => known.get(type) === null));
-  stated.set(entityIndex, new ProjectUnits(new Map(types.map((type) => [type, known.get(type) ?? null])), null, unreadable));
+  // One readable unit shows that the file's assignment was read, so the kinds missing here are missing there too.
+  const omitted = new Set(types.some((type) => known.get(type)) ? types.filter((type) => !known.has(type)) : []);
+  stated.set(entityIndex, new ProjectUnits(new Map(types.map((type) => [type, known.get(type) ?? null])), null, unreadable, { omitted }));
 }
 
 /** The units stated for this model, if any. */

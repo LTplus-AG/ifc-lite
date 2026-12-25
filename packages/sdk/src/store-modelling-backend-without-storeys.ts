@@ -80,7 +80,7 @@ export function createModellingStoreBackendWithoutStoreys(resolve: ModellingStor
   const editTarget = (model: CostStoreModelResolution) => ({ dataStore: model.store, view: model.mutationView, editor: model.editor, guidRandom: model.guidRandom });
   const authoring = (modelId: string) => {
     const model = resolve(modelId);
-    return { model, anchor: { ...resolveAuthoringAnchor(model.store, model.mutationView), ownerHistoryId: model.ownerHistoryId, guidRandom: model.guidRandom } };
+    return { model, anchor: Object.assign(resolveAuthoringAnchor(model.store, model.mutationView), { ownerHistoryId: model.ownerHistoryId, guidRandom: model.guidRandom }) };
   };
   /**
    * Refuse, before anything is written, a relating entity or an object that is

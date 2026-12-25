@@ -22,14 +22,23 @@ import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-atte
 import type { CollabSessionRuntime } from './collabSlice.types.js';
 
 export function reportUnpublishedRoomEdit(
-  setNotice: (message: string) => void,
+  setNotice: ((message: string) => void) | undefined,
   modelId: string,
   entityId: number,
   kind: string,
 ): boolean {
   console.warn(`[collab] ${kind} edit on ${modelId}#${entityId} could not be published to the room`);
-  setNotice('An edit could not be shared with the room.');
+  setNotice?.('An edit could not be shared with the room.');
   return false;
+}
+
+/** Normalize a builder's STEP-uppercase type ('IFCWALL') to IFC case ('IfcWall'). */
+function normalizeIfcClass(stepType: string): string {
+  const known = normalizeIfcTypeName(stepType);
+  if (known !== known.toUpperCase()) return known;
+  if (!stepType.toUpperCase().startsWith('IFC')) return stepType;
+  const rest = stepType.slice(3);
+  return `Ifc${rest.charAt(0).toUpperCase()}${rest.slice(1).toLowerCase()}`;
 }
 
 /** The entity's live placement, else its baseline, else the origin. The result
@@ -82,7 +91,7 @@ export function runMirrorEntityCreate(params: {
     return;
   }
   const generatedPath = !existingPath;
-  const ifcClass = normalizeIfcTypeName(ifcType);
+  const ifcClass = normalizeIfcClass(ifcType);
   const api = apis.doc;
   if (generatedPath) registerEntityPath(store, entityId, path);
   try {

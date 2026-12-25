@@ -27,6 +27,17 @@ function edit(value: unknown): void {
   if (row.operation !== 'SET' && row.operation !== 'DELETE') throw new TypeError('Invalid snapshot mutation operation.');
   optionalText(row.unit); optionalText(row.dataType); optionalEnum(row.valueType); optionalEnum(row.quantityType);
   optionalFlag(row.unitRemoved);
+  if (row.unitSiScale !== undefined && !(typeof row.unitSiScale === 'number' && Number.isFinite(row.unitSiScale))) {
+    throw new TypeError('Invalid snapshot mutation unit size.');
+  }
+  if (row.pendingUnit !== undefined) {
+    const pending = record(row.pendingUnit);
+    if (pending.symbol !== undefined && pending.symbol !== null) text(pending.symbol);
+    if (pending.siScale !== undefined && !(typeof pending.siScale === 'number' && Number.isFinite(pending.siScale))) {
+      throw new TypeError('Invalid snapshot recorded unit size.');
+    }
+    optionalFlag(pending.named);
+  }
 }
 function propertyValue(value: unknown): void {
   const pending = [value];

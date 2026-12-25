@@ -94,6 +94,7 @@ describe('cost entity collaboration redo identity', () => {
     const creates: unknown[][] = [];
     mirrorCreateEntityRedo({
       models: new Map([['m1', { ifcDataStore: { schemaVersion: 'IFC4' } }]]), mutationViews: new Map(),
+      mirrorEntityRestore: () => false, // the room does not have it any more
       mirrorEntityCreate: (...args: unknown[]) => { creates.push(args); },
       mirrorAttributeEdit: () => {},
     } as unknown as import('../index.js').ViewerState, 'm1', entity);
@@ -108,6 +109,7 @@ describe('cost entity collaboration redo identity', () => {
     const geometry: unknown[][] = [];
     mirrorCreateEntityRedo({
       models: new Map([['m1', { ifcDataStore: { schemaVersion: 'IFC4' } }]]), mutationViews: new Map(),
+      mirrorEntityRestore: () => false, // the room does not have it any more
       mirrorEntityCreate: (...args: unknown[]) => { creates.push(args); },
       mirrorEntityGeometry: (...args: unknown[]) => { geometry.push(args); },
       mirrorAttributeEdit: () => {},
@@ -122,17 +124,36 @@ describe('cost entity collaboration redo identity', () => {
     const geometry: unknown[][] = [];
     const meshes = [{ expressId: 7 }, { expressId: 7 }] as MeshData[];
     const dataStore = {
+      schemaVersion: 'IFC4',
       entities: { getGlobalId: () => 'wall-guid' },
       getEntity: () => ({ expressId: 7, type: 'IFCWALL', attributes: ['wall-guid', null, 'Wall'] }),
     };
     mirrorSourceEntityRestore({
-      models: new Map([['m1', { ifcDataStore: dataStore }]]),
+      models: new Map([['m1', { ifcDataStore: dataStore }]]), mutationViews: new Map(),
+      mirrorEntityRestore: () => false, // the room does not have it any more
       mirrorEntityCreate: (...args: unknown[]) => { creates.push(args); },
       mirrorEntityGeometry: (...args: unknown[]) => { geometry.push(args); },
       mirrorAttributeEdit: (...args: unknown[]) => { edits.push(args); },
     } as unknown as import('../index.js').ViewerState, 'm1', 7, meshes);
-    assert.deepEqual(creates[0], ['m1', 7, 'IFCWALL', 'wall-guid', null]);
+    assert.deepEqual(creates[0], ['m1', 7, 'IFCWALL', 'wall-guid', null,
+      { 'bsi::ifc::class': { code: 'IfcWall', uri: 'https://identifier.buildingsmart.org/uri/buildingsmart/ifc/5/class/IfcWall' } }]);
     assert.deepEqual(geometry, [['m1', 7, meshes]]);
-    assert.ok(edits.some(args => args[2] === 'Name' && args[3] === 'Wall'));
+    assert.deepEqual(edits, [['m1', 7, 'bsi::ifc::prop::Name', 'Wall']], 'under the name readers look for');
+  });
+
+  it('forwards stashed meshes to mirrorEntityRestore so geometry-less deletes still re-upload them', () => {
+    const entity = { expressId: 42, type: 'IFCWALL', attributes: ['wall-guid'] } as NewEntity;
+    const meshes = [{ expressId: 42 }] as MeshData[];
+    const restores: unknown[][] = [];
+    const baseState = {
+      models: new Map([['m1', { ifcDataStore: { schemaVersion: 'IFC4' } }]]), mutationViews: new Map(),
+      mirrorEntityRestore: (...args: unknown[]) => { restores.push(args); return true; },
+      mirrorEntityCreate: () => { throw new Error('should not fall back to create'); },
+      mirrorEntityGeometry: () => { throw new Error('restore handles missing geometry'); },
+      mirrorAttributeEdit: () => {},
+    } as unknown as import('../index.js').ViewerState;
+    mirrorCreateEntityRedo(baseState, 'm1', entity, meshes);
+    mirrorSourceEntityRestore(baseState, 'm1', 42, meshes);
+    assert.deepEqual(restores, [['m1', 42, meshes], ['m1', 42, meshes]]);
   });
 });

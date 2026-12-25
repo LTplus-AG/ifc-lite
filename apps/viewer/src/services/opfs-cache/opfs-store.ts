@@ -211,6 +211,10 @@ class OpfsWorkerClient {
     }
   }
 
+  async forgetEntries(dirNames: string[]): Promise<void> {
+    await this.requestManifest({ kind: 'forgetEntries', dirNames });
+  }
+
   touchEntry(key: string): void {
     if (!isOpfsAvailable()) return;
     void this.requestManifest({ kind: 'touchEntry', key }).catch((err: unknown) => {
@@ -384,6 +388,11 @@ export async function writeOpfsSnapshotEntry(opts: {
 /** Discard only the generation that was read, even if another tab has replaced it. */
 export function deleteOpfsSnapshotEntry(key: string, expectedDirName: string): Promise<void> {
   return client.deleteEntry(key, expectedDirName);
+}
+
+/** Forget copies whose folders are gone (#14851). A lookup that comes before this finds no files, which is a miss. */
+export async function forgetOpfsSnapshots(dirNames: ReadonlySet<string>): Promise<void> {
+  if (isOpfsAvailable()) await client.forgetEntries([...dirNames]);
 }
 
 export function clearOpfsSnapshotCache(): Promise<void> {

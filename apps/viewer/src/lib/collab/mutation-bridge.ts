@@ -25,11 +25,13 @@ import { validatePropertyDataType } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
+import type { CollabSession, CreateEntityOptions, LocalPlacement } from '@ifc-lite/collab';
+import { noteDeletedRoomEntity } from './deleted-room-entities';
 import { entityForPath, pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
 import { attributeNamesForStore } from './schema-attribute-names';
-import { decodeRoomAttributeValue, encodeRoomAttributeEdit } from './entity-reference-wire';
+import { decodeRoomAttributeValue } from './entity-reference-wire';
+import { roomAttributeEdit } from './attribute-edit-wire';
 import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
 
 /** The slice of the collab runtime this bridge needs (injected, never eager-imported). */
@@ -44,16 +46,13 @@ export interface CollabDocApi {
   ): void;
   deletePropertyValue(doc: CollabSession['doc'], path: string, pset: string, prop: string): boolean;
   setAttribute(doc: CollabSession['doc'], path: string, name: string, value: unknown): void;
+  deleteAttribute(doc: CollabSession['doc'], path: string, name: string): boolean;
   /** Write an entity's local placement (the IFCX-native `usd::xformop` attribute). */
   setEntityPlacement(doc: CollabSession['doc'], path: string, placement: LocalPlacement): void;
   /** Tombstone an entity (Yjs preserves it as a delete; observers see a `delete`). */
   deleteEntity(doc: CollabSession['doc'], path: string): boolean;
   /** Create an entity node (idempotent). Used to mirror a local addElement. */
-  createEntity(
-    doc: CollabSession['doc'],
-    path: string,
-    options?: { ifcClass?: string; attributes?: Record<string, unknown>; meta?: Record<string, unknown> },
-  ): void;
+  createEntity(doc: CollabSession['doc'], path: string, options?: CreateEntityOptions): void;
   /** The `usd::xformop` attribute key, so the inbound observer can route it to `onPlacement`. */
   XFORMOP_KEY: string;
   /** Decode a `usd::xformop` attribute value back to a normalized placement (null if malformed). */
@@ -121,8 +120,11 @@ export function mirrorAttribute(
 ): boolean {
   const path = pathForEntity(store, entityId);
   if (!path || !api.hasEntity(session.doc, path)) return false;
+  const type = remoteEntityDefinition(session.doc.getMap('entities').get(path))?.ifcClass ?? store.entities.getTypeName(entityId);
+  const { key, value: encoded, olderKey } = roomAttributeEdit(store, entityId, type, attrName, value);
   session.transact(() => {
-    api.setAttribute(session.doc, path, attrName, encodeRoomAttributeEdit(store, entityId, attrName, value));
+    api.setAttribute(session.doc, path, key, encoded);
+    if (olderKey) api.deleteAttribute(session.doc, path, olderKey);
   });
   return true;
 }
@@ -157,6 +159,7 @@ export function mirrorEntityDelete(
 ): boolean {
   const path = pathForEntity(store, entityId);
   if (!path || !api.hasEntity(session.doc, path)) return false;
+  noteDeletedRoomEntity(session.doc, path);
   session.transact(() => {
     api.deleteEntity(session.doc, path);
   });

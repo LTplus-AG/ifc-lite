@@ -21,6 +21,9 @@ import type { StoreApi } from './types.js';
 // published, and one step can add thousands (#14743). Each of their values keeps its own bound.
 const MAX_SOURCE_REFERENCE_ENTITIES = 10_000;
 const MAX_SOURCE_REFERENCE_WORK = 10_000;
+/** How far the file's own records are followed. Past that, an attribute of one that refers further is left out. */
+const MAX_FILE_RECORDS = 2_000;
+const MAX_FILE_REFERENCES = 5_000;
 
 export function initialRoomAttributes(
   dataStore: IfcDataStore,
@@ -51,6 +54,8 @@ interface MaterializedEntry {
   roomKey: string;
   /** Present only for a source-store record, never an overlay entity. */
   sourceExpressId?: number;
+  /** The attributes that were edited here. */
+  edited: ReadonlyMap<number, unknown>;
 }
 
 function availableSyntheticRoomKey(
@@ -70,7 +75,7 @@ function availableSyntheticRoomKey(
 
 function roomKeyForOverlay(
   dataStore: IfcDataStore,
-  entry: Omit<MaterializedEntry, 'roomKey'>,
+  entry: Omit<MaterializedEntry, 'roomKey' | 'edited'>,
   claimedPaths: ReadonlySet<string>,
 ): string {
   const globalId = entry.names[0] === 'GlobalId' && typeof entry.values[0] === 'string'
@@ -91,6 +96,20 @@ function roomKeyForOverlay(
   return globalId;
 }
 
+/** Whether `value` holds more than `limit` items, at any depth. */
+function isLongerThan(value: unknown, limit: number): boolean {
+  let left = limit;
+  const count = (item: unknown): boolean => --left < 0 || (Array.isArray(item) && item.some(count));
+  return count(value);
+}
+
+/** Whether the room has, or is about to get, everything that `value` of a file record refers to. */
+function hasAllItRefersTo(value: unknown, resolvePath: (expressId: number) => string | null): boolean {
+  if (isLongerThan(value, MAX_FILE_REFERENCES)) return false;
+  for (const expressId of referencedExpressIds(value, true)) if (!resolvePath(expressId)) return false;
+  return true;
+}
+
 /** Materialize every unregistered reference before an outbound store mutation is published. */
 export function ensureSourceRoomEntities(
   store: StoreApi,
@@ -106,7 +125,7 @@ export function ensureSourceRoomEntities(
   /** Creation metadata shares the graph's transaction and shell rollback. */
   afterPublish?: () => void,
 ): boolean {
-  const pending = Array.from(roots);
+  const pending = Array.from(roots), further: number[] = [];
   const visited = new Set<number>();
   let sourceCount = 0;
   const candidates = new Map<number, string>();
@@ -114,9 +133,12 @@ export function ensureSourceRoomEntities(
   const entries: MaterializedEntry[] = [];
   const budget: ReferenceTraversalBudget = { remainingNodes: MAX_SOURCE_REFERENCE_WORK };
   const mutationView = getMutationViewForModel(store, modelId);
-  while (pending.length > 0) {
-    const expressId = pending.pop();
+  let fileRecords = 0, fileReferences = 0;
+  while (pending.length > 0 || further.length > 0) {
+    // What only the file's own records refer to comes last, nearest first, and ends at a limit instead of failing.
+    const needed = pending.length > 0, expressId = needed ? pending.pop() : further.shift();
     if (expressId === undefined || visited.has(expressId)) continue;
+    if (!needed && fileRecords >= MAX_FILE_RECORDS) break;
     visited.add(expressId);
     const overlay = editor.getNewEntity(expressId);
     if (!overlay && ++sourceCount > MAX_SOURCE_REFERENCE_ENTITIES) {
@@ -127,16 +149,14 @@ export function ensureSourceRoomEntities(
     if (!entity) continue;
     const names = attributeNamesForStore(dataStore, entity.type);
     const referenceSlots = referenceAttributeSlotsForStore(dataStore, entity.type);
-    const values: unknown[] = [...entity.attributes];
-    if (!overlay) {
-      for (let index = 0; index < values.length; index += 1) {
-        if (referenceSlots[index]) values[index] = withStepReferences(values[index], true, budget);
-      }
-    }
-    for (const [index, value] of mutationView?.getPositionalMutationsForEntity(expressId) ?? []) {
-      values[index] = value;
-    }
-    if (pendingOverride?.expressId === expressId) values[pendingOverride.index] = pendingOverride.value;
+    const edited = new Map<number, unknown>(mutationView?.getPositionalMutationsForEntity(expressId) ?? []);
+    if (pendingOverride?.expressId === expressId) edited.set(pendingOverride.index, pendingOverride.value);
+    // The parser gives a reference as a bare number; skip slots already replaced by an edit.
+    const values: unknown[] = overlay ? [...entity.attributes]
+      : entity.attributes.map((value, index) => edited.has(index)
+        ? edited.get(index)
+        : withStepReferences(value, referenceSlots[index] ?? false, budget));
+    for (const [index, value] of edited) values[index] = value;
     const base = { expressId, type: entity.type, names, values };
     const roomKey = overlay
       ? roomKeyForOverlay(dataStore, base, claimedPaths)
@@ -147,17 +167,39 @@ export function ensureSourceRoomEntities(
     entries.push({
       ...base,
       roomKey,
+      edited,
       ...(overlay ? {} : { sourceExpressId: expressId }),
     });
+    if (!overlay) fileRecords += 1;
     values.forEach((value, index) => {
-      pending.push(...referencedExpressIds(value, referenceSlots[index] ?? false, new Set(), overlay ? undefined : budget));
+      const mayRefer = referenceSlots[index] ?? false;
+      if (overlay || edited.has(index)) return pending.push(...referencedExpressIds(value, mayRefer, new Set(), overlay ? undefined : budget));
+      if (!mayRefer || isLongerThan(value, MAX_FILE_REFERENCES - fileReferences)) return;
+      const found = referencedExpressIds(value, true);
+      fileReferences += found.size;
+      further.push(...found);
     });
   }
   const resolvePath = (expressId: number) => candidates.get(expressId) ?? pathForEntity(dataStore, expressId);
-  // Encode every value before publishing any shell. A budget failure cannot
+  for (const { sourceExpressId, type, names, values, edited } of entries) {
+    if (sourceExpressId === undefined) continue;
+    // A list without some of its items is another list, so such an attribute goes as a whole.
+    referenceAttributeSlotsForStore(dataStore, type).forEach((mayRefer, index) => {
+      if (!mayRefer) return;
+      if (!edited.has(index)) {
+        if (!hasAllItRefersTo(values[index], resolvePath)) values[index] = undefined;
+        return;
+      }
+      // An edit is never left out: it goes to the room, however long, or the step is refused.
+      for (const id of referencedExpressIds(values[index], true)) {
+        if (!resolvePath(id)) throw new Error(`bim.store: ${names[index]} of #${sourceExpressId} refers to #${id}, which does not exist`);
+      }
+    });
+  }
+  // Encode every value before publishing any shell. A value that is too large cannot
   // leave a partially materialized room graph behind.
   const encoded = entries.map((entry) => initialRoomAttributes(
-    dataStore, entry.type, entry.names, entry.values, resolvePath, entry.sourceExpressId === undefined ? undefined : budget,
+    dataStore, entry.type, entry.names, entry.values, resolvePath,
   ));
   const publish = (): boolean => {
     const registered: number[] = [];

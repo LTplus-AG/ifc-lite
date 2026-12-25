@@ -31,7 +31,6 @@ import { pathForEntity, registerStoreSlot } from './entity-paths.js';
 import { encodeRoomAttributeValue, referencedExpressIds, withStepReferences } from './entity-reference-wire.js';
 import { applyRemoteAttribute, attachRemoteApply, mirrorAttribute, type CollabDocApi } from './mutation-bridge.js';
 import { createRemoteOverlayEntity, deleteRemoteOverlayEntity } from './remote-entity-create.js';
-import { addRelationChildren } from './room-relation-children.js';
 
 const MODEL = 'hello-15103';
 const SLOT = { slotId: 'm0', pathPrefix: '/m0' };
@@ -41,6 +40,7 @@ const docApi: CollabDocApi = {
   setPropertyValue: collab.setPropertyValue,
   deletePropertyValue: collab.deletePropertyValue,
   setAttribute: collab.setAttribute,
+  deleteAttribute: collab.deleteAttribute,
   setEntityPlacement: collab.setEntityPlacement,
   deleteEntity: collab.deleteEntity,
   createEntity: (doc, path, options) => { collab.createEntity(doc, path, options); },
@@ -496,7 +496,7 @@ describe('#15103 shared room storey sync', () => {
     // Duplicate aggregation link: removing rel-main leaves storey-0 linked via rel-dup.
     const dup = makeDoc(3, true);
     dup.doc.transact(() => collab.deleteEntity(dup.doc, '/m0/rel-main'));
-    const dupOut = addRelationChildren(collab.snapshotToIfcx(dup.doc));
+    const dupOut = collab.readableSnapshot(collab.snapshotToIfcx(dup.doc));
     const dupAdded = dupOut.data.at(-1);
     assert.equal(dupAdded?.path, '/m0/bldg');
     assert.deepEqual(Object.values(dupAdded?.children ?? {}), ['/m0/storey-0']);
@@ -512,7 +512,7 @@ describe('#15103 shared room storey sync', () => {
         return origGet.call(this, key);
       };
       try {
-        const result = addRelationChildren(snapshot);
+        const result = collab.readableSnapshot(snapshot);
         assert.equal(Object.keys(result.data.at(-1)?.children ?? {}).length, n);
       } finally {
         Map.prototype.get = origGet;

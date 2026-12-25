@@ -53,6 +53,7 @@ export function collabAttemptApis(collab: CollabModule): CollabAttemptApis {
       setPropertyValue: collab.setPropertyValue,
       deletePropertyValue: collab.deletePropertyValue,
       setAttribute: collab.setAttribute,
+      deleteAttribute: collab.deleteAttribute,
       setEntityPlacement: collab.setEntityPlacement,
       deleteEntity: collab.deleteEntity,
       createEntity: (doc, path, options) => {

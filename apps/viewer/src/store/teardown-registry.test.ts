@@ -48,9 +48,9 @@ const PINNED_SESSION_RESET_KEYS: readonly string[] = [
   'activeWorkScheduleId', 'animationEnabled', 'annotation2DActiveTool',
   'annotation2DCursorPos', 'basketVisibilityOwned', 'basketPresentationVisible', 'basketViews', 'bcfError',
   'bcfLoading', 'bcfPanelVisible', 'cameraRotation', 'cesiumAvailable', 'cesiumEnabled',
-  'cesiumGlbLoaded', 'cesiumGlobePlacementStatus', 'cesiumHeightsAreEllipsoidal', 'cesiumPlacementDraft',
+  'cesiumGlbLoaded', 'cesiumGlobePlacementStatus', 'cesiumEllipsoidalModelIds', 'cesiumHeightsAreEllipsoidal', 'cesiumPlacementDraft',
   'cesiumPlacementDraftModelId', 'cesiumPlacementEditMode', 'cesiumSourceModelId',
-  'cesiumTerrainClipY', 'cesiumTerrainHeight', 'cesiumTerrainSaveHeight', 'changeSets',
+  'cesiumTerrainClipY', 'cesiumTerrainHeight', 'cesiumTerrainSaveHeight', 'cesiumTerrainSource', 'changeSets',
   'chatAbortController', 'chatError', 'chatStatus', 'chatStreamingContent', 'classFilter',
   'cloudAnnotation2DPoints', 'cloudAnnotations2D', 'compareAcceptedIdentity', 'compareError', 'compareKeyProperty', 'compareRejectedClaims', 'compareResult', // #4955/#4989 reviewed identity and its authored-key scheme name the outgoing files' entities
   'compareReconciliation', 'compareRunCaptures', // #6921 captured runs name the outgoing federation's model ids
@@ -271,9 +271,9 @@ const PINNED_OWNED_KEYS: readonly string[] = [
   'animationEnabled', 'annotation2DActiveTool', 'annotation2DCursorPos',
   'basketVisibilityOwned', 'basketPresentationVisible', 'basketViews', 'bcfError', 'bcfLoading', 'bcfPanelVisible',
   'cameraRotation', 'cesiumAvailable', 'cesiumEnabled', 'cesiumGlbLoaded',
-  'cesiumGlobePlacementStatus', 'cesiumHeightsAreEllipsoidal', 'cesiumPlacementDraft', 'cesiumPlacementDraftModelId',
+  'cesiumGlobePlacementStatus', 'cesiumEllipsoidalModelIds', 'cesiumHeightsAreEllipsoidal', 'cesiumPlacementDraft', 'cesiumPlacementDraftModelId',
   'cesiumPlacementEditMode', 'cesiumSourceModelId', 'cesiumTerrainClipY',
-  'cesiumTerrainHeight', 'cesiumTerrainSaveHeight', 'changeSets', 'chatAbortController',
+  'cesiumTerrainHeight', 'cesiumTerrainSaveHeight', 'cesiumTerrainSource', 'changeSets', 'chatAbortController',
   'chatError', 'chatStatus', 'chatStreamingContent', 'classFilter', 'cloudAnnotation2DPoints',
   'cloudAnnotations2D', 'compareAcceptedIdentity', 'compareError', 'compareKeyProperty', 'compareRejectedClaims', 'compareResult', 'compareRunning', // #4955/#4989
   'compareReconciliation', 'compareRunCaptures', // #6921

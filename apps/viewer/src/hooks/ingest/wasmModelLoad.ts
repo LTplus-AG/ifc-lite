@@ -37,6 +37,7 @@ import type { LoadBranchContext } from './modelFinalize.js';
 import { createModelLoadCompletion } from './modelLoadCompletion.js';
 import { sharedRtcOffsetForAdd } from './pendingPrimarySession.js';
 import { headIsZip } from './sourceBuffers.js';
+import { holdStoredModel } from './storedModelUse.js';
 import { startStepDataModelParse } from './stepDataModelParse.js';
 import { createStepScanOutcome } from './stepScanOutcome.js';
 import { finalizeStreamedModel } from './streamedModelFinalize.js';
@@ -85,13 +86,16 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
   }));
 
   const sceneOffset = () => sharedRtcOffsetForAdd(() => useViewerStore.getState().models.values(), metadataAbort.signal);
+  // From before the first read no tab clears the copies of this file, until the model is closed (#14851).
+  const copyHeld = holdStoredModel(cacheKey, modelId, metadataAbort.signal);
+
   // Texture-carrying .ifcZIPs bypass the cache READ (#1781): the format
   // cannot persist UVs/textures, so any existing entry — including one
   // written before texture support shipped — would serve the model
   // permanently untextured. Mirrors the cache-write skip below.
   if (cachePlan.shouldCache && !textureBitmaps) {
     b.loadStage = 'cache-lookup';
-    if (await loadFromLocalCache({ ...branch, target, buffer: source.buffer, dropSourceBuffer: () => { source.buffer = new ArrayBuffer(0); }, format: b.format, compactKey, cacheKeyFor, compactSizeForLoad,
+    if (await loadFromLocalCache({ ...branch, target, buffer: source.buffer, dropSourceBuffer: () => { source.buffer = new ArrayBuffer(0); }, copyHeld, format: b.format, compactKey, cacheKeyFor, compactSizeForLoad,
       cacheTier: cachePlan.tier, loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad, isResourceRetryLoad, activity, earlyScout, sceneOffset,
       placementIdentity: () => identity.placementIdentity, loadFromCache, loadFederatedFromCache, revalidateServedCacheHit }) || isStale()) return;
   }
@@ -190,7 +194,7 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
     // The streamed finalize (ingest/streamedModelFinalize.ts): publish, then the cache write.
     const finalizeStreamed = (outcome: GeometryStreamOutcome) => finalizeStreamedModel({
       file, modelId, target, trace, isStale, isCurrent, describeSession, session: () => session.currentSession, dataStorePromise, scanOutcome, facts, live,
-      sharedRtcOffset: shared.rtcOffset, cachePlan, cacheKeyFor, saveToCache, sourceBuffer: () => source.buffer, placementIdentity: () => identity.placementIdentity,
+      sharedRtcOffset: shared.rtcOffset, cachePlan, copyHeld, cacheKeyFor, saveToCache, sourceBuffer: () => source.buffer, placementIdentity: () => identity.placementIdentity,
       sampledFingerprint: sourceKeyFingerprint.hex, headBuf, mergeLayers: mergeLayersAtLoad, loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
       opfsWriteEligible, opfsCapturedScene: () => opfsCapturedScene, coldCaptureMod, coldSceneCapture, noteCacheTier: (tier) => { resolvedCacheTier = tier; },
       finalize: finalizeModel, compactSourceAfterLoad, updateModel, showLoadError, activity, modelCompletion: b.modelCompletion, appearanceLoad: b.appearanceLoad,

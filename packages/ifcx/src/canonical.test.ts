@@ -231,6 +231,25 @@ describe('computeLayerId', () => {
     assert.strictEqual(computeLayerId(reloaded), computeLayerId(doc));
     assert.deepStrictEqual(canonicalizeLayer(reloaded), canonicalizeLayer(doc));
   });
+
+  it('keeps derived-cache invariance when a dropped ifclite::derived sibling carries ifcxparam::baked (#15106)', () => {
+    const typed = { type: 'IfcInteger', value: '1234567890123456789' };
+    const plain = makeFile([{ path: 'p', attributes: { 'bsi::ifc::prop::Tag': typed } }]);
+    const withDerivedBaked = makeFile([
+      { path: 'p', attributes: { 'bsi::ifc::prop::Tag': typed } },
+      { path: 'p', attributes: { [IFCLITE_ATTR.DERIVED]: true, 'ifcxparam::baked': {} } },
+    ]);
+    assert.deepStrictEqual(canonicalizeLayer(withDerivedBaked), canonicalizeLayer(plain));
+    assert.strictEqual(computeLayerId(withDerivedBaked), computeLayerId(plain));
+    const canonicalText = new TextDecoder().decode(canonicalizeLayer(withDerivedBaked));
+    assert.ok(canonicalText.includes('"bsi::ifc::prop::Tag":1234567890123456789'), canonicalText);
+
+    const serialized = stringifyIfcx(withDerivedBaked, false);
+    assert.ok(serialized.includes('"bsi::ifc::prop::Tag":1234567890123456789'), serialized);
+    const reloaded = parseIfcxJson(serialized) as IfcxFile;
+    assert.strictEqual(computeLayerId(reloaded), computeLayerId(plain));
+    assert.deepStrictEqual(reloaded.data[0].attributes?.['bsi::ifc::prop::Tag'], typed);
+  });
 });
 
 describe('computeStackHash', () => {

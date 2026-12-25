@@ -184,5 +184,38 @@ describe('IFCX layer files keep every digit of large integers (#15106)', () => {
     expect(bareReloaded.data[0].attributes?.['bsi::ifc::prop::Count']).toBe(Number(BIG));
     expect(bareReloaded.data[1].attributes?.['bsi::ifc::prop::Tag']).toBe(Number(BIG));
     expect(bareReloaded.data[2].attributes?.['bsi::ifc::prop::NumberOfStoreys']).toBe(Number(BIG));
+
+    // A derived cache sibling carrying ifcxparam::baked must not alter the surviving node's layer ID or break reload.
+    const plainStore = openStore(join(makeDir(), '.ifc-lite'));
+    const plainPub = publishLayer(plainStore, {
+      delta: {
+        header: { id: 'x', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: '2026-12-24T00:00:00Z' },
+        imports: [],
+        schemas: {},
+        data: [{ path: 'p', attributes: { 'bsi::ifc::prop::Tag': typed } }],
+      },
+      baseRef: null,
+      intent: 'derived baked invariance',
+      principal: 'alice',
+      created: '2026-12-24T00:00:00Z',
+    });
+    const derivedStore = openStore(join(makeDir(), '.ifc-lite'));
+    const derivedPub = publishLayer(derivedStore, {
+      delta: {
+        header: { id: 'x', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: '2026-12-24T00:00:00Z' },
+        imports: [],
+        schemas: {},
+        data: [
+          { path: 'p', attributes: { 'bsi::ifc::prop::Tag': typed } },
+          { path: 'p', attributes: { 'ifclite::derived': true, 'ifcxparam::baked': {} } },
+        ],
+      },
+      baseRef: null,
+      intent: 'derived baked invariance',
+      principal: 'alice',
+      created: '2026-12-24T00:00:00Z',
+    });
+    expect(derivedPub.layerId).toBe(plainPub.layerId);
+    expect(loadLayer(derivedStore, derivedPub.layerId).data[0].attributes).toEqual({ 'bsi::ifc::prop::Tag': typed });
   });
 });

@@ -17,7 +17,7 @@ import { PropertyValueType, holdsInteger, largeIntegerDigits, type PropertyValue
 import { PARAM_BAKED, paramRecord } from './param/inputs-hash.js';
 import { EXPORTED_VALUES_PREFIX, USER_PREFIX } from './param/parameter-values.js';
 import { isQuantityProperty } from './quantity-records.js';
-import { ATTR, isTypedPropertyValue, parseV5aKey, type IfcxFile, type TypedPropertyValue } from './types.js';
+import { ATTR, IFCLITE_ATTR, isTypedPropertyValue, parseV5aKey, type IfcxFile, type TypedPropertyValue } from './types.js';
 
 /** An integer property beyond 2^53 whose exported value is, or will be read as, a rounded number. */
 export interface RoundedInteger {
@@ -119,13 +119,17 @@ function keepPropertyDigits(attributes: Record<string, unknown>, marker: string)
   }
 }
 
-/** Paths that carry `ifcxparam::baked` on any node in `data`; numbers on those paths stay doubles. */
+/**
+ * Paths that carry `ifcxparam::baked` on any non-derived node in `data`; numbers on those paths stay doubles.
+ * Derived cache nodes (`ifclite::derived: true`) are excluded so adding or dropping cache siblings never changes
+ * how surviving nodes parse, serialize, or hash (#15106).
+ */
 export function bakedNodePaths(data: readonly ({ path?: unknown; attributes?: unknown } | null)[]): Set<unknown> {
   return new Set(
     data
       .filter((node) => {
         const attributes = paramRecord(node?.attributes);
-        return Boolean(attributes && PARAM_BAKED in attributes);
+        return Boolean(attributes && attributes[IFCLITE_ATTR.DERIVED] !== true && PARAM_BAKED in attributes);
       })
       .map((node) => node?.path)
   );

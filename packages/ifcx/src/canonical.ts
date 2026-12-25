@@ -108,9 +108,9 @@ function canonicalNode(node: IfcxNode, allowBareIntegers: boolean): string {
  * the hash minus its `signatures` field.
  */
 export function canonicalizeLayer(file: IfcxFile): Uint8Array {
-  const baked = bakedNodePaths(file.data);
-  const data = file.data
-    .filter((node) => node.attributes?.[IFCLITE_ATTR.DERIVED] !== true)
+  const surviving = file.data.filter((node) => node.attributes?.[IFCLITE_ATTR.DERIVED] !== true);
+  const baked = bakedNodePaths(surviving);
+  const data = surviving
     .map((node) => stripDerivedAttributes(node))
     .map((node) => ({ node, text: canonicalNode(node, !baked.has(node.path)) }));
 

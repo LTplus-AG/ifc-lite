@@ -855,6 +855,8 @@ fn elongated_profiles_reach_the_gpu_only_with_a_closed_cpu_mesh_15210() {
     for filleted in [
         "IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,$,1200.,0.1,0.01)",
         "IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,#47,4800.,0.4,0.14)",
+        // Just over the probe's own limit of 1000:1, and just under it in f32.
+        "IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,$,100.000001,0.1,0.01)",
     ] {
         let (admitted, mesh) = extrusion_admission(filleted, [0.; 2], 0., 1., 100., 0.);
         assert!(!crate::exact_topology::strict_closed_mesh(&mesh), "{filleted}: CPU cleanup opens it");

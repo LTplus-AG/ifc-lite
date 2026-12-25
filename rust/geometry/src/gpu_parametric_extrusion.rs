@@ -60,14 +60,17 @@ pub(super) fn same_sampled_contours(cpu: &Profile2D, gpu: &Profile2D) -> bool {
 }
 
 /// A profile more slender than this always gets the CPU closure probe. Such
-/// profiles are rare: a 12 m wall of 115 mm is at about 100.
-const ELONGATED_PROFILE_RATIO: f64 = 1000.0;
+/// profiles are rare: a 12 m wall of 115 mm is at about 100. A parametric
+/// record has its dimensions rounded to f32, which moves their ratio by up to
+/// one `f32::EPSILON`, so the limit is lowered by four.
+const ELONGATED_PROFILE_RATIO: f64 = 1000.0 * (1.0 - 4.0 * f32::EPSILON as f64);
 
 /// How slender a sampled profile is: perimeter squared over four areas, holes
 /// included. A long rectangle has its length over its width. It is never less
 /// than the ratio of the bounding box's sides, as the perimeter is at least
 /// twice the long side and the area at most their product. Unlike that ratio
-/// it does not change when the profile's `Position` turns the outline.
+/// it does not change when the profile's `Position` turns the outline. An
+/// outline without a positive area is infinitely slender.
 pub(super) fn slenderness(profile: &Profile2D) -> f64 {
     let (mut perimeter, mut area) = (0.0, 0.0);
     for (i, ring) in std::iter::once(&profile.outer).chain(&profile.holes).enumerate() {
@@ -76,7 +79,7 @@ pub(super) fn slenderness(profile: &Profile2D) -> f64 {
         let ring_area = crate::math::v2::polygon_area(&ring).abs();
         area += if i == 0 { ring_area } else { -ring_area };
     }
-    perimeter * perimeter / (4.0 * area)
+    if area > 0.0 { perimeter * perimeter / (4.0 * area) } else { f64::INFINITY }
 }
 
 /// Whether source hygiene may drop whole faces of this extrusion on the CPU.
@@ -395,6 +398,8 @@ mod tests {
         }
         let square = [[0., 0.], [3., 0.], [3., 3.], [0., 3.]].map(|[x, y]| Point2::new(x, y)).to_vec();
         assert_eq!(slenderness(&Profile2D { outer: square, holes: vec![] }), 4.);
+        let line = [[0., 0.], [3., 0.], [3., 0.]].map(|[x, y]| Point2::new(x, y)).to_vec();
+        assert_eq!(slenderness(&Profile2D { outer: line, holes: vec![] }), f64::INFINITY);
     }
 
     #[test]

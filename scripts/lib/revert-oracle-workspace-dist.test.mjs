@@ -362,3 +362,34 @@ test('#15067 R1: refuses mixed HEAD+reverted failure as OBSERVED when run loads 
   assert.match(run.record.reason, /packages\/c\/test\/calc\.test\.mjs/);
   assert.match(run.record.reason, /@fixture\/u/);
 });
+
+test('#15067 R1b: checks baseline executionFiles too when a stale dep fails at link time in reverted run', (t) => {
+  const producerSrc = (fn) => `export function ${fn}(x) { return x; }\n`;
+  const unbuildableSrc = (fn) => `import { ${fn} } from '@fixture/p';\nexport const compute = (x) => ${fn}(x) * 2;\n`;
+  const childLinkTest = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { spawnSync } from 'node:child_process';\ntest('child link', () => { const r = spawnSync(process.execPath, ['--input-type=module', '-e', \"import { compute } from '@fixture/u'; console.log(compute(21))\"], { encoding: 'utf8', cwd: import.meta.dirname }); assert.equal(r.stdout.trim(), '42'); });\n";
+  const repo = createFixtureRepo(t, {
+    before: {
+      'packages/p/package.json': pkgManifest('p'),
+      'packages/p/src/calc.js': producerSrc('value'),
+      'packages/u/package.json': pkgManifest('u', { '@fixture/p': 'workspace:*' }, null),
+      'packages/u/src/calc.js': unbuildableSrc('value'),
+      'packages/c/package.json': pkgManifest('c', { '@fixture/u': 'workspace:*' }),
+    },
+    after: {
+      'packages/p/src/calc.js': producerSrc('v'),
+      'packages/u/src/calc.js': unbuildableSrc('v'),
+      'packages/c/test/calc.test.mjs': childLinkTest,
+    },
+    links: ['p', 'u'],
+    buildAtHead: ['p'],
+    seed: (dir) => {
+      mkdirSync(join(dir, 'packages/u/dist'), { recursive: true });
+      writeFileSync(join(dir, 'packages/u/dist/index.js'), unbuildableSrc('v'));
+    },
+  });
+  const run = runOracle(repo.dir);
+  assert.equal(run.status, 3, `expected INCONCLUSIVE (exit 3), got exit ${run.status} (${run.record.verdict}): ${run.record.reason}`);
+  assert.equal(run.record.verdict, 'INCONCLUSIVE');
+  assert.match(run.record.reason, /packages\/c\/test\/calc\.test\.mjs/);
+  assert.match(run.record.reason, /@fixture\/u/);
+});

@@ -34,11 +34,11 @@ const safeReal = (p) => (existsSync(p) ? realpathSync(p) : resolve(p));
  * (whose executionFiles do not list loaded dependencies) or any run that
  * touched a stale package, fail safe to the build failure or capability gap.
  */
-function provenFreeOfStaleDeps(plan, reverted, staleDirs) {
+function provenFreeOfStaleDeps(plan, baseline, reverted, staleDirs) {
   if (plan.runner?.family !== 'node-test') return false;
   if (reverted?.kind !== ASSERTION_FAILURE || reverted.attributed !== true) return false;
   if (!Array.isArray(reverted.executionFiles) || reverted.executionFiles.length === 0) return false;
-  for (const file of reverted.executionFiles) {
+  for (const file of [...(baseline?.executionFiles ?? []), ...reverted.executionFiles]) {
     const realFile = safeReal(file);
     for (const dir of staleDirs) {
       if (realFile === dir || realFile.startsWith(dir + sep)) return false;
@@ -63,7 +63,7 @@ function applyStaleDistResults(plans, baselines, revertedRuns, distSync, extraGa
     const gap = distSync.unassessableGaps.get(plan);
     if ((buildFail || gap) && baselines[i]?.kind === 'pass') {
       const staleDirs = distSync.staleDirs.get(plan) ?? [];
-      if (!provenFreeOfStaleDeps(plan, reverted, staleDirs)) {
+      if (!provenFreeOfStaleDeps(plan, baselines[i], reverted, staleDirs)) {
         if (buildFail) {
           keptPlans.push(plan);
           keptBaselines.push(baselines[i]);

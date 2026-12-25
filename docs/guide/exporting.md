@@ -1279,6 +1279,8 @@ that is a length, or a range of lengths.
 `result.stats.propertiesLeftOut` each property left out because of its unit or
 value, such as a table, a range that would lose a bound, or a measure whose unit
 is not known, with the reason.
+With `changesOnly`, the old value of an edited property is removed from the source where
+the file does not hold the new one under the same key.
 
 An element in one colour is written as one mesh on its own node. An element whose
 pieces have different colours or opacities gets one child mesh node per colour

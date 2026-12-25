@@ -43,7 +43,7 @@ export class Ifc5ProjectUnits {
   /** The currency of the project; `undefined` where the file declares none, `null` where it is not known. */
   currencyOf(entityId: number): string | undefined | null {
     return this.ofOwner<string | undefined>(entityId, 'currency', (project) => {
-      const units = this.edited ? readCurrentProjectUnits(this.store, this.view ?? undefined, project).value : this.unitsOf(project);
+      const units = this.edited ? readCurrentProjectUnits(this.store, this.view ?? undefined, project, new Set(['MONETARYUNIT'])).value : this.unitsOf(project);
       if (!units) return null;
       const currency = units.monetary();
       // An unnamed currency is declared too, and a part of the units that cannot be read may be one.

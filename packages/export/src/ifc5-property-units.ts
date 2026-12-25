@@ -16,6 +16,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { Property } from '@ifc-lite/data';
 import { isTypedPropertyValue } from '@ifc-lite/ifcx';
 import { Ifc5ProjectUnits } from './ifc5-project-units.js';
+import { unroundedPropertyValue } from './unrounded-property-value.js';
 
 /** A property that is missing in the exported file. Names IFC5 has no official property for are not listed here. */
 export interface Ifc5LeftOutProperty {
@@ -119,7 +120,11 @@ export class Ifc5PropertyUnits {
     const sets = this.stated(entityId);
     const record = expressId === undefined ? undefined : sets.flatMap(({ properties }) => properties).find((row) => row.expressId === expressId);
     // The value too: with the old number and the new unit it would be neither.
-    if (record) return { ...property, dataType: undefined, unit: undefined, unitSiScale: undefined, unitSiOffset: undefined, ...record };
+    if (record) {
+      const read = { ...property, dataType: undefined, unit: undefined, unitSiScale: undefined, unitSiOffset: undefined, ...record };
+      // The reader rounds an integer beyond 2^53.
+      return { ...read, value: unroundedPropertyValue(this.store, this.view, entityId, setName, read) };
+    }
     const same = expressId === undefined ? sets.filter((set) => set.name === setName).flatMap(({ properties }) => properties).filter(({ name }) => name === property.name) : [];
     if (same.length === 1) return { ...property, unit: same[0].unit, unitSiScale: same[0].unitSiScale, unitSiOffset: same[0].unitSiOffset };
     return unit === undefined ? property : { ...property, unit: '#0', unitSiScale: undefined };

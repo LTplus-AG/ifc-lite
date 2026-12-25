@@ -43,6 +43,8 @@ export const driver = {
   takes: 100,
   /** Whether it builds side by side what it is handed. */
   sideBySide: false,
+  /** Whether the browser cannot be asked if a shader is ready. three then calls each one ready at once. */
+  mute: false,
   now: 0,
 };
 
@@ -62,6 +64,13 @@ export function slow(renderer: WebGLRenderer, never: (name: string, attributes: 
     scene[all]((object) => { if (object instanceof Mesh) for (const material of [object.material].flat()) visit(object, material); });
   let busy = 0;
   const draw = renderer.render.bind(renderer);
+  const { mute } = driver;
+  if (mute) {
+    // Any question about a shader stands still until it is done.
+    const getProgramParameter = ({ at }: { at: number }): boolean => { driver.now = Math.max(driver.now, at); return true; };
+    const gl = { ...renderer.getContext(), LINK_STATUS: 1, getProgramParameter };
+    Object.assign(renderer, { getContext: () => gl, extensions: { has: (name: string) => name !== 'KHR_parallel_shader_compile' } });
+  }
   Object.assign(renderer, {
     xr: { enabled: false },
     initRenderTarget: () => undefined,
@@ -79,8 +88,9 @@ export function slow(renderer: WebGLRenderer, never: (name: string, attributes: 
         // Most drivers build one at a time, however many they are handed.
         busy = (driver.sideBySide ? driver.now : Math.max(busy, driver.now)) + driver.takes;
         together.push([...ready.values()].filter((at) => at > driver.now).length + 1);
-        ready.set(key, never(nameOf(material), Object.keys(mesh.geometry.attributes)) ? Infinity : busy);
-        book.currentProgram = { isReady: () => driver.now >= (ready.get(key) ?? Infinity) };
+        const at = never(nameOf(material), Object.keys(mesh.geometry.attributes)) ? Infinity : busy;
+        ready.set(key, at);
+        book.currentProgram = { isReady: () => mute || driver.now >= (ready.get(key) ?? Infinity), program: { at } };
         book.programs.set(key, book.currentProgram);
       }, 'traverse');
       return new Set();
@@ -109,6 +119,7 @@ beforeEach(() => {
   asked.length = 0;
   driver.takes = 100;
   driver.sideBySide = false;
+  driver.mute = false;
   driver.now = 1000;
   mock.timers.enable({ apis: ['setTimeout'] });
   mock.method(performance, 'now', () => driver.now);

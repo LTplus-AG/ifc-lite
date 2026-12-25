@@ -13,7 +13,7 @@
 import { BackSide, type Camera, DoubleSide, FrontSide, type Material, type Object3D, type Scene, type WebGLRenderer, type WebGLRenderTarget } from 'three';
 import { GivenUp } from './again.js';
 
-export type Card = Pick<WebGLRenderer, 'compile' | 'getRenderTarget' | 'setRenderTarget' | 'properties'>;
+export type Card = Pick<WebGLRenderer, 'compile' | 'getRenderTarget' | 'setRenderTarget' | 'properties' | 'extensions' | 'getContext'>;
 
 /** When something gets its turn. */
 export interface Turn {
@@ -55,7 +55,7 @@ const pause = (milliseconds: number): Promise<void> => new Promise((resolve) => 
 const isReady = (program: object): boolean => !('isReady' in program) || typeof program.isReady !== 'function' || program.isReady() !== false;
 
 /**
- * Hands the shaders of one thing to the driver. Returns those that are not ready yet. It is one for everything on this
+ * Hands the shaders of one thing to the driver, and returns them. It is one for everything on this
  * page: three has two only for see-through things that are drawn from both sides, back and front apart. The material may
  * have more of them, for things of another shape. Those are not asked for: one that hangs would keep this thing back.
  */
@@ -79,7 +79,13 @@ function hand(renderer: Card, { object, material, scene, camera, target }: Step)
     Object.assign(object, { material: own, children });
     renderer.setRenderTarget(before);
   }
-  return programs.filter((program) => !isReady(program));
+  return programs;
+}
+
+/** Stands still until this one is done: any question about it does, but for the one that Firefox does not know. */
+function standStill(renderer: Card, { program }: { program?: WebGLProgram }): void {
+  const gl = renderer.getContext();
+  if (program) gl.getProgramParameter(program, gl.LINK_STATUS);
 }
 
 interface Job {
@@ -118,7 +124,15 @@ class Line {
   /** Set when the page is closed. From then on nothing is begun, and nobody hears that something failed. */
   private closed: DOMException | null = null;
 
-  constructor(private readonly renderer: Card) {}
+  /**
+   * The browser cannot be asked whether a shader is ready, and three calls each one ready at once. The page stands still
+   * for it sooner or later. That may as well be here: for one at a time, and with a breath after it.
+   */
+  private readonly mute: boolean;
+
+  constructor(private readonly renderer: Card) {
+    this.mute = !renderer.extensions.has('KHR_parallel_shader_compile');
+  }
 
   add(key: object, steps: readonly Step[], turn: Turn): Promise<void> {
     if (this.closed) return Promise.reject(this.closed);
@@ -167,14 +181,22 @@ class Line {
   /** Has one shader built. Returns whether it was new to the card. */
   private step(job: Job): Promise<boolean> | false {
     const step = job.steps[job.begun];
+    const begun = performance.now();
     let programs: object[] = [];
     try {
       programs = hand(this.renderer, step);
+      if (this.mute) for (const program of programs) standStill(this.renderer, program);
+      programs = programs.filter((program) => !isReady(program));
     } catch (error) {
       job.end(error);
     }
     job.begun += 1;
-    const followed = programs.length > 0 && this.follow(job, step, programs);
+    let followed = programs.length > 0 && this.follow(job, step, programs);
+    if (this.mute && performance.now() - begun > NEW) {
+      this.last = performance.now();
+      this.tell(job, step);
+      followed = Promise.resolve(true);
+    }
     if (job.begun >= job.steps.length) job.end();
     return followed;
   }
@@ -216,12 +238,17 @@ class Line {
       this.done += 1;
       if (performance.now() - begun > NEW) this.last = performance.now();
     }).then(() => {
-      if (performance.now() - begun > NEW && !this.closed && !job.turn.signal?.aborted) job.turn.onBuilt?.(step);
+      if (performance.now() - begun > NEW) this.tell(job, step);
     });
     job.handed.push(all);
     all.catch((error: unknown) => job.end(error));
     await Promise.all(waits.map(({ inTime }) => inTime));
     return performance.now() - begun > NEW;
+  }
+
+  /** This one was new to the card and is ready now. */
+  private tell({ turn }: Job, step: Step): void {
+    if (!this.closed && !turn.signal?.aborted) turn.onBuilt?.(step);
   }
 
   private next(): Job | undefined {

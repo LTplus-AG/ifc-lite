@@ -16,6 +16,8 @@ function card() {
   const current = new Map<unknown, object>();
   const handed: { name: string; side: number; done(): void; into: WebGLRenderTarget | null }[] = [];
   return {
+    extensions: { has: () => true, init: () => undefined, get: () => null },
+    getContext: () => { throw new Error('this waits for the card'); },
     handed,
     names: () => handed.map(({ name }) => name).join(),
     screen,

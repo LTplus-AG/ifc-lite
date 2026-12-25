@@ -4,31 +4,31 @@
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
-import { BufferGeometry, Camera, type Material, Mesh, MeshBasicMaterial, type Object3D, Scene, WebGLRenderTarget } from 'three';
+import { BackSide, BufferGeometry, Camera, DoubleSide, FrontSide, type Material, Mesh, MeshBasicMaterial, type Object3D, Scene, WebGLRenderTarget } from 'three';
 import { allBuilt, build, carryOn, isBuilding, isBusy, isIdle, Leaving, LONGEST, PATIENCE, SPARED, suit } from './building.js';
 
 interface Level { index: number; abort: AbortController }
 
-/** A graphics card whose shaders are done when we say so. A thing brings as many shaders as its material's name has letters. */
+/** A graphics card whose shaders are done when we say so. */
 function card() {
   const screen = new WebGLRenderTarget(1, 1);
   let target: WebGLRenderTarget | null = screen;
-  const programs = new Map<unknown, Map<string, object>>();
-  const handed: { name: string; done(shader?: number): void; into: WebGLRenderTarget | null }[] = [];
+  const current = new Map<unknown, object>();
+  const handed: { name: string; side: number; done(): void; into: WebGLRenderTarget | null }[] = [];
   return {
     handed,
     names: () => handed.map(({ name }) => name).join(),
     screen,
     getRenderTarget: () => target,
     setRenderTarget: (next: WebGLRenderTarget | null) => { target = next; },
-    properties: { get: (material: unknown) => ({ programs: programs.get(material) }), has: () => true, remove: () => undefined, update: () => undefined, dispose: () => undefined },
+    properties: { get: (material: unknown) => ({ currentProgram: current.get(material) }), has: () => true, remove: () => undefined, update: () => undefined, dispose: () => undefined },
     compile: (object: Object3D) => {
       const made = new Set<Material>();
       object.traverse((one) => {
         const { material } = one as Mesh<BufferGeometry, Material>;
-        const ready = [...material.name].map(() => false);
-        programs.set(material, new Map(ready.map((_, i) => [`${i}`, { isReady: () => ready[i] }])));
-        handed.push({ name: material.name, done: (shader) => { if (shader === undefined) ready.fill(true); else ready[shader] = true; }, into: target });
+        let ready = false;
+        current.set(material, { isReady: () => ready });
+        handed.push({ name: material.name, side: material.side, done: () => { ready = true; }, into: target });
         made.add(material);
       });
       return made;
@@ -150,12 +150,14 @@ test('shaders the card knows already do not wait for one another', async () => {
 
 test('glass drawn from both sides has two shaders, and both have to be done', async () => {
   const renderer = card();
-  const scene = thing('ab');
+  const scene = thing('glass');
+  Object.assign(scene.material, { transparent: true, side: DoubleSide });
   const built = build(renderer, scene, eye, renderer.screen);
-  renderer.handed[0].done(1);
+  assert.deepEqual([...renderer.handed.map(({ side }) => side), scene.material.side], [BackSide, FrontSide, DoubleSide]);
+  renderer.handed[1].done();
   await pass(40);
   assert.equal(isBuilding(renderer, scene), true, 'the glass seen from behind is not there yet');
-  renderer.handed[0].done(0);
+  renderer.handed[0].done();
   await pass(10);
   await built;
 });

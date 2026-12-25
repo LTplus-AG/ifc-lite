@@ -49,7 +49,7 @@ export const driver = {
 /** Gives the test card a driver: a shader is ready a while after it was handed over, or never. Drawing with one before is written down. */
 export function slow(renderer: WebGLRenderer, never: (name: string, attributes: readonly string[]) => boolean = () => false) {
   const ready = new Map<string, number>();
-  const books = new Map<Material, Map<string, object>>();
+  const books = new Map<Material, { programs: Map<string, object>; currentProgram?: object }>();
   const [early, drawn, handed]: [string[], Set<string>, string[]] = [[], new Set(), []];
   /** How many were on their way whenever one more was handed over. */
   const together: number[] = [];
@@ -66,18 +66,22 @@ export function slow(renderer: WebGLRenderer, never: (name: string, attributes: 
     xr: { enabled: false },
     initRenderTarget: () => undefined,
     initTexture: () => undefined,
-    properties: { get: (material: Material) => ({ programs: books.get(material) }) },
+    properties: { get: (material: Material) => books.get(material) ?? {} },
     compile(scene: Object3D) {
       each(scene, (mesh, material) => {
         const key = keyOf(mesh, material);
-        if (ready.has(key)) return;
+        const book = books.get(material) ?? { programs: new Map<string, object>() };
+        books.set(material, book);
+        const known = book.programs.get(key);
+        book.currentProgram = known;
+        if (known) return;
         handed.push(nameOf(material));
         // Most drivers build one at a time, however many they are handed.
         busy = (driver.sideBySide ? driver.now : Math.max(busy, driver.now)) + driver.takes;
         together.push([...ready.values()].filter((at) => at > driver.now).length + 1);
         ready.set(key, never(nameOf(material), Object.keys(mesh.geometry.attributes)) ? Infinity : busy);
-        const programs = books.get(material) ?? new Map<string, object>();
-        books.set(material, programs.set(key, { isReady: () => driver.now >= (ready.get(key) ?? Infinity) }));
+        book.currentProgram = { isReady: () => driver.now >= (ready.get(key) ?? Infinity) };
+        book.programs.set(key, book.currentProgram);
       }, 'traverse');
       return new Set();
     },

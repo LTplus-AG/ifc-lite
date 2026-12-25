@@ -10,7 +10,7 @@
  * One rule for all of them: nothing is freed while a build of it is running. The browser itself still has a question
  * open for each such program, and a program that is gone by the time it asks is an error on the graphics card.
  */
-import type { Camera, Material, Object3D, Scene, WebGLRenderer, WebGLRenderTarget } from 'three';
+import { BackSide, type Camera, DoubleSide, FrontSide, type Material, type Object3D, type Scene, type WebGLRenderer, type WebGLRenderTarget } from 'three';
 import { GivenUp } from './again.js';
 
 export type Card = Pick<WebGLRenderer, 'compile' | 'getRenderTarget' | 'setRenderTarget' | 'properties'>;
@@ -26,7 +26,7 @@ export interface Turn {
 }
 const NOW: Turn = { rank: () => 0 };
 
-/** Milliseconds a shader holds up the others. Then they go on beside it, and only what needs it still waits. */
+/** Milliseconds a shader holds up the others, once. Then they go on beside it, and only what needs it still waits. */
 export const PATIENCE = 10_000;
 /** Milliseconds after which a shader is given up, and with it whatever needs it. */
 export const LONGEST = 60_000;
@@ -56,22 +56,30 @@ const isReady = (program: object): boolean => !('isReady' in program) || typeof 
 
 /**
  * Hands the shaders of one thing to the driver. Returns those that are not ready yet. It is one for everything on this
- * page: three has two only for see-through things that are drawn from both sides, back and front apart.
+ * page: three has two only for see-through things that are drawn from both sides, back and front apart. The material may
+ * have more of them, for things of another shape. Those are not asked for: one that hangs would keep this thing back.
  */
 function hand(renderer: Card, { object, material, scene, camera, target }: Step): object[] {
-  const [before, own, children] = [renderer.getRenderTarget(), object.material, object.children];
+  const [before, own, children, { side }] = [renderer.getRenderTarget(), object.material, object.children, material];
+  const sides = material.transparent && side === DoubleSide && !material.forceSinglePass ? [BackSide, FrontSide] : [side];
+  const programs: object[] = [];
   renderer.setRenderTarget(target);
   // three builds for everything below an object, and with all of its materials. This is about one thing only. (No light
   // hangs below a mesh here: it would be missed.)
   Object.assign(object, { material, children: [] });
   try {
-    renderer.compile(object, camera, scene as Scene); // A pass draws a mesh alone, and three takes that as well.
+    for (const one of sides) {
+      material.side = one;
+      renderer.compile(object, camera, scene as Scene); // A pass draws a mesh alone, and three takes that as well.
+      const { currentProgram } = renderer.properties.get(material) as { currentProgram?: object };
+      if (currentProgram) programs.push(currentProgram);
+    }
   } finally {
+    material.side = side;
     Object.assign(object, { material: own, children });
     renderer.setRenderTarget(before);
   }
-  const { programs } = renderer.properties.get(material) as { programs?: Map<string, object> };
-  return [...programs?.values() ?? []].filter((program) => !isReady(program));
+  return programs.filter((program) => !isReady(program));
 }
 
 interface Job {
@@ -85,8 +93,18 @@ interface Job {
   end(error?: unknown): void;
 }
 
+/** One shader that is not ready yet. */
+interface Wait {
+  /** Whether it was ready before the others had to go on without it. */
+  inTime: Promise<boolean>;
+  /** Fails when it takes too long. */
+  ready: Promise<void>;
+}
+
 class Line {
   private jobs: Job[] = [];
+  /** The time belongs to the shader. Everything drawn with it waits for the same one, however late it comes. */
+  private readonly waits = new WeakMap<object, Wait>();
   /** What is being built, with how many shaders. */
   readonly open = new Map<object, number>();
   /** How many may be in hand at once, and how many are. The others wait for those. */
@@ -158,13 +176,13 @@ class Line {
     return followed;
   }
 
-  /** Waits until these are ready, though not for ever. Returns whether they were new to the card. */
-  private async follow(job: Job, step: Step, programs: readonly object[]): Promise<boolean> {
-    const begun = performance.now();
+  private wait(program: object): Wait {
+    const known = this.waits.get(program);
+    if (known) return known;
     // Time in which the page itself stood still, as on a computer that slept, is not the shader's.
-    let [waited, asked] = [0, begun];
+    let [waited, asked] = [0, performance.now()];
     const within = async (limit: number): Promise<boolean> => {
-      while (!programs.every(isReady)) {
+      while (!isReady(program)) {
         const now = performance.now();
         waited += Math.min(1000, now - asked);
         asked = now;
@@ -174,11 +192,21 @@ class Line {
       }
       return true;
     };
-    this.open.set(job.key, (this.open.get(job.key) ?? 0) + 1);
     const inTime = within(PATIENCE);
-    const all = inTime.then(async (ready) => {
-      if (!ready && !(await within(LONGEST))) throw new GivenUp('A shader was not ready in time.');
-    }).finally(() => {
+    const ready = inTime.then(async (is) => {
+      if (!is && !(await within(LONGEST))) throw new GivenUp('A shader was not ready in time.');
+    });
+    const made = { inTime, ready };
+    this.waits.set(program, made);
+    return made;
+  }
+
+  /** Waits until these are ready, though not for ever. Returns whether they were new to the card. */
+  private async follow(job: Job, step: Step, programs: readonly object[]): Promise<boolean> {
+    const begun = performance.now();
+    const waits = programs.map((program) => this.wait(program));
+    this.open.set(job.key, (this.open.get(job.key) ?? 0) + 1);
+    const all = Promise.all(waits.map(({ ready }) => ready)).finally(() => {
       const left = (this.open.get(job.key) ?? 1) - 1;
       if (left > 0) this.open.set(job.key, left);
       else this.open.delete(job.key);
@@ -189,7 +217,7 @@ class Line {
     });
     job.handed.push(all);
     all.catch((error: unknown) => job.end(error));
-    await inTime;
+    await Promise.all(waits.map(({ inTime }) => inTime));
     return performance.now() - begun > NEW;
   }
 

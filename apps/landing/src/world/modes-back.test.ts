@@ -29,8 +29,7 @@ test('a visitor who waits at a level whose lines fail gets the photograph back, 
     await pass(frame, 3000);
     assert.deepEqual(ways(), ['mesh', 'mesh']);
     engine.setPosition(BAD);
-    // Not ready is no reason to go back: they may still come. Four are asked for, each lets the next begin after ten
-    // seconds, and the last one counts as failed a minute later.
+    // Not ready is no reason to go back: they may still come. After a minute they count as failed.
     await pass(frame, 50_000);
     assert.deepEqual(ways(), ['mesh', 'render'], 'the still stands in until then');
     assert.ok(!card.drawn.has(STOPS[BAD].id));
@@ -41,6 +40,23 @@ test('a visitor who waits at a level whose lines fail gets the photograph back, 
     engine.dispose();
     await pass(frame, 500);
   }
+});
+
+test('a level whose lines fail does not keep them from the other levels', async () => {
+  const { card, engine, frame, ways } = start();
+  await pass(frame, 1500);
+  engine.setMode('mesh');
+  await pass(frame, 3000);
+  engine.setPosition(BAD);
+  await pass(frame, 110_000, undefined, 40);
+  assert.deepEqual(ways(), ['render', 'render']);
+  engine.setPosition(5);
+  await pass(frame, 3000);
+  engine.setMode('mesh');
+  await pass(frame, 3000);
+  assert.deepEqual(ways(), ['mesh', 'mesh']);
+  assert.deepEqual(card.early, []);
+  engine.dispose();
 });
 
 test('lines that failed for the next level take nothing back before that level comes into the picture', async () => {

@@ -9,6 +9,7 @@ import { act, type ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { PropertyValueType } from '@ifc-lite/data';
+import { IfcParser } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store/index.js';
 import type { FederatedModel } from '@/store/types.js';
 import { toast } from '@/components/ui/toast';
@@ -146,6 +147,79 @@ describe('ExportChangesButton — review/export divergence (issue: detect-and-re
       }
     } finally {
       analytics.mock.restore();
+    }
+  });
+
+  it('does not report a schedule that IFC2X3 cannot hold as exported', async () => {
+    const REASON = 'Schedule changes are not exported, because a schedule cannot be written to an IFC2X3 file.';
+    const source = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0GUID00000000000000001',$,'P',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;";
+    const ifcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer as ArrayBuffer, { disableWorkerScan: true });
+    const model = { ...makeModel(), schemaVersion: 'IFC2X3' as const, ifcDataStore };
+    const view = new MutablePropertyView(null, model.id);
+    view.setAttribute(1, 'Name', 'Reviewed edit');
+    const task = { expressId: 0, globalId: 'new', name: 'New', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] };
+    const scheduleData = { hasSchedule: true, workSchedules: [], sequences: [], workCalendars: [], tasks: [task] };
+    const shown: string[] = [];
+    const toasts = (['success', 'info', 'error'] as const).map((kind) => mock.method(toast, kind, (text: string) => { shown.push(`${kind}: ${text}`); }));
+    try {
+      for (const [views, files, messages] of [
+        [new Map(), 0, [`error: Export failed: ${REASON}`]],
+        [new Map([[model.id, view]]), 1, [`error: ${REASON} Everything else is exported.`, 'success: Exported model-1.ifc (1 change)']],
+      ] as const) {
+        clearDownloads(); shown.length = 0;
+        useViewerStore.setState({ models: new Map([[model.id, model]]), mutationViews: new Map(views), mutationVersion: 1, scheduleData, scheduleSourceModelId: model.id });
+        const container = renderButton();
+        await act(async () => { findToolbarButton(container).click(); });
+        await act(async () => { findDialogExportButton().click(); });
+        await waitFor(() => shown.length === messages.length, 'the export never reported a result');
+        assert.deepEqual(shown, messages);
+        assert.equal(downloadedNames().length, files);
+        unmountAll();
+      }
+    } finally {
+      for (const m of toasts) m.mock.restore();
+    }
+  });
+
+  it('gives the reason for the schedule also when another model was skipped before it', async () => {
+    const REASON = 'Schedule changes are not exported, because a schedule cannot be written to an IFC2X3 file.';
+    const NO_DATA = 'Model data is unavailable for export';
+    const parse = (schema: string, more = '') => new IfcParser().parseColumnar(new TextEncoder().encode(`ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('${schema}'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0GUID00000000000000001',$,'P',$,$,$,$,$,$);\n${more}ENDSEC;\nEND-ISO-10303-21;`).buffer as ArrayBuffer, { disableWorkerScan: true });
+    const missing = { ...makeModel(), id: 'missing', name: 'missing', ifcDataStore: null };
+    const planned = { ...makeModel(), id: 'planned', name: 'planned', schemaVersion: 'IFC2X3' as const, ifcDataStore: await parse('IFC2X3') };
+    const mapped = { ...planned, ifcDataStore: await parse('IFC2X3', '#2=IFCMAPCONVERSION(#3,#4,1.,2.,0.,$,$,$);\n') };
+    const NO_GEOREF = 'Georeferencing creation and editing requires IFC4 or newer. IFC2X3 does not support IfcProjectedCRS or IfcMapConversion.';
+    const good = { ...makeModel(), id: 'good', name: 'good', ifcDataStore: await parse('IFC4') };
+    const edit = (id: string) => { const view = new MutablePropertyView(null, id); view.setAttribute(1, 'Name', 'Edit'); return [id, view] as const; };
+    const task = { expressId: 0, globalId: 'new', name: 'New', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] };
+    const scheduleData = { hasSchedule: true, workSchedules: [], sequences: [], workCalendars: [], tasks: [task] };
+    const shown: string[] = [];
+    const toasts = (['success', 'info', 'error'] as const).map((kind) => mock.method(toast, kind, (text: string) => { shown.push(`${kind}: ${text}`); }));
+    try {
+      for (const [models, message, georef] of [
+        [[missing, planned], `error: Export failed: ${NO_DATA} — ${REASON}`],
+        // With a refused schedule the message is an error, which stays until it is dismissed.
+        [[missing, planned, good], `error: Exported 1 of 3 models — 2 skipped (${NO_DATA}) — ${REASON}`],
+        [[planned, missing, good], `error: Exported 1 of 3 models — 2 skipped (${NO_DATA}) — ${REASON}`],
+        [[planned, good], `error: Exported 1 of 2 models — 1 skipped (${REASON})`],
+        [[missing, good], `info: Exported 1 of 2 models — 1 skipped (${NO_DATA})`],
+        // IFC2X3 can hold neither the schedule nor the georeferencing: both are named, also when the exporter refuses the latter.
+        [[planned], `error: Export failed: ${NO_GEOREF} ${REASON}`, { projectedCRS: { name: 'EPSG:2056' } }],
+        [[planned, good], `error: Exported 1 of 2 models — 1 skipped (${NO_GEOREF} ${REASON})`, { projectedCRS: { name: 'EPSG:2056' } }],
+        [[mapped], `error: Export failed: Not all georeferencing edits can be written to the file. ${REASON}`, { mapConversion: { factorX: 2, factorY: 2, factorZ: 2 } }],
+      ] as const) {
+        shown.length = 0;
+        useViewerStore.setState({ models: new Map(models.map((model) => [model.id, model])), mutationViews: new Map(models.filter((model) => model.id !== 'planned').map((model) => edit(model.id))), mutationVersion: 1, scheduleData, scheduleSourceModelId: 'planned',
+          georefMutations: new Map(georef ? [['planned', georef]] : []) });
+        const container = renderButton();
+        await act(async () => { findToolbarButton(container).click(); });
+        await act(async () => { findDialogExportButton().click(); });
+        await waitFor(() => shown.length > 0, 'the export never reported a result');
+        assert.deepEqual(shown, [message]);
+        unmountAll();
+      }
+    } finally {
+      for (const m of toasts) m.mock.restore();
     }
   });
 

@@ -10,11 +10,10 @@
  */
 
 import { initDiff } from '@ifc-lite/diff';
-import { EntityNode } from '@ifc-lite/query';
-import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import type { Tool } from './types.js';
 import { okResult, assertModelAccess } from './util.js';
+import { collectEffectiveGlobalIds } from './global-id-index.js';
 import { parseAuthoredKeySpec } from '@ifc-lite/parser';
 import {
   contentDiff,
@@ -201,14 +200,7 @@ const modelDiff: Tool = {
 
 /** Every GlobalId the session has, queued creates and deletes applied. */
 function collectGlobalIds(model: LoadedModel, overlay: PendingOverlay | null): Set<string> {
-  const gids = new Set<string>();
-  for (const { expressId, overlayCreated } of iterateEffectiveEntityIds(model.store, model.backend.getMutationView())) {
-    if (overlayCreated) continue; // The identified queued set is folded below.
-    const node = new EntityNode(model.store, expressId);
-    if (node.globalId) gids.add(node.globalId);
-  }
-  for (const entity of overlay?.created ?? []) gids.add(entity.globalId);
-  return gids;
+  return collectEffectiveGlobalIds(model, overlay);
 }
 
 const quantityDiff: Tool = {

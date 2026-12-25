@@ -22,8 +22,8 @@ export const modelExportOperations = [
         filename: { type: 'string' }, model_id: { type: 'string' }, changes: { type: 'integer' }, skipped_psets: { type: 'integer' }, warnings: { type: 'array', items: { type: 'string' } }, georeferencing_left_out: { type: 'boolean' }, elements_left_out: { type: 'array', items: { type: 'string' } },
       }, required: ['filename', 'model_id', 'changes', 'skipped_psets', 'warnings', 'georeferencing_left_out', 'elements_left_out'], additionalProperties: false } },
       skipped: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, reason: { type: 'string' } }, required: ['name', 'reason'], additionalProperties: false } },
-      schedule_spliced: { type: 'boolean' },
-    }, required: ['artifact', 'files', 'skipped', 'schedule_spliced'], additionalProperties: false },
+      schedule_spliced: { type: 'boolean' }, schedule_refused: { type: ['string', 'null'] },
+    }, required: ['artifact', 'files', 'skipped', 'schedule_spliced', 'schedule_refused'], additionalProperties: false },
   }, emptySchema, async (_, c) => {
     if (!isFeatureEnabled('export.files')) throw disabled('Export is switched off in this viewer.');
     const state = useViewerStore.getState(), revision = state.mutationVersion;
@@ -45,6 +45,7 @@ export const modelExportOperations = [
     }
     const result = await buildChangedArtifacts(state, defaultBuildArtifactsDeps);
     current();
+    if (!result.files.length && result.skipped.every(item => item.deliberate)) throw unavailable([...new Set(result.skipped.map(item => item.reason))].join(' '));
     if (!result.files.length) throw internal(`Native exporter produced no files: ${result.skipped.map(item => `${item.name}: ${item.reason}`).join('; ')}`);
     const first = result.files[0];
     const single = result.files.length === 1;
@@ -53,6 +54,6 @@ export const modelExportOperations = [
     const saved = await c.artifacts.create({ filename: single ? `${first.base}.${first.ext}` : 'ifc-lite-changes.zip',
       mimeType: single ? first.mime : 'application/zip', data });
     return { artifact: saved, files: result.files.map(file => ({ filename: single ? saved.filename : `${file.base}.${file.ext}`, model_id: file.modelId, changes: file.changeCount, skipped_psets: file.skippedCount, warnings: file.warnings, georeferencing_left_out: file.georefLeftOut !== null, elements_left_out: [...file.elementNotes] })),
-      skipped: result.skipped.map(({ name, reason }) => ({ name, reason })), schedule_spliced: result.scheduleSpliced };
+      skipped: result.skipped.map(({ name, reason }) => ({ name, reason })), schedule_spliced: result.scheduleSpliced, schedule_refused: result.scheduleRefused };
   }),
 ];

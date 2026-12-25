@@ -196,11 +196,11 @@ const modelConvert: Tool = {
         throw unsupported(`Cannot convert to ${target}: some entity types have no ${target} representation and are not IfcRoot subtypes, so they can be neither dropped nor replaced.`, { lossReport: loss.entries.map(lossEntryRow) });
       }
       // Bytes, not a decoded string: no V8 string-length limit on large models.
-      const content = new StepExporter(store).export({ schema: target }).content;
+      const { content, stats } = new StepExporter(store).export({ schema: target });
       await writeTransformOutput(ctx, [m], filePath, content);
       const bytes = content.length;
       const described = loss.describe();
-      const reported = exportWarnings(baked?.warnings ?? []);
+      const reported = exportWarnings([...baked?.warnings ?? [], ...stats.warnings]);
       return okResult(
         `Converted ${source} to ${target}: wrote ${fmtInt(bytes)} bytes to ${filePath}.` +
           (described.length > 0 ? `\n${described.join('\n')}` : '') + reported.text,

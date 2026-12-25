@@ -39,6 +39,7 @@ import { checkAggregate, checkUnique, type SetCheckOutcome } from './rule-engine
 import { checkCompare } from './rule-engine-compare.js';
 import { checkUnit } from './rule-engine-unit.js';
 import { maybeYieldChunk, finalProgress, type RuleEngineProgress } from './rule-engine-chunk.js';
+import { applicabilityCacheKey, replayApplicabilityProgress, RUN_CACHE_MIN_RULES, type CachedApplicability, type RunCache } from './run-cache.js';
 
 export type { RuleEngineProgress };
 
@@ -181,12 +182,13 @@ async function runElementRequirement(
   ruleIndex: number,
   signal: AbortSignal | undefined,
   onProgress: ((p: RuleEngineProgress) => void) | undefined,
+  runCache?: RunCache,
 ): Promise<EntityResult[]> {
   const out: EntityResult[] = [];
   for (let i = 0; i < applicable.length; i++) {
     const el = applicable[i];
     const store = storesById.get(el.modelId);
-    if (store) out.push(checkElementForEntity(ruleId, block, el, store, opts));
+    if (store) out.push(checkElementForEntity(ruleId, block, el, store, opts, runCache));
     await maybeYieldChunk(i + 1, applicable.length, ruleIndex, signal, onProgress);
   }
   finalProgress(applicable.length, ruleIndex, signal, onProgress);
@@ -280,6 +282,11 @@ export async function runRuleSet(options: RunRuleSetOptions): Promise<Validation
   // `finalizeSpecification` already uses for an exception mid-evaluation.
   const targetsDeclared = (ruleSet.targets?.modelFingerprints?.length ?? 0) > 0 || (ruleSet.targets?.modelTagIds?.length ?? 0) > 0;
   const targetsUnresolved = targetsDeclared && targetModels.length === 0;
+  const hasMutationView = targetModels.some((m) => m.mutationView !== undefined);
+  const runCache: RunCache | undefined = !hasMutationView && !targetsUnresolved && ruleSet.rules.length > RUN_CACHE_MIN_RULES
+    ? new Map()
+    : undefined;
+  const appCache = runCache ? new Map<string, CachedApplicability>() : undefined;
 
   const specificationResults: SpecificationResult[] = [];
   for (let ruleIndex = 0; ruleIndex < ruleSet.rules.length; ruleIndex++) {
@@ -300,13 +307,27 @@ export async function runRuleSet(options: RunRuleSetOptions): Promise<Validation
     let applicableCount = 0;
 
     try {
-      const applicableRaw = await evaluateFilterGroupsFederated(targetModels, rule.applicability.groups, {
-        limit: Number.MAX_SAFE_INTEGER,
-        signal,
-        definedModelTagIds,
-        onProgress: (done, total) => onProgress?.({ ruleIndex, phase: 'applicability', done, total }),
-      });
-      const applicable = applyExactClassFilter(applicableRaw, exactClassRulesOf(rule.applicability), modelsById, opts);
+      const appKey = appCache ? applicabilityCacheKey(rule, opts.caseSensitive) : null;
+      const cachedApp = appKey !== null ? appCache?.get(appKey) : undefined;
+      let applicable: readonly FilteredElement[];
+      if (cachedApp !== undefined) {
+        replayApplicabilityProgress(cachedApp, ruleIndex, signal, onProgress);
+        applicable = cachedApp.elements;
+      } else {
+        let firstTick: readonly [number, number] | null = null;
+        let lastTick: readonly [number, number] | null = null;
+        const applicableRaw = await evaluateFilterGroupsFederated(targetModels, rule.applicability.groups, {
+          limit: Number.MAX_SAFE_INTEGER,
+          signal,
+          definedModelTagIds,
+          onProgress: onProgress ? (done, total) => {
+            firstTick ??= [done, total]; lastTick = [done, total];
+            onProgress({ ruleIndex, phase: 'applicability', done, total });
+          } : undefined,
+        });
+        applicable = applyExactClassFilter(applicableRaw, exactClassRulesOf(rule.applicability), modelsById, opts);
+        if (appKey !== null) appCache?.set(appKey, { elements: applicable, firstTick, lastTick });
+      }
       applicableCount = applicable.length;
       const cardinalityResult = checkCardinality(rule.cardinality, applicableCount);
 
@@ -314,22 +335,22 @@ export async function runRuleSet(options: RunRuleSetOptions): Promise<Validation
       switch (rule.requirement.kind) {
         case 'element': {
           const entityResults = await runElementRequirement(
-            rule.id, rule.requirement.block, applicable, storesById, opts, ruleIndex, signal, onProgress,
+            rule.id, rule.requirement.block, applicable, storesById, opts, ruleIndex, signal, onProgress, runCache,
           );
           outcome = { entityResults };
           break;
         }
         case 'unique':
-          outcome = await checkUnique(rule.id, rule.requirement, applicable, storesById, opts, ruleIndex, signal, onProgress);
+          outcome = await checkUnique(rule.id, rule.requirement, applicable, storesById, opts, ruleIndex, signal, onProgress, runCache);
           break;
         case 'aggregate':
-          outcome = await checkAggregate(rule.id, rule.requirement, applicable, storesById, targetModels, opts, ruleIndex, signal, onProgress);
+          outcome = await checkAggregate(rule.id, rule.requirement, applicable, storesById, targetModels, opts, ruleIndex, signal, onProgress, runCache);
           break;
         case 'compare':
-          outcome = await checkCompare(rule.id, rule.requirement, applicable, storesById, opts, ruleIndex, signal, onProgress);
+          outcome = await checkCompare(rule.id, rule.requirement, applicable, storesById, opts, ruleIndex, signal, onProgress, runCache);
           break;
         case 'unit':
-          outcome = await checkUnit(rule.id, rule.requirement, applicable, storesById, ruleIndex, signal, onProgress);
+          outcome = await checkUnit(rule.id, rule.requirement, applicable, storesById, ruleIndex, signal, onProgress, runCache);
           break;
       }
 

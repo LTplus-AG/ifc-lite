@@ -8,6 +8,22 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Run-scoped rule-engine applicability and entity read cache (#15259)
+
+**Shipped win, identical validation output.** Above a small rule-count threshold
+(and when no target model carries a live `mutationView`), `runRuleSet` keeps a
+single-run cache of equal applicability results (skipping host-callback and
+non-serializable blocks) and per-entity on-demand reads (merged property sets,
+own/merged quantities, type-level sets, attributes, materials, and
+classifications), keyed per `IfcDataStore` and discarded when the run ends.
+Failed reads are never stored, so repeated failing rules report the same errors.
+
+Lesson: caching extracted per-entity object graphs unconditionally slows down
+small, disjoint rule sets through extra old-space GC promotion; gating the
+run cache on a plain rule-count threshold keeps small runs on the exact
+uncached path while capturing the full speedup on larger rule packs without a
+separate planner.
+
 ## Detaching the five-schema attribute registries from core WASM
 
 **Shipped: remove the last two core-WASM roots reaching `SchemaVersion::attribute_layout` / `attribute_names`.**

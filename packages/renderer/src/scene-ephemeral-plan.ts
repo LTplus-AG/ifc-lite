@@ -166,7 +166,7 @@ export function buildConsolidationPlans(
 
     for (const entry of list) {
       const entryTotalBytes = entry.vertexBytes + entry.indexCount * 4;
-      const mergedSpan = chunk.length > 0 ? combineEntitySpans(chunkSpan, entry.span) : entry.span;
+      const mergedSpan: EntitySpan | null = chunk.length > 0 ? combineEntitySpans(chunkSpan, entry.span) : entry.span;
       const fitsExisting = chunk.length > 0
         && mergedSpan !== null
         && vBytes + entry.vertexBytes <= maxBufferSize

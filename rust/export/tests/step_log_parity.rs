@@ -270,6 +270,50 @@ fn merged_export_bakes_each_log_as_the_typescript_merge_does() {
 }
 
 #[test]
+fn typed_multi_set_relation_keeps_recreated_quantity_14625_14918() {
+    let source = r#"ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [DesignTransferView]'),'2;1');
+FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCWALL('1AAAAAAAAAAAAAAAAAAAA1',#9,'Wall 1',$,$,$,$,$,$);
+#2=IFCWALL('1AAAAAAAAAAAAAAAAAAAA2',#9,'Wall 2',$,$,$,$,$,$);
+#3=IFCWALL('1AAAAAAAAAAAAAAAAAAAA3',#9,'Wall 3',$,$,$,$,$,$);
+#5=IFCPERSON($,'Doe','Jane',$,$,$,$,$);
+#6=IFCORGANIZATION($,'Org',$,$,$);
+#7=IFCPERSONANDORGANIZATION(#5,#6,$);
+#8=IFCAPPLICATION(#6,'1.0','Tool','Tool');
+#9=IFCOWNERHISTORY(#7,#8,$,.ADDED.,$,$,$,1714557600);
+#10=IFCPROPERTYSINGLEVALUE('Fire',$,IFCLABEL('EI60'),$);
+#11=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('kept'),$);
+#12=IFCPROPERTYSET('1DDDDDDDDDDDDDDDDDDD12',#9,'Pset_A',$,(#10,#11));
+#20=IFCPROPERTYSINGLEVALUE('Other',$,IFCLABEL('o'),$);
+#22=IFCPROPERTYSET('1DDDDDDDDDDDDDDDDDDD22',#9,'Pset_B',$,(#20));
+#30=IFCQUANTITYLENGTH('Length',$,$,5.,$);
+#31=IFCQUANTITYLENGTH('Height',$,$,3.,$);
+#32=IFCELEMENTQUANTITY('1DDDDDDDDDDDDDDDDDDD32',#9,'Qto_C',$,$,(#30,#31));
+#40=IFCRELDEFINESBYPROPERTIES('1EEEEEEEEEEEEEEEEEEE40',#9,'defs',$,(#1,#2),IFCPROPERTYSETDEFINITIONSET((#12,#22,#32)));
+ENDSEC;
+END-ISO-10303-21;
+"#;
+    let log = MutationLog::from_json(r#"{
+        "mutations": [
+            {"type":"DELETE_QUANTITY_SET","entityId":1,"psetName":"Qto_C"},
+            {"type":"CREATE_QUANTITY","entityId":1,"psetName":"Qto_C","propName":"Added","newValue":2,"quantityType":0}
+        ]
+    }"#).expect("mutation log");
+    let (step, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).expect("export");
+    assert!(step.contains("IFCQUANTITYLENGTH('Added',$,$,2.,$)"), "the replacement quantity must survive");
+    assert!(step.contains("#32=IFCELEMENTQUANTITY('1DDDDDDDDDDDDDDDDD32',#9,'Qto_C',$,$,(#30,#31));"));
+    assert!(step.contains("#40=IFCRELDEFINESBYPROPERTIES('1EEEEEEEEEEEEEEEEEEE40',#9,'defs',$,(#2),IFCPROPERTYSETDEFINITIONSET((#12,#22,#32)));"),
+        "only the unedited wall may retain the old quantity set");
+    assert!(step.lines().any(|line| line.ends_with("(#1),IFCPROPERTYSETDEFINITIONSET((#12,#22)));")),
+        "the edited wall must retain its unaffected sets");
+}
+
+#[test]
 fn merged_export_with_undone_only_log_uses_source_records_and_diagnostics_15105() {
     let fx = fixture();
     let source = fx.sources["replay-overlay"].join("\n").replacen(

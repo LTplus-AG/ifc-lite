@@ -12,6 +12,7 @@ import type { AuthoringGuidOptions } from './anchor.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
 import { resolveSplitTarget, type SlabSplitChain } from './edit/split-target.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
+import { writableLengthUnitScale } from './project-measure-scales.js';
 import { effectiveStoreyId } from './edit/effective-storey.js';
 import { emitClippedProfile } from './element-split-slab.js';
 import { readPlacementAttributes } from './edit/placement-core.js';
@@ -73,6 +74,8 @@ export function createRoomsInStore(store: IfcDataStore, editor: StoreEditor, sto
 export function rewriteRoomOutlineInStore(store: IfcDataStore, editor: StoreEditor, id: number, chain: RoomChain, outline: readonly Pt[], areas: SpaceAreas): void {
   const ownership = editOwnershipRefusal(store, editor.getMutationView(), [chain.extrudedSolidId], new Set([id]));
   if (ownership) throw new Error(ownership);
+  // Refuse a length unit that cannot be read: the scale below falls back to metres for it.
+  writableLengthUnitScale(store, 'rewriteRoomOutline');
   const origin = chain.placementOrigin;
   const emitted = emitClippedProfile(editor, outline, origin, chain.baseElevation - origin[2], getModelLengthUnitScale(store));
   editor.setPositionalAttribute(chain.extrudedSolidId, 0, `#${emitted.profile}`);

@@ -24,9 +24,10 @@ const sqft = (metres: number) => Number((metres / FT2).toFixed(5)), cuft = (metr
 const PLANNED = ['GrossPlannedArea', 'NetPlannedArea'];
 
 /** A room of 12 m² and 36 m³ with its values in feet, in a model whose own records name no unit for them. */
-async function sharedRoom(known: Units, entered?: number) {
+async function sharedRoom(known: Units, entered?: number, withNext = false) {
   const s = await open();
-  const [room] = createRoomsInStore(s.store, s.editor, STOREY, [{ outline: face(0, 20, 24).inner, height: 3, z: 0, Name: 'Room', grossArea: 12, netArea: 12, derived: false }]);
+  const [room, next] = createRoomsInStore(s.store, s.editor, STOREY, (withNext ? [[20, 24], [24, 26]] : [[20, 24]]).map(([x0, x1]) => (
+    { outline: face(0, x0, x1).inner, height: 3, z: 0, Name: 'Room', grossArea: 3 * (x1 - x0), netArea: 3 * (x1 - x0), derived: false })));
   const text = s.save()
     .replace(/(IFCQUANTITYAREA\('\w+',\$,\$,)[^,)]+/g, `$1${12 / FT2}`)
     .replace(/(IFCQUANTITYVOLUME\('\w+',\$,\$,)[^,)]+/g, `$1${36 / FT3}`)
@@ -35,7 +36,7 @@ async function sharedRoom(known: Units, entered?: number) {
   configureAuthoredQuantityReader(shared.store, shared.view);
   declareProjectUnits(shared.store.entityIndex, known);
   if (entered !== undefined) shared.view.setProperty(room, 'Pset_SpaceCommon', 'GrossPlannedArea', entered, PropertyValueType.Real);
-  return { s: shared, room };
+  return { s: shared, room, next };
 }
 
 /** The numbers in the saved file: [gross planned, net planned, gross measured, net measured, volume]. */
@@ -90,5 +91,21 @@ describe.each(Object.entries({ ...ways, 'new outline': outline }))('a shared mod
     expect(() => edit(s, room)).toThrow(/units are not known/);
     expect(s.view.getMutations()).toEqual([]);
     expect(s.view.getNewEntities()).toEqual([]);
+  });
+});
+
+describe('a shared model whose length unit cannot be read, with areas and volumes that can', () => {
+  const known: Units = new Map([['LENGTHUNIT', null], ['AREAUNIT', squareFoot], ['VOLUMEUNIT', cubicFoot]]);
+  // The second room is made before the model is shared.
+  const merge = ({ store, editor }: Session, room: number, next: number) =>
+    syncRoomLayoutInStore(store, editor, [candidate(1, 20, 24, room), candidate(2, 24, 26, next)], [face(1, 20, 26)]);
+  const edits: Record<string, (s: Session, room: number, next: number) => unknown> = { ...ways, 'new outline': outline, merge };
+  const records = (s: Session) => s.save().split('\n').filter(line => line.startsWith('#'));
+  it.each(Object.entries(edits))('%s: refuses, and changes nothing', async (_, edit) => {
+    const { s, room, next } = await sharedRoom(known, undefined, true), before = records(s);
+    expect(() => edit(s, room, next)).toThrow(/length unit cannot be read/);
+    expect(s.view.getMutations()).toEqual([]);
+    expect(s.view.getNewEntities()).toEqual([]);
+    expect(records(s)).toEqual(before);
   });
 });

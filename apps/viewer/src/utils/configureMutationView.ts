@@ -5,6 +5,7 @@
 import { configureAuthoredQuantityReader, refreshedBaseQuantitySets, withRefreshedBaseQuantities } from '@ifc-lite/create';
 import { isEditedQuantityRefreshEnabled } from '@/lib/quantities/edited-quantity-refresh';
 import { MutablePropertyView } from '@ifc-lite/mutations';
+import { typeQuantityReader } from './type-quantity-base.js';
 import {
   getRawNamedAttributes,
   extractPredefinedPropertySetNames,
@@ -90,7 +91,10 @@ export function configureMutationView(
   }
 
   if (dataStore.source?.length > 0) {
+    const typeQuantities = typeQuantityReader(dataStore);
     configureAuthoredQuantityReader(dataStore, mutationView, (entityId, view, occurrenceId) => {
+      const ofType = typeQuantities(entityId, view);
+      if (ofType) return ofType;
       const own = extractQuantitiesOnDemand(dataStore, entityId, view);
       if (own.length === 0) return own;
       // Opt-in (#9026): a loaded element's own set follows its edited geometry. A copy reads its source's sets as before.

@@ -108,6 +108,7 @@ describe('canonical viewer mutation permission (#5901)', () => {
         editEnabled: false,
         collabRole: null,
         mutationViews: new Map(),
+        storeEditors: new Map(),
         undoStacks: new Map(),
         dirtyModels: new Set(),
       });

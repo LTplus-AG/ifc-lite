@@ -12,7 +12,7 @@ import { settleQueuedMoves, turnQueuedMoves } from '@/lib/model-placement/settle
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { invalidateSpatialIndex } from '@/utils/loadingUtils';
-import { sceneLevelY } from '@/lib/level-arrival';
+import { sceneLevelY } from '@/lib/level-state';
 import { liftArrivals } from './lift-arrivals';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { syncInstanceFrames } from '@/lib/geo/instance-alignment';

@@ -31,6 +31,7 @@ export function getModelingCommand(id: CommandId): ModelingCommand | undefined {
 export type WorkplaneResolver = (s: ViewerState, modelId: string, spec: WorkplaneSpec) => Workplane | { refused: Refusal };
 
 let workplaneResolver: WorkplaneResolver = () => ({ refused: { reason: 'No workplane resolver is registered.', message: { labelKey: 'notices.edit.toolsLoading' } } });
+let workplaneResolverRegistered = false;
 
 /**
  * The session builds its workplane through this seam, installed with the
@@ -40,6 +41,11 @@ let workplaneResolver: WorkplaneResolver = () => ({ refused: { reason: 'No workp
  */
 export function setWorkplaneResolver(resolver: WorkplaneResolver): void {
   workplaneResolver = resolver;
+  workplaneResolverRegistered = true;
+}
+
+export function hasWorkplaneResolver(): boolean {
+  return workplaneResolverRegistered;
 }
 
 export function resolveWorkplane(s: ViewerState, modelId: string, spec: WorkplaneSpec): Workplane | { refused: Refusal } {

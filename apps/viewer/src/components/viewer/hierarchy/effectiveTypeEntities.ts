@@ -17,21 +17,8 @@ export interface EffectiveTypeEntity {
 
 /** A source or authored entity's Name after live attribute edits, or
  *  `fallback` when it has none. */
-export function effectiveTreeEntityName(
-  store: IfcDataStore,
-  view: MutablePropertyView | null | undefined,
-  expressId: number,
-  fallback = `#${expressId}`,
-): string {
-  const authoredName = view?.getNewEntity(expressId)?.attributes[2] ?? store.entities.getName(expressId);
-  const editedName = view?.getAttributeMutationsForEntity(expressId)
-    .find((mutation) => mutation.name === 'Name')?.value;
-  const positionalName = view?.getPositionalMutationsForEntity(expressId)?.get(2);
-  const effectiveName = positionalName !== undefined ? positionalName
-    : editedName !== undefined ? editedName : authoredName;
-  return typeof effectiveName === 'string' && effectiveName.length > 0
-    ? effectiveName : fallback;
-}
+export { effectiveTreeEntityName } from './effectiveTreeEntityName.js';
+import { effectiveTreeEntityName } from './effectiveTreeEntityName.js';
 
 /** Type rows in the edited model, including types created after parsing (#5249). */
 export function* effectiveTypeEntities(

@@ -258,7 +258,7 @@ pub(crate) fn live_set_members(
                 if base[at + 1..].iter().any(|s| s.name == set_name) {
                     continue;
                 }
-                base[at].properties = reader.member_rows(set, &members);
+                base[at].properties = reader.member_rows(&pass.overlay, set, &members);
             } else if !members.is_empty()
                 && pass.overlay.new_psets.get(&entity).is_some_and(|sets| sets.iter().any(|s| s.name == set_name))
             {
@@ -267,7 +267,7 @@ pub(crate) fn live_set_members(
                     .entity(set)
                     .and_then(|(_, attrs)| attrs.first().and_then(JsVal::as_str).map(str::to_string))
                     .unwrap_or_default();
-                base.push(PSet { name: set_name.to_string(), global_id, properties: reader.member_rows(set, &members) });
+                base.push(PSet { name: set_name.to_string(), global_id, properties: reader.member_rows(&pass.overlay, set, &members) });
             } else {
                 continue;
             }

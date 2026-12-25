@@ -53,4 +53,25 @@ describe('extractUserLayer', () => {
     expect(wallNode?.attributes?.Name).toBe('from-peer-A');
     expect(wallNode?.attributes?.Description).toBeUndefined();
   });
+
+  it('puts an element someone added under the storey of someone else (#14791)', () => {
+    const to = (path: string) => ({ 'ifc-lite::entityPath': path });
+    const owner = createCollabDoc(), create = (doc: Y.Doc, path: string, code: string, props: Record<string, unknown> = {}) =>
+      createEntity(doc, path, { attributes: { 'bsi::ifc::class': { code }, ...Object.fromEntries(Object.entries(props).map(([key, value]) => [`bsi::ifc::prop::${key}`, value])) } });
+    create(owner, 'storey', 'IfcBuildingStorey');
+    create(owner, 'other', 'IfcWall');
+    create(owner, 'otherRelation', 'IfcRelContainedInSpatialStructure', { RelatingStructure: to('storey'), RelatedElements: [to('other')] });
+    const peer = createCollabDoc();
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(owner));
+    create(peer, 'terminal', 'IfcAirTerminal');
+    create(peer, 'port', 'IfcDistributionPort');
+    create(peer, 'relation', 'IfcRelContainedInSpatialStructure', { RelatingStructure: to('storey'), RelatedElements: [to('terminal')] });
+    create(peer, 'nesting', 'IfcRelNests', { RelatingObject: to('terminal'), RelatedObjects: [to('port')] });
+    // Sorted: which client's child comes first depends on their random numbers.
+    const held = (clientId?: number) => Object.fromEntries(extractUserLayer(peer, undefined, { clientId }).data
+      .flatMap(({ path, children }) => children ? [[path, Object.values(children).sort()]] : []));
+    expect(held(peer.clientID)).toEqual({ storey: ['terminal'], terminal: ['port'] });
+    expect(held(owner.clientID)).toEqual({ storey: ['other'] });
+    expect(held()).toEqual({ storey: ['other', 'terminal'], terminal: ['port'] });
+  });
 });

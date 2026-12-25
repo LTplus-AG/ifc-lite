@@ -62,5 +62,11 @@ export interface IfcxParseOptions {
   evaluator?: Evaluator;
   /** Parametric occurrences that are stale, unresolved, invalid, failed, pending or unverified. */
   onParamDiagnostic?: (diagnostic: ParamDiagnostic) => void;
+  /**
+   * The ids earlier versions of this document were given, by path. A path in here keeps its id, any other gets a
+   * number above all of them, so the id of a deleted entity is never given out again. For the next version, add the
+   * result's `pathToId` to what was passed in. Each id is a whole number from 1 to 2147483647 and is given once.
+   */
+  knownIds?: ReadonlyMap<string, number>;
 }
 

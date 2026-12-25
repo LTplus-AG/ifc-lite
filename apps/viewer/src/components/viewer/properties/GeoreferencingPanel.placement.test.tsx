@@ -8,19 +8,21 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { resolve } from '@/i18n/registry';
-import { IfcParser } from '@ifc-lite/parser';
+import { IfcParser, type GeoreferenceInfo } from '@ifc-lite/parser';
 import { readFile } from 'node:fs/promises';
 import { cleanup, click, render, settle, type, waitFor } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
+import { stubTerrainTiles } from '@/test/terrain-tiles.js';
 import { useViewerStore } from '@/store';
 import { markMapWebglUnsupported, resetMapWebglSupportForTests } from '@/lib/geo/map-webgl-support';
 import { GeoreferencingPanel } from './GeoreferencingPanel';
 
-const originalFetch = globalThis.fetch;
+let tiles: ReturnType<typeof stubTerrainTiles> | undefined;
 const initial = useViewerStore.getState();
 afterEach(async () => {
   cleanup();
-  globalThis.fetch = originalFetch;
+  tiles?.restore();
+  tiles = undefined;
   resetMapWebglSupportForTests();
   useViewerStore.setState(initial, true);
   await settle();
@@ -50,7 +52,7 @@ async function open(coordinateInfo?: CoordinateInfo, storeyElevations?: Map<numb
 
 it('#14151 previews Paris in View, then saves a complete projected position in one undo step', async () => {
   const ui = await open();
-  globalThis.fetch = async () => Response.json({ elevation: [36.25] });
+  tiles = stubTerrainTiles(36.25);
   const paris = button('Paris');
   assert.match(paris?.textContent ?? '', /EPSG:2154/);
   assert.match(button('Manhattan')?.textContent ?? '', /EPSG:32618/);
@@ -59,7 +61,7 @@ it('#14151 previews Paris in View, then saves a complete projected position in o
   assert.equal(useViewerStore.getState().georefMutations.size, 0);
   assert.equal(useViewerStore.getState().workspaceMode, 'view');
   await waitFor(() => ui.textContent?.includes('36.25 METRE') === true, 'estimated ground height');
-  const estimate = [...ui.querySelectorAll('label')].find(label => label.textContent?.includes('Use estimated ground height'))?.querySelector('input');
+  const estimate = [...ui.querySelectorAll('label')].find(label => label.textContent?.includes(resolve('properties.georef.estimateOrigin')))?.querySelector('input');
   assert.ok(estimate?.checked);
   click(estimate);
   assert.doesNotMatch(ui.textContent ?? '', /36\.25 METRE/);
@@ -122,10 +124,11 @@ it('#14151 preserves a precise Manhattan origin, including negative height', asy
 
 it('#14151 city placement remains usable without terrain data', async () => {
   const ui = await open();
-  globalThis.fetch = async () => new Response(null, { status: 503 });
-  await choose('Paris');
-  await waitFor(() => ui.textContent?.includes('Ground height unavailable') === true, 'zero fallback');
-  await choose('Place at Paris');
+  tiles = stubTerrainTiles(null, { status: 503 });
+  // Not Paris: its height was read by the test above and is remembered.
+  await choose('Manhattan');
+  await waitFor(() => ui.textContent?.includes(resolve('properties.georef.groundUnavailable')) === true, 'zero fallback');
+  await choose('Place at Manhattan');
   await settle();
   assert.equal(useViewerStore.getState().georefMutations.get('m')?.mapConversion?.orthogonalHeight, 0);
 });
@@ -142,9 +145,9 @@ it('#14151 applies a searched terrain height at the ground storey above a baseme
   await choose('32618');
   const selector = `input[placeholder="${resolve('properties.locationMap.searchPlaceholder')}"]`;
   await waitFor(() => !!ui.querySelector(selector), 'map search');
-  globalThis.fetch = async input => String(input).includes('nominatim')
-    ? Response.json([{ lat: '40.758', lon: '-73.9855', display_name: 'Times Square' }])
-    : Response.json({ elevation: [100] });
+  tiles = stubTerrainTiles(100, {
+    other: () => Response.json([{ lat: '40.758', lon: '-73.9855', display_name: 'Times Square' }]),
+  });
   const search = ui.querySelector<HTMLInputElement>(selector);
   assert.ok(search);
   type(search, 'Times Square');
@@ -153,4 +156,67 @@ it('#14151 applies a searched terrain height at the ground storey above a baseme
   await waitFor(() => button(apply)?.disabled === false, 'terrain and projected coordinates');
   await choose(apply);
   assert.equal(useViewerStore.getState().georefMutations.get('m')?.mapConversion?.orthogonalHeight, 100);
+});
+
+it('#14679 a ground height that arrives late does not replace the height the user typed', async () => {
+  const ui = await open();
+  let answer!: () => void;
+  tiles = stubTerrainTiles(15.5, { answer: new Promise<void>(done => { answer = done; }) });
+  await choose('Vienna');
+  const height = () => ui.querySelector<HTMLInputElement>('form input[name="height"]');
+  await waitFor(() => !!height(), 'exact placement');
+  const input = height();
+  assert.ok(input);
+  type(input, '7.25');
+  await act(async () => { answer(); });
+  await waitFor(() => ui.textContent?.includes('15.5 METRE') === true, 'the estimate has arrived');
+  assert.equal(input.value, '7.25');
+  const submit = ui.querySelector<HTMLButtonElement>('form button[type="submit"]');
+  assert.ok(submit);
+  click(submit);
+  await settle();
+  assert.equal(useViewerStore.getState().georefMutations.get('m')?.mapConversion?.orthogonalHeight, 7.25);
+});
+
+it('#14679 heights marked as ellipsoidal in one model leave a height picked for another model alone', async () => {
+  markMapWebglUnsupported('probe_no_context');
+  const place = { lat: '47.3969', lon: '8.5617' };
+  tiles = stubTerrainTiles(408.5, { other: () => Response.json([{ ...place, display_name: 'Zurich' }]) });
+  const file = await readFile(new URL('../../../../public/samples/hello-wall.ifc', import.meta.url));
+  const data = await new IfcParser().parseColumnar(Uint8Array.from(file).buffer, { disableWorkerScan: true });
+  useViewerStore.setState({
+    ...fixtureModels({ ...fixtureModel('a'), ifcDataStore: data }, { ...fixtureModel('b'), ifcDataStore: data }),
+    editEnabled: false, workspaceMode: 'view', georefMutations: new Map(),
+  });
+  const store = useViewerStore.getState();
+  store.setCesiumSourceModelId('a');
+  store.setCesiumHeightsAreEllipsoidal(true);
+  const georef: GeoreferenceInfo = {
+    hasGeoreference: true, projectedCRS: { id: 3, name: 'EPSG:32632', mapUnitScale: 1 },
+    mapConversion: { id: 1, sourceCRS: 2, targetCRS: 3, eastings: 466000, northings: 5247000, orthogonalHeight: 0 },
+  };
+  const pick = async (modelId: string) => {
+    const ui = render(<GeoreferencingPanel georef={georef} modelId={modelId} schemaVersion="IFC4" enableEditing lengthUnitScale={1} />);
+    const field = `input[placeholder="${resolve('properties.locationMap.searchPlaceholder')}"]`;
+    const opener = [...ui.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === resolve('properties.locationMap.searchTooltip'));
+    if (!ui.querySelector(field) && opener) click(opener);
+    await waitFor(() => !!ui.querySelector(field), 'map search');
+    type(ui.querySelector<HTMLInputElement>(field)!, 'Zurich');
+    await choose('Zurich');
+    const apply = resolve('properties.locationMap.applyToEastingsNorthingsHeight');
+    await waitFor(() => button(apply)?.disabled === false, 'the picked height');
+    await choose(apply);
+    cleanup();
+    return useViewerStore.getState().georefMutations.get(modelId)?.mapConversion?.orthogonalHeight ?? NaN;
+  };
+  assert.equal(await pick('b'), 408.5, 'the other model keeps heights above sea level');
+  const ellipsoidal = await pick('a');
+  assert.ok(ellipsoidal > 454 && ellipsoidal < 458, `the marked model gets the geoid height added: ${ellipsoidal}`);
+
+  // The 3D world and its ground height follow the model it shows.
+  store.setCesiumSourceModelId('b');
+  assert.equal(useViewerStore.getState().cesiumHeightsAreEllipsoidal, false);
+  assert.equal(await pick('b'), 408.5);
+  store.setCesiumSourceModelId('a');
+  assert.equal(useViewerStore.getState().cesiumHeightsAreEllipsoidal, true, 'and the mark is still there on return');
 });

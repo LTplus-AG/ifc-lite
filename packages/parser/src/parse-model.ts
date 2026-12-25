@@ -4,19 +4,15 @@
 
 import { safeUtf8Decode } from '@ifc-lite/data';
 import { IfcParser, type IfcDataStore, type ParseOptions } from './index.js';
+import { IfcInputError, type IfcInputErrorCode } from './ifc-input-error.js';
 import { unwrapIfcZipView } from './ifczip.js';
 import type { EntityScanReport } from './scan-report.js';
 import { STEP_TRIVIA } from './step-trivia.js';
 import { inspectStepEnvelope } from './step-envelope.js';
 
+export { IfcInputError, type IfcInputErrorCode };
+
 const STEP_START = new RegExp(`^${STEP_TRIVIA}ISO-10303-21${STEP_TRIVIA};`);
-export type IfcInputErrorCode = 'EMPTY_INPUT' | 'INVALID_STEP' | 'TRUNCATED_STEP' | 'MISSING_DATA' | 'INVALID_ARCHIVE';
-export class IfcInputError extends Error {
-  constructor(readonly code: IfcInputErrorCode, message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = 'IfcInputError';
-  }
-}
 export interface ParseModelOptions extends ParseOptions {
   /** Used only in diagnostics; bytes are supplied directly and no I/O is performed. */
   label?: string;

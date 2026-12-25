@@ -12,6 +12,7 @@
 import {
   BufferAttribute, BufferGeometry, CanvasTexture, DoubleSide, IcosahedronGeometry, InstancedBufferAttribute, InstancedBufferGeometry, LinearMipmapLinearFilter, Mesh, RepeatWrapping, ShaderMaterial, Vector3,
 } from 'three';
+import { fetchFile } from '../../again.js';
 import type { LevelContext } from '../../contract.js';
 import type { SunShadow } from './shadow.js';
 import { COMMON_GLSL } from './shading.js';
@@ -214,9 +215,7 @@ export interface Trees {
 }
 
 export async function createTrees(context: LevelContext, uniforms: Uniforms, shadow: SunShadow): Promise<Trees> {
-  const response = await fetch(context.asset('city/trees.bin'), { signal: context.signal });
-  if (!response.ok) throw new Error(`trees: ${response.status}`);
-  const bytes = await response.arrayBuffer();
+  const bytes = await (await fetchFile(context.asset('city/trees.bin'), context)).arrayBuffer();
   const count = Math.floor(bytes.byteLength / STRIDE);
   const [wide, small] = [new Int16Array(bytes, 0, count * 6), new Uint8Array(bytes)];
   const tree = new Float32Array(count * 4);

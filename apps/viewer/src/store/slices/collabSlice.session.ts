@@ -12,15 +12,10 @@
 
 import type {
   CollabSession,
-  LocalPlacement,
-  ModelSlotRef,
   PresenceState,
   ProviderKind,
   UserIdentity,
 } from '@ifc-lite/collab';
-import type { IfcDataStore } from '@ifc-lite/parser';
-import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
-import { bindRoomPropertyApi } from '@/lib/collab/room-property-api';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { collabServerUrl } from '@/lib/collab/config';
 import {
@@ -38,7 +33,6 @@ import type { PlacementSweepApi } from '@/lib/collab/placement-sweep';
 import type { ViewerState } from '../index.js';
 import type {
   CollabRole,
-  CollabSeedInput,
   CollabSessionRuntime,
   CollabSlice,
 } from './collabSlice.types.js';
@@ -48,8 +42,6 @@ export type CollabSliceSet = (
     | Partial<ViewerState>
     | ((state: ViewerState) => Partial<ViewerState>),
 ) => void;
-
-type RoomIfcxParser = (buffer: ArrayBuffer) => Promise<ViewerModelPayload>;
 
 export function pickProvider(): ProviderKind {
   // With a server configured we run both local persistence and live sync;
@@ -163,7 +155,7 @@ export async function bootstrapCollabSession(params: {
     ]);
     onRuntimeLoaded(loadedRuntime);
     rt = loadedRuntime;
-    const collab = bindRoomPropertyApi(rawCollab);
+    const collab = rt.bindRoomPropertyApi(rawCollab);
     collabMod = collab;
     apis = collabAttemptApis(collab);
     attempt.apis = apis;
@@ -216,113 +208,6 @@ export async function bootstrapCollabSession(params: {
   };
   attempt.setBlobStoreFactory(() => rt.createSharedBlobStore(collabMod, collabServerUrl(), token));
   return { session, collabMod, apis, rt, sweepApi };
-}
-
-export async function runOwnerSeedPhase(params: {
-  bootstrapped: BootstrappedCollabSession;
-  seed: CollabSeedInput;
-  roomId: string;
-  token?: string;
-  roomModels: Map<string, ModelSlotRef>;
-  parseIfcx: RoomIfcxParser;
-  isCurrent: () => boolean;
-  set: CollabSliceSet;
-}): Promise<void> {
-  const { bootstrapped, seed, roomId, token, roomModels, parseIfcx, isCurrent, set } = params;
-  const { session, collabMod, apis, rt } = bootstrapped;
-  const outcome = await rt.runOwnerSeed(
-    rt.buildOwnerSeedDeps({
-      session,
-      seed,
-      collab: collabMod,
-      geomApi: apis.geom,
-      serverUrl: collabServerUrl(),
-      roomId,
-      token,
-      roomModels,
-      parseIfcx,
-      isCurrent,
-      onPhase: (phase) => {
-        if (isCurrent()) set({ collabSeedPhase: phase });
-      },
-      onProgress: (progress) => {
-        if (isCurrent()) set({ collabSeedProgress: progress });
-      },
-    }),
-  );
-  if (outcome && isCurrent()) {
-    set({ collabSeedPhase: outcome.phase, collabSeedFailure: outcome.failure });
-  }
-}
-
-export async function runRecipientReconstructPhase(params: {
-  bootstrapped: BootstrappedCollabSession;
-  attempt: CollabAttempt;
-  roomId: string;
-  token?: string;
-  loadParseIfcx: () => Promise<RoomIfcxParser>;
-  isCurrent: () => boolean;
-  get: () => ViewerState;
-  set: CollabSliceSet;
-  reconcile: (modelId: string, store: IfcDataStore, entityId: number, placement: LocalPlacement) => void;
-}): Promise<void> {
-  const { bootstrapped, attempt, roomId, token, loadParseIfcx, isCurrent, get, set, reconcile } = params;
-  const { session, collabMod, apis, rt, sweepApi } = bootstrapped;
-  try {
-    await session.whenSynced;
-    const parseIfcx = await loadParseIfcx();
-    const blobStore = await rt.createSharedBlobStore(collabMod, collabServerUrl(), token);
-    const reconstructor = rt.createRoomReconstructor({
-      roomId,
-      session,
-      collab: collabMod,
-      geomApi: apis.geom,
-      sweepApi,
-      blobStore,
-      parseIfcx,
-      get,
-      setRoomModels: (models) => {
-        if (isCurrent()) set({ collabRoomModels: models });
-      },
-      notify: (message) => {
-        if (isCurrent()) set({ collabGeometryNotice: message });
-      },
-      applied: () => ({ loc: attempt.placementAppliedLoc, yaw: attempt.placementAppliedYaw }),
-      reconcile,
-    });
-    if (isCurrent() && !get().ifcDataStore) {
-      await reconstructor.reconstruct();
-    }
-    reconstructor.attachLive();
-    attempt.onRetire(reconstructor.teardown);
-  } catch (err) {
-    if (!isCurrent()) return;
-    console.error('[collab] model reconstruction failed:', err);
-  }
-}
-
-export function attachCollabAnnotations(
-  attempt: CollabAttempt,
-  session: CollabSession,
-  apis: CollabAttemptApis,
-  rt: CollabSessionRuntime,
-  get: () => ViewerState,
-): void {
-  try {
-    attempt.onRetire(rt.attachAnnotationInbound(session, apis.annotation, {
-      myId: () => get().collabIdentity.id,
-      getLocal: () => get().annotations,
-      upsertRemote: (a) => get().upsertRemoteAnnotation(a),
-      removeRemote: (id) => get().removeRemoteAnnotation(id),
-    }));
-    if (get().canCollabComment()) {
-      for (const a of get().annotations.values()) {
-        if (!a.remote) get().mirrorAnnotationUpsert(a);
-      }
-    }
-  } catch (err) {
-    console.error('[collab] annotation sync setup failed:', err);
-  }
 }
 
 export function teardownCollabSession(set: CollabSliceSet, get: () => ViewerState): void {

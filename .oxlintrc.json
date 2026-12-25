@@ -184,6 +184,11 @@
       "rules": { "no-restricted-properties": "off" }
     },
     {
+      // The landing page has no React: three.js names functions `use` and `useWorkers`.
+      "files": ["apps/landing/**"],
+      "rules": { "react/rules-of-hooks": "off" }
+    },
+    {
       // #5813: native dialogs block rendering and have no shared focus contract.
       "files": ["apps/viewer/src/**"],
       "rules": { "no-alert": "error" }
@@ -215,7 +220,6 @@
     "**/*.d.ts",
     "apps/viewer/src/lib/scripts/templates/**",
     "**/generated/**",
-    "**/__fixtures__/**",
-    "apps/landing/**"
+    "**/__fixtures__/**"
   ]
 }

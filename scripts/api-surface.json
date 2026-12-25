@@ -10251,6 +10251,7 @@
     "computeTransformMatrix: function",
     "contiguousSourceBytes: function",
     "createLayerStack: function",
+    "createNamedSetReader: function",
     "createPathIndex: function",
     "createSchemaEntityNameSnapshot: function",
     "createSyntheticDataStore: function",

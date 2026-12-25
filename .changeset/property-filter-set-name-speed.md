@@ -1,7 +1,7 @@
 ---
-"@ifc-lite/parser": patch
+"@ifc-lite/parser": minor
 "@ifc-lite/query": patch
 "@ifc-lite/sdk": patch
 ---
 
-Filtering entities by property or quantity set in `bim.query().where()` and `EntityQuery.whereProperty()` is substantially faster on STEP models. Queries now inspect set names before decoding property or quantity members, read quantity sets only when property sets do not match on unedited stores, and construct entity records only for surviving matches.
+Filtering elements by a property or quantity in `bim.query().where()` and `EntityQuery.whereProperty()` is much faster on STEP models. A filter now reads the names of the sets first and decodes only the sets it asks for. `@ifc-lite/parser` exports the reader for this as `createNamedSetReader`.

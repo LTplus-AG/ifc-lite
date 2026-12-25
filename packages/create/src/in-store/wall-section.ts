@@ -104,30 +104,34 @@ function directions({ x, parts: [{ at: [a, b] }] }: Stretch, metre: number): Int
  * A step taken for the end of a layer lies before the returned point, any other not.
  */
 function endOfWall(stretches: readonly Stretch[], metre: number): number {
-  const first = stretches[0]?.x[0] ?? 0;
-  const past = 2 * NOISE * metre;
-  let end = first, widens = false, before: Stretch | undefined, heading: Interval | null = null;
+  const first = stretches[0]?.x[0] ?? 0, step = STEP * metre;
+  const near = (x: number) => x - first <= END * metre;
+  let end = first, widens = false, before: Interval | null = null;
+  let mitre: Interval | null = null; // the directions of the two faces along it
+  let base: Interval = [0, 0]; // the wall that layers are added to
+  /** Whether layers may have made `base` into `to` by now. */
+  const layers = (to: Interval, x: number) => near(x) && growth(base, to)[0] <= LAYERS * metre;
   for (const stretch of stretches) {
     if (stretch.parts.length !== 1) break;
-    const [{ at }] = stretch.parts;
-    const near = (x: number) => x - first <= END * metre;
+    const [from, to] = stretch.parts[0].at;
     if (before) {
-      const [out, back] = growth(before.parts[0].at[1], at[0]);
-      if (back > STEP * metre || (out > STEP * metre && !(near(stretch.x[0]) && out <= LAYERS * metre))) break;
-      if (out > STEP * metre) end = stretch.x[0] + past;
-    }
-    const [out, back] = growth(at[0], at[1]);
-    if (back > STEP * metre) break;
-    const now = directions(stretch, metre), was: Interval | null = heading;
-    if (out > STEP * metre) {
-      const fromNothing = !before && depth(at[0]) <= STEP * metre;
-      const straightOn = widens && was !== null && now !== null && now.every((d, i) => Math.abs(d - was[i]) < 0.1);
-      if (!fromNothing && !straightOn && !(near(stretch.x[1]) && out <= LAYERS * metre)) break;
+      const [out, back] = growth(before, from);
+      if (back > step || (out > step && !layers(from, stretch.x[0]))) break;
+      if (out > step) end = stretch.x[0] + 2 * NOISE * metre;
+    } else base = from;
+    const [out, back] = growth(from, to);
+    if (back > Math.max(step, out / 20)) break; // the other face of a mitred wall may taper a little
+    if (out > step) {
+      const heading = directions(stretch, metre);
+      if (!before && depth(from) <= step) mitre = heading;
+      const onMitre = mitre !== null && heading !== null && (!before || widens || near(stretch.x[0]))
+        && heading.every((d, i) => Math.abs(d - mitre![i]) < 0.1);
+      if (onMitre) base = to;
+      else if (!layers(to, stretch.x[1])) break;
       end = stretch.x[1];
     }
-    widens = out > STEP * metre;
-    before = stretch;
-    heading = now ?? heading;
+    widens = out > step;
+    before = to;
   }
   return end;
 }

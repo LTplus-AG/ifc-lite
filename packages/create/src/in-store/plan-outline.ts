@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * A body's outline in plan, one ring per extruded solid (#15251). Bounds may be
- * read from a profile's points in any order; an outline needs the order in which
+ * A body's outline in plan, one ring per extruded solid (#15251). A profile's
+ * bounds can do with its points in any order; an outline needs the order in which
  * the curve runs through them, and must know of every hole. Where that is not
  * certain there is no outline, and only the bounds are known.
  */
@@ -50,7 +50,9 @@ function alongSegments(points: readonly Point2[], segments: readonly unknown[]):
     const at = indices.map((index) => { const i = num(index); return i === null ? undefined : points[i - 1]; });
     if (at.length < 2 || at.some((p) => p === undefined)) return null;
     const own = at as Point2[];
-    if (ring.length === 0) ring.push(own[0]);
+    const last = ring.at(-1);
+    if (!last) ring.push(own[0]);
+    else if (last[0] !== own[0][0] || last[1] !== own[0][1]) return null; // not one curve
     if (type === 'IFCLINEINDEX') ring.push(...own.slice(1));
     else if (type === 'IFCARCINDEX' && own.length === 3) ring.push(...arcPoints(own[0], own[1], own[2]));
     else return null;

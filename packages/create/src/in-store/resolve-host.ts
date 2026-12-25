@@ -299,10 +299,11 @@ function extrudedPoints(reader: AnchorEntityReader, attrs: unknown[], out: Vec3[
   if (!frame) return [];
   const extruded = (points: Point2[]) => points.flatMap(([px, py]) =>
     [0, 1].map((t) => applyFrame(frame, [px + d[0] * t, py + d[1] * t, d[2] * t])));
-  const points = extruded(outline);
-  for (const p of points) out.push(p);
+  // The bounds must hold the arcs of the outline too, or two openings in a curve would not be seen to overlap.
   const ring = profileRing(reader, profileId, outline);
-  return ring === outline ? points : extruded(ring ?? []);
+  const points = extruded(ring ?? outline);
+  for (const p of points) out.push(p);
+  return ring ? points : [];
 }
 
 /** Profile outline in the solid's XY, after the profile's own Position. */

@@ -4,7 +4,7 @@
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { authoredText } from '@/utils/spatialHierarchy';
+import { authoredText } from '@/utils/authoredText';
 
 /** Live entity `Name` across parsed columns and mutation overlay (positional slot 2). */
 export function effectiveTreeEntityName(

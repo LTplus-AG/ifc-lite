@@ -4,7 +4,7 @@
 
 import type { MutablePropertyView, NewEntity } from '@ifc-lite/mutations';
 import { getAttributeNames, getAttributeNamesAcrossSchemas, SKIP_DISPLAY_ATTRS } from '@ifc-lite/parser';
-import { authoredText } from '@/utils/spatialHierarchy';
+import { authoredText } from '@/utils/authoredText';
 
 type DisplayAttribute = { name: string; value: string | number | boolean };
 

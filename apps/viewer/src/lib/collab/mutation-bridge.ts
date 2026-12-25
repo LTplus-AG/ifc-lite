@@ -216,7 +216,7 @@ export function applyRemoteAttribute(
   if (index >= 0) {
     const decoded = decodeRoomAttributeValue(store, value);
     if (decoded.ok) {
-      view.setPositionalAttribute(entityId, index, roomSlotAttributeValue(store, entityType, index, decoded.value) as Parameters<MutablePropertyView['setPositionalAttribute']>[2]);
+      view.setPositionalAttribute(entityId, index, roomSlotAttributeValue(store, entityType, index, decoded.value, attrName.startsWith('bsi::ifc::prop::')) as Parameters<MutablePropertyView['setPositionalAttribute']>[2]);
       return null;
     }
     return decoded.reason;

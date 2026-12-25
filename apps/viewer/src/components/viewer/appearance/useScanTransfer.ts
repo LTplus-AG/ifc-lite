@@ -9,7 +9,7 @@ import { useChanged } from '@/hooks/useChanged';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
-import { authoredElementName } from '@/utils/spatialHierarchy';
+import { authoredElementName } from '@/utils/authoredText';
 import { appearanceOwners } from '@/lib/appearance/scope';
 import { appearanceAssets } from '@/lib/appearance/model-assets';
 import type { AppearanceAssetOwner } from '@/lib/appearance/assets';

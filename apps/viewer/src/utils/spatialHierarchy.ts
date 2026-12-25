@@ -215,16 +215,7 @@ export function buildSpatialAncestryIndex(
   };
 }
 
-/** Authored text as a reader sees it: text that looks like a STEP token is held as `{ literal }`. */
-export function authoredText(value: unknown): unknown {
-  return value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string' ? value.literal : value;
-}
-
-/** The Name a created entity was authored with. */
-export function authoredElementName(record: { readonly attributes?: readonly unknown[] } | null | undefined): string {
-  const name = authoredText(record?.attributes?.[2]);
-  return typeof name === 'string' ? name : '';
-}
+export { authoredText, authoredElementName } from './authoredText';
 
 /**
  * Register a freshly-authored element into an ALREADY-BUILT spatial hierarchy,

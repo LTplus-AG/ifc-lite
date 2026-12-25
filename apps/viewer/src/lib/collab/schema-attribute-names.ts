@@ -119,7 +119,15 @@ export const stringAttributeSlotsForStore = perClass((store, type): readonly boo
 });
 
 /** Wrap a plain STEP-token-like string for a declared STRING slot so positional export quotes it (#14568). */
-export function roomSlotAttributeValue(store: IfcDataStore, type: string, index: number, value: unknown): unknown {
+export function roomSlotAttributeValue(
+  store: IfcDataStore,
+  type: string,
+  index: number,
+  value: unknown,
+  canonicalKey = true,
+): unknown {
+  // Older viewers sent a cleared attribute as an unprefixed plain key with bare '$'.
+  if (!canonicalKey && value === '$') return null;
   if (typeof value !== 'string' || !stringAttributeSlotsForStore(store, type)[index]) return value;
   return serializeStepValue(value).startsWith("'") ? value : stepString(value);
 }

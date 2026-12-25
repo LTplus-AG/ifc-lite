@@ -5,7 +5,7 @@
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore, type FederatedModel } from '@/store';
-import { authoredElementName } from '@/utils/spatialHierarchy';
+import { authoredElementName } from '@/utils/authoredText';
 import { classMemberParts } from './classMemberRows';
 import { effectiveTreeEntityName } from './effectiveTypeEntities';
 import { makeAssemblyGeometry } from './productTree';

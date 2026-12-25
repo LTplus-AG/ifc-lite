@@ -6,7 +6,7 @@ import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/m
 import type { LevelStorey } from '@ifc-lite/drawing-2d';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { readEffectiveEntity, type EffectiveEntity } from '../lib/effective-entity.js';
-import { authoredText } from '../utils/spatialHierarchy.js';
+import { authoredText } from '../utils/authoredText.js';
 import { getIfcLengthUnitScale } from '../lib/geo/effective-georef.js';
 import { resolveProductPlacementMeters } from '../lib/geo/product-origin.js';
 

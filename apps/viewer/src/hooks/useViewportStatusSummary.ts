@@ -30,7 +30,7 @@ import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effe
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { useLoadWindowHold } from '@/hooks/loadWindow';
-import { authoredText } from '@/utils/spatialHierarchy';
+import { authoredText } from '@/utils/authoredText';
 
 /** `IfcRoot.Name` is positional slot 2 across IFC2X3, IFC4, and IFC4X3. */
 const IFC_ROOT_NAME_SLOT = 2;

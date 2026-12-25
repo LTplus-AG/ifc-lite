@@ -38,7 +38,7 @@ import { buildStoreyWorkplane, isWorkplane } from '@/lib/commands/modeling/workp
 import { commitElementAlignment, commitElementTransform, planSelectionTransform } from '@/lib/element-transform/commit';
 import { writeReviewedStoreyReassignment } from './model-authoring-storey-reassignment';
 import { writeNativeSplit } from './model-authoring-split';
-import { authoredText } from '@/utils/spatialHierarchy';
+import { authoredText } from '@/utils/authoredText';
 import { recordModellingEdit, recordModellingCommit } from '@/store/slices/mutation-modelling-records';
 import { takeLayerFollow, type LayerFollow } from '@/lib/authoring/material-layers';
 import { reportLayerFollow } from '@/lib/authoring/layer-follow-report';

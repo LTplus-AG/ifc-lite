@@ -25,10 +25,14 @@ it('returns the attributes unchanged without a view or edits', () => {
   assert.deepEqual(mergeAttributeMutations(SITE, new MutablePropertyView(null, 'm'), 6, 'IfcSite'), SITE);
 });
 
-it('drops an attribute when a positional edit clears its slot to null', () => {
-  const view = new MutablePropertyView(null, 'm');
-  view.setPositionalAttribute(6, 2, null);
-  assert.deepEqual(mergeAttributeMutations(SITE, view, 6, 'IfcSite'), [{ name: 'RefElevation', value: 12 }]);
+it('drops an attribute when a positional edit clears its slot to null or bare $', () => {
+  const viewNull = new MutablePropertyView(null, 'm');
+  viewNull.setPositionalAttribute(6, 2, null);
+  assert.deepEqual(mergeAttributeMutations(SITE, viewNull, 6, 'IfcSite'), [{ name: 'RefElevation', value: 12 }]);
+
+  const viewDollar = new MutablePropertyView(null, 'm');
+  viewDollar.setPositionalAttribute(6, 2, '$');
+  assert.deepEqual(mergeAttributeMutations(SITE, viewDollar, 6, 'IfcSite'), [{ name: 'RefElevation', value: 12 }]);
 });
 
 it('unwraps { literal } text attributes on overlay entities and omits the same non-display slots as loaded elements (#14568)', async () => {

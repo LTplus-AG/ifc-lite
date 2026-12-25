@@ -250,4 +250,47 @@ describe('flattened IFCX overlay plain token-like text applied to a STEP room ow
     const clearedLine = cleared.split('\n').find((line) => line.startsWith(`#${expressId}=IFCWALL(`));
     assert.match(clearedLine ?? '', /^#\d+=IFCWALL\('[^']{22}',[^,]*,\$,'\$','\*',/);
   });
+
+  it('keeps live clears sent as bare $ by older viewers, positional edits, and addEntity unset on STEP export', async () => {
+    const { ownerDoc, peerDoc, peer, owner } = await sharedRoom();
+    const { expressId } = addWall(owner.adapter, OWNER_MODEL, 30, 'KeepMe');
+    const path = pathForEntity(owner.store, expressId);
+    assert.ok(path);
+    roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(ownerDoc));
+    await peer.reconstructor.reconstruct();
+
+    // (a) Older viewer clears Description via unprefixed plain key 'Description' = '$'.
+    collab.setAttribute(peerDoc, path, 'Description', '$');
+    roomYjs.applyUpdate(ownerDoc, roomYjs.encodeStateAsUpdate(peerDoc));
+    assert.deepEqual(owner.rejected, []);
+    const afterOlder = await exportStep(OWNER_MODEL, owner.store, owner.view);
+    const olderLine = afterOlder.split('\n').find((line) => line.startsWith(`#${expressId}=IFCWALL(`));
+    assert.match(olderLine ?? '', /^#\d+=IFCWALL\('[^']{22}',[^,]*,'KeepMe',\$,'KeepMe',/);
+
+    // (b) Current viewer clears ObjectType (slot 4) via positional '$'.
+    const model = roomModel(peer);
+    const peerClient = client(peerDoc, model.id, model.ifcDataStore!);
+    const peerWallId = localIdOf(model, path);
+    peerClient.adapter.setPositionalAttribute(model.id, peerWallId, 4, '$');
+    roomYjs.applyUpdate(ownerDoc, roomYjs.encodeStateAsUpdate(peerDoc));
+    assert.deepEqual(owner.rejected, []);
+    const afterPositional = await exportStep(OWNER_MODEL, owner.store, owner.view);
+    const positionalLine = afterPositional.split('\n').find((line) => line.startsWith(`#${expressId}=IFCWALL(`));
+    assert.match(positionalLine ?? '', /^#\d+=IFCWALL\('[^']{22}',[^,]*,'KeepMe',\$,\$,/);
+
+    // (c) Scripted addEntity with bare '$' in slot 3 (unset) and { literal: '$' } in slot 2 (literal '$').
+    const created = peerClient.adapter.addEntity(model.id, {
+      type: 'IfcWall',
+      attributes: ['0peerbareunset00000000', '$', { literal: '$' }, '$', null, null, null, '$', null],
+    });
+    const createdPath = pathForEntity(peerClient.store, created.expressId);
+    assert.ok(createdPath);
+    roomYjs.applyUpdate(ownerDoc, roomYjs.encodeStateAsUpdate(peerDoc));
+    assert.deepEqual(owner.rejected, []);
+    const ownerCreatedId = entityForPath(owner.store, createdPath);
+    assert.ok(ownerCreatedId !== null);
+    const afterCreate = await exportStep(OWNER_MODEL, owner.store, owner.view);
+    const createdLine = afterCreate.split('\n').find((line) => line.startsWith(`#${ownerCreatedId}=IFCWALL(`));
+    assert.match(createdLine ?? '', /^#\d+=IFCWALL\('0peerbareunset00000000',\$,'\$',\$,\$,\$,\$,\$,\$\);/);
+  });
 });

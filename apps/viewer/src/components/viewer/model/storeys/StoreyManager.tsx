@@ -28,7 +28,7 @@ import { activateStorey, deleteStorey, reviewStoreyDeletion } from '@/lib/storey
 import { formatElevation } from '@/lib/storeys/storey-length';
 import { notApplied, storeyOutcomeRefusal } from '@/lib/storeys/storey-text';
 import { modelStoreys } from '@/lib/commands/modeling/workspace-storeys';
-import { authoredElementName } from '@/utils/spatialHierarchy';
+import { authoredElementName } from '@/utils/authoredText';
 import { addStoreyKeepingSession } from './add-storey';
 import { loadStoreyToastAction, storeyUndoAction } from './storey-toast';
 import { StoreyRow } from './StoreyRow';

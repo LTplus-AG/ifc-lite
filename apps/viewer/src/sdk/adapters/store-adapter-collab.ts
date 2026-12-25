@@ -39,7 +39,7 @@ export function initialRoomAttributes(
     const name = names[index];
     if (name && name !== 'GlobalId' && value !== undefined) {
       attributes[`bsi::ifc::prop::${name}`] = encodeRoomAttributeValue(
-        dataStore, normalizeStepRealAttribute(type, name, value), referenceSlots[index] ?? false, resolvePath, budget,
+        dataStore, normalizeStepRealAttribute(type, name, value === '$' ? null : value), referenceSlots[index] ?? false, resolvePath, budget,
       );
     }
   });

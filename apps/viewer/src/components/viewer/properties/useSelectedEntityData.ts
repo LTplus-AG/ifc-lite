@@ -11,7 +11,7 @@ import type { EntityRef, FederatedModel } from '@/store/types';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { createQueryAdapter } from '@/sdk/adapters/query-adapter';
 import { isMaterialDefinitionType } from '@/utils/materialDefinitionTypes';
-import { authoredText } from '@/utils/spatialHierarchy';
+import { authoredText } from '@/utils/authoredText';
 import type { PropertySet } from './encodingUtils';
 import { effectiveTypeProperties, liveTypeOccurrences } from './effectiveTypeProperties';
 import { effectiveQuantitySets } from './effectiveSets';

@@ -7,7 +7,7 @@ import { RelationshipType } from '@ifc-lite/data';
 import { readRelatedLists } from '@ifc-lite/create';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectivePropertySets } from './effectiveSets';
-import { authoredText } from '@/utils/spatialHierarchy';
+import { authoredText } from '@/utils/authoredText';
 
 /**
  * The type relationships as they are now. With an overlay over a file's own

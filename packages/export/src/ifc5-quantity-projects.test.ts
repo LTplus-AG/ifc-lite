@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { declareProjectUnits, extractQuantitiesOnDemand, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { declareProjectUnits, extractPropertiesOnDemand, extractQuantitiesOnDemand, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { MM, bytesOf, guid } from './__fixtures__/ifcx-property-model.js';
 import { Ifc5Exporter } from './ifc5-exporter.js';
 
@@ -147,6 +147,36 @@ describe('quantities in a file with several projects (#15081)', () => {
     view.setEntityType(60, 'IFCPROJECT');
     view.setPositionalAttribute(12, 4, '#60');
     expect(exported(store, view)).toMatchObject({ 'wall 14': IN_MILLIMETRES, 'wall 24': IN_MILLIMETRES });
+  });
+});
+
+describe('a changes-only file over a source with several projects (#15081)', () => {
+  const SPAN = `#60=IFCPROPERTYSINGLEVALUE('Span',$,IFCLENGTHMEASURE(3000.),$);
+#61=IFCPROPERTYSET('${guid(61)}',$,'Pset_Own',$,(#60));
+#62=IFCRELDEFINESBYPROPERTIES('${guid(62)}',$,$,$,(#14,#24,#34),#61);`;
+  const SPAN_KEY = 'bsi::ifc::v5a::Pset_Own::Span', LENGTH_KEY = `bsi::ifc::v5a::${QTO}::Length`;
+
+  it.each<[string, (view: MutablePropertyView) => void, unknown]>([
+    ['left its project', (view) => { view.deleteEntity(23); }, undefined],
+    ['is below a site that left its project', (view) => { view.deleteEntity(22); }, undefined],
+    ['moved into the other project', (view) => { view.setPositionalAttribute(23, 5, '#11'); }, 3000],
+    ['is as it was', () => {}, 3],
+  ])('a wall that %s has the values of a full export', async (_, edit, value) => {
+    const store = await twoProjects(MM, SPAN), view = viewOf(store);
+    view.setOnDemandExtractor((id: number) => extractPropertiesOnDemand(store, id));
+    const wall = (changed: MutablePropertyView | undefined, changesOnly = false): Record<string, unknown> => {
+      const { content } = new Ifc5Exporter(store, undefined, changed).export({ includeGeometry: false, onlyKnownProperties: false, onlyTreeEntities: false,
+        ...(changesOnly ? { changesOnly, visibleOnly: true, isolatedEntityIds: new Set([24]) } : {}) });
+      const { data } = JSON.parse(content) as { data: Array<{ attributes?: Record<string, unknown> }> };
+      return data.find(({ attributes }) => attributes?.['bsi::ifc::prop::Name'] === 'wall 24')!.attributes!;
+    };
+    const source = wall(undefined);
+    expect([source[LENGTH_KEY], source[SPAN_KEY]]).toMatchObject([{ value: 3 }, { value: 3 }]);
+    edit(view);
+    const full = wall(view);
+    const over = Object.fromEntries(Object.entries({ ...source, ...wall(view, true) }).filter(([, now]) => now !== null));
+    expect(over).toEqual(full);
+    expect([LENGTH_KEY, SPAN_KEY].map((key) => (full[key] as { value: number } | undefined)?.value)).toEqual([value, value]);
   });
 });
 

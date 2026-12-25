@@ -11,11 +11,13 @@ import { StringTable } from '@ifc-lite/data';
 import { composeIfcx, extractProperties, isTypedPropertyValue, parseIfcxJson, parseV5aKey, V5A_ATTR_PREFIX, type ComposedNode, type IfcxFile } from '@ifc-lite/ifcx';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { getEffectiveEntityIndex } from './effective-index.js';
 import { IFC5_KNOWN_PROP_NAMES } from './ifc5-export-helpers.js';
 import { readPsetsForIfc5, writePsetProperties } from './ifc5-pset-properties.js';
 import { Ifc5PropertyUnits } from './ifc5-property-units.js';
 import { Ifc5QuantityWriter } from './ifc5-quantities.js';
 import { Ifc5QuantityReader } from './ifc5-quantity-read.js';
+import { buildIfc5TreeScope } from './ifc5-tree-scope.js';
 
 type Attributes = Record<string, unknown>;
 const NAME = 'bsi::ifc::prop::Name', LEGACY_NAME = 'bsi::ifc::name', DESCRIPTION = 'bsi::ifc::prop::Description';
@@ -71,13 +73,17 @@ function statedBy(key: string, value: unknown, source: Members, baseQuantities: 
 /** Adds the removals of one element to its attributes. `name` and `description` are those the session has. */
 export type RemovedValues = (attributes: Attributes, entityId: number, now: { name: string; description: string }) => void;
 
-/** For a changes-only export of `view`; without one there is nothing to remove. */
+/** For a changes-only export of `view`; without one there is nothing to remove. `parentOf` is the tree with its edits. */
 export function removedValues(
   store: IfcDataStore, view: MutablePropertyView | null, onlyKnown: boolean, includeProperties = true, parentOf: ReadonlyMap<number, number> = new Map(),
 ): RemovedValues {
   if (!view) return () => {};
-  const before = new Ifc5QuantityWriter(store, null, false, parentOf), after = new Ifc5QuantityWriter(store, view, false, parentOf);
-  const unitsBefore = new Ifc5PropertyUnits(store, null, parentOf), unitsAfter = new Ifc5PropertyUnits(store, view, parentOf);
+  // What the source says is in the units of the project the element was in there. The tree decides only between several projects.
+  // @raw-entity-enumeration-ok asks which projects the unedited source has
+  const parentBefore = (store.entityIndex.byType.get('IFCPROJECT')?.length ?? 0) < 2 ? parentOf
+    : buildIfc5TreeScope(store, getEffectiveEntityIndex(store, null, false), null).parentOf;
+  const before = new Ifc5QuantityWriter(store, null, false, parentBefore), after = new Ifc5QuantityWriter(store, view, false, parentOf);
+  const unitsBefore = new Ifc5PropertyUnits(store, null, parentBefore), unitsAfter = new Ifc5PropertyUnits(store, view, parentOf);
   const quantitiesBefore = new Ifc5QuantityReader(store, null), quantitiesAfter = new Ifc5QuantityReader(store, view);
 
   const cleared = (id: number, now: { name: string; description: string }): string[] => [

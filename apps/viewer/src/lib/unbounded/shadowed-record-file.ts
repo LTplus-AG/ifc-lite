@@ -93,6 +93,16 @@ export class ShadowedRecordMask {
   }
 }
 
+/** A declared but invalid mask is a cold miss. An index without a mask is valid. */
+export async function readWarmShadowedRecords(
+  dir: OpfsDirLike, fileSize: number, expectedBytes?: number,
+): Promise<File | null | undefined> {
+  if (expectedBytes === undefined) return undefined;
+  const file = await dir.readFile?.(SHADOWED_RECORDS_NAME);
+  if (!file || file.size !== expectedBytes || !(await new ShadowedRecordMask(file, fileSize).isValid())) return null;
+  return file;
+}
+
 export function maskFileReader(file: UnboundedFileReader, shadowed: Blob | undefined): UnboundedFileReader {
   if (!shadowed) return file;
   const mask = new ShadowedRecordMask(shadowed, file.size);

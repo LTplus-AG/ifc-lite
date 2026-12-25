@@ -144,7 +144,6 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     return this.held !== undefined || (this.index?.complete === true && this.closing === undefined);
   }
 
-  /** The worker lives. While requests wait, its next sign is due within `limitMs`. */
   private heard(limitMs = this.started ? STEP_LIMIT_MS : SHORT_LIMIT_MS): void {
     this.count();
     this.silentMs = this.awakeMs = 0;

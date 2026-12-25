@@ -104,10 +104,10 @@ const changesOf = (store: IfcDataStore, view: MutablePropertyView, options = ALL
 const attributesOf = (content: string): Record<string, unknown> =>
   (JSON.parse(content) as { data: { path: string; attributes?: Record<string, unknown> }[] }).data.find(({ path }) => path === guid(20))?.attributes ?? {};
 
-const cases: Record<string, (view: MutablePropertyView, id: number) => void> = {
+const cases: Record<string, (view: MutablePropertyView, id: number, pset: string) => void> = {
   'nothing is removed': (view, id) => view.setAttribute(id, 'Name', 'renamed'),
-  'a property': (view, id) => view.deleteProperty(id, 'Pset_WallCommon', 'IsExternal'),
-  'a set of properties': (view, id) => view.deletePropertySet(id, 'Pset_WallCommon'),
+  'a property': (view, id, pset) => view.deleteProperty(id, pset, 'IsExternal'),
+  'a set of properties': (view, id, pset) => view.deletePropertySet(id, pset),
   // The reader of an IFCX file lists it under both of its keys, with every digit.
   'an integer beyond 2^53': (view, id) => { for (const set of ['Numbers', 'IFC Properties']) view.deleteProperty(id, set, 'NumberOfStoreys'); },
   'a quantity': (view, id) => view.deleteQuantity(id, 'Qto_WallBaseQuantities', 'Height'),
@@ -115,9 +115,9 @@ const cases: Record<string, (view: MutablePropertyView, id: number) => void> = {
   'a set of quantities': (view, id) => view.deleteQuantitySet(id, 'Qto_WallBaseQuantities'),
   'the name': (view, id) => view.setAttribute(id, 'Name', ''),
   'the description': (view, id) => view.setAttribute(id, 'Description', ''),
-  'a property is removed and another one edited': (view, id) => {
-    view.deleteProperty(id, 'Pset_WallCommon', 'Note');
-    view.setProperty(id, 'Pset_WallCommon', 'IsExternal', false, PropertyValueType.Boolean);
+  'a property is removed and another one edited': (view, id, pset) => {
+    view.deleteProperty(id, pset, pset === 'IFC Properties' ? 'NumberOfStoreys' : 'Note');
+    view.setProperty(id, pset, 'IsExternal', false, PropertyValueType.Boolean);
   },
   'a quantity is edited': (view, id) => view.setQuantity(id, 'Qto_WallBaseQuantities', 'Height', 4, QuantityType.Length, 'm'),
   'a quantity is removed and written again': (view, id) => {
@@ -128,10 +128,11 @@ const cases: Record<string, (view: MutablePropertyView, id: number) => void> = {
 
 describe('a changes-only file over its source has what a full export has (#15040)', () => {
   for (const [from, open] of Object.entries(SOURCES)) {
+    const pset = from === 'IFCX with short keys' ? 'IFC Properties' : 'Pset_WallCommon';
     it.each(Object.keys(cases))(`${from}: %s`, async (name) => {
       const { store, text } = await open();
       const view = viewOf(store);
-      cases[name](view, wallOf(store));
+      cases[name](view, wallOf(store), pset);
       const full = walls(await readIfcx(new Ifc5Exporter(store, null, view).export(ALL).content));
       if (name === 'the name') {
         // A full export has no name then, and a reader takes one from its tree. The session has an empty one, which
@@ -140,7 +141,27 @@ describe('a changes-only file over its source has what a full export has (#15040
         wall.name = '';
         if (from === 'STEP') wall.values.unshift('IFC Properties.Name = ');
       }
-      expect(await laidOver(text, changesOf(store, view).content)).toEqual(full);
+      const changesContent = changesOf(store, view).content;
+      const composed = await laidOver(text, changesContent);
+      expect(composed).toEqual(full);
+      // Independent payload assertions for property/set deletions so the test does not rely solely on the full-export oracle.
+      if (name === 'a property' || name === 'a set of properties' || name === 'a property is removed and another one edited') {
+        const w20 = composed[guid(20)] as { values: string[] };
+        const w21 = composed[guid(21)] as { values: string[] };
+        const sibling = pset === 'IFC Properties' ? 'IFC Properties.NumberOfStoreys = 1234567890123456789' : 'Pset_WallCommon.Note = old';
+        if (name === 'a property' || name === 'a set of properties') {
+          expect(w20.values).not.toContain(`${pset}.IsExternal = true`);
+          expect(w21.values).toContain(`${pset}.IsExternal = true`);
+        }
+        if (name === 'a set of properties' || name === 'a property is removed and another one edited') {
+          expect(w20.values).not.toContain(sibling);
+          expect(w21.values).toContain(sibling);
+        }
+        if (name === 'a property is removed and another one edited') {
+          expect(w20.values).toContain(`${pset}.IsExternal = false`);
+          expect(w21.values).toContain(`${pset}.IsExternal = true`);
+        }
+      }
     });
   }
 
@@ -271,14 +292,36 @@ END-ISO-10303-21;`;
     });
     const noProps: Ifc5ExportOptions = { ...ALL, includeProperties: false };
 
-    // Clear Name + Description while also deleting a property and quantity: entity removals emit, excluded sets stay untouched.
+    // Confirm the actual loaded set name for flat bsi::ifc::prop::IsExternal before mutating.
     const store1 = await readIfcx(legacyText);
-    const view1 = viewOf(store1);
     const id1 = wallOf(store1);
+    const loadedSet = store1.properties.getForEntity(id1).find((s) => s.properties.some((p) => p.name === 'IsExternal'))?.name;
+    expect(loadedSet).toBe('IFC Properties');
+
+    const view1 = viewOf(store1);
     view1.setAttribute(id1, 'Name', '');
     view1.setAttribute(id1, 'Description', '');
-    view1.deleteProperty(id1, 'Pset_WallCommon', 'IsExternal');
+    view1.deleteProperty(id1, 'IFC Properties', 'IsExternal');
     view1.deleteQuantity(id1, 'Qto_WallBaseQuantities', 'Height');
+
+    // Positive control (includeProperties: true) with the same mutation: explicit null emitted, values absent after composition.
+    const withPropsContent = changesOf(store1, view1, ALL).content;
+    expect(attributesOf(withPropsContent)).toMatchObject({
+      'bsi::ifc::prop::Name': '',
+      'bsi::ifc::name': null,
+      'bsi::ifc::prop::Description': null,
+      'bsi::ifc::prop::IsExternal': null,
+      'bsi::ifc::prop::Height': null,
+    });
+    const composedWithProps = await parseFederatedIfcx([
+      { name: 'source.ifcx', buffer: bytesOf(legacyText) },
+      { name: 'changes.ifcx', buffer: bytesOf(withPropsContent) },
+    ]);
+    const cidControl = Array.from(composedWithProps.entities.expressId).find((row) => composedWithProps.entities.getGlobalId(row) === guid(20))!;
+    expect(composedWithProps.properties.getForEntity(cidControl).flatMap((s) => s.properties.map((p) => p.name))).not.toContain('IsExternal');
+    expect(composedWithProps.quantities.getForEntity(cidControl).flatMap((s) => s.quantities.map((q) => q.name))).not.toContain('Height');
+
+    // Negative case (includeProperties: false) with the same mutation: entity removals emit, excluded sets stay untouched.
     const clearedContent = changesOf(store1, view1, noProps).content;
     const clearedAttrs = attributesOf(clearedContent);
     expect(clearedAttrs).toMatchObject({
@@ -286,8 +329,7 @@ END-ISO-10303-21;`;
       'bsi::ifc::name': null,
       'bsi::ifc::prop::Description': null,
     });
-    expect(Object.hasOwn(clearedAttrs, 'bsi::ifc::prop::IsExternal')).toBe(false);
-    expect(Object.hasOwn(clearedAttrs, 'bsi::ifc::prop::Height')).toBe(false);
+    expect(Object.keys(clearedAttrs).filter((k) => k.endsWith('::IsExternal') || k.endsWith('::Height'))).toEqual([]);
     const composedCleared = await parseFederatedIfcx([
       { name: 'source.ifcx', buffer: bytesOf(legacyText) },
       { name: 'changes.ifcx', buffer: bytesOf(clearedContent) },

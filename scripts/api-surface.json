@@ -11751,6 +11751,8 @@
     "PreparedRoomCommand: interface",
     "ProfileDef: type",
     "ProjectParams: interface",
+    "ProjectUnitData: type",
+    "ProjectUnitsData: interface",
     "ProjectionMode: type",
     "PropertyData: interface",
     "PropertyDef: interface",

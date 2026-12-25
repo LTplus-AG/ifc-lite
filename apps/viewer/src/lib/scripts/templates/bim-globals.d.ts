@@ -42,7 +42,14 @@ interface BimPropertySet {
 
 interface BimQuantitySet {
   name: string;
-  quantities: Array<{ name: string; value: number | null }>;
+  quantities: Array<{
+    name: string;
+    value: number | null;
+    type?: number;
+    explicitUnit?: string;
+    explicitUnitSiScale?: number;
+    explicitUnitUnresolved?: true;
+  }>;
 }
 
 interface BimAttribute {
@@ -1982,6 +1989,18 @@ declare namespace BimSdk {
       entity: { id: number; name?: string; type: string };
     }>;
   }
+
+  /** Project length, area and volume units derived from `IfcProject.UnitsInContext`. */
+  export interface ProjectUnitsData {
+    length: ProjectUnitData;
+    area: ProjectUnitData;
+    volume: ProjectUnitData;
+  }
+
+  /** Resolved project unit for one dimension, or `{ unresolved: true }` when the file's declaration cannot be read. */
+  export type ProjectUnitData =
+    | { symbol: string; siScale: number; unresolved?: false }
+    | { symbol?: undefined; siScale?: undefined; unresolved: true };
 }
 
 // ── Bounded semantic rule evaluation types ────────────────────────────
@@ -2138,6 +2157,8 @@ declare const bim: {
     active(): BimModelInfo | null;
     /** Get active model ID */
     activeId(): string | null;
+    /** Get the project length, area and volume units (symbol and SI scale, or unresolved) for a model, defaulting to the active model. */
+    units(modelId?: string): BimSdk.ProjectUnitsData | null;
     /** Get an element’s world-space axis-aligned bounds in IFC Z-up metres, or null when unavailable. */
     bounds(entity: BimEntity | BimEntity["ref"]): Promise<{ min: [number, number, number]; max: [number, number, number] } | null>;
     /** Load IFC content into the 3D viewer for preview */

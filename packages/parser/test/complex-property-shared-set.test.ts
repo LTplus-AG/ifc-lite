@@ -85,7 +85,7 @@ describe('a complex property shared by many entities (#7675)', () => {
     for (let query = 0; query < 2; query++) {
       const [asked] = createNamedSetReader(store)!.propertySets!(100, set.name);
       expect(asked).toEqual(set);
-      expect(asked.properties[0].members).toBe(set.properties[0].members);
+      expect(asked.properties[0].values).toBe(set.properties[0].values);
     }
   });
 });

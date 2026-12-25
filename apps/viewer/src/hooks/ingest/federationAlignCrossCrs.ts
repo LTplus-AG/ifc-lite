@@ -222,7 +222,7 @@ export async function alignGeometryAcrossCrs(geometry: FederatedGeometryResult, 
   }
   // A repeated part has no vertices here: it is measured under the same map and moves with the
   // model's instance frame. A model may consist of nothing else.
-  const instanced = instances?.stage(toReferenceFrame);
+  const instanced = instances?.stage(toReferenceFrame, source.coordinateInfo ?? originalCoordinateInfo);
   if (instanced === null) {
     restoreSourceFrame();
     console.warn('[ifc-lite] Cross-CRS alignment refused: a repeated part could not be reprojected.', pointMap.firstError());

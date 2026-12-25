@@ -5,7 +5,6 @@ import { refusalFrom, refused, RefusalError, type Refused } from '@/lib/refusal'
 import type { Mutation } from '@ifc-lite/mutations';
 import { readStoreyInventory, readTopAttachment } from '@ifc-lite/create';
 import { resolvePlacementChain, setProductPosition } from '@/lib/placement-edit';
-import { placementGraph } from '@/lib/model-placement/placement-dependents';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import { modelEditTarget, recordModellingEdit, type ModellingStore } from './mutation-modelling-records';
 import { prepareWallRoomUpdate } from './mutation-placement-rooms';
@@ -35,10 +34,8 @@ export function moveAttachedTargetIn(store: ModellingStore, modelId: string, id:
     }, batchId);
     const undo = store.getState().undoStacks.get(modelId)?.at(-1);
     const batch = undo ? store.getState().mutationBatchTags.get(undo.id) ?? null : null;
-    const view = store.getState().mutationViews.get(modelId) ?? null;
-    const carried = placementGraph(target.dataStore, view).dependents([id]);
-    const targets = [id, ...carried, ...(result.remesh ?? []), ...result.rooms];
+    const targets = [id, ...(result.remesh ?? []), ...result.rooms];
     return { ok: true, newCoordinates: native, mutation: result.placed ?? undo,
-      remesh: () => remeshAfterCommit(store.getState, modelId, batch, targets, 'shape') };
+      remesh: () => remeshAfterCommit(store.getState, modelId, batch, targets, 'moved') };
   } catch (error) { return refused(refusalFrom(error)); }
 }

@@ -34,6 +34,7 @@ import { mirrorElementsInStore, alignElementsInStore, type ElementAlignParams, t
 import type { Workplane } from '@/lib/commands/modeling/types';
 import { carryWallJoins } from './wall-join-carrier.js';
 import { placementGraph } from '@/lib/model-placement/placement-dependents';
+import type { IfcDataStore } from '@ifc-lite/parser';
 
 type Vec2 = [number, number];
 
@@ -84,6 +85,18 @@ function storeyLocal(s: ViewerState, modelId: string, storeyId: number, cache: M
   return toLocal;
 }
 
+/** Collect the placement-only targets of the roots the writer actually moved. */
+function placementFollow(tx: AuthoringTransaction, modelId: string, op: ElementTransformOp, store: IfcDataStore, reference?: number) {
+  const ids = new Set<number>();
+  return { ids, carryJoins: (plan: TransformPlan, editor: StoreEditor) => {
+    const joined = joinCarrier?.({ tx, modelId, plan, op, editor }) ?? [];
+    const graph = placementGraph(store, editor.getMutationView());
+    for (const id of graph.dependents(plan.roots.map((root) => root.expressId))) ids.add(id);
+    if (reference !== undefined && ids.has(reference)) throw new Error('The Align reference would move with a target');
+    return joined;
+  } };
+}
+
 /**
  * Write `op` for `selected` of `modelId` in `tx`. Throws (so the transaction
  * reverts everything) when any element cannot be moved or turned.
@@ -97,7 +110,7 @@ export function commitElementTransform(
   const target = modelEditTarget(tx.store, modelId);
   if (!target) throw new Error('The model has no editable IFC data.');
   const planes = new Map<number, (p: Vec3) => Vec2>();
-  const carried = new Set<number>();
+  const follow = placementFollow(tx, modelId, op, target.dataStore);
   const result = recordModellingCommit(tx.api, modelId, editor => transformElementsInStore({
     ...target, editor, view: editor.getMutationView(), selected,
     op: op.kind === 'move' ? { kind: 'move', delta: [0, 0] } : { kind: 'rotate', pivot: [0, 0], angle: op.angle },
@@ -107,14 +120,9 @@ export function commitElementTransform(
       return op.kind === 'move' ? { kind: 'move', delta: sub2(toLocal(op.to), toLocal(op.from)) }
         : { kind: 'rotate', pivot: toLocal(op.pivot), angle: op.angle };
     },
-    carryJoins: (plan, draft) => {
-      const joined = joinCarrier?.({ tx, modelId, plan, op, editor: draft }) ?? [];
-      const graph = placementGraph(target.dataStore, draft.getMutationView());
-      for (const id of graph.dependents(plan.roots.map((root) => root.expressId))) carried.add(id);
-      return joined;
-    },
+    carryJoins: follow.carryJoins,
   }), tx.batchId);
-  return { modelId, created: [], deleted: [], remesh: [...new Set([...result.remesh, ...carried])],
+  return { modelId, created: [], deleted: [], remesh: [...new Set([...result.remesh, ...follow.ids])],
     ...(result.hostsChanged ? { remeshCause: 'hostsChanged' as const } : {}), select: [...selected] };
 }
 
@@ -125,14 +133,15 @@ export function commitElementAlignment(tx: AuthoringTransaction, modelId: string
   const planes = new Map<number, (p: Vec3) => Vec2>();
   const origin = plane.localToRender([0, 0, 0]);
   const op: ElementTransformOp = { kind: 'move', from: origin, to: origin };
+  const follow = placementFollow(tx, modelId, op, target.dataStore, params.reference);
   const result = recordModellingCommit(tx.api, modelId, editor => alignElementsInStore({ ...target, editor, view: editor.getMutationView(),
     storeyOf: id => elementStoreyId(tx.store, modelId, id),
-    carryJoins: (plan, draft) => joinCarrier?.({ tx, modelId, plan, op, editor: draft }) ?? [],
+    carryJoins: follow.carryJoins,
   }, params, boxes, (_id, storey, shift) => {
     const local = storeyLocal(tx.store, modelId, storey, planes);
     return sub2(local(plane.localToRender([shift[0], shift[1], 0])), local(origin));
   }), tx.batchId);
-  return { modelId, created: [], deleted: [], remesh: result.remesh,
+  return { modelId, created: [], deleted: [], remesh: [...new Set([...result.remesh, ...follow.ids])],
     ...(result.hostsChanged ? { remeshCause: 'hostsChanged' as const } : {}), select: [params.reference, ...params.targets] };
 }
 

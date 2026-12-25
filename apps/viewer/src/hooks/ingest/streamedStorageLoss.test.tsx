@@ -286,3 +286,34 @@ it('RETRY opens the model after its files were lost and two adds were refused (#
   const now = seen(shown);
   assert.deepEqual([now.drawn, now.state, now.says], [true, 'complete', null], JSON.stringify(now));
 });
+
+/** The page is hidden for another one, and shown again if the browser `kept` it for Back. */
+function leave(kept: boolean): void {
+  for (const type of kept ? ['pagehide', 'pageshow'] : ['pagehide']) window.dispatchEvent(Object.assign(new Event(type), { persisted: kept }));
+}
+
+for (const stage of ['before the index', 'during the index', 'after the index', 'before the tile is saved', 'after the first draw'] as const) {
+  it(`BACK to a page the browser kept, left ${stage}: the model is shown and can be searched (#14726)`, async () => {
+    const shown = await run(stage, () => leave(true));
+    const now = seen(shown);
+    assert.deepEqual([now.drawn, now.state, now.says, now.toasts], [true, 'complete', null, []], JSON.stringify(now));
+    assert.equal(await store().findByGlobalIdAsync(GUID), WALL);
+  });
+}
+
+it('BACK to a page the browser kept, but its stored files are gone: the message and Retry are there (#14726)', async () => {
+  const shown = await run('after the first draw', () => { leave(true); losses['files gone, open ones fail'](); });
+  await act(async () => { await assert.rejects(store().findByGlobalIdAsync(GUID)); });
+  await quiet();
+  assertExplained(shown);
+});
+
+it('LEFT for good, also after a first Back: the session ends and frees its files (#14726)', async () => {
+  await run('after the first draw', () => leave(true));
+  assert.ok(layer, 'the session goes on after the first Back');
+  await act(async () => { leave(false); });
+  await quiet();
+  assert.equal(layer, null, 'the session has ended');
+  const folder = await opfs.host({}).getKeyDir('harbour', false);
+  (await folder.openSync('props.sst')).close();
+});

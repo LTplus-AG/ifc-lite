@@ -9,12 +9,19 @@ import { useShallow } from 'zustand/react/shallow';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { displayedTranslation } from '@/lib/model-placement/state';
+import type { InstancePointMap } from '@ifc-lite/renderer/core';
+import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
+import { overlayAlignmentMap, overlaySourceCoordinateInfo } from '@/lib/model-placement/render-point-transform';
+import { ZERO_ROTATION, type ModelRotation } from '@/lib/model-placement/rotation';
 import type { Translation } from '@/lib/model-placement/translation';
 import { useViewerStore } from '@/store';
 
 export interface SymbolicActiveStore {
   meshes?: readonly MeshData[];
+  alignmentMap?: InstancePointMap;
+  /** Pre-alignment vertical midpoint for loose/unstoreyed overlays on an aligned model (#15099). */
+  fallbackY?: number;
+  rotation?: ModelRotation;
   translation: Translation;
   store: IfcDataStore;
   modelId: string;
@@ -53,12 +60,20 @@ export function useSymbolicActiveStores(visibleOnly = false): SymbolicActiveStor
     if (models.size > 0) {
       for (const [modelId, model] of models) {
         if (!model.ifcDataStore || (visibleOnly && !model.visible) || loadHold.isHeld(modelId)) continue;
+        const alignmentMap = overlayAlignmentMap(model);
+        const sourceBounds = alignmentMap ? overlaySourceCoordinateInfo(model)?.shiftedBounds : undefined;
+        const modelFallbackY = sourceBounds && Number.isFinite(sourceBounds.min.y) && Number.isFinite(sourceBounds.max.y)
+          ? (sourceBounds.min.y + sourceBounds.max.y) * 0.5
+          : undefined;
         out.push({
           meshes: model.geometryResult?.meshes,
           store: model.ifcDataStore,
           modelId,
           idOffset: model.idOffset ?? 0,
           mutationView: mutationViews.get(modelId),
+          alignmentMap,
+          ...(modelFallbackY !== undefined ? { fallbackY: modelFallbackY } : {}),
+          rotation: placementFor(placement, modelId).rotation,
           translation: displayedTranslation(placement, modelId),
         });
       }
@@ -69,6 +84,7 @@ export function useSymbolicActiveStores(visibleOnly = false): SymbolicActiveStor
         modelId: 'legacy',
         idOffset: 0,
         mutationView: getLegacyMutationView(mutationViews),
+        rotation: ZERO_ROTATION,
         translation: [0, 0, 0],
       });
     }

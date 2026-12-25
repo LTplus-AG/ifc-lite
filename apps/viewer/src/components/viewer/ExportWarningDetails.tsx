@@ -4,13 +4,13 @@
 
 import { localeCount, useTranslation } from '@/i18n';
 
-/** The exporter's diagnostics, with an optional display cap for large STEP reports. */
-export function ExportWarningDetails({ warnings, limit = warnings.length }: { warnings: readonly string[]; limit?: number }) {
+/** The exporter's diagnostics, with an optional display cap for large STEP reports. `open` shows the list without a click. */
+export function ExportWarningDetails({ warnings, limit = warnings.length, open = false }: { warnings: readonly string[]; limit?: number; open?: boolean }) {
   const { t, locale } = useTranslation();
   const visible = warnings.slice(0, limit);
   const remaining = warnings.length - visible.length;
   return (
-    <details className="text-xs text-muted-foreground border rounded p-2">
+    <details open={open} className="text-xs text-muted-foreground border rounded p-2">
       <summary className="cursor-pointer select-none">
         {t('geometryExport.shell.warningsSummary', localeCount(locale, warnings.length))}
       </summary>

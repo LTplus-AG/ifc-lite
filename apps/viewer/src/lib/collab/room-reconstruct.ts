@@ -27,8 +27,8 @@ import { registerEntityMaps, registerStoreSlot } from './entity-paths';
 import { buildGeometryResultFromMeshes, hydrateGeometryFromRoom, type CollabGeomApi } from './geometry-sync';
 import { missingRoomGeometryMessage, readGeometrySeedMarker } from './geometry-seed-signal';
 import { highestExpressId, raisedMaxExpressId } from './express-id-bounds';
-import { clearAppliedPlacements, sweepPlacements, type PlacementSweepApi } from './placement-sweep';
-import { roomModelIdFor, roomModelNameFor } from './model-slot-ref';
+import { clearAppliedPlacements, clearPendingPlacementQueues, sweepPlacements, type PlacementSweepApi } from './placement-sweep';
+import { pathInRoomSlot, roomModelIdFor, roomModelNameFor } from './model-slot-ref';
 import { RoomEntityIds } from './room-entity-ids';
 import { dropReplacedMeshes, geometryCount, sameShapes, shapesIn, slotGeometry } from './room-slot-shapes';
 import type { ParsedRoomStepSource } from './room-step-source';
@@ -49,7 +49,8 @@ export type RoomReconstructState = Pick<
   ViewerState,
   'collabRoomId' | 'models' | 'upsertModel' | 'updateModel' | 'removeModel' | 'registerModelOffset' | 'rebuildRoomModel'
 > &
-  Parameters<typeof applyRoomModelData>[0] & Parameters<typeof roomMutationViewFor>[0];
+  Parameters<typeof applyRoomModelData>[0] & Parameters<typeof roomMutationViewFor>[0] &
+  Parameters<typeof clearPendingPlacementQueues>[0];
 export interface RoomReconstructDeps {
   roomId: string;
   session: CollabSession;
@@ -135,8 +136,15 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     return json && { ...json, attributes: collab.withOlderAttributeEdits(json.attributes) };
   };
 
+  const pathsOf = (slot: ModelSlot): Set<string> => {
+    const paths = new Set<string>();
+    for (const [path] of sweepApi.iterEntities(session.doc)) if (pathInRoomSlot(slot, path)) paths.add(path);
+    return paths;
+  };
+
   /** One slot's snapshot as a model of its own, not yet registered. Null once the room is left. */
   const parseSlot = async (slot: ModelSlot, modelId: string, ids: RoomEntityIds): Promise<ViewerModelPayload | null> => {
+    const shown = pathsOf(slot);
     const ifcxFile = snapshotForRecipient(collab.readableSnapshot(collab.snapshotToIfcx(session.doc, { slot })), deps.notify);
     const buffer = new TextEncoder().encode(JSON.stringify(ifcxFile)).buffer as ArrayBuffer;
     const payload = await deps.parseIfcx(buffer, ids.known);
@@ -151,9 +159,13 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
           slot,
           blobStore,
           sources: symbolicSources,
-          placementForPath: path => sweepApi.getEntityPlacement(session.doc, path) ?? undefined,
-          baselineForPath: path => sweepApi.getPlacementBaseline(session.doc, path) ?? undefined,
-          structuredForPath,
+          reads: {
+            placementForPath: path => sweepApi.getEntityPlacement(session.doc, path),
+            baselineForPath: path => sweepApi.getPlacementBaseline(session.doc, path),
+            pointForPath: path => sweepApi.getPlacementPoint(session.doc, path),
+            structuredForPath,
+            sameEntities: () => { const now = pathsOf(slot); return now.size === shown.size && [...now].every(path => shown.has(path)); },
+          },
           live,
         });
         if (!live()) return null;
@@ -304,7 +316,9 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
       // clear-then-sweep pair is one uninterruptible turn of the event
       // loop. Inserting an `await` anywhere in that span reopens the window
       // this comment closes.
-      clearAppliedPlacements(loc, yaw, [...payload.idToPath?.keys() ?? []].map(globalId));
+      const replacedIds = [...payload.idToPath?.keys() ?? []].map(globalId);
+      clearPendingPlacementQueues(deps.get(), replacedIds);
+      clearAppliedPlacements(loc, yaw, replacedIds);
     }
     // Placement is NOT carried by the blobs: a hydrated mesh sits at the
     // `usd::xformop` it was baked at, and only a live placement *event* ever

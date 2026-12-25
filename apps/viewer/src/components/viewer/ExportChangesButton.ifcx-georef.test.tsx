@@ -232,8 +232,12 @@ describe('Export modified IFC with georeferencing edits of an IFC5 model (#14804
       note: true, record: /=IFCMAPCONVERSION\(#20,#35,0\.,0\.,0\.,\$,\$,\$\);/ },
     { name: 'Eastings and factors on a scaled conversion', source: SCALED, schema: 'IFC4X3', edits: { eastings: 2600005, ...factors(2) },
       note: false, record: /#36=IFCMAPCONVERSIONSCALED\(#20,#35,2600005\.,.*,2\.,2\.,2\.\);/ },
-    { name: 'Eastings and one factor alone on a scaled conversion, which takes only all three', source: SCALED, schema: 'IFC4X3', edits: { eastings: 2600005, factorX: 2 },
-      note: true, record: /#36=IFCMAPCONVERSIONSCALED\(#20,#35,2600005\.,.*,1\.,1\.,1\.\);/ },
+    { name: 'Eastings and one factor alone on a scaled conversion, which keeps the other two (#14852)', source: SCALED, schema: 'IFC4X3', edits: { eastings: 2600005, factorX: 2 },
+      note: false, record: /#36=IFCMAPCONVERSIONSCALED\(#20,#35,2600005\.,.*,2\.,1\.,1\.\);/ },
+    { name: 'one factor alone on a scaled conversion, and nothing else (#14852)', source: SCALED, schema: 'IFC4X3', edits: { factorY: 3 },
+      note: false, record: /#36=IFCMAPCONVERSIONSCALED\(#20,#35,2600000\.,1200000\.,400\.,1\.,0\.,1\.,1\.,3\.,1\.\);/ },
+    { name: 'Eastings and one factor alone on a plain conversion', source: CONVERSION, schema: 'IFC4', edits: { eastings: 2600005, factorX: 2 },
+      note: true, record: /#36=IFCMAPCONVERSION\(#20,#35,2600005\./ },
     { name: 'Eastings and the factors the model already has', source: CONVERSION, schema: 'IFC4', edits: { eastings: 2600005, ...factors(1) },
       note: false, record: /#36=IFCMAPCONVERSION\(#20,#35,2600005\./ },
     { name: 'Eastings and a unit the export cannot write', source: CONVERSION, schema: 'IFC4', edits: { eastings: 2600005 }, unit: 'CUBIT',
@@ -244,7 +248,9 @@ describe('Export modified IFC with georeferencing edits of an IFC5 model (#14804
       seed([model('A', await parseStep(new TextEncoder().encode(source)), { schemaVersion: schema })]);
       act(() => {
         store().setGeorefFields('A', 'mapConversion', Object.entries(edits).map(([field, value]) => ({ field, value })));
-        if (unit) store().setGeorefField('A', 'projectedCRS', 'mapUnit', unit);
+        // Entering such a unit is refused (#14848); one from an older participant in a room can still be pending.
+        const pending = store().georefMutations.get('A');
+        if (unit) useViewerStore.setState({ georefMutations: new Map([['A', { ...pending, projectedCRS: { ...pending?.projectedCRS, mapUnit: unit } }]]) });
       });
       assert.equal(unexportedEdits().count, 1);
       assert.match(review(), /1$/);

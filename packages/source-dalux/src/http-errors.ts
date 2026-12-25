@@ -53,7 +53,9 @@ export function parseRetryAfterMs(headerValue: string | null): number | undefine
   const trimmed = headerValue.trim();
   if (!trimmed) return undefined;
   if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
-  // `Date.parse` also reads "-1" and "junk 1" as dates. An HTTP-date is the one form `toUTCString` writes.
+  // `Date.parse` also reads "-1" and "junk 1" as dates. An HTTP-date is what `toUTCString` writes for a
+  // four-digit year: always 29 characters.
+  if (trimmed.length !== 29) return undefined;
   const dateMs = Date.parse(trimmed);
   if (Number.isNaN(dateMs) || new Date(dateMs).toUTCString() !== trimmed) return undefined;
   return Math.max(0, dateMs - Date.now());

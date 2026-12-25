@@ -353,6 +353,7 @@ describe('BrowserDaluxApiClient.get', () => {
     ['junk 1', undefined],
     ['Wed, junk 1 GMT', undefined],
     ['Sun, 06 Nov 2094 GMT', undefined],
+    ['Sat, 01 Jan 10000 00:00:00 GMT', undefined],
     ['Mon, 21 Oct 2015 07:28:00 GMT', undefined],
     ['', undefined],
     [null, undefined],

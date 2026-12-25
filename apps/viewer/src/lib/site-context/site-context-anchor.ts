@@ -21,7 +21,7 @@ import { extractModelSpatialPlacement, findReferenceSpatialModel, type ModelSpat
 import { canonicalRendererPlacement } from '@/hooks/ingest/federationCanonicalReference';
 import { siteContextHeightRefusal } from '@/hooks/ingest/ifcGeorefAssumptions';
 import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
-import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
+import { awaitTargetStoredSceneRead } from '@/lib/geometry-backing/hydrate-stored-model';
 import { modelEgid, modelFootprint } from './site-context-subject';
 
 /** Switzerland and Liechtenstein in LV95, generously: swisstopo's terrain and cadastre cover this. */
@@ -168,7 +168,7 @@ function unplacedReason(model: FederatedModel): 'streaming' | 'loading' | 'not-g
 
 /** Resolve the model `modelId` as a site-context anchor. */
 export async function resolveSiteContextAnchor(modelId: string): Promise<SiteContextAnchor> {
-  const unread = storedSceneRead();
+  const unread = awaitTargetStoredSceneRead(useViewerStore.getState, modelId);
   if (unread) {
     try { await unread; } catch (error) {
       if (error instanceof ModelShapesUnreadableError) return { ok: false, reason: 'stale' };

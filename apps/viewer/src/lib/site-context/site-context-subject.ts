@@ -30,7 +30,7 @@ import {
   readStoredFlatMeshes,
   whileBound,
 } from '@/lib/geometry-backing/stored-flat-meshes';
-import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
+import { awaitTargetStoredSceneRead } from '@/lib/geometry-backing/hydrate-stored-model';
 
 /** Types whose meshes are not the building's own envelope. */
 const NOT_THE_BUILDING = new Set([
@@ -132,7 +132,7 @@ function readStoredFlatMeshesShared(model: FederatedModel): Promise<MeshData[] |
 }
 
 async function buildingMeshesForFootprint(model: FederatedModel): Promise<readonly MeshData[]> {
-  const unread = storedSceneRead();
+  const unread = awaitTargetStoredSceneRead(useViewerStore.getState, model.id);
   if (unread) await unread;
   const current = useViewerStore.getState().models.get(model.id);
   if (!current) throw new ModelShapesChangedError(model);

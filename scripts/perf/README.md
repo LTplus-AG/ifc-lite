@@ -8668,6 +8668,12 @@ Lessons:
 
 Lesson: trace imports from the actual entry and verify emitted module ownership, rather than treating a large source file or separate manual chunk as guaranteed savings. Cold-feature tests should drive real controls after readiness; their pending-shell witness must also remain runnable when production code is reverted. The full emitted-graph lazy assertion is already a CI gate. Bundle measurements, total-JS cost and boot observations belong in the PR evidence.
 
+## Viewer panels read what they show (#15275)
+
+Selecting many elements built a number formatter for every number, read a name for every element although 50 are listed, and read and formatted the sets of 500 elements before asking which values they share. Clash filtering compared every clash with every exclusion rule. Formatters are kept by locale and options, a property is dropped as soon as one element lacks it, and rules are looked up by kind and key.
+
+**Lesson:** building an `Intl` formatter cost more than all other work of the panel. Decide what is shown first, then read and format. Walls gain only about half, because they really share their sets and every one has to be read. Quantity reads must go on when a session view exists even if nothing is left to share, because the panel lists every refused read.
+
 ## Symbolic spatial keys share the mutation-view binding (#9621)
 
 **Untimed attribution; final scheduling qualification pending.** Historical

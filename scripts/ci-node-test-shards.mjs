@@ -128,8 +128,15 @@ const TURBO_TEST = ['exec', 'turbo', 'test', '--only', '--concurrency=1'];
 /** The scope of the changed paths, or the reason to decline. */
 function shadowScope(paths) {
   if (!paths.length) return { reason: 'empty diff' };
-  const { globalDependencies } = JSON.parse(readFileSync('turbo.json', 'utf8'));
-  const scope = classifyPaths(paths, globalDependency(globalDependencies));
+  const turbo = JSON.parse(readFileSync('turbo.json', 'utf8'));
+  // Package-scoped $TURBO_ROOT$/ task inputs (e.g. scripts/build-wasm.sh) remain
+  // repo-root build inputs that must still fall back to the full test lane.
+  const taskRootInputs = Object.values(turbo.tasks ?? {}).flatMap((task) =>
+    (task?.inputs ?? [])
+      .filter((input) => typeof input === 'string' && input.startsWith('$TURBO_ROOT$/'))
+      .map((input) => input.slice('$TURBO_ROOT$/'.length)),
+  );
+  const scope = classifyPaths(paths, globalDependency([...(turbo.globalDependencies ?? []), ...taskRootInputs]));
   if (scope.unmapped.length) return { reason: 'unmapped paths: ' + JSON.stringify(scope.unmapped) };
   if (!scope.packageDirs.length) return { reason: 'no mapped package paths' };
 

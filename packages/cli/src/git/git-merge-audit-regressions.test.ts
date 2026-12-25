@@ -947,4 +947,140 @@ describe('git-merge cross-family audit regressions (A1–A4, B1–B9, C, D)', ()
     expect(g5Res.exitCode).toBe(0);
     expect(g5Res.warnings.some((w) => w.includes('--resolve theirs') && w.includes('IFCRELASSIGNSTOGROUP'))).toBe(true);
   });
+
+  it('I5: merges multi-relation anchor units cleanly across all 3 modes (y1, y2, y2b, y3, y4, y6, y7)', async () => {
+    const WA = `#70= IFCWALL('${guid('WALA')}',$,'A',$,$,#50,$,$,$);`;
+    const WB = `#75= IFCWALL('${guid('WALB')}',$,'B',$,$,#50,$,$,$);`;
+    const WC = `#76= IFCWALL('${guid('WALC')}',$,'C',$,$,#50,$,$,$);`;
+    const WD = `#77= IFCWALL('${guid('WALD')}',$,'D',$,$,#50,$,$,$);`;
+    const baseWalls = [...INFRA_ONE_STOREY, WA, WB, WC, WD, `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70,#75,#76,#77),#41);`];
+    const mk = (...extra: string[]) => model([...baseWalls, ...extra]);
+    const g = `#200= IFCGROUP('${guid('GR1')}',$,'g1',$,$);`;
+    const relG = (id: number, tag: string, members: string) => `#${id}= IFCRELASSIGNSTOGROUP('${guid(tag)}',$,$,$,(${members}),$,#200);`;
+    const con = (id: number, tag: string, a: number, b: number, end = '.ATEND.') =>
+      `#${id}= IFCRELCONNECTSPATHELEMENTS('${guid(tag)}',$,$,$,$,#${a},#${b},(),(),${end},.ATSTART.);`;
+    const groupMemberGuids = (step: string): string[] => {
+      const parsed = parseStep(step);
+      const out = new Set<string>();
+      for (const r of parsed.instances.values()) {
+        if (r.type !== 'IFCRELASSIGNSTOGROUP') continue;
+        for (const id of slotRefList(parseStepRecordSlots(r)[4]) ?? []) {
+          const target = parsed.instances.get(id);
+          if (target) out.add(parseStepRecordSlots(target)[0].replace(/^'|'$/g, ''));
+        }
+      }
+      return [...out].sort();
+    };
+
+    // y1, y2, y2b, y3: conflict without --resolve; ours keeps ours (B stays removed in y1/y2/y2b); theirs takes theirs.
+    const groupCases: Array<{
+      name: string;
+      b: string;
+      o: string;
+      t: string;
+      oursCount: number;
+      theirsCount: number;
+      oursHasB: boolean;
+    }> = [
+      {
+        name: 'y1',
+        b: mk(g, relG(201, 'R1', '#70,#75'), relG(202, 'R2', '#76')),
+        o: mk(g, relG(201, 'R1', '#70'), relG(202, 'R2', '#76')),
+        t: mk(g, relG(201, 'T1', '#70,#75,#77'), relG(202, 'T2', '#76,#77')),
+        oursCount: 2, theirsCount: 2, oursHasB: false,
+      },
+      {
+        name: 'y2',
+        b: mk(g, relG(201, 'R1', '#70,#75,#76')),
+        o: mk(g, relG(201, 'R1', '#70,#76')),
+        t: mk(g, relG(201, 'T1', '#70,#75'), relG(202, 'T2', '#76')),
+        oursCount: 1, theirsCount: 2, oursHasB: false,
+      },
+      {
+        name: 'y2b',
+        b: mk(g, relG(201, 'R1', '#70,#75'), relG(202, 'R2', '#76')),
+        o: mk(g, relG(201, 'R1', '#70'), relG(202, 'R2', '#76')),
+        t: mk(g, relG(201, 'T1', '#70,#75,#76')),
+        oursCount: 2, theirsCount: 1, oursHasB: false,
+      },
+      {
+        name: 'y3',
+        b: mk(g, relG(201, 'R1', '#70,#75'), relG(202, 'R2', '#76')),
+        o: mk(g, relG(201, 'O1', '#70'), relG(202, 'O2', '#76,#75')),
+        t: mk(g, relG(201, 'T1', '#70,#75,#77'), relG(202, 'T2', '#76,#77')),
+        oursCount: 2, theirsCount: 2, oursHasB: true,
+      },
+    ];
+
+    for (const tc of groupCases) {
+      const def = await mergeThree(tc.b, tc.o, tc.t);
+      expect(def.exitCode, `${tc.name} default`).toBe(1);
+      expect(def.verificationFailed, `${tc.name} default verif`).toBeFalsy();
+      expect([...parseStep(def.mergedStep).instances.values()].filter((r) => r.type === 'IFCRELASSIGNSTOGROUP')).toHaveLength(tc.oursCount);
+
+      const oursRes = await mergeThree(tc.b, tc.o, tc.t, { resolve: 'ours' });
+      expect(oursRes.exitCode, `${tc.name} ours`).toBe(0);
+      expect(oursRes.verificationFailed, `${tc.name} ours verif`).toBeFalsy();
+      expect(oursRes.warnings.some((w) => w.includes('--resolve ours'))).toBe(true);
+      expect([...parseStep(oursRes.mergedStep).instances.values()].filter((r) => r.type === 'IFCRELASSIGNSTOGROUP')).toHaveLength(tc.oursCount);
+      expect(groupMemberGuids(oursRes.mergedStep).includes(guid('WALB'))).toBe(tc.oursHasB);
+
+      const theirsRes = await mergeThree(tc.b, tc.o, tc.t, { resolve: 'theirs' });
+      expect(theirsRes.exitCode, `${tc.name} theirs`).toBe(0);
+      expect(theirsRes.verificationFailed, `${tc.name} theirs verif`).toBeFalsy();
+      expect(theirsRes.warnings.some((w) => w.includes('--resolve theirs'))).toBe(true);
+      expect([...parseStep(theirsRes.mergedStep).instances.values()].filter((r) => r.type === 'IFCRELASSIGNSTOGROUP')).toHaveLength(tc.theirsCount);
+    }
+
+    // y4: two connections between same walls; ours deletes one, theirs re-exports and edits both.
+    const bY4 = mk(con(210, 'B1', 70, 75), con(211, 'B2', 70, 75, '.ATPATH.'));
+    const oY4 = mk(con(211, 'B2', 70, 75, '.ATPATH.'));
+    const tY4 = mk(con(210, 'T1', 70, 75, '.NOTDEFINED.'), con(211, 'T2', 70, 75, '.ATSTART.'));
+    const defY4 = await mergeThree(bY4, oY4, tY4);
+    expect(defY4.exitCode).toBe(1);
+    expect(defY4.verificationFailed).toBeFalsy();
+    expect([...parseStep(defY4.mergedStep).instances.values()].filter((r) => r.type === 'IFCRELCONNECTSPATHELEMENTS')).toHaveLength(1);
+    expect(defY4.mergedStep).toContain('.ATPATH.');
+
+    const oursY4 = await mergeThree(bY4, oY4, tY4, { resolve: 'ours' });
+    expect(oursY4.exitCode).toBe(0);
+    expect(oursY4.verificationFailed).toBeFalsy();
+    expect([...parseStep(oursY4.mergedStep).instances.values()].filter((r) => r.type === 'IFCRELCONNECTSPATHELEMENTS')).toHaveLength(1);
+
+    const theirsY4 = await mergeThree(bY4, oY4, tY4, { resolve: 'theirs' });
+    expect(theirsY4.exitCode).toBe(0);
+    expect(theirsY4.verificationFailed).toBeFalsy();
+    expect([...parseStep(theirsY4.mergedStep).instances.values()].filter((r) => r.type === 'IFCRELCONNECTSPATHELEMENTS')).toHaveLength(2);
+
+    // y6: ambiguous group edits + theirs deletes wall B -> rescues B on default/ours, switches cleanly on theirs.
+    const noB = (...extra: string[]) => model([
+      ...INFRA_ONE_STOREY, WA, WC, WD, `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70,#76,#77),#41);`, ...extra,
+    ]);
+    const bY6 = mk(g, relG(201, 'R1', '#70,#75'), relG(202, 'R2', '#76'));
+    const oY6 = mk(g, relG(201, 'O1', '#70,#75,#77'), relG(202, 'O2', '#76,#75'));
+    const tY6 = noB(g, relG(201, 'T1', '#70,#77'), relG(202, 'T2', '#76,#77'));
+    const defY6 = await mergeThree(bY6, oY6, tY6);
+    expect(defY6.exitCode).toBe(1);
+    expect(defY6.verificationFailed).toBeFalsy();
+    expect(defY6.mergedStep).toContain(guid('WALB'));
+    const oursY6 = await mergeThree(bY6, oY6, tY6, { resolve: 'ours' });
+    expect(oursY6.exitCode).toBe(0);
+    expect(oursY6.verificationFailed).toBeFalsy();
+    expect(oursY6.mergedStep).toContain(guid('WALB'));
+    const theirsY6 = await mergeThree(bY6, oY6, tY6, { resolve: 'theirs' });
+    expect(theirsY6.exitCode).toBe(0);
+    expect(theirsY6.verificationFailed).toBeFalsy();
+    expect(theirsY6.mergedStep).not.toContain(guid('WALB'));
+
+    // y7 guard: only theirs edits two relations with new ids -> clean merge in all 3 modes.
+    const bY7 = mk(g, relG(201, 'R1', '#70,#75'), relG(202, 'R2', '#76'));
+    const tY7 = mk(g, relG(201, 'T1', '#70'), relG(202, 'T2', '#76,#77'));
+    for (const resolve of [undefined, 'ours' as const, 'theirs' as const]) {
+      const r = await mergeThree(bY7, bY7, tY7, resolve ? { resolve } : {});
+      expect(r.exitCode).toBe(0);
+      expect(r.verificationFailed).toBeFalsy();
+      expect(r.warnings).toHaveLength(0);
+      expect(groupMemberGuids(r.mergedStep)).toEqual([guid('WALA'), guid('WALC'), guid('WALD')].sort());
+    }
+  });
 });

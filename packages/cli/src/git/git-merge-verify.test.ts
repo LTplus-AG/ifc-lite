@@ -592,5 +592,19 @@ describe('randomized 3-way edit generation fuzzing against verifyMergeResult', (
       conflicts: [],
     });
     expect(vDupCon.some((v) => v.code === 'missing-relation-change' && v.detail.includes('expected 1, got 2'))).toBe(true);
+
+    // 3. I5 group-member invariant: --resolve ours must never resurrect a member removed by ours.
+    const gDef = `#200= IFCGROUP('${guid('GR1')}',$,'g1',$,$);`;
+    const gBase = model([...INFRA1, W, WB, C1, gDef, `#201= IFCRELASSIGNSTOGROUP('${guid('RG1')}',$,$,$,(#70,#75),$,#200);`]);
+    const gOurs = model([...INFRA1, W, WB, C1, gDef, `#201= IFCRELASSIGNSTOGROUP('${guid('RG1')}',$,$,$,(#70),$,#200);`]);
+    const gTheirs = model([...INFRA1, W, WB, C1, gDef, `#201= IFCRELASSIGNSTOGROUP('${guid('TG1')}',$,$,$,(#70,#75),$,#200);`, `#202= IFCRELASSIGNSTOGROUP('${guid('TG2')}',$,$,$,(#75),$,#200);`]);
+    const gBuggyMerged = model([...INFRA1, W, WB, C1, gDef, `#201= IFCRELASSIGNSTOGROUP('${guid('RG1')}',$,$,$,(#70),$,#200);`, `#202= IFCRELASSIGNSTOGROUP('${guid('TG1')}',$,$,$,(#70,#75),$,#200);`]);
+    const vResurrectMember = verifyMergeResult({
+      base: parseStep(gBase), ours: parseStep(gOurs), theirs: parseStep(gTheirs),
+      mergedStep: gBuggyMerged, conflicts: [],
+      resolvedConflicts: [{ kind: 'concurrent-edit', globalId: guid('PROJ'), ifcType: 'IfcProject', componentKey: `rel:IFCRELASSIGNSTOGROUP:${guid('RG1')}` }],
+      resolve: 'ours',
+    });
+    expect(vResurrectMember.some((v) => v.code === 'missing-relation-change' && v.detail.includes('resurrected group member') && v.entityKey === guid('WALB'))).toBe(true);
   });
 });

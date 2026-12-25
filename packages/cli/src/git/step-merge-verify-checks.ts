@@ -167,117 +167,44 @@ export function checkStructuralIntegrity(
   }
 }
 
-interface VerifyRelSlot {
-  b?: VerifyUnindexedRelRecord;
-  o?: VerifyUnindexedRelRecord;
-  t?: VerifyUnindexedRelRecord;
-  ambiguous?: boolean;
-  ambiguousOurs?: VerifyUnindexedRelRecord[];
+function sigMultiset(recs: readonly VerifyUnindexedRelRecord[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const r of recs) m.set(r.sig, (m.get(r.sig) ?? 0) + 1);
+  return m;
 }
 
-function matchVerifyRelSlots(
-  bList: readonly VerifyUnindexedRelRecord[],
-  oList: readonly VerifyUnindexedRelRecord[],
-  tList: readonly VerifyUnindexedRelRecord[],
-): VerifyRelSlot[] {
-  const slots: VerifyRelSlot[] = [];
-  const [usedB, usedO, usedT] = [new Set<number>(), new Set<number>(), new Set<number>()];
-  const grp = (list: readonly VerifyUnindexedRelRecord[], used: ReadonlySet<number>, fn: (e: VerifyUnindexedRelRecord) => string | null) => {
-    const m = new Map<string, number[]>();
-    for (let i = 0; i < list.length; i++) {
-      if (used.has(i)) continue;
-      const k = fn(list[i]);
-      if (k === null) continue;
-      const arr = m.get(k);
-      if (arr) arr.push(i);
-      else m.set(k, [i]);
-    }
-    return m;
-  };
+function multisetsEqual(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [k, v] of a) if (b.get(k) !== v) return false;
+  return true;
+}
 
-  // Pass 1: unique GlobalId across sides.
-  const [bG, oG, tG] = [grp(bList, usedB, (e) => e.guid), grp(oList, usedO, (e) => e.guid), grp(tList, usedT, (e) => e.guid)];
-  for (const g of new Set([...bG.keys(), ...oG.keys(), ...tG.keys()])) {
-    const [bi, oi, ti] = [bG.get(g) ?? [], oG.get(g) ?? [], tG.get(g) ?? []];
-    if (bi.length <= 1 && oi.length <= 1 && ti.length <= 1 && bi.length + oi.length + ti.length >= 2) {
-      const slot: VerifyRelSlot = {};
-      if (bi[0] !== undefined) { slot.b = bList[bi[0]]; usedB.add(bi[0]); }
-      if (oi[0] !== undefined) { slot.o = oList[oi[0]]; usedO.add(oi[0]); }
-      if (ti[0] !== undefined) { slot.t = tList[ti[0]]; usedT.add(ti[0]); }
-      slots.push(slot);
+function uniqueByGuid(recs: readonly VerifyUnindexedRelRecord[]): Map<string, VerifyUnindexedRelRecord> | null {
+  const map = new Map<string, VerifyUnindexedRelRecord>();
+  for (const r of recs) {
+    if (!r.guid || map.has(r.guid)) return null;
+    map.set(r.guid, r);
+  }
+  return map;
+}
+
+function groupMembersOf(recs: readonly VerifyUnindexedRelRecord[], view: IndependentModelView): Set<string> {
+  const out = new Set<string>();
+  for (const r of recs) {
+    const slots = parseStepRecordSlots(r.record);
+    for (const id of slotRefList(slots[4] ?? '') ?? []) {
+      const k = view.keyById.get(id);
+      if (k !== undefined) out.add(k);
     }
   }
-
-  const attach = (fn: (e: VerifyUnindexedRelRecord) => string | null, uniqueOnly: boolean) => {
-    const openO = new Map<string, number[]>();
-    const openT = new Map<string, number[]>();
-    for (let i = 0; i < slots.length; i++) {
-      const b = slots[i].b;
-      if (!b) continue;
-      const k = fn(b);
-      if (k === null) continue;
-      if (!slots[i].o) { const a = openO.get(k); if (a) a.push(i); else openO.set(k, [i]); }
-      if (!slots[i].t) { const a = openT.get(k); if (a) a.push(i); else openT.set(k, [i]); }
-    }
-    const run = (list: readonly VerifyUnindexedRelRecord[], used: Set<number>, open: Map<string, number[]>, side: 'o' | 't') => {
-      for (const [k, indices] of grp(list, used, fn)) {
-        const targets = open.get(k);
-        if (!targets || targets.length === 0) continue;
-        if (uniqueOnly && (indices.length !== 1 || targets.length !== 1)) continue;
-        for (let i = 0; i < Math.min(indices.length, targets.length); i++) {
-          slots[targets[i]][side] = list[indices[i]];
-          used.add(indices[i]);
-        }
-      }
-    };
-    run(oList, usedO, openO, 'o');
-    run(tList, usedT, openT, 't');
-  };
-
-  // Pass 2: exact content signature without GlobalId.
-  attach((e) => e.sig, false);
-  const [bS, oS, tS] = [grp(bList, usedB, (e) => e.sig), grp(oList, usedO, (e) => e.sig), grp(tList, usedT, (e) => e.sig)];
-  for (const sig of new Set([...bS.keys(), ...oS.keys(), ...tS.keys()])) {
-    const [bi, oi, ti] = [bS.get(sig) ?? [], oS.get(sig) ?? [], tS.get(sig) ?? []];
-    for (let i = 0; ; i++) {
-      if ((i < bi.length ? 1 : 0) + (i < oi.length ? 1 : 0) + (i < ti.length ? 1 : 0) < 2) break;
-      const slot: VerifyRelSlot = {};
-      if (i < bi.length) { slot.b = bList[bi[i]]; usedB.add(bi[i]); }
-      if (i < oi.length) { slot.o = oList[oi[i]]; usedO.add(oi[i]); }
-      if (i < ti.length) { slot.t = tList[ti[i]]; usedT.add(ti[i]); }
-      slots.push(slot);
-    }
-  }
-
-  // Pass 3: unique semantic anchor without GlobalId.
-  attach((e) => e.identityKey, true);
-  const [bI, oI, tI] = [grp(bList, usedB, (e) => e.identityKey), grp(oList, usedO, (e) => e.identityKey), grp(tList, usedT, (e) => e.identityKey)];
-  for (const ik of new Set([...bI.keys(), ...oI.keys(), ...tI.keys()])) {
-    const [bi, oi, ti] = [bI.get(ik) ?? [], oI.get(ik) ?? [], tI.get(ik) ?? []];
-    if ((bi.length > 0 ? 1 : 0) + (oi.length > 0 ? 1 : 0) + (ti.length > 0 ? 1 : 0) < 2) continue;
-    if (bi.length <= 1 && oi.length <= 1 && ti.length <= 1) {
-      const slot: VerifyRelSlot = {};
-      if (bi[0] !== undefined) { slot.b = bList[bi[0]]; usedB.add(bi[0]); }
-      if (oi[0] !== undefined) { slot.o = oList[oi[0]]; usedO.add(oi[0]); }
-      if (ti[0] !== undefined) { slot.t = tList[ti[0]]; usedT.add(ti[0]); }
-      slots.push(slot);
-    } else {
-      for (const idx of bi) usedB.add(idx);
-      for (const idx of oi) usedO.add(idx);
-      for (const idx of ti) usedT.add(idx);
-      slots.push({ ambiguous: true, ambiguousOurs: oi.map((idx) => oList[idx]) });
-    }
-  }
-
-  for (let i = 0; i < bList.length; i++) if (!usedB.has(i)) slots.push({ b: bList[i] });
-  for (let i = 0; i < oList.length; i++) if (!usedO.has(i)) slots.push({ o: oList[i] });
-  for (let i = 0; i < tList.length; i++) if (!usedT.has(i)) slots.push({ t: tList[i] });
-  return slots;
+  return out;
 }
 
 /**
- * Independent GlobalId-free content-multiset audit of unindexed `IFCREL*`
- * records per type (`I1`, `I2`, `I4`, `V4`, `V6`, `x1–x10`).
+ * Independent per-anchor multiset audit of unindexed `IFCREL*` records (`I1`,
+ * `I2`, `I4`, `I5`, `V4`, `V6`, `x1–x10`, `y1–y8`). Does not duplicate the
+ * planner's matching passes: compares each anchor's content set directly
+ * against ours, theirs, or a pure stable-GlobalId per-record merge.
  */
 export function verifyUnindexedRelTypes(
   base: IndependentModelView,
@@ -296,70 +223,132 @@ export function verifyUnindexedRelTypes(
     ...theirs.unindexedRelsByType.keys(),
     ...merged.unindexedRelsByType.keys(),
   ]);
+  const groupByAnchor = (list: readonly VerifyUnindexedRelRecord[]) => {
+    const map = new Map<string, VerifyUnindexedRelRecord[]>();
+    for (const r of list) {
+      const ak = r.identityKey ?? '__none__';
+      const arr = map.get(ak);
+      if (arr) arr.push(r);
+      else map.set(ak, [r]);
+    }
+    return map;
+  };
   const bump = (map: Map<string, number>, sig: string | undefined) => {
     if (sig !== undefined) map.set(sig, (map.get(sig) ?? 0) + 1);
   };
 
   for (const relType of allTypes) {
-    const slots = matchVerifyRelSlots(
-      base.unindexedRelsByType.get(relType) ?? [],
-      ours.unindexedRelsByType.get(relType) ?? [],
-      theirs.unindexedRelsByType.get(relType) ?? [],
-    );
-    const expectedSigs = new Map<string, number>();
+    const bByA = groupByAnchor(base.unindexedRelsByType.get(relType) ?? []);
+    const oByA = groupByAnchor(ours.unindexedRelsByType.get(relType) ?? []);
+    const tByA = groupByAnchor(theirs.unindexedRelsByType.get(relType) ?? []);
+    const mByA = groupByAnchor(merged.unindexedRelsByType.get(relType) ?? []);
 
-    for (const slot of slots) {
-      const guidKeys = [...new Set([slot.o?.guid, slot.t?.guid, slot.b?.guid].filter((g): g is string => Boolean(g)))].map((g) => `rel:${relType}:${g}`);
-      const modelKeys = guidKeys.length > 0 ? guidKeys : [`rel:${relType}`];
-      if (slot.ambiguous) {
-        if (!matchesConflictCoverage(unresolved, relType, [], [`rel:${relType}`])) {
-          violations.push({ code: 'missing-relation-change', entityKey: relType, detail: `unreported ambiguous ${relType} conflict` });
-        } else {
-          for (const rec of slot.ambiguousOurs ?? []) bump(expectedSigs, rec.sig);
+    for (const ak of new Set([...bByA.keys(), ...oByA.keys(), ...tByA.keys(), ...mByA.keys()])) {
+      const [bRecs, oRecs, tRecs, mRecs] = [bByA.get(ak) ?? [], oByA.get(ak) ?? [], tByA.get(ak) ?? [], mByA.get(ak) ?? []];
+      const [bS, oS, tS, mS] = [sigMultiset(bRecs), sigMultiset(oRecs), sigMultiset(tRecs), sigMultiset(mRecs)];
+
+      // Explicit invariant (`I5`): if ours removed a group member and `--resolve ours` is used, it must not reappear.
+      if (relType === 'IFCRELASSIGNSTOGROUP' && resolve === 'ours') {
+        const bMem = groupMembersOf(bRecs, base);
+        const oMem = groupMembersOf(oRecs, ours);
+        const mMem = groupMembersOf(mRecs, merged);
+        for (const mem of bMem) {
+          if (!oMem.has(mem) && mMem.has(mem)) {
+            violations.push({
+              code: 'missing-relation-change',
+              entityKey: mem,
+              detail: `--resolve ours resurrected group member ${mem} removed by ours`,
+            });
+          }
         }
-        continue;
       }
-      if (matchesConflictCoverage(unresolved, relType, [], modelKeys)) {
-        bump(expectedSigs, slot.o?.sig);
-        continue;
+
+      // Pure stable-GlobalId per-record merge (only when neither side replaced base GUIDs with new ones).
+      const [bG, oG, tG] = [uniqueByGuid(bRecs), uniqueByGuid(oRecs), uniqueByGuid(tRecs)];
+      const hasReplacement = (side: Map<string, VerifyUnindexedRelRecord> | null, bMap: Map<string, VerifyUnindexedRelRecord> | null): boolean => {
+        if (!side || !bMap) return true;
+        let hasNew = false;
+        let hasDropped = false;
+        for (const g of side.keys()) if (!bMap.has(g)) hasNew = true;
+        for (const g of bMap.keys()) if (!side.has(g)) hasDropped = true;
+        return hasNew && hasDropped;
+      };
+      const bothAddedNew = bG && oG && tG
+        && [...oG.keys()].some((g) => !bG.has(g))
+        && [...tG.keys()].some((g) => !bG.has(g));
+      if (bG && oG && tG && !hasReplacement(oG, bG) && !hasReplacement(tG, bG) && !bothAddedNew) {
+        const expected = new Map<string, number>();
+        let validPerGuid = true;
+        for (const g of new Set([...bG.keys(), ...oG.keys(), ...tG.keys()])) {
+          const [br, or, tr] = [bG.get(g), oG.get(g), tG.get(g)];
+          const mk = [`rel:${relType}:${g}`];
+          if (matchesConflictCoverage(unresolved, relType, [], mk)) { bump(expected, or?.sig); continue; }
+          if (matchesConflictCoverage(resolved, relType, [], mk)) {
+            if (resolve === 'theirs') {
+              bump(expected, tr ? tr.sig : (or ? scrubUnindexedRelSignature(or.record, ours.hashCtx, survivingEntityKeys) : undefined));
+            } else bump(expected, or?.sig);
+            continue;
+          }
+          const [bs, os, ts] = [br?.sig, or?.sig, tr?.sig];
+          if (os === bs && ts === bs) bump(expected, bs);
+          else if (os !== bs && ts === bs) bump(expected, os);
+          else if (ts !== bs && os === bs) bump(expected, ts);
+          else if (os !== bs && os === ts) bump(expected, os);
+          else { validPerGuid = false; break; }
+        }
+        if (validPerGuid && multisetsEqual(mS, expected)) continue;
       }
-      if (matchesConflictCoverage(resolved, relType, [], modelKeys)) {
+
+      // Per-anchor set check: result must equal ours, theirs, or scrubbed ours on `--resolve theirs` deletion.
+      const guids = [...new Set([...bRecs, ...oRecs, ...tRecs].map((r) => r.guid).filter((g): g is string => Boolean(g)))];
+      const hasNullGuid = [...bRecs, ...oRecs, ...tRecs].some((r) => !r.guid);
+      const anchorKeys = [...guids.map((g) => `rel:${relType}:${g}`), ...(hasNullGuid ? [`rel:${relType}`] : [])];
+      const hasUnresolved = matchesConflictCoverage(unresolved, relType, [], anchorKeys);
+      const hasResolved = matchesConflictCoverage(resolved, relType, [], anchorKeys);
+
+      let expected: Map<string, number>;
+      if (hasUnresolved) {
+        expected = oS;
+      } else if (hasResolved) {
         if (resolve === 'theirs') {
-          if (!slot.t && slot.o) bump(expectedSigs, scrubUnindexedRelSignature(slot.o.record, ours.hashCtx, survivingEntityKeys));
-          else bump(expectedSigs, slot.t?.sig);
+          if (tRecs.length === 0 && oRecs.length > 0) {
+            expected = new Map<string, number>();
+            for (const r of oRecs) bump(expected, scrubUnindexedRelSignature(r.record, ours.hashCtx, survivingEntityKeys));
+          } else {
+            expected = tS;
+          }
         } else {
-          bump(expectedSigs, slot.o?.sig);
+          expected = oS;
         }
+      } else if (multisetsEqual(oS, bS) && multisetsEqual(tS, bS)) {
+        expected = bS;
+      } else if (!multisetsEqual(oS, bS) && multisetsEqual(tS, bS)) {
+        expected = oS;
+      } else if (multisetsEqual(oS, bS) && !multisetsEqual(tS, bS)) {
+        expected = tS;
+      } else if (multisetsEqual(oS, tS)) {
+        expected = oS;
+      } else {
+        violations.push({
+          code: 'missing-relation-change',
+          entityKey: relType,
+          detail: `unreported concurrent edit on ${relType} (${ak.slice(0, 48)})`,
+        });
         continue;
       }
-      const [bS, oS, tS] = [slot.b?.sig, slot.o?.sig, slot.t?.sig];
-      if (oS === bS && tS === bS) bump(expectedSigs, bS);
-      else if (oS !== bS && tS === bS) bump(expectedSigs, oS);
-      else if (tS !== bS && oS === bS) bump(expectedSigs, tS);
-      else if (oS !== bS && oS === tS) bump(expectedSigs, oS);
-      else if (resolve === 'ours') bump(expectedSigs, oS);
-      else if (resolve === 'theirs') bump(expectedSigs, tS);
-      else {
-        violations.push({
-          code: 'missing-relation-change',
-          entityKey: relType,
-          detail: `unreported concurrent edit on ${modelKeys[1] ?? relType}`,
-        });
-      }
-    }
 
-    const actualSigs = new Map<string, number>();
-    for (const rec of merged.unindexedRelsByType.get(relType) ?? []) bump(actualSigs, rec.sig);
-
-    for (const sig of new Set([...expectedSigs.keys(), ...actualSigs.keys()])) {
-      const exp = expectedSigs.get(sig) ?? 0;
-      const act = actualSigs.get(sig) ?? 0;
-      if (act !== exp) {
-        violations.push({
-          code: 'missing-relation-change',
-          entityKey: relType,
-          detail: `${relType} content count mismatch for ${sig.slice(0, 96)} (expected ${exp}, got ${act})`,
-        });
+      if (!multisetsEqual(mS, expected)) {
+        for (const sig of new Set([...expected.keys(), ...mS.keys()])) {
+          const exp = expected.get(sig) ?? 0;
+          const act = mS.get(sig) ?? 0;
+          if (act !== exp) {
+            violations.push({
+              code: 'missing-relation-change',
+              entityKey: relType,
+              detail: `${relType} content count mismatch for ${sig.slice(0, 96)} (expected ${exp}, got ${act})`,
+            });
+          }
+        }
       }
     }
   }

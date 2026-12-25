@@ -1,0 +1,570 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Decoupled ephemeral cloud test runner for local lanes.
+# Triggered ONLY by pushes to `cloud-run/**` or manual `workflow_dispatch`.
+# NEVER triggers on `cloud/*`, which lanes use as git transport carriers.
+
+name: Cloud Check
+
+on:
+  push:
+    branches:
+      - 'cloud-run/**'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Git ref or SHA to check out'
+        required: false
+        default: 'main'
+        type: string
+      lane:
+        description: 'Optional lane identifier used for concurrency cancellation'
+        required: false
+        default: ''
+        type: string
+      preset:
+        description: 'Check preset to run'
+        required: false
+        default: 'ts'
+        type: choice
+        options:
+          - ts
+          - rust
+          - wasm
+          - full
+      crates:
+        description: 'Space-separated Rust crate list (or "all" for workspace)'
+        required: false
+        default: 'ifc-lite-geometry ifc-lite-processing'
+        type: string
+      filter:
+        description: 'Optional pnpm/test package filter for the TS preset'
+        required: false
+        default: ''
+        type: string
+      base_sha:
+        description: 'Optional base SHA for pre-handoff / revert-oracle checks'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: cloud-check-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', inputs.lane || github.ref_name) || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  IFC_LITE_REQUIRE_FIXTURES: '1'
+
+jobs:
+  plan:
+    name: Resolve Cloud Run Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      preset: ${{ steps.resolve.outputs.preset }}
+      crates: ${{ steps.resolve.outputs.crates }}
+      filter: ${{ steps.resolve.outputs.filter }}
+      base_sha: ${{ steps.resolve.outputs.base_sha }}
+      lane: ${{ steps.resolve.outputs.lane }}
+      checkout_ref: ${{ steps.resolve.outputs.checkout_ref }}
+      run_ts: ${{ steps.resolve.outputs.run_ts }}
+      run_rust: ${{ steps.resolve.outputs.run_rust }}
+      run_wasm: ${{ steps.resolve.outputs.run_wasm }}
+    steps:
+      - name: Checkout target commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && (inputs.ref || 'main') || github.sha }}
+          fetch-depth: 2
+          lfs: false
+          persist-credentials: false
+
+      - name: Resolve preset and parameters
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_NAME_VAL: ${{ github.ref_name }}
+          GITHUB_SHA_VAL: ${{ github.sha }}
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_LANE: ${{ inputs.lane }}
+          INPUT_PRESET: ${{ inputs.preset }}
+          INPUT_CRATES: ${{ inputs.crates }}
+          INPUT_FILTER: ${{ inputs.filter }}
+          INPUT_BASE_SHA: ${{ inputs.base_sha }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const { execFileSync } = require("node:child_process");
+
+            const VALID_PRESETS = new Set(["ts", "rust", "wasm", "full"]);
+            const DEFAULT_CRATES = "ifc-lite-geometry ifc-lite-processing";
+            const isDispatch = process.env.EVENT_NAME === "workflow_dispatch";
+
+            let preset = "";
+            let crates = DEFAULT_CRATES;
+            let filter = "";
+            let baseSha = "";
+            let lane = "";
+
+            if (isDispatch) {
+              preset = (process.env.INPUT_PRESET || "ts").trim();
+              crates = (process.env.INPUT_CRATES || DEFAULT_CRATES).trim();
+              filter = (process.env.INPUT_FILTER || "").trim();
+              baseSha = (process.env.INPUT_BASE_SHA || "").trim();
+              lane = (process.env.INPUT_LANE || process.env.GITHUB_REF_NAME_VAL || "dispatch").trim();
+            } else {
+              lane = (process.env.GITHUB_REF_NAME_VAL || "").replace(/^cloud-run\//, "") || "push";
+              if (fs.existsSync(".cloud-run.json")) {
+                const cfg = JSON.parse(fs.readFileSync(".cloud-run.json", "utf8"));
+                if (typeof cfg.preset === "string") preset = cfg.preset.trim();
+                if (typeof cfg.crates === "string" && cfg.crates.trim()) crates = cfg.crates.trim();
+                if (Array.isArray(cfg.crates) && cfg.crates.length > 0) crates = cfg.crates.join(" ").trim();
+                if (typeof cfg.filter === "string") filter = cfg.filter.trim();
+                if (typeof cfg.base_sha === "string") baseSha = cfg.base_sha.trim();
+              }
+              const commitBody = execFileSync("git", ["log", "-1", "--format=%B"], { encoding: "utf8" });
+              const readTrailer = (key) => {
+                const re = new RegExp("^" + key + ":\\s*(.+)$", "im");
+                const m = re.exec(commitBody);
+                return m ? m[1].trim() : "";
+              };
+              if (!preset) preset = readTrailer("Cloud-Preset");
+              const tCrates = readTrailer("Cloud-Crates");
+              if (tCrates) crates = tCrates;
+              if (!filter) filter = readTrailer("Cloud-Filter");
+              if (!baseSha) baseSha = readTrailer("Cloud-Base");
+
+              if (!preset) {
+                let changed = "";
+                try {
+                  changed = execFileSync("git", ["diff", "--name-only", "HEAD~1", "HEAD"], { encoding: "utf8" });
+                } catch {
+                  // Single-commit shallow push: default to ts.
+                  changed = "";
+                }
+                const files = changed.split("\n").map((s) => s.trim()).filter(Boolean);
+                const hasRust = files.some((f) => f.startsWith("rust/") || f === "Cargo.toml" || f === "Cargo.lock" || f === "rust-toolchain.toml");
+                preset = hasRust ? "rust" : "ts";
+              }
+            }
+
+            if (!VALID_PRESETS.has(preset)) {
+              console.error(`Invalid preset "${preset}". Expected one of: ts, rust, wasm, full.`);
+              process.exit(1);
+            }
+            if (!/^[A-Za-z0-9_ -]+$/.test(crates)) {
+              console.error(`Invalid crates value "${crates}".`);
+              process.exit(1);
+            }
+            if (filter && !/^[A-Za-z0-9_@./:,* -]+$/.test(filter)) {
+              console.error(`Invalid filter value "${filter}".`);
+              process.exit(1);
+            }
+            if (baseSha && !/^[0-9a-fA-F]{7,40}$/.test(baseSha)) {
+              console.error(`Invalid base_sha value "${baseSha}".`);
+              process.exit(1);
+            }
+
+            const checkoutRef = isDispatch ? (process.env.INPUT_REF || "main").trim() : process.env.GITHUB_SHA_VAL;
+            const runTs = preset === "ts" || preset === "full";
+            const runRust = preset === "rust" || preset === "full";
+            const runWasm = preset === "wasm" || preset === "full";
+
+            const lines = [
+              `preset=${preset}`,
+              `crates=${crates}`,
+              `filter=${filter}`,
+              `base_sha=${baseSha}`,
+              `lane=${lane}`,
+              `checkout_ref=${checkoutRef}`,
+              `run_ts=${runTs}`,
+              `run_rust=${runRust}`,
+              `run_wasm=${runWasm}`,
+            ];
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, lines.join("\n") + "\n");
+            console.log(lines.join("\n"));
+          '
+
+  ts:
+    name: Cloud TS Checks
+    needs: [plan]
+    if: needs.plan.outputs.run_ts == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout target ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.checkout_ref }}
+          fetch-depth: ${{ needs.plan.outputs.base_sha != '' && 0 || 1 }}
+          lfs: false
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: ''
+
+      - name: Restore pnpm store
+        uses: ./.github/actions/restore-pnpm-store
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Restore test fixtures cache
+        id: fixtures-cache
+        uses: ./.github/actions/main-cache
+        with:
+          path: tests/models
+          key: ci-fixtures-source-v2-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json', 'tests/models/README.md', 'tests/models/.manifest-ignore') }}
+
+      - name: Fetch fixtures on cache miss
+        if: steps.fixtures-cache.outputs.cache-hit != 'true'
+        run: pnpm fixtures
+
+      - name: Run TS typecheck and tests
+        id: checks
+        env:
+          CHECK_FILTER: ${{ needs.plan.outputs.filter }}
+          CHECK_BASE_SHA: ${{ needs.plan.outputs.base_sha }}
+          OUT_DIR: ${{ runner.temp }}/cloud-check
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT_DIR"
+          start_ts=$(date +%s)
+          status=0
+
+          pnpm typecheck || status=$?
+          if [ "$status" -eq 0 ]; then
+            if [ -n "$CHECK_FILTER" ]; then
+              pnpm --filter "$CHECK_FILTER" test || status=$?
+            else
+              pnpm test || status=$?
+            fi
+          fi
+          if [ "$status" -eq 0 ] && [ -n "$CHECK_BASE_SHA" ]; then
+            git fetch --no-tags --depth=1 origin "$CHECK_BASE_SHA" || true
+            node scripts/pre-handoff.mjs --base "$CHECK_BASE_SHA" || status=$?
+          fi
+
+          end_ts=$(date +%s)
+          duration=$((end_ts - start_ts))
+          printf '{"job":"ts","status":"%s","exitCode":%d,"durationSec":%d,"filter":%s,"baseSha":%s}\n' \
+            "$([ "$status" -eq 0 ] && echo pass || echo fail)" \
+            "$status" \
+            "$duration" \
+            "$(node -e 'process.stdout.write(JSON.stringify(process.env.CHECK_FILTER || ""))')" \
+            "$(node -e 'process.stdout.write(JSON.stringify(process.env.CHECK_BASE_SHA || ""))')" \
+            > "$OUT_DIR/ts.json"
+          exit "$status"
+
+      - name: Upload TS summary fragment
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cloud-check-ts
+          path: ${{ runner.temp }}/cloud-check/ts.json
+          retention-days: 3
+          if-no-files-found: error
+
+  rust:
+    name: Cloud Rust Checks
+    needs: [plan]
+    if: needs.plan.outputs.run_rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout target ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.checkout_ref }}
+          fetch-depth: 1
+          lfs: false
+          persist-credentials: false
+
+      - name: Setup Rust toolchain and Cargo cache
+        uses: ./.github/actions/setup-wasm-build
+        with:
+          cache-prefix: ci-rust-o1-lt
+          save-if: false
+          wasm-pack: 'false'
+
+      - name: Restore test fixtures cache
+        id: fixtures-cache
+        uses: ./.github/actions/main-cache
+        with:
+          path: tests/models
+          key: ci-fixtures-source-v2-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json', 'tests/models/README.md', 'tests/models/.manifest-ignore') }}
+
+      - name: Setup Node.js for fixture fetch
+        if: steps.fixtures-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: ''
+
+      - name: Fetch fixtures on cache miss
+        if: steps.fixtures-cache.outputs.cache-hit != 'true'
+        run: node scripts/fixtures/fetch-fixtures.mjs
+
+      - name: Run Rust clippy and tests
+        id: checks
+        env:
+          CHECK_CRATES: ${{ needs.plan.outputs.crates }}
+          OUT_DIR: ${{ runner.temp }}/cloud-check
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT_DIR"
+          start_ts=$(date +%s)
+          status=0
+
+          if [ "$CHECK_CRATES" = "all" ]; then
+            cargo clippy --workspace --all-targets -- -D warnings || status=$?
+            if [ "$status" -eq 0 ]; then
+              cargo test --workspace || status=$?
+            fi
+          else
+            pkg_args=()
+            for crate in $CHECK_CRATES; do
+              pkg_args+=(-p "$crate")
+            done
+            cargo clippy "${pkg_args[@]}" --all-targets -- -D warnings || status=$?
+            if [ "$status" -eq 0 ]; then
+              cargo test "${pkg_args[@]}" || status=$?
+            fi
+          fi
+
+          end_ts=$(date +%s)
+          duration=$((end_ts - start_ts))
+          printf '{"job":"rust","status":"%s","exitCode":%d,"durationSec":%d,"crates":%s}\n' \
+            "$([ "$status" -eq 0 ] && echo pass || echo fail)" \
+            "$status" \
+            "$duration" \
+            "$(node -e 'process.stdout.write(JSON.stringify(process.env.CHECK_CRATES || ""))')" \
+            > "$OUT_DIR/rust.json"
+          exit "$status"
+
+      - name: Upload Rust summary fragment
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cloud-check-rust
+          path: ${{ runner.temp }}/cloud-check/rust.json
+          retention-days: 3
+          if-no-files-found: error
+
+  wasm:
+    name: Cloud WASM Checks
+    needs: [plan]
+    if: needs.plan.outputs.run_wasm == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout target ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.checkout_ref }}
+          fetch-depth: 1
+          lfs: false
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: ''
+
+      - name: Restore pnpm store
+        uses: ./.github/actions/restore-pnpm-store
+
+      - name: Setup WASM build toolchain
+        uses: ./.github/actions/setup-wasm-build
+        with:
+          cache-prefix: ci-build
+          save-if: false
+          wasm-pack: 'true'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Restore test fixtures cache
+        id: fixtures-cache
+        uses: ./.github/actions/main-cache
+        with:
+          path: tests/models
+          key: ci-fixtures-source-v2-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json', 'tests/models/README.md', 'tests/models/.manifest-ignore') }}
+
+      - name: Fetch fixtures on cache miss
+        if: steps.fixtures-cache.outputs.cache-hit != 'true'
+        run: pnpm fixtures
+
+      - name: Build WASM and run contract tests
+        id: checks
+        env:
+          OUT_DIR: ${{ runner.temp }}/cloud-check
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT_DIR"
+          start_ts=$(date +%s)
+          status=0
+
+          pnpm build:wasm || status=$?
+          if [ "$status" -eq 0 ]; then
+            pnpm test:wasm-contract || status=$?
+          fi
+
+          end_ts=$(date +%s)
+          duration=$((end_ts - start_ts))
+          printf '{"job":"wasm","status":"%s","exitCode":%d,"durationSec":%d}\n' \
+            "$([ "$status" -eq 0 ] && echo pass || echo fail)" \
+            "$status" \
+            "$duration" \
+            > "$OUT_DIR/wasm.json"
+          exit "$status"
+
+      - name: Upload WASM summary fragment
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cloud-check-wasm
+          path: ${{ runner.temp }}/cloud-check/wasm.json
+          retention-days: 3
+          if-no-files-found: error
+
+  summary:
+    name: Cloud Check Summary
+    needs: [plan, ts, rust, wasm]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download job fragments
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cloud-check-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/cloud-check-fragments
+
+      - name: Assemble summary
+        env:
+          FRAGMENTS_DIR: ${{ runner.temp }}/cloud-check-fragments
+          OUT_DIR: ${{ runner.temp }}/cloud-check-summary
+          LANE: ${{ needs.plan.outputs.lane }}
+          PRESET: ${{ needs.plan.outputs.preset }}
+          CHECKOUT_REF: ${{ needs.plan.outputs.checkout_ref }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+          TS_RESULT: ${{ needs.ts.result }}
+          RUST_RESULT: ${{ needs.rust.result }}
+          WASM_RESULT: ${{ needs.wasm.result }}
+          RUN_ID: ${{ github.run_id }}
+          GITHUB_SHA_VAL: ${{ github.sha }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+
+            const outDir = process.env.OUT_DIR;
+            fs.mkdirSync(outDir, { recursive: true });
+
+            const fragments = {};
+            if (fs.existsSync(process.env.FRAGMENTS_DIR)) {
+              for (const name of fs.readdirSync(process.env.FRAGMENTS_DIR)) {
+                if (!name.endsWith(".json")) continue;
+                try {
+                  const data = JSON.parse(fs.readFileSync(path.join(process.env.FRAGMENTS_DIR, name), "utf8"));
+                  fragments[data.job || name.replace(/\.json$/, "")] = data;
+                } catch (err) {
+                  console.warn(`Skipping unreadable fragment ${name}: ${err.message}`);
+                }
+              }
+            }
+
+            const results = {
+              plan: process.env.PLAN_RESULT,
+              ts: process.env.TS_RESULT,
+              rust: process.env.RUST_RESULT,
+              wasm: process.env.WASM_RESULT,
+            };
+            const failed = Object.entries(results)
+              .filter(([, r]) => r !== "success" && r !== "skipped")
+              .map(([k]) => k);
+
+            const summary = {
+              runId: process.env.RUN_ID,
+              lane: process.env.LANE || "unknown",
+              preset: process.env.PRESET || "unknown",
+              ref: process.env.CHECKOUT_REF || process.env.GITHUB_SHA_VAL,
+              verdict: failed.length === 0 ? "pass" : "fail",
+              failedJobs: failed,
+              results,
+              fragments,
+              generatedAt: new Date().toISOString(),
+            };
+
+            fs.writeFileSync(path.join(outDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+
+            const rows = Object.entries(results).map(([job, res]) => {
+              const frag = fragments[job];
+              const dur = frag && typeof frag.durationSec === "number" ? `${frag.durationSec}s` : "-";
+              return `| ${job} | ${res} | ${dur} |`;
+            });
+            const md = [
+              `## Cloud Check Summary (${summary.verdict.toUpperCase()})`,
+              "",
+              `- **Lane:** \`${summary.lane}\``,
+              `- **Preset:** \`${summary.preset}\``,
+              `- **Ref:** \`${summary.ref}\``,
+              "",
+              "| Job | Result | Duration |",
+              "| --- | --- | --- |",
+              ...rows,
+              "",
+            ].join("\n");
+
+            fs.writeFileSync(path.join(outDir, "summary.md"), md);
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
+            }
+          '
+
+      - name: Upload cloud-check-summary artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cloud-check-summary
+          path: ${{ runner.temp }}/cloud-check-summary/
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Enforce verdict
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          TS_RESULT: ${{ needs.ts.result }}
+          RUST_RESULT: ${{ needs.rust.result }}
+          WASM_RESULT: ${{ needs.wasm.result }}
+        run: |
+          for r in "$PLAN_RESULT" "$TS_RESULT" "$RUST_RESULT" "$WASM_RESULT"; do
+            case "$r" in
+              success|skipped) ;;
+              *)
+                echo "::error::Cloud Check failed (plan=$PLAN_RESULT ts=$TS_RESULT rust=$RUST_RESULT wasm=$WASM_RESULT)"
+                exit 1
+                ;;
+            esac
+          done

@@ -164,6 +164,9 @@ it('a runtime that does not load is reported, and the draft stays open to place 
 /** The site rows of the sample model. */
 async function openSite(angles?: string) {
   seedGeorefModel(await parseSample(angles));
+  return showSite();
+}
+function showSite() {
   const ui = render(<GeorefSiteSection modelId="m" editable />);
   click(ui.querySelector('button')!);
   const row = (label: string) => {
@@ -291,6 +294,44 @@ it('an editor left open when its model is replaced closes, and writes nothing to
   assert.deepEqual(siteEdits(), []);
   assert.equal(open, null, 'the editor is gone');
   assert.doesNotMatch(row('RefElevation').textContent ?? '', /123/);
+});
+
+it('a coordinate held after its panel was closed is there when the panel opens again', async () => {
+  const { enter } = await openSite();
+  enter('RefLatitude', '47.5');
+  cleanup();
+  await arrive();
+  assert.deepEqual(messages(), [resolve('properties.georef.site.needsBoth')]);
+  assert.deepEqual(siteEdits(), []);
+
+  const reopened = showSite();
+  assert.match(reopened.row('RefLatitude').textContent ?? '', /47\.5/);
+  reopened.enter('RefLongitude', '8.25');
+  assert.deepEqual(new Map(siteEdits()), new Map([[9, [47, 30, 0, 0]], [10, [8, 15, 0, 0]]]));
+});
+
+it('a held coordinate survives closing the panel, but not the replacement of its model', async () => {
+  const { enter } = await openSite();
+  await arrive();
+  enter('RefLatitude', '47.5');
+  cleanup();
+  assert.match(showSite().row('RefLatitude').textContent ?? '', /47\.5/);
+  cleanup();
+  await replaceModel();
+  const replaced = showSite();
+  assert.doesNotMatch(replaced.row('RefLatitude').textContent ?? '', /47\.5/);
+  replaced.enter('RefLongitude', '8.25');
+  assert.deepEqual(siteEdits(), []);
+});
+
+it('a coordinate of a closed panel is reported, not held, when its model was replaced', async () => {
+  const { enter } = await openSite();
+  enter('RefLatitude', '47.5');
+  cleanup();
+  await replaceModel();
+  await arrive();
+  assert.deepEqual(messages(), [NOT_SAVED]);
+  assert.doesNotMatch(showSite().row('RefLatitude').textContent ?? '', /47\.5/);
 });
 
 const LOCATED = '(46,0,0,0),(7,0,0,0)';

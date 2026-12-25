@@ -281,17 +281,8 @@ export function removePropertyOverlay(
   }
 
   const mutation: Mutation = {
-    id: generateMutationId(),
-    type: 'DELETE_PROPERTY',
-    ...removal,
-    timestamp: Date.now(),
-    modelId: ctx.modelId,
-    entityId,
-    psetName,
-    propName,
-    oldValue,
-    newValue: null,
-    valueType: row?.type, dataType: row?.dataType, unit: row?.unit,
+    id: generateMutationId(), type: 'DELETE_PROPERTY', ...removal, timestamp: Date.now(), modelId: ctx.modelId, entityId, psetName, propName,
+    oldValue, newValue: null, valueType: row?.type, dataType: row?.dataType, unit: row?.unit,
     ...deletedPropertyBefore(prior, newPset !== undefined), ...(!skipHistory && rowsOfEdit(prior, next)),
   };
 

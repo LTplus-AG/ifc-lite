@@ -93,11 +93,70 @@ describe('undo of a quantity that was not there before (#14666)', () => {
     expect(read(view)).toEqual(after);
   });
 
+  it.each([true, false])('undoes a quantity written without a reader without deleting the file member or leaving it in export (skipHistory=%s)', skipHistory => {
+    const view = new MutablePropertyView(null, 'model');
+    const edit = view.setQuantity(7, 'Qto_Source', 'Length', 5, QuantityType.Length);
+    const base = () => [{ name: 'Qto_Source', quantities: [{ name: 'Length', type: QuantityType.Length, value: 12 }] }];
+    view.setQuantityExtractor(base);
+    replayQuantityMutation(view, edit, 'undo', skipHistory);
+    expect(read(view)).toEqual([['Qto_Source', [['Length', 12]]]]);
+    expect(view.getQuantityMutation(7, 'Qto_Source', 'Length')).toBeUndefined();
+    const exported = view.exportMutations();
+    expect(JSON.parse(exported).mutations).toEqual([]);
+    const fresh = new MutablePropertyView(null, 'model');
+    fresh.setQuantityExtractor(base);
+    fresh.importMutations(exported);
+    expect(read(fresh)).toEqual([['Qto_Source', [['Length', 12]]]]);
+  });
+
+  it('marks a quantity as deleted again when the deletion was imported without a reader', () => {
+    const session = sourceView(), view = new MutablePropertyView(null, 'model');
+    session.deleteQuantity(7, 'Qto_Source', 'Length');
+    session.setQuantity(7, 'Qto_Source', 'Length', 5, QuantityType.Length);
+    view.importMutations(session.exportMutations());
+    const edit = view.getMutations().at(-1)!;
+    expect(edit).toMatchObject({ type: 'CREATE_QUANTITY', oldDeleted: true, newValue: 5 });
+    replayQuantityMutation(view, edit, 'undo', true);
+    expect(view.getQuantityMutation(7, 'Qto_Source', 'Length')).toEqual({ operation: 'DELETE' });
+    view.setQuantityExtractor(() => [{ name: 'Qto_Source', quantities: [{ name: 'Length', type: QuantityType.Length, value: 12 }] }]);
+    expect(view.getQuantitiesForEntity(7).flatMap(set => set.quantities)).toEqual([]);
+    replayQuantityMutation(view, edit, 'redo', true);
+    expect(read(view)).toEqual([['Qto_Source', [['Length', 5]]]]);
+  });
+
   it('undoes the record of an earlier version, which called it an update', () => {
     const view = sourceView();
     view.deleteQuantity(7, 'Qto_Source', 'Length');
     const before = read(view), edit = view.setQuantity(7, 'Qto_Source', 'Length', 5, QuantityType.Length);
-    replayQuantityMutation(view, { ...edit, type: 'UPDATE_QUANTITY' }, 'undo', true);
+    replayQuantityMutation(view, { ...edit, type: 'UPDATE_QUANTITY', oldDeleted: undefined }, 'undo', true);
     expect(read(view)).toEqual(before);
+
+    // Also keeps the deletion marker when undone before a reader connects.
+    const late = new MutablePropertyView(null, 'model');
+    const lateEdit = late.setQuantity(7, 'Qto_Source', 'Length', 5, QuantityType.Length);
+    replayQuantityMutation(late, { ...lateEdit, type: 'UPDATE_QUANTITY', oldValue: null, oldUnit: null, oldDeleted: undefined }, 'undo', true);
+    expect(late.getQuantityMutation(7, 'Qto_Source', 'Length')).toEqual({ operation: 'DELETE' });
+    late.setQuantityExtractor(() => [{ name: 'Qto_Source', quantities: [{ name: 'Length', type: QuantityType.Length, value: 12 }] }]);
+    expect(late.getQuantitiesForEntity(7).flatMap(set => set.quantities)).toEqual([]);
+  });
+
+  it('omits an undone rewrite of a deleted quantity from export when target lacks that member (skipHistory=false)', () => {
+    const session = sourceView();
+    session.deleteQuantity(7, 'Qto_Source', 'Length');
+    session.setQuantity(7, 'Qto_Source', 'Length', 5, QuantityType.Length);
+    const otherFile = () => [{ name: 'Qto_Source', quantities: [{ name: 'Other', type: QuantityType.Length, value: 2 }] }];
+    const target = new MutablePropertyView(null, 'model');
+    target.setQuantityExtractor(otherFile);
+    target.importMutations(session.exportMutations());
+    const edit = target.getMutations().at(-1)!;
+    expect(edit).toMatchObject({ type: 'CREATE_QUANTITY', oldDeleted: true, newValue: 5 });
+    replayQuantityMutation(target, edit, 'undo');
+    expect(read(target)).toEqual([['Qto_Source', [['Other', 2]]]]);
+    const exported = target.exportMutations();
+    expect(JSON.parse(exported).mutations.some((row: { type: string }) => row.type === 'CREATE_QUANTITY')).toBe(false);
+    const fresh = new MutablePropertyView(null, 'model');
+    fresh.setQuantityExtractor(otherFile);
+    fresh.importMutations(exported);
+    expect(read(fresh)).toEqual([['Qto_Source', [['Other', 2]]]]);
   });
 });

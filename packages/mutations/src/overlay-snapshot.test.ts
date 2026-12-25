@@ -61,6 +61,28 @@ describe('versioned overlay persistence (#8453)', () => {
     expect(overlayRestoreCount(view)).toBe(5);
   });
 
+  it('#14806 rejects prepared commit or rollback across an intervening identical restore', () => {
+    const saved = snapshotOverlay(fixture().view, options), { view } = fixture(), replace = { ...options, replace: true };
+    restoreOverlay(view, saved, replace);
+    const beforeCommit = view.prepareAtomic(draft => { restoreOverlay(draft, saved, replace); });
+    restoreOverlay(view, saved, replace);
+    expect(() => beforeCommit.commit()).toThrow(/changed during a prepared transaction/);
+
+    expect(() => view.prepareAtomic(draft => {
+      restoreOverlay(view, saved, replace);
+      restoreOverlay(draft, saved, replace);
+    })).toThrow(/changed during a prepared transaction/);
+
+    const beforeRollback = view.prepareAtomic(draft => { restoreOverlay(draft, saved, replace); });
+    beforeRollback.commit();
+    const afterCommit = overlayRestoreCount(view);
+    restoreOverlay(view, saved, replace);
+    const afterIntervening = overlayRestoreCount(view);
+    expect(afterIntervening).toBeGreaterThan(afterCommit);
+    expect(() => beforeRollback.rollback()).toThrow(/changed after the prepared transaction committed/);
+    expect(overlayRestoreCount(view)).toBe(afterIntervening);
+  });
+
   it('#12464 atomically restores entity collections without cloning live map metadata', () => {
     const { view, id } = fixture();
     view.setAttribute(42, 'Name', 'Edited wall', 'Old wall');

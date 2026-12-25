@@ -6,6 +6,31 @@ import { QuantityType } from '@ifc-lite/data';
 import type { ProjectUnits } from './project-units.js';
 import type { CollectedQuantity } from './quantity-collect.js';
 
+const LENGTH_POWER: Readonly<Record<string, number>> = { AREAUNIT: 2, VOLUMEUNIT: 3 };
+
+/**
+ * SI per project unit of one kind. An area or volume unit that the file leaves
+ * out follows its length unit, and any other kind it leaves out is SI. `NaN`
+ * for a kind whose unit is declared but cannot be read, or is not known: such
+ * a number has no SI value, and taking it as SI is wrong without a sign (#14926).
+ */
+export function projectUnitSiScale(units: ProjectUnits, unitType: string): number {
+    const declared = units.resolvedForUnitType(unitType);
+    if (declared) return declared.siScale;
+    if (!units.isOmitted(unitType)) return Number.NaN;
+    const power = LENGTH_POWER[unitType];
+    return power === undefined ? 1 : projectUnitSiScale(units, 'LENGTHUNIT') ** power;
+}
+
+/** The unit kind of a quantity; none for a count or a plain number. */
+export const QUANTITY_UNIT_TYPE: Readonly<Record<number, string | undefined>> = {
+    [QuantityType.Length]: 'LENGTHUNIT',
+    [QuantityType.Area]: 'AREAUNIT',
+    [QuantityType.Volume]: 'VOLUMEUNIT',
+    [QuantityType.Weight]: 'MASSUNIT',
+    [QuantityType.Time]: 'TIMEUNIT',
+};
+
 /**
  * SI scale factor for a `Qto_` value, preferring its explicit `Unit` and then
  * resolving against the project's declared units.
@@ -30,32 +55,13 @@ import type { CollectedQuantity } from './quantity-collect.js';
  * the project declares none. An explicit member `Unit` always wins; IFC uses
  * it specifically to let a quantity depart from its containing project's
  * assignment.
+ *
+ * `NaN` when the unit that counts, its own or the project's, cannot be read.
  */
 export function quantitySiScale(quantity: CollectedQuantity, units: ProjectUnits): number {
     if (quantity.explicitUnitUnresolved) return Number.NaN;
     if (quantity.explicitUnitSiScale !== undefined) return quantity.explicitUnitSiScale;
 
-    switch (quantity.type) {
-        case QuantityType.Length:
-            return units.unitForMeasure('IfcLengthMeasure')?.siScale ?? 1;
-        case QuantityType.Area: {
-            const explicit = units.resolvedForUnitType('AREAUNIT')?.siScale;
-            if (explicit !== undefined) return explicit;
-            const length = units.unitForMeasure('IfcLengthMeasure')?.siScale ?? 1;
-            return length ** 2;
-        }
-        case QuantityType.Volume: {
-            const explicit = units.resolvedForUnitType('VOLUMEUNIT')?.siScale;
-            if (explicit !== undefined) return explicit;
-            const length = units.unitForMeasure('IfcLengthMeasure')?.siScale ?? 1;
-            return length ** 3;
-        }
-        // A conversion-based project unit (tonne, minute) scales the value too (#11469).
-        case QuantityType.Weight:
-            return units.unitForMeasure('IfcMassMeasure')?.siScale ?? 1;
-        case QuantityType.Time:
-            return units.unitForMeasure('IfcTimeMeasure')?.siScale ?? 1;
-        default:
-            return 1;
-    }
+    const unitType = QUANTITY_UNIT_TYPE[quantity.type];
+    return unitType ? projectUnitSiScale(units, unitType) : 1;
 }

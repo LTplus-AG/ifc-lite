@@ -9,6 +9,7 @@ import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import type { ViewerState } from '@/store';
 import { createMutationSlice } from '@/store/slices/mutationSlice.js';
 import { fixtureModel } from '@/test/store-fixture.js';
+import { activeChangesJsonMutations } from '@/components/viewer/export-changes-json.js';
 import { applyAppearanceEntities, replayAppearanceEntitiesInDraft } from './apply-plan.js';
 import { prepareCoordinatedAppearanceHistory } from './coordinated-history.js';
 const source = new TextEncoder().encode(`ISO-10303-21;HEADER;FILE_DESCRIPTION(('History'),'2;1');FILE_NAME('h.ifc','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
@@ -54,6 +55,18 @@ it('one ordinary Undo/Redo moves both model histories and IFC graphs together #4
   for (const entry of f.entries) assert.ok(entry.editor.getNewEntity(entry.edit.created[0].expressId));
   assert.equal(f.disposed(), 0);
   stop(); f.store.getState().clearAllMutations(); assert.equal(f.disposed(), 1);
+});
+it('Undo leaves every record of the command out of the changes-only exports of both models #14717', async () => {
+  const f = await fixture();
+  const exported = () => f.entries.map(({ modelId, view }) => activeChangesJsonMutations(modelId, view.getMutations(), f.store).map(mutation => mutation.id).sort());
+  const all = f.entries.map(entry => entry.edit.mutations.map(mutation => mutation.id).sort());
+  assert.deepEqual(exported(), all);
+  f.store.getState().undo('b');
+  assert.deepEqual(exported(), [[], []]);
+  f.store.getState().redo('a');
+  assert.deepEqual(exported(), all);
+  for (const { modelId } of f.entries) f.store.getState().markCostRelationshipMutation(modelId);
+  assert.deepEqual(exported(), all);
 });
 it('a newer ordinary edit in either model blocks group Undo until ordering is restored #4420', async () => {
   const f = await fixture();

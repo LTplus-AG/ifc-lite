@@ -9,8 +9,8 @@
  *
  * View-space position and normal come from `depth-reconstruct.wgsl.ts`
  * (shared with the ambient-occlusion pass, #5384: one reconstruction, not
- * two). The entity-id attachment is decoded the same way the old
- * separation-line pass did (`encodeId24`/`decodeId24` in `main.wgsl.ts`).
+ * two). `surface-id.wgsl.ts` decodes the entity-id attachment, and says
+ * which id changes are not edges: tiles of one smooth surface, a terrain.
  *
  * A sample is ON a line when the tap at `radius` px in ANY of the preset's
  * directions (4 cardinal at `low`, +4 diagonal at `high`) crosses one of the
@@ -44,6 +44,7 @@ import {
 } from '../edge-params.js';
 import { OUTLINE_SEARCH_RADIUS, OUTLINE_WIDTH_PX, SELECTION_HIDDEN_ALPHA } from '../outline-params.js';
 import { depthReconstructWgsl, depthTextureWgsl } from './depth-reconstruct.wgsl.js';
+import { surfaceIdReadWgsl } from './surface-id.wgsl.js';
 
 export function edgeShaderSource(multisampled: boolean): string {
   // Multisampled and non-multisampled `textureLoad` share this call shape:
@@ -93,16 +94,10 @@ export function edgeShaderSource(multisampled: boolean): string {
           return o;
         }
 
-        fn decodeId24(encoded: vec4<f32>) -> u32 {
-          let r = u32(round(encoded.r * 255.0)) & 255u;
-          let g = u32(round(encoded.g * 255.0)) & 255u;
-          let b = u32(round(encoded.b * 255.0)) & 255u;
-          return (r << 16u) | (g << 8u) | b;
-        }
-
-        fn loadId(ip: vec2<i32>, s: i32, dims: vec2<i32>) -> u32 {
+        ${surfaceIdReadWgsl}
+        fn loadId(ip: vec2<i32>, s: i32, dims: vec2<i32>) -> vec4<f32> {
           let c = clamp(ip, vec2<i32>(0), dims - 1);
-          return decodeId24(textureLoad(idTex, c, s));
+          return textureLoad(idTex, c, s);
         }
 
         fn viewPosAt(ip: vec2<i32>, d: f32) -> vec3<f32> {
@@ -200,14 +195,13 @@ export function edgeShaderSource(multisampled: boolean): string {
         // a tap off it reconstructs one, from ITS OWN neighbours (a grazing
         // coplanar surface, large positional slope and near-zero normal
         // change, does not misread as a crease).
-        fn tapCrosses(q: vec2<i32>, s: i32, dims: vec2<i32>, centreId: u32, centreZ: f32, centre: Plane) -> bool {
+        fn tapCrosses(q: vec2<i32>, s: i32, dims: vec2<i32>, centreId: vec4<f32>, centreZ: f32, centre: Plane) -> bool {
           let qc = clamp(q, vec2<i32>(0), dims - 1);
           let dq = loadDepthSample(qc, s);
           if (dq <= BACKGROUND_DEPTH) {
             return true;
           }
-          let neighbourId = loadId(qc, s, dims);
-          if (neighbourId != centreId && neighbourId != 0u && centreId != 0u) {
+          if (entitiesDiffer(loadId(qc, s, dims), centreId)) {
             return true;
           }
           let zq = viewZFromDepth(dq, params.depthParams);

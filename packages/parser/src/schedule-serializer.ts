@@ -36,10 +36,8 @@
  */
 
 import type { ScheduleExtraction } from './schedule-extractor.js';
-import { secondsToIso8601Duration } from './iso8601-duration.js';
 import { deterministicGlobalId } from './deterministic-global-id.js';
 import {
-  escStr,
   optStr,
   optEnum,
   ownerRef,
@@ -52,6 +50,7 @@ import {
   resolveProductIds,
   resolveProductId,
 } from './schedule-serializer-builders.js';
+import { buildLagTime } from './schedule-sequence-lag.js';
 import { buildWorkCalendar } from './schedule-serializer-calendar-builders.js';
 
 export interface SerializeScheduleOptions {
@@ -85,6 +84,8 @@ export interface SerializeScheduleResult {
     taskTimes: number;
     sequences: number;
     lagTimes: number;
+    /** Dependencies written without the lag of the source file, because it could not be read. */
+    lagsNotWritten: number;
     assignsToControl: number;
     assignsToProcess: number;
     /** IfcRelAssignsToProduct edges (task outputs), one per output product. */
@@ -124,6 +125,7 @@ export function serializeScheduleToStep(
     taskTimes: 0,
     sequences: 0,
     lagTimes: 0,
+    lagsNotWritten: 0,
     assignsToControl: 0,
     assignsToProcess: 0,
     assignsToProduct: 0,
@@ -324,25 +326,14 @@ export function serializeScheduleToStep(
     const relatedId = taskExpressIdByGlobalId.get(seq.relatedTaskGlobalId);
     if (relatingId === undefined || relatedId === undefined) continue;
 
-    // Preserve lag (and lead) on export even when the upstream extractor
-    // only knew the numeric seconds value (e.g. IFC2X3 round-trips where the
-    // original IfcDuration string got dropped, or a schedule built in
-    // memory that only ever set `timeLagSeconds`). `secondsToIso8601Duration`
-    // is signed — a lead (negative `timeLagSeconds`) emits the ISO 8601-2
-    // signed form (`-P2D`) rather than losing its sign or its magnitude. See
-    // `iso8601-duration.ts` for why: a dropped or wrongly-signed lag is
-    // silently lossy in our own round trip, which is the worse failure.
-    const lagDuration =
-      seq.timeLagDuration ??
-      (seq.timeLagSeconds !== undefined ? secondsToIso8601Duration(seq.timeLagSeconds) : undefined);
+    const lagTime = buildLagTime(nextId, seq);
     let lagRef = '$';
-    if (lagDuration) {
-      const lagId = nextId++;
-      lines.push(
-        `#${lagId}=IFCLAGTIME($,$,$,IFCDURATION('${escStr(lagDuration)}'),.WORKTIME.);`,
-      );
-      lagRef = `#${lagId}`;
+    if (lagTime) {
+      lines.push(lagTime);
+      lagRef = `#${nextId++}`;
       stats.lagTimes += 1;
+    } else if (seq.timeLagUnsupported) {
+      stats.lagsNotWritten += 1;
     }
     const relId = nextId++;
     const seqGid = ensureGlobalId(seq.globalId, `rel-seq|${seq.relatingTaskGlobalId}|${seq.relatedTaskGlobalId}`);

@@ -11,6 +11,7 @@
  * one undo step.
  */
 
+import { refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import { Suspense, useRef, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { effectiveStoreyElevation, type StoreyDeletePlan } from '@ifc-lite/create';
@@ -25,7 +26,7 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { commitStoreyOp } from '@/store/slices/mutation-storey';
 import { activateStorey, deleteStorey, reviewStoreyDeletion } from '@/lib/storeys/storey-actions';
 import { formatElevation } from '@/lib/storeys/storey-length';
-import { refusalText } from '@/lib/storeys/storey-text';
+import { notApplied, storeyOutcomeRefusal } from '@/lib/storeys/storey-text';
 import { modelStoreys } from '@/lib/commands/modeling/workspace-storeys';
 import { addStoreyKeepingSession } from './add-storey';
 import { loadStoreyToastAction, storeyUndoAction } from './storey-toast';
@@ -54,7 +55,7 @@ export function StoreyManager({ onBack }: { onBack: () => void }) {
   const inserting = insertingState?.review.version === mutationVersion && insertingState.review.entry === session?.entry ? insertingState : null;
   const [loadingInsertion, setLoadingInsertion] = useState(false);
   const [deletingState, setDeleting] = useState<{
-    modelId: string | null; storeyId: number; error: string | null; reviewed: StoreyDeletePlan | null;
+    modelId: string | null; storeyId: number; error: Refusal | null; reviewed: StoreyDeletePlan | null;
   } | null>(null);
   // Choices opened for another model's storey (express ids repeat across models) are not this model's.
   const deleting = deletingState?.modelId === modelId ? deletingState : null;
@@ -92,7 +93,7 @@ export function StoreyManager({ onBack }: { onBack: () => void }) {
   const add = (referenceId: number, side: 'above' | 'below') => {
     if (!modelId) return;
     const outcome = addStoreyKeepingSession(modelId, referenceId, side, fallbackName);
-    if (!outcome.ok) { toast.error(t('storeyManager.refusal.other', { reason: outcome.reason })); return; }
+    if (!outcome.ok) { toast.error(shownRefusal(notApplied(outcome), t)); return; }
     if (outcome.storeyId !== null) added(outcome.storeyId);
   };
 
@@ -108,10 +109,10 @@ export function StoreyManager({ onBack }: { onBack: () => void }) {
     const row = rows.find((candidate) => candidate.expressId === storeyId);
     const outcome = deleteStorey(useViewerStore, modelId, storeyId, mode, expected);
     if (!outcome.ok) {
-      const message = outcome.refusals[0] ? refusalText(t, outcome.refusals[0]) : t('storeyManager.refusal.other', { reason: outcome.reason });
+      const refusal = storeyOutcomeRefusal(outcome);
       // A refused panel shows the storey as it is now, so a second confirm deletes what it lists.
-      if (deleting?.storeyId === storeyId) setDeleting({ modelId, storeyId, error: message, reviewed: review(storeyId) });
-      else toast.error(message);
+      if (deleting?.storeyId === storeyId) setDeleting({ modelId, storeyId, error: refusal, reviewed: review(storeyId) });
+      else toast.error(shownRefusal(refusal, t));
       return;
     }
     setDeleting(null);
@@ -160,7 +161,7 @@ export function StoreyManager({ onBack }: { onBack: () => void }) {
     );
   }
   if (rowsState.status === 'error') {
-    return <div data-storey-manager className="flex h-full flex-col">{header}<p role="alert" className="p-4 text-xs text-danger">{t('storeyManager.error', { reason: rowsState.reason })}</p></div>;
+    return <div data-storey-manager className="flex h-full flex-col">{header}<p role="alert" className="p-4 text-xs text-danger">{t('storeyManager.error', { reason: shownRefusal(rowsState, t) })}</p></div>;
   }
 
   const activeIndex = Math.max(0, rows.findIndex((row) => row.expressId === activeId));
@@ -168,14 +169,14 @@ export function StoreyManager({ onBack }: { onBack: () => void }) {
   return (
     <div data-storey-manager className="flex h-full min-h-0 flex-col">
       {header}
-      {readOnly && <p className="border-b border-warn-border bg-warn-surface px-3 py-1.5 text-2xs text-warn">{t('storeyManager.readOnly', { reason: denial ?? '' })}</p>}
+      {readOnly && <p className="border-b border-warn-border bg-warn-surface px-3 py-1.5 text-2xs text-warn">{t('storeyManager.readOnly', { reason: denial ? t(denial) : '' })}</p>}
       {rows.length === 0 ? (
         <div className="flex flex-col items-center gap-2 p-6 text-center">
           <p className="text-xs text-muted-foreground">{t('storeyManager.empty')}</p>
           {!readOnly && (
             <Button size="sm" variant="outline" onClick={() => {
               const outcome = commitStoreyOp(useViewerStore, modelId, { kind: 'add', params: { Name: fallbackName(1), Elevation: 0 } });
-              if (!outcome.ok) toast.error(t('storeyManager.refusal.other', { reason: outcome.reason }));
+              if (!outcome.ok) toast.error(shownRefusal(notApplied(outcome), t));
               else if (outcome.storeyId !== null) activate(outcome.storeyId);
             }}>
               <Plus aria-hidden className="h-3.5 w-3.5" />{t('storeyManager.addFirst')}
@@ -206,7 +207,7 @@ export function StoreyManager({ onBack }: { onBack: () => void }) {
                 onActivate={() => activate(row.expressId)}
                 onArrow={(direction) => arrow(index, direction)}
                 onRename={(name) => renaming.rename(row.expressId, name)}
-                nameError={renaming.error?.storeyId === row.expressId ? renaming.error.message : null}
+                nameError={renaming.error?.storeyId === row.expressId ? shownRefusal(renaming.error, t) : null}
                 onNameEdit={renaming.clear}
                 onLevelDraft={(field, text) => editing.onDraft(row.expressId, field, text)}
                 onLevelCommit={(field, text) => editing.onCommit(row.expressId, field, text)}
@@ -222,7 +223,7 @@ export function StoreyManager({ onBack }: { onBack: () => void }) {
                     if (review) setInserting({ modelId, review });
                     else add(row.expressId, side);
                   }).catch((error: unknown) => {
-                    toast.error(t('storeyManager.refusal.other', { reason: error instanceof Error ? error.message : String(error) }));
+                    toast.error(shownRefusal(notApplied(refusalFrom(error)), t));
                   }).finally(() => setLoadingInsertion(false));
                 }}
                 onDelete={() => askDelete(row.expressId)}
@@ -234,7 +235,7 @@ export function StoreyManager({ onBack }: { onBack: () => void }) {
                     row={deleting?.reviewed ? { ...row, elementCount: deleting.reviewed.elementCount } : row}
                     others={rows.filter((other) => other.expressId !== row.expressId)}
                     defaultTargetId={(rows[index + 1] ?? rows[index - 1])?.expressId ?? null}
-                    error={deleting?.error ?? null}
+                    error={deleting?.error ? shownRefusal(deleting.error, t) : null}
                     onMove={(targetStoreyId) => remove(row.expressId, { kind: 'move', targetStoreyId }, deleting?.reviewed ?? undefined)}
                     onDeleteContents={() => remove(row.expressId, { kind: 'deleteContents' }, deleting?.reviewed ?? undefined)}
                     onCancel={() => setDeleting(null)}

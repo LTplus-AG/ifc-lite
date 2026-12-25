@@ -8,6 +8,17 @@ type Kind = SetOverlaySnapshot['kind'];
 export interface DetachedSet { kind: Kind; name: string; globalId: string; expressId?: number }
 export type DetachedSets = Map<number, Map<string, DetachedSet>>;
 
+/** What `deletePropertySet` deletes: without options every set of the name, or one source set. With
+ * `besidePredefined` the name may also be that of a predefined set, which then stays (#14924). */
+export type PropertySetDeletion = { globalId?: string; besidePredefined?: undefined } | { besidePredefined: true; globalId?: undefined };
+
+export function deletesByName(options: PropertySetDeletion | undefined): boolean {
+  if (options?.besidePredefined && options.globalId !== undefined) {
+    throw new TypeError('A set deletion takes either a GlobalId or besidePredefined, not both.');
+  }
+  return options === undefined || options.besidePredefined === true;
+}
+
 export function detachKey({ kind, name, globalId }: DetachedSet): string {
   return JSON.stringify([kind, name, globalId]);
 }
@@ -17,9 +28,9 @@ function recordId(set: object): number | undefined {
     ? set.expressId : undefined;
 }
 
-/** A predefined or derived set stays visible even when a replay selected it
- * before the extractor could tell what it was (#13829). */
-function isReadOnly(kind: Kind, set: { name: string; globalId?: string; predefined?: boolean }): boolean {
+/** A predefined or derived set stays visible even when a replay selected it (#13829) or
+ * deleted its name (#14963) before the extractor could tell what it was. */
+export function isReadOnly(kind: Kind, set: { name: string; globalId?: string; predefined?: boolean }): boolean {
   return set.predefined === true
     || (kind === 'property' && set.name === PARAMETER_VALUES_SET && set.globalId === PARAMETER_VALUES_SET);
 }
@@ -67,6 +78,17 @@ export function attached<T extends { name: string; globalId?: string; predefined
     }
     return !globalId || !sourceGuids.has(globalId);
   });
+}
+
+/** Whether a selector names only read-only sets, which `attached` never hides:
+ * it deletes nothing. One that names no listed set may still select a record. */
+export function selectsReadOnly(row: DetachedSet, sets: readonly { name: string; globalId?: string; predefined?: boolean }[]): boolean {
+  const named = sets.filter(set => {
+    const nativeId = recordId(set);
+    return row.expressId !== undefined && nativeId !== undefined ? nativeId === row.expressId
+      : set.name === row.name && set.globalId === row.globalId;
+  });
+  return named.length > 0 && named.every(set => isReadOnly(row.kind, set));
 }
 
 export function detachedIds(masks: DetachedSets, id: number, kind: Kind, name: string) {

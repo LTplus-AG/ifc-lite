@@ -76,7 +76,7 @@ async function run(name: string, beforeSettle?: () => void, scenario?: 'reload' 
   const uninstall = controller.install();
   async function loadModel() {
     // The loader's order: a placeholder, then the streamed geometry, then completion.
-    useViewerStore.setState({ models: new Map([['m', { id: 'm', idOffset: 0, maxExpressId: 10, geometryResult: null, fileSize: 1, loadState: 'pending' }]]) } as never);
+    useViewerStore.setState({ models: new Map([['m', { id: 'm', idOffset: 0, maxExpressId: 10, geometryResult: null, fileSize: 1, loadState: 'streaming-geometry' }]]) } as never);
     const meshes = [mesh(1, 0), mesh(2, 4)];
     const geometryResult: GeometryResult = { meshes, totalTriangles: 2, totalVertices: 6, coordinateInfo: {} as GeometryResult['coordinateInfo'] };
     useViewerStore.setState({ models: new Map([['m', { id: 'm', idOffset: 0, maxExpressId: 10, geometryResult, fileSize: 1, loadState: 'complete' }]]) } as never);

@@ -261,6 +261,7 @@ export const pack38De = {
   "shellChrome.activityBar.resetLayoutMenuItem": "Layout zurücksetzen",
   "shellChrome.activityBar.floatCurrentPanel": "Aktuellen Bereich frei schwebend öffnen",
   "shellChrome.activityBar.popOutToAnotherScreen": "In eigenem Fenster auf anderem Bildschirm öffnen",
+  "shellChrome.activityBar.popOutBlocked": "Der Browser hat das neue Fenster blockiert. Pop-ups für diese Seite erlauben und erneut versuchen.",
   "shellChrome.customizeSidebar.ariaLabel": "Seitenleistenbereiche anpassen",
   "shellChrome.customizeSidebar.resetTitle": "Layout zurücksetzen: Seitenleistenreihenfolge und Bereiche, schwebende Bereiche, Fenster",
   "shellChrome.customizeSidebar.moveUp": "{title} nach oben verschieben",

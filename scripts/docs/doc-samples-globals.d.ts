@@ -302,6 +302,7 @@ declare global {
 
   // --- Rendering (docs/guide/rendering.md) -----------------------------
   const modelBounds: { min: _RendererVec3; max: _RendererVec3 };
+  const computeBounds: () => Promise<{ min: _RendererVec3; max: _RendererVec3 }>;
   const sectionPlane: _SectionPlane;
   const pipeline: _RenderPipeline;
   const deltaX: number;

@@ -37,8 +37,10 @@ export const GROUP_ENTITY_TYPES = [
   'IfcGroup',
 ] as const;
 
-/** Sub-filter chips for the Groups tab (#1622). */
-export type GroupSubFilter = 'all' | 'systems' | 'zones' | 'other';
+/** Sub-filter chips for the Groups tab (#1622). `classifications` keeps only the
+ *  `IfcClassification` rows (#14504), which are no IfcGroup: every other chip but
+ *  `all` leaves them out. */
+export type GroupSubFilter = 'all' | 'systems' | 'zones' | 'classifications' | 'other';
 
 const SYSTEM_GROUP_TYPES: ReadonlySet<string> = new Set([
   'IfcDistributionSystem',
@@ -60,6 +62,7 @@ export function groupMatchesSubFilter(ifcType: string, filter: GroupSubFilter): 
     case 'all': return true;
     case 'systems': return SYSTEM_GROUP_TYPES.has(ifcType);
     case 'zones': return ifcType === 'IfcZone';
+    case 'classifications': return false;
     case 'other': return !SYSTEM_GROUP_TYPES.has(ifcType) && ifcType !== 'IfcZone';
   }
 }

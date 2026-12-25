@@ -7,17 +7,20 @@
  *
  * Manages all `FileSystemSyncAccessHandle`s under `ifc-lite-unbounded-v1/m_<key>/`,
  * persists `blocks.bin`, `tiles_meta.bin`, `hlod.bin`, and `spatial_tree.bin` (`SPT2`),
- * writes `manifest.json` LAST as the atomic commit marker, and rolls back all
+ * writes `manifest.json` LAST as the commit marker (a half-written one does not
+ * parse, so the next open scans the file again), and rolls back all
  * opened sync handles cleanly if any handle open or warm restore throws.
  */
 
-import { GEOMETRY_OUTPUT_REVISION } from '../../hooks/geometryCacheKey.js';
+import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
+import { isLostStorageError } from './opfs-storage-error.js';
 import { SortedU32PairTable, type SyncAccessHandleLike } from './sorted-run-table.js';
 import { SortedGuidTable } from './sorted-guid-table.js';
 import { RING_SEGMENT_COUNT, SegmentedTileCacheRing } from './tile-cache-ring.js';
 import {
   isOpfsNotFoundError,
   isValidUnboundedManifest,
+  replaceContent,
   UNBOUNDED_MANIFEST_VERSION,
   type AppendScanPayload,
   type FinalizeColdPayload,
@@ -55,23 +58,27 @@ interface ActiveSession {
   guid: SortedGuidTable;
   tileRing: SegmentedTileCacheRing;
   manifest: UnboundedManifest | null;
+  /**
+   * `manifest.json`, open from the moment the index is published or restored. Every new tile saves the list, and
+   * opening a file is a wait: if the browser never answers it, all later requests of the worker wait too (#14653).
+   */
+  manifestFile: SyncAccessHandleLike | null;
 }
 
 export class OpfsStorageController {
-  private readonly host: OpfsStorageHost;
   private session: ActiveSession | null = null;
 
-  constructor(host: OpfsStorageHost) {
-    this.host = host;
-  }
+  constructor(readonly host: OpfsStorageHost) {}
 
   async probeSyncAccessHandle(): Promise<{ supported: boolean; reason?: string }> {
     return this.host.probeSyncAccessHandle();
   }
 
-  close(): void {
-    if (!this.session) return;
-    for (const h of this.session.handles) {
+  close(): void { this.abandon(this.session?.handles ?? []); }
+
+  /** Chrome never returns from closing files it has dropped (#14704). Those stay open, or no reply would go out. */
+  private abandon(handles: SyncAccessHandleLike[], error?: unknown): void {
+    for (const h of isLostStorageError(error) ? [] : handles) {
       try { h.close(); } catch { /* swallow-ok: handle cleanup */ }
     }
     this.session = null;
@@ -98,21 +105,29 @@ export class OpfsStorageController {
       }
       return {
         key, dir, phase: withRunFiles ? 'cold-building' : 'ready', handles, props, types, voids, styles, materials, tileProducts, guid,
-        tileRing: new SegmentedTileCacheRing(ringHandles), manifest: null,
+        tileRing: new SegmentedTileCacheRing(ringHandles), manifest: null, manifestFile: null,
       };
     } catch (err) {
-      for (const h of handles) {
-        try { h.close(); } catch { /* swallow-ok: rollback partially opened handles */ }
-      }
+      this.abandon(handles, err);
       throw err;
     }
   }
 
-  async checkWarm(msg: { key: string; fileSize: number; lastModified: number }): Promise<WarmCheckResult> {
+  private async openManifestFile(s: ActiveSession): Promise<void> {
+    s.manifestFile = await s.dir.openSync('manifest.json');
+    s.handles.push(s.manifestFile);
+  }
+
+  private saveManifest(s: ActiveSession): void {
+    if (!s.manifestFile) throw new Error('opfs-storage: manifest.json is not open');
+    replaceContent(s.manifestFile, 'manifest.json', new TextEncoder().encode(JSON.stringify(s.manifest)));
+  }
+
+  async checkWarm(msg: { key: string; fileSize: number; lastModified: number; folder?: string }): Promise<WarmCheckResult> {
     this.close();
     let dir: OpfsDirLike;
     try {
-      dir = await this.host.getKeyDir(msg.key, false);
+      dir = await this.host.getKeyDir(msg.key, false, msg.folder);
     } catch {
       // swallow-ok: cold cache miss when directory does not exist yet
       return { hit: false };
@@ -141,6 +156,7 @@ export class OpfsStorageController {
     try {
       s = await this.openTables(msg.key, dir, false);
     } catch (err) {
+      if (isLostStorageError(err)) throw err;
       console.warn('[opfs-storage] warm table open failed; falling back to cold scan:', err);
       return { hit: false };
     }
@@ -154,12 +170,12 @@ export class OpfsStorageController {
       s.tileProducts.loadExisting(tf.tileProducts.count, Uint32Array.from(tf.tileProducts.fences));
       s.guid.loadExisting(tf.guid.count, Uint32Array.from(tf.guid.fenceHi), Uint32Array.from(tf.guid.fenceLo));
       s.tileRing.restore(parsed.tileRing);
+      await this.openManifestFile(s);
       s.manifest = parsed;
       this.session = s;
     } catch (err) {
-      for (const h of s.handles) {
-        try { h.close(); } catch { /* swallow-ok: close on corrupt restore */ }
-      }
+      this.abandon(s.handles, err);
+      if (isLostStorageError(err)) throw err;
       console.warn('[opfs-storage] warm restore failed; falling back to cold scan:', err);
       return { hit: false };
     }
@@ -180,12 +196,12 @@ export class OpfsStorageController {
     };
   }
 
-  async beginCold(msg: { key: string }): Promise<{ quotaBytes: number; usageBytes: number }> {
+  async beginCold(msg: { key: string }): Promise<void> {
     this.close();
-    const est = await this.host.estimateQuota();
     const dir = await this.host.getKeyDir(msg.key, true);
+    // First, and alone: it fails while another tab has this file open, whose cache then stays whole.
+    await dir.removeEntry('manifest.json');
     await Promise.all([
-      dir.removeEntry('manifest.json'),
       dir.removeEntry('blocks.bin'),
       dir.removeEntry('tiles_meta.bin'),
       dir.removeEntry('hlod.bin'),
@@ -193,7 +209,6 @@ export class OpfsStorageController {
       dir.removeEntry('spatial_tree.bin'),
     ]);
     this.session = await this.openTables(msg.key, dir, true);
-    return est;
   }
 
   appendScan(msg: AppendScanPayload): void {
@@ -228,7 +243,7 @@ export class OpfsStorageController {
       }
     } catch (err) {
       // Discard the corrupted cold session on mid-append I/O failure so a later finalize cannot publish a partial batch.
-      this.close();
+      this.abandon(s.handles, err);
       throw err;
     }
   }
@@ -272,12 +287,13 @@ export class OpfsStorageController {
         },
         tileRing: s.tileRing.serialize(),
       };
-      await s.dir.writeSmallFile('manifest.json', new TextEncoder().encode(JSON.stringify(manifest)));
+      await this.openManifestFile(s);
       s.manifest = manifest;
+      this.saveManifest(s);
       s.phase = 'ready';
       return { ok: true };
     } catch (err) {
-      this.close();
+      this.abandon(s.handles, err);
       throw err;
     }
   }
@@ -324,13 +340,12 @@ export class OpfsStorageController {
     if (!Number.isInteger(productId) || productId < 0 || productId > 0xffffffff) return null;
     const uid = productId >>> 0;
     if (hintTileId !== undefined && Number.isInteger(hintTileId) && hintTileId >= 0 && hintTileId <= 0xffffffff) {
-      const candidates = s.tileProducts.lookupOne(hintTileId >>> 0);
-      for (let i = 0; i < candidates.length; i++) {
-        if ((candidates[i]! >>> 0) === uid) return hintTileId >>> 0;
-      }
+      if (s.tileProducts.lookupOne(hintTileId >>> 0).some(id => id >>> 0 === uid)) return hintTileId >>> 0;
     }
     return s.tileProducts.findFirstKeyForValue(uid);
   }
+
+  findTilesForProducts(productIds: Uint32Array): Uint32Array { return this.requireReadySession().tileProducts.findFirstKeysForValues(productIds); }
 
   lookupTileSideData(sortedIds: Uint32Array): {
     voidKeys: Uint32Array; voidVals: Uint32Array;
@@ -370,8 +385,9 @@ export class OpfsStorageController {
   async flushManifest(): Promise<void> {
     const s = this.requireReadySession();
     if (!s.manifest) throw new Error('opfs-storage: manifest unavailable');
+    // Tiles first: the list must never name one that is not on disk yet.
     s.tileRing.flush();
     s.manifest.tileRing = s.tileRing.serialize();
-    await s.dir.writeSmallFile('manifest.json', new TextEncoder().encode(JSON.stringify(s.manifest)));
+    this.saveManifest(s);
   }
 }

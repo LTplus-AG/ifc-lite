@@ -56,6 +56,7 @@ import {
   type SchemaVersion,
   type UnitReconciliationMode,
 } from './export-dialog-runner';
+import { ifcxGeoreferencing, ifcxGeorefNotes } from '@/lib/geo/georef-in-file';
 
 interface ExportDialogProps {
   surface: ExportSurface; trigger?: React.ReactNode;
@@ -184,7 +185,9 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
   const modifiedCount = useMemo(
     () => countExportModifications({
       exportScope,
+      changesOnly,
       selectedModelId,
+      selectedDataStore: selectedModel?.ifcDataStore,
       schema,
       models,
       getMutationView,
@@ -194,8 +197,15 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
       scheduleSourceModelId: scheduleSourceModelId ?? null,
       mutationVersion,
     }),
-    [exportScope, selectedModelId, schema, models, getMutationView, georefMutations, scheduleData, scheduleIsEdited, scheduleSourceModelId, mutationVersion],
+    [exportScope, changesOnly, selectedModelId, selectedModel?.ifcDataStore, schema, models, getMutationView, georefMutations, scheduleData, scheduleIsEdited, scheduleSourceModelId, mutationVersion],
   );
+
+  const georefLeftOut = useMemo(() => {
+    void mutationVersion; // the view changes in place
+    if (!isIfc5) return [];
+    const georeferencing = ifcxGeoreferencing(selectedModel?.ifcDataStore, georefMutations.get(selectedModelId), getMutationView(selectedModelId), changesOnly, applyMutations || changesOnly);
+    return ifcxGeorefNotes(georeferencing.leftOut);
+  }, [isIfc5, applyMutations, changesOnly, selectedModelId, selectedModel?.ifcDataStore, georefMutations, getMutationView, mutationVersion]);
 
   /**
    * Resolve local (per-model) hidden/isolated expressIds for `modelId` from
@@ -338,6 +348,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
         onlyKnownProperties={onlyKnownProperties}
         setOnlyKnownProperties={setOnlyKnownProperties}
         modifiedCount={modifiedCount}
+        georefLeftOut={georefLeftOut}
       />
 
       {/* The LandXML-derived IFC download never consumes section options, so it must not offer them. */}

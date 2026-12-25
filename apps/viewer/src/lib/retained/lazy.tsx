@@ -113,7 +113,7 @@ function RetainedChip({ reload }: { reload: (file: File) => unknown }) {
     loadRetainedKernel().catch((error: unknown) => {
       if (cancelled) return;
       if (isChunkLoadError(error)) {
-        recoverChunkLoad();
+        recoverChunkLoad(error);
         captureUnavailableChunk(error);
       } else {
         setFailure({ error });

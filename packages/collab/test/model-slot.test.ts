@@ -104,6 +104,25 @@ describe('model slot records', () => {
     ]);
   });
 
+  it('keeps how a slot spells the paths of its file, and that of an existing slot is never changed (#14966)', () => {
+    const doc = createCollabDoc();
+    const spelled = createModelSlot(doc, 'm0', { name: 'new', order: 0, paths: 'verbatim' });
+    createModelSlot(doc, 'm1', { name: 'before', order: 1 });
+    createModelSlot(doc, 'm0', { name: 'again', order: 0 });
+    const before = createModelSlot(doc, 'm1', { name: 'again', order: 1, paths: 'verbatim' });
+    const paths = ['wall', '/wall', '//wall', 'a/wall'];
+    for (const slot of [spelled, getModelSlot(doc, 'm0')!, listModelSlots(doc)[0]]) {
+      expect(paths.map((path) => prefixPathForSlot(slot, path))).toEqual(['/m0/wall', '/m0//wall', '/m0///wall', '/m0/a/wall']);
+    }
+    for (const slot of [before, getModelSlot(doc, 'm1')!, listModelSlots(doc)[1]]) {
+      expect(slot).not.toHaveProperty('paths');
+      expect(paths.map((path) => prefixPathForSlot(slot, path))).toEqual(['/m1/wall', '/m1/wall', '/m1//wall', '/m1/a/wall']);
+    }
+    // An entry this version does not know is not guessed at.
+    doc.getMap('models').set('m2', { name: 'later', order: 2, paths: 'other' });
+    expect(getModelSlot(doc, 'm2')).not.toHaveProperty('paths');
+  });
+
   it('reads a room seeded before slots existed as one legacy slot named after its file', () => {
     const doc = createCollabDoc();
     seedFromStep(doc, stepSource());
@@ -194,6 +213,26 @@ describe('two copies of one file (#4444)', () => {
     const fresh = createCollabDoc();
     seedFromIfcx(fresh, JSON.stringify(snapshotToIfcx(doc, { slot: m1 })));
     expect(Array.from(entitiesMap(fresh).keys()).sort()).toEqual(['/m1/site', '/m1/wall', '/m1/wallType']);
+  });
+
+  it('IFCX: `wall`, `/wall`, `//wall` and `a/wall` are four elements in a slot that keeps paths verbatim (#14966)', () => {
+    const walls = ['wall', '/wall', '//wall', 'a/wall'];
+    const file = JSON.stringify({
+      header: { id: 'x', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: 't' }, imports: [], schemas: {},
+      data: [
+        { path: 'site', children: Object.fromEntries(walls.map((path, i) => [`w${i}`, path])) },
+        ...walls.map((path) => ({ path, attributes: { name: path }, inherits: { type: '/type' } })),
+        { path: '/type', attributes: { kind: 'type' } },
+      ],
+    });
+    const doc = createCollabDoc();
+    seedFromIfcx(doc, file, { slot: createModelSlot(doc, 'm0', { name: 'a', order: 0, paths: 'verbatim' }) });
+    const nodes = new Map(snapshotToIfcx(doc, { slot: getModelSlot(doc, 'm0') }).data.map((node) => [node.path, node]));
+    expect([...nodes.keys()]).toEqual(['/m0/site', '/m0/wall', '/m0//wall', '/m0///wall', '/m0/a/wall', '/m0//type']);
+    expect(Object.values(nodes.get('/m0/site')!.children!)).toEqual(walls.map((path) => `/m0/${path}`));
+    for (const path of walls) {
+      expect(nodes.get(`/m0/${path}`)).toMatchObject({ attributes: { name: path }, inherits: { type: '/m0//type' } });
+    }
   });
 
   it('IFCX: each slot keeps its own header / imports / schemas; a per-slot snapshot emits only those', () => {

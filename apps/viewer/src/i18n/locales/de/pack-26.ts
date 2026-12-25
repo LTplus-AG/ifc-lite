@@ -235,6 +235,10 @@ export const pack26De = {
   "measure.quantities.noMeshToMeasure": {"one": "{count} Bauteil hatte kein messbares trianguliertes Netz (z. B. nur instanzierte Geometrie).", "other": "{count} Bauteile hatten kein messbares trianguliertes Netz (z. B. nur instanzierte Geometrie)."},
   "measure.quantities.meshAreaIncomplete": {"one": "{count} Bauteil in der Netzflächensumme hat ein Teilnetz mit ungültigen Eckpunktdaten; sein Beitrag ist eine Teilsumme, keine vollständige Messung.", "other": "{count} Bauteile in der Netzflächensumme haben Teilnetze mit ungültigen Eckpunktdaten; ihre Beiträge sind Teilsummen, keine vollständigen Messungen."},
   "measure.quantities.rescaledVolume": {"one": "{count} Bauteil gehört zu einem bei der Föderationsausrichtung skalierten Modell. Sein nachgewiesenes Volumen beschreibt die angezeigte Geometrie nicht mehr und wird nicht ausgegeben.", "other": "{count} Bauteile gehören zu einem bei der Föderationsausrichtung skalierten Modell. Ihre nachgewiesenen Volumen beschreiben die angezeigte Geometrie nicht mehr und werden nicht ausgegeben."},
+  "measure.quantities.unknownUnits": {
+    one: "{count} Bauteil hat Mengen, deren Einheit nicht bekannt ist. Die Summen enthalten diese Werte nicht.",
+    other: "{count} Bauteile haben Mengen, deren Einheit nicht bekannt ist. Die Summen enthalten diese Werte nicht.",
+  },
   "measure.quantities.unresolvedElements": {"one": "{count} ausgewähltes Bauteil konnte keinem geladenen Modell zugeordnet werden.", "other": "{count} ausgewählte Bauteile konnten keinem geladenen Modell zugeordnet werden."},
   "measure.source.heading": "Nominelle IFC-Quellgeometrie",
   "measure.source.product": "{modelId} · #{productId}",

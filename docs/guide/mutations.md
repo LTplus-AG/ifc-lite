@@ -66,7 +66,11 @@ The operation reads effective values, including earlier edits. It creates a miss
 
 Pass the source set's `globalId` from `view.getForEntity(entityId)` or
 `view.getQuantitiesForEntity(entityId)` to remove only that instance from the
-selected element. Omitting the option removes all sets of that name. The view
+selected element. Omitting the option removes all ordinary sets of that name. A
+predefined set such as `IfcDoorLiningProperties` is read-only: a deletion by name
+throws if one has the name. With `{ besidePredefined: true }` it removes the
+ordinary sets and keeps the predefined one. The journal record then carries
+`besidePredefined: true`; a replay refuses the deletion without it. The view
 built in the quick start reads no quantities, so install a quantity extractor
 before reading quantity set GlobalIds.
 
@@ -174,20 +178,30 @@ view.clear();
 
 > **Note:** Undo/redo is handled by the viewer's store (mutationSlice), not directly on MutablePropertyView. In the viewer, use Ctrl+Z / Ctrl+Shift+Z.
 
+To undo or redo a recorded edit yourself, name its record: `view.replayRecord(record, 'undo', () => { … })` runs your unrecorded writes and marks this record. `replayPropertyMutation` and `replayQuantityMutation` do so by themselves when their last argument, `skipHistory`, is `true`. By default they record a new edit and mark nothing. Otherwise the view compares values, which can be ambiguous.
+
+An undone edit stays in `getMutations()` with `undone: true` until it is redone. `exportMutations()` leaves it out and `applyMutations()` skips it. To filter records yourself, use `recordsInEffect(records)`, which counts a rename as undone only when both of its records are.
+
 Headless hosts that manage their own undo history can pass
 `{ recordPropertyUndo: true }` as the third argument to `createHeadlessMutateAdapter`.
 This lets `undoRecordedMutationOperations` restore a property's previous value,
 IFC type and unit after a `setProperty` call. Recording defaults to off.
-The extra history lives in memory and does not survive serialization (after
-serialization, raw replay cannot distinguish `IFCLOGICAL(.U.)` from an absent
-`$` value across a type change because both record `oldValue: null`).
+The extra history lives in memory and does not survive serialization.
 The adapter's own `undo()` and `redo()` still return `false`.
+
+Single-property edits also record `oldFromFile: true` for the first edit or deletion of the file's own property, otherwise `oldValueType`, `oldDataType` and `oldUnit` of the edit before. Hosts replay these records with `replayPropertyMutation(view, mutation, 'undo' | 'redo', skipHistory)`. It undoes a first edit with `view.removePropertyMutation(…)`, so that the file's own property shows and is saved again. Older entries without these fields come back with the type of the edit.
 
 Single-quantity edits record `oldQuantityType` and `oldUnit` alongside the old value, so Undo restores the previous quantity class and unit and Redo uses the recorded new metadata. `oldUnit: null` records a previously absent unit. Passing `null` as the unit to `setQuantity` explicitly clears a source unit; omitting it retains the existing source inheritance behavior. Quantity overlays and history use `unitRemoved: true` to distinguish an explicitly removed unit from an older overlay that inherits its source unit. Hosts can replay single-quantity edits through `replayQuantityMutation(view, mutation, 'undo' | 'redo', skipHistory)`; forward `view.applyMutations` uses the same metadata rules. Older history entries did not capture prior metadata: Undo restores their old value while retaining the currently effective class and unit, because a historical type change cannot be reconstructed. Write-only replay targets can omit the optional quantity reader; legacy forward records without a recorded type keep the existing Count fallback. Generated quantity export resolves supported unit names through the same existing unit resolver as properties; unresolved units remain `$`.
 
-Whole-set edits (`createPropertySet`, `deletePropertySet`, `createQuantitySet`, `deleteQuantitySet`, `deleteQuantity`) record the set's overlay rows before and after the edit on the returned mutation's `setOverlay`. A host with its own undo history reverts or re-applies one of them with `view.restoreSetOverlay(mutation.setOverlay.before)` / `(...after)`, which is what the viewer does.
+For a quantity with its own unit in the file, `oldUnitFromFile` and `unitFromFile` say that no edit had named or removed a unit before or after the edit, with the symbol of the file's unit in `oldUnit` and `unit`, and its SI size in `oldUnitSiScale` and `unitSiScale`; Undo gives the quantity that unit again. `setQuantityInFileUnit` writes a value in the file's unit. On a file without that unit, a replay writes the symbol as a named unit, or throws if it would mean another size. When a journal is loaded (or `setQuantityInFileUnit` runs) before `setQuantityExtractor` connects a file, the overlay row records the deferred check on `QuantityMutation.pendingUnit` (`symbol`, optional `siScale`, optional `named`). Calling `setQuantityExtractor` validates all pending rows atomically before attaching the extractor, leaving the view disconnected on refusal; calling `getQuantitiesForEntity(id, baseProvider)` validates pending rows against that provider (including an explicit empty `() => []`), while truly disconnected reads without a provider stay usable. If a pending or early file-unit edit settles onto a file that lacks that unit, `QuantityMutation.unitSiScale` retains its recorded SI scale when the current file cannot supply one, so subsequent `exportMutations()` re-imports still reject a differently sized target unit. Overwriting a pending or settled row carries `pendingUnit` or `unitSiScale` into the recorded history's `oldUnitFromFile` / `oldUnit` / `oldUnitSiScale` / `oldUnitRemoved` fields, so undoing through `replayQuantityMutation` restores the deferred check or recorded SI scale rather than dropping it. `snapshotOverlay` and `restoreOverlay` preserve and validate both optional fields.
 
-`view.getQuantityMutation(entityId, qsetName, quantityName)` reads the current quantity override, including `unitRemoved`, without relying on the append-only journal. It also reflects edits made with `skipHistory` and current Undo/Redo state. A reader preserving a source quantity’s explicit unit must withhold that unit once this override explicitly removes it.
+If you wrap a `MutablePropertyView`, forward `setQuantityInFileUnit` whenever possible. If you expose only `getQuantitiesForEntity` and `setQuantity`, return the view's array directly. Replay uses that array to check the unit the setter will restore, even when the current edit displays another unit. A wrapper that copies or rebuilds the array must forward `setQuantityInFileUnit` to preserve this check.
+
+A generated property or quantity keeps the unit of the member it replaces. A unit an edit names is written by its symbol (`mm`, `ft²`, `°`, `kg`), its name (`MILLIMETRE`) or its record (`#id`): STEP export reuses the file's unit of that kind and size, or adds one. It can add SI units and the common imperial, time, angle and mass units; any other has to be in the file. A standard name always means its standard size: `ft` is 0.3048 m, also in a file whose own `FOOT` has another factor. But repeating the symbol shown for the file's own unit means that unit, also on copies. A quantity takes only a named unit (`IfcNamedUnit`), no derived unit or currency. A unit is written as `$`, so that the value is read in the project's unit, if it is unknown, was deleted, does not fit the value, or stands for two sizes in the file; also if a quantity changes its kind without naming a unit. `stats.warnings`, and on its own `stats.unitWarnings`, then names the unit and the first three values it belongs to. An element whose existing sets state more than 512 different units still stops the export.
+
+Whole-set edits (`createPropertySet`, `deletePropertySet`, `createQuantitySet`, `deleteQuantitySet`, `deleteQuantity`) record the set's overlay rows before and after the edit on the returned mutation's `setOverlay`. A host with its own undo history reverts or re-applies one of them with `view.restoreSetOverlay(mutation.setOverlay.before)` / `(...after)`, which is what the viewer does. A set creation or property set deletion that `applyMutations` or `importMutations` replayed onto a set with another state also carries `setOverlay.recorded`, the state its first session recorded; quantity deletions do not. Keep it when you store or pass on the journal; undo and redo do not use it. A set `Q` with the member `X:A` and a set `Q:X` with `A` share one storage key. Quantity snapshots list the rows that only `Q:X` can own in `otherSets`, and `restoreSetOverlay` leaves those alone; keep that field too. Where both sets can mean the row, undo and redo can still change both.
+
+`view.getQuantityMutation(entityId, qsetName, quantityName)` reads the current quantity override, including `unitRemoved`, `unitSiScale`, and `pendingUnit`, without relying on the append-only journal. It also reflects edits made with `skipHistory` and current Undo/Redo state. A reader preserving a source quantity’s explicit unit must withhold that unit once this override explicitly removes it.
 
 ### Enumerating the live entity set
 
@@ -228,7 +242,16 @@ members. Without a context it reads the parsed spatial hierarchy snapshot.
 `effectiveStoreyId(store, expressId, context)` uses the same context to find a
 product's containing storey through edited containment and aggregate ancestors.
 It returns `undefined` if the product is deleted or no longer contained. With
-no context, it reads the parsed `elementToStorey` snapshot.
+no context, it reads the parsed `elementToStorey` snapshot. Both give a space
+nested in other spaces the storey above them. A space aggregated
+by several parents (a malformed file) follows the first one declared, as the
+spatial tree does. A space that is part of the building is on the first storey
+that contains it. An element in spaces on several storeys goes to the lowest
+storey express id, unless a storey contains it directly. A storey of the file
+that is not connected to the project does not count. A storey created in the
+session counts even before it has a parent, if the context says so through its
+optional `isCreated(expressId)`. In that state the saved file still has the
+storey outside the project, so connect it before saving.
 
 For per-class totals, `countEffectiveEntityTypes` applies the same membership
 and class changes. It returns a map keyed by uppercase IFC class and keeps a
@@ -533,6 +556,36 @@ With no edit session, import `sourceReferencers` from `@ifc-lite/export`. Call `
 
 `serializeStepValue(value, forceReal?)` from `@ifc-lite/export` or `@ifc-lite/export/step-records` writes one STEP token without looking up an attribute's schema. It recognises references, enums, omissions and derived values in strings. Use `stepString` from `@ifc-lite/data` to quote token-like text, or pass `true` for `forceReal` to write whole numbers as REAL literals.
 
+### Reserving express IDs
+
+A new entity gets the next number above every id in the store. When the store replaces an earlier version of the same model, ids of entities deleted since are missing from it and would be given out again, although a selection may still hold them. Call `reserveExpressIds(store, highest)` before creating the first editor of the new store:
+
+```typescript
+import { MutablePropertyView, reserveExpressIds, StoreEditor } from '@ifc-lite/mutations';
+import type { IfcDataStore } from '@ifc-lite/parser';
+
+declare const nextStore: IfcDataStore, highestIdEverUsed: number;
+
+reserveExpressIds(nextStore, highestIdEverUsed);
+const editor = new StoreEditor(nextStore, new MutablePropertyView(propertyTable, modelId));
+editor.addEntity('IfcWall', []).expressId; // above highestIdEverUsed
+```
+
+Where several models share one range of numbers, tell the view which ids its model owns. Creating an entity past the last of them throws `ExpressIdsExhaustedError` and changes nothing:
+
+```typescript
+import { MutablePropertyView } from '@ifc-lite/mutations';
+
+declare const lastIdOfThisModel: number;
+
+const view = new MutablePropertyView(propertyTable, modelId);
+view.configureExpressIdAllocator(() => 1, undefined, {
+  mayGive: id => id <= lastIdOfThisModel,
+  message: () => 'No ids left in this model', // the text of the error
+  onDraftRefused: () => console.log('refused'), // an edit in runAtomic needed one more
+});
+```
+
 ### Atomic overlay edits
 
 Use `StoreEditor.runAtomic` to create or modify a related set of IFC entities together. The callback receives a detached editor; a thrown error leaves the live overlay, mutation history and express-ID allocator unchanged. `MutablePropertyView.runAtomic` provides the same operation with a draft view for property and quantity edits.
@@ -560,7 +613,7 @@ console.log(editor.hasEntity(colour.expressId)); // true after publication
 
 Use `editor.getMutationView()` when an in-store read must include the same live overlay that the editor writes to. For example, space generation passes it to `resolveSpatialAnchor` so deleted or replaced storey placements cannot be reused.
 
-For commands coordinating IFC with another synchronous subsystem, `view.prepareAtomic(callback)` returns `{ result, validate, commit, rollback }`. Preparation runs the callback without publishing. Validate all external resources before calling `commit`; it rejects intervening overlay edits, including edits that skip history. Repeated successful commits are harmless and never replay an old snapshot over newer edits. After a successful commit, `rollback` restores the original overlay, history and allocator only if no subsequent edit occurred; otherwise it throws and preserves those newer edits. Repeated rollback is harmless, and a rolled-back transaction cannot be committed again. Rollback before commit is a no-op.
+For commands coordinating IFC with another synchronous subsystem, `view.prepareAtomic(callback)` returns `{ result, validate, commit, rollback }`. Preparation runs the callback without publishing. Pass `'edit'` as the second argument where the result is going to be committed: without it the draft is a trial, and `onDraftRefused` is not called. Validate all external resources before calling `commit`; it rejects intervening overlay edits, including edits that skip history. Repeated successful commits are harmless and never replay an old snapshot over newer edits. After a successful commit, `rollback` restores the original overlay, history and allocator only if no subsequent edit occurred; otherwise it throws and preserves those newer edits. Repeated rollback is harmless, and a rolled-back transaction cannot be committed again. Rollback before commit is a no-op.
 
 These transactions publish IFC overlay state only. They do not group application undo stacks or roll back renderer, file or network effects. The caller must coordinate those effects and handle rollback refusal explicitly. Preparation copies the existing overlay and checks it for changes, so batch related edits in one transaction rather than opening a transaction for every entity.
 
@@ -786,9 +839,9 @@ Size edits apply an affine mapping to the selected occurrence and its opening, h
 
 In the Model workspace, a slab opening wholly on the new piece follows that piece while retaining its world position and identity. The larger piece retains the source slab identity. Canonical body bounds classify the entire cut; an opening crossing the split line, an unreadable body or an opening outside the readable direct-host frame refuses the split before publication. Split supports unrotated element placements and vertical extrusions; unsupported rotations and tilts refuse before edits, while in-plane solid transforms remain supported. The new slab, source profile and carried openings commit atomically as one Undo step, in both metre and millimetre files. A downward source extrusion keeps its body base and the opening's world elevation.
 
-A curtain wall and a design grid have their own in-store builders. `addCurtainWallToStore(editor, anchor, params)` writes an `IfcCurtainWall` along a base line that aggregates its `IfcMember` mullions and transoms and its `IfcPlate` panels (`curtainWallLayout(params)` returns the same layout without emitting anything). `addGridToStore(editor, anchor, params)` writes an `IfcGrid` with tagged `IfcGridAxis` curves (`rectangularGridAxes` makes the numbered and lettered orthogonal axes). The viewer's Curtain Wall and Grid tools commit each as one undo step. `extractGridAxesForStorey(dataStore, storeyId, overlay)` reads back the grid axes that apply to a storey, from the file and from grids authored this session, as segments in storey-local metres; the Model workspace's snapping uses it, so walls, columns and curtain walls land on grid lines and grid intersections. Each segment carries the canonical `AxisTag`. Straight polylines can contain intermediate collinear points; bent polylines, unsupported curves and unreadable placement frames are counted in `skippedAxes` rather than offered as invented straight snap lines. Omitted optional placement directions keep the IFC defaults; explicit unresolved, zero or incomplete direction vectors on required placement hops are refused through the same canonical placement reader used for hosted geometry. Shared ancestor frames cancel when converting to storey-local coordinates, so an unreadable ancestor does not prevent extraction when neither side needs its transform. Trimmed line axes require a readable 2D `IfcLine` basis with a typed `IfcVector`, a nonzero `IfcDirection` and finite positive `Magnitude`, including when trimmed by points. Unreadable bases and nonfinite endpoints are counted in `skippedAxes`. A grid without `ObjectPlacement` uses identity only when its readable storey also omits `ObjectPlacement`; otherwise its axes are counted in `skippedAxes`.
+A curtain wall and a design grid have their own in-store builders. `addCurtainWallToStore(editor, anchor, params)` writes an `IfcCurtainWall` along a base line that aggregates its `IfcMember` mullions and transoms and its `IfcPlate` panels (`curtainWallLayout(params)` returns the same layout without emitting anything). `addGridToStore(editor, anchor, params)` writes an `IfcGrid` with tagged `IfcGridAxis` curves (`rectangularGridAxes` makes the numbered and lettered orthogonal axes). The viewer's Curtain Wall and Grid tools commit each as one undo step. `extractGridAxesForStorey(dataStore, storeyId, overlay)` reads back the grid axes that apply to a storey, from the file and from grids authored this session, as segments in storey-local metres; the Model workspace's snapping uses it, so walls, columns and curtain walls land on grid lines and grid intersections. Each segment carries the canonical `AxisTag`. Straight polylines can contain intermediate collinear points; bent polylines, unsupported curves and unreadable placement frames are counted in `skippedAxes` rather than offered as invented straight snap lines. The 3D view draws such an axis along its curve, so while a tool that snaps is running, the viewer says how many axes of the storey its points do not snap to. Omitted optional placement directions keep the IFC defaults; explicit unresolved, zero or incomplete direction vectors on required placement hops are refused through the same canonical placement reader used for hosted geometry. Shared ancestor frames cancel when converting to storey-local coordinates, so an unreadable ancestor does not prevent extraction when neither side needs its transform. Trimmed line axes require a readable 2D `IfcLine` basis with a typed `IfcVector`, a nonzero `IfcDirection` and finite positive `Magnitude`, including when trimmed by points. Unreadable bases and nonfinite endpoints are counted in `skippedAxes`. A grid without `ObjectPlacement` uses identity only when its readable storey also omits `ObjectPlacement`; otherwise its axes are counted in `skippedAxes`.
 
-The Model workspace's plan pane draws the active storey's design-grid axes and exact `AxisTag` bubbles, including grids authored during the session and grids read from an exported file. Fit includes the axes and reserves room for normal-sized label bubbles, so a grid beyond the building's outline can be framed. Oversized labels may clip; their margin cannot invert the view or pointer transform. Grid edits, Undo and Redo update the drawing. Grid type visibility, embedding-host `IfcGridAxis` hides, model visibility and model-qualified grid or axis entity hides apply to the plan drawing.
+The Model workspace's plan pane draws the active storey's straight design-grid axes and exact `AxisTag` bubbles, including grids authored during the session and grids read from an exported file. Fit includes the axes and reserves room for normal-sized label bubbles, so a grid beyond the building's outline can be framed. Oversized labels may clip; their margin cannot invert the view or pointer transform. Grid edits, Undo and Redo update the drawing. Grid type visibility, embedding-host `IfcGridAxis` hides, model visibility and model-qualified grid or axis entity hides apply to the plan drawing.
 
 `gridIntersectionPlacement(editor, anchor, params, sourceStore?)` writes an `IfcGridPlacement` whose `PlacementLocation` is an `IfcVirtualGridIntersection`. Its two live `Axes` must belong to different rows of the same unambiguous `IfcGrid`. Generic IFC emission preserves valid curved and radial axes. A supplied `GridPlacementId` must be that grid's `ObjectPlacement`; a second intersection used for `RefDirection` must belong to the same grid. Invalid ownership, row membership and placement references refuse before the writer emits any records. `Offsets` remain metres and are converted to the anchor's native length unit.
 
@@ -1026,7 +1079,7 @@ The sandbox gates `bim.store.*` behind a `store: true` permission (default `fals
 The viewer surfaces store-level edits through the following controls — see [Viewer Integration](#viewer-integration) above for the full UX:
 
   - **Raw STEP tab** in the properties panel — inline pen-icon editor on every positional argument. Edited rows show a purple dot; the editor parses the same STEP literal conventions as `setPositionalAttribute`. The tab also opens for overlay-only entities (freshly added or duplicated) so newly-created walls / columns / spaces are immediately inspectable, even before export.
-  - **Right-click → Delete entity** — calls `removeEntity`, surfaces a toast with undo support.
+  - **Right-click → Delete entity** — calls `removeEntity`, surfaces a toast with undo support. The openings, projections and surface features that only this element has go with it. The same happens when you delete only the relationship that ties them to the element (`IfcRelVoidsElement`, `IfcRelProjectsElement`, `IfcRelAdheresToElement`); the element stays. A door or window in such an opening stays.
   - **Right-click on a storey → Add Column here…** — opens the Add Column dialog, calls `addColumn` on submit, and selects the new column in the 3D scene.
   - **Model workspace** (ribbon tab row → Model, or `M`). A tool rail with one command per kind: Wall, Slab (also roof and plate), Column, Beam (also member), Room, Opening, Door, Window, Stair, Railing, Curtain wall, Grid; plus Split, Move, Rotate, Copy / Array and the inspector's type, material and size fields. Storey-workplane placement tools use snapping, a live ghost and typed bar values. Hosted Door/Window tools are wall-relative. Split, Move, Rotate, Copy / Array and inspector edits use their own interaction flows. The **Room** command's **Auto** runs the wall-graph face finder on the storey (or every storey), and its Edit, Footprint and leak-check modes reshape the rooms.
 
@@ -1262,7 +1315,7 @@ layout unless an operation has materialized rooms in the graph.
 
 ### Detecting concurrent overlay edits
 
-`MutablePropertyView.getMutationRevision()` returns an O(1) invalidation token for the live overlay. Capture it before asynchronous preparation and compare it afterward together with the model and view identities. Canonical edits, history-free edits, Undo/Redo and atomic publications advance the token; a rejected detached draft does not change the live token. Conservative increments may invalidate unchanged geometry. The token is local to one view, is not serialized, and must not replace the recorded Undo head.
+`MutablePropertyView.getMutationRevision()` returns an O(1) invalidation token for the live overlay. Capture it before asynchronous preparation and compare it afterward together with the model and view identities. Canonical edits, history-free edits, Undo/Redo and atomic publications advance the token; a rejected detached draft does not change the live token. Conservative increments may invalidate unchanged geometry. The token is local to one view, is not serialized, and must not replace the recorded Undo head. `getShapeRevision()` is the same kind of token without the edits that cannot change what a model draws: properties, quantities, Name and Description, and local session history. An export can capture it at the start and refuse at the end if it differs.
 
 `readRelatedLists` normally returns syntactically valid relating references and
 excludes explicit IFC unset targets. Its optional fourth argument
@@ -1510,6 +1563,10 @@ history after validation. Invalid or host-only undo records drop the entire
 history and return `historyDroppedReason`, while retaining the valid edits.
 The journal's model IDs are preserved; bind host stacks to the same logical
 model. Rebuild meshes and host Revert state separately after restoring.
+Restored edits keep their mutation IDs. A host that notes something per ID, for
+example that an edit was undone, must drop those notes when
+`overlayRestoreCount(view)` changes. It counts the restores of a view, including
+those made inside `runAtomic`.
 
 When historical model aliases have their own overlays, use
 `prepareMutationViewMerge(preferred, historicalViews)` to stage their

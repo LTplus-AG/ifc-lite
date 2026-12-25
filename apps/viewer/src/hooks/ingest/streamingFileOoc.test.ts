@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
-import { afterEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import type { BlockedSourceTransfer } from '@ifc-lite/geometry';
 import { deferred } from '../../test/race.js';
 import { GEOM_WORKERS_STORAGE_KEY } from '../../store/constants.js';
@@ -71,25 +71,25 @@ afterEach(() => {
 });
 
 describe('canStreamFileOutOfCore', () => {
-  const oocOnRamp = (key: string) => (key === 'perf-ooc' ? true : undefined);
-  // A primary first attempt with the `perf-ooc` ramp on: the one way the ramp arms out-of-core ingest.
+  const rampsOff = () => undefined;
+  beforeEach(() => { g.__IFC_LITE_OOC = 1; }); // armed explicitly; the outer afterEach clears it
   const base = () => ({
     fileSize: 500 * 1024 * 1024,
     headBuf: IFC_HEAD,
     pointCloudFormat: null,
     mergeLayers: false,
     kernel: makeKernel('exact', false),
-    readFeatureFlag: oocOnRamp,
+    readFeatureFlag: rampsOff,
     allowStreaming: true,
   });
 
-  it('requires explicit File streaming opt-in before reading the out-of-core ramp (#13141)', () => {
+  it('requires explicit File streaming opt-in before reading any ramp (#13141)', () => {
     stubBrowserEnv({ cores: 8, memory: 8, hasWorker: true }); // an environment that streams once opted in
     let rampReads = 0;
-    const ramp = (key: string) => { rampReads++; return oocOnRamp(key); };
+    const ramp = () => { rampReads++; return undefined; };
     assert.equal(canStreamFileOutOfCore({ ...base(), allowStreaming: undefined, readFeatureFlag: ramp }), false);
     assert.equal(canStreamFileOutOfCore({ ...base(), allowStreaming: false, readFeatureFlag: ramp }), false);
-    assert.equal(rampReads, 0, 'the opt-in is checked before the ramp is read');
+    assert.equal(rampReads, 0, 'the opt-in is checked before a ramp is read');
     assert.equal(canStreamFileOutOfCore({ ...base(), readFeatureFlag: ramp }), true, 'the same load streams with the opt-in');
     assert.ok(rampReads > 0);
   });
@@ -112,8 +112,9 @@ describe('canStreamFileOutOfCore', () => {
 
   it('never streams while out-of-core ingest is not armed, at any size', () => {
     stubBrowserEnv({ cores: 8, memory: 8, hasWorker: true });
+    delete g.__IFC_LITE_OOC;
     for (const fileSize of [STREAMING_FILE_OOC_MIN_BYTES, 500 * 1024 * 1024, 2 * 1024 * 1024 * 1024]) {
-      assert.equal(canStreamFileOutOfCore({ ...base(), fileSize, readFeatureFlag: () => undefined }), false);
+      assert.equal(canStreamFileOutOfCore({ ...base(), fileSize }), false);
     }
   });
 
@@ -130,46 +131,24 @@ describe('canStreamFileOutOfCore', () => {
     assert.equal(canStreamFileOutOfCore(base()), false);
   });
 
-  it('matches configureOutOfCore on PostHog perf-ooc=false rollback and resource/tier retries', () => {
+  it('is armed by the explicit global only, never by a PostHog perf-ooc value', () => {
     stubBrowserEnv({ cores: 8, memory: 8, hasWorker: true });
-    const oocOffRamp = (key: string) => (key === 'perf-ooc' ? false : undefined);
-    assert.equal(
-      canStreamFileOutOfCore({ ...base(), primary: true, retry: false, readFeatureFlag: oocOffRamp }),
-      false,
-      'primary first-attempt load must honor PostHog perf-ooc=false rollback',
-    );
-    assert.equal(
-      canStreamFileOutOfCore({ ...base(), primary: false, retry: false, readFeatureFlag: oocOffRamp }),
-      false,
-      'federated add must honor PostHog perf-ooc=false rollback to match configureOutOfCore',
-    );
-    assert.equal(
-      canStreamFileOutOfCore({ ...base(), primary: false, retry: false, readFeatureFlag: oocOnRamp }),
-      false,
-      'federated add ignores the perf-ooc ramp, as configureOutOfCore does',
-    );
-    assert.equal(
-      canStreamFileOutOfCore({ ...base(), primary: true, retry: true }),
-      false,
-      'resource/tier retry with no explicit override must disable streamingFileOoc to match configureOutOfCore',
-    );
-    g.__IFC_LITE_OOC = 1;
-    assert.equal(
-      canStreamFileOutOfCore({ ...base(), primary: true, retry: true }),
-      true,
-      'explicit __IFC_LITE_OOC=1 still enables streamingFileOoc on retry',
-    );
-    assert.equal(
-      canStreamFileOutOfCore({ ...base(), primary: false, retry: false }),
-      false,
-      'a federated add never streams, even with out-of-core explicitly on',
-    );
+    const oocInPostHog = (value: boolean) => (key: string) => (key === 'perf-ooc' ? value : undefined);
+    assert.equal(canStreamFileOutOfCore({ ...base(), readFeatureFlag: oocInPostHog(false) }), true, 'explicit on, PostHog off');
+    delete g.__IFC_LITE_OOC;
+    assert.equal(canStreamFileOutOfCore({ ...base(), readFeatureFlag: oocInPostHog(true) }), false, 'unset, PostHog on');
+  });
+
+  it('never streams a federated add, even with out-of-core explicitly on', () => {
+    stubBrowserEnv({ cores: 8, memory: 8, hasWorker: true });
+    assert.equal(canStreamFileOutOfCore({ ...base(), primary: true }), true);
+    assert.equal(canStreamFileOutOfCore({ ...base(), primary: false }), false);
   });
 
   it('never streams (or reads a ramp) when the server is tried first', () => {
     stubBrowserEnv({ cores: 8, memory: 8, hasWorker: true });
     const reads: string[] = [];
-    const ramp = (key: string) => { reads.push(key); return oocOnRamp(key); };
+    const ramp = (key: string) => { reads.push(key); return undefined; };
     assert.equal(canStreamFileOutOfCore({ ...base(), serverFirst: true, readFeatureFlag: ramp }), false);
     assert.deepEqual(reads, [], 'no PostHog exposure before the server answers');
     assert.equal(canStreamFileOutOfCore({ ...base(), serverFirst: false, readFeatureFlag: ramp }), true);
@@ -178,7 +157,7 @@ describe('canStreamFileOutOfCore', () => {
   it('reads no ramp for a load the local checks rule out (a cache reopen, a one-worker pool), as main does', () => {
     stubBrowserEnv({ cores: 8, memory: 8, hasWorker: true });
     const reads: string[] = [];
-    const ramp = (key: string) => { reads.push(key); return oocOnRamp(key); };
+    const ramp = (key: string) => { reads.push(key); return undefined; };
     assert.equal(canStreamFileOutOfCore({ ...base(), kernel: makeKernel('exact', true), readFeatureFlag: ramp }), false);
     assert.equal(canStreamFileOutOfCore({ ...base(), workerCountOverride: 1, readFeatureFlag: ramp }), false);
     assert.deepEqual(reads, []);
@@ -187,7 +166,7 @@ describe('canStreamFileOutOfCore', () => {
   it('rejects when PostHog globalInstancing ramp is on or when the worker pool would run a single worker', () => {
     stubBrowserEnv({ cores: 8, memory: 8, hasWorker: true });
     assert.equal(
-      canStreamFileOutOfCore({ ...base(), readFeatureFlag: (key) => (key === 'perf-global-instancing' ? true : oocOnRamp(key)) }),
+      canStreamFileOutOfCore({ ...base(), readFeatureFlag: (key) => (key === 'perf-global-instancing' ? true : undefined) }),
       false,
       'PostHog perf-global-instancing ramp must disable streamingFileOoc to match configureGlobalInstancing',
     );

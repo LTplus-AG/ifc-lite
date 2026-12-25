@@ -16,6 +16,8 @@ import { Ifc5Exporter } from '@ifc-lite/export';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { advance, cleanup, click, render } from '@/test/render';
 import { clearDownloads, downloadedNames } from '@/test/download-capture';
+import { EntityBlockIndex } from './entity-block-index.js';
+import { UnboundedDataStore } from './unbounded-data-store.js';
 import { useViewerStore } from '@/store';
 import {
   dataMutationPermission,
@@ -182,6 +184,24 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     assert.equal(resolveModelId(forcedEditState, normal.id), null);
     assert.equal(modelWorkspaceTarget(forcedEditState, { modelId: normal.id }), null);
     assert.equal(resolveInstancedExportGate(normal.id, forcedEditState.models).canExport, false);
+  });
+
+  it('offers to generate a schedule by the active model, as the Schedule panel does (#14751)', () => {
+    const streamed = seedUnboundedModel();
+    const normal = fixtureModel('normal');
+    const store = new UnboundedDataStore(new Blob(['x']), new EntityBlockIndex(64), {
+      lookupGuid: async () => [], lookupEntityRels: async () => ({ psetIds: [], typeIds: [] }),
+    });
+    const generate = (active: typeof normal) => {
+      useViewerStore.setState({
+        ...fixtureModels(normal, { ...streamed, ifcDataStore: store }), activeModelId: active.id,
+        ifcDataStore: active === normal ? normal.ifcDataStore : store,
+      });
+      return paletteAvailability(surfaceCommand('schedule:generate', 'palette'),
+        { surface: 'palette', addModel: () => {}, openFiles: () => {}, activateBottomPanel: () => {} }, useViewerStore.getState());
+    };
+    assert.deepEqual(generate(normal), { status: 'available' });
+    assert.deepEqual(generate(streamed), { status: 'disabled', reasonKey: 'unboundedStreaming.schedule.reason' });
   });
 
   it('blocks measure, edit-mode, federation add-model, and non-screenshot exports while keeping screenshot available', async () => {
@@ -406,7 +426,7 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     mock.method(Ifc5Exporter.prototype, 'export', () => {
       const streamed = { ...fixtureModel('streamed-mid-export', { idOffset: 1000 }), isUnboundedStreaming: true };
       useViewerStore.setState({ ...fixtureModels(normal, streamed), activeModelId: normal.id });
-      return { content: '{}', stats: { skippedCount: 0, propertyCollisions: [], nodeCount: 0, meshCount: 0, propertyCount: 0 } } as never;
+      return { content: '{}', stats: { skippedCount: 0, propertyCollisions: [], leftOutElements: [], parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [], quantitiesLeftOut: [], georeferencingLeftOut: [], nodeCount: 0, meshCount: 0, propertyCount: 0 } } as never;
     });
 
     const ui = render(<ExportDialog surface="ribbon" />);
@@ -721,6 +741,17 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     assert.match(chip.getAttribute('aria-label') ?? '', /4\.70 GiB/);
     cleanup();
 
+    const missing = () => document.querySelector('[data-unbounded-streaming-missing]')?.textContent ?? null;
+    const partly = seedUnboundedModel();
+    render(<><ViewportHud /><UnboundedStreamingBanner /></>);
+    assert.equal(missing(), null);
+    const say = (streamingPartsMissing: boolean) => act(() => useViewerStore.getState().updateModel(partly.id, { streamingPartsMissing }));
+    await say(true);
+    assert.match(missing() ?? '', /parts of the model in this view are missing.*Move closer/i, 'and says when parts are missing (#14618)');
+    await say(false);
+    assert.equal(missing(), null);
+    cleanup();
+
     seedUnboundedModel(0);
     render(<><ViewportHud /><UnboundedStreamingBanner /></>);
     const unsizedChip = document.querySelector('[data-unbounded-streaming-chip="true"]');
@@ -746,6 +777,11 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
       'unboundedStreaming.chip.title',
       'unboundedStreaming.chip.aria',
       'unboundedStreaming.chip.ariaWithSize',
+      'unboundedStreaming.partsMissing',
+      'unboundedStreaming.schedule.reason',
+      'unboundedStreaming.schedule.importReason',
+      'unboundedStreaming.schedule.title',
+      'unboundedStreaming.schedule.message',
     ] as const;
 
     const packs: readonly Record<string, unknown>[] = [en, pack29De, pack27Fr, pack33It, pack31Ru];

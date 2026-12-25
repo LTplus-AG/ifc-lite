@@ -32,6 +32,8 @@ import { LayerDraftSection } from './LayerDraftSection';
 import { LayerMergeSection } from './LayerMergeSection';
 import { useIfc } from '@/hooks/useIfc';
 import { loadDemoLayerStack } from '@/lib/layers/demo-stack';
+import { OpenModelsKept } from '@/lib/load-request';
+import { useOpenModels } from '../toolbar/useOpenModels';
 import { toast } from '@/components/ui/toast';
 import { PlainButton } from '@/components/ui/plain-button';
 import { HiddenFileInput } from '@/components/ui/hidden-file-input';
@@ -209,7 +211,7 @@ export function LayersPanel(_props: LayersPanelProps) {
   const layerStackDiff = useViewerStore((s) => s.layerStackDiff);
   const layerDiffBusy = useViewerStore((s) => s.layerDiffBusy);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const { loadFederatedIfcx } = useIfc();
+  const { openStack } = useOpenModels(useIfc());
   const stackInputRef = useRef<HTMLInputElement>(null);
   const [demoBusy, setDemoBusy] = useState(false);
 
@@ -218,7 +220,7 @@ export function LayersPanel(_props: LayersPanelProps) {
     try {
       await loadDemoLayerStack();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+      if (!(err instanceof OpenModelsKept)) toast.error(err instanceof Error ? err.message : String(err));
     } finally {
       setDemoBusy(false);
     }
@@ -284,7 +286,7 @@ export function LayersPanel(_props: LayersPanelProps) {
               onChange={(e) => {
                 const files = [...(e.target.files ?? [])];
                 e.target.value = '';
-                if (files.length > 0) loadFederatedIfcx(files).catch((error: unknown) => console.warn('[LayersPanel] stack load refused:', error)); // the error card already says why
+                if (files.length > 0) void openStack(files);
               }}
             />
             </>}

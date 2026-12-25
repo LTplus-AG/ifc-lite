@@ -53,7 +53,7 @@ import { CALL_LIMITS, type CallLimits } from './call-admission';
 import { CallRunner } from './call-runner';
 import { handshakeProofs } from './resume';
 import { sendUiEventFrame } from './ui-event-frame';
-import { WELCOME_TIMEOUT_CLOSE, statusForClose } from './close-outcome';
+import { FLOOD_CLOSE, WELCOME_TIMEOUT_CLOSE, statusForClose } from './close-outcome';
 
 
 import { DEFAULT_WELCOME_TIMEOUT_MS, type BridgeClientOptions, type WebSocketLike } from './client-options';
@@ -279,7 +279,7 @@ export class BridgeClient {
           onActivity: this.opts.onActivity,
           send: (json) => ws.send(json),
           isLive: () => ws === this.ws && !this.ended && ws.readyState === OPEN,
-          onFlood: () => this.end({ kind: 'disconnected', reason: 'flooded' }, 1008, 'too many calls'),
+          onFlood: () => this.end({ kind: 'disconnected', reason: 'flooded' }, FLOOD_CLOSE, 'too many calls'),
         });
         // Every pairing starts read-only, whatever the welcome says; only the user grants edits.
         this.setStatus({

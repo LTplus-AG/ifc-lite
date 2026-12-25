@@ -65,3 +65,14 @@ fn readers_treat_a_vertical_tab_as_whitespace_like_js() {
     assert_eq!(owner_history_ref("#21=IFCWALL(\u{b}'g'\u{b},\u{b}#5,$);"), Some(5));
     assert_eq!(property_set_name("#1=IFCPROPERTYSET\u{b}('g',#5,'P',$,(#2));").as_deref(), Some("P"));
 }
+
+/// A reference in a comment names nothing, and a comment hides no reference (#14842).
+#[test]
+fn comments_in_a_line_name_no_member() {
+    for list in ["(#2,#4 /* was #3 */)", "(#2 /* (#3) */,#4)", "(/* #3 */ #2,#4)", "(#2,#4) /* (#3) */"] {
+        assert_eq!(property_ids_in_set(&format!("#1=IFCPROPERTYSET('g',#5,'P /* #9 */',$,{list});")), vec![2, 4], "{list}");
+        let rel = format!("#30=IFCRELDEFINESBYPROPERTIES('g',#5,$,$,{list},#29 /* was #28 */);");
+        assert_eq!(related_entities(&rel), vec![2, 4], "{list}");
+        assert_eq!(related_property_set(&rel), Some(29), "{list}");
+    }
+}

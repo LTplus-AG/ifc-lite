@@ -193,6 +193,31 @@ const POSTHOG_REQUEST_TIMEOUT_BARE =
 const POSTHOG_REQUEST_TIMEOUT_STRINGIFIED =
   /^AbortError:[ \t]*PostHog request timed out(?: after \d+ms)?$/;
 
+// The app around an in-app browser (a WKWebView) talks to its own injected
+// script through `webkit.messageHandlers.<name>.postMessage()`. When the app has
+// removed that handler, WebKit rejects the promise with a bare InvalidAccessError
+// (UserMessageHandler.cpp), so a script we did not ship surfaces as our unhandled
+// rejection (#14658: one event, 3 ms before the page was left). Nothing here
+// uses that bridge.
+//
+// The text is WebKit's generic one for every InvalidAccessError, so it is not
+// identity enough. The stack is: exactly one frame, the native `postMessage`.
+// WebKit's window, worker, port and channel `postMessage` never raise this
+// error, and one frame of ours beside it keeps the event.
+const WEBKIT_INVALID_ACCESS =
+  /^InvalidAccessError: The object does not support the operation or argument\.$/;
+
+const isNativeAppBridgeRejection = (entry: unknown, value: string): boolean => {
+  if (!isUnhandled(entry) || !WEBKIT_INVALID_ACCESS.test(value)) return false;
+  const { type, stacktrace } = entry as {
+    type?: unknown;
+    stacktrace?: { frames?: { function?: unknown; filename?: unknown }[] };
+  };
+  if (type !== 'DOMException' || frameCount(entry) !== 1) return false;
+  const frame = stacktrace?.frames?.[0];
+  return frame?.function === 'postMessage' && frame.filename === '[native code]';
+};
+
 export const frameCount = (e: unknown): number => {
   const frames = (e as { stacktrace?: { frames?: unknown } } | null)
     ?.stacktrace?.frames;
@@ -238,6 +263,7 @@ export const isUnactionableThirdPartyException = (
     // this rule would blind us to the very condition it exists to de-noise.
     if (isMapWebglInitFailureMessage(value) && isUnhandled(entry)) return true;
     if (isPostHogRequestTimeout(entry, value)) return true;
+    if (isNativeAppBridgeRejection(entry, value)) return true;
     if (OPAQUE_CROSS_ORIGIN.test(value.trim()) && frameCount(entry) === 0) return true;
     if (RESIZE_OBSERVER_LOOP.test(value.trim()) && frameCount(entry) === 0) return true;
     return false;

@@ -6,24 +6,22 @@
  * `loadFile` for a local file once it is admitted: unbounded streaming, the
  * OPFS fast reopen, preflight and Gaussian admission, LandXML, the source read
  * and identity, and the per-format branches. A STEP/IFC source continues in
- * `wasmModelLoad.ts`. Moved out of `useIfcLoader.ts` (module-size budget);
- * behaviour is unchanged.
+ * `wasmModelLoad.ts`. Moved out of `useIfcLoader.ts` (module-size budget).
  */
 
 import { computeSourceFingerprint, computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
 import type { TessellationQuality } from '@ifc-lite/geometry';
 import { attachCapturedLoad } from '@/lib/error-reports/correlation';
-import { noteStaleDeploymentLoadFailure } from '@/lib/reload-resume';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { detectFormat, unwrapIfcZipWithResources } from '@ifc-lite/parser';
 import { startLoadSourceIdentity } from '@/lib/model-placement/loaded-source-identity';
 import { type ViewerState, useViewerStore } from '@/store';
+import type { ModelDataWriters } from './modelDataWriters.js';
 import { modelAppearanceAssets } from '../../lib/appearance/model-assets.js';
 import { posthog } from '../../lib/analytics.js';
 import { importOptionalChunk } from '../../lib/chunk-version-skew.js';
 import { classifyLoadError, errorCaptureProps } from '../../lib/load-errors.js';
 import { formatLoadError } from '../../lib/load-error-message.js';
-import { surfaceStaleDeployment } from '../../lib/stale-deployment.js';
 import { serverUploadsEnabled } from '../../lib/processing-server.js';
 import { isMeshOnlyCacheEnabled } from '../../store/constants.js';
 import { acquireFileBuffer, type AcquiredBuffer } from '../../utils/acquireFileBuffer.js';
@@ -39,12 +37,11 @@ import type { GeometryKernelLoad } from './geometryEventSource.js';
 import type { GeometryProcessorDisposer } from './geometryHandleDisposal.js';
 import type { FirstPaintMarks, StreamFacts } from './geometryStreamState.js';
 import type { createResourceRetry } from './geometryStreamLoop.js';
-import { inspectGaussianAdmission } from './gaussianAdmission.js';
-import { loadGaussianCapture } from './gaussianLoad.js';
+import { mayBeGaussianCapture } from './gaussianCandidate.js';
 import { contextModelFormat } from './contextJson';
 import { publishLandXmlRefusalPrompts } from './landXmlRefusalPrompts.js';
-import type { LoadFailureReporter } from './loadFailureReport.js';
-import type { FinalizeModel, LiveLoadFacts, LoadBranchContext } from './modelFinalize.js';
+import { announceOrShowFailure, type LoadFailureReporter } from './loadFailureReport.js';
+import type { FinalizeModel, LiveLoadFacts, LoadBranchContext, ModelFinalizerContext } from './modelFinalize.js';
 import type { createModelLoadCompletion } from './modelLoadCompletion.js';
 import type { LoadSessionState } from './modelInitialize.js';
 import { waitForPrimaryIds } from './pendingPrimarySession.js';
@@ -75,7 +72,7 @@ export interface LoadBindings {
   readonly serverAttempted: boolean;
 }
 
-export interface LocalLoadContext {
+export interface LocalLoadContext extends ModelDataWriters {
   file: File;
   modelId: string;
   target: LoadTarget;
@@ -86,6 +83,7 @@ export interface LocalLoadContext {
   trace: LoadTrace;
   isStale(): boolean;
   isCurrent(): boolean;
+  refusedBesideStreamed: ModelFinalizerContext['refusedBesideStreamed'];
   describeSession(): string;
   isResourceRetryLoad: boolean;
   metadataAbort: AbortController;
@@ -109,6 +107,8 @@ export interface LocalLoadContext {
   tryServer(source: Pick<ArrayBuffer, 'byteLength'>): Promise<boolean>;
   tryResourceRetry: ReturnType<typeof createResourceRetry>;
   finalizeModel: FinalizeModel;
+  /** Set for a primary (`pendingPrimarySession`). */
+  announceFrame?(rtcOffset?: { x: number; y: number; z: number }): void;
   showLoadError: LoadFailureReporter;
   settleLoadUi(progress?: typeof LOAD_COMPLETE | null): void;
   revalidateServedCacheHit(hit: ServedCacheHit): Promise<void>;
@@ -117,13 +117,9 @@ export interface LocalLoadContext {
   saveToCache: ReturnType<typeof useIfcCache>['saveToCache'];
   setProgress: ViewerState['setProgress'];
   setError: ViewerState['setError'];
-  setGeometryResult: ViewerState['setGeometryResult'];
-  setIfcDataStore: ViewerState['setIfcDataStore'];
   updateModel: ViewerState['updateModel'];
   setGeometryStreamingActive: ViewerState['setGeometryStreamingActive'];
   appendGeometryBatch: ViewerState['appendGeometryBatch'];
-  updateMeshColors: ViewerState['updateMeshColors'];
-  updateCoordinateInfo: ViewerState['updateCoordinateInfo'];
 }
 
 export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
@@ -166,7 +162,8 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
         beginLoad: (skip = false) => { try { beginLoad(skip); } catch (e) { opfsBeginThrew = true; opfsBeginErr = e; throw e; } },
         setProgress, setGeometryResult, updateModel, finalizeModel, settleLoadUi, revalidateServedCacheHit, watchLoadSupersession,
       });
-      if (opfsOutcome === 'served' || opfsOutcome === 'stale') { if (opfsOutcome === 'stale' && !isStale()) { activity.cancelled = true; settleLoadUi(); } return; }
+      if (opfsOutcome === 'served') { initializeModel(); return; } // already initialized: this releases the adds that waited for its ids
+      if (opfsOutcome === 'stale') { if (!isStale()) { activity.cancelled = true; settleLoadUi(); } return; }
     } catch (err) { if (opfsBeginThrew) throw opfsBeginErr; console.warn('[OPFS Cache] fast reopen unavailable; falling back to cold parse:', err); }
     if (opfsBeginThrew) throw opfsBeginErr;
   }
@@ -175,9 +172,12 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
   if (preflightHead === null || isStale()) return;
   const headBuf = preflightHead ?? await file.slice(0, FORMAT_HEAD_BYTES).arrayBuffer(); if (isStale()) return;
   const headFormat = detectFormat(headBuf);
-  const gaussianAdmission = headFormat === 'ifc' ? ({ kind: 'ordinary' } as const) : await inspectGaussianAdmission(file, headBuf); if (isStale()) return;
-  if (gaussianAdmission.kind !== 'ordinary') { // #8565: every entry reaches this one admission decision
-    const outcome = await loadGaussianCapture({ file, admission: gaussianAdmission, target, modelId, options,
+  // Loaded on demand, both at once: if they cannot be, the load ends here, before it has replaced anything.
+  const gaussian = headFormat !== 'ifc' && mayBeGaussianCapture(file, headBuf)
+    ? await Promise.all([import('./gaussianAdmission.js'), import('./gaussianLoad.js')]) : null; if (isStale()) return;
+  const gaussianAdmission = gaussian && await gaussian[0].inspectGaussianAdmission(file, headBuf); if (isStale()) return;
+  if (gaussian && gaussianAdmission && gaussianAdmission.kind !== 'ordinary') { // #8565: every entry reaches this one admission decision
+    const outcome = await gaussian[1].loadGaussianCapture({ file, admission: gaussianAdmission, target, modelId, options,
       signal: metadataAbort.signal, isCurrent, begin: beginLoad, showLoadError, settleLoadUi, finalize: finalizeModel });
     options?.onGaussianLoadSettled?.(isCurrent() ? outcome : 'cancelled'); return;
   }
@@ -186,13 +186,15 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
   const pointCloudFormat = detectPointCloudFormat(file.name, headBuf), landXmlCandidate = b.format === 'landxml';
   const mergeLayersAtLoad = useViewerStore.getState().mergeLayers;
   b.oocSession = createStreamingFileOocSession(!landXmlCandidate && canStreamFileOutOfCore({
-    fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: mergeLayersAtLoad, kernel: geometryKernel, primary: target.kind === 'primary', serverFirst: !b.serverAttempted && serverUploadsEnabled() && geometryKernel.serverEnabled, retry: isResourceRetryLoad || options?.tierOverride !== undefined, allowStreaming: true,
+    fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: mergeLayersAtLoad, kernel: geometryKernel, primary: target.kind === 'primary', serverFirst: !b.serverAttempted && serverUploadsEnabled() && geometryKernel.serverEnabled, allowStreaming: true,
   }), metadataAbort.signal);
   const streamingFileOoc = b.oocSession.active;
   let fileReadStart = performance.now();
   const earlyReadPromise = !contextFormat && !pointCloudFormat && !landXmlCandidate && !headIsZip(headBuf) && !streamingFileOoc ? acquireFileBuffer(file, headFormat !== 'ifcx') : null;
   earlyReadPromise?.catch(() => { /* swallow-ok: re-awaited or dropped if superseded */ });
   beginLoad();
+  // Only IFC and LandXML decide an RTC offset: a model added beside anything else need not wait for one.
+  if (contextFormat || pointCloudFormat || headFormat === 'ifcx' || headFormat === 'glb' || headFormat === '3dm') ctx.announceFrame?.();
 
   if (landXmlCandidate && !pointCloudFormat) {
     // A .xml file is handed to the authoritative LandXML parser, which
@@ -205,14 +207,16 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
     identity.modelSourceIdentity = `${file.name}:${sourceKeyFingerprint.hex}`;
     identity.placementIdentity = startLoadSourceIdentity(modelId, file, () => isStale());
     if (target.kind === 'primary') updateModel(modelId, { sourceFingerprint: identity.modelSourceIdentity });
+    // Asked before each step: an add stops as soon as a streamed model is there, with what it drew taken back (#14695).
+    const mayGoOn = () => isCurrent() && !ctx.refusedBesideStreamed();
     // A federated LandXML fixes its id range and frame before it streams, not at finalize.
-    if (target.kind === 'federated' && (!await waitForPrimaryIds(metadataAbort.signal) || isStale())) return;
+    if (target.kind === 'federated' && (!await waitForPrimaryIds(metadataAbort.signal) || !mayGoOn())) return;
     await landXml.loadLandXmlModel({ file, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace,
       assumedLinearUnit: options?.assumedLinearUnit, landXmlAssumptions: options?.landXmlAssumptions ?? useViewerStore.getState().landXmlGeorefAssumptionSettings,
-      isCurrent: () => isCurrent(), setProgress, settleLoadUi,
+      isCurrent: mayGoOn, setProgress, settleLoadUi,
       openProvisional: target.kind === 'primary' ? (preflight) => landXml.openPrimaryLandXmlProvisional(modelId, preflight) : undefined,
       openFederatedStreamingPlan: target.kind === 'federated'
-        ? (preflight, sourceCoordinateInfo, spatialReference, declaredCrs, assumptions) => landXml.openFederatedLandXmlStreamingPlan(modelId, preflight, sourceCoordinateInfo, spatialReference, declaredCrs, () => isCurrent(), assumptions)
+        ? (preflight, sourceCoordinateInfo, spatialReference, declaredCrs, assumptions) => landXml.openFederatedLandXmlStreamingPlan(modelId, preflight, sourceCoordinateInfo, spatialReference, declaredCrs, mayGoOn, assumptions)
         : undefined,
       onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel,
       onError: (message, error) => {
@@ -350,8 +354,7 @@ export async function settleLoadFailure(ctx: LoadFailureContext, err: unknown): 
     loadState: 'error',
     loadError: friendly,
   });
-  if (file && surfaceStaleDeployment(err) && !options?.ifcxOverlays) noteStaleDeploymentLoadFailure(file); // resumed after the reload; a composition is not, so it gets the card
-  else showLoadError(friendly, kind);
+  if (!await announceOrShowFailure(err, options?.ifcxOverlays ? undefined : file, isStale, () => showLoadError(friendly, kind))) return;
   // Flat, and enough to identify the failure WITHOUT a stack: a fetch
   // rejection ("Load failed" / "Failed to fetch") carries no frames of
   // ours, so `load_stage` + `error_type` + `online` are all the triage

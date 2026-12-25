@@ -29,6 +29,7 @@ import { InspectorHeading, InspectorRow } from './inspector-ui';
 import { EXPRESS_DESCRIPTION_ATTRIBUTE, EXPRESS_GLOBAL_ID_ATTRIBUTE, EXPRESS_NAME_ATTRIBUTE } from './express-labels';
 import { LandXmlModelSourceNavigation } from './LandXmlModelSourceNavigation';
 import { FederationAssumptionsNotice } from './FederationAssumptionsNotice';
+import { UnshownObjectsNotice } from './UnshownObjectsNotice';
 import { TerrainImageryCard } from './TerrainImageryCard';
 import { SiteContextCard } from './SiteContextCard';
 import { effectiveClassificationSystems } from './effective-classification-systems';
@@ -226,15 +227,18 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
         <h2 className="line-clamp-2 break-words text-row font-semibold text-foreground" title={model.name}>
           {model.name}
         </h2>
-        <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
-          <FileBox className="h-3 w-3 shrink-0" />
-          <span className="truncate">{t(modelKindLabelKey(source))}</span>
-          {sourceTag && <>
-            <span aria-hidden="true">·</span>
-            <span className="shrink-0 font-mono">{sourceTag}</span>
-          </>}
+        {/* In a narrow panel the button takes its own line, and a label wider than that line wraps. */}
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-2xs text-muted-foreground">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <FileBox className="h-3 w-3 shrink-0" />
+            <span className="truncate">{t(modelKindLabelKey(source))}</span>
+            {sourceTag && <>
+              <span aria-hidden="true">·</span>
+              <span className="shrink-0 font-mono">{sourceTag}</span>
+            </>}
+          </div>
           {ifc && dataStore && !snapshot && (
-            <Button type="button" size="segment" variant="outline" className="ml-auto min-h-6 gap-1 px-1.5 text-xs" onClick={() => {
+            <Button type="button" size="segment" variant="outline" className="ml-auto min-h-6 max-w-full gap-1 whitespace-normal px-1.5 text-left text-xs" onClick={() => {
               location.current?.scrollIntoView({ block: 'start' });
               location.current?.focus({ preventScroll: true });
             }}>
@@ -244,6 +248,9 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
           )}
         </div>
       </div>
+
+      {/* Above the scroll area, so that it stays in sight. */}
+      <UnshownObjectsNotice model={model} />
 
       {/* `min-h-0` is required: without it `flex-1` falls back to
           min-height:auto and the ScrollArea grows past the panel's

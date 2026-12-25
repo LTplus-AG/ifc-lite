@@ -5,7 +5,7 @@
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { effectiveReferencers } from '@ifc-lite/export';
 import type { StoreEditor, MutablePropertyView } from '@ifc-lite/mutations';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { propertyDefinitionRefsOfValue, type IfcDataStore } from '@ifc-lite/parser';
 import type { SpatialAnchor } from './anchor.js';
 import { emitLocalPlacement, productGuid } from './_emit-helpers.js';
 import { refId } from './host-geometry-frame.js';
@@ -73,10 +73,8 @@ function removePart(store: IfcDataStore, editor: StoreEditor, partId: number): v
     if (remaining.length) editor.setPositionalAttribute(parent, 4, remaining.map(ref => `#${refId(ref)}`));
     else {
       editor.removeEntity(parent);
-      if (type === 'IFCRELDEFINESBYPROPERTIES') {
-        const set = refId(a[5]);
-        if (set !== null) roots.push(set);
-      }
+      // One set, or every member of an IfcPropertySetDefinitionSet (#14583).
+      if (type === 'IFCRELDEFINESBYPROPERTIES') roots.push(...propertyDefinitionRefsOfValue(a[5], refId));
     }
   }
   const found = new Set<number>(), stack = [...roots];

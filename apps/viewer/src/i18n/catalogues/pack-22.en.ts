@@ -85,6 +85,7 @@ export const pack22En = {
   'comparePanel.changeDetail.headlineGeometryChanged': 'Geometry changed',
   'comparePanel.changeDetail.movedLine': '{distance} m (Δx {dx}, Δy {dy}, Δz {dz})',
   'comparePanel.changeDetail.sizeLine': 'size (Δx {dx}, Δy {dy}, Δz {dz}) m',
+  'comparePanel.changeDetail.unmeasured': 'The element changed, but its position and size cannot be compared right now, so a move or a new shape is not shown.',
   'comparePanel.changeDetail.unchangedShapeHash':
     'Shape hash differs but the element’s position and size are unchanged.',
   // CompareBlacklist

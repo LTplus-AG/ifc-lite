@@ -95,6 +95,11 @@ for _p in "${WASM_SRC_PATHS[@]}"; do
 done
 
 if git diff --quiet "refs/tags/${WASM_TAG}" HEAD -- "${WASM_SRC_PATHS[@]}"; then
+  # The build also needs the tiles3d context WASM, which another package publishes.
+  if ! bash scripts/context-wasm-prebuilt-eligible.sh; then
+    echo false
+    exit 0
+  fi
   log "🅰  WASM source identical to ${WASM_TAG} — prebuilt npm bundle is valid."
   echo true
   exit 0

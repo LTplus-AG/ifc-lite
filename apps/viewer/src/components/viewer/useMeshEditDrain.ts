@@ -32,9 +32,11 @@ import { useEffect, useRef, type MutableRefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
+import { removeShapes } from '@/lib/geometry-backing/shape-moves';
 import { watchModelUnloads } from '@/lib/remesh/remesh-service';
 import { runGpuUpload } from './gpu-upload-guard';
 import { geometryMeshKey } from './geometry-mesh-key';
+import { liftArrivals } from './lift-arrivals';
 
 export interface MeshEditDrainParams {
   rendererRef: MutableRefObject<Renderer | null>;
@@ -51,13 +53,15 @@ export interface MeshEditDrainParams {
   geometryReplacementVersion: number;
   lastReplacementVersionRef: MutableRefObject<number>;
   processedMeshIdsRef: MutableRefObject<Set<string>>;
+  /** The Exploded lifts the scene holds (`sceneLevelY`). */
+  currentLevelY?: ReadonlyMap<number, number>;
 }
 
 export function useMeshEditDrain(params: MeshEditDrainParams): void {
   const {
     rendererRef, isInitialized, gpuRecoveryEpoch = 0, isStreaming, geometry,
     pendingMeshRemovals, clearPendingMeshRemovals, pruneGeometryMeshes,
-    lastGeometryLengthRef, lastGeometryRef, processedMeshIdsRef, geometryReplacementVersion, lastReplacementVersionRef,
+    lastGeometryLengthRef, lastGeometryRef, processedMeshIdsRef, geometryReplacementVersion, lastReplacementVersionRef, currentLevelY,
   } = params;
   const pendingMeshEdits = useViewerStore((s) => s.pendingMeshEdits);
   const clearPendingMeshEdits = useViewerStore((s) => s.clearPendingMeshEdits);
@@ -84,7 +88,7 @@ export function useMeshEditDrain(params: MeshEditDrainParams): void {
     if (!device || !pipeline) return;
 
     if (pendingMeshRemovals.size > 0) {
-      scene.removeMeshesForEntities(pendingMeshRemovals);
+      removeShapes(scene, pendingMeshRemovals);
       // Keep the store's geometryResult.meshes (and totalTriangles /
       // totalVertices) in sync with what the scene just dropped — see
       // `pruneGeometryMeshes` in dataSlice.ts. Idempotent: a retry after a
@@ -106,8 +110,13 @@ export function useMeshEditDrain(params: MeshEditDrainParams): void {
 
   // ─── Re-meshed elements (replaceEntityMeshes) ─────────────────────────
   useEffect(() => {
+    if (pendingMeshEdits === null) return;
+    // In the store first: `geometry` lacks hidden models, whose meshes are read at the height of the others (#14935).
+    for (const { geometryResult } of useViewerStore.getState().models.values()) {
+      if (geometryResult) liftArrivals(geometryResult.meshes.filter((mesh) => pendingMeshEdits.ids.has(mesh.expressId)), currentLevelY);
+    }
     // A streamed batch is appended by index; wait until the stream settles.
-    if (pendingMeshEdits === null || !isInitialized || !geometry || isStreaming) return;
+    if (!isInitialized || !geometry || isStreaming) return;
     const renderer = rendererRef.current;
     if (!renderer) return;
     const device = renderer.getGPUDevice();
@@ -119,7 +128,7 @@ export function useMeshEditDrain(params: MeshEditDrainParams): void {
     // Removing is idempotent (a retry after a failed upload finds nothing
     // left to remove); it also retires an instanced occurrence of the id,
     // whose re-mesh arrives as flat geometry.
-    scene.removeMeshesForEntities(ids);
+    removeShapes(scene, ids);
     const fresh: MeshData[] = [];
     const freshKeys: string[] = [];
     geometry.forEach((mesh, index) => {
@@ -127,6 +136,7 @@ export function useMeshEditDrain(params: MeshEditDrainParams): void {
       fresh.push(mesh);
       freshKeys.push(geometryMeshKey(mesh, index));
     });
+    liftArrivals(fresh, currentLevelY);
     const uploaded = runGpuUpload('appendToBatches:mesh-edits', () => {
       if (fresh.length > 0) scene.appendToBatches(fresh, device, pipeline, false);
       else if (scene.hasPendingBatches()) scene.rebuildPendingBatches(device, pipeline);
@@ -152,6 +162,7 @@ export function useMeshEditDrain(params: MeshEditDrainParams): void {
     renderer.clearCaches();
     renderer.requestRender();
     clearPendingMeshEdits();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `currentLevelY` changes only with a move that itself reaches the meshes; it must not replay an edit.
   }, [pendingMeshEdits, geometry, geometryReplacementVersion, isInitialized, gpuRecoveryEpoch, isStreaming, clearPendingMeshEdits,
     rendererRef, processedMeshIdsRef, lastGeometryLengthRef, lastGeometryRef, lastReplacementVersionRef]);
 

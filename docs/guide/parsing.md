@@ -23,14 +23,17 @@ A preview can appear while the viewer indexes
 the rest of the file. Reopening uses a cached index while the viewer checks
 the file for changes. If it detects a change, it rebuilds the index.
 
-Use a regular browser window with WebGPU and allow persistent storage for
-the viewer site. The viewer checks the estimated quota and tests synchronous
-file access in the browser's origin private file system (OPFS) before
-replacing the current model. It also requires the browser to grant persistent
-storage for files at or above the threshold. A browser can deny this even in
-a regular window. If that happens, check site permissions or use the native
-CLI. If space is low, clear unneeded cached models and free disk space.
-Quota estimates cannot guarantee that later writes will succeed.
+Use a regular browser window with WebGPU. The viewer checks the estimated
+quota and tests synchronous file access in the browser's origin private file
+system (OPFS) before replacing the current model. For files of 2 GiB or larger
+it also asks the browser to keep the site's storage permanently, but it opens
+the file whatever the answer. Without that promise the browser may delete the
+cached index and tiles when space gets short or you clear the site data. A
+closed model is then indexed again the next time you open it. If it happens
+while the model is open, the viewer says so and offers **Retry**. A private
+window may keep these files in memory or allow much less storage. If space is
+low, clear unneeded cached models and free disk space. Quota estimates cannot
+guarantee that later writes will succeed.
 
 The **read-only streaming** banner identifies this mode. You can navigate,
 pick elements, inspect properties on demand, hide or isolate elements, and
@@ -111,6 +114,8 @@ try {
 `report.completeness` describes record scanning only: `complete` means the scanner reported no refused records, `incomplete` means known records were refused or malformed, and `unknown` means the producer omitted a refusal counter or supplied an invalid count. Unknown is never promoted to complete. `oversizedIdCount` is a count or `null`; `malformedRecordDetected` is a boolean or `null`, because that scanner signal is not an exact malformed-record count. Neither a complete scan nor an empty diagnostic list certifies valid attributes, relationships, or geometry.
 
 Existing tolerant `IfcParser.parseColumnar` behavior is unchanged. Its optional `onScanReport` callback exposes the same report without validating the envelope. Existing `onDiagnostic` string messages remain available.
+
+`store.dropCensus` counts the records the load kept and skipped, per class. A store from `WorkerParser` carries the same census as a direct parse. When the field is absent, the counts are unknown: do not read that as "nothing was skipped".
 
 ## Client-Side Parsing
 
@@ -455,6 +460,12 @@ expansion, a request exceeding 262,144 reverse edge attempts or 16,777,216
 UTF-16 code units raises a `RangeError` instead of returning a partial list.
 Direct lookup with `pathIndex.resolvePath(path)` remains available.
 
+A node may have slashes in its own path, such as `/wall`. A layer entry whose
+path is made of child names, such as `wall/Window` where that child is the node
+`win`, is left out with a warning, because it would replace `win` in every
+reference to `wall/Window`. Use the path of the child itself, or give the entry
+a class if it is a node of its own.
+
 Composition follows explicit child names iteratively, bounded by the number
 of segments in the input. Repeated inherited steps reuse the resolved child.
 Both standalone and federated readers recheck inheritance aliases before
@@ -517,6 +528,26 @@ stored inputs win. The IFCX exporters (`Ifc5Exporter` with
 `onlyKnownProperties: false`, and `IfcxWriter`) write no parametric data and put
 these values under a `user::` prefix, so their file reopens with an ordinary,
 editable `User IfcxParam_Values` set.
+
+Express ids are given in document order, so an entity can get another id when
+the document changes. An application that reads a changing document again and
+holds selections or meshes by id passes the ids given so far as `knownIds`:
+
+```typescript
+import { parseIfcx } from '@ifc-lite/ifcx';
+
+const knownIds = new Map<string, number>();
+async function read(buffer: ArrayBuffer) {
+  const result = await parseIfcx(buffer, { knownIds });
+  for (const [path, id] of result.pathToId) knownIds.set(path, id);
+  return result;
+}
+```
+
+A known path keeps its id, and every other entity gets a number above all of
+them, so the id of a deleted entity is not given out again. The parser throws a
+`RangeError` for an id that is given twice or is not a whole number from 1 to
+2147483647. `parseFederatedIfcx` takes the same option.
 
 To refresh stale parametric bodies in a browser, pass an evaluator to
 `parseIfcx`, `parseFederatedIfcx`, or `addIfcxOverlay`:
@@ -1081,6 +1112,8 @@ Most read one entity from an `IfcDataStore`. The table lists the common ones;
 | `extractTypeEntityOwnProperties(store, typeEntityId, view?)` | A type's own property sets, the property counterpart of `extractTypeEntityOwnQuantities` |
 | `mergeInheritedQuantitySets(ownSets, inheritedSets)` | Occurrence quantity sets merged over inherited ones, the quantity counterpart of `mergeInheritedPropertySets` |
 | `extractProjectUnits(source, entityIndex, projectId?)` | The project's unit assignment, read from source bytes without a full store |
+| `resolveLengthUnit(source, entityIndex, projectId?, onDiagnostic?)` | The project's length unit as geometry reads it (`ResolvedLengthUnit`): `scale` in metres, `source`, and `unusableFactor: true` when a conversion factor in its chain is unusable, so that no geometry can be built |
+| `declaredPlaneAngleToRadians(source, entityIndex, projectId, onDiagnostic?)` | The size of the project's angle unit in radians as geometry reads it, or `undefined` when it declares none that can be used, where the radian applies |
 | `extractCostOnDemand(store, options?)` | The 5D cost graph (`CostGraphExtraction`) |
 
 ## Error Handling
@@ -1158,7 +1191,10 @@ worker transport preserves these fields when reconstructing a store.
 `'declared'` when the first `IFCPROJECT`'s `IFCUNITASSIGNMENT` declares a
 `LENGTHUNIT` that resolves, and `'default'` when the scale is the unconfirmed
 `1.0` (metres) assumed otherwise, for example with no `IFCPROJECT`, no
-`UnitsInContext` or no `LENGTHUNIT`. A defaulted unit is also reported once per
+`UnitsInContext` or no `LENGTHUNIT`. An SI prefix IFC does not define, such as
+`.BANANA.`, is left out and also gives `'default'`; if a conversion factor is
+stated in such a unit, `lengthUnitScale` is that factor rather than `1.0`.
+Prefixes and unit types are read in any case. A defaulted unit is also reported once per
 parse through `onDiagnostic`, as a line starting with `units: `. A caller that
 compares lengths, areas or volumes, such as an IDS check, can use it to
 qualify or withhold a result. The worker transport carries the field; it is
@@ -1168,6 +1204,8 @@ absent on stores not parsed from STEP here.
 from the current conversion, including its optional axis scale factors.
 
 The classification readers accept an optional native mutation view: `extractClassificationsOnDemand(store, entityId, mutationView)` and `extractClassificationSystemsOnDemand(store, mutationView)`. Definitions, references and association/type memberships then use the effective IFC records, with the same named/positional attribute precedence as export. Model-local caches refresh at the overlay revision. Source-empty stores retain unresolved markers for source attributes they cannot reconstruct; complete authored records remain readable. Source association endpoint edits require the original source bytes: forwarded immutable memberships cannot reconstruct those live edits, so callers must refuse population claims for that case. An unresolved classification chain does not establish that an explicitly named system is absent.
+
+`buildClassificationUsageTree(store, mutationView)` answers the reverse question for a whole model: which classifications are used, how their references nest through `ReferencedSource`, and which elements carry each one. Classifications with the same `Name` form one node whose `editions` list every distinct `Source` and `Edition`; references merge only when classification, code and name agree. A reference on a type is listed under the type's occurrences. `no-system` holds references that end without an `IfcClassification`, and `unresolved` holds broken chains and IFC2X3 `IfcClassificationNotation` targets. The result is memoised per store until an edit can change it, so an unrelated property edit returns the same tree; it must not be modified.
 
 ## Material occurrence precedence
 
@@ -1228,7 +1266,11 @@ quantity classes or unreadable values also produce unavailable coverage. Explici
 quantity units use the same canonical resolver with current native records,
 including newly allocated unit entities. Unreadable/deleted/unsupported units,
 cycles, or more than 512 unit dependency reads refuse current coverage instead
-of falling back to an obsolete scale or default SI. Source-only reads retain
+of falling back to an obsolete scale or default SI. That concerns the units of
+the records. A unit that an edit of the type's own quantity names is read as STEP
+export writes it: the file's unit of that kind and size, or a standard unit. If
+the export cannot write it, only that quantity has `explicitUnitUnresolved`: its
+value is shown, but must not be used in a calculation. Source-only reads retain
 their existing unit conventions.
 
 ```typescript
@@ -1329,17 +1371,15 @@ The Type quantity journal projection preserves native quantity-set order when
 replacing an existing GUID-owned set, so the live volume basis and saved model
 use the same first matching quantity. New definitions follow existing sets.
 
-`findSourceProjectLengthUnit` and `normalizeMapUnitName` expose the STEP
-writer's existing replacement-unit eligibility to canonical reader consumers.
-The resolver uses the first effective source `IfcProject`, its source
+`findSourceProjectLengthUnit` finds a length unit of the project by its name in
+the file as it was read, without the session's edits. To find the unit an edit
+names, use `unitChoices`, which reads the project and its units as the session
+has them. `normalizeMapUnitName` spells a name the way both compare it.
+The source resolver uses the first effective source `IfcProject`, its source
 `UnitsInContext`, and source assigned length units. Deleted units, unassigned
 units, overlay-created units, and unsupported labels cannot supply a source
 replacement reference. Labels compare whole canonical unit names rather than
 substrings; the physical scale is retained.
-
-This lower layer shares the existing STEP writer resolver without changing
-its accepted replacement units. Type quantity journal projection consumes it
-in the subsequent fix for #7355.
 
 Pass current effective `IfcProject` ids as `projectIds`, excluding deleted or
 retyped projects with the canonical `iterateEffectiveEntities` inventory. The
@@ -1353,6 +1393,15 @@ If an explicit native unit is present but cannot be resolved, the collected
 quantity retains `explicitUnitUnresolved: true`; its scale is unavailable
 (`NaN`), rather than silently inheriting a project scale. Consumers must not
 publish that raw value as a physical SI measurement.
+
+The same holds for the project's own unit. `ProjectUnits` tells two cases
+apart: a kind the file leaves out (`isOmitted`) may be taken as SI, or as the
+square and cube of the length unit, while a kind it declares in a way that
+cannot be read (`isUnreadable`) has no scale. `projectUnitSiScale` and
+`quantitySiScale` then answer `NaN`. To compare two files, `scaledPropertyValue`
+and `scaledQuantityValue` answer such a number as text together with how the
+file writes the unit, so that it equals neither the same number in metres nor
+one in another unknown unit.
 
 Structural reads via `extractStructuralOnDemand` preserve IFC2X3 action
 references (`CausedBy`, `VaryingAppliedLoadLocation`, ordered

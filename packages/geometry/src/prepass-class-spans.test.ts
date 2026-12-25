@@ -62,7 +62,7 @@ describe('extractPrepassSpanLists (prepass class byte -> span lists)', () => {
       PREPASS_CLASS_REL_VOIDS,
       PREPASS_CLASS_REL_FILLS,
       PREPASS_CLASS_REL_AGGREGATES,
-      12, // rel-defines-by-type, pinned to the Rust constant below
+      routing.PREPASS_CLASS_REL_DEFINES_BY_TYPE,
     ];
     // Two records per class: one plain, one carrying both flag bits.
     const c = columns(kinds.flatMap((k) => [k, FLAG_GEOMETRY_JOB | FLAG_TYPE_CANDIDATE | k]));

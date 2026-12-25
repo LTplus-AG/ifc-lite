@@ -11,7 +11,9 @@ import type { TileFrame } from './unbounded-sparse-tile.js';
 import { deserializeSpatialTree } from './unbounded-spatial-tree.js';
 import { expectedStripeCount, STRIPE_SAMPLE_BYTES, verifyFileStripeHashes } from './unbounded-stripe-hash.js';
 
-/** Bump the key namespace if inverse-edge semantics or cached mesh layout change.
+/** The key names the storage directory. Keep `local-ifc-v1`: another key would leave the old directory behind until
+ * `opfs-folder-cleanup.ts` needs its space. An entry is retired in place by its manifest: raise `GEOMETRY_OUTPUT_REVISION`
+ * when meshes change, `UNBOUNDED_MANIFEST_VERSION` when a stored layout or the inverse-edge semantics change.
  * Background stripe verification also samples the interior of large files. */
 export async function streamingFileKey(file: File): Promise<string> {
   const size = file.size;
@@ -62,6 +64,7 @@ export function decodeWarmIndex(warm: WarmCheckResult, key: string): WarmIndex |
     m.tileCount > MAX_TILES || !Array.isArray(m.knownRepMapIds) || m.knownRepMapIds.length > MAX_MAPS ||
     !m.knownRepMapIds.every(id => id > 0 && id === (id >>> 0)) ||
     typeof m.schema !== 'string' || !finitePoint(m.rtcZup) || typeof m.needsShift !== 'boolean' ||
+    (m.unitReports !== undefined && !(Array.isArray(m.unitReports) && m.unitReports.every(report => typeof report === 'string'))) ||
     ![m.lengthScale, m.planeAngleToRadians].every(x => x > 0 && Number.isFinite(x)) ||
     !validBounds(m.boundsMinYup, m.boundsMaxYup) || m.stripeHashes.length !== expectedStripeCount(m.fileSize) ||
     typeof m.preambleBase64 !== 'string' || m.preambleBase64.length > 4 * Math.ceil((16 * 1024 * 1024) / 3)) return null;
@@ -87,6 +90,7 @@ export function decodeWarmIndex(warm: WarmCheckResult, key: string): WarmIndex |
   const { lengthScale, planeAngleToRadians, rtcZup, needsShift, schema, totalEntities,
     oversizedIdCount, truncatedRecordCount, totalProducts, stripeHashes, boundsMinYup, boundsMaxYup } = m;
   const knownRepMapIds = Uint32Array.from(m.knownRepMapIds);
+  for (const report of m.unitReports ?? []) console.warn(report);
   return {
     schema,
     frame: { preamble, lengthScale, planeAngleToRadians, rtcZup, needsShift, repMapIds: knownRepMapIds },

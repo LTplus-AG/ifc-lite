@@ -11,27 +11,30 @@
 import type { QuantityType } from '@ifc-lite/data';
 import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
+import { recordsInEffect } from './settled-journal.js';
+import { recordedSetOverlay, replaySetOverlay, type SetReplayTarget } from './set-overlay-replay.js';
+import { propertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
-import type { IfcAttributeValue, PropertyValue, PropertyPath, Mutation } from './types.js';
+import { quantityKey, type IfcAttributeValue, type PropertyValue, type PropertyPath, type Mutation } from './types.js';
 
 /**
  * The subset of `MutablePropertyView`'s public API `applyMutationsBatch`
  * dispatches into. Declared structurally (rather than importing the class)
  * so this module has no circular dependency on `mutable-property-view.ts`.
  */
-export interface MutationApplyTarget {
+export interface MutationApplyTarget extends SetReplayTarget {
   setProperty(
     entityId: number,
     psetName: string,
     propName: string,
     newValue: PropertyValue,
     valueType?: PropertyValueType,
-    unit?: string,
+    unit?: string | null,
     skipHistory?: boolean,
     dataType?: string,
   ): unknown;
   deleteProperty(entityId: number, psetName: string, propName: string): unknown;
-  deletePropertySet(entityId: number, psetName: string): unknown;
+  deletePropertySet(entityId: number, psetName: string, options?: { besidePredefined: true }): unknown;
   deleteQuantitySet(entityId: number, qsetName: string): unknown;
   deleteQuantity(entityId: number, qsetName: string, quantName: string): unknown;
   setQuantity(
@@ -47,7 +50,7 @@ export interface MutationApplyTarget {
   createQuantitySet(
     entityId: number,
     qsetName: string,
-    quantities: Array<{ name: string; value: number; quantityType: QuantityType; unit?: string }>,
+    quantities: QuantityRow[],
   ): unknown;
   setPositionalAttribute(entityId: number, index: number, value: IfcAttributeValue): unknown;
   setEntityType(
@@ -60,12 +63,16 @@ export interface MutationApplyTarget {
   createPropertySet(
     entityId: number,
     psetName: string,
-    properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
+    properties: PropertyRow[],
+    besidePredefined?: boolean,
   ): unknown;
   deleteEntity(expressId: number): unknown;
   propertyPathStatus?(id: number, path: PropertyPath): 'present' | 'missing-property-set' | 'missing-property';
   renameProperty?(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): unknown;
 }
+
+/** The state after a whole-set edit that the target just recorded; a redo restores it. */
+const recordedAfter = (written: unknown) => (written as Mutation | null | undefined)?.setOverlay?.after;
 
 /**
  * Apply a batch of mutations (e.g., from imported change set) against
@@ -86,6 +93,7 @@ export function applyMutationsBatch(
   ) => void,
   detach?: (id: number, kind: 'property' | 'quantity', name: string, guid: string, record?: number) => void,
 ): void {
+  mutations = recordsInEffect(mutations); // getMutations() also lists undone ones, an exported journal none (#14640).
   // A legacy two-argument delete method silently ignores extra arguments.
   // Validate the whole batch before dispatching any destructive operations.
   for (const row of mutations) {
@@ -174,14 +182,14 @@ export function applyMutationsBatch(
       case 'CREATE_PROPERTY':
       case 'UPDATE_PROPERTY':
         if (mutation.psetName && mutation.propName && mutation.newValue !== undefined) {
-          if (mutation.dataType !== undefined || mutation.unit !== undefined) {
+          if (mutation.dataType !== undefined || mutation.unit !== undefined || mutation.unitRemoved) {
             target.setProperty(
               mutation.entityId,
               mutation.psetName,
               mutation.propName,
               mutation.newValue,
               mutation.valueType,
-              mutation.unit,
+              mutation.unitRemoved ? null : mutation.unit,
               false,
               mutation.dataType,
             );
@@ -211,13 +219,16 @@ export function applyMutationsBatch(
 
       case 'DELETE_PROPERTY_SET':
         if (mutation.psetName) {
-          target.deletePropertySet(mutation.entityId, mutation.psetName);
+          const { entityId, psetName } = mutation;
+          // The session chose to delete beside a predefined set. Without that mark the name is refused (#14924).
+          replaySetOverlay(target, mutation, recordedSetOverlay(mutation, 'property'), () => mutation.besidePredefined === true
+            ? target.deletePropertySet(entityId, psetName, { besidePredefined: true }) : target.deletePropertySet(entityId, psetName));
         }
         break;
 
       case 'DELETE_QUANTITY_SET':
         if (mutation.psetName) {
-          target.deleteQuantitySet(mutation.entityId, mutation.psetName);
+          const after = recordedAfter(target.deleteQuantitySet(mutation.entityId, mutation.psetName));
           // The marker is recorded even when this view cannot SEE the base
           // set, unlike the live path. `deleteQuantitySet` only masks a set
           // the quantity extractor reports, and that extractor is opt-in
@@ -228,6 +239,7 @@ export function applyMutationsBatch(
           // on a set that does not exist costs a row in the change list;
           // losing the deletion costs the user's edit.
           markQuantitySetDeleted(mutation.entityId, mutation.psetName);
+          if (after) after.masked = true; // The marker came after the record; a redo needs it too (#14739).
         }
         break;
 
@@ -244,6 +256,11 @@ export function applyMutationsBatch(
             mutation.propName,
             applied === null,
           );
+          const after = recordedAfter(applied); // The no-op path records the marker itself.
+          if (after?.kind === 'quantity') {
+            const key = quantityKey(mutation.entityId, mutation.psetName, mutation.propName);
+            after.entries = [...after.entries.filter(([name]) => name !== key), [key, { operation: 'DELETE' }]];
+          }
         }
         break;
 
@@ -267,11 +284,9 @@ export function applyMutationsBatch(
           // the "unhandled mutation type" warning either — so a freshly
           // created quantity set silently vanished on
           // exportMutations()/importMutations() round trip.
-          target.createQuantitySet(
-            mutation.entityId,
-            mutation.psetName,
-            mutation.newValue as unknown as Array<{ name: string; value: number; quantityType: QuantityType; unit?: string }>,
-          );
+          const { entityId, psetName, newValue } = mutation;
+          replaySetOverlay(target, mutation, recordedSetOverlay(mutation, 'quantity'),
+            () => target.createQuantitySet(entityId, psetName, quantityRows(newValue, psetName)));
         }
         break;
 
@@ -317,11 +332,12 @@ export function applyMutationsBatch(
         if (mutation.psetName && Array.isArray(mutation.newValue)) {
           // newValue is the original properties array (see createPropertySet,
           // where newValue = properties: Array<{ name; value; type?; unit? }>).
-          target.createPropertySet(
-            mutation.entityId,
-            mutation.psetName,
-            mutation.newValue as unknown as Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
-          );
+          // A record that left no created set only edited the ordinary set of
+          // this name, which may stand beside a predefined one (#14584).
+          const { entityId, psetName, newValue } = mutation;
+          const recorded = target.restoreSetOverlay ? recordedSetOverlay(mutation, 'property') : null;
+          replaySetOverlay(target, mutation, recorded,
+            () => target.createPropertySet(entityId, psetName, propertyRows(newValue, psetName), recorded?.after.created === null));
         }
         break;
 

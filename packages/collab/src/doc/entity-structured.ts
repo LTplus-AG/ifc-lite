@@ -12,6 +12,9 @@ import {
 } from './schema.js';
 import { noteChild } from './child-history.js';
 import { assertStructuredName, getEntity } from './entity-core.js';
+import { isOlderAttributeEdit } from '../snapshot/older-attribute-edits.js';
+
+const CANONICAL_PROP_PREFIX = 'bsi::ifc::prop::';
 
 /* ------------------------------------------------------------------ */
 /* Attributes                                                          */
@@ -26,6 +29,19 @@ export function setAttribute(doc: Y.Doc, path: string, name: string, value: unkn
   if (!entity) throw new Error(`@ifc-lite/collab: entity "${path}" not found`);
   const attrs = entity.get(ENTITY_KEY.ATTRIBUTES) as Y.Map<unknown> | undefined;
   if (!attrs) throw new Error(`@ifc-lite/collab: entity "${path}" missing attributes map`);
+  if (name.startsWith(CANONICAL_PROP_PREFIX)) {
+    const plain = name.slice(CANONICAL_PROP_PREFIX.length);
+    if (attrs.has(plain)) {
+      const snapshot = attrs.toJSON();
+      if (snapshot['bsi::ifc::class'] && isOlderAttributeEdit(snapshot, plain, snapshot[plain])) {
+        doc.transact(() => {
+          attrs.set(name, value);
+          attrs.delete(plain);
+        });
+        return;
+      }
+    }
+  }
   attrs.set(name, value);
 }
 

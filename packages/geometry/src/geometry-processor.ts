@@ -60,10 +60,11 @@ export class GeometryProcessor extends GeometryProcessorStreaming {
 
   /**
    * Parse `IfcGrid` / `IfcGridAxis` into a flat Float32Array of 3D line-list
-   * vertices `[x0,y0,z0, x1,y1,z1, …]` (one segment per axis) in renderer Y-up
-   * world space (RTC-subtracted, metres) — the same frame the streamed meshes
-   * render in, so grids overlay the model by construction (issue #945). Feed to
-   * `setLineOverlay('grid', …)`, NOT `'annotation'` (it expands bounds, #967).
+   * vertices `[x0,y0,z0, x1,y1,z1, …]` (one segment per straight axis, several
+   * for a curved one) in renderer Y-up world space (RTC-subtracted, metres) —
+   * the same frame the streamed meshes render in, so grids overlay the model by
+   * construction (issue #945). Feed to `setLineOverlay('grid', …)`, NOT
+   * `'annotation'` (it expands bounds, #967).
    * @param buffer IFC file buffer
    * @returns Flat line-list vertices, or null if not initialized
    */
@@ -77,7 +78,7 @@ export class GeometryProcessor extends GeometryProcessorStreaming {
 
   /**
    * Parse `IfcGrid` / `IfcGridAxis` into structured per-axis data (tag +
-   * endpoints) in renderer Y-up world space (RTC-subtracted, metres). Use when
+   * points) in renderer Y-up world space (RTC-subtracted, metres). Use when
    * you also need the axis tags to render grid bubbles / labels (issue #945).
    *
    * Returns plain {@link GridAxis} objects (the underlying zero-copy WASM
@@ -199,6 +200,13 @@ export class GeometryProcessor extends GeometryProcessorStreaming {
   ): Uint8Array | null {
     if (!this.bridge?.isInitialized()) return null;
     return this.bridge.exportStep(buffer, schema, included, mutationsJson);
+  }
+
+  /** Like {@link exportStep}; also returns what the file holds otherwise than given, such as a rounded value. */
+  exportStepWithWarnings(
+    buffer: Uint8Array, schema = '', included: Uint32Array | undefined = undefined, mutationsJson = '',
+  ): { content: Uint8Array; warnings: string[] } | null {
+    return this.bridge?.isInitialized() ? this.bridge.exportStepWithWarnings(buffer, schema, included, mutationsJson) : null;
   }
 
   exportIfcx(buffer: Uint8Array, onlyKnownProperties = true, pretty = false): Uint8Array | null {

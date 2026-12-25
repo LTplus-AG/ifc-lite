@@ -13,7 +13,7 @@
 
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
-import { useState, useCallback, cloneElement, isValidElement, type MouseEvent, type ReactNode } from 'react';
+import { useState, useCallback, useMemo, cloneElement, isValidElement, type MouseEvent, type ReactNode } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { Download, Check, AlertCircle } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
@@ -28,13 +28,10 @@ import { useReplaceableTimeout } from '@/hooks/useReplaceableTimeout';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
 import { buildExportFilename, downloadFile } from '@/lib/export/download';
-import {
-  collectChangedModels,
-  totalChangeCount,
-  buildChangedArtifacts,
-  type ChangedModelsResult,
-} from '@/lib/export/model-changes';
-import { defaultBuildArtifactsDeps, unrepresentedPsetsNote } from '@/lib/export/changed-model-export';
+import { totalChangeCount } from '@/lib/export/model-changes';
+import { buildChangedArtifacts, collectExportableModels, exportableChangeCount, withGeorefNotes, type ExportableModelsResult } from '@/lib/export/changed-artifacts';
+import { defaultBuildArtifactsDeps, leftOutNote, skipReason } from '@/lib/export/changed-model-export';
+import { toastExportWarnings } from './export-step-result';
 import {
   ExportChangesReviewDialog,
   buildReviewGroups,
@@ -85,7 +82,7 @@ function reviewGroupsEqual(a: ModelReviewGroup[], b: ModelReviewGroup[]): boolea
   for (let i = 0; i < a.length; i++) {
     const ga = a[i];
     const gb = b[i];
-    if (ga.modelId !== gb.modelId || ga.modelName !== gb.modelName || ga.unitemizedCount !== gb.unitemizedCount) {
+    if (ga.modelId !== gb.modelId || ga.modelName !== gb.modelName || ga.unitemizedCount !== gb.unitemizedCount || ga.georefLeftOut !== gb.georefLeftOut) {
       return false;
     }
     if (ga.entities.length !== gb.entities.length) return false;
@@ -136,7 +133,7 @@ function reviewGroupsEqual(a: ModelReviewGroup[], b: ModelReviewGroup[]): boolea
  */
 export function useReviewGroups(
   reviewOpen: boolean,
-  changed: ChangedModelsResult,
+  changed: ExportableModelsResult,
 ): [ModelReviewGroup[], (groups: ModelReviewGroup[]) => void] {
   // This is `useState`, not `useMemo`, because a refused confirm must be able
   // to force a refresh: a bypass mutation (by definition) never bumps
@@ -191,10 +188,12 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
   const [reviewOpen, setReviewOpen] = useState(false);
 
   // The same live change set the unexported-edits guards read (#5604).
-  const changed = useChangedModels();
+  const pending = useChangedModels();
+  const changed = useMemo(() => withGeorefNotes(pending, useViewerStore.getState()), [pending]);
 
-  const totalCount = totalChangeCount(changed);
-  const modelCount = changed.models.length;
+  const exportable = changed.models.map(exportableChangeCount).filter(count => count > 0);
+  const totalCount = exportable.reduce((n, count) => n + count, 0);
+  const modelCount = exportable.length;
 
   // Built only while the dialog is open, from the live overlay — this is what
   // the user sees on screen. `handleConfirm` below re-derives this same shape
@@ -233,10 +232,10 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
         toast.error(t(UNBOUNDED_READ_ONLY_REASON));
         return;
       }
-      const postGroups = buildReviewGroups(postState.mutationViews, collectChangedModels(postState));
+      const postGroups = buildReviewGroups(postState.mutationViews, collectExportableModels(postState));
       if (!reviewGroupsEqual(reviewedGroups, postGroups)) {
         flashStatus('error', 3000);
-        toast.error('Changes were made while exporting — check the updated list and confirm again.');
+        toast.error(t('notices.export.changedMeanwhile'));
         setGroups(postGroups);
         setReviewOpen(true);
         return;
@@ -245,9 +244,9 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
       if (files.length === 0) {
         if (skipped.length > 0) {
           flashStatus('error', 3000);
-          toast.error(`Export failed: ${skipped[0].reason}`);
+          toast.error(t('lists.resultsTable.exportFailed', { message: skipReason(skipped) }) + leftOutNote(files, skipped));
         } else {
-          toast.info('No changes to export');
+          toast.info(t('notices.export.noChanges'));
         }
         return;
       }
@@ -275,24 +274,26 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
         model_count: files.length,
         change_count: exportedChanges,
       });
-      const unrepresented = files.reduce((n, f) => n + f.skippedCount, 0);
+      const leftOut = leftOutNote(files, skipped);
+      const exported = files.length === 1
+        ? t('notices.export.file', { file: `${files[0].base}.${files[0].ext}`, count: exportedChanges })
+        : t('notices.export.models', { models: files.length, count: exportedChanges });
       if (skipped.length > 0) {
-        // The empty-pset note rides along: a skipped model must not hide it (#5201).
+        // The note rides along: a skipped model must not hide it (#5201).
         toast.info(
-          `Exported ${files.length} of ${files.length + skipped.length} models — ${skipped.length} skipped (${skipped[0].reason})${unrepresentedPsetsNote(unrepresented)}`,
+          t('notices.export.someSkipped', {
+            exported: files.length, total: files.length + skipped.length, skipped: skipped.length, reason: skipReason(skipped),
+          }) + leftOut,
         );
-      } else if (unrepresented > 0) {
-        // Not a plain success: part of the edits could not be written (#5201).
-        toast.info(`Exported ${files.length === 1 ? `${files[0].base}.${files[0].ext}` : `${files.length} models`} (${exportedChanges} changes)${unrepresentedPsetsNote(unrepresented)}`);
-      } else if (files.length === 1) {
-        toast.success(`Exported ${files[0].base}.${files[0].ext} (${exportedChanges} changes)`);
       } else {
-        toast.success(`Exported ${files.length} models (${exportedChanges} changes)`);
+        // Not a plain success when part of the edits could not be written (#5201).
+        toast[leftOut ? 'info' : 'success'](exported + leftOut);
       }
+      toastExportWarnings(files.flatMap(f => f.warnings.map(w => files.length === 1 ? w : `${f.base}: ${w}`)), t);
     } catch (error) {
       console.error('[ExportChangesButton] Export failed:', error);
       flashStatus('error', 3000);
-      toast.error(`Export failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      toast.error(t('lists.resultsTable.exportFailed', { message: error instanceof Error ? error.message : t('bulkPropertyEditor.unknownError') }));
     } finally {
       setIsExporting(false);
     }
@@ -306,7 +307,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
     // instead of silently exporting a file that no longer matches what the
     // user reviewed.
     const state = useViewerStore.getState();
-    const freshChanged = collectChangedModels(state);
+    const freshChanged = collectExportableModels(state);
     const freshGroups = buildReviewGroups(state.mutationViews, freshChanged);
 
     if (!reviewGroupsEqual(groups, freshGroups)) {
@@ -316,13 +317,13 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
       // subsequent confirm click re-compared against the SAME stale value and
       // refused again (maintainer finding on #1967).
       setGroups(freshGroups);
-      toast.error('Changes were made since you opened this review — check the updated list and confirm again.');
+      toast.error(t('notices.export.changedSinceReview'));
       return;
     }
 
     setReviewOpen(false);
     void handleExport(freshGroups);
-  }, [groups, handleExport, setGroups]);
+  }, [groups, handleExport, setGroups, t]);
 
   const review = (
     <ExportChangesReviewDialog
@@ -347,16 +348,15 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
     );
   }
 
-  // Nothing to export — but keep rendering while an export is in flight so a
-  // mid-export clear (count -> 0) doesn't unmount the button and drop state.
-  if (totalCount === 0 && !isExporting) {
+  // No pending edits. Keep rendering during an export: a mid-export clear must not drop the button's state.
+  if (totalChangeCount(changed) === 0 && !isExporting) {
     return null;
   }
 
-  const tooltip =
-    modelCount > 1
-      ? t('exportChangesButton.tooltipMulti', { models: modelCount, count: totalCount })
-      : t('exportChangesButton.tooltipSingle', { count: totalCount });
+  const onlyLeftOut = totalCount === 0 ? [...new Set(changed.models.flatMap(model => model.georefLeftOut ?? []))].map(key => t(key)).join(' ') : '';
+  const tooltip = onlyLeftOut || (modelCount > 1
+    ? t('exportChangesButton.tooltipMulti', { models: modelCount, count: totalCount })
+    : t('exportChangesButton.tooltipSingle', { count: totalCount }));
 
   return (
     <>
@@ -384,9 +384,9 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
               <Download className="h-4 w-4 mr-2" />
             )}
             {t('exportChangesButton.buttonLabel')}
-            <Badge className="ml-2 text-xs bg-warn-solid text-solid-foreground border-transparent hover:bg-warn-solid">
-              {totalCount}
-            </Badge>
+            {totalCount > 0 && (
+              <Badge className="ml-2 text-xs bg-warn-solid text-solid-foreground border-transparent hover:bg-warn-solid">{totalCount}</Badge>
+            )}
           </Button>
         </TooltipTrigger>
         <TooltipContent>{tooltip}</TooltipContent>

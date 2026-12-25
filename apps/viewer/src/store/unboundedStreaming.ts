@@ -41,6 +41,17 @@ export function getUnboundedStreamingModel<T extends UnboundedStreamingModelLike
   return null;
 }
 
+/** True for the store of a streamed model. It answers by Express ID and cannot list the records of a type. */
+export function isUnboundedStreamingStore(store: object | null | undefined): boolean {
+  return !!store && 'isUnboundedStore' in store;
+}
+
+/** Why the schedule in a streamed file is not read, and none is generated from it (#14751). */
+export const UNBOUNDED_SCHEDULE_REASON: TranslationKey = 'unboundedStreaming.schedule.reason';
+
+/** Why no schedule is imported beside a streamed model: the export that would save it is refused (#14809). */
+export const UNBOUNDED_SCHEDULE_IMPORT_REASON: TranslationKey = 'unboundedStreaming.schedule.importReason';
+
 /** Tooltip / disabled reason for tools disabled in read-only streaming mode. */
 export const UNBOUNDED_READ_ONLY_REASON: TranslationKey = 'unboundedStreaming.readOnlyReason';
 

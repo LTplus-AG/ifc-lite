@@ -209,7 +209,7 @@ With two or more workers and shard scanning enabled, the workers assemble the
 block-compressed source using raw LZ4 and verbatim blocks. If shard scanning is
 disabled, the pool reads the file into a shared buffer for the serial pre-pass.
 
-A host that rolls the flag out itself (the viewer's `perf-ooc` ramp) sets `GeometryProcessor.outOfCore`
+A host that decides per load (as the viewer does) sets `GeometryProcessor.outOfCore`
 (`ProcessParallelOptions.outOfCore`) for each load. `onOutOfCoreDecision(ran)` then hears once per pool
 load whether it meshed out of core: `false` at the start
 of a load that does not, or the pre-pass scan's outcome (sparse sources, or the whole-file index for a file the

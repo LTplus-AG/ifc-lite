@@ -150,7 +150,7 @@ export function RelatedEntityList({
 
   if (!shouldVirtualize) {
     return (
-      <div ref={scrollRef} className="max-h-64 overflow-y-auto pr-1">
+      <div ref={scrollRef} data-related-entity-list className="max-h-64 overflow-y-auto pr-1">
         {sections.map((section) => (
           <div key={section.key}>
             {renderHeader(section)}
@@ -164,7 +164,7 @@ export function RelatedEntityList({
   }
 
   return (
-    <div ref={scrollRef} className="max-h-64 overflow-y-auto pr-1">
+    <div ref={scrollRef} data-related-entity-list className="max-h-64 overflow-y-auto pr-1">
       <div style={{ height: virtualizer.getTotalSize(), width: '100%', position: 'relative' }}>
         {virtualizer.getVirtualItems().map((virtualRow) => {
           const row = flatRows[virtualRow.index];

@@ -1,0 +1,11 @@
+--- a/packages/ifcx/src/integer-json.ts
++++ b/packages/ifcx/src/integer-json.ts
+@@ -112,7 +112,7 @@
+     const value = attributes[key];
+     const bare = digitsOf(value);
+     // Quantities are doubles: a bare number under a pset-qualified key, and one under a flat key with a quantity name.
+-    if (bare !== null && holdsBare && !namesQuantity(key)) attributes[key] = Number(bare);
++    if (bare !== null && holdsBare && !namesQuantity(key)) attributes[key] = { type: 'IfcInteger', value: bare } satisfies TypedPropertyValue;
+     else if (isTypedPropertyValue(value) && holdsInteger(value.type) && !v5a?.setName.startsWith('Qto_')) {
+       value.value = digitsOf(value.value) ?? value.value;
+     }

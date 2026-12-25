@@ -193,6 +193,8 @@ export interface CrsCatalogEntry {
 
 /** A CRS lookup, for example over `@ifc-lite/data`'s EPSG index plus area-of-use bounds. */
 export interface CrsCatalog {
+  /** A copy of the EPSG register, not a handful of codes: a code it lacks is reported as mistyped, withdrawn or newer than the copy. */
+  isRegister?: boolean;
   lookup(code: number): CrsCatalogEntry | undefined;
   /** Resolve a CRS written by name only ("CH1903+ / LV95") to its EPSG code. */
   resolveName?(name: string): number | undefined;
@@ -339,6 +341,7 @@ export type GeorefFindingCode =
   | 'LV03_LV95_MIX'
   | 'OUTSIDE_CRS_AREA'
   | 'CRS_NOT_RESOLVABLE'
+  | 'CRS_CODE_NOT_LISTED'
   | 'OPERATION_WITHOUT_CRS'
   | 'CRS_WITHOUT_OPERATION'
   | 'MAP_UNIT_MISSING'

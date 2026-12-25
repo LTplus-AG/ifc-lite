@@ -10,9 +10,11 @@
  * second sign-in.
  *
  * Requests go to the same-origin relay (`api/bimcollab.ts`): BIMcollab's
- * Documents host sends no Access-Control-Allow-Headers, so a browser cannot
- * attach `Authorization` to it directly. The injected fetch is locked to the
- * relay path, so this provider cannot reach anything else through it.
+ * Documents hosts (EU and UK) send no Access-Control-Allow-Headers, so a
+ * browser cannot attach `Authorization` to them directly. The injected fetch
+ * is locked to the relay path, so this provider cannot reach anything else
+ * through it. The package transport finds the space's region and keeps it as
+ * long as the bound session lasts.
  */
 
 import type {
@@ -199,6 +201,9 @@ export class ViewerBimcollabProvider implements FileSourceProvider {
       const [{ BimcollabProvider, RelayBimcollabTransport }, { connectedTokenSource }] = await Promise.all([
         import('@ifc-lite/source-bimcollab'), import('../bcf-server.js'),
       ]);
+      // A parallel first request may have bound this session while the imports
+      // loaded. Use its transport, which holds what is known about the region.
+      if (this.bound?.key === key) return this.bound.provider;
       const tokens = connectedTokenSource(session.config);
       this.bound = {
         key, config: session.config,

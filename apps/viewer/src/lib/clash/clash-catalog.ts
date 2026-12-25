@@ -11,10 +11,11 @@
  * exclusion indexing so viewport orbit and Cancel stay responsive.
  */
 
+import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { compactBounds, compactRow, compactStep, meshTriangleCount } from '@ifc-lite/geometry/compact';
 import { absorbCompactExactBounds } from '@ifc-lite/geometry/compact-shell';
-import { getInheritanceChainAcrossSchemas, isIfcTypeLikeEntity, type IfcDataStore } from '@ifc-lite/parser';
-import { useViewerStore } from '@/store';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import { useViewerStore, type FederatedModel, type ViewerState } from '@/store';
 import { localIdInParseRange } from '@/store/globalId';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { modelIndices } from '@/lib/model-placement/model-indices';
@@ -22,9 +23,15 @@ import { displayedTranslation } from '@/lib/model-placement/state';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snapshot';
 import { recordGatheredModel } from '@/lib/federation/federation-identity';
-import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
+import type { GeometryOwnerScene } from '@/lib/geometry-backing/geometry-owner-residency';
+import { assertModelShapesComplete, keepsFlatMeshesStored, mergeStoredFlatMeshes, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportContext } from '@/utils/instancedExport';
+import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { ClashFederationIdentity } from './federation-identity';
+import { rememberDetectedLift } from './level-shift';
+import { assertUnchanged, ClashRunInterruptedError, sameShapes } from './one-storey-height';
+import { withAppliedLift, withPendingInstanceMoves, withPendingMoves } from './pending-moves';
 import { CompactStepExclusions } from './clash-compact-exclusions';
 import {
   absorbF32WorldBounds,
@@ -37,29 +44,13 @@ import {
   type TemplateLike,
 } from './clash-interval-bounds';
 import { CatalogColumnBuilder } from './clash-catalog-columns';
+import { isNonClashableTag } from './clash-non-clashable';
+import { assertNoShapeHidden, hiddenInstances } from './clash-previewed-shapes';
 import { yieldSlice, type ClashCatalog, type FlatPartRef, type PrototypeEntry } from './clash-catalog-geom';
+import { assertShapesHeld, ClashShapesReleasedError, modelsToReadBack, needsReadback } from './clash-released-shapes';
 export { yieldSlice };
 
 const SLICE_BUDGET_MS = 2;
-const NON_CLASHABLE_TAGS: ReadonlySet<string> = new Set([
-  'IfcVirtualElement', 'IfcGrid', 'IfcGridAxis', 'IfcAnnotation',
-  'IfcMaterial', 'IfcMaterialConstituent', 'IfcMaterialLayer',
-]);
-const nonClashableCache = new Map<string, boolean>();
-
-function isNonClashableTag(tag: string): boolean {
-  const cached = nonClashableCache.get(tag);
-  if (cached !== undefined) return cached;
-  let skip = NON_CLASHABLE_TAGS.has(tag) || isIfcTypeLikeEntity(tag.toUpperCase());
-  if (!skip) {
-    const chain = getInheritanceChainAcrossSchemas(tag);
-    skip = chain.includes('IfcFeatureElementSubtraction')
-      || chain.includes('IfcSpatialElement')
-      || chain.includes('IfcSpatialStructureElement');
-  }
-  nonClashableCache.set(tag, skip);
-  return skip;
-}
 
 function syntheticKey(modelId: string, expressId: number): string {
   return `expressid:${encodeURIComponent(modelId)}:${expressId}`;
@@ -74,45 +65,56 @@ function addOrigins(
   return [bx + delta[0], by + delta[1], bz + delta[2]];
 }
 
-/** Check whether any model in scope has released CPU geometry (flat OR instanced-only). */
-export function scopeNeedsReleasedReadback(modelIds?: ReadonlySet<string>): boolean {
-  const state = useViewerStore.getState();
-  const scene = getGlobalRenderer()?.getScene();
-  const indices = modelIndices(state.models);
-  for (const [modelId, model] of state.models) {
-    if (modelIds && !modelIds.has(modelId)) continue;
-    const ownerIdx = indices.get(modelId) ?? 0;
-    if (geometryOwnerNeedsReadback(model.geometryResult?.meshes ?? [], scene, ownerIdx)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 /** Build the zero-materialization clash catalog, yielding every <= 2 ms. */
 export async function buildClashCatalog(
   signal?: AbortSignal,
   modelIds?: ReadonlySet<string>,
 ): Promise<ClashCatalog> {
+  const unread = storedSceneRead(signal);
+  if (unread) await unread; // a drawn scene has no data yet, so its model would be left out (#14752)
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-  if (scopeNeedsReleasedReadback(modelIds)) {
-    return withReleasedExportGeometry((ctx) => buildClashCatalogInner(signal, modelIds, ctx), modelIds);
+  const begun = useViewerStore.getState();
+  const hidden = hiddenInstances(); // once for all models, before the first wait: a preview that starts later takes no shape out of the run (#14813)
+  const reopened = [...begun.models.values()].filter((model) => (!modelIds || modelIds.has(model.id)) && keepsFlatMeshesStored(model));
+  const stored: StoredModels = reopened.length > 0 ? await readStoredModels(reopened) : new Map(); // no wait for models in memory: a release meanwhile would change what is read
+  const readBack = modelsToReadBack(modelIds); // fixed before the read: a model released while the others are read is not among them
+  if (readBack.size > 0) {
+    return withReleasedExportGeometry((ctx) => buildClashCatalogInner(signal, modelIds, ctx, stored, begun, readBack, hidden), modelIds, undefined, { stored: 'skip', once: true });
   }
-  return buildClashCatalogInner(signal, modelIds, undefined);
+  return buildClashCatalogInner(signal, modelIds, undefined, stored, begun, readBack, hidden);
+}
+
+type StoredModels = ReadonlyMap<GeometryResult, readonly MeshData[]>;
+
+/** Flat meshes of the models reopened from a stored copy (#14760), read before the catalog fixes the state it is built from. */
+async function readStoredModels(reopened: readonly FederatedModel[]): Promise<StoredModels> {
+  const stored = new Map<GeometryResult, readonly MeshData[]>();
+  for (const model of reopened) {
+    const meshes = await readStoredFlatMeshes(model);
+    if (meshes && model.geometryResult) stored.set(model.geometryResult, meshes);
+  }
+  return stored;
 }
 
 async function buildClashCatalogInner(
   signal: AbortSignal | undefined,
   modelIds: ReadonlySet<string> | undefined,
-  releasedContext: ReleasedExportContext | undefined,
+  preparedContext: ReleasedExportContext | undefined,
+  storedModels: StoredModels,
+  begun: ViewerState,
+  read: ReadonlySet<string>,
+  hidden: ReadonlySet<number>,
 ): Promise<ClashCatalog> {
-  const state = useViewerStore.getState();
+  const state = useViewerStore.getState(), releasedContext = withAppliedLift(preparedContext, state);
+  assertUnchanged(begun, state);
   const startPlacementRev = state.modelPlacement.revision;
-  const startModels = state.models;
+  const { models: startModels, pendingMeshTranslations: pending } = state;
   const scene = getGlobalRenderer()?.getScene();
   const snap = !releasedContext && scene && typeof scene.getInstancedClashSnapshot === 'function'
     ? scene.getInstancedClashSnapshot()
     : null;
+  const sceneReleased = () => (scene as GeometryOwnerScene | undefined)?.isGeometryDataReleased?.() ?? false;
+  const sceneWasReleased = sceneReleased();
   const ownerIndexMap = modelIndices(state.models);
   const singleModel = state.models.size <= 1;
   const hasPlacement = state.modelPlacement.placements.size > 0 || state.modelPlacement.preview !== null;
@@ -143,11 +145,16 @@ async function buildClashCatalogInner(
   const dvByTpl = new Map<TemplateLike, DataView>();
   let sliceStart = performance.now();
 
+  const inScope = [...startModels.keys()].filter((id) => !modelIds || modelIds.has(id));
+  // A release in the scene empties the instances in place; one in the store can install a new models Map around the same models.
+  const releasedMeanwhile = () => (snap !== null && !sceneWasReleased && sceneReleased())
+    || (useViewerStore.getState().models !== startModels && inScope.some((id) => !read.has(id) && needsReadback(useViewerStore.getState(), id)));
   const checkFrameCurrent = () => {
+    if (releasedMeanwhile() && !signal?.aborted) throw new ClashShapesReleasedError();
     if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
     const cur = useViewerStore.getState();
-    if (cur.modelPlacement.revision !== startPlacementRev || cur.models !== startModels) {
-      throw new DOMException('Clash catalog invalidated by concurrent placement or model change', 'AbortError');
+    if (cur.modelPlacement.revision !== startPlacementRev || !sameShapes(startModels, cur.models)) {
+      throw new ClashRunInterruptedError('modelsChanged');
     }
   };
   const maybeYield = async () => {
@@ -165,6 +172,7 @@ async function buildClashCatalogInner(
     const geometryResult = model.geometryResult;
     if (!store || !geometryResult) continue;
 
+    if (!read.has(modelId) && needsReadback(useViewerStore.getState(), modelId)) throw new ClashShapesReleasedError(modelId);
     const modelSlot = modelIdList.length;
     modelIdList.push(modelId);
     modelNameList.push(model.name);
@@ -179,9 +187,15 @@ async function buildClashCatalogInner(
       ? toRenderTranslation(displayedTranslation(state.modelPlacement, modelId))
       : null;
 
+    const stored = storedModels.get(geometryResult);
+    if (!stored && getOpfsAnalysisBacking(store)) throw new ClashRunInterruptedError('modelsChanged');
+    const resident = withPendingMoves(geometryResult.meshes, pending);
+    const flatMeshes = stored ? mergeStoredFlatMeshes(state, modelId, stored, resident) : resident;
     const sourceMeshes = useFallback
-      ? withInstancedMeshes(geometryResult, { modelId, idOffset, maxExpressId, rendererModelIndex: ownerIdx }, releasedContext).meshes
-      : geometryResult.meshes;
+      ? withPendingInstanceMoves(withInstancedMeshes(flatMeshes === geometryResult.meshes ? geometryResult : { ...geometryResult, meshes: flatMeshes }, { modelId, idOffset, maxExpressId, rendererModelIndex: ownerIdx }, releasedContext).meshes, flatMeshes.length, pending)
+      : flatMeshes;
+    assertModelShapesComplete(state, model, sourceMeshes, flatMeshes.length);
+    assertNoShapeHidden(state, model, snap ? hidden : undefined); // without `snap`, the shapes above come from the scene as it is now
 
     const survivingKeysByLocalRef = new Map<number, string[]>();
     const recordSurviving = (localRef: number, key: string) => {
@@ -194,6 +208,7 @@ async function buildClashCatalogInner(
     for (let i = 0; i < sourceMeshes.length; i += 1) {
       if ((i & 255) === 0) await maybeYield();
       const mesh = sourceMeshes[i];
+      assertShapesHeld([{ mesh }]);
       const tris = Math.floor(meshTriangleCount(mesh));
       if (tris === 0 || (mesh.compact ? compactRow(mesh.compact).vertexCount === 0 : (!mesh.positions || mesh.positions.length < 3))) continue;
 
@@ -218,6 +233,7 @@ async function buildClashCatalogInner(
       accBox[0] = Infinity; accBox[1] = Infinity; accBox[2] = Infinity;
       accBox[3] = -Infinity; accBox[4] = -Infinity; accBox[5] = -Infinity;
       let allExact = true, totalTris = 0;
+      assertShapesHeld(g.parts);
 
       for (const part of g.parts) {
         totalTris += Math.floor(meshTriangleCount(part.mesh));
@@ -258,7 +274,7 @@ async function buildClashCatalogInner(
       let instStep = 0;
       for (const [globalExpressId, occurrences] of snap.entityMap) {
         if ((instStep++ & 255) === 0) await maybeYield();
-        if (snap.isSuppressed(globalExpressId)) continue;
+        if (hidden.has(globalExpressId)) continue;
         const local = localIdInParseRange(range, globalExpressId)
           ?? state.resolveGlobalIdInModel(modelId, globalExpressId)?.expressId
           ?? null;
@@ -271,6 +287,7 @@ async function buildClashCatalogInner(
         const storedName = store.entities.getName(local);
         const baseKey = storedGuid || syntheticKey(modelId, local);
         const ref = state.toGlobalId(modelId, local);
+        const move = pending?.get(globalExpressId);
 
         for (let oi = 0; oi < occurrences.length; oi += 1) {
           const occ = occurrences[oi];
@@ -290,7 +307,8 @@ async function buildClashCatalogInner(
           mat3Scratch[6] = dv.getFloat32(b + 32, true); mat3Scratch[7] = dv.getFloat32(b + 36, true); mat3Scratch[8] = dv.getFloat32(b + 40, true);
           // Live scene instance buffers & canonical anchors are already maintained in the placed render frame
           // by `useModelPlacementSync` -> `Scene.translateSceneModel`/`placeSceneInstances` (matching `withInstancedMeshes`).
-          const origin = readOccurrenceOrigin(tpl, b, dv);
+          const placed = readOccurrenceOrigin(tpl, b, dv);
+          const origin = move ? addOrigins(placed, move) : placed;
 
           let ok = false, isExact = false;
           if (tryExactIdentityInstancedBounds(proto.localMin, proto.localMax, proto.allFinite, mat3Scratch, origin, tmpBox, 0)) {
@@ -319,6 +337,7 @@ async function buildClashCatalogInner(
     survivingKeysByLocalRef.clear();
   }
   rememberPlacementSnapshot(federationIdentity, state, federationIdentity.keys());
+  rememberDetectedLift(federationIdentity, state);
   const catalog = await finalizeCatalog(cols, modelIdList, modelNameList, prototypes, exclusions, federationIdentity, signal);
   checkFrameCurrent();
   return catalog;

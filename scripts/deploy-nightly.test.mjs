@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// #13326: the embed finished 160 seconds after the old 20-minute window.
+// #13326: the embed finished 160 seconds after the old 20-minute window. On
+// 2026-12-23 it took about 34 minutes and outlasted the 25-minute one.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -15,7 +16,8 @@ const verify = job.steps.find(step => step.id === 'verify').run;
 
 function run(script, env = {}) {
   const result = spawnSync('bash', ['-c', script], {
-    encoding: 'utf8', timeout: 30000,
+    // The simulated 45 minutes fork a few thousand processes: 28 s on a busy Mac.
+    encoding: 'utf8', timeout: 120000,
     env: { PATH: process.env.PATH, ...env },
   });
   if (result.error) throw result.error;
@@ -41,9 +43,9 @@ function simulate(state, readyAfter, advanceSeconds = 0) {
       local state=READY now=$(date)
       if [[ $STATE == missing ]]; then
         state=QUEUED
-        if (( now >= 1520 )); then
+        if (( now >= 2720 )); then
           # Four missing polls, then consume the final 20s in GET and recovery.
-          if (( now >= 1600 )); then
+          if (( now >= 2800 )); then
             local method=GET
             if [[ $* == *"-X POST"* ]]; then method=POST; fi
             echo "request $method $now limit=$3" >> "$GITHUB_OUTPUT"
@@ -70,30 +72,30 @@ test('slow advance leaves time to report all pending projects, including recover
   assert.equal(job.steps.find(step => step.id === 'advance')['timeout-minutes'], 10);
   const result = simulate('missing', 0, 540);
   assert.equal(result.status, 1, result.stderr);
-  assert.deepEqual(result.stdout.match(/^request .*$/gm), ['request GET 1600 limit=15', 'request POST 1615 limit=5']);
-  assert.match(result.stdout, /elapsed=1620\b/);
+  assert.deepEqual(result.stdout.match(/^request .*$/gm), ['request GET 2800 limit=15', 'request POST 2815 limit=5']);
+  assert.match(result.stdout, /elapsed=2820\b/);
   assert.match(result.stdout, /::error::.*on:ifc-lite ifc-lite-viewer-embed ifc-lite-dev/);
   assert.doesNotMatch(result.stdout, /verified=true/);
 });
 
-test('late embed verifies within the 30-minute job', () => {
-  assert.equal(job['timeout-minutes'], 30);
-  const result = simulate('BUILDING', 1360);
+test('a 34-minute embed verifies within the 50-minute job', () => {
+  assert.equal(job['timeout-minutes'], 50);
+  const result = simulate('BUILDING', 2040);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /elapsed=1360\b/);
+  assert.match(result.stdout, /elapsed=2040\b/);
   assert.match(result.stdout, /verified=true/);
 });
 
-test('an unfinished embed fails verification at 25 minutes', () => {
-  const result = simulate('QUEUED', 1600);
+test('an unfinished embed fails verification at 45 minutes', () => {
+  const result = simulate('QUEUED', 2800);
   assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stdout, /elapsed=1500\b/);
+  assert.match(result.stdout, /elapsed=2700\b/);
   assert.match(result.stdout, /::error::.*ifc-lite-viewer-embed/);
   assert.doesNotMatch(result.stdout, /verified=true/);
 });
 
 test('a persistent build error still fails on poll three', () => {
-  const result = simulate('ERROR', 1600);
+  const result = simulate('ERROR', 2800);
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stdout, /elapsed=40\b/);
   assert.match(result.stdout, /ifc-lite-viewer-embed\(ERROR\)/);
@@ -111,7 +113,7 @@ test('the alert distinguishes incomplete verification from a failed deployment',
   });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /test\/repo\/actions\/runs\/123/);
-  assert.match(result.stdout, /25 minutes/);
+  assert.match(result.stdout, /45 minutes/);
   assert.match(result.stdout, /builds can finish later/);
   assert.doesNotMatch(result.stdout, /frozen|Nothing has deployed|cannot advance production/);
 });

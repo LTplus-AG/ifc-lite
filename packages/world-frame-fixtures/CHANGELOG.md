@@ -1,5 +1,12 @@
 # @ifc-lite/world-frame-fixtures
 
+## 0.1.9
+
+### Patch Changes
+
+- Updated dependencies [[`00bfd86`](https://github.com/LTplus-AG/ifc-lite/commit/00bfd8660a360b623e5da06932f630ae67ddba0f), [`00bfd86`](https://github.com/LTplus-AG/ifc-lite/commit/00bfd8660a360b623e5da06932f630ae67ddba0f), [`c441728`](https://github.com/LTplus-AG/ifc-lite/commit/c4417286daacb29af8d5ca99a921c3eba3b05c57), [`0772298`](https://github.com/LTplus-AG/ifc-lite/commit/0772298a11b22e149c79d24c4549d46507f1f1c5)]:
+  - @ifc-lite/geometry@12.0.0
+
 ## 0.1.8
 
 ### Patch Changes

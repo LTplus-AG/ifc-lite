@@ -49,7 +49,7 @@ export function splitWallDraft(env: SplitEnvironment, id: number, chain: WallEdi
   }
   const [leftId, rightId] = keepLeft ? [id, addedId] : [addedId, id];
   const openings = reassignWallOpenings(dataStore, view, editor, id, leftId, rightId, native(distance, chain.lengthUnitScale));
-  cloneElementMetadata(dataStore, view, editor, id, [addedId]);
+  cloneElementMetadata(dataStore, view, editor, id, [addedId], env.guidRandom);
   return { sourceId: id, addedId, leftId, rightId, storeyId: env.storeyExpressId, element, openings };
 }
 
@@ -77,7 +77,7 @@ export function splitLinearDraft(env: SplitEnvironment, id: number, chain: Linea
   preserveSplitPlacement(env, addedId, placement);
   editor.setPositionalAttribute(chain.extrudedSolidId, 3, native(keptLength, chain.lengthUnitScale));
   if (!keepFirst) editor.setPositionalAttribute(chain.startPointId, 0, scaled(keptStart, chain.lengthUnitScale));
-  cloneElementMetadata(dataStore, view, editor, id, [addedId]);
+  cloneElementMetadata(dataStore, view, editor, id, [addedId], env.guidRandom);
   const [leftId, rightId] = keepFirst ? [id, addedId] : [addedId, id];
   return { sourceId: id, addedId, leftId, rightId, storeyId: env.storeyExpressId, element, openings: { toLeft: 0, toRight: 0, skipped: 0 } };
 }

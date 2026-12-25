@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { IfcTypeEnum } from '@ifc-lite/data';
 import { SortedU32PairTable, type SyncAccessHandleLike } from './sorted-run-table.js';
+import { fetchStepRecords } from './step-record-fetch.js';
 import { fnv1a64Ascii, SortedGuidTable } from './sorted-guid-table.js';
 import {
   deserializeBlocksFromBuffer,
@@ -20,7 +21,9 @@ import {
   serializeTilesMeta,
 } from './tile-codec.js';
 import {
+  browserStorageProbeEnv,
   checkUnboundedStorageSupport,
+  requestPersistentStorage,
   estimateRequiredOpfsBytes,
 } from './opfs-quota-guard.js';
 import {
@@ -167,7 +170,7 @@ describe('unbounded external storage primitives', () => {
     assert.deepEqual(Array.from(reopened.lookupCandidates(th.hi, th.lo)), [1244]);
   });
 
-  it('EntityBlockIndex handles >50 GiB offsets, non-monotonic runs, coalescing, and corrupt buffers', () => {
+  it('EntityBlockIndex handles >50 GiB offsets, non-monotonic runs, coalescing, and corrupt buffers', async () => {
     // Appending after finalizing an empty index must grow from positive capacity without looping.
     const emptyIdx = new EntityBlockIndex();
     emptyIdx.finalize();
@@ -199,24 +202,49 @@ describe('unbounded external storage primitives', () => {
     assert.equal(roundtrip.findSpansForId(1500)[0]?.start, offset50GiB + 512);
     assert.equal(roundtrip.findSpansForId(999_999).length, 0);
 
-    // Adjacent spans at >50 GiB coalesce cleanly without losing upper 32 offset bits.
-    const coalesced = roundtrip.coalesceSpansForSortedIds(Uint32Array.from([1500, 50_000_001]));
-    assert.equal(coalesced.length, 1);
-    assert.equal(coalesced[0]!.start, offset50GiB);
-    assert.equal(coalesced[0]!.byteLength, 200_512);
+    // Adjacent blocks at >50 GiB are read at once without losing upper 32 offset bits.
+    const reads: [number, number][] = [];
+    const blank = { size: offset50GiB * 2, slice: (start = 0, end = 0) => { reads.push([start, end - start]); return { arrayBuffer: async () => new ArrayBuffer(end - start) }; } };
+    await fetchStepRecords(blank, roundtrip, [1500, 50_000_001], 2 ** 20);
+    assert.deepEqual(reads.splice(0), [[offset50GiB, 200_512]]);
 
-    // Oversized single block (> 2 MiB) is split into <= 2 MiB read spans.
+    // Of an oversized single block at most 4 MiB are read, and the result says that something is missing.
     const bigBlock = new EntityBlockIndex();
     bigBlock.appendBatch(
       Uint32Array.from([1]), Uint32Array.from([1]),
       Uint32Array.from([0]), Uint32Array.from([0]), Uint32Array.from([10 * 1024 * 1024]),
     );
     bigBlock.finalize();
-    const bigSpans = bigBlock.coalesceSpansForSortedIds(Uint32Array.from([1]));
-    assert.equal(bigSpans.length, 5);
-    assert.ok(bigSpans.every((s) => s.byteLength <= 2 * 1024 * 1024));
+    assert.equal((await fetchStepRecords(blank, bigBlock, [1], 2 ** 20)).truncated, true);
+    assert.ok(reads.every(([, length]) => length <= 4 * 1024 * 1024));
 
     assert.equal(deserializeBlocksFromBuffer(new ArrayBuffer(8)), null);
+  });
+
+  it('SegmentedTileCacheRing lets the oldest tiles go when the browser gives no more space', () => {
+    const segs = [new MemSyncHandle(), new MemSyncHandle(), new MemSyncHandle()];
+    let quota = 100;
+    for (const seg of segs) {
+      const write = seg.write.bind(seg);
+      seg.write = (buf, opts) => {
+        const used = segs.reduce((n, other) => n + other.getSize(), 0);
+        if (used + Math.max(0, (opts?.at ?? 0) + buf.byteLength - seg.getSize()) > quota) throw new DOMException('no space', 'QuotaExceededError');
+        return write(buf, opts);
+      };
+    }
+    const ring = new SegmentedTileCacheRing(segs, 64), kept = () => [1, 2, 3, 4, 5].filter(id => ring.has(id));
+    const tile = (id: number) => new Uint8Array(40).fill(id).buffer;
+    // Two segments of 48 bytes fit, the third does not.
+    assert.deepEqual([ring.write(1, tile(1)), ring.write(2, tile(2))], [true, true]);
+    ring.write(3, tile(3));
+    ring.write(4, tile(4));
+    assert.ok(ring.has(4) && !ring.has(1), 'the newest is there, the oldest is gone: ' + kept().join());
+    for (const id of kept()) assert.deepEqual(new Uint8Array(ring.read(id)!), new Uint8Array(tile(id)));
+    // Nothing fits any more: no tile is stored, and none is read wrongly.
+    quota = 0;
+    assert.equal(ring.write(5, tile(5)), false);
+    assert.equal(ring.read(5), null);
+    for (const id of kept()) assert.deepEqual(new Uint8Array(ring.read(id)!), new Uint8Array(tile(id)));
   });
 
   it('SegmentedTileCacheRing rotates across 3 segments and filters corrupt restore entries', () => {
@@ -316,16 +344,17 @@ describe('unbounded external storage primitives', () => {
     const badMagicMeta = new Uint32Array([0xdeadbeef, 0]).buffer;
     assert.equal(deserializeTilesMeta(badMagicMeta), null);
 
-    // TMT2 preserves suppressHlod flag, rejects unknown flag bits, and remains compatible with legacy TMT1.
+    // TMT2 preserves the suppressHlod and unplaced flags, rejects unknown flag bits, and remains compatible with legacy TMT1.
     const metasWithFlag = [
       metas[0]!,
       { ...metas[0]!, tileId: 8, suppressHlod: true },
+      { ...metas[0]!, tileId: 9, suppressHlod: true, unplaced: true },
     ];
     const tmt2Buf = serializeTilesMeta(metasWithFlag);
     assert.equal(new Uint32Array(tmt2Buf, 0, 1)[0], 0x544d5432, 'serializeTilesMeta emits TMT2');
     assert.deepEqual(deserializeTilesMeta(tmt2Buf), metasWithFlag);
     const badFlagTmt2 = tmt2Buf.slice(0);
-    new Uint32Array(badFlagTmt2)[2 + 10] = 0x2; // unknown bit
+    new Uint32Array(badFlagTmt2)[2 + 10] = 0x4; // unknown bit
     assert.equal(deserializeTilesMeta(badFlagTmt2), null, 'unknown TMT2 flag bits must be rejected');
     const legacyTmt1 = new ArrayBuffer(8 + 40);
     const t1u = new Uint32Array(legacyTmt1);
@@ -449,23 +478,25 @@ describe('unbounded external storage primitives', () => {
     assert.equal(tbl.findFirstKeyForValue(0x1_0000_0000), null);
   });
 
-  it('requires confirmed persistence for automatic loads even with ample origin quota (#13165)', async () => {
-    const env = {
-      hasOpfsDirectory: () => true,
-      estimateStorage: async () => ({ quota: 80 * 2 ** 30, usage: 0 }),
-      probeSyncAccessHandle: async () => true,
-    };
-    const limit = 2 ** 31;
-    assert.equal((await checkUnboundedStorageSupport(limit - 1, env)).supported, true);
-    for (const ensurePersistent of [undefined, async () => false, async () => { throw new Error('blocked'); }]) {
-      const result = await checkUnboundedStorageSupport(limit, { ...env, ensurePersistent });
-      assert.equal(result.supported, false);
-      assert.equal(result.reason, 'persistence-unavailable');
-      assert.match(result.message!, /Incognito/);
+  it('asks for persistent storage only for files that can only be streamed, and never waits for or fails on the answer (#14704)', async () => {
+    const storage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+    let asked = 0;
+    const answer = (persist?: () => Promise<boolean>) => Object.defineProperty(navigator, 'storage', { configurable: true, value: { persist: persist && (() => { asked++; return persist(); }) } });
+    try {
+      for (const persist of [async () => false, () => new Promise<boolean>(() => {}), async () => { throw new Error('blocked'); }]) {
+        answer(persist);
+        requestPersistentStorage(2 ** 31);
+      }
+      assert.equal(asked, 3);
+      requestPersistentStorage(2 ** 31 - 1);
+      assert.equal(asked, 3);
+      answer(undefined);
+      requestPersistentStorage(2 ** 31);
+      await new Promise(resolve => setTimeout(resolve, 0)); // an unhandled rejection would fail this test
+    } finally {
+      if (storage) Object.defineProperty(navigator, 'storage', storage);
+      else Reflect.deleteProperty(navigator, 'storage');
     }
-    assert.equal((await checkUnboundedStorageSupport(limit, {
-      ...env, ensurePersistent: async () => true,
-    })).supported, true);
   });
 
   it('opfs-quota-guard refuses missing OPFS, Incognito RAM quotas, and insufficient disk space', async () => {
@@ -522,13 +553,30 @@ describe('unbounded external storage primitives', () => {
     assert.equal(noSyncHandle.reason, 'sync-access-unsupported');
 
     const ok = await checkUnboundedStorageSupport(10 * GiB, {
-      ensurePersistent: async () => true,
       hasOpfsDirectory: () => true,
       estimateStorage: async () => ({ quota: 40 * GiB, usage: 1 * GiB }),
       probeSyncAccessHandle: async () => true,
     });
     assert.equal(ok.supported, true);
     assert.equal(ok.availableBytes, 39 * GiB);
+  });
+
+  it('gives the browser 30 seconds to say how much room there is (#14797)', async (t) => {
+    const before = Object.getOwnPropertyDescriptor(navigator, 'storage');
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: async () => ({}), estimate: () => new Promise(() => {}) } });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      let answered = false;
+      const check = checkUnboundedStorageSupport(4 * 1024 ** 3, browserStorageProbeEnv(async () => true)).finally(() => { answered = true; });
+      t.mock.timers.tick(29_999);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(answered, false);
+      t.mock.timers.tick(1);
+      const { supported, reason } = await check;
+      assert.deepEqual([supported, reason], [false, 'quota-unavailable']);
+    } finally {
+      if (before) Object.defineProperty(navigator, 'storage', before); else Reflect.deleteProperty(navigator, 'storage');
+    }
   });
 
   it('unbounded-spatial-tree builds, roundtrips, and exposes a lightweight SpatialHierarchy facade', () => {

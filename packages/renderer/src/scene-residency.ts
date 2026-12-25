@@ -12,7 +12,7 @@ import { selectEvictions, type ColdGeometryProvider, type ResidencyShell } from 
 import { LATTICE_KEY_SUFFIX } from './scene-bucket-routing.js';
 import { repartitionHydratedRecoveryBucket } from './scene-device-recovery.js';
 import { destroyGpuResources } from './scene-geometry.js';
-import type { Scene } from './scene.js';
+import type { SceneResidencyLayer } from './scene-residency-layer.js';
 
 // The cold tier is prepared only for scenes with a persisted geometry provider.
 let coldResidency: typeof import('./scene-cold-residency.js') | undefined;
@@ -30,21 +30,21 @@ const coldResidencyDeps = {
 };
 
 export interface SceneResidencyBridge {
-  getResidencyOverBudgetWarned(scene: Scene): boolean;
-  setResidencyOverBudgetWarned(scene: Scene, value: boolean): void;
-  getColdProvider(scene: Scene): ColdGeometryProvider | null;
-  setColdProvider(scene: Scene, provider: ColdGeometryProvider | null): void;
-  getHostBudgetBytes(scene: Scene): number | null;
-  setHostBudgetBytes(scene: Scene, bytes: number | null): void;
-  decrementHostEnforceCountdown(scene: Scene): number;
-  resetHostEnforceCountdown(scene: Scene, frames: number): void;
-  coldRestoresInFlight(scene: Scene): Map<string, Promise<void>>;
-  hostBudgetWarning(scene: Scene): { emitted: boolean };
-  enforceHostBudget(scene: Scene): void;
+  getResidencyOverBudgetWarned(scene: SceneResidencyLayer): boolean;
+  setResidencyOverBudgetWarned(scene: SceneResidencyLayer, value: boolean): void;
+  getColdProvider(scene: SceneResidencyLayer): ColdGeometryProvider | null;
+  setColdProvider(scene: SceneResidencyLayer, provider: ColdGeometryProvider | null): void;
+  getHostBudgetBytes(scene: SceneResidencyLayer): number | null;
+  setHostBudgetBytes(scene: SceneResidencyLayer, bytes: number | null): void;
+  decrementHostEnforceCountdown(scene: SceneResidencyLayer): number;
+  resetHostEnforceCountdown(scene: SceneResidencyLayer, frames: number): void;
+  coldRestoresInFlight(scene: SceneResidencyLayer): Map<string, Promise<void>>;
+  hostBudgetWarning(scene: SceneResidencyLayer): { emitted: boolean };
+  enforceHostBudget(scene: SceneResidencyLayer): void;
 }
 
 /** Set (or clear) the GPU residency budget in bytes. */
-export function setGpuResidencyBudgetIn(scene: Scene, bridge: SceneResidencyBridge, bytes: number | null): void {
+export function setGpuResidencyBudgetIn(scene: SceneResidencyLayer, bridge: SceneResidencyBridge, bytes: number | null): void {
   if (bytes !== null && !(Number.isFinite(bytes) && bytes > 0)) {
     console.warn('[Scene] ignoring invalid GPU residency budget:', bytes);
     return;
@@ -55,7 +55,7 @@ export function setGpuResidencyBudgetIn(scene: Scene, bridge: SceneResidencyBrid
 
 /** Rebuild evicted batches from bucket CPU meshData within `budgetMs`. */
 export function processResidencyRestoresIn(
-  scene: Scene,
+  scene: SceneResidencyLayer,
   bridge: SceneResidencyBridge,
   device: GPUDevice,
   pipeline: RenderPipeline,
@@ -92,7 +92,7 @@ export function processResidencyRestoresIn(
 }
 
 /** Wire (or clear) the cold-storage provider and load cold-residency helpers on demand. */
-export function setColdGeometryProviderIn(scene: Scene, bridge: SceneResidencyBridge, provider: ColdGeometryProvider | null): void {
+export function setColdGeometryProviderIn(scene: SceneResidencyLayer, bridge: SceneResidencyBridge, provider: ColdGeometryProvider | null): void {
   bridge.setColdProvider(scene, provider);
   if (provider && !coldResidency) {
     void prepareColdResidency().then(() => {
@@ -102,7 +102,7 @@ export function setColdGeometryProviderIn(scene: Scene, bridge: SceneResidencyBr
 }
 
 /** Set (or clear) the host CPU budget in bytes for bucket geometry. */
-export function setHostResidencyBudgetIn(scene: Scene, bridge: SceneResidencyBridge, bytes: number | null): void {
+export function setHostResidencyBudgetIn(scene: SceneResidencyLayer, bridge: SceneResidencyBridge, bytes: number | null): void {
   if (bytes !== null && !(Number.isFinite(bytes) && bytes > 0)) {
     console.warn('[Scene] ignoring invalid host residency budget:', bytes);
     return;
@@ -120,7 +120,7 @@ export function setHostResidencyBudgetIn(scene: Scene, bridge: SceneResidencyBri
  * from meshDataMap/meshDataBucket too — that is what actually frees the
  * typed arrays.
  */
-export function enforceHostBudgetIn(scene: Scene, bridge: SceneResidencyBridge): void {
+export function enforceHostBudgetIn(scene: SceneResidencyLayer, bridge: SceneResidencyBridge): void {
   const budget = bridge.getHostBudgetBytes(scene);
   if (budget === null || !bridge.getColdProvider(scene)) return;
   if (scene.geometryReleased || scene.ephemeralStreamingMode) return;
@@ -129,7 +129,7 @@ export function enforceHostBudgetIn(scene: Scene, bridge: SceneResidencyBridge):
 }
 
 /** Restore every cold bucket to warm before the cold provider goes away. */
-export async function drainColdTierIn(scene: Scene, bridge: SceneResidencyBridge): Promise<void> {
+export async function drainColdTierIn(scene: SceneResidencyLayer, bridge: SceneResidencyBridge): Promise<void> {
   if (bridge.getColdProvider(scene) && !coldResidency) await prepareColdResidency();
   if (scene.coldBuckets.size === 0) return;
   for (const key of Array.from(scene.coldBuckets)) {
@@ -140,7 +140,7 @@ export async function drainColdTierIn(scene: Scene, bridge: SceneResidencyBridge
 
 /** Kick off the async disk restore for a cold bucket the draw loop wants.
  *  On completion the bucket is warm again and re-queued for GPU rebuild. */
-function startColdRestoreIn(scene: Scene, bridge: SceneResidencyBridge, key: string): void {
+function startColdRestoreIn(scene: SceneResidencyLayer, bridge: SceneResidencyBridge, key: string): void {
   if (scene.geometryReleased || scene.ephemeralStreamingMode) return;
   const inFlight = bridge.coldRestoresInFlight(scene);
   if (inFlight.has(key)) return;
@@ -164,7 +164,7 @@ function startColdRestoreIn(scene: Scene, bridge: SceneResidencyBridge, key: str
 }
 
 /** Evict least-recently-drawn bucket GPU buffers until resident bytes fit `gpuBudgetBytes`. */
-export function enforceGpuBudgetIn(scene: Scene, bridge: SceneResidencyBridge): void {
+export function enforceGpuBudgetIn(scene: SceneResidencyLayer, bridge: SceneResidencyBridge): void {
   // Host (CPU) tier rides the same post-submit hook on a slow cadence —
   // warm->cold demotion is not latency-sensitive and the CPU-bytes walk is
   // O(total meshes).

@@ -42,11 +42,12 @@ import {
 } from './geometry-seed-signal';
 import { createRoomSpatialContext } from './room-spatial-context';
 import { buildStepSeedSource } from './step-seed';
-import { pathForEntity, registerEntityMaps } from './entity-paths';
+import { roomUnitsOf } from './room-units';
+import { pathForEntity } from './entity-paths';
 import { pathInRoomSlot } from './model-slot-ref';
 import { seedPhaseFromOutcome, type CollabSeedProgress } from './seed-phase';
 import { assertPortableSourceHash, assertPortableSourceSize, DEFAULT_UPLOAD_RETRIES, DEFAULT_UPLOAD_RETRY_DELAYS_MS, putBlobWithRetry } from './blob-upload';
-import { registerLiveSeedStore } from './owner-seed-paths';
+import { registerIfcxSeedStore, registerLiveSeedStore } from './owner-seed-paths';
 
 const MAX_PORTABLE_STEP_SOURCE_BYTES = 96 * 1024 * 1024;
 
@@ -104,6 +105,7 @@ export type OwnerSeedRuntime = Pick<
   | 'createModelSlot'
   | 'getModelSlot'
   | 'iterEntities'
+  | 'hasEntity'
   | 'getGeometryRef'
   | 'prefixPathForSlot'
 >;
@@ -200,7 +202,7 @@ function slotHasGeometry(deps: OwnerSeedDeps, slot: ModelSlotRef): boolean {
 async function seedModel(
   deps: OwnerSeedDeps,
   model: CollabSeedModel,
-  slot: ModelSlotRef,
+  ref: ModelSlotRef,
   order: number,
   count: number,
   blobs: () => Promise<BlobStore>,
@@ -209,10 +211,12 @@ async function seedModel(
   const doc = session.doc;
   const store = model.store;
   let wrote = false;
-  registerLiveSeedStore(model.liveStore, store, slot);
+  registerLiveSeedStore(model.liveStore, store, ref);
 
   // ── Structure: once per slot. ──
-  if (!collab.getModelSlot(doc, slot.slotId)) {
+  // A slot the room has says itself how it spells the paths of its file (#14966).
+  let slot: ModelSlotRef | undefined = collab.getModelSlot(doc, ref.slotId);
+  if (!slot) {
     deps.onPhase('structure');
     wrote = true;
     let stepSourceBlobHash: string | undefined;
@@ -224,18 +228,18 @@ async function seedModel(
       assertPortableSourceHash(stepSourceBlobHash);
       if (!deps.isCurrent()) return { report: null, wrote: false };
     }
-    session.transact(() => {
-      collab.createModelSlot(doc, slot.slotId, {
-        name: model.name,
-        fileName: model.fileName,
-        schemaVersion: model.schemaVersion,
-        order,
-        sourceFingerprint: model.sourceFingerprint,
-        spatialContext: model.spatialContext ?? createRoomSpatialContext(store),
-        stepSourceBlobHash,
-        stepSourceFormat: model.portableStepSourceFormat,
-      });
-    });
+    slot = session.transact(() => collab.createModelSlot(doc, ref.slotId, {
+      name: model.name,
+      fileName: model.fileName,
+      schemaVersion: model.schemaVersion,
+      order,
+      sourceFingerprint: model.sourceFingerprint,
+      paths: 'verbatim',
+      spatialContext: model.spatialContext ?? createRoomSpatialContext(store),
+      units: roomUnitsOf(store),
+      stepSourceBlobHash,
+      stepSourceFormat: model.portableStepSourceFormat,
+    }));
     if (model.isIfcx) {
       // IFC5: seed natively from the model's own IFCX bytes. The STEP path
       // (buildStepSeedSource) can't read an IFCX-origin store (no
@@ -247,6 +251,10 @@ async function seedModel(
       collab.seedFromStep(doc, buildStepSeedSource(store, model.name, slot), { slot });
     }
   }
+
+  // On every run: the store of a second share is another one, and edits find their element by these paths (#14948).
+  const pathInRoom = (path: string): string => collab.prefixPathForSlot(slot, path);
+  if (model.isIfcx) registerIfcxSeedStore(store, pathInRoom, (path) => pathInRoomSlot(slot, path) && collab.hasEntity(doc, path));
 
   if (slotHasGeometry(deps, slot)) return { report: null, wrote };
   const opts = {
@@ -261,16 +269,6 @@ async function seedModel(
     // seeding, plan Fix 2.) The file's paths are re-homed under the slot by
     // the runtime's own rule, exactly as `seedFromIfcx` re-homed the entities.
     const parsed = await deps.parseIfcx(toArrayBuffer(store.source.materialize()));
-    const idToPath = new Map<number, string>();
-    const pathToId = new Map<string, number>();
-    if (parsed.idToPath) {
-      for (const [id, path] of parsed.idToPath) {
-        const qualified = collab.prefixPathForSlot(slot, path);
-        idToPath.set(id, qualified);
-        pathToId.set(qualified, id);
-      }
-      registerEntityMaps(store, idToPath, pathToId);
-    }
     const meshes = parsed.geometryResult.meshes;
     if (meshes.length === 0) return { report: null, wrote };
     deps.onPhase('geometry');
@@ -279,7 +277,10 @@ async function seedModel(
       session,
       await blobs(),
       meshes,
-      (id) => deps.stampBaseline(idToPath.get(id) ?? null),
+      (id) => {
+        const path = parsed.idToPath?.get(id);
+        return deps.stampBaseline(path === undefined ? null : pathInRoom(path));
+      },
       opts,
     );
     return { report, wrote: true };

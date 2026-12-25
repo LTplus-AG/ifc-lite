@@ -17,6 +17,7 @@
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
 import { serializeAttributeSlot, serializeEntityArgs } from './attribute-real-slots.js';
+import { noteSlot, refuseUnwritable, retypeRoundedSlots, type RoundedSlots } from './rounded-records.js';
 import { retypeArgTokens } from './retype.js';
 import { applyOverlayEntityOverrides } from './step-overlay-attribute-overrides.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -26,8 +27,9 @@ export interface EffectiveSourceRecord {
   text: string;
   /**
    * Pending edits the exporter DECLINES to write for this record, each as the
-   * reason it gives: a record whose argument list does not scan, or a
-   * non-numeric value for a REAL-typed slot. The exporter keeps the source
+   * reason it gives: a record whose argument list does not scan, a
+   * non-numeric value for a REAL-typed slot, or a name the class does not have
+   * in the schema of the file. The exporter keeps the source
    * slot and warns; a reader must say so too rather than report the source
    * value as if no edit were pending.
    */
@@ -56,7 +58,7 @@ export function effectiveSourceRecord(
     named,
     (schemaVersion as IfcSchemaVersion | undefined) || 'IFC4',
     true,
-    (name, value) => notWritten.push(`${name} = ${JSON.stringify(value)} is not a number and the slot is REAL-typed`),
+    (name, reason) => notWritten.push(`${name} = ${reason}`),
   );
   if (result.unreadable) notWritten.push('the record\'s argument list does not scan, so no pending edit can be placed');
   return { text: result.text, notWritten, unreadable: result.unreadable };
@@ -94,23 +96,27 @@ export function effectiveCreatedRecord(
   const retype = view.getEntityTypeMutation(expressId);
   const type = retype?.newType ?? created.type;
   let args: string;
+  let rounded: RoundedSlots = new Map();
   if (retype) {
     // Match writeOverlayCreatedEntities: serialize each slot against the authored
     // class before retypeArgTokens so discarded excess tokens do not break scanning.
     const slots = created.attributes.map(
-      (value, i) => serializeAttributeSlot(created.type, i, value, schema),
+      (value, i) => noteSlot(rounded, i, (note) => serializeAttributeSlot(created.type, i, value, schema, note)),
     );
     args = retypeArgTokens(slots, created.type, type, retype.predefinedType, schema).tokens.join(',');
+    rounded = retypeRoundedSlots(rounded, created.type, type, schema);
   } else {
-    args = serializeEntityArgs(created.type, created.attributes, schema);
+    args = serializeEntityArgs(created.type, created.attributes, schema, rounded);
   }
   const notWritten: string[] = [];
   if (named.size > 0 || (positional && positional.size > 0)) {
     args = applyOverlayEntityOverrides(
       args, type, named, positional, schema,
-      (name, value) => notWritten.push(`${name} = ${JSON.stringify(value)} is not a number and the slot is REAL-typed`),
+      (name, reason) => notWritten.push(`${name} = ${reason}`),
+      rounded,
     );
   }
+  refuseUnwritable(rounded);
   const upper = type.toUpperCase();
   return { type: upper, text: `#${expressId}=${upper}(${args});`, notWritten };
 }

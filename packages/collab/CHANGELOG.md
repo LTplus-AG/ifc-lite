@@ -1,5 +1,27 @@
 # @ifc-lite/collab
 
+## 0.12.0
+
+### Minor Changes
+
+- [#14514](https://github.com/LTplus-AG/ifc-lite/pull/14514) [`fd9c8d7`](https://github.com/LTplus-AG/ifc-lite/commit/fd9c8d7238e0923365a5b460bd7def6b1abdbfe0) Thanks [@louistrue](https://github.com/louistrue)! - A child removed with a `null` edge now stays removed in a collaboration document. `seedFromIfcx` ignored the `null` and kept the child under its parent; `applyIfcxOverlay` and the MCP draft layers dropped the edge without a trace, so the next snapshot listed the child as a root. A snapshot now has the same children removed as the layers and edits it came from, also after it is written and read again. `removeChild` counts as such a removal, and undoing it undoes that too. The child's data stays in the document: if another user edits it meanwhile, the edit is kept and comes back with the child when a new edge holds it.
+  
+  What changes for callers:
+  
+  - **Snapshots:** `snapshotToIfcx` and `extractMinimalLayer` can write more than one node for a path, when it lost a child edge. The first node carries everything else; the ones after it change only its `children`. An entity that removed a child and was then deleted can appear as a node marked `ifclite::deleted`. Read all nodes of a path in order, as composition does. `seedFromIfcx` now also reads all of them, where it used only the first.
+  - **Branches:** `mergeBranch` with the `layer` strategy now carries over child edges that the branch removed. They used to stay in the parent. Removals from before the fork are not repeated.
+  - **History:** `diff` of the history sidecars compares everything a snapshot says about a path, not only its last node.
+  - **Document:** a new root map `children.history` notes what became of an edge. Changing a child edge adds to it, so documents grow a little with such edits. Older clients keep working with it: they ignore it and show a child removed by others as a root in their own snapshots. They write no notes, so a child they remove is a root for everyone, unless a newer client had removed it from another parent before.
+  
+  Not covered: a child named by an alias (`template/part`) that led through a template the entity no longer inherits. After such an edge is removed, the child can be missing from the model, although its data stays in the document.
+
+### Patch Changes
+
+- Updated dependencies [[`9680385`](https://github.com/LTplus-AG/ifc-lite/commit/96803856f2cec6334b03d58940fbbcd227c5d40e), [`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`937944f`](https://github.com/LTplus-AG/ifc-lite/commit/937944f4ee0945d28587a3f9c68a8735d69f5c1c), [`e38c3e4`](https://github.com/LTplus-AG/ifc-lite/commit/e38c3e4cbfed6ab7984b27fb3f7e645bd9124e20), [`b7fa513`](https://github.com/LTplus-AG/ifc-lite/commit/b7fa5135d63a83cf61e92de8297e7ee8b57143a2), [`c51fccd`](https://github.com/LTplus-AG/ifc-lite/commit/c51fccdf2b60421e3733751f24f6f499434f2d29), [`90d0b37`](https://github.com/LTplus-AG/ifc-lite/commit/90d0b379b5dedb62433dbbf73eb48c8750bd1af6), [`1a8894e`](https://github.com/LTplus-AG/ifc-lite/commit/1a8894e89962f17e7cb0e0801db3bfd713a0a631)]:
+  - @ifc-lite/mutations@5.3.0
+  - @ifc-lite/data@7.4.1
+  - @ifc-lite/ifcx@6.1.0
+
 ## 0.11.3
 
 ### Patch Changes

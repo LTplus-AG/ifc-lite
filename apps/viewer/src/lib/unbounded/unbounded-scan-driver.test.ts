@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { EntityBlockIndex, deserializeBlocksFromBuffer } from './entity-block-index.js';
 import type { FinalizeColdPayload } from './opfs-storage-host.js';
+import { OpfsRequestError } from './opfs-storage-error.js';
 import { driveFullBackgroundScan } from './unbounded-scan-driver.js';
 import { SCAN_CREDITS, type ScanCompletePayload, type ScanReply } from './unbounded-scan-protocol.js';
 import { deserializeSpatialTree } from './unbounded-spatial-tree.js';
@@ -32,7 +33,7 @@ async function startScan(cleanupError?: Error) {
   };
   const opfs: Options['opfs'] = {
     deferAbortForRollback() { return undefined; },
-    async beginCold(key) { calls.push('begin ' + key); return { quotaBytes: 500, usageBytes: 0 }; },
+    async beginCold(key) { calls.push('begin ' + key); },
     appendScan(batch, transfer) {
       structuredClone(batch, { transfer });
       return new Promise<void>((ack, reject) => { writes.push({ ack, reject }); });
@@ -51,7 +52,7 @@ async function startScan(cleanupError?: Error) {
   const promise = driveFullBackgroundScan({
     worker, opfs, signal: controller.signal, fingerprint: 'test', file: new File(['STEP'], 'site.ifc'),
     scout: {
-      schema: 'IFC4', lengthScale: 1, planeAngleToRadians: 1, rtcZup: [0, 0, 0], needsShift: false,
+      schema: 'IFC4', lengthScale: 1, planeAngleToRadians: 1, unitReports: ['units: BANANA'], rtcZup: [0, 0, 0], needsShift: false,
       blocks, preamble: new TextEncoder().encode('DATA;'), firstProductIds: empty, repMapIds: empty,
       voidKeys: empty, voidVals: empty, styleKeys: empty, styleVals: empty, matKeys: empty, matVals: empty,
       typeKeys: empty, typeVals: empty,
@@ -106,6 +107,7 @@ describe('cold scan publication (#13165)', () => {
     assert.equal(saved.manifestBase.truncatedRecordCount, 2);
     assert.equal(saved.manifestBase.oversizedIdCount, 1);
     assert.equal(saved.manifestBase.preambleBase64, btoa('DATA;'));
+    assert.deepEqual(saved.manifestBase.unitReports, ['units: BANANA']);
     assert.deepEqual(saved.manifestBase.knownRepMapIds, [500]);
     assert.deepEqual(deserializeBlocksFromBuffer(saved.blocksBuf), result.blocks);
     assert.equal(saved.manifestBase.totalProducts, 1);
@@ -166,6 +168,16 @@ describe('cold scan publication (#13165)', () => {
     h.complete();
     h.writes[0]!.reject(new Error('quota exhausted'));
     await assert.rejects(h.promise, /quota exhausted/);
+    assert.deepEqual(h.calls, ['begin test', 'scanFull', 'terminate', 'invalidate test']);
+  });
+
+  it('passes the loss of the storage on after the rollback (#14704)', async () => {
+    const h = await startScan();
+    h.batch();
+    const lost = new OpfsRequestError('not found', 'finalizeCold', 'NotFoundError');
+    h.writes[0]!.reject(lost);
+    await assert.rejects(h.promise, error => error === lost);
+    // Not every such error means that all files are gone, so the unfinished index goes.
     assert.deepEqual(h.calls, ['begin test', 'scanFull', 'terminate', 'invalidate test']);
   });
 

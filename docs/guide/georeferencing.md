@@ -19,13 +19,24 @@ Open the model’s **Information** panel and choose **Location & context**. For 
 
 1. Search for a city or a projected EPSG code. **Paris** previews the Eiffel Tower in Lambert-93. **Manhattan** previews Times Square in UTM zone 18N. Each shortcut shows its projected coordinate system.
 2. On the 3D globe, click a region to zoom in, then click the site to preview the **model centre**. Confirm with **Place and refine in 3D**. Close the globe to use a map or surveyed coordinates instead.
-3. On the map, place the **project origin** at the suggested pin, search for an address, or click a point on the map. For surveyed coordinates, expand **Enter exact origin coordinates** and enter easting, northing and height in the displayed map unit. City pins offer an Open-Meteo terrain estimate for local Z = 0. Disable it to start at zero, which is also the fallback when terrain data is unavailable. The estimate is not a surveyed vertical datum conversion. Check the height and vertical datum before using the placement for analysis.
+3. On the map, place the **project origin** at the suggested pin, search for an address, or click a point on the map. For surveyed coordinates, expand **Enter exact origin coordinates** and enter easting, northing and height in the displayed map unit. City pins offer the ground height for local Z = 0. Disable it to start at zero, which is also the start when there is no terrain data; the panel then says why. Check the height and vertical datum before using the placement for analysis.
 4. Confirm the position to enter Model mode. Cancelling the preview leaves the file untouched. A single Undo removes the new placement.
 5. Choose **Adjust placement in 3D** to move and rotate the model in World View. Refine the values in the Georeference tab and apply the adjustment.
 
 For an already positioned model, open **Site** from the View tab and choose **Layers**. If the model names no height reference, you can declare one, but only if it matches the model's existing heights: this does not convert elevations. **Regional coverage** lists the regions with detailed layers and the height reference they need. Check the available layers and radius before loading. Loading sends the area to the listed providers. Service configuration, coverage and height compatibility all affect availability. Expand the notes on a partial layer to see which source data was unavailable.
 
 If a source building overlaps the project, select it and choose **Hide context building** in Properties. **Restore hidden context buildings** in the Buildings layer brings back only those you hid this way.
+
+### Where the ground height comes from
+
+Every ground height the viewer suggests is read from the open terrain tiles of [Mapterhorn](https://mapterhorn.com/attribution), the source of the worldwide terrain in the Site panel. It does not depend on what the 3D view shows. The panel names the source and its height system next to the value:
+
+- **Detailed national or regional model**: a bare-earth model in most countries that publish one. The height is in that model's own height system, for example LN02 in Switzerland or NAP in the Netherlands.
+- **About 30 m detail**: the worldwide model, with heights in EGM2008. It includes roofs and trees, so the value can be too high in a city or a forest. A few national models are equally coarse and keep their own height system.
+
+IFClite does not convert the height to the model's vertical datum; national systems can differ from EGM2008 by a metre or more. If you marked the model's heights as ellipsoidal, the EGM96 geoid height is added when you apply the value. The mark applies to that model only and goes when the model is removed. Refreshing the model from its file or cloud source keeps the mark. The suggestion is not survey data.
+
+The 3D world does not wait for this height. The model is placed first, and the suggestion appears in the panel when the terrain service has answered. A height you entered in the meantime stays as it is. If the ground turns out to lie above the camera, the camera rises to it over one second. If you move the model, the old suggestion disappears and the height at the new place is read. After a move of less than about two kilometres, the 3D view keeps the ground it had until the new height arrives, also when the service gives none. That height is not offered as a suggestion. After a longer move, only the camera stays where it was until the new height arrives. If there is none, a camera that was raised goes down to its own height over one second.
 
 ## Show
 
@@ -129,6 +140,7 @@ What each finding means and what to do. Codes are stable; `--json` carries them 
 | `LV03_LV95_MIX` | error | LV95 declared with LV03 numbers (or the reverse). `fix` declares the grid the numbers are in once you restate the CRS fields that belonged to the other grid; shifting the numbers instead is for review (the grids also differ locally by up to 1.6 m). |
 | `OUTSIDE_CRS_AREA` | error | The map position is outside where the EPSG code is used. Check the code, the unit and the order of Eastings and Northings; `fix` offers a swap or a rescale when one lands inside. |
 | `CRS_NOT_RESOLVABLE` | warning / info | The CRS Name is not an EPSG code. Write it as `EPSG:<code>`. |
+| `CRS_CODE_NOT_LISTED` | warning | The CRS Name is an EPSG code missing from the bundled copy of the register: mistyped, withdrawn or very new. Check it, and correct it with `--value ProjectedCRS.Name=EPSG:…`. |
 | `OPERATION_WITHOUT_CRS` | error | A map conversion onto a CRS with no name. Supply `ProjectedCRS.Name`. |
 | `MAP_UNIT_MISSING` | warning / info | No MapUnit; readers disagree on the unit. `fix` sets it when the CRS unit is known. |
 | `VERTICAL_DATUM_MISSING` | info | No height system. Supply `ProjectedCRS.VerticalDatum` (an EPSG vertical CRS code). |

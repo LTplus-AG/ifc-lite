@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import type { CaptureFormat as GaussianCaptureFormat } from '@/lib/analytics-capture-events';
-import { isGlbHead, probeGltfSplat, type GltfSplatLayout } from './gaussianGltf.js';
+import { hasPlyMagic, hasSplatName, isGlbHead } from './gaussianCandidate.js';
+import { probeGltfSplat, type GltfSplatLayout } from './gaussianGltf.js';
 import { captureLimitBreach, shDegreeForRestColumns, type GaussianLimitBreach } from './gaussianLaunchLimits.js';
 
 /** #8565/#8568: content admission and the published launch limits, before any decode. */
@@ -55,7 +56,7 @@ type GaussianDecodeAdmission = Exclude<GaussianAdmission, { kind: 'capture' }>
 /** Keep the public admission result stable; decode uses the same validated layout. */
 export async function inspectGaussianAdmission(file: File, head: ArrayBuffer): Promise<GaussianAdmission> {
   const result = await inspectGaussianLayout(file, head, false);
-  if (result.kind === 'invalid') return { ...result, format: result.format ?? (new TextDecoder().decode(head).startsWith('ply') ? 'gaussian-ply' : 'splat') };
+  if (result.kind === 'invalid') return { ...result, format: result.format ?? (hasPlyMagic(head) ? 'gaussian-ply' : 'splat') };
   if (result.kind !== 'capture') return result;
   const { kind, format, count, shDegree } = result;
   return { kind, format, count, shDegree };
@@ -89,11 +90,10 @@ async function inspectGaussianLayout(file: File, head: ArrayBuffer, decode: bool
   // Decode the bounded probe before checking magic, just like parsePlyHeader.
   // TextDecoder consumes an initial UTF-8 BOM; a three-byte probe can contain
   // only that BOM and miss the following magic. Do not trim arbitrary prefixes.
-  const prefix = new TextDecoder().decode(head);
   // Match the existing PLY detector/parser's magic prefix, including padded first lines.
   // Content wins over the suffix: an ordinary PLY named .splat remains a point cloud.
-  if (!prefix.startsWith('ply')) {
-    if (!/\.splat$/i.test(file.name)) return { kind: 'ordinary' };
+  if (!hasPlyMagic(head)) {
+    if (!hasSplatName(file)) return { kind: 'ordinary' };
     const oversize = captureLimitBreach(file.size, 0, 0);
     if (oversize) return { kind: 'invalid', reason: BREACH_REASON[oversize.limit], breach: oversize };
     if (!file.size || file.size % 32 !== 0) return { kind: 'invalid', reason: 'Truncated or empty .splat input (32-byte records required).' };

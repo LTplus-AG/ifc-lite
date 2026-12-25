@@ -22,13 +22,13 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
-import { isChangesetName } from './lib/pending-changesets.mjs';
+import { NAMES_OUTSIDE, classifyPaths, globalDependency, namedPaths, readersOf, withinBudget } from './lib/node-select-scope.mjs';
 import { isQueueRef } from './lib/queue-ref.mjs';
 
 /** Packages whose suites run in their own jobs (viewer-tests, provenance-tests). */
@@ -111,35 +111,48 @@ export function workspacePackageNames(root) {
   return packages.map(({ pkgJson }) => pkgJson?.name).filter((n) => typeof n === 'string');
 }
 
-// The full lane stays authoritative. Allow package source/test edits plus
-// inert `.changeset/<name>.md` release notes when at least one package path
-// is mapped; shared inputs, manifests, and changes elsewhere stay declined.
-const PACKAGE_MAPPED =
-  /^packages\/([a-z0-9-]+)\/(?:(?:src|test|tests)\/.+|[^/.][^/]*\.(?:test|spec)\.(?:[cm]?[jt]s|[jt]sx))$/s;
-const CHANGESET_ENTRY = /^\.changeset\/([^/]+)$/;
+// The full lane stays authoritative. What each changed path means for this
+// sample is in lib/node-select-scope.mjs.
+/**
+ * Seconds of recorded test time (node-test-durations.json, medians from green
+ * CI runs) the sample may spend. Fitted to the four PRs of #14587: 420 s
+ * missed #13912, which needs about 525 s; the rest is room for slower suites.
+ */
+const SHADOW_BUDGET_SECONDS = 600;
+/** Uploaded with Turbo's timings, to check a later queue failure against. */
+const SHADOW_RECORD = '.turbo/runs/node-selection.json';
+const SHADOW_DURATIONS = new URL('./node-test-durations.json', import.meta.url);
 const PACKAGE_NAME = /^(?:@[a-z0-9_.-]+\/)?[a-z0-9_][a-z0-9_.-]*$/;
 const TURBO_TEST = ['exec', 'turbo', 'test', '--only', '--concurrency=1'];
 
-function isInertChangeset(path) {
-  const match = CHANGESET_ENTRY.exec(path);
-  return match !== null && isChangesetName(match[1]);
-}
-
-function classifyShadowPaths(paths) {
+/** The scope of the changed paths, or the reason to decline. */
+function shadowScope(paths) {
   if (!paths.length) return { reason: 'empty diff' };
-  const dirs = new Set();
-  const unmapped = [];
-  for (const path of paths) {
-    const match = PACKAGE_MAPPED.exec(path);
-    if (match) {
-      dirs.add(match[1]);
-    } else if (!isInertChangeset(path)) {
-      unmapped.push(path);
+  const { globalDependencies } = JSON.parse(readFileSync('turbo.json', 'utf8'));
+  const scope = classifyPaths(paths, globalDependency(globalDependencies));
+  if (scope.unmapped.length) return { reason: 'unmapped paths: ' + JSON.stringify(scope.unmapped) };
+  if (!scope.packageDirs.length) return { reason: 'no mapped package paths' };
+
+  const outside = new Map();
+  if (scope.outside.length) {
+    // Exit 1 is "no match"; anything else is a real failure.
+    const found = spawnSync('git', ['grep', '-I', '-z', '-E', NAMES_OUTSIDE, '--', 'packages', 'examples', 'apps', ':!apps/viewer', ':!*.md'],
+      { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (found.error || found.status > 1) throw found.error ?? new Error('git grep failed: ' + found.stderr);
+    const lines = found.stdout.split('\n').filter(Boolean).map((line) => {
+      const cut = line.indexOf('\0');
+      return { file: line.slice(0, cut), text: line.slice(cut + 1) };
+    });
+    const files = new Set(capture('git', ['ls-files', '-z']).split('\0'));
+    // A Rust crate such as apps/server names files too, but has no Node tests.
+    const packages = new Set(listWorkspacePackages('.', fail, WORKSPACE_PARENTS).packages.map(({ rel }) => rel));
+    for (const [path, readers] of readersOf({ outside: scope.outside, named: namedPaths(lines), files, read: (path) => readFileSync(path, 'utf8') })) {
+      const dirs = readers.filter((dir) => packages.has(dir));
+      outside.set(path, dirs);
+      for (const dir of dirs) scope.readers.add(dir);
     }
   }
-  if (unmapped.length) return { reason: 'unmapped paths: ' + JSON.stringify(unmapped) };
-  if (!dirs.size) return { reason: 'no mapped package paths (only inert release metadata)' };
-  return { dirs: [...dirs] };
+  return { changed: [...scope.changed], always: scope.packageDirs, readers: [...scope.readers].filter((dir) => !scope.changed.has(dir)), outside };
 }
 
 function capture(command, args) {
@@ -167,9 +180,7 @@ function inputs() {
 
   const paths = capture('git', ['diff', '--name-only', '--no-renames', '-z', base, 'HEAD', '--'])
     .split('\0').slice(0, -1);
-  const classified = classifyShadowPaths(paths);
-  if (classified.reason) return classified;
-  return { base, dirs: classified.dirs };
+  return { base, ...shadowScope(paths) };
 }
 
 function packageTests(plan) {
@@ -188,17 +199,31 @@ function runShadow() {
   const started = performance.now();
   const graph = (filters) => JSON.parse(capture('pnpm', [...TURBO_TEST, ...filters, '--dry=json']));
   const full = graph(['--filter=!@ifc-lite/viewer']);
-  const affected = graph(['--filter=...[' + input.base + ']']);
+  const nameOf = (dir) => JSON.parse(readFileSync(dir + '/package.json', 'utf8')).name;
+  // By name, not `...[base]`: any Rust file is a Turbo global dependency and
+  // would select every package.
+  const affected = graph([
+    ...input.changed.map((dir) => '--filter=...' + nameOf(dir)),
+    ...input.readers.map((dir) => '--filter=' + nameOf(dir)),
+  ]);
   const known = new Set(full.packages.concat(OWN_JOB));
-  for (const dir of input.dirs) {
-    const manifest = JSON.parse(readFileSync('packages/' + dir + '/package.json', 'utf8'));
-    if (!known.has(manifest.name) || !affected.packages.includes(manifest.name)) {
+  for (const dir of [...input.changed, ...input.readers]) {
+    if (!known.has(nameOf(dir)) || !affected.packages.includes(nameOf(dir))) {
       throw new Error('Turbo did not resolve a changed workspace package: ' + dir);
     }
   }
   const affectedTests = new Set(packageTests(affected));
   const allTests = packageTests(full);
-  const selected = allTests.filter((name) => affectedTests.has(name));
+  const { packages } = listWorkspacePackages(process.cwd(), fail, WORKSPACE_PARENTS);
+  const plan = withinBudget({
+    affected: allTests.filter((name) => affectedTests.has(name)),
+    changed: input.changed.map(nameOf),
+    always: new Set(input.always.map(nameOf)),
+    dependencies: new Map(packages.map(({ pkgJson: p }) => [p.name, Object.keys({ ...p.dependencies, ...p.devDependencies, ...p.peerDependencies, ...p.optionalDependencies })])),
+    seconds: JSON.parse(readFileSync(SHADOW_DURATIONS, 'utf8')),
+    budget: SHADOW_BUDGET_SECONDS,
+  });
+  const selected = [...plan.ran].sort();
   const filters = selected.map((name) => '--filter=' + name);
   if (filters.length && JSON.stringify(packageTests(graph(filters))) !== JSON.stringify(selected)) {
     throw new Error('Exact Turbo filters did not reproduce the selected test plan');
@@ -215,11 +240,20 @@ function runShadow() {
     '### Package Node tests (shadow)',
     '',
     'Base parent: `' + input.base + '`',
-    'Selected: ' + selected.length + '/' + allTests.length + ' package test tasks',
+    'Selected: ' + selected.length + '/' + allTests.length + ' package test tasks, about ' + plan.estimatedSeconds + ' s (budget ' + SHADOW_BUDGET_SECONDS + ' s)',
+    'Affected but left out by the budget: ' + (plan.leftOut.join(', ') || 'none'),
+    ...(plan.untimed.length ? ['No recorded time, counted with the median: ' + plan.untimed.join(', ')] : []),
     ...coverageGaps,
     'Planning: ' + Math.round(performance.now() - started) + ' ms',
     ...selected.map((name) => '- `' + name + '`'),
+    ...(input.outside.size ? ['', 'Changed files outside package code, and the packages that name them:'] : []),
+    ...[...input.outside].map(([path, dirs]) => '- `' + path + '`: ' + (dirs.join(', ') || 'none')),
   ]);
+  mkdirSync(dirname(SHADOW_RECORD), { recursive: true });
+  writeFileSync(SHADOW_RECORD, JSON.stringify({
+    base: input.base, budgetSeconds: SHADOW_BUDGET_SECONDS, estimatedSeconds: plan.estimatedSeconds,
+    changed: input.changed, ran: plan.ran, leftOut: plan.leftOut, untimed: plan.untimed, outside: Object.fromEntries(input.outside),
+  }, null, 2) + '\n');
   if (!filters.length) {
     summary(['No package test tasks executed.']);
     return 0;

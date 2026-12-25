@@ -178,7 +178,10 @@ export const createModelSlice: StateCreator<ViewerState, [], [], ModelSlice> = (
           newModels.set(id, { ...m, collapsed: true });
         }
       }
-      return { models: newModels };
+      // A failed federation slot can be the active model when its Retry adds it again.
+      return model.id === state.activeModelId
+        ? { models: newModels, ifcDataStore: model.ifcDataStore ?? null, geometryResult: model.geometryResult ?? null }
+        : { models: newModels };
     }
   }),
 

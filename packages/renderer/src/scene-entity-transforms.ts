@@ -13,14 +13,14 @@ import { refreshTexturedBounds } from './scene-model-translation.js';
 import { originPreservesTriangleTopology } from './scene-precision.js';
 import { hasRenderableTexture } from './scene-textured-upload.js';
 import { interleaveTexturedVertices } from './textured-vertices.js';
-import type { Scene } from './scene.js';
+import type { SceneEntityLayer } from './scene-entity-layer.js';
 
 export interface SceneEntityTransformBridge {
-  gpuBatches(scene: Scene): SceneGpuBatches;
-  markBucketDirty(scene: Scene, key: string): void;
+  gpuBatches(scene: SceneEntityLayer): SceneGpuBatches;
+  markBucketDirty(scene: SceneEntityLayer, key: string): void;
 }
 
-function reuploadTexturedMeshes(scene: Scene, expressId: number, meshDataList: readonly MeshData[]): void {
+function reuploadTexturedMeshes(scene: SceneEntityLayer, expressId: number, meshDataList: readonly MeshData[]): void {
   // #961: a textured mesh's GPU vertex buffer lives outside the colour buckets,
   // so the in-place position/normal mutation won't reach the GPU on its own —
   // re-interleave + re-upload the moved/rotated textured parts (paired by expressId,
@@ -51,7 +51,7 @@ function reuploadTexturedMeshes(scene: Scene, expressId: number, meshDataList: r
  * rebuild finds no frame holding every member and throws "Unable to resolve
  * a topology-safe GPU frame". Routed again, it joins a bucket that holds it.
  */
-function rebucketMovedMesh(scene: Scene, bridge: SceneEntityTransformBridge, meshData: MeshData, affectedKeys: Set<string>): void {
+function rebucketMovedMesh(scene: SceneEntityLayer, bridge: SceneEntityTransformBridge, meshData: MeshData, affectedKeys: Set<string>): void {
   const bucket = scene.meshDataBucket.get(meshData);
   if (!bucket) return;
   affectedKeys.add(bucket.key);
@@ -91,7 +91,7 @@ function rebucketMovedMesh(scene: Scene, bridge: SceneEntityTransformBridge, mes
   affectedKeys.add(newBucketKey);
 }
 
-function translateFlatMeshesForEntity(scene: Scene, bridge: SceneEntityTransformBridge, expressId: number, delta: [number, number, number], beforeWrite?: (mesh: MeshData) => void): boolean {
+function translateFlatMeshesForEntity(scene: SceneEntityLayer, bridge: SceneEntityTransformBridge, expressId: number, delta: [number, number, number], beforeWrite?: (mesh: MeshData) => void): boolean {
   scene.streamWork.invalidate(); // positions move in place below
   const meshDataList = scene.meshDataMap.get(expressId);
   if (!meshDataList || meshDataList.length === 0) return false;
@@ -123,6 +123,7 @@ function translateFlatMeshesForEntity(scene: Scene, bridge: SceneEntityTransform
   scene.bumpPickGeometryRevision();
   reuploadTexturedMeshes(scene, expressId, meshDataList);
   scene.boundingBoxes.delete(expressId);
+  scene.flatBoundsUnfolded.delete(expressId);
   // The per-entity selection-highlight meshes in `this.meshes` are frozen
   // position copies made at selection time and are otherwise only cleared by
   // clear() — so a moved-while-selected entity (the gizmo holds the selection
@@ -138,10 +139,11 @@ function translateFlatMeshesForEntity(scene: Scene, bridge: SceneEntityTransform
 /** Recompute an instanced entity's cached world AABB by unioning the transformed
  *  template AABB across its occurrences (using their CURRENT matrices). Used after
  *  a translate so bounds reflect the moved geometry. No-op for a non-instanced id. */
-export function recomputeInstancedBoundsIn(scene: Scene, expressId: number): void {
+export function recomputeInstancedBoundsIn(scene: SceneEntityLayer, expressId: number): void {
   const occurrences = scene.instancedEntityMap.get(expressId);
   if (!occurrences || occurrences.length === 0) return;
   scene.boundingBoxes.delete(expressId);
+  scene.flatBoundsUnfolded.delete(expressId);
   for (const occ of occurrences) {
     const cpu = scene.instancedTemplateCpu[occ.templateIndex];
     if (!cpu) continue;
@@ -159,11 +161,14 @@ export function recomputeInstancedBoundsIn(scene: Scene, expressId: number): voi
     const template = scene.instancedTemplates[occ.templateIndex];
     if (template) foldOccurrenceWorldBox(template, w);
   }
-  if (scene.instanceSuppression.has(expressId)) scene.boundingBoxes.delete(expressId);
+  if (scene.instanceSuppression.has(expressId)) {
+    scene.boundingBoxes.delete(expressId);
+    scene.flatBoundsUnfolded.delete(expressId);
+  }
 }
 
 /** Translate every GPU-instanced occurrence of `expressId` by `delta` (CPU record + GPU buffer + bounds, #1289). */
-export function translateInstancedEntityIn(scene: Scene, expressId: number, delta: [number, number, number]): boolean {
+export function translateInstancedEntityIn(scene: SceneEntityLayer, expressId: number, delta: [number, number, number]): boolean {
   const occurrences = scene.instancedEntityMap.get(expressId);
   if (!occurrences || occurrences.length === 0) return false;
   const [dx, dy, dz] = delta;
@@ -199,7 +204,7 @@ export function translateInstancedEntityIn(scene: Scene, expressId: number, delt
 }
 
 /** Translate flat, instanced, and GPU-tessellated geometry for `expressId` by `delta`. */
-export function translateMeshesForEntityIn(scene: Scene, bridge: SceneEntityTransformBridge, expressId: number, delta: [number, number, number], beforeWrite?: (mesh: MeshData) => void): boolean {
+export function translateMeshesForEntityIn(scene: SceneEntityLayer, bridge: SceneEntityTransformBridge, expressId: number, delta: [number, number, number], beforeWrite?: (mesh: MeshData) => void): boolean {
   scene.compact?.demote({ ids: [expressId] }); // pages cannot follow this: its meshes draw from buckets first
   scene.appearanceController?.cancelFor(expressId);
   // An entity can have flat meshes, GPU-instanced occurrences, or both. The
@@ -219,7 +224,7 @@ export function translateMeshesForEntityIn(scene: Scene, bridge: SceneEntityTran
 }
 
 /** Bulk variant of `translateMeshesForEntityIn`. */
-export function translateMeshesForEntitiesIn(scene: Pick<Scene, 'compact' | 'translateMeshesForEntity'>, updates: Map<number, [number, number, number]>, beforeWrite?: (mesh: MeshData) => void): number {
+export function translateMeshesForEntitiesIn(scene: Pick<SceneEntityLayer, 'compact' | 'translateMeshesForEntity'>, updates: Map<number, [number, number, number]>, beforeWrite?: (mesh: MeshData) => void): number {
   scene.compact?.demote({ ids: updates.keys() }); // pages cannot follow this: these draw from buckets first
   let count = 0;
   for (const [id, delta] of updates) {
@@ -229,7 +234,7 @@ export function translateMeshesForEntitiesIn(scene: Pick<Scene, 'compact' | 'tra
 }
 
 /** Rotate every dedicated flat mesh for `expressId` by `angleRad` about +Y through `pivot`. */
-export function rotateMeshesForEntityIn(scene: Scene, bridge: SceneEntityTransformBridge, expressId: number, angleRad: number, pivot: [number, number, number], beforeWrite?: (mesh: MeshData) => void): boolean {
+export function rotateMeshesForEntityIn(scene: SceneEntityLayer, bridge: SceneEntityTransformBridge, expressId: number, angleRad: number, pivot: [number, number, number], beforeWrite?: (mesh: MeshData) => void): boolean {
   scene.compact?.demote({ ids: [expressId] }); // pages cannot follow this: its meshes draw from buckets first
   scene.appearanceController?.cancelFor(expressId);
   scene.streamWork.invalidate(); // positions rotate in place below
@@ -271,6 +276,8 @@ export function rotateMeshesForEntityIn(scene: Scene, bridge: SceneEntityTransfo
   scene.bumpPickGeometryRevision();
   reuploadTexturedMeshes(scene, expressId, meshDataList);
   scene.boundingBoxes.delete(expressId);
+  scene.flatBoundsUnfolded.delete(expressId);
+  if (scene.instancedEntityMap.has(expressId) && !scene.instanceSuppression.has(expressId)) recomputeInstancedBoundsIn(scene, expressId);
   // Selection-highlight meshes are frozen copies — evict so the highlight
   // re-extracts from the rotated geometry next frame (same as translate).
   scene.evictHighlightMeshes(expressId);
@@ -281,7 +288,7 @@ export function rotateMeshesForEntityIn(scene: Scene, bridge: SceneEntityTransfo
 }
 
 /** Bulk variant of `rotateMeshesForEntityIn`. */
-export function rotateMeshesForEntitiesIn(scene: Pick<Scene, 'compact' | 'rotateMeshesForEntity'>, updates: Map<number, { angle: number; pivot: [number, number, number] }>, beforeWrite?: (mesh: MeshData) => void): number {
+export function rotateMeshesForEntitiesIn(scene: Pick<SceneEntityLayer, 'compact' | 'rotateMeshesForEntity'>, updates: Map<number, { angle: number; pivot: [number, number, number] }>, beforeWrite?: (mesh: MeshData) => void): number {
   scene.compact?.demote({ ids: updates.keys() }); // pages cannot follow this: these draw from buckets first
   let count = 0;
   for (const [id, { angle, pivot }] of updates) {

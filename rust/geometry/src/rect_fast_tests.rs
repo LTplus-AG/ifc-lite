@@ -331,3 +331,261 @@ fn redundant_whole_wall_opening_defers() {
         "an interior window must still fire the fast path"
     );
 }
+
+#[test]
+fn an_opening_that_only_touches_the_host_is_still_a_no_op() {
+    let base = [0.0; 3];
+    let (window, mut beside) = (opening(base, 1.5, 2.5, 0.5, 2.0), opening(base, 0.2, 1.0, 0.5, 2.0));
+    beside.0[1] = f64::from(0.2f32); // starts on the back face
+    let mut st = RectFastStats::default();
+    let cut = subtract_rect_openings(&wall(base), &[window, beside], &mut st).expect("fires");
+    assert_eq!((st.fired, st.openings_cut), (1, 1));
+    assert_eq!(open_edges(&cut), 0);
+}
+
+/// Off the wall's back face by one f32 step, or by 10 nm across a grid boundary.
+/// Sent to the kernel, the first leaves a groove 30 um deep at 300 m.
+#[test]
+fn an_opening_on_the_host_face_up_to_rounding_is_still_a_no_op() {
+    for at in [0.0f64, 300.0, 900.0] {
+        let base = [at; 3];
+        let straddling = 13_107.5 * SNAP_GRID;
+        let host = box_mesh(base, [at + 4.0, at + if at == 0.0 { straddling } else { 0.2 }, at + 3.0]);
+        let back = host.bounds().1.y;
+        let mut beside = opening(base, 0.2, 1.0, 0.5, 2.0);
+        beside.0[1] = if at == 0.0 { straddling - 1e-8 } else { f64::from(back.next_down()) };
+        let window = opening(base, 1.5, 2.5, 0.5, 2.0);
+        let mut st = RectFastStats::default();
+        let cut = subtract_rect_openings(&host, &[window, beside], &mut st).expect("fires");
+        assert_eq!((st.fired, st.openings_cut), (1, 1), "at {at}");
+        assert_eq!(open_edges(&cut), 0, "at {at}");
+        let alone = subtract_rect_openings(&host, &[window], &mut st).expect("fires");
+        assert_eq!(cut.positions, alone.positions, "at {at}");
+    }
+}
+
+/// Turned into the wall's frame, the coordinates are small but the noise is that of
+/// the world: 10 um at 60 m. Only an opening that enters from a face can be noise.
+#[test]
+fn an_opening_on_the_host_face_up_to_world_rounding_is_a_no_op() {
+    let base = [0.0; 3];
+    let (window, mut beside) = (opening(base, 1.5, 2.5, 0.5, 2.0), opening(base, 0.2, 1.0, 0.5, 2.0));
+    beside.0[1] = f64::from(0.2f32) - 1e-5;
+    let slot = opening(base, 3.0, 3.0 + 1e-5, 0.5, 2.0);
+    let fires = |other, rounding| {
+        let mut st = RectFastStats::default();
+        subtract_rect_openings_from_world(&wall(base), &wall(base), &[window, other], rounding, &mut st);
+        assert_eq!(st.openings_cut, st.fired);
+        st.fired == 1
+    };
+    assert!(fires(beside, 3e-5));
+    assert!(!fires(beside, 0.0));
+    assert!(!fires(slot, 3e-5));
+}
+
+/// A face wound the wrong way round, whole or one triangle of it, is still there.
+#[test]
+fn a_box_with_a_reversed_face_is_a_box() {
+    let base = [0.0; 3];
+    let window = opening(base, 1.5, 2.5, 0.5, 2.0);
+    let cut = |host: &Mesh| {
+        subtract_rect_openings(host, &[window], &mut RectFastStats::default()).expect("fires").positions
+    };
+    let whole = cut(&wall(base));
+    for t in 0..12 {
+        let mut one = wall(base);
+        one.indices.swap(t * 3 + 1, t * 3 + 2);
+        assert_eq!(cut(&one), whole, "triangle {t}");
+        one.indices.swap((t ^ 1) * 3 + 1, (t ^ 1) * 3 + 2);
+        assert_eq!(cut(&one), whole, "the face of triangle {t}");
+    }
+}
+
+/// The front face in two parts: 31 um apart, a seam within the tolerance of the
+/// closure check, and 1 mm apart, a hole. The cut is made on the whole box.
+#[test]
+fn a_gap_in_a_face_is_shut() {
+    let base = [0.0; 3];
+    let window = opening(base, 1.5, 2.5, 0.5, 2.0);
+    for gap in [31e-6, 1e-3] {
+        let mut st = RectFastStats::default();
+        let cut = subtract_rect_openings(&wall_in_two_parts(gap), &[window], &mut st).expect("fires");
+        assert_eq!(open_edges(&cut), 0, "gap {gap}");
+    }
+}
+
+/// [`wall`] with a front face that leaves out `x = 2.0 .. 2.0 + gap`.
+fn wall_in_two_parts(gap: f64) -> Mesh {
+    let mut host = wall([0.0; 3]);
+    // The front is the third face, corners 8..12 and triangles 4 and 5.
+    host.indices.drain(12..18);
+    for (x0, x1) in [(0.0, 2.0), (2.0 + gap, 4.0)] {
+        let b = (host.positions.len() / 3) as u32;
+        for (x, z) in [(x0, 0.0), (x1, 0.0), (x1, 3.0), (x0, 3.0)] {
+            host.positions.extend([x as f32, 0.0, z]);
+            host.normals.extend([0.0, -1.0, 0.0]);
+        }
+        host.indices.extend([b, b + 1, b + 2, b, b + 2, b + 3]);
+    }
+    host
+}
+
+/// The front face has one more corner, half way along its top edge. The top face does
+/// not, so three edges have no partner, but the wall is whole.
+#[test]
+fn a_host_with_an_edge_split_on_one_side_only_is_a_box() {
+    for at in [0.0f64, 300.0] {
+        let base = [at; 3];
+        let mut host = wall(base);
+        let split = (host.positions.len() / 3) as u32;
+        host.positions.extend([at + 2.0, at, at + 3.0].map(|c| c as f32));
+        host.normals.extend([0.0, -1.0, 0.0]);
+        // The front is the third face: corners 8..12, the top edge from 10 to 11.
+        assert_eq!(host.indices[15..18], [8, 10, 11]);
+        host.indices.splice(15..18, [8, 10, split, 8, split, 11]);
+        assert_eq!(open_edges(&host), 2 * 3, "at {at}");
+        let window = opening(base, 1.5, 2.5, 0.5, 2.0);
+        let mut st = RectFastStats::default();
+        let cut = subtract_rect_openings(&host, &[window], &mut st).expect("fires");
+        assert_eq!((st.fired, st.defer_host_not_box), (1, 0), "at {at}");
+        assert_eq!((open_edges(&cut), degenerate(&cut)), (0, 0), "at {at}");
+        let whole = subtract_rect_openings(&wall(base), &[window], &mut st).expect("fires");
+        assert_eq!(cut.positions, whole.positions, "at {at}");
+    }
+}
+
+/// A box that lacks a triangle is cut as the whole box, if it has twelve or more left
+/// or is a plain one with eleven. Fewer, or one listed twice, are not a box.
+#[test]
+fn a_box_without_one_triangle_is_cut_as_the_whole_box() {
+    let base = [0.0; 3];
+    let whole = wall(base);
+    let window = opening(base, 1.5, 2.5, 0.5, 2.0);
+    let expected = subtract_rect_openings(&whole, &[window], &mut RectFastStats::default()).expect("fires");
+    let fires = |host: &Mesh| {
+        let mut st = RectFastStats::default();
+        let cut = subtract_rect_openings(host, &[window], &mut st);
+        assert_eq!(st.defer_host_not_box, u64::from(cut.is_none()));
+        cut.inspect(|cut| assert_eq!(cut.positions, expected.positions)).is_some()
+    };
+    for lost in 0..12 {
+        let mut eleven = whole.clone();
+        eleven.indices.drain(lost * 3..lost * 3 + 3);
+        assert!(fires(&eleven), "triangle {lost} missing");
+        for second in 0..11 {
+            let mut ten = eleven.clone();
+            ten.indices.drain(second * 3..second * 3 + 3);
+            assert!(!fires(&ten), "triangle {lost} missing, then {second}");
+            let mut finer = eleven.clone();
+            split_in_three(&mut finer, second);
+            assert!(fires(&finer), "triangle {lost} missing, {second} in three parts");
+        }
+        for twice in (0..12).filter(|&t| t != lost) {
+            // Twelve triangles on all six faces, one of them listed twice.
+            let mut open = whole.clone();
+            let copy: [u32; 3] = std::array::from_fn(|k| whole.indices[twice * 3 + k]);
+            open.indices[lost * 3..lost * 3 + 3].copy_from_slice(&copy);
+            assert!(!fires(&open), "triangle {lost} missing, {twice} twice");
+        }
+    }
+    let mut doubled = whole.clone();
+    doubled.indices.extend_from_within(..);
+    assert!(!fires(&doubled), "every triangle twice");
+    // Still boxes: wound inwards, or a corner off by less than the plane tolerance.
+    let mut inward = whole.clone();
+    inward.indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
+    assert!(fires(&inward));
+    let mut one_inward = whole.clone();
+    one_inward.indices.swap(1, 2);
+    one_inward.indices.drain(33..);
+    assert!(fires(&one_inward), "and one missing");
+    let mut off = whole.clone();
+    off.positions[0] += 5e-5;
+    assert!(fires(&off));
+}
+
+/// A box of eleven triangles is taken only if one triangle is missing on one face. These
+/// lack one on each of three faces, which leaves three edges open at a corner and five or
+/// more elsewhere, or most of a single face, which leaves five or seven open in one plane.
+#[test]
+fn a_box_of_eleven_triangles_with_another_hole_defers() {
+    let base = [0.0; 3];
+    let window = opening(base, 1.5, 2.5, 0.5, 2.0);
+    let open_after = |mut host: Mesh, lost: [usize; 3]| {
+        for t in lost.into_iter().rev() {
+            host.indices.drain(t * 3..t * 3 + 3);
+        }
+        host
+    };
+    let refused = |host: &Mesh, what: &str| {
+        assert_eq!(host.triangle_count(), 11, "{what}");
+        assert!(signed_volume(host) / 2.4 > 0.7, "{what}: not refused for its volume");
+        assert!(subtract_rect_openings(host, &[window], &mut RectFastStats::default()).is_none(), "{what}");
+        EdgeLedger::build(host, VertexKey::GridDiv(1e-4), Degenerate::SkipTriangle).unbalanced().count()
+    };
+    let mut at_a_corner = 0;
+    for lost in (0..12).flat_map(|c| (0..c).flat_map(move |b| (0..b).map(move |a| [a, b, c]))) {
+        if lost[0] / 2 == lost[1] / 2 || lost[1] / 2 == lost[2] / 2 {
+            continue; // two on one face
+        }
+        let mut host = open_after(wall(base), lost);
+        split_in_three(&mut host, 0);
+        at_a_corner += usize::from(refused(&host, &format!("without {lost:?}")) == 3);
+    }
+    assert_eq!(at_a_corner, 1);
+    // The first face in four triangles, 0, 1, 12 and 13, of which one of the small ones stays.
+    for (lost, open) in [([0, 1, 12], 7), ([0, 1, 13], 5), ([1, 12, 13], 5)] {
+        let mut host = wall(base);
+        split_in_three(&mut host, 0);
+        assert_eq!(refused(&open_after(host, lost), &format!("one face without {lost:?}")), open);
+    }
+}
+
+/// A surface with holes is the box only while it keeps more than half the volume. Each
+/// face carries a sixth of it, and all of them shrink here.
+#[test]
+fn a_box_with_less_than_half_its_surface_volume_defers() {
+    let base = [0.0; 3];
+    let window = opening(base, 1.5, 2.5, 0.5, 2.0);
+    for (share, taken) in [(0.8f32, true), (0.6, true), (0.4, false), (0.2, false)] {
+        let mut host = wall(base);
+        for face in host.positions.chunks_exact_mut(12) {
+            let across = (0..3).find(|&k| (1..4).any(|v| face[v * 3 + k] != face[k])).expect("a face");
+            (0..4).for_each(|v| face[v * 3 + across] *= share);
+        }
+        let volume = signed_volume(&host) / 2.4;
+        assert!((volume - f64::from(share)).abs() < 1e-3, "{volume}, not {share}");
+        let cut = subtract_rect_openings(&host, &[window], &mut RectFastStats::default());
+        assert_eq!(cut.is_some(), taken, "{share} of the volume");
+    }
+}
+
+/// Put a corner in the middle of triangle `t`.
+fn split_in_three(mesh: &mut Mesh, t: usize) {
+    let [a, b, c]: [u32; 3] = std::array::from_fn(|k| mesh.indices[t * 3 + k]);
+    let middle = (mesh.positions.len() / 3) as u32;
+    for k in 0..3 {
+        let sum: f32 = [a, b, c].iter().map(|&i| mesh.positions[i as usize * 3 + k]).sum();
+        mesh.positions.push(sum / 3.0);
+        mesh.normals.push(mesh.normals[a as usize * 3 + k]);
+    }
+    mesh.indices[t * 3 + 2] = middle;
+    mesh.indices.extend([b, c, middle, c, a, middle]);
+}
+
+#[test]
+fn an_opening_bound_that_is_not_a_number_defers() {
+    let base = [0.0; 3];
+    for bound in 0..6 {
+        let mut window = opening(base, 1.5, 2.5, 0.5, 2.0);
+        if bound < 3 { window.0[bound] = f64::NAN } else { window.1[bound - 3] = f64::NAN }
+        let mut st = RectFastStats::default();
+        assert!(subtract_rect_openings(&wall(base), &[window], &mut st).is_none(), "bound {bound}");
+        assert_eq!((st.fired, st.defer_near_edge), (0, 1));
+    }
+    // An infinite bound is a box without end, clamped to the host.
+    let mut window = opening(base, 1.5, 2.5, 0.5, 2.0);
+    window.1[0] = f64::INFINITY;
+    let cut = subtract_rect_openings(&wall(base), &[window], &mut RectFastStats::default()).unwrap();
+    assert_eq!(open_edges(&cut), 0);
+}

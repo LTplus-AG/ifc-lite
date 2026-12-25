@@ -18,7 +18,7 @@ import { useViewerStore } from '@/store';
 import { groupingColumnIds, type ListResult, type ListRow, type ColumnDefinition, type ListGrouping } from '@ifc-lite/lists';
 import type { ProjectUnits } from '@ifc-lite/parser';
 import { exportList, buildExportModel, type ExportFormat } from '@/lib/lists/export';
-import { resolveListColumnUnits } from '@/lib/units/list-column-units';
+import { leavesOutNumbers, resolveListColumnUnits } from '@/lib/units/list-column-units';
 import { PlainButton } from '@/components/ui/plain-button';
 import { toast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
@@ -110,6 +110,7 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
     () => sortedRows.map((r) => ({ ...r, values: r.values.map((v, i) => unitResolver.convertCell(i, v, r.modelId)) })),
     [sortedRows, unitResolver],
   );
+  const unknownUnits = useMemo(() => leavesOutNumbers(sortedRows, displayRows, columns), [sortedRows, displayRows, columns]);
 
   // ── Grouping / aggregation derived from the definition ──
   // Multi-criteria grouping (issue #1790): ordered group-by columns,
@@ -252,7 +253,7 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
     });
     void exportList(format, model).catch((error) => {
       console.error('[Lists] export failed:', error);
-      toast.error(t('lists.resultsTable.exportFailed', { message: error instanceof Error ? error.message : 'Unknown error' }));
+      toast.error(t('lists.resultsTable.exportFailed', { message: error instanceof Error ? error.message : t('bulkPropertyEditor.unknownError') }));
     });
   }, [result.incompleteMaterials, listName, columns, sortedRows, grouping, sortCol, sortDir, numericCols, columnWidths, modelUnits, unitDisplayOverrides, t]);
   // Every rendered line's member rows, in the virtualizer's index space: a
@@ -262,7 +263,7 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
     [scheduleMode, scheduleRows, items]);
   const selection = useListRowSelection(selectionLines, scheduleMode ? 'schedule' : 'nested');
   return (
-    <ListResultChrome result={result} visibleCount={sortedRows.length}
+    <ListResultChrome result={result} unknownUnits={unknownUnits} visibleCount={sortedRows.length}
       filters={<ListResultsFilters searchQuery={searchQuery} onSearch={setSearchQuery} visibleOnly={filterByVisibility}
         onToggleVisible={() => setFilterByVisibility(value => !value)} count={sortedRows.length} total={result.rows.length} />}
       actions={<ListResultsExports onExport={handleExport} />}>

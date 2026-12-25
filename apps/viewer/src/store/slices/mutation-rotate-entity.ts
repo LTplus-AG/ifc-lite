@@ -13,6 +13,7 @@
  * the `$` record and drops the new IfcDirection.
  */
 
+import type { Refused } from '@/lib/refusal';
 import type { Mutation } from '@ifc-lite/mutations';
 import type { ViewerState } from '../index.js';
 import { getEntityCenter } from '@/utils/viewportUtils';
@@ -22,9 +23,10 @@ import { rotateProductYaw } from '@/lib/placement-edit.js';
 import { newMutationBatchId } from './mutation-batch-tags.js';
 import { remeshGridPlacementAfterCommit } from './mutation-grid-remesh';
 import { recordModellingCommit, type ModellingStore } from './mutation-modelling-records.js';
+import { noteMove } from './mutation-room-history.js';
 
 type Get = () => ViewerState;
-type RotateOutcome = { ok: true; newYawZ: number } | { ok: false; reason: string };
+type RotateOutcome = { ok: true; newYawZ: number } | Refused;
 
 /** Rotate an entity with an implicit RefDirection as one undo step. */
 export function rotateImplicitRefEntity(
@@ -57,5 +59,5 @@ export function presentEntityRotation(
     }
   }
   // Mirror to peers as the entity's placement (`usd::xformop` refDirection).
-  get().mirrorPlacementEdit(modelId, expressId, [0, 0, 0], deltaYaw);
+  noteMove(get(), modelId, mutation, get().mirrorPlacementEdit(modelId, expressId, [0, 0, 0], deltaYaw));
 }

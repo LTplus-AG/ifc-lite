@@ -28,11 +28,12 @@ import { HudChip, HudItem } from '../viewport-ui/hud';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
 import type { CesiumBridge } from '@/lib/geo/cesium-bridge';
+import { GroundHeightReader } from '@/lib/geo/ground-height-reader';
 import { loadCesium } from './cesium/cesium-module';
 import { addDataSourceLayer } from './cesium/addDataSourceLayer';
 import { configureCesiumScene, createCesiumViewer, setupCesiumDataSource } from './cesium/initCesiumViewer';
 import { useCesiumBridge } from './cesium/useCesiumBridge';
-import { useCesiumModel } from './cesium/useCesiumModel';
+import { useCesiumModel, type UseCesiumModelParams } from './cesium/useCesiumModel';
 import { useCesiumSolar } from './cesium/useCesiumSolar';
 import { useCesiumCameraSync } from './cesium/useCesiumCameraSync';
 import { bindGroundXray } from './cesium/bindGroundXray';
@@ -43,6 +44,7 @@ export interface CesiumOverlayProps {
   projectedCRS?: ProjectedCRS;
   coordinateInfo?: CoordinateInfo;
   geometryResult?: GeometryResult | null;
+  typeHidden?: UseCesiumModelParams['typeHidden'];
   /** IFC project length unit → metres (e.g. 0.001 for mm models). Default 1. */
   lengthUnitScale?: number;
   /** IfcBuildingStorey elevations (express id → metres, viewer-Y aligned).
@@ -61,6 +63,7 @@ export function CesiumOverlay({
   projectedCRS,
   coordinateInfo,
   geometryResult,
+  typeHidden,
   lengthUnitScale = 1,
   storeyElevations,
   computedIsolatedIds,
@@ -72,6 +75,7 @@ export function CesiumOverlay({
   const viewerRef = useRef<InstanceType<typeof import('cesium').Viewer> | null>(null);
   /** Published synchronously after construction; retires all async owners (#4807). */
   const viewerLifetimeRef = useRef<CesiumViewerLifetime | null>(null);
+  const [groundReader] = useState(() => new GroundHeightReader());
   const bridgeRef = useRef<CesiumBridge | null>(null);
   const cameraBridgeRef = useRef<CesiumBridge | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -104,7 +108,6 @@ export function CesiumOverlay({
   const customTilesetUrl = dataSource === 'custom-3dtiles' ? storedCustomTilesetUrl : null;
   const ionToken = useViewerStore((s) => s.cesiumIonToken);
   const terrainEnabled = useViewerStore((s) => s.cesiumTerrainEnabled);
-  const terrainClipY = useViewerStore((s) => s.cesiumTerrainClipY);
 
   // Active 3D context tileset (Google Photorealistic / OSM buildings) — kept so
   // solar mode can toggle its shadow casting/receiving.
@@ -199,6 +202,7 @@ export function CesiumOverlay({
 
     return () => {
       cancelled = true;
+      groundReader.cancelPending();
       destroyOwnedViewer();
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current);
@@ -215,13 +219,14 @@ export function CesiumOverlay({
       setOsmIncomplete(false);
       setBasemapWarning(null);
     };
-  }, [cesiumEnabled, ionToken, terrainEnabled, dataSource, customBasemap, customTilesetUrl, t]);
+  }, [cesiumEnabled, ionToken, terrainEnabled, dataSource, customBasemap, customTilesetUrl, t, groundReader]);
 
   // ─── Coordinate bridge: georeference to a place on the globe ────────────
   // After the viewer effect (it needs a live viewer for terrain sampling) and
   // before the model hook, which rebuilds its matrix from `bridgeVersion`.
   const { bridgeVersion } = useCesiumBridge({
     status,
+    groundReader,
     viewerRef,
     viewerLifetimeRef,
     bridgeRef,
@@ -246,6 +251,7 @@ export function CesiumOverlay({
     viewerLifetimeRef,
     bridgeRef,
     geometryResult,
+    typeHidden,
     coordinateInfo,
     mapConversion,
     projectedCRS,
@@ -271,7 +277,7 @@ export function CesiumOverlay({
   invalidateSolarRef.current = invalidateSolar;
 
   // ─── Camera sync: mirror the viewport's pose onto the globe, per frame ──
-  useCesiumCameraSync({ status, viewerRef, bridgeRef, cameraBridgeRef, terrainClipY, rafRef });
+  useCesiumCameraSync({ status, viewerRef, bridgeRef, cameraBridgeRef, rafRef });
 
   if (!cesiumEnabled || !mapConversion || !projectedCRS) {
     return null;

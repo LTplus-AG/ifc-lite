@@ -11,14 +11,26 @@ import {
   type SchemaVersionWithRegistry,
 } from '@ifc-lite/parser';
 
+/** One answer per schema and class: undoing or publishing an element asks for each of its records (#14700), and
+ * finding a class goes through the whole schema. */
+function perClass<T>(find: (store: IfcDataStore, type: string) => T): (store: IfcDataStore, type: string) => T {
+  const found = new Map<string, T>();
+  return (store, type) => {
+    const key = `${store.schemaVersion}:${type}`;
+    let answer = found.get(key);
+    if (answer === undefined) found.set(key, answer = find(store, type));
+    return answer;
+  };
+}
+
 /** Resolve positional attributes against the model's actual IFC schema. */
-export function attributeNamesForStore(store: IfcDataStore, type: string): string[] {
+export const attributeNamesForStore = perClass((store, type): readonly string[] => {
   if (store.schemaVersion === 'IFC5') return getAttributeNamesAcrossSchemas(type);
   const registry = getSchemaRegistryForVersion(store.schemaVersion as SchemaVersionWithRegistry);
   const upper = type.toUpperCase();
   const entity = Object.values(registry.entities).find(candidate => candidate.name.toUpperCase() === upper);
   return entity?.allAttributes?.map(attribute => attribute.name) ?? getAttributeNamesAcrossSchemas(type);
-}
+});
 
 const REGISTRY_VERSIONS: readonly SchemaVersionWithRegistry[] = ['IFC4X3', 'IFC4', 'IFC2X3'];
 
@@ -48,7 +60,7 @@ function referenceSlots(registry: SchemaRegistry, type: string, names: readonly 
  * as IFC4X3 `IfcSolidStratum` in an IFC4 file) takes its attribute names from every
  * bundled schema, so its reference metadata must come from the same schemas —
  * never an all-false row that would serialize `#123` as plain data. */
-export function referenceAttributeSlotsForStore(store: IfcDataStore, type: string): boolean[] {
+export const referenceAttributeSlotsForStore = perClass((store, type): readonly boolean[] => {
   const names = attributeNamesForStore(store, type);
   const own = store.schemaVersion === 'IFC5'
     ? null
@@ -58,4 +70,26 @@ export function referenceAttributeSlotsForStore(store: IfcDataStore, type: strin
     .map(version => referenceSlots(getSchemaRegistryForVersion(version), type, names))
     .filter((slots): slots is boolean[] => slots !== null);
   return names.map((_, index) => perRegistry.some(slots => slots[index]));
-}
+});
+
+/** Slots that hold one number, by the EXPRESS declaration in any bundled schema. */
+export const numberAttributeSlotsForStore = perClass((store, type): readonly boolean[] => {
+  const names = attributeNamesForStore(store, type), upper = resolveEntityNameAlias(type).toUpperCase();
+  const isNumber = ({ types }: SchemaRegistry, declared: string | undefined): boolean => {
+    for (let at = declared, steps = 0; at !== undefined && steps < 8; at = types[at], steps++) {
+      if (/^(REAL|INTEGER|NUMBER)$/i.test(at)) return true;
+    }
+    return false;
+  };
+  const found = REGISTRY_VERSIONS.map(version => {
+    const registry = getSchemaRegistryForVersion(version);
+    const entity = Object.values(registry.entities).find(candidate => candidate.name.toUpperCase() === upper);
+    return names.map(name => {
+      const attribute = entity?.allAttributes?.find(candidate => candidate.name === name);
+      return !!attribute && !attribute.isArray && !attribute.isList && !attribute.isSet && isNumber(registry, attribute.type);
+    });
+  });
+  return names.map((_, index) => found.some(slots => slots[index]));
+});
+
+export const ifcClassUri = (code: string): string => `https://identifier.buildingsmart.org/uri/buildingsmart/ifc/5/class/${code}`;

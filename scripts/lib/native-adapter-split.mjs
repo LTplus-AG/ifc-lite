@@ -202,6 +202,17 @@ export function splitProblems(text) {
   // A named list dropped pkg-diff, which the viewer build imports.
   const wasmUpload = steps(jobBlock(text, 'na-wasm')).find((t) => has(t, 'name: na-split-wasm-pkg'));
   if (!wasmUpload || !has(wasmUpload, 'path: packages/wasm/pkg*') || !has(wasmUpload, 'include-hidden-files: true')) out.push(`${WORKFLOW}: na-wasm must hand over every bundle build-wasm.sh writes (path: packages/wasm/pkg*, include-hidden-files: true) as na-split-wasm-pkg`);
+  // tiles3d's build refuses an engine without its context WASM, which @ifc-lite/wasm does not carry (#14696).
+  const contextWasm = 'packages/tiles3d/src/metadata-wasm';
+  if (!steps(jobBlock(text, 'na-wasm')).some((t) => has(t, 'name: na-split-context-wasm') && has(t, `path: ${contextWasm}/ifc_lite_context_bg.wasm`))) out.push(`${WORKFLOW}: na-wasm must hand over the tiles3d context WASM as na-split-context-wasm`);
+  const wasmSteps = steps(jobBlock(text, 'na-wasm'));
+  const glueAt = wasmSteps.findIndex((t) => has(t, `run: git diff --exit-code -- ${contextWasm}`) && !/^\s*(continue-on-error|if):/m.test(t));
+  const builtAt = wasmSteps.findIndex((t) => has(t, 'run: node packages/tiles3d/scripts/build-metadata-wasm.mjs'));
+  if (builtAt < 0 || glueAt < builtAt) out.push(`${WORKFLOW}: na-wasm must compare the committed context glue with the generated one after building it (git diff --exit-code -- ${contextWasm}); only the binary is handed over`);
+  for (const id of SPLIT_LANE_JOBS) {
+    const own = steps(jobBlock(text, id));
+    if (own.some((t) => /download-artifact@/.test(t) && has(t, 'name: na-split-wasm-pkg')) && !own.some((t) => /download-artifact@/.test(t) && has(t, 'name: na-split-context-wasm') && has(t, `path: ${contextWasm}`))) out.push(`${WORKFLOW}: split job ${id} takes na-wasm's engine, so it must also download na-split-context-wasm to ${contextWasm}`);
+  }
   const viewerUploads = steps(jobBlock(text, 'na-viewer')).filter((t) => /\buses: actions\/upload-artifact@/.test(t));
   const engine = viewerUploads.find((t) => has(t, 'name: cli-retained-engine'));
   const dist = viewerUploads.find((t) => has(t, 'name: cli-dist'));

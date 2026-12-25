@@ -139,11 +139,12 @@ it('reports the typed value whose allocation would exceed the STEP id limit (#10
   const store = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer);
   const exported = new StepExporter(store).export({ schema: 'IFC4' });
   const content = new TextDecoder().decode(exported.content);
-  expect(content).toContain('IFCMASSDENSITYMEASURE(7800.)');
-  expect(content).not.toContain('IFCMASSDENSITYMEASURE(7850.)');
+  // The last id goes to the record that comes first in the file, though its number is higher (#14624).
+  expect(content).toContain('IFCMASSDENSITYMEASURE(7850.)');
+  expect(content).not.toContain('IFCMASSDENSITYMEASURE(7800.)');
   expect(analyzeConversionLoss(store, 'IFC2X3', 'IFC4').entries).toContainEqual(expect.objectContaining({
     sourceType: 'IFCGENERALMATERIALPROPERTIES',
-    expressIds: [4294967294],
+    expressIds: [2],
     droppedAttributes: ['MassDensity'],
   }));
 });

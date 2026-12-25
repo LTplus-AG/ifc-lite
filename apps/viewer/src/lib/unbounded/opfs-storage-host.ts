@@ -6,18 +6,26 @@
  * Browser OPFS host adapter and manifest types/validation for `OpfsStorageController`.
  */
 
-import { GEOMETRY_OUTPUT_REVISION } from '../../hooks/geometryCacheKey.js';
+import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
+import { holdFolder, makeRoom, makeRoomAfterScan, markUsed, spareFolder, trimFolders, type StorageEnv } from './opfs-folder-cleanup.js';
+import { shortWrite } from './opfs-storage-error.js';
 import type { SyncAccessHandleLike } from './sorted-run-table.js';
-import type { SerializedRingState } from './tile-cache-ring.js';
+import { isQuotaExceededError, type SerializedRingState } from './tile-cache-ring.js';
 
 export const UNBOUNDED_OPFS_ROOT_DIR = 'ifc-lite-unbounded-v1';
+export const folderOf = (key: string) => `m_${key}`;
 /**
  * 2: `TMT2` (`suppressHlod`) and `UTL2` (prototype hash) write-format changes (#13206).
  * 3: the manifest names its `geometryRevision` (#14048). A version-2 viewer (a rollback, a tab still open) does not
  * compare that field: it would add its own tiles to the entry and write the revision it read back unchanged.
  * Later geometry revisions need no raise here, because this build compares the field.
+ * 4: products are assigned to tiles by placements that the scanner alone cannot follow. A version-3 index has a tile
+ * for each such product, at the origin.
+ * 5: products without a known position share tiles that are marked as such.
+ * 6: a product number that appears twice in the file is in one tile. A version-5 index can have it in two.
+ * 7: units defined through other units are read as in whole files. A version-6 index can have the wrong size or angles.
  */
-export const UNBOUNDED_MANIFEST_VERSION = 3;
+export const UNBOUNDED_MANIFEST_VERSION = 7;
 
 export interface OpfsDirLike {
   openSync(name: string): Promise<SyncAccessHandleLike>;
@@ -27,9 +35,23 @@ export interface OpfsDirLike {
 }
 
 export interface OpfsStorageHost {
-  getKeyDir(key: string, create: boolean): Promise<OpfsDirLike>;
+  /** Remove old folders so that the file `key` fits, or none if it never does. */
+  makeRoom(key: string, requiredBytes: number): Promise<void>;
+  /** The same for the next try, after the scan of `key` has been refused a write. */
+  makeRoomAfterScan(key: string, requiredBytes: number): Promise<void>;
+  /** Remove the oldest folders above the limit for all of them, now that the one of `key` is complete. */
+  trim(key: string): Promise<void>;
+  /** The finished folder of `key` has been opened now. */
+  markUsed(key: string): Promise<void>;
+  /**
+   * From the first call on, no tab removes this folder until the worker ends. While another tab is removing it, this is
+   * an empty folder of its own instead, so the file is read from its source. `folder` is the one that an earlier worker
+   * of this tab used.
+   */
+  getKeyDir(key: string, create: boolean, folder?: string): Promise<OpfsDirLike>;
+  /** The name of the folder that this worker uses for `key`. */
+  folderFor(key: string): string;
   probeSyncAccessHandle(): Promise<{ supported: boolean; reason?: string }>;
-  estimateQuota(): Promise<{ quotaBytes: number; usageBytes: number }>;
 }
 
 export interface PairFenceMeta {
@@ -49,6 +71,8 @@ export interface UnboundedManifest {
   schema: string;
   lengthScale: number;
   planeAngleToRadians: number;
+  /** What the scan reported about the units. A load from this index does not read them, so it repeats the reports. */
+  unitReports?: string[];
   rtcZup: [number, number, number];
   needsShift: boolean;
   totalEntities: number;
@@ -109,20 +133,63 @@ export function isOpfsNotFoundError(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'NotFoundError';
 }
 
-export function wrapBrowserDir(dir: FileSystemDirectoryHandle): OpfsDirLike {
+/** Replace everything in an open file. It is emptied first, so a shorter content leaves no old bytes behind. */
+export function replaceContent(h: SyncAccessHandleLike, name: string, data: ArrayBuffer | Uint8Array): void {
+  h.truncate(0);
+  if (data.byteLength > 0) {
+    const written = h.write(data, { at: 0 });
+    if (written !== data.byteLength) throw shortWrite(`OPFS short write for ${name}`, written, data.byteLength);
+  }
+  h.flush();
+}
+
+/**
+ * Called before each step that can stop for good, such as closing a file the browser has dropped (#14704). The step, or
+ * the next sign of life, is due within `limitMs`.
+ */
+export type SignOfLife = (limitMs?: number) => void;
+/** Silence does not tell a slow step from one that never ends, so this is more than any step takes on a slow disk. */
+export const STEP_LIMIT_MS = 600_000;
+/** For closing a file, which writes nothing, and until the first test of the storage is over, which can be repeated. */
+export const SHORT_LIMIT_MS = 30_000;
+
+/** `h`, with a sign of life at each step. */
+export function reportSteps(h: SyncAccessHandleLike, alive: SignOfLife): SyncAccessHandleLike {
+  return {
+    getSize: () => { alive(); return h.getSize(); },
+    read: (target, options) => { alive(); return h.read(target, options); },
+    write: (source, options) => { alive(); return h.write(source, options); },
+    truncate: size => { alive(); h.truncate(size); },
+    flush: () => { alive(); h.flush(); alive(); },
+    close: () => { alive(SHORT_LIMIT_MS); try { h.close(); } finally { alive(); } },
+  };
+}
+
+/** Send a sign of life at most once a second, unless its limit is a new one. */
+export function signsOfLife(send: (limitMs: number) => void, now = () => performance.now()): SignOfLife {
+  let sent = -Infinity, last = 0;
+  return (limitMs = STEP_LIMIT_MS) => {
+    if (limitMs === last && now() - sent < 1000) return;
+    sent = now();
+    send(last = limitMs);
+  };
+}
+
+export function wrapBrowserDir(dir: FileSystemDirectoryHandle, alive: SignOfLife = () => {}): OpfsDirLike {
+  const step = async <T>(result: Promise<T>): Promise<T> => { alive(); try { return await result; } finally { alive(); } };
   const openSync = async (name: string): Promise<SyncAccessHandleLike> => {
-    const fh = await dir.getFileHandle(name, { create: true }) as OpfsFileHandleWithSync;
+    const fh = await step(dir.getFileHandle(name, { create: true })) as OpfsFileHandleWithSync;
     if (typeof fh.createSyncAccessHandle !== 'function') {
       throw new Error('OPFS FileSystemSyncAccessHandle unavailable in this browser context');
     }
-    return fh.createSyncAccessHandle();
+    return reportSteps(await step(fh.createSyncAccessHandle()), alive);
   };
   return {
     openSync,
     async readSmallFile(name: string): Promise<ArrayBuffer | null> {
       try {
-        const fh = await dir.getFileHandle(name);
-        return (await fh.getFile()).arrayBuffer();
+        const file = await step((await step(dir.getFileHandle(name))).getFile());
+        return await step(file.arrayBuffer());
       } catch (err) {
         if (isOpfsNotFoundError(err)) return null;
         throw err;
@@ -131,21 +198,14 @@ export function wrapBrowserDir(dir: FileSystemDirectoryHandle): OpfsDirLike {
     async writeSmallFile(name: string, data: ArrayBuffer | Uint8Array): Promise<void> {
       const h = await openSync(name);
       try {
-        h.truncate(0);
-        if (data.byteLength > 0) {
-          const written = h.write(data, { at: 0 });
-          if (written !== data.byteLength) {
-            throw new Error(`OPFS short write for ${name}: wrote ${written} of ${data.byteLength} bytes`);
-          }
-        }
-        h.flush();
+        replaceContent(h, name, data);
       } finally {
         h.close();
       }
     },
     async removeEntry(name: string): Promise<void> {
       try {
-        await dir.removeEntry(name);
+        await step(dir.removeEntry(name));
       } catch (err) {
         if (isOpfsNotFoundError(err)) return;
         throw err;
@@ -154,43 +214,88 @@ export function wrapBrowserDir(dir: FileSystemDirectoryHandle): OpfsDirLike {
   };
 }
 
-export function createBrowserOpfsHost(): OpfsStorageHost {
+const PROBE_FILE = /^_ifc_lite_sync_probe\..+\.tmp$/;
+const DAY_MS = 86_400_000;
+
+/** Remove test files that a closed tab or a stopped worker left behind. One of today can belong to a test in another tab. */
+async function removeOldProbeFiles(root: FileSystemDirectoryHandle): Promise<void> {
+  for await (const [name, entry] of root.entries()) {
+    if (entry.kind !== 'file' || !PROBE_FILE.test(name)) continue;
+    try {
+      const { lastModified } = await (entry as FileSystemFileHandle).getFile();
+      if (Date.now() - lastModified > DAY_MS) await root.removeEntry(name);
+    } catch (error) {
+      if (!isOpfsNotFoundError(error)) throw error; // Another tab has removed it.
+    }
+  }
+}
+
+export function createBrowserOpfsHost(alive: SignOfLife = () => {}, env: StorageEnv = navigator): OpfsStorageHost {
+  const names = new Map<string, string>();
+  const nameOf = (key: string) => names.get(key) ?? folderOf(key);
   return {
-    async getKeyDir(key: string, create: boolean): Promise<OpfsDirLike> {
-      const root = await navigator.storage.getDirectory();
+    makeRoom(key, requiredBytes) {
+      const isFull = () => this.probeSyncAccessHandle().then(() => false, (error: unknown) => {
+        if (isQuotaExceededError(error)) return true;
+        throw error;
+      });
+      return makeRoom(env, UNBOUNDED_OPFS_ROOT_DIR, nameOf(key), requiredBytes, isFull);
+    },
+    makeRoomAfterScan: (key, requiredBytes) => makeRoomAfterScan(env, UNBOUNDED_OPFS_ROOT_DIR, nameOf(key), requiredBytes),
+    trim: key => trimFolders(env, UNBOUNDED_OPFS_ROOT_DIR, nameOf(key)),
+    async markUsed(key: string): Promise<void> { await markUsed(await this.getKeyDir(key, false)); },
+    folderFor: nameOf,
+    async getKeyDir(key: string, create: boolean, folder?: string): Promise<OpfsDirLike> {
+      let name = names.get(key) ?? folder ?? folderOf(key);
+      alive();
+      if (!names.has(key)) {
+        if (!(await holdFolder(env.locks, name))) {
+          name = spareFolder();
+          // With this name the user is told that the stored files cannot be read, and can retry.
+          if (!(await holdFolder(env.locks, name))) throw new DOMException('The browser gives no lock for the stored files', 'UnknownError');
+        }
+        names.set(key, name);
+      }
+      const root = await env.storage.getDirectory();
+      alive();
       const base = await root.getDirectoryHandle(UNBOUNDED_OPFS_ROOT_DIR, { create });
-      const dir = await base.getDirectoryHandle(`m_${key}`, { create });
-      return wrapBrowserDir(dir);
+      alive();
+      return wrapBrowserDir(await base.getDirectoryHandle(name, { create }), alive);
     },
     async probeSyncAccessHandle(): Promise<{ supported: boolean; reason?: string }> {
+      // Another tab may do the same now, and an open file is locked.
+      const probeName = `_ifc_lite_sync_probe.${crypto.randomUUID()}.tmp`;
+      let root: FileSystemDirectoryHandle | undefined;
+      const step = () => alive(SHORT_LIMIT_MS);
       try {
-        const root = await navigator.storage.getDirectory();
-        const probeName = '_ifc_lite_sync_probe.tmp';
+        step();
+        root = await env.storage.getDirectory();
+        step();
         const fh = await root.getFileHandle(probeName, { create: true }) as OpfsFileHandleWithSync;
         if (typeof fh.createSyncAccessHandle !== 'function') {
           return { supported: false, reason: 'FileSystemSyncAccessHandle is unavailable in this browser context.' };
         }
-        const h = await fh.createSyncAccessHandle();
+        step();
+        const h = reportSteps(await fh.createSyncAccessHandle(), step);
         try {
           h.truncate(0);
-          h.write(new Uint8Array([1]), { at: 0 });
+          const written = h.write(new Uint8Array([1]), { at: 0 });
+          if (written !== 1) throw shortWrite('OPFS short write in the storage test', written, 1);
           h.flush();
         } finally {
           h.close();
         }
-        try { await root.removeEntry(probeName); } catch { /* swallow-ok: probe cleanup */ }
         return { supported: true };
       } catch (err) {
-        return { supported: false, reason: err instanceof Error ? err.message : String(err) };
-      }
-    },
-    async estimateQuota(): Promise<{ quotaBytes: number; usageBytes: number }> {
-      try {
-        const est = await navigator.storage.estimate();
-        return { quotaBytes: est.quota ?? 0, usageBytes: est.usage ?? 0 };
-      } catch {
-        // swallow-ok: navigator.storage.estimate optional
-        return { quotaBytes: 0, usageBytes: 0 };
+        // The browser forbids it here, as in a private window. Any other error can pass.
+        if (err instanceof Error && err.name === 'SecurityError') return { supported: false, reason: err.message };
+        throw err;
+      } finally {
+        step();
+        await root?.removeEntry(probeName).catch(() => { /* swallow-ok: probe cleanup */ });
+        alive();
+        // Nothing waits for this: a load must not fail or stop over old files.
+        if (root) void removeOldProbeFiles(root).catch(error => console.debug('[opfs-storage] old test files stay:', error));
       }
     },
   };

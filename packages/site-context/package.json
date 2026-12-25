@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/site-context",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Bounded site-context snapshots, provider planning, provenance and offline replay, with Swiss context and qualified regional import adapters",
   "type": "module",
   "sideEffects": false,

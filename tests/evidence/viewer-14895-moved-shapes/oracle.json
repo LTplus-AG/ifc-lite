@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "If the stored copy is not told which arrays were written, a mesh moved after it was stored is read back at its old place (#14895).",
+  "key": "apps/viewer/src/lib/geometry-backing/moved-shapes.ts",
+  "mutation": "tests/evidence/viewer-14895-moved-shapes/viewer-14895-moved-shapes.oracle.patch",
+  "test": "apps/viewer/src/lib/geometry-backing/moved-shapes.test.tsx"
+}

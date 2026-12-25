@@ -19,6 +19,7 @@
  * action is one transaction, so one undo step, Auto included.
  */
 
+import { quotedRefusalError } from '@/lib/edit-refusals';
 import { RoomPlaceBar } from '@/components/viewer/tools/command/RoomPlaceBar';
 import { RoomPlacePlan, RoomPlaceScene } from '@/components/viewer/tools/command/RoomPlaceLayers';
 import { resolve as translate } from '@/i18n/registry';
@@ -63,6 +64,7 @@ const FIELDS: readonly CommandField<RoomPlaceGesture>[] = [
 function readyRooms(s: ViewerState, modelId: string, storeyId: number, plane: Workplane, weld: number, minArea: number): RoomCandidate[] {
   const rooms = storeyRooms(s, modelId, storeyId, plane, weld, minArea);
   if (rooms.status === 'loading') throw new Error(translate('roomTool.loading'));
+  if (rooms.status === 'unavailable') throw new Error(rooms.reason);
   return rooms.status === 'ready' ? rooms.rooms : [];
 }
 
@@ -210,6 +212,7 @@ export const ROOM_PLACE: ModelingCommand<RoomPlaceGesture> = {
     if (g.action === 'autoAll') return { ok: true };
     const rooms = sessionRooms(ctx, weldOf(g), isEdit(g) ? 0 : g.minArea);
     if (!rooms || rooms.status === 'loading') return { ok: false, reasonKey: 'roomTool.loading' };
+    if (rooms.status === 'unavailable') return { ok: false, reasonKey: 'modelLoad.shapesUnreadable', reason: rooms.reason };
     if (rooms.status === 'noWalls') return { ok: false, reasonKey: 'roomTool.noWalls' };
     if (isEdit(g)) return editOp(g) ? { ok: true } : { ok: false, reasonKey: 'roomLayout.edit.none' };
     if (g.action === 'footprint') return { ok: true };
@@ -233,7 +236,7 @@ export const ROOM_PLACE: ModelingCommand<RoomPlaceGesture> = {
     let id: number;
     if (g.mode === 'draw') {
       const made = get().addSpace(modelId, storeyId, { ...spaceParams(g.draw, z, height), Name: name, PredefinedType: g.PredefinedType, ObjectType: g.ObjectType || undefined });
-      if ('error' in made) throw new Error(`Couldn't add the room: ${made.error}`);
+      if ('error' in made) throw quotedRefusalError('editRefusal.add.room', made);
       id = made.expressId;
     } else {
       const room = g.hover;

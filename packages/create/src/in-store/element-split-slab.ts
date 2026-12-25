@@ -84,7 +84,7 @@ export function splitSlabDraft(env: SplitEnvironment, expressId: number, chain: 
   editor.setPositionalAttribute(chain.extrudedSolidId, 1, `#${emitted.solidPosition}`);
   editor.setPositionalAttribute(chain.extrudedSolidId, 2, `#${emitted.direction}`);
   reassignHostedOpeningsInStore(dataStore, editor, expressId, moves.map(move => ({ ...move, hostId: added.expressId })));
-  cloneElementMetadata(dataStore, view, editor, expressId, [added.expressId]);
+  cloneElementMetadata(dataStore, view, editor, expressId, [added.expressId], env.guidRandom);
   const [leftId, rightId] = keepFirst === leftIsFirst ? [expressId, added.expressId] : [added.expressId, expressId];
   return { sourceId: expressId, addedId: added.expressId, leftId, rightId, storeyId: env.storeyExpressId, element: added.element,
     openings: { toLeft: 0, toRight: 0, skipped: 0 } };

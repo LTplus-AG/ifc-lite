@@ -18,6 +18,12 @@ export interface BimcollabRelayConfig {
 }
 export interface BimcollabRelayDeps { readonly fetchImpl: typeof fetch }
 
+/**
+ * The only two Documents hosts, one per region. A route picks one of them; no
+ * request can name a host. The client decides which (`packages/source-bimcollab`).
+ */
+const EU_DOCUMENTS = 'https://api.eu.bimcollab.com';
+const UK_DOCUMENTS = 'https://api.uk.bimcollab.com';
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ID = '[A-Za-z0-9_-]+';
 const DOC_PATHS = [
@@ -34,12 +40,16 @@ export type BimcollabRoute = { target: URL; spaceGuid?: string; index: boolean; 
 export function resolveBimcollabRoute(path: string): BimcollabRoute | null {
   if (path.includes('..') || path.includes('%') || path.includes('//')) return null;
   const parts = path.split('/');
-  if (parts[0] === 'docs' && GUID.test(parts[1] ?? '')) {
-    const rest = parts.slice(2).join('/');
-    if (!DOC_PATHS.some(pattern => pattern.test(rest))) return null;
+  if (parts[0] === 'docs') {
+    // `docs/uk/<spaceGuid>/…` is UK. `docs/<spaceGuid>/…` is EU and must stay:
+    // viewer tabs loaded before the UK route existed still call it.
+    const uk = parts[1] === 'uk';
+    const [spaceGuid = '', ...tail] = parts.slice(uk ? 2 : 1);
+    const rest = tail.join('/');
+    if (!GUID.test(spaceGuid) || !DOC_PATHS.some(pattern => pattern.test(rest))) return null;
     return {
-      target: new URL(`https://api.eu.bimcollab.com/spaces/${parts[1]}/documents/v1/${rest}`),
-      spaceGuid: parts[1], index: false,
+      target: new URL(`${uk ? UK_DOCUMENTS : EU_DOCUMENTS}/spaces/${spaceGuid}/documents/v1/${rest}`),
+      spaceGuid, index: false,
     };
   }
   if (parts[0] !== 'space') return null;

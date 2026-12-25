@@ -14,7 +14,7 @@
  */
 
 import type { IfcxFile } from '@ifc-lite/ifcx';
-import { readProvenance } from '@ifc-lite/ifcx';
+import { readProvenance, stringifyIfcx } from '@ifc-lite/ifcx';
 import { getFlag, hasFlag, printJson } from '../output.js';
 import { loadEvidence, resolveSide, storeFromArgs, type LayerStore } from './layer-store.js';
 
@@ -87,7 +87,7 @@ export async function pushToRegistry(
   };
 
   for (const file of side.layers) {
-    const pushed = await call(http, 'POST', '/layers', JSON.stringify(file));
+    const pushed = await call(http, 'POST', '/layers', stringifyIfcx(file, false));
     if (pushed.status !== 201) {
       throw new Error(`registry refused layer ${file.header.id}: ${pushed.status} ${errorOf(pushed.body)}`);
     }

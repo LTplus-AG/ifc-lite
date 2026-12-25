@@ -8,11 +8,12 @@
  * storey chip, its picker and PageUp / PageDown all read this one list.
  */
 
+import type { Refusal } from '@/lib/refusal';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { derivedState } from '@/lib/derived-state';
 import type { ViewerState } from '@/store';
 import { effectiveStoreyElevation, effectiveStoreyIds } from '@/lib/commands/modeling/effective-storeys';
-import { effectiveTreeEntityName } from '@/components/viewer/hierarchy/effectiveTypeEntities';
+import { effectiveTreeEntityName } from '@/components/viewer/hierarchy/effectiveTreeEntityName';
 import { resolveWorkplane } from './registry.js';
 
 export interface WorkspaceStorey {
@@ -60,11 +61,11 @@ export function stepSessionStorey(s: ViewerState, direction: 1 | -1): boolean {
 }
 
 /** Why the session cannot draw right now, or null when it can. */
-export type WorkplaneBlock = { kind: 'noStorey' } | { kind: 'refused'; reason: string } | null;
+export type WorkplaneBlock = { kind: 'noStorey' } | ({ kind: 'refused' } & Refusal) | null;
 
 export function sessionWorkplaneBlock(s: ViewerState): WorkplaneBlock {
   const session = s.session;
   if (!session?.workplane) return { kind: 'noStorey' };
   const plane = resolveWorkplane(s, session.modelId, session.workplane);
-  return 'refused' in plane ? { kind: 'refused', reason: plane.refused } : null;
+  return 'refused' in plane ? { kind: 'refused', ...plane.refused } : null;
 }

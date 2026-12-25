@@ -17,6 +17,7 @@ import { useViewerStore, type EntityRef, type ViewerState } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { displayedTranslation } from '@/lib/model-placement/state';
+import { modelInstancesReleased } from '@/lib/geometry-backing/geometry-owner-residency';
 import { sceneGeometryReleased } from '@/lib/geometry-backing/scene-released';
 import { hasInstancedShards } from '@/store/instancedShardModels';
 import { GeometryUnavailableError, meshIsResident } from '@/lib/geometry-backing/geometry-readback';
@@ -90,37 +91,43 @@ function tessellatedDrawingGeometry(
 }
 
 export async function liveDrawingGeometry(meshes: readonly MeshData[], isCurrent: () => boolean,
-  renderer: Renderer | null = getGlobalRenderer()): Promise<DrawingGeometry> {
+  renderer: Renderer | null = getGlobalRenderer(), copiesReady = false): Promise<DrawingGeometry> {
   const state = useViewerStore.getState();
-  const instancedReleased = renderer ? sceneGeometryReleased(renderer) : false;
-  let backing: (modelId: string) => ModelGeometryBacking | undefined = () => undefined;
-  if (instancedReleased || !meshes.every(meshIsResident)) {
-    const { activeGeometryBackingTap } = await import('@/lib/geometry-backing/backing-debug-hook');
-    const tap = activeGeometryBackingTap();
-    backing = (modelId) => tap?.backing(modelId);
-  }
-  // The caller has already asserted every instanced occurrence is visible (`assertInstancedReady`), on this state.
   const indices = modelIndices(state.models);
   // Legacy single-model mode keeps no `models` entry: everything is one model.
   const legacy = state.models.size === 0;
   const visibleModels = legacy ? ['legacy'] : [...state.models].filter(([, model]) => model.visible).map(([id]) => id);
+  // One model's instances stay released when another model joins and the scene as a whole is resident again. The other
+  // model needs no stored copy then, and has no complete one while it loads. So each model has its own source (#15013).
+  const allReleased = renderer ? sceneGeometryReleased(renderer) : false;
+  const instancedReleased = new Set(renderer ? visibleModels.filter((id) => allReleased || modelInstancesReleased(renderer.getScene(), indices.get(id) ?? 0)) : []);
+  let backing: (modelId: string) => ModelGeometryBacking | undefined = () => undefined;
+  if (instancedReleased.size > 0 || !meshes.every(meshIsResident)) {
+    const { activeGeometryBackingTap } = await import('@/lib/geometry-backing/backing-debug-hook');
+    const tap = activeGeometryBackingTap();
+    // Stored again after a turn (#14908), or not completed yet (#15013). Asked once: a copy that lost its instances stays open.
+    if (!copiesReady && await tap?.replacements.ready()) return liveDrawingGeometry(meshes, isCurrent, renderer, true);
+    backing = (modelId) => tap?.backing(modelId);
+  }
+  // The caller has already asserted every instanced occurrence is visible (`assertInstancedReady`), on this state.
   const visibleIndices = legacy ? undefined : new Set(visibleModels.map((id) => indices.get(id) ?? 0));
   return new DrawingGeometry(meshes, {
     modelOf: (globalId) => drawingModelOf(state, globalId),
     visibleModels,
     modelIndexOf: (modelId) => indices.get(modelId) ?? 0,
+    headingFor: (modelId) => renderer?.getScene().getModelRotation?.(indices.get(modelId) ?? 0) ?? null,
     translationFor: (modelId) => displayedTranslation(state.modelPlacement, modelId),
     typeOf: (globalId) => {
       const ref = drawingEntityOf(state, globalId);
       const store = legacy ? state.ifcDataStore : ref && state.models.get(ref.modelId)?.ifcDataStore;
       return (ref && store?.entities.getTypeName(ref.expressId)) || undefined;
     },
-    scene: renderer && !instancedReleased ? renderer.getScene() : null,
+    scene: renderer && !allReleased ? renderer.getScene() : null,
     tessellated: tessellatedDrawingGeometry(state, renderer, visibleIndices, visibleModels, isCurrent),
     instancedReleased,
     hasInstanced: (modelId) => hasInstancedShards(modelId),
     // The scene keeps listing its instanced entities after releasing their templates.
-    listedInstanced: renderer && instancedReleased ? () => renderer.getScene().getInstancedEntityIds() : undefined,
+    listedInstanced: renderer && instancedReleased.size > 0 ? () => renderer.getScene().getInstancedEntityIds() : undefined,
     backing,
     isCurrent,
   });

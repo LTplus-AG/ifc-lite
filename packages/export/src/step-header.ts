@@ -126,6 +126,9 @@ export function assembleExportResult(pass: ExportPass): StepExportResult {
       fileSize: content.byteLength,
       warnings: pass.warnings,
       georeferencingWarnings: pass.georeferencingWarnings,
+      changedValues: pass.changedValues,
+      unitWarnings: pass.unitWarnings,
+      recordWarnings: pass.recordWarnings,
     },
   };
 }

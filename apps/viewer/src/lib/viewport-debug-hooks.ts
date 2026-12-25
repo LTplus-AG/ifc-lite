@@ -191,9 +191,10 @@ export function installViewportDebugHooks(
   // CPU geometry still referenced on the main thread, by holder (#10264). One walk per call, loaded on first use.
   host.__ifc_lite_cpu_geometry_held__ = async () => {
     const { measureCpuGeometryHeld } = await import('./perf/cpuGeometryHeld.js');
+    const { uncutTerrainMeshes } = await import('./site-context/uncut-terrain.js');
     const state = useViewerStore.getState();
     return measureCpuGeometryHeld({ models: state.models.values(), geometryResult: state.geometryResult,
-      removedMeshes: state.removedMeshes.values(), renderer });
+      removedMeshes: state.removedMeshes.values(), uncutTerrain: uncutTerrainMeshes(), renderer });
   };
   // Test/debug-only live geometry backing (#10264). Loaded on first use; releases nothing.
   host.__ifc_lite_geometry_backing__ = async (command: import('./geometry-backing/backing-debug-hook.js').GeometryBackingCommand) => {

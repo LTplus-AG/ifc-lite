@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/mutations",
-  "version": "5.2.0",
+  "version": "5.4.0",
   "description": "Mutation tracking and property editing for IFC-Lite",
   "type": "module",
   "sideEffects": false,

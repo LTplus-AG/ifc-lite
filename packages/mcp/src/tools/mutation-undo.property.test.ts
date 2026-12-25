@@ -53,3 +53,23 @@ describe('undoPendingMutations of a property delete (#10810)', () => {
     expect([row?.value, row?.unit]).toEqual([200, 'mm']);
   });
 });
+
+describe('undoPendingMutations of an unrecorded entity delete (#14532)', () => {
+  it('refuses for an added entity, whose record it cannot restore, and keeps earlier work', () => {
+    const view = new MutablePropertyView(null, 'm');
+    const slab = view.createEntity('IfcSlab', ['slab']).expressId;
+    const wall = view.createEntity('IfcWall', ['wall']).expressId;
+    view.deleteEntity(wall);
+    const before = view.getMutations();
+    expect(() => undoPendingMutations(view, 1)).toThrow(/record was not restored/);
+    expect(view.getMutations()).toEqual(before);
+    expect(view.getNewEntity(slab)).not.toBeNull();
+  });
+
+  it('still restores a deleted source entity', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.deleteEntity(500);
+    expect(undoPendingMutations(view, 1)).toBe(1);
+    expect(view.isDeleted(500)).toBe(false);
+  });
+});

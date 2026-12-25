@@ -10,7 +10,8 @@ import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { sharedRenderFrame } from '@/lib/render-frame/sharedRenderFrame';
 import { useViewerStore } from '../../store/index.js';
 import { createCoordinateInfo, createEmptyBounds, type Bounds3D } from '../../utils/localParsingUtils.js';
-import { findReferenceSpatialModel, type FederationAlignmentStatus, type ModelSpatialPlacement } from './federationAlign.js';
+import { type FederationAlignmentStatus, type ModelSpatialPlacement } from './federationAlign.js';
+import { standingReference } from './realignReference.js';
 import { alignLandXmlComponent } from './federationComponentAlignment.js';
 import { boundsFitLandXmlPrecisionBatch, boundsFitRenderFrame, declaredCrsOf, deriveLandXmlRenderFrameFromMeasurement, landXmlFrameRefusal,
   meshRenderFrameBounds, renderFrameDistanceMetres, type LandXmlDeclaredCrs, type LandXmlRenderFramePlan } from './landXmlRenderFrame.js';
@@ -107,7 +108,7 @@ export class FederatedLandXmlStreamingPlan implements FederatedLandXmlStreamingF
   coordinateInfo: CoordinateInfo;
 
   constructor(private readonly options: FederatedLandXmlStreamingOptions) {
-    this.reference = findReferenceSpatialModel()?.placement ?? null;
+    this.reference = standingReference();
     this.fallbackFrame = this.reference?.coordinateInfo
       ?? sharedRenderFrame(useViewerStore.getState().models.values())
       ?? null;
@@ -156,6 +157,7 @@ export class FederatedLandXmlStreamingPlan implements FederatedLandXmlStreamingF
     this.assertCurrent();
     if (this.frozen) throw new Error('LandXML federation preflight arrived after its destination frame froze');
     const aligned = await this.align(mesh);
+    this.assertCurrent();
     const bounds = meshRenderFrameBounds(aligned);
     if (bounds === null) throw new Error('LandXML federation preflight produced non-finite component bounds');
     mergeBounds(this.measuredBounds, bounds);
@@ -227,6 +229,7 @@ export class FederatedLandXmlStreamingPlan implements FederatedLandXmlStreamingF
       resetBounds(this.admissionRunBounds);
     }
     const aligned = await this.align(component.mesh);
+    this.assertCurrent();
     const bounds = meshRenderFrameBounds(aligned);
     if (bounds !== null) mergeBounds(this.admissionRunBounds, bounds);
     const fitsFrame = bounds !== null && boundsFitRenderFrame(bounds, this.frame.originShift);
@@ -301,6 +304,7 @@ export class FederatedLandXmlStreamingPlan implements FederatedLandXmlStreamingF
       ...(mesh.geometryAabb ? { geometryAabb: structuredClone(mesh.geometryAabb) } : {}),
     };
     const aligned = await this.align(mesh);
+    this.assertCurrent();
     const bounds = meshRenderFrameBounds(aligned);
     if (bounds === null || !boundsFitLandXmlPrecisionBatch(bounds) || !boundsFitRenderFrame(bounds, this.frame.originShift)) {
       throw new Error('LandXML federation publication diverged from its frozen admission ledger');

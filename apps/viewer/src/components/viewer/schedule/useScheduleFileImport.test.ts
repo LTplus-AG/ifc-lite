@@ -100,6 +100,10 @@ describe('shouldConfirmClobber', () => {
     );
   });
 
+  it('is true when all tasks of an edited schedule were deleted (#15020)', () => {
+    assert.strictEqual(shouldConfirmClobber({ tasks: [] }, true), true);
+  });
+
   it('is true when any task was read from the IFC model (expressId > 0)', () => {
     assert.strictEqual(
       shouldConfirmClobber({ tasks: [{ expressId: 0 }, { expressId: 42 }] }, false),

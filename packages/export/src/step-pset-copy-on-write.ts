@@ -27,7 +27,8 @@
 import { deletePassesThroughMember, removedMemberIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import type { ExportPass } from './step-export-types.js';
-import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
+import type { IfcSchemaVersion } from './schema-converter.js';
+import { splitRelation, splitRelationIds, type DefinedRelation } from './step-relation-splits.js';
 import {
   type PropertySetContext,
   entityLineText,
@@ -37,6 +38,7 @@ import {
 } from './step-property-set-readers.js';
 import { isTypeClass } from './type-owned-psets.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
+import { reusedMember } from './step-renamed-members.js';
 import type { LiveMember } from './step-pset-live-members.js';
 import { readLeadingGuid } from './merged-guid.js';
 
@@ -79,13 +81,23 @@ export interface KeptSetGlobalIdOptions {
    * onto another model's copy and lose the edit.
    */
   freshEditedSetGlobalIds?: boolean;
+  /**
+   * Write an `IfcQuantityNumber` even where the schema lacks it (#14882). For the same
+   * merge: it converts afterwards, and leaves out and reports what its own target lacks.
+   */
+  keepQuantityNumbers?: boolean;
+  /**
+   * The schema whose rule for counts the export follows, if not its own (#14817). For the
+   * same merge: whether a count keeps a fraction is up to the merged file, not to the bake.
+   */
+  countSchema?: IfcSchemaVersion;
 }
 
 /** What `settle` reads to tell whether anything else still names a set. */
 export interface RelationIndex {
-  /** Every effective IfcRelDefinesByProperties → its RelatedObjects. */
-  readonly relatedByRel: ReadonlyMap<number, readonly number[]>;
-  /** Element → the relations (and their set) that relate it. */
+  /** Every effective IfcRelDefinesByProperties → its related objects and sets. */
+  readonly relations: ReadonlyMap<number, DefinedRelation>;
+  /** Element → the relations (and each of their sets) that relate it. */
   readonly relDefinesByEntity: ReadonlyMap<number, ReadonlyArray<{ relId: number; psetId: number }>>;
 }
 
@@ -94,18 +106,18 @@ export interface RelationIndex {
  * relation's related element, or a type object's `HasPropertySets` entry.
  */
 export class SharedSetDetachments {
-  private readonly byRel = new Map<number, { setId: number; detached: Set<number> }>();
+  /** Relation → each set an element was taken off → those elements. */
+  private readonly byRel = new Map<number, Map<number, Set<number>>>();
   /** Type-owned set id → the type objects whose own copy replaces it. */
   private readonly typeOwned = new Map<number, Set<number>>();
 
   /** `entityId` gets its own copy of the set `relId` relates it to. */
   detach(relId: number, setId: number, entityId: number): void {
-    let entry = this.byRel.get(relId);
-    if (!entry) {
-      entry = { setId, detached: new Set() };
-      this.byRel.set(relId, entry);
-    }
-    entry.detached.add(entityId);
+    let bySet = this.byRel.get(relId);
+    if (!bySet) this.byRel.set(relId, bySet = new Map());
+    let detached = bySet.get(setId);
+    if (!detached) bySet.set(setId, detached = new Set());
+    detached.add(entityId);
   }
 
   /** Type object `typeId` drops `setId` from its `HasPropertySets`. */
@@ -120,8 +132,8 @@ export class SharedSetDetachments {
 
   /**
    * Decide, once every edit is collected, what each touched set becomes. A
-   * relation that still relates an element this export writes is narrowed at write time
-   * (`pass.detachedRelatedObjects`) and keeps its set and members; so does a
+   * relation that still relates an element this export writes is split at write time
+   * (`pass.relationSplits`) and keeps those sets and members; so does a
    * type-owned set another type object or a surviving relation still names.
    * Anything left with nobody is withheld with its member atoms, as before
    * #5794; `retainSharedAtoms` still rescues an atom another set names.
@@ -143,30 +155,25 @@ export class SharedSetDetachments {
       for (const memberId of memberIds) pass.skipPropertySetIds.add(memberId);
     };
     const candidates = new Set(this.typeOwned.keys());
-    const keptByRelation = new Set<number>();
-    const touchedSetByRel = new Map<number, number>();
-    for (const [relId, { setId, detached }] of this.byRel) {
-      touchedSetByRel.set(relId, setId);
-      candidates.add(setId);
-      const related = index.relatedByRel.get(relId) ?? [];
-      if (related.some((id) => !detached.has(id) && survives(id))) {
-        pass.detachedRelatedObjects.set(relId, detached);
-        keptByRelation.add(setId);
-        continue;
-      }
-      pass.skipRelationshipIds.add(relId);
+    const mint = splitRelationIds(pass, ctx);
+    for (const [relId, detached] of this.byRel) {
+      for (const setId of detached.keys()) candidates.add(setId);
+      const relation = index.relations.get(relId);
+      const split = relation ? splitRelation(relation, detached, survives, part => mint(relId, part), pass.schema === 'IFC2X3') : null;
+      if (split) pass.relationSplits.set(relId, split);
+      else pass.skipRelationshipIds.add(relId);
     }
     if (candidates.size === 0) return;
 
     // A copied occurrence can have a separate relationship to the same set
     // (#9296). Withhold the definition only after checking every surviving
     // relationship and type owner, not just the relationship being detached.
-    const stillNamed = new Set(keptByRelation);
+    const stillNamed = new Set<number>();
     for (const [entityId, rels] of index.relDefinesByEntity) {
       if (!survives(entityId)) continue;
       for (const { relId, psetId } of rels) {
-        if (touchedSetByRel.has(relId) || !candidates.has(psetId)) continue;
-        if (!pass.skipRelationshipIds.has(relId)) stillNamed.add(psetId);
+        if (!candidates.has(psetId) || pass.skipRelationshipIds.has(relId)) continue;
+        if (!this.byRel.get(relId)?.get(psetId)?.has(entityId)) stillNamed.add(psetId);
       }
     }
     for (const [type, ids] of pass.effective.byType) {
@@ -185,7 +192,7 @@ export class SharedSetDetachments {
 }
 
 /** Reuse by destination name. A different source name requires a renamed copy. */
-export type SourceMember = Pick<LiveMember, 'id' | 'name'>;
+export type SourceMember = Pick<LiveMember, 'id' | 'name'> & { readonly losesUnit?: boolean };
 export type SourceMembers = ReadonlyMap<string, ReadonlyMap<string, readonly (SourceMember | null)[]>>;
 
 /** True when `mut` is a rename DELETE that hides member `id` (no named ids means every member at the key). */
@@ -229,20 +236,13 @@ export function unmodifiedSourceMembers(
     const name = overlayMemberName(view, entityId, setName, member);
     const mut = view.getPropertyMutation(entityId, setName, name);
     if (mut !== undefined && !deletePassesThroughMember(mut, id)) continue;
-    const entry = reusable === false ? null : { id, name };
+    const entry = reusable === false ? null : reusedMember(view, member, name);
     const rows = found.get(name);
     if (rows) rows.push(entry);
     else found.set(name, [entry]);
   }
   for (const [name, rows] of found) if (rows.every(row => row === null)) found.delete(name);
   return found;
-}
-
-/** The session's edit of attribute `name` (slot `slot`) of `id`, positional before named as the writer applies them; `undefined` when none. */
-export function attributeEdit(view: MutablePropertyView, id: number, slot: number, name: string): unknown {
-  // Probed: callers pass partial, duck-typed views.
-  const positional = view.getPositionalMutationsForEntity?.(id);
-  return positional?.has(slot) ? positional.get(slot) : view.getAttributeMutationsForEntity?.(id).find((edit) => edit.name === name)?.value;
 }
 
 /**
@@ -381,19 +381,8 @@ export function retainReusedSourceMembers(pass: ExportPass): void {
         occurrences.set(prop.name, index + 1);
         // A renamed copy references its own new id; retainSharedAtoms protects surviving shared sets.
         const row = rows[index];
-        if (row?.name === prop.name) pass.skipPropertySetIds.delete(row.id);
+        if (row?.name === prop.name && !row.losesUnit) pass.skipPropertySetIds.delete(row.id);
       }
     }
   }
-}
-
-/**
- * Take the elements that got their own copy out of a shared relation's
- * `RelatedObjects`. `null` when nothing would remain, which `settle` rules out
- * for the effective relation; the caller withholds the line in that case.
- */
-export function detachRelatedObjects(pass: ExportPass, relId: number, line: string): string | null {
-  const detached = pass.detachedRelatedObjects.get(relId);
-  if (!detached) return line;
-  return filterHiddenRefsFromRelationshipLine(line, (id) => detached.has(id));
 }

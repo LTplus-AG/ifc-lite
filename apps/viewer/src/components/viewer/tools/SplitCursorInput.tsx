@@ -55,11 +55,11 @@ export function SplitCursorInput({ gesture }: { gesture: SplitGesture }) {
   const commit = (raw: string) => {
     const distance = parseCutDistance(raw, hover.distance, hover.length);
     if (distance === null) {
-      notifyCommandRefusal(`Couldn't read "${raw}" as a distance`);
+      notifyCommandRefusal(t('notices.split.distanceUnreadable', { text: raw }));
       return;
     }
     if (!Number.isFinite(distance) || distance <= 0 || distance >= hover.length) {
-      notifyCommandRefusal(`Distance must be between 0 and ${hover.length.toFixed(2)} m`);
+      notifyCommandRefusal(t('notices.split.distanceOutOfRange', { length: hover.length.toFixed(2) }));
       return;
     }
     // The same commit as a click, at the typed distance: one transaction,

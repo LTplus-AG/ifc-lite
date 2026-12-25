@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/packages/collab/src/snapshot/older-attribute-edits.ts b/packages/collab/src/snapshot/older-attribute-edits.ts
+--- a/packages/collab/src/snapshot/older-attribute-edits.ts
++++ b/packages/collab/src/snapshot/older-attribute-edits.ts
+@@ -51,7 +51,7 @@ const isForeignRecord = (attributes: Record<string, unknown>, name: string, valu
+ 
+ /** Whether `name`/`value` on `attributes` is a plain-name attribute edit from an older viewer (#14822). */
+ export function isOlderAttributeEdit(attributes: Record<string, unknown>, name: string, value: unknown): value is string {
+-  return typeof value === 'string' && ATTRIBUTE_NAME.test(name);
++  return typeof value === 'string' && ATTRIBUTE_NAME.test(name) && !isForeignRecord(attributes, name, value);
+ }
+ 
+ /** The value such an edit stands for: it is text, with `$` for no value, or a number where the schema or prior value is numeric. */

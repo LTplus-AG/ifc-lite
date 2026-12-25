@@ -14,12 +14,13 @@
  */
 
 import { EntityExtractor, effectiveStoreyId, propertyDefinitionsInModel, relatingValue, type IfcDataStore } from '@ifc-lite/parser';
-import { type IfcAttributeValue, type StoreEditor } from '@ifc-lite/mutations';
-import { resolvedTypeName } from '@ifc-lite/data';
+import { type IfcAttributeValue, type NewEntity, type StoreEditor } from '@ifc-lite/mutations';
+import { IfcTypeEnumFromString, isSpatialStructureType, resolvedTypeName } from '@ifc-lite/data';
 import { asRef, createStyleEntityReader, refList } from './style-entity-reader.js';
 import type { SourceAttributes, SourceAssociation, Vec3 } from './duplicate.js';
+import { deletedDefinitions } from './deleted-definitions.js';
 import { sourceAssociationCandidates, sourceSpatialContext } from './source-relationships.js';
-import { safeLengthUnitScale } from './length-unit-scale.js';
+import { writableLengthUnitScale } from './project-measure-scales.js';
 
 /**
  * Rel types whose `RelatedObjects` list is replayed against a
@@ -59,6 +60,9 @@ function asNumber(v: IfcAttributeValue | undefined): number | null {
  */
 export interface DuplicateSourceScope {
   readonly storeys: Map<number, number | null>;
+  /** The session's relationships that place an object, by that object: the sources of a batch share their storey's.
+   * Optional: without it every source looks them up itself. */
+  readonly placing?: Map<number, readonly NewEntity[]>;
 }
 
 /** The storey saving this session would give `sourceExpressId`, memoised in `scope`. */
@@ -67,7 +71,7 @@ export function duplicateSourceStoreyId(store: IfcDataStore, sourceExpressId: nu
   // The duplicate must inherit the storey that saving this session would
   // produce, including edited/deleted containment and aggregate ancestors.
   const view = editor?.getMutationView();
-  const spatialContext = view?.hasPendingChanges() ? sourceSpatialContext(store, view, sourceExpressId) : null;
+  const spatialContext = view?.hasPendingChanges() ? sourceSpatialContext(store, view, sourceExpressId, scope?.placing) : null;
   const storeyId = effectiveStoreyId(store, sourceExpressId, spatialContext) ?? null;
   scope?.storeys.set(sourceExpressId, storeyId);
   return storeyId;
@@ -102,6 +106,10 @@ export function resolveDuplicateSource(
   const sourceEntity = read(sourceExpressId);
   if (!sourceEntity) {
     throw new Error(`resolveDuplicateSource: entity #${sourceExpressId} not found`);
+  }
+  const sourceUpper = sourceEntity.type.toUpperCase();
+  if (sourceUpper === 'IFCEXTERNALSPATIALELEMENT' || isSpatialStructureType(IfcTypeEnumFromString(sourceUpper))) {
+    throw new Error(`resolveDuplicateSource: spatial structure entity #${sourceExpressId} (${sourceEntity.type}) cannot be duplicated`);
   }
 
   const attrs = [...sourceEntity.attributes] as IfcAttributeValue[];
@@ -173,8 +181,9 @@ export function resolveDuplicateSource(
 
   // Metres per native unit (0.001 for a millimetre file) — lets the
   // duplicate flow convert its metre offset onto the native-unit
-  // sourceLocation. Falls back to 1 (metres) on extraction failure.
-  const lengthUnitScale = safeLengthUnitScale(store.source, store.entityIndex, 'resolveDuplicateSource') ?? 1.0;
+  // sourceLocation. Falls back to 1 (metres) on extraction failure, except
+  // in a shared model that says its unit is not known.
+  const lengthUnitScale = writableLengthUnitScale(store, 'resolveDuplicateSource');
 
   // Canonical PascalCase, or the raw STEP type as parsed (#4933).
   const type = resolvedTypeName(store.entities, sourceExpressId) ?? sourceEntity.type;
@@ -219,12 +228,7 @@ function collectSourceAssociations(
   // not replayed onto the duplicate, one created this session (a type binding,
   // a material) is, and a queued edit to a relationship is what gets copied.
   const view = editor?.getMutationView() ?? null;
-  const deletedProperties = new Set<string>(), deletedQuantities = new Set<string>();
-  for (const change of view?.getEffectiveChanges(sourceId) ?? []) {
-    if (change.entityId !== sourceId || change.setName === undefined) continue;
-    if (change.kind === 'pset-deleted') deletedProperties.add(change.setName);
-    if (change.kind === 'qset-deleted') deletedQuantities.add(change.setName);
-  }
+  const isDeleted = deletedDefinitions(view, sourceId);
 
   const read = editor
     ? createStyleEntityReader(store, editor)
@@ -248,9 +252,7 @@ function collectSourceAssociations(
         // Logical deletion does not rewrite the raw relationship until export.
         // A copy inherits the effective source, not its deleted saved sets (#9296).
         const definition = read(id);
-        const name = definition?.attributes[2];
-        return typeof name !== 'string' || !(definition?.type.toUpperCase() === 'IFCELEMENTQUANTITY'
-          ? deletedQuantities : deletedProperties).has(name);
+        return !definition || !isDeleted(id, definition.type, definition.attributes);
       })
       : [asRef(relatingValue(store, relId, entity.attributes[5], view))].filter((id): id is number => id !== null);
     const relatingExpressId = relatingExpressIds[0];

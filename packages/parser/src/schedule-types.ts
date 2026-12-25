@@ -8,7 +8,7 @@
  * / IfcRelAssignsToControl / IfcRelNests / IfcWorkSchedule / IfcWorkPlan /
  * IfcLagTime, the public `ScheduleExtraction` record types built from them,
  * and the small pure helpers (`asString` et al.) plus single-entity
- * sub-extractors (`extractTaskTime`, `extractLagTimeSeconds`) that turn one
+ * sub-extractors (`extractTaskTime`) that turn one
  * STEP entity's attribute array into a typed field.
  *
  * `schedule-extractor.ts` owns the orchestration — walking `byType` arrays
@@ -20,7 +20,6 @@
  */
 
 import type { CostEntityReader } from './cost-reader.js';
-import { parseIso8601Duration } from './iso8601-duration.js';
 import type { WorkCalendarInfo } from './schedule-calendar-types.js';
 
 /** IFC4 STEP attribute indices for IfcTask. */
@@ -120,11 +119,6 @@ export const WORK_SCHEDULE_ATTR = {
 
 export const WORK_PLAN_ATTR = WORK_SCHEDULE_ATTR;
 
-const LAG_TIME_ATTR = {
-  LagValue: 3,
-  DurationType: 4,
-} as const;
-
 export type SequenceTypeEnum =
   | 'START_START'
   | 'START_FINISH'
@@ -215,6 +209,12 @@ export interface ScheduleSequenceInfo {
   timeLagSeconds?: number;
   /** Original lag duration string (ISO 8601 like 'P1D'), if available. */
   timeLagDuration?: string;
+  /** Lag as a part of the predecessor's duration: 0.5 is half of it, a negative number a lead. */
+  timeLagRatio?: number;
+  /** Whether the lag runs in working time or in elapsed time, through nights and weekends. Absent means working time. */
+  timeLagDurationType?: TaskDurationType;
+  /** The file gives a lag that could not be read, so this is not a dependency without a lag. */
+  timeLagUnsupported?: boolean;
 }
 
 export interface WorkScheduleInfo {
@@ -333,7 +333,7 @@ export function sequenceTypeFromString(s: string | undefined): SequenceTypeEnum 
   }
 }
 
-function durationTypeFromString(s: string | undefined): TaskDurationType | undefined {
+export function durationTypeFromString(s: string | undefined): TaskDurationType | undefined {
   switch (s) {
     case 'WORKTIME':
     case 'ELAPSEDTIME':
@@ -372,27 +372,4 @@ export function extractTaskTime(
     remainingTime: asString(a[TASK_TIME_ATTR.RemainingTime]),
     completion: asNumber(a[TASK_TIME_ATTR.Completion]),
   };
-}
-
-export function extractLagTimeSeconds(
-  reader: CostEntityReader,
-  lagId: number,
-): { seconds?: number; duration?: string } {
-  const entity = reader.get(lagId);
-  if (!entity) return {};
-  if (entity.type.toUpperCase() !== 'IFCLAGTIME') return {};
-  const a = entity.attributes || [];
-  const lagValue = a[LAG_TIME_ATTR.LagValue];
-  // lagValue is an IfcTimeOrRatioSelect — either a typed wrapper like
-  // ['IFCDURATION', 'P1D'] or a direct ratio number.
-  if (Array.isArray(lagValue) && lagValue.length === 2) {
-    const typeName = String(lagValue[0]).toUpperCase();
-    const inner = lagValue[1];
-    if (typeName === 'IFCDURATION' && typeof inner === 'string') {
-      return { seconds: parseIso8601Duration(inner), duration: inner };
-    }
-  } else if (typeof lagValue === 'string') {
-    return { seconds: parseIso8601Duration(lagValue), duration: lagValue };
-  }
-  return {};
 }

@@ -11,6 +11,8 @@
  */
 
 import { useViewerStore } from '@/store';
+import { sceneNeedsMeasureReadback } from '@/lib/geometry-backing/scene-released';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import type { MouseHandlerContext } from './mouseHandlerTypes.js';
 
 export type ReadbackKind = 'hover' | 'drag' | 'place' | 'finish';
@@ -38,12 +40,12 @@ function loadGate(): Promise<Gate> {
  * read it finished) returns false: act now. The scope a placement is dropped by is captured here, now.
  */
 export function viaReadback(ctx: MouseHandlerContext, kind: ReadbackKind, act: () => void, x = 0, y = 0): boolean {
-  const scene = ctx.renderer.getScene() as { isGeometryDataReleased?: () => boolean };
-  if (acting || scene.isGeometryDataReleased?.() !== true) return false;
+  const sceneRead = storedSceneRead();
+  if (acting || (!sceneRead && !sceneNeedsMeasureReadback(ctx.renderer))) return false;
   // A placement's (x, y) names a surface only under the view and the visibility it was clicked in: keep both.
   const place = kind === 'place';
   const scope = { tool: ctx.activeToolRef.current, gesture: useViewerStore.getState().measureGestureEpoch,
-    view: place ? viewOf(ctx) : undefined, shown: place ? shownOf(ctx) : undefined };
+    view: place ? viewOf(ctx) : undefined, shown: place ? shownOf(ctx) : undefined, sceneRead };
   // A gate that fails to load acts on nothing (a released scene cannot raycast without its readback) and says so.
   void loadGate().then(
     (loaded) => loaded.route(ctx, kind, act, x, y, scope, actNow, useViewerStore.getState, () => viewOf(ctx), () => shownOf(ctx)),

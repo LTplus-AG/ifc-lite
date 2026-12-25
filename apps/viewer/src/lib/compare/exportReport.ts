@@ -11,7 +11,7 @@
  * serializes it to JSON or CSV for reporting and the Practitioner training.
  *
  * Geometry classification (moved / reshaped) reuses the same AABB-centre logic
- * as the detail panel (`summarizeGeometryChange`), but every element's bounds
+ * as the detail panel (`summarizeElementChange`), but every element's bounds
  * are pre-indexed in a single pass per model so a large report stays O(meshes),
  * not O(elements × meshes).
  */
@@ -19,6 +19,7 @@
 import { trackExportCompleted } from '@/lib/analytics';
 import { escapeCsvCell } from '@ifc-lite/export';
 import type { DiffEntry, DiffState } from '@ifc-lite/diff';
+import { peekViewerStore } from '@/store/viewerStoreHandle';
 import type { FederatedModel } from '../../store/types.js';
 import type { CompareResult } from '../../store/slices/compareSlice.js';
 import type { CompareRef } from './buildFingerprints.js';
@@ -32,13 +33,15 @@ import {
   type CompareReportRow,
 } from './reportRows.js';
 import {
+  fromEntityAabb,
   meshBoundsIndex,
   placementMoveSummary,
-  summarizeGeometryChange,
+  summarizeElementChange,
   type WorldAabb,
 } from './geometrySummary.js';
 import { totalYupOffset } from '../geo/coordinate-frame.js';
 import { downloadFile, sanitizeFilename } from '../export/download.js';
+import { storedFlatElements } from '../geometry-backing/stored-flat-evidence.js';
 
 export type { CompareReportRow } from './reportRows.js';
 
@@ -85,10 +88,16 @@ export interface CompareReport {
  *  other side (#2659). */
 function boundsIndex(model: FederatedModel | undefined): Map<number, WorldAabb> {
   if (!model?.geometryResult) return new Map();
-  return meshBoundsIndex(
+  const index = meshBoundsIndex(
     model.geometryResult.meshes,
     totalYupOffset(model.geometryResult.coordinateInfo),
   );
+  // Reopened from a stored copy (#14770): its flat elements have their boxes in the copy's table.
+  const state = peekViewerStore()?.getState();
+  for (const { globalId, worldBox } of state ? storedFlatElements(state, model) : []) {
+    if (worldBox) index.set(globalId, fromEntityAabb(worldBox));
+  }
+  return index;
 }
 
 /** The side actually reported for an entry: base for deletions, head otherwise. */
@@ -134,10 +143,8 @@ function classifyModified(
     const bb = entry.head ? headBounds.get(entry.head.ref.globalId) ?? null : null;
     // A pair that is geometry-less on BOTH sides (the summary checks
     // `ref.meshed`; missing boxes alone also describe a GPU-instanced entity)
-    // is described by its composed world placement (buildFingerprints.ts) —
-    // `summarizeGeometryChange(null, null)` answers "Reshaped", which is false
-    // for a product with no shape, and it leaves `MovedDistance_m` empty on
-    // the one row that column was made for. Same helper as the detail panel
+    // is described by its composed world placement (buildFingerprints.ts):
+    // there are no boxes to compare. Same helper as the detail panel
     // (`describeChange.ts`), so the CSV and the panel cannot disagree.
     const bothMeshless =
       !ba && !bb && entry.base?.ref.meshed === false && entry.head?.ref.meshed === false;
@@ -145,7 +152,7 @@ function classifyModified(
       ? (entry.base && entry.head
           ? placementMoveSummary(baseModel, entry.base.ref, headModel, entry.head.ref)
           : null)
-      : summarizeGeometryChange(ba, bb);
+      : (entry.base && entry.head ? summarizeElementChange(ba, entry.base.ref, bb, entry.head.ref) : null);
     if (geom) {
       movedDistance = geom.movedDistance;
       if (geom.movedDistance > 0) parts.push('Moved');

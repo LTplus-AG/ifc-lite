@@ -15,10 +15,11 @@ import { noModelShown } from '@/lib/visibility/visible-bounds';
 import { getPlacementGeorefContext, transformBoundsForPlacementDraft } from '@/lib/geo/placement-georef-runtime';
 import { wakeSceneProjectors } from '@/components/viewport-ui/scene/SceneProjectorProvider';
 import { projectToCssScreen } from '../../../utils/projectScreen.js';
-import { unionEntityBounds } from '../../../utils/viewportUtils.js';
+import { unionEntityBounds, type BoundingBox3D } from '../../../utils/viewportUtils.js';
 import { createCentreSurfaceZoom } from '../zoomSurface.js';
 import { deferSelectionFrameWhileHeld } from '../heldSelection.js';
 import type { useAuthoringOverlay } from '../useAuthoringOverlay.js';
+import { createStreamedFraming } from './viewport-streamed-framing.js';
 import {
   computeBuildingExtentBounds,
   computeSceneFitBounds,
@@ -76,6 +77,8 @@ export function createViewportCameraCallbacks(
     wakeSceneProjectors();
   };
 
+  const streamed = createStreamedFraming(camera, () => rendererRef.current === renderer);
+
   const applyViewpoint = (viewpoint: CameraViewpoint, animate = true, durationMs = 300) => {
     applyViewpointToCamera(camera, viewpoint, animate, durationMs);
     // Unchanged mode: skip the store write, which notifies every subscriber.
@@ -111,6 +114,20 @@ export function createViewportCameraCallbacks(
       true,
       300,
     );
+  };
+
+  const idsToFrame = (): number[] => {
+    const set = selectedEntityIdsRef.current;
+    const single = selectedEntityIdRef.current;
+    // A focused clash glows its pair via the clash-highlight channel WITHOUT
+    // selecting it, so frame those ids too when there's no selection (#1277).
+    // The glow outlives the click on another element, so that click wins (#13864).
+    const hl = clashHighlightColorsRef.current;
+    return set && set.size > 0
+      ? Array.from(set)
+      : single !== null
+        ? [single]
+        : hl && hl.size > 0 ? Array.from(hl.keys()) : [];
   };
 
   // The toolbar zoom-in stops short of the surface at the viewport centre (#5924).
@@ -208,17 +225,7 @@ export function createViewportCameraCallbacks(
     },
     selectionBounds: () => {
       const geom = geometryRef.current;
-      const set = selectedEntityIdsRef.current;
-      const single = selectedEntityIdRef.current;
-      // A focused clash glows its pair via the clash-highlight channel WITHOUT
-      // selecting it, so frame those ids too when there's no selection (#1277).
-      // The glow outlives the click on another element, so that click wins (#13864).
-      const hl = clashHighlightColorsRef.current;
-      const ids = set && set.size > 0
-        ? Array.from(set)
-        : single !== null
-          ? [single]
-          : hl && hl.size > 0 ? Array.from(hl.keys()) : [];
+      const ids = idsToFrame();
       if (!geom || ids.length === 0) {
         console.warn('[Viewport] frameSelection: No selection or geometry');
         return null;
@@ -231,6 +238,23 @@ export function createViewportCameraCallbacks(
     },
     frameSelection: (durationMs = 300) => {
       if (deferSelectionFrameWhileHeld(durationMs)) return false;
+      const ids = idsToFrame();
+      const selection = () => [selectedEntityIdsRef.current, selectedEntityIdRef.current, clashHighlightColorsRef.current];
+      let checked = selection();
+      // Asked many times a second: the elements are compared only when the selection has been set again.
+      const isStillSelected = () => {
+        const current = selection();
+        if (current.every((part, i) => part === checked[i])) return true;
+        const now = idsToFrame();
+        const same = now.length === ids.length && now.every((id, i) => id === ids[i]);
+        if (same) checked = current;
+        return same;
+      };
+      const streamedFrame = streamed.frame(ids, ({ min, max }) => {
+        wakeSceneProjectors();
+        return frameSelectionBounds(camera, renderer, min, max, durationMs, calculateScale);
+      }, isStillSelected);
+      if (streamedFrame) return streamedFrame;
       const bounds = useViewerStore.getState().cameraCallbacks.selectionBounds?.();
       if (!bounds) return false;
       wakeSceneProjectors();
@@ -248,14 +272,16 @@ export function createViewportCameraCallbacks(
       // Deliberately NOT gated on `geometryRef.current`: once streaming has
       // released the mesh arrays, the renderer scene is the only source of bounds.
       if (ids.length === 0) return;
-      const bounds = unionEntityBounds(null, ids, createRenderableBoundsLookup(ctx));
-      const min = bounds?.min ?? null;
-      const max = bounds?.max ?? null;
-      if (min && max && isValidFrameSpan(min, max)) {
+      const frame = (min: BoundingBox3D['min'], max: BoundingBox3D['max']) => {
+        if (!isValidFrameSpan(min, max)) return false;
         camera.frameBounds(min, max, 300);
         wakeSceneProjectors();
         calculateScale();
-      }
+        return true;
+      };
+      if (streamed.frame(ids, ({ min, max }) => frame(min, max))) return;
+      const bounds = unionEntityBounds(null, ids, createRenderableBoundsLookup(ctx));
+      if (bounds) frame(bounds.min, bounds.max);
     },
     frameBuildingExtent: () => {
       const target = computeBuildingExtentBounds(ctx, renderer);

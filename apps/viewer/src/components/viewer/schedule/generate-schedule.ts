@@ -43,6 +43,7 @@ import {
   toLocalIso,
 } from './generate-schedule-helpers.js';
 import { hasEffectiveScheduleContainers } from '@/lib/effective-spatial-groups';
+import { isUnboundedStreamingStore } from '@/store/unboundedStreaming';
 
 export { defaultStartDate, resolveActiveDataStore, toLocalIso };
 
@@ -144,6 +145,13 @@ export const DEFAULT_OPTIONS: GenerateScheduleOptions = {
   elementZSubgroup: 'none',
 };
 
+export interface StoredElementHeightBand {
+  localId: number;
+  minY: number;
+  maxY: number;
+  ifcType: string;
+}
+
 /**
  * Optional geometry context the `IfcElement` strategy needs to partition
  * elements by their actual Z elevation. Meshes carry GLOBAL expressIds
@@ -154,6 +162,18 @@ export const DEFAULT_OPTIONS: GenerateScheduleOptions = {
 export interface GenerateModelContext {
   meshes: MeshData[];
   idOffset: number;
+  /** Stored flat elements of a model reopened from OPFS (#14770), in render Y-up coordinates. */
+  storedElements?: readonly StoredElementHeightBand[];
+  /** Set when a reopened model's stored shapes cannot be placed (e.g. turned model). */
+  geometryUnavailableReason?: string;
+}
+
+function hasUsableGeometry(modelContext?: GenerateModelContext | null): boolean {
+  return Boolean(
+    modelContext
+    && !modelContext.geometryUnavailableReason
+    && ((modelContext.meshes?.length ?? 0) > 0 || (modelContext.storedElements?.length ?? 0) > 0),
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -166,18 +186,18 @@ export function canGenerateScheduleFrom(
   modelContext?: GenerateModelContext | null,
   mutationView?: MutablePropertyView | null,
 ): boolean {
-  if (!store) return false;
+  // A streamed model has storeys, but no element lists or meshes to put into tasks (#14751).
+  if (!store || isUnboundedStreamingStore(store)) return false;
   if (mutationView?.hasPendingChanges()) {
     return hasEffectiveScheduleContainers(store, mutationView)
-      || (modelContext?.meshes?.length ?? 0) > 0;
+      || hasUsableGeometry(modelContext);
   }
   // @raw-entity-enumeration-ok this branch has no pending mutation view; parser groups are the current session's groups
   const byStorey = store.spatialHierarchy?.byStorey;
   // @raw-entity-enumeration-ok this branch has no pending mutation view; parser groups are the current session's groups
   const byBuilding = store.spatialHierarchy?.byBuilding;
   const hasSpatial = (byStorey?.size ?? 0) > 0 || (byBuilding?.size ?? 0) > 0;
-  const hasMeshes = (modelContext?.meshes?.length ?? 0) > 0;
-  return hasSpatial || hasMeshes;
+  return hasSpatial || hasUsableGeometry(modelContext);
 }
 
 /**
@@ -198,7 +218,7 @@ export function generateScheduleFromSpatialHierarchy(
   if (options.strategy !== 'IfcElement' && !canGenerateScheduleFrom(store, modelContext, mutationView)) {
     return emptyPreview(options);
   }
-  if (options.strategy === 'IfcElement' && !modelContext?.meshes?.length) {
+  if (options.strategy === 'IfcElement' && !hasUsableGeometry(modelContext)) {
     return emptyPreview(options);
   }
 

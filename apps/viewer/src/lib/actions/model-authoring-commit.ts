@@ -1,6 +1,8 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { editRefusal } from '@/lib/edit-refusals';
+import { refusal, RefusalError } from '@/lib/refusal';
 import { addGridIn } from '@/store/slices/mutation-curtain-grid';
 import { addGridColumnIn } from '@/store/slices/mutation-grid-column';
 import { gridBindingForDraft } from './model-authoring-grid-native';
@@ -42,7 +44,7 @@ import { reportLayerFollow } from '@/lib/authoring/layer-follow-report';
 import { toMetres, type AuthoringOp, type ModelAuthoringBatch } from './model-authoring';
 import { authoredElementOf, hostedSpecOf, idOf, writeRelation, writeNativeTypeDetach } from './model-authoring-native';
 import { previewModelAuthoring, type AuthoringRow, type ModelAuthoringPreview } from './model-authoring-preview';
-import { undoBatch, type AppliedChange, type CommitOutcome, type ModelChangeReceipt } from './model-change-commit';
+import { commitRefused, undoBatch, type AppliedChange, type CommitOutcome, type ModelChangeReceipt } from './model-change-commit';
 import { commitElementSize } from '@/lib/element-size-commit';
 import { setElementProfile } from '@/store/slices/mutation-element-profile';
 import { writeCurtainWallCreation } from './model-authoring-curtain-wall-native';
@@ -57,7 +59,6 @@ import { sizeInMetres } from './model-authoring-size-params';
 import { profileInMetres } from './model-authoring-shape-params';
 import { addClassificationInDraft } from '@/lib/authoring/associations';
 import { classificationInput, classificationLabel } from './model-authoring-classification';
-import { resolveEnglish } from '@/i18n/registry';
 
 /** Rows that will be written: approved, ready, and every creation they use is written too. */
 export function writableRows(preview: ModelAuthoringPreview, approved: ReadonlySet<number>): AuthoringRow[] {
@@ -89,7 +90,7 @@ function createElement(s: ViewerState, modelId: string, storey: number, element:
     case 'member': out = s.addMember(modelId, storey, element.params); break;
     case 'space': out = s.addSpace(modelId, storey, element.params); break;
   }
-  if ('error' in out) throw new Error(out.error);
+  if ('error' in out) throw new RefusalError(out);
   return out.expressId;
 }
 
@@ -105,7 +106,7 @@ function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: Aut
       if (!dataStore) throw new Error('The native model source is unavailable');
       recordModellingEdit(tx.api, modelId, (_methods, draft) => {
         const outcome = addClassificationInDraft(dataStore, draft, resolved.target!, classificationInput(op, dataStore.schemaVersion));
-        if (!outcome.ok) throw new Error(resolveEnglish(outcome.reasonKey));
+        if (!outcome.ok) throw new RefusalError(refusal(outcome.reasonKey));
       }, tx.batchId);
       return [{ ...base, globalId: op.target.globalId, field: 'Classification', before: null, after: classificationLabel(op) }];
     }
@@ -141,7 +142,7 @@ function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: Aut
     }
     case 'hosted.edit': {
       const refusal = hostedFillRefusal(tx.api.getState(), modelId);
-      if (refusal) throw new Error(refusal);
+      if (refusal) throw new RefusalError(refusal);
       const source = tx.api.getState().models.get(modelId)?.ifcDataStore;
       if (!source) throw new Error('The native hosted source is unavailable');
       const read = recordModellingEdit(tx.api, modelId, (_methods, draft) => writeHostedEdit(batch, source, draft, resolved.target!, op.expected, op.edit, op.target.globalId), tx.batchId);
@@ -173,7 +174,7 @@ function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: Aut
       const outcome = op.op === 'element.resize'
         ? commitElementSize(tx.api, modelId, resolved.target!, sizeInMetres(op.size, batch.units))
         : setElementProfile(() => tx.store, modelId, resolved.target!, profileInMetres(op.Profile, batch.units));
-      if (!outcome.ok) throw new Error(outcome.reason);
+      if (!outcome.ok) throw new RefusalError(outcome);
       written.remesh.push(...outcome.remesh);
       return [{ ...base, globalId: op.target.globalId, field: op.op === 'element.resize' ? 'Dimensions' : 'Profile',
         before: JSON.stringify(op.expected),
@@ -185,7 +186,7 @@ function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: Aut
       const out = op.op === 'grid.create'
         ? addGridIn(tx.api, modelId, resolved.storey!, gridParamsInMetres(op.params, batch.units))
         : addGridColumnIn(tx.api, modelId, resolved.storey!, gridColumnParamsInMetres(op.params, batch.units), gridBindingForDraft(r.dataStore, r.editor, op, resolved.grid!, ids, resolved.storey!));
-      if ('error' in out) throw new Error(out.error);
+      if ('error' in out) throw new RefusalError(out);
       const globalId = tx.api.getState().mutationViews.get(modelId)?.getNewEntity(out.expressId)?.attributes[0];
       if (typeof globalId !== 'string') throw new Error('The created native grid product has no GlobalId');
       ids.set(op.ref, out.expressId); refs.set(op.ref, globalId); written.created.push(out.expressId);
@@ -205,7 +206,7 @@ function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: Aut
       const out = 'params' in op
         ? recordModellingEdit(tx.api, modelId, (_methods, draft) => writeSlabOpening(batch, op, tx.store.models.get(modelId)!.ifcDataStore!, draft, host, globalId), tx.batchId)
         : tx.store.addHostedFill(modelId, host, hostedSpecOf(batch, op, globalId), tx.batchId);
-      if ('error' in out) throw new Error(out.error);
+      if ('error' in out) throw new RefusalError(out);
       if (op.ref) { ids.set(op.ref, out.expressId); refs.set(op.ref, globalId); }
       written.created.push(out.expressId); written.remesh.push(out.expressId, out.openingId, out.hostId);
       return [{ ...base, globalId, field: op.kind === 'opening' ? 'IfcOpeningElement' : op.kind === 'door' ? 'IfcDoor' : 'IfcWindow', before: null, after: op.name ?? op.kind }];
@@ -342,7 +343,7 @@ export function commitModelAuthoring(
     if (!outcome.ok || !outcome.batchId) {
       // Keep a multi-model batch all-or-nothing: revert models already committed.
       for (const committed of [...batches].reverse()) undoBatch(store, committed.batchId);
-      return { ok: false, reason: 'refused', detail: outcome.ok ? 'Nothing was written' : outcome.reason };
+      return commitRefused(outcome.ok ? editRefusal('editRefusal.nothingWritten') : outcome);
     }
     batches.push({ modelId, batchId: outcome.batchId });
     applied.push(...done);

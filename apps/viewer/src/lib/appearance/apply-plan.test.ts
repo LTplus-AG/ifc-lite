@@ -100,6 +100,19 @@ describe('appearance entity transaction #4243', () => {
     assert.equal(view.getPositionalMutationsForEntity(19), null);
   });
 
+  it('undo returns several removed records to their places when the session is not in id order #14449', async () => {
+    const { view, editor, plan } = await fixture();
+    const ids = [5, 3, 4].map(offset => plan.nextExpressId + offset);
+    for (const expressId of ids) view.restoreNewEntity({ expressId, type: 'IfcImageTexture', attributes: [true, true, 'DIFFUSE', null, null, 'added.png'] });
+    const order = () => view.getNewEntities().map(entity => entity.expressId);
+    const edit = applyAppearanceEntities(editor, view, {
+      ...plan, nextExpressId: view.peekNextExpressId(), created: [], edits: [], removed: ids.slice(0, 2),
+    }, 'revision-1');
+    assert.deepEqual(order(), ids.slice(2));
+    replayAppearanceEntities(view, edit, 'undo');
+    assert.deepEqual(order(), ids);
+  });
+
   it('rejects a stale source revision or changed allocator before any mutation', async () => {
     const { view, editor, plan } = await fixture();
     assert.throws(() => applyAppearanceEntities(editor, view, plan, 'revision-2'), /model changed/);

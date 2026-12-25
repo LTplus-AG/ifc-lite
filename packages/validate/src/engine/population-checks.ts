@@ -93,23 +93,35 @@ export function checkUniqueRules(m: Model, out: ValidationFinding[]): void {
   }
 }
 
-const GUID_CHARS = /^[0-9A-Za-z_$]{22}$/;
+const GLOBAL_ID_LENGTH = 22;
 
-/** IfcGloballyUniqueId content: 22 characters of the IFC base64 alphabet encoding 128 bits (first character 0-3). */
+/** What keeps `text` from being an IfcGloballyUniqueId, or `undefined` when its form is valid. Characters are counted as code points. */
+function globalIdProblem(text: string): string | undefined {
+  const characters = [...text];
+  if (characters.length !== GLOBAL_ID_LENGTH) {
+    return `GlobalId is ${characters.length} character${characters.length === 1 ? '' : 's'} long; it must be exactly ${GLOBAL_ID_LENGTH}`;
+  }
+  const foreign = characters.find(c => !/^[0-9A-Za-z_$]$/.test(c));
+  if (foreign !== undefined) {
+    return `GlobalId contains ${JSON.stringify(foreign)}, which is outside the IFC base64 alphabet (0-9, A-Z, a-z, _ and $)`;
+  }
+  // 22 characters of 6 bits hold 132 bits for a 128-bit id, so the leading one has only its low 2 bits to use.
+  if (!'0123'.includes(characters[0])) {
+    return `GlobalId starts with "${characters[0]}"; the first character carries only 2 bits, so it must be 0, 1, 2 or 3`;
+  }
+  return undefined;
+}
+
+/** Report each GlobalId string whose form is invalid, once, with the first problem found. */
 export function checkGlobalIds(m: Model, out: ValidationFinding[]): void {
   for (const id of m.ids()) {
     const inst = m.get(id);
-    const slot = inst?.entity.slots.get('GLOBALID');
-    if (!inst || slot?.k !== 'explicit') continue;
-    const v = inst.attributes[slot.index];
-    if (typeof v !== 'string') continue;
-    const problem = v.length !== 22
-      ? 'Guid length should be 22 characters.'
-      : !'0123'.includes(v[0])
-        ? 'Guid first character must be either a 0, 1, 2, or 3.'
-        : !GUID_CHARS.test(v)
-          ? 'Guid contains invalid characters.'
-          : undefined;
-    if (problem) out.push({ category: 'schema', rule: 'guid-format', instance: id, entity: inst.entity.name, attribute: `${inst.entity.name}.GlobalId`, message: problem });
+    if (!inst) continue;
+    const slot = inst.entity.slots.get('GLOBALID');
+    const value = slot?.k === 'explicit' ? inst.attributes[slot.index] : undefined;
+    const message = typeof value === 'string' ? globalIdProblem(value) : undefined;
+    if (message === undefined) continue;
+    const entity = inst.entity.name;
+    out.push({ category: 'schema', rule: 'guid-format', instance: id, entity, attribute: `${entity}.GlobalId`, message });
   }
 }

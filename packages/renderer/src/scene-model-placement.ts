@@ -5,13 +5,14 @@
 import { assertModelTranslation, assertModelYaw, type ModelYaw, yawEqual } from './model-translation.js';
 import { bucketModelIndex } from './scene-batch-rebuild.js';
 import type { SceneEntityTransformBridge } from './scene-entity-transforms.js';
-import { rotateSceneModelInstances, translateSceneModel } from './scene-model-translation.js';
-import type { Scene } from './scene.js';
+import type { InstanceExtent, InstanceFrame, InstancePointMap } from './instance-frame.js';
+import { frameSceneModelInstances, measureSceneModelInstances, rotateSceneModelInstances, translateSceneModel } from './scene-model-translation.js';
+import type { SceneEntityLayer } from './scene-entity-layer.js';
 
 /** Shared `TranslationScene` view for `setModelTranslation`/`setModelRotation`
  *  (#4890) — the placement helpers in scene-model-translation.ts read scene
  *  state through this narrow interface instead of the full `Scene`. */
-function translationScope(scene: Scene, bridge: SceneEntityTransformBridge) {
+function translationScope(scene: SceneEntityLayer, bridge: SceneEntityTransformBridge) {
   const baseBatches = scene.finalizeInProgress
     ? [...new Set([...scene.batchedMeshes, ...[...scene.buckets.values()].flatMap((bucket) => (bucket.batchedMesh ? [bucket.batchedMesh] : []))])]
     : scene.batchedMeshes;
@@ -25,11 +26,17 @@ function translationScope(scene: Scene, bridge: SceneEntityTransformBridge) {
     placedTemplate: (slot: number) => scene.refreshPoolTemplates([slot]),
     unionBounds: (id: number, view: DataView, offset: number, anchors: Float64Array, min: [number, number, number], max: [number, number, number]) =>
       scene.unionInstancedWorldAabb(id, view, offset, anchors, ...min, ...max),
+    clearUnfolded: (id: number) => { scene.flatBoundsUnfolded.delete(id); },
   };
 }
 
-function dropOrphanedSuppressedBounds(scene: Scene): void {
-  for (const id of scene.instanceSuppression.suppressedIds()) if (!scene.meshDataMap.has(id)) scene.boundingBoxes.delete(id);
+function dropOrphanedSuppressedBounds(scene: SceneEntityLayer): void {
+  for (const id of scene.instanceSuppression.suppressedIds()) {
+    if (!scene.meshDataMap.has(id)) {
+      scene.boundingBoxes.delete(id);
+      scene.flatBoundsUnfolded.delete(id);
+    }
+  }
 }
 
 /**
@@ -39,7 +46,7 @@ function dropOrphanedSuppressedBounds(scene: Scene): void {
  * rebuild threw "Unable to resolve a topology-safe GPU frame". The stream's topology verdicts
  * were taken against the old placement too.
  */
-function moveBucketFrames(scene: Scene, modelIndex: number, from: readonly [number, number, number], to: readonly [number, number, number]): void {
+function moveBucketFrames(scene: SceneEntityLayer, modelIndex: number, from: readonly [number, number, number], to: readonly [number, number, number]): void {
   const delta = [to[0] - from[0], to[1] - from[1], to[2] - from[2]] as const;
   for (const bucket of scene.buckets.values()) {
     if (!bucket.frameOrigin || bucketModelIndex(bucket.key) !== modelIndex) continue;
@@ -50,7 +57,7 @@ function moveBucketFrames(scene: Scene, modelIndex: number, from: readonly [numb
 }
 
 /** Apply an absolute workspace translation for `modelIndex` (#4226). */
-export function setModelTranslationIn(scene: Scene, bridge: SceneEntityTransformBridge, modelIndex: number, translation: readonly [number, number, number]): boolean {
+export function setModelTranslationIn(scene: SceneEntityLayer, bridge: SceneEntityTransformBridge, modelIndex: number, translation: readonly [number, number, number]): boolean {
   assertModelTranslation(modelIndex, translation); // a refused placement moves nothing, not even pages
   // The viewer re-sends every model's placement on each geometry update: an unchanged one moves nothing, so its pages stay.
   if (translation.some((v, i) => v !== scene.modelTranslations.get(modelIndex)[i])) {
@@ -69,7 +76,7 @@ export function setModelTranslationIn(scene: Scene, bridge: SceneEntityTransform
 }
 
 /** Apply an absolute workspace yaw rotation for `modelIndex`'s instanced occurrences (#4890). */
-export function setModelRotationIn(scene: Scene, bridge: SceneEntityTransformBridge, modelIndex: number, angle: number, pivot: readonly [number, number, number]): boolean {
+export function setModelRotationIn(scene: SceneEntityLayer, bridge: SceneEntityTransformBridge, modelIndex: number, angle: number, pivot: readonly [number, number, number]): boolean {
   const yaw: ModelYaw | null = angle === 0 ? null : { angle, px: pivot[0], pz: pivot[2] };
   assertModelYaw(yaw); // a refused heading turns nothing, not even pages
   if (!yawEqual(scene.modelTranslations.getYaw(modelIndex), yaw)) { // unchanged: nothing turns, its pages stay
@@ -80,4 +87,19 @@ export function setModelRotationIn(scene: Scene, bridge: SceneEntityTransformBri
   dropOrphanedSuppressedBounds(scene);
   if (changed) scene.bumpPickGeometryRevision();
   return changed;
+}
+
+/** Show `modelIndex`'s instanced occurrences in the frame its flat meshes were aligned into (#14862). */
+export function setModelInstanceFrameIn(scene: SceneEntityLayer, bridge: SceneEntityTransformBridge, modelIndex: number, frame: InstanceFrame | null): boolean {
+  if (scene.modelTranslations.getInstanceFrame(modelIndex) === frame) return false;
+  scene.keyedInstancing.seal(scene, modelIndex);
+  frameSceneModelInstances(translationScope(scene, bridge), modelIndex, frame);
+  dropOrphanedSuppressedBounds(scene);
+  scene.bumpPickGeometryRevision();
+  return true;
+}
+
+export function measureModelInstancesIn(scene: SceneEntityLayer, modelIndex: number, map: InstancePointMap, toleranceM: number): InstanceExtent {
+  return measureSceneModelInstances({ translations: scene.modelTranslations, templates: scene.instancedTemplates,
+    cpu: scene.instancedTemplateCpu, occurrences: scene.instancedEntityMap }, modelIndex, map, toleranceM);
 }

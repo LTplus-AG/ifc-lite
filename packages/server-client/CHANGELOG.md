@@ -1,5 +1,17 @@
 # @ifc-lite/server-client
 
+## 6.4.2
+
+### Patch Changes
+
+- [#14769](https://github.com/LTplus-AG/ifc-lite/pull/14769) [`10133b1`](https://github.com/LTplus-AG/ifc-lite/commit/10133b1aa015ea0b3110ab035ed7ce052559174f) Thanks [@louistrue](https://github.com/louistrue)! - The README says what to do when a server upgrade makes a model opened by its hash answer `404`: upload the original file to the server again.
+
+## 6.4.1
+
+### Patch Changes
+
+- [#14495](https://github.com/LTplus-AG/ifc-lite/pull/14495) [`c441728`](https://github.com/LTplus-AG/ifc-lite/commit/c4417286daacb29af8d5ca99a921c3eba3b05c57) Thanks [@louistrue](https://github.com/louistrue)! - `GeometryDiagnostics.schemaVersion` moves from 6 to 7 and the `getPipelineDiagnostics()` report from 2 to 3. `totalCsgFailures` and `failuresByReason` now count a failed boolean item once for every product that uses it, and `productsWithFailures` counts those products, so numbers from earlier versions can be lower for the same model. A product placed from an `IfcMappedItem` source or instanced template that another product meshed does not repeat the failures inside it, and a failed boolean inside an `IfcCsgSolid` raises the totals only. No field is added, renamed or removed ([#4083](https://github.com/LTplus-AG/ifc-lite/issues/4083), [#14192](https://github.com/LTplus-AG/ifc-lite/issues/14192), [#14193](https://github.com/LTplus-AG/ifc-lite/issues/14193)).
+
 ## 6.4.0
 
 ### Minor Changes

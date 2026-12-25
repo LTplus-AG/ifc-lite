@@ -30,6 +30,7 @@
  * surface on `!isNativeLazySelection`.
  */
 
+import { shownRefusal } from '@/lib/refusal';
 import { useCallback, useMemo, useState } from 'react';
 import { Copy, Move as MoveIcon, RotateCw, Slice as KnifeIcon, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
 
@@ -41,6 +42,7 @@ import { toast } from '@/components/ui/toast';
 import { PlainButton } from '@/components/ui/plain-button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
+import { isTurned } from '@/lib/model-placement/displayed-move';
 
 interface GeometryEditCardProps {
   modelId: string;
@@ -97,6 +99,11 @@ export function GeometryEditCard({ modelId, entityId, entityLabel }: GeometryEdi
 
   const coordinates = useEntityCoordinates(modelId, entityId);
   const movable = coordinates !== null;
+  // Steps and typed positions go along the file's axes, which then point elsewhere in the picture (#14907).
+  const models = useViewerStore((s) => s.models), modelPlacement = useViewerStore((s) => s.modelPlacement), mutationViews = useViewerStore((s) => s.mutationViews);
+  const mutationVersion = useViewerStore((s) => s.mutationVersion); // a placement above may have been turned
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const turned = useMemo(() => isTurned({ models, modelPlacement, mutationViews }, modelId, entityId), [models, modelPlacement, mutationViews, mutationVersion, modelId, entityId]);
 
   const [expanded, setExpanded] = useState(true);
   const [step, setStep] = useState<number>(0.5);
@@ -127,7 +134,7 @@ export function GeometryEditCard({ modelId, entityId, entityLabel }: GeometryEdi
     }
     const result = setEntityPosition(modelId, entityId, parsed);
     if (!result.ok) {
-      toast.error(t('geometryExport.editCard.moveFailedError', { reason: result.reason }));
+      toast.error(t('geometryExport.editCard.moveFailedError', { reason: shownRefusal(result, t) }));
       return;
     }
     toast.success(t('geometryExport.editCard.movedSuccess', { coordinates: parsed.map(formatMetres).join(', ') }));
@@ -139,7 +146,7 @@ export function GeometryEditCard({ modelId, entityId, entityLabel }: GeometryEdi
       delta[axis] = sign * step;
       const result = translateEntity(modelId, entityId, delta);
       if (!result.ok) {
-        toast.error(t('geometryExport.editCard.moveFailedError', { reason: result.reason }));
+        toast.error(t('geometryExport.editCard.moveFailedError', { reason: shownRefusal(result, t) }));
         return;
       }
     },
@@ -148,7 +155,6 @@ export function GeometryEditCard({ modelId, entityId, entityLabel }: GeometryEdi
 
   // Live rotation read — re-pulls after each mutation so the angle
   // display tracks R/T keyboard rotations and gizmo drags.
-  const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const rotation = useMemo(() => {
     return readEntityRotation(modelId, entityId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -159,7 +165,7 @@ export function GeometryEditCard({ modelId, entityId, entityLabel }: GeometryEdi
     (deltaDeg: number) => {
       const result = rotateEntity(modelId, entityId, (deltaDeg * Math.PI) / 180);
       if (!result.ok) {
-        toast.error(t('geometryExport.editCard.rotateFailedError', { reason: result.reason }));
+        toast.error(t('geometryExport.editCard.rotateFailedError', { reason: shownRefusal(result, t) }));
       }
     },
     [modelId, entityId, rotateEntity, t],
@@ -184,7 +190,7 @@ export function GeometryEditCard({ modelId, entityId, entityLabel }: GeometryEdi
   const onDuplicate = useCallback(() => {
     const result = duplicateEntity(modelId, entityId);
     if ('error' in result) {
-      toast.error(t('geometryExport.editCard.duplicateFailedError', { reason: result.error }));
+      toast.error(t('geometryExport.editCard.duplicateFailedError', { reason: shownRefusal(result, t) }));
       return;
     }
     toast.success(t('geometryExport.editCard.duplicatedSuccess', { expressId: result.expressId }));
@@ -240,6 +246,7 @@ export function GeometryEditCard({ modelId, entityId, entityLabel }: GeometryEdi
               </p>
             ) : (
               <>
+                {turned && <p className="text-2xs text-muted-foreground">{t('geometryExport.editCard.turnedModelHint')}</p>}
                 <GeometryAxisRow
                   label={t('geometryExport.editCard.axisX')}
                   value={x}

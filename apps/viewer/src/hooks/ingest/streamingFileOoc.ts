@@ -39,7 +39,6 @@ export interface StreamingFileOocCheck {
   primary?: boolean;
   /** The server is tried before local geometry: it, not this check, decides whether the file is read. */
   serverFirst?: boolean;
-  retry?: boolean;
   readFeatureFlag?: (key: string) => unknown;
   workerCountOverride?: number;
   /**
@@ -80,11 +79,9 @@ export function canStreamFileOutOfCore(input: StreamingFileOocCheck): boolean {
     maxMeshOnlySize: CACHE_MESH_ONLY_MAX_SIZE,
   }));
   if (cache.shouldCache) return false;
-  // PostHog ramps last, so a load these local checks rule out (a cache reopen, a small pool) reads none, as on main.
-  // Only a primary load out-of-core ingest is armed for (global, `?perf.ooc`, or the `perf-ooc` ramp on a first
-  // attempt) streams; everything else reads the whole file as before.
-  const armed = resolveOutOfCoreSetting({ primary: true, retry: input.retry ?? false }, input.readFeatureFlag);
-  return armed === true && !isGlobalInstancingEnabled(input.readFeatureFlag);
+  // Only a primary load out-of-core ingest is armed for (global or `?perf.ooc`) streams; everything else reads the
+  // whole file. The global-instancing PostHog ramp comes last, so a load the checks above rule out never reads it.
+  return resolveOutOfCoreSetting() === true && !isGlobalInstancingEnabled(input.readFeatureFlag);
 }
 
 function createDeferredPlacementIdentity(signal?: AbortSignal) {

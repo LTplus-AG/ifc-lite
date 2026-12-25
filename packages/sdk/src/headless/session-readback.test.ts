@@ -110,3 +110,33 @@ describe('live session readback of authored relationships', () => {
     } finally { model.close(); }
   });
 });
+
+describe('text that looks like a STEP token (#14669)', () => {
+  const literal = (text: string) => ({ literal: text });
+
+  it.each(['#12', '.A.', '*', '$', "O'Brien", '101'])('reads the name %j of a created element, and the export quotes it', async (text) => {
+    const { model, bim, S, storey } = await session();
+    try {
+      const wall = S.addWall('m', storey, { Start: [0, 0, 0], End: [5, 0, 0], Thickness: 0.2, Height: 3, Name: 'W' });
+      const created = S.addEntity('m', { type: 'IfcBuildingElementProxy', attributes: ['1AAAAAAAAAAAAAAAAAAAA1', null, literal(text), literal(text), literal(text), null, null, null, null] });
+      expect(bim.entity(created)).toMatchObject({ name: text, description: text, objectType: text });
+      expect(bim.query().byType('IfcBuildingElementProxy').toArray().map((entity) => entity.name)).toEqual([text]);
+
+      S.setPositionalAttribute(wall, 2, literal(text));
+      expect(bim.entity(wall)?.name).toBe(text);
+
+      const written = bim.export.ifc();
+      const file = typeof written === 'string' ? written : new TextDecoder().decode(written);
+      const quoted = `'${text.replaceAll("'", "''")}'`;
+      expect(file).toContain(`IFCBUILDINGELEMENTPROXY('1AAAAAAAAAAAAAAAAAAAA1',$,${quoted},${quoted},${quoted},`);
+    } finally { model.close(); }
+  });
+
+  it('still reads a bare token as no text', async () => {
+    const { model, bim, S } = await session();
+    try {
+      const created = S.addEntity('m', { type: 'IfcBuildingElementProxy', attributes: ['1AAAAAAAAAAAAAAAAAAAA1', null, '$', null, null, null, null, null, null] });
+      expect(bim.entity(created)?.name || null).toBeNull();
+    } finally { model.close(); }
+  });
+});

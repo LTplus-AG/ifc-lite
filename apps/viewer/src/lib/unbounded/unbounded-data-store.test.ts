@@ -53,6 +53,7 @@ import {
 import type { ScanReply } from './unbounded-scan-protocol.js';
 import { driveFullBackgroundScan } from './unbounded-scan-driver.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
+import { OpfsRequestError } from './opfs-storage-error.js';
 import { createSerializedOpfsDispatcher, type OpfsWorkerRequest } from './opfs-worker-dispatch.js';
 import {
   UnboundedDataStore,
@@ -126,8 +127,14 @@ class MemoryOpfsHost implements OpfsStorageHost {
   failRemoveOnName: Error | null = null;
   failGetKeyDirError: Error | null = null;
   gateGetKeyDir: Promise<void> | null = null;
-  afterManifestWrite?: () => Promise<void>;
+  beforeManifestOpen?: () => Promise<void>;
   syncSupported = true;
+
+  async makeRoom(): Promise<void> {}
+  async makeRoomAfterScan(): Promise<void> {}
+  async trim(): Promise<void> {}
+  async markUsed(): Promise<void> {}
+  folderFor(key: string): string { return key; }
 
   async getKeyDir(key: string, create: boolean): Promise<OpfsDirLike> {
     if (this.gateGetKeyDir) await this.gateGetKeyDir;
@@ -142,6 +149,7 @@ class MemoryOpfsHost implements OpfsStorageHost {
     return {
       openSync: async (name: string): Promise<SyncAccessHandleLike> => {
         if (this.failOpenOnName === name) throw new Error(`injected open failure: ${name}`);
+        if (name === 'manifest.json') await this.beforeManifestOpen?.();
         const h = new MemorySyncHandle();
         const existing = dirFiles.get(name);
         if (existing) h.buf = existing.slice();
@@ -165,10 +173,10 @@ class MemoryOpfsHost implements OpfsStorageHost {
       },
       writeSmallFile: async (name: string, data: ArrayBuffer | Uint8Array): Promise<void> => {
         if (this.failWriteSmallOnName === name) throw new Error(`injected write failure: ${name}`);
+        if (name === 'manifest.json') await this.beforeManifestOpen?.();
         this.opLog.push(`writeSmall:${name}`);
         const bytes = data instanceof Uint8Array ? data.slice() : new Uint8Array(data).slice();
         dirFiles.set(name, bytes);
-        if (name === 'manifest.json') await this.afterManifestWrite?.();
       },
       removeEntry: async (name: string): Promise<void> => {
         if (this.failRemoveOnName) throw this.failRemoveOnName;
@@ -179,10 +187,6 @@ class MemoryOpfsHost implements OpfsStorageHost {
 
   async probeSyncAccessHandle(): Promise<{ supported: boolean; reason?: string }> {
     return this.syncSupported ? { supported: true } : { supported: false, reason: 'disabled in test' };
-  }
-
-  async estimateQuota(): Promise<{ quotaBytes: number; usageBytes: number }> {
-    return { quotaBytes: 20 * 1024 ** 3, usageBytes: 1024 };
   }
 }
 
@@ -559,7 +563,7 @@ describe('OpfsStorageClient (#13165)', () => {
     const controller = new AbortController();
     const storage = storageTransport(host);
     const opfs = new OpfsStorageClient(controller.signal, storage);
-    host.afterManifestWrite = () => {
+    host.beforeManifestOpen = () => {
       controller.abort();
       return new Promise<void>(() => { /* Stall the real dispatcher's finalize before its ACK. */ });
     };
@@ -604,11 +608,33 @@ describe('OpfsStorageClient (#13165)', () => {
       deliver(event);
     };
     await assert.rejects(publishEmptyScan(host, controller, opfs, key), { name: 'AbortError' });
-    assert.ok(host.opLog.includes('writeSmall:manifest.json'));
+    assert.ok(host.opLog.includes('flush:manifest.json'));
     assert.equal(host.dirs.get(key)?.has('manifest.json'), false);
     assert.ok(host.openHandles.every(handle => handle.closed));
     assert.equal(host.opLog.filter(event => event === 'terminate').length, 1);
     assert.ok(host.opLog.includes('scanner terminated'));
+  });
+
+  it('tells nobody about a lost file once its session has ended (#14797)', async () => {
+    const lost: Error[] = [], reject: ((error: Error) => void)[] = [];
+    const lookup = () => new Promise<never>((_, fail) => { reject.push(fail); });
+    const store = new UnboundedDataStore(new Blob(['x']), new EntityBlockIndex(64), { lookupGuid: lookup, lookupEntityRels: lookup });
+    store.onStorageLost = error => { lost.push(error); };
+    store.updateIndex(new EntityBlockIndex(64), 1, 1);
+    const error = new OpfsRequestError('gone', 'lookupGuid', 'NotFoundError');
+    const search = () => store.findByGlobalIdAsync('0000000000000000000001');
+    const open = assert.rejects(search(), error);
+    await new Promise(resolve => setImmediate(resolve));
+    reject.shift()!(error);
+    await open;
+    assert.deepEqual(lost, [error]);
+    // The index is rebuilt in the same session, for one: that must not end over the old files.
+    const late = [search(), search()].map(found => assert.rejects(found, error));
+    await new Promise(resolve => setImmediate(resolve));
+    store.endSession();
+    for (const fail of reject) fail(error);
+    await Promise.all(late);
+    assert.deepEqual([reject.length, lost], [2, [error]]);
   });
 
   it('round-trips transferred batches, GUIDs, relationships and tile data through a cold and warm session', async () => {
@@ -648,6 +674,7 @@ describe('OpfsStorageClient (#13165)', () => {
     assert.deepEqual(await client.readTileProducts(1), Uint32Array.of(id));
     assert.equal(await client.findTileForProduct(id, 999), 1);
     assert.equal(await client.findTileForProduct(17), null);
+    assert.deepEqual(await client.findTilesForProducts(Uint32Array.of(17, id, id)), Uint32Array.of(1, id), 'one pair for each product that has a tile');
     assert.deepEqual((await client.lookupTileSideData(Uint32Array.of(id))).matVals, Uint32Array.of(13));
     assert.deepEqual(await client.readCachedTile(1), Uint8Array.of(5, 6).buffer);
     await client.invalidate(key);
@@ -752,7 +779,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     });
     // Regression (#13194): tile ring segments must flush BEFORE manifest.json is committed.
     const ringFlushIdx = host.opLog.indexOf('flush:tiles_cache_0.bin');
-    const manifestWriteIdx = host.opLog.indexOf('writeSmall:manifest.json');
+    const manifestWriteIdx = host.opLog.indexOf('flush:manifest.json');
     assert.ok(ringFlushIdx >= 0 && manifestWriteIdx > ringFlushIdx, 'tile ring must flush before manifest.json write');
 
     ctrl.close();
@@ -841,6 +868,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
   for (const [name, change, hit] of [
     ['as written', {}, true],
     ['of version 2 with the current geometry revision', { version: 2, geometryRevision: current }, false],
+    ['of version 6, which reads chained units as metres or degrees (#14664),', { version: 6 }, false],
     ['of the previous geometry revision', { geometryRevision: current - 1 }, false],
     ['of a later geometry revision', { geometryRevision: current + 1 }, false],
     ['with the geometry revision as a string', { geometryRevision: String(current) }, false],
@@ -953,7 +981,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     host.gateGetKeyDir = new Promise<void>((res) => { releaseGate = res; });
     const replies: Array<Record<string, unknown>> = [];
     const dispatch = createSerializedOpfsDispatcher(ctrl, (msg) => { replies.push(msg); });
-    const pOpen = dispatch({ id: 1, kind: 'beginCold', key: 'serialized' });
+    const pOpen = dispatch({ id: 1, kind: 'beginCold', key: 'serialized', requiredBytes: 0 });
     const pClose = dispatch({ id: 2, kind: 'close' });
     const pLookup = dispatch({ id: 3, kind: 'lookupEntityRels', expressId: 1 });
     await Promise.resolve();
@@ -966,7 +994,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
 
     // Serialized worker RPC exposes exact `findTileForProduct` lookup over `tile_products.sst`.
     replies.length = 0;
-    await dispatch({ id: 10, kind: 'beginCold', key: 'find-tile' });
+    await dispatch({ id: 10, kind: 'beginCold', key: 'find-tile', requiredBytes: 0 });
     await dispatch({
       id: 11,
       kind: 'appendScan',

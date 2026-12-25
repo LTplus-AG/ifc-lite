@@ -1,5 +1,24 @@
 # @ifc-lite/ids-agent
 
+## 0.3.19
+
+### Patch Changes
+
+- Updated dependencies [[`6c895bc`](https://github.com/LTplus-AG/ifc-lite/commit/6c895bcc2fe2f4e817d0d2f389a3c417dc5002de)]:
+  - @ifc-lite/data@7.4.2
+  - @ifc-lite/ids@5.0.3
+  - @ifc-lite/ids-authoring@0.4.5
+
+## 0.3.18
+
+### Patch Changes
+
+- Updated dependencies [[`7af8481`](https://github.com/LTplus-AG/ifc-lite/commit/7af84815a51de48faca6f50169a8f290273e064c), [`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`e38c3e4`](https://github.com/LTplus-AG/ifc-lite/commit/e38c3e4cbfed6ab7984b27fb3f7e645bd9124e20)]:
+  - @ifc-lite/ids-authoring@0.4.4
+  - @ifc-lite/data@7.4.1
+  - @ifc-lite/ai@0.2.7
+  - @ifc-lite/ids@5.0.2
+
 ## 0.3.17
 
 ### Patch Changes

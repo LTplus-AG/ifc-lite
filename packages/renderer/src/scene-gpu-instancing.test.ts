@@ -107,6 +107,38 @@ describe('GPU instance draw groups and palette', () => {
     groups.layout(5);
     assert.deepEqual([groups.at(g0)!.capacity, groups.at(g1)!.base], [5, 5]);
   });
+  it('separates geometry that differs in any one word, before and after its CPU arrays are released', () => {
+    // 200 vertices: a sampled bucket key skips most words, so only the full compare or full hashes tell these apart.
+    const base = Array.from({ length: 600 }, (_, i) => i);
+    const variants = [1, 2, 3, 301, 599].map((at) => base.map((v, i) => (i === at ? v + 0.5 : v)));
+    const normals = Array(600).fill(0);
+    const groups = new DrawGroups();
+    const ids = [base, ...variants].map((p, slot) => groups.join(slot, geo(p, normals), 1));
+    assert.equal(new Set(ids).size, ids.length);
+    const hashes = () => ids.map((id) => groups.at(id)!.hashes);
+    assert.deepEqual(hashes(), ids.map(() => null), 'joining reads a sample: no full hash while the arrays can be compared');
+    groups.releaseCpu();
+    assert.equal(new Set(hashes().map(String)).size, ids.length, 'the release leaves each group its own full hashes');
+    [base, ...variants].forEach((p, i) => assert.equal(groups.join(100 + i, geo(p, normals), 1), ids[i], 'rejoins its own group'));
+    groups.releaseCpu();
+    const unseen = groups.join(200, geo(base.map((v, i) => (i === 7 ? v + 0.5 : v)), normals), 1);
+    assert.ok(!ids.includes(unseen), 'released geometry it does not match');
+  });
+  it('compares full arrays a bounded number of times when the sample cannot tell many geometries apart', () => {
+    const N = 200, normals = Array(600).fill(0);
+    const only599 = (value: number) => Array.from({ length: 600 }, (_, i) => (i === 599 ? value : i)); // the sample does not read word 599
+    let reads = 0;
+    const counted = (value: number) => {
+      const g = geo(only599(value), normals), { buffer } = g.positions;
+      Object.defineProperty(g.positions, 'buffer', { get() { reads++; return buffer; } });
+      return g;
+    };
+    const groups = new DrawGroups();
+    const ids = Array.from({ length: N }, (_, slot) => groups.join(slot, counted(-slot), 1));
+    assert.equal(new Set(ids).size, N, 'each keeps a group of its own');
+    assert.ok(reads < 10 * N, `${reads} reads of the positions for ${N} geometries`);
+    ids.forEach((id, slot) => assert.equal(groups.join(N + slot, geo(only599(-slot), normals), 1), id, 'equal geometry still shares a group'));
+  });
   it('keeps entry 0 for the record colour and reuses entries', () => {
     const palette = new ColourPalette();
     const red = new Float32Array([1, 0, 0, 1]);

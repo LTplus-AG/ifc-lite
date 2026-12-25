@@ -13,9 +13,8 @@ import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { isFeatureEnabled, subscribeFeatureSelection } from '@/lib/features';
 import { getIfcLengthUnitScale, mergeProjectedCRS, supportsStandardGeoreferencing } from '@/lib/geo/effective-georef';
-import { posthog } from '@/lib/analytics';
 import { isReadOnlyCoordinateOperation } from '@/components/viewer/properties/georef-notices';
-import { isVerticalDatumTarget, saveGeorefField } from '@/components/viewer/properties/georef-authoring';
+import { declareVerticalDatum, isVerticalDatumTarget } from '@/components/viewer/properties/georef-authoring';
 import { useSiteWorkspaceRequest, type SiteWorkspaceTab } from '@/lib/site-workspace/navigation';
 import { SiteWorkspaceLocation } from './SiteWorkspaceLocation';
 import { MapDisplayPanel } from './MapDisplayPanel';
@@ -101,12 +100,7 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
     && isVerticalDatumTarget(hostModelId, siteContextModels);
   const handleConfirmVerticalDatum = useCallback((verticalCrs: string) => {
     if (!hostModelId || !georefEditable || !mergedCRS) return;
-    const wasEditing = useViewerStore.getState().editEnabled;
-    if (saveGeorefField(hostModelId, t, 'projectedCRS', 'verticalDatum', verticalCrs, mergedCRS.verticalDatum)) {
-      posthog.capture('georeference_set', { method: 'crs_field', entity: 'projectedCRS', field: 'verticalDatum' });
-      // The write needs the Model workspace, but one declaration is no request to start modelling.
-      if (!wasEditing) useViewerStore.getState().exitModelWorkspace();
-    }
+    declareVerticalDatum(hostModelId, t, verticalCrs, mergedCRS.verticalDatum);
   }, [georefEditable, hostModelId, mergedCRS, t]);
 
   const selectHost = (modelId: string) => {
@@ -171,9 +165,9 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
                 disabled={!available}
                 onClick={() => { if (available) setTabSelection({ revision: request.revision, tab: id }); }}
                 onKeyDown={(event) => handleTabKeyDown(event, id)}
-                className="inline-flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted aria-selected:bg-muted aria-selected:text-foreground disabled:opacity-50"
+                className="inline-flex max-w-full min-w-0 items-center gap-1 rounded px-2 py-1 @max-3xs/panel:px-1 text-left text-xs text-muted-foreground hover:bg-muted aria-selected:bg-muted aria-selected:text-foreground disabled:opacity-50"
               >
-                <Icon className="h-3.5 w-3.5" />{t(labelKey)}
+                <Icon className="h-3.5 w-3.5 shrink-0" /><span className="min-w-0 break-words">{t(labelKey)}</span>
               </PlainButton>
             );
           })}

@@ -21,8 +21,12 @@
 export const OPFS_CACHE_ROOT_DIR = 'ifc-lite-opfs';
 export const OPFS_MANIFEST_FILE = 'manifest.json';
 
-/** Bump on any incompatible change to OPFS directory or binary file layout. */
-export const OPFS_SNAPSHOT_FORMAT_VERSION = 3;
+/**
+ * Bump on any incompatible change to OPFS directory or binary file layout, and
+ * when a saved table would keep obsolete values. v4: `elementToStorey` names the
+ * storey of a space nested in another space (#14643).
+ */
+export const OPFS_SNAPSHOT_FORMAT_VERSION = 4;
 export const OPFS_GENERATION_LOCK_PREFIX = 'ifc-lite:opfs-generation:';
 
 export const META_MAGIC = 0x4d544649; // "IFTM"
@@ -55,6 +59,11 @@ export interface OpfsManifestEntry {
   sourceContentKey?: string;
   /** Renderer policy key (`sceneSnapshotKey`) the stored `gpu.bin` was captured under. */
   sceneSnapshotKey: string;
+  /**
+   * `false`: the writer checked that this model offers no World View, so its scene can draw before the
+   * metadata decodes. Absent on entries written before the check was recorded: every section is validated first.
+   */
+  worldView?: false;
   /** Total OPFS disk footprint of this entry in bytes (metadata, GPU, source, and CPU geometry). */
   totalBytes: number;
   createdAt: number;
@@ -282,3 +291,7 @@ export function selectOpfsEvictionVictims(
   }
   return freed >= needBytes ? victims : null;
 }
+
+/** Whether a file is there. One that the browser refuses to open is. */
+export const isThere = (dir: FileSystemDirectoryHandle, name: string): Promise<boolean> =>
+  dir.getFileHandle(name).then(() => true, (error: unknown) => (error as { name?: string } | null)?.name !== 'NotFoundError');

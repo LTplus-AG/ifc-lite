@@ -21,6 +21,7 @@
  *   (a,b,c)            → JS array, recursively
  */
 
+import type { TranslationKey } from '@/i18n';
 import { decodeStepStringLiteral, splitStepTopLevel } from '@ifc-lite/encoding';
 import { frameArgs, stepRecordFrame } from '@ifc-lite/export';
 import type { IfcAttributeValue } from '@ifc-lite/mutations';
@@ -123,12 +124,12 @@ export function isInlineEditableToken(token: string): boolean {
  * expected by `StoreEditor.setPositionalAttribute()`. Mirrors the
  * conventions documented at the top of this file.
  *
- * Returns either `{ value: ... }` on success or `{ error: '...' }` on
+ * Returns either `{ value: ... }` on success or `{ errorKey }` on
  * a clearly-invalid input. Most strings are accepted — this keeps the
  * editor permissive (so e.g. an arbitrary identifier still lands as a
  * quoted STEP string).
  */
-export function parseRawStepInput(input: string): { value: IfcAttributeValue } | { error: string } {
+export function parseRawStepInput(input: string): { value: IfcAttributeValue } | { errorKey: TranslationKey } {
   const trimmed = input.trim();
 
   if (trimmed === '' || trimmed === '$' || trimmed.toLowerCase() === 'null') {
@@ -167,7 +168,7 @@ export function parseRawStepInput(input: string): { value: IfcAttributeValue } |
   // these anyway, but if a power user pastes a list literal we should
   // flag rather than silently corrupt.
   if (trimmed.startsWith('(') || /^[A-Z][A-Z0-9_]*\(/i.test(trimmed)) {
-    return { error: 'Lists and typed values must be edited from the script panel' };
+    return { errorKey: 'properties.rawStepRow.listOrTyped' };
   }
 
   // Fallback: treat as a plain string. The serializer will quote it.

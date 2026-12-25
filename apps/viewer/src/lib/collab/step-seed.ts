@@ -26,11 +26,11 @@ import {
   type IfcDataStore,
 } from '@ifc-lite/parser';
 import { PropertyValueType } from '@ifc-lite/data';
+import { unroundedPropertyValue } from '@ifc-lite/export/step-records';
 import type { ModelSlotRef, StepSeedEntity, StepSeedSource } from '@ifc-lite/collab';
 import { LEGACY_ROOM_SLOT, roomSlotPath } from './model-slot-ref';
-
-const IFC_CLASS_URI = (code: string) =>
-  `https://identifier.buildingsmart.org/uri/buildingsmart/ifc/5/class/${code}`;
+import { inUnitOfFile, roomUnitsOf } from './room-units';
+import { ifcClassUri } from './schema-attribute-names';
 
 const PROPERTY_TYPE_NAMES: Record<number, string> = {
   [PropertyValueType.String]: 'IfcText',
@@ -105,7 +105,7 @@ export function buildStepSeedSource(
     return guid ? roomSlotPath(slot, guid) : null;
   };
   const childrenByPath = buildChildrenByPath(store, guidPathFor);
-  const storeyElevations = store.spatialHierarchy?.storeyElevations;
+  const storeyElevations = store.spatialHierarchy?.storeyElevations, units = roomUnitsOf(store);
 
   function* iterate(): Generator<StepSeedEntity> {
     // @raw-entity-enumeration-ok owner-seed passes the mutation-materialized, reparsed share snapshot, whose source index is complete.
@@ -130,7 +130,7 @@ export function buildStepSeedSource(
 
       // IFCX-native flat attributes.
       const attributes: Record<string, unknown> = {
-        'bsi::ifc::class': { code: ifcClass, uri: IFC_CLASS_URI(ifcClass) },
+        'bsi::ifc::class': { code: ifcClass, uri: ifcClassUri(ifcClass) },
       };
       const name = store.entities.getName(expressId);
       const description = store.entities.getDescription(expressId);
@@ -158,7 +158,8 @@ export function buildStepSeedSource(
         for (const prop of pset.properties) {
           if (prop.value === null || prop.value === undefined) continue;
           const values = psets[pset.name] ?? (psets[pset.name] = Object.create(null));
-          const value = Array.isArray(prop.value) ? JSON.stringify(prop.value) : prop.value;
+          const exact = unroundedPropertyValue(store, null, expressId, pset.name, prop);
+          const value = Array.isArray(exact) ? JSON.stringify(exact) : exact;
           values[prop.name] = {
             type: prop.dataType ?? PROPERTY_TYPE_NAMES[prop.type] ?? 'IfcLabel',
             value,
@@ -168,8 +169,10 @@ export function buildStepSeedSource(
       const quantities: NonNullable<StepSeedEntity['quantities']> = Object.create(null);
       for (const qset of store.getQuantities?.(expressId) ?? store.quantities?.getForEntity?.(expressId) ?? []) {
         for (const quantity of qset.quantities) {
+          const value = inUnitOfFile(quantity, units);
+          if (value === null) continue;
           const values = quantities[qset.name] ?? (quantities[qset.name] = Object.create(null));
-          values[quantity.name] = quantity.value;
+          values[quantity.name] = value;
         }
       }
 

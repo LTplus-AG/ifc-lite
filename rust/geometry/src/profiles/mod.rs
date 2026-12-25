@@ -39,7 +39,7 @@ use simplify::{mirror_profile_about_y_axis, simplify_smooth_curve_polyline};
 /// at this cap alone a file reaches 2^50. Nothing errors on that input, so the
 /// `?` propagation in the loops below never fires. [`MAX_CURVE_NODES`] is what
 /// actually bounds the traversal.
-const MAX_CURVE_DEPTH: u32 = 50;
+pub(crate) const MAX_CURVE_DEPTH: u32 = 50;
 
 /// Total nested curve visits allowed per entry call.
 ///

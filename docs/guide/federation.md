@@ -124,6 +124,16 @@ default. Pinning moves nothing by itself: choose **Re-align**. This restores the
 anchor's original frame and realigns the other models that have geometry and
 usable georeferencing.
 
+Repeated parts that the viewer draws from one shared shape (GPU instancing) move
+with the rest of their model. Each occurrence keeps one transform. Between two
+different coordinate systems that transform approximates the reprojection at the
+centre of the part, and it is used only where the difference over the part is
+estimated to stay below 1 mm. The estimate covers the bend of the projection over
+the whole part, not only at its corners. An element with a larger part is meshed again and drawn as an
+ordinary mesh, whose vertices are reprojected one by one. That needs the source
+file: where it is not available, as for a model from a processing server, the
+part keeps its one transform.
+
 ### Global vs Local IDs
 
 - **Local expressId**: The original ID within a single IFC file (e.g., `#42`)
@@ -544,9 +554,11 @@ const result = await parseFederatedIfcx([
 
 `addIfcxOverlay` adds a further layer to an existing result. In the viewer,
 open a stack by dropping several `.ifcx` files together or by choosing
-**Open .ifcx files** in the empty **Layer stack** panel. Use **Add model** to
-append overlays to a loaded IFCX stack. The panel lists the strongest layer
-first. A loaded non-IFCX model cannot accept IFCX overlays.
+**Open .ifcx files** in the empty **Layer stack** panel. When an IFCX stack is
+the only open model, **Add model** appends overlays to it. This loads the model
+again, so the viewer asks first if it has unexported changes. While another model
+is still loading, the file becomes a model of its own instead. The panel lists the
+strongest layer first. A loaded non-IFCX model cannot accept IFCX overlays.
 
 A layer removes a child by setting its edge to `null`. The child leaves the model
 with everything only it holds. To move a child, also add an edge to it from its

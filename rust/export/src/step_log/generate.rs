@@ -23,12 +23,12 @@ use super::base::{qty, PSet, QSet};
 use super::collect::Collected;
 use super::cow::{next_occurrence, ReuseByName, SourceSets};
 use super::enumerated::enumerated_tokens;
-use super::jsval::{to_step_real, JsVal};
+use super::jsval::JsVal;
 use super::ledger::Kind;
 use super::live_members::current_set_name;
 use super::nominal::serialize_nominal_value_with_override;
 use super::pass::Pass;
-use super::units::{find_length_unit_reference, normalize_map_unit_name};
+use super::units::find_value_unit_reference;
 use super::values::Unwritable;
 
 /// A generated record: its id (for the converter) and its line.
@@ -142,7 +142,7 @@ fn set_global_id(
 }
 
 /// The first attribute of source record `id`, as text.
-fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
+pub(super) fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
     let (_, attrs) = pass.src.entity(id)?;
     match attrs.into_iter().next()? {
         JsVal::Str(guid) => Some(guid),
@@ -153,8 +153,7 @@ fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
 /// `findUnitId`.
 fn unit_token(pass: &Pass<'_, '_>, unit: Option<&str>) -> String {
     let Some(unit) = unit.filter(|u| !u.is_empty()) else { return "$".to_string() };
-    let preferred = normalize_map_unit_name(unit);
-    find_length_unit_reference(&preferred, pass)
+    find_value_unit_reference(unit, pass)
         .map_or_else(|| "$".to_string(), |id| format!("#{id}"))
 }
 
@@ -200,6 +199,7 @@ fn pset_lines(
             let id = pass.allocate()?;
             let explicit_dt = enum_source.and_then(|s| s.declared_data_type.as_ref()).map_or_else(|| pass.overlay.prop_data_type(host, &pset.name, &prop.name), Option::as_deref);
             let value = serialize_nominal_value_with_override(&prop.value, prop.ty, prop.data_type.as_deref(), explicit_dt);
+            let value = super::counts::property_token(pass, host, id, &pset.name, prop, value);
             // A unit the edit did not name stays the source member's own
             // `Unit` reference; `unit_token` resolves length units only. The
             // collector only records such members, whatever symbol the overlay carries.
@@ -268,7 +268,8 @@ fn qset_lines(
             } else {
                 ""
             };
-            lines.push((id, format!("#{id}={entity}({},$,$,{}{formula});", quoted(&q.name), to_step_real(q.value)?)));
+            let value = super::counts::quantity_token(pass, host, id, &qset.name, q)?;
+            lines.push((id, format!("#{id}={entity}({},$,$,{value}{formula});", quoted(&q.name))));
             append_reference(&mut refs, id);
         }
         let set_id = pass.allocate()?;
@@ -351,7 +352,9 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
             ));
             continue;
         };
-        let (mutated, delivery) = pass.mutate_line(host, &source_line)?;
+        let (mutated, mut delivery) = pass.mutate_line(host, &source_line)?;
+        let upper = pass.type_of(host).unwrap_or_default();
+        std::mem::take(&mut delivery.rounded).report(pass, host, &upper);
         let pre_narrow = super::lines::replace_argument(&mutated, HAS_PROPERTY_SETS_SLOT, &pset_token(&resolved));
         let (line, repointed, changed) = match pre_narrow {
             Some(unfiltered) => {

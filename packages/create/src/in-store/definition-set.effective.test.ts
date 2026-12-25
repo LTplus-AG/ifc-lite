@@ -161,9 +161,11 @@ describe('Metadata clone over RelatingPropertyDefinition spellings (#7681)', () 
     expect(cloneElementMetadata(store, view, editor, 50, [54]).relationshipsTouched).toBe(0);
   });
 
-  it('a multi-member set is still shared whole', async () => {
+  it('of several members, only those with a name the piece does not have are shared (#14583)', async () => {
     const { store, view, editor } = await pieceHasOwnPsetA();
     expect(cloneElementMetadata(store, view, editor, 51, [54]).relationshipsTouched).toBe(1);
+    const given = view.getNewEntities().filter(entity => entity.type.toUpperCase() === 'IFCRELDEFINESBYPROPERTIES').map(entity => entity.attributes);
+    expect(given.map(attributes => [attributes[4], attributes[5]])).toEqual([[['#54'], '#83']]);
   });
 });
 

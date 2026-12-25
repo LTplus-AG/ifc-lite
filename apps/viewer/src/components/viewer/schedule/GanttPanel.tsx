@@ -11,14 +11,18 @@
  * highlight. The 4D animator runs completely uninterrupted either way.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { extractScheduleOnDemand } from '@ifc-lite/parser';
 import { createEffectiveRecordOverlay } from '@ifc-lite/sdk';
 import { getMutationViewForModel } from '@/sdk/adapters/mutation-view';
 import { useViewerStore } from '@/store';
+import { isSchedulePending, modelWithPendingSchedule } from '@/store/slices/pending-outside-view';
 import { resolveScheduleSourceModelId } from '@/store/slices/schedule-edit-helpers';
+import { hasUnboundedStreamingModel, isUnboundedStreamingStore, UNBOUNDED_SCHEDULE_IMPORT_REASON, UNBOUNDED_SCHEDULE_REASON } from '@/store/unboundedStreaming';
 import { useIfc } from '@/hooks/useIfc';
+import { isFederationRebuilding } from '@/lib/flow/run-session';
+import { modelsAwaitingRefreshRetry } from '@/lib/refresh-retry';
 import { Button } from '@/components/ui/button';
 import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useTranslation } from '@/i18n';
@@ -30,6 +34,7 @@ import { GanttWorkPlanSummary } from './GanttWorkPlanSummary';
 import { GenerateScheduleDialog } from './GenerateScheduleDialog';
 import { flattenTaskTree, shouldApplyExtractedSchedule } from './schedule-utils';
 import { canGenerateScheduleFrom, resolveActiveDataStore } from './generate-schedule';
+import { useScheduleGeometryAvailability } from './useScheduleGeometryContext';
 import { useConstructionSequence } from './useConstructionSequence';
 import { useScheduleFileImport } from './useScheduleFileImport';
 import { useGanttSelection3DHighlight } from './useGanttSelection3DHighlight';
@@ -46,11 +51,13 @@ export function GanttPanel() {
     () => resolveActiveDataStore(ifcDataStore, activeModelId, models),
     [ifcDataStore, activeModelId, models],
   );
+  const streamed = isUnboundedStreamingStore(activeStore);
+  // IFC export is refused while any streamed model is open, so an import could not be saved (#14809).
+  const importBlocked = hasUnboundedStreamingModel(models);
 
   const {
     scheduleData,
     scheduleRange,
-    scheduleIsEdited,
     activeWorkScheduleId,
     expandedTaskGlobalIds,
     hoveredTaskGlobalId,
@@ -65,7 +72,6 @@ export function GanttPanel() {
   } = useViewerStore(useShallow(s => ({
     scheduleData: s.scheduleData,
     scheduleRange: s.scheduleRange,
-    scheduleIsEdited: s.scheduleIsEdited,
     activeWorkScheduleId: s.activeWorkScheduleId,
     expandedTaskGlobalIds: s.expandedTaskGlobalIds,
     hoveredTaskGlobalId: s.hoveredTaskGlobalId,
@@ -86,14 +92,12 @@ export function GanttPanel() {
     const modelId = [...models].find(([, model]) => model.ifcDataStore === activeStore)?.[0]
       ?? resolveScheduleSourceModelId(models, activeModelId, '__legacy__');
     const state = useViewerStore.getState();
-    const hasPendingSchedule = !!state.scheduleData
-      && (state.scheduleIsEdited || state.scheduleData.tasks.some(task => !task.expressId || task.expressId <= 0));
-    const keepPending = hasPendingSchedule && state.scheduleSourceModelId === modelId;
+    const keepPending = isSchedulePending(state) && state.scheduleSourceModelId === modelId;
     try {
       const view = getMutationViewForModel(useViewerStore, modelId);
       const extraction = extractScheduleOnDemand(activeStore, view
         ? { overlay: createEffectiveRecordOverlay(view, activeStore) } : undefined);
-      return { status: 'ready' as const, extraction, keepPending, hasPendingSchedule, mutationVersion };
+      return { status: 'ready' as const, extraction, keepPending, mutationVersion };
     } catch (cause) {
       const error = cause instanceof Error ? cause.message : String(cause);
       return { status: 'failed' as const, error, keepPending };
@@ -105,15 +109,19 @@ export function GanttPanel() {
 
   useEffect(() => {
     const state = useViewerStore.getState();
+    const owner = state.scheduleSourceModelId;
+    const ownerOpen = owner !== null && state.models.has(owner);
+    // Unsaved work stays while its model is open, also when another one is active (#14946), and waits for a model that is loaded again or waits for Retry (#14860).
+    if (isSchedulePending(state) && (ownerOpen || isFederationRebuilding() || modelsAwaitingRefreshRetry().some(id => id === owner))) return;
+    // The work of a closed model has gone with it.
+    const hasPendingSchedule = isSchedulePending(state) && (owner === null || owner === '__legacy__');
     if (!extracted) {
       if (state.scheduleData) setScheduleData(null);
       return;
     }
     const modelId = [...state.models].find(([, model]) => model.ifcDataStore === activeStore)?.[0]
       ?? resolveScheduleSourceModelId(state.models, activeModelId, '__legacy__');
-    const hasPendingSchedule = !!state.scheduleData
-      && (state.scheduleIsEdited || state.scheduleData.tasks.some(task => !task.expressId || task.expressId <= 0));
-    const keepPending = hasPendingSchedule && state.scheduleSourceModelId === modelId;
+    const keepPending = hasPendingSchedule && owner === modelId;
     // A commit that landed after this extraction was computed still owns the schedule.
     if (extracted.status === 'failed') {
       console.warn('[GanttPanel] Failed to extract schedule', extracted.error);
@@ -130,6 +138,10 @@ export function GanttPanel() {
       }
     }
   }, [extracted, setScheduleData, activeStore, activeModelId]);
+
+  // Another model's unsaved schedule keeps the panel until it is discarded.
+  const activeId = resolveScheduleSourceModelId(models, activeModelId, '__legacy__');
+  const otherOwner = useViewerStore(s => modelWithPendingSchedule(s, activeId));
 
   // Drive the 3D viewport's hidden-entity set from the playback clock.
   // Registers the 'animation' overlay layer; the single compositor mounted
@@ -172,22 +184,13 @@ export function GanttPanel() {
   // of the spatial hierarchy. Extracted into useScheduleFileImport (AGENTS.md
   // module-size split) — see apps/viewer/src/components/viewer/schedule/import/.
   const { importFileInputRef, pendingImport, handleImportFileChange, confirmPendingImport, cancelPendingImport } =
-    useScheduleFileImport(models, activeModelId);
-  const onImportFileChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => handleImportFileChange(e, scheduleData, scheduleIsEdited),
-    [handleImportFileChange, scheduleData, scheduleIsEdited],
+    useScheduleFileImport();
+  const geometryAvailability = useScheduleGeometryAvailability(models, activeModelId);
+  const canGenerate = useMemo(
+    () => Boolean(activeStore && !streamed && (canGenerateScheduleFrom(activeStore) || geometryAvailability.hasGeometry)),
+    [activeStore, streamed, geometryAvailability.hasGeometry],
   );
-  const canGenerate = useMemo(() => {
-    // Geometry-only models (no spatial hierarchy) can still generate via
-    // the Height strategy, so surface the button whenever EITHER a
-    // spatial tree OR meshes exist on the active source model.
-    const sourceModelId = resolveScheduleSourceModelId(models, activeModelId);
-    const meshes = sourceModelId ? models.get(sourceModelId)?.geometryResult?.meshes : undefined;
-    const ctx = meshes && meshes.length > 0
-      ? { meshes, idOffset: models.get(sourceModelId!)?.idOffset ?? 0 }
-      : undefined;
-    return canGenerateScheduleFrom(activeStore, ctx);
-  }, [activeStore, activeModelId, models]);
+  const generateBlockedMessage = !canGenerate && !streamed ? geometryAvailability.unavailableReason : undefined;
 
   const handleSelect = (globalId: string, multi: boolean) => {
     const current = new Set(selectedTaskGlobalIds);
@@ -265,13 +268,16 @@ export function GanttPanel() {
       <HiddenFileInput
         ref={importFileInputRef}
         accept=".xml,.csv,.txt"
-        onChange={onImportFileChange}
+        onChange={handleImportFileChange}
       />
 
       <GanttToolbar
         onOpenGenerate={() => setGenerateOpen(true)}
         onOpenImport={() => importFileInputRef.current?.click()}
         canGenerate={canGenerate}
+        generateBlockedReason={streamed ? UNBOUNDED_SCHEDULE_REASON : undefined}
+        generateBlockedMessage={generateBlockedMessage}
+        importBlockedReason={importBlocked ? UNBOUNDED_SCHEDULE_IMPORT_REASON : undefined}
       />
 
       {scheduleData && (
@@ -283,6 +289,12 @@ export function GanttPanel() {
       {pendingSourceSchedule && scheduleData && (
         <output className="block px-3 py-2 border-b text-xs text-muted-foreground">
           {t('schedule.panel.pendingSourceSchedule')}
+        </output>
+      )}
+
+      {otherOwner !== null && (
+        <output className="block px-3 py-2 border-b text-xs text-muted-foreground">
+          {t('schedule.panel.otherModelEdited', { owner: models.get(otherOwner)?.name ?? '', active: models.get(activeId)?.name ?? '' })}
         </output>
       )}
 
@@ -311,12 +323,14 @@ export function GanttPanel() {
         <GanttEmptyState
           loading={loading}
           hasModel={!!ifcDataStore || models.size > 0}
+          streamed={streamed}
           canGenerate={canGenerate}
+          generateBlockedMessage={generateBlockedMessage}
           extractionError={extractionError}
           hasWorkPlans={hasWorkPlans}
           selectedScheduleEmpty={selectedScheduleEmpty}
           onGenerate={() => setGenerateOpen(true)}
-          onImport={() => importFileInputRef.current?.click()}
+          onImport={importBlocked ? undefined : () => importFileInputRef.current?.click()}
         />
       ) : (
         <div className="flex-1 min-h-0 flex">

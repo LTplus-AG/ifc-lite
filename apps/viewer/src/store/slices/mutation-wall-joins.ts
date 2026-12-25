@@ -19,6 +19,8 @@
  * model keeps its walls unjoined.
  */
 
+import { editRefusal } from '@/lib/edit-refusals';
+import { refusalFrom, refused, type Refused, type Refusal } from '@/lib/refusal';
 import {
   joinWallsInStore,
   readWallJoinRels,
@@ -29,18 +31,18 @@ import {
   type WallReshapeOptions,
 } from '@ifc-lite/create';
 import type { ViewerState } from '../index.js';
-import { mutationDenial } from '../mutation-permission.js';
+import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale.js';
 import { storeyWallAxes } from '@/lib/snap/sources/semantic-walls.js';
 import { modelEditTarget, recordModellingEdit, type ModellingStore } from './mutation-modelling-records.js';
 
 /** Why a model cannot take wall joins at all, or null. */
-export function wallJoinRefusal(state: ViewerState, modelId: string): string | null {
+export function wallJoinRefusal(state: ViewerState, modelId: string): Refusal | null {
   const dataStore = state.models.get(modelId)?.ifcDataStore;
-  if (!dataStore) return `No model loaded for id "${modelId}"`;
+  if (!dataStore) return modelUnavailable(modelId);
   const schema = String(dataStore.schemaVersion ?? 'IFC4').toUpperCase();
   if (schema === 'IFC5' || dataStore.sourceKind === 'tabular' || !dataStore.source || dataStore.source.byteLength === 0) {
-    return 'Wall joins are authored in IFC2X3, IFC4 and IFC4X3 models only';
+    return editRefusal('editRefusal.wallJoinSchema');
   }
   return null;
 }
@@ -53,7 +55,7 @@ export interface WallJoinPlacedOutcome {
   skipped: Array<{ wallId: number; reason: string }>;
 }
 
-export type WallJoinOutcome = WallJoinPlacedOutcome | { ok: false; reason: string };
+export type WallJoinOutcome = WallJoinPlacedOutcome | Refused;
 
 /** How far (metres) from a wall's axis a new wall's end may fall and still land ON that wall: a T. */
 const PATH_SLACK = 0.001;
@@ -84,14 +86,14 @@ export function joinPlacedWallIn(
   chain: readonly number[],
 ): WallJoinOutcome {
   const state = store.getState();
-  const refusal = mutationDenial(state, modelId) ?? wallJoinRefusal(state, modelId);
-  if (refusal) return { ok: false, reason: refusal };
+  const refusal = mutationRefusal(state, modelId) ?? wallJoinRefusal(state, modelId);
+  if (refusal) return refused(refusal);
   const target = modelEditTarget(state, modelId);
-  if (!target) return { ok: false, reason: `No model loaded for id "${modelId}"` };
+  if (!target) return refused(modelUnavailable(modelId));
   const { dataStore, view } = target;
   const scale = getModelLengthUnitScale(dataStore);
   const placed = readWallJoinTarget(dataStore, view, wallId, scale);
-  if (!placed) return { ok: false, reason: `Wall #${wallId} cannot be joined: its body is not one a join can rewrite` };
+  if (!placed) return refused(editRefusal('editRefusal.wallJoinBody', { id: String(wallId) }));
 
   // Chain neighbours first, then the walls an end of this one lands on.
   const partners = new Set<number>(chain.filter((id) => id !== wallId));
@@ -123,14 +125,14 @@ export function joinPlacedWallIn(
       }
     });
   } catch (error) {
-    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    return refused(refusalFrom(error));
   }
   return { ok: true, joined, skipped };
 }
 
 export type WallReshapeOutcome =
   | { ok: true; /** Every wall whose geometry was written: the ones to re-mesh. */ walls: number[]; droppedJoins: number }
-  | { ok: false; reason: string };
+  | Refused;
 
 /**
  * Give walls new axis ends (metres, storey-local) and keep the joins that
@@ -144,10 +146,10 @@ export function reshapeWallsIn(
   batchId?: string,
 ): WallReshapeOutcome {
   const state = store.getState();
-  const denial = mutationDenial(state, modelId);
-  if (denial) return { ok: false, reason: denial };
+  const denial = mutationRefusal(state, modelId);
+  if (denial) return refused(denial);
   const target = modelEditTarget(state, modelId);
-  if (!target) return { ok: false, reason: `No model loaded for id "${modelId}"` };
+  if (!target) return refused(modelUnavailable(modelId));
   try {
     const result = recordModellingEdit(store, modelId, (_methods, draft) => {
       const anchor = resolveWallJoinAnchor(target.dataStore, draft.getMutationView());
@@ -155,7 +157,7 @@ export function reshapeWallsIn(
     }, batchId);
     return { ok: true, walls: result.walls, droppedJoins: result.droppedRelIds.length };
   } catch (error) {
-    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    return refused(refusalFrom(error));
   }
 }
 

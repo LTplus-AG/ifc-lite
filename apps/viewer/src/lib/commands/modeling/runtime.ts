@@ -13,6 +13,7 @@
  * A commit runs through `runTransaction`, so it is one undo step.
  */
 
+import { shownRefusal } from '@/lib/refusal';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { isGeometryRestoreHeld } from '@/lib/pick-gating';
 import { useSyncExternalStore } from 'react';
@@ -266,14 +267,14 @@ export function commitCommand(): boolean {
   if (!command || !ctx || !store || !hooks) return false;
   const verdict = command.validate?.(gesture, ctx);
   if (verdict && !verdict.ok) {
-    notifyCommandRefusal(translate(verdict.reasonKey));
+    notifyCommandRefusal(verdict.reason ?? translate(verdict.reasonKey));
     return true;
   }
   hooks.onPhase('committing');
   const outcome = runTransaction(store, command, gesture, ctx);
   if (!outcome.ok) {
     hooks.onPhase(state.dirty ? 'gesture' : 'idle');
-    notifyCommandRefusal(outcome.reason);
+    notifyCommandRefusal(shownRefusal(outcome));
     return true;
   }
   const next = command.afterCommit ? command.afterCommit(gesture, outcome.result, ctx) : command.init(ctx);

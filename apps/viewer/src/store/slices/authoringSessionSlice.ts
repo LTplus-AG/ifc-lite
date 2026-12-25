@@ -109,7 +109,7 @@ function patchSession(set: Set, patch: Partial<AuthoringSession>): void {
 /** What `command` runs against, on the session's plane as it is now. */
 function commandContext(get: Get, session: AuthoringSession, command: ModelingCommand): CommandContext {
   const built = session.workplane ? resolveWorkplane(get(), session.modelId, session.workplane) : null;
-  if (built && 'refused' in built) console.warn(`[modeling] No workplane: ${built.refused}`);
+  if (built && 'refused' in built) console.warn(`[modeling] No workplane: ${built.refused.reason}`);
   const ctx = { get, modelId: session.modelId, storeyId: session.storeyId, workplane: built && !('refused' in built) ? built : null };
   if (command.workplane) ctx.workplane = command.workplane(ctx);
   return ctx;
@@ -257,7 +257,13 @@ export const createAuthoringSessionSlice: StateCreator<ViewerState, [], [], Auth
           ...(opts.startIn3D && { startIn3D: true }),
         },
       });
-      if (opts.command) get().startCommand(opts.command);
+      if (opts.command) {
+        get().startCommand(opts.command);
+      } else {
+        void import('@/lib/commands/modeling/builtin-resolvers').catch((error: unknown) => {
+          console.warn('[modeling] Failed to load workplane resolver:', error);
+        });
+      }
       return true;
     },
 

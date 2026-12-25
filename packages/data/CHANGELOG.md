@@ -1,5 +1,21 @@
 # @ifc-lite/data
 
+## 7.4.2
+
+### Patch Changes
+
+- [#14608](https://github.com/LTplus-AG/ifc-lite/pull/14608) [`6c895bc`](https://github.com/LTplus-AG/ifc-lite/commit/6c895bcc2fe2f4e817d0d2f389a3c417dc5002de) Thanks [@louistrue](https://github.com/louistrue)! - `searchEpsgIndex` lists the systems of a country first when the query is its name. "Netherlands" starts with RD instead of Indonesian grids, and "Switzerland" with LV95 instead of a county in Indiana. "United Kingdom" and "United States" find the short names EPSG uses.
+
+## 7.4.1
+
+### Patch Changes
+
+- [#14491](https://github.com/LTplus-AG/ifc-lite/pull/14491) [`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360) Thanks [@louistrue](https://github.com/louistrue)! - A copied shape or quantity record keeps typed integers beyond 2^53 exactly. `IFCINTEGER(1234567890123456789)` was written back as `IFCINTEGER(1234567890123456800)`. A `{ typed }` attribute value can now carry such an integer as text, and its digits are written unchanged.
+
+- [#14564](https://github.com/LTplus-AG/ifc-lite/pull/14564) [`e38c3e4`](https://github.com/LTplus-AG/ifc-lite/commit/e38c3e4cbfed6ab7984b27fb3f7e645bd9124e20) Thanks [@louistrue](https://github.com/louistrue)! - `searchEpsgIndex` returns nothing when no entry matches. Before, every current entry counted as a match, so an unknown word such as a city name listed unrelated coordinate systems. A query such as `EPSG:2056` now finds the code.
+- Updated dependencies [[`abb035d`](https://github.com/LTplus-AG/ifc-lite/commit/abb035d6c943f971b45c005c3d38a39de9963ca0)]:
+  - @ifc-lite/encoding@2.6.0
+
 ## 7.4.0
 
 ### Minor Changes

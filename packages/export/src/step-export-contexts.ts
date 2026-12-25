@@ -66,8 +66,7 @@ export function buildSourceIterationContext(
 ): SourceIterationContext {
   return {
     dataStore,
-    applySourceLineMutations: (expressId, entityText, recordType, attributeMutations, sourceSchema, overlayActive, onRejected) =>
-      applySourceLineMutations(mutationView, expressId, entityText, recordType, attributeMutations, sourceSchema, overlayActive, onRejected),
+    applySourceLineMutations: (...args) => applySourceLineMutations(mutationView, ...args),
     isGeometryEntity,
     propertySetContext,
     relationshipWithheldWarning,
@@ -80,11 +79,13 @@ export function buildSourceIterationContext(
  * `step-overlay-attribute-overrides.ts` exports; `isGeometryEntity` and
  * `relationshipWithheldWarning` are the same shared readers
  * {@link buildSourceIterationContext} already injects into the other output
- * pass.
+ * pass. `allocateExpressId` is the exporter's own closure over its one id
+ * counter, only forwarded, never a counter of this module's.
  */
 export function buildOverlayEntitiesContext(
   dataStore: IfcDataStore,
   mutationView: MutablePropertyView | null,
+  allocateExpressId: () => number,
 ): OverlayEntitiesContext {
   const source = getCompleteEntityIndex(dataStore);
   return {
@@ -93,5 +94,6 @@ export function buildOverlayEntitiesContext(
     applyOverlayEntityOverrides,
     isGeometryEntity,
     relationshipWithheldWarning,
+    allocateExpressId,
   };
 }

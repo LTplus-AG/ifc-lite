@@ -29,6 +29,9 @@
  * prefix: that is reserved for buildingSMART's own sets) with its provenance.
  */
 
+import { modelUnavailable } from '@/store/mutation-permission';
+import { editRefusal, editRefusalError } from '@/lib/edit-refusals';
+import { refused, type FailedEdit, type Refusal, type Refused } from '@/lib/refusal';
 import type { ScanElementProposal } from '@ifc-lite/geometry/scan-proposals';
 import type { ScanVec3 } from '@ifc-lite/geometry/scan-segmentation';
 import { PropertyValueType } from '@ifc-lite/data';
@@ -59,7 +62,7 @@ export interface CreatedScanElement {
 
 export type ScanCreationOutcome =
   | { ok: true; created: CreatedScanElement[]; batchId: string | null }
-  | { ok: false; reason: string };
+  | Refused;
 
 export interface ScanCreationRequest {
   modelId: string;
@@ -68,9 +71,9 @@ export interface ScanCreationRequest {
   scanName: string;
 }
 
-function storeyFrames(state: ViewerState, modelId: string): StoreyFrame[] | string {
+function storeyFrames(state: ViewerState, modelId: string): StoreyFrame[] | Refusal {
   const storeys = modelStoreys(state, modelId);
-  if (storeys.length === 0) return 'The IFC model has no storey to place the elements on.';
+  if (storeys.length === 0) return editRefusal('editRefusal.scan.noStorey');
   const frames: StoreyFrame[] = [];
   for (const storey of storeys) {
     const plane = buildStoreyWorkplane(state, modelId, storey.expressId, 0);
@@ -123,8 +126,8 @@ function pipeClass(state: ViewerState, modelId: string): 'IfcPipeSegment' | 'Ifc
   return state.models.get(modelId)?.ifcDataStore?.schemaVersion === 'IFC2X3' ? 'IfcFlowSegment' : 'IfcPipeSegment';
 }
 
-function created(result: { expressId: number } | { error: string }, what: string): number {
-  if ('error' in result) throw new Error(`${what}: ${result.error}`);
+function created(result: { expressId: number } | FailedEdit, what: string): number {
+  if ('error' in result) throw editRefusalError('editRefusal.element', { id: what, reason: { reason: result.error, message: result.message } });
   return result.expressId;
 }
 
@@ -154,7 +157,7 @@ function createOne(tx: AuthoringTransaction, state: ViewerState, frame: StoreyFr
         Start: local(state, frame, g.start), End: local(state, frame, g.end), Profile: { Type: 'Circle', Radius: g.radiusMetres }, Name: name,
       }), p.id);
       const ifcClass = pipeClass(state, tx.modelId);
-      if (!s.setEntityType(tx.modelId, id, ifcClass.toUpperCase(), null)) throw new Error(`${p.id}: cannot make it ${ifcClass}`);
+      if (!s.setEntityType(tx.modelId, id, ifcClass.toUpperCase(), null)) throw editRefusalError('editRefusal.scan.pipeClass', { id: p.id, ifcClass });
       return id;
     }
   }
@@ -164,10 +167,10 @@ function createOne(tx: AuthoringTransaction, state: ViewerState, frame: StoreyFr
 export function createScanElements(request: ScanCreationRequest): ScanCreationOutcome {
   const get = useViewerStore.getState;
   const frames = storeyFrames(get(), request.modelId);
-  if (typeof frames === 'string') return { ok: false, reason: frames };
-  if (request.proposals.length === 0) return { ok: false, reason: 'No accepted proposals to create.' };
+  if ('reason' in frames) return refused(frames);
+  if (request.proposals.length === 0) return refused(editRefusal('editRefusal.scan.noProposals'));
   // The model's mutation view and editor, opened the way modelling commands open them.
-  if (!modelEditTarget(get(), request.modelId)) return { ok: false, reason: 'The model has no editable IFC data.' };
+  if (!modelEditTarget(get(), request.modelId)) return refused(modelUnavailable(request.modelId));
   const made: CreatedScanElement[] = [];
   const command: ModelingCommand = {
     id: 'scan.create',
@@ -183,10 +186,10 @@ export function createScanElements(request: ScanCreationRequest): ScanCreationOu
         const frame = chooseStorey(state, frames, proposal);
         const expressId = createOne(tx, state, frame, proposal);
         if (!tx.store.createPropertySet(tx.modelId, expressId, SCAN_DETECTION_PSET, provenance(proposal, request.scanName))) {
-          throw new Error(`${proposal.id}: cannot record its provenance`);
+          throw editRefusalError('editRefusal.scan.provenance', { id: proposal.id });
         }
         const globalId = get().mutationViews.get(tx.modelId)?.getNewEntity(expressId)?.attributes[0];
-        if (typeof globalId !== 'string') throw new Error(`${proposal.id}: the created element has no GlobalId`);
+        if (typeof globalId !== 'string') throw editRefusalError('editRefusal.scan.noGlobalId', { id: proposal.id });
         made.push({ proposalId: proposal.id, expressId, storeyId: frame.storeyId, globalId });
       }
       const ids = made.map((m) => m.expressId);
@@ -194,6 +197,6 @@ export function createScanElements(request: ScanCreationRequest): ScanCreationOu
     },
   };
   const outcome = runTransaction(useViewerStore, command, null, { get, modelId: request.modelId, storeyId: frames[0].storeyId, workplane: null });
-  if (!outcome.ok) return { ok: false, reason: outcome.reason };
+  if (!outcome.ok) return outcome;
   return { ok: true, created: made, batchId: outcome.batchId };
 }

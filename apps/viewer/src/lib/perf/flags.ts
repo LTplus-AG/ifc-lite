@@ -120,19 +120,20 @@ export const PERF_FLAGS = [
   },
   {
     id: 'outOfCore',
-    kind: 'ramp',
+    // Was a ramp until 2026-12-23: its 28 days ran out with no `perf-ooc` rollout active in PostHog. Ramp it again only with a current A/B.
+    kind: 'kill-switch',
     owner: '@louistrue',
-    removalCondition: 'Delete with the full-copy geometry worker path once out-of-core ingest is the default above its size threshold and has shipped two releases with no load or parity report.',
+    removalCondition: 'Delete with the full-copy geometry worker path once a current A/B (identical geometry, no fixture more than 3% slower to interactive) has made out-of-core ingest the default above its size threshold and two releases have shipped with no load or parity report. If that A/B fails, delete the out-of-core path instead.',
     introducedAt: '2026-11-24',
     default: false,
-    // The geometry host reads the global and URL param itself; the viewer hands its load processor the PostHog ramp (`configureOutOfCore`).
-    bindings: { ...GEOMETRY_PERF_FLAG_BINDINGS.outOfCore, posthogKey: 'perf-ooc' },
+    // The geometry host reads the global and URL param itself; the viewer also hands an explicit "on" to its load processor (`configureOutOfCore`).
+    bindings: GEOMETRY_PERF_FLAG_BINDINGS.outOfCore,
   },
   {
     id: 'outOfCoreBudgetMb',
-    kind: 'ramp',
+    kind: 'kill-switch',
     owner: '@louistrue',
-    removalCondition: 'Delete with outOfCore: the arena budget becomes a constant once the default is chosen.',
+    removalCondition: 'Delete with outOfCore: the arena budget becomes a constant, or goes with the path, once its A/B decides the default.',
     introducedAt: '2026-11-24',
     default: 192,
     bindings: GEOMETRY_PERF_FLAG_BINDINGS.outOfCoreBudgetMb,

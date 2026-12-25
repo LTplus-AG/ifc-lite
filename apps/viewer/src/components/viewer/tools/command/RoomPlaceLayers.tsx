@@ -12,12 +12,14 @@
  * workplane) and in plan.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useViewerStore } from '@/store';
 import type { Vec2 } from '@/lib/snap/types';
 import type { CommandContext, CommandHudProps, CommandPlanProps } from '@/lib/commands/modeling/types';
 import { ensureSpaceWasm, spaceWasmLoaded } from '@/lib/rooms/space-wasm';
 import { interiorPoint, roomOutline, sessionRooms, storeyWalls, type RoomCandidate } from '@/lib/rooms/storey-rooms';
+import { storedRoomMeshesRevision, subscribeStoredRoomMeshes } from '@/lib/rooms/stored-room-meshes';
+import { appearancePreviewEnds, subscribeAppearancePreviewEnds } from '@/lib/appearance/preview-end';
 import { DEFAULT_MIN_AREA, DEFAULT_WELD } from '@/lib/rooms/room-layout';
 import { wallLeaks } from '@/lib/rooms/room-leaks';
 import { polyArea, type Pt } from '@/lib/rooms/plate-geometry';
@@ -37,8 +39,11 @@ export function useSessionRooms(ctx: CommandContext, weld: number | null = null,
     ensureSpaceWasm().then(() => { if (live) setLoaded(true); }, (error: unknown) => console.error('[room.place] space wasm failed to load', error));
     return () => { live = false; };
   }, [loaded]);
-  // Subscribed so a new wall mesh or a committed room re-derives the list.
+  // Subscribed so a new wall mesh, a stored-copy readback, an ended preview, or a committed room re-derives the list.
+  useSyncExternalStore(subscribeStoredRoomMeshes, storedRoomMeshesRevision);
+  useSyncExternalStore(subscribeAppearancePreviewEnds, appearancePreviewEnds);
   useViewerStore((s) => s.models.get(ctx.modelId)?.geometryResult?.meshes);
+  useViewerStore((s) => s.modelPlacement);
   useViewerStore((s) => s.mutationVersion);
   // And the undo stack: an undo brings back the layout filed under that step.
   useViewerStore((s) => s.undoStacks.get(ctx.modelId)?.length);

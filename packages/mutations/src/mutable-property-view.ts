@@ -168,13 +168,13 @@ export class MutablePropertyView extends MutableOverlayState {
   /** Undo or redo one record with the unrecorded writes of `write`: this record is marked, without comparing values (#14640).
    * Naming another record inside `write` throws. When `write` writes nothing or throws, nothing is marked; what it
    * wrote before it threw stays, so a host that can fail halfway runs this inside `runAtomic`. */
-  replayRecord<T>(record: Mutation, direction: 'undo' | 'redo', write: () => T): T { return replayRecorded(() => this.overlayContext(), record, direction, write, this.replaying); }
+  replayRecord<T>(record: Mutation, direction: 'undo' | 'redo', write: () => T): T { return replayRecorded(() => this.mutationHistory, () => this.overlayContext(), record, direction, write, this.replaying); }
   /** Every edit passes here: one that is not recorded may undo or redo a recorded one (#14640). */
   private write<T>(unrecorded: boolean, entityId: number, scope: JournalScope, edit: () => T, special?: 'forgets'): T {
     return unrecorded && this.replaying.id === null ? writeUnrecorded(() => this.overlayContext(), entityId, scope, edit, special) : edit();
   }
   override restoreSetOverlay(snapshot: SetOverlaySnapshot): void {
-    restoreSetRecorded(() => this.overlayContext(), snapshot, () => super.restoreSetOverlay(snapshot), this.replaying);
+    restoreSetRecorded(() => this.mutationHistory, () => this.overlayContext(), snapshot, () => super.restoreSetOverlay(snapshot), this.replaying);
   }
   setProperty(
     entityId: number, psetName: string, propName: string, value: PropertyValue,

@@ -108,6 +108,18 @@ export function readQuantitiesForEntity(
   return result;
 }
 
+/** One quantity as {@link readQuantitiesForEntity} shows it, without building the others of its set. */
+export function readQuantity(ctx: QuantityOverlayContext, entityId: number, qsetName: string, name: string): Quantity | undefined {
+  const key = quantityKey(entityId, qsetName, name);
+  const sets = ctx.getBaseQuantitiesForEntity(entityId).filter(set => set.name === qsetName)
+    .map(set => ({ ...set, quantities: set.quantities.filter(quantity => quantity.name === name) }));
+  const only = {
+    ...ctx, getBaseQuantitiesForEntity: () => sets,
+    quantityKeysByEntity: new Map(ctx.quantityMutations.has(key) ? [[entityId, new Set([key])]] : []),
+  };
+  return findQuantityInBaseSets(readQuantitiesForEntity(only, entityId), qsetName, name);
+}
+
 /** Create a new quantity set in the overlay and stamp before/after snapshots for undo. */
 export function createQuantitySetOverlay(
   ctx: QuantityOverlayContext,

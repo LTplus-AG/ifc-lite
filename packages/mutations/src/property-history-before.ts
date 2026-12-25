@@ -50,7 +50,8 @@ export function unitKept(prior: PropertyMutation | undefined): string | undefine
   return prior?.renamedFrom?.unitChanged ? prior.renamedFrom.property.unit : undefined;
 }
 
-/** Both rows of an edit where a property was renamed: its value alone cannot bring back the source (#14640). */
+/** Both rows of an edit where a property was renamed: its value alone cannot bring back the source (#14640).
+ * Only a recorded edit asks for them: an undo or redo would copy them for nothing (#15033). */
 export function rowsOfEdit(before: PropertyMutation | undefined, after: PropertyMutation | undefined): Pick<Mutation, 'rows'> {
   if (!before?.renamedFrom && !before?.renameDestination && !before?.renameRemoval && !before?.deleteAll) return {};
   return { rows: structuredClone({ before, after: after ?? null }) };

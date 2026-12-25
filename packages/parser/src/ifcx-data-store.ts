@@ -14,7 +14,7 @@ import { buildTabularDataStore } from './tabular-data-store.js';
 type IfcxParse = IfcxParseResult;
 type IfcxStoreInput = Pick<
   IfcxParse,
-  'fileSize' | 'parseTime' | 'strings' | 'entities' | 'properties' | 'quantities' | 'relationships' | 'georeferencing'
+  'fileSize' | 'parseTime' | 'strings' | 'entities' | 'properties' | 'quantities' | 'relationships' | 'georeferencing' | 'georeferencePaths'
 > & { spatialHierarchy?: IfcxParse['spatialHierarchy']; derivedEntities?: IfcxParse['derivedEntities'] };
 
 /**
@@ -44,6 +44,7 @@ export function buildIfcxDataStore(ifcxResult: IfcxStoreInput, buffer: ArrayBuff
         xAxisOrdinate: georef.IfcMapConversion.XAxisOrdinate,
         scale: georef.IfcMapConversion.Scale,
       },
+      ...(ifcxResult.georeferencePaths ? { ifcxPaths: ifcxResult.georeferencePaths } : {}),
     } : undefined,
   });
 }

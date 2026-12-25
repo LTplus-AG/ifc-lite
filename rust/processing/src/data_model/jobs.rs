@@ -87,8 +87,9 @@ impl<'a> SplitDecoder<'a> {
         }
     }
 
-    /// Hand every record the split refuses to `refused` (#14546).
+    /// Hand every record the split leaves out to `refused` (#14546, #14600).
     pub(super) fn reporting_to(mut self, refused: &'a RefusedRecords) -> Self {
+        refused.watch(&mut self.decoder);
         self.refused = Some(refused);
         self
     }
@@ -99,7 +100,11 @@ impl<'a> SplitDecoder<'a> {
             return self.next_lookup();
         }
         self.report(self.shadowed.as_ref());
-        self.shadowed.insert(EntityDecoder::with_arc_index(self.content, self.index.clone()))
+        let mut decoder = EntityDecoder::with_arc_index(self.content, self.index.clone());
+        if let Some(refused) = self.refused {
+            refused.watch(&mut decoder);
+        }
+        self.shadowed.insert(decoder)
     }
 
     /// The decoder for a pass that only resolves ids through the index.

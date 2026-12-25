@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { addIfcxOverlay, parseFederatedIfcx, parseIfcx } from './index.js';
+import { checkIfcxGeoreference, IFCX_GEOREFERENCE, IFCX_GEOREFERENCE_SCHEMAS, addIfcxOverlay, parseFederatedIfcx, parseIfcx } from './index.js';
 const geo = { IfcProjectedCRS: { Name: 'EPSG:32632', MapUnit: 'METRE' }, IfcMapConversion: {
   Eastings: 500000, Northings: 6000000, OrthogonalHeight: 0, XAxisAbscissa: 1, XAxisOrdinate: 0, Scale: 1,
 } };
@@ -22,6 +22,21 @@ describe('IFCX projected coordinate transport', () => {
     await assert.rejects(parseIfcx(file([{ ...geo, IfcMapConversion: { ...geo.IfcMapConversion, Scale: 0 } }])), /map conversion/);
     await assert.rejects(parseIfcx(file([{ ...geo, IfcProjectedCRS: { Name: 'unknown', MapUnit: 'METRE' } }])), /CRS/);
     await assert.rejects(parseIfcx(file([geo, { ...geo, IfcMapConversion: { ...geo.IfcMapConversion, Eastings: 600000 } }])), /conflicting/);
+  });
+  it('says to a writer what the reader refuses, and names the nodes that carry the value (#14805)', async () => {
+    const crs = (change: object) => ({ ...geo, IfcProjectedCRS: { ...geo.IfcProjectedCRS, ...change } });
+    const map = (change: object) => ({ ...geo, IfcMapConversion: { ...geo.IfcMapConversion, ...change } });
+    assert.deepEqual(checkIfcxGeoreference(geo), { georeference: geo });
+    for (const [value, invalid] of [
+      [{}, 'IfcProjectedCRS'], [{ IfcProjectedCRS: geo.IfcProjectedCRS }, 'IfcMapConversion'], [crs({ Name: 'LV95' }), 'Name'], [crs({ MapUnit: 'FOOT' }), 'MapUnit'],
+      [map({ Northings: undefined }), 'Northings'], [map({ Eastings: Number.NaN }), 'Eastings'], [map({ Scale: -1 }), 'Scale'], [map({ XAxisAbscissa: 0 }), 'XAxisAbscissa'],
+    ] as const) {
+      assert.deepEqual(checkIfcxGeoreference(value), { invalid });
+      await assert.rejects(parseIfcx(file([value])), new RegExp(`Invalid IFCX .*\\(${invalid}\\)`));
+    }
+    assert.deepEqual((await parseIfcx(file([geo, geo]))).georeferencePaths, ['site-0', 'site-1']);
+    assert.equal((await parseIfcx(file([]))).georeferencePaths, undefined);
+    assert.deepEqual(Object.keys(IFCX_GEOREFERENCE_SCHEMAS), [IFCX_GEOREFERENCE]);
   });
   // #6824: inheritance copies a single placement onto each inheriting node.
   it('accepts equal authored and inherited placements in both composition paths', async () => {

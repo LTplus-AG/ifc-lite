@@ -128,8 +128,8 @@ test('a placement by someone else must reach the named model, in the picture and
 test('the re-mesh geometry mirror must target the edited model (#6233, #6232)', () => {
   const remesh = replaceOnce(
     realRemesh,
-    'get().mirrorEntityGeometry(modelId, id, meshes)',
-    'get().mirrorEntityGeometry(get().activeModelId, id, meshes)',
+    'get().mirrorEntityGeometry(modelId, id, meshes',
+    'get().mirrorEntityGeometry(get().activeModelId, id, meshes',
   );
   const { status, out } = runOn({ remesh });
   assert.equal(status, 1, out);
@@ -139,8 +139,8 @@ test('the re-mesh geometry mirror must target the edited model (#6233, #6232)', 
 test('removing the re-mesh geometry mirror call fails the call-site floor (#6233, #6232)', () => {
   const remesh = replaceOnce(
     realRemesh,
-    'get().mirrorEntityGeometry(modelId, id, meshes)',
-    'void meshes',
+    'get().mirrorEntityGeometry(',
+    'void (',
   );
   const { status, out } = runOn({ remesh });
   assert.equal(status, 1, out);

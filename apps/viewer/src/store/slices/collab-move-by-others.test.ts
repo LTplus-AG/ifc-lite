@@ -15,9 +15,11 @@ import * as collab from '@ifc-lite/collab';
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { pathForEntity } from '@/lib/collab/entity-paths';
-import { liveCollabAttempt } from '@/lib/collab/session-attempt';
+import { liveCollabAttempt, CollabAttempt, collabAttemptApis } from '@/lib/collab/session-attempt';
+import { reconcilePlacement } from '@/store/slices/collabSlice.placement';
 import { unsentEdits } from '@/lib/collab/sent-edits';
 import { exportModelStep } from '@/lib/export/model-step-export';
+import { exportModelIfcx } from '@/lib/export/model-ifcx-export';
 import { joiner, roomYjs, type RoomDoc } from '@/test/collab-room-harness';
 import { rendererDeltaForPlacement, yawOf } from '@/lib/collab/placement-sweep';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
@@ -633,4 +635,119 @@ for (const drainedWhileInFlight of [true, false]) it(`a peer move arriving durin
   near(await seenByNewcomer(), expectedAtPlusThree, 1e-5);
   near(collab.getPlacementPoint(room(), pathOf())!, [2, 0, -1], 1e-5);
   near(shown(), [2, 0, 0], 1e-5);
+});
+
+for (const scale of [1, 1000] as const) it(`joiner IFCX export applies queued move and turn once before and after renderer drain with unchanged control, ${scale === 1 ? 'metres' : 'millimetres'} (#14949)`, async () => {
+  const turnedTwoWalls = (step: string) => twoWalls(step)
+    .replace('#41=IFCLOCALPLACEMENT($,#21);', `#41=IFCLOCALPLACEMENT($,#42);\n#42=IFCAXIS2PLACEMENT3D(#44,#54,#43);\n#43=IFCDIRECTION((0.,1.,0.));\n#44=IFCCARTESIANPOINT((${10 * scale}.,${20 * scale}.,0.));`);
+  const { unit } = WALL_UNITS.find((each) => each.scale === scale)!;
+  await seedRectangleWall(unit, scale, turnedTwoWalls);
+  // Wall #50 stands on the +90°-turned storey at world (9, 22, 0) running 4 m along +Y; wall #90 is an unchanged control at (9, 25, 0).
+  const [wallMesh] = model().geometryResult!.meshes;
+  const wallBase = [9, 0, -22, 9, 0, -26, 9, 3, -26, 9, 3, -22];
+  const controlBase = [9, 0, -25, 9, 0, -27, 9, 3, -27, 9, 3, -25];
+  wallMesh.positions.set(wallBase);
+  model().geometryResult!.meshes.push({ ...wallMesh, expressId: 90, positions: Float32Array.from(controlBase), normals: wallMesh.normals.slice() });
+  await start();
+
+  // Move wall #50 by (+1, +2, +0.5) m and turn +30° in the room; wall #90 stays untouched.
+  const yaw = Math.PI / 6;
+  const peer = other();
+  peer.move([1, 2, 0.5], yaw); peer.send();
+  state().clearPendingMeshTranslations(); state().clearPendingMeshRotations();
+
+  // Fresh joiner hydrates the baked room model directly into useViewerStore with real reconcilePlacement (no WebGPU drain has run yet).
+  const savedModels = state().models;
+  const doc = collab.createCollabDoc();
+  roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(room()));
+  const blobStore = await liveCollabAttempt()!.blobStore();
+  state().stopCollab();
+  const joinRoomId = `ifcx-drain-${scale}-${crypto.randomUUID()}`;
+  useViewerStore.setState({ models: new Map(), activeModelId: null, collabRoomId: joinRoomId });
+  const joinAttempt = new CollabAttempt(joinRoomId);
+  joinAttempt.apis = collabAttemptApis(collab);
+  const guest = joiner(doc, blobStore, joinRoomId, {
+    store: { get: () => useViewerStore.getState() as never },
+    applied: () => ({ loc: joinAttempt.placementAppliedLoc, yaw: joinAttempt.placementAppliedYaw }),
+    reconcile: (modelId, store, entityId, placement) =>
+      reconcilePlacement(joinAttempt, useViewerStore.getState, useViewerStore.setState, modelId, store, doc, entityId, placement),
+  });
+  try {
+    await guest.reconstructor.reconstruct();
+    const joined = [...useViewerStore.getState().models.values()][0]!;
+    assert.ok(useViewerStore.getState().pendingElementMoves?.size, 'joiner move is queued before drain');
+    assert.ok(useViewerStore.getState().pendingMeshRotations?.size, 'joiner turn is queued before drain');
+
+    const readIfcxPoints = async () => {
+      const m = useViewerStore.getState().models.get(joined.id)!;
+      const { content } = await exportModelIfcx({
+        modelId: joined.id, dataStore: m.ifcDataStore!, geometryResult: m.geometryResult,
+        idOffset: m.idOffset, maxExpressId: m.maxExpressId, models: useViewerStore.getState().models,
+        options: { includeGeometry: true, includeProperties: false, onlyTreeEntities: false, stripPathPrefix: '/m0/' },
+      });
+      const parsed = JSON.parse(content) as { data: Array<{ path: string; attributes?: Record<string, unknown> }> };
+      const pts = (guid: string) => (parsed.data.find((n) => n.path === guid)?.attributes?.['usd::usdgeom::mesh'] as { points: number[][] } | undefined)?.points ?? [];
+      return { wall: pts(GUID), control: pts(OTHER) };
+    };
+
+    // Expected IFC Z-up points of wall #50 after (+1, +2, +0.5) m move + +30° turn about (10, 24, 0.5):
+    // Start (9, 22, 0..3) -> (10, 24, 0.5..3.5); far end (9, 26, 0..3) -> (10, 28, 0.5..3.5) turned +30° -> (10 - 4*sin30, 24 + 4*cos30, 0.5..3.5).
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const expectedWall = [
+      [10, 24, 0.5], [10 - 4 * s, 24 + 4 * c, 0.5], [10 - 4 * s, 24 + 4 * c, 3.5], [10, 24, 3.5],
+    ].flat();
+    const expectedControl = [9, 25, 0, 9, 27, 0, 9, 27, 3, 9, 25, 3];
+
+    // 1. Export BEFORE renderer drain (headless / no WebGPU): must already carry move + turn once; control untouched.
+    const before1 = await readIfcxPoints();
+    near(before1.wall.flat(), expectedWall, 1e-5);
+    near(before1.control.flat(), expectedControl, 1e-5);
+    // Store pending queues remain intact for a later renderer drain.
+    assert.ok(useViewerStore.getState().pendingElementMoves?.size, 'export before drain does not consume pendingElementMoves');
+    assert.ok(useViewerStore.getState().pendingMeshRotations?.size, 'export before drain does not consume pendingMeshRotations');
+
+    // 2. Repeated export BEFORE drain (even with a temporary Exploded-view lift queued on the control): identical (no double-apply, lift excluded).
+    const controlId = joined.idOffset + [...joined.ifcDataStore!.entities.expressId].find((id) => joined.ifcDataStore!.entities.getGlobalId(id)?.endsWith(`/${OTHER}`))!;
+    useViewerStore.getState().setPendingMeshTranslations(new Map([[controlId, [0, 5, 0]]]));
+    const before2 = await readIfcxPoints();
+    near(before2.wall.flat(), expectedWall, 1e-5);
+    near(before2.control.flat(), expectedControl, 1e-5);
+
+    // 3. Re-hydration BEFORE drain (e.g., another element added in the room) must not double queued moves/turns.
+    const extraPath = '/m0/9extra0000000000000001';
+    const existingGeomId = collab.getGeometryRef(doc, `/m0/${OTHER}`)!.geomIds[0]!;
+    const existingBlobHash = collab.getGeometry(doc, existingGeomId)!.get('blobHash') as string;
+    const prevGeometryResult = useViewerStore.getState().models.get(joined.id)!.geometryResult;
+    collab.createEntity(doc, extraPath, { ifcClass: 'IfcWall', attributes: { 'bsi::ifc::prop::Name': 'Extra' } });
+    collab.createGeometry(doc, 'extra-geom', { type: 'mesh', source: 'mesh-blob', blobHash: existingBlobHash });
+    collab.addGeometryRef(doc, extraPath, 'extra-geom');
+    await guest.reconstructor.reconstruct();
+    assert.notEqual(
+      useViewerStore.getState().models.get(joined.id)!.geometryResult,
+      prevGeometryResult,
+      're-hydration replaced geometryResult before drain',
+    );
+    const afterRehydrate = await readIfcxPoints();
+    near(afterRehydrate.wall.flat(), expectedWall, 1e-5);
+    near(afterRehydrate.control.flat(), expectedControl, 1e-5);
+
+    // 4. Simulate renderer drain (usePlacementMutationDrain: translate then rotate in place, then clear queues).
+    const liveModel = useViewerStore.getState().models.get(joined.id)!;
+    const scene = new Scene();
+    for (const m of liveModel.geometryResult!.meshes) scene.addMeshData(m);
+    // Drain only real element moves (excluding the synthetic Exploded lift on control).
+    const realMoves = new Map([...useViewerStore.getState().pendingElementMoves ?? []].map(([id, { delta }]) => [id, delta]));
+    scene.translateMeshesForEntities(realMoves);
+    scene.rotateMeshesForEntities(useViewerStore.getState().pendingMeshRotations ?? new Map());
+    useViewerStore.getState().clearPendingMeshTranslations();
+    useViewerStore.getState().clearPendingMeshRotations();
+
+    // 5. Export AFTER renderer drain: exact same coordinates (no double-apply).
+    const after = await readIfcxPoints();
+    near(after.wall.flat(), expectedWall, 1e-5);
+    near(after.control.flat(), expectedControl, 1e-5);
+  } finally {
+    guest.reconstructor.teardown();
+    useViewerStore.setState({ models: savedModels });
+  }
 });

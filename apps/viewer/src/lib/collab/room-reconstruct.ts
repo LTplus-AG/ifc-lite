@@ -27,7 +27,7 @@ import { registerEntityMaps, registerStoreSlot } from './entity-paths';
 import { buildGeometryResultFromMeshes, hydrateGeometryFromRoom, type CollabGeomApi } from './geometry-sync';
 import { missingRoomGeometryMessage, readGeometrySeedMarker } from './geometry-seed-signal';
 import { highestExpressId, raisedMaxExpressId } from './express-id-bounds';
-import { clearAppliedPlacements, sweepPlacements, type PlacementSweepApi } from './placement-sweep';
+import { clearAppliedPlacements, clearPendingPlacementQueues, sweepPlacements, type PlacementSweepApi } from './placement-sweep';
 import { pathInRoomSlot, roomModelIdFor, roomModelNameFor } from './model-slot-ref';
 import { RoomEntityIds } from './room-entity-ids';
 import { dropReplacedMeshes, geometryCount, sameShapes, shapesIn, slotGeometry } from './room-slot-shapes';
@@ -49,7 +49,8 @@ export type RoomReconstructState = Pick<
   ViewerState,
   'collabRoomId' | 'models' | 'upsertModel' | 'updateModel' | 'removeModel' | 'registerModelOffset' | 'rebuildRoomModel'
 > &
-  Parameters<typeof applyRoomModelData>[0] & Parameters<typeof roomMutationViewFor>[0];
+  Parameters<typeof applyRoomModelData>[0] & Parameters<typeof roomMutationViewFor>[0] &
+  Parameters<typeof clearPendingPlacementQueues>[0];
 export interface RoomReconstructDeps {
   roomId: string;
   session: CollabSession;
@@ -315,7 +316,9 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
       // clear-then-sweep pair is one uninterruptible turn of the event
       // loop. Inserting an `await` anywhere in that span reopens the window
       // this comment closes.
-      clearAppliedPlacements(loc, yaw, [...payload.idToPath?.keys() ?? []].map(globalId));
+      const replacedIds = [...payload.idToPath?.keys() ?? []].map(globalId);
+      clearPendingPlacementQueues(deps.get(), replacedIds);
+      clearAppliedPlacements(loc, yaw, replacedIds);
     }
     // Placement is NOT carried by the blobs: a hydrated mesh sits at the
     // `usd::xformop` it was baked at, and only a live placement *event* ever

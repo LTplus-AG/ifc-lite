@@ -165,6 +165,32 @@ export function collectPlacementDrift(
 }
 
 /**
+ * Drop still-queued element moves and rotations for `entityIds` whose meshes
+ * were just replaced by a re-hydration, so the post-hydrate sweep re-queues
+ * the full room placement once rather than doubling it when no GPU drain has
+ * run yet (#14949).
+ */
+export function clearPendingPlacementQueues(
+  state: Partial<{
+    dropPendingElementMoves: (ids: Iterable<number>) => void;
+    pendingMeshRotations: Map<number, { angle: number; pivot: [number, number, number] }> | null;
+    clearPendingMeshRotations: () => void;
+    setPendingMeshRotations: (updates: Map<number, { angle: number; pivot: [number, number, number] }>) => void;
+  }>,
+  entityIds: Iterable<number>,
+): void {
+  const ids = [...entityIds];
+  if (ids.length === 0) return;
+  state.dropPendingElementMoves?.(ids);
+  if (!state.pendingMeshRotations?.size) return;
+  const drop = new Set(ids);
+  if (![...state.pendingMeshRotations.keys()].some((id) => drop.has(id))) return;
+  const rest = new Map([...state.pendingMeshRotations].filter(([id]) => !drop.has(id)));
+  state.clearPendingMeshRotations?.();
+  if (rest.size > 0) state.setPendingMeshRotations?.(rest);
+}
+
+/**
  * Forget what this client believes is already applied for `entityIds`.
  *
  * Call this whenever meshes are re-hydrated from blobs: the fresh meshes are

@@ -174,7 +174,7 @@ export function joiner(
   roomId: string,
   /** `store`: rebuild into this one, as the viewer's own, in place of a small one of the test's. */
   options: { beforeParse?: (call: number) => Promise<void>; reconcile?: RoomReconstructDeps['reconcile'];
-    store?: { get: () => RoomTestState } } = {},
+    applied?: RoomReconstructDeps['applied']; store?: { get: () => RoomTestState } } = {},
 ) {
   const { get } = options.store ?? recipientState(roomId);
   const store = { get, state: get };
@@ -200,7 +200,7 @@ export function joiner(
       store.get().collabRoomModels = models;
     },
     notify: (m) => notices.push(m),
-    applied: () => ({ loc: new Map(), yaw: new Map() }),
+    applied: options.applied ?? (() => ({ loc: new Map(), yaw: new Map() })),
     reconcile: options.reconcile ?? (() => {}),
   };
   return { reconstructor: createRoomReconstructor(deps), store, notices, publishes };

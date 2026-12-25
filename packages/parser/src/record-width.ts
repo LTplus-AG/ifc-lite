@@ -31,6 +31,11 @@ export function keepReportsIn(source: object, reported: Set<number>): void {
   reportedIn.set(source, reported);
 }
 
+/** The `onDiagnostic` line for the records a load refused. `more`: an earlier line named others. */
+export function refusedMessage(count: number, more = false): string {
+  return `refused: ${count}${more ? ' more' : ''} record${count === 1 ? ' is' : 's are'} too wide to build`;
+}
+
 /** Whether a record holds too many values to build, reported the first time.
  * `open` is the index just past the `(` that opens its attributes in `text`. */
 export function reportTooWide(reported: Set<number>, ref: EntityRef, text: string, open: number): boolean {

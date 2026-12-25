@@ -352,9 +352,15 @@ async function remeshHeld(
       const meshes = byGlobalId.get(toGlobalIdFromModels(get().models, modelId, id));
       if (meshes?.length) get().mirrorEntityGeometry(modelId, id, meshes, bakedPlacements);
     }
-    forgetNotices(modelId);
-    for (const key of storedNoticed) if (key.startsWith(`${modelId}:`)) storedNoticed.delete(key);
     const producedGlobalIds = [...byGlobalId.entries()].filter(([, m]) => m.length > 0).map(([id]) => id);
+    const drawnMissing = turned && (producedGlobalIds.length === 0
+      || (current.geometryResult?.meshes ?? []).some((m) => globalIds.has(m.expressId) && m.ifcType !== 'IfcOpeningElement' && !byGlobalId.get(m.expressId)?.length));
+    if (drawnMissing) {
+      notice(modelId, 'remesh.refused.unreadable', undefined, true);
+    } else {
+      forgetNotices(modelId);
+      for (const key of storedNoticed) if (key.startsWith(`${modelId}:`)) storedNoticed.delete(key);
+    }
     const end = performance.now();
     return {
       status: 'applied',

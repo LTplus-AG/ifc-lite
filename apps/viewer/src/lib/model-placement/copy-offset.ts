@@ -4,7 +4,9 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import type { ViewerState } from '@/store/index.js';
-import { asExpressIdRef, readPlacementAttributes } from '../placement-core.js';
+// Not through `placement-core`: the store loads this at startup, and the edits there bring half of `create` along.
+import { readPlacementAttributes } from '../../../../../packages/create/src/in-store/edit/placement-read.js';
+import { asExpressIdRef } from '../../../../../packages/create/src/in-store/edit/placement-reference.js';
 import { axis3d } from '../../../../../packages/create/src/in-store/host-geometry-frame.js';
 import type { Move } from './displayed-move.js';
 import { moveInModelAxes } from './parent-axes.js';

@@ -19,7 +19,6 @@ import { completeInstancedShardSupply, enqueueInstancedShards, type instancedSha
 import { enqueueGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { takeEditsWhileLoading } from '@/lib/remesh/edited-while-loading';
-import { requestRemesh } from '@/lib/remesh/remesh-service';
 import { whenSceneSettled } from '@/lib/scene-settled';
 import type { ProcessedModelRecord } from '@/lib/processed-model';
 import { buildModelLoadReportPatch, type ModelLoadReportFields } from '../../lib/loadReport';
@@ -303,7 +302,9 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): RefusableFinal
       const edits = takeEditsWhileLoading(useViewerStore.getState(), modelId);
       // The last parts may still be on their way to the scene, and they show the file as it was opened (#14913).
       // One request per edited element so one colour-merged/deleted/superseded element cannot drop the rest.
-      if (edits.length > 0) void whenSceneSettled(isCurrent).then(() => {
+      if (edits.length > 0) void whenSceneSettled(isCurrent).then(async () => {
+        if (!isCurrent()) return;
+        const { requestRemesh } = await import('@/lib/remesh/remesh-service');
         if (!isCurrent()) return;
         for (const id of edits) void requestRemesh(useViewerStore.getState, modelId, [id], 'hostsChanged');
       });

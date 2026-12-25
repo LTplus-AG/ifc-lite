@@ -559,7 +559,7 @@ describe('requestRemesh (#6232)', () => {
     assert.ok('expressId' in placed);
     const win = placed.expressId;
     await flush();
-    for (const c of clients.flatMap((cl) => cl.calls.splice(0))) c.resolve(answer([...c.request.targets].map((id) => mesh(id, 0))));
+    for (const c of clients.flatMap((cl) => cl.calls.splice(0))) c.resolve(answer([wall, win].filter((id) => c.request.targets.includes(id)).map((id) => mesh(id, 0))));
     await flush();
 
     // Mark only the window mesh as colour-merged; wall remains dedicated.
@@ -655,5 +655,46 @@ describe('requestRemesh (#6232)', () => {
     await assert.rejects(prepared, /Align native geometry preparation stale; retry/);
     fallbackCall.resolve(answer([mesh(wallB, 2)]));
     await fallback;
+  });
+
+  it('notifies on empty or partial worker output for a turned element while keeping existing meshes (#14913)', async () => {
+    const wall = await addWall();
+    const placed = useViewerStore.getState().addHostedFill(MODEL_ID, wall, { kind: 'window', params: { Offset: 2, Sill: 0.9, Width: 1, Height: 1.2 } });
+    assert.ok('expressId' in placed);
+    const win = placed.expressId;
+    await flush();
+    for (const c of clients.flatMap((cl) => cl.calls.splice(0))) c.resolve(answer([wall, win].filter((id) => c.request.targets.includes(id)).map((id) => mesh(id, 0))));
+    await flush();
+
+    const latestSeq = () => Math.max(-1, ...getToasts().map(({ seq }) => seq));
+
+    // Empty worker output: old meshes stay intact and a notice is posted.
+    const beforeEmpty = latestSeq();
+    assert.ok(useViewerStore.getState().rotateEntity(MODEL_ID, wall, 0.5).ok);
+    await flush();
+    clients[0].calls.shift()!.resolve(answer([]));
+    await flush();
+    assert.equal(wallMeshes(wall)[0].positions[0], 0, 'empty output keeps existing wall mesh');
+    assert.ok(latestSeq() > beforeEmpty, 'empty output for a turned element posts a notice');
+
+    // Partial worker output (wall replaced, hosted window missing): wall updates, window keeps old mesh, notice posted again.
+    const beforePartial = latestSeq();
+    assert.ok(useViewerStore.getState().rotateEntity(MODEL_ID, wall, 0.5).ok);
+    await flush();
+    clients[0].calls.shift()!.resolve(answer([mesh(wall, 12)]));
+    await flush();
+    assert.equal(wallMeshes(wall)[0].positions[0], 12, 'produced wall mesh is applied');
+    assert.equal(wallMeshes(win)[0].positions[0], 0, 'missing window keeps existing mesh');
+    assert.ok(latestSeq() > beforePartial, 'partial output missing a drawn turned neighbour posts a notice');
+
+    // Full output for drawn targets (wall + window; IfcOpeningElement has no mesh): no false-positive notice.
+    const beforeFull = latestSeq();
+    assert.ok(useViewerStore.getState().rotateEntity(MODEL_ID, wall, 0.5).ok);
+    await flush();
+    clients[0].calls.shift()!.resolve(answer([mesh(wall, 18), mesh(win, 18)]));
+    await flush();
+    assert.equal(wallMeshes(wall)[0].positions[0], 18);
+    assert.equal(wallMeshes(win)[0].positions[0], 18);
+    assert.equal(latestSeq(), beforeFull, 'opening with no drawn mesh does not trigger a false-positive notice');
   });
 });

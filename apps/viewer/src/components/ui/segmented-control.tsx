@@ -49,7 +49,7 @@ export function SegmentedControl<Value extends string>({
   };
 
   return (
-    <fieldset role="radiogroup" aria-label={label} disabled={disabled} onKeyDown={onKeyDown} className={cn('inline-flex rounded-md border p-0.5', className)}>
+    <fieldset role="radiogroup" aria-label={label} disabled={disabled} onKeyDown={onKeyDown} className={cn('inline-flex max-w-full rounded-md border p-0.5 @max-3xs/panel:flex-wrap', className)}>
       <legend className="sr-only">{label}</legend>
       {options.map((option, index) => (
         <label key={option.value} className="relative cursor-pointer disabled:cursor-not-allowed">

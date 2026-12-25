@@ -80,7 +80,7 @@ export function StudioEmptyState() {
     onDragOver={onDragOver} onDragLeave={() => setDragging(false)} onDrop={onDrop}>
     <div className="flex items-start gap-2">
       <ClipboardPen className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden />
-      <div className="space-y-1">
+      <div className="min-w-0 space-y-1">
         <h2 className="text-sm font-semibold">{t('idsStudio.empty.heading')}</h2>
         <p className="text-xs text-muted-foreground">{t('idsStudio.empty.body')}</p>
       </div>

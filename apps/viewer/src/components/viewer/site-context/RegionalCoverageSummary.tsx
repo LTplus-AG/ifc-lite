@@ -28,8 +28,8 @@ export function RegionalCoverageSummary({ defaultOpen }: { defaultOpen: boolean 
         {entries.map(entry => (
           <li key={entry.id} className="rounded border border-border p-1.5 space-y-0.5" data-region={entry.id}>
             <div className="flex flex-wrap items-baseline justify-between gap-1">
-              <span className="text-xs font-medium text-foreground">{t(entry.regionKey)}</span>
-              <span className="text-2xs font-mono text-muted-foreground">
+              <span className="min-w-0 text-xs font-medium text-foreground">{t(entry.regionKey)}</span>
+              <span className="min-w-0 text-2xs font-mono text-muted-foreground">
                 {entry.verticalCrs ? `${entry.crs} / ${entry.verticalCrs}` : entry.crs}
               </span>
             </div>

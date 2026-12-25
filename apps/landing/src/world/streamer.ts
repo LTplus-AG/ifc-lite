@@ -4,7 +4,7 @@
 
 /** Keeps the levels around the visitor loaded: nearest first, then ahead. Everything else is let go. */
 import type { WebGLRenderer, WebGLRenderTarget } from 'three';
-import { build, carryOn, isBuilding, Leaving, type Turn } from './building.js';
+import { build, builtShare, carryOn, isBuilding, Leaving, type Turn } from './building.js';
 import { createContext } from './context.js';
 import type { Quality } from './contract.js';
 import { Lost, wantedAt } from './nearby.js';
@@ -74,7 +74,7 @@ export class Streamer {
     const slot = this.slots.get(wrap(k));
     if (!slot) return 0;
     if (slot.ready) return 1;
-    return slot.asked ? (0.9 * slot.done) / slot.asked : 0;
+    return (slot.asked ? (0.9 * slot.done) / slot.asked : 0) + 0.1 * builtShare(this.renderer);
   }
 
   /** `goal` is where a flight ends; what lies in between is only loaded if there is time. */
@@ -128,7 +128,7 @@ export class Streamer {
     }
     const abort = new AbortController();
     // Shaders of a level the visitor is not near any more are not begun.
-    const turn: Turn = { rank: () => TURNS[this.wanted.indexOf(index)] ?? Infinity, signal: abort.signal };
+    const turn: Turn = { rank: () => TURNS[this.wanted.indexOf(index)] ?? Infinity, signal: abort.signal, onBuilt: this.invalidate };
     const context = createContext({
       renderer: this.renderer,
       quality: this.quality,

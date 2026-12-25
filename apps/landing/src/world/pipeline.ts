@@ -99,7 +99,7 @@ export class Pipeline {
       this.toScreen(card, this.effects.smaa);
       this.copyQuad.draw(card, this.probeLarge);
     }, this.onStuck);
-    void [this.canJoin, this.canBloom, this.effects.lens && this.canBlur, this.canTrace];
+    void [this.canJoin, this.canBloom, this.effects.lens && this.canBlur(RANK.lens), this.canTrace(RANK.drawing)];
     return can;
   }
 
@@ -112,12 +112,12 @@ export class Pipeline {
     return this.ready.has(this.bloom, RANK.bloom, (card) => this.bloom.render(card, this.layers[0]));
   }
 
-  private get canBlur(): boolean {
-    return this.ready.has(this.lens, RANK.lens, (card) => this.lens.render(card, this.merged.texture, depthOf(this.merged), { unprojection: this.space.unprojection.value, reversed: false }, 1, 1));
+  private canBlur(rank: number): boolean {
+    return this.ready.has(this.lens, rank, (card) => this.lens.render(card, this.merged.texture, depthOf(this.merged), { unprojection: this.space.unprojection.value, reversed: false }, 1, 1));
   }
 
-  private get canTrace(): boolean {
-    return this.ready.has(this.surfaceQuad, RANK.drawing, (card) => {
+  private canTrace(rank: number): boolean {
+    return this.ready.has(this.surfaceQuad, rank, (card) => {
       this.surfaceQuad.draw(card, this.surface);
       this.toScreen(card, true);
     });
@@ -126,7 +126,7 @@ export class Pipeline {
   /** Whether a level can be shown in this mode. */
   shows(layer: LevelScene, mode: Mode): boolean {
     if (mode === 'render') return true;
-    return this.canTrace && (mode !== 'mesh' || this.ready.has(layer, RANK.here, (card) => this.wires.render(card, layer, 0)));
+    return this.canTrace(RANK.lacking) && (mode !== 'mesh' || this.ready.has(layer, RANK.lacking, (card) => this.wires.render(card, layer, 0)));
   }
 
   /** Where levels are compiled for and warmed up in. */
@@ -199,7 +199,7 @@ export class Pipeline {
       if (blooms) this.bloom.render(renderer, light);
       uniforms.bloom.value = blooms ? shot.bloom * 0.12 : 0;
       uniforms.glow.value = this.bloom.texture;
-      const blurs = this.effects.lens && shot.focus.strength > 0.01 && this.canBlur;
+      const blurs = this.effects.lens && shot.focus.strength > 0.01 && this.canBlur(RANK.lacking);
       if (blurs) {
         this.lens.render(renderer, light.texture, depth, { unprojection: space.unprojection.value, reversed: space.reversed.value }, shot.focus.at, shot.focus.strength);
       }

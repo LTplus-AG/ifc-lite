@@ -31,7 +31,7 @@ withoutVite(STOPS.map(({ id }) => `${id}/plate.avif`), Object.fromEntries(STOPS.
 const { Engine } = await import('./engine.js');
 
 /** Milliseconds a new shader takes. */
-const EACH = 100;
+let takes = 100;
 let now = 0;
 
 /** Gives the test card a driver: a shader is ready a while after it was handed over, or never. Drawing with one before is written down. */
@@ -55,7 +55,7 @@ function slow(renderer: WebGLRenderer, never: (name: string) => boolean = () => 
         if (ready.has(key)) return;
         handed.push(nameOf(material));
         // The driver builds one at a time, however many it is handed.
-        busy = Math.max(busy, now) + EACH;
+        busy = Math.max(busy, now) + takes;
         ready.set(key, never(nameOf(material)) ? Infinity : busy);
         const programs = books.get(material) ?? new Map<string, object>();
         books.set(material, programs.set(key, { isReady: () => now >= (ready.get(key) ?? Infinity) }));
@@ -76,6 +76,7 @@ function slow(renderer: WebGLRenderer, never: (name: string) => boolean = () => 
 const failures = { warn: mock.fn(), error: mock.fn() };
 beforeEach(() => {
   FILES.clear();
+  takes = 100;
   now = 1000;
   mock.timers.enable({ apis: ['setTimeout'] });
   mock.method(performance, 'now', () => now);
@@ -132,7 +133,7 @@ test('another way of drawing starts when it can be drawn: the level never leaves
   let without = 0;
   let traced = 0;
   const each = (): void => {
-    if (drew(card.drawn, 'sampler2D source, depth;')) {
+    if (drew(card.drawn, 'out vec4 surface;')) {
       traced += 1;
       if (!card.drawn.has('city')) without += 1;
     }
@@ -149,6 +150,33 @@ test('another way of drawing starts when it can be drawn: the level never leaves
   await pass(frame, 4000);
   assert.ok(card.drawn.has(STOPS[2].id));
   assert.deepEqual(card.early, []);
+  engine.dispose();
+});
+
+test('what the picture lacks now is built before the next levels', async () => {
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer);
+  const engine = new Engine(canvas, renderer, { start: 1, quality: 'high' });
+  for (let i = 0; i < 200 && !card.drawn.has('city'); i += 1) await pass(frame, 20);
+  engine.setMode('drawing');
+  await pass(frame, 9000);
+  const place = (word: string): number => card.handed.findIndex((name) => name.includes(word));
+  const next = place(STOPS[2].id);
+  assert.ok(next > 0);
+  for (const part of ['focusAt', 'out vec4 surface;']) assert.ok(place(part) > 0 && place(part) < next, `${part.slice(0, 30)} came at ${place(part)}, the next level at ${next}`);
+  engine.dispose();
+});
+
+test('while a slow card builds the shaders of the first picture, the page hears that it goes on', async () => {
+  takes = 3000;
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer);
+  const engine = new Engine(canvas, renderer, { start: 1, quality: 'high' });
+  const heard: number[] = [];
+  for (let i = 0; i < 2000 && !card.drawn.has('city'); i += 1) await pass(frame, 20, () => { if (engine.state.progress !== heard.at(-1)) heard.push(engine.state.progress); });
+  assert.ok(card.drawn.has('city'));
+  assert.ok(heard.length >= card.handed.indexOf('more of city') + 1, `${heard.length} times news of ${card.handed.length} shaders`);
+  assert.deepEqual(heard, [...heard].sort((a, b) => a - b));
   engine.dispose();
 });
 

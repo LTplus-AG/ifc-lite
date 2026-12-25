@@ -19,6 +19,8 @@ export interface Turn {
   rank(): number;
   /** Nobody needs it any more: what is not begun by then stays undone. */
   signal?: AbortSignal;
+  /** Called with every shader that is done. */
+  onBuilt?(): void;
 }
 const NOW: Turn = { rank: () => 0 };
 
@@ -80,6 +82,8 @@ class Line {
   readonly open = new Map<object, number>();
   /** One is in hand that the others wait for. */
   busy = false;
+  /** How many were waited for and are done. */
+  done = 0;
   /** When the last new shader was done. */
   last = -Infinity;
 
@@ -152,6 +156,8 @@ class Line {
       const left = (this.open.get(job.key) ?? 1) - 1;
       if (left > 0) this.open.set(job.key, left);
       else this.open.delete(job.key);
+      this.done += 1;
+      job.turn.onBuilt?.();
       if (performance.now() - begun > NEW) this.last = performance.now();
     });
     job.handed.push(all);
@@ -235,6 +241,12 @@ export function isBuilding(renderer: Card, scene: Object3D | undefined): boolean
 /** Whether nothing is being built, and nothing waits for its turn either. */
 export function isIdle(renderer: Card): boolean {
   return lineOf(renderer).idle;
+}
+
+/** 0 to 1, a little more with every shader that is done: a slow card is at work, it does not hang. */
+export function builtShare(renderer: Card): number {
+  const { done } = lineOf(renderer);
+  return done / (done + 1);
 }
 
 /** Whether new shaders keep the card busy, or did so a moment ago. One that hangs does not count for ever. */

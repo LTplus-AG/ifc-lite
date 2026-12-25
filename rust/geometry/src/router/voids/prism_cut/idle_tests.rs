@@ -206,6 +206,19 @@ fn a_face_that_is_not_what_its_outline_encloses_is_not_decided_14136() {
     let missed = |t: [V2; 3]| footprint(&strip).is_some_and(|f| !f.is_entered_by(&t));
     assert!(!missed([[-3.0, 0.0], [5.0, 0.0], [1.5, -4.0]]), "covers the end past the crossing, and enters nowhere else");
     assert!(!missed([[1.1, 0.7], [1.3, 0.7], [1.2, 0.9]]), "where two layers lie, which even-odd takes for outside");
+    // Two positive-area layers sharing one interior diagonal (used twice each way).
+    let [o0, o1, o2, o3]: [V2; 4] = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];
+    let [s0, s1, s2, s3]: [V2; 4] = [[1.0, 1.0], [3.0, 1.0], [3.0, 3.0], [1.0, 3.0]];
+    let nested: [[V2; 3]; 8] = [
+        [o0, o1, s0], [o1, s2, s0], [o1, o2, s2], [o2, o3, s2], [o3, s0, s2], [o3, o0, s0],
+        [s0, s1, s2], [s0, s2, s3],
+    ];
+    assert!(is_decided(&nested[..6]), "outer layer alone");
+    assert!(!is_decided(&nested), "nested second layer on a shared diagonal");
+    assert!(
+        footprint(&nested).is_none_or(|f| f.is_entered_by(&[[1.2, 2.0], [1.8, 2.0], [1.5, 2.8]])),
+        "inside the doubled square, which even-odd takes for outside",
+    );
 }
 
 /// Where stored coordinates are 1 mm apart, a wall in the hole's wall and one

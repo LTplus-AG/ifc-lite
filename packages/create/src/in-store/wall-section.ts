@@ -26,107 +26,212 @@ export type PlanRing = ReadonlyArray<readonly [number, number]>;
 export type WallSection = readonly [number, number] | 'uneven' | 'split';
 
 type Interval = readonly [number, number];
-interface Sample { readonly x: number; readonly parts: readonly Interval[] }
+/** A part of the wall over one stretch: its faces run straight from `at[0]` to `at[1]`. */
+interface Part { readonly at: readonly [Interval, Interval] }
+interface Stretch { readonly x: Interval; readonly parts: readonly Part[] }
+/** The whole wall along its length, and how far in its two ends reach. */
+interface Profile { readonly stretches: readonly Stretch[]; readonly ends: Interval }
 
 /** Solids this close across the wall are its layers, with or without a cavity, metres. */
-const MAX_CAVITY = 0.3;
+const MAX_CAVITY = 0.5;
 /** A face that moves by more than this at one point of the length is a step, metres. */
 const STEP = 1e-3;
 /** Shorter stretches between two outline points are drawing noise, metres. */
 const NOISE = 1e-6;
-/** The wall counts as thicker than usual from this factor on: a slanted leg has no step. */
-const THICKER = 1.5;
-/** More outline points than this are not worth a look on every pointer move. */
+/** A gap in the wall over no more of its length than this is an overhang at an edge, not a gap, metres. */
+const SLIVER = 5e-3;
+/** A face that turns by more than this over the opening goes round a corner; a gentle curve does not. */
+const CORNER = (40 * Math.PI) / 180;
+/** The layers of a wall may end one after another, this far from its end and by this much, metres. */
+const END = 0.5, LAYERS = 0.3;
+/** What is this much thinner than the wall at the opening is not the same piece of wall. */
+const SAME = 0.75;
+/** More outline points than this are left to the bounds. */
 const MAX_POINTS = 2000;
 
-/** The wall's parts across `x`, which no outline point may lie on. */
-function partsAt(rings: readonly PlanRing[], x: number, metre: number): Interval[] {
-  const pieces = rings.flatMap((ring, id) => {
-    const ys: number[] = [];
-    ring.forEach((a, i) => {
-      const b = ring[(i + 1) % ring.length];
-      if ((a[0] < x) !== (b[0] < x)) ys.push(a[1] + (b[1] - a[1]) * ((x - a[0]) / (b[0] - a[0])));
-    });
-    ys.sort((p, q) => p - q);
-    return Array.from({ length: ys.length >> 1 }, (_, i) => ({ id, lo: ys[2 * i], hi: ys[2 * i + 1] }));
-  }).sort((p, q) => p.lo - q.lo);
-  const parts: { id: number; lo: number; hi: number }[] = [];
-  for (const piece of pieces) {
-    const last = parts.at(-1);
-    if (last && piece.lo - last.hi <= (piece.id === last.id ? STEP : MAX_CAVITY) * metre) {
-      if (piece.hi > last.hi) { last.hi = piece.hi; last.id = piece.id; }
-    } else parts.push({ ...piece });
-  }
-  return parts.map(({ lo, hi }) => [lo, hi]);
-}
-
-/** Both ends of every stretch of `[from, to]` on which all outlines run straight. */
-function stretches(rings: readonly PlanRing[], from: number, to: number, metre: number): [Sample, Sample][] {
-  const xs = [from, ...rings.flatMap((ring) => ring.map(([x]) => x)).filter((x) => x > from && x < to).sort((a, b) => a - b), to];
-  const out: [Sample, Sample][] = [];
-  let start = xs[0];
-  for (const x of xs.slice(1)) {
-    if (x - start <= NOISE * metre) continue;
-    const inset = (x - start) * 1e-6;
-    out.push([start + inset, x - inset].map((at): Sample => ({ x: at, parts: partsAt(rings, at, metre) })) as [Sample, Sample]);
-    start = x;
-  }
-  return out;
-}
-
 const depth = ([lo, hi]: Interval): number => hi - lo;
-const depthOf = ({ parts }: Sample): number => Math.max(0, ...parts.map(depth));
+const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
+const cross = ({ at: [a, b] }: Part, t: number): Interval => [mix(a[0], b[0], t), mix(a[1], b[1], t)];
 
-/** The wall's usual thickness: half of its length is no thicker. */
-function usualThickness(all: readonly [Sample, Sample][]): number {
-  const runs = all.map(([a, b]) => ({ length: b.x - a.x, depth: (depthOf(a) + depthOf(b)) / 2 })).filter((r) => r.depth > 0)
-    .sort((a, b) => a.depth - b.depth);
-  let left = runs.reduce((sum, r) => sum + r.length, 0) / 2;
-  return runs.find((r) => (left -= r.length) <= 0)?.depth ?? 0;
+/** The wall between two neighbouring outline points, where all outlines run straight. */
+function partsOver(edges: readonly (readonly [id: number, ax: number, ay: number, bx: number, by: number])[], [from, to]: Interval, metre: number): Part[] {
+  const middle = (from + to) / 2;
+  const faces = new Map<number, Interval[]>();
+  for (const [id, ax, ay, bx, by] of edges) {
+    if (ax > middle || bx < middle) continue;
+    const y = (x: number) => mix(ay, by, Math.min(1, Math.max(0, (x - ax) / (bx - ax))));
+    const face: Interval = [y(from), y(to)];
+    const own = faces.get(id);
+    if (own) own.push(face); else faces.set(id, [face]);
+  }
+  const pieces = [...faces].flatMap(([id, own]) => {
+    own.sort((p, q) => p[0] + p[1] - q[0] - q[1]);
+    return Array.from({ length: own.length >> 1 }, (_, i) => {
+      const [lo, hi] = [own[2 * i], own[2 * i + 1]];
+      return { id, at: [[lo[0], hi[0]], [lo[1], hi[1]]] as [Interval, Interval] };
+    });
+  }).sort((p, q) => p.at[0][0] + p.at[1][0] - q.at[0][0] - q.at[1][0]);
+  const parts: { id: number; at: [Interval, Interval] }[] = [];
+  for (const { id, at } of pieces) {
+    const last = parts.at(-1);
+    const gap = last ? (at[0][0] + at[1][0] - last.at[0][1] - last.at[1][1]) / 2 : Infinity;
+    if (last && gap <= (id === last.id ? STEP : MAX_CAVITY) * metre) {
+      if (at[0][1] + at[1][1] > last.at[0][1] + last.at[1][1]) last.id = id;
+      const both = (i: 0 | 1): Interval => [Math.min(last.at[i][0], at[i][0]), Math.max(last.at[i][1], at[i][1])];
+      last.at = [both(0), both(1)];
+    } else parts.push({ id, at });
+  }
+  return parts;
+}
+
+/** The faces' largest move away from the wall between two cross-sections: [growth, shrinkage]. */
+function growth(a: Interval, b: Interval): Interval {
+  const moves = [a[0] - b[0], b[1] - a[1]];
+  return [Math.max(0, ...moves), Math.max(0, ...moves.map((m) => -m))];
+}
+
+/** The directions of the two faces, or null for a sliver too short to have one. */
+function directions({ x, parts: [{ at: [a, b] }] }: Stretch, metre: number): Interval | null {
+  const length = x[1] - x[0], moves = [b[0] - a[0], b[1] - a[1]];
+  if (length <= STEP * metre && moves.every((m) => Math.abs(m) <= STEP * metre)) return null;
+  return [Math.atan2(moves[0], length), Math.atan2(moves[1], length)];
+}
+
+/**
+ * How far in from its first point the end of the wall reaches: over a mitre, and
+ * over layers that end one after another. From there on it is the wall proper.
+ */
+function endOfWall(stretches: readonly Stretch[], metre: number): number {
+  const first = stretches[0]?.x[0] ?? 0;
+  let end = first, before: Stretch | undefined, heading: Interval | null = null;
+  for (const stretch of stretches) {
+    if (stretch.parts.length !== 1) break;
+    const [{ at }] = stretch.parts;
+    const near = stretch.x[0] - first <= END * metre;
+    if (before) {
+      const [out, back] = growth(before.parts[0].at[1], at[0]);
+      if (back > STEP * metre || (out > STEP * metre && !(near && out <= LAYERS * metre))) break;
+      if (out > STEP * metre) end = stretch.x[0];
+    }
+    const [out, back] = growth(at[0], at[1]);
+    if (back > STEP * metre) break;
+    const now = directions(stretch, metre), was: Interval | null = heading;
+    if (out > STEP * metre) {
+      const fromNothing = !before && depth(at[0]) <= STEP * metre;
+      const straightOn = end === stretch.x[0] && was !== null && now !== null && now.every((d, i) => Math.abs(d - was[i]) < 0.1);
+      if (!fromNothing && !straightOn && !(near && out <= LAYERS * metre)) break;
+      end = stretch.x[1];
+    }
+    before = stretch;
+    heading = now ?? heading;
+  }
+  return end;
+}
+
+const mirrored = (stretches: readonly Stretch[]): Stretch[] => stretches
+  .map(({ x, parts }): Stretch => ({ x: [-x[1], -x[0]], parts: parts.map(({ at }) => ({ at: [at[1], at[0]] })) })).reverse();
+
+function readProfile(rings: readonly PlanRing[], metre: number): Profile {
+  const tiny = NOISE * metre;
+  const edges = rings.flatMap((ring, id) => ring.map((a, i) => {
+    const b = ring[(i + 1) % ring.length];
+    return a[0] < b[0] ? [id, a[0], a[1], b[0], b[1]] as const : [id, b[0], b[1], a[0], a[1]] as const;
+  })).filter(([, ax, , bx]) => bx > ax);
+  const xs = rings.flatMap((ring) => ring.map(([x]) => x)).sort((a, b) => a - b);
+  const stretches: Stretch[] = [];
+  for (let i = 1; i < xs.length; i++) {
+    if (xs[i] - xs[i - 1] <= tiny) continue; // points this close count as one
+    const x: Interval = [xs[i - 1], xs[i]];
+    const parts = partsOver(edges, x, metre);
+    if (parts.length > 1 && x[1] - x[0] <= SLIVER * metre) {
+      const hull = (i: 0 | 1): Interval => [Math.min(...parts.map(({ at }) => at[i][0])), Math.max(...parts.map(({ at }) => at[i][1]))];
+      stretches.push({ x, parts: [{ at: [hull(0), hull(1)] }] });
+    } else if (parts.length) stretches.push({ x, parts });
+  }
+  return { stretches, ends: [endOfWall(stretches, metre), -endOfWall(mirrored(stretches), metre)] };
+}
+
+/** A wall is read once and then asked on every pointer move. */
+const profiles = new WeakMap<readonly PlanRing[], { metre: number; profile: Profile }>();
+function profileOf(rings: readonly PlanRing[], metre: number): Profile {
+  const known = profiles.get(rings);
+  if (known?.metre === metre) return known.profile;
+  const profile = readProfile(rings, metre);
+  profiles.set(rings, { metre, profile });
+  return profile;
+}
+
+/** `stretch` between `from` and `to` only, or null when nothing of it is left. */
+function clip({ x, parts }: Stretch, from: number, to: number, tiny: number): Stretch | null {
+  const lo = Math.max(x[0], from), hi = Math.min(x[1], to);
+  if (hi - lo <= tiny) return null;
+  const t = [lo, hi].map((v) => (v - x[0]) / (x[1] - x[0]));
+  return { x: [lo, hi], parts: parts.map((part) => ({ at: [cross(part, t[0]), cross(part, t[1])] })) };
+}
+
+/** How far the wall goes on to the right of `x` without getting thinner than `least`. */
+function runTo(stretches: readonly Stretch[], x: number, least: number, tiny: number): number {
+  let run = 0;
+  for (const whole of stretches) {
+    const stretch = clip(whole, x, Infinity, tiny);
+    if (!stretch) continue;
+    const [a, b] = [0, 1].map((i) => Math.max(...stretch.parts.map(({ at }) => depth(at[i]))));
+    const length = stretch.x[1] - stretch.x[0];
+    if (a < least) break;
+    if (b < least) return run + length * ((a - least) / (a - b));
+    run += length;
+  }
+  return run;
 }
 
 /** The wall across `[from, to]` of its length, or null when the outlines say nothing about it. */
 export function wallSectionAcross(rings: readonly PlanRing[], from: number, to: number, metre: number): WallSection | null {
   const points = rings.reduce((sum, ring) => sum + ring.length, 0);
   if (points === 0 || points > MAX_POINTS || !(to > from)) return null;
-  const here = stretches(rings, from, to, metre);
-  const samples = here.flat().filter(({ parts }) => parts.length > 0);
-  if (samples.length === 0) return null;
-  if (samples.some(({ parts }) => parts.length > 1)) return 'split';
+  const { stretches, ends } = profileOf(rings, metre);
+  const tiny = NOISE * metre;
+  const here = stretches.map((stretch) => clip(stretch, from, to, tiny)).filter((stretch) => stretch !== null);
+  if (here.length === 0) return null;
+  if (here.some(({ parts }) => parts.length > 1)) return 'split';
 
-  const middle = (from + to) / 2, deepest = Math.max(...samples.map(depthOf));
-  const xs = rings.flatMap((ring) => ring.map(([x]) => x)), first = Math.min(...xs), last = Math.max(...xs);
-  for (let i = 1; i < here.length; i++) {
-    const [before, after] = [here[i - 1][1], here[i][0]];
-    if (!before.parts.length || !after.parts.length) continue;
-    const [inner, outer] = before.x < middle ? [after.parts[0], before.parts[0]] : [before.parts[0], after.parts[0]];
-    const [lo, hi] = [inner[0] - outer[0], outer[1] - inner[1]]; // how far the wall grows away from the middle
-    // At the end of a wall made of several solids, its layers may end one after another.
-    const layersEnd = rings.length > 1 && Math.min(before.x - first, last - after.x) <= deepest;
-    if (Math.max(lo, hi) > STEP * metre || (!layersEnd && Math.min(lo, hi) < -STEP * metre)) return 'uneven';
+  // Between its ends the wall may bend a little, but not jump or turn a corner.
+  const proper = here.filter(({ x }) => x[1] > ends[0] + tiny && x[0] < ends[1] - tiny);
+  for (let i = 1; i < proper.length; i++) {
+    const [before, after] = [proper[i - 1].parts[0].at[1], proper[i].parts[0].at[0]];
+    if (Math.max(...growth(before, after)) > STEP * metre) return 'uneven';
+  }
+  const turned = proper.map((stretch) => directions(stretch, metre)).filter((d) => d !== null);
+  for (const face of [0, 1]) {
+    const angles = turned.map((d) => d[face]);
+    if (angles.length && Math.max(...angles) - Math.min(...angles) > CORNER) return 'uneven';
   }
 
-  const all = stretches(rings, first, last, metre);
-  const thick = usualThickness(all) * THICKER;
-  if (deepest > thick) {
-    // A thicker stretch of the wall takes an opening; a leg, deeper than it is long, does not.
-    let run = 0, holds = false, longest = 0;
-    for (const [a, b] of all) {
-      if (Math.min(depthOf(a), depthOf(b)) <= thick) { run = 0; holds = false; continue; }
-      run += b.x - a.x;
-      holds ||= a.x <= middle && b.x >= middle;
-      if (holds) longest = run;
-    }
-    if (longest < deepest) return 'uneven';
-  }
-  return [Math.min(...samples.map(({ parts }) => parts[0][0])), Math.max(...samples.map(({ parts }) => parts[0][1]))];
+  // A thicker piece of the wall takes an opening; a leg, deeper than it is long, does not.
+  let deepest = 0, at = from;
+  for (const { x, parts: [part] } of here) for (const i of [0, 1]) if (depth(part.at[i]) > deepest) { deepest = depth(part.at[i]); at = x[i]; }
+  const least = deepest * SAME;
+  const run = runTo(stretches, at, least, tiny) + runTo(mirrored(stretches), -at, least, tiny);
+  const length = stretches.reduce((sum, { x }) => sum + x[1] - x[0], 0);
+  if (run < deepest - tiny && length - run > run) return 'uneven';
+
+  const sections = here.flatMap(({ parts }) => parts[0].at);
+  return [Math.min(...sections.map(([lo]) => lo)), Math.max(...sections.map(([, hi]) => hi))];
 }
 
-/** Why an opening cannot go where the wall has no single section. */
-export const SECTION_REFUSAL: Readonly<Record<'uneven' | 'split', string>> = {
+export type SectionRefusal = 'uneven' | 'split' | 'shallow';
+
+/** Why an opening cannot go to a place in its wall. */
+export const SECTION_REFUSAL: Readonly<Record<SectionRefusal, string>> = {
   uneven: 'The wall has a corner, leg or step here: move the opening to a straight stretch of the wall',
   split: 'Another part of this wall lies in line with the opening: move the opening clear of it',
+  shallow: 'The opening does not cut through the wall there, because the wall is thicker or curved: place a new one there instead',
 };
+
+/** Why a cut from `cut[0]` to `cut[1]` across the wall does not open this section cleanly, or null when it does. */
+export function cutRefusal(section: WallSection, cut: Interval, metre: number): SectionRefusal | null {
+  if (typeof section === 'string') return section;
+  return cut[0] <= section[0] + NOISE * metre && cut[1] >= section[1] - NOISE * metre ? null : 'shallow';
+}
 
 /**
  * The host wall across `[from, to]` of its length, in the file's native unit.

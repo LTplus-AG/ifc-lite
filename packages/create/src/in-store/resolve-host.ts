@@ -21,6 +21,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { HostAnchor, HostBounds, HostKind } from './anchor.js';
 import { AnchorEntityReader, resolveSpatialAnchor } from './resolve-anchor.js';
+import { addOutline, profileRing, type PlanOutlines, type Point2 } from './plan-outline.js';
 
 const HOST_KINDS: ReadonlyMap<string, HostKind> = new Map([
   ['IFCWALL', 'wall'],
@@ -131,9 +132,6 @@ function containingStorey(reader: AnchorEntityReader, hostId: number): number | 
 // Body bounds
 // ---------------------------------------------------------------------------
 
-/** The plan outlines met while reading a body; not `complete` once a part of it has none. */
-interface PlanOutlines { rings: [number, number][][]; complete: boolean }
-
 function bodyBounds(reader: AnchorEntityReader, productShapeId: number, outlines?: PlanOutlines): HostBounds | null {
   const points = bodyPoints(reader, productShapeId, outlines);
   return points && boundsOf(points);
@@ -190,6 +188,7 @@ function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3
   const records = new Map<number, ReturnType<AnchorEntityReader['entity']>>();
   const mappings = new Map<number, ReturnType<typeof mappedItemFrame>>();
   const leaves = new Map<number, Vec3[]>();
+  const solids = new Map<number, Vec3[]>(); // the outline of each extruded solid, bottom and top
   let work = 0;
   while (stack.length) {
     const task = stack.pop()!;
@@ -204,6 +203,8 @@ function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3
     if (type === 'IFCBOOLEANRESULT' || type === 'IFCBOOLEANCLIPPINGRESULT') {
       const id = refId(item.attributes[1]);
       if (id === null) return false;
+      // Only the first operand is read: what another operator adds to it is not in the outline.
+      if (outlines && !/DIFFERENCE/i.test(String(item.attributes[0]))) outlines.complete = false;
       stack.push({ id, frame: task.frame, exit: false });
       continue;
     }
@@ -218,7 +219,7 @@ function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3
     let points = leaves.get(task.id);
     if (!points) {
       points = [];
-      if (type === 'IFCEXTRUDEDAREASOLID') extrudedPoints(reader, item.attributes, points);
+      if (type === 'IFCEXTRUDEDAREASOLID') solids.set(task.id, extrudedPoints(reader, item.attributes, points));
       else if (type === 'IFCTRIANGULATEDFACESET' || type === 'IFCPOLYGONALFACESET') {
         const list = refId(item.attributes[0]);
         const coords = list === null ? null : reader.entity(list)?.attributes[0];
@@ -228,25 +229,14 @@ function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3
       leaves.set(task.id, points);
     }
     if (points.length === 0 || out.length + points.length > 100_000) return false;
-    const first = out.length;
     for (const p of points) {
       const placed = applyFrame(task.frame, p);
       if (!placed.every(Number.isFinite)) return false;
       out.push(placed);
     }
-    if (outlines) addOutline(outlines, type === 'IFCEXTRUDEDAREASOLID' ? out.slice(first) : []);
+    if (outlines) addOutline(outlines, (solids.get(task.id) ?? []).map((p) => applyFrame(task.frame, p)));
   }
   return true;
-}
-
-/** Add the outline of one solid whose `points` are `extrudedPoints`: each profile point at the bottom, then at the top. */
-function addOutline(outlines: PlanOutlines, points: readonly Vec3[]): void {
-  const upright = points.length > 0 && points.every((p, i) => {
-    const q = points[i ^ 1];
-    return Math.hypot(p[0] - q[0], p[1] - q[1]) <= 1e-6 * Math.abs(p[2] - q[2]);
-  }) && points.every((p, i) => Math.abs(p[2] - points[i % 2][2]) <= 1e-6 * Math.abs(points[0][2] - points[1][2]));
-  if (upright) outlines.rings.push(points.filter((_, i) => i % 2 === 0).map(([x, y]) => [x, y]));
-  else outlines.complete = false;
 }
 
 /** `MappingTarget · MappingOrigin` of one IfcMappedItem and the mapped representation's items. */
@@ -294,24 +284,25 @@ export function mappedItemFrame(reader: GeometryEntityReader, attrs: readonly un
   return { items: items as number[], frame: composeFrame({ o, x, y, z }, source) };
 }
 
-/** IfcExtrudedAreaSolid: SweptArea(0), Position(1), ExtrudedDirection(2), Depth(3). */
-function extrudedPoints(reader: AnchorEntityReader, attrs: unknown[], out: Vec3[]): void {
+/** IfcExtrudedAreaSolid: SweptArea(0), Position(1), ExtrudedDirection(2), Depth(3). Adds its
+ * points to `out` and returns those of its outline in order, none if that is not known. */
+function extrudedPoints(reader: AnchorEntityReader, attrs: unknown[], out: Vec3[]): Vec3[] {
   const profileId = refId(attrs[0]);
   const outline = profileId === null ? null : profileOutline(reader, profileId);
   const depth = num(attrs[3]);
   const dir = pointOf(reader, attrs[2], 'IFCDIRECTION');
-  if (!outline || depth === null || depth <= 0 || !dir) return;
+  if (profileId === null || !outline || depth === null || depth <= 0 || !dir) return [];
   const len = Math.hypot(dir[0], dir[1], dir[2]);
-  if (len === 0) return;
+  if (len === 0) return [];
   const d: Vec3 = [dir[0] / len * depth, dir[1] / len * depth, dir[2] / len * depth];
   const frame = axis3d(reader, attrs[1]);
-  if (!frame) return;
-  for (const [px, py] of outline) {
-    for (const t of [0, 1]) {
-      const local: Vec3 = [px + d[0] * t, py + d[1] * t, d[2] * t];
-      out.push(applyFrame(frame, local));
-    }
-  }
+  if (!frame) return [];
+  const extruded = (points: Point2[]) => points.flatMap(([px, py]) =>
+    [0, 1].map((t) => applyFrame(frame, [px + d[0] * t, py + d[1] * t, d[2] * t])));
+  const points = extruded(outline);
+  for (const p of points) out.push(p);
+  const ring = profileRing(reader, profileId, outline);
+  return ring === outline ? points : extruded(ring ?? []);
 }
 
 /** Profile outline in the solid's XY, after the profile's own Position. */

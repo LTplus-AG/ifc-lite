@@ -26,7 +26,7 @@ import { commandPointerDown, commandPointerMove, getCommandRuntime } from '../ru
 import { setRequestRemesh } from '../transaction.js';
 import type { CommandContext } from '../types.js';
 import { DOOR_PLACE, type HostedPlaceGesture } from './hosted-place.js';
-import { readHostedSlide, slideHandlePoint } from './hosted-slide.js';
+import { HOSTED_SLIDE, readHostedSlide, slideHandlePoint } from './hosted-slide.js';
 
 const FZK = readFileSync(new URL('../../../../../public/_fixtures/AC20-FZK-Haus.ifc', import.meta.url), 'latin1');
 const GROUND = 479;
@@ -35,6 +35,8 @@ const WALL = 18698, WALL_Y = 5.75, MIDDLE = WALL_Y + 0.12;
 type P = [number, number];
 const L: P[] = [[0.3, 0], [7.41, 0], [7.41, 0.24], [0.54, 0.24], [0.54, 2.25], [0.3, 2.25]];
 const C: P[] = [[0.3, 0], [7.41, 0], [7.41, 0.24], [0.54, 0.24], [0.54, 2], [6, 2], [6, 2.24], [0.3, 2.24]];
+
+const STEP: P[] = [[0.3, 0], [7.41, 0], [7.41, 0.5], [4, 0.5], [4, 0.24], [0.3, 0.24]];
 
 const s = () => useViewerStore.getState();
 const at = (x: number, y: number): SnapResult => ({ local: [x, y], winner: null, guides: [], locked: false });
@@ -54,8 +56,8 @@ async function openWall(outline: P[]): Promise<void> {
   s().startCommand('door.place');
 }
 /** The depth of the preview across the wall, which runs along the storey's x. */
-function previewDepth(): number {
-  const [mesh] = DOOR_PLACE.ghost!(gesture(), ctx());
+function previewDepth(meshes = DOOR_PLACE.ghost!(gesture(), ctx())): number {
+  const [mesh] = meshes;
   assert.ok(mesh, 'there is a preview');
   const ys = Array.from({ length: mesh.positions.length / 3 }, (_, i) => mesh.positions[3 * i + 2]);
   return Math.max(...ys) - Math.min(...ys);
@@ -105,6 +107,23 @@ describe('hosted placement in a wall that is not a box (#15251)', () => {
       assert.deepEqual(placed.message, { labelKey: reasonKey });
     });
   }
+
+  it('a slide previews the opening as it will be, and says before the commit where it cannot go', async () => {
+    for (const [outline, x, reasonKey] of [[L, 0.8, 'hostedPlace.unevenWall'], [STEP, 4.6, 'hostedPlace.shallowCut']] as const) {
+      await openWall(outline);
+      click(3.1);
+      const target = readHostedSlide(s(), MODEL_ID, doors()[0].expressId)!;
+      const fine = { target, offset: 3.4 }, refused = { target, offset: x };
+      assert.deepEqual(HOSTED_SLIDE.validate!(fine, ctx()), { ok: true });
+      near(previewDepth(HOSTED_SLIDE.ghost!(fine, ctx())), 0.34, 'the preview is the cut');
+      assert.deepEqual(HOSTED_SLIDE.validate!(refused, ctx()), { ok: false, reasonKey });
+      assert.deepEqual(HOSTED_SLIDE.ghost!(refused, ctx()), []);
+      const moved = editHostedFillIn(useViewerStore, MODEL_ID, doors()[0].expressId, { Offset: x });
+      assert.ok(!moved.ok);
+      assert.deepEqual(moved.message, { labelKey: reasonKey }, `the commit gives the same reason, not: ${moved.reason}`);
+      s().exitModelWorkspace();
+    }
+  });
 
   it('a door cannot be moved onto the leg, with a message to translate', async () => {
     await openWall(L);

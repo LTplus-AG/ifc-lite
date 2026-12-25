@@ -176,6 +176,7 @@ export const pack19Fr = {
   "hostedPlace.outsideHost": "L’élément ne tient pas dans cet hôte : modifiez sa position ou sa taille",
   "hostedPlace.unevenWall": "Ce mur a ici un angle, un retour ou un décrochement : visez une partie droite",
   "hostedPlace.splitWall": "Une autre partie de ce mur se trouve dans l’alignement : visez à côté",
+  "hostedPlace.shallowCut": "L’ouverture n’est pas assez profonde pour le mur à cet endroit : placez-en une nouvelle",
   'commandPalette.tool.opening.label': 'Découper des ouvertures',
   'commandPalette.tool.door.label': 'Placer des portes',
   'commandPalette.tool.window.label': 'Placer des fenêtres',

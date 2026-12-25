@@ -12,7 +12,7 @@ import { AnchorEntityReader } from './resolve-anchor.js';
 import { localBodyExtent, placedBodyExtent, resolveHostAnchor } from './resolve-host.js';
 import { readHostedFill, type HostedFillRead } from './hosted-fill-read.js';
 import { validateWallOpeningBounds } from './hosted-element.js';
-import { hostSection, SECTION_REFUSAL } from './wall-section.js';
+import { cutRefusal, hostSection, SECTION_REFUSAL } from './wall-section.js';
 import { scaleHostedShape } from './hosted-shape-edit.js';
 import { moveHostedOpeningPlacement } from './hosted-placement-edit.js';
 import { placementInAncestor, refId, transformBounds, type Frame3, type Vec3 } from './host-geometry-frame.js';
@@ -84,10 +84,9 @@ export function readHostedElementSize(store: IfcDataStore, id: number, view?: Mu
 
 /** Why `cut` does not open its wall cleanly, or null when it does. */
 function sectionRefusal(host: HostAnchor, cut: HostBounds): string | null {
-  const section = hostSection(host, cut.min[0], cut.max[0]), eps = toNativeLength(host, 1e-6);
-  if (section === null) return null;
-  if (typeof section === 'string') return SECTION_REFUSAL[section];
-  return cut.min[1] <= section[0] + eps && cut.max[1] >= section[1] - eps ? null : SECTION_REFUSAL.uneven;
+  const section = hostSection(host, cut.min[0], cut.max[0]);
+  const refusal = section && cutRefusal(section, [cut.min[1], cut.max[1]], toNativeLength(host, 1));
+  return refusal && SECTION_REFUSAL[refusal];
 }
 
 /** Atomic params-to-commit operation. Affine resizing is centred across the

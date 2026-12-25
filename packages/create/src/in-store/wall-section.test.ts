@@ -49,6 +49,30 @@ describe('wallSectionAcross (#15251)', () => {
     ['a stepped wall, on the thin part', [STEP], 2, 3, [0, 0.2]],
     ['a stepped wall, on the thick part', [STEP], 7, 8, [0, 0.4]],
     ['a stepped wall, across the step', [STEP], 5.5, 6.5, 'uneven'],
+    // Mitred ends that take up most of a short wall.
+    ['a short wall mitred at both ends', [[[0, 0], [0.6, 0], [0.4, 0.2], [0.2, 0.2]]], 0.1, 0.5, [0, 0.2]],
+    ['a short thick wall mitred at both ends', [[[0, 0], [1, 0], [0.65, 0.35], [0.35, 0.35]]], 0.375, 0.625, [0, 0.35]],
+    ['a short wall mitred at one end', [[[0, 0], [0.55, 0], [0.55, 0.3], [0.3, 0.3]]], 0.1, 0.5, [0, 0.3]],
+    ['an acutely mitred wall', [[[0, 0], [1.5, 0], [0.8, 0.2], [0.7, 0.2]]], 0.3, 1.2, [0, 0.2]],
+    // Corners and steps without a jump at one point of the length.
+    ['a 135 degree corner', [[[0, 2], [2, 0], [10, 0], [10, 0.2], [2.08284, 0.2], [0.14142, 2.14142]]], 1.5, 2.5, 'uneven'],
+    ['a 135 degree corner, clear of it', [[[0, 2], [2, 0], [10, 0], [10, 0.2], [2.08284, 0.2], [0.14142, 2.14142]]], 3, 4, [0, 0.2]],
+    ['a chamfered step', [[[0, 0], [10, 0], [10, 0.4], [6.01, 0.4], [6, 0.2], [0, 0.2]]], 5.6, 6.6, 'uneven'],
+    // Solids one after another, with a seam between them.
+    ['two offset solids in a row', [box(0, 0, 5, 0.2), box(5.00001, 0.5, 10, 0.7)], 4.5, 5.5, 'uneven'],
+    ['two solids in a row, one thicker', [box(0, 0, 6, 0.2), box(6.00001, 0, 10, 0.4)], 5.7, 6.7, 'uneven'],
+    ['two solids in a row, alike', [box(0, 0, 5, 0.2), box(5.01, 0, 10, 0.2)], 4.5, 5.5, [0, 0.2]],
+    // A point of the outline at the opening's middle, and next to its edge.
+    ['a point in line at the middle', [[[0, 0], [8, 0], [10, 0], [10, 0.4], [6, 0.4], [6, 0.2], [0, 0.2]]], 7.55, 8.45, [0, 0.4]],
+    ['a seam at the middle', [box(0, 0, 10, 0.2), box(6, 0.2, 8, 0.4), box(8, 0.2, 10, 0.4)], 7.55, 8.45, [0, 0.4]],
+    ['a leg that ends a hair beside a narrow opening', [[[0, 0], [10, 0], [10, 0.2], [0.2000008, 0.2], [0.2000008, 2], [0, 2]]], 0.2, 0.7, [0, 0.2]],
+    // Layers that end one after another, wherever the middle lies.
+    ['a narrow opening over the end of a layer', [box(0, 0, 10, 0.1), box(0.2, 0.1, 10, 0.3)], 0, 0.3, [0, 0.3]],
+    ['three layers that end one after another', [box(0, 0, 10, 0.1), box(0.2, 0.1, 9.8, 0.25), box(0.35, 0.25, 9.65, 0.3)], 0.1, 1, [0, 0.3]],
+    ['the same at the other end', [box(0, 0, 10, 0.1), box(0.2, 0.1, 9.8, 0.25), box(0.35, 0.25, 9.65, 0.3)], 9, 9.9, [0, 0.3]],
+    ['a short L, whose leg is no layer', [[[0, 0], [0.7, 0], [0.7, 0.2], [0.2, 0.2], [0.2, 2], [0, 2]]], 0.15, 0.65, 'uneven'],
+    ['a rebated end that overhangs by 2 mm', [[[7, 0], [7, 0.124], [0.068, 0.124], [0.07, 0.064], [0, 0.063], [0.002, 0]]], 0, 0.9, [0, 0.124]],
+    ['a double wall with a wide cavity', [box(0, 0, 10, 0.12), box(0, 0.47, 10, 0.62)], 2, 3, [0, 0.62]],
     ['nothing beside the wall', [PLAIN], 12, 13, null],
     ['no outline', [], 2, 3, null],
   ];
@@ -65,6 +89,15 @@ describe('wallSectionAcross (#15251)', () => {
     const section = wallSectionAcross([CURVED], 2, 3, 1) as readonly number[];
     expect(section[0]).toBeCloseTo(1.2 * Math.sin(0.2 * Math.PI), 5);
     expect(section[1]).toBeCloseTo(0.2 + 1.2 * Math.sin(0.3 * Math.PI), 5);
+  });
+
+  it('reads a wall once, however often it is asked', () => {
+    let reads = 0;
+    const rings = [T.map((p) => new Proxy(p, { get: (o, k) => { reads++; return Reflect.get(o, k); } }))];
+    wallSectionAcross(rings, 2, 3, 1);
+    reads = 0;
+    expect(wallSectionAcross(rings, 3, 4, 1)).toEqual([0, 0.2]);
+    expect(reads).toBe(0);
   });
 
   it('an outline of thousands of points is left to the bounds', () => {
@@ -133,6 +166,34 @@ describe('doors, windows and openings in walls that are not a box (#15251)', () 
     expect(placedBodyExtent(s.store, placed.openingId, s.view)!.max[1]).toBeCloseTo(0.225, 6);
   });
 
+  const POLYCURVE = /^#1253=.*$/m;
+  it('follows the order of an indexed curve, not that of its point list', async () => {
+    const s = await session([[0, 0], [0, 0.2], [10, 0], [10, 0.2]], (step) => step.replace(POLYCURVE, '#1253=IFCINDEXEDPOLYCURVE(#1252,(IFCLINEINDEX((1,3,4,2,1))),.F.);'));
+    const cut = placedBodyExtent(s.store, place(s, 'door', 3).openingId, s.view)!;
+    expect(cut.min[1]).toBeCloseTo(-0.05, 6);
+    expect(cut.max[1]).toBeCloseTo(0.25, 6);
+  });
+
+  it('follows the arcs of a curved wall', async () => {
+    // 10 m long, rising 1 m in the middle, 0.2 m thick there; the radius of the inner face is 13 m.
+    const s = await session([[0, 0], [5, 1], [10, 0], [10, 0.2], [5, 1.2], [0, 0.2]], (step) => step
+      .replace(POLYCURVE, '#1253=IFCINDEXEDPOLYCURVE(#1252,(IFCARCINDEX((1,2,3)),IFCLINEINDEX((3,4)),IFCARCINDEX((4,5,6)),IFCLINEINDEX((6,1))),.F.);'));
+    const cut = placedBodyExtent(s.store, place(s, 'door', 2.5).openingId, s.view)!;
+    const face = (x: number) => Math.sqrt(13 ** 2 - (x - 5) ** 2) - 12;
+    expect(cut.min[1]).toBeCloseTo(face(2.05) - 0.05, 2);
+    expect(cut.max[1]).toBeCloseTo(face(2.95) + 0.25, 2);
+  });
+
+  it('has no outline for a profile with a hole, or for a union of which one part is read', async () => {
+    const hole = await session(box(0, 0, 10, 4), (step) => step.replace(/^#1255=.*$/m, '#1255=IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,#1253,(#1253));'));
+    expect(resolveHostAnchor(hole.store, WALL, hole.view).hostOutlines).toBeUndefined();
+    const boolean = (operator: string) => session(PLAIN, (step) => step
+      .replace(/^(#1261=.*)\(#1260\)/m, '$1(#99990002)').replace(/^#1260=/m, `#99990002=IFCBOOLEANRESULT(.${operator}.,#1260,#1260);\n#1260=`));
+    const [union, difference] = [await boolean('UNION'), await boolean('DIFFERENCE')];
+    expect(resolveHostAnchor(union.store, WALL, union.view).hostOutlines).toBeUndefined();
+    expect(resolveHostAnchor(difference.store, WALL, difference.view).hostOutlines).toHaveLength(1);
+  });
+
   it('keeps the bounds of a wall drawn in elevation, whose outline in plan is not known', async () => {
     // The outline as the wall's side view, extruded across it.
     const s = await session([[0, 0], [10, 0], [10, 3], [0, 3]], (step) => step
@@ -154,6 +215,14 @@ describe('doors, windows and openings in walls that are not a box (#15251)', () 
     expect(() => editHostedElementInStore(s.store, s.editor, expressId, { Offset: 0.5 })).toThrow(SECTION_REFUSAL.uneven);
     expect(() => editHostedElementInStore(s.store, s.editor, expressId, { OverallWidth: 7.9 })).toThrow(SECTION_REFUSAL.uneven);
     expect(placedBodyExtent(s.store, openingId, s.view)).toEqual(moved);
+  });
+
+  it('says so when an opening is not deep enough for the wall where it goes', async () => {
+    const s = await session(STEP);
+    const { expressId, openingId } = place(s, 'door', 3);
+    const before = placedBodyExtent(s.store, openingId, s.view);
+    expect(() => editHostedElementInStore(s.store, s.editor, expressId, { Offset: 8 })).toThrow(SECTION_REFUSAL.shallow);
+    expect(placedBodyExtent(s.store, openingId, s.view)).toEqual(before);
   });
 
   it('still edits a door that already stands across a leg', async () => {

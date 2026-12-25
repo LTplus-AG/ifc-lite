@@ -10,6 +10,6 @@ Breaking are these refusals of `addOpeningToStore`, `addHostedDoorToStore`, `add
 - The opening lies on a corner, leg or step of the wall, where the wall has no single thickness.
 - Another part of the same wall lies in line with the opening, as in a C-shaped wall, so the cut would have to stop between the two.
 
-`editHostedElementInStore` refuses to move or widen an opening to such a place, if the opening cut its wall cleanly before.
+`editHostedElementInStore` refuses to move or widen an opening to such a place, if the opening cut its wall cleanly before. As an opening keeps its depth, it also refuses a place where the opening would no longer cut through, such as a thicker part or further along a curved wall.
 
-The refusals need the wall's outline in plan. `resolveHostAnchor` reads it from bodies that are extruded upwards and returns it as the new optional `hostOutlines`. For other walls, such as meshes, the box around the wall is used as before.
+The refusals need the wall's outline in plan. `resolveHostAnchor` reads it from bodies that are extruded vertically and have no holes in their profile, and returns it as the new optional `hostOutlines`. For other walls, such as meshes, the box around the wall is used as before.

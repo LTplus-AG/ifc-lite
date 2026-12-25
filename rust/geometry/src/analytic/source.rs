@@ -130,7 +130,9 @@ impl SourceCapture {
     }
 
     pub fn is_enabled(&self) -> bool {
-        self.enabled
+        // CurveWalk also records through a default capture. Gate the read as
+        // well as requested() so the browser core can drop the record walker.
+        cfg!(any(not(target_arch = "wasm32"), feature = "wasm_source_capture")) && self.enabled
     }
 
     pub fn fail(&mut self, reason: String) {
@@ -159,7 +161,7 @@ impl SourceCapture {
     /// Only fixed-depth coefficient dependencies are captured here; composite
     /// and trimmed curve traversal remains exclusively in CurveWalk.
     fn try_record(&mut self, entity: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<()> {
-        if !self.enabled {
+        if !self.is_enabled() {
             return Ok(());
         }
         let mut pending = vec![entity.clone()];

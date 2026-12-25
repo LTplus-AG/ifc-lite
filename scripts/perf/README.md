@@ -8,12 +8,6 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
-## Long lists of failing elements mount only the rows in view (validation results)
-
-**Shipped: a requirement with more than 50 failing elements, or a set check with more than 50 members, uses the list component that the list by element beside it already uses.** Up to 50 rows the markup is unchanged.
-
-Lesson: mounting fewer rows can drop the row that has the keyboard focus. Keep that row, found by its key, and its two neighbours mounted while the focus is in the list, and test with real Tab presses after the row has scrolled away.
-
 ## Detaching the five-schema attribute registries from core WASM
 
 **Shipped: remove the last two core-WASM roots reaching `SchemaVersion::attribute_layout` / `attribute_names`.**
@@ -738,6 +732,12 @@ total time, and the geometry delta was within the base spread. The lookup
 phase was below timer resolution. Mesh fingerprints matched in every round.
 USD requests finishes from the existing native scan and keys its materials
 by finish as well as colour, so per-occurrence styles can share geometry.
+
+## Long lists of failing elements mount only the rows in view (validation results)
+
+**Shipped: a requirement with more than 50 failing elements, or a set check with more than 50 members, uses the list component that the list by element beside it already uses.** Up to 50 rows the markup is unchanged.
+
+Lesson: mounting fewer rows can drop the row that has the keyboard focus. Keep that row, found by its key, and its two neighbours mounted while the focus is in the list, and test with real Tab presses after the row has scrolled away.
 
 ## Renderer-first edits: panels settle after the edit (#10535)
 

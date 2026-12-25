@@ -891,6 +891,14 @@ Every playback step used to render every row, bar and grid line again. The memo 
 
 **Lesson:** a `memo` only pays off if everything passed in stays the same. Count renders per step in a test, because nothing else shows that a memo stopped working.
 
+## Rows of a large Gantt schedule (#15259)
+
+**Shipped: above 500 rows the task tree and the timeline draw only the rows in view, and only the dependency arrows that cross them.** Up to 500 rows every row is drawn as before: rows that are not drawn cannot be found by the browser's own search, so the limit is a product decision, not the point where the gain starts.
+
+**Rejected:** windowing only the SVG of the timeline. The table of tasks alone still ran out of memory on a very large schedule.
+
+**Lesson:** measure the smaller step first; here it showed that the table costs as much as the drawing. With two panes that scroll together, trust the offset the DOM really has, not the state of the parent, after the number of rows changes. Keep the first, the last, the focused and the dragged row in the page, or Tab and dragging lose their place. Draw every row before `beforeprint` returns.
+
 ## Hierarchy rows survive a loaded-tower edit (#10535, part)
 
 **Partial lever; the F5 edit target is still open.** A fiber census of one

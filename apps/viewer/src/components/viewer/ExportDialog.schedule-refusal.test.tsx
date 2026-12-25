@@ -6,6 +6,7 @@
 import '@/test/setup-dom.js';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { act } from 'react';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import { IfcParser, type ScheduleExtraction } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
@@ -14,11 +15,14 @@ import { exportModelStep } from '@/lib/export/model-step-export';
 import { advance, click, press, render, cleanup, waitFor } from '@/test/render';
 import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
-import { parseFixtureModel } from './anonymized-export/anonymized-export-fixture.test-support';
+import { FIXTURE_WALL_A, parseFixtureModel } from './anonymized-export/anonymized-export-fixture.test-support';
 import { chooseMerged, exportButton, openExportDialog, shellText } from './export-dialog-scope.test-support';
+import { resolve } from '@/i18n/registry.js';
 import { ExportDialog } from './ExportDialog';
 
 const NOTE = /Schedule changes are not exported, because a schedule cannot be written to an IFC2X3 file\. Everything else is exported\./;
+const IFCX_REASON = resolve('notices.export.scheduleNotInIfcx');
+const IFCX_NOTE = new RegExp(`${IFCX_REASON.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} Everything else is exported\\.`);
 
 const schedule: ScheduleExtraction = {
   hasSchedule: true, workSchedules: [], sequences: [], workCalendars: [],
@@ -31,15 +35,20 @@ const origin = { x: 0, y: 0, z: 0 }, point = { min: origin, max: origin };
 const noMeshes: GeometryResult = { meshes: [], totalTriangles: 0, totalVertices: 0,
   coordinateInfo: { originShift: origin, originalBounds: point, shiftedBounds: point, hasLargeCoordinates: false } };
 
-async function openWith(schemaVersion: 'IFC2X3' | 'IFC4', scheduleData: ScheduleExtraction | null, onItsOwn = false): Promise<void> {
+async function openWith(schemaVersion: 'IFC2X3' | 'IFC4' | 'IFC5', scheduleData: ScheduleExtraction | null, onItsOwn = false, initialChangesOnly = false): Promise<void> {
   const ifcDataStore = { ...await parseFixtureModel(), schemaVersion };
-  useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('house.ifc'), ifcDataStore, schemaVersion }),
+  useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('house.ifc'), ifcDataStore, schemaVersion, geometryResult: noMeshes }),
     dirtyModels: new Set(), scheduleData, scheduleIsEdited: false, scheduleSourceModelId: scheduleData ? 'house.ifc' : null });
   if (onItsOwn) useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore, geometryResult: noMeshes, scheduleSourceModelId: null });
-  openExportDialog(render(<ExportDialog surface="ribbon" />), 'Export IFC');
+  openExportDialog(render(<ExportDialog surface="ribbon" initialChangesOnly={initialChangesOnly} />), 'Export IFC');
 }
 
-afterEach(() => { cleanup(); useViewerStore.setState({ scheduleData: null, scheduleIsEdited: false, scheduleSourceModelId: null, ifcDataStore: null, geometryResult: null }); });
+afterEach(() => {
+  cleanup();
+  clearDownloads();
+  getToasts().forEach((item) => dismiss(item.id));
+  useViewerStore.setState({ scheduleData: null, scheduleIsEdited: false, scheduleSourceModelId: null, ifcDataStore: null, geometryResult: null, mutationViews: new Map(), undoStacks: new Map(), redoStacks: new Map() });
+});
 
 describe('export dialog with schedule changes that cannot be written', () => {
   it('says so for an IFC2X3 export and does not count them as changes of the file', async () => {
@@ -117,6 +126,56 @@ describe('export dialog with schedule changes that cannot be written', () => {
 
   it('says nothing for IFC2X3 without schedule changes', async () => {
     await openWith('IFC2X3', null);
+    assert.doesNotMatch(shellText(), /Schedule changes are not exported/);
+  });
+
+  it('says before and after a full IFCX export that schedule changes are left out, without counting them (#14804)', async () => {
+    await openWith('IFC5', schedule);
+    assert.match(shellText(), IFCX_NOTE);
+    assert.doesNotMatch(shellText(), /been modified/);
+    click(exportButton());
+    await waitFor(() => shellText().includes(resolve('exportDialog.resultSuccessTitle')), 'the full IFCX export did not finish');
+    assert.equal(downloadedNames().length, 1);
+    assert.equal(shellText().split(IFCX_REASON).length - 1, 2, 'shown before export and in the result warnings');
+    assert.equal(getToasts().some((item) => item.type === 'info'), true, 'full IFCX with left-out schedule toasts info, not plain success');
+    assert.equal(getToasts().some((item) => item.type === 'success'), false);
+  });
+
+  it('refuses changes-only IFCX with only schedule changes and says why (#14804)', async () => {
+    await openWith('IFC5', schedule, false, true);
+    assert.ok(shellText().includes(IFCX_REASON), shellText());
+    assert.doesNotMatch(shellText(), /Everything else is exported/);
+    assert.doesNotMatch(shellText(), /been modified/);
+    click(exportButton());
+    const nothing = resolve('exportChangesReviewDialog.noPendingChanges');
+    await waitFor(() => shellText().includes(nothing), 'changes-only IFCX did not show refusal');
+    assert.equal(downloadedNames().length, 0);
+    assert.ok(shellText().includes(`${nothing} ${IFCX_REASON}`), shellText());
+  });
+
+  it('counts only the element edit and warns about schedule changes in changes-only IFCX (#14804)', async () => {
+    await openWith('IFC5', schedule, false, true);
+    act(() => { useViewerStore.getState().setProperty('house.ifc', FIXTURE_WALL_A, 'Pset_Test', 'Code', 'Edited'); });
+    await advance(10);
+    assert.ok(shellText().includes(resolve('exportDialog.pendingChangesDescription', { count: 1, countDisplay: 1 })), shellText());
+    assert.match(shellText(), IFCX_NOTE);
+    click(exportButton());
+    await waitFor(() => shellText().includes(resolve('exportDialog.resultSuccessTitle')), 'the changes-only IFCX export did not finish');
+    assert.equal(downloadedNames().length, 1);
+    assert.match(downloadedNames()[0], /_changes\.ifcx$/);
+    assert.equal(shellText().split(IFCX_REASON).length - 1, 2, 'shown before export and in the result warnings');
+    assert.equal(getToasts().some((item) => item.type === 'info'), true);
+    assert.equal(getToasts().some((item) => item.type === 'success'), false);
+  });
+
+  it('says nothing for full IFCX when Apply mutations is turned off (#14804)', async () => {
+    await openWith('IFC5', schedule);
+    assert.match(shellText(), IFCX_NOTE);
+    const label = [...document.querySelectorAll('label')].find((node) => node.textContent?.trim() === resolve('exportDialog.applyMutationsLabel'));
+    const toggle = label?.parentElement?.querySelector<HTMLButtonElement>('[role="switch"]');
+    assert.ok(toggle, 'Apply mutations switch renders');
+    click(toggle);
+    await advance(10);
     assert.doesNotMatch(shellText(), /Schedule changes are not exported/);
   });
 });

@@ -15,6 +15,7 @@ import { operation, viewerOperation, emptySchema } from './contract';
 import { exportCheckpoint, exportMetadata } from './exports-common';
 import { exportGuard } from './export-native-runtime';
 import { ifcxGeorefEdits, pendingGeoreferencing } from '@/lib/geo/georef-in-file';
+import { pendingScheduleRefusal } from '@/sdk/adapters/export-schedule-splice';
 import { normalizeMutationModelId } from '@/sdk/adapters/mutation-view';
 import { invalidInput, unavailable } from './refusals';
 export const ifcxExportOperations = [
@@ -36,7 +37,13 @@ export const ifcxExportOperations = [
     // A changes-only file must not fall back to the full model, nor publish an empty one, when nothing is pending.
     const changedIds = i.changes_only ? changedEntityIds(id, view, useViewerStore) : undefined;
     const georefEdits = state.georefMutations.get(id), georef = pendingGeoreferencing('IFC5', c.model.store, georefEdits, view);
-    if (changedIds?.size === 0 && !georef.written) throw unavailable(`This model has no pending changes to export.${georef.leftOut ? ` ${t(georef.leftOut)}` : ''}`);
+    const scheduleRefused = (i.changes_only || i.apply_mutations)
+      ? pendingScheduleRefusal(id, 'IFC5', c.model.store, { ...state, loadedModelCount: state.models.size }, view)
+      : null;
+    if (changedIds?.size === 0 && !georef.written) {
+      const reasons = [georef.leftOut && t(georef.leftOut), scheduleRefused && t(scheduleRefused)].filter(Boolean);
+      throw unavailable(['This model has no pending changes to export.', ...reasons].join(' '));
+    }
     const visibility = resolveExportVisibility(state, id);
     const { exportModelIfcx } = await import('@/lib/export/model-ifcx-export');
     const result = await exportModelIfcx({ modelId: id, dataStore: c.model.store, mutationView: view ?? undefined,
@@ -51,7 +58,10 @@ export const ifcxExportOperations = [
         onlyKnownProperties: i.only_known_properties, author: 'ifc-lite', stripPathPrefix: roomExportPathPrefix(state, id) },
     });
     current();
-    return { artifact: await c.artifacts.create({ data: result.content, filename: modelExportFilename(c.model.name, 'ifcx', i.changes_only ? '_changes' : '_export'), mimeType: 'application/json' }), diagnostics_json: JSON.stringify(result.stats) };
+    return {
+      artifact: await c.artifacts.create({ data: result.content, filename: modelExportFilename(c.model.name, 'ifcx', i.changes_only ? '_changes' : '_export'), mimeType: 'application/json' }),
+      diagnostics_json: JSON.stringify({ ...result.stats, schedule_refused: scheduleRefused ? t(scheduleRefused) : null }),
+    };
   }),
   viewerOperation<{ target_model_id: string }>(exportMetadata('exports.changesJson', 'Produce the exact native source-independent JSON mutation delta for an explicit Export dialog model ID. Uses its active history/revert/georeference filter, including models without parsed IFC. No download and no source replacement.'), {
     type: 'object', properties: { target_model_id: { type: 'string', minLength: 1, maxLength: 200 } }, required: ['target_model_id'], additionalProperties: false,

@@ -229,3 +229,70 @@ it('keeps the deletion of an element of the file whose type was changed (#14717)
   step(() => store().markCostRelationshipMutation('A'));
   assert.deepEqual(counted(), [true, true]);
 });
+
+describe('schedule and georeferencing edits in exports.modelIfcx (#14804)', () => {
+  const SCHEDULE_NOTE = resolve('notices.export.scheduleNotInIfcx');
+  const addScheduleTask = (): void => step(() => useViewerStore.setState({
+    scheduleIsEdited: true,
+    scheduleSourceModelId: 'A',
+    scheduleData: {
+      hasSchedule: true, workCalendars: [], workSchedules: [], sequences: [],
+      tasks: [{ expressId: 0, globalId: 'gen-task-1', name: 'Pour slab', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] }],
+    },
+  }));
+  const runIfcx = (overrides: Partial<{ changes_only: boolean; apply_mutations: boolean; include_geometry: boolean }> = {}) =>
+    dispatchMainViewerTool(viewerHost(), 'viewer_operation_execute', {
+      model_id: 'A',
+      operation_id: 'exports.modelIfcx',
+      input: {
+        changes_only: false,
+        include_geometry: false,
+        apply_mutations: true,
+        visible_only: false,
+        only_known_properties: false,
+        ...overrides,
+      },
+    }, { canEdit: () => true });
+
+  it('changes_only refuses with the schedule reason when only a schedule edit is pending', async () => {
+    addScheduleTask();
+    const res = await runIfcx({ changes_only: true });
+    assert.equal(res.isError, true, res.text);
+    assert.ok(res.text.includes('no pending changes'), res.text);
+    assert.ok(res.text.includes(SCHEDULE_NOTE), res.text);
+  });
+
+  it('changes_only beside a wall edit succeeds and reports schedule_refused in diagnostics_json', async () => {
+    addScheduleTask();
+    editWall(WALL_A);
+    const res = await runIfcx({ changes_only: true });
+    assert.equal(res.isError, false, res.text);
+    const { diagnostics_json } = (res.structured as { result: { diagnostics_json: string } }).result;
+    assert.equal(JSON.parse(diagnostics_json).schedule_refused, SCHEDULE_NOTE);
+  });
+
+  it('full export reports schedule_refused when apply_mutations is true and null when false', async () => {
+    addScheduleTask();
+    const applied = await runIfcx({ changes_only: false, apply_mutations: true });
+    assert.equal(applied.isError, false, applied.text);
+    const appliedDiag = JSON.parse((applied.structured as { result: { diagnostics_json: string } }).result.diagnostics_json);
+    assert.equal(appliedDiag.schedule_refused, SCHEDULE_NOTE);
+
+    const unapplied = await runIfcx({ changes_only: false, apply_mutations: false });
+    assert.equal(unapplied.isError, false, unapplied.text);
+    const unappliedDiag = JSON.parse((unapplied.structured as { result: { diagnostics_json: string } }).result.diagnostics_json);
+    assert.equal(unappliedDiag.schedule_refused, null);
+  });
+
+  it('full export reports unwritable georeferencing edits in diagnostics_json (#14804, #14805)', async () => {
+    step(() => store().setGeorefFields('A', 'projectedCRS', [{ field: 'name', value: 'LV95' }]));
+    const res = await runIfcx({ changes_only: false, apply_mutations: true });
+    assert.equal(res.isError, false, res.text);
+    const diag = JSON.parse((res.structured as { result: { diagnostics_json: string } }).result.diagnostics_json) as {
+      georeferencingLeftOut: Array<{ reason: string }>;
+      schedule_refused: string | null;
+    };
+    assert.equal(diag.georeferencingLeftOut.some((item) => item.reason === 'epsgCode'), true, JSON.stringify(diag.georeferencingLeftOut));
+    assert.equal(diag.schedule_refused, null);
+  });
+});

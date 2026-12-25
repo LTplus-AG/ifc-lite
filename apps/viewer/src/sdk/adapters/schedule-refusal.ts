@@ -15,7 +15,7 @@ import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/m
 import type { IfcDataStore, ScheduleExtraction } from '@ifc-lite/parser';
 
 /** Text keys, so that the reason and what the person reads cannot differ. */
-export type ScheduleRefusal = 'notices.export.scheduleNotInIfc2x3' | 'notices.export.scheduleDatesFromIfc2x3' | 'notices.export.scheduleNotInMerged';
+export type ScheduleRefusal = 'notices.export.scheduleNotInIfc2x3' | 'notices.export.scheduleNotInIfcx' | 'notices.export.scheduleDatesFromIfc2x3' | 'notices.export.scheduleNotInMerged';
 
 /** The edits of the model that the export applies: a script can have added or deleted records of the schedule. */
 export type ExportView = MutablePropertyView | null | undefined;
@@ -40,6 +40,7 @@ export function scheduleRefusal(
   scheduleIsEdited: boolean,
   view: ExportView,
 ): ScheduleRefusal | null {
+  if (/^IFC5/i.test(writtenSchema)) return 'notices.export.scheduleNotInIfcx';
   if (/^IFC2X3/i.test(writtenSchema)) return 'notices.export.scheduleNotInIfc2x3';
   // Only an edited schedule replaces the one in the file; a new one is added next to it.
   // The edited one can also hold tasks of the file that a script has deleted since: without `view` those count too.

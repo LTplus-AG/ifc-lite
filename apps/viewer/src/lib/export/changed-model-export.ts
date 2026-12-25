@@ -209,10 +209,15 @@ export function skipReason(skipped: readonly SkippedModel[]): string {
  * deliberate omission that `skipReason` does not name because another model failed.
  */
 export function leftOutNote(
-  files: readonly Pick<ArtifactFile, 'base' | 'skippedCount' | 'elementNotes' | 'georefLeftOut'>[], skipped: readonly SkippedModel[],
+  files: readonly Pick<ArtifactFile, 'base' | 'skippedCount' | 'elementNotes' | 'georefLeftOut' | 'scheduleLeftOut'>[], skipped: readonly SkippedModel[],
 ): string {
-  const reasons = [...files.flatMap(file => file.georefLeftOut ? [translate(file.georefLeftOut)].filter(note => !file.elementNotes.includes(note)) : []),
-    ...skipped.flatMap(model => model.deliberate ? [model.reason] : [])];
+  const reasons = [
+    ...files.flatMap(file => [file.georefLeftOut, file.scheduleLeftOut]
+      .filter((note): note is NonNullable<typeof note> => note !== null)
+      .map(note => translate(note))
+      .filter(note => !file.elementNotes.includes(note))),
+    ...skipped.flatMap(model => model.deliberate ? [model.reason] : []),
+  ];
   return unrepresentedPsetsNote(files.reduce((n, file) => n + file.skippedCount, 0))
     + [...new Set(reasons)].filter(reason => !skipped.length || reason !== skipReason(skipped)).map(reason => ` — ${reason}`).join('')
     + files.flatMap(file => file.elementNotes.map(note => ` — ${files.length > 1 ? `${file.base}: ` : ''}${note}`)).join('');

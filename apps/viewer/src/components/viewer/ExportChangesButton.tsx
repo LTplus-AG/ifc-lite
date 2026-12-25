@@ -82,7 +82,7 @@ function reviewGroupsEqual(a: ModelReviewGroup[], b: ModelReviewGroup[]): boolea
   for (let i = 0; i < a.length; i++) {
     const ga = a[i];
     const gb = b[i];
-    if (ga.modelId !== gb.modelId || ga.modelName !== gb.modelName || ga.unitemizedCount !== gb.unitemizedCount || ga.georefLeftOut !== gb.georefLeftOut) {
+    if (ga.modelId !== gb.modelId || ga.modelName !== gb.modelName || ga.unitemizedCount !== gb.unitemizedCount || ga.georefLeftOut !== gb.georefLeftOut || ga.scheduleLeftOut !== gb.scheduleLeftOut) {
       return false;
     }
     if (ga.entities.length !== gb.entities.length) return false;
@@ -334,11 +334,13 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
   }
 
   // No pending edits. Keep rendering during an export: a mid-export clear must not drop the button's state.
-  if (totalChangeCount(changed) === 0 && !isExporting) {
+  if (totalChangeCount(changed) === 0 && !changed.models.some((model) => model.scheduleLeftOut) && !isExporting) {
     return null;
   }
 
-  const onlyLeftOut = totalCount === 0 ? [...new Set(changed.models.flatMap(model => model.georefLeftOut ?? []))].map(key => t(key)).join(' ') : '';
+  const onlyLeftOut = totalCount === 0
+    ? [...new Set(changed.models.flatMap(model => [model.georefLeftOut, model.scheduleLeftOut].filter((key): key is NonNullable<typeof key> => key !== null)))].map(key => t(key)).join(' ')
+    : '';
   const tooltip = onlyLeftOut || (modelCount > 1
     ? t('exportChangesButton.tooltipMulti', { models: modelCount, count: totalCount })
     : t('exportChangesButton.tooltipSingle', { count: totalCount }));

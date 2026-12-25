@@ -41,7 +41,8 @@ export const modelExportOperations = [
     };
     const changed = collectExportableModels(state).models;
     if (!changed.some(model => exportableChangeCount(model) > 0)) {
-      throw unavailable(`No models have pending exportable changes.${[...new Set(changed.flatMap(model => model.georefLeftOut ?? []))].map(note => ` ${t(note)}`).join('')}`);
+      const notes = [...new Set(changed.flatMap(model => [model.georefLeftOut, model.scheduleLeftOut].filter((note): note is NonNullable<typeof note> => note !== null)))];
+      throw unavailable(`No models have pending exportable changes.${notes.map(note => ` ${t(note)}`).join('')}`);
     }
     const result = await buildChangedArtifacts(state, defaultBuildArtifactsDeps);
     current();

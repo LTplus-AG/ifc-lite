@@ -15,7 +15,7 @@ import type { GeometryResult } from '@ifc-lite/geometry';
 import type { FederatedModel } from '@/store/types';
 import type { GeorefMutationData } from '@/store/slices/mutationSlice';
 import type { ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
-import { scheduleRefusal } from '@/sdk/adapters/schedule-refusal';
+import { hasScheduleChanges, scheduleRefusal, type ScheduleRefusal } from '@/sdk/adapters/schedule-refusal';
 import { pendingGeoreferencing } from '@/lib/geo/georef-in-file';
 import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
 import { sanitizeFilename, stripExtension } from './download.js';
@@ -27,16 +27,75 @@ export interface ExportableModel extends ChangedModelEntry {
   georefLeftOut: TranslationKey | null;
   georefWritten: boolean; // whether that file holds any of them
   georefEdited: boolean; // whether `changeCount` includes a georeferencing edit
+  /** The note on schedule edits that this model's IFCX file does not hold (#14804). */
+  scheduleLeftOut: ScheduleRefusal | null;
 }
 
 export interface ExportableModelsResult extends ChangedModelsResult { models: ExportableModel[] }
 
-/** The changed models with what their files make of the georeferencing edits. */
-export function withGeorefNotes(changed: ChangedModelsResult, state: Pick<ChangesExportState, 'georefMutations' | 'mutationViews'>): ExportableModelsResult {
-  return { ...changed, models: changed.models.map((entry) => {
+/** An IFC5 model whose pending schedule changes cannot be written by Export modified IFC (#14804). */
+function ifcxLeftOutSchedule(
+  state: ChangesExportState,
+  scheduleTargetModelId: string | null,
+): { id: string; name: string; ifcDataStore: IfcDataStore; refusal: ScheduleRefusal } | null {
+  if (scheduleTargetModelId !== null || scheduleChangeCount(state) === 0) return null;
+  const resolveIfc5 = (id: string) => {
+    if (id === LEGACY_MODEL_ID) {
+      return state.ifcDataStore?.schemaVersion === 'IFC5' ? { id, name: 'model', ifcDataStore: state.ifcDataStore } : null;
+    }
+    const model = state.models.get(id);
+    return model?.schemaVersion === 'IFC5' && model.ifcDataStore ? { id, name: model.name, ifcDataStore: model.ifcDataStore } : null;
+  };
+  const src = state.scheduleSourceModelId;
+  if (src !== null) {
+    const owner = resolveIfc5(src);
+    if (!owner || !hasScheduleChanges(state.scheduleData, state.scheduleIsEdited === true, owner.ifcDataStore, state.mutationViews.get(src))) return null;
+    return { ...owner, refusal: 'notices.export.scheduleNotInIfcx' };
+  }
+  // An emptied schedule without an owner matches only the legacy single-model store (same rule as `resolveScheduleTarget`).
+  if (!state.scheduleData?.tasks.length) {
+    if (state.models.size > 0) return null;
+    const legacy = resolveIfc5(LEGACY_MODEL_ID);
+    return legacy && hasScheduleChanges(state.scheduleData, true, legacy.ifcDataStore, state.mutationViews.get(LEGACY_MODEL_ID))
+      ? { ...legacy, refusal: 'notices.export.scheduleNotInIfcx' }
+      : null;
+  }
+  const candidates = state.models.size > 0 ? Array.from(state.models.keys()) : state.ifcDataStore ? [LEGACY_MODEL_ID] : [];
+  for (const id of candidates) {
+    const owner = resolveIfc5(id);
+    if (owner) return { ...owner, refusal: 'notices.export.scheduleNotInIfcx' };
+  }
+  return null;
+}
+
+/** The changed models with what their files make of the georeferencing and schedule edits. */
+export function withGeorefNotes(changed: ChangedModelsResult, state: ChangesExportState): ExportableModelsResult {
+  const leftOutSchedule = ifcxLeftOutSchedule(state, changed.scheduleTargetModelId);
+  const models: ExportableModel[] = changed.models.map((entry) => {
     const { edited, leftOut, written } = pendingGeoreferencing(entry.schemaVersion, entry.ifcDataStore, state.georefMutations.get(entry.id), state.mutationViews.get(entry.id));
-    return { ...entry, georefEdited: edited, georefLeftOut: leftOut, georefWritten: written };
-  }) };
+    return {
+      ...entry,
+      georefEdited: edited,
+      georefLeftOut: leftOut,
+      georefWritten: written,
+      scheduleLeftOut: leftOutSchedule?.id === entry.id ? leftOutSchedule.refusal : null,
+    };
+  });
+  if (leftOutSchedule && !models.some((entry) => entry.id === leftOutSchedule.id)) {
+    models.push({
+      id: leftOutSchedule.id,
+      name: leftOutSchedule.name,
+      schemaVersion: 'IFC5',
+      ifcDataStore: leftOutSchedule.ifcDataStore,
+      changeCount: 0,
+      isScheduleTarget: false,
+      georefEdited: false,
+      georefLeftOut: null,
+      georefWritten: false,
+      scheduleLeftOut: leftOutSchedule.refusal,
+    });
+  }
+  return { ...changed, models };
 }
 
 export const collectExportableModels = (state: ChangesExportState): ExportableModelsResult => withGeorefNotes(collectChangedModels(state), state);
@@ -120,6 +179,7 @@ export interface ArtifactFile {
   /** See {@link ChangesExportArtifact}. */
   skippedCount: number; elementNotes: readonly string[]; warnings: readonly string[];
   georefLeftOut: TranslationKey | null;
+  scheduleLeftOut: ScheduleRefusal | null;
 }
 
 /** `deliberate`: the model has nothing its file can hold. Otherwise its export failed. */
@@ -162,7 +222,12 @@ export async function buildChangedArtifacts(
 
   for (const entry of changed) {
     if (exportableChangeCount(entry) === 0) {
-      if (entry.georefLeftOut) skipped.push({ name: entry.name, reason: translate(entry.georefLeftOut), deliberate: true });
+      const reasons = [
+        entry.georefLeftOut && translate(entry.georefLeftOut),
+        entry.scheduleLeftOut && translate(entry.scheduleLeftOut),
+      ].filter((reason): reason is string => Boolean(reason));
+      if (entry.scheduleLeftOut) scheduleRefused = translate(entry.scheduleLeftOut);
+      if (reasons.length) skipped.push({ name: entry.name, reason: reasons.join(' '), deliberate: true });
       continue;
     }
     const view = state.mutationViews.get(entry.id);
@@ -180,6 +245,7 @@ export async function buildChangedArtifacts(
       let artifact: ChangesExportArtifact;
 
       if (entry.schemaVersion === 'IFC5') {
+        if (entry.scheduleLeftOut) scheduleRefused = translate(entry.scheduleLeftOut);
         const model = state.models.get(entry.id);
         const dataStore = model?.ifcDataStore ?? (entry.id === LEGACY_MODEL_ID ? state.ifcDataStore : null);
         if (!dataStore) {
@@ -235,11 +301,13 @@ export async function buildChangedArtifacts(
         changeCount,
         skippedCount: artifact.skippedCount ?? 0, elementNotes: artifact.elementNotes ?? [], warnings: artifact.warnings ?? [],
         georefLeftOut: entry.georefLeftOut,
+        scheduleLeftOut: entry.scheduleLeftOut,
       });
     } catch (err) {
       const reason = err instanceof Error ? err.message : translate('bulkPropertyEditor.unknownError');
       // Another fault of the same model must not hide its refused schedule.
-      skipped.push({ name: entry.name, reason: entry.id === scheduleTargetModelId && scheduleRefused ? `${reason} ${scheduleRefused}` : reason });
+      const refusedSchedule = (entry.id === scheduleTargetModelId || entry.scheduleLeftOut) && scheduleRefused ? scheduleRefused : null;
+      skipped.push({ name: entry.name, reason: refusedSchedule ? `${reason} ${refusedSchedule}` : reason });
     }
   }
 

@@ -9110,3 +9110,15 @@ remain release gates; native decode timing is not a substitute.
 ## EXPRESS string width counting (#14268)
 
 The FZK-Haus `validateStepText` comparison kept identical reports after excluding elapsed time. Ten alternating warm runs showed similar timings. The change removes the temporary array used to count code points; the end-to-end measurement does not establish a speedup.
+
+## Refused opening unions no longer spend the exact cuts' budget (#14136)
+
+The coaxial opening union (#1815) tries to merge overlapping openings and leaves a refused cluster to the exact cuts. Both run on one per-element exact-work budget. The sloped-surface fix (#7607) made each boolean count more exact work, so on a voided slab part the refused unions alone could reach the cap. Every later cut then tripped and became a #635 box: fast, and wrong. Refused work is now returned to the element, at most one allowance per element.
+
+This does not make the pass cheaper. On the reduced file from #14136 the union pass costs about 60 times the rest of the load, in `plane_weld` work that no budget counts, and that is unchanged. 269 cuts still fail there on the incidence-traversal guard, which is not refunded. With only that guard lifted (and the union off) one cut fails, but the load goes from 28 G to 439 G instructions.
+
+Models whose elements stay under the cap keep byte-identical output. An element that used to trip costs more, because its openings are really cut: compare it with the cost of a correct cut, not with the tripped run.
+
+Follow-up: the union pass now estimates its alignment work (operands x triangles) and skips a cluster above 2^21. A first limit of 2^18 was too low: eight synthetic slabs lost a merge that works, and seven of them were no longer closed. The largest needs 2.04 million. The figures below were measured with 2^18. On the reduced file one call aligned 3133 prisms with 37,636 triangles and was then discarded. Skipping it takes the load from 1312 G to 27 G instructions, with the same 269 failed cuts. Footprint snapping took most of what the pass still cost: it compared every vertex with every earlier contour. It now skips contours out of reach, which changes no coordinate, and the load is at 22 G (20.6 G with the pass off). The largest fuse any local model keeps needs about 2,400, and all 164 local models stay byte-identical. A refused cluster also no longer leaves its own failure on record, so failure counts can drop without a geometry change.
+
+**Lesson:** a speculative pass that promises to be "never worse than exact" must not draw on the budget of the path it falls back to. A drop in geometry time that comes with `OperandTooLarge` failures is lost work, not a win.

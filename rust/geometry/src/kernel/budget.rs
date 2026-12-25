@@ -46,6 +46,8 @@ pub(crate) use test_profile::TestProfile;
 #[path = "budget_state.rs"]
 mod state;
 mod effective;
+mod refund;
+pub(crate) use refund::{element_tripped, refund_element};
 pub use effective::{effective_element_cap, effective_op_cap};
 pub use state::ElementState;
 
@@ -98,11 +100,11 @@ pub const DEFAULT_CAP: u64 = 500_000;
 /// is ~8× the 99th-percentile healthy element and never false-trips a legitimate
 /// cut, while the pathological slabs that hung the stream (one needed 7.7M
 /// escalations → 4 MINUTES) all sit far above it. At the measured ~50-60k
-/// escalations/sec it bounds a hard element to ~2 s of exact work before its
-/// remaining cuts degrade. The per-element cap only engages when [`begin_element`]
-/// is called (the unified batch path); direct kernel / router / server /
-/// offline-export callers that never open an element scope stay unbounded,
-/// exactly as before — so the pinned kernel snapshots are unchanged.
+/// escalations/sec it bounds a hard element to ~2 s of counted exact work before
+/// its remaining cuts degrade, or ~4 s with a [`refund_element`] (#14136). The
+/// cap only engages when [`begin_element`] is called (the unified batch path);
+/// direct kernel / router / server / offline-export callers that never open an
+/// element scope stay unbounded, so the pinned kernel snapshots are unchanged.
 pub const DEFAULT_ELEMENT_CAP: u64 = 100_000;
 
 /// Global per-boolean cap. `0` ⇒ unbounded (run exact to completion). Any other
@@ -217,12 +219,13 @@ pub fn begin() {
 pub fn begin_element() {
     incidence_work::begin_element();
     // Fold the just-finished element's total into the per-element peak.
-    let prev = ELEM_COUNT.with(|c| c.get());
+    let prev = refund::element_spent();
     if prev != 0 {
         ELEM_PEAK.fetch_max(prev, Ordering::Relaxed);
     }
     ELEM_CAP.with(|c| c.set(effective_element_cap()));
     ELEM_COUNT.with(|c| c.set(0));
+    refund::begin_element();
 }
 
 /// An open per-element budget scope. Returned by [`enter_element`]; dropping it
@@ -250,6 +253,7 @@ pub struct ElementScope {
     op_cap: u64,
     elem_count: u64,
     elem_cap: u64,
+    refunded: u64,
     /// Not `Send`: the scope restores the thread-locals of the thread that
     /// opened it, so it must be dropped there.
     _thread_bound: PhantomData<*const ()>,
@@ -265,6 +269,7 @@ pub fn enter_element() -> ElementScope {
         op_cap: OP_CAP.with(Cell::get),
         elem_count: ELEM_COUNT.with(Cell::get),
         elem_cap: ELEM_CAP.with(Cell::get),
+        refunded: refund::refunded(),
         _thread_bound: PhantomData,
     };
     begin_element();
@@ -281,7 +286,7 @@ impl Drop for ElementScope {
         if last_op != 0 {
             PEAK.fetch_max(last_op, Ordering::Relaxed);
         }
-        let finished = ELEM_COUNT.with(Cell::get);
+        let finished = refund::element_spent();
         if finished != 0 {
             ELEM_PEAK.fetch_max(finished, Ordering::Relaxed);
         }
@@ -289,6 +294,7 @@ impl Drop for ElementScope {
         OP_CAP.with(|c| c.set(self.op_cap));
         ELEM_COUNT.with(|c| c.set(self.elem_count));
         ELEM_CAP.with(|c| c.set(self.elem_cap));
+        refund::restore(self.refunded);
     }
 }
 
@@ -299,10 +305,10 @@ pub fn peak() -> u64 {
 }
 
 /// Highest single-ELEMENT escalation total observed since the last
-/// [`reset_peak`]. For per-element cap calibration / diagnostics.
+/// [`reset_peak`], refunded work included. For per-element cap calibration / diagnostics.
 pub fn element_peak() -> u64 {
     // Include the in-flight element so a single-element profile run sees it.
-    ELEM_PEAK.load(Ordering::Relaxed).max(ELEM_COUNT.with(|c| c.get()))
+    ELEM_PEAK.load(Ordering::Relaxed).max(refund::element_spent())
 }
 
 /// Reset the global peak escalation counters (per-boolean and per-element).
@@ -348,7 +354,8 @@ pub fn note_escalation() {
 /// the per-point retriangulation loop so the bail is timely and graceful. Once
 /// the per-element budget is blown, every subsequent boolean the element issues
 /// trips immediately (its `COUNT` resets per [`begin`], but `ELEM_COUNT` does
-/// not), so the element's remaining cuts bail to the #635 AABB fallback.
+/// not), so the element's remaining cuts bail to the #635 AABB fallback, unless
+/// a refused opening union reopens it once ([`refund_element`], #14136).
 #[inline]
 pub fn tripped() -> bool {
     incidence_work::tripped() || COUNT.with(|c| c.get()) >= OP_CAP.with(|c| c.get())

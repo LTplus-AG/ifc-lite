@@ -37,9 +37,9 @@ pub(super) fn restore(s: Snapshot) {
     OP.with(|v| v.set(s.op)); ELEMENT.with(|v| v.set(s.element));
     ACTIVE.with(|v| v.set(s.active)); LIMIT.with(|v| v.set(s.limit));
 }
-pub(super) fn tripped() -> bool {
-    OP.with(Cell::get) > LIMIT.with(Cell::get)
-        || (ACTIVE.with(Cell::get) && ELEMENT.with(Cell::get) > ELEMENT_LIMIT)
+pub(super) fn tripped() -> bool { OP.with(Cell::get) > LIMIT.with(Cell::get) || element_tripped() }
+pub(super) fn element_tripped() -> bool {
+    ACTIVE.with(Cell::get) && ELEMENT.with(Cell::get) > ELEMENT_LIMIT
 }
 /// Charge BEFORE work. On exhaustion the sticky budget trip makes callers
 /// reject the whole boolean; an incomplete connectivity answer is never used.

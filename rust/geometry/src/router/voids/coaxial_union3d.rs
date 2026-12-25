@@ -76,3 +76,24 @@ fn subtract_union(
     crate::opening_perf_trace::record(|c| c.coaxial_commits = c.coaxial_commits.saturating_add(u64::from(accepted)));
     accepted
 }
+
+/// Most alignment work one cluster's fuse may need, in triangles visited.
+///
+/// `union_many` first aligns every operand with all the others
+/// (`plane_weld::promote_operands_mutually`), which no exact-work budget
+/// counts. The limit is just above the largest synthetic cluster measured to
+/// merge well: 96 round openings at two depths need 2.04 million, and without
+/// the merge their slab is left with open edges. The reduced slab part of
+/// #14136 needs 123 million, for a union that then tripped its budget and was
+/// discarded. The largest fuse kept in any local model needs about 2 400.
+const MAX_FUSE_WORK: usize = 1 << 21;
+
+/// Whether aligning `operands` meshes of `tris` triangles in total costs more
+/// than a fuse is worth, so the cluster belongs to the exact path.
+///
+/// One alignment pass visits all other triangles once per operand to index
+/// them, and once per vertex to scan them; a scan visit measured two to three
+/// orders cheaper, hence the divisor. A count, not a clock: native == wasm.
+pub(super) fn too_large_to_fuse(operands: usize, tris: usize) -> bool {
+    tris.saturating_mul(operands.saturating_add(tris / 256)) > MAX_FUSE_WORK
+}

@@ -197,3 +197,62 @@ fn a_t_junction_wider_than_the_noise_radius_is_left_open() {
     assert_eq!(contours, partial_overlap([68e-6, 68e-6]));
     assert_eq!(union_contours_to_shapes(&contours).len(), 2);
 }
+
+/// The snap target as defined: the first nearest vertex within `tau`, else the
+/// first nearest edge point within `tau`, over every contour.
+fn nearest_by_full_scan(earlier: &[Vec<Point2<f64>>], p: Point2<f64>, tau: f64) -> Option<Point2<f64>> {
+    let nearest = |found: Vec<Point2<f64>>| {
+        let near = found.into_iter().map(|q| ((q - p).norm(), q)).filter(|(d, _)| *d <= tau);
+        near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, q)| q)
+    };
+    let on_edges = |c: &Vec<Point2<f64>>| {
+        let ends = c.iter().zip(c.iter().cycle().skip(1));
+        let on_edge = |(a, b): (&Point2<f64>, &Point2<f64>)| {
+            let ab = b - a;
+            let len2 = ab.norm_squared();
+            (len2 != 0.0).then(|| a + ab * ((p - a).dot(&ab) / len2).clamp(0.0, 1.0))
+        };
+        ends.filter_map(on_edge).collect::<Vec<_>>()
+    };
+    nearest(earlier.iter().flatten().copied().collect())
+        .or_else(|| nearest(earlier.iter().flat_map(on_edges).collect()))
+}
+
+/// #14136: skipping contours out of reach must not change a single bit. The
+/// lattice puts gaps on both sides of the radius next to shared corners, part
+/// overlaps and far neighbours, at the origin and far from it.
+#[test]
+fn skipping_contours_out_of_reach_changes_nothing() {
+    let tau = SNAP_GRID;
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut jitter = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        ((state >> 40) as f64 / (1u64 << 24) as f64 - 0.5) * 4.0 * SNAP_GRID
+    };
+    for origin in [0.0, 1.3e3, 2.6e6] {
+        let mut contours = Vec::new();
+        for i in 0..14 {
+            for j in 0..14 {
+                let (x, y) = (origin + f64::from(i) * 0.25, f64::from(j) * 0.25);
+                let width = if (i + j) % 3 == 0 { 0.5 } else { 0.25 };
+                contours.push(rect(x + jitter(), y + jitter(), x + width + jitter(), y + 0.25 + jitter()));
+            }
+        }
+        let mut full = contours.clone();
+        let mut moved = 0;
+        for i in 1..full.len() {
+            let (earlier, rest) = full.split_at_mut(i);
+            for p in rest[0].iter_mut() {
+                if let Some(q) = nearest_by_full_scan(earlier, *p, tau).filter(|q| q != p) {
+                    *p = q;
+                    moved += 1;
+                }
+            }
+        }
+        assert!(moved > 100, "the lattice exercises the snap, moved {moved}");
+        assert_eq!(snap_onto_earlier(&mut contours, tau), moved);
+        assert_eq!(contours, full, "origin {origin}");
+    }
+}

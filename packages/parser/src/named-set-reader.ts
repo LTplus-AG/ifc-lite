@@ -3,13 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
-import {
-  extractPropertiesOnDemand,
-  extractQuantitiesOnDemand,
-  isParserReaderOf,
-  type IfcDataStore,
-} from './columnar-parser.js';
+import { isParserReaderOf, type IfcDataStore } from './columnar-parser.js';
+import { readOccurrenceQuantities } from './current-occurrence-quantities.js';
 import { EntityExtractor } from './entity-extractor.js';
+import { extractPsetsFromIds } from './on-demand-extractors.js';
 
 /**
  * Reads an element's own property and quantity sets of one name, and may add
@@ -68,15 +65,8 @@ export function createNamedSetReader(store: IfcDataStore): NamedSetReader | unde
     };
   };
 
-  // The extractors read all sets of one element, so each set is given to them as the only one of element 0.
-  const one = new Map<number, number[]>();
-  const single: IfcDataStore = Object.create(store, {
-    onDemandPropertyMap: { value: one },
-    onDemandQuantityMap: { value: one },
-  });
-  const only = (setId: number) => { one.set(0, [setId]); return single; };
   return {
-    propertySets: reader(store.onDemandPropertyMap, (id) => extractPropertiesOnDemand(only(id), 0) as PropertySet[]),
-    quantitySets: reader(store.onDemandQuantityMap, (id) => extractQuantitiesOnDemand(only(id), 0) as QuantitySet[]),
+    propertySets: reader(store.onDemandPropertyMap, (id) => extractPsetsFromIds(store, extractor, [id]) as PropertySet[]),
+    quantitySets: reader(store.onDemandQuantityMap, (id) => readOccurrenceQuantities(store, [id]) as QuantitySet[]),
   };
 }

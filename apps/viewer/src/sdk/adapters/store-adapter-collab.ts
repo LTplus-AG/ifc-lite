@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { noteSentTogether } from '@/lib/collab/sent-edits.js';
-import type { StoreEditor } from '@ifc-lite/mutations';
+import { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import type { EntityRef } from '@ifc-lite/sdk';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
 import {
   encodeRoomAttributeValue,
@@ -14,7 +15,10 @@ import {
   type ReferenceTraversalBudget,
 } from '@/lib/collab/entity-reference-wire.js';
 import { entityForPath, pathForEntity, pathForGuid, unregisterEntityPath } from '@/lib/collab/entity-paths.js';
-import { getMutationViewForModel } from './mutation-view.js';
+import { rememberRoomAttributes } from '@/lib/collab/room-attribute-restore.js';
+import { mirrorTreeMoves } from '@/lib/collab/room-tree-moves.js';
+import { treeBefore } from '@/lib/collab/tree-relations.js';
+import { getMutationViewForModel, normalizeMutationModelId } from './mutation-view.js';
 import type { StoreApi } from './types.js';
 
 // Bounds for what an edit pulls in from the file. Records of the session are not counted: they are all to be
@@ -235,4 +239,65 @@ export function ensureSourceRoomEntities(
   };
   const session = store.getState().collabSession;
   return noteSentTogether(() => session ? session.transact(publish) : publish(), (published) => published);
+}
+
+/**
+ * Write a positional attribute in a shared room, keeping the local overlay, the room record and any moved tree edges
+ * together: if publishing the attribute or moving the edges is refused, all three stay as they were.
+ */
+export function setSharedPositionalAttribute(
+  store: StoreApi,
+  ref: EntityRef,
+  index: number,
+  value: Parameters<StoreEditor['setPositionalAttribute']>[2],
+  editor: StoreEditor,
+  dataStore: IfcDataStore,
+  type: string | undefined,
+  name: string | undefined,
+): void {
+  const mayRefer = type ? (referenceAttributeSlotsForStore(dataStore, type)[index] ?? false) : false;
+  const view = editor.getMutationView();
+  const tree = treeBefore(dataStore, view, [ref.expressId]);
+  const wasMaterialized = pathForEntity(dataStore, ref.expressId) !== null;
+  const referenced = referencedExpressIds(value, mayRefer);
+  referenced.add(ref.expressId);
+  const prepared = view.prepareAtomic((draft) => {
+    new StoreEditor(dataStore, draft).setPositionalAttribute(ref.expressId, index, value);
+  }, 'edit');
+  prepared.commit();
+  let refusal: unknown;
+  const published = ensureSourceRoomEntities(
+    store, ref.modelId, editor, referenced, dataStore,
+    { expressId: ref.expressId, index, value },
+    () => {
+      if (!name) return;
+      const state = store.getState();
+      const putBack = wasMaterialized ? rememberRoomAttributes(state.collabSession, dataStore, ref.expressId) : null;
+      let takeBackMoves = () => {};
+      try {
+        if (wasMaterialized) {
+          const ok = state.mirrorAttributeEdit(
+            ref.modelId,
+            ref.expressId,
+            `bsi::ifc::prop::${name}`,
+            encodeRoomAttributeValue(dataStore, value ?? null, mayRefer),
+          );
+          if (ok === false) {
+            throw new Error(`bim.store.setPositionalAttribute: the edit on #${ref.expressId}.${name} could not be published to the room`);
+          }
+        }
+        takeBackMoves = mirrorTreeMoves(state, normalizeMutationModelId(state, ref.modelId), dataStore, view, tree);
+      } catch (error) {
+        refusal = error;
+        try { takeBackMoves(); }
+        catch (restoreError) { console.error('could not take back where the moved elements belong', restoreError); }
+        putBack?.();
+        throw error;
+      }
+    },
+  );
+  if (!published && refusal !== undefined) {
+    prepared.rollback();
+    throw refusal;
+  }
 }

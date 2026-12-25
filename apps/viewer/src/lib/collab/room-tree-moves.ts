@@ -69,11 +69,15 @@ function heldByRestored(entities: RoomEntities, store: IfcDataStore, view: Mutab
 }
 
 /**
- * After an edit, or its undo or redo: hang the elements that it moved since `before` under the parent they have now. One
- * that someone else moved in the meantime stays where they put it. Records and parents that come back have to be in the
+ * After an edit, or its undo or redo (`replay`): hang the elements that it moved since `before` under the parent they
+ * have now. On undo or redo, one that someone else moved or that hangs in more than one storey stays as it is; a new
+ * move to a storey places it there and removes all other edges. Records and parents that come back have to be in the
  * room by then. Returns what takes the moves back.
  */
-export function mirrorTreeMoves(state: ViewerState, modelId: string, store: IfcDataStore, view: MutablePropertyView, before: TreeBefore): () => void {
+export function mirrorTreeMoves(
+  state: ViewerState, modelId: string, store: IfcDataStore, view: MutablePropertyView, before: TreeBefore,
+  { replay = false }: { replay?: boolean } = {},
+): () => void {
   const session = state.collabSession, api = liveCollabAttempt()?.apis?.tree;
   if (!session || !api || !roomSlotFor(state, modelId) || !state.canCollabEdit()) return () => {};
   const entities = entitiesOf(session.doc), moves = inRoom(entities, store, treeMoves(store, view, before));
@@ -82,7 +86,7 @@ export function mirrorTreeMoves(state: ViewerState, modelId: string, store: IfcD
   const holders = holdersOf(entities, new Set([...moves, ...restored].map(({ child }) => child)));
   const due = moves.filter(({ child, from, to }) => {
     const held = holders.get(child) ?? [];
-    if (held.length > 0) return held.some(({ holder }) => holder === from);
+    if (held.length > 0) return (!replay && to !== null) || held.every(({ holder }) => holder === from);
     // Without an edge it had no place, or one that is gone. Otherwise someone took it from there.
     return to !== null && (from === null || !entities.get(from));
   });
@@ -90,10 +94,13 @@ export function mirrorTreeMoves(state: ViewerState, modelId: string, store: IfcD
   const back = new Map(due.map(({ child, to }) => [child, to])), parents = new Set(restored.map(({ holder }) => holder));
   const outdated = restored.filter(({ holder, child }) => back.get(child) !== holder
     && (holders.get(child) ?? []).some((other) => !parents.has(other.holder)));
-  return moveEdges(session, api, due, outdated, holders);
+  return moveEdges(session, api, due, outdated, holders, replay);
 }
 
-function moveEdges(session: CollabSession, api: RoomTreeApi, moves: readonly EdgeMove[], outdated: readonly HeldEdge[], holders: Holders): () => void {
+function moveEdges(
+  session: CollabSession, api: RoomTreeApi, moves: readonly EdgeMove[], outdated: readonly HeldEdge[],
+  holders: Holders, replay: boolean,
+): () => void {
   if (moves.length + outdated.length === 0) return () => {};
   const { doc } = session, entities = entitiesOf(doc), undo: Array<() => void> = [];
   const takeBack = () => session.transact(() => { for (const step of undo.splice(0).reverse()) step(); });
@@ -104,24 +111,30 @@ function moveEdges(session: CollabSession, api: RoomTreeApi, moves: readonly Edg
         api.removeChild(doc, holder, name);
       }
       for (const { child, from, to } of moves) {
-        const held = holders.get(child) ?? [], left = held.filter(({ holder }) => holder === from);
-        let added: string | undefined;
-        undo.push(() => {
-          // A storey that is gone cannot take it back: then it keeps its new place, rather than none.
-          const back = left.filter(({ holder }) => entities.get(holder));
-          if (left.length > 0 && back.length === 0) return;
-          for (const { holder, name } of back) api.setChild(doc, holder, name, child);
-          if (to !== null && added !== undefined) api.removeChild(doc, to, added);
-        });
-        if (to !== null && !held.some(({ holder }) => holder === to)) {
-          const siblings = entities.get(to)?.get('children');
-          // The name is the seed's own, the child's path, unless something else has it there.
-          let name = child;
-          for (let n = 2; siblings?.get(name) !== undefined; n++) name = `${child}#${n}`;
-          added = name;
+        const held = holders.get(child) ?? [];
+        const existing = to === null ? undefined : held.find(({ holder }) => holder === to);
+        const left = !replay && to !== null
+          ? held.filter((edge) => edge !== existing)
+          : held.filter(({ holder }) => holder === from);
+        if (to !== null) {
+          let name = existing?.name ?? child;
+          if (!existing) {
+            const siblings = entities.get(to)?.get('children');
+            // The name is the seed's own, the child's path, unless something else has it there.
+            for (let n = 2; siblings?.get(name) !== undefined; n++) name = `${child}#${n}`;
+          }
+          // Always write the target edge anew so a concurrent removal of an older copy cannot leave the child orphaned.
           api.setChild(doc, to, name, child);
+          if (!existing) {
+            undo.push(() => {
+              // A storey that is gone cannot take it back: then it keeps its new place, rather than none.
+              if (left.length > 0 && !left.some(({ holder }) => entities.get(holder))) return;
+              api.removeChild(doc, to, name);
+            });
+          }
         }
         for (const { holder, name } of left) {
+          undo.push(() => { if (entities.get(holder)) api.setChild(doc, holder, name, child); });
           // Removed from its only edge, a child leaves the model. One whose edge points at something else first stays in
           // it without a place, as in the file.
           if (to === null) api.setChild(doc, holder, name, holder);

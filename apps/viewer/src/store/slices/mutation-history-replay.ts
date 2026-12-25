@@ -96,10 +96,10 @@ export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, mo
     const store = session && getModelForRef(state, modelId)?.ifcDataStore, view = session && state.getMutationView(modelId);
     const stack = state[stackKeys(direction).source].get(modelId) ?? [];
     const before = store && view ? treeBefore(store, view, recordsOfTop(api, stack, state.mutationBatchTags)) : null;
-    replayHistoryBatch(get, set, api, modelId, direction);
-    // Last: a parent that comes back has to be in the room before what belongs to it. Also after a step that failed: it
-    // compares what is, so there is nothing to send when all was taken back, and what stayed otherwise.
-    if (store && view && before) mirrorTreeMoves(get(), modelId, store, view, before);
+    const mirrorMoves = store && view && before
+      ? () => { mirrorTreeMoves(get(), modelId, store, view, before, { replay: true }); }
+      : undefined;
+    replayHistoryBatch(get, set, api, modelId, direction, false, mirrorMoves);
   };
   if (session) session.transact(replay);
   else replay();
@@ -206,7 +206,10 @@ function reportFailure(direction: Direction, error: unknown, whole: boolean): vo
 
 /** Keep body, properties and restored identities in the same room transaction. `restoring` runs back what an undo or
  * redo that failed had moved: the caller reports, so it says nothing itself. False when it stopped before its end. */
-function replayHistoryBatch(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, direction: Direction, restoring = false): boolean {
+function replayHistoryBatch(
+  get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, direction: Direction,
+  restoring = false, afterSteps?: () => void,
+): boolean {
   pruneInverseMutationTargets(api);
   const { source } = stackKeys(direction);
   const moved: Mutation[] = [];
@@ -223,6 +226,17 @@ function replayHistoryBatch(get: Get, set: Set, api: StoreApi<ViewerState>, mode
   const start = get()[source].get(modelId) ?? [];
   const replay = startReplay(get, set, api, modelId, start[start.length - 1], createdByTop(api, start, get().mutationBatchTags));
   let batchId: string | undefined, failed = false, complete = true;
+  const rollback = (applied: readonly Mutation[], error: unknown): void => {
+    let whole = takeBack(replay, applied, direction);
+    // Members of this batch that went to the other stack before it failed come back too.
+    const other = get()[stackKeys(direction).destination].get(modelId) ?? [];
+    if (!restoring && batchId !== undefined && get().mutationBatchTags.get(other[other.length - 1]?.id ?? '') === batchId) {
+      whole = replayHistoryBatch(get, set, api, modelId, direction === 'undo' ? 'redo' : 'undo', true) && whole;
+    }
+    if (restoring) console.error(`could not bring back the rest of a failed step (${direction})`, error);
+    else reportFailure(direction, error, whole);
+    failed = true;
+  };
   for (let first = true; ; first = false) {
     const stack = get()[source].get(modelId) ?? [];
     const mutation = stack[stack.length - 1 - moved.length];
@@ -259,18 +273,20 @@ function replayHistoryBatch(get: Get, set: Set, api: StoreApi<ViewerState>, mode
         break;
       }
     } catch (error) {
-      let whole = takeBack(replay, [mutation, ...moved.splice(0).reverse()], direction);
-      // Members of this batch that went to the other stack before it failed come back too.
-      const other = get()[stackKeys(direction).destination].get(modelId) ?? [];
-      if (!restoring && batchId !== undefined && get().mutationBatchTags.get(other[other.length - 1]?.id ?? '') === batchId) {
-        whole = replayHistoryBatch(get, set, api, modelId, direction === 'undo' ? 'redo' : 'undo', true) && whole;
-      }
-      if (restoring) console.error(`could not bring back the rest of a failed step (${direction})`, error);
-      else reportFailure(direction, error, whole);
-      failed = true;
+      rollback([mutation, ...moved.splice(0).reverse()], error);
       break;
     }
     moved.push(mutation);
+  }
+  if (!failed && afterSteps) {
+    // Last, before the stack commits: a parent that comes back is in the room by now, and a failure here rolls back the
+    // whole step (view, records and stack) together.
+    try { afterSteps(); }
+    catch (error) { rollback(moved.splice(0).reverse(), error); }
+  } else if (failed && afterSteps && !restoring) {
+    // A step that failed and could only be taken back in part still left changes in the view; mirror what stayed.
+    try { afterSteps(); }
+    catch (error) { console.error('could not mirror remaining tree moves after a partial rollback', error); }
   }
   flush();
   pruneInverseMutationTargets(api);

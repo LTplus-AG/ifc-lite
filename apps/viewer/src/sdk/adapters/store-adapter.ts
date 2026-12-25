@@ -44,9 +44,9 @@ import { createTrackedGroupBackend } from './store-adapter-group.js';
 import { getMutationViewForModel, getOrCreateMutationView, isLegacyMutationRef, normalizeMutationModelId } from './mutation-view.js';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
 import type { AuthoredElement } from '../../store/slices/mutationSlice.js';
-import { encodeRoomAttributeValue, referencedExpressIds } from '@/lib/collab/entity-reference-wire.js';
-import { entityForPath, pathForGuid } from '@/lib/collab/entity-paths.js';
-import { ensureSourceRoomEntities, initialRoomAttributes } from './store-adapter-collab.js';
+import { referencedExpressIds } from '@/lib/collab/entity-reference-wire.js';
+import { entityForPath, pathForEntity, pathForGuid } from '@/lib/collab/entity-paths.js';
+import { ensureSourceRoomEntities, initialRoomAttributes, setSharedPositionalAttribute } from './store-adapter-collab.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { mirrorTreeMoves } from '@/lib/collab/room-tree-moves.js';
 import { treeBefore } from '@/lib/collab/tree-relations.js';
@@ -250,7 +250,9 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
       return withWallAutojoinAppend(dataStore, editor.getMutationView(), def.type, () => {
         const ref = editor.addEntity(def.type, def.attributes as Parameters<StoreEditor['addEntity']>[1]);
         mirrorCreatedEntity(modelId, editor, ref.expressId, dataStore);
-        mirrorTreeMoves(store.getState(), normalizedId, dataStore, editor.getMutationView(), { relations: new Map([[ref.expressId, null]]), deleted: [] });
+        if (pathForEntity(dataStore, ref.expressId)) {
+          mirrorTreeMoves(store.getState(), normalizedId, dataStore, editor.getMutationView(), { relations: new Map([[ref.expressId, null]]), deleted: [] });
+        }
         return { modelId: normalizedId, expressId: ref.expressId };
       });
     },
@@ -308,35 +310,12 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
       if (name === 'GlobalId' && shared) {
         throw new Error('bim.store.setPositionalAttribute: GlobalId is immutable in a shared room');
       }
-      let roomReferencesReady = true;
-      if (dataStore && shared) {
-        const referenced = referencedExpressIds(
-          value, type ? (referenceAttributeSlotsForStore(dataStore, type)[index] ?? false) : false,
-        );
-        referenced.add(ref.expressId);
-        roomReferencesReady = ensureSourceRoomEntities(
-          store, ref.modelId, editor, referenced, dataStore,
-          {
-            expressId: ref.expressId,
-            index,
-            value: value as Parameters<StoreEditor['setPositionalAttribute']>[2],
-          },
-        );
+      const nextValue = value as Parameters<StoreEditor['setPositionalAttribute']>[2];
+      if (!dataStore || !shared) {
+        editor.setPositionalAttribute(ref.expressId, index, nextValue);
+        return;
       }
-      const tree = dataStore && shared ? treeBefore(dataStore, editor.getMutationView(), [ref.expressId]) : null;
-      editor.setPositionalAttribute(ref.expressId, index, value as Parameters<StoreEditor['setPositionalAttribute']>[2]);
-      if (name && roomReferencesReady) {
-        store.getState().mirrorAttributeEdit(
-          ref.modelId,
-          ref.expressId,
-          `bsi::ifc::prop::${name}`,
-          dataStore ? encodeRoomAttributeValue(
-            dataStore, value ?? null,
-            type ? (referenceAttributeSlotsForStore(dataStore, type)[index] ?? false) : false,
-          ) : value ?? null,
-        );
-        if (dataStore && tree) mirrorTreeMoves(store.getState(), normalizeMutationModelId(store.getState(), ref.modelId), dataStore, editor.getMutationView(), tree);
-      }
+      setSharedPositionalAttribute(store, ref, index, nextValue, editor, dataStore, type, name);
     },
     addColumn(modelId: string, storeyExpressId: number, params: Parameters<StoreBackendMethods['addColumn']>[2]): EntityRef {
       return buildElement('addColumn', modelId, storeyExpressId, { kind: 'column', params },

@@ -21,6 +21,7 @@ import { download, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { joinRoom, leaveRoom, roomPath, stepFile } from '@/test/room-viewer-harness.js';
 import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
 import { entityForPath } from './entity-paths.js';
+import { liveCollabAttempt } from './session-attempt.js';
 
 const LOWER = 30, UPPER = 31, TOP = 32;
 const STOREYS: Record<string, string> = {
@@ -300,6 +301,104 @@ describe('elements of the file that move to another storey in a shared room (#14
     script.setPositionalAttribute({ modelId: room.modelId, expressId: 41 }, 4, ['#50', '#51']);
     script.addEntity(room.modelId, { type: 'IfcRelContainedInSpatialStructure', attributes: ['1relcon000000000000000', null, null, null, ['#52'], `#${LOWER}`] });
     await everyone('110', 'a record of its own');
+  });
+
+  it('stay where they are when an undo fails while moving edges, and move with the next one', async () => {
+    const { room, everyone } = await sharedRoom();
+    recordModellingCommit(useViewerStore, room.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], LOWER, UPPER));
+    await everyone('100', 'moved');
+    const tree = liveCollabAttempt()?.apis?.tree;
+    assert.ok(tree, 'room tree API is available');
+    const { setChild } = tree;
+    let refused = 0;
+    tree.setChild = (...args) => {
+      if (refused === 0) { refused += 1; throw new Error('the room refused the edge'); }
+      return setChild(...args);
+    };
+    try { state().undo(room.modelId); }
+    finally { tree.setChild = setChild; }
+    assert.equal(refused, 1, 'moving the edge failed');
+    assert.equal(state().canUndo(room.modelId), true, 'the undo step is still there');
+    await everyone('100', 'as before the failed undo');
+    const listed = collab.entityToJSON(collab.getEntity(room.doc, RECORD)!).attributes?.[LISTED] as unknown[];
+    assert.ok(!JSON.stringify(listed).includes(roomPath(WALLS.A)), 'the record in the room still leaves A out');
+    assert.deepEqual(state().mutationViews.get(room.modelId)!.getPositionalMutationsForEntity(41)?.get(4), ['#51', '#52']);
+    state().undo(room.modelId);
+    await everyone('000', 'next undo moves A back');
+  });
+
+  it('stay in their storeys when an undo sees two holders, and a new move repairs the double place', async () => {
+    const { room, everyone } = await sharedRoom();
+    recordModellingCommit(useViewerStore, room.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], LOWER, UPPER));
+    // Simulate a concurrent move that also hung A on Level 2.
+    collab.setChild(room.doc, roomPath(STOREYS['Level 2']), roomPath(WALLS.A), roomPath(WALLS.A));
+    state().undo(room.modelId);
+    const hasA = (storey: string) => Object.values(collab.entityToJSON(collab.getEntity(room.doc, roomPath(storey))!).children).includes(roomPath(WALLS.A));
+    assert.equal(hasA(STOREYS['Level 0']), false, 'undo holds back instead of adding a third edge or leaving only one');
+    assert.equal(hasA(STOREYS['Level 1']), true);
+    assert.equal(hasA(STOREYS['Level 2']), true);
+    // A new move by a user repairs the double place, removing every other holder.
+    recordModellingCommit(useViewerStore, room.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], LOWER, TOP));
+    await everyone('200', 'repaired by a new move');
+  });
+
+  it('write the target edge anew on a move, surviving a concurrent removal of the older edge in both orders', async () => {
+    const { room } = await sharedRoom();
+    recordModellingCommit(useViewerStore, room.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], LOWER, UPPER));
+    collab.setChild(room.doc, roomPath(STOREYS['Level 2']), roomPath(WALLS.A), roomPath(WALLS.A));
+    const cleaner: RoomDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(cleaner, roomYjs.encodeStateAsUpdate(room.doc));
+    collab.removeChild(cleaner, roomPath(STOREYS['Level 2']), roomPath(WALLS.A));
+    recordModellingCommit(useViewerStore, room.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], UPPER, TOP));
+    const moveUpdate = roomYjs.encodeStateAsUpdate(room.doc), cleanUpdate = roomYjs.encodeStateAsUpdate(cleaner);
+    for (const [label, updates] of [['move then clean', [moveUpdate, cleanUpdate]], ['clean then move', [cleanUpdate, moveUpdate]]] as const) {
+      const merged: RoomDoc = collab.createCollabDoc();
+      for (const update of updates) roomYjs.applyUpdate(merged, update);
+      assert.equal(olderViewer(merged), '200', label);
+    }
+  });
+
+  it('leave nothing moved when a script attribute edit is refused by the room', async () => {
+    const { room, everyone, script } = await sharedRoom(), { mirrorAttributeEdit } = state();
+    // Materialize #41 in the room, then undo back to Level 0.
+    recordModellingCommit(useViewerStore, room.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], LOWER, UPPER));
+    state().undo(room.modelId);
+    let refused = 0;
+    useViewerStore.setState({
+      mirrorAttributeEdit: (modelId, id, name, value) => {
+        if (id === 41) { refused += 1; return false; }
+        return mirrorAttributeEdit(modelId, id, name, value);
+      },
+    });
+    try {
+      assert.throws(() => script.setPositionalAttribute({ modelId: room.modelId, expressId: 41 }, 5, `#${UPPER}`));
+    } finally {
+      useViewerStore.setState({ mirrorAttributeEdit });
+    }
+    assert.equal(refused, 1, 'the room refused the record edit');
+    await everyone('000', 'edges stayed on Level 0');
+    assert.deepEqual(collab.entityToJSON(collab.getEntity(room.doc, RECORD)!).attributes?.['bsi::ifc::prop::RelatingStructure'],
+      { 'ifc-lite::entityPath': roomPath(STOREYS['Level 0']) });
+    assert.equal(state().mutationViews.get(room.modelId)!.getPositionalMutationsForEntity(41)?.get(5), undefined, 'local overlay rolled back');
+    // Same atomicity when the attribute write succeeds and moving the edge throws.
+    const tree = liveCollabAttempt()?.apis?.tree;
+    assert.ok(tree, 'room tree API is available');
+    const { setChild } = tree;
+    let edgeFailed = 0;
+    tree.setChild = (...args) => {
+      if (edgeFailed === 0) { edgeFailed += 1; throw new Error('the room refused the edge'); }
+      return setChild(...args);
+    };
+    try {
+      assert.throws(() => script.setPositionalAttribute({ modelId: room.modelId, expressId: 41 }, 5, `#${UPPER}`));
+    } finally {
+      tree.setChild = setChild;
+    }
+    assert.equal(edgeFailed, 1);
+    await everyone('000', 'rolled back after edge throw');
+    assert.deepEqual(collab.entityToJSON(collab.getEntity(room.doc, RECORD)!).attributes?.['bsi::ifc::prop::RelatingStructure'],
+      { 'ifc-lite::entityPath': roomPath(STOREYS['Level 0']) });
+    assert.equal(state().mutationViews.get(room.modelId)!.getPositionalMutationsForEntity(41)?.get(5), undefined);
   });
 
   it('are not looked for when an element is added, which has no place to leave', async () => {

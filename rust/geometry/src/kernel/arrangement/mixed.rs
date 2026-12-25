@@ -11,6 +11,7 @@ use num_traits::Zero;
 use std::cmp::Ordering;
 #[path = "mixed_broadphase.rs"]
 mod broadphase;
+pub(super) use broadphase::Candidates;
 
 pub(super) struct Supported {
     pub constraint: Constraint,

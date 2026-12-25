@@ -95,7 +95,7 @@ export function changesGeoreferencing(
 }
 
 export type SessionEdits = (Pick<MutablePropertyView, 'isDeleted'>
-  & Partial<Pick<MutablePropertyView, 'getAttributeMutationsForEntity' | 'getPositionalMutationsForEntity'>>) | null | undefined;
+  & Partial<Pick<MutablePropertyView, 'getAttributeMutationsForEntity' | 'getPositionalMutationsForEntity' | 'getNewEntity' | 'getNewEntitiesOfType'>>) | null | undefined;
 
 export const CONVERSIONS = ['IFCMAPCONVERSION', 'IFCMAPCONVERSIONSCALED'];
 export const FACTORS = ['factorX', 'factorY', 'factorZ'] as const;
@@ -124,12 +124,24 @@ function targetCrs(view: SessionEdits, conversion: EditedRecord): number | undef
   return id > 0 ? id : undefined;
 }
 
-/** Whether a CRS edit also links the file's conversion: it has no TargetCRS that exists, and the file one IfcProjectedCRS (#14602). */
-function linksCrs(dataStore: IfcDataStore | null | undefined, view: SessionEdits, conversion: EditedRecord, target: number | undefined): boolean {
-  // @raw-entity-enumeration-ok point read: whether the TargetCRS is still a record of the file
-  if (!conversion || (target !== undefined && dataStore?.entityIndex?.byId.has(target) && !view?.isDeleted(target))) return false;
-  // @raw-entity-enumeration-ok the records the STEP export chooses from; deleted ones are left out
-  return dataStore?.entityIndex?.byType.get('IFCPROJECTEDCRS')?.filter(id => !view?.isDeleted(id)).length === 1;
+/**
+ * What a CRS edit does to the file's conversion (#14602). The STEP export edits the IfcProjectedCRS it targets, or links it
+ * to the only or new one when its target does not exist. It refuses all georeferencing edits of the model, as
+ * `refuseUnreachableCrsEdit` does, when the target is another CRS (an IfcGeographicCRS), when there are several to choose
+ * from, or when an edit of TargetCRS by position would replace the link.
+ */
+function crsEditOnConversion(dataStore: IfcDataStore | null | undefined, view: SessionEdits, conversion: EditedRecord, target: number | undefined): 'edited' | 'linked' | 'refused' {
+  if (!conversion) return 'edited';
+  // @raw-entity-enumeration-ok the records the STEP export chooses from; deleted ones are left out, those of the session follow
+  const crsIds = (dataStore?.entityIndex?.byType.get('IFCPROJECTEDCRS') ?? []).filter(id => !view?.isDeleted(id));
+  for (const { expressId } of view?.getNewEntitiesOfType?.('IFCPROJECTEDCRS') ?? []) crsIds.push(expressId);
+  if (target !== undefined) {
+    if (crsIds.includes(target)) return 'edited';
+    // @raw-entity-enumeration-ok point read: whether the TargetCRS is still a record of the file or the session
+    if ((dataStore?.entityIndex?.byId.has(target) && !view?.isDeleted(target)) || view?.getNewEntity?.(target)) return 'refused';
+  }
+  const slot = getAttributeNamesAcrossSchemas(conversion.type).indexOf('TargetCRS');
+  return crsIds.length > 1 || view?.getPositionalMutationsForEntity?.(conversion.expressId)?.has(slot) ? 'refused' : 'linked';
 }
 
 export const isScaled = (record: EditedRecord): boolean => record?.type.toUpperCase() === 'IFCMAPCONVERSIONSCALED';
@@ -164,9 +176,11 @@ export function writesGeoreferencing(
   const conversion = editedRecord(dataStore, view, CONVERSIONS);
   // The export edits the CRS the conversion targets, not the first in the file (#14602).
   const target = targetCrs(view, conversion);
+  const crsEdit = edits?.projectedCRS ? crsEditOnConversion(dataStore, view, conversion, target) : 'edited';
+  if (crsEdit === 'refused') return false;
   const editsCrs = Object.values(edits?.projectedCRS ?? {}).some(value => value !== undefined);
   return changesRecord(conversion, edits?.mapConversion)
-    || (editsCrs && linksCrs(dataStore, view, conversion, target))
+    || (editsCrs && crsEdit === 'linked')
     || changesRecord(editedRecord(dataStore, view, ['IFCPROJECTEDCRS'], target), edits?.projectedCRS);
 }
 

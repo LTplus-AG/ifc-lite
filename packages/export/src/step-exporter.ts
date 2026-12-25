@@ -327,6 +327,7 @@ export class StepExporter {
   private georefContext(deltaOnly: boolean): GeorefContext {
     return {
       dataStore: this.dataStore,
+      mutationView: this.mutationView,
       entityExtractor: this.entityExtractor,
       allocateExpressId: () => allocatedExpressId(this.nextExpressId++),
       deltaOnly,

@@ -95,6 +95,21 @@ describe('a map conversion onto an IfcGeographicCRS', () => {
     });
   }
 
+  // Both STEP writers apply positional edits last, so the link would be replaced by the edit again.
+  for (const target of [null, '#999']) {
+    it(`refuses a CRS edit when the session set TargetCRS to ${target} by position, and links it when by name`, async () => {
+      const source = dangling('#69'), edit = { projectedCRS: { name: 'EPSG:2056' } };
+      const error = await exported(edit, (editor) => editor.setPositionalAttribute(72, 1, target), {}, source).then((text) => text, (e: unknown) => e);
+      expect(isGeorefRefusal(error)).toBe(true);
+      expect((error as Error).message).toContain('an edit by position');
+      const text = await exported(edit, (editor) => editor.setAttribute(72, 'TargetCRS', target ?? '$'), {}, source);
+      expect(text).toMatch(/#72=IFCMAPCONVERSION\(#20,#69,8\.54,47\.37,/);
+      // A position edit needs no CRS, and a live target set by position is edited as usual.
+      expect(await exported({ mapConversion: { eastings: 8.55 } }, (editor) => editor.setPositionalAttribute(72, 1, target), {}, source)).toContain(`#72=IFCMAPCONVERSION(#20,${target ?? '$'},8.55,`);
+      expect(await exported(edit, (editor) => editor.setPositionalAttribute(72, 1, '#69'), {}, source)).toMatch(/#69=IFCPROJECTEDCRS\('EPSG:2056',/);
+    });
+  }
+
   it('refuses a CRS edit when the conversion has no live target and the file has several CRS', async () => {
     const source = dangling('$', "#71=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#2);\n");
     const error = await exported({ projectedCRS: { verticalDatum: 'EPSG:5728' } }, undefined, {}, source).then(() => null, (e: unknown) => e);

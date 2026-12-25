@@ -23,6 +23,7 @@
  */
 
 import type { IfcDataStore, EntityExtractor } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { escapeStepString, textEdit, toStepReal } from './step-serialization.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
@@ -73,6 +74,7 @@ export interface GeorefLookupContext {
 }
 
 export interface GeorefContext extends GeorefLookupContext {
+  readonly mutationView: MutablePropertyView | null;
   /** `() => this.nextExpressId++` on the exporter. */
   readonly allocateExpressId: () => number;
   /** `options.deltaOnly === true`: the only option this phase reads beyond
@@ -119,7 +121,7 @@ export function applyGeoreferencingMutations(
   // A CRS edit is about the CRS the conversion targets; else the file's first (no conversion), or its only one, which the conversion without a live target then takes.
   const targetCrsId = existingMcIds.length ? targetCrsOf(pass.effective, ctx, existingMcIds[0]) : undefined;
   const editedCrsId = targetCrsId !== undefined && existingCrsIds?.includes(targetCrsId) ? targetCrsId : existingCrsIds?.[0];
-  if (gm.projectedCRS) refuseUnreachableCrsEdit(pass, existingMcIds.length > 0, targetCrsId, existingCrsIds);
+  if (gm.projectedCRS) refuseUnreachableCrsEdit(pass, ctx, existingMcIds[0], targetCrsId, existingCrsIds);
 
   // Modify existing IfcProjectedCRS
   if (gm.projectedCRS && editedCrsId !== undefined) {

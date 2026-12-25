@@ -27,6 +27,7 @@ const WITHOUT_CRS: &str = "Cannot create IfcMapConversion: no IfcProjectedCRS wa
 const UNPLANNED_REFUSAL: &str = "Georeferencing was not exported:";
 const CRS_BESIDE_ANOTHER_TARGET: &str = "Cannot write the IfcProjectedCRS edit: the file's IfcMapConversion targets another coordinate reference system (such as an IfcGeographicCRS), which this export cannot edit or replace. Nothing was written.";
 const SEVERAL_CRS_WITHOUT_TARGET: &str = "Cannot write the IfcProjectedCRS edit: the file's IfcMapConversion references no coordinate reference system that exists, and the file has several IfcProjectedCRS, so it is not known which one is meant. Nothing was written.";
+const TARGET_SET_BY_POSITION: &str = "Cannot write the IfcProjectedCRS edit: an edit by position in this session leaves the TargetCRS of the file's IfcMapConversion without a coordinate reference system that exists, and would win over the link this export writes. Undo that edit, or point TargetCRS at an IfcProjectedCRS. Nothing was written.";
 const INCOMPLETE_MAP_CONVERSION: &str = "Cannot create IfcMapConversion from a partial edit: Eastings, Northings and OrthogonalHeight are all required.";
 const PARTIAL_FACTORS: &str = "Cannot write IfcMapConversionScaled: FactorX, FactorY and FactorZ are all mandatory and must be finite numbers, and the triple given was not. The factors were not written.";
 const FACTORS_ON_UNSCALED: &str = "Cannot write FactorX/FactorY/FactorZ onto an existing IfcMapConversion: they exist only on IfcMapConversionScaled, and this edit does not change the class. The factors were not written.";
@@ -288,6 +289,11 @@ pub(crate) fn apply(pass: &mut Pass<'_, '_>, g: &GeorefMutations, file_schema: &
         }
         if crs_ids.len() > 1 {
             return Err(Unwritable(format!("{UNPLANNED_REFUSAL} {SEVERAL_CRS_WITHOUT_TARGET}")));
+        }
+        // Positional edits are applied last, so this one would win over the link.
+        let slot = slot::IfcCoordinateOperation::TARGET_CRS.index();
+        if mc_ids.first().is_some_and(|&id| pass.overlay.positionals(id).iter().any(|(i, _)| *i == slot)) {
+            return Err(Unwritable(format!("{UNPLANNED_REFUSAL} {TARGET_SET_BY_POSITION}")));
         }
     }
 

@@ -17534,6 +17534,87 @@
    "error": "references no coordinate reference system that exists, and the file has several IfcProjectedCRS, so it is not known which one is meant. Nothing was written."
   },
   {
+   "name": "georef-crs-edit-beside-a-target-cleared-by-position",
+   "why": "#14602: the session cleared TargetCRS by position. Positional edits are applied last, so a link to the file's only IfcProjectedCRS would be lost.",
+   "source": "georeferenced",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 49,
+      "attributeName": "@1",
+      "oldValue": null,
+      "newValue": null
+     }
+    ],
+    "exportedAt": 0,
+    "georefMutations": {
+     "projectedCRS": {
+      "name": "EPSG:21781"
+     }
+    }
+   },
+   "error": "Georeferencing was not exported: Cannot write the IfcProjectedCRS edit: an edit by position in this session leaves the TargetCRS of the file's IfcMapConversion without a coordinate reference system that exists, and would win over the link this export writes. Undo that edit, or point TargetCRS at an IfcProjectedCRS. Nothing was written."
+  },
+  {
+   "name": "georef-crs-edit-beside-a-target-set-to-a-missing-record-by-position",
+   "why": "#14602: the session pointed TargetCRS by position at a record that does not exist, which would replace the link to the file's only IfcProjectedCRS.",
+   "source": "georeferenced",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 49,
+      "attributeName": "@1",
+      "oldValue": null,
+      "newValue": "#999"
+     }
+    ],
+    "exportedAt": 0,
+    "georefMutations": {
+     "projectedCRS": {
+      "name": "EPSG:21781"
+     }
+    }
+   },
+   "error": "Georeferencing was not exported: Cannot write the IfcProjectedCRS edit: an edit by position in this session leaves the TargetCRS of the file's IfcMapConversion without a coordinate reference system that exists, and would win over the link this export writes. Undo that edit, or point TargetCRS at an IfcProjectedCRS. Nothing was written."
+  },
+  {
+   "name": "georef-new-crs-beside-a-target-cleared-by-position",
+   "why": "#14602: as above, with no IfcProjectedCRS in the file: the link to the new one would be lost.",
+   "source": "georeferenced-without-crs",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 49,
+      "attributeName": "@1",
+      "oldValue": null,
+      "newValue": null
+     }
+    ],
+    "exportedAt": 0,
+    "georefMutations": {
+     "projectedCRS": {
+      "name": "EPSG:2056"
+     }
+    }
+   },
+   "error": "Georeferencing was not exported: Cannot write the IfcProjectedCRS edit: an edit by position in this session leaves the TargetCRS of the file's IfcMapConversion without a coordinate reference system that exists, and would win over the link this export writes. Undo that edit, or point TargetCRS at an IfcProjectedCRS. Nothing was written."
+  },
+  {
    "name": "renamed-member-with-an-unwritable-edit-refused-at-write-time",
    "why": "UPDATE_ATTRIBUTE renames enumerated member #20 from Status to Phase, UPDATE_POSITIONAL_ATTRIBUTE gives it a typed value with no STEP spelling, then UPDATE_PROPERTY edits Status (#12585 review): live-member collection keeps #20 under its session Name Phase after serialization fails (rather than dropping it or falling back to Status), and the writer then refuses the unwritable edit when preparing the retained record for output.",
    "source": "enumerated",

@@ -16,6 +16,10 @@ const NOTE_PREFIX = 'ifc-lite:stored-model-lock:';
 /** The part of a cache key that names the file. All copies of one file, whatever the load options, have one lock. */
 const FILE_OF_KEY = /^ifc-\d+-[0-9a-f]+(?=-)/;
 const held = new Map<string, number>();
+/** Latest `setCached` write seen in this tab, so same-ms replacements invalidate remembered sizes even without `localStorage` or a held lock. */
+const lastWrite = new Map<string, { createdAt: number; writeId: string }>();
+
+const noteValue = (createdAt: number, writeId?: string) => (writeId === undefined ? String(createdAt) : `${createdAt}:${writeId}`);
 
 export const storedModelLock = (key: string): string => `ifc-lite:stored-model:${FILE_OF_KEY.exec(key)?.[0] ?? key}`;
 
@@ -35,28 +39,52 @@ export async function takeStoredModel(locks: LockManager, key: string): Promise<
   };
 }
 
+/** Record a committed write in this tab so memoized sizes see same-millisecond replacements immediately. */
+export function noteCacheWrite(key: string, createdAt: number, writeId: string): void {
+  lastWrite.set(key, { createdAt, writeId });
+}
+
 /** Note that this version has written or read the entry while it held its lock. */
-export function noteLockedUse(key: string, createdAt: number): void {
+export function noteLockedUse(key: string, createdAt: number, writeId?: string): void {
   if (!held.has(storedModelLock(key))) return;
   try {
-    localStorage.setItem(NOTE_PREFIX + key, String(createdAt));
+    localStorage.setItem(NOTE_PREFIX + key, noteValue(createdAt, writeId));
   } catch (error) {
     console.debug('[storage] use of a stored model not noted; it is not cleared later:', error);
   }
 }
 
 /** Whether everybody who uses this entry holds its lock, as far as can be known. */
-export function isLockKnown(key: string, createdAt: number): boolean {
+export function isLockKnown(key: string, createdAt: number, writeId?: string): boolean {
   try {
-    return localStorage.getItem(NOTE_PREFIX + key) === String(createdAt);
+    return localStorage.getItem(NOTE_PREFIX + key) === noteValue(createdAt, writeId);
   } catch (error) {
     console.debug('[storage] notes on stored models cannot be read:', error);
     return false;
   }
 }
 
+/**
+ * Whether a memoized `(key, createdAt, writeId)` still matches the latest write known in this tab or via the shared
+ * `localStorage` lock note. False when a same-millisecond replacement wrote a different `writeId`.
+ */
+export function matchesRememberedWrite(key: string, createdAt: number, writeId?: string): boolean {
+  const local = lastWrite.get(key);
+  if (local && local.createdAt === createdAt && local.writeId !== writeId) return false;
+  try {
+    const noted = localStorage.getItem(NOTE_PREFIX + key);
+    if (noted !== null && (noted === String(createdAt) || noted.startsWith(`${createdAt}:`)) && noted !== noteValue(createdAt, writeId)) {
+      return false;
+    }
+  } catch (error) {
+    console.debug('[storage] notes on stored models cannot be read for revalidation:', error);
+  }
+  return true;
+}
+
 /** After the entry is gone. Without a key: after all entries are gone. */
 export function forgetLockedUse(key?: string): void {
+  if (key === undefined) lastWrite.clear(); else lastWrite.delete(key);
   try {
     const all = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) ?? '').filter(name => name.startsWith(NOTE_PREFIX));
     const notes = key === undefined ? all() : [NOTE_PREFIX + key];

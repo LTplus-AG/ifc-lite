@@ -8,7 +8,7 @@ import { heldLocks, whenUnused, type Cleared, type StoredSpace } from '../lib/st
 import { oneShotWorkerRun } from '../lib/workers/one-shot-worker.js';
 import { beginTransaction, STORE_NAME } from './ifc-cache-connection.js';
 import type { CacheWorkerReply, CacheWorkerRequest, RecordSize } from './ifc-cache-sizes.worker.js';
-import { forgetLockedUse, isLockKnown, storedModelLock } from './stored-model-lock.js';
+import { forgetLockedUse, isLockKnown, matchesRememberedWrite, storedModelLock } from './stored-model-lock.js';
 
 interface Row { key: string; createdAt: number }
 
@@ -52,8 +52,16 @@ const remembered = new Map<string, RecordSize>();
 
 async function listSizes(): Promise<{ sizes: RecordSize[]; failed: string[] }> {
   const rows = await listRows();
-  const known = ({ key, createdAt }: Row) => { const size = remembered.get(key); return size?.createdAt === createdAt ? size : undefined; };
-  const sizes = rows.flatMap(row => known(row) ?? []), unread = rows.filter(row => !known(row));
+  const sizes: RecordSize[] = [], unread: Row[] = [];
+  for (const row of rows) {
+    const cached = remembered.get(row.key);
+    if (cached && cached.createdAt === row.createdAt && matchesRememberedWrite(row.key, row.createdAt, cached.writeId)) {
+      sizes.push(cached);
+    } else {
+      remembered.delete(row.key);
+      unread.push(row);
+    }
+  }
   if (!unread.length) return { sizes, failed: [] };
   const read = await runCacheWorker({ kind: 'sizes', keys: unread.map(({ key }) => key) });
   for (const size of read.sizes) if (size.inMemory) remembered.set(size.key, size);
@@ -65,10 +73,10 @@ export async function measureIfcCache(locks: LockManager | undefined): Promise<S
   const { sizes, failed } = await listSizes();
   space.unchecked += failed.length;
   const held = locks && await heldLocks(locks);
-  for (const { key, createdAt, bytes } of sizes) {
+  for (const { key, createdAt, writeId, bytes } of sizes) {
     space.used += bytes;
     if (held?.has(storedModelLock(key))) space.inUse++;
-    else if (!held || !isLockKnown(key, createdAt)) space.unchecked++;
+    else if (!held || !isLockKnown(key, createdAt, writeId)) space.unchecked++;
     else space.free += bytes;
   }
   return space;
@@ -82,17 +90,17 @@ export async function clearIfcCache(locks: LockManager | undefined): Promise<Cle
   for (const row of sizes) {
     try {
       const outcome = await whenUnused(locks, [storedModelLock(row.key)], async () => {
-        if (!isLockKnown(row.key, row.createdAt)) return { kind: 'unchecked' as const };
+        if (!isLockKnown(row.key, row.createdAt, row.writeId)) return { kind: 'unchecked' as const };
         const deleted = await runCacheWorker({ kind: 'delete', key: row.key, createdAt: row.createdAt, writeId: row.writeId });
         if (!deleted.removed) {
           remembered.delete(row.key);
           return { kind: 'inUse' as const };
         }
+        forgetLockedUse(row.key);
+        remembered.delete(row.key);
         return { kind: 'removed' as const, freed: deleted.freed };
       }) ?? { kind: 'inUse' as const };
       if (outcome.kind !== 'removed') { result[outcome.kind]++; continue; }
-      forgetLockedUse(row.key);
-      remembered.delete(row.key);
       result.freed += outcome.freed;
     } catch (error) {
       console.warn('[IFC Cache] entry not cleared:', error);

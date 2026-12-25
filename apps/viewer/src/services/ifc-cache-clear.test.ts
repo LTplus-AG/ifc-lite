@@ -142,7 +142,7 @@ describe('clearing the geometry cache (#14851)', () => {
   it('removes only the entry it looked at', async t => {
     const { locks } = new FolderOpfs().env({});
     const release = await takeStoredModel(locks, K1);
-    await setCached(K1, new ArrayBuffer(2 * KB), 'a.ifc', KB);
+    const write = (await setCached(K1, new ArrayBuffer(2 * KB), 'a.ifc', KB))!;
     release?.();
     let rewritten = false;
     t.after(installCacheSizesWorker());
@@ -150,14 +150,14 @@ describe('clearing the geometry cache (#14851)', () => {
     t.mock.method(locks!, 'request', async (...args: Parameters<typeof request>) => {
       if (!rewritten && args[0] === storedModelLock(K1)) {
         rewritten = true;
-        const at = Number(localStorage.getItem(notes()[0]!)) + 1;
-        await storeOldRecord(K1, KB, at);
+        await storeOldRecord(K1, KB, write.createdAt + 1);
       }
       return request(...args);
     });
     assert.equal((await clearIfcCache(locks)).freed, 0);
     assert.ok(rewritten);
     assert.ok(await getCached(K1), 'the newer entry stays');
+    assert.deepEqual(notes(), [`ifc-lite:stored-model-lock:${K1}`], 'mismatched row note stays intact');
   });
 
   it('protects same-millisecond replacements in manual clear (new and legacy) while unreplaced legacy entries still clear', async t => {
@@ -184,6 +184,7 @@ describe('clearing the geometry cache (#14851)', () => {
     assert.ok(replaced);
     const kept1 = await getCached(K1);
     assert.equal(kept1?.buffer instanceof Blob ? kept1.buffer.size : kept1?.buffer.byteLength, 4 * KB, 'same-ms new replacement stays');
+    assert.deepEqual(notes(), [`ifc-lite:stored-model-lock:${K1}`], 'mismatched row note stays intact');
     mock1.mock.restore();
 
     // 2. Legacy (no writeId) -> new replacement in the exact same millisecond.
@@ -206,26 +207,10 @@ describe('clearing the geometry cache (#14851)', () => {
     assert.ok(replaced);
     const kept2 = await getCached(K1);
     assert.equal(kept2?.buffer instanceof Blob ? kept2.buffer.size : kept2?.buffer.byteLength, 4 * KB, 'same-ms legacy replacement stays');
+    assert.deepEqual(notes(), [`ifc-lite:stored-model-lock:${K1}`], 'legacy mismatch preserves note');
     mock2.mock.restore();
 
-    // 3. Warm measure -> same-ms replacement -> clear twice: first clear protects the replacement and invalidates the stale remembered row, second clear removes it.
-    await clearCache();
-    localStorage.clear();
-    await storeOldRecord(K1, 5 * KB, T);
-    const rWarm = await takeStoredModel(locks, K1);
-    await getCached(K1);
-    rWarm?.();
-    await setImmediate();
-    assert.deepEqual(await measureIfcCache(locks), { used: 5 * KB, free: 5 * KB, inUse: 0, unchecked: 0 });
-    const rReplace = await takeStoredModel(locks, K1);
-    await setCached(K1, new ArrayBuffer(4 * KB), 'a-warm-replaced.ifc', KB);
-    rReplace?.();
-    await setImmediate();
-    assert.deepEqual(await clearIfcCache(locks), { freed: 0, inUse: 1, unchecked: 0, failed: 0 }, 'first clear rejects stale remembered writeId');
-    assert.deepEqual(await clearIfcCache(locks), { freed: 4 * KB, inUse: 0, unchecked: 0, failed: 0 }, 'retry re-reads fresh writeId and clears');
-    assert.equal(await getCached(K1), null);
-
-    // 4. Unreplaced legacy entry with known lock still clears cleanly.
+    // 3. Unreplaced legacy entry with known lock still clears cleanly.
     await clearCache();
     localStorage.clear();
     await storeOldRecord(K2, 5 * KB, T);
@@ -235,6 +220,89 @@ describe('clearing the geometry cache (#14851)', () => {
     await setImmediate();
     assert.deepEqual(await clearIfcCache(locks), { freed: 5 * KB, inUse: 0, unchecked: 0, failed: 0 });
     assert.equal(await getCached(K2), null);
+    assert.deepEqual(notes(), []);
+  });
+
+  it('revalidates remembered legacy sizes on repeated measure after a same-ms 5 KiB -> 4 KiB rewrite before any clear', async t => {
+    const T = 1_700_000_000_000;
+    t.mock.method(Date, 'now', () => T);
+    const { locks } = new FolderOpfs().env({});
+    await storeOldRecord(K1, 5 * KB, T);
+    const rWarm = await takeStoredModel(locks, K1);
+    await getCached(K1);
+    rWarm?.();
+    await setImmediate();
+    const seen = watchReads(t);
+
+    // First measure reads K1 in worker and memoizes it; second measure reuses the memo without re-reading.
+    assert.deepEqual(await measureIfcCache(locks), { used: 5 * KB, free: 5 * KB, inUse: 0, unchecked: 0 });
+    assert.deepEqual(await measureIfcCache(locks), { used: 5 * KB, free: 5 * KB, inUse: 0, unchecked: 0 });
+    assert.deepEqual(seen, { onPage: 0, inWorker: [[K1]] }, 'unchanged legacy entry stays memoized with zero page reads');
+
+    // Cross-tab same-ms rewrite (5 KiB legacy -> 4 KiB new with writeId) updates localStorage note without touching this tab's in-memory write map.
+    const tx = await beginTransaction('readwrite');
+    await new Promise<void>((resolve, reject) => {
+      tx.objectStore(STORE_NAME).put({
+        key: K1, buffer: new Blob([new ArrayBuffer(4 * KB)]), fileName: 'other-tab.ifc', fileSize: KB, createdAt: T, writeId: 'other-tab-write',
+      });
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+    localStorage.setItem(`ifc-lite:stored-model-lock:${K1}`, `${T}:other-tab-write`);
+
+    // Repeated measure reports the 4 KiB replacement immediately, before any attempted clear, with zero page reads.
+    assert.deepEqual(await measureIfcCache(locks), { used: 4 * KB, free: 4 * KB, inUse: 0, unchecked: 0 });
+    assert.deepEqual(seen, { onPage: 0, inWorker: [[K1], [K1]] });
+
+    // Same-tab rewrite via setCached also revalidates immediately on measure before any clear.
+    await clearCache();
+    localStorage.clear();
+    await storeOldRecord(K2, 5 * KB, T);
+    const rSame = await takeStoredModel(locks, K2);
+    await getCached(K2);
+    rSame?.();
+    await setImmediate();
+    const beforeSameTab = seen.onPage;
+    assert.deepEqual(await measureIfcCache(locks), { used: 5 * KB, free: 5 * KB, inUse: 0, unchecked: 0 });
+    const rReplace = await takeStoredModel(locks, K2);
+    await setCached(K2, new ArrayBuffer(4 * KB), 'same-tab.ifc', KB);
+    rReplace?.();
+    await setImmediate();
+    assert.deepEqual(await measureIfcCache(locks), { used: 4 * KB, free: 4 * KB, inUse: 0, unchecked: 0 });
+    assert.equal(seen.onPage, beforeSameTab, 'zero page payload reads across all measurements');
+    assert.deepEqual(await clearIfcCache(locks), { freed: 4 * KB, inUse: 0, unchecked: 0, failed: 0 });
+    assert.equal(seen.onPage, beforeSameTab, 'zero page payload reads during clear');
+  });
+
+  it('removes the old note inside the exclusive lock so a replacement acquiring the shared lock at release keeps its note', async t => {
+    const opfs = new FolderOpfs();
+    const { locks } = opfs.env({});
+    t.after(installCacheSizesWorker());
+    const r1 = await takeStoredModel(locks, K1);
+    await setCached(K1, new ArrayBuffer(2 * KB), 'old.ifc', KB);
+    r1?.();
+    await setImmediate();
+
+    const request = locks!.request.bind(locks!);
+    let replaced = false;
+    t.mock.method(locks!, 'request', async (...args: Parameters<typeof request>) => {
+      const res = await request(...args);
+      if (!replaced && args[0] === storedModelLock(K1)) {
+        replaced = true;
+        // Exclusive lock just released; another tab acquires the shared lock immediately and writes a replacement + note.
+        const r2 = await takeStoredModel(opfs.env({}).locks, K1);
+        assert.ok(r2, 'replacement acquired shared lock immediately after exclusive release');
+        await setCached(K1, new ArrayBuffer(4 * KB), 'replacement.ifc', KB);
+        r2();
+        await setImmediate();
+      }
+      return res;
+    });
+
+    assert.deepEqual(await clearIfcCache(locks), { freed: 2 * KB, inUse: 0, unchecked: 0, failed: 0 });
+    assert.ok(replaced);
+    assert.deepEqual(notes(), [`ifc-lite:stored-model-lock:${K1}`], 'replacement note survives after exclusive callback returns');
+    assert.deepEqual(await measureIfcCache(locks), { used: 4 * KB, free: 4 * KB, inUse: 0, unchecked: 0 }, 'replacement is known and clearable, not unchecked');
   });
 
   it('reports actual freed bytes across snapshot growth and shrink between measurement and locked deletion without page reads', async t => {

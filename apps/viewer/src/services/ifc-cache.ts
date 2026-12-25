@@ -19,7 +19,7 @@ import {
   entryBytes,
 } from './ifc-cache-quota.js';
 import type { SceneSnapshotWrite } from './cacheService.js';
-import { forgetLockedUse, noteLockedUse } from './stored-model-lock.js';
+import { forgetLockedUse, noteCacheWrite, noteLockedUse } from './stored-model-lock.js';
 
 export { openDatabase } from './ifc-cache-connection.js';
 export {
@@ -78,7 +78,7 @@ export async function getCached(key: string): Promise<CacheResult | null> {
       request.onsuccess = () => {
         const entry = request.result as CacheEntry | undefined;
         if (entry) {
-          noteLockedUse(key, entry.createdAt);
+          noteLockedUse(key, entry.createdAt, entry.writeId);
           resolve({
             buffer: entry.buffer,
             sourceBuffer: entry.sourceBuffer,
@@ -166,6 +166,7 @@ export async function setCached(
       }
       const store = tx.objectStore(STORE_NAME);
 
+      const writeId = writeIdFor(createdAt);
       const entry: CacheEntry = {
         key,
         // Blob = disk-backed in IDB → enables partial chunk reads later.
@@ -174,7 +175,7 @@ export async function setCached(
         fileName,
         fileSize,
         createdAt,
-        writeId: writeIdFor(createdAt),
+        writeId,
         lastModified: meta?.lastModified,
         fullSourceHash: meta?.fullSourceHash,
         sourceContentKey: meta?.sourceContentKey,
@@ -182,7 +183,7 @@ export async function setCached(
         dropCensus: meta?.dropCensus,
       };
 
-      tx.oncomplete = () => { noteLockedUse(key, createdAt); done(true); };
+      tx.oncomplete = () => { noteCacheWrite(key, createdAt, writeId); noteLockedUse(key, createdAt, writeId); done(true); };
       tx.onabort = () => {
         console.warn('[IFC Cache] Cache write transaction aborted (quota / blob too large); skipping', tx.error);
         done();

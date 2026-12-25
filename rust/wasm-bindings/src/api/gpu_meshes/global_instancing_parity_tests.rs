@@ -33,7 +33,7 @@ struct Element {
     colours: BTreeSet<[u8; 4]>,
     min: [f64; 3],
     max: [f64; 3],
-    flat: Vec<(Vec<u8>, Vec<u32>)>,
+    flat: Vec<(Vec<u8>, Vec<u32>, [u64; 3])>,
     instanced: bool,
 }
 
@@ -164,7 +164,7 @@ fn fold_flat(run: &mut Run, collection: &crate::zero_copy::MeshCollection) {
         let e = run.elements.entry(id).or_default();
         e.colours.insert(colour(c));
         e.tris += idx.len() / 3;
-        e.flat.push((pos.iter().flat_map(|v| v.to_le_bytes()).collect(), idx.to_vec()));
+        e.flat.push((pos.iter().flat_map(|v| v.to_le_bytes()).collect(), idx.to_vec(), origin.map(f64::to_bits)));
         let verts: Vec<[f64; 3]> = pos
             .chunks_exact(3)
             .map(|v| {
@@ -318,8 +318,17 @@ fn per_batch(content: &[u8], p: &Prepared, use_dont_bake: bool) -> Run {
     run
 }
 
-fn assert_matches_reference(name: &str, reference: &Run, got: &Run, check_fingerprints: bool) {
-    if check_fingerprints {
+fn ordered_indexed_corners(pos_bytes: &[u8], indices: &[u32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(indices.len() * 12);
+    for &vi in indices {
+        let o = vi as usize * 12;
+        out.extend_from_slice(&pos_bytes[o..o + 12]);
+    }
+    out
+}
+
+fn assert_matches_reference(name: &str, reference: &Run, got: &Run, dont_bake_flat: bool) {
+    if !dont_bake_flat {
         assert_eq!(got.fingerprints, reference.fingerprints, "{name}: every fingerprint is the reference's");
     }
     let ids: Vec<&u32> = got.elements.keys().collect();
@@ -350,11 +359,32 @@ fn assert_matches_reference(name: &str, reference: &Run, got: &Run, check_finger
             assert!(d < 1e-3, "{name}: #{id} world box moved {d} m on axis {k}");
         }
         if !g.instanced {
-            let mut a = g.flat.clone();
-            let mut b = r.flat.clone();
-            a.sort();
-            b.sort();
-            assert!(a == b, "{name}: #{id} stays flat and byte-identical");
+            if dont_bake_flat {
+                // Hashing-off mapped per-batch recovery (`bake_source_at_world`,
+                // dont_bake.rs) bakes from the pre-weld registry source, so
+                // vertex count / index layout can differ while the triangle
+                // soup is bit-identical (verified on unchanged base d0dabadc69:
+                // HouseZ #63509 emits 24 vs 26 verts / 36 indices with 432/432
+                // identical ordered indexed XYZ corner bytes + exact origin).
+                let expand = |flat: &[(Vec<u8>, Vec<u32>, [u64; 3])]| {
+                    let mut pieces: Vec<([u64; 3], Vec<u8>)> = flat
+                        .iter()
+                        .map(|(pos, idx, origin)| (*origin, ordered_indexed_corners(pos, idx)))
+                        .collect();
+                    pieces.sort();
+                    pieces
+                };
+                assert!(
+                    expand(&g.flat) == expand(&r.flat),
+                    "{name}: #{id} stays flat with exact ordered indexed XYZ corner bytes and origin"
+                );
+            } else {
+                let mut a = g.flat.clone();
+                let mut b = r.flat.clone();
+                a.sort();
+                b.sort();
+                assert!(a == b, "{name}: #{id} stays flat and byte-identical");
+            }
         }
     }
 }
@@ -366,7 +396,7 @@ fn check(path: &str, min_instances: usize) {
     let reference = reference(&content, &p);
     for use_dont_bake in [true, false] {
         let pb = per_batch(&content, &p, use_dont_bake);
-        assert_matches_reference(&format!("{path} per-batch(dont_bake={use_dont_bake})"), &reference, &pb, !use_dont_bake);
+        assert_matches_reference(&format!("{path} per-batch(dont_bake={use_dont_bake})"), &reference, &pb, use_dont_bake);
     }
     if p.pre.meta.frame.needs_shift() {
         // The global key plan never arms on a shifted model: per-batch above covers it.
@@ -376,10 +406,10 @@ fn check(path: &str, min_instances: usize) {
     let one = global(&content, &p, 1, 512);
     assert!(one.instances >= min_instances, "{path}: {} instances under the plan", one.instances);
     eprintln!("{path}: {} elements, {} instances, {} templates", reference.elements.len(), one.instances, one.keys.len());
-    assert_matches_reference(&format!("{path} 1x512"), &reference, &one, true);
+    assert_matches_reference(&format!("{path} 1x512"), &reference, &one, false);
     for (workers, batch) in [(3, 7), (4, 1)] {
         let split = global(&content, &p, workers, batch);
-        assert_matches_reference(&format!("{path} {workers}x{batch}"), &reference, &split, true);
+        assert_matches_reference(&format!("{path} {workers}x{batch}"), &reference, &split, false);
         assert_eq!(split.keys, one.keys, "{path} {workers}x{batch}: the template set does not depend on the split");
         assert_eq!(split.instances, one.instances, "{path} {workers}x{batch}: nor does what instances");
     }
@@ -409,21 +439,30 @@ fn mirrored_mapped_instances_match_flat_signed_volume_in_both_paths() {
     // Per-batch don't-bake (batch_partition.rs:164) instances mirrored + plain copies on one shard.
     let pb_dont_bake = per_batch(&content, &p, true);
     assert!(pb_dont_bake.instances >= 8, "per-batch(dont_bake=true) must instance: {}", pb_dont_bake.instances);
-    assert_matches_reference(&format!("{path} per-batch(dont_bake=true)"), &reference, &pb_dont_bake, false);
+    assert_matches_reference(&format!("{path} per-batch(dont_bake=true)"), &reference, &pb_dont_bake, true);
     // Materialized-only per-batch routes mirrored copies flat via `route_reversed_members_flat`,
     // leaving only the 4 plain copies (< INSTANCE_MIN_OCCURRENCES = 8), so fallback to 0 instances
     // is expected while signed volume and fingerprints still match the flat reference.
     let pb_materialized = per_batch(&content, &p, false);
     assert_eq!(pb_materialized.instances, 0, "materialized per-batch routes mirrored copies flat");
-    assert_matches_reference(&format!("{path} per-batch(dont_bake=false)"), &reference, &pb_materialized, true);
+    assert_matches_reference(&format!("{path} per-batch(dont_bake=false)"), &reference, &pb_materialized, false);
     let one = global(&content, &p, 1, 512);
-    assert!(one.instances >= 8, "global plan must instance: {}", one.instances);
+    assert_eq!(one.instances, 12, "global 1x512 must instance all 12 mirrored and plain copies");
+    assert!(
+        one.elements.values().all(|e| e.instanced && e.flat.is_empty()),
+        "global 1x512 must have zero materialized fallback instances"
+    );
     assert_eq!(one.keys.len(), 1, "plain and mirrored copies share one own-order template key");
-    assert_matches_reference(&format!("{path} global 1x512"), &reference, &one, true);
+    assert_matches_reference(&format!("{path} global 1x512"), &reference, &one, false);
     for (workers, batch) in [(3, 7), (4, 1)] {
         let split = global(&content, &p, workers, batch);
-        assert_matches_reference(&format!("{path} global {workers}x{batch}"), &reference, &split, true);
-        assert_eq!(split.keys, one.keys);
+        assert_eq!(split.instances, 12, "global {workers}x{batch} must instance all 12 mirrored and plain copies");
+        assert!(
+            split.elements.values().all(|e| e.instanced && e.flat.is_empty()),
+            "global {workers}x{batch} must have zero materialized fallback instances"
+        );
+        assert_eq!(split.keys, one.keys, "global {workers}x{batch}: template key set unchanged");
+        assert_matches_reference(&format!("{path} global {workers}x{batch}"), &reference, &split, false);
     }
 }
 

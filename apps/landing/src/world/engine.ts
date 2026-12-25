@@ -5,7 +5,7 @@
 /** Runs the world: one loop that wakes when something moves and sleeps when nothing does. */
 import type { WebGLRenderer } from 'three';
 import type { HoverPoint, World, WorldOptions, WorldState } from './api.js';
-import { allBuilt, isBusy } from './building.js';
+import { allBuilt, isBusy, suit } from './building.js';
 import { ramp, type View } from './composer.js';
 import { watchContext } from './context-loss.js';
 import type { IfcFact, Mode } from './contract.js';
@@ -66,7 +66,9 @@ export class Engine implements World {
   constructor(private readonly canvas: HTMLCanvasElement, private readonly renderer: WebGLRenderer, private readonly options: WorldOptions) {
     const start = options.start ?? 0;
     this.eyes = new Eyes(options.onHover);
-    const machine = sizeUp(cardOf(renderer.getContext()), matchMedia('(pointer: coarse)').matches, Math.min(screen.width, screen.height));
+    const gpu = cardOf(renderer.getContext());
+    suit(renderer, gpu);
+    const machine = sizeUp(gpu, matchMedia('(pointer: coarse)').matches, Math.min(screen.width, screen.height));
     if (options.quality) machine.quality = machine.files = options.quality;
     this.still = options.reducedMotion ?? matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.governor = new Governor(machine, options.quality !== undefined);

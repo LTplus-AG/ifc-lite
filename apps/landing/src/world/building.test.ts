@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { BufferGeometry, Camera, type Material, Mesh, MeshBasicMaterial, type Object3D, Scene, WebGLRenderTarget } from 'three';
-import { AFTER, allBuilt, build, carryOn, isBuilding, isBusy, isIdle, Leaving, LONGEST, PATIENCE } from './building.js';
+import { AFTER, allBuilt, build, carryOn, isBuilding, isBusy, isIdle, Leaving, LONGEST, PATIENCE, suit } from './building.js';
 
 interface Level { index: number; abort: AbortController }
 
@@ -96,6 +96,49 @@ test('one shader after another, with room in between for those of the browser', 
   assert.equal(renderer.names(), 'a,b,c');
 });
 
+test('Apple cards get four at once, and the next one as soon as one of them is done', async () => {
+  // As Chrome, Safari and Firefox name them.
+  const apple = ['ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)', 'Apple GPU', 'Apple M1, or similar'];
+  const others = [
+    'ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)', 'ANGLE (AMD, ANGLE Metal Renderer: AMD Radeon Pro 5500M, Unspecified Version)', 'Mali-G78',
+    // Hidden by the browser, or none at all.
+    'Mozilla', 'WebKit WebGL', '', 'null',
+  ];
+  for (const gpu of [...apple, ...others]) {
+    const first = apple.includes(gpu) ? 'a,b,c,d' : 'a';
+    const renderer = card();
+    suit(renderer, gpu);
+    build(renderer, new Scene().add(...[...'abcdef'].map(thing)), eye, renderer.screen).catch(() => undefined);
+    await pass(300);
+    assert.equal(renderer.names(), first, gpu);
+    if (first === 'a') continue;
+    renderer.handed[2].done();
+    await pass(80);
+    assert.equal(renderer.names(), 'a,b,c,d,e', gpu);
+    assert.equal(isBusy(renderer, now), true);
+  }
+});
+
+test('of several at once one that hangs holds up only itself, and a level is done with its last one', async () => {
+  const renderer = card();
+  suit(renderer, 'Apple GPU');
+  let over = '';
+  build(renderer, new Scene().add(...[...'abc'].map(thing)), eye, renderer.screen).then(() => { over = 'done'; }, () => { over = 'failed'; });
+  const other = build(renderer, new Scene().add(...[...'xyz'].map(thing)), eye, renderer.screen, { rank: () => 1 });
+  await pass(100);
+  assert.equal(renderer.names(), 'a,b,c,x');
+  for (const n of [1, 2, 3]) renderer.handed[n].done();
+  await pass(100);
+  for (const n of [4, 5]) renderer.handed[n].done();
+  await pass(100);
+  await other;
+  assert.equal(over, '');
+  renderer.handed[0].done();
+  await pass(100);
+  assert.equal(over, 'done');
+  assert.equal(isIdle(renderer), true);
+});
+
 test('shaders the card knows already do not wait for one another', async () => {
   const renderer = card();
   const { compile } = renderer;
@@ -148,7 +191,8 @@ test('what nobody needs any more is not begun, and who asked hears of it when th
   const [left, other] = [abortable(), thing('c')];
   const scene = new Scene().add(thing('a'), thing('b'));
   let over = '';
-  build(renderer, scene, eye, renderer.screen, left).catch((error: Error) => { over = error.name; });
+  const news = mock.fn();
+  build(renderer, scene, eye, renderer.screen, { ...left, onBuilt: news }).catch((error: Error) => { over = error.name; });
   const built = build(renderer, other, eye, renderer.screen);
   left.abort.abort();
   await pass(30);
@@ -157,6 +201,7 @@ test('what nobody needs any more is not begun, and who asked hears of it when th
   renderer.handed[0].done();
   await pass(60);
   assert.equal(over, 'AbortError');
+  assert.equal(news.mock.callCount(), 0, 'it would be drawn although it is gone');
   assert.equal(renderer.names(), 'a,c');
   renderer.handed[1].done();
   await pass(10);

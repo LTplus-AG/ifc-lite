@@ -5,6 +5,7 @@
 /**
  * Every shader is built here, one after another. A driver may build only one at a time whatever it is handed, and the
  * browser needs shaders of its own while the page scrolls. Those would wait behind all of ours, and the page with them.
+ * Only Apple's cards get a few at once: there they are built side by side.
  *
  * One rule for all of them: nothing is freed while a build of it is running. The browser itself still has a question
  * open for each such program, and a program that is gone by the time it asks is an error on the graphics card.
@@ -32,6 +33,8 @@ export const LONGEST = 60_000;
 const NEW = 20;
 /** The browser gets this long for shaders of its own before the next of ours. */
 const ROOM = 40;
+/** How many shaders Apple's cards are handed at once. */
+const SIDE_BY_SIDE = 4;
 /** For so long after the last new shader the pace of the pictures says nothing yet about the card. */
 export const AFTER = 1000;
 
@@ -80,8 +83,9 @@ class Line {
   private jobs: Job[] = [];
   /** What is being built, with how many shaders. */
   readonly open = new Map<object, number>();
-  /** One is in hand that the others wait for. */
-  busy = false;
+  /** How many may be in hand at once, and how many are. The others wait for those. */
+  wide = 1;
+  private hands = 0;
   /** How many were waited for and are done. */
   done = 0;
   /** When the last new shader was done. */
@@ -108,18 +112,25 @@ class Line {
       signal?.addEventListener('abort', () => job.end(signal.reason), { once: true });
       if (signal?.aborted) job.end(signal.reason);
       else if (steps.length === 0) job.end();
-      else void this.run();
+      else this.run();
     });
   }
 
+  get busy(): boolean {
+    return this.hands > 0;
+  }
+
   /** Goes on, if it stood still because nobody was waiting. */
-  async run(): Promise<void> {
-    if (this.busy) return;
-    this.busy = true;
+  run(): void {
+    while (this.hands < this.wide && this.next()) void this.takeTurns();
+  }
+
+  private async takeTurns(): Promise<void> {
+    this.hands += 1;
     try {
       for (let job = this.next(); job; job = this.next()) if (await this.step(job)) await pause(ROOM);
     } finally {
-      this.busy = false;
+      this.hands -= 1;
     }
   }
 
@@ -145,7 +156,8 @@ class Line {
       while (!programs.every(isReady)) {
         const waited = performance.now() - begun;
         if (waited >= limit) return false;
-        await pause(waited < PATIENCE ? 4 : 250);
+        // In some browsers the question itself waits for the card, so it is not asked more often than it is worth.
+        await pause(waited < PATIENCE ? Math.min(12, Math.max(4, waited / 16)) : 250);
       }
       return true;
     };
@@ -193,6 +205,15 @@ function lineOf(renderer: Card): Line {
   let line = lines.get(renderer);
   if (!line) lines.set(renderer, (line = new Line(renderer)));
   return line;
+}
+
+/**
+ * How many shaders at once is told by the name of the card. It cannot be measured on the way: where they are built one
+ * at a time the second of two may still be done first, and one takes forty milliseconds, the next one a second. Any name
+ * but Apple's gets one, also none at all: a page that moves matters more than a level that comes sooner.
+ */
+export function suit(renderer: Card, gpu: string): void {
+  lineOf(renderer).wide = /\bapple\b/i.test(gpu) ? SIDE_BY_SIDE : 1;
 }
 
 /**
@@ -259,7 +280,7 @@ export function isBusy(renderer: Card, now: number): boolean {
 
 /** The visitor has moved on, so somebody else may be first now. */
 export function carryOn(renderer: Card): void {
-  void lineOf(renderer).run();
+  lineOf(renderer).run();
 }
 
 /** For the end of it all: nothing more is begun. Resolves when no build is running any more, failed ones included. */

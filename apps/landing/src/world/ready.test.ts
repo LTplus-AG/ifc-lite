@@ -32,6 +32,8 @@ const { Engine } = await import('./engine.js');
 
 /** Milliseconds a new shader takes. */
 let takes = 100;
+/** Whether the driver builds side by side what it is handed. */
+let sideBySide = false;
 let now = 0;
 
 /** Gives the test card a driver: a shader is ready a while after it was handed over, or never. Drawing with one before is written down. */
@@ -39,6 +41,8 @@ function slow(renderer: WebGLRenderer, never: (name: string) => boolean = () => 
   const ready = new Map<string, number>();
   const books = new Map<Material, Map<string, object>>();
   const [early, drawn, handed]: [string[], Set<string>, string[]] = [[], new Set(), []];
+  /** How many were on their way whenever one more was handed over. */
+  const together: number[] = [];
   /** What was drawn where nobody sees it: with a shader for the first time, and into how many samples. */
   const firsts: { name: string; at: number; samples: number }[] = [];
   const used = new Set<string>();
@@ -58,8 +62,9 @@ function slow(renderer: WebGLRenderer, never: (name: string) => boolean = () => 
         const key = keyOf(mesh, material);
         if (ready.has(key)) return;
         handed.push(nameOf(material));
-        // The driver builds one at a time, however many it is handed.
-        busy = Math.max(busy, now) + takes;
+        // Most drivers build one at a time, however many they are handed.
+        busy = (sideBySide ? now : Math.max(busy, now)) + takes;
+        together.push([...ready.values()].filter((at) => at > now).length + 1);
         ready.set(key, never(nameOf(material)) ? Infinity : busy);
         const programs = books.get(material) ?? new Map<string, object>();
         books.set(material, programs.set(key, { isReady: () => now >= (ready.get(key) ?? Infinity) }));
@@ -80,13 +85,14 @@ function slow(renderer: WebGLRenderer, never: (name: string) => boolean = () => 
       draw(scene, camera);
     },
   });
-  return { early, drawn, handed, firsts, forget: () => { ready.clear(); books.clear(); used.clear(); } };
+  return { early, drawn, handed, firsts, together, forget: () => { ready.clear(); books.clear(); used.clear(); } };
 }
 
 const failures = { warn: mock.fn(), error: mock.fn() };
 beforeEach(() => {
   FILES.clear();
   takes = 100;
+  sideBySide = false;
   now = 1000;
   mock.timers.enable({ apis: ['setTimeout'] });
   mock.method(performance, 'now', () => now);
@@ -112,6 +118,13 @@ async function pass(frame: () => void, milliseconds: number, each: () => void = 
     frame();
     await new Promise((resolve) => { setImmediate(resolve); });
   }
+}
+
+function appleCard(): ReturnType<typeof testPage> {
+  const page = testPage();
+  const gl = { ...page.renderer.getContext(), getParameter: () => 'Apple GPU' };
+  Object.assign(page.renderer, { getContext: () => gl });
+  return page;
 }
 
 const drew = (drawn: Set<string>, word: string): boolean => [...drawn].some((name) => name.includes(word));
@@ -317,9 +330,9 @@ test('while shaders are built a slow pace costs no pixels; later on it does', as
 });
 
 test('every new shader is used once out of sight before it is needed, and those of a level each in a picture of its own', async () => {
-  // Faster than the pictures come, so several are ready at the next one.
-  takes = 21;
-  const { canvas, renderer, frame } = testPage();
+  // Both shaders of the level are ready at the same time.
+  sideBySide = true;
+  const { canvas, renderer, frame } = appleCard();
   const card = slow(renderer);
   const engine = new Engine(canvas, renderer, { start: 1, quality: 'high' });
   const missing = new Set<string>();
@@ -361,4 +374,23 @@ test('the textures of a level go to the card while its shaders are built', async
   assert.ok(sent.length > 0);
   assert.equal(sent[0].handed, -1, 'they waited for the shaders');
   engine.dispose();
+});
+
+test('on an Apple card four are built at once, and the levels are there sooner', async () => {
+  sideBySide = true;
+  const there: number[] = [];
+  for (const most of [1, 4]) {
+    const { canvas, renderer, frame } = most > 1 ? appleCard() : testPage();
+    const card = slow(renderer);
+    const engine = new Engine(canvas, renderer, { start: 1, quality: 'high' });
+    const begun = now;
+    while (!card.drawn.has('city') && now < begun + 9000) await pass(frame, 20);
+    there.push(now - begun);
+    await pass(frame, 5000);
+    assert.equal(Math.max(...card.together), most);
+    assert.deepEqual(card.early, []);
+    engine.dispose();
+    await pass(frame, 1000);
+  }
+  assert.ok(there[1] < there[0] * 0.6, `the level was there after ${there.join(' and ')} milliseconds`);
 });

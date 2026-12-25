@@ -70,7 +70,12 @@ export function useSelectionQuantitySummary() {
     return new Map([...sources].map(([id, model]) => {
       const meshes = model.geometryResult?.meshes ?? [];
       const residentIds = new Set<number>();
-      for (const mesh of meshes) residentIds.add(mesh.expressId);
+      for (const mesh of meshes) {
+        residentIds.add(mesh.expressId);
+        if (mesh.entityIds) {
+          for (let i = 0; i < mesh.entityIds.length; i++) residentIds.add(mesh.entityIds[i]);
+        }
+      }
       return [id, {
         meshes,
         residentIds,
@@ -354,12 +359,16 @@ function withReleasedMeshAreas(
   const metadata = releasedGeometryMetadata();
   const answered = new Set<number>();
   for (const mesh of meshes) {
-    if (!isReleasedMesh(mesh) || answered.has(mesh.expressId)) continue;
-    answered.add(mesh.expressId);
-    const backed = metadata?.area(modelId, mesh.expressId);
-    // Replace only this model's partial sum, never another model's same id.
-    if (backed) areas.set(mesh.expressId, backed);
-    else areas.delete(mesh.expressId);
+    if (!isReleasedMesh(mesh)) continue;
+    const ids = mesh.entityIds?.length ? new Set(mesh.entityIds) : [mesh.expressId];
+    for (const entityId of ids) {
+      if (answered.has(entityId)) continue;
+      answered.add(entityId);
+      const backed = metadata?.area(modelId, entityId);
+      // Replace only this model's partial sum, never another model's same id.
+      if (backed) areas.set(entityId, backed);
+      else areas.delete(entityId);
+    }
   }
   return areas;
 }

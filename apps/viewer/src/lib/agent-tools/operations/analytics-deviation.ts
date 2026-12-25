@@ -27,26 +27,27 @@ export const analyticsDeviationOperations = [
     const renderer = getGlobalRenderer(); if (!renderer) throw unavailable('The native GPU renderer is not available.');
     if (!useViewerStore.getState().pointCloudAssetCount) throw unavailable('Load a native point-cloud asset first.');
     checkpoint(c);
-    return c.commitAsync(async () => {
-      c.progress?.({ phase: 'GPU deviation', done: 0, total: 3 });
-      let computed: Awaited<ReturnType<typeof computeNativeDeviation>>;
-      try {
-        computed = await computeNativeDeviation(renderer, 1);
-      } catch (err) {
-        if (err instanceof ModelShapesChangedError) throw stale(err.message);
-        if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
-        throw err;
-      }
-      const { read, revision, stamp, placement } = computed;
-      const source = captureDeviationSource(read.assets, stamp);
-      c.progress?.({ phase: 'Readback statistics', done: 1, total: 3 });
-      const summary = await summarizeDeviationRun(read, { clipRange: 1 });
-      const withinTolerance = await countDeviationWithinTolerance(read, i.tolerance_metres);
-      const s = useViewerStore.getState();
-      if (isAnalysisStale(stamp, s) || !placementSnapshotIsCurrent(placement, s) || s.pointCloudDeviationRevision !== revision || !s.pointCloudDeviationComputed) throw stale('Native deviation was superseded or model placement changed during analysis.');
-      const report: PointCloudDeviationStatistics = recordDeviationSource(stampAnalysisReport({ revision, clipRange: 1, ...summary, withinTolerance }, stamp), source);
-      s.setPointCloudDeviationStatistics(report); c.progress?.({ phase: 'Completed', done: 3, total: 3 }); return report;
-    });
+    try {
+      return await computeNativeDeviation(renderer, 1, undefined, {
+        signal: c.signal,
+        admit: (runAdmitted) => c.commitAsync(async () => {
+          c.progress?.({ phase: 'GPU deviation', done: 0, total: 3 });
+          const { read, revision, stamp, placement } = await runAdmitted();
+          const source = captureDeviationSource(read.assets, stamp);
+          c.progress?.({ phase: 'Readback statistics', done: 1, total: 3 });
+          const summary = await summarizeDeviationRun(read, { clipRange: 1 });
+          const withinTolerance = await countDeviationWithinTolerance(read, i.tolerance_metres);
+          const s = useViewerStore.getState();
+          if (isAnalysisStale(stamp, s) || !placementSnapshotIsCurrent(placement, s) || s.pointCloudDeviationRevision !== revision || !s.pointCloudDeviationComputed) throw stale('Native deviation was superseded or model placement changed during analysis.');
+          const report: PointCloudDeviationStatistics = recordDeviationSource(stampAnalysisReport({ revision, clipRange: 1, ...summary, withinTolerance }, stamp), source);
+          s.setPointCloudDeviationStatistics(report); c.progress?.({ phase: 'Completed', done: 3, total: 3 }); return report;
+        }),
+      });
+    } catch (err) {
+      if (err instanceof ModelShapesChangedError) throw stale(err.message);
+      if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
+      throw err;
+    }
   }),
   operation(metadata('pointclouds.deviationStatistics', 'pointclouds', 'Read current native deviation statistics with invalidated/replaced-run refusal.', ['read'], output), emptySchema, statistics),
   operation(metadata('pointclouds.exportDeviation', 'pointclouds', 'Export completed native per-asset/pooled deviation statistics with their captured model provenance and tolerance using the same safe CSV report writer as the panel.', ['read', 'artifact'], artifactSchema), emptySchema, async (_, c) => {

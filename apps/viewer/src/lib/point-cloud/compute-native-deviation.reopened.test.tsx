@@ -753,3 +753,130 @@ it('#14770/#14752 pointclouds.computeDeviation answers stale and DeviationPanel 
     cleanup();
   }
 });
+
+it('#14770 pointclouds.computeDeviation honors cancellation during storedSceneRead and async OPFS readback before GPU dispatch', async () => {
+  const computeOp = analyticsDeviationOperations.find((op) => op.id === 'pointclouds.computeDeviation')!;
+
+  // 1. Abort while waiting on storedSceneRead: must reject without admitting commitAsync or dispatching GPU.
+  await firstOpening();
+  const scene1 = await reopen();
+  const harness1 = installDeviationRenderer(scene1);
+  const model1 = state().models.get(MODEL)!;
+  useViewerStore.setState({
+    models: new Map([[MODEL, { ...model1, ifcDataStore: null, geometryResult: null }]]),
+    ifcDataStore: null,
+    geometryResult: null,
+  });
+  const endRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+  const abort1 = new AbortController();
+  let commitCalls1 = 0;
+  const ctx1 = {
+    signal: abort1.signal,
+    model: { id: MODEL, name: MODEL, expressIdOffset: 0, maxExpressId: 7 },
+    commitAsync: <T,>(fn: () => Promise<T>) => { commitCalls1++; return fn(); },
+  } as unknown as OperationExecutionContext;
+  try {
+    const pending = computeOp.execute({ tolerance_metres: 0.05 }, ctx1);
+    await advance(10);
+    abort1.abort(new Error('cancelled during storedSceneRead'));
+    await assert.rejects(pending, /cancelled during storedSceneRead/);
+    useViewerStore.setState({
+      models: new Map([[MODEL, model1]]),
+      ifcDataStore: model1.ifcDataStore,
+      geometryResult: model1.geometryResult,
+    });
+    endRead(true);
+    await advance(15);
+    assert.equal(commitCalls1, 0, 'commitAsync was not admitted while cancelled during storedSceneRead');
+    assert.equal(harness1.computeCalls, 0, 'no GPU dispatch after cancellation during storedSceneRead');
+    assert.equal(state().pointCloudDeviationComputed, false);
+  } finally {
+    endRead(true);
+  }
+
+  // 2. Abort while waiting on async OPFS geometry readback (export queue): rejects immediately, never enters commitAsync or GPU.
+  await firstOpening();
+  const scene2 = await reopen();
+  const harness2 = installDeviationRenderer(scene2);
+  let releaseQueue = () => {};
+  const blocker = withReleasedExportGeometry(() => new Promise<void>((resolve) => { releaseQueue = resolve; }), []);
+  await advance(10);
+  const abort2 = new AbortController();
+  let commitCalls2 = 0;
+  const ctx2 = {
+    signal: abort2.signal,
+    model: { id: MODEL, name: MODEL, expressIdOffset: 0, maxExpressId: 7 },
+    commitAsync: <T,>(fn: () => Promise<T>) => { commitCalls2++; return fn(); },
+  } as unknown as OperationExecutionContext;
+  try {
+    const pending = computeOp.execute({ tolerance_metres: 0.05 }, ctx2);
+    await advance(10);
+    abort2.abort(new Error('cancelled during OPFS readback'));
+    await assert.rejects(pending, /cancelled during OPFS readback/);
+    assert.equal(commitCalls2, 0, 'commitAsync was not admitted while cancelled during OPFS readback');
+    assert.equal(harness2.computeCalls, 0, 'no GPU dispatch after cancellation during OPFS readback');
+  } finally {
+    releaseQueue();
+    await blocker;
+  }
+  await advance(15);
+  assert.equal(commitCalls2, 0, 'released readback queue still did not enter commitAsync');
+  assert.equal(harness2.computeCalls, 0, 'released readback queue still did not dispatch GPU');
+  assert.equal(state().pointCloudDeviationComputed, false);
+
+  // 3. Abort AFTER GPU dispatch is admitted: admitted GPU work is non-cancellable and completes.
+  await firstOpening();
+  const scene3 = await reopen();
+  let releaseGpu = () => {};
+  let gpuEntered = false;
+  const harness3 = installDeviationRenderer(scene3, {
+    delayCompute: () => new Promise<void>((resolve) => {
+      gpuEntered = true;
+      releaseGpu = resolve;
+    }),
+  });
+  const abort3 = new AbortController();
+  let commitCalls3 = 0;
+  const ctx3 = {
+    signal: abort3.signal,
+    model: { id: MODEL, name: MODEL, expressIdOffset: 0, maxExpressId: 7 },
+    commitAsync: <T,>(fn: () => Promise<T>) => { commitCalls3++; return fn(); },
+  } as unknown as OperationExecutionContext;
+  const pending3 = computeOp.execute({ tolerance_metres: 0.05 }, ctx3);
+  for (let i = 0; i < 50 && !gpuEntered; i++) await advance(10);
+  assert.ok(gpuEntered, 'GPU dispatch was admitted');
+  abort3.abort(new Error('late cancellation after dispatch'));
+  releaseGpu();
+  const report3 = await pending3 as { overall: { count: number } };
+  assert.equal(commitCalls3, 1);
+  assert.equal(harness3.dispatches, 1);
+  assert.ok(report3.overall.count > 0, 'admitted GPU work completes despite late abort');
+  assert.equal(state().pointCloudDeviationComputed, true);
+});
+
+it('#14770 deleted instanced wall is excluded from deviation BVH while hidden undeleted instanced wall stays included', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  const harness = installDeviationRenderer(scene);
+
+  // Baseline: 3 flat (36) + 3 instanced (36) = 72 triangles.
+  const baseline = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(baseline.result.bvhTriangles, 72);
+
+  // Hide undeleted instanced wall 4: still included in BVH (72 triangles).
+  state().hideEntities([4]);
+  const hiddenOnly = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(hiddenOnly.result.bvhTriangles, 72, 'hidden undeleted instanced wall stays in BVH');
+
+  // Delete instanced wall 3 (tombstone): its 12 triangles must drop out (60 triangles left).
+  editable().deleteEntity(3);
+  const afterDelete = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(afterDelete.result.bvhTriangles, 60, 'deleted instanced wall 3 is excluded from deviation BVH');
+
+  // Also verify first-opening parity when instanced wall 3 is deleted.
+  const firstScene = await firstOpening();
+  const firstHarness = installDeviationRenderer(firstScene);
+  editable().deleteEntity(3);
+  const firstAfterDelete = await computeNativeDeviation(firstHarness.renderer, 1.0);
+  assert.equal(firstAfterDelete.result.bvhTriangles, 60, 'first-opening deviation also excludes deleted instanced wall 3');
+});

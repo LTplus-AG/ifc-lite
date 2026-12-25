@@ -22,13 +22,14 @@ import { resolve as resolveI18n } from '@/i18n/registry';
 import { geometryVolumesSurviveAlignment } from '@/lib/compare/alignmentTrust';
 import { isSeededSnapshot, sharedMeshedIds } from '@/lib/object-count';
 import { keepsFlatMeshesStored, ModelShapesUnreadableError, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
-import { storedSceneRead, storedSceneReadRevision, subscribeStoredSceneRead } from '@/lib/geometry-backing/stored-scene-read';
+import { storedSceneRead, storedSceneReadFor, storedSceneReadRevision, subscribeStoredSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import {
   getOpfsAnalysisBacking,
   hasOpfsFlatEntity,
   type OpfsAnalysisBacking,
 } from '@/services/opfs-cache/opfs-analysis-backing';
 import { toGlobalIdFromModels } from '@/store/globalId';
+import { storedOccurrenceOwners } from '@/store/instancedShardQueue';
 import type { EntityRef, FederatedModel } from '@/store/types';
 import { collectMeshAreas, type MeshAreaEntry } from './mesh-area';
 
@@ -98,7 +99,20 @@ function hasStoredFlatMesh(
   if (!keepsFlatMeshesStored(model)) return false;
   const store = model.ifcDataStore as IfcDataStore | null | undefined;
   const backing = store ? getOpfsAnalysisBacking(store) : undefined;
-  if (backing && store) return hasOpfsFlatEntity(store, localId);
+  if (backing && store) {
+    if (hasOpfsFlatEntity(store, localId)) return true;
+    // Secondary owners of a stored colour-merged mesh appear in sharedMeshedIds
+    // without a dedicated flatEvidence row; exclude instanced-only entities.
+    return Boolean(
+      model.geometryResult
+      && isSeededSnapshot(model.geometryResult)
+      && sharedMeshedIds(model.geometryResult).has(globalId)
+      && !storedOccurrenceOwners(model.id).has(localId)
+      && !model.geometryResult.instancedGeometryHashes?.has(globalId)
+      && !model.geometryResult.instancedGeometryAabbs?.has(globalId)
+      && !model.geometryResult.instancedGeometryVolumes?.has(globalId),
+    );
+  }
   return Boolean(
     model.geometryResult
     && isSeededSnapshot(model.geometryResult)
@@ -289,6 +303,10 @@ export function resolveSelectionMeshAreas(
   for (const ref of refs) {
     const modelKey = modelKeyFor(models, ref);
     const globalId = toGlobalIdFromModels(models, ref.modelId, ref.expressId);
+    if (mutationViews.get(modelKey)?.isDeleted(ref.expressId)) {
+      meshAreas.push(undefined);
+      continue;
+    }
     const residentSource = meshAreasByModel.get(modelKey);
     if (residentSource?.residentIds.has(globalId)) {
       const entry = residentSource.areas.get(globalId);
@@ -302,7 +320,10 @@ export function resolveSelectionMeshAreas(
     }
 
     const model: StoredAreaModel | undefined = models.size === 0 ? legacyModel : models.get(modelKey);
-    if (storedSceneRead() && (!model || !model.ifcDataStore || !model.geometryResult)) {
+    const targetReading = ref.modelId === 'legacy'
+      ? (storedSceneReadFor('legacy') !== undefined || (models.size === 0 && storedSceneRead() !== undefined))
+      : storedSceneReadFor(ref.modelId) !== undefined;
+    if (targetReading && (!model || !model.ifcDataStore || !model.geometryResult)) {
       meshAreaLoading += 1;
       continue;
     }

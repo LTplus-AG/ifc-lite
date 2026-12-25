@@ -540,3 +540,98 @@ it('#14770 late settlement from a superseded backing never overwrites newer succ
   assert.equal(latest?.summary?.meshArea.withMesh, 0, 'late A did not seed stale areas under B');
   assert.equal(readsB2, 1, 'late A did not trigger a reread of B');
 });
+
+/** Merge two dedicated meshes into a single colour-merged mesh carrying per-vertex entityIds. */
+function colourMergedMesh(primary: MeshData, secondary: MeshData): MeshData {
+  const vA = primary.positions.length / 3;
+  const vB = secondary.positions.length / 3;
+  const positions = new Float32Array(primary.positions.length + secondary.positions.length);
+  positions.set(primary.positions, 0);
+  positions.set(secondary.positions, primary.positions.length);
+  const normals = new Float32Array(primary.normals.length + secondary.normals.length);
+  normals.set(primary.normals, 0);
+  normals.set(secondary.normals, primary.normals.length);
+  const indices = new Uint32Array(primary.indices.length + secondary.indices.length);
+  indices.set(primary.indices, 0);
+  for (let i = 0; i < secondary.indices.length; i++) indices[primary.indices.length + i] = secondary.indices[i] + vA;
+  const entityIds = new Uint32Array(vA + vB);
+  entityIds.fill(primary.expressId, 0, vA);
+  entityIds.fill(secondary.expressId, vA, vA + vB);
+  return { ...primary, positions, normals, indices, entityIds };
+}
+
+it('#14770 colour-merged meshes attribute triangulated surface area per entity owner for both resident and stored shapes', async () => {
+  const merged = colourMergedMesh(wall(1, 0, [1, 0, 0, 1]), wideWall(2));
+
+  // 1. Resident colour-merged mesh: primary Wall 1 = 6 m², secondary Wall 2 = 10 m², together = 16 m².
+  await firstOpening();
+  const current = useViewerStore.getState().models.get(MODEL)!;
+  useViewerStore.setState({
+    models: new Map([[MODEL, { ...current, geometryResult: { ...current.geometryResult!, meshes: [merged] } }]]),
+  });
+
+  select({ modelId: MODEL, expressId: 1 });
+  render(<Probe />);
+  assert.equal(latest?.summary?.meshArea.withMesh, 1);
+  assert.equal(latest?.summary?.meshArea.total, 6, 'primary owner gets only its own triangles');
+
+  select({ modelId: MODEL, expressId: 2 });
+  assert.equal(latest?.summary?.meshArea.withMesh, 1, 'secondary owner is resolved from resident colour-merged mesh');
+  assert.equal(latest?.summary?.meshArea.total, 10, 'secondary owner gets its own 10 m²');
+
+  select({ modelId: MODEL, expressId: 1 }, { modelId: MODEL, expressId: 2 });
+  assert.equal(latest?.summary?.meshArea.withMesh, 2);
+  assert.equal(latest?.summary?.meshArea.total, 16);
+  cleanup();
+
+  // 2. Stored OPFS colour-merged mesh: lazy readback partitions areas per entityIds owner too.
+  await firstOpening();
+  await reopen();
+  const storedModel = useViewerStore.getState().models.get(MODEL)!;
+  const origBacking = getOpfsAnalysisBacking(storedModel.ifcDataStore!)!;
+  let storedReads = 0;
+  setOpfsAnalysisBacking(storedModel.ifcDataStore!, {
+    ...origBacking,
+    flatEvidence: [{ expressId: 1 }, { expressId: 5 }],
+    readMeshes: async () => {
+      storedReads += 1;
+      return [merged, wall(5, 20, [1, 0, 0, 1])];
+    },
+  });
+
+  // Instanced-only Wall 3 still triggers zero OPFS reads.
+  select({ modelId: MODEL, expressId: 3 });
+  render(<Probe />);
+  assert.equal(storedReads, 0, 'instanced-only Wall 3 still triggers no OPFS read');
+
+  select({ modelId: MODEL, expressId: 2 });
+  await waitFor(() => latest?.summary?.meshArea.withMesh === 1, 'stored secondary owner area resolves', 2500);
+  assert.equal(storedReads, 1);
+  assert.equal(latest?.summary?.meshArea.total, 10, 'stored secondary owner gets its own 10 m²');
+
+  select({ modelId: MODEL, expressId: 1 });
+  assert.equal(latest?.summary?.meshArea.withMesh, 1);
+  assert.equal(latest?.summary?.meshArea.total, 6, 'stored primary owner gets its own 6 m² from cache');
+  assert.equal(storedReads, 1);
+});
+
+it('#14770/#14752 unrelated model B storedSceneRead does not mark incomplete target model A as loading', async () => {
+  await firstOpening();
+  await reopen();
+  const reopenedModel = useViewerStore.getState().models.get(MODEL)!;
+  useViewerStore.setState({
+    models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+    ifcDataStore: null,
+    geometryResult: null,
+  });
+
+  const endOtherRead = storedSceneDrawn({ id: 'unrelated-model-b', name: 'Other' });
+  try {
+    select({ modelId: MODEL, expressId: 1 });
+    const root = render(<Probe />);
+    assert.equal(latest?.summary?.meshAreaLoading, 0, 'unrelated model B pending read must not mark model A loading');
+    assert.equal(root.querySelector('[data-status="running"]'), null);
+  } finally {
+    endOtherRead(true);
+  }
+});

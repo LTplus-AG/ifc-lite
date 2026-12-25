@@ -89,37 +89,47 @@ export interface ExistingDiffAttrConflict {
   readonly attr: string;
 }
 
+export interface ExistingDiffAttrScan {
+  readonly conflicts: readonly ExistingDiffAttrConflict[];
+  readonly warning?: string;
+}
+
+const MAX_GIT_ATTR_BUFFER = 64 * 1024 * 1024;
+
 /**
- * Ask Git directly (`git check-attr diff`) for `sample.ifc` and all tracked
- * `.ifc` paths so path globs, recursive globs, case-insensitive patterns,
- * attribute macros, and nested `.gitattributes` files are caught using Git's
- * own attribute engine.
+ * Ask Git directly (`git check-attr -z --stdin diff`) for `sample.ifc` and all
+ * tracked `.ifc` paths (using `git ls-files -z` so non-ASCII paths such as
+ * umlauts/accents are never octal-quoted and there is no 200-file cap).
  */
-export function findExistingGitDiffAttrConflicts(repoRoot: string): ExistingDiffAttrConflict[] {
+export function findExistingGitDiffAttrConflicts(repoRoot: string): ExistingDiffAttrScan {
   const candidates = new Set<string>(['sample.ifc']);
+  const warnings: string[] = [];
   try {
-    const tracked = execFileSync('git', ['ls-files'], {
+    const tracked = execFileSync('git', ['ls-files', '-z'], {
       cwd: repoRoot,
       encoding: 'utf8',
+      maxBuffer: MAX_GIT_ATTR_BUFFER,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    for (const line of tracked.split(/\r?\n/)) {
-      const p = line.trim();
-      if (p && /\.ifc$/i.test(p)) {
+    for (const p of tracked.split('\0')) {
+      if (p !== '' && /\.ifc$/i.test(p)) {
         candidates.add(p);
-        if (candidates.size >= 200) break;
       }
     }
-  } catch {
-    // swallow-ok: empty or fresh repos still check sample.ifc
+  } catch (error) {
+    warnings.push(
+      `Could not list tracked .ifc files via git ls-files -z (${(error as Error).message.trim()}); checked sample.ifc only.`,
+    );
   }
 
   const paths = [...candidates];
   try {
-    const out = execFileSync('git', ['check-attr', '-z', 'diff', '--', ...paths], {
+    const out = execFileSync('git', ['check-attr', '-z', '--stdin', 'diff'], {
       cwd: repoRoot,
       encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
+      input: `${paths.join('\0')}\0`,
+      maxBuffer: MAX_GIT_ATTR_BUFFER,
+      stdio: ['pipe', 'pipe', 'pipe'],
     });
     const parts = out.split('\0');
     const conflicts: ExistingDiffAttrConflict[] = [];
@@ -130,10 +140,12 @@ export function findExistingGitDiffAttrConflicts(repoRoot: string): ExistingDiff
         conflicts.push({ path: filePath, attr: attrValue });
       }
     }
-    return conflicts;
-  } catch {
-    // swallow-ok: git check-attr failure falls back to file-level inspection
-    return [];
+    return { conflicts, ...(warnings.length > 0 ? { warning: warnings.join(' ') } : {}) };
+  } catch (error) {
+    warnings.push(
+      `Could not verify existing Git diff attributes via git check-attr (${(error as Error).message.trim()}).`,
+    );
+    return { conflicts: [], warning: warnings.join(' ') };
   }
 }
 

@@ -308,6 +308,32 @@ describe('git-setup and git-diff temporary Git repository end-to-end', () => {
       expect(refusedGlob.stderr).toContain('Refusing to override');
     }
 
+    // Non-ASCII path (umlaut) and repos with >200 tracked `.ifc` files are both checked via `ls-files -z` + `check-attr -z --stdin` (L1).
+    const umlautRepo = join(workRoot, 'umlaut-repo');
+    execFileSync('git', ['init', '-b', 'main', umlautRepo], { encoding: 'utf8' });
+    await mkdir(join(umlautRepo, 'Gebäude'), { recursive: true });
+    await writeFile(join(umlautRepo, 'Gebäude', 'x.ifc'), modelText(), 'utf-8');
+    expect(git(umlautRepo, ['add', 'Gebäude/x.ifc']).status).toBe(0);
+    await writeFile(join(umlautRepo, '.gitattributes'), 'Gebäude/*.ifc -diff\n', 'utf-8');
+    const refusedUmlaut = runCli(wrapper, ['git-setup', '--write', '--repo', umlautRepo, '--command', wrapper]);
+    expect(refusedUmlaut.status).toBe(2);
+    expect(refusedUmlaut.stderr).toContain('Gebäude/x.ifc');
+
+    const manyRepo = join(workRoot, 'many-repo');
+    execFileSync('git', ['init', '-b', 'main', manyRepo], { encoding: 'utf8' });
+    await mkdir(join(manyRepo, 'a'), { recursive: true });
+    await mkdir(join(manyRepo, 'z'), { recursive: true });
+    const stub = modelText();
+    await Promise.all([
+      ...Array.from({ length: 250 }, (_, i) => writeFile(join(manyRepo, 'a', `m${String(i).padStart(3, '0')}.ifc`), stub, 'utf-8')),
+      writeFile(join(manyRepo, 'z', 'tail.ifc'), stub, 'utf-8'),
+    ]);
+    expect(git(manyRepo, ['add', 'a', 'z']).status).toBe(0);
+    await writeFile(join(manyRepo, '.gitattributes'), 'z/*.ifc -diff\n', 'utf-8');
+    const refusedMany = runCli(wrapper, ['git-setup', '--write', '--repo', manyRepo, '--command', wrapper]);
+    expect(refusedMany.status).toBe(2);
+    expect(refusedMany.stderr).toContain('z/tail.ifc');
+
     // Shell metacharacters such as `&` or spaces in `--command` are single-quoted and execute safely in Git (G8).
     const specialDir = join(workRoot, 'R&D bin');
     await mkdir(specialDir, { recursive: true });

@@ -229,7 +229,9 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
 
   const existingConfig = readExistingGitConfig(plan.scope, repoRoot ?? cwd);
   const subfolderConflicts = repoRoot ? scanSubfolderGitattributes(repoRoot) : [];
-  const checkAttrConflicts = repoRoot ? findExistingGitDiffAttrConflicts(repoRoot) : [];
+  const checkAttrScan = repoRoot ? findExistingGitDiffAttrConflicts(repoRoot) : { conflicts: [] };
+  const checkAttrConflicts = checkAttrScan.conflicts;
+  if (checkAttrScan.warning) warnings.push(checkAttrScan.warning);
 
   if (existingAttr.conflictingLine) {
     if (!options.force) {
@@ -240,7 +242,9 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
     }
     warnings.push(`Overrode existing .gitattributes rule "${existingAttr.conflictingLine}" in "${attributesPath}".`);
   } else if (checkAttrConflicts.length > 0) {
-    const summary = checkAttrConflicts.map((c) => `${c.path} (diff=${c.attr})`).join(', ');
+    const shown = checkAttrConflicts.slice(0, 5).map((c) => `${c.path} (diff=${c.attr})`).join(', ');
+    const extra = checkAttrConflicts.length > 5 ? ` (+${checkAttrConflicts.length - 5} more)` : '';
+    const summary = `${shown}${extra}`;
     if (!options.force) {
       throw new GitIfcInputError(
         'usage',

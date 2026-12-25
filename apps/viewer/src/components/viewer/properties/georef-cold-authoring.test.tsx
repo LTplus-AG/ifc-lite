@@ -81,9 +81,12 @@ async function choose(label: string) {
   click(button(label)!);
 }
 
-async function parseSample() {
-  const file = await readFile(new URL('../../../../public/samples/hello-wall.ifc', import.meta.url));
-  return new IfcParser().parseColumnar(Uint8Array.from(file).buffer, { disableWorkerScan: true });
+/** The sample model; its IfcSite has no location unless `angles` gives RefLatitude and RefLongitude. */
+async function parseSample(angles = '$,$') {
+  const file = await readFile(new URL('../../../../public/samples/hello-wall.ifc', import.meta.url), 'utf8');
+  const site = "'My Site',$,$,#53,$,$,$,";
+  const bytes = new TextEncoder().encode(file.replace(`${site}$,$,`, () => `${site}${angles},`));
+  return new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true });
 }
 
 async function seed() {
@@ -158,9 +161,9 @@ it('a runtime that does not load is reported, and the draft stays open to place 
   assert.equal(useViewerStore.getState().georefMutations.get('m')?.projectedCRS?.name, 'EPSG:2154');
 });
 
-/** The site rows of a model whose IfcSite has no location. */
-async function openSite() {
-  seedGeorefModel(await parseSample());
+/** The site rows of the sample model. */
+async function openSite(angles?: string) {
+  seedGeorefModel(await parseSample(angles));
   const ui = render(<GeorefSiteSection modelId="m" editable />);
   click(ui.querySelector('button')!);
   const row = (label: string) => {
@@ -222,4 +225,82 @@ it('site coordinates are taken back and reported when the runtime does not load'
   enter('RefLongitude', '8.25');
   await arrive();
   assert.equal(siteEdits().length, 2, 'and can be entered again');
+});
+
+/** Loads the model again: another store under the same model id, with the same IfcSite id. */
+async function replaceModel() {
+  const ifcDataStore = await parseSample();
+  act(() => useViewerStore.setState(({ models }) => ({ models: new Map(models).set('m', { ...models.get('m')!, ifcDataStore }) })));
+  await settle();
+}
+
+it('dropping what waited for a replaced model leaves the values entered for its replacement', async () => {
+  const { row, enter } = await openSite();
+  enter('RefLatitude', '47.5');
+  const first = runtime.loading;
+  await replaceModel();
+  assert.doesNotMatch(row('RefLatitude').textContent ?? '', /47\.5/, 'not shown for the replacement');
+
+  runtime.loading = deferred();
+  enter('RefLatitude', '10.5');
+  enter('RefLongitude', '20.25');
+  first.reject(new TypeError('Failed to fetch dynamically imported module'));
+  await settle();
+  assert.deepEqual(messages(), [NOT_SAVED]);
+  assert.match(row('RefLatitude').textContent ?? '', /10\.5/, 'still waiting');
+  assert.match(row('RefLongitude').textContent ?? '', /20\.25/);
+  await arrive();
+  assert.deepEqual(new Map(siteEdits()), new Map([[9, [10, 30, 0, 0]], [10, [20, 15, 0, 0]]]));
+});
+
+it('a value that waited for a replaced model is not combined with one entered for its replacement', async () => {
+  const { enter } = await openSite();
+  enter('RefLatitude', '47.5');
+  await replaceModel();
+  enter('RefLongitude', '8.25');
+  await arrive();
+  assert.deepEqual(siteEdits(), []);
+  assert.deepEqual(messages(), [NOT_SAVED, resolve('properties.georef.site.needsBoth')]);
+});
+
+it('a held coordinate is not combined with one entered for a replacement of its model', async () => {
+  const { row, enter } = await openSite();
+  await arrive();
+  enter('RefLatitude', '47.5');
+  await settle();
+  assert.match(row('RefLatitude').textContent ?? '', /47\.5/, 'held for the longitude');
+  await replaceModel();
+  assert.doesNotMatch(row('RefLatitude').textContent ?? '', /47\.5/);
+  enter('RefLongitude', '8.25');
+  assert.deepEqual(siteEdits(), []);
+  enter('RefLatitude', '10.5');
+  assert.deepEqual(new Map(siteEdits()), new Map([[9, [10, 30, 0, 0]], [10, [8, 15, 0, 0]]]));
+});
+
+const LOCATED = '(46,0,0,0),(7,0,0,0)';
+
+it('coordinates that waited for a located site are one undo step', async () => {
+  const { row, enter } = await openSite(LOCATED);
+  assert.match(row('RefLatitude').textContent ?? '', /46°/);
+  enter('RefLatitude', '47');
+  enter('RefLongitude', '8');
+  await arrive();
+  assert.deepEqual(new Map(siteEdits()), new Map([[9, [47, 0, 0, 0]], [10, [8, 0, 0, 0]]]));
+  act(() => useViewerStore.getState().undo('m'));
+  await settle();
+  assert.deepEqual(siteEdits(), []);
+  assert.match(row('RefLatitude').textContent ?? '', /46°/);
+  assert.match(row('RefLongitude').textContent ?? '', /7°/);
+});
+
+it('coordinates that waited are all refused when one of them is invalid', async () => {
+  const { row, enter } = await openSite(LOCATED);
+  enter('RefLatitude', '47');
+  enter('RefLongitude', '181');
+  await arrive();
+  assert.deepEqual(siteEdits(), []);
+  assert.match(row('RefLatitude').textContent ?? '', /46°/);
+  assert.match(row('RefLongitude').textContent ?? '', /7°/);
+  assert.equal(messages().length, 1);
+  assert.match(messages()[0], /The site location was not written/);
 });

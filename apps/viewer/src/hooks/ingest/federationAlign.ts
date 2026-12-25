@@ -221,7 +221,7 @@ function applyAlignmentTransformAndUpdateBounds(
     console.warn('[ifc-lite] Same-CRS alignment refused: an inline point cloud could not be aligned.');
     return false;
   }
-  const instanced = instances?.stage(affinePointMap(transform));
+  const instanced = instances?.stage(affinePointMap(transform), sourceInfo ?? originalCoordinateInfo);
   if (instanced === null) {
     restoreSourceFrame();
     console.warn('[ifc-lite] Same-CRS alignment refused: a repeated part could not be aligned.');

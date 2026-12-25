@@ -9,22 +9,33 @@ import type { SymbolicDrawingLine } from '@/lib/overlay-parse/symbolic-drawing-l
 import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
-import { displayedTranslation } from '@/lib/model-placement/state';
-import { toRenderTranslation } from '@/lib/model-placement/translation';
+import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
+import { buildRenderPointTransform, type RenderPointTransform } from '@/lib/model-placement/render-point-transform';
 
 /**
  * The model the symbolic stream was parsed from (`store`): its id, for the global ids the
- * hidden set holds, and its displayed translation in the render frame, which the cutter's
- * meshes already carry and the overlay applies through `placedSymbols`.
+ * hidden set holds, and its workspace placement transform (alignment, manual turn and
+ * manual translation), which the cutter's meshes already carry and the overlay applies
+ * through `placedSymbols`.
  */
 function gridOwner(
   { models, modelPlacement }: ReturnType<typeof useViewerStore.getState>,
   store: object | null,
-): { modelId: string; visible: boolean; offset: [number, number, number] } {
+): { modelId: string; visible: boolean; transform: RenderPointTransform | null } {
   for (const [modelId, model] of models) {
-    if (model.ifcDataStore === store) return { modelId, visible: model.visible !== false, offset: toRenderTranslation(displayedTranslation(modelPlacement, modelId)) };
+    if (model.ifcDataStore === store) {
+      return {
+        modelId,
+        visible: model.visible !== false,
+        transform: buildRenderPointTransform({
+          alignmentMap: model.instanceAlignment?.frame.map,
+          rotation: placementFor(modelPlacement, modelId).rotation,
+          translation: displayedTranslation(modelPlacement, modelId),
+        }),
+      };
+    }
   }
-  return { modelId: 'legacy', visible: true, offset: [0, 0, 0] };
+  return { modelId: 'legacy', visible: true, transform: null };
 }
 
 /**
@@ -87,7 +98,7 @@ export function drawingWithGrid(
   const owned: Drawing2D = { ...drawing, gridSymbols: [] };
   const state = useViewerStore.getState();
   if (state.typeVisibility?.ifcGrid === false) return owned;
-  const { modelId, visible, offset: [dx, dy, dz] } = gridOwner(state, view.store);
+  const { modelId, visible, transform } = gridOwner(state, view.store);
   if (!visible) return owned;
   // Hides and lens hides apply, as on the 3D grid overlay.
   const isHidden = (expressId: number) => {
@@ -96,10 +107,30 @@ export function drawingWithGrid(
   };
   const mutationView = modelId === 'legacy' ? getLegacyMutationView(state.mutationViews) : state.mutationViews.get(modelId);
   const hidden = view.store ? gridLineHidden(view.store, mutationView, isHidden) : isHidden;
-  const shift = (p: GridAxisWorld['start']) => ({ x: p.x + dx, y: p.y + dy, z: p.z + dz });
-  const axes = gridAxesFromLines(symbolicLines)
-    .filter((axis) => !hidden(axis.entityId))
-    .map((axis) => ({ ...axis, start: shift(axis.start), via: axis.via?.map(shift), end: shift(axis.end) }));
+  const mapPoint = (p: GridAxisWorld['start']): GridAxisWorld['start'] | null => {
+    if (!transform) return p;
+    const mapped = transform(p.x, p.y, p.z);
+    return mapped ? { x: mapped[0], y: mapped[1], z: mapped[2] } : null;
+  };
+  const axes: GridAxisWorld[] = [];
+  for (const axis of gridAxesFromLines(symbolicLines)) {
+    if (hidden(axis.entityId)) continue;
+    const start = mapPoint(axis.start);
+    const end = mapPoint(axis.end);
+    if (!start || !end) continue;
+    let via: GridAxisWorld['via'];
+    if (axis.via) {
+      via = [];
+      let ok = true;
+      for (const point of axis.via) {
+        const mapped = mapPoint(point);
+        if (!mapped) { ok = false; break; }
+        via.push(mapped);
+      }
+      if (!ok) continue;
+    }
+    axes.push({ ...axis, start, via, end });
+  }
   if (axes.length === 0) return owned;
   if (view.axis === 'y') return withGridSymbols(owned, planGridSymbols(axes, view.flipped));
   const elevation = {

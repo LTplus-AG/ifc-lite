@@ -6391,11 +6391,7 @@
     "countJsonldNodes: function",
     "countObjVertices: function",
     "countStepEntities: function",
-    "countUsdMeshes: function",
-    "exportRustArtifact: function",
-    "hasObjVertex: function",
-    "hasStepEntity: function",
-    "hasUsdMesh: function"
+    "countUsdMeshes: function"
   ],
   "@ifc-lite/export/merged-exporter": [
     "ExportProgress: interface",
@@ -10444,8 +10440,8 @@
     "IfcInputError: class",
     "IfcInputErrorCode: type",
     "assertParsedEntities: function",
-    "validateStepInput: function",
-    "validateStepModelBytes: function"
+    "plainStepModelBytes: function",
+    "validateStepInput: function"
   ],
   "@ifc-lite/parser/structural-glyphs": [
     "StructuralGlyph: type",

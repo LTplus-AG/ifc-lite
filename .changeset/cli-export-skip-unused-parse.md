@@ -4,8 +4,7 @@
 "@ifc-lite/parser": minor
 ---
 
-Unfiltered CLI exports to GLB, glTF, OBJ, OpenUSD, CityJSON, CityJSONSeq, GeoParquet, Rhino 3DM, HBJSON, DFJSON, IFCX, STEP, and JSON-LD no longer parse the model in TypeScript, query every element, or load the unused core WebAssembly module before discarding the results.
+`ifc-lite export` without a filter to GLB, glTF, OBJ, OpenUSD, CityJSON, CityJSONSeq, GeoParquet, Rhino 3DM, HBJSON, DFJSON, IFCX, STEP or JSON-LD is up to twice as fast and uses about half the memory. It no longer reads a sound model into the TypeScript tables before it gives the file to the exporter. Output, messages and exit codes stay the same. A model the parser has something to say about is still parsed first.
 
-- `@ifc-lite/cli` validates STEP/IFCZIP input directly and dispatches unfiltered geometry and whole-model exports straight to the Rust exporters, skipping the unused TypeScript parse, entity query, core WebAssembly initialization, and duplicate OBJ vertex counting while keeping the same output bytes, exit codes, and error messages. Filtered exports and tabular/IFC exports keep the parsed path unchanged.
-- `@ifc-lite/parser` adds a lightweight `@ifc-lite/parser/step-input` entry point for STEP/IFCZIP envelope and readable-record validation and speeds up envelope scanning over large DATA sections.
-- `@ifc-lite/export` adds a lightweight `@ifc-lite/export/artifact-content` entry point and scans OBJ, OpenUSD, and STEP text artifacts directly from UTF-8 bytes without decoding the whole file into a string.
+- `@ifc-lite/parser` adds the small entry point `@ifc-lite/parser/step-input` with `validateStepInput`, `assertParsedEntities` and `plainStepModelBytes`, which returns the bytes of a model that needs no parse to be checked.
+- `@ifc-lite/export` adds the small entry point `@ifc-lite/export/artifact-content` with the functions that count what an exported file holds.

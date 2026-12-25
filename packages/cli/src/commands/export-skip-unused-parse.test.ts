@@ -230,6 +230,29 @@ describe('direct export edge-case parity with origin/main', () => {
     ]);
   });
 
+  it.each([
+    ['a schema name with an escape', (step: string) => step.replace(/FILE_SCHEMA\s*\(\(\s*'[^']*'/, "FILE_SCHEMA(('IFC4\\X\\584_DEV_20250101'"), /schema: FILE_SCHEMA .* is an IFC 4\.4 draft/],
+    ['a record with too many attributes', (step: string) => step.replace('DATA;', `DATA;\n#900001=IFCWALL(${Array(257).fill('$').join(',')});`), /record holds more than 256 attributes/],
+  ])('gives a model with %s to the parser, which reports it', async (_name, change, message) => {
+    const dir = mkTmpDir();
+    const input = join(dir, 'odd.ifc');
+    writeFileSync(input, change(readFileSync(SAMPLE_IFC4, 'latin1')), 'latin1');
+    const parseSpy = vi.spyOn(IfcParser.prototype, 'parseColumnar');
+    const said = [vi.spyOn(console, 'error'), vi.spyOn(console, 'warn')].map((spy) => spy.mockImplementation(() => {}));
+    const { stderr } = await runExport([input, '--format', 'glb', '--out', join(dir, 'a.glb')]);
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+    expect(stderr + said.flatMap((spy) => spy.mock.calls.flat()).join('\n')).toMatch(message);
+  });
+
+  it('refuses an empty filter value and leaves an existing output file alone', async () => {
+    const dir = mkTmpDir();
+    const out = join(dir, 'a.glb');
+    writeFileSync(out, 'KEEP');
+    const { exited } = await runExport([SAMPLE_IFC4, '--format', 'glb', '--limit', '', '--out', out]);
+    expect(exited).toBe(true);
+    expect(readFileSync(out, 'utf8')).toBe('KEEP');
+  });
+
   it('refuses damaged, non-STEP, gzip, IFCX, empty, truncated, garbage-DATA, missing, directory, and unwritable inputs identically to main', async () => {
     const dir = mkTmpDir();
     const fEmpty = join(dir, 'empty.ifc'); writeFileSync(fEmpty, '');

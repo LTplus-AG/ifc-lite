@@ -52,11 +52,6 @@ export function ifc4x4DraftIdentifier(header: IfcSourceHeader | undefined): stri
   return chosen !== undefined && asciiUpper(chosen.trim()).startsWith(IFC4X4_DRAFT) ? chosen : undefined;
 }
 
-/** What a load says about such a draft. */
-export function draftSchemaMessage(draft: string): string {
-  return `schema: FILE_SCHEMA '${draft}' is an IFC 4.4 draft, read with the IFC4X3 schema; IFC 4.4-only entities and attributes are not modelled`;
-}
-
 /** Upper-case the ASCII letters and nothing else. See `detectSchemaVersion`. */
 function asciiUpper(text: string): string {
   let out = '';

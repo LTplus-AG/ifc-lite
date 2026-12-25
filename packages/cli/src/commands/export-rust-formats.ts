@@ -7,8 +7,7 @@
  * JSON-LD, IFCX, USD, STEP, plus the whole-model energy formats (HBJSON, DFJSON).
  *
  * Loads `@ifc-lite/wasm/extras` directly instead of instantiating the unused
- * core geometry WASM through `GeometryProcessor`, and avoids redundant passes
- * over large text artifacts when debug logging is off.
+ * core geometry WASM through `GeometryProcessor`.
  */
 
 import { readFile, writeFile } from 'node:fs/promises';
@@ -21,9 +20,7 @@ import {
   countJsonldNodes,
   countObjVertices,
   countStepEntities,
-  hasObjVertex,
-  hasStepEntity,
-  hasUsdMesh,
+  countUsdMeshes,
 } from '@ifc-lite/export/artifact-content';
 import { getFlag, hasFlag, fatal, writeOutput } from '../output.js';
 import { logger } from '../logger.js';
@@ -146,7 +143,7 @@ export async function exportRustFormatBytes(
       // OpenUSD (.usda ASCII) — whole-model Z-up USD stage (geometry-backed).
       const out = refusingEmpty(
         () => api.exportUsd(bytes),
-        hasUsdMesh,
+        (artifact) => countUsdMeshes(artifact) > 0,
         'USD export produced 0 meshes — the model has no exportable render geometry (or geometry production failed).',
       );
       if (out == null) fatal('USD export failed (geometry pipeline not initialized)');
@@ -155,7 +152,7 @@ export async function exportRustFormatBytes(
       const schema = (await resolveExportSchemaFlag(args))?.normalized ?? '';
       const out = api.exportStep(bytes, schema, isolationArg, '');
       if (out == null) fatal('STEP export failed (geometry pipeline not initialized)');
-      const stepCount = debugEnabled ? countStepEntities(out) : (hasStepEntity(out) ? 1 : 0);
+      const stepCount = countStepEntities(out);
       if (stepCount === 0) {
         fatal(
           filterActive
@@ -186,11 +183,8 @@ export async function exportRustFormatBytes(
       const out = refusingEmpty(
         () => api.exportObj(bytes, true, emptyHidden, isolationArg),
         (artifact) => {
-          if (debugEnabled) {
-            vertexCount = countObjVertices(artifact);
-            return vertexCount > 0;
-          }
-          return hasObjVertex(artifact);
+          vertexCount = countObjVertices(artifact);
+          return vertexCount > 0;
         },
         objEmpty,
       );

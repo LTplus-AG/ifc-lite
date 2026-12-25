@@ -13,12 +13,13 @@
 import { IfcInputError, type IfcInputErrorCode } from './ifc-input-error.js';
 import { unwrapIfcZipView } from './ifczip.js';
 import { STEP_TRIVIA } from './step-trivia.js';
-import { reportDamagedHeader, reportScanDiagnostics } from './scan-report.js';
+import { readHeader } from './step-header-quotes.js';
 import { inspectStepEnvelope } from './step-envelope.js';
 import { StepTokenizer } from './tokenizer.js';
 
 export { IfcInputError, type IfcInputErrorCode };
 
+const LATIN1 = new TextDecoder('latin1');
 const STEP_START = new RegExp(`^${STEP_TRIVIA}ISO-10303-21${STEP_TRIVIA};`);
 
 function decodeHeaderSnippet(bytes: Uint8Array): string {
@@ -28,11 +29,12 @@ function decodeHeaderSnippet(bytes: Uint8Array): string {
   return new TextDecoder('utf-8').decode(view);
 }
 
-async function validateStepEnvelope(
+/** Validate a STEP envelope and unwrap IFCZIP. Signature mode preserves recovery loaders. Never exits the process. */
+export async function validateStepInput(
   input: Uint8Array | ArrayBuffer,
-  label: string,
-  options: { envelope?: 'complete' | 'signature' },
-): Promise<{ bytes: Uint8Array; envelope?: { data: boolean; footer: boolean; dataContent: boolean } }> {
+  label = 'input',
+  options: { envelope?: 'complete' | 'signature' } = {},
+): Promise<Uint8Array> {
   let bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   if (bytes.byteLength === 0) {
     throw new IfcInputError('EMPTY_INPUT', `${label} is empty (0 bytes)`);
@@ -53,7 +55,7 @@ async function validateStepEnvelope(
     throw new IfcInputError('INVALID_STEP', `${label} is not a valid IFC/STEP file`);
   }
 
-  if (options.envelope === 'signature') return { bytes };
+  if (options.envelope === 'signature') return bytes;
 
   // A marker is meaningful only outside STEP strings/comments. Walk bytes so
   // even very large files need no full-size decoded allocation.
@@ -70,55 +72,72 @@ async function validateStepEnvelope(
     throw new IfcInputError('MISSING_DATA', `${label} has no DATA section, so it contains no IFC entities.`);
   }
 
-  return { bytes, envelope };
-}
-
-/** Validate a STEP envelope and unwrap IFCZIP. Signature mode preserves recovery loaders. Never exits the process. */
-export async function validateStepInput(
-  input: Uint8Array | ArrayBuffer,
-  label = 'input',
-  options: { envelope?: 'complete' | 'signature' } = {},
-): Promise<Uint8Array> {
-  return (await validateStepEnvelope(input, label, options)).bytes;
-}
-
-/**
- * Validate a STEP/IFCZIP input with the same acceptance and refusal contract as
- * `validateStepInput` + `parseColumnar` + `assertParsedEntities`, without
- * constructing a columnar store. The records are scanned to the end, because
- * `onDiagnostic` gets the same `scan:` and `schema:` lines as a parse gives: a
- * caller must hear that records are missing (#7610).
- */
-export async function validateStepModelBytes(
-  input: Uint8Array | ArrayBuffer,
-  label = 'input',
-  onDiagnostic?: (message: string) => void,
-): Promise<Uint8Array> {
-  const { bytes, envelope } = await validateStepEnvelope(input, label, {});
-  const tokenizer = new StepTokenizer(bytes);
-  let records = 0;
-  for (const _ of tokenizer.scanEntitiesFast()) records++;
-  reportScanDiagnostics('tokenizer', tokenizer.oversizedIdCount, tokenizer.malformedRecordCount, false, onDiagnostic);
-  reportDamagedHeader(bytes, onDiagnostic);
-  await reportDraftSchema(bytes, onDiagnostic);
-  if (envelope?.dataContent && records === 0) {
-    throw new IfcInputError(
-      'MISSING_DATA',
-      `${label} has no record the parser can read in its DATA section, so it contains no IFC entities.`,
-    );
-  }
   return bytes;
 }
 
-/** Loads the header reader only for the rare file whose first 256 KiB name an IFC 4.4 draft at all. */
-async function reportDraftSchema(bytes: Uint8Array, onDiagnostic?: (message: string) => void): Promise<void> {
-  const head = Uint8Array.from(bytes.subarray(0, 256 * 1024));
-  if (!onDiagnostic || !/ifc4x4/i.test(new TextDecoder('latin1').decode(head))) return;
-  const [{ parseSourceHeader }, { draftSchemaMessage, ifc4x4DraftIdentifier }] = await Promise.all([
-    import('./source-header.js'), import('./schema-family.js'),
-  ]);
-  const draft = ifc4x4DraftIdentifier(parseSourceHeader(bytes));
-  if (draft !== undefined) onDiagnostic(draftSchemaMessage(draft));
+/**
+ * The STEP bytes of a model that a full parse would accept without a word, or
+ * `undefined` when it might refuse the input or report something about it.
+ *
+ * For callers that only hand the bytes on. A model this function is not sure
+ * about belongs in the full parser, which then says what is wrong (#7610). So a
+ * doubt costs time, never a message. Every record is scanned.
+ */
+export async function plainStepModelBytes(input: Uint8Array | ArrayBuffer): Promise<Uint8Array | undefined> {
+  let bytes: Uint8Array;
+  try {
+    bytes = await validateStepInput(input);
+  } catch (error) {
+    if (error instanceof IfcInputError) return undefined;
+    throw error;
+  }
+  if (readHeader(bytes) === 'damaged' || !namesPlainSchema(bytes)) return undefined;
+  const tokenizer = new StepTokenizer(bytes);
+  let start = -1;
+  for (const { offset } of tokenizer.scanEntitiesFast()) {
+    if (start >= 0 && mayBeRefused(bytes, start, offset)) return undefined;
+    start = offset;
+  }
+  // No record at all: an empty model or an unreadable one, which the parser tells apart.
+  if (start < 0 || mayBeRefused(bytes, start, bytes.byteLength)) return undefined;
+  return tokenizer.oversizedIdCount > 0 || tokenizer.malformedRecordCount > 0 ? undefined : bytes;
+}
+
+const PLAIN_SCHEMA = /^FILE_SCHEMA\s*\(\s*\(\s*'(?:IFC2X3|IFC4|IFC4X3|IFC4X3_ADD2)'\s*\)\s*\)\s*;/;
+
+/** One FILE_SCHEMA, naming a released schema without escapes. */
+function namesPlainSchema(bytes: Uint8Array): boolean {
+  const head = LATIN1.decode(bytes.slice(0, 256 * 1024));
+  const at = head.indexOf('FILE_SCHEMA');
+  return at >= 0 && head.indexOf('FILE_SCHEMA', at + 1) < 0 && PLAIN_SCHEMA.test(head.slice(at, at + 200));
+}
+
+/**
+ * Whether the record between two offsets might be refused for its width
+ * (`stepRecordWidthRefusal`: 256 attributes, 2 ** 24 values) or reported for
+ * its depth (`parseAttributeValue`: 100 levels). Comments count as a doubt.
+ */
+function mayBeRefused(bytes: Uint8Array, start: number, end: number): boolean {
+  if (end - start < 200) return false; // too short for either
+  if (end - start >= 2 ** 24) return true;
+  let depth = 0;
+  let separators = 0;
+  for (let i = start; i < end; i++) {
+    const c = bytes[i];
+    if (c === 0x27 /* ' */) {
+      i = bytes.indexOf(0x27, i + 1); // a doubled quote opens the next one
+      if (i < 0 || i >= end) return true;
+    } else if (c === 0x28 /* ( */) {
+      if (++depth > 100) return true;
+    } else if (c === 0x29 /* ) */) {
+      if (--depth === 0) return false;
+    } else if (c === 0x2c /* , */) {
+      if (depth === 1 && ++separators >= 256) return true;
+    } else if (c === 0x2f /* / */) {
+      return true;
+    }
+  }
+  return true;
 }
 
 /**

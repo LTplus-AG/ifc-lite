@@ -9,12 +9,5 @@
  */
 
 export { countGlbMeshes } from './glb-count.js';
-export { countObjVertices, hasObjVertex } from './obj.js';
-export {
-  countJsonldNodes,
-  countStepEntities,
-  countUsdMeshes,
-  hasStepEntity,
-  hasUsdMesh,
-} from './zero-content.js';
-export { exportRustArtifact } from './rust-artifact.js';
+export { countObjVertices } from './obj.js';
+export { countJsonldNodes, countStepEntities, countUsdMeshes } from './zero-content.js';

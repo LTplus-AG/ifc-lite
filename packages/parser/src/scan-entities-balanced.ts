@@ -32,6 +32,8 @@ export interface ScannedEntityRef {
   line: number;
 }
 
+const KEYWORD_DECODER = new TextDecoder();
+
 /**
  * One balanced-parenthesis scan over one buffer.
  *
@@ -266,11 +268,9 @@ export class BalancedEntityScan {
     if (end === start) return null;
 
     // Named in upper case, like scanEntitiesFast. Every byte in [start, end)
-    // is ASCII [A-Za-z0-9_], so decode directly without pulling in @ifc-lite/data.
-    let typeName = '';
-    for (let i = start; i < end; i++) {
-      typeName += String.fromCharCode(this.buffer[i]);
-    }
+    // is ASCII [A-Za-z0-9_], so this needs no @ifc-lite/data. The slice is a
+    // copy, because browsers refuse to decode a view of shared memory.
+    const typeName = KEYWORD_DECODER.decode(this.buffer.slice(start, end));
     this.position = end;
     return hasLowercase ? typeName.toUpperCase() : typeName;
   }

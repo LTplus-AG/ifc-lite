@@ -11,12 +11,13 @@
  * graph loading (~1,600 ESM modules) and the unused TypeScript parse + query.
  */
 
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { ComparisonOp } from '@ifc-lite/sdk';
 import { getFlag, fatal, writeOutput, writeWarnings, validateLimit } from '../output.js';
 import { outputOverInput } from '../same-file.js';
-import { WHOLE_MODEL_EXPORT_FORMATS, tryExportDirect } from './export-direct.js';
+import type { ModelInput } from '../model-input.js';
+import { WHOLE_MODEL_EXPORT_FORMATS, exportDirect, exportsFromBytes } from './export-direct.js';
 
 /** Parse a --where filter string into psetName, propName, operator, value. */
 export function parseWhereFilter(filter: string): { psetName: string; propName: string; operator: string; value?: string } {
@@ -126,25 +127,23 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
     type = normalizeTypeName(type);
   }
 
-  // Fast path: unfiltered Rust/energy/cityjson/geoparquet/3dm exports and
-  // whole-model formats only need validated raw STEP bytes, never a full TS
-  // columnar parse or `bim.query().toArray()`.
-  if (!retainedEngine) {
-    const handled = await tryExportDirect({
-      args,
-      filePath,
-      format,
-      outPath,
-      filterRequested,
-      wholeModelFormat,
-      rhinoArgs,
-      geoParquetOut,
-    });
-    if (handled) return;
+  const filterNote = filterRequested && wholeModelFormat
+    ? `Note: --type/--storey/--where/--limit do not apply to ${format.toUpperCase()}; exporting the whole model.\n`
+    : undefined;
+
+  // The bytes of a sound model are all these formats need. An empty filter value
+  // counts as a filter here: the parsed path below says what is wrong with it.
+  let source: string | ModelInput = filePath;
+  const wholeModel = wholeModelFormat || [type, propFilter, storeyFilter, limit].every((value) => value === undefined);
+  if (!retainedEngine && wholeModel && exportsFromBytes(format)) {
+    source = local === undefined
+      ? await (await import('../model-input.js')).readModelInput(filePath)
+      : { bytes: await readFile(local), label: local, name: basename(local) };
+    if (await exportDirect({ args, input: source, format, outPath, rhinoArgs, geoParquetOut, note: filterNote })) return;
   }
 
   const { createReadContext } = await import('../type-inherited-values.js');
-  const { bim, store } = await createReadContext(filePath);
+  const { bim, store } = await createReadContext(source);
 
   if (format === 'ifc' && !retainedEngine && !filterRequested) {
     if (requestedSchema === undefined || requestedSchema.family === store.schemaVersion) {
@@ -196,9 +195,7 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
   const nativeColumns = new Set(['Name', 'name', 'Type', 'type', 'GlobalId', 'globalId', 'Description', 'description', 'ObjectType', 'objectType']);
   const hasCustomColumns = columns.some(c => !nativeColumns.has(c));
 
-  if (filterRequested && wholeModelFormat) {
-    process.stderr.write(`Note: --type/--storey/--where/--limit do not apply to ${format.toUpperCase()}; exporting the whole model.\n`);
-  }
+  if (filterNote) process.stderr.write(filterNote);
 
   switch (format) {
     case 'csv': {

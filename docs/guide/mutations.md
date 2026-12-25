@@ -104,7 +104,12 @@ cannot replay the operation, but cannot mistake it for a name-wide deletion.
 Undo removes the selector from the replayable mutations while retaining its undo
 history. Predefined property sets remain read-only. So does the derived
 `IfcxParam_Values` set, even before an extractor is installed; a stored detach of
-it still loads but leaves the set visible.
+such a set still loads but leaves the set visible. It is not counted as a change:
+`getEffectiveChanges()`, `hasPendingChanges()` and `getPendingWriteGroupCount()`
+leave it out. For ordinary elements that needs a `setPredefinedSetNames` lookup that
+returns `extractPredefinedPropertySetRefs`, as the viewer and the SDK install it:
+the property reader does not list their predefined sets, and a name alone does not
+say which set is meant.
 
 The journal and effective changes expose the selected identifier as
 `setGlobalId`. When the extractor exposes a unique native record, `setExpressId`
@@ -180,7 +185,7 @@ view.clear();
 
 To undo or redo a recorded edit yourself, name its record: `view.replayRecord(record, 'undo', () => { … })` runs your unrecorded writes and marks this record. `replayPropertyMutation` and `replayQuantityMutation` do so by themselves when their last argument, `skipHistory`, is `true`. By default they record a new edit and mark nothing. Otherwise the view compares values, which can be ambiguous.
 
-An undone edit stays in `getMutations()` with `undone: true` until it is redone. `exportMutations()` leaves it out and `applyMutations()` skips it. To filter records yourself, use `recordsInEffect(records)`, which counts a rename as undone only when both of its records are.
+An undone edit stays in `getMutations()` with `undone: true` until it is redone. `exportMutations()` leaves it out and `applyMutations()` skips it. `StepExporter` keeps the sets that only undone edits name as the file has them. To filter records yourself, use `recordsInEffect(records)`, which counts a rename as undone only when both of its records are.
 
 Headless hosts that manage their own undo history can pass
 `{ recordPropertyUndo: true }` as the third argument to `createHeadlessMutateAdapter`.
@@ -1286,6 +1291,12 @@ while native geometry is preparing. In-process callers can supply an
 `AbortSignal`; cancellation before commit leaves IFC history unchanged.
 
 Native Room layout edits also enter ordinary Undo/Redo history when no IFC rooms exist yet. The `recordSessionMutation` helper records a `SESSION_EDIT` marker for local domain state; it does not modify IFC attributes, allocate entities or emit collaboration operations. Hosts retain the native layout under the actual history head, so Undo/Redo restores the corresponding plate.
+
+Splitting, merging or re-bounding a room writes its measured areas, perimeters and volumes. `GrossPlannedArea` and `NetPlannedArea` follow only if they were equal to the measured areas before. A planned area with another value stays as it is, and there is no message about it, so check it after the edit. In a session without a property reader, the planned areas keep their old values. Wall and ceiling areas from an imported file are not updated.
+
+The pieces of a split room or element stay in the zones, spatial zones, systems and other groups of the original, with the same factor in an `IfcRelAssignsToGroupByFactor`, and the systems that serve a room serve each of its pieces. Some things stay with the original only, so check them after a split: the space boundaries of a room, the elements that only reach into it, the rooms and parts of a facility that a split element reaches into, and the further storeys that a column, beam or member reaches.
+
+When a room is merged into another, the remaining room takes over its zones and other groups, the systems that serve it, and the elements and finishes that refer to it. The space boundaries of the merged room move as well, except those between the two rooms, which are removed on both sides. If the file does not show that a boundary was between them, it stays. Two boundaries without geometry become one only if they agree in everything else, and references to the one that goes then point at the other. A `ConnectionGeometry` is rewritten for the placement of the remaining room when it is an `IfcCurveBoundedPlane`, `IfcPlane`, `IfcCylindricalSurface` or `IfcSurfaceOfLinearExtrusion`; any other kind is left out when the two placements differ.
 
 For append-only authoring, `view.getMutationCount()` captures the current journal cursor and `view.getMutations(cursor)` reads its appended suffix. This bounds recording overhead by the current call; atomic graph preparation remains a separate cost. Viewer ordinary creation publishes its collaboration graph before adding local Undo history and restores its prepared overlay if publication refuses.
 

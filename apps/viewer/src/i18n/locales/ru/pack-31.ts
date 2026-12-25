@@ -205,6 +205,8 @@ export const pack31Ru = {
   "unboundedStreaming.frame.noGeometry": "У выбранного нет собственной геометрии, к которой можно приблизиться",
   "unboundedStreaming.frame.incomplete": "Не все выбранные элементы удалось измерить, некоторые могут находиться за пределами вида",
   "unboundedStreaming.frame.failed": "Не удалось определить положение выбранного в модели",
+  "unboundedStreaming.warning.notStored": "Часть этой большой модели IFC не удалось сохранить. Освободите место на диске и снова загрузите файл.",
+  "unboundedStreaming.warning.lookupFailed": "Не удалось найти части элементов, к которым вы приблизились. Сдвиньте вид или повторите попытку.",
   "unboundedStreaming.frame.ended": "Эту модель больше нельзя прочитать. Загрузите файл ещё раз, чтобы приближаться к элементам",
   "unboundedStreaming.unshown.heading": "Возможно, модель показана не полностью",
   "unboundedStreaming.unshown.uncertain": "Некоторые объекты могут отсутствовать: этот файл ссылается на данные, которых в нём нет.",

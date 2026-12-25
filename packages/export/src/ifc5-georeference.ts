@@ -12,7 +12,7 @@
 import { checkIfcxGeoreference, type IfcxGeoreference } from '@ifc-lite/ifcx';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import {
-  extractGeoreferencingOnDemand, extractLengthUnitScale, inferMapUnitScaleFromLabel,
+  extractGeoreferencingOnDemand, extractLengthUnitScale, inferMapUnitScaleFromLabel, mapAxisPair,
   type GeoreferenceInfo, type IfcDataStore, type MapConversion, type ProjectedCRS,
 } from '@ifc-lite/parser';
 import { editsGeoreferenceRecords } from './ifc5-georeference-records.js';
@@ -136,9 +136,10 @@ function convert(
   const [scale, ...others] = viewerAxisScales(map, unit, projectScale);
   if (others.some((other) => Math.abs(other - scale) > Math.abs(scale) * 1e-12)) return { leftOut: [{ reason: 'factors', attributes: ['FactorX', 'FactorY', 'FactorZ'] }] };
   const [Eastings, Northings, OrthogonalHeight] = COORDINATES.map((field) => map[field]! * unit);
+  const [XAxisAbscissa, XAxisOrdinate] = mapAxisPair(map.xAxisAbscissa, map.xAxisOrdinate);
   const checked = checkIfcxGeoreference({
     IfcProjectedCRS: { Name: code, MapUnit: 'METRE' },
-    IfcMapConversion: { Eastings, Northings, OrthogonalHeight, XAxisAbscissa: map.xAxisAbscissa ?? 1, XAxisOrdinate: map.xAxisOrdinate ?? 0, Scale: scale },
+    IfcMapConversion: { Eastings, Northings, OrthogonalHeight, XAxisAbscissa, XAxisOrdinate, Scale: scale },
   });
   if ('georeference' in checked) return { value: checked.georeference, leftOut };
   return { leftOut: [{ reason: 'invalid', attributes: checked.invalid === 'XAxisAbscissa' ? ['XAxisAbscissa', 'XAxisOrdinate'] : [checked.invalid] }] };

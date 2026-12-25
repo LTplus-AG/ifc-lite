@@ -27,6 +27,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { FederatedModel, SchemaVersion } from '@/store/types';
 import type { GeorefMutationData } from '@/store/slices/mutationSlice';
+import { hasScheduleChanges } from '@/sdk/adapters/schedule-refusal';
 import { checkEditsGeoreferencing } from '@/store/slices/mutationRuntimeBridge.entry';
 // Import from the pure helpers module (not the slice) so this stays free of the
 // slice's runtime graph — keeps the module and its tests hermetic.
@@ -118,7 +119,7 @@ function resolveModel(state: ChangesExportState, id: string): ResolvedModel | nu
 }
 
 /** Number of pending schedule "changes" (matches `getModifiedEntityCount`). */
-function scheduleChangeCount(state: ChangesExportState): number {
+export function scheduleChangeCount(state: ChangesExportState): number {
   const generated = countGeneratedTasks(state.scheduleData);
   if (generated > 0) return generated;
   // An edited-but-not-generated schedule surfaces a single +1 so the badge
@@ -143,6 +144,7 @@ function isSpliceCapable(m: ResolvedModel | null): boolean {
  *   - attributed source that is removed / IFC5 / native -> null (do NOT
  *     misattribute the schedule to an unrelated model; it's neither counted nor
  *     claimed as exported)
+ *   - unattributed (null source) without tasks -> null, except in the single-model store
  *   - unattributed (null source) -> the first splice-capable candidate, else null
  *
  * `buildChangedArtifacts` rewrites the passed schedule state's source id to this
@@ -154,8 +156,12 @@ function resolveScheduleTarget(state: ChangesExportState, candidates: string[]):
 
   const src = state.scheduleSourceModelId;
   if (src != null) {
-    return candidates.includes(src) && isSpliceCapable(resolveModel(state, src)) ? src : null;
+    const owner = candidates.includes(src) ? resolveModel(state, src) : null;
+    return isSpliceCapable(owner) && hasScheduleChanges(state.scheduleData, state.scheduleIsEdited === true, owner?.ifcDataStore, state.mutationViews.get(src)) ? src : null;
   }
+  // An emptied schedule without an owner deletes nothing: the tasks in a model may never have belonged to it.
+  if (!state.scheduleData?.tasks.length && (state.models.size > 0
+    || !hasScheduleChanges(state.scheduleData, true, state.ifcDataStore, state.mutationViews.get(LEGACY_MODEL_ID)))) return null;
 
   for (const id of candidates) {
     if (isSpliceCapable(resolveModel(state, id))) return id;

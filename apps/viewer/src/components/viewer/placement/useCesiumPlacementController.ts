@@ -86,14 +86,7 @@ export function useCesiumPlacementController({
 
   const activeDraft = useMemo<CesiumPlacementDraft>(() => draftModelId === modelId && draft
     ? draft
-    : {
-        eastings: mapConversion.eastings,
-        northings: mapConversion.northings,
-        orthogonalHeight: mapConversion.orthogonalHeight,
-        // MapConversion's cos/sin pair is optional; identity = no rotation.
-        xAxisAbscissa: mapConversion.xAxisAbscissa ?? 1,
-        xAxisOrdinate: mapConversion.xAxisOrdinate ?? 0,
-      }, [draft, draftModelId, modelId, mapConversion]);
+    : placementTransformOf(mapConversion), [draft, draftModelId, modelId, mapConversion]);
 
   const mapUnitScale = getMapUnitScale(projectedCRS, lengthUnitScale);
   const mapUnitSuffix = mapUnitScale === 1 ? 'm' : 'map units';
@@ -141,8 +134,11 @@ export function useCesiumPlacementController({
       { field: 'orthogonalHeight', value: activeDraft.orthogonalHeight, oldValue: baseMapConversion.orthogonalHeight, explicit: movedH },
       // MapConversion's cos/sin pair is optional in the IFC schema. A value the file does not state is recorded as
       // missing, so that undo removes it and leaves no axis value behind that the file does not state (#14814).
-      { field: 'xAxisAbscissa', value: activeDraft.xAxisAbscissa, oldValue: baseMapConversion.xAxisAbscissa, explicit: turned },
-      { field: 'xAxisOrdinate', value: activeDraft.xAxisOrdinate, oldValue: baseMapConversion.xAxisOrdinate, explicit: turned },
+      // Written only when the model was turned: a move alone states no rotation the file does not (#14849).
+      ...(turned ? [
+        { field: 'xAxisAbscissa', value: activeDraft.xAxisAbscissa, oldValue: baseMapConversion.xAxisAbscissa, explicit: true },
+        { field: 'xAxisOrdinate', value: activeDraft.xAxisOrdinate, oldValue: baseMapConversion.xAxisOrdinate, explicit: true },
+      ] : []),
     ]);
     resetDraft();
     toast.success(t('cesiumGeo.placement.toastApplied'));

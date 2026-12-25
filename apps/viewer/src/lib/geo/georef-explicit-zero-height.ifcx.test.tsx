@@ -569,4 +569,52 @@ describe('IFCX export of explicit zero OrthogonalHeight vs undo (#15192)', () =>
     assert.equal(afterUndo.georeferencing, undefined);
     assert.deepEqual(afterUndo.leftOut, [{ reason: 'geographic', attributes: ['OrthogonalHeight'] }]);
   });
+
+  it('Cesium placement Apply preserves both #14849 (no axis on move) and #15192 (no explicit 0 height on move or turn)', async () => {
+    const unstatedHeightAndAxis = PROJECTED_UNSTATED_HEIGHT.replace('$,1.,0.,1.', '$,$,$,1.');
+    const dataStore = await open(unstatedHeightAndAxis);
+    useViewerStore.setState({ cesiumPlacementEditMode: true });
+    let controller!: ReturnType<typeof useCesiumPlacementController>;
+    function Harness() {
+      const edits = useViewerStore((s) => s.georefMutations.get(MODEL_ID));
+      const effective = getEffectiveGeoreference(dataStore, undefined, edits)!;
+      controller = useCesiumPlacementController({
+        modelId: MODEL_ID,
+        mapConversion: effective.mapConversion!,
+        baseMapConversion: effective.mapConversion!,
+        projectedCRS: effective.projectedCRS,
+      });
+      return <output data-testid="can-edit">{String(controller.canEdit)}</output>;
+    }
+    const ui = render(<Harness />);
+    await waitFor(() => ui.querySelector('[data-testid="can-edit"]')?.textContent === 'true', 'projected CRS resolves');
+
+    // Horizontal move alone writes NO axis values (#14849) and does NOT confirm unstated 0 height (#15192).
+    act(() => { controller.nudge(1, 0); });
+    act(() => { controller.handleApply(); });
+    await settle();
+    const afterMove = store().georefMutations.get(MODEL_ID)?.mapConversion;
+    assert.equal(afterMove?.eastings, 2600001);
+    assert.equal(afterMove?.xAxisAbscissa, undefined, 'move writes no xAxisAbscissa over unstated rotation (#14849)');
+    assert.equal(afterMove?.xAxisOrdinate, undefined, 'move writes no xAxisOrdinate over unstated rotation (#14849)');
+    assert.deepEqual((await exportIfcx(dataStore)).leftOut, [{ reason: 'incomplete', attributes: ['OrthogonalHeight'] }]);
+
+    // Turning writes the axis values (#14849) while STILL leaving unstated 0 height unconfirmed (#15192).
+    act(() => { controller.nudgeRotation(1); });
+    act(() => { controller.handleApply(); });
+    await settle();
+    const afterTurn = store().georefMutations.get(MODEL_ID)?.mapConversion;
+    assert.ok(Math.abs((afterTurn?.xAxisAbscissa ?? 0) - Math.cos(Math.PI / 180)) < 1e-9);
+    assert.ok(Math.abs((afterTurn?.xAxisOrdinate ?? 0) - Math.sin(Math.PI / 180)) < 1e-9);
+    assert.deepEqual((await exportIfcx(dataStore)).leftOut, [{ reason: 'incomplete', attributes: ['OrthogonalHeight'] }]);
+
+    // Deliberately confirming OrthogonalHeight = 0 exports both the moved/turned conversion and height 0.
+    act(() => { store().setGeorefField(MODEL_ID, 'mapConversion', 'orthogonalHeight', 0, 0); });
+    await settle();
+    const exported = await exportIfcx(dataStore);
+    assert.deepEqual(exported.leftOut, []);
+    assert.equal(exported.georeferencing?.mapConversion?.eastings, 2600001);
+    assert.equal(exported.georeferencing?.mapConversion?.orthogonalHeight, 0);
+    assert.ok(Math.abs((exported.georeferencing?.mapConversion?.xAxisOrdinate ?? 0) - Math.sin(Math.PI / 180)) < 1e-9);
+  });
 });

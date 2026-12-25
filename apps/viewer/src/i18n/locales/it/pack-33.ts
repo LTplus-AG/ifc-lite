@@ -92,6 +92,8 @@ export const pack33It = {
   "unboundedStreaming.frame.noGeometry": "La selezione non ha una geometria propria su cui eseguire lo zoom",
   "unboundedStreaming.frame.incomplete": "Non è stato possibile misurare tutti gli elementi selezionati: alcuni potrebbero trovarsi fuori dalla vista",
   "unboundedStreaming.frame.failed": "Impossibile determinare la posizione della selezione nel modello",
+  "unboundedStreaming.warning.notStored": "Una parte di questo grande modello IFC non è stata salvata. Libera spazio su disco, poi carica di nuovo il file.",
+  "unboundedStreaming.warning.lookupFailed": "Non è stato possibile trovare le parti degli elementi a cui hai fatto zoom. Sposta la vista o riprova.",
   "unboundedStreaming.frame.ended": "Questo modello non può più essere letto. Carica di nuovo il file per eseguire lo zoom sugli elementi",
   "unboundedStreaming.unshown.heading": "Il modello potrebbe non essere mostrato per intero",
   "unboundedStreaming.unshown.uncertain": "Potrebbero mancare alcuni oggetti, perché questo file rimanda a dati che non contiene.",

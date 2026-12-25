@@ -11,6 +11,7 @@ import { refusalFrom, shownRefusal } from '../../lib/refusal.js';
 import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../../lib/renderer-ref.js';
 import { lengthUnitFailure } from '../../lib/unbounded/length-unit-refusal.js';
 import { storageFailure, storageRefusal } from '../../lib/unbounded/opfs-storage-error.js';
+import { streamingWarningText } from './streaming-warning-text.js';
 import { captureCameraPose, UnboundedPreAdmissionError } from '../../lib/unbounded/unbounded-layer-binding.js';
 import { formatSize, type UnboundedStorageCheckResult } from '../../lib/unbounded/opfs-quota-guard.js';
 import type { UnboundedDataStore } from '../../lib/unbounded/unbounded-data-store.js';
@@ -248,7 +249,8 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
       },
       onWarning(error) {
         if (!owns()) return;
-        if (!warned) toast.info(shownRefusal(refusalFrom(error)));
+        console.warn(`[useIfc] ${file.name}: streaming warning`, error);
+        if (!warned) toast.info(streamingWarningText(error));
         warned = true;
       },
       onError(error) {

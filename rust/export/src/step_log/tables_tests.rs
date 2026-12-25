@@ -18,6 +18,7 @@ fn every_binary_searched_table_is_strictly_sorted() {
     assert!(sorted(&WHOLE_SLOTS.iter().map(|r| r.0).collect::<Vec<_>>()));
     assert!(sorted(&RETYPE_ROWS.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>()));
     assert!(sorted(&DEFINED_TYPE_BASES.iter().map(|r| r.0).collect::<Vec<_>>()));
+    assert!(sorted(&SELECT_ENTITY_BEARING.iter().map(|r| r.0).collect::<Vec<_>>()));
     let nonrel: Vec<(&str, &str, u8)> = NONREL_AGGREGATE_SLOTS.iter().map(|r| (r.0, r.1, r.2)).collect();
     assert!(sorted(&nonrel));
 }

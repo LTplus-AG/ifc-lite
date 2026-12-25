@@ -25,7 +25,6 @@
  * are queued in the browser's socket — a tab closed right then loses them and
  * the next joiner reconstructs an empty room. Every store write stays in the
  * slice; this module only computes.
- *
  */
 
 import type { BlobStore, CollabSession, ModelSlotRef } from '@ifc-lite/collab';
@@ -43,11 +42,13 @@ import {
 import { createRoomSpatialContext } from './room-spatial-context';
 import { buildStepSeedSource } from './step-seed';
 import { roomUnitsOf } from './room-units';
+import { collabNotice } from './collab-notices';
 import { pathForEntity } from './entity-paths';
 import { pathInRoomSlot } from './model-slot-ref';
 import { seedPhaseFromOutcome, type CollabSeedProgress } from './seed-phase';
 import { assertPortableSourceHash, assertPortableSourceSize, DEFAULT_UPLOAD_RETRIES, DEFAULT_UPLOAD_RETRY_DELAYS_MS, putBlobWithRetry } from './blob-upload';
 import { registerIfcxSeedStore, registerLiveSeedStore } from './owner-seed-paths';
+import type { Vec3 } from './placement-point';
 
 const MAX_PORTABLE_STEP_SOURCE_BYTES = 96 * 1024 * 1024;
 
@@ -125,8 +126,12 @@ export interface OwnerSeedDeps {
   /**
    * Records the placement each entity's blob is baked at (so every client can
    * render `blob + (current xformop − baseline)`) and returns the path unchanged.
+   * `inPlace`: the blob stands where the file has the entity, so a move that is
+   * already in the room came after it. `point`: what turns of it go about.
    */
-  stampBaseline: (path: string | null) => string | null;
+  stampBaseline: (path: string | null, inPlace?: boolean, point?: Vec3 | null) => string | null;
+  /** Reads the placement points of a model's entities, by local express id. */
+  placementPoints?: (modelId: string) => (expressId: number) => Vec3 | null;
   /** False once this join was abandoned (a newer start/stop ran); stops all writes. */
   isCurrent: () => boolean;
   /**
@@ -141,8 +146,7 @@ export interface OwnerSeedDeps {
 }
 
 /** Owner-facing message when the relay never confirmed the seed. */
-export const RELAY_UNCONFIRMED_MESSAGE =
-  'The room server has not confirmed receiving this model. Keep this tab open and check the connection before sharing the link.';
+export const relayUnconfirmedMessage = (): string => collabNotice.relayUnconfirmed();
 
 export interface OwnerSeedResult {
   phase: 'ready' | 'partial' | 'failed';
@@ -152,9 +156,7 @@ export interface OwnerSeedResult {
 
 /** View a `Uint8Array` as an `ArrayBuffer` (copying only when it's a sub-view). */
 function toArrayBuffer(u8: Uint8Array): ArrayBuffer {
-  return u8.byteOffset === 0 && u8.byteLength === u8.buffer.byteLength
-    ? (u8.buffer as ArrayBuffer)
-    : (u8.slice().buffer as ArrayBuffer);
+  return (u8.byteOffset === 0 && u8.byteLength === u8.buffer.byteLength ? u8.buffer : u8.slice().buffer) as ArrayBuffer;
 }
 
 /** Sum per-model reports into the one the room's seed marker records. */
@@ -237,6 +239,7 @@ async function seedModel(
       paths: 'verbatim',
       spatialContext: model.spatialContext ?? createRoomSpatialContext(store),
       units: roomUnitsOf(store),
+      movesAlong: 'model',
       stepSourceBlobHash,
       stepSourceFormat: model.portableStepSourceFormat,
     }));
@@ -290,13 +293,13 @@ async function seedModel(
   // A federated model's meshes carry federation GLOBAL ids
   // (`applyFederationOffsetToMesh`); the store's paths are keyed by the
   // model's LOCAL express ids.
-  const offset = model.idOffset;
+  const offset = model.idOffset, pointOf = deps.placementPoints?.(model.modelId);
   const report = await seedGeometryToRoom(
     geomApi,
     session,
     await blobs(),
     model.meshes,
-    (id) => deps.stampBaseline(pathForEntity(store, id - offset)),
+    (id) => deps.stampBaseline(pathForEntity(store, id - offset), true, pointOf?.(id - offset)),
     opts,
   );
   return { report, wrote: true };
@@ -365,7 +368,7 @@ export async function runOwnerSeed(deps: OwnerSeedDeps): Promise<OwnerSeedResult
       console.error('[collab] the relay did not confirm the seed');
       // A seed that was already incomplete keeps its own, more specific
       // reason next to the delivery one: both are true for the owner.
-      return { phase: 'failed', failure: failure ? `${RELAY_UNCONFIRMED_MESSAGE} ${failure}` : RELAY_UNCONFIRMED_MESSAGE };
+      return { phase: 'failed', failure: failure ? `${relayUnconfirmedMessage()} ${failure}` : relayUnconfirmedMessage() };
     }
     return { phase: seedPhaseFromOutcome(classifySeed(report)), failure };
   } catch (err) {
@@ -389,7 +392,7 @@ export async function runOwnerSeed(deps: OwnerSeedDeps): Promise<OwnerSeedResult
     }
     return {
       phase: 'failed',
-      failure: 'Sharing this model did not complete. People joining this link may see an incomplete model.',
+      failure: collabNotice.shareIncomplete(),
     };
   }
 }

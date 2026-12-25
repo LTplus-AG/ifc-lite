@@ -382,7 +382,7 @@ function fakeDeps(overrides: Partial<BuildArtifactsDeps> = {}): {
         hasSchedule: inv.scheduleState != null,
         scheduleSourceId: inv.scheduleState?.scheduleSourceModelId ?? null,
       });
-      return { content: `STEP:${modelId}`, ext: 'ifc', mime: 'text/plain' };
+      return { content: `STEP:${modelId}`, ext: 'ifc', mime: 'text/plain', scheduleWritten: inv.scheduleState != null };
     },
     exportIfcx: async (modelId): Promise<ChangesExportArtifact> => {
       ifcxCalls.push(modelId);
@@ -436,6 +436,13 @@ describe('buildChangedArtifacts', () => {
     // passed state's source must be rewritten to the resolved target id.
     assert.strictEqual(withSchedule[0].scheduleSourceId, 'b');
     assert.strictEqual(result.scheduleSpliced, true);
+  });
+
+  it('does not claim the schedule when the exporter left the content unchanged', async () => {
+    const { deps } = fakeDeps({ exportStep: async () => ({ content: 'STEP', ext: 'ifc', mime: 'text/plain', scheduleWritten: false }) });
+    const state = mkState({ models: new Map([['a', mkModel('a', 'a.ifc')]]), scheduleData: mkSchedule([0]), scheduleSourceModelId: 'a' });
+    const result = await buildChangedArtifacts(state, deps);
+    assert.deepStrictEqual([result.files.length, result.scheduleSpliced], [1, false]);
   });
 
   it('rewrites the schedule source to the target when the original source is null', async () => {

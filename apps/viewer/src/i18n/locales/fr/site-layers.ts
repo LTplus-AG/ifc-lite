@@ -8,6 +8,8 @@ export const siteLayersFr = {
   "siteContext.worldwide.confirmHeightHint": "Uniquement si les altitudes du modèle utilisent déjà cette référence. Rien n’est converti.",
   "siteContext.worldwide.sourceHeightsEmptyHint": "Aucun bâtiment 3D chargé car les hauteurs source manquent ici. Choisissez 3D estimée ou 2D à plat pour charger explicitement les emprises.",
   "siteContext.worldwide.sourceHeightsKeptPreviousHint": "Les bâtiments précédents restent chargés car les hauteurs source manquent ici. Choisissez 3D estimée ou 2D à plat pour les remplacer explicitement.",
+  "siteContext.worldwide.noBuildingsInArea": "Overture Maps ne recense aucun bâtiment dans cette zone.",
+  "siteContext.worldwide.undergroundBuildingsOnly": { one: "Overture Maps ne recense que {count} bâtiment souterrain dans cette zone ; les bâtiments souterrains sont omis.", many: "Overture Maps ne recense que {count} bâtiments souterrains dans cette zone ; les bâtiments souterrains sont omis.", other: "Overture Maps ne recense que {count} bâtiments souterrains dans cette zone ; les bâtiments souterrains sont omis." },
   "siteContext.worldwide.tryEstimated3d": "Charger en 3D estimée",
   "siteContext.worldwide.tryFlat2d": "Charger en 2D à plat",
   "siteContext.worldwide.hideContextBuilding": "Masquer le bâtiment de contexte",

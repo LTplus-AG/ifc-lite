@@ -297,5 +297,48 @@ fn apex_vertex(mesh: &mut Mesh, apex: &Apex, lo: u32, hi: u32) -> u32 {
 }
 
 #[cfg(test)]
+mod restored_marker_tests {
+    use super::{split_across_dropped_slivers, Repair};
+    use crate::kernel::mesh_bridge::SNAP_GRID;
+    use crate::Mesh;
+
+    fn add_seam(mesh: &mut Mesh, z: f32, far: [f32; 2]) -> ([u32; 9], [u32; 3]) {
+        let v = mesh.vertex_count() as u32;
+        for [x, y, z] in [
+            [0.0, 0.0, z],
+            [1.0, 0.0, z],
+            [0.5, 0.0, z],
+            [0.5, 0.0, z + 1.0],
+            [0.0, -0.0, z],
+            [1.0, -0.0, z],
+            [far[0], far[1], z],
+        ] {
+            mesh.positions.extend([x, y, z]);
+            mesh.normals.extend([0.0, 0.0, 1.0]);
+        }
+        ([0, 2, 3, 2, 1, 3, 5, 4, 6].map(|i| i + v), [v, v + 1, v + 2])
+    }
+
+    /// Folded-pass rollback at limit `0` preserves `[2, 5]`; at limit `1`,
+    /// splitting face `2` fans it into `[2, 3]` and shifts face `5` to `6`.
+    #[test]
+    fn folded_rollback_preserves_and_remaps_restored_markers() {
+        let mut mesh = Mesh::new();
+        let (first, first_sliver) = add_seam(&mut mesh, 0.0, [0.5, -1.0]);
+        let (second, second_sliver) = add_seam(&mut mesh, 4.0, [3.0, -4.0 / 65536.0]);
+        let kept = [first, second].concat();
+        mesh.restored_needles = vec![2, 5];
+
+        let run = |limit| {
+            let (mut m, mut k) = (mesh.clone(), kept.clone());
+            split_across_dropped_slivers(&mut m, &mut k, &[first_sliver, second_sliver], SNAP_GRID, Repair::Watertight, limit);
+            m.restored_needles
+        };
+        assert_eq!(run(0), vec![2, 5], "rollback at limit 0 keeps original markers");
+        assert_eq!(run(1), vec![2, 3, 6], "split at limit 1 fans 2 -> [2, 3] and shifts 5 -> 6");
+    }
+}
+
+#[cfg(test)]
 #[path = "mesh_tjunction_tests.rs"]
 mod tests;

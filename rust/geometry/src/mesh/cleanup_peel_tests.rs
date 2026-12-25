@@ -359,3 +359,49 @@ fn collinear_zero_area_opposite_pair_is_dropped_by_cleanup() {
     println!("GREPTILE_2 mixed: tris_after={}", mixed.triangle_count());
     assert_eq!(mixed.triangle_count(), 1, "valid triangle stays while collinear pair drops");
 }
+
+/// Regression for cavity removal (`simplify/cavities.rs`): when an enclosed
+/// inner box precedes the outer box, dropping the inner shell removes its
+/// restored markers and remaps surviving outer markers down by 12.
+#[test]
+fn cavity_removal_drops_inner_and_remaps_outer_restored_markers() {
+    use crate::simplify::{simplify_mesh, SimplifyOptions};
+
+    let box_mesh = |lo: [f32; 3], hi: [f32; 3]| -> Mesh {
+        let [x0, y0, z0] = lo;
+        let [x1, y1, z1] = hi;
+        let v = [
+            [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
+            [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1],
+        ];
+        let faces = [
+            [0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
+            [0, 1, 5], [0, 5, 4], [2, 3, 7], [2, 7, 6],
+            [0, 4, 7], [0, 7, 3], [1, 2, 6], [1, 6, 5],
+        ];
+        let tris: Vec<[[f32; 3]; 3]> = faces.iter().map(|&[a, b, c]| [v[a], v[b], v[c]]).collect();
+        tri_mesh(&tris)
+    };
+    let inner = box_mesh([4.0, 4.0, 4.0], [6.0, 6.0, 6.0]);
+    let outer = box_mesh([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+    let mut combined = inner;
+    combined.merge(&outer);
+    // Inner box occupies tris 0..12; outer box occupies tris 12..24.
+    combined.restored_needles = vec![0, 13, 23];
+
+    let opts = SimplifyOptions {
+        target_ratio: None,
+        drop_cavities: true,
+        boxify: false,
+        min_triangles: 1,
+        weld_eps: 1e-6,
+    };
+    let (out, stats) = simplify_mesh(&combined, &opts);
+    assert_eq!(stats.cavity_components_dropped, 1);
+    assert_eq!(out.triangle_count(), 12);
+    assert_eq!(
+        out.restored_needles,
+        vec![1, 11],
+        "dropped inner marker 0 must disappear and outer markers [13, 23] must remap to [1, 11]"
+    );
+}

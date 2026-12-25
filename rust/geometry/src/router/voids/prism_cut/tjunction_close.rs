@@ -116,10 +116,12 @@ fn close_t_junctions(
     candidates.sort_unstable();
     candidates.dedup();
 
+    let restored_set = cut.restored_index_set();
+    let mut new_restored = Vec::new();
     let mut indices = Vec::with_capacity(cut.indices.len() + 16);
     let mut changed = false;
     let mut attributes = Vec::new();
-    for t in cut.indices.chunks_exact(3) {
+    for (tri_idx, t) in cut.indices.chunks_exact(3).enumerate() {
         let mut ring: Vec<u32> = Vec::with_capacity(6);
         let mut split_edges = [false; 3];
         for (e, (a, b)) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])].into_iter().enumerate() {
@@ -182,6 +184,11 @@ fn close_t_junctions(
             }
         }
         if !split_edges.contains(&true) {
+            if let Some(ref set) = restored_set {
+                if set.contains(&(tri_idx as u32)) {
+                    new_restored.push((indices.len() / 3) as u32);
+                }
+            }
             indices.extend_from_slice(t);
             continue;
         }
@@ -194,6 +201,11 @@ fn close_t_junctions(
         let n = ring.len();
         for k in 1..n - 1 {
             indices.extend_from_slice(&[ring[apex], ring[(apex + k) % n], ring[(apex + k + 1) % n]]);
+        }
+        if let Some(ref set) = restored_set {
+            if set.contains(&(tri_idx as u32)) {
+                new_restored.extend((start / 3) as u32..(indices.len() / 3) as u32);
+            }
         }
         if let Some(fans) = &mut fans {
             fans.push(start..indices.len());
@@ -213,6 +225,9 @@ fn close_t_junctions(
         closed.normals.extend(n.map(|v| v as f32));
     }
     closed.indices = indices;
+    if restored_set.is_some() {
+        closed.restored_needles = new_restored;
+    }
     // Per-triangle plane tags no longer line up with the new index buffer.
     closed.plane_tags = None;
     Some(closed)
@@ -254,5 +269,18 @@ mod tests {
         let mut cut = t_junction_tetrahedron(0.0);
         cut.indices.truncate(cut.indices.len() - 3);
         assert!(close_welded_seams(&cut, &cut).is_none(), "a hole is not a seam");
+    }
+
+    #[test]
+    fn t_junction_split_remaps_restored_needles() {
+        let mut cut = t_junction_tetrahedron(0.0);
+        cut.restored_needles = vec![4];
+        let closed = close_welded_seams(&cut, &cut).expect("the seam closes");
+        assert_eq!(closed.restored_needles, vec![5], "splitting face 0 shifts face 4 to 5");
+
+        let mut cut_split = t_junction_tetrahedron(0.0);
+        cut_split.restored_needles = vec![0, 4];
+        let closed_split = close_welded_seams(&cut_split, &cut_split).expect("the seam closes");
+        assert_eq!(closed_split.restored_needles, vec![0, 1, 5], "split face fans to [0, 1] and shifts 4 -> 5");
     }
 }

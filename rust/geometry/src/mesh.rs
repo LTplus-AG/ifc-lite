@@ -128,7 +128,8 @@ pub struct Mesh {
     /// geometric re-derivation.
     pub plane_tags: Option<Vec<PlaneTag>>,
     /// Triangle indices put back by `close_needle_gaps` (#14623). Empty unless
-    /// consolidation restored a needle; cleared on index compaction or final cleanup.
+    /// consolidation restored a needle; remapped across compaction/splitting
+    /// and cleared on final cleanup.
     pub restored_needles: Vec<u32>,
 }
 

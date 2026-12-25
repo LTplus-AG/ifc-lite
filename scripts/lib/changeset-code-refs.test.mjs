@@ -45,6 +45,19 @@ test('an escaped backtick opens no code span', () => {
   assert.deepEqual(refs('`a\\` (#12) `b`'), []);
 });
 
+test('follows Markdown in quotes, after other rules, with tabs and where a list item ends', () => {
+  assert.deepEqual(refs('> ~~~step\n> #12=IFCWALL();\n> ~~~').map((r) => r.ref), ['#12']);
+  assert.deepEqual(refs('- Example:\n\n  ~~~text\n  literal\n\nFixes #12.'), []);
+  assert.deepEqual(refs('- Item\n\n  \tFixes (#12).'), []);
+  assert.deepEqual(refs('A lone ` backtick\n***\nFixes #12 with `x`.'), []);
+});
+
+test('does not read the front matter as Markdown, and counts its lines', () => {
+  const text = '---\r\n"@ifc-lite/parser": patch\r\n---\r\n\r\nA `#7` reference.\r\n';
+  assert.deepEqual(linkedRefsInCode(text), [{ line: 5, ref: '#7' }]);
+  assert.deepEqual(linkedRefsInCode('No front matter, `#7`.'), [{ line: 1, ref: '#7' }]);
+});
+
 test('allows an issue reference outside code, also next to code', () => {
   assert.deepEqual(refs('Fixed (#14614). `IfcSpace` keeps its storey (#7), see `x`.'), []);
   assert.deepEqual(refs('A lone ` backtick (#12).\n\nAnother ` paragraph.'), []);

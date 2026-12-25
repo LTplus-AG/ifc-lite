@@ -513,7 +513,7 @@ describe('fast path ≡ reference (differential fuzz)', () => {
     );
   });
 
-  it('handles attributes: null, children: null, __proto__ paths, unrelated stacks, deep-tree shadow escalation, conflict non-aliasing, and invalid values', () => {
+  it('handles attributes: null, children: null, __proto__ paths, unrelated stacks, deep-tree shadow escalation, and invalid values', () => {
     // 1) null attributes / children in prefix (with and without deletes)
     const nullishBase = layer(
       [
@@ -578,27 +578,7 @@ describe('fast path ≡ reference (differential fuzz)', () => {
     expect(chainPlan.conflicts).toHaveLength(1);
     expect(chainPlan.conflicts[0]?.subtree).toHaveLength(depth);
 
-    // 5) Conflict records do not alias component objects across base/ours/theirs
-    const aliasBase = layer(
-      [{ path: 'w', attributes: { [CLASS]: { code: 'IfcWall', uri: 'u' }, [FIRE]: 'REI60' } }],
-      'alias-base'
-    );
-    const aliasOurs = layer([{ path: 'w', attributes: { [ACOUSTIC]: 'S30' } }], 'alias-ours');
-    const aliasTheirs = layer([{ path: 'w', attributes: { [IFCLITE_ATTR.DELETED]: true } }], 'alias-theirs');
-    const aliasPlan = planThreeWayMerge({
-      ancestor: [aliasBase],
-      ours: [aliasBase, aliasOurs],
-      theirs: [aliasBase, aliasTheirs],
-    });
-    expect(aliasPlan.conflicts).toHaveLength(1);
-    const conflict = aliasPlan.conflicts[0];
-    const oursFire = conflict?.ours?.attributes['pset:Pset_FireSafety'] as Record<string, unknown>;
-    const baseFire = conflict?.base?.attributes['pset:Pset_FireSafety'] as Record<string, unknown>;
-    expect(oursFire).not.toBe(baseFire);
-    oursFire[FIRE] = 'MUTATED';
-    expect(baseFire[FIRE]).toBe('REI60');
-
-    // 6) Invalid values (Infinity, >512 nested arrays): never throw where full
+    // 5) Invalid values (Infinity, >512 nested arrays): never throw where full
     // extraction does not; unchanged invalid components are not copied into
     // ops or revert layers, and values written into an op or conflict still throw.
     let deepArr: unknown = 1;
@@ -683,7 +663,7 @@ describe('fast path ≡ reference (differential fuzz)', () => {
       buildRevertLayer({ base: [badBaseValidFirst], layer: writeInf, author: AUTHOR, created: '2026-06-10T00:00:00Z' })
     ).toThrow();
 
-    // 7) Child & inherit targets differing only in Unicode normalization form
+    // 6) Child & inherit targets differing only in Unicode normalization form
     // ('\u00e9' vs 'e\u0301') compare equal canonically across plan, diff, revert.
     const unicodeBase = layer(
       [{ path: 'p', children: { s2: '\u00e9' }, inherits: { t: '\u00e9' } }],
@@ -703,7 +683,7 @@ describe('fast path ≡ reference (differential fuzz)', () => {
       buildRevertLayer({ base: [unicodeBase], layer: unicodeEdit, author: AUTHOR, created: '2026-06-10T00:00:00Z' })
     ).toEqual(referenceRevertLayer([unicodeBase], unicodeEdit));
 
-    // 8) Delete-free equal-id prefixes where main's old fast path returned wrong
+    // 7) Delete-free equal-id prefixes where main's old fast path returned wrong
     // content (0 ops): NFC-equivalent paths and derived nodes carrying live attrs.
     const nfcLayer = contentAddressedLayer([{ path: '\u00e9', attributes: { [FIRE]: 'A' } }]);
     const nfdLayer = contentAddressedLayer([{ path: 'e\u0301', attributes: { [FIRE]: 'A' } }]);
@@ -794,5 +774,57 @@ describe('fast path ≡ reference (differential fuzz)', () => {
         `ca revert seed ${seed}`
       ).toEqual(referenceRevertLayer(ancestor, oursDelta));
     }
+  });
+});
+
+/** Expected results written out by hand: the reference above shares the planning code with the fast path. */
+describe('fast path results spelled out', () => {
+  it('a root deleted on both sides, each side keeping another child, is one conflict', () => {
+    const base = layer(
+      [
+        { path: 'R', attributes: { [FIRE]: 'A' }, children: { a: 'c1', b: 'c2' } },
+        { path: 'c1', attributes: { [FIRE]: 'A' } },
+        { path: 'c2', attributes: { [FIRE]: 'A' } },
+      ],
+      'base'
+    );
+    const deleted = { [IFCLITE_ATTR.DELETED]: true };
+    const ours = layer(
+      [{ path: 'R', attributes: deleted, children: { a: null } }, { path: 'c1', attributes: { [FIRE]: 'B' } }],
+      'ours'
+    );
+    const theirs = layer(
+      [{ path: 'R', attributes: deleted, children: { b: null } }, { path: 'c2', attributes: { [FIRE]: 'C' } }],
+      'theirs'
+    );
+    const plan = planThreeWayMerge({ ancestor: [base], ours: [base, ours], theirs: [base, theirs] });
+    expect(plan.conflicts.filter((c) => c.path === 'R').map((c) => [c.kind, c.subtree])).toEqual([
+      ['modify-vs-delete', ['c1', 'c2']],
+    ]);
+  });
+
+  it('a child target written in another Unicode form is no change', () => {
+    const base = layer([{ path: 'p', children: { s: '\u00e9' } }], 'base');
+    const edit = layer([{ path: 'p', children: { s: 'e\u0301' } }], 'edit');
+    expect(planThreeWayMerge({ ancestor: [base], ours: [base], theirs: [base, edit] }).autoOps).toEqual([]);
+    expect(diffLayerStacks([base], [base, edit])).toEqual({ added: [], deleted: [], modified: [] });
+  });
+
+  it('an element emptied in the shared history keeps its place when both sides fill it', () => {
+    const base = layer(
+      [{ path: 'e1', attributes: { [FIRE]: 'A' } }, { path: 'e1', attributes: { [FIRE]: null } }],
+      'base'
+    );
+    const side = (value: string) =>
+      layer([{ path: 'e2', attributes: { [FIRE]: value } }, { path: 'e1', attributes: { [FIRE]: value } }], value);
+    const plan = planThreeWayMerge({ ancestor: [base], ours: [base, side('O')], theirs: [base, side('T')] });
+    expect(plan.conflicts.map((c) => c.path)).toEqual(['e1', 'e2']);
+  });
+
+  it('files without a header id are compared by content', () => {
+    const file = (value: string) =>
+      JSON.parse(`{"header":{"ifcxVersion":"ifcx_alpha"},"data":[{"path":"w","attributes":{"custom::a":"${value}"}}]}`) as IfcxFile;
+    expect(diffLayerStacks([file('1')], [file('2')]).modified).toEqual([{ path: 'w', components: ['attr:custom::a'] }]);
+    expect(diffLayerStacks([file('1')], [file('1')]).modified).toEqual([]);
   });
 });

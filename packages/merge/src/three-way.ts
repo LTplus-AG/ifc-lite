@@ -41,7 +41,7 @@ import {
   snapshotOf,
 } from './component-state.js';
 import { commonPrefixLength3, projectStacks } from './prefix-projection.js';
-import { cloneComponentMap, compareRelationPseudo } from './layer-equality.js';
+import { compareRelationPseudo } from './layer-equality.js';
 import { opsForComponentChange } from './component-ops.js';
 import { escalateShadowedConflicts } from './shadow-escalation.js';
 
@@ -260,11 +260,11 @@ function mergeEntity(
         {
           kind: 'delete-vs-modify',
           path,
-          theirs: snapshotOf(cloneComponentMap(tComponents)),
+          theirs: snapshotOf(Object.fromEntries(tComponents.entries())),
           // Ours' opinions stay in the stack under the tombstone and become
           // visible again on resurrect — resolutions need them to null out.
-          ours: snapshotOf(cloneComponentMap(oComponents)),
-          ...(aAlive ? { base: snapshotOf(cloneComponentMap(aComponents)) } : {}),
+          ours: snapshotOf(Object.fromEntries(oComponents.entries())),
+          ...(aAlive ? { base: snapshotOf(Object.fromEntries(aComponents.entries())) } : {}),
         },
       ],
       touched: 1,
@@ -279,8 +279,8 @@ function mergeEntity(
         {
           kind: 'modify-vs-delete',
           path,
-          ours: snapshotOf(cloneComponentMap(oComponents)),
-          ...(aAlive ? { base: snapshotOf(cloneComponentMap(aComponents)) } : {}),
+          ours: snapshotOf(Object.fromEntries(oComponents.entries())),
+          ...(aAlive ? { base: snapshotOf(Object.fromEntries(aComponents.entries())) } : {}),
           // A shell-strip (no tombstone) records an empty theirs state so
           // a theirs-resolution emits removal opinions, not a tombstone
           // that would shadow-kill children theirs kept alive.
@@ -324,15 +324,14 @@ function mergeEntity(
       continue;
     }
 
-    // Both changed, different values. Shallow-clone component records so
-    // conflict snapshots never alias across sides.
+    // Both changed, different values.
     conflicts.push({
       kind: key.startsWith('child:') || key.startsWith('inherit:') ? 'hierarchy' : 'concurrent-edit',
       path,
       componentKey: key,
-      ...(aAttrs ? { base: snapshotOf({ ...aAttrs }) } : {}),
-      ...(oAttrs ? { ours: snapshotOf({ ...oAttrs }) } : {}),
-      ...(tAttrs ? { theirs: snapshotOf({ ...tAttrs }) } : {}),
+      ...(aAttrs ? { base: snapshotOf(aAttrs) } : {}),
+      ...(oAttrs ? { ours: snapshotOf(oAttrs) } : {}),
+      ...(tAttrs ? { theirs: snapshotOf(tAttrs) } : {}),
     });
   }
 

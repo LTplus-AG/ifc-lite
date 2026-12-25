@@ -79,8 +79,9 @@ export function layerDataEqual(a: readonly IfcxNode[], b: readonly IfcxNode[]): 
  */
 export function layersEqual(a: IfcxFile, b: IfcxFile): boolean {
   if (a === b) return true;
-  const id = a.header.id;
-  if (!id.startsWith('blake3:') || b.header.id !== id) return false;
+  // Files read from disk need not carry an id, whatever the type says.
+  const id: unknown = a.header?.id;
+  if (typeof id !== 'string' || !id.startsWith('blake3:') || b.header?.id !== id) return false;
   return layerDataEqual(a.data, b.data);
 }
 
@@ -137,19 +138,4 @@ export function compareRelationPseudo(
   if (a === b) return true;
   if (isPlainAscii(a) && isPlainAscii(b)) return false;
   return undefined;
-}
-
-/**
- * Shallow-clone each component record when building an entity-level conflict
- * snapshot so `conflict.base`, `conflict.ours`, and `conflict.theirs` never
- * alias the same inner component objects across sides.
- */
-export function cloneComponentMap(
-  components: ReadonlyMap<ComponentKey, ComponentAttributes>
-): Record<string, ComponentAttributes> {
-  const out: Record<string, ComponentAttributes> = {};
-  for (const [key, attrs] of components) {
-    out[key] = { ...attrs };
-  }
-  return out;
 }

@@ -31,7 +31,7 @@ vi.mock('@ifc-lite/diff', async (importOriginal) => {
 });
 
 const { initDiff } = await import('@ifc-lite/diff');
-const { extractStackState, projectStackStates } = await import('./component-state.js');
+const { applyNodeCow, entityFor, extractStackState, projectStackStates } = await import('./component-state.js');
 const { planFromStates, planThreeWayMerge } = await import('./three-way.js');
 const { planRebase } = await import('./rebase.js');
 const { diffLayerStacks, diffStackStates } = await import('./state-diff.js');
@@ -263,5 +263,22 @@ describe('tombstone-aware fast path work bounds (no full-model extraction or has
       buildInverseOps(extractStackState(fixture.ancestor), extractStackState([...fixture.ancestor, addChildOurs]))
     );
     expect(revCalls).toBeLessThan(30);
+  });
+
+  it('copies a shared property set once per side, however many of its properties a layer sets', () => {
+    const shared: Record<string, unknown> = { [FIRE]: 'REI60' };
+    const entity = entityFor(new Map(), 'w');
+    entity.components.set('pset:Pset_FireSafety', shared);
+    const owned = new WeakSet<object>();
+    const attributes = Object.fromEntries(
+      Array.from({ length: 50 }, (_, i) => [`bsi::ifc::v5a::Pset_FireSafety::P${i}`, i])
+    );
+    applyNodeCow(entity, { path: 'w', attributes }, owned);
+    const first = entity.components.get('pset:Pset_FireSafety');
+    applyNodeCow(entity, { path: 'w', attributes }, owned);
+
+    expect(entity.components.get('pset:Pset_FireSafety')).toBe(first);
+    expect(Object.keys(first ?? {})).toHaveLength(51);
+    expect(Object.keys(shared)).toEqual([FIRE]);
   });
 });

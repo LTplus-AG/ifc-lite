@@ -8,7 +8,6 @@
 
 import type { ComponentAttributes, ComponentKey, MergeConflict, MergeOp } from './types.js';
 import { componentEntries, snapshotOf, type EntityState, type StackState } from './component-state.js';
-import { cloneComponentMap } from './layer-equality.js';
 
 function componentsOf(entity: EntityState | undefined): Map<ComponentKey, ComponentAttributes> {
   return entity ? componentEntries(entity) : new Map();
@@ -59,47 +58,19 @@ export function escalateShadowedConflicts(
     }
     return parents;
   };
-  const rootCaches = new Map<StackState, Map<string, string | null>>();
   const rootIn = (state: StackState, path: string): string | undefined => {
     // Nearest ancestor (via the state's children graph) whose death is
-    // explicit on its own path. Memoized per state so deep trees stay O(N)
-    // instead of O(depth^2); `parents` is functional (out-degree <= 1) and no
-    // node pushed onto `trail` is `explicitDeleted`, so cycle resolution to
-    // `null` is exact for every node in `trail`.
-    let cache = rootCaches.get(state);
-    if (!cache) {
-      cache = new Map();
-      rootCaches.set(state, cache);
-    }
-    const cached = cache.get(path);
-    if (cached !== undefined) return cached ?? undefined;
-
+    // explicit on its own path.
     const parents = parentsOf(state);
-    const trail: string[] = [path];
-    const inTrail = new Set<string>([path]);
+    const seen = new Set<string>([path]);
     let current = parents.get(path);
-    let resolved: string | null = null;
-    while (current !== undefined) {
-      if (inTrail.has(current)) {
-        resolved = null;
-        break;
-      }
+    while (current !== undefined && !seen.has(current)) {
       const entity = state.get(current);
-      if (entity?.explicitDeleted) {
-        resolved = current;
-        break;
-      }
-      const hit = cache.get(current);
-      if (hit !== undefined) {
-        resolved = hit;
-        break;
-      }
-      trail.push(current);
-      inTrail.add(current);
+      if (entity?.explicitDeleted) return current;
+      seen.add(current);
       current = parents.get(current);
     }
-    for (const node of trail) cache.set(node, resolved);
-    return resolved ?? undefined;
+    return undefined;
   };
 
   const keptConflicts: MergeConflict[] = [];
@@ -133,42 +104,28 @@ export function escalateShadowedConflicts(
     keptConflicts.push(conflict);
   }
 
-  const ops =
-    theirsRoots.size > 0
-      ? autoOps.filter((op) => !(op.op === 'tombstone-entity' && theirsRoots.has(op.path)))
-      : autoOps;
-
-  // Index existing entity-level conflicts by path (first match wins, matching
-  // Array.prototype.find) so mass-delete escalation stays O(N) instead of O(R * C).
-  const entityConflictByPath = new Map<string, MergeConflict>();
-  for (const c of keptConflicts) {
-    if (c.componentKey === undefined && !entityConflictByPath.has(c.path)) {
-      entityConflictByPath.set(c.path, c);
-    }
-  }
-
+  let ops = autoOps;
   for (const [root, subtree] of theirsRoots) {
-    const existing = entityConflictByPath.get(root);
+    ops = ops.filter((op) => !(op.op === 'tombstone-entity' && op.path === root));
+    const existing = keptConflicts.find((c) => c.path === root && c.componentKey === undefined);
     if (existing) {
       existing.subtree = [...(existing.subtree ?? []), ...subtree].sort();
       continue;
     }
     const oEntity = o.get(root);
     const aEntity = a.get(root);
-    const added: MergeConflict = {
+    keptConflicts.push({
       kind: 'modify-vs-delete',
       path: root,
-      ours: snapshotOf(cloneComponentMap(componentsOf(oEntity))),
+      ours: snapshotOf(Object.fromEntries(componentsOf(oEntity).entries())),
       ...(aEntity && !aEntity.deleted
-        ? { base: snapshotOf(cloneComponentMap(componentsOf(aEntity))) }
+        ? { base: snapshotOf(Object.fromEntries(componentsOf(aEntity).entries())) }
         : {}),
       subtree: subtree.sort(),
-    };
-    keptConflicts.push(added);
-    entityConflictByPath.set(root, added);
+    });
   }
   for (const [root, subtree] of oursRoots) {
-    const existing = entityConflictByPath.get(root);
+    const existing = keptConflicts.find((c) => c.path === root && c.componentKey === undefined);
     if (existing) {
       existing.subtree = [...(existing.subtree ?? []), ...subtree].sort();
       continue;
@@ -176,18 +133,16 @@ export function escalateShadowedConflicts(
     const tEntity = t.get(root);
     const oEntity = o.get(root);
     const aEntity = a.get(root);
-    const added: MergeConflict = {
+    keptConflicts.push({
       kind: 'delete-vs-modify',
       path: root,
-      theirs: snapshotOf(cloneComponentMap(componentsOf(tEntity))),
-      ours: snapshotOf(cloneComponentMap(componentsOf(oEntity))),
+      theirs: snapshotOf(Object.fromEntries(componentsOf(tEntity).entries())),
+      ours: snapshotOf(Object.fromEntries(componentsOf(oEntity).entries())),
       ...(aEntity && !aEntity.deleted
-        ? { base: snapshotOf(cloneComponentMap(componentsOf(aEntity))) }
+        ? { base: snapshotOf(Object.fromEntries(componentsOf(aEntity).entries())) }
         : {}),
       subtree: subtree.sort(),
-    };
-    keptConflicts.push(added);
-    entityConflictByPath.set(root, added);
+    });
   }
 
   return { autoOps: ops, conflicts: keptConflicts };

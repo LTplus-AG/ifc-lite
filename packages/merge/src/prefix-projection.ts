@@ -21,6 +21,7 @@
 import type { IfcxFile } from '@ifc-lite/ifcx';
 import { IFCLITE_ATTR } from '@ifc-lite/ifcx';
 import type { EntityState, StackState } from './component-state.js';
+import type { ComponentAttributes } from './types.js';
 import { applyNode, applyNodeCow, entityFor, isEmptyShell } from './component-state.js';
 
 export interface ProjectedStacks {
@@ -67,6 +68,7 @@ function projectSideRaw(
 ): StackState {
   const state: StackState = new Map(aRaw);
   const cloned = new Set<string>();
+  const owned = new WeakSet<ComponentAttributes>();
   for (const layer of suffix) {
     for (const node of layer.data) {
       let entity = state.get(node.path);
@@ -84,7 +86,7 @@ function projectSideRaw(
         entity = entityFor(state, node.path);
       }
       cloned.add(node.path);
-      applyNodeCow(entity, node);
+      applyNodeCow(entity, node, owned);
     }
   }
   // Drop shells that were empty in prefix and stayed empty here, plus shells

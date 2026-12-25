@@ -88,21 +88,14 @@ export function extractStackState(layers: readonly IfcxFile[]): StackState {
 }
 
 /**
- * Shared node-application core for both `applyNode` and `applyNodeCow`.
- *
- * A prior sweep (PR #3099) found the two had drifted: `applyNodeCow`
- * silently omitted the `IFCLITE_ATTR.DELETED` branch that `applyNode` has,
- * safe only because `projectStackStates` bails to `null` (forcing the
- * `extractStackState` fallback) whenever any layer carries a `DELETED`
- * opinion — a live behavioural delta held safe by a caller's guard rather
- * than by anything structural. Parameterising the ONE difference between
- * the two call sites (whether a component object is copied before mutation
- * — required only when the entity may be aliased with another side's
- * untouched state, as in `projectSide`'s clone-on-write fold) makes every
- * other branch — including this one — impossible to omit from just one of
- * them; there is now only one place either could drift from.
+ * Shared node-application core for both `applyNode` and `applyNodeCow`, so
+ * neither can miss a branch the other has (PR #3099 found the DELETED branch
+ * missing from one of them). The one difference is `owned`: when given, a
+ * component object may be shared with another side's state, so it is copied
+ * before the first change and remembered there, and later changes reuse that
+ * copy. Copying it for every attribute would be quadratic in the size of a set.
  */
-function applyNodeToEntity(entity: EntityState, node: IfcxNode, options: { cow: boolean }): void {
+function applyNodeToEntity(entity: EntityState, node: IfcxNode, owned?: WeakSet<ComponentAttributes>): void {
   if (node.children) {
     for (const [name, child] of Object.entries(node.children)) {
       if (child === null) entity.children.delete(name);
@@ -125,7 +118,8 @@ function applyNodeToEntity(entity: EntityState, node: IfcxNode, options: { cow: 
     if (key.startsWith(IFCLITE_ATTR.DERIVED)) continue;
     const componentKey = resolveComponentKey(entity.components, key, value);
     const existing = entity.components.get(componentKey) ?? {};
-    const component: ComponentAttributes = options.cow ? { ...existing } : existing;
+    const component: ComponentAttributes = owned && !owned.has(existing) ? { ...existing } : existing;
+    owned?.add(component);
     if (value === null) {
       delete component[key];
       if (Object.keys(component).length === 0) {
@@ -140,7 +134,7 @@ function applyNodeToEntity(entity: EntityState, node: IfcxNode, options: { cow: 
 }
 
 export function applyNode(entity: EntityState, node: IfcxNode): void {
-  applyNodeToEntity(entity, node, { cow: false });
+  applyNodeToEntity(entity, node);
 }
 
 // ---------------------------------------------------------------------------
@@ -181,16 +175,20 @@ function dropEmptyShells(state: StackState): void {
 }
 
 /**
- * `applyNode` for cloned side entities: component objects are copied
- * before mutation so ancestor-shared references are never written through
+ * `applyNode` for cloned side entities: component objects not yet in `owned`
+ * (one set per side) are copied before mutation so ancestor-shared references are never written through
  * — reference equality stays a valid "unchanged" signal in the matrix.
  * Delegates to `applyNodeToEntity` (see its docstring) so every other
  * branch — the DELETED tombstone, the DERIVED skip, child/inherit slot
  * handling — stays structurally identical to `applyNode`, not merely
  * copy-pasted and hoped to stay in sync.
  */
-export function applyNodeCow(entity: EntityState, node: IfcxNode): void {
-  applyNodeToEntity(entity, node, { cow: true });
+export function applyNodeCow(
+  entity: EntityState,
+  node: IfcxNode,
+  owned: WeakSet<ComponentAttributes> = new WeakSet()
+): void {
+  applyNodeToEntity(entity, node, owned);
 }
 
 /** Hash + value snapshot for conflict records and fold detection. */

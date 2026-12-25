@@ -1314,7 +1314,7 @@ itself is written only with `onlyTreeEntities: false`. Otherwise
 With `changesOnly` each edited element counts for itself.
 
 A single integer value beyond 2^53, such as `1234567890123456789`, keeps every
-digit; a bounded value is written as `null`. Under a pset-qualified key
+digit. Under a pset-qualified key
 (`onlyKnownProperties: false`) the file holds the integer as text,
 `{ "type": "IfcInteger", "value": "1234567890123456789" }`. An official
 `bsi::ifc::prop::*` key holds a bare value, so there it is a JSON number with

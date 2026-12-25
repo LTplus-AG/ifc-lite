@@ -78,7 +78,9 @@ const isNumeric = (type: PropertyValueType): boolean => type === PropertyValueTy
  * JSON writes as `null`, so text that is no number goes out as text (#14649).
  */
 function writtenType({ value, type }: PsetLike['properties'][number]): PropertyValueType {
-  return isNumeric(type) && typeof value === 'string' && !Number.isFinite(Number(value)) ? PropertyValueType.Text : type;
+  if (!isNumeric(type) || typeof value !== 'string') return type;
+  if (ifcxPropertyValue(value, type) !== value) return type;
+  return Number.isFinite(Number(value)) ? type : PropertyValueType.Text;
 }
 
 /** IFCX uses native JSON types rather than IFC wrapped types, except for an integer beyond 2^53. */

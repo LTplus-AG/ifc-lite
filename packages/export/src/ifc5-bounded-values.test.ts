@@ -110,4 +110,17 @@ describe('IFCX export of a bounded value (#14649)', () => {
     expect(attributes['bsi::ifc::prop::Width']).toBeNull();
     expect(attributes[`bsi::ifc::v5a::${SET}::Zero`]).toMatchObject({ value: 0 });
   });
+
+  it.each([PropertyValueType.Integer, PropertyValueType.Real])('keeps an integer string beyond Number.MAX_VALUE (type %i) on the exact IfcInteger path', async (type) => {
+    const huge = `1${'0'.repeat(309)}`;
+    const { store, view } = await open();
+    view.setProperty(WALL, SET, 'Huge', huge, type);
+    view.setProperty(WALL, SET, 'Width', huge, type);
+    const { content, stats } = new Ifc5Exporter(store, null, view).export({ onlyKnownProperties: false });
+    const attributes = written(content);
+    expect(attributes[`bsi::ifc::v5a::${SET}::Huge`]).toEqual({ type: 'IfcInteger', value: huge });
+    expect(content).toContain(`"bsi::ifc::prop::Width": ${huge}`);
+    expect(content).not.toContain(`"bsi::ifc::prop::Width": "${huge}"`);
+    expect(stats.roundedIntegers).toContainEqual({ entityId: WALL, psetName: SET, propertyName: 'Width', valueLost: false });
+  });
 });

@@ -501,4 +501,77 @@ ENDSEC;\nEND-ISO-10303-21;\n";
     let (out_repurposed, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &repurposed)
         .expect("repurposed unit export succeeds");
     assert!(out_repurposed.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(4.),$);"), "{out_repurposed}");
+
+    // Case 3: Renaming a 0.45 m CUBIT to FOOT without resizing to 0.3048 m must NOT match FOOT;
+    // resizing its measure to 0.3048 m lets FOOT resolve to #10, while US SURVEY FOOT still rejects 0.3048 m.
+    let wrong_size_foot = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"Name","newValue":"FOOT"},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"P","newValue":5,"valueType":1,"dataType":"IfcLengthMeasure","unit":"FOOT"}
+        ]}"#,
+    )
+    .expect("wrong-size foot log parses");
+    let (out_wrong_foot, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &wrong_size_foot)
+        .expect("wrong-size foot export succeeds");
+    assert!(out_wrong_foot.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(5.),$);"), "{out_wrong_foot}");
+
+    let right_size_foot = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"Name","newValue":"FOOT"},
+            {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":5,"attributeName":"@0","newValue":{"typed":{"type":"IFCLENGTHMEASURE","value":0.3048}}},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"P","newValue":6,"valueType":1,"dataType":"IfcLengthMeasure","unit":"FOOT"}
+        ]}"#,
+    )
+    .expect("right-size foot log parses");
+    let (out_right_foot, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &right_size_foot)
+        .expect("right-size foot export succeeds");
+    assert!(out_right_foot.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(6.),#10);"), "{out_right_foot}");
+
+    let survey_foot_mismatch = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"Name","newValue":"US SURVEY FOOT"},
+            {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":5,"attributeName":"@0","newValue":{"typed":{"type":"IFCLENGTHMEASURE","value":0.3048}}},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"P","newValue":7,"valueType":1,"dataType":"IfcLengthMeasure","unit":"US SURVEY FOOT"}
+        ]}"#,
+    )
+    .expect("survey-foot mismatch log parses");
+    let (out_survey_mismatch, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &survey_foot_mismatch)
+        .expect("survey-foot mismatch export succeeds");
+    assert!(out_survey_mismatch.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(7.),$);"), "{out_survey_mismatch}");
+
+    // Case 4: Standard length symbols (`ft`, `mm`) go through the same scale check,
+    // rejecting a 0.45 m CUBIT renamed to `ft` or `mm` while accepting a 0.3048 m `ft`.
+    let wrong_size_symbol_ft = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"Name","newValue":"ft"},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"P","newValue":8,"valueType":1,"dataType":"IfcLengthMeasure","unit":"ft"}
+        ]}"#,
+    )
+    .expect("wrong-size ft symbol log parses");
+    let (out_wrong_ft_sym, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &wrong_size_symbol_ft)
+        .expect("wrong-size ft symbol export succeeds");
+    assert!(out_wrong_ft_sym.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(8.),$);"), "{out_wrong_ft_sym}");
+
+    let wrong_size_symbol_mm = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"Name","newValue":"mm"},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"P","newValue":9,"valueType":1,"dataType":"IfcLengthMeasure","unit":"mm"}
+        ]}"#,
+    )
+    .expect("wrong-size mm symbol log parses");
+    let (out_wrong_mm_sym, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &wrong_size_symbol_mm)
+        .expect("wrong-size mm symbol export succeeds");
+    assert!(out_wrong_mm_sym.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(9.),$);"), "{out_wrong_mm_sym}");
+
+    let right_size_symbol_ft = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"Name","newValue":"ft"},
+            {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":5,"attributeName":"@0","newValue":{"typed":{"type":"IFCLENGTHMEASURE","value":0.3048}}},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"P","newValue":10,"valueType":1,"dataType":"IfcLengthMeasure","unit":"ft"}
+        ]}"#,
+    )
+    .expect("right-size ft symbol log parses");
+    let (out_right_ft_sym, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &right_size_symbol_ft)
+        .expect("right-size ft symbol export succeeds");
+    assert!(out_right_ft_sym.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(10.),#10);"), "{out_right_ft_sym}");
 }

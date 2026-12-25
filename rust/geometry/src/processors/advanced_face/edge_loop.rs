@@ -29,7 +29,8 @@ pub(in crate::processors) fn sample_edge_curve_points(
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
 ) -> crate::Result<Option<Vec<Point3<f64>>>> {
-    sample_edge_curve_points_or_refuse(edge_curve, orientation, decoder, quality).map_err(|Refused| {
+    let sampled = sample_edge_curve_points_or_refuse(edge_curve, orientation, decoder, quality);
+    sampled.map(|edge| edge.map(|(points, _)| points)).map_err(|Refused| {
         crate::Error::geometry(format!(
             "IfcEdgeCurve #{} has a curve whose points do not resolve",
             edge_curve.id
@@ -37,12 +38,13 @@ pub(in crate::processors) fn sample_edge_curve_points(
     })
 }
 
+/// The points, and whether they [follow the curve](BoundaryPoint::follows_curve).
 fn sample_edge_curve_points_or_refuse(
     edge_curve: &DecodedEntity,
     orientation: bool,
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
-) -> Result<Option<Vec<Point3<f64>>>, Refused> {
+) -> Result<Option<(Vec<Point3<f64>>, bool)>, Refused> {
     // EdgeElement can also be a plain IfcEdge. Read the shared endpoints
     // and optional curve fields without asserting an unchecked target type.
     let start_vertex = edge_curve
@@ -84,11 +86,11 @@ fn sample_edge_curve_points_or_refuse(
         )?,
         None => None,
     };
-    let mut points = sampled.unwrap_or_else(|| vec![start]);
+    let (mut points, follows_curve) = sampled.unwrap_or_else(|| (vec![start], false));
     if points.last().is_none_or(|point| point != &end) {
         points.push(end);
     }
-    Ok(Some(points))
+    Ok(Some((points, follows_curve)))
 }
 
 /// Extract polygon points from an edge loop, sampling B-spline curve edges
@@ -103,21 +105,24 @@ pub(super) fn extract_edge_loop_points(
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
 ) -> Result<Vec<Point3<f64>>, Refused> {
-    // A non-reference in a list must refuse the loop, never vanish in get_refs.
-    let edges = loop_entity
-        .attr(slot::IfcEdgeLoop::EDGE_LIST)
-        .and_then(|a| a.as_list())
-        .ok_or(Refused)?;
-    edge_loop_points(edges, decoder, quality)
+    let mut polygon_points = Vec::new();
+    for_each_loop_edge(loop_edges(loop_entity)?, decoder, quality, |points, _| polygon_points.extend(points))?;
+    Ok(polygon_points)
 }
 
-fn edge_loop_points(
+/// A non-reference in a list must refuse the loop, never vanish in get_refs.
+fn loop_edges(loop_entity: &DecodedEntity) -> Result<&[ifc_lite_core::AttributeValue], Refused> {
+    loop_entity.attr(slot::IfcEdgeLoop::EDGE_LIST).and_then(|a| a.as_list()).ok_or(Refused)
+}
+
+/// Hand `take` the points of each edge in loop order, without its last one,
+/// and whether they [follow the curve](BoundaryPoint::follows_curve).
+fn for_each_loop_edge(
     edges: &[ifc_lite_core::AttributeValue],
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
-) -> Result<Vec<Point3<f64>>, Refused> {
-    let mut polygon_points = Vec::new();
-
+    mut take: impl FnMut(Vec<Point3<f64>>, bool),
+) -> Result<(), Refused> {
     for edge_ref in edges {
         let edge_id = edge_ref.as_entity_ref().ok_or(Refused)?;
         let oriented_edge = decoder.decode_by_id(edge_id).map_err(|_| Refused)?;
@@ -131,16 +136,26 @@ fn edge_loop_points(
             .ok_or(Refused)?;
 
         // An edge without both vertices has no known extent in this loop.
-        let mut sampled =
+        let (mut points, follows_curve) =
             sample_edge_curve_points_or_refuse(&edge_curve, orientation, decoder, quality)?
                 .ok_or(Refused)?;
         // The next loop edge contributes this edge's terminal vertex.
         // Keeping it out here avoids duplicating every shared corner.
-        sampled.pop();
-        polygon_points.extend(sampled);
+        points.pop();
+        take(points, follows_curve);
     }
+    Ok(())
+}
 
-    Ok(polygon_points)
+/// A face loop's points in walk order, the first not repeated at the end.
+pub(super) type BoundaryLoop = Vec<BoundaryPoint>;
+
+pub(super) struct BoundaryPoint {
+    pub(super) point: Point3<f64>,
+    /// Whether the way from here to the next point is a step along the edge's
+    /// curve: the edge has points between its ends, or it is an arc so short
+    /// that it needs none. Otherwise only the two ends of the edge are known.
+    pub(super) follows_curve: bool,
 }
 
 /// Sample intermediate points for one edge's geometry, honouring the loop walk
@@ -150,7 +165,8 @@ fn edge_loop_points(
 /// curved edge degrades to a single vertex, which collapses the bounding loop
 /// (loops with <3 points are discarded by `process_planar_face`) — walls built
 /// from such faces silently lose geometry (issue #1661, CATIA exports).
-/// `Err(Refused)` is a curve whose authored points do not resolve.
+/// `Err(Refused)` is a curve whose authored points do not resolve. The flag is
+/// [`BoundaryPoint::follows_curve`].
 fn sample_edge_geometry(
     geom: &DecodedEntity,
     walk_start: &Option<Point3<f64>>,
@@ -158,9 +174,10 @@ fn sample_edge_geometry(
     curve_forward: bool,
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
-) -> Result<Option<Vec<Point3<f64>>>, Refused> {
+) -> Result<Option<(Vec<Point3<f64>>, bool)>, Refused> {
     let geom_type = geom.ifc_type.as_str().to_uppercase();
-    Ok(match geom_type.as_str() {
+    let mut arc = matches!(geom_type.as_str(), "IFCCIRCLE" | "IFCELLIPSE");
+    let points = match geom_type.as_str() {
         // The rational variant shares attributes 0-7 and adds WeightsData,
         // which `parse_bspline_curve` reads (#7750).
         "IFCBSPLINECURVEWITHKNOTS" | "IFCRATIONALBSPLINECURVEWITHKNOTS" => {
@@ -174,11 +191,13 @@ fn sample_edge_geometry(
         "IFCCIRCLE" => walk_start
             .zip(*walk_end)
             .map(|(s, e)| sample_circle_edge_curve(geom, &s, &e, curve_forward, decoder, quality))
-            .transpose()?,
+            .transpose()?
+            .flatten(),
         "IFCELLIPSE" => walk_start
             .zip(*walk_end)
             .map(|(s, e)| sample_ellipse_edge_curve(geom, &s, &e, curve_forward, decoder, quality))
-            .transpose()?,
+            .transpose()?
+            .flatten(),
         // The edge's vertices anchor the endpoints, so the trim parameters are
         // not needed; only the basis curve's shape and the combined walk sense
         // matter. SenseAgreement relates the trim direction to the basis
@@ -191,15 +210,18 @@ fn sample_edge_geometry(
             let sense = geom.logical_at(slot::IfcTrimmedCurve::SENSE_AGREEMENT).unwrap_or(true);
             let basis_forward = curve_forward == sense;
             let basis_type = basis.ifc_type.as_str().to_uppercase();
+            arc = matches!(basis_type.as_str(), "IFCCIRCLE" | "IFCELLIPSE");
             match basis_type.as_str() {
                 "IFCCIRCLE" => walk_start
                     .zip(*walk_end)
                     .map(|(s, e)| sample_circle_edge_curve(&basis, &s, &e, basis_forward, decoder, quality))
-                    .transpose()?,
+                    .transpose()?
+                    .flatten(),
                 "IFCELLIPSE" => walk_start
                     .zip(*walk_end)
                     .map(|(s, e)| sample_ellipse_edge_curve(&basis, &s, &e, basis_forward, decoder, quality))
-                    .transpose()?,
+                    .transpose()?
+                    .flatten(),
                 "IFCBSPLINECURVEWITHKNOTS" | "IFCRATIONALBSPLINECURVEWITHKNOTS" => {
                     let Some(s) = *walk_start else { return Ok(None) };
                     // Honour parameter trims so sampling stays on the trimmed
@@ -225,7 +247,11 @@ fn sample_edge_geometry(
         }
         "IFCPOLYLINE" => sample_polyline_edge(geom, walk_start, curve_forward, decoder)?,
         _ => None,
-    })
+    };
+    Ok(points.map(|points| {
+        let follows_curve = arc || points.len() > 1;
+        (points, follows_curve)
+    }))
 }
 
 /// Sample an `IfcCompositeCurve` edge by concatenating its segments' polylines
@@ -319,17 +345,17 @@ fn orient_and_trim_edge_polyline(
     Some(pts)
 }
 
-/// Helper that runs `extract_edge_loop_points` over every outer/inner bound of a
-/// face and concatenates the results. Used to recover boundary coverage when we
-/// need angular extents (e.g. for surfaces of revolution). A bound that does
-/// not resolve, or an edge loop refused by [`extract_edge_loop_points`],
+/// The points of every outer/inner edge loop of a face, one list per loop.
+/// Used to recover boundary coverage when we need angular extents (e.g. for
+/// surfaces of revolution). A bound that does not resolve, or an edge loop
+/// refused as [`extract_edge_loop_points`] refuses it,
 /// refuses the face (D14), the rule [`super::bounds::face_regions`]
 /// applies; non-edge loops add no points, as before.
-pub(super) fn extract_edge_loop_points_for_bounds(
+pub(super) fn extract_boundary_loops(
     face: &DecodedEntity,
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
-) -> crate::Result<Vec<Point3<f64>>> {
+) -> crate::Result<Vec<BoundaryLoop>> {
     let mut all = Vec::new();
     let Some(bounds) = face.get_list(slot::IfcFace::BOUNDS.index()) else {
         return Ok(all);
@@ -337,11 +363,14 @@ pub(super) fn extract_edge_loop_points_for_bounds(
     for bound in bounds {
         let (_, loop_entity) = super::bounds::resolve_bound_loop(face, bound, decoder)?;
         if loop_entity.ifc_type == ifc_lite_core::IfcType::IfcEdgeLoop {
-            all.extend(super::bounds::refuse_unreadable(
-                face,
-                &loop_entity,
-                extract_edge_loop_points(&loop_entity, decoder, quality),
-            )?);
+            let mut points = BoundaryLoop::new();
+            let read = loop_edges(&loop_entity).and_then(|edges| {
+                for_each_loop_edge(edges, decoder, quality, |edge, follows_curve| {
+                    points.extend(edge.into_iter().map(|point| BoundaryPoint { point, follows_curve }));
+                })
+            });
+            super::bounds::refuse_unreadable(face, &loop_entity, read)?;
+            all.push(points);
         }
     }
     Ok(all)

@@ -70,10 +70,14 @@ export function useSelectedEntityData({
 
   const overlayAttr = useCallback((index: number): string | null => {
     if (!overlayEntity) return null;
-    const raw = overlayEntity.attributes[index];
+    const modelId = normModelId(selectedEntity?.modelId);
+    const positional = modelId ? mutationViews.get(modelId)?.getPositionalMutationsForEntity(overlayEntity.expressId) : undefined;
+    const raw = positional?.has(index) ? positional.get(index) : overlayEntity.attributes[index];
     const value = authoredText(raw);
     return typeof value === 'string' && value.length > 0 && (raw !== value || value !== '$') ? value : null;
-  }, [overlayEntity]);
+    // Recompute when positional mutations bump mutationVersion.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overlayEntity, selectedEntity?.modelId, mutationViews, mutationVersion]);
 
   const selectedClass = useMemo(() => {
     if (!selectedEntity) return null;

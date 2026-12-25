@@ -93,6 +93,20 @@ describe('text held as { literal } in a room document (#14568)', () => {
     expect(getAttribute(doc, WALL, NAME)).toBe('Wall');
   });
 
+  it('clears a stale legacy plain-key edit while retaining { literal } on overlay apply', () => {
+    const { doc } = roomWithWall();
+    const layer = snapshotToIfcx(doc);
+    // Simulate an older client leaving plain 'Name' / 'Tag' beside canonical bsi::ifc::prop::*.
+    setAttribute(doc, WALL, 'Name', 'Renamed');
+    setAttribute(doc, WALL, 'Tag', 'OldTag');
+    applyIfcxOverlay(doc, layer);
+    expect(getAttribute(doc, WALL, NAME)).toEqual({ literal: '#12' });
+    expect(getAttribute(doc, WALL, TAG)).toEqual({ literal: '.A.' });
+    expect(getAttribute(doc, WALL, 'Name')).toBeUndefined();
+    expect(getAttribute(doc, WALL, 'Tag')).toBeUndefined();
+    expect(attributesOf(snapshotToIfcx(doc))).toMatchObject({ [NAME]: '#12', [TAG]: '.A.' });
+  });
+
   it('leaves every other value alone', () => {
     const doc = createCollabDoc();
     createEntity(doc, WALL, { ifcClass: 'IfcWall' });

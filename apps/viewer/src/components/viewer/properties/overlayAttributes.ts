@@ -32,6 +32,14 @@ export function mergeAttributeMutations(
   if (positional?.size && typeName) {
     const names = getAttributeNamesAcrossSchemas(typeName);
     for (const [index, value] of positional) {
+      if (value === null || value === '$') {
+        const slot = names[index];
+        if (slot) {
+          const idx = merged.findIndex((a) => a.name === slot);
+          if (idx >= 0) merged.splice(idx, 1);
+        }
+        continue;
+      }
       const number = typeof value === 'number' ? value : value !== null && typeof value === 'object' && 'real' in value ? value.real : undefined;
       if (number !== undefined && names[index]) put(names[index], number, false);
     }

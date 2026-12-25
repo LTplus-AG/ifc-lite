@@ -29,7 +29,7 @@ import { recordMutationBatch } from '@/store/slices/mutation-history-replay.js';
 import { fakeSession, joiner, localIdOf, ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { entityForPath, pathForEntity, registerStoreSlot } from './entity-paths.js';
 import { roomSlotRef } from './model-slot-ref.js';
-import { attachRemoteApply, mirrorAttribute, type RemoteApplyHandlers } from './mutation-bridge.js';
+import { applyRemoteAttribute, attachRemoteApply, mirrorAttribute, type RemoteApplyHandlers } from './mutation-bridge.js';
 import { createRemoteOverlayEntity } from './remote-entity-create.js';
 
 const OWNER_MODEL = 'owner-model';
@@ -215,3 +215,39 @@ for (const text of ['#12', 'Wall 12']) {
     });
   });
 }
+
+describe('flattened IFCX overlay plain token-like text applied to a STEP room owner (#14568)', () => {
+  it('quotes declared STRING slots on STEP export while keeping enum and null slots intact', async () => {
+    const { ownerDoc, peerDoc, owner } = await sharedRoom();
+    const { expressId } = addWall(owner.adapter, OWNER_MODEL, 30, 'Initial');
+    const path = pathForEntity(owner.store, expressId);
+    assert.ok(path);
+    roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(ownerDoc));
+
+    // Flattened IFCX file carries plain strings without { literal }.
+    const layer = collab.snapshotToIfcx(peerDoc);
+    const node = layer.data.find((entry) => entry.path === path);
+    assert.ok(node?.attributes);
+    node.attributes['bsi::ifc::prop::Name'] = '#12';
+    node.attributes['bsi::ifc::prop::Description'] = '$';
+    node.attributes['bsi::ifc::prop::ObjectType'] = '*';
+    node.attributes['bsi::ifc::prop::Tag'] = '.A.';
+    node.attributes['bsi::ifc::prop::PredefinedType'] = '.SOLIDWALL.';
+    collab.applyIfcxOverlay(peerDoc, layer);
+
+    roomYjs.applyUpdate(ownerDoc, roomYjs.encodeStateAsUpdate(peerDoc));
+    assert.deepEqual(owner.rejected, []);
+
+    const exported = await exportStep(OWNER_MODEL, owner.store, owner.view);
+    const wallLine = exported.split('\n').find((line) => line.startsWith(`#${expressId}=IFCWALL(`));
+    assert.match(wallLine ?? '', /^#\d+=IFCWALL\('[^']{22}',[^,]*,'#12','\$','\*',(?:#\d+|\$),(?:#\d+|\$),'\.A\.',\.SOLIDWALL\.\);/);
+
+    // Ordinary strings stay plain, and null clears to unset $.
+    assert.equal(applyRemoteAttribute(owner.view, owner.store, expressId, 'bsi::ifc::prop::Name', 'Wall 1'), null);
+    assert.equal(owner.view.getPositionalMutationsForEntity(expressId)?.get(2), 'Wall 1');
+    assert.equal(applyRemoteAttribute(owner.view, owner.store, expressId, 'bsi::ifc::prop::Name', null), null);
+    const cleared = await exportStep(OWNER_MODEL, owner.store, owner.view);
+    const clearedLine = cleared.split('\n').find((line) => line.startsWith(`#${expressId}=IFCWALL(`));
+    assert.match(clearedLine ?? '', /^#\d+=IFCWALL\('[^']{22}',[^,]*,\$,'\$','\*',/);
+  });
+});

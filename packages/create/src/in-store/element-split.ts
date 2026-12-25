@@ -79,6 +79,7 @@ export function splitElementsInStore(
       guidRandom: options.guidRandom,
     };
     const result = splitDraft(env, expressId, target, cut);
+    if (source && source.identity.Name === undefined) draft.setPositionalAttribute(result.addedId, 2, null);
     joinSplitMemberships(store, draft, expressId, [result.addedId], { acrossAxis: cut.kind === 'linear', guidRandom: options.guidRandom });
     return result;
   }));

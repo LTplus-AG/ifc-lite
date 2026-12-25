@@ -204,6 +204,7 @@ function splitRoomInStore(store: IfcDataStore, draft: StoreEditor, plan: RoomPla
       // Read the ids in use again for each piece: they include the piece before it.
       GlobalId: deriveSplitGlobalId(typeof attrs[0] === 'string' ? attrs[0] : String(link.expressId), globalIdTakenIn([{ dataStore: store, view }, ...globalIdScopes])),
     }).spaceId;
+    if (source.identity.Name === undefined) draft.setPositionalAttribute(id, 2, null);
     if (classification == null) draft.setPositionalAttribute(id, 9, null);
     return id;
   });

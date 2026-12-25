@@ -73,4 +73,10 @@ describe.each(Object.keys(splits))('a room split by the %s', how => {
     for (const slot of ['Name', 'ObjectType'] as const) edits['as literal text'](s, room, slot, text);
     expect(savedRoom(s, splits[how](s, room)).slice(1)).toEqual([`'${text}'`, `'${text}'`]);
   });
+
+  it('keeps a cleared Name unset instead of defaulting to Space', async () => {
+    const { s, room } = await start();
+    s.view.setAttribute(room, 'Name', '$');
+    expect(savedRoom(s, splits[how](s, room))[1]).toBe('$');
+  });
 });

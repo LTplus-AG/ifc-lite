@@ -108,3 +108,16 @@ it.each(labelled)('a split $element.kind leaves an attribute cleared in the sess
   const file = save();
   for (const piece of [id, addedId]) expect(await described(file, piece)).toEqual({ Name: saved.Name });
 });
+
+it.each(labelled)('a split $element.kind leaves a cleared Name empty on the new piece instead of restoring the default', async ({ element, cut, eighth }) => {
+  const { store, view, editor, id, save } = await savedElement(element);
+  view.setAttribute(id, 'Name', '$');
+  for (const name of ['Description', eighth]) view.setAttribute(id, name, '$');
+  editor.setPositionalAttribute(id, 4, '$');
+  const { addedId } = splitElementInStore(store, editor, id, cut);
+  const file = save();
+  for (const piece of [id, addedId]) {
+    expect(await described(file, piece)).toEqual({});
+    expect(recordText(file, piece)).toContain(',$,$,$,#');
+  }
+});

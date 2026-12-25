@@ -281,10 +281,10 @@ function overlayEntity(doc: Y.Doc, decoded: DecodedNode): void {
   const { path, inflated } = decoded;
 
   for (const [key, value] of Object.entries(inflated.attributes)) {
-    // The layer carries held text as plain text; saying the same text again must not drop the marker (#14568).
+    // The layer carries held text as plain text; saying the same text again keeps the marker
+    // while still calling setAttribute so any stale older-client plain-key edit is cleared (#14568).
     const held = getAttribute(doc, path, key);
-    if (isLiteralText(held) && held.literal === value) continue;
-    setAttribute(doc, path, key, value);
+    setAttribute(doc, path, key, isLiteralText(held) && held.literal === value ? held : value);
   }
   for (const key of decoded.removedAttributes) deleteAttribute(doc, path, key);
 

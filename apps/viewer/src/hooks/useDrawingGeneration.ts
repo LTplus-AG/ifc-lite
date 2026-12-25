@@ -210,7 +210,7 @@ export function useDrawingGeneration({
 
     let generator: Drawing2DGenerator | null = null;
     try {
-      const [{ Drawing2DGenerator }, { drawingWithGrid }] = await Promise.all([
+      const [{ Drawing2DGenerator }, { drawingWithGrid, placeDrawingSymbolicLines }] = await Promise.all([
         loadDrawing2DHeavy(),
         import('@/lib/drawing/drawing-with-grid'),
       ]);
@@ -225,8 +225,11 @@ export function useDrawingGeneration({
       const geometry = await drawingSource.liveDrawingGeometry(geometryResult.meshes, isCurrent);
       if (!isCurrent()) return;
 
+      const placedSymbolicLines = placeDrawingSymbolicLines(symbolicLines, symbolicStore);
+
       const { axis, position, config } = await resolveDrawingSectionConfig({
-        sectionPlane, displayOptions, geometryResult, geometry, modelMesh, meshless, symbolicLines,
+        sectionPlane, displayOptions, geometryResult, geometry, modelMesh, meshless,
+        symbolicLines: placedSymbolicLines,
         projectionOn, boundedProjection, manualDepth, modelsSize: models.size,
         combinedIsolatedIds, computedIsolatedIds,
         spatialHierarchy: ifcDataStore?.spatialHierarchy, storeyFloorsCache: storeyFloorsCacheRef.current,
@@ -249,7 +252,7 @@ export function useDrawingGeneration({
 
       // If visibility filtered every mesh out, clear the drawing, unless a visible in-slab plan
       // annotation remains to be drawn (it has no mesh to cut).
-      if (geometry.isEmpty(keep, { instanced: true }) && !symbolicLines.some((line) => annotationInPlan(line) && inAnnotationSlab(line))) {
+      if (geometry.isEmpty(keep, { instanced: true }) && !placedSymbolicLines.some((line) => annotationInPlan(line) && inAnnotationSlab(line))) {
         setDrawing(null);
         setDrawingStatus('idle');
         setDrawingError(meshless ? 'No visible geometry' : null);
@@ -261,7 +264,8 @@ export function useDrawingGeneration({
 
       const generated = await executeDrawingCutAndOverlays({
         generator, geometry, geometryResult, config, axis, position, sectionPlane, keep,
-        projectionOn, projectionProfiles, symbolicLines, entitiesWithSymbols, inAnnotationSlab,
+        projectionOn, projectionProfiles, symbolicLines: placedSymbolicLines,
+        gridSymbolicLines: symbolicLines, entitiesWithSymbols, inAnnotationSlab,
         annotationInPlan, toGlobal, combinedHiddenIds, symbolicStore, ifcDataStore,
         instancedAtStart, signal, isCurrent, onProgress: progressCallback, drawingWithGrid,
       });

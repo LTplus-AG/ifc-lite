@@ -10,7 +10,7 @@ import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
-import { buildRenderPointTransform, overlayAlignmentMap, type RenderPointTransform } from '@/lib/model-placement/render-point-transform';
+import { buildRenderPointTransform, overlayAlignmentMap, overlaySourceCoordinateInfo, type RenderPointTransform } from '@/lib/model-placement/render-point-transform';
 
 /**
  * The model the symbolic stream was parsed from (`store`): its id, for the global ids the
@@ -21,9 +21,13 @@ import { buildRenderPointTransform, overlayAlignmentMap, type RenderPointTransfo
 function gridOwner(
   { models, modelPlacement }: ReturnType<typeof useViewerStore.getState>,
   store: object | null,
-): { modelId: string; visible: boolean; transform: RenderPointTransform | null } {
+): { modelId: string; visible: boolean; transform: RenderPointTransform | null; fallbackY: number } {
   for (const [modelId, model] of models) {
     if (model.ifcDataStore === store) {
+      const bounds = overlaySourceCoordinateInfo(model)?.shiftedBounds;
+      const fallbackY = bounds && Number.isFinite(bounds.min.y) && Number.isFinite(bounds.max.y)
+        ? (bounds.min.y + bounds.max.y) * 0.5
+        : 0;
       return {
         modelId,
         visible: model.visible !== false,
@@ -32,10 +36,62 @@ function gridOwner(
           rotation: placementFor(modelPlacement, modelId).rotation,
           translation: displayedTranslation(modelPlacement, modelId),
         }),
+        fallbackY,
       };
     }
   }
-  return { modelId: 'legacy', visible: true, transform: null };
+  return { modelId: 'legacy', visible: true, transform: null, fallbackY: 0 };
+}
+
+/**
+ * Map non-grid symbolic drawing lines (endpoints and slab-filter centroids) from the
+ * model's immutable native parse frame into its current live render frame (#15099).
+ *
+ * `IfcGridAxis` lines are left untouched; `drawingWithGrid` transforms them once from
+ * the native stream so grid axes are never double-transformed.
+ */
+export function placeDrawingSymbolicLines(
+  symbolicLines: readonly SymbolicDrawingLine[],
+  store: object | null,
+): SymbolicDrawingLine[] {
+  if (symbolicLines.length === 0) return symbolicLines as SymbolicDrawingLine[];
+  const { transform, fallbackY } = gridOwner(useViewerStore.getState(), store);
+  if (!transform) return symbolicLines as SymbolicDrawingLine[];
+  const placed: SymbolicDrawingLine[] = [];
+  for (const line of symbolicLines) {
+    if (line.ifcType === 'IfcGridAxis') {
+      placed.push(line);
+      continue;
+    }
+    const yRef = line.worldY ?? fallbackY;
+    const start = transform(line.line.start.x, yRef, line.line.start.y);
+    const end = transform(line.line.end.x, yRef, line.line.end.y);
+    if (!start || !end) continue;
+    let worldX = line.worldX;
+    let worldY = line.worldY;
+    let worldZ = line.worldZ;
+    if (line.worldX !== undefined && line.worldZ !== undefined) {
+      const centroid = transform(line.worldX, yRef, -line.worldZ);
+      if (centroid) {
+        worldX = centroid[0];
+        if (line.worldY !== undefined) worldY = centroid[1];
+        worldZ = -centroid[2];
+      }
+    } else if (line.worldY !== undefined) {
+      worldY = (start[1] + end[1]) * 0.5;
+    }
+    placed.push({
+      ...line,
+      line: {
+        start: { x: start[0], y: start[2] },
+        end: { x: end[0], y: end[2] },
+      },
+      worldX,
+      worldY,
+      worldZ,
+    });
+  }
+  return placed;
 }
 
 /**

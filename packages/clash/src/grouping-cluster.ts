@@ -17,8 +17,24 @@ const MIN_NORMAL_F64 = 2.2250738585072014e-308;
  */
 const INV_SQRT3_SAFE = 0.577;
 
-/** Switch from sparse epsilon-grid to sub-cell clique clustering once any cell exceeds this count. */
-const DENSE_THRESHOLD = 16;
+/** Leave the sparse epsilon-grid once it has looked at more candidates than this, plus the allowance per point so far. */
+const FREE_CANDIDATES = 4096;
+const CANDIDATES_PER_POINT = 48;
+
+/** Mixes axis by axis, so regularly spaced cells do not share their low bits and fall into one run of slots. */
+function hashCell(x: number, y: number, z: number): number {
+  let h = Math.imul(x, 0x9e3779b1);
+  h = Math.imul(h ^ (h >>> 16) ^ y, 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 15) ^ z, 0xc2b2ae35);
+  return h ^ (h >>> 16);
+}
+
+/** Doubles an array, never beyond `limit` entries. */
+function grown(source: Int32Array, limit: number): Int32Array {
+  const out = new Int32Array(Math.min(limit, source.length * 2));
+  out.set(source);
+  return out;
+}
 
 /** Lexicographically-positive offsets in `[-2, +2]^3` (62 triples = 186 ints) so each neighbor pair is checked once. */
 const FWD_OFFSETS = (() => {
@@ -50,10 +66,12 @@ function coordsWithinLimit(bucket: readonly Clash[], n: number, limit: number): 
 }
 
 /**
- * Exact O(N) dense clustering via `h`-sub-cell cliques (`h = epsilon * INV_SQRT3_SAFE`).
+ * Exact dense clustering via `h`-sub-cell cliques (`h = epsilon * INV_SQRT3_SAFE`).
  * Every occupied sub-cell is collapsed to a single union-find component on insert, then
  * occupied sub-cells probe only their 62 forward `[-2, +2]^3` neighbors, skipping already-
- * united cells in O(1) and pruning disjoint cells via exact monotone AABB distance bounds.
+ * united cells and pruning disjoint cells via exact monotone AABB distance bounds. Two
+ * crowded cells that pass the bounds without a pair in reach are still compared point by point.
+ * Per-cell storage follows the number of occupied cells, not the number of points.
  */
 function clusterSubcellClique(
   bucket: readonly Clash[],
@@ -66,17 +84,14 @@ function clusterSubcellClique(
   let cap = 128;
   while (cap < n * 2) cap <<= 1;
   const mask = cap - 1;
-  const slotX = new Int32Array(cap);
-  const slotY = new Int32Array(cap);
-  const slotZ = new Int32Array(cap);
-  const head = new Int32Array(cap).fill(-1);
+  /** Cell number per slot, -1 = free. */
+  const slots = new Int32Array(cap).fill(-1);
   const next = new Int32Array(n).fill(-1);
-  const occupied = new Int32Array(n);
-  const slotToCell = new Int32Array(cap).fill(-1);
+  let cellX: Int32Array = new Int32Array(Math.min(n, 1024));
+  let cellY: Int32Array = new Int32Array(cellX.length);
+  let cellZ: Int32Array = new Int32Array(cellX.length);
+  let head: Int32Array = new Int32Array(cellX.length);
   let cellCount = 0;
-
-  const cMinX = new Float64Array(n), cMinY = new Float64Array(n), cMinZ = new Float64Array(n);
-  const cMaxX = new Float64Array(n), cMaxY = new Float64Array(n), cMaxZ = new Float64Array(n);
 
   for (let i = 0; i < n; i += 1) {
     const p = bucket[i].point;
@@ -85,45 +100,58 @@ function clusterSubcellClique(
     const cx = Math.floor(px / h) | 0;
     const cy = Math.floor(py / h) | 0;
     const cz = Math.floor(pz / h) | 0;
-    let s = (Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663) ^ Math.imul(cz, 83492791)) & mask;
+    let s = hashCell(cx, cy, cz) & mask;
     while (true) {
-      const hd = head[s];
-      if (hd === -1) {
-        slotX[s] = cx;
-        slotY[s] = cy;
-        slotZ[s] = cz;
-        head[s] = i;
-        const cid = cellCount;
+      const cell = slots[s];
+      if (cell === -1) {
+        if (cellCount === head.length) {
+          cellX = grown(cellX, n);
+          cellY = grown(cellY, n);
+          cellZ = grown(cellZ, n);
+          head = grown(head, n);
+        }
+        cellX[cellCount] = cx;
+        cellY[cellCount] = cy;
+        cellZ[cellCount] = cz;
+        head[cellCount] = i;
+        slots[s] = cellCount;
         cellCount += 1;
-        occupied[cid] = s;
-        slotToCell[s] = cid;
-        cMinX[cid] = cMaxX[cid] = px;
-        cMinY[cid] = cMaxY[cid] = py;
-        cMinZ[cid] = cMaxZ[cid] = pz;
         break;
       }
-      if (slotX[s] === cx && slotY[s] === cy && slotZ[s] === cz) {
-        union(i, hd);
-        next[i] = hd;
-        head[s] = i;
-        const cid = slotToCell[s];
-        if (px < cMinX[cid]) cMinX[cid] = px;
-        else if (px > cMaxX[cid]) cMaxX[cid] = px;
-        if (py < cMinY[cid]) cMinY[cid] = py;
-        else if (py > cMaxY[cid]) cMaxY[cid] = py;
-        if (pz < cMinZ[cid]) cMinZ[cid] = pz;
-        else if (pz > cMaxZ[cid]) cMaxZ[cid] = pz;
+      if (cellX[cell] === cx && cellY[cell] === cy && cellZ[cell] === cz) {
+        union(i, head[cell]);
+        next[i] = head[cell];
+        head[cell] = i;
         break;
       }
       s = (s + 1) & mask;
     }
   }
 
+  const cMinX = new Float64Array(cellCount), cMaxX = new Float64Array(cellCount);
+  const cMinY = new Float64Array(cellCount), cMaxY = new Float64Array(cellCount);
+  const cMinZ = new Float64Array(cellCount), cMaxZ = new Float64Array(cellCount);
+  for (let cid = 0; cid < cellCount; cid += 1) {
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (let i = head[cid]; i !== -1; i = next[i]) {
+      const p = bucket[i].point;
+      if (p[0] < minX) minX = p[0];
+      if (p[0] > maxX) maxX = p[0];
+      if (p[1] < minY) minY = p[1];
+      if (p[1] > maxY) maxY = p[1];
+      if (p[2] < minZ) minZ = p[2];
+      if (p[2] > maxZ) maxZ = p[2];
+    }
+    cMinX[cid] = minX; cMaxX[cid] = maxX;
+    cMinY[cid] = minY; cMaxY[cid] = maxY;
+    cMinZ[cid] = minZ; cMaxZ[cid] = maxZ;
+  }
+
   const offLen = FWD_OFFSETS.length;
   for (let cid = 0; cid < cellCount; cid += 1) {
-    const sA = occupied[cid];
-    const cx = slotX[sA], cy = slotY[sA], cz = slotZ[sA];
-    const repA = head[sA];
+    const cx = cellX[cid], cy = cellY[cid], cz = cellZ[cid];
+    const repA = head[cid];
     const aMinX = cMinX[cid], aMinY = cMinY[cid], aMinZ = cMinZ[cid];
     const aMaxX = cMaxX[cid], aMaxY = cMaxY[cid], aMaxZ = cMaxZ[cid];
 
@@ -131,13 +159,13 @@ function clusterSubcellClique(
       const nx = (cx + FWD_OFFSETS[k]) | 0;
       const ny = (cy + FWD_OFFSETS[k + 1]) | 0;
       const nz = (cz + FWD_OFFSETS[k + 2]) | 0;
-      let sB = (Math.imul(nx, 73856093) ^ Math.imul(ny, 19349663) ^ Math.imul(nz, 83492791)) & mask;
+      let sB = hashCell(nx, ny, nz) & mask;
       while (true) {
-        const repB = head[sB];
-        if (repB === -1) break;
-        if (slotX[sB] === nx && slotY[sB] === ny && slotZ[sB] === nz) {
+        const cidB = slots[sB];
+        if (cidB === -1) break;
+        if (cellX[cidB] === nx && cellY[cidB] === ny && cellZ[cidB] === nz) {
+          const repB = head[cidB];
           if (find(repA) !== find(repB)) {
-            const cidB = slotToCell[sB];
             const bMinX = cMinX[cidB], bMaxX = cMaxX[cidB];
             const bMinY = cMinY[cidB], bMaxY = cMaxY[cidB];
             const bMinZ = cMinZ[cidB], bMaxZ = cMaxZ[cidB];
@@ -172,14 +200,97 @@ function clusterSubcellClique(
 }
 
 /**
+ * Clusters on a flat open-addressed `epsilon`-grid, without JS Maps or arrays. Returns false when
+ * the points are too crowded for it; the unions made so far are correct and can be kept.
+ */
+function clusterSparseGrid(
+  bucket: readonly Clash[],
+  n: number,
+  epsilon: number,
+  epsilonSq: number,
+  find: (x: number) => number,
+  union: (a: number, b: number) => void,
+): boolean {
+  let cap = 128;
+  while (cap < n * 2) cap <<= 1;
+  const mask = cap - 1;
+  const slotX = new Int32Array(cap);
+  const slotY = new Int32Array(cap);
+  const slotZ = new Int32Array(cap);
+  const head = new Int32Array(cap).fill(-1);
+  const next = new Int32Array(n).fill(-1);
+  let candidatesLeft = FREE_CANDIDATES;
+
+  for (let i = 0; i < n; i += 1) {
+    const p = bucket[i].point;
+    const px = p[0], py = p[1], pz = p[2];
+    if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz)) continue;
+    const padX = epsilon + 1e-13 * Math.max(epsilon, Math.abs(px));
+    const padY = epsilon + 1e-13 * Math.max(epsilon, Math.abs(py));
+    const padZ = epsilon + 1e-13 * Math.max(epsilon, Math.abs(pz));
+    const xLo = Math.floor((px - padX) / epsilon) | 0;
+    const xHi = Math.floor((px + padX) / epsilon) | 0;
+    const yLo = Math.floor((py - padY) / epsilon) | 0;
+    const yHi = Math.floor((py + padY) / epsilon) | 0;
+    const zLo = Math.floor((pz - padZ) / epsilon) | 0;
+    const zHi = Math.floor((pz + padZ) / epsilon) | 0;
+
+    for (let cx = xLo; cx <= xHi; cx += 1) {
+      for (let cy = yLo; cy <= yHi; cy += 1) {
+        for (let cz = zLo; cz <= zHi; cz += 1) {
+          let s = hashCell(cx, cy, cz) & mask;
+          while (true) {
+            const hd = head[s];
+            if (hd === -1) break;
+            if (slotX[s] === cx && slotY[s] === cy && slotZ[s] === cz) {
+              for (let j = hd; j !== -1; j = next[j]) {
+                candidatesLeft -= 1;
+                if (find(i) !== find(j) && distSq(p, bucket[j].point) <= epsilonSq) union(i, j);
+              }
+              break;
+            }
+            s = (s + 1) & mask;
+          }
+        }
+      }
+    }
+
+    if (candidatesLeft < 0) return false;
+    candidatesLeft += CANDIDATES_PER_POINT;
+
+    const cx = Math.floor(px / epsilon) | 0;
+    const cy = Math.floor(py / epsilon) | 0;
+    const cz = Math.floor(pz / epsilon) | 0;
+    let s = hashCell(cx, cy, cz) & mask;
+    while (true) {
+      const hd = head[s];
+      if (hd === -1) {
+        slotX[s] = cx;
+        slotY[s] = cy;
+        slotZ[s] = cz;
+        head[s] = i;
+        break;
+      }
+      if (slotX[s] === cx && slotY[s] === cy && slotZ[s] === cz) {
+        next[i] = hd;
+        head[s] = i;
+        break;
+      }
+      s = (s + 1) & mask;
+    }
+  }
+  return true;
+}
+
+/**
  * Exact connected-components clustering under `distSq(p, q) <= epsilonSq`.
  *
  * Uses an adaptive 3D spatial hash: starts on the sparse `epsilon`-grid with
  * scale-safe outward-rounded neighbor bounds `epsilon + 1e-13 * max(epsilon, |p_k|)`
  * so sparse buckets pay zero extra overhead, and switches to exact `h`-sub-cell
- * clique clustering (`h = 0.577 * epsilon`) if any cell exceeds 16 points,
- * avoiding O(N^2) pairwise probes in dense risers while falling back to the Map
- * grid or direct scan on extreme ranges.
+ * clique clustering (`h = 0.577 * epsilon`) once it looks at too many
+ * candidates per point, so one crowded spot in a sparse bucket causes no rebuild.
+ * Falls back to the Map grid or direct scan on extreme ranges.
  */
 export function clusterBucketPoints(
   bucket: readonly Clash[],
@@ -209,86 +320,8 @@ export function clusterBucketPoints(
         epsilonSq < Number.MAX_VALUE / 16;
       const int32Safe = n < 16_000_000 && hSafe && coordsWithinLimit(bucket, n, 2_000_000_000 * h);
       if (int32Safe) {
-        // Flat open-addressed typed-array spatial hash: zero JS Maps/arrays.
-        // Switches to sub-cell clique clustering if any cell grows past DENSE_THRESHOLD.
-        let cap = 128;
-        while (cap < n * 2) cap <<= 1;
-        const mask = cap - 1;
-        const slotX = new Int32Array(cap);
-        const slotY = new Int32Array(cap);
-        const slotZ = new Int32Array(cap);
-        const head = new Int32Array(cap).fill(-1);
-        const count = new Int32Array(cap);
-        const next = new Int32Array(n).fill(-1);
-
-        for (let i = 0; i < n; i += 1) {
-          const p = bucket[i].point;
-          const px = p[0];
-          const py = p[1];
-          const pz = p[2];
-          if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz)) {
-            continue;
-          }
-          const padX = epsilon + 1e-13 * Math.max(epsilon, Math.abs(px));
-          const padY = epsilon + 1e-13 * Math.max(epsilon, Math.abs(py));
-          const padZ = epsilon + 1e-13 * Math.max(epsilon, Math.abs(pz));
-          const xLo = Math.floor((px - padX) / epsilon) | 0;
-          const xHi = Math.floor((px + padX) / epsilon) | 0;
-          const yLo = Math.floor((py - padY) / epsilon) | 0;
-          const yHi = Math.floor((py + padY) / epsilon) | 0;
-          const zLo = Math.floor((pz - padZ) / epsilon) | 0;
-          const zHi = Math.floor((pz + padZ) / epsilon) | 0;
-
-          for (let cx = xLo; cx <= xHi; cx += 1) {
-            const hx = Math.imul(cx, 73856093);
-            for (let cy = yLo; cy <= yHi; cy += 1) {
-              const hxy = hx ^ Math.imul(cy, 19349663);
-              for (let cz = zLo; cz <= zHi; cz += 1) {
-                let s = (hxy ^ Math.imul(cz, 83492791)) & mask;
-                while (true) {
-                  const hd = head[s];
-                  if (hd === -1) break;
-                  if (slotX[s] === cx && slotY[s] === cy && slotZ[s] === cz) {
-                    for (let j = hd; j !== -1; j = next[j]) {
-                      if (find(i) === find(j)) continue;
-                      if (distSq(p, bucket[j].point) <= epsilonSq) {
-                        union(i, j);
-                      }
-                    }
-                    break;
-                  }
-                  s = (s + 1) & mask;
-                }
-              }
-            }
-          }
-
-          const cx = Math.floor(px / epsilon) | 0;
-          const cy = Math.floor(py / epsilon) | 0;
-          const cz = Math.floor(pz / epsilon) | 0;
-          let s = (Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663) ^ Math.imul(cz, 83492791)) & mask;
-          while (true) {
-            const hd = head[s];
-            if (hd === -1) {
-              slotX[s] = cx;
-              slotY[s] = cy;
-              slotZ[s] = cz;
-              head[s] = i;
-              count[s] = 1;
-              break;
-            }
-            if (slotX[s] === cx && slotY[s] === cy && slotZ[s] === cz) {
-              next[i] = hd;
-              head[s] = i;
-              count[s] += 1;
-              if (count[s] > DENSE_THRESHOLD) {
-                clusterSubcellClique(bucket, n, h, epsilonSq, find, union);
-                return;
-              }
-              break;
-            }
-            s = (s + 1) & mask;
-          }
+        if (!clusterSparseGrid(bucket, n, epsilon, epsilonSq, find, union)) {
+          clusterSubcellClique(bucket, n, h, epsilonSq, find, union);
         }
         return;
       }

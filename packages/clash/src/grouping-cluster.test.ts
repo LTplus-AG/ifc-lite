@@ -168,8 +168,8 @@ describe('dense clash clustering — work-count regressions', () => {
     clusterBucketPoints(clashes, eps, eps * eps, countingFind, uf.union);
 
     // Pairwise scan in 5 risers of 400 points performs ~800k find() checks.
-    // Sub-cell clique clustering stays O(N): well under 20k find() calls.
-    expect(findCalls).toBeLessThan(20_000);
+    // The sparse grid gives up after a bounded number of candidates, then sub-cells take over.
+    expect(findCalls).toBeLessThan(100_000);
     const roots = new Set(Array.from({ length: n }, (_, i) => uf.find(i)));
     expect(roots.size).toBe(5);
   });
@@ -210,8 +210,8 @@ describe('dense clash clustering — exact edge cases and pairwise reference par
     const eps = 1.0;
     const clashes: Clash[] = [];
 
-    // Trigger dense path (>16 points in one cell) near origin.
-    for (let i = 0; i < 30; i += 1) {
+    // Crowd one cell first, so the sparse grid gives up and the sub-cells decide the rest.
+    for (let i = 0; i < 250; i += 1) {
       clashes.push(makeClash(`dense-${i}`, [0.001 * i, 0, 0]));
     }
     // Exact limit boundary with negative-zero / -1e-17 rounding across cell boundaries.
@@ -256,7 +256,7 @@ describe('dense clash clustering — exact edge cases and pairwise reference par
   });
 
   it('handles epsilon = 0, negative epsilon, all-identical points, and very large coordinates identically to pairwise reference', () => {
-    const samePts = Array.from({ length: 120 }, (_, i) =>
+    const samePts = Array.from({ length: 400 }, (_, i) =>
       makeClash(`same-${i}`, [3.5, -2.25, 7.125], { severity: i === 50 ? 'critical' : 'minor' }),
     );
     assertExactGroupsEqual(
@@ -305,12 +305,12 @@ describe('dense clash clustering — exact edge cases and pairwise reference par
       const clashes: Clash[] = [];
       let idx = 0;
 
-      // 3 dense clusters (each > 20 points so dense sub-cell path triggers)
+      // 3 dense clusters, crowded enough for the sub-cell path
       for (let c = 0; c < 3; c += 1) {
         const cx = offset + c * eps * (1.2 + rand() * 1.5);
         const cy = offset + (rand() - 0.5) * eps * 2;
         const cz = (rand() - 0.5) * eps * 2;
-        const count = 20 + Math.floor(rand() * 25);
+        const count = 150 + Math.floor(rand() * 50);
         for (let k = 0; k < count; k += 1) {
           clashes.push(
             makeClash(`s${s}-${idx++}`, [
@@ -349,5 +349,18 @@ describe('dense clash clustering — exact edge cases and pairwise reference par
       const ref = referenceClusterGroups(clashes, eps);
       assertExactGroupsEqual(got, ref);
     }
+  });
+
+  it('matches the pairwise reference for regularly spaced points far apart', () => {
+    const eps = 1e-4;
+    const step = 65536 * eps;
+    const clashes: Clash[] = [];
+    for (let i = 0; i < 512; i += 1) {
+      const point: Vec3 = [(i % 8) * step, (Math.floor(i / 8) % 8) * step, Math.floor(i / 64) * step];
+      clashes.push(makeClash(`far-${i}`, point), makeClash(`near-${i}`, [point[0] + eps / 2, point[1], point[2]]));
+    }
+    const got = groupClashes(makeResult(clashes), { by: 'cluster', epsilon: eps });
+    expect(got).toHaveLength(512);
+    assertExactGroupsEqual(got, referenceClusterGroups(clashes, eps));
   });
 });

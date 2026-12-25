@@ -16,10 +16,8 @@ export async function materializeEffectiveIfcStore(
 ): Promise<IfcDataStore> {
   const source = resolveEnergyExportMutationSource({ mutationView, dataStore: store, schemaVersion });
   if (!source) return store;
-  const [{ StepExporter }, { IfcParser }] = await Promise.all([
-    import('@/lib/export/step-export-runtime'),
-    import('@ifc-lite/parser'),
-  ]);
+  const { StepExporter } = await import('@/lib/export/step-export-runtime');
+  const { IfcParser } = await import('@ifc-lite/parser');
   const exported = new StepExporter(source.dataStore, source.mutationView).export({
     schema: source.dataStore.schemaVersion,
     applyMutations: true,

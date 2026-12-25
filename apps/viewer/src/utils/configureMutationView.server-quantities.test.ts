@@ -308,34 +308,43 @@ describe('configureMutationView quantity base on server-parsed models (#14667)',
     assert.equal(label, 'IfcSpace · ≈ 30 m²');
   });
 
-  it('server-parsed model: STEP export, IFC5 export and recorded file-unit replay preserve values without doubling or reinterpreting units', () => {
+  it('server-parsed model: view keeps type siblings after STEP export, IFC5 export reflects edits and deletions, and unreadable recorded units refuse', () => {
     const { store, view } = mountServerSession('srv-export');
-    declareProjectUnits(store.entityIndex, new Map([
-      ['LENGTHUNIT', { symbol: 'm', siScale: 1 }],
-      ['AREAUNIT', { symbol: 'm²', siScale: 1 }],
-      ['VOLUMEUNIT', { symbol: 'm³', siScale: 1 }],
-    ]));
 
-    // Edit one occurrence quantity and one type quantity, and delete a sibling.
+    // Edit one occurrence quantity, delete a sibling, and edit one type quantity.
     view.setQuantity(WALL, 'Qto_WallBaseQuantities', 'Width', 0.5, Length);
+    view.deleteQuantity(WALL, 'Qto_WallBaseQuantities', 'Height');
     view.setQuantity(WALL_TYPE, 'Qto_TypeBase', 'NetSideArea', 15, Area);
 
     // 1. StepExporter must NOT replace our quantity extractor with `extractTypeEntityOwnQuantities`
-    // (which returns [] on sourceless server models and would wipe sibling type quantities).
+    // (which returns [] on sourceless server models and would wipe sibling type quantities from the view).
     new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
     assert.deepEqual(
       view.getQuantitiesForEntity(WALL_TYPE).map((s) => [s.name, s.quantities.map((q) => [q.name, q.value])]),
       [['Qto_TypeBase', [['NetSideArea', 15], ['Length', 4]]]],
     );
 
-    // 2. Ifc5Exporter exports base + edited quantities once each, without doubling or false unreadable warnings.
+    // 2. Ifc5Exporter writes edited occurrence and type quantities once each with siblings kept,
+    // and keeps the deleted occurrence quantity out of the exported file.
     const ifc5 = new Ifc5Exporter(store, null, view).export({ onlyTreeEntities: false, onlyKnownProperties: false });
-    assert.equal(ifc5.stats.quantitiesLeftOut.filter((q) => q.reason === 'unreadable').length, 0);
+    assert.equal(ifc5.stats.quantitiesLeftOut.filter((q) => q.reason === 'unreadable' || q.reason === 'name-taken').length, 0);
     const parsed = JSON.parse(ifc5.content) as { data: Array<{ attributes?: Record<string, unknown> }> };
-    const wallNode = parsed.data.find((n) => n.attributes?.['bsi::ifc::prop::Width'] !== undefined);
-    assert.ok(wallNode, 'exported IFC5 document should include the edited wall quantities');
+    const nodeOfClass = (code: string) => parsed.data.find(
+      (n) => (n.attributes?.['bsi::ifc::class'] as { code?: string } | undefined)?.code === code,
+    );
+    const wallNode = nodeOfClass('IfcWall');
+    assert.ok(wallNode, 'exported IFC5 document should include the wall node');
     assert.equal(wallNode.attributes?.['bsi::ifc::prop::Width'], 0.5);
-    assert.equal(wallNode.attributes?.['bsi::ifc::prop::Height'], 3);
+    assert.equal(wallNode.attributes?.['bsi::ifc::prop::Height'], undefined, 'deleted quantity must stay out of IFC5 export');
+    assert.equal(wallNode.attributes?.['bsi::ifc::v5a::Qto_WallBaseQuantities::Height'], undefined);
+    assert.deepEqual(wallNode.attributes?.['bsi::ifc::v5a::Qto_Extra::GrossVolume'], { type: 'IfcQuantityVolume', value: 10, unit: 'm³' });
+
+    const typeNode = nodeOfClass('IfcWallType');
+    assert.ok(typeNode, 'exported IFC5 document should include the type node');
+    assert.equal(typeNode.attributes?.['bsi::ifc::prop::NetSideArea'], 15);
+    assert.equal(typeNode.attributes?.['bsi::ifc::prop::Length'], 4);
+    assert.deepEqual(typeNode.attributes?.['bsi::ifc::v5a::Qto_TypeBase::NetSideArea'], { type: 'IfcQuantityArea', value: 15, unit: 'm²' });
+    assert.deepEqual(typeNode.attributes?.['bsi::ifc::v5a::Qto_TypeBase::Length'], { type: 'IfcQuantityLength', value: 4, unit: 'm' });
 
     // 3. Recorded file-unit safety: a server store carries no explicit file-unit metadata, so replaying
     // a recorded unreadable file unit (`symbol: null`) must throw immediately rather than defer or reinterpret.
@@ -343,6 +352,59 @@ describe('configureMutationView quantity base on server-parsed models (#14667)',
       () => view.setQuantityInFileUnit(WALL, 'Qto_WallBaseQuantities', 'Width', 0.5, Length, { symbol: null }),
       /Cannot restore the unit/,
     );
+  });
+
+  it('server-parsed model: importing a whole journal with an unreadable recorded unit fails atomically and leaves the view unchanged', () => {
+    const { view } = mountServerSession('srv-journal');
+    view.setQuantity(WALL, 'Qto_WallBaseQuantities', 'Width', 0.5, Length);
+    const beforeQuantities = view.getQuantitiesForEntity(WALL);
+    const beforeMutationCount = view.getMutationCount();
+
+    const journal = JSON.stringify({
+      modelId: 'srv-journal',
+      mutations: [
+        {
+          id: 'mut-valid-1',
+          type: 'UPDATE_QUANTITY',
+          timestamp: 1,
+          modelId: 'srv-journal',
+          entityId: WALL,
+          psetName: 'Qto_Extra',
+          propName: 'GrossVolume',
+          oldValue: 10,
+          newValue: 99,
+          quantityType: QuantityType.Volume,
+        },
+        {
+          id: 'mut-unreadable-unit',
+          type: 'UPDATE_QUANTITY',
+          timestamp: 2,
+          modelId: 'srv-journal',
+          entityId: WALL,
+          psetName: 'Qto_WallBaseQuantities',
+          propName: 'Width',
+          oldValue: 0.3,
+          newValue: 0.8,
+          quantityType: Length,
+          unitFromFile: true,
+        },
+        {
+          id: 'mut-valid-2',
+          type: 'UPDATE_ATTRIBUTE',
+          timestamp: 3,
+          modelId: 'srv-journal',
+          entityId: WALL,
+          attributeName: 'Name',
+          oldValue: 'W1',
+          newValue: 'Renamed Wall',
+        },
+      ],
+    });
+
+    assert.throws(() => view.importMutations(journal), /Cannot restore the unit/);
+    assert.deepEqual(view.getQuantitiesForEntity(WALL), beforeQuantities, 'failed journal import must not apply earlier quantity edits');
+    assert.equal(view.getAttributeMutationsForEntity(WALL).length, 0, 'failed journal import must not apply later edits');
+    assert.equal(view.getMutationCount(), beforeMutationCount);
   });
 
   it('local STEP, local IFCX and streamed (UnboundedDataStore) models keep their exact existing quantity-reader behaviour', async () => {

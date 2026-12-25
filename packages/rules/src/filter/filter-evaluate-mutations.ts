@@ -68,11 +68,11 @@ function overlayFirstQtySets(overlay: QtySets, base: QtySets): QtySets {
 }
 
 /** The occurrence's quantity sets, WITH mutations applied when present. A
- *  `mutationView` built for a server-hydrated store (no quantity extractor,
- *  `!hasQuantityBase()`) answers `getQuantitiesForEntity` from its overlay
- *  ALONE, which would otherwise make an edited quantity's siblings — or an
- *  untouched quantity set — vanish from a selector's reads; merge the base
- *  back in for that case instead of trusting the overlay as the whole set. */
+ *  `mutationView` without a quantity extractor (`!hasQuantityBase()`, e.g. a
+ *  standalone view or a streamed store) answers `getQuantitiesForEntity` from
+ *  its overlay ALONE, which would otherwise make an edited quantity's siblings
+ *  — or an untouched quantity set — vanish from a selector's reads; merge the
+ *  base back in for that case instead of trusting the overlay as the whole set. */
 export function quantitySetsFor(store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined): QtySets {
   if (!mutationView) return extractQuantitiesOnDemand(store, expressId);
   const overlay = mutationView.getQuantitiesForEntity(expressId);

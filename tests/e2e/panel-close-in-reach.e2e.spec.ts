@@ -183,6 +183,24 @@ function readControls(within = '[data-detach-root]'): { loaded: boolean; count: 
           break;
         }
       }
+      // A label inside the button can cut its own text off while the button itself fits.
+      const innerTexts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = innerTexts.nextNode(); node; node = innerTexts.nextNode()) {
+        if (!node.textContent?.trim() || node.parentElement?.closest('.sr-only, [aria-hidden=true]')) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const lines = [...range.getClientRects()].filter((r) => r.width > 0.5 && r.height > 0.5);
+        for (let label = node.parentElement; label && label !== el; label = label.parentElement) {
+          const { overflowX, textOverflow } = getComputedStyle(label);
+          if (overflowX === 'visible') continue;
+          if (textOverflow === 'ellipsis') break;
+          const clip = label.getBoundingClientRect();
+          if (lines.some((r) => r.right > clip.right + 2 || r.left < clip.left - 2)) {
+            hidden.push(`${name} (text cut off inside)`);
+            break;
+          }
+        }
+      }
     }
     const word = el.matches('.button-label') ? brokenWord(el) : null;
     if (word) hidden.push(`${name} (broken word: ${word})`);
@@ -555,6 +573,10 @@ test.describe('narrowest sidebar', () => {
       // The last row under the tabs must show without scrolling while the sections are folded (readControls opens them).
       const savedReports = page.locator('[data-saved-validation-reports] summary');
       await expect.soft(savedReports, `saved reports below the validation tabs, ${locale}`).toBeInViewport({ ratio: 0.95 });
+      if (locale === 'de') {
+        const verdictSplit = await page.locator('[data-testid="manual-check"] fieldset button').evaluateAll(splitWords);
+        if (verdictSplit.length > 0) problems.push(`validation: answers split inside a word: ${verdictSplit.join(', ')}`);
+      }
       const manualAnswering = await page.evaluate(readControls, undefined);
       if (manualAnswering.hidden.length > 0) problems.push(`validation manual answering: ${manualAnswering.hidden.join(', ')}`);
       const editToggle = page.locator('[data-detach-root] button[aria-pressed]:has(svg.lucide-pencil)');
@@ -565,6 +587,18 @@ test.describe('narrowest sidebar', () => {
       if (manualEditing.hidden.length > 0) problems.push(`validation manual editing: ${manualEditing.hidden.join(', ')}`);
       await editToggle.click();
       await expect(page.locator('[data-testid="manual-check"]')).toHaveCount(1);
+      // A long group name can be read in full, and the counter of a long list fits.
+      await page.evaluate(() => {
+        const store = globalThis.__ifc_lite_viewer_store__.getState();
+        const groupId = store.addManualGroup('Fire doors and escape routes, IfcBuildingElementProxyInspection');
+        for (let i = 0; groupId && i < 100; i++) store.addManualItem(groupId, `Door ${i + 1}`);
+      });
+      await expect(page.locator('[data-testid="manual-check"]')).toHaveCount(101);
+      const groupNames = page.locator('[data-testid="manual-group"] h3');
+      await expect(groupNames).toHaveCount(2);
+      const shortened = await groupNames.evaluateAll((names) => names.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
+      if (shortened.length > 0) problems.push(`validation: group name shortened: ${shortened.join(', ')}`);
+      problems.push(...await controlProblems(page, 'validation, long checklist'));
 
       // 7. Normal width (1440×900, default sidebar): touched panels keep single-row desktop layout.
       if (locale === 'en' || locale === 'de') {
@@ -692,6 +726,11 @@ test.describe('narrowest sidebar', () => {
       await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setSidebarWidthPct(0));
       await expect.poll(paneWidth).toBeLessThan(130);
       problems.push(...await controlProblems(page, 'validation with two models, narrowest'));
+
+      // Without a georeferenced model, Solar analysis asks for the location in a form of its own.
+      await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel('solarAnalysis'));
+      await expect(page.locator('[data-detach-root] form button[type=submit]').first()).toBeAttached({ timeout: 20_000 });
+      problems.push(...await controlProblems(page, 'solarAnalysis without a location, narrowest'));
       expect(problems).toEqual([]);
     });
   }

@@ -51,10 +51,10 @@ export function ManualValidationGroup({ group, counts, answers, editing, isFirst
             className="h-7 min-w-0 grow shrink basis-24 px-2 text-xs font-medium"
           />
         ) : (
-          <h3 className="min-w-0 flex-1 truncate text-xs font-semibold @max-3xs/panel:basis-full">{displayName}</h3>
+          <h3 className="min-w-0 flex-1 truncate text-xs font-semibold @max-3xs/panel:basis-full @max-3xs/panel:overflow-visible @max-3xs/panel:whitespace-normal @max-3xs/panel:wrap-anywhere">{displayName}</h3>
         )}
         {!editing && (
-          <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
+          <span className="shrink-0 text-2xs text-muted-foreground tabular-nums @max-3xs/panel:min-w-0 @max-3xs/panel:shrink">
             {t('manualValidation.group.progress', { answered: counts.total - counts.unanswered, total: counts.total })}
           </span>
         )}

@@ -433,6 +433,12 @@
    `utilities`-layer class (every `border-*` utility) always wins regardless
    of stylesheet order, matching plain CSS cascade-layer semantics. */
 @layer base {
+  /* A native dropdown or field cannot wrap: an ellipsis says that its text goes on. */
+  select,
+  input {
+    text-overflow: ellipsis;
+  }
+
   * {
     border-color: var(--color-border);
   }

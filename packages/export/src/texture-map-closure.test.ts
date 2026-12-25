@@ -256,7 +256,7 @@ END-ISO-10303-21;`;
     editor.setEntityType(17, 'IfcVertex');
 
     const index = getEffectiveEntityIndex(store, view, true);
-    expect(presentationMapTarget(store.source, index, styled)).toBeUndefined();
+    expect(presentationMapTarget(store.source, index, styled, store.schemaVersion)).toBeUndefined();
     const closure = new Set([10, 11]);
     collectStyleEntities(closure, store.source, { byId: index, byType: index.byType });
     expect(closure.has(styled)).toBe(false);
@@ -291,5 +291,92 @@ END-ISO-10303-21;`;
     expect(closure.has(60)).toBe(true);
     expect(closure.has(createdLayer)).toBe(true);
     expect(index.refsOf(createdLayer)?.length).toBe(count);
+  });
+
+  it('visibleOnly IFC4X3 STEP export keeps IfcIndexedColourMap retyped to IfcIndexedPolygonalTextureMap without a MappedTo override (#15017)', async () => {
+    const ifc4x3Source = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('IFC4X3 polygonal retype closure'),'2;1');
+FILE_NAME('model.ifc','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4X3_ADD2'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,(#2),#3);
+#2=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#4,$);
+#3=IFCUNITASSIGNMENT((#5));
+#4=IFCAXIS2PLACEMENT3D(#6,$,$);
+#5=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#6=IFCCARTESIANPOINT((0.,0.,0.));
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));
+#25=IFCINDEXEDPOLYGONALFACE((1,2,3));
+#11=IFCPOLYGONALFACESET(#10,.T.,(#25),$);
+#12=IFCPOLYGONALFACESET(#10,.T.,(#25),$);
+#16=IFCCOLOURRGBLIST(((1.,0.,0.)));
+#17=IFCINDEXEDCOLOURMAP(#11,$,#16,(1));
+#18=IFCIMAGETEXTURE(.T.,.T.,'DIFFUSE',$,$,'poly.png');
+#19=IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(0.,1.)));
+#24=IFCTEXTURECOORDINATEINDICES((1,2,3),#25);
+#20=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#11));
+#21=IFCPRODUCTDEFINITIONSHAPE($,$,(#20));
+#22=IFCBUILDINGELEMENTPROXY('0000000000000000000022',$,'Visible',$,$,$,#21,$,$);
+#30=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#12));
+#31=IFCPRODUCTDEFINITIONSHAPE($,$,(#30));
+#32=IFCBUILDINGELEMENTPROXY('0000000000000000000032',$,'Hidden',$,$,$,#31,$,$);
+ENDSEC;
+END-ISO-10303-21;`;
+    const store = await parseStep(ifc4x3Source);
+    const view = new MutablePropertyView(null, 'model');
+    const editor = new StoreEditor(store, view);
+
+    // Retype #17 to IFC4X3-only IfcIndexedPolygonalTextureMap setting slots 0, 2 and 3 only.
+    // MappedTo (#11) is carried by name from slot 0 to slot 1 by retypeStepLine.
+    editor.setEntityType(17, 'IfcIndexedPolygonalTextureMap');
+    editor.setPositionalAttribute(17, 0, ['#18']);
+    editor.setPositionalAttribute(17, 2, '#19');
+    editor.setPositionalAttribute(17, 3, ['#24']);
+
+    const result = new StepExporter(store, view).export({
+      schema: 'IFC4X3',
+      visibleOnly: true,
+      hiddenEntityIds: new Set([32]),
+      applyMutations: true,
+    });
+    const back = await parseStep(result.content);
+
+    expect(danglingRefs(back)).toEqual([]);
+    expect(back.entityIndex.byId.get(17)?.type.toUpperCase()).toBe('IFCINDEXEDPOLYGONALTEXTUREMAP');
+    expect(back.entityIndex.byId.has(18) && back.entityIndex.byId.has(19) && back.entityIndex.byId.has(24)).toBe(true);
+    expect(back.entityIndex.byId.has(16)).toBe(false);
+    expect(back.entityIndex.byId.has(12)).toBe(false);
+    expect(back.entityIndex.byId.has(32)).toBe(false);
+  });
+
+  it('uses IFC2X3 layout when retyping IfcTextureMap to IfcIndexedColourMap without MappedTo (#15017)', async () => {
+    const ifc2x3Source = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('IFC2X3 texture map retype'),'2;1');
+FILE_NAME('model.ifc','',(''),(''),'','','');
+FILE_SCHEMA(('IFC2X3'));
+ENDSEC;
+DATA;
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));
+#11=IFCTRIANGULATEDFACESET(#10,$,.F.,((1,2,3)),$);
+#13=IFCIMAGETEXTURE(.T.,.T.,'DIFFUSE',$,$,'old.png');
+#46=IFCTEXTUREVERTEX((0.,0.));
+#53=IFCTEXTUREMAP((#13),(#46),#11);
+ENDSEC;
+END-ISO-10303-21;`;
+    const store = await parseStep(ifc2x3Source);
+    const view = new MutablePropertyView(null, 'model');
+    const editor = new StoreEditor(store, view);
+
+    // In IFC2X3, IfcTextureMap declares only TextureMaps (no MappedTo), so retype writes $.
+    editor.setEntityType(53, 'IfcIndexedColourMap');
+
+    const index = getEffectiveEntityIndex(store, view, true);
+    expect(presentationMapTarget(store.source, index, 53, store.schemaVersion)).toBeUndefined();
+    const closure = new Set([10, 11]);
+    collectStyleEntities(closure, store.source, { byId: index, byType: index.byType }, undefined, store.schemaVersion);
+    expect(closure.has(53)).toBe(false);
   });
 });

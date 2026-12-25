@@ -127,10 +127,12 @@ export function collectStyleEntities(
       refGroupsOf?: EffectiveEntityIndex['refGroupsOf'];
       hasSourceMutation?: EffectiveEntityIndex['hasSourceMutation'];
       effectiveAttributeRef?: EffectiveEntityIndex['effectiveAttributeRef'];
+      schema?: string;
     };
     byType: Map<string, number[]>;
   },
   excludeIds?: ReadonlySet<number>,
+  schema?: string,
 ): void {
   const queue: number[] = [];
   const src = asSourceBytes(source);
@@ -204,13 +206,15 @@ export function collectStyleEntities(
 
   // Texture/colour maps are inverse attachments too; sharing an appearance
   // resource never proves their MappedTo geometry is visible (#4243/#7711).
+  // @raw-entity-enumeration-ok schema version carried on the caller-supplied index when the caller did not pass it explicitly
+  const effectiveSchema = schema ?? entityIndex.byId.schema;
   for (const type of PRESENTATION_MAP_TYPES) {
     // @raw-entity-enumeration-ok candidate membership comes from the caller-supplied effective or overlay-free index
     for (const id of entityIndex.byType.get(type) ?? []) {
       // @raw-entity-enumeration-ok membership and liveness are checked against that same caller-supplied index
       if (closure.has(id) || excludeIds?.has(id) || !entityIndex.byId.has(id)) continue;
       // @raw-entity-enumeration-ok presentationMapTarget receives the same caller-supplied index for a single accepted candidate
-      const target = presentationMapTarget(source, entityIndex.byId, id);
+      const target = presentationMapTarget(source, entityIndex.byId, id, effectiveSchema);
       if (target !== undefined && closure.has(target)) { closure.add(id); queue.push(id); }
     }
   }

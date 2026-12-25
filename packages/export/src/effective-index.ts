@@ -166,6 +166,8 @@ export interface EffectiveEntityIndex extends CompleteEntityIndex {
   /** Effective UPPERCASE-type → ids index: tombstones removed, retypes moved to
    *  their new class, overlay creations added. */
   readonly byType: Map<string, number[]>;
+  /** Model schema identifier (`IFC2X3`, `IFC4`, `IFC4X3`, …), when known. */
+  readonly schema?: string;
 }
 
 /**
@@ -253,5 +255,6 @@ function sourceOnly(
       ? (id, attrName, sourceRefs, matchWriterRetype) => effectiveListRefs(view, id, base.get(id)?.type, attrName, sourceRefs, undefined, schema, undefined, matchWriterRetype)
       : (_id, _attrName, sourceRefs = []) => sourceRefs,
     byType,
+    schema,
   };
 }

@@ -25,9 +25,9 @@ function mappedToSlot(type: string | undefined): number {
  */
 export function presentationMapTarget(
   source: Uint8Array | IfcSourceBytes,
-  index: EntityByteRangeIndex & Partial<Pick<EffectiveEntityIndex, 'typeOf' | 'refGroupsOf' | 'effectiveAttributeRef'>>,
+  index: EntityByteRangeIndex & Partial<Pick<EffectiveEntityIndex, 'typeOf' | 'refGroupsOf' | 'effectiveAttributeRef' | 'schema'>>,
   expressId: number,
-  schema?: string,
+  schema: string | undefined,
 ): number | undefined {
   const effectiveType = (index.typeOf?.(expressId) ?? index.get(expressId)?.type)?.toUpperCase();
   const record = readEntityArgs({ source: asSourceBytes(source) }, index, expressId);
@@ -37,7 +37,7 @@ export function presentationMapTarget(
   if (record) {
     let slot: number;
     if (sourceType && effectiveType && sourceType !== effectiveType) {
-      const s = writerRetypeSchema(schema);
+      const s = writerRetypeSchema(schema ?? index.schema);
       const sourceInfo = lookupEntityInfo(s, sourceType);
       const targetInfo = lookupEntityInfo(s, effectiveType);
       // Match retypeArgTokens: known classes (including zero-attribute classes
@@ -81,7 +81,7 @@ function fileMapsByTarget(store: IfcDataStore): ReadonlyMap<number, readonly num
   for (const type of PRESENTATION_MAP_TYPES) {
     // @raw-entity-enumeration-ok the file's own maps; presentationMapsOf checks each hit against the effective index and adds the session's maps
     for (const id of store.entityIndex.byType.get(type) ?? []) {
-      const target = presentationMapTarget(store.source, records, id);
+      const target = presentationMapTarget(store.source, records, id, store.schemaVersion);
       if (target === undefined) continue;
       const maps = byTarget.get(target);
       if (maps) maps.push(id);

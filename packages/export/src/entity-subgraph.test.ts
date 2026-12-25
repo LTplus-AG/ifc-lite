@@ -433,8 +433,8 @@ describe('colours per triangle and textures', () => {
     editor.setPositionalAttribute(817, 0, null);
 
     const index = getEffectiveEntityIndex(store, view, true);
-    expect(presentationMapTarget(store.source, index, 806)).toBeUndefined();
-    expect(presentationMapTarget(store.source, index, 817)).toBe(811);
+    expect(presentationMapTarget(store.source, index, 806, store.schemaVersion)).toBeUndefined();
+    expect(presentationMapTarget(store.source, index, 817, store.schemaVersion)).toBe(811);
     expect(serializeEntitySubgraph(store, view, { targets: new Set([804]) }).ids.has(806)).toBe(false);
     expect(serializeEntitySubgraph(store, view, { targets: new Set([814]) }).ids.has(817)).toBe(true);
   });
@@ -448,7 +448,7 @@ describe('colours per triangle and textures', () => {
     editor.setEntityType(styled, 'IfcIndexedColourMap');
 
     const index = getEffectiveEntityIndex(store, view, true);
-    expect(presentationMapTarget(store.source, index, styled)).toBeUndefined();
+    expect(presentationMapTarget(store.source, index, styled, store.schemaVersion)).toBeUndefined();
     expect(serializeEntitySubgraph(store, view, { targets: new Set([804]) }).ids.has(styled)).toBe(false);
   });
 

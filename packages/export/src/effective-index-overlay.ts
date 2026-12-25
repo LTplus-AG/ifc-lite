@@ -34,7 +34,7 @@ export class OverlayIndex implements EffectiveEntityIndex {
   private readonly created: CreatedRows;
   private readonly tombstones: ReadonlySet<number>;
   private readonly retypes: ReadonlyMap<number, { newType: string }>;
-  private readonly schema: string | undefined;
+  readonly schema: string | undefined;
   private cachedByType: Map<string, number[]> | null = null;
   private readonly cachedRefs = new Map<number, readonly number[]>();
 

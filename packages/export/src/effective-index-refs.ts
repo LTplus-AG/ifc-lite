@@ -6,6 +6,7 @@
  * Authored and source-backed reference resolution helpers for {@link EffectiveEntityIndex}.
  */
 
+import { schemaFromIdentifier } from '@ifc-lite/parser';
 import { schemaAttributeNames } from './schema-attribute-names.js';
 import { lookupEntityInfo } from './retype.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -13,9 +14,9 @@ import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations
 import type { CompleteEntityIndex } from './entity-iteration.js';
 
 export function writerRetypeSchema(schema: string | undefined): IfcSchemaVersion {
-  return schema === 'IFC2X3' || schema === 'IFC4' || schema === 'IFC4X3' || schema === 'IFC5'
-    ? schema
-    : 'IFC4';
+  if (schema === undefined) return 'IFC4';
+  if (schema === 'IFC5') return 'IFC5';
+  return schemaFromIdentifier(schema) ?? 'IFC4';
 }
 
 /** Shared by `sourceOnly` and `OverlayIndex.hasSourceMutation` —
@@ -211,9 +212,9 @@ export function effectiveSingleRef(
   id: number,
   type: string | undefined,
   attrName: string,
-  sourceRef?: number,
-  created?: readonly IfcAttributeValue[],
-  schema?: string,
+  sourceRef: number | undefined,
+  created: readonly IfcAttributeValue[] | undefined,
+  schema: string | undefined,
   createdType?: string,
   matchWriterRetype?: boolean,
 ): number | undefined {
@@ -229,14 +230,14 @@ export function effectiveListRefs(
   id: number,
   type: string | undefined,
   attrName: string,
-  sourceRefs: readonly number[] = [],
-  created?: readonly IfcAttributeValue[],
-  schema?: string,
+  sourceRefs: readonly number[] | undefined,
+  created: readonly IfcAttributeValue[] | undefined,
+  schema: string | undefined,
   createdType?: string,
   matchWriterRetype?: boolean,
 ): readonly number[] {
   if (!type) return [];
   const authored = authoredAttribute(view, id, type, attrName, created, schema, createdType, matchWriterRetype);
-  if (!authored) return sourceRefs;
+  if (!authored) return sourceRefs ?? [];
   return Array.isArray(authored.value) ? authoredEntityRefs(authored.value) : [];
 }

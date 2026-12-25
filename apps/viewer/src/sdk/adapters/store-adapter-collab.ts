@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { stepString } from '@ifc-lite/data';
 import { noteSentTogether } from '@/lib/collab/sent-edits.js';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -155,7 +156,7 @@ export function ensureSourceRoomEntities(
     const values: unknown[] = overlay ? [...entity.attributes]
       : entity.attributes.map((value, index) => edited.has(index)
         ? edited.get(index)
-        : withStepReferences(value, referenceSlots[index] ?? false, budget));
+        : value === '$' ? stepString('$') : withStepReferences(value, referenceSlots[index] ?? false, budget));
     for (const [index, value] of edited) values[index] = value;
     const base = { expressId, type: entity.type, names, values };
     const roomKey = overlay

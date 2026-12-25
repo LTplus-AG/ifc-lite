@@ -25,9 +25,10 @@ import { effectiveTreeEntityName } from '@/components/viewer/hierarchy/effective
 import { exportModelStep } from '@/lib/export/model-step-export.js';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
 import { runMirrorEntityCreate } from '@/store/slices/collabSlice.mirrors.js';
+import { mirrorSourceEntityRestore } from '@/store/slices/mutation-cost-undo.js';
 import { recordMutationBatch } from '@/store/slices/mutation-history-replay.js';
 import { fakeSession, joiner, localIdOf, ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
-import { entityForPath, pathForEntity, registerStoreSlot } from './entity-paths.js';
+import { entityForPath, pathForEntity, registerEntityPath, registerStoreSlot } from './entity-paths.js';
 import { roomSlotRef } from './model-slot-ref.js';
 import { applyRemoteAttribute, attachRemoteApply, mirrorAttribute, type RemoteApplyHandlers } from './mutation-bridge.js';
 import { createRemoteOverlayEntity } from './remote-entity-create.js';
@@ -79,6 +80,8 @@ function client(doc: RoomDoc, modelId: string, store: IfcDataStore) {
       session, store, apis, entityId, ifcType, guid, mesh: null, initialAttributes, sourceExpressId,
     } as unknown as Parameters<typeof runMirrorEntityCreate>[0]),
     mirrorEntityRemove: () => assert.fail('publishing a new wall must not fall back to removing it'),
+    mirrorEntityRestore: () => false,
+    mirrorEntityGeometry: () => false,
     mirrorAttributeEdit: (_id: string, entityId: number, name: string, value: unknown) =>
       mirrorAttribute(collab as unknown as Parameters<typeof mirrorAttribute>[0], session, store, entityId, name, value),
   } as unknown as ViewerState;
@@ -92,7 +95,7 @@ function client(doc: RoomDoc, modelId: string, store: IfcDataStore) {
     onEntityCreate: (_target, path, ifcClass, attributes, sourceExpressId) =>
       createRemoteOverlayEntity(store, view, path, ifcClass, attributes, (reason) => rejected.push(reason), sourceExpressId),
   } as RemoteApplyHandlers);
-  return { store, view, rejected, adapter: createStoreAdapter(viewer) };
+  return { store, view, rejected, viewer, adapter: createStoreAdapter(viewer) };
 }
 
 const copyOf = (doc: RoomDoc): RoomDoc => {
@@ -292,5 +295,56 @@ describe('flattened IFCX overlay plain token-like text applied to a STEP room ow
     const afterCreate = await exportStep(OWNER_MODEL, owner.store, owner.view);
     const createdLine = afterCreate.split('\n').find((line) => line.startsWith(`#${ownerCreatedId}=IFCWALL(`));
     assert.match(createdLine ?? '', /^#\d+=IFCWALL\('0peerbareunset00000000',\$,'\$',\$,\$,\$,\$,\$,\$\);/);
+  });
+
+  it('preserves file-sourced literal "$" text when pulled in by ensureSourceRoomEntities or mirrorSourceEntityRestore', async () => {
+    const stepWithDollar = STEP.replace(
+      'ENDSEC;\nEND-ISO-10303-21;',
+      [
+        "#35=IFCMATERIAL('$',$,$);",
+        "#36=IFCWALL('0filedollarwall0000001',$,'$',$,$,$,$,$,$);",
+        'ENDSEC;',
+        'END-ISO-10303-21;',
+      ].join('\n'),
+    );
+    const ownerStore = await parseStep(stepWithDollar);
+    const peerStore = await parseStep(STEP);
+    const ownerDoc = collab.createCollabDoc();
+    registerStoreSlot(ownerStore, SLOT);
+    registerStoreSlot(peerStore, SLOT);
+    // Seed only the storey (leaving #35 material and #36 wall out of the initial room).
+    collab.createEntity(ownerDoc, `/m0/${STOREY_GUID}`, { ifcClass: 'IfcBuildingStorey' });
+    registerEntityPath(ownerStore, 30, `/m0/${STOREY_GUID}`);
+    registerEntityPath(peerStore, 30, `/m0/${STOREY_GUID}`);
+    const peerDoc = copyOf(ownerDoc);
+    const owner = client(ownerDoc, OWNER_MODEL, ownerStore);
+    const peer = client(peerDoc, 'peer-model', peerStore);
+
+    // 1. ensureSourceRoomEntities pulls file material #35 (Name = '$') into the room.
+    owner.adapter.addEntity(OWNER_MODEL, {
+      type: 'IfcRelAssociatesMaterial',
+      attributes: ['0relmatdollar000000001', null, null, null, ['#30'], '#35'],
+    });
+    const matPath = pathForEntity(ownerStore, 35);
+    assert.ok(matPath);
+    roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(ownerDoc));
+    assert.deepEqual(peer.rejected, []);
+    const peerMatId = entityForPath(peerStore, matPath);
+    assert.ok(peerMatId !== null);
+    const afterMat = await exportStep('peer-model', peerStore, peer.view);
+    const matLine = afterMat.split('\n').find((line) => line.startsWith(`#${peerMatId}=IFCMATERIAL(`));
+    assert.match(matLine ?? '', /^#\d+=IFCMATERIAL\('\$',\$,\$\);/);
+
+    // 2. mirrorSourceEntityRestore re-publishes file wall #36 (Name = '$') after an undo.
+    mirrorSourceEntityRestore(owner.viewer.getState(), OWNER_MODEL, 36, []);
+    const wallPath = pathForEntity(ownerStore, 36);
+    assert.ok(wallPath);
+    roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(ownerDoc));
+    assert.deepEqual(peer.rejected, []);
+    const peerWallId = entityForPath(peerStore, wallPath);
+    assert.ok(peerWallId !== null);
+    const afterWall = await exportStep('peer-model', peerStore, peer.view);
+    const wallLine = afterWall.split('\n').find((line) => line.startsWith(`#${peerWallId}=IFCWALL(`));
+    assert.match(wallLine ?? '', /^#\d+=IFCWALL\('0filedollarwall0000001',\$,'\$',/);
   });
 });

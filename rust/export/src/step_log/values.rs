@@ -116,6 +116,11 @@ pub(super) fn typed_marker_in(type_name: &str, value: &Value, to: WriteAs, notes
     Ok(format!("{token}({inner})"))
 }
 
+/// The text of a `{ literal }` marker (`stepString`): written quoted even where it reads like `#12`, `$` or `.T.`.
+pub(crate) fn literal_text(value: &Value) -> Option<&str> {
+    value.as_object()?.get("literal")?.as_str()
+}
+
 fn is_marker(value: &Value) -> bool {
     matches!(value, Value::Object(m) if m.contains_key("real") || m.contains_key("typed"))
 }

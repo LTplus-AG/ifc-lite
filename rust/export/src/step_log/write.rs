@@ -258,6 +258,7 @@ fn emit<W: Write>(
         .map_err(|e| invalid(format!("export_step_with_log: {}", e.0)))?;
     let mut pass = Pass::new(&src, family, overlay);
     pass.fresh_set_global_ids = fresh_sets;
+    (pass.converting, pass.target_ifc2x3) = (converting, target_is_ifc2x3);
     pass.whole_counts = super::counts::are_whole(crate::schema_convert::canon(merge_target.unwrap_or(&target)));
     // Of a deleted id no record is written, not even the last.
     let repeats: Vec<String> = src.duplicates.iter().filter(|&&id| !pass.is_deleted(id))
@@ -274,6 +275,7 @@ fn emit<W: Write>(
     // Count rewritten source lines before the header, using the stream’s filter so withheld lines nominate nothing.
     prepare::prepare_edited_lines(&mut pass, &src)?;
     report_edited(&mut pass);
+    prepare::prepare_split_relations(&mut pass, &src)?;
     generate(&mut pass, collected).map_err(unwritable)?;
     write_created(&mut pass).map_err(unwritable)?;
     // A conversion can drop an attribute or a record, so there the finished file decides which rounded value is named.
@@ -333,7 +335,7 @@ fn emit<W: Write>(
     body.prune_type_assignments(&target, pass.omitted_type_assignments);
     let (delta, deferred_entities) = checks.finish_with_header(body, target_is_ifc2x3.then_some(&mut slot_fill), pass.ids, &mut |out, varying, omitted| {
         if !delay_header { return Ok(()); }
-        new_entities -= pass.generated.iter().chain(&pass.georef_lines).chain(&pass.created_lines)
+        new_entities -= pass.generated.iter().chain(&pass.georef_lines).chain(&pass.created_lines).chain(pass.split_lines.values().flatten())
             .filter(|(id, _)| omitted.contains(id)).count();
         header(out, new_entities + varying)
     })?;

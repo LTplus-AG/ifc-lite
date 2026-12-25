@@ -7,7 +7,7 @@
 
 use super::{canonical_tri, take_restored_work_units};
 use crate::mesh::Mesh;
-use crate::mesh_check::is_watertight;
+use crate::mesh_check::{is_watertight, Degenerate, EdgeLedger, VertexKey};
 use crate::resource::{
     mesh::{clone_mesh, merge_mesh, resident_bytes, MeshLengths},
     ExecutionAccount, ExecutionPolicy, ResourceLimits,
@@ -15,6 +15,12 @@ use crate::resource::{
 use crate::router::frame_parts::SourceParts;
 use crate::GeometryRouter;
 use nalgebra::Matrix4;
+
+fn open_edges_exact(mesh: &Mesh) -> usize {
+    EdgeLedger::build(mesh, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle)
+        .unbalanced()
+        .count()
+}
 
 fn tri_mesh(tris: &[[[f32; 3]; 3]]) -> Mesh {
     let mut m = Mesh::new();
@@ -238,4 +244,118 @@ fn resource_accounting_tracks_and_preserves_restored_needles() {
         let _merge2 = merge_mesh(&mut target, &source).expect("second admitted merge");
         assert_eq!(target.restored_needles, vec![3, 7]);
     });
+}
+
+/// Regression for Greptile P1 (`discussion_r5056072431`): dropping an unrelated
+/// sub-grid sliver (and/or splitting an unrelated triangle across it) during
+/// source cleanup (`clean_degenerate_watertight`) must remap surviving
+/// `restored_needles` markers rather than clearing them, so a subsequent
+/// placement (`+300 m`) still peels the entire restored chain instead of
+/// leaving the unmarked middle needle behind with extra open edges.
+#[test]
+fn source_cleanup_preserves_restored_markers_through_drop_and_split() {
+    let (u, e) = (0.5f32.powi(15), 0.5f32.powi(21));
+    let [p, q, r, s] = [0.5 + e, 2.5 - e, 5.5 + e, 7.5 - e].map(|y| [0.0f32, y * u, 0.0]);
+    let far = [0.0f32, 0.0, 99_999.75 * u];
+    let d = [-0.25f32, 0.0, 0.0];
+    let body = [[p, q, d], [q, r, d], [r, s, d], [s, far, d], [far, p, d]];
+    let needles = [[p, far, q], [q, far, r], [r, far, s]];
+    let loose = [[5.0f32, 0.0, 0.0], [6.0, 0.0, 0.0], [5.0, 1.0, 0.0]];
+
+    // Sub-case A: unrelated sub-grid sliver dropped before the restored chain.
+    let sliver = [[10.0f32, 0.0, 0.0], [11.0, 0.0, 0.0], [10.5, 5.0e-6, 0.0]];
+    let run_placed = |with_needles: bool, prefix: &[[[f32; 3]; 3]]| -> (usize, usize, usize, usize) {
+        let mut tris: Vec<[[f32; 3]; 3]> = prefix.to_vec();
+        tris.extend_from_slice(&body);
+        let first_needle = tris.len() as u32;
+        if with_needles {
+            tris.extend_from_slice(&needles);
+        }
+        tris.push(loose);
+        let mut m = tri_mesh(&tris);
+        if with_needles {
+            m.restored_needles.extend(first_needle..first_needle + 3);
+        }
+        let before_clean = m.triangle_count();
+        m.clean_degenerate_watertight();
+        let after_clean = m.triangle_count();
+        let kept_markers = m.restored_needles.len();
+        for c in &mut m.positions {
+            *c += 300.0;
+        }
+        m.drop_degenerate_triangles_unless_closed();
+        (kept_markers, open_edges_exact(&m), before_clean, after_clean)
+    };
+
+    let (_, open_without_a, before_a, after_a) = run_placed(false, &[sliver]);
+    let (markers_a, open_with_a, _, _) = run_placed(true, &[sliver]);
+    println!("GREPTILE_1A drop: tris={before_a}->{after_a} markers={markers_a} open_without={open_without_a} open_with={open_with_a}");
+    assert_eq!(after_a + 1, before_a, "sliver must actually be dropped");
+    assert_eq!(markers_a, 3, "dropping an unrelated sliver must preserve all 3 restored markers");
+    assert!(
+        open_with_a <= open_without_a,
+        "placed chain after sliver drop must not have more open edges: without={open_without_a}, with={open_with_a}"
+    );
+
+    // Sub-case B: unrelated sub-grid sliver whose apex is shared by surviving
+    // triangles so `clean_degenerate_watertight` BOTH drops the sliver AND
+    // splits `host_tri` into two (`mesh_tjunction.rs` split path).
+    let apex = [11.0f32, 5.0e-6, 0.0];
+    let host_tri = [[10.0f32, 0.0, 0.0], [12.0, 0.0, 0.0], [10.0, 2.0, 0.0]];
+    let split_sliver = [[12.0f32, 0.0, 0.0], [10.0, 0.0, 0.0], apex];
+    let adj_left = [[10.0f32, 0.0, 0.0], apex, [10.0, -2.0, 0.0]];
+    let adj_right = [apex, [12.0f32, 0.0, 0.0], [12.0, -2.0, 0.0]];
+    let split_prefix = [host_tri, split_sliver, adj_left, adj_right];
+    let (_, open_without_b, before_b, after_b) = run_placed(false, &split_prefix);
+    let (markers_b, open_with_b, _, _) = run_placed(true, &split_prefix);
+    println!("GREPTILE_1B split: tris={before_b}->{after_b} markers={markers_b} open_without={open_without_b} open_with={open_with_b}");
+    assert_eq!(after_b, before_b, "sliver drop + host_tri split must execute (net 0 tris)");
+    assert_eq!(markers_b, 3, "splitting an unrelated triangle must preserve all 3 restored markers");
+    assert!(
+        open_with_b <= open_without_b,
+        "placed chain after unrelated split must not have more open edges: without={open_without_b}, with={open_with_b}"
+    );
+
+    // Sub-case C: `validate_indices`, `drop_degenerate_triangles`, and `clip_triangles_to_aabb`
+    // remap surviving markers when an earlier unrelated triangle is dropped.
+    let (base_tetra, _) = needle_tetra_with_restored_face(false);
+    let mut with_invalid = tri_mesh(&[loose]);
+    with_invalid.indices[0] = 999; // invalid vertex index on tri 0
+    with_invalid.merge(&base_tetra);
+    assert_eq!(with_invalid.restored_needles, vec![4]);
+    with_invalid.validate_indices();
+    assert_eq!(with_invalid.restored_needles, vec![3], "validate_indices remaps surviving marker");
+
+    let mut with_degen = tri_mesh(&[[[10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [11.0, 0.0, 0.0]]]);
+    with_degen.merge(&base_tetra);
+    assert_eq!(with_degen.restored_needles, vec![4]);
+    with_degen.drop_degenerate_triangles();
+    assert_eq!(with_degen.restored_needles, vec![3], "drop_degenerate_triangles remaps surviving marker");
+
+    let mut with_far = tri_mesh(&[[[100.0, 0.0, 0.0], [101.0, 0.0, 0.0], [100.0, 1.0, 0.0]]]);
+    with_far.merge(&base_tetra);
+    assert_eq!(with_far.restored_needles, vec![4]);
+    let dropped = with_far.clip_triangles_to_aabb([-1.0, -1.0, -1.0], [1.0, 1.0, 5.0], 0.0);
+    assert_eq!(dropped, 1);
+    assert_eq!(with_far.restored_needles, vec![3], "clip_triangles_to_aabb remaps surviving marker");
+}
+
+/// Regression for Greptile P2 (`discussion_r5056072436`): two opposite-wound
+/// triangles over three distinct collinear points (zero area, aspect > 1e5)
+/// pair `(1, 1)` on every edge, yet `strict_closed_mesh` rejects them and
+/// `main`'s `drop_degenerate_triangles` removes both. Peeling must reject
+/// zero-area candidates before granting the paired-edge exemption.
+#[test]
+fn collinear_zero_area_opposite_pair_is_dropped_by_cleanup() {
+    let (a, b, c) = ([0.0f32, 0.0, 0.0], [1.0e-6, 0.0, 0.0], [1.0, 0.0, 0.0]);
+    let mut pair = tri_mesh(&[[a, b, c], [a, c, b]]);
+    pair.drop_degenerate_triangles_unless_closed();
+    println!("GREPTILE_2 pair_only: tris_after={}", pair.triangle_count());
+    assert_eq!(pair.triangle_count(), 0, "collapsed collinear opposite-wound pair must be dropped");
+
+    let valid = [[5.0f32, 0.0, 0.0], [6.0, 0.0, 0.0], [5.0, 1.0, 0.0]];
+    let mut mixed = tri_mesh(&[valid, [a, b, c], [a, c, b]]);
+    mixed.drop_degenerate_triangles_unless_closed();
+    println!("GREPTILE_2 mixed: tris_after={}", mixed.triangle_count());
+    assert_eq!(mixed.triangle_count(), 1, "valid triangle stays while collinear pair drops");
 }

@@ -38,9 +38,11 @@ impl Mesh {
             return;
         }
         let vertex_count = self.positions.len() / 3;
+        let restored_set = self.restored_index_set();
+        let mut new_restored = Vec::new();
         let mut kept = Vec::with_capacity(self.indices.len());
         let mut slivers: Vec<[u32; 3]> = Vec::new();
-        for tri in self.indices.chunks_exact(3) {
+        for (n, tri) in self.indices.chunks_exact(3).enumerate() {
             if (tri[0] as usize) >= vertex_count
                 || (tri[1] as usize) >= vertex_count
                 || (tri[2] as usize) >= vertex_count
@@ -57,10 +59,19 @@ impl Mesh {
                 }
                 continue; // collinear / zero-area sliver
             }
+            if let Some(ref set) = restored_set {
+                if set.contains(&(n as u32)) {
+                    new_restored.push((kept.len() / 3) as u32);
+                }
+            }
             kept.extend_from_slice(tri);
         }
-        // The split below clears the tags on its own path too.
+        // The split below clears `plane_tags` on its own path too; surviving
+        // `restored_needles` are remapped across both compaction and splitting.
         self.forget_plane_tags_unless(kept.len() == self.indices.len() / 3 * 3);
+        if restored_set.is_some() {
+            self.restored_needles = new_restored;
+        }
         if repair != Repair::None && !slivers.is_empty() {
             split_across_dropped_slivers(
                 self,
@@ -112,7 +123,8 @@ fn split_across_dropped_slivers(
     let Some(mut plan) = Plan::new(mesh, kept, slivers, h_eps, repair) else {
         return;
     };
-    let mut split = emit_all(mesh, &mut plan, kept, h_eps, repair);
+    let mut restored = std::mem::take(&mut mesh.restored_needles);
+    let mut split = emit_all(mesh, &mut plan, kept, &mut restored, h_eps, repair);
     // The folded edges get their own pass over that result, so every triangle
     // still on one is split at the same list. If one of them refuses, the list
     // goes and the pass starts again: splitting only its neighbours would open
@@ -124,43 +136,59 @@ fn split_across_dropped_slivers(
         }
         let (positions, normals) = (mesh.positions.len(), mesh.normals.len());
         let mut tris = kept.clone();
-        let folded_split = emit_all(mesh, &mut plan, &mut tris, h_eps, repair);
+        let mut tris_restored = restored.clone();
+        let folded_split = emit_all(mesh, &mut plan, &mut tris, &mut tris_restored, h_eps, repair);
         if !plan.drop_refused() {
             *kept = tris;
+            restored = tris_restored;
             split |= folded_split;
             break;
         }
         mesh.positions.truncate(positions);
         mesh.normals.truncate(normals);
     }
+    mesh.restored_needles = restored;
     if split {
         // Triangle count and order changed: a stale tag would mis-bucket
         // `consolidate_coplanar` (see `Mesh::plane_tags`).
         mesh.plane_tags = None;
-        mesh.restored_needles.clear();
     }
 }
 
 /// Re-emit the kept triangles, fanning each one that sits on a split edge.
-/// Returns whether any was split.
+/// Returns whether any was split, remapping `restored` markers to the emitted
+/// triangle indices.
 fn emit_all(
     mesh: &mut Mesh,
     plan: &mut Plan,
     kept: &mut Vec<u32>,
+    restored: &mut Vec<u32>,
     h_eps: f64,
     repair: Repair,
 ) -> bool {
+    let restored_set: Option<rustc_hash::FxHashSet<u32>> =
+        (!restored.is_empty()).then(|| restored.iter().copied().collect());
+    let mut out_restored = Vec::new();
     let mut out: Vec<u32> = Vec::with_capacity(kept.len() + 6);
     let mut split = false;
-    for tri in kept.chunks_exact(3) {
+    for (tri_idx, tri) in kept.chunks_exact(3).enumerate() {
         let tri = [tri[0], tri[1], tri[2]];
+        let start = (out.len() / 3) as u32;
         if tri.iter().filter(|&&i| plan.on_chain(i)).count() < 2 {
             out.extend_from_slice(&tri); // no edge can lie on a long edge
-            continue;
+        } else {
+            split |= emit(mesh, plan, tri, 0, h_eps, repair, &mut out);
         }
-        split |= emit(mesh, plan, tri, 0, h_eps, repair, &mut out);
+        if let Some(ref set) = restored_set {
+            if set.contains(&(tri_idx as u32)) {
+                out_restored.extend(start..(out.len() / 3) as u32);
+            }
+        }
     }
     *kept = out;
+    if restored_set.is_some() {
+        *restored = out_restored;
+    }
     split
 }
 

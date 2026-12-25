@@ -18,20 +18,31 @@ impl Mesh {
         if vertex_count == 0 {
             self.forget_plane_tags_unless(self.indices.len() < 3);
             self.indices.clear();
+            self.restored_needles.clear();
             return;
         }
         let original_len = self.indices.len();
+        let restored_set = self.restored_index_set();
+        let mut new_restored = Vec::new();
         let mut kept = 0;
         for read in (0..original_len / 3 * 3).step_by(3) {
             let chunk = [self.indices[read], self.indices[read + 1], self.indices[read + 2]];
             if (chunk[0] as usize) < vertex_count
                 && (chunk[1] as usize) < vertex_count
                 && (chunk[2] as usize) < vertex_count {
+                if let Some(ref set) = restored_set {
+                    if set.contains(&((read / 3) as u32)) {
+                        new_restored.push((kept / 3) as u32);
+                    }
+                }
                 if kept != read { self.indices[kept..kept + 3].copy_from_slice(&chunk); }
                 kept += 3;
             }
         }
         self.forget_plane_tags_unless(kept == original_len / 3 * 3);
+        if restored_set.is_some() {
+            self.restored_needles = new_restored;
+        }
         self.indices.truncate(kept);
         self.indices.shrink_to(original_len);
     }
@@ -41,7 +52,6 @@ impl Mesh {
     pub(super) fn forget_plane_tags_unless(&mut self, every_triangle_kept: bool) {
         if !every_triangle_kept {
             self.plane_tags = None;
-            self.restored_needles.clear();
         }
     }
 
@@ -78,16 +88,26 @@ impl Mesh {
         }
         // #3988: compact only after a drop; bound retained capacity as before.
         let original_len = self.indices.len();
+        let restored_set = self.restored_index_set();
+        let mut new_restored = Vec::new();
         let mut kept = 0;
         for read in (0..original_len / 3 * 3).step_by(3) {
             let tri = [self.indices[read], self.indices[read + 1], self.indices[read + 2]];
             if self.is_degenerate_triangle(tri) {
                 continue;
             }
+            if let Some(ref set) = restored_set {
+                if set.contains(&((read / 3) as u32)) {
+                    new_restored.push((kept / 3) as u32);
+                }
+            }
             if kept != read { self.indices[kept..kept + 3].copy_from_slice(&tri); }
             kept += 3;
         }
         self.forget_plane_tags_unless(kept == original_len / 3 * 3);
+        if restored_set.is_some() {
+            self.restored_needles = new_restored;
+        }
         self.indices.truncate(kept);
         self.indices.shrink_to(original_len);
     }

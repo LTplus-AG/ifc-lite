@@ -57,7 +57,33 @@ fn tri_edges(positions: &[f32], t: [u32; 3]) -> TriEdges {
     [(a, b), (b, c), (c, a)].map(|(u, v)| if u < v { ((u, v), true) } else { ((v, u), false) })
 }
 
+#[inline]
+fn has_nonzero_area(positions: &[f32], t: [u32; 3]) -> bool {
+    let tri = t.map(|i| {
+        let b = i as usize * 3;
+        [f64::from(positions[b]), f64::from(positions[b + 1]), f64::from(positions[b + 2])]
+    });
+    tri.iter().flatten().all(|x| x.is_finite())
+        && crate::kernel::retriangulate::projection_axis(&tri).is_some()
+}
+
 impl Mesh {
+    /// Lookup set of valid restored triangle indices before a compaction or
+    /// split pass. Returns `None` when `self.restored_needles` is empty so
+    /// ordinary meshes pay zero allocation.
+    pub(crate) fn restored_index_set(&self) -> Option<FxHashSet<u32>> {
+        if self.restored_needles.is_empty() {
+            return None;
+        }
+        let tri_count = (self.indices.len() / 3) as u32;
+        Some(
+            self.restored_needles
+                .iter()
+                .copied()
+                .filter(|&t| t < tri_count)
+                .collect(),
+        )
+    }
     /// Shift and append `other_restored` across [`Self::merge`] in
     /// O(`other_restored.len()`) without scanning `self.indices`.
     /// Duplicate removal is deferred to once-per-assembly boundaries via
@@ -187,12 +213,17 @@ impl Mesh {
             .filter(|&t| t < tri_count)
             .collect();
 
-        // Each candidate: `(tri_idx, precomputed_edges, is_restored)`.
-        let mut waiting: Vec<(usize, TriEdges, bool)> = Vec::new();
+        // Each candidate: `(tri_idx, precomputed_edges, is_restored, has_nonzero_area)`.
+        let mut waiting: Vec<(usize, TriEdges, bool, bool)> = Vec::new();
         for (n, chunk) in self.indices.chunks_exact(3).enumerate() {
             let t = [chunk[0], chunk[1], chunk[2]];
             if valid(&t) && (self.is_degenerate_triangle(t) || restored_set.contains(&n)) {
-                waiting.push((n, tri_edges(&self.positions, t), restored_set.contains(&n)));
+                waiting.push((
+                    n,
+                    tri_edges(&self.positions, t),
+                    restored_set.contains(&n),
+                    has_nonzero_area(&self.positions, t),
+                ));
             }
         }
         if waiting.is_empty() {
@@ -211,7 +242,7 @@ impl Mesh {
 
         let mut uses: FxHashMap<EdgeKey, (u32, u32)> = FxHashMap::default();
         let mut edge_waiters: FxHashMap<EdgeKey, Vec<usize>> = FxHashMap::default();
-        for (w, &(_, edges, _)) in waiting.iter().enumerate() {
+        for (w, &(_, edges, _, _)) in waiting.iter().enumerate() {
             for (edge, _) in edges {
                 uses.entry(edge).or_insert((0, 0));
                 edge_waiters.entry(edge).or_default().push(w);
@@ -237,7 +268,7 @@ impl Mesh {
         peel_worklist(false, &waiting, &mut uses, &mut edge_waiters, &mut alive, &mut queue);
 
         let mut drop_tri = vec![false; tri_count];
-        for (w, &(n, _, _)) in waiting.iter().enumerate() {
+        for (w, &(n, _, _, _)) in waiting.iter().enumerate() {
             if !alive[w] {
                 drop_tri[n] = true;
             }
@@ -260,14 +291,14 @@ impl Mesh {
 /// are peeled and any edge leaving `(1, 1)` drains its waiter list once.
 fn peel_worklist(
     only_restored: bool,
-    waiting: &[(usize, TriEdges, bool)],
+    waiting: &[(usize, TriEdges, bool, bool)],
     uses: &mut FxHashMap<EdgeKey, (u32, u32)>,
     edge_waiters: &mut FxHashMap<EdgeKey, Vec<usize>>,
     alive: &mut [bool],
     queue: &mut Vec<usize>,
 ) {
     let stays = |w: usize, uses: &FxHashMap<EdgeKey, (u32, u32)>| {
-        waiting[w].1.iter().all(|(edge, _)| edge.0 != edge.1 && uses[edge] == (1, 1))
+        waiting[w].3 && waiting[w].1.iter().all(|(edge, _)| edge.0 != edge.1 && uses[edge] == (1, 1))
     };
     for w in 0..waiting.len() {
         if alive[w] && (!only_restored || waiting[w].2) && !stays(w, uses) {

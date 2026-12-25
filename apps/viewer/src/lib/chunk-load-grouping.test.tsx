@@ -16,6 +16,7 @@ import '@/test/setup-dom.js';
 import { afterEach, before, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, Suspense, type ComponentType } from 'react';
+import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { StaleDeploymentNotice } from '@/components/StaleDeploymentNotice';
 import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
@@ -102,13 +103,13 @@ describe('script-load failure grouping by engine wording (#15117–#15120)', () 
     const err = new TypeError(msg);
     assert.equal(classifyLoadError(err), 'chunk_load_failed');
     const out = scrubEvent(makeExceptionEvent(msg, 'TypeError', { lazy_chunk: 'Site panel' }));
-    assert.notEqual(out, null);
-    assert.equal(out?.properties.error_kind, 'chunk_load_failed');
-    assert.equal(out?.properties.$exception_fingerprint, 'ifc-lite:chunk_load_failed');
-    assert.equal(out?.properties.$exception_level, 'error');
-    assert.equal((out?.properties.$exception_list as Array<{ value: string }>)[0].value, msg);
-    assert.equal(out?.properties.lazy_chunk, 'Site panel');
-    assert.equal(out?.properties.app_build_sha, '48ca4095f4');
+    assert.ok(out);
+    assert.equal(out.properties.error_kind, 'chunk_load_failed');
+    assert.equal(out.properties.$exception_fingerprint, 'ifc-lite:chunk_load_failed');
+    assert.equal(out.properties.$exception_level, 'error');
+    assert.equal((out.properties.$exception_list as Array<{ value: string }>)[0].value, msg);
+    assert.equal(out.properties.lazy_chunk, 'Site panel');
+    assert.equal(out.properties.app_build_sha, '48ca4095f4');
 
     const mime = scrubEvent(makeExceptionEvent(
       'Failed to load module script: Expected a JavaScript module script but the server responded with a MIME type of "text/html". Strict MIME type checking is enforced for module scripts per HTML spec.',
@@ -153,6 +154,44 @@ describe('script-load failure grouping by engine wording (#15117–#15120)', () 
       classifyLoadError(new TypeError('Failed to fetch dynamically imported module: https://www.ifclite.com/assets/ifc-lite_bg-AbCd.wasm')),
       'wasm_engine_load',
     );
+  });
+
+  it('rejects malformed WebKit MIME messages and non-synthetic plain Errors on bare wordings', () => {
+    for (const msg of [
+      "'text/html' is not a valid JavaScript MIME type for module script 'not-a-url,https://other.example/x'",
+      "'text/html' is not a valid JavaScript MIME type for module script '/assets/a.js,https://other.example/x'",
+      "'arbitrary\nmultiline\" is not a valid JavaScript MIME type",
+    ]) {
+      assert.equal(classifyLoadError(new TypeError(msg)), 'unknown', `must reject malformed WebKit MIME: ${msg}`);
+      const out = scrubEvent(makeExceptionEvent(msg));
+      assert.equal(out?.properties.error_kind, undefined, `must not classify: ${msg}`);
+      assert.equal(out?.properties.$exception_fingerprint, undefined, `must not fingerprint: ${msg}`);
+    }
+
+    // A non-synthetic plain Error (`new Error(...)`) is an application wrapper, not a browser TypeError.
+    assert.equal(classifyLoadError(new Error('Importing a module script failed.')), 'unknown');
+    const nonSynthetic = scrubEvent({
+      event: '$exception',
+      properties: {
+        $exception_list: [{ type: 'Error', value: 'Importing a module script failed.', mechanism: { handled: false, synthetic: false } }],
+        $exception_level: 'error',
+        $current_url: 'https://www.ifclite.com/',
+      },
+    });
+    assert.equal(nonSynthetic?.properties.error_kind, undefined);
+    assert.equal(nonSynthetic?.properties.$exception_fingerprint, undefined);
+
+    // PostHog's synthetic Error carrier (missing stack / string-built) still groups.
+    const synthetic = scrubEvent({
+      event: '$exception',
+      properties: {
+        $exception_list: [{ type: 'Error', value: 'Importing a module script failed.', mechanism: { handled: false, synthetic: true } }],
+        $exception_level: 'error',
+        $current_url: 'https://www.ifclite.com/',
+      },
+    });
+    assert.equal(synthetic?.properties.error_kind, 'chunk_load_failed');
+    assert.equal(synthetic?.properties.$exception_fingerprint, 'ifc-lite:chunk_load_failed');
   });
 });
 
@@ -268,5 +307,78 @@ describe('caught chunk load failures report once and use outdated-file recovery 
         __resetStaleDeploymentForTests();
       }
     }
+  });
+
+  it('lazyToolComponent unmounting while load is in flight shows Suspense fallback and does not poison re-open', async (t) => {
+    site = () => new Response(page('/assets/dpl_new/main-bbbb.js'));
+    useViewerStore.setState(fixtureModels(fixtureModel('m')));
+    t.mock.method(posthog, 'captureException', () => undefined);
+
+    let attempts = 0;
+    let rejectFirst: ((reason: unknown) => void) | undefined;
+    const Recovered: ComponentType = () => <div data-testid="tool-recovered">recovered</div>;
+    const tool = lazyToolComponent(() => {
+      attempts += 1;
+      if (attempts === 1) {
+        return new Promise<ComponentType>((_resolve, reject) => { rejectFirst = reject; });
+      }
+      return Promise.resolve(Recovered);
+    }, 'SectionToolbar');
+
+    const first = render(
+      <Suspense fallback={<div data-testid="loading-fallback">loading</div>}>
+        <tool.Component />
+      </Suspense>,
+    );
+    await settle();
+    assert.equal(attempts, 1);
+    assert.equal(first.querySelector('[data-testid="loading-fallback"]')?.textContent, 'loading', 'Suspense fallback shows while in flight');
+
+    // Unmount BEFORE the in-flight promise rejects.
+    cleanup();
+    rejectFirst?.(new TypeError('Importing a module script failed.'));
+    await settle();
+
+    // Re-opening later must retry and mount the recovered component instead of being poisoned.
+    const second = render(
+      <Suspense fallback={<div data-testid="loading-fallback">loading</div>}>
+        <tool.Component />
+      </Suspense>,
+    );
+    await settle();
+    assert.equal(attempts, 2, 're-open after in-flight unmount must retry load');
+    assert.equal(second.querySelector('[data-testid="tool-recovered"]')?.textContent, 'recovered');
+  });
+
+  it('lazyToolComponent inside ChunkErrorBoundary preserves lazy_chunk_boundary context', async (t) => {
+    site = () => new Response(page('/assets/dpl_new/main-bbbb.js'));
+    useViewerStore.setState(fixtureModels(fixtureModel('m')));
+
+    const captured: Array<{ error: unknown; props: Record<string, unknown> | undefined }> = [];
+    t.mock.method(posthog, 'captureException', (error: unknown, props?: Record<string, unknown>) => {
+      captured.push({ error, props });
+      return undefined;
+    });
+    // Suppress React's expected error-boundary console noise during the test.
+    t.mock.method(console, 'error', () => {});
+
+    const tool = lazyToolComponent(
+      () => Promise.reject(new TypeError('Importing a module script failed.')),
+      'SectionToolbar',
+    );
+
+    const ui = render(
+      <ChunkErrorBoundary label="Site panel">
+        <Suspense fallback={null}>
+          <tool.Component />
+        </Suspense>
+      </ChunkErrorBoundary>,
+    );
+    await settle();
+
+    assert.ok(ui.querySelector('[role="alert"]'), 'ChunkErrorBoundary renders its fallback');
+    assert.equal(captured.length, 1, 'reported once');
+    assert.equal(captured[0].props?.context, 'lazy_chunk_boundary');
+    assert.equal(captured[0].props?.lazy_chunk, 'Site panel');
   });
 });

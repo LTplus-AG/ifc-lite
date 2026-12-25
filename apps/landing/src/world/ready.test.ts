@@ -4,8 +4,10 @@
 /** The whole engine on a card that takes its time: nothing may be drawn with a shader that is not ready. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { BoxGeometry, Camera, Mesh, MeshBasicMaterial } from 'three';
 import { isBusy, isIdle } from './building.js';
 import { STOPS } from './journey.js';
+import { Ready } from './ready.js';
 import { testPage } from './test-page.js';
 import { appleCard, drew, driver, Engine, FILES, pass, slow } from './test/slow.js';
 
@@ -344,4 +346,18 @@ test('a shader that is ready wakes the page, also when nothing on it moves', asy
   const at = (name: string): number => card.firsts.find((first) => first.name === name)?.at ?? Number.NaN;
   assert.ok(at(`more of ${next}`) - at(next) > 1500, `one first drawn at ${at(next)}, the other at ${at(`more of ${next}`)}: it waited for both`);
   engine.dispose();
+});
+
+test('a part whose shaders the card knows already wakes the page as well, though nothing new was built', async () => {
+  driver.takes = 5;
+  const { renderer, frame } = testPage();
+  const card = slow(renderer);
+  const seen: boolean[] = [];
+  const part = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
+  const can = new Ready(renderer, () => { seen.push(can.has(part, 0, () => undefined)); });
+  assert.equal(can.has(part, 0, (stand) => stand.render(part, new Camera())), false);
+  await pass(frame, 200);
+  assert.equal(card.firsts.length, 0, 'it was new to the card, so this shows nothing');
+  assert.deepEqual(seen, [true], 'a page at rest never gets to draw it');
+  can.dispose();
 });

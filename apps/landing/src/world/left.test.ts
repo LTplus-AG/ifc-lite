@@ -8,7 +8,7 @@ import { mock, test } from 'node:test';
 import { Mesh, MeshBasicMaterial, type Object3D } from 'three';
 import { STOPS } from './journey.js';
 import { testPage } from './test-page.js';
-import { appleCard, driver, Engine, pass, slow } from './test/slow.js';
+import { appleCard, driver, Engine, FILES, pass, slow } from './test/slow.js';
 
 const HERE = 2;
 const { id } = STOPS[HERE];
@@ -84,5 +84,25 @@ test('a visitor who comes back finds the lines of a level that were left undone'
   await pass(frame, 12_000);
   assert.deepEqual([engine.state.stop, engine.state.shown, card.early], [HERE, 'mesh', []]);
   assert.ok(card.drawn.has(id));
+  engine.dispose();
+});
+
+test('for a visitor who comes back they are built at once, not only when the next level wants something as well', async () => {
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer);
+  FILES.set(STOPS[HERE - 1].id, 60_000);
+  const engine = new Engine(canvas, renderer, { start: HERE, quality: 'high', reducedMotion: true });
+  await pass(frame, 12_000);
+  driver.takes = SLOW;
+  engine.setMode('mesh');
+  await pass(frame, 100);
+  engine.setPosition(HERE + 1);
+  await pass(frame, 40_000);
+  const before = card.handed.length;
+  engine.setPosition(HERE);
+  await pass(frame, 200);
+  assert.equal(card.handed.length, before + 1, 'the line stands still');
+  await pass(frame, SLOW);
+  assert.deepEqual([engine.state.stop, engine.state.shown, card.early], [HERE, 'mesh', []]);
   engine.dispose();
 });

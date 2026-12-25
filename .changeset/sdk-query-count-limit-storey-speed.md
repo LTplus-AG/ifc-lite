@@ -1,5 +1,6 @@
 ---
-"@ifc-lite/sdk": minor
+"@ifc-lite/sdk": patch
+"@ifc-lite/parser": patch
 ---
 
-Counting, paging and listing elements and finding the storey of an element with `bim.query()` and `bim.storey()` are much faster on large models. A query backend may offer the new optional methods `count` and `storey`; without them the results come from the existing methods.
+Counting, paging and listing elements with `bim.query()` is much faster on large models, and finding the container or the storey of an element is faster too.

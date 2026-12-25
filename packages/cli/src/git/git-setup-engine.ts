@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { appendFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { GitIfcInputError } from './errors.js';
+import { decodeStepBytes, GitIfcInputError } from './errors.js';
 import {
   checkGitDiffAttr,
   findExistingGitDiffAttrConflicts,
@@ -195,13 +195,21 @@ function applyGitConfig(plan: GitSetupPlan, cwd: string): void {
  */
 export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSetupResult> {
   const plan = buildGitSetupPlan({ command: options.command, scope: options.scope });
+  const cwd = options.repoDir ?? process.cwd();
+  const globalAttrTarget = plan.scope === 'global' && !options.attributesPath ? resolveGlobalAttributesFile(cwd) : null;
   if (!options.write) {
-    return { plan, written: false };
+    const previewAttributesPath = options.attributesPath ?? globalAttrTarget?.path;
+    return { plan, written: false, ...(previewAttributesPath ? { attributesPath: previewAttributesPath } : {}) };
   }
 
-  const cwd = options.repoDir ?? process.cwd();
+  if (globalAttrTarget?.source === 'system') {
+    throw new GitIfcInputError(
+      'usage',
+      `System Git config sets core.attributesfile to "${globalAttrTarget.path}". Refusing to modify a shared system attributes file or override core.attributesfile; add "${plan.gitattributesLine}" there manually or configure a repository .gitattributes.`,
+    );
+  }
+
   const repoRoot = plan.scope === 'local' ? resolveGitRepoRoot(cwd) : undefined;
-  const globalAttrTarget = plan.scope === 'global' && !options.attributesPath ? resolveGlobalAttributesFile(cwd) : null;
   const attributesPath = options.attributesPath ?? (repoRoot ? join(repoRoot, '.gitattributes') : globalAttrTarget?.path);
   const warnings: string[] = [];
 
@@ -219,7 +227,7 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
         throw new GitIfcInputError('unreadable', `Refusing to write non-regular attributes path "${attributesPath}".`);
       }
       existingRaw = await readFile(attributesPath);
-      existingAttr = inspectIfcAttributesRule(existingRaw.toString('latin1'));
+      existingAttr = inspectIfcAttributesRule(decodeStepBytes(existingRaw).text);
     } catch (error) {
       if (error instanceof GitIfcInputError) throw error;
       const code = (error as NodeJS.ErrnoException).code;
@@ -235,25 +243,22 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
   const checkAttrConflicts = checkAttrScan.conflicts;
   if (checkAttrScan.warning) warnings.push(checkAttrScan.warning);
 
-  if (existingAttr.conflictingLine) {
-    if (!options.force) {
-      throw new GitIfcInputError(
-        'usage',
-        `Refusing to override existing rule "${existingAttr.conflictingLine}" in "${attributesPath}". Re-run with --force to append "${plan.gitattributesLine}".`,
-      );
-    }
-    warnings.push(`Overrode existing .gitattributes rule "${existingAttr.conflictingLine}" in "${attributesPath}".`);
-  } else if (checkAttrConflicts.length > 0) {
+  if (existingAttr.conflictingLine || checkAttrConflicts.length > 0) {
     const shown = checkAttrConflicts.slice(0, 5).map((c) => `${c.path} (diff=${c.attr})`).join(', ');
     const extra = checkAttrConflicts.length > 5 ? ` (+${checkAttrConflicts.length - 5} more)` : '';
-    const summary = `${shown}${extra}`;
+    const attrSummary = `${shown}${extra}`;
+    const detail = existingAttr.conflictingLine && checkAttrConflicts.length > 0
+      ? `existing rule "${existingAttr.conflictingLine}" in "${attributesPath}" (affecting ${attrSummary})`
+      : existingAttr.conflictingLine
+        ? `existing rule "${existingAttr.conflictingLine}" in "${attributesPath}"`
+        : `existing Git diff attributes: ${attrSummary}`;
     if (!options.force) {
       throw new GitIfcInputError(
         'usage',
-        `Refusing to override existing Git diff attributes: ${summary}. Re-run with --force to append "${plan.gitattributesLine}".`,
+        `Refusing to override ${detail}. Re-run with --force to append "${plan.gitattributesLine}".`,
       );
     }
-    warnings.push(`Proceeded with --force over existing Git diff attributes: ${summary}.`);
+    warnings.push(`Proceeded with --force over ${detail}.`);
   }
   if (existingConfig !== null && existingConfig !== plan.diffCommand) {
     if (!options.force) {
@@ -283,27 +288,13 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
       await mkdir(dirname(attributesPath), { recursive: true });
       await writeFile(attributesPath, `${plan.gitattributesLine}\n`, 'utf-8');
       attributesStatus = 'created';
-    } else if (existingAttr.effectiveDriver === 'ifc' && checkAttrConflicts.length === 0) {
+    } else if (existingAttr.effectiveDriver === 'ifc' && existingAttr.conflictingLine === null) {
       attributesStatus = 'unchanged';
     } else {
       // Append raw bytes so any non-UTF-8 bytes already in `.gitattributes` stay untouched.
       const needsNewline = existingRaw.length > 0 && existingRaw[existingRaw.length - 1] !== 0x0a;
       await appendFile(attributesPath, `${needsNewline ? '\n' : ''}${plan.gitattributesLine}\n`, 'utf-8');
       attributesStatus = 'updated';
-    }
-    if (globalAttrTarget && !globalAttrTarget.configured) {
-      try {
-        execFileSync('git', ['config', '--global', 'core.attributesfile', attributesPath], {
-          cwd,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-        });
-      } catch (error) {
-        throw new GitIfcInputError(
-          'unreadable',
-          `Failed to set global core.attributesfile to "${attributesPath}": ${(error as Error).message.trim()}`,
-        );
-      }
     }
   }
 
@@ -341,8 +332,11 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
 export function formatGitSetupOutput(result: GitSetupResult): string {
   const { plan } = result;
   if (!result.written) {
+    const attrHeader = plan.scope === 'global'
+      ? `# 1. Add to ${result.attributesPath ?? '~/.config/git/attributes'} (global Git attributes):`
+      : '# 1. Add to .gitattributes (commit with your repository):';
     return [
-      '# 1. Add to .gitattributes (commit with your repository):',
+      attrHeader,
       plan.gitattributesLine,
       '',
       `# 2. Add to ${plan.scope === 'global' ? '~/.gitconfig' : '.git/config'} (or run the command below):`,

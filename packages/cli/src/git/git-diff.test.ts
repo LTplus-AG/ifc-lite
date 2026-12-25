@@ -855,5 +855,34 @@ describe('runGitDiff', () => {
     await writeFile(zipPath, zipBytes);
     const extracted = await readBoundedIfcBytes(zipPath, 'with-tex.ifczip', 64 * 1024);
     expect(new TextDecoder().decode(extracted)).toContain('Main Door');
+
+    // ZIP with trailing bytes after EOCD is still accepted.
+    const trailingZipPath = join(dir, 'trailing.ifczip');
+    await writeFile(trailingZipPath, Buffer.concat([zipBytes, Buffer.from('TAIL')]));
+    const extractedTrailing = await readBoundedIfcBytes(trailingZipPath, 'trailing.ifczip', 64 * 1024);
+    expect(new TextDecoder().decode(extractedTrailing)).toContain('Main Door');
+
+    // ZIP with wrong declared uncompressedSize is refused.
+    const smallZip = buildMultiEntryZip([{ name: 'door.ifc', raw: Buffer.from(doorBase, 'utf-8'), method: 8 }]);
+    const cdPos = smallZip.readUInt32LE(smallZip.length - 6);
+    const badSizeZip = Buffer.from(smallZip);
+    badSizeZip.writeUInt32LE(badSizeZip.readUInt32LE(cdPos + 24) + 10, cdPos + 24);
+    const badSizePath = join(dir, 'bad-size.ifczip');
+    await writeFile(badSizePath, badSizeZip);
+    await expect(readBoundedIfcBytes(badSizePath, 'bad-size.ifczip', 64 * 1024)).rejects.toMatchObject({
+      code: 'invalid-step',
+      exitCode: 2,
+    });
+
+    // ZIP with corrupted stored payload (bad CRC-32) is refused.
+    const storedZip = buildMultiEntryZip([{ name: 'door.ifc', raw: Buffer.from(doorBase, 'utf-8'), method: 0 }]);
+    const badCrcZip = Buffer.from(storedZip);
+    badCrcZip[30 + 'door.ifc'.length] ^= 0xff;
+    const badCrcPath = join(dir, 'bad-crc.ifczip');
+    await writeFile(badCrcPath, badCrcZip);
+    await expect(readBoundedIfcBytes(badCrcPath, 'bad-crc.ifczip', 64 * 1024)).rejects.toMatchObject({
+      code: 'invalid-step',
+      exitCode: 2,
+    });
   });
 });

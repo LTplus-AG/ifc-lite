@@ -8,7 +8,7 @@
  */
 
 import { readFile, stat } from 'node:fs/promises';
-import { inflateRawSync } from 'node:zlib';
+import { crc32, inflateRawSync } from 'node:zlib';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { parseStep, type ParsedStep } from '@ifc-lite/export';
 import { parseIfcBytes } from '../loader.js';
@@ -136,15 +136,24 @@ function extractBoundedIfcFromZip(raw: Buffer, maxBytes: number): Uint8Array {
   if (raw.byteLength < minEocd) throw new Error('truncated ZIP archive');
   const searchStart = Math.max(0, raw.byteLength - 65557);
   let eocdPos = -1;
+  let fallbackEocdPos = -1;
   for (let i = raw.byteLength - minEocd; i >= searchStart; i--) {
-    if (raw.readUInt32LE(i) === 0x06054b50) {
-      const commentLen = raw.readUInt16LE(i + 20);
-      if (i + minEocd + commentLen === raw.byteLength) {
-        eocdPos = i;
-        break;
+    if (raw.readUInt32LE(i) !== 0x06054b50) continue;
+    const commentLen = raw.readUInt16LE(i + 20);
+    if (i + minEocd + commentLen === raw.byteLength) {
+      eocdPos = i;
+      break;
+    }
+    if (fallbackEocdPos < 0 && i + minEocd + commentLen <= raw.byteLength) {
+      const cnt = raw.readUInt16LE(i + 10);
+      const sz = raw.readUInt32LE(i + 12);
+      const off = raw.readUInt32LE(i + 16);
+      if (off + sz <= i && (cnt === 0 || (off + 4 <= i && raw.readUInt32LE(off) === 0x02014b50))) {
+        fallbackEocdPos = i;
       }
     }
   }
+  if (eocdPos < 0) eocdPos = fallbackEocdPos;
   if (eocdPos < 0) throw new Error('missing ZIP end-of-central-directory record');
 
   const entryCount = raw.readUInt16LE(eocdPos + 10);
@@ -158,6 +167,7 @@ function extractBoundedIfcFromZip(raw: Buffer, maxBytes: number): Uint8Array {
   interface ModelEntry {
     readonly name: string;
     readonly method: number;
+    readonly crc: number;
     readonly compressedSize: number;
     readonly uncompressedSize: number;
     readonly localHeaderOffset: number;
@@ -171,6 +181,7 @@ function extractBoundedIfcFromZip(raw: Buffer, maxBytes: number): Uint8Array {
     }
     const flags = raw.readUInt16LE(pos + 8);
     const method = raw.readUInt16LE(pos + 10);
+    const crc = raw.readUInt32LE(pos + 16);
     const compressedSize = raw.readUInt32LE(pos + 20);
     const uncompressedSize = raw.readUInt32LE(pos + 24);
     const nameLen = raw.readUInt16LE(pos + 28);
@@ -183,7 +194,7 @@ function extractBoundedIfcFromZip(raw: Buffer, maxBytes: number): Uint8Array {
     pos = nameEnd + extraLen + commentLen;
     if (name.endsWith('/') || APPLE_DOUBLE_RE.test(name)) continue;
     if (/\.ifc$/i.test(name)) {
-      models.push({ name, method, compressedSize, uncompressedSize, localHeaderOffset, flags });
+      models.push({ name, method, crc, compressedSize, uncompressedSize, localHeaderOffset, flags });
     } else if (/\.ifcxml$/i.test(name)) {
       throw new Error(`archive contains unsupported non-STEP model "${name}"`);
     }
@@ -207,15 +218,23 @@ function extractBoundedIfcFromZip(raw: Buffer, maxBytes: number): Uint8Array {
   const dataEnd = dataStart + target.compressedSize;
   if (dataEnd > raw.byteLength) throw new Error(`truncated compressed data for "${target.name}"`);
   const payload = raw.subarray(dataStart, dataEnd);
+  let out: Uint8Array;
   if (target.method === 0) {
     if (payload.byteLength > maxBytes) throw new Error(`entry "${target.name}" exceeds maximum size limit`);
-    return new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength);
+    out = new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength);
+  } else if (target.method === 8) {
+    const inflated = inflateRawSync(payload, { maxOutputLength: maxBytes });
+    out = new Uint8Array(inflated.buffer, inflated.byteOffset, inflated.byteLength);
+  } else {
+    throw new Error(`unsupported ZIP compression method ${target.method} for "${target.name}"`);
   }
-  if (target.method === 8) {
-    const out = inflateRawSync(payload, { maxOutputLength: maxBytes });
-    return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
+  if (out.byteLength !== target.uncompressedSize) {
+    throw new Error(`entry "${target.name}" size mismatch (declared ${target.uncompressedSize}, actual ${out.byteLength})`);
   }
-  throw new Error(`unsupported ZIP compression method ${target.method} for "${target.name}"`);
+  if ((crc32(out) >>> 0) !== target.crc) {
+    throw new Error(`entry "${target.name}" CRC-32 checksum mismatch`);
+  }
+  return out;
 }
 
 /** Read a local IFC file with upfront size checks on both compressed and unwrapped bytes. */

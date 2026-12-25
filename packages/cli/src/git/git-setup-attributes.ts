@@ -22,7 +22,7 @@ export interface SubfolderAttrConflict {
   readonly conflictingLine: string;
 }
 
-/** Inspect a `.gitattributes` file's effective diff rule for `*.ifc`. */
+/** Inspect a `.gitattributes` file's effective diff rule for `*.ifc` (including narrower `.ifc` globs). */
 export function inspectIfcAttributesRule(content: string): ParsedIfcDiffAttr {
   let effectiveDriver: string | null = null;
   let conflictingLine: string | null = null;
@@ -31,15 +31,21 @@ export function inspectIfcAttributesRule(content: string): ParsedIfcDiffAttr {
     if (line === '' || line.startsWith('#')) continue;
     const tokens = line.split(/\s+/);
     const pattern = tokens[0];
-    if (pattern !== '*.ifc' && pattern !== '*') continue;
+    const isWildcardIfc = pattern === '*.ifc' || pattern === '*';
+    const targetsIfc = isWildcardIfc || /(?:^|\/|\*)\.ifc$/i.test(pattern) || /\*\.\[iI\]\[fF\]\[cC\]/.test(pattern);
+    if (!targetsIfc) continue;
     for (const attr of tokens.slice(1)) {
       if (attr === 'diff' || attr === '-diff' || attr === '!diff' || attr === 'binary') {
-        effectiveDriver = attr;
+        if (isWildcardIfc) effectiveDriver = attr;
         conflictingLine = line;
       } else if (attr.startsWith('diff=')) {
         const driver = attr.slice('diff='.length);
-        effectiveDriver = driver;
-        conflictingLine = driver === 'ifc' ? null : line;
+        if (isWildcardIfc) effectiveDriver = driver;
+        if (driver !== 'ifc') {
+          conflictingLine = line;
+        } else if (pattern === '*.ifc') {
+          conflictingLine = null;
+        }
       }
     }
   }
@@ -166,22 +172,33 @@ export function checkGitDiffAttr(repoRoot: string, samplePath: string): string |
   }
 }
 
+export type GlobalAttributesSource = 'global' | 'system' | 'xdg-default';
+
 /**
- * Resolve the user's global Git attributes file (`core.attributesfile`, or
- * `$XDG_CONFIG_HOME/git/attributes` / `~/.config/git/attributes` when unset).
+ * Resolve the user's global Git attributes file without mutating `core.attributesfile`:
+ * checks `--global --includes` first, then `--system --includes`, and falls back to
+ * Git's native default (`$XDG_CONFIG_HOME/git/attributes` or `~/.config/git/attributes`).
  */
-export function resolveGlobalAttributesFile(cwd: string): { readonly path: string; readonly configured: boolean } {
-  try {
-    const configured = execFileSync('git', ['config', '--global', '--path', '--get', 'core.attributesfile'], {
-      cwd,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim();
-    if (configured !== '') return { path: configured, configured: true };
-  } catch {
-    // swallow-ok: git config --get exits 1 when core.attributesfile is unset
+export function resolveGlobalAttributesFile(
+  cwd: string,
+): { readonly path: string; readonly source: GlobalAttributesSource } {
+  for (const scope of ['global', 'system'] as const) {
+    try {
+      const configured = execFileSync(
+        'git',
+        ['config', `--${scope}`, '--includes', '--path', '--get', 'core.attributesfile'],
+        {
+          cwd,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      ).trim();
+      if (configured !== '') return { path: configured, source: scope };
+    } catch {
+      // swallow-ok: git config --get exits 1 when core.attributesfile is unset in this scope
+    }
   }
   const xdg = process.env.XDG_CONFIG_HOME?.trim();
   const baseDir = xdg && xdg.length > 0 ? xdg : join(homedir(), '.config');
-  return { path: join(baseDir, 'git', 'attributes'), configured: false };
+  return { path: join(baseDir, 'git', 'attributes'), source: 'xdg-default' };
 }

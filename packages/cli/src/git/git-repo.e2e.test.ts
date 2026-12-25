@@ -395,14 +395,23 @@ describe('git-setup and git-diff temporary Git repository end-to-end', () => {
     const workRoot = await makeTempDir('ifc-git-greptile-');
     const wrapper = await createDriverWrapper(workRoot);
 
-    // 1. r5057176348: --write --global writes core.attributesfile + *.ifc diff=ifc in isolated global env.
+    // 1. r5057176348 + G1: --write --global uses XDG default without writing core.attributesfile,
+    // preserves [include] attributes, refuses system core.attributesfile, and previews the global path.
     const fakeXdg = join(workRoot, 'xdg');
     const fakeGlobalCfg = join(workRoot, 'global.gitconfig');
     const globalEnv = {
       ...process.env,
       GIT_CONFIG_GLOBAL: fakeGlobalCfg,
+      GIT_CONFIG_NOSYSTEM: '1',
       XDG_CONFIG_HOME: fakeXdg,
     };
+    const globalDryRun = spawnSync(wrapper, ['git-setup', '--global', '--command', wrapper], {
+      cwd: workRoot, encoding: 'utf8', env: globalEnv,
+    });
+    expect(globalDryRun.status, globalDryRun.stderr).toBe(0);
+    expect(globalDryRun.stdout).toContain(join(fakeXdg, 'git', 'attributes'));
+    expect(globalDryRun.stdout).not.toContain('commit with your repository');
+
     const globalSetup = spawnSync(wrapper, ['git-setup', '--write', '--global', '--command', wrapper, '--json'], {
       cwd: workRoot, encoding: 'utf8', env: globalEnv,
     });
@@ -411,6 +420,11 @@ describe('git-setup and git-diff temporary Git repository end-to-end', () => {
     expect(globalParsed.attributesStatus).toBe('created');
     expect(globalParsed.attributesPath).toBe(join(fakeXdg, 'git', 'attributes'));
     expect(existsSync(globalParsed.attributesPath)).toBe(true);
+    // Must NOT write core.attributesfile to global config (Git reads XDG default natively).
+    const writtenCoreAttr = spawnSync('git', ['config', '--global', '--get', 'core.attributesfile'], {
+      cwd: workRoot, encoding: 'utf8', env: globalEnv,
+    });
+    expect(writtenCoreAttr.status).not.toBe(0);
     const globalRepo = join(workRoot, 'no-local-attrs');
     execFileSync('git', ['init', '-b', 'main', globalRepo], { encoding: 'utf8', env: globalEnv });
     const checkedGlobal = execFileSync('git', ['check-attr', 'diff', '--', 'sample.ifc'], {
@@ -418,7 +432,62 @@ describe('git-setup and git-diff temporary Git repository end-to-end', () => {
     });
     expect(checkedGlobal).toContain('diff: ifc');
 
-    // 2. r5057176352: *.ifc diff=ifc followed by models/*.ifc -diff -> --force appends *.ifc diff=ifc so models/a.ifc resolves to ifc.
+    // G1a: global [include] sets core.attributesfile with *.png filter=lfs -> must preserve LFS rule and append *.ifc diff=ifc there.
+    const incRoot = join(workRoot, 'inc-global');
+    await mkdir(incRoot, { recursive: true });
+    const incAttrs = join(incRoot, 'user.gitattributes');
+    const incSubCfg = join(incRoot, 'extra.gitconfig');
+    const incMainCfg = join(incRoot, 'main.gitconfig');
+    await writeFile(incAttrs, '*.png filter=lfs\n', 'utf-8');
+    await writeFile(incSubCfg, `[core]\n\tattributesfile = ${incAttrs}\n`, 'utf-8');
+    await writeFile(incMainCfg, `[include]\n\tpath = ${incSubCfg}\n`, 'utf-8');
+    const incEnv = { ...process.env, GIT_CONFIG_GLOBAL: incMainCfg, GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: join(incRoot, 'xdg') };
+    const incSetup = spawnSync(wrapper, ['git-setup', '--write', '--global', '--command', wrapper, '--json'], {
+      cwd: incRoot, encoding: 'utf8', env: incEnv,
+    });
+    expect(incSetup.status, incSetup.stderr).toBe(0);
+    expect(JSON.parse(incSetup.stdout).attributesPath).toBe(incAttrs);
+    const incRepo = join(incRoot, 'repo');
+    execFileSync('git', ['init', '-b', 'main', incRepo], { encoding: 'utf8', env: incEnv });
+    expect(execFileSync('git', ['check-attr', 'filter', '--', 'a.png'], { cwd: incRepo, encoding: 'utf8', env: incEnv })).toContain('filter: lfs');
+    expect(execFileSync('git', ['check-attr', 'diff', '--', 'sample.ifc'], { cwd: incRepo, encoding: 'utf8', env: incEnv })).toContain('diff: ifc');
+
+    // G1b: system config sets core.attributesfile with *.png filter=lfs -> refuse without mutating system file or overriding core.attributesfile.
+    const sysRoot = join(workRoot, 'sys-global');
+    await mkdir(sysRoot, { recursive: true });
+    const sysAttrs = join(sysRoot, 'system.gitattributes');
+    const sysCfg = join(sysRoot, 'system.gitconfig');
+    const sysGlobalCfg = join(sysRoot, 'global.gitconfig');
+    await writeFile(sysAttrs, '*.png filter=lfs\n', 'utf-8');
+    await writeFile(sysCfg, `[core]\n\tattributesfile = ${sysAttrs}\n`, 'utf-8');
+    const sysEnv = { ...process.env, GIT_CONFIG_SYSTEM: sysCfg, GIT_CONFIG_GLOBAL: sysGlobalCfg, XDG_CONFIG_HOME: join(sysRoot, 'xdg') };
+    delete (sysEnv as Record<string, string | undefined>).GIT_CONFIG_NOSYSTEM;
+    const sysSetup = spawnSync(wrapper, ['git-setup', '--write', '--global', '--command', wrapper], {
+      cwd: sysRoot, encoding: 'utf8', env: sysEnv,
+    });
+    expect(sysSetup.status).toBe(2);
+    expect(sysSetup.stderr).toContain(sysAttrs);
+    expect(sysSetup.stderr).toContain('*.ifc diff=ifc');
+    const sysRepo = join(sysRoot, 'repo');
+    execFileSync('git', ['init', '-b', 'main', sysRepo], { encoding: 'utf8', env: sysEnv });
+    expect(execFileSync('git', ['check-attr', 'filter', '--', 'a.png'], { cwd: sysRepo, encoding: 'utf8', env: sysEnv })).toContain('filter: lfs');
+
+    // Should-fix 1: global attributes file with `*.ifc diff=ifc` then `models/*.ifc -diff` refuses without --force, overrides with --force.
+    const globGlobalAttrs = join(fakeXdg, 'git', 'attributes');
+    await writeFile(globGlobalAttrs, '*.ifc diff=ifc\nmodels/*.ifc -diff\n', 'utf-8');
+    const refusedGlobalGlob = spawnSync(wrapper, ['git-setup', '--write', '--global', '--command', wrapper], {
+      cwd: workRoot, encoding: 'utf8', env: globalEnv,
+    });
+    expect(refusedGlobalGlob.status).toBe(2);
+    const forcedGlobalGlob = spawnSync(wrapper, ['git-setup', '--write', '--force', '--global', '--command', wrapper, '--json'], {
+      cwd: workRoot, encoding: 'utf8', env: globalEnv,
+    });
+    expect(forcedGlobalGlob.status, forcedGlobalGlob.stderr).toBe(0);
+    expect(JSON.parse(forcedGlobalGlob.stdout).attributesStatus).toBe('updated');
+    expect(execFileSync('git', ['check-attr', 'diff', '--', 'models/a.ifc'], { cwd: globalRepo, encoding: 'utf8', env: globalEnv })).toContain('diff: ifc');
+
+    // 2. r5057176352 + should-fix 2: *.ifc diff=ifc followed by models/*.ifc -diff -> --force appends once;
+    // repeated --force with a subfolder .gitattributes conflict stays unchanged instead of duplicating lines.
     const globRepo = join(workRoot, 'glob-override');
     execFileSync('git', ['init', '-b', 'main', globRepo], { encoding: 'utf8' });
     await mkdir(join(globRepo, 'models'), { recursive: true });
@@ -432,6 +501,11 @@ describe('git-setup and git-diff temporary Git repository end-to-end', () => {
     expect(JSON.parse(forced.stdout).attributesStatus).toBe('updated');
     const checkedGlob = execFileSync('git', ['check-attr', 'diff', '--', 'models/a.ifc'], { cwd: globRepo, encoding: 'utf8' });
     expect(checkedGlob).toContain('diff: ifc');
+    await writeFile(join(globRepo, 'models', '.gitattributes'), '*.ifc -diff\n', 'utf-8');
+    const forcedRepeat1 = runCli(wrapper, ['git-setup', '--write', '--force', '--repo', globRepo, '--command', wrapper, '--json']);
+    const forcedRepeat2 = runCli(wrapper, ['git-setup', '--write', '--force', '--repo', globRepo, '--command', wrapper, '--json']);
+    expect(JSON.parse(forcedRepeat1.stdout).attributesStatus).toBe('unchanged');
+    expect(JSON.parse(forcedRepeat2.stdout).attributesStatus).toBe('unchanged');
 
     // 3. r5057176362: conflicted tracked path named --help prints `* Unmerged path --help` when GIT_DIFF_PATH_COUNTER is set.
     const unmergedHelp = spawnSync(wrapper, ['git-diff', '--help'], {

@@ -655,28 +655,75 @@ def Xform "World"
     const badMatOut = packageUsdaToUsdz(badMatUsda, { units: 'meters', upAxis: 'Y', centerAtOrigin: true });
     expect(badMatOut.warnings.some((w) => w.includes('/World transform matrix'))).toBe(true);
 
-    // 4. Real-file unembeddable textures (missing UV map, GIF blob, truncated PNG blob) warn instead of dropping silently.
+    // 4. Real-file unembeddable textures (missing UV map, indented E2, multi-record line E3, semicolon in filename E4, GIF, truncated PNG) warn instead of dropping silently.
     const pngBytes = encodeRgbaToPng(new Uint8Array([255, 0, 0, 255]), 1, 1);
     const pngHex = `0${Array.from(pngBytes, (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
     const gifHex = '047494638396101000100800000000000FFFFFF2C00000000010001000002024401003B';
     const truncHex = '089504E470D0A1A0A';
-    for (const texRecord of [
-      `#950= IFCBLOBTEXTURE(.T.,.T.,'DIFFUSE',$,$,'PNG',"${pngHex}");`,
-      "#950= IFCIMAGETEXTURE(.T.,.T.,'DIFFUSE',$,$,'a.png');",
-      `#950= IFCBLOBTEXTURE(.T.,.T.,'DIFFUSE',$,$,'GIF',"${gifHex}");`,
-      `#950= IFCBLOBTEXTURE(.T.,.T.,'DIFFUSE',$,$,'PNG',"${truncHex}");`,
+    for (const extra of [
+      [`#950= IFCBLOBTEXTURE(.T.,.T.,'DIFFUSE',$,$,'PNG',"${pngHex}");`, '#951= IFCSURFACESTYLEWITHTEXTURES((#950));', "#952= IFCSURFACESTYLE('T',.BOTH.,(#951));", '#953= IFCSTYLEDITEM(#12,(#952),$);'],
+      [`  #950=IFCBLOBTEXTURE(.T.,.T.,'DIFFUSE',$,$,'PNG',"${pngHex}");`, '#951= IFCSURFACESTYLEWITHTEXTURES((#950));', "#952= IFCSURFACESTYLE('T',.BOTH.,(#951));", '#953= IFCSTYLEDITEM(#12,(#952),$);'],
+      [`#950=IFCBLOBTEXTURE(.T.,.T.,'DIFFUSE',$,$,'PNG',"${pngHex}");#951=IFCSURFACESTYLEWITHTEXTURES((#950));#952=IFCSURFACESTYLE('T',.BOTH.,(#951));#953=IFCSTYLEDITEM(#12,(#952),$);`],
+      ["#950= IFCIMAGETEXTURE(.T.,.T.,'DIFFUSE',$,$,'a;b.png');", '#951= IFCSURFACESTYLEWITHTEXTURES((#950));', "#952= IFCSURFACESTYLE('T',.BOTH.,(#951));", '#953= IFCSTYLEDITEM(#12,(#952),$);'],
+      [`#950= IFCBLOBTEXTURE(.T.,.T.,'DIFFUSE',$,$,'GIF',"${gifHex}");`, '#951= IFCSURFACESTYLEWITHTEXTURES((#950));', "#952= IFCSURFACESTYLE('T',.BOTH.,(#951));", '#953= IFCSTYLEDITEM(#12,(#952),$);'],
+      [`#950= IFCBLOBTEXTURE(.T.,.T.,'DIFFUSE',$,$,'PNG',"${truncHex}");`, '#951= IFCSURFACESTYLEWITHTEXTURES((#950));', "#952= IFCSURFACESTYLE('T',.BOTH.,(#951));", '#953= IFCSTYLEDITEM(#12,(#952),$);'],
     ]) {
-      const texRes = await exportUsdzFromIfc(
-        makeIfc([0, 0, 0], 1, [
-          texRecord,
-          '#951= IFCSURFACESTYLEWITHTEXTURES((#950));',
-          "#952= IFCSURFACESTYLE('T',.BOTH.,(#951));",
-          '#953= IFCSTYLEDITEM(#12,(#952),$);',
-        ]),
-        { units: 'meters', upAxis: 'Y' },
-      );
+      const texRes = await exportUsdzFromIfc(makeIfc([0, 0, 0], 1, extra), { units: 'meters', upAxis: 'Y' });
       expect(texRes.textureCount).toBe(0);
-      expect(texRes.warnings.some((w) => w.includes('IFC texture definition(s)'))).toBe(true);
+      expect(texRes.warnings.some((w) => w.includes('textured shape(s)'))).toBe(true);
     }
+
+    // 5. E5 (shared texture style on 1 UV-mapped mesh + 1 unmapped extrusion) warns on the 1 unmapped shape;
+    //    E6 (2 UV-mapped meshes sharing identical PNG bytes with different repeat flags) deduplicates to 1 file with ZERO false warning.
+    const triPts = '#300= IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));';
+    const triUvs = '#301= IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(0.,1.)));';
+    const triFace1 = '#302= IFCTRIANGULATEDFACESET(#300,$,.T.,((1,2,3)),$);';
+    const triRep1 = "#303= IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#302));";
+    const triPds1 = '#304= IFCPRODUCTDEFINITIONSHAPE($,$,(#303));';
+    const triWall1 = "#305= IFCWALL('0000000000000000000201',$,'T1',$,$,#8,#304,$,$);";
+    const e5Bytes = makeIfc([0, 0, 0], 1, [
+      triPts, triUvs, triFace1, triRep1, triPds1, triWall1,
+      "#901= IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000005',$,$,$,(#305),#9);",
+      `#950= IFCBLOBTEXTURE(.T.,.T.,'DIFFUSE',$,$,'PNG',"${pngHex}");`,
+      '#951= IFCSURFACESTYLEWITHTEXTURES((#950));',
+      "#952= IFCSURFACESTYLE('Shared',.BOTH.,(#951));",
+      '#953= IFCSTYLEDITEM(#302,(#952),$);',
+      '#954= IFCSTYLEDITEM(#12,(#952),$);',
+      '#955= IFCINDEXEDTRIANGLETEXTUREMAP((#950),#302,#301,((1,2,3)));',
+    ]);
+    const e5Res = await exportUsdzFromIfc(e5Bytes, { units: 'meters', upAxis: 'Y' });
+    expect(e5Res.textureCount).toBe(1);
+    expect(e5Res.warnings.some((w) => w.includes('1 textured shape(s) had no UV texture map'))).toBe(true);
+
+    const e6Lines = [
+      'ISO-10303-21;', 'HEADER;',
+      "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+      "FILE_NAME('e6.ifc','2026-01-01',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+      "#1= IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,(#2),#3);",
+      "#2= IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#4,$);",
+      '#3= IFCUNITASSIGNMENT((#5));', '#4= IFCAXIS2PLACEMENT3D(#6,$,$);',
+      '#5= IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#6= IFCCARTESIANPOINT((0.,0.,0.));',
+      '#8= IFCLOCALPLACEMENT($,#4);',
+      "#9= IFCBUILDINGSTOREY('0000000000000000000002',$,'L1',$,$,#8,$,$,.ELEMENT.,0.);",
+      "#10= IFCRELAGGREGATES('0000000000000000000003',$,$,$,#1,(#9));",
+      triPts, triUvs, triFace1, triRep1, triPds1, triWall1,
+      '#312= IFCTRIANGULATEDFACESET(#300,$,.T.,((1,2,3)),$);',
+      "#313= IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#312));",
+      '#314= IFCPRODUCTDEFINITIONSHAPE($,$,(#313));',
+      "#315= IFCWALL('0000000000000000000202',$,'T2',$,$,#8,#314,$,$);",
+      "#900= IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000004',$,$,$,(#305,#315),#9);",
+      `#950= IFCBLOBTEXTURE(.T.,.T.,'DIFFUSE',$,$,'PNG',"${pngHex}");`,
+      `#960= IFCBLOBTEXTURE(.F.,.F.,'DIFFUSE',$,$,'PNG',"${pngHex}");`,
+      '#951= IFCSURFACESTYLEWITHTEXTURES((#950));', '#961= IFCSURFACESTYLEWITHTEXTURES((#960));',
+      "#952= IFCSURFACESTYLE('S1',.BOTH.,(#951));", "#962= IFCSURFACESTYLE('S2',.BOTH.,(#961));",
+      '#953= IFCSTYLEDITEM(#302,(#952),$);', '#963= IFCSTYLEDITEM(#312,(#962),$);',
+      '#955= IFCINDEXEDTRIANGLETEXTUREMAP((#950),#302,#301,((1,2,3)));',
+      '#965= IFCINDEXEDTRIANGLETEXTUREMAP((#960),#312,#301,((1,2,3)));',
+      'ENDSEC;', 'END-ISO-10303-21;', '',
+    ];
+    const e6Res = await exportUsdzFromIfc(new TextEncoder().encode(e6Lines.join('\n')), { units: 'meters', upAxis: 'Y' });
+    expect(e6Res.textureCount).toBe(1);
+    expect(e6Res.warnings).toEqual([]);
   });
 });

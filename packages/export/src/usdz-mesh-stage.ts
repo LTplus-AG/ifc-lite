@@ -67,7 +67,7 @@ export function buildTexturedUsdaFromMeshes(
   resources?: ReadonlyMap<string, Uint8Array>,
   store?: IfcDataStore,
   coordinateInfo?: RenderFrameInfo | null,
-): { usda: string; textures: UsdzArchiveEntry[]; meshCount: number; warnings: string[] } {
+): { usda: string; textures: UsdzArchiveEntry[]; meshCount: number; texturedMeshCount: number; warnings: string[] } {
   const placed = meshes.filter(
     (m) => m.geometryClass === undefined || m.geometryClass === 0 || m.geometryClass === 3,
   );
@@ -202,6 +202,7 @@ export function buildTexturedUsdaFromMeshes(
 
   const meshLines: string[] = [];
   let emittedMeshes = 0;
+  let texturedMeshes = 0;
   let skippedInvalidMeshes = 0;
   let skippedInvalidTriangles = 0;
 
@@ -296,6 +297,7 @@ export function buildTexturedUsdaFromMeshes(
     }
     meshLines.push('    }', '');
     emittedMeshes++;
+    if (hasUvs) texturedMeshes++;
   }
 
   if (emittedMeshes === 0) {
@@ -339,5 +341,5 @@ export function buildTexturedUsdaFromMeshes(
     '}', '',
   ].join('\n');
 
-  return { usda, textures, meshCount: emittedMeshes, warnings };
+  return { usda, textures, meshCount: emittedMeshes, texturedMeshCount: texturedMeshes, warnings };
 }

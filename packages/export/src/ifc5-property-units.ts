@@ -15,7 +15,7 @@ import { extractPropertiesOnDemand, measureUnit, type IfcDataStore } from '@ifc-
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { Property } from '@ifc-lite/data';
 import { isTypedPropertyValue } from '@ifc-lite/ifcx';
-import { Ifc5ProjectUnits } from './ifc5-project-units.js';
+import { Ifc5ProjectUnits, type ProjectUnit } from './ifc5-project-units.js';
 import { unroundedPropertyValue } from './unrounded-property-value.js';
 
 /** A property that is missing in the exported file. Names IFC5 has no official property for are not listed here. */
@@ -95,8 +95,9 @@ export class Ifc5PropertyUnits {
       return currency === null ? null : { unit: currency };
     }
     if (measure?.kind !== 'typed') return undefined;
-    const declared = this.units.unitOf(entityId, measure.unitType);
-    return declared && toSi(measure, { ...declared, symbol: declared.symbol ?? measure.defaultSymbol });
+    const convert = (declared: ProjectUnit): Conversion => toSi(measure, { ...declared, symbol: declared.symbol ?? measure.defaultSymbol });
+    const declared = this.units.unitOf(entityId, measure.unitType, convert);
+    return declared && convert(declared);
   }
 
   /** The sets of an entity as the records of the file state them, with the edits of these records. */

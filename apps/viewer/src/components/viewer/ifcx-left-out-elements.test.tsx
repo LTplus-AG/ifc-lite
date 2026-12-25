@@ -202,7 +202,7 @@ describe('IFCX export names the elements it leaves out (#14869)', () => {
   it('names selected hosted features omitted with their host in both IFCX and IFC exports (#15096)', async () => {
     const one = { entityId: 42, type: 'IFCSURFACEFEATURE', name: 'Marking 1', reason: 'host-excluded' as const };
     const two = { entityId: 41, type: 'IFCPROJECTIONELEMENT', name: 'Corbel 1', reason: 'host-excluded' as const };
-    const empty = { parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [], quantitiesLeftOut: [], georeferencingLeftOut: [] };
+    const empty = { parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [], quantitiesLeftOut: [], georeferencingLeftOut: [], propertiesLeftOut: [] };
     assert.deepEqual(ifcxElementNotes({ leftOutElements: [one], ...empty }, false),
       ['1 feature is not in the file because its host element is not in the export: Marking 1']);
     assert.deepEqual(ifcxElementNotes({ leftOutElements: [one, two], ...empty }, false),

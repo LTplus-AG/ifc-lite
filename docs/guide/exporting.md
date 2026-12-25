@@ -1267,11 +1267,13 @@ await saveFile('restored.ifc', restored.content);
 ```
 
 By default the file has the properties and quantities the official IFC5 schema
-has a name for. `onlyKnownProperties: false` writes all of them with their set,
-type and unit. Lengths, areas, temperatures and other measures from a STEP file
+has a name for. `onlyKnownProperties: false` also writes the others, with their
+set, type and unit. What IFCX cannot state is left out and named in the result,
+as described below. Lengths, areas, temperatures and other measures from a STEP file
 are written in SI units, since IFCX has no project units: 3000 mm become 3 m, and
-20 °C become 293.15 K. In a file with several projects, the units of the project
-an element belongs to count, and units changed in the session count too. Lists
+20 °C become 293.15 K. In a file with several projects, the properties of an
+element are converted with the units of the project it belongs to, and its
+quantities with those of the first project. Units changed in the session count too. Lists
 and ranges are converted number by number. A value whose unit was named in an
 edit keeps that unit. An official name such as `Height` is used only for a value
 that is a length, or a range of lengths.

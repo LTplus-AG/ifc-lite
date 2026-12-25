@@ -10,10 +10,13 @@
 import { iterateEffectiveEntities, RelationshipType } from '@ifc-lite/data';
 import { extractProjectUnits, projectUnitSiScale, readCurrentProjectUnits, type IfcDataStore, type ProjectUnits, type ResolvedUnit } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { currentRelations } from './ifc5-current-relations.js';
 
 /** `symbol` is missing where the file names no unit of this kind. */
 export type ProjectUnit = Omit<ResolvedUnit, 'symbol'> & { symbol?: string };
 
+const TYPE_RECORDS: ReadonlySet<string> = new Set(['IFCRELDEFINESBYTYPE']);
+const TYPE_EDGES: ReadonlySet<RelationshipType> = new Set([RelationshipType.DefinesByType]);
 const LENGTH_POWER: Readonly<Record<string, number>> = { AREAUNIT: 2, VOLUMEUNIT: 3 };
 const UNIT_RECORDS: ReadonlySet<string> = new Set(['IFCUNITASSIGNMENT', 'IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT', 'IFCCONVERSIONBASEDUNITWITHOFFSET',
   'IFCCONTEXTDEPENDENTUNIT', 'IFCDERIVEDUNIT', 'IFCDERIVEDUNITELEMENT', 'IFCMEASUREWITHUNIT', 'IFCMONETARYUNIT', 'IFCPROPERTYENUMERATION']);
@@ -26,6 +29,7 @@ export class Ifc5ProjectUnits {
   private readonly projects: readonly number[];
   private readonly declared = new Map<number | undefined, ProjectUnits>();
   private readonly answers = new Map<string, unknown>();
+  private occurrencesOf?: Map<number, number[]>;
 
   /** `parentOf` is the tree of the export, so an element the session moved belongs to the project it is in now. */
   constructor(private readonly store: IfcDataStore, private readonly view: MutablePropertyView | null, private readonly parentOf: ReadonlyMap<number, number>) {
@@ -35,9 +39,12 @@ export class Ifc5ProjectUnits {
     this.propertiesEdited = changed.some((type) => type.startsWith('IFCPROPERTY') || type === 'IFCCOMPLEXPROPERTY');
   }
 
-  /** The unit of one kind for the numbers of an entity; `null` where it is not known. */
-  unitOf(entityId: number, unitType: string): ProjectUnit | null {
-    return this.ofOwner(entityId, unitType, (project) => this.read(project, unitType));
+  /**
+   * The unit of one kind for the numbers of an entity; `null` where it is not known. `conversionOf` says what a unit does
+   * to a number: m² may be declared by one project and follow from the metres of another, and is the same unit.
+   */
+  unitOf(entityId: number, unitType: string, conversionOf: (unit: ProjectUnit) => unknown): ProjectUnit | null {
+    return this.ofOwner(entityId, unitType, (project) => this.read(project, unitType), (unit) => unit && conversionOf(unit));
   }
 
   /** The currency of the project; `undefined` where the file declares none, `null` where it is not known. */
@@ -51,7 +58,8 @@ export class Ifc5ProjectUnits {
     });
   }
 
-  private ofOwner<T>(entityId: number, kind: string, read: (project: number | undefined) => T | null): T | null {
+  /** `meaningOf` is what two projects have to agree on. */
+  private ofOwner<T>(entityId: number, kind: string, read: (project: number | undefined) => T | null, meaningOf: (answer: T | null) => unknown = (answer) => answer): T | null {
     const answer = (project: number | undefined): T | null => {
       const key = `${project}|${kind}`;
       if (!this.answers.has(key)) this.answers.set(key, read(project));
@@ -62,7 +70,7 @@ export class Ifc5ProjectUnits {
     if (owner !== undefined) return answer(owner);
     // Without a project of its own, only what all projects say the same is certain.
     const [first, ...others] = this.projects.map(answer);
-    return others.every((other) => JSON.stringify(other) === JSON.stringify(first)) ? first : null;
+    return others.every((other) => textOf(meaningOf(other)) === textOf(meaningOf(first))) ? first : null;
   }
 
   private ownerOf(entityId: number): number | undefined {
@@ -76,8 +84,21 @@ export class Ifc5ProjectUnits {
     };
     if (this.parentOf.has(entityId)) return above(entityId);
     // A type hangs nowhere itself, but its elements do.
-    const owners = new Set((this.store.relationships?.getRelated(entityId, RelationshipType.DefinesByType, 'forward') ?? []).map(above));
+    const owners = new Set((this.occurrences().get(entityId) ?? []).map(above));
     return owners.size === 1 ? [...owners][0] : above(entityId);
+  }
+
+  /** The elements of each type, as the session assigns them now. */
+  private occurrences(): ReadonlyMap<number, number[]> {
+    if (!this.occurrencesOf) {
+      this.occurrencesOf = new Map();
+      for (const [type, element] of currentRelations(this.store, this.view, TYPE_RECORDS, TYPE_EDGES)) {
+        const elements = this.occurrencesOf.get(type);
+        if (elements) elements.push(element);
+        else this.occurrencesOf.set(type, [element]);
+      }
+    }
+    return this.occurrencesOf;
   }
 
   private read(project: number | undefined, unitType: string): ProjectUnit | null {
@@ -119,3 +140,7 @@ export class Ifc5ProjectUnits {
       || view.getAttributeMutationsForEntity?.(id).some(({ name }) => name === 'UnitsInContext'));
   }
 }
+
+/** Written numbers have 15 digits, so a factor of 0.001³ is the same as one of 1e-9. */
+const textOf = (meaning: unknown): string | undefined =>
+  JSON.stringify(meaning, (_, value: unknown) => typeof value === 'number' ? Number(value.toPrecision(15)) : value);

@@ -9,7 +9,7 @@ import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { MM, SET, bytesOf, exported, guid, model, readIfcx, reread, single, viewOf } from './__fixtures__/ifcx-property-model.js';
-import { Ifc5Exporter } from './ifc5-exporter.js';
+import { Ifc5Exporter, type Ifc5ExportOptions } from './ifc5-exporter.js';
 
 const LENGTH = single('IFCLENGTHMEASURE(3000.)');
 const three = { type: 'IfcLengthMeasure', value: 3, unit: 'm' };
@@ -41,8 +41,8 @@ ${project(20, 4)}
 ENDSEC;
 END-ISO-10303-21;`)));
 }
-function reachOf(store: IfcDataStore, view?: ReturnType<typeof viewOf>): Record<string, unknown> {
-  const { content, stats } = new Ifc5Exporter(store, undefined, view).export({ includeGeometry: false, onlyKnownProperties: false });
+function reachOf(store: IfcDataStore, view?: ReturnType<typeof viewOf>, options: Partial<Ifc5ExportOptions> = {}): Record<string, unknown> {
+  const { content, stats } = new Ifc5Exporter(store, undefined, view).export({ includeGeometry: false, onlyKnownProperties: false, ...options });
   const { data } = JSON.parse(content) as { data: Array<{ attributes?: Record<string, unknown> }> };
   return {
     ...Object.fromEntries(data.flatMap(({ attributes }) => String(attributes?.['bsi::ifc::prop::Name']).startsWith('wall')
@@ -62,6 +62,59 @@ describe('the unit of the project a property belongs to (#14990)', () => {
     const store = await twoProjects(), view = viewOf(store);
     view.setPositionalAttribute(13, 5, '#21');
     expect(reachOf(store, view)).toMatchObject({ 'wall 10': three, 'wall 20': three });
+  });
+
+  describe('a type is in the units of the project its elements are in', () => {
+    /** The type of wall 10 is in metres until the session gives it to wall 20. */
+    const typed = (): Promise<IfcDataStore> => twoProjects(MM, (text) => text.replace('#24,#34)', '#24,#34,#50)').replace('ENDSEC;\nEND-ISO', `#50=IFCWALLTYPE('${guid(50)}',$,'wall type',$,$,$,$,$,$,.STANDARD.);
+#51=IFCRELDEFINESBYTYPE('${guid(51)}',$,$,$,(#14),#50);
+ENDSEC;
+END-ISO`));
+    const typeOf = (store: IfcDataStore, view?: ReturnType<typeof viewOf>, applyMutations = true): unknown => {
+      const { 'wall type': value, leftOut } = reachOf(store, view, { onlyTreeEntities: false, applyMutations });
+      return (leftOut as unknown[][]).some(([id]) => id === 50) ? 'left out' : value;
+    };
+    const metres = { ...three, value: 3000 };
+
+    it('as the file assigns it', async () => {
+      expect(typeOf(await typed())).toEqual(metres);
+    });
+
+    it('as an edited, deleted or new assignment of the session says', async () => {
+      const store = await typed();
+      const moved = viewOf(store);
+      moved.setPositionalAttribute(51, 4, ['#24']);
+      expect([typeOf(store, moved), typeOf(store, moved, false)]).toEqual([three, metres]);
+      const both = viewOf(store);
+      both.setPositionalAttribute(51, 4, ['#14', '#24']);
+      expect(typeOf(store, both)).toBe('left out');
+      const none = viewOf(store);
+      none.deleteEntity(51);
+      expect(typeOf(store, none)).toBe('left out');
+      none.createEntity('IfcRelDefinesByType', [guid(52), null, null, null, ['#24'], '#50']);
+      expect(typeOf(store, none)).toEqual(three);
+      const gone = viewOf(store);
+      gone.deleteEntity(14);
+      expect(typeOf(store, gone)).toBe('left out');
+    });
+  });
+
+  it('projects agree on a unit that one declares and the other derives from its length', async () => {
+    const area = (first: string, second: string, length: string) => twoProjects(`#90=IFCSIUNIT(*,.LENGTHUNIT.,${length},.METRE.);`, (text) => text
+      .replace('((#80))', '((#80,#81))').replace('#80=', `#81=IFCSIUNIT(*,.AREAUNIT.,${first},.SQUARE_METRE.);\n#80=`)
+      .replace('((#90))', `((#90${second}))`).replace('IFCLENGTHMEASURE(3000.)', 'IFCAREAMEASURE(5.)'));
+    const five = { type: 'IfcAreaMeasure', value: 5, unit: 'm²' };
+    expect(reachOf(await area('$', '', '$'))).toMatchObject({ 'wall 30': five, leftOut: [] });
+    expect(reachOf(await area('.MILLI.', '', '.MILLI.'))).toMatchObject({ 'wall 30': { ...five, value: 5e-6 }, leftOut: [] });
+    expect(reachOf(await area('$', '', '.MILLI.'))).toMatchObject({ 'wall 30': undefined, leftOut: [[34, 'unknown-unit']] });
+  });
+
+  it('projects with another zero point of the temperature do not agree', async () => {
+    const degrees = (first: string, second: string) => twoProjects(MM, (text) => text
+      .replace('((#80))', '((#80,#81))').replace('((#90))', '((#90,#91))').replace('IFCLENGTHMEASURE(3000.)', 'IFCTHERMODYNAMICTEMPERATUREMEASURE(20.)')
+      .replace('#80=', `#81=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.${first}.);\n#91=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.${second}.);\n#80=`));
+    expect(reachOf(await degrees('DEGREE_CELSIUS', 'KELVIN'))).toMatchObject({ 'wall 30': undefined, leftOut: [[34, 'unknown-unit']] });
+    expect(reachOf(await degrees('DEGREE_CELSIUS', 'DEGREE_CELSIUS'))).toMatchObject({ 'wall 30': { value: 293.15, unit: 'K' }, leftOut: [] });
   });
 
   it('an edited unit of the project counts', async () => {

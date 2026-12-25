@@ -226,16 +226,17 @@ type MeshRequestCause = EditCause | 'gpu-fallback';
 export function requestRemesh(
   get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause,
 ): Promise<RemeshOutcome> {
-  const ids = [...expressIds];
+  const raw = [...expressIds], primaryId = cause === 'turned' ? raw[0] : undefined;
+  const ids = raw.sort((a, b) => a - b);
   if (cause !== 'gpu-fallback') noteEditWhileLoading(get(), modelId, ids);
   const store = get().models.get(modelId)?.ifcDataStore;
-  if (!store) return remesh(get, modelId, ids, cause);
+  if (!store) return remesh(get, modelId, ids, cause, false, primaryId);
   let pending = inFlight.get(store);
   if (!pending) inFlight.set(store, pending = new Map());
-  const key = `${cause}|${get().mutationVersion}|${[...ids].sort((a, b) => a - b).join(',')}`;
+  const key = `${cause}|${get().mutationVersion}|${ids.join(',')}`;
   const shared = pending.get(key);
   if (shared) return shared;
-  const request = remesh(get, modelId, ids, cause);
+  const request = remesh(get, modelId, ids, cause, false, primaryId);
   pending.set(key, request);
   const forget = () => { if (pending!.get(key) === request) pending!.delete(key); };
   void request.then(forget, forget);
@@ -244,18 +245,18 @@ export function requestRemesh(
 
 /** Panels wait for the edit's geometry, up to the settle cap (#10535). */
 async function remesh(
-  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause, exact = false,
+  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause, exact = false, primaryId?: number,
 ): Promise<RemeshOutcome> {
   const release = holdSettledState();
   try {
-    return await remeshHeld(get, modelId, expressIds, cause, exact);
+    return await remeshHeld(get, modelId, expressIds, cause, exact, primaryId);
   } finally {
     release();
   }
 }
 
 async function remeshHeld(
-  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause, exact = false,
+  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause, exact = false, primaryId?: number,
 ): Promise<RemeshOutcome> {
   const start = performance.now(), turned = cause === 'turned';
   const waitScene = awaitStoredSceneForRemesh(modelId);
@@ -292,8 +293,8 @@ async function remeshHeld(
     // element is colour-merged (or a shape edit hits one), refuse whole so
     // hosted children never detach from an unchanged host; otherwise drop
     // only the merged elements, warn, and mesh the rest (#6232, #14913).
-    const mergedSet = new Set(merged), requested = [...expressIds];
-    const primaryMerged = turned ? mergedSet.has(requested[0]) : requested.every((id) => mergedSet.has(id));
+    const mergedSet = new Set(merged);
+    const primaryMerged = primaryId !== undefined ? mergedSet.has(primaryId) : [...expressIds].every((id) => mergedSet.has(id));
     if (cause === 'shape' || cause === 'gpu-fallback' || merged.length === targets.size || primaryMerged) {
       return refuse(modelId, 'colourMerged', turned);
     }
@@ -331,10 +332,10 @@ async function remeshHeld(
     // `gpu-fallback` owns its own stale-retry loop (`oversized-instances.ts`, `gpu-parametric-fallback.ts`).
     const keptAfterMesh = currentTargets(get, modelId, store, stamps, targets);
     if (!keptAfterMesh?.length || (cause === 'gpu-fallback' && keptAfterMesh.length < targets.size)) return { status: 'stale' };
-    if (keptAfterMesh.length < targets.size) return remeshHeld(get, modelId, keptAfterMesh, cause, true);
+    if (keptAfterMesh.length < targets.size) return remeshHeld(get, modelId, keptAfterMesh, cause, true, primaryId);
     // Moved onto another origin meanwhile: mesh again there, in the precision that origin gives (#14950).
     const moved = () => !sameLoadFrame(madeIn, sourceCoordinateInfo(get().models.get(modelId)!));
-    if (moved()) return await remesh(get, modelId, exact ? targets : expressIds, cause, exact);
+    if (moved()) return await remesh(get, modelId, exact ? targets : expressIds, cause, exact, primaryId);
     applyLoadFrame(result.meshes, get().models.get(modelId)!);
     // The alignment may wait for a map projection. If the whole model was
     // re-aligned meanwhile, the meshes go where the model stands now (#14950).

@@ -159,7 +159,7 @@ void main() {
   up.y = abs(up.y) + rough * 0.6;
   up = normalize(up);
   vec3 image = mix(mirrored(vKm, up), skyColour(normalize(up + vec3(0.0, 0.16, 0.0))), smoothstep(0.42, 0.7, paw) * 0.45);
-  float facing = max(0.0, dot(-ray, normal));
+  float facing = clamp(dot(-ray, normal), 0.0, 1.0);
   float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
   float day = smoothstep(9.0, 14.0, sunElevation);
   float spark = sunOnWater(ray, wave * rough, mix(0.004, mix(0.016, 0.0056, day), smoothstep(0.3, 0.7, paw))) * smoothstep(3.0, 7.0, sunElevation);

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** The last pass: lens, tone, the drawing modes with their wipe, and the stills. */
-import { NOISE, SPACE, TONE } from './common.js';
+import { FINITE, NOISE, SPACE, TONE } from './common.js';
 import { ALIVE } from '../life/overlay.js';
 import { DRAWING } from './drawing.js';
 
@@ -12,6 +12,7 @@ precision highp float;
 ${SPACE}
 ${TONE}
 ${NOISE}
+${FINITE}
 uniform sampler2D source, depth, glow, lens;
 uniform vec2 texel;
 uniform float exposure, bloom, blur;
@@ -28,6 +29,9 @@ ${ALIVE}
 
 vec3 photograph() {
   vec3 light = texture(source, vUv).rgb;
+  // A broken pixel looks like the one beside it, not like a hole.
+  if (broken(light)) light = texture(source, vUv + vec2(2.0 * texel.x, 0.0)).rgb;
+  light = finite(light);
   if (blur > 0.0) {
     vec4 soft = texture(lens, vUv);
     light = mix(light, soft.rgb, smoothstep(0.06, 0.4, soft.a));
@@ -40,7 +44,7 @@ uniform sampler2D painted;   // a level that draws a mode by itself
 uniform float paintedShare;
 vec3 pictureIn(int mode) {
   if (mode == 0) return photograph();
-  vec3 own = paintedShare > 0.0 ? encode(texture(painted, vUv).rgb) : vec3(0.0);
+  vec3 own = paintedShare > 0.0 ? encode(finite(texture(painted, vUv).rgb)) : vec3(0.0);
   if (paintedShare >= 1.0) return own;
   return mix(mode == 1 ? drawing() : triangles(), own, paintedShare);
 }

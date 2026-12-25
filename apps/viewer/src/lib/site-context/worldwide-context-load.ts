@@ -150,12 +150,14 @@ export async function loadWorldwideContext(
                 modelId: prevModelId,
                 attribution: prevModel.attribution,
                 issues: [...priorIssues, ...sourceFailures, noticeIssue],
+                requestIssueCount: sourceFailures.length + 1,
               });
             } else {
               store().setSiteContextCategory(run, layer.kind, {
                 status: 'idle',
                 attribution: [...detail.attribution],
                 issues: [...sourceFailures, noticeIssue],
+                requestIssueCount: sourceFailures.length + 1,
               });
             }
             continue categories;

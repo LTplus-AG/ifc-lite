@@ -84,6 +84,8 @@ export interface SiteContextLoadOptions {
   loadSibling(file: File, name: string): void;
   /** The fetch run this load belongs to; absent for a dropped site-context GLB. */
   arrival?: SiteContextArrival;
+  /** Called when a panel-triggered empty footprint preview is handled inline without publishing a model. */
+  onHandledEmpty?(): void;
   onError(code: string, message: string): void;
 }
 
@@ -251,6 +253,7 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
       && options.arrival?.onEmptyFootprintPreview
       && tryHandleEmptyFootprintPreview(plan.empty[0], options.arrival.onEmptyFootprintPreview)
     ) {
+      options.onHandledEmpty?.();
       settleLoadUi();
       return;
     }

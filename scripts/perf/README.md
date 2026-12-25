@@ -1168,10 +1168,11 @@ Lessons:
   directly parsed store would not have reached the viewer. The evaluator reads
   the file whatever is on the store, so it asks for that with `fromSource`.
 - An unchanged mutation view is not the same as no view. It lists the sets a
-  type object names itself, and it refuses an element with too many or
-  unreadable quantity sets. Quantities therefore take the old path as soon as
-  there is a view, and properties skip an element only when the file has none
-  of the named sets for it. After any edit the old path runs for the model.
+  type object names itself, it refuses an element with too many or unreadable
+  quantity sets, and it has a budget of its own for complex properties.
+  Quantities therefore take the old path as soon as there is a view, and so do
+  type objects and elements with a complex property in a named set. After any
+  edit the old path runs for the whole model.
 
 ## Renderer device requested at the file pick (#9825, closed)
 

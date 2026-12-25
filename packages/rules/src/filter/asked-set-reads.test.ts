@@ -95,9 +95,9 @@ describe('records a filter decodes (#15259)', () => {
     expect(decodedBy(() => evaluateFilterRules('m', store, [property('Pset_WallCommon')], 'AND', ALL), WALLS)).toBeLessThanOrEqual(PER_PSET * WALLS);
   });
 
-  it('does the same through a view without edits, for elements that do not have the set', async () => {
+  it('does the same through a view without edits', async () => {
     const store = await parse(manySets());
-    expect(decodedBy(() => evaluateFilterRules('m', store, [property('Pset_X')], 'AND', { ...ALL, mutationView: viewOf(store) }), 0)).toBe(0);
+    expect(decodedBy(() => evaluateFilterRules('m', store, [property('Pset_WallCommon')], 'AND', { ...ALL, mutationView: viewOf(store) }), WALLS)).toBeLessThanOrEqual(PER_PSET * WALLS);
   });
 
   it('decodes a set that many elements share a few times, not once per element', async () => {
@@ -165,6 +165,8 @@ function randomModel(r: Random): { records: string[]; walls: number[]; types: nu
   if (r.chance(0.3)) relate([r.of(walls)], note('predefined set on an element', lining()));
   if (r.chance(0.2)) relate([r.of(walls)], '#99997');
   types.forEach((type, i) => { const of = walls.slice(i * 2, i * 2 + 2); add((id) => `IFCRELDEFINESBYTYPE('${guid(id)}',$,$,$,(${of.map((w) => `#${w}`).join(',')}),#${type})`); });
+  // Relationships need not stand in the order of their numbers.
+  if (r.chance(0.5)) for (let i = records.length - 1; i > 0; i--) { const j = r.int(i + 1); [records[i], records[j]] = [records[j], records[i]]; }
   return { records, walls, types, sets, rels };
 }
 
@@ -298,6 +300,23 @@ describe('a filter that reads sets by name, during and across runs (#15259)', ()
     expect(found).toHaveLength(WALLS);
     // Two property sets of six records and a quantity set of two per wall.
     expect(calls).toBeLessThanOrEqual(14 * WALLS);
+  });
+
+  it('reads a complex property through a view with the budget the view gives it', async () => {
+    const long = (n: number) => `#${n}=IFCPROPERTYSINGLEVALUE('Long',$,IFCLABEL('${'u'.repeat(20_000)}'),$);`;
+    const wide = (n: number, member: number) => `#${n}=IFCCOMPLEXPROPERTY('A',$,'U',(${Array(40).fill(`#${member}`).join(',')},#99));`;
+    const store = await parse([
+      "#99=IFCPROPERTYSINGLEVALUE('End',$,IFCLABEL('last'),$);", long(20), wide(21, 20), long(30), wide(31, 30),
+      ...[21, 31].flatMap((complex, i) => [
+        `#${100 + i}=IFCWALL('${guid(100 + i)}',$,'W',$,$,$,$,$,$);`, `#${200 + i}=IFCPROPERTYSET('${guid(200 + i)}',$,'S',$,(#${complex}));`,
+        `#${300 + i}=IFCRELDEFINESBYPROPERTIES('${guid(300 + i)}',$,$,$,(#${100 + i}),#${200 + i});`,
+      ]),
+    ]);
+    const view = viewOf(store);
+    const ids = (mutationView?: MutablePropertyView) => evaluateFilterRules('m', store, [property('S', 'A', { op: 'contains', value: 'uuu' })], 'AND', { ...ALL, mutationView }).map((e) => e.expressId);
+    // The file has one budget for the model, which the first set spends.
+    expect(ids()).toEqual([100]);
+    expect(ids(view)).toEqual([100, 101]);
   });
 
   it('has no limit of quantity sets without a view, and keeps the one a view has', async () => {

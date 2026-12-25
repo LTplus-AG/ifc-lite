@@ -103,8 +103,9 @@ export function askedSetReads(store: IfcDataStore, rules: readonly FilterRule[],
       // Edits can come while a run pauses, so ask for each element.
       if (view && (view.hasPendingChanges() || !view.hasPropertyBase() || !view.hasQuantityBase())) return undefined;
       const sets = properties()?.(expressId, askedProperty) as PsetSets | undefined;
-      // An unchanged view gives the same rows, except where the budget cuts a complex property: read what is found through it.
-      return view && sets && (sets.length > 0 || isTypeObject(expressId)) ? undefined : sets;
+      if (!view || !sets) return sets;
+      // An unchanged view gives the same rows, except for a complex property: it has a budget for each read, the file one for the whole model.
+      return isTypeObject(expressId) || sets.some((set) => set.properties.some((p) => p.structure === 'complex')) ? undefined : sets;
     },
     ownQuantitySets(expressId) {
       // A view refuses an element whose quantity sets are unreadable or exceed its limits, whatever the rule names.

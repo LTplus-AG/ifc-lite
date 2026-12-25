@@ -156,7 +156,7 @@ export function ValidationPanel({ onClose }: ValidationPanelProps) {
     // Native keyboard scrolling requires this scroll region to receive focus.
     // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
     <section aria-label={t('validationPanel.title')} tabIndex={0}
-      className="min-h-0 max-h-7/20 shrink-0 overflow-auto focus-visible:outline-2 focus-visible:outline-primary">
+      className="min-h-0 max-h-7/20 shrink-0 overflow-auto @max-3xs/panel:max-h-2/5 focus-visible:outline-2 focus-visible:outline-primary">
       <PanelHeader icon={<ClipboardCheck />} title={t('validationPanel.title')} actions={[assistant]} onClose={handleClose} />
       {effectiveSource !== null && <SourceToggle />}
       <SavedValidationReports />
@@ -255,12 +255,12 @@ function SourceToggle() {
     ['manual', 'validationPanel.toggle.manual'],
   ];
   return (
-    <TabsList className="flex h-auto flex-wrap justify-start gap-1 rounded-none border-b bg-transparent px-3 py-1.5">
+    <TabsList className="flex h-auto flex-wrap justify-start gap-1 rounded-none border-b bg-transparent px-3 py-1.5 @max-3xs/panel:gap-0 @max-3xs/panel:px-2 @max-3xs/panel:py-1">
       {options.map(([source, labelKey]) => (
         <TabsTrigger
           key={source}
           value={source}
-          className="px-2 py-1"
+          className="px-2 py-1 @max-3xs/panel:h-auto @max-3xs/panel:px-1 @max-3xs/panel:text-2xs @max-3xs/panel:max-w-full @max-3xs/panel:justify-start @max-3xs/panel:whitespace-normal @max-3xs/panel:text-left @max-3xs/panel:wrap-anywhere"
         >
           {t(labelKey)}
         </TabsTrigger>

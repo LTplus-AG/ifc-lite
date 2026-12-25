@@ -19,6 +19,6 @@ export function statedUnitType(unit: UnitRecord | null): string | null {
 
 /** Whether a unit record says that it is of none of these unit types. */
 export function isOtherUnit(unit: UnitRecord | null, types: ReadonlySet<string>): boolean {
-  const kind = statedUnitType(unit);
-  return unit?.type.toUpperCase() === 'IFCMONETARYUNIT' || (!!kind && !types.has(kind));
+  const kind = unit?.type.toUpperCase() === 'IFCMONETARYUNIT' ? 'MONETARYUNIT' : statedUnitType(unit);
+  return !!kind && !types.has(kind);
 }

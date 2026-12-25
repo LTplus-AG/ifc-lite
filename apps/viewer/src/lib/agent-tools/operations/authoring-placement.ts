@@ -8,6 +8,7 @@ import { operation, schemaOperation, emptySchema, pointSchema, type OperationCon
 import { assertToolActive } from '../cancellation';
 import { isFeatureEnabled } from '@/lib/features';
 import { mutationPermission, transientMutationDenialReason } from '@/store/mutation-permission';
+import { loadingPlacementRefusal } from '@/lib/model-placement/loading-refusal';
 import { disabled, invalidInput, stale, unavailable } from './refusals';
 import { mutationRefusal } from './mutation-refusal';
 import { checkGeorefEditFields, georefEditSchema, parseGeorefEditInput, type GeorefEditInput } from './georef-edit-fields';
@@ -16,8 +17,9 @@ const outputSchema = { type: 'object', properties: { native_json: { type: 'strin
 const out = (value: unknown) => ({ native_json: JSON.stringify(value) });
 const meta = (id: string, description: string, model = false) => ({ id, owner: 'placement', description, effects: model ? ['model'] as const : ['view', 'configuration'] as const,
   capability: 'commands-and-edits' as const, implementation: 'native-store' as const, outputSchema, policy: model ? { model: 'native-reviewed' as const } : undefined });
-function gate(c: OperationContext) {
+function gate(c: OperationContext, ids: readonly string[] = [c.model.id]) {
   assertToolActive(c); if (!isFeatureEnabled('edit.placement')) throw disabled('The host disabled model placement.');
+  const refusal = loadingPlacementRefusal(useViewerStore.getState().modelPlacement, ids); if (refusal) throw unavailable(refusal);
 }
 function inspect() {
   const s = useViewerStore.getState();
@@ -33,7 +35,7 @@ export const placementOperations = [
   operation({ ...meta('placement.read', 'Read native whole-model placements and the current numerical preview. Engineering coordinates are IFC Z-up metres; rotations are radians.'), effects: ['read'], capability: 'read' }, emptySchema, () => out(inspect())),
   operation<{ delta: [number, number, number]; model_ids?: string[] | null; placement_revision: number }>(meta('placement.translation.preview', 'Start an explicit native reposition session for the selected model or an explicit model_ids set and preview a numerical engineering Z-up metre translation. Refuses an existing interactive preview.'), {
     type: 'object', properties: { delta: pointSchema, model_ids: { type: 'array', nullable: true, minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1 } }, placement_revision: { type: 'integer', minimum: 0 } }, required: ['delta', 'placement_revision'], additionalProperties: false,
-  }, (i, c) => { gate(c); expected(i.placement_revision); const s = useViewerStore.getState(); if (s.modelPlacement.preview) throw unavailable('Finish or cancel the existing reposition preview first.');
+  }, (i, c) => { gate(c, [c.model.id, ...(i.model_ids ?? [])]); expected(i.placement_revision); const s = useViewerStore.getState(); if (s.modelPlacement.preview) throw unavailable('Finish or cancel the existing reposition preview first.');
     return out(c.commit(() => { const ids = i.model_ids ?? [c.model.id]; if (!ids.includes(c.model.id)) throw invalidInput('wrong-target', 'The operation model must be among the explicitly moved models.'); s.openReposition(ids); useViewerStore.getState().previewModelTranslation(i.delta); return inspect(); }));
   }),
   operation<{ placement_revision: number; action: 'apply' | 'cancel' | 'undo' | 'redo' | 'reset' }>(meta('placement.translation.action', 'Apply/cancel the exact current numerical preview, or use native placement undo/redo/reset. Preview must include the selected model. Undo/redo refuse history belonging to another model.'), {

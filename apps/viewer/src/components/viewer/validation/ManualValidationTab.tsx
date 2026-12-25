@@ -74,13 +74,13 @@ export function ManualValidationTab({ manual }: { manual: UseManualValidationRes
   // Growing library/editor controls belong to the scrollable summary (#6690).
   const controls = (<>
       <ManualChecklistLibrary model={activeModel} active onNew={() => { manual.newChecklist(); setEditing(true); }} onSelected={setEditing} />
-      <div className="flex items-center gap-1.5 border-b p-2">
+      <div className="flex flex-wrap items-center gap-1.5 border-b p-2">
         <Input
           aria-label={t('manualValidation.name.label')}
           placeholder={t('manualValidation.name.placeholder')}
           value={checklist.name}
           onChange={(e) => renameChecklist(e.target.value)}
-          className="h-7 min-w-0 flex-1 px-2 text-xs font-medium"
+          className="h-7 min-w-0 grow shrink basis-24 px-2 text-xs font-medium"
         />
         <Button
           type="button"
@@ -106,11 +106,11 @@ export function ManualValidationTab({ manual }: { manual: UseManualValidationRes
     <div className="p-3 space-y-3">
       {controls}
       {(models.length > 1 || (!!preferredFingerprint && !activeModel && models.length > 0)) && (
-        <label className="flex items-center gap-2 text-xs">
+        <label className="flex items-center gap-2 text-xs @max-3xs/panel:flex-wrap @max-3xs/panel:gap-1">
           <span className="text-muted-foreground">{t('common.model')}</span>
           <select
             aria-label={t('common.model')}
-            className="h-7 flex-1 rounded-md border border-input bg-transparent px-2 text-xs"
+            className="h-7 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 text-xs @max-3xs/panel:basis-full"
             value={activeModel?.id ?? ''}
             onChange={(e) => setPickedModelId(e.target.value)}
           >
@@ -132,10 +132,10 @@ export function ManualValidationTab({ manual }: { manual: UseManualValidationRes
       }}>{t('validationPanel.history.saveManual')}</Button>
 
       {checklist.groups.length > 0 && (
-        <div className="flex items-center gap-4 rounded-md border border-border p-3" data-testid="manual-overall">
+        <div className="flex flex-wrap items-center gap-3 rounded-md border border-border p-3 @max-3xs/panel:p-2" data-testid="manual-overall">
           <ManualValidationRing counts={summary.overall} name={overallName} size={72} />
-          <div className="flex-1">
-            <div className="mb-1 text-xs font-semibold">{overallName}</div>
+          <div className="min-w-0 flex-1 @max-3xs/panel:basis-full">
+            <div className="mb-1 text-xs font-semibold break-words">{overallName}</div>
             <ManualValidationLegend counts={summary.overall} />
           </div>
         </div>

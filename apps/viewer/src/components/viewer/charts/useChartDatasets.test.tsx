@@ -3,16 +3,18 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import '@/test/setup-dom.js';
-import { afterEach, beforeEach, test } from 'node:test';
+import { afterEach, beforeEach, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { act } from 'react';
 import { elementFieldColumnId, type ChartDataset, type ChartScope, type ElementFieldBinding } from '@ifc-lite/charts';
 import { IfcParser } from '@ifc-lite/parser';
+import { Renderer } from '@ifc-lite/renderer/core';
 import { chartElementFields } from '@/lib/charts/chart-fields';
 import { modelOverviewDashboard, newChartSpec } from '@/lib/charts/presets';
 import { coverSheetDocument } from '@/lib/document/presets';
 import type { DocumentSpec } from '@/lib/document/types';
+import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { useViewerStore, type ViewerState } from '@/store';
 import { cleanup, render, renderCommits } from '@/test/render';
 import { fixtureModel } from '@/test/store-fixture';
@@ -37,6 +39,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  setGlobalRendererRef(null);
   act(() => useViewerStore.setState(initial, true));
   localStorage.clear();
 });
@@ -66,24 +69,32 @@ test('#15259 editing a report heading keeps the chart without walking the entiti
   assert.equal(reads.mock.callCount(), 0);
 });
 
-test('#15259 saving a dashboard chart with unchanged fields keeps the elements dataset', () => {
+function mountDashboard(scope: ChartScope) {
   const dashboard = modelOverviewDashboard();
   const chart = newChartSpec({ id: dashboard.charts[0].id, elementField: name, dimension: elementFieldColumnId(name) });
-  act(() => { useViewerStore.getState().upsertDashboard({ ...dashboard, charts: [chart], layout: dashboard.layout.slice(0, 1) }); });
-  let latest: ChartDataset | undefined;
+  act(() => { useViewerStore.getState().upsertDashboard({ ...dashboard, scope, charts: [chart], layout: dashboard.layout.slice(0, 1) }); });
+  let latest: ChartDataset;
   function Probe() {
     const current = useViewerStore((state) => state.dashboards[0]);
     latest = useChartDatasets(current.scope, chartElementFields(current.charts)).elements;
     return null;
   }
   render(<Probe />);
-  const before = latest;
-  assert.ok(before?.rows.length);
-  act(() => {
-    const state = useViewerStore.getState();
-    state.upsertDashboard({ ...state.dashboards[0], charts: [{ ...chart, title: 'By Name', elementField: { ...name } }] });
-  });
-  assert.ok(latest === before, 'the chart save rebuilt the elements dataset');
+  return {
+    current: () => latest,
+    save: () => act(() => {
+      const state = useViewerStore.getState();
+      state.upsertDashboard({ ...state.dashboards[0], charts: [{ ...chart, title: 'By Name', elementField: { ...name } }] });
+    }),
+  };
+}
+
+test('#15259 saving a dashboard chart with unchanged fields keeps the elements dataset', () => {
+  const dashboard = mountDashboard(all);
+  const before = dashboard.current();
+  assert.ok(before.rows.length);
+  dashboard.save();
+  assert.ok(dashboard.current() === before, 'the chart save rebuilt the elements dataset');
 });
 
 function mountDataset(scope: ChartScope, fields: readonly ElementFieldBinding[]) {
@@ -98,6 +109,61 @@ function mountDataset(scope: ChartScope, fields: readonly ElementFieldBinding[])
     withFields: (next: readonly ElementFieldBinding[]) => <Probe fields={next} />,
   };
 }
+
+function installInstanceScene(mock: TestContext['mock'], ids: Set<number>) {
+  // Supply the occurrence inventory without a GPU upload. Geometry revisions
+  // and notifications still come from the real renderer scene.
+  const renderer = new Renderer(document.createElement('canvas'));
+  const scene = renderer.getScene();
+  mock.method(scene, 'getInstancedEntityCount', () => ids.size);
+  mock.method(scene, 'getInstancedEntityIds', () => ids.values());
+  setGlobalRendererRef({ current: renderer });
+  useViewerStore.setState({ hasTypeGeometry: true, typeViewMode: 'model' });
+  return scene;
+}
+
+test('#15259 a visible dashboard follows the Model and Types views before a save', (t) => {
+  installInstanceScene(t.mock, new Set([wallId]));
+  const dashboard = mountDashboard({ kind: 'visible' });
+  assert.deepEqual(dashboard.current().rows.map((row) => row.ids), [[wallId]]);
+
+  act(() => useViewerStore.getState().setTypeViewMode('types'));
+  assert.equal(dashboard.current().rows.length, 0, 'Types view hides the instance before the next save');
+  const types = dashboard.current();
+  dashboard.save();
+  assert.ok(dashboard.current() === types, 'the chart save rebuilt the elements dataset');
+
+  act(() => useViewerStore.getState().setHasTypeGeometry(false));
+  assert.deepEqual(dashboard.current().rows.map((row) => row.ids), [[wallId]]);
+});
+
+test('#15259 a visible dashboard includes late instances on the scene change event', async (t) => {
+  const ids = new Set<number>();
+  const scene = installInstanceScene(t.mock, ids);
+  scene.setInstancedVisible(false);
+  const dashboard = mountDashboard({ kind: 'visible' });
+  const allRows = mountDataset(all, [name]);
+  const basketRows = mountDataset({ kind: 'basket' }, [name]);
+  const allBefore = allRows.current();
+  const basketBefore = basketRows.current();
+  assert.equal(dashboard.current().rows.length, 0);
+
+  await act(async () => {
+    ids.add(wallId);
+    scene.setInstancedVisible(true);
+  });
+  assert.deepEqual(dashboard.current().rows.map((row) => row.ids), [[wallId]], 'the scene event updates the dashboard before the next save');
+  assert.ok(allRows.current() === allBefore);
+  assert.ok(basketRows.current() === basketBefore);
+  const populated = dashboard.current();
+  dashboard.save();
+  assert.ok(dashboard.current() === populated, 'the chart save rebuilt the elements dataset');
+
+  act(() => useViewerStore.getState().setTypeViewMode('types'));
+  assert.equal(dashboard.current().rows.length, 0);
+  assert.ok(allRows.current() === allBefore);
+  assert.ok(basketRows.current() === basketBefore);
+});
 
 for (const [kind, next] of [
   ['added', [name, description, tag]],

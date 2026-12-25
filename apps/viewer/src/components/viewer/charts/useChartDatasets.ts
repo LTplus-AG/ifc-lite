@@ -14,6 +14,8 @@ import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { ChartDataset, ChartScope, ChartSource, ElementFieldBinding } from '@ifc-lite/charts';
 import { useViewerStore } from '@/store';
+import { useInstancedSceneRevision } from '@/hooks/useSceneTriangleCounts';
+import { instancedPassDrawn } from '@/lib/visibility/visible-bounds';
 import { buildElementsDataset } from '@/lib/charts/datasets/elements';
 import { buildClashDataset } from '@/lib/charts/datasets/clash';
 import { buildBcfDataset } from '@/lib/charts/datasets/bcf';
@@ -35,18 +37,33 @@ export function useChartDatasets(scope: ChartScope, elementFields: readonly Elem
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const unitDisplayOverrides = useViewerStore((s) => s.unitDisplayOverrides);
   const visible = scope.kind === 'visible';
-  // Only a `visible` scope pays for these subscriptions; the selector returns
-  // a constant otherwise so a hide/isolate does not rebuild an `all` dataset.
+  // Along with the model and edit subscriptions, these cover the live inputs
+  // of visibilityFingerprint for a visible scope.
   const visibility = useViewerStore(useShallow((s) => (visible
-    ? { hidden: s.hiddenEntities, isolated: s.isolatedEntities, classFilter: s.classFilter, lensHidden: s.lensHiddenIds, storeys: s.selectedStoreys, types: s.typeVisibility, structuralViewMode: s.structuralViewMode, owned: s.chartVisibilityOwned }
+    ? {
+        hidden: s.hiddenEntities,
+        isolated: s.isolatedEntities,
+        classFilter: s.classFilter,
+        lensHidden: s.lensHiddenIds,
+        storeys: s.selectedStoreys,
+        types: s.typeVisibility,
+        structuralViewMode: s.structuralViewMode,
+        instancedDrawn: instancedPassDrawn(s),
+        legacyStore: s.models.size === 0 ? s.ifcDataStore : null,
+        legacyGeometry: s.models.size === 0 ? s.geometryResult : null,
+        meshCount: s.geometryResult?.meshes.length ?? 0,
+        activeBasketViewId: s.activeBasketViewId,
+        owned: s.chartVisibilityOwned,
+      }
     : null)));
+  const instancedRevision = useInstancedSceneRevision(visibility?.instancedDrawn ?? false);
   // Chart saves and report text edits recreate the bindings array. Its full
   // ordered JSON determines the columns, including units and value kinds.
   const elementFieldsKey = JSON.stringify(elementFields);
   const elements = useMemo(
     () => buildElementsDataset(scope, elementFields, { models, activeModelId, pinboardEntities, mutationViews, mutationVersion, unitDisplayOverrides }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- elementFieldsKey captures the bindings; the builder reads visibility from the store
-    [scope, elementFieldsKey, models, activeModelId, pinboardEntities, visibility, mutationViews, mutationVersion, unitDisplayOverrides],
+    [scope, elementFieldsKey, models, activeModelId, pinboardEntities, visibility, instancedRevision, mutationViews, mutationVersion, unitDisplayOverrides],
   );
 
   const clashInputs = useViewerStore(useShallow((s) => ({ clashResult: s.clashResult, clashReviews: s.clashReviews, clashGroups: s.clashGroups, clashRunSeq: s.clashRunSeq, resolveGlobalIdInModel: s.resolveGlobalIdInModel })));

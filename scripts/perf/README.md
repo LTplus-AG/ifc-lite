@@ -8,12 +8,13 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
-## Adaptive sub-cell clique clustering for dense clash buckets (`@ifc-lite/clash`)
+## Sub-cells for crowded places when clashes are grouped (`@ifc-lite/clash`)
 
-**Shipped: `clusterBucketPoints` stays on the sparse `epsilon`-grid until it has looked at too many candidates per point, then switches to exact `h`-sub-cell clique clustering (`h = 0.577 * epsilon`) with 62-offset forward neighbor scanning, O(1) already-united cell skips, and monotone AABB pruning.**
-Previously a dense riser with thousands of co-located clashes hashed into a handful of `epsilon`-cells and scanned every earlier member of those cells on each insertion (`O(N^2)`). With `h = 0.577 * epsilon`, `3 * h^2 = 0.9988 * epsilon^2` guarantees every pair in one sub-cell is within `epsilon` even under worst-case IEEE-754 division rounding at `|coord| = 2e9 * h`, while `epsilon / h = 1.733 < 2` keeps every valid neighbor inside `[-2, +2]^3`. Spread-out inputs never enter the dense path, and extreme ranges keep the existing Map grid and direct-scan fallbacks. Group members, ids, titles, aggregates, and ordering are byte-identical.
+**Shipped: `clusterBucketPoints` keeps its `epsilon`-grid, but leaves cells with more than 16 points, and the points that reach one, to cells of `0.577 * epsilon`.** Two points in one such cell are always in reach of each other (`3 * 0.577^2 < 1`, with room for rounding), so they are joined without a test, and all pairs in reach lie at most two cells apart. Before, every new clash in a crowded place was compared with all earlier ones there. Groups, ids, titles and order are identical.
 
-Lesson: pick the sub-cell factor with explicit IEEE-754 rounding headroom (`0.577` rather than `1/sqrt(3) - 1e-15`) so large-coordinate division rounding cannot turn a non-adjacent diagonal into a same-cell false merge, and keep the sparse grid as phase 1. Switch on work done, not on the fullest cell: with a limit on the cell, one crowded spot in a large sparse set forced a full rebuild. Mix the cell hash axis by axis: a plain XOR of three products put regularly spaced points into one run of slots, before this change too.
+Rejected: switching the whole set to the small cells, on the fullest cell or on the work done so far. One crowded spot in a large, spread-out set then slowed down all of it, and the result depended on the order of the clashes.
+
+Lesson: treat the crowded places, not the set they are in. Pick the cell factor with explicit room for rounding (`0.577`, not `1/sqrt(3)`). Mix the cell hash axis by axis: a plain XOR of three products put regularly spaced points into one run of slots, before this change too.
 
 ## Detaching the five-schema attribute registries from core WASM
 

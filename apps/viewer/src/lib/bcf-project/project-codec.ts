@@ -148,7 +148,9 @@ function encodeBytes(bytes: Uint8Array): string {
   const parts: string[] = [];
   // Use multiples of three so only the last chunk can need base64 padding.
   for (let i = 0; i < bytes.length; i += 12_288) {
-    parts.push(btoa(String.fromCharCode(...bytes.subarray(i, i + 12_288))));
+    // Not a spread: that copies the bytes through an iterator and is several times slower.
+    const binary: string = Reflect.apply(String.fromCharCode, null, bytes.subarray(i, i + 12_288));
+    parts.push(btoa(binary));
   }
   return parts.join('');
 }

@@ -201,7 +201,9 @@ const BASE64_CHUNK_BYTES = 12_288;
 function uint8ArrayToBase64(bytes: Uint8Array): string {
   const parts: string[] = [];
   for (let i = 0; i < bytes.length; i += BASE64_CHUNK_BYTES) {
-    parts.push(btoa(String.fromCharCode(...bytes.subarray(i, i + BASE64_CHUNK_BYTES))));
+    // Not a spread: that copies the bytes through an iterator and is several times slower.
+    const binary: string = Reflect.apply(String.fromCharCode, null, bytes.subarray(i, i + BASE64_CHUNK_BYTES));
+    parts.push(btoa(binary));
   }
   return parts.join('');
 }

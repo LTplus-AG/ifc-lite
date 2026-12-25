@@ -110,7 +110,8 @@ function endOfWall(stretches: readonly Stretch[], metre: number): number {
   let mitre: Interval | null = null; // the directions of the two faces along it
   let base: Interval = [0, 0]; // the wall that layers are added to
   /** Whether layers may have made `base` into `to` by now. */
-  const layers = (to: Interval, x: number) => near(x) && growth(base, to)[0] <= LAYERS * metre;
+  const layers = (to: Interval, x: number) => near(x)
+    && Math.max(0, base[0] - to[0]) + Math.max(0, to[1] - base[1]) <= LAYERS * metre;
   for (const stretch of stretches) {
     if (stretch.parts.length !== 1) break;
     const [from, to] = stretch.parts[0].at;
@@ -123,7 +124,8 @@ function endOfWall(stretches: readonly Stretch[], metre: number): number {
     if (back > Math.max(step, out / 20)) break; // the other face of a mitred wall may taper a little
     if (out > step) {
       const heading = directions(stretch, metre);
-      if (!before && depth(from) <= step) mitre = heading;
+      // A point or a thin layer at the very tip does not change where the mitre starts.
+      if (!mitre && end === first && depth(from) <= step && near(stretch.x[0])) mitre = heading;
       const onMitre = mitre !== null && heading !== null && (!before || widens || near(stretch.x[0]))
         && heading.every((d, i) => Math.abs(d - mitre![i]) < 0.1);
       if (onMitre) base = to;

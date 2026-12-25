@@ -18,9 +18,11 @@ export interface PlanOutlines { rings: Point2[][]; complete: boolean }
 
 /** The most an arc turns between two points of its outline, and leaves their chord, as a part of its size. */
 const ARC_STEP = Math.PI / 36, ARC_SAG = 1e-4;
+/** An arc that needs more points than this is not one a building has. */
+const MAX_ARC_POINTS = 2000;
 
-/** Points after `a` up to `c` on the circle through `a`, `b` and `c`. */
-function arcPoints(a: Point2, b: Point2, c: Point2): Point2[] {
+/** Points after `a` up to `c` on the circle through `a`, `b` and `c`, or null for a circle beyond reason. */
+function arcPoints(a: Point2, b: Point2, c: Point2): Point2[] | null {
   const [bx, by, cx, cy] = [b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]];
   const d = 2 * (bx * cy - by * cx), bb = bx * bx + by * by, cc = cx * cx + cy * cy;
   if (Math.abs(d) <= 1e-9 * Math.max(bb, cc)) return [b, c]; // the three lie on a line
@@ -31,6 +33,7 @@ function arcPoints(a: Point2, b: Point2, c: Point2): Point2[] {
   const sweep = ((sense * (angle(c) - start)) % full + full) % full;
   const sag = ARC_SAG * Math.sqrt(Math.max(bb, cc));
   const steps = Math.max(2, Math.ceil(sweep / Math.min(ARC_STEP, 2 * Math.acos(Math.max(0, 1 - sag / radius)))));
+  if (!(steps <= MAX_ARC_POINTS)) return null;
   return Array.from({ length: steps }, (_, i): Point2 => {
     if (i === steps - 1) return c;
     const at = start + (sense * sweep * (i + 1)) / steps;
@@ -54,8 +57,11 @@ function alongSegments(points: readonly Point2[], segments: readonly unknown[]):
     if (!last) ring.push(own[0]);
     else if (last[0] !== own[0][0] || last[1] !== own[0][1]) return null; // not one curve
     if (type === 'IFCLINEINDEX') ring.push(...own.slice(1));
-    else if (type === 'IFCARCINDEX' && own.length === 3) ring.push(...arcPoints(own[0], own[1], own[2]));
-    else return null;
+    else if (type === 'IFCARCINDEX' && own.length === 3) {
+      const arc = arcPoints(own[0], own[1], own[2]);
+      if (!arc) return null;
+      ring.push(...arc);
+    } else return null;
   }
   return ring.length >= 3 ? ring : null;
 }

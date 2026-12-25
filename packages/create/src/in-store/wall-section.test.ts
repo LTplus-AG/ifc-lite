@@ -68,6 +68,9 @@ describe('wallSectionAcross (#15251)', () => {
     ['a leg at 45 degrees with a point in line near the end', [[[0, 0], [10, 0], [10, 3.2], [3, 3.2], [0.25, 0.45], [0, 0.2]]], 1.5, 2.5, 'uneven'],
     ['steps at the end that add more than layers', [[[0, 0], [10, 0], [10, 0.7], [0.4, 0.7], [0.4, 0.45], [0.2, 0.45], [0.2, 0.2], [0, 0.2]]], 0, 1, 'uneven'],
     ['an outer face that flares in a quarter circle', [[[0, 0], [6, 0], [6, 3.2], ...Array.from({ length: 51 }, (_, i): P => [3 * Math.cos((Math.PI * i) / 100), 0.2 + 3 * Math.sin((Math.PI * (50 - i)) / 100 - Math.PI / 2) + 3]).map(([x, y]): P => [x, y])]], 2, 2.9, 'uneven'],
+    ['a thick mitred wall with a point at its tip', [[[0, 0], [0.0005, 0], [10, 0], [10, 0.35], [0.35, 0.35]]], 0.2, 1.1, [0, 0.35]],
+    ['a thick mitred wall with a membrane', [[[0, 0], [10, 0], [10, 0.0008], [0.0008, 0.0008]], [[0.0008, 0.0008], [10, 0.0008], [10, 0.3608], [0.3608, 0.3608]]], 0.1, 1, [0, 0.3608]],
+    ['a wall that gets thicker on both sides', [[[0, 0], [0.2, 0], [0.2, -0.25], [10, -0.25], [10, 0.45], [0.2, 0.45], [0.2, 0.2], [0, 0.2]]], 0.1, 1, 'uneven'],
     ['a mitred wall of two layers and a cavity', [[[0, 0], [10, 0], [9.9, 0.1], [0.1, 0.1]], [[0.25, 0.25], [9.75, 0.25], [9.45, 0.55], [0.55, 0.55]]], 0.05, 0.95, [0, 0.55]],
     ['a chamfered step', [[[0, 0], [10, 0], [10, 0.4], [6.01, 0.4], [6, 0.2], [0, 0.2]]], 5.6, 6.6, 'uneven'],
     // Solids one after another, with a seam between them.
@@ -220,6 +223,12 @@ describe('doors, windows and openings in walls that are not a box (#15251)', () 
     expect(resolveHostAnchor(s.store, WALL, s.view).hostBounds!.max[1]).toBeGreaterThan(1.19);
     place(s, 'door', 5);
     expect(() => place(s, 'door', 5)).toThrow(/overlaps opening/);
+  });
+
+  it('has no outline for an arc on a circle of thousands of kilometres that runs the long way round', async () => {
+    const s = await session([[0, 0], [10.001, 0.000001], [10, 0], [10, 0.2], [0, 0.2]], (step) => step
+      .replace(POLYCURVE, '#1253=IFCINDEXEDPOLYCURVE(#1252,(IFCARCINDEX((1,2,3)),IFCLINEINDEX((3,4,5,1))),.F.);'));
+    expect(resolveHostAnchor(s.store, WALL, s.view).hostOutlines).toBeUndefined();
   });
 
   it('follows segments that were written in this session', async () => {

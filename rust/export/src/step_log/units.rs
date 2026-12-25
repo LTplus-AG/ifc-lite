@@ -96,14 +96,107 @@ fn units_in_context(project: u32, record: impl Fn(u32) -> Option<(String, Vec<Js
     assignment.first().map(|&id| listed(id, slot::IfcUnitAssignment::UNITS.index())).unwrap_or_default()
 }
 
-/// `isLengthUnitNamed` over the live record of `unit`.
+/// `ROUNDED_FACTOR` (`named-units.ts`): files round factors to about seven
+/// digits, while the US survey foot is 2e-6 off the international foot and is
+/// not one.
+const ROUNDED_FACTOR: f64 = 1e-7;
+
+fn same_scale(a: f64, b: f64) -> bool {
+    (a - b).abs() <= ROUNDED_FACTOR * a.abs().max(b.abs())
+}
+
+/// Expected SI scale in metres when `preferred` names a standard length unit
+/// (`named-units.ts`), else `None` for a custom unit name.
+fn standard_length_si_scale(preferred: &str) -> Option<f64> {
+    if preferred == "METRE" {
+        return Some(1.0);
+    }
+    if let Some(prefix) = preferred.strip_suffix("METRE") {
+        if let Some(mult) = ifc_lite_core::try_si_prefix_multiplier(prefix) {
+            return Some(mult);
+        }
+    }
+    match preferred {
+        "INCH" | "INCHES" => Some(0.0254),
+        "FOOT" | "FEET" => Some(0.3048),
+        "US SURVEY FOOT" => Some(ifc_lite_core::US_SURVEY_FOOT_M),
+        "YARD" | "YARDS" => Some(0.9144),
+        "MILE" | "MILES" => Some(1609.344),
+        _ => None,
+    }
+}
+
+fn measure_value(val: Option<&JsVal>) -> Option<f64> {
+    let n = match val? {
+        JsVal::Num(n) => *n,
+        JsVal::Arr(items) if items.len() == 2 => items[1].as_num()?,
+        _ => return None,
+    };
+    (n.is_finite() && n > 0.0).then_some(n)
+}
+
+/// Live SI scale in metres of a length unit record (with session edits applied),
+/// bounded iteratively against cycles and deep conversion chains.
+fn live_length_unit_si_scale(pass: &Pass<'_, '_>, start: u32) -> Option<f64> {
+    const MAX_DEPTH: usize = 16;
+    let mut factor = 1.0_f64;
+    let mut current = start;
+    let mut seen = Vec::with_capacity(MAX_DEPTH);
+    while seen.len() < MAX_DEPTH {
+        if seen.contains(&current) {
+            return None;
+        }
+        seen.push(current);
+        let (ty, attrs) = live_record(pass, current)?;
+        let token = |s: usize| attrs.get(s).and_then(JsVal::as_str).map(|v| v.replace('.', "").to_uppercase()).unwrap_or_default();
+        match ty.as_str() {
+            "IFCSIUNIT" => {
+                if token(slot::IfcNamedUnit::UNIT_TYPE.index()) != "LENGTHUNIT"
+                    || token(slot::IfcSIUnit::NAME.index()) != "METRE"
+                {
+                    return None;
+                }
+                let prefix = token(slot::IfcSIUnit::PREFIX.index());
+                let mult = if prefix.is_empty() {
+                    1.0
+                } else {
+                    ifc_lite_core::try_si_prefix_multiplier(&prefix)?
+                };
+                let scale = factor * mult;
+                return (scale.is_finite() && scale > 0.0).then_some(scale);
+            }
+            "IFCCONVERSIONBASEDUNIT" => {
+                if token(slot::IfcNamedUnit::UNIT_TYPE.index()) != "LENGTHUNIT" {
+                    return None;
+                }
+                let mwu_id = *refs(attrs.get(slot::IfcConversionBasedUnit::CONVERSION_FACTOR.index())).first()?;
+                let (mwu_ty, mwu_attrs) = live_record(pass, mwu_id)?;
+                if mwu_ty != "IFCMEASUREWITHUNIT" {
+                    return None;
+                }
+                let step_val = measure_value(mwu_attrs.get(slot::IfcMeasureWithUnit::VALUE_COMPONENT.index()))?;
+                factor *= step_val;
+                if !factor.is_finite() || factor <= 0.0 {
+                    return None;
+                }
+                current = *refs(mwu_attrs.get(slot::IfcMeasureWithUnit::UNIT_COMPONENT.index())).first()?;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// `isLengthUnitNamed` over the live record of `unit`, plus the standard-unit
+/// scale check (`assignedLength` / `findFileUnit` in `unit-choice.ts`) so a
+/// record renamed to a standard unit name with a different size is rejected.
 fn is_length_unit_named(pass: &Pass<'_, '_>, unit: u32, preferred: &str) -> bool {
     let Some((ty, attrs)) = live_record(pass, unit) else { return false };
     let token = |slot: usize| attrs.get(slot).and_then(JsVal::as_str).map(|s| s.replace('.', "").to_uppercase()).unwrap_or_default();
     if token(slot::IfcNamedUnit::UNIT_TYPE.index()) != "LENGTHUNIT" {
         return false;
     }
-    match ty.as_str() {
+    let name_matches = match ty.as_str() {
         "IFCSIUNIT" => {
             let name = format!("{}{}", token(slot::IfcSIUnit::PREFIX.index()), token(slot::IfcSIUnit::NAME.index()));
             normalize_map_unit_name(&name) == preferred
@@ -113,6 +206,13 @@ fn is_length_unit_named(pass: &Pass<'_, '_>, unit: u32, preferred: &str) -> bool
             .and_then(JsVal::as_str)
             .is_some_and(|name| normalize_map_unit_name(name) == preferred),
         _ => false,
+    };
+    if !name_matches {
+        return false;
+    }
+    match standard_length_si_scale(preferred) {
+        Some(expected) => live_length_unit_si_scale(pass, unit).is_some_and(|actual| same_scale(actual, expected)),
+        None => true,
     }
 }
 

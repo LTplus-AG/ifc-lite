@@ -14287,6 +14287,125 @@
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
+  },
+  {
+   "name": "renamed-wrong-size-standard-unit-is-rejected",
+   "why": "Renaming the 0.5 m CUBIT #10 to FOOT does not match a standard foot; #12 resized to 0.3048 m and renamed to FOOT is selected instead, and enumerated E with unit #10 does not stay on #10 (#15062).",
+   "source": "length-units",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 10,
+      "attributeName": "Name",
+      "newValue": "FOOT",
+      "oldValue": null
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 12,
+      "attributeName": "Name",
+      "newValue": "FOOT",
+      "oldValue": null
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 6,
+      "attributeName": "@0",
+      "oldValue": null,
+      "newValue": {
+       "typed": {
+        "type": "IfcLengthMeasure",
+        "value": 0.3048
+       }
+      }
+     },
+     {
+      "id": "m4",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 11,
+      "attributeName": "@0",
+      "oldValue": null,
+      "newValue": [
+       "#10",
+       "#12"
+      ]
+     },
+     {
+      "id": "m5",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "P",
+      "oldValue": 1,
+      "newValue": 3,
+      "valueType": 1,
+      "dataType": "IfcLengthMeasure",
+      "unit": "FOOT"
+     },
+     {
+      "id": "m6",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "E",
+      "oldValue": "S",
+      "newValue": "L",
+      "valueType": 0,
+      "unit": "FOOT"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 9 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#14=IFCPROJECTLIBRARY('0LibraryGlobalId000014',$,'Library',$,$,$,$,$,#13);",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#3);",
+    "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#3);",
+    "#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'FOOT',#5);",
+    "#11=IFCUNITASSIGNMENT((#10,#12));",
+    "#12=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'FOOT',#6);",
+    "#13=IFCUNITASSIGNMENT((#12));",
+    "#21=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),$);",
+    "#22=IFCPROPERTYENUMERATION('Sizes',(IFCLABEL('S'),IFCLABEL('L')),#10);",
+    "#26=IFCPROPERTYSINGLEVALUE('R',$,IFCLENGTHMEASURE(1.),#10);",
+    "#27=IFCPROPERTYSET('0PsetGlobalId000000027',$,'Pset_Twice',$,(#26));",
+    "#28=IFCPROPERTYSET('0PsetGlobalId000000028',$,'Pset_Twice',$,(#21));",
+    "#29=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000029',$,$,$,(#1),#27);",
+    "#30=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000030',$,$,$,(#1),#28);",
+    "#31=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),#12);",
+    "#32=IFCPROPERTYSINGLEVALUE('E',$,IFCLABEL('L'),#12);",
+    "#33=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#31,#21,#32));",
+    "#34=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#33);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
   }
  ],
  "mergedCases": [

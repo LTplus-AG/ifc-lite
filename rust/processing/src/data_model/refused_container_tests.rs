@@ -6,8 +6,28 @@
 
 use super::refused_tests::refusals_warned;
 use crate::data_model::metadata::CONTAINER_HEAD_BYTES;
-use crate::data_model::spatial::SPATIAL_TYPES;
+use crate::data_model::spatial::is_spatial_type;
 use crate::data_model::{extract_data_model, extract_data_model_with, DataModel, DataModelEntities, DataModelOptions, EntityMetadata};
+
+const SPATIAL_TYPES: [&str; 17] = [
+    "IFCPROJECT",
+    "IFCSITE",
+    "IFCBUILDING",
+    "IFCBUILDINGSTOREY",
+    "IFCSPACE",
+    "IFCSPATIALZONE",
+    "IFCFACILITY",
+    "IFCFACILITYPART",
+    "IFCFACILITYPARTCOMMON",
+    "IFCBRIDGE",
+    "IFCBRIDGEPART",
+    "IFCROAD",
+    "IFCROADPART",
+    "IFCRAILWAY",
+    "IFCRAILWAYPART",
+    "IFCMARINEFACILITY",
+    "IFCMARINEPART",
+];
 
 /// Enough attributes to pass the limit of 256.
 fn wide() -> String {
@@ -59,6 +79,7 @@ fn read(head: &str) -> (Option<String>, Option<String>) {
 #[test]
 fn what_is_under_a_refused_container_stays_in_the_hierarchy_14718() {
     for ty in SPATIAL_TYPES {
+        assert!(is_spatial_type(ty), "{ty}");
         let id = if ty == "IFCPROJECT" { 1 } else { 2 };
         for entities in [DataModelEntities::All, DataModelEntities::Rooted] {
             let extract = |pad: &str| {

@@ -717,6 +717,10 @@ DATA;
 #44=IFCCARTESIANPOINT((200.,1.));
 #45=IFCCARTESIANPOINT((0.,1.));
 #46=IFCPOLYLINE((#20,#40,#44,#45,#20));
+#47=IFCAXIS2PLACEMENT2D(#20,#48);
+#48=IFCDIRECTION((1.,0.002));
+#49=IFCAXIS2PLACEMENT2D(#20,#50);
+#50=IFCDIRECTION((0.6,0.8));
 ENDSEC;
 END-ISO-10303-21;");
     let router = GeometryRouter::with_scale_and_rtc(0.001, (0.0, 0.0, rtc_z));
@@ -844,28 +848,35 @@ fn a_solid_that_loses_faces_to_cpu_cleanup_stays_on_the_cpu_15210() {
 
 /// Profiles over 10000:1 were never GPU records while the CPU left out their
 /// caps. Each may be one now only if its CPU mesh is closed. Widths alone do
-/// not show that: the fillets of the 0.1 strip have 2.6 micrometre chords.
+/// not show that: the fillets of the 0.1 strip have 2.6 micrometre chords. Nor
+/// does a bounding box: turned by 0.002, the 0.4 strip has one of 480:1.
 #[test]
 fn elongated_profiles_reach_the_gpu_only_with_a_closed_cpu_mesh_15210() {
-    let filleted = "IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,$,1200.,0.1,0.01)";
-    let (admitted, mesh) = extrusion_admission(filleted, [0.; 2], 0., 1., 100., 0.);
-    assert!(!crate::exact_topology::strict_closed_mesh(&mesh), "CPU cleanup opens the fillets");
-    assert!(!admitted);
+    for filleted in [
+        "IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,$,1200.,0.1,0.01)",
+        "IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,#47,4800.,0.4,0.14)",
+    ] {
+        let (admitted, mesh) = extrusion_admission(filleted, [0.; 2], 0., 1., 100., 0.);
+        assert!(!crate::exact_topology::strict_closed_mesh(&mesh), "{filleted}: CPU cleanup opens it");
+        assert!(!admitted, "{filleted}");
+    }
 
     let (mut on_gpu, mut opened) = (0, 0);
-    for t in [0.02, 0.05, 0.1, 0.5, 1., 2., 5.] {
+    let sizes = [0.02, 0.05, 0.1, 0.4, 0.5, 1., 2., 5.];
+    for (t, position) in sizes.iter().flat_map(|&t| ["$", "#47", "#49"].map(|p| (t, p))) {
         let long = 12_000. * t;
         for profile in [
-            format!("IFCRECTANGLEPROFILEDEF(.AREA.,$,$,{long:?},{t:?})"),
-            format!("IFCRECTANGLEPROFILEDEF(.AREA.,$,$,{t:?},{long:?})"),
-            format!("IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,$,{long:?},{t:?},{:?})", t * 0.1),
-            format!("IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,$,{t:?},{long:?},{:?})", t * 0.4),
-            format!("IFCRECTANGLEHOLLOWPROFILEDEF(.AREA.,$,$,{long:?},{t:?},{:?},$,$)", t * 0.2),
-            format!("IFCISHAPEPROFILEDEF(.AREA.,$,$,{t:?},{long:?},{:?},{:?},$)", t * 0.2, t * 0.2),
-            format!("IFCLSHAPEPROFILEDEF(.AREA.,$,$,{long:?},{t:?},{:?},$,$,$)", t * 0.2),
-            format!("IFCUSHAPEPROFILEDEF(.AREA.,$,$,{long:?},{t:?},{:?},{:?},$,$,$)", t * 0.2, t * 0.2),
-            format!("IFCTSHAPEPROFILEDEF(.AREA.,$,$,{long:?},{t:?},{:?},{:?},$,$,$,$,$)", t * 0.2, t * 0.2),
-            format!("IFCCSHAPEPROFILEDEF(.AREA.,$,$,{long:?},{t:?},{:?},{:?},$)", t * 0.2, t * 0.3),
+            format!("IFCRECTANGLEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?})"),
+            format!("IFCRECTANGLEPROFILEDEF(.AREA.,$,{position},{t:?},{long:?})"),
+            format!("IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?})", t * 0.1),
+            format!("IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,{position},{t:?},{long:?},{:?})", t * 0.4),
+            format!("IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?})", t * 0.35),
+            format!("IFCRECTANGLEHOLLOWPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?},$,$)", t * 0.2),
+            format!("IFCISHAPEPROFILEDEF(.AREA.,$,{position},{t:?},{long:?},{:?},{:?},$)", t * 0.2, t * 0.2),
+            format!("IFCLSHAPEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?},$,$,$)", t * 0.2),
+            format!("IFCUSHAPEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?},{:?},$,$,$)", t * 0.2, t * 0.2),
+            format!("IFCTSHAPEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?},{:?},$,$,$,$,$)", t * 0.2, t * 0.2),
+            format!("IFCCSHAPEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?},{:?},$)", t * 0.2, t * 0.3),
         ] {
             let (admitted, mesh) = extrusion_admission(&profile, [0.; 2], 0., 1., 100., 0.);
             let closed = crate::exact_topology::strict_closed_mesh(&mesh);

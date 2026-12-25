@@ -59,29 +59,43 @@ pub(super) fn same_sampled_contours(cpu: &Profile2D, gpu: &Profile2D) -> bool {
         && cpu_holes.zip(&gpu.holes).all(|(cpu, gpu)| same_ring(cpu, gpu))
 }
 
-/// A profile longer than this many times its width always gets the CPU closure
-/// probe. Such profiles are rare: a 12 m wall of 115 mm is at 100 to 1.
+/// A profile more slender than this always gets the CPU closure probe. Such
+/// profiles are rare: a 12 m wall of 115 mm is at about 100.
 const ELONGATED_PROFILE_RATIO: f64 = 1000.0;
+
+/// How slender a sampled profile is: perimeter squared over four areas, holes
+/// included. A long rectangle has its length over its width. It is never less
+/// than the ratio of the bounding box's sides, as the perimeter is at least
+/// twice the long side and the area at most their product. Unlike that ratio
+/// it does not change when the profile's `Position` turns the outline.
+pub(super) fn slenderness(profile: &Profile2D) -> f64 {
+    let (mut perimeter, mut area) = (0.0, 0.0);
+    for (i, ring) in std::iter::once(&profile.outer).chain(&profile.holes).enumerate() {
+        let ring: Ring = ring.iter().map(|p| [p.x, p.y]).collect();
+        perimeter += ring_edges(&ring).map(|(a, b)| (b[0] - a[0]).hypot(b[1] - a[1])).sum::<f64>();
+        let ring_area = crate::math::v2::polygon_area(&ring).abs();
+        area += if i == 0 { ring_area } else { -ring_area };
+    }
+    perimeter * perimeter / (4.0 * area)
+}
 
 /// Whether source hygiene may drop whole faces of this extrusion on the CPU.
 ///
 /// Hygiene removes triangles lower than [`SNAP_GRID`] metres; the shader keeps
-/// every triangle. `thinnest` is the narrowest width of the profile, `extents`
-/// its bounding box and `depth` the sweep length, all in file units; `rise` is
-/// the sweep's component normal to the profile. A side `a` by `b` leaning by
-/// `rise` has triangles at least `rise * min(a, b) / 2` high, hence the
-/// factor 2.
+/// every triangle. `thinnest` is the narrowest width of the profile and `depth`
+/// the sweep length, both in file units; `rise` is the sweep's component normal
+/// to the profile. A side `a` by `b` leaning by `rise` has triangles at least
+/// `rise * min(a, b) / 2` high, hence the factor 2.
 ///
 /// A width does not bound the chords of a fillet or an arc. An elongated
-/// profile is therefore always probed, whatever its widths (#15210). Compact
-/// ones with tiny arcs are not: the CPU opens those solids (#14344).
+/// profile (`length_ratio`, measured in the profile's own frame or by
+/// [`slenderness`]) is therefore always probed, whatever its widths (#15210).
+/// Compact ones with tiny arcs are not: the CPU opens those solids (#14344).
 pub(super) fn cpu_may_drop_faces(
-    thinnest: f64, extents: [f64; 2], depth: f64, rise: f64, unit_scale: f64,
+    thinnest: f64, length_ratio: f64, depth: f64, rise: f64, unit_scale: f64,
 ) -> bool {
-    let [x, y] = extents;
     let wide_enough = thinnest.min(depth) * rise.abs() * unit_scale >= 2.0 * SNAP_GRID;
-    let compact = x.max(y) <= ELONGATED_PROFILE_RATIO * x.min(y);
-    !(wide_enough && compact)
+    !(wide_enough && length_ratio <= ELONGATED_PROFILE_RATIO)
 }
 
 /// Whether the CPU mesh of this extrusion stays closed after source hygiene.
@@ -354,7 +368,7 @@ pub(super) fn profile_widths(profile: &Profile2D, cx: f64, cy: f64) -> Option<([
 
 #[cfg(test)]
 mod tests {
-    use super::{extrusion_rounding_bound, profile_widths, Profile2D};
+    use super::{extrusion_rounding_bound, profile_widths, slenderness, Profile2D};
     use nalgebra::{Matrix4, Point2, Vector3};
 
     #[test]
@@ -366,6 +380,21 @@ mod tests {
         assert!(extrusion_rounding_bound(&id, &id, &id, half, 1.).is_some());
         let mirror = Matrix4::new_nonuniform_scaling(&Vector3::new(1., 1., -1.));
         assert!(extrusion_rounding_bound(&id, &id, &mirror, half, 1.).is_none());
+    }
+
+    #[test]
+    fn slenderness_is_length_over_width_in_any_position_15210() {
+        let strip = |angle: f64| {
+            let turn = nalgebra::Rotation2::new(angle);
+            let outer = [[0., 0.], [4800., 0.], [4800., 0.4], [0., 0.4]]
+                .map(|[x, y]| turn * Point2::new(x, y)).to_vec();
+            slenderness(&Profile2D { outer, holes: vec![] })
+        };
+        for angle in [0., 0.002, 0.8, 2.5] {
+            assert!((strip(angle) / 12_000. - 1.).abs() < 1e-3, "{angle}: {}", strip(angle));
+        }
+        let square = [[0., 0.], [3., 0.], [3., 3.], [0., 3.]].map(|[x, y]| Point2::new(x, y)).to_vec();
+        assert_eq!(slenderness(&Profile2D { outer: square, holes: vec![] }), 4.);
     }
 
     #[test]

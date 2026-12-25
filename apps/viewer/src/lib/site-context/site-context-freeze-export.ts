@@ -8,7 +8,7 @@
  * and `cache: 'allow'` (matching `assertFrozenContainer`).
  */
 
-import { freezeContextSnapshot, type FrozenContextManifest } from '@ifc-lite/site-context';
+import type { FrozenContextManifest } from '@ifc-lite/site-context';
 import type { SiteContextModelInfo } from '@/store/slices/siteContextSlice';
 
 export function canFreezeContextModel(info: SiteContextModelInfo | undefined): boolean {
@@ -24,6 +24,7 @@ export function canFreezeContextModel(info: SiteContextModelInfo | undefined): b
 export async function createFrozenContextBundle(
   glbBytes: Uint8Array,
 ): Promise<{ manifest: FrozenContextManifest; manifestJson: string; glb: Uint8Array }> {
+  const { freezeContextSnapshot } = await import('@ifc-lite/site-context');
   const manifest = await freezeContextSnapshot(glbBytes);
   return {
     manifest,

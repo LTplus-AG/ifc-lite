@@ -17,7 +17,7 @@ import { useViewerStore } from '@/store';
 import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
 import type { PlacementCity } from './PlacementCities';
 import { toDialogResult, type EpsgResult } from './epsg-lookup-results';
-import { beginGeorefEdit, epsgFields } from './georef-authoring';
+import { beginGeorefEdit, epsgFields, withGeorefMutationRuntime } from './georef-authoring';
 import { startVisualPlacement } from './VisualPlacement';
 import { PlacementGlobe } from './PlacementGlobe';
 import { GroundHeightNote } from './ground-height-note';
@@ -96,18 +96,21 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, storeyEl
     const orthogonalHeight = height ?? (terrainHeight === null ? 0 : computeOrthogonalHeightForBaseAltitude({
       coordinateInfo, storeyElevations, projectedCRS: crs, mapConversion: conversion, lengthUnitScale, targetBaseAltitude: terrainHeight,
     }));
-    if (!Number.isFinite(orthogonalHeight) || !beginGeorefEdit(modelId, t)) return;
-    const batch = newMutationBatchId();
-    const { setGeorefFields } = useViewerStore.getState();
-    // Position first so store completion never invents an intermediate zero origin.
-    setGeorefFields(modelId, 'mapConversion', [
-      { field: 'eastings', value: easting }, { field: 'northings', value: northing },
-      { field: 'orthogonalHeight', value: orthogonalHeight }, { field: 'scale', value: conversion.scale ?? 1 },
-      { field: 'xAxisAbscissa', value: 1 }, { field: 'xAxisOrdinate', value: 0 },
-    ], batch);
-    setGeorefFields(modelId, 'projectedCRS', fields, batch);
-    onPlaced();
-    if (refine) startVisualPlacement(modelId);
+    if (!Number.isFinite(orthogonalHeight)) return;
+    withGeorefMutationRuntime(() => {
+      if (!beginGeorefEdit(modelId, t)) return;
+      const batch = newMutationBatchId();
+      const { setGeorefFields } = useViewerStore.getState();
+      // Position first so store completion never invents an intermediate zero origin.
+      setGeorefFields(modelId, 'mapConversion', [
+        { field: 'eastings', value: easting }, { field: 'northings', value: northing },
+        { field: 'orthogonalHeight', value: orthogonalHeight }, { field: 'scale', value: conversion.scale ?? 1 },
+        { field: 'xAxisAbscissa', value: 1 }, { field: 'xAxisOrdinate', value: 0 },
+      ], batch);
+      setGeorefFields(modelId, 'projectedCRS', fields, batch);
+      onPlaced();
+      if (refine) startVisualPlacement(modelId);
+    });
   }
 
   return (

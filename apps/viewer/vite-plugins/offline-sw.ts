@@ -18,7 +18,7 @@ const REOPEN_MODULES = new Set([
   // Both lazy hosts activate as soon as the reopened model is present.
   'src/components/viewer/ViewportModelOverlaysActive.tsx',
   'src/components/viewer/ViewportModelAssetsActive.tsx',
-  'src/lib/offline-opfs-boot.ts', 'src/hooks/opfsReopen.ts', 'src/lib/geo/georef-diagnosis.ts',
+  'src/lib/offline-opfs-boot.ts', 'src/hooks/opfsReopen.ts', 'src/hooks/opfsReopenSections.ts', 'src/lib/geo/georef-diagnosis.ts',
   'src/lib/overlay-parse/index.ts', 'src/lib/search/tier1-index.ts',
   'src/services/opfs-cache/opfs-cpu-geometry.ts',
   'src/lib/perf/afterLoadIdle.ts', // keeps full source revalidation on the idle queue when offline

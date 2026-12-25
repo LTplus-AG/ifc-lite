@@ -23,7 +23,6 @@
  * notice, once per model and reason; the edit itself is always kept.
  */
 
-import type { StoreApi } from 'zustand';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { serializeEntitySubgraph } from '@ifc-lite/export';
 import { RemeshClient, filterStyleWire, type RemeshConfig, type RemeshRequest, type RemeshResult, type StyleWire } from '@ifc-lite/geometry/remesh';
@@ -39,7 +38,10 @@ import type { TranslationKey } from '@/i18n';
 import { movesInFile } from '@/lib/model-placement/move-element';
 import { snapshotFilePlacements } from '@/lib/collab/session-attempt';
 import { expandAffectedSet, type RemeshCause } from './affected-set';
+import { registerRemeshDisposer, watchModelUnloads } from './remesh-unload-registry';
 import { withAuthoredStyles } from './authored-style-wire';
+
+export { watchModelUnloads };
 import { alignLoadFrame, applyLoadFrame, loadRtcFrame, sameAlignment, sameLoadFrame, sourceCoordinateInfo, type RenderFrameResult } from './render-frame';
 import { colourMergedAmong, groupByGlobalId } from './remesh-mesh-groups';
 import { awaitStoredSceneForRemesh, hydrateStoredForRemesh } from '@/lib/geometry-backing/hydrate-stored-model';
@@ -94,25 +96,7 @@ export function disposeRemeshClient(): void {
   void current?.then((c) => c.dispose(), () => undefined);
 }
 
-/**
- * Terminate the worker whenever a model is unloaded or reloaded. The worker
- * keeps whatever its wasm heap grew to (a style-wire pre-pass parses the whole
- * file, and wasm memory never shrinks), so an idle worker would otherwise pin
- * a closed model's footprint for the rest of the session. The next edit starts
- * a fresh one; style wires stay cached on the main thread, per data store.
- * Returns the unsubscribe.
- */
-export function watchModelUnloads(subscribe: StoreApi<ViewerState>['subscribe']): () => void {
-  return subscribe((state, previous) => {
-    if (state.models === previous.models) return;
-    for (const [id, model] of previous.models) {
-      if (model.ifcDataStore && state.models.get(id)?.ifcDataStore !== model.ifcDataStore) {
-        disposeRemeshClient();
-        return;
-      }
-    }
-  });
-}
+registerRemeshDisposer(disposeRemeshClient);
 
 /**
  * The worker for `config`. Synchronous once it has started, so a commit's

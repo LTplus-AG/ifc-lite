@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { storeyAttachmentDisplay } from '@/lib/actions/storey-attachment-display';
+import { readStoreyAttachmentDisplay } from '@/store/slices/mutationRuntimeBridge.entry';
 /**
  * Property Editor component for editing IFC property values inline.
  * Includes schema-aware property addition with IFC4 standard validation.
@@ -177,7 +177,7 @@ export function PropertyEditor({
   }, [handleSave, handleCancel, showScopeConfirm]);
 
   const attachment = psetName === 'IfcLite_StoreyAttachment'
-    ? storeyAttachmentDisplay(useViewerStore.getState(), modelId, entityId, currentValue, t, propName) : null;
+    ? readStoreyAttachmentDisplay(useViewerStore.getState(), modelId, entityId, currentValue, t, propName) : null;
   const displayValue = attachment?.text ?? formatDisplayValue(currentValue, t);
 
   // Non-editing view: value with pen icon on right (always visible)

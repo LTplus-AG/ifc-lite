@@ -35,6 +35,7 @@ import { diagnoseModelGeoreference, editedSiteLocation, type DiagnosisItem, type
 import { LazyByTypeMap } from '@ifc-lite/parser';
 import { afterSceneSettled, isSceneSettled } from '@/lib/scene-settled';
 import { writeSiteLocation } from '@/lib/geo/site-location-write';
+import { withGeorefMutationRuntime } from './georef-authoring';
 import { findingDetail } from './georef-finding-detail';
 import { areaOfUseText } from './epsg-area-of-use';
 import { INSPECTOR_COUNT, InspectorSectionTrigger } from './inspector-ui';
@@ -119,7 +120,6 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
   const { t, locale } = useTranslation();
   const store = useViewerStore((s) => s.models.get(modelId)?.ifcDataStore ?? null);
   const edits = useViewerStore((s) => s.georefMutations.get(modelId));
-  const setGeorefFields = useViewerStore((s) => s.setGeorefFields);
   const view = useViewerStore((s) => s.mutationViews.get(modelId) ?? null);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   // Re-check when this session's site location changes, not on every other edit; mutationVersion because
@@ -181,17 +181,20 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
 
   const apply = useCallback((item: DiagnosisItem) => {
     if (!item.fix) return;
-    const batch = newMutationBatchId();
     const { projectedCRS, mapConversion, site } = item.fix.writes;
-    if (site && !writeSiteLocation(modelId, site, batch).ok) {
-      toast.error(t('properties.georef.check.siteFixFailed'));
-      return;
-    }
-    if (projectedCRS.length) setGeorefFields(modelId, 'projectedCRS', projectedCRS, batch);
-    if (mapConversion.length) setGeorefFields(modelId, 'mapConversion', mapConversion, batch);
-    posthog.capture('georeference_set', { method: 'diagnosis_fix', code: item.finding.code });
-    toast.success(t('properties.georef.check.applied'));
-  }, [modelId, setGeorefFields, t]);
+    withGeorefMutationRuntime(() => {
+      const batch = newMutationBatchId();
+      if (site && !writeSiteLocation(modelId, site, batch).ok) {
+        toast.error(t('properties.georef.check.siteFixFailed'));
+        return;
+      }
+      const write = useViewerStore.getState().setGeorefFields;
+      if (projectedCRS.length) write(modelId, 'projectedCRS', projectedCRS, batch);
+      if (mapConversion.length) write(modelId, 'mapConversion', mapConversion, batch);
+      posthog.capture('georeference_set', { method: 'diagnosis_fix', code: item.finding.code });
+      toast.success(t('properties.georef.check.applied'));
+    });
+  }, [modelId, t]);
 
   if (!store || (state.status === 'done' && !state.diagnosis)) return null;
   const diagnosis = state.status === 'done' ? state.diagnosis : state.status === 'running' ? state.previous ?? null : null;

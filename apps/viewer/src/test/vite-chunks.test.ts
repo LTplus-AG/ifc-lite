@@ -226,6 +226,8 @@ test('the boot group claims startup modules and leaves the groups it defers to, 
     'packages/data/src/ifc-schema/generated/attributes.ts', 'packages/data/src/ifc-schema/generated/entities-ifc4x3.ts',
     'packages/parser/src/generated/schema-registry.ts', 'packages/parser/src/schema-family.ts',
     'packages/parser/src/ifc-parser.ts', 'packages/parser/src/step-envelope.ts',
+    'packages/parser/src/ifczip-extract.ts', 'packages/parser/src/lazy-by-type-scan.ts',
+    'packages/parser/src/source-project-length-unit.ts',
     'packages/flow/dist/scheduler.js', 'packages/flow/dist/checkpoint.js',
     'packages/clash/dist/run-document.js', 'packages/clash/dist/review.js',
     'packages/rules/dist/filter/filter-evaluate-entity.js', 'packages/rules/dist/filter/filter-group-rule.js',
@@ -333,6 +335,22 @@ test('lazy-barrel core allowlists stay self-contained so non-core files cannot o
     '/repo/packages/parser/src/generated/test-compile.ts',
   ]) {
     assert.equal(schemaTables.test.test(excludedPath), false, `schema-tables excludes ${excludedPath}`);
+  }
+
+  const ifczipExtract = (chunks as Record<string, unknown>).ifczipExtractChunkGroup as Group | undefined;
+  const parserGeorefHelpers = (chunks as Record<string, unknown>).parserGeorefHelpersChunkGroup as Group | undefined;
+  assert.ok(ifczipExtract && parserGeorefHelpers, 'vite-chunks must export ifczipExtractChunkGroup and parserGeorefHelpersChunkGroup');
+  for (const group of [ifczipExtract, parserGeorefHelpers]) {
+    assert.equal(group.includeDependenciesRecursively, false, group.name);
+    assert.ok(families[0]!.core.priority > group.priority && group.priority > families[0]!.lazy.priority, `${group.name} sits between parser-core and parser-lazy`);
+  }
+  for (const zipPath of ['ifczip-extract.ts', 'zip-entry.ts', 'zip-structure.ts']) {
+    assert.ok(ifczipExtract.test.test(`/repo/packages/parser/src/${zipPath}`), zipPath);
+    assert.equal(parserGeorefHelpers.test.test(`/repo/packages/parser/src/${zipPath}`), false, zipPath);
+  }
+  for (const helperPath of ['lazy-by-type-scan.ts', 'source-project-length-unit.ts']) {
+    assert.ok(parserGeorefHelpers.test.test(`/repo/packages/parser/src/${helperPath}`), helperPath);
+    assert.equal(ifczipExtract.test.test(`/repo/packages/parser/src/${helperPath}`), false, helperPath);
   }
 });
 

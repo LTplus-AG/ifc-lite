@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { storeyAttachmentDisplay } from '@/lib/actions/storey-attachment-display';
+import { readStoreyAttachmentDisplay } from '@/store/slices/mutationRuntimeBridge.entry';
 import { useViewerStore } from '@/store';
 /**
  * Property set display component with edit support.
@@ -118,7 +118,7 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
           {pset.properties.map((prop: { name: string; value: unknown; isMutated?: boolean; type?: number; dataType?: string }, index: number) => {
             const display = propertyDisplayValue(prop, projectUnits, unitDisplayOverrides ?? {}, projectUnitsAvailable, locale);
             const attachment = pset.name === 'IfcLite_StoreyAttachment' && modelId && entityId !== undefined
-              ? storeyAttachmentDisplay(useViewerStore.getState(), modelId, entityId, prop.value, t, prop.name) : null;
+              ? readStoreyAttachmentDisplay(useViewerStore.getState(), modelId, entityId, prop.value, t, prop.name) : null;
             if (attachment) { display.value = attachment.text; display.full = attachment.text; }
             const { parsed, unit } = display;
             // Names render VERBATIM: the parse path already decoded them (see

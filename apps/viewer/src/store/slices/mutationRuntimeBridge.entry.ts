@@ -9,11 +9,13 @@
  * `ensureMutationAuthoringRuntime()`.
  */
 
-export { effectiveMetadataRecord as readEffectiveMetadataRecord } from '@ifc-lite/parser';
+export { effectiveMetadataRecord as readEffectiveMetadataRecord, extractClassificationSystemsOnDemand as readEffectiveClassificationSystems } from '@ifc-lite/parser';
 export { effectiveMutationRelationships as readEffectiveMutationRelationships } from '@/sdk/adapters/query-overlay-relations';
 export { editsGeoreferencing as checkEditsGeoreferencing } from '@/lib/geo/georef-changes';
 export { planAuthoredResourceCleanup as runAuthoredResourceCleanupPlan } from '@ifc-lite/export';
 export { moveInModelAxes as resolveMoveInModelAxes } from '@/lib/model-placement/parent-axes';
+export { readStoreyInventory as readEffectiveStoreyInventory } from '@ifc-lite/create';
+export { storeyAttachmentDisplay as readStoreyAttachmentDisplay } from '@/lib/actions/storey-attachment-display';
 
 export function isMutationRuntimeBridgeLoaded(): boolean {
   return true;

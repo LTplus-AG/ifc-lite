@@ -45,7 +45,7 @@ import { SiteContextSection } from '../site-context/SiteContextSection';
 import { FloodCheckSection } from '../site-context/FloodCheckSection';
 import { CrsAssumedBadge } from './crs-assumed-badge';
 import { VisualPlacement } from './VisualPlacement';
-import { beginGeorefEdit, declareVerticalDatum, epsgFields, isVerticalDatumTarget, saveGeorefField } from './georef-authoring';
+import { beginGeorefEdit, declareVerticalDatum, epsgFields, isVerticalDatumTarget, preloadGeorefMutationRuntime, saveGeorefField, withGeorefMutationRuntime } from './georef-authoring';
 import { GeorefEmptyState } from './georef-empty-state';
 import { GeorefCompleteRow } from './georef-complete-row';
 import { GeorefDiagnosis, GeorefSiteLocation } from './georef-diagnosis-gate';
@@ -79,8 +79,6 @@ export interface GeoreferencingPanelProps {
 export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVersion, coordinateInfo, geometryResult, lengthUnitScale, storeyElevations, showSurroundings = true }: GeoreferencingPanelProps) {
   const { t, locale } = useTranslation();
   const georefMutations = useViewerStore(s => s.georefMutations);
-  const setGeorefField = useViewerStore(s => s.setGeorefField);
-  const setGeorefFields = useViewerStore(s => s.setGeorefFields);
   const cesiumEnabled = useViewerStore(s => s.cesiumEnabled);
   const cesiumSourceModelId = useViewerStore(s => s.cesiumSourceModelId);
   const heightsAreEllipsoidal = useViewerStore(s => !!modelId && s.cesiumEllipsoidalModelIds.has(modelId));
@@ -202,78 +200,80 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
   }, [addModel, locale, t]);
 
   const handleSave = useCallback((entity: 'projectedCRS' | 'mapConversion', field: string, value: string | number) => {
-    if (!modelId || !setGeorefField) return;
-    const oldValue = entity === 'projectedCRS'
-      ? mergedCRS?.[field as keyof ProjectedCRS]
-      : mergedConversion?.[field as keyof MapConversion];
-    if (!saveGeorefField(modelId, t, entity, field, value, oldValue as string | number | undefined)) return;
-    posthog.capture('georeference_set', { method: 'crs_field', entity, field });
-    requestAlignmentReload();
-  }, [t, modelId, setGeorefField, mergedCRS, mergedConversion, requestAlignmentReload]);
+    if (!modelId) return;
+    const oldValue = entity === 'projectedCRS' ? mergedCRS?.[field as keyof ProjectedCRS] : mergedConversion?.[field as keyof MapConversion];
+    withGeorefMutationRuntime(() => {
+      if (!saveGeorefField(modelId, t, entity, field, value, oldValue as string | number | undefined)) return;
+      posthog.capture('georeference_set', { method: 'crs_field', entity, field });
+      requestAlignmentReload();
+    });
+  }, [t, modelId, mergedCRS, mergedConversion, requestAlignmentReload]);
 
-  // Handle angle edit: compute and set both XAxisAbscissa and XAxisOrdinate
   const handleAngleChange = useCallback((abscissa: number, ordinate: number) => {
-    if (!modelId || !setGeorefFields || !beginGeorefEdit(modelId, t)) return;
-    setGeorefFields(modelId, 'mapConversion', [
-      { field: 'xAxisAbscissa', value: abscissa, oldValue: mergedConversion?.xAxisAbscissa },
-      { field: 'xAxisOrdinate', value: ordinate, oldValue: mergedConversion?.xAxisOrdinate },
-    ]);
-    posthog.capture('georeference_set', { method: 'true_north' });
-    requestAlignmentReload();
-  }, [t, modelId, setGeorefFields, mergedConversion, requestAlignmentReload]);
+    if (!modelId) return;
+    withGeorefMutationRuntime(() => {
+      const write = useViewerStore.getState().setGeorefFields;
+      if (!write || !beginGeorefEdit(modelId, t)) return;
+      write(modelId, 'mapConversion', [
+        { field: 'xAxisAbscissa', value: abscissa, oldValue: mergedConversion?.xAxisAbscissa },
+        { field: 'xAxisOrdinate', value: ordinate, oldValue: mergedConversion?.xAxisOrdinate },
+      ]);
+      posthog.capture('georeference_set', { method: 'true_north' });
+      requestAlignmentReload();
+    });
+  }, [t, modelId, mergedConversion, requestAlignmentReload]);
 
-  // Handle position picked from the map (reverse-projected easting/northing + optional terrain height)
   const handleApplyPosition = useCallback((position: PickedPosition) => {
-    if (!modelId || !setGeorefFields || !beginGeorefEdit(modelId, t)) return;
+    if (!modelId) return;
     const fields: Array<{ field: string; value: number; oldValue?: number }> = [
       { field: 'eastings', value: position.easting, oldValue: mergedConversion?.eastings },
       { field: 'northings', value: position.northing, oldValue: mergedConversion?.northings },
     ];
     if (position.terrainHeight !== null) {
-      // position.terrainHeight is the world altitude where the user wants the
-      // base of the model — translate to OrthogonalHeight using the same
-      // bounds/shift accounting as the auto-clamp path.
-      fields.push({
-        field: 'orthogonalHeight',
-        value: oHeightForBaseAltitude(position.terrainHeight),
-        oldValue: mergedConversion?.orthogonalHeight,
-      });
+      fields.push({ field: 'orthogonalHeight', value: oHeightForBaseAltitude(position.terrainHeight), oldValue: mergedConversion?.orthogonalHeight });
     }
-    setGeorefFields(modelId, 'mapConversion', fields);
-    posthog.capture('georeference_set', {
-      method: 'map_pick',
-      has_terrain_height: position.terrainHeight !== null,
+    withGeorefMutationRuntime(() => {
+      const write = useViewerStore.getState().setGeorefFields;
+      if (!write || !beginGeorefEdit(modelId, t)) return;
+      write(modelId, 'mapConversion', fields);
+      posthog.capture('georeference_set', { method: 'map_pick', has_terrain_height: position.terrainHeight !== null });
+      setConversionOpen(true);
+      requestAlignmentReload();
     });
-    setConversionOpen(true);
-    requestAlignmentReload();
-  }, [t, modelId, setGeorefFields, mergedConversion, requestAlignmentReload, oHeightForBaseAltitude]);
+  }, [t, modelId, mergedConversion, requestAlignmentReload, oHeightForBaseAltitude]);
 
   const initializeMapConversionDefaults = useCallback((batch?: string) => {
-    if (!modelId || !setGeorefFields || !beginGeorefEdit(modelId, t)) return;
-    setGeorefFields(modelId, 'mapConversion', [
-      { field: 'eastings', value: mergedConversion?.eastings ?? 0, oldValue: mergedConversion?.eastings },
-      { field: 'northings', value: mergedConversion?.northings ?? 0, oldValue: mergedConversion?.northings },
-      { field: 'orthogonalHeight', value: mergedConversion?.orthogonalHeight ?? 0, oldValue: mergedConversion?.orthogonalHeight },
-      { field: 'xAxisAbscissa', value: mergedConversion?.xAxisAbscissa ?? 1, oldValue: mergedConversion?.xAxisAbscissa },
-      { field: 'xAxisOrdinate', value: mergedConversion?.xAxisOrdinate ?? 0, oldValue: mergedConversion?.xAxisOrdinate },
-      { field: 'scale', value: mergedConversion?.scale ?? 1, oldValue: mergedConversion?.scale },
-    ], batch);
-    setConversionOpen(true);
-    requestAlignmentReload();
-  }, [t, modelId, setGeorefFields, mergedConversion, requestAlignmentReload]);
+    if (!modelId) return;
+    withGeorefMutationRuntime(() => {
+      const write = useViewerStore.getState().setGeorefFields;
+      if (!write || !beginGeorefEdit(modelId, t)) return;
+      write(modelId, 'mapConversion', [
+        { field: 'eastings', value: mergedConversion?.eastings ?? 0, oldValue: mergedConversion?.eastings },
+        { field: 'northings', value: mergedConversion?.northings ?? 0, oldValue: mergedConversion?.northings },
+        { field: 'orthogonalHeight', value: mergedConversion?.orthogonalHeight ?? 0, oldValue: mergedConversion?.orthogonalHeight },
+        { field: 'xAxisAbscissa', value: mergedConversion?.xAxisAbscissa ?? 1, oldValue: mergedConversion?.xAxisAbscissa },
+        { field: 'xAxisOrdinate', value: mergedConversion?.xAxisOrdinate ?? 0, oldValue: mergedConversion?.xAxisOrdinate },
+        { field: 'scale', value: mergedConversion?.scale ?? 1, oldValue: mergedConversion?.scale },
+      ], batch);
+      setConversionOpen(true);
+      requestAlignmentReload();
+    });
+  }, [t, modelId, mergedConversion, requestAlignmentReload]);
 
   const handleEpsgSelect = useCallback((result: EpsgResult) => {
-    if (!modelId || !setGeorefFields || !beginGeorefEdit(modelId, t)) return;
+    if (!modelId) return;
     const fieldUpdates = epsgFields(result, mergedCRS);
-    // The CRS and its default conversion are one undo step: undoing only the conversion would leave a CRS with no position.
-    const batch = newMutationBatchId();
-    setGeorefFields(modelId, 'projectedCRS', fieldUpdates, batch);
-    if (!mergedConversion && !mutations?.mapConversion) {
-      initializeMapConversionDefaults(batch);
-    }
-    setCrsOpen(true);
-    requestAlignmentReload();
-  }, [t, modelId, setGeorefFields, mergedCRS, mergedConversion, mutations, initializeMapConversionDefaults, requestAlignmentReload]);
+    withGeorefMutationRuntime(() => {
+      const write = useViewerStore.getState().setGeorefFields;
+      if (!write || !beginGeorefEdit(modelId, t)) return;
+      // The CRS and its default conversion are one undo step: undoing only the conversion would leave a CRS with no position.
+      const batch = newMutationBatchId();
+      write(modelId, 'projectedCRS', fieldUpdates, batch);
+      if (!mergedConversion && !mutations?.mapConversion) initializeMapConversionDefaults(batch);
+      setCrsOpen(true);
+      requestAlignmentReload();
+    });
+  }, [t, modelId, mergedCRS, mergedConversion, mutations, initializeMapConversionDefaults, requestAlignmentReload]);
 
   const hasData = mergedCRS || mergedConversion;
   const editable = enableEditing && !!modelId && canUseStandardGeoreferencing && !isReadOnlyCoordinateOperation(georef);
@@ -348,27 +348,19 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
           view, which must not be hidden behind a collapsed section. */}
       {doubleGeoref && <DoubleGeorefNotice doubleGeoref={doubleGeoref} />}
 
-      {/* IfcProjectedCRS */}
       {mergedCRS && (
         <ProjectedCrsSection
-          mergedCRS={mergedCRS}
-          open={crsOpen}
-          onToggle={() => setCrsOpen(!crsOpen)}
-          editable={editable}
-          isMutated={isMutated}
-          onSave={handleSave}
+          mergedCRS={mergedCRS} open={crsOpen} editable={editable} isMutated={isMutated} onSave={handleSave}
+          onToggle={() => { if (!crsOpen && editable) preloadGeorefMutationRuntime(); setCrsOpen(!crsOpen); }}
         />
       )}
 
       {!mergedCRS && editable && mergedConversion && <GeorefCompleteRow modelId={modelId} missing="crs" onEpsgSelect={handleEpsgSelect} />}
 
-      {/* IfcMapConversion */}
       {mergedConversion && (
         <MapConversionSection
-          mergedConversion={mergedConversion}
-          open={conversionOpen}
-          onToggle={() => setConversionOpen(!conversionOpen)}
-          modelId={modelId}
+          mergedConversion={mergedConversion} open={conversionOpen} modelId={modelId}
+          onToggle={() => { if (!conversionOpen && editable) preloadGeorefMutationRuntime(); setConversionOpen(!conversionOpen); }}
           editable={editable}
           mapUnitSuffix={mapUnitSuffix}
           angleToGridNorth={angleToGridNorth}

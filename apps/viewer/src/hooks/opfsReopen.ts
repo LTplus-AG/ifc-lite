@@ -53,7 +53,7 @@ import {
   type RetainedOpfsRead,
 } from '../services/opfs-cache/opfs-store.js';
 import { decodeOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js';
-import { backOpfsAnalysis, decodeOpfsSections, needsWorldView, opfsGeometryResult, seedOpfsSymbolicFlat, type OpfsSections } from './opfsReopenSections.js';
+import type { OpfsSections } from './opfsReopenSections.js';
 import { endUnusedOpfsRead, exceedsBufferLimit, policyNeedsQuantized, policyOfKey, readStoredCopy } from './opfsReopenRead.js';
 import { registerOpfsFastReopen, type OpfsFastReopenHookParams } from './opfsReopenBridge.js';
 import { loadPhase } from '@/lib/file-opening-text';
@@ -182,6 +182,8 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     const georefModPromise = importOptionalChunk(() => import('../lib/geo/georef-diagnosis.js'), error => {
       console.warn('[OPFS Cache] Georeference facts unavailable:', error);
     });
+    // Load the metadata-decode half only on a confirmed OPFS cache hit, in parallel with GPU read.
+    const sectionsModPromise = import('./opfsReopenSections.js');
     let supply: ReturnType<typeof instancedShardSupplyToken> | null = null;
     const begin = () => {
       try { beginLoad(true); } catch (err) { beginLoadThrew = true; throw err; }
@@ -189,8 +191,8 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     };
     if (drawFirst) begin(); // the store reset renders while the worker reads
     const decodeMetadata = async (): Promise<OpfsSections | null> => {
-      const [metaBuf, sourceBuf] = await metadata;
-      return metaBuf && sourceBuf && !isStale() ? decodeOpfsSections(metaBuf, sourceBuf, file.name, trace) : null;
+      const [[metaBuf, sourceBuf], sectionsMod] = await Promise.all([metadata, sectionsModPromise]);
+      return metaBuf && sourceBuf && !isStale() ? sectionsMod.decodeOpfsSections(metaBuf, sourceBuf, file.name, trace) : null;
     };
 
     const [gpuBuf, renderer, fileHeld] = await Promise.all([needed(trace.span('cache.snapshotRead', () => stream.gpu)), waitRendererReady(() => unreadable() || refused || isStale(), trace), holding]);
@@ -234,8 +236,10 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
         await cleanupOnMiss(true);
         return 'miss';
       }
+      const sectionsMod = await sectionsModPromise;
+      if (isStale()) return 'stale';
       // Cesium needs CPU meshes. Keep authored World View models on the ordinary mesh-supplying path.
-      if (needsWorldView(sections)) return 'miss';
+      if (sectionsMod.needsWorldView(sections)) return 'miss';
     }
     const pickingReady = await trace.span('cache.pickingReady', () => renderer.prepareDirectSnapshotPicking(decodedGpu.instancedShards.length > 0));
     if (!pickingReady) return isStale() ? 'stale' : 'miss';
@@ -290,23 +294,24 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       if (document.visibilityState !== 'hidden') await firstVisible.then(yieldToTask);
       sections = await decodeMetadata();
     }
+    const sectionsMod = await sectionsModPromise;
     let lost = adoptionLost();
     if (lost) { await cleanupOnMiss(lost === 'miss' && !sections); return lost; } // a corrupt copy goes either way
-    if (!sections || (drawFirst && needsWorldView(sections))) {
+    if (!sections || (drawFirst && sectionsMod.needsWorldView(sections))) {
       await cleanupOnMiss(true); // corrupt, or an entry that wrongly says it has no World View: kept, it would draw and withdraw on every open
       return 'miss';
     }
     const { dataStore, hasGeorefFacts, georefFacts } = sections;
-    const geometryResult = trace.span('cache.geometryResult', () => opfsGeometryResult(sections));
+    const geometryResult = trace.span('cache.geometryResult', () => sectionsMod.opfsGeometryResult(sections));
     if (hasGeorefFacts) {
       const georefMod = await georefModPromise;
       lost = adoptionLost();
       if (lost) { await cleanupOnMiss(false); return lost; }
       georefMod?.seedCachedGeorefFacts(dataStore, georefFacts ?? null);
     }
-    const afterPublish = seedOpfsSymbolicFlat(sections);
+    const afterPublish = sectionsMod.seedOpfsSymbolicFlat(sections);
     const adoptedEntry = entry;
-    backOpfsAnalysis(dataStore, sections, adoptedEntry);
+    sectionsMod.backOpfsAnalysis(dataStore, sections, adoptedEntry);
 
     // Geometry, metadata, registry and load end go out in one synchronous block: React renders the finished model once.
     let totalMs: number | null = null;

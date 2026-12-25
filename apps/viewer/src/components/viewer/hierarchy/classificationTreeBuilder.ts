@@ -29,10 +29,7 @@ export interface ClassificationTreeLabels {
   editionNotSpecified: string;
 }
 
-/** A classification or reference row, as opposed to an IfcGroup row. */
-export function isClassificationRow(node: Pick<TreeNode, 'type' | 'ifcType'>): boolean {
-  return node.type === 'group' && (node.ifcType === 'IfcClassification' || node.ifcType === 'IfcClassificationReference');
-}
+export { isClassificationRow } from './isClassificationRow.js';
 
 function rowLabel(node: ClassificationUsageNode, systemName: string, labels: ClassificationTreeLabels): Pick<TreeNode, 'name' | 'secondaryName'> {
   if (node.kind === 'no-system') return { name: labels.noSystem };

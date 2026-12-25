@@ -9,6 +9,7 @@ import { createCollabDoc, entitiesMap, LOCAL_ORIGIN } from '../src/doc/schema.js
 import { createEntity, deleteEntity, deleteQuantityValue, getQuantityValue, setQuantityValue } from '../src/doc/entity.js';
 import { declaredQuantity, listDeclaredQuantities, quantityTypesMap, type QuantityDeclaration } from '../src/doc/quantity-types.js';
 import { seedFromIfcx } from '../src/snapshot/from-ifcx.js';
+import { seedFromStep } from '../src/snapshot/from-step.js';
 import { createUndoManager } from '../src/undo.js';
 
 const WALL = '/m0/wall', SET = 'Qto_WallBaseQuantities', NAME = 'Size';
@@ -50,6 +51,17 @@ describe('what a quantity measures', () => {
     const doc = room();
     write(doc, 3000, LENGTH);
     expect(read(doc)).toEqual({ value: 3000, declared: LENGTH });
+  });
+
+  it('is taken from what a file states, never from what every object has', () => {
+    const doc = createCollabDoc();
+    seedFromStep(doc, { entities: [
+      { guid: 'a', ifcClass: 'IfcWall', quantities: JSON.parse('{"__proto__":{"constructor":4}}'), quantityTypes: {} },
+      { guid: 'b', ifcClass: 'IfcWall', quantities: { [SET]: { constructor: 5, [NAME]: 6 } }, quantityTypes: { [SET]: { [NAME]: AREA } } },
+      { guid: 'c', ifcClass: 'IfcWall', quantities: JSON.parse('{"__proto__":{"constructor":7}}'), quantityTypes: JSON.parse('{"__proto__":{"constructor":{"type":"IfcQuantityArea"}}}') },
+    ] });
+    expect(listDeclaredQuantities(doc).map(({ set, name, value, declaration }) => [set, name, value, declaration]))
+      .toEqual([[SET, NAME, 6, AREA], ['__proto__', 'constructor', 7, AREA]]);
   });
 
   it.each([[1, 2], [2, 1]])('ends as one matching pair for two people who set it at once (clients %i and %i)', (first, second) => {

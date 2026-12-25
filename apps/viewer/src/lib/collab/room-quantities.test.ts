@@ -180,6 +180,9 @@ describe('the file a joiner exports', () => {
     const corrected = await exported(store, (view, wall) => { view.setQuantity(wall, SET, 'Duration', 13, QuantityType.Time); });
     assert.ok(corrected.records.includes("IFCQUANTITYTIME('Duration',$,$,13.)"));
     assert.deepEqual(corrected.warnings, named(depth, custom));
+    const retyped = await exported(store, (view, wall) => { view.setQuantity(wall, 'Qto_Custom', 'Duration', 12, QuantityType.Time); });
+    assert.ok(retyped.records.filter((each) => each === "IFCQUANTITYTIME('Duration',$,$,12.)").length === 2);
+    assert.deepEqual(retyped.warnings, named(duration, depth));
     const removed = await exported(store, (view, wall) => { view.deleteQuantity(wall, SET, 'Duration'); view.deleteQuantitySet(wall, 'Qto_Custom'); view.deleteQuantitySet(wall, 'Q'); });
     assert.deepEqual([removed.records, removed.warnings], [["IFCQUANTITYLENGTH('Length',$,$,3000.)"], []]);
   });
@@ -264,6 +267,8 @@ describe('the file a joiner exports', () => {
     const { records, warnings } = await exported(store, (view, wall) => { view.setQuantity(wall, 'Q', 'Width', 8, QuantityType.Length); });
     assert.deepEqual(records, ["IFCQUANTITYLENGTH('Length',$,#6,1.)", "IFCQUANTITYLENGTH('Length',$,$,2000.)", "IFCQUANTITYLENGTH('Width',$,$,7.)"]);
     assert.deepEqual(warnings, [`1 quantity value(s) of the shared model not written: #10 Q.Width ${SAME_NAME}`]);
+    const removed = await exported(store, (view, wall) => { view.deleteQuantitySet(wall, 'Q'); });
+    assert.deepEqual([removed.records, removed.warnings], [records, [`2 quantity value(s) of the shared model not written: #10 Q.Length ${SAME_NAME}, #10 Q.Width ${SAME_NAME}`]]);
   });
 
   it('keeps the unit of a count when another of its set is edited', async () => {

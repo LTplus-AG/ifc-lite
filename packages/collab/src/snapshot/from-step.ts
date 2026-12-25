@@ -73,6 +73,10 @@ export interface StepSeedEntity {
   quantityTypes?: Record<string, Record<string, QuantityDeclaration | undefined>>;
 }
 
+/** The names come from a file, and one like `constructor` is found on every object. */
+const own = <T>(record: Readonly<Record<string, T>> | undefined, name: string): T | undefined =>
+  record && Object.hasOwn(record, name) ? record[name] : undefined;
+
 /** Minimal model view the seeder consumes (the viewer adapts its store to this). */
 export interface StepSeedSource {
   entities: Iterable<StepSeedEntity>;
@@ -174,8 +178,9 @@ export function seedFromStep(
       }
       if (ent.quantities) {
         for (const [qsetName, quantities] of Object.entries(ent.quantities)) {
+          const types = own(ent.quantityTypes, qsetName);
           for (const [quantityName, value] of Object.entries(quantities)) {
-            setQuantityValue(doc, path, qsetName, quantityName, value, ent.quantityTypes?.[qsetName]?.[quantityName]);
+            setQuantityValue(doc, path, qsetName, quantityName, value, own(types, quantityName));
           }
         }
       }

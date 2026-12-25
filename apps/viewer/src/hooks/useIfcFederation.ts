@@ -15,7 +15,6 @@ import type { ModelLoadOptions, FederationAddModelOptions, CompositionOutcome, C
 import { useCallback, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '../store/index.js';
-import { IfcQuery } from '@ifc-lite/query';
 import { realignLoadedFederation } from './ingest/realignLoadedFederation.js';
 import { convergeFederationRtcFrame } from './ingest/federationRtcRebase.js';
 import { streamedFailureShown } from './ingest/loadFailureReport.js';
@@ -53,7 +52,6 @@ export function useIfcFederation(
     setError,
     setProgress,
     // Multi-model state and actions
-    getModel,
     // Federation Registry helpers
     fromGlobalId,
     findModelForGlobalId,
@@ -62,7 +60,6 @@ export function useIfcFederation(
     setLoading: s.setLoading,
     setError: s.setError,
     setProgress: s.setProgress,
-    getModel: s.getModel,
     fromGlobalId: s.fromGlobalId,
     findModelForGlobalId: s.findModelForGlobalId,
     resolveGlobalIdFromModels: s.resolveGlobalIdFromModels,
@@ -195,15 +192,6 @@ export function useIfcFederation(
   const removeModel = useCallback((modelId: string) => removeFederatedModel(modelId), []);
 
   /**
-   * Get query instance for a specific model
-   */
-  const getQueryForModel = useCallback((modelId: string): IfcQuery | null => {
-    const model = getModel(modelId);
-    if (!model || !model.ifcDataStore) return null;
-    return new IfcQuery(model.ifcDataStore);
-  }, [getModel]);
-
-  /**
    * Load multiple files sequentially (WASM parser isn't thread-safe)
    * Each file fully loads before the next one starts
    */
@@ -276,7 +264,6 @@ export function useIfcFederation(
   return {
     addModel, addProcessedModel,
     removeModel,
-    getQueryForModel,
     loadFilesSequentially,
     loadFederatedIfcx,
     addIfcxOverlays,

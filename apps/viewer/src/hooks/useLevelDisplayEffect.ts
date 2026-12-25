@@ -5,35 +5,28 @@
 /**
  * Drive the Exploded level-display offsets, and keep the Solo mode flag honest.
  *
- * Stacked:
- *   - Subtract any previously-applied Exploded offsets so the renderer's mesh
- *     positions revert to their loaded values.
- *
- * Exploded:
- *   - Compute current per-storey and per-entity target offsets for each loaded
- *     model, diff against the last applied per-entity offsets, and push the
- *     deltas into `pendingMeshTranslations`. This also catches membership edits
- *     while the Exploded gap stays unchanged.
- *
- * Solo:
- *   - NOT handled here. Solo == "this storey isolated", which is the existing
- *     `selectedStoreys` filter (resolved to globalIds by `computedIsolatedIds`
- *     in ViewportContainer). `applyLevelDisplayMode` sets that filter on entry
- *     and clears it on exit, so there is ONE isolation channel and it can never
- *     get stranded across a mode switch. Solo also carries no Exploded offsets,
- *     so the offset effect below reverts any lift when entering Solo.
- *
- * The second effect is a guard: if the storey isolation is cleared anywhere
- * else (hierarchy footer ×, Home / Show-all, Esc), drop the Solo flag back to
- * Stacked so the segmented control and the in-viewport chip stay truthful.
+ * `lib/level-targets.ts` (and its `@ifc-lite/create` storey-elevation and
+ * spatial-group helpers) loads on demand the first time Exploded mode is
+ * activated, keeping it off the cold viewer boot path.
  */
 
 import { useEffect, useSyncExternalStore } from 'react';
 import { useViewerStore } from '@/store';
 import { gpuParametricGlobalRevision, subscribeGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { diffEntityLevelOffsets, type StoreyOffsets } from '@/lib/level-offsets';
-import { levelTargetOf, sameLevelEntry } from '@/lib/level-targets';
+import { ensureLevelTargetsLoaded, useLevelTargetsModule } from '@/lib/level-targets.entry';
 import type { AppliedEntityLevelOffsets } from '@/store/slices/levelDisplaySlice';
+
+type LevelEntry = AppliedEntityLevelOffsets extends Map<string, infer E> ? E : never;
+
+function sameLevelEntry(a: LevelEntry, b: LevelEntry): boolean {
+  if (a === b) return true;
+  if (a.store !== b.store || a.offsets.size !== b.offsets.size) return false;
+  for (const [id, offset] of a.offsets) {
+    if (b.offsets.get(id) !== offset || b.geometryRefs.get(id) !== a.geometryRefs.get(id)) return false;
+  }
+  return true;
+}
 
 function sameStoreyOffsets(a: ReadonlyMap<string, StoreyOffsets>, b: ReadonlyMap<string, StoreyOffsets>): boolean {
   if (a.size !== b.size) return false;
@@ -68,16 +61,21 @@ export function useLevelDisplayEffect(): void {
   const selectedStoreys = useViewerStore((s) => s.selectedStoreys);
   const setLevelDisplayMode = useViewerStore((s) => s.setLevelDisplayMode);
   const gpuParametricRev = useSyncExternalStore(subscribeGpuParametricBlobs, gpuParametricGlobalRevision);
+  const levelTargets = useLevelTargetsModule();
 
   useEffect(() => {
     // Compute the target Exploded offsets per model. `target` is empty unless
     // Exploded is active — diffing against the previously-applied offsets then
     // reverts any lift (covers Stacked and Solo).
+    if (levelDisplayMode === 'exploded' && !levelTargets) {
+      ensureLevelTargetsLoaded();
+      return;
+    }
     const target: typeof appliedStoreyOffsets = new Map();
     const targetEntities: AppliedEntityLevelOffsets = new Map();
-    if (levelDisplayMode === 'exploded') {
+    if (levelDisplayMode === 'exploded' && levelTargets) {
       for (const modelId of models.keys()) {
-        const next = levelTargetOf(modelId, models, explodedGap, mutationViews.get(modelId), appliedEntityLevelOffsets.get(modelId));
+        const next = levelTargets.levelTargetOf(modelId, models, explodedGap, mutationViews.get(modelId), appliedEntityLevelOffsets.get(modelId));
         if (next && next.storeys.size > 0) target.set(modelId, next.storeys);
         if (next?.entry) targetEntities.set(modelId, next.entry);
       }
@@ -120,7 +118,7 @@ export function useLevelDisplayEffect(): void {
     // are mutable and can retain their identity across edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [levelDisplayMode, explodedGap, models, mutationViews, mutationVersion, gpuParametricRev,
-    queueLevelMoves, setAppliedStoreyOffsets, setAppliedEntityLevelOffsets]);
+    queueLevelMoves, setAppliedStoreyOffsets, setAppliedEntityLevelOffsets, levelTargets]);
 
   // Guard: Solo is "a storey isolated via selectedStoreys". If that isolation
   // is dropped from anywhere else, Solo is no longer active — fall back to

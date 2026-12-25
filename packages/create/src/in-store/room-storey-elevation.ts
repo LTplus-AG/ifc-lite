@@ -2,8 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { EntityExtractor, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
+
+/** Match `resolveEffectiveEntityRecord`'s `literalReadValues` unwrapping for `{ literal: string }`. */
+function unwrapLiteral(value: unknown): unknown {
+  return value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string'
+    ? value.literal
+    : value;
+}
 
 /** Renderer-frame floor height for a live storey, including authored Elevation. */
 export function effectiveStoreyElevation(
@@ -29,17 +37,36 @@ export function effectiveStoreyElevation(
     : null;
   const entity = created ?? source;
   if (entity) {
-    const record = resolveEffectiveEntityRecord(entity, {
-      retype,
-      named: named.map(({ name, value }) => [name, value] as const),
-      positional: positional ?? [],
-    }, store.schemaVersion);
-    const value = record.attributes[9]; // IfcBuildingStorey.Elevation in IFC2X3/IFC4.
-    const raw = typeof value === 'number' ? value
-      : typeof value === 'string' && value.trim() ? Number(value)
-      : value && typeof value === 'object' && 'real' in value && typeof value.real === 'number'
-        ? value.real
-        : Array.isArray(value) && typeof value[1] === 'number' ? value[1] : undefined;
+    // IfcBuildingStorey is the only class across IFC2X3, IFC4, and IFC4X3 that
+    // declares an `Elevation` attribute, and always at positional slot 9.
+    // Match `resolveEffectiveEntityRecord` / `retypedAttributes` without pulling
+    // all three full schema registries into viewer cold boot:
+    // - No retype, same-class retype, or an unknown source/target class keeps
+    //   `entity.attributes[9]` verbatim (keyword-only swap fallback).
+    // - Cross-class retype between known schema classes resets slot 9 to null
+    //   (no other known schema class has an `Elevation` attribute to carry over).
+    const srcUpper = entity.type.toUpperCase();
+    const effUpper = (retype ?? entity.type).toUpperCase();
+    const effectiveIsStorey = effUpper === 'IFCBUILDINGSTOREY';
+    const knownInSchema = (srcUpper in IFC_ENTITY_NAMES) && (effUpper in IFC_ENTITY_NAMES);
+    let value: unknown = (!retype || srcUpper === effUpper || !knownInSchema)
+      ? entity.attributes[9]
+      : null;
+    if (effectiveIsStorey) {
+      for (const { name, value: next } of named) {
+        if (name === 'Elevation') value = next;
+      }
+    }
+    if (positional?.has(9)) value = positional.get(9);
+    const unwrapped = unwrapLiteral(value);
+    const tupleValue = Array.isArray(unwrapped) ? unwrapLiteral(unwrapped[1]) : undefined;
+    const raw = typeof unwrapped === 'number' ? unwrapped
+      : typeof unwrapped === 'string' && unwrapped.trim() ? Number(unwrapped)
+      : unwrapped && typeof unwrapped === 'object' && 'real' in unwrapped && typeof unwrapped.real === 'number'
+        ? unwrapped.real
+      : typeof tupleValue === 'number' ? tupleValue
+      : typeof tupleValue === 'string' && tupleValue.trim() ? Number(tupleValue)
+      : undefined;
     if (raw !== undefined && Number.isFinite(raw)) return raw * (store.lengthUnitScale ?? 1);
   }
   // The parsed hierarchy also includes ObjectPlacement-Z when Elevation is null.

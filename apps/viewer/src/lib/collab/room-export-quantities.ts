@@ -108,9 +108,9 @@ export class RoomExportQuantities {
     return inUnitOfFile(original, this.units) === null ? null : { name, value, type: original.type };
   }
 
-  /** Whether an equal number also measures what it does in the file. With nothing known to the contrary it does. */
+  /** Whether an equal number also measures what it does in the file. It does when the room notes nothing, not when it notes that this is not known. */
   private sameMeaning(noted: Quantity | null | undefined, original: Quantity): boolean {
-    if (!noted) return true;
+    if (!noted) return noted === undefined;
     const inRoom = inUnitOfFile(noted, this.units), inFile = inUnitOfFile(original, this.units);
     if (inRoom !== null || inFile !== null) return noted.type === original.type && inRoom === inFile;
     // Neither can be converted, so the units themselves have to be the same.

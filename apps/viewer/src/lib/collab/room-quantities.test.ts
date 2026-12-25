@@ -159,6 +159,17 @@ describe('the file a joiner exports', () => {
     assert.deepEqual(warnings, [`1 quantity value(s) of the shared model not written: #10 ${SET}.NetArea ${UNKNOWN}`]);
   });
 
+  it('is named when the room no longer knows what an equal number measures', async () => {
+    const shared = await share(FILE), store = await join(shared);
+    assert.deepEqual((await exported(store)).warnings, [], 'nothing was changed');
+    collab.setQuantityValue(shared.doc, shared.wall, SET, 'Length', 3000, { type: null });
+    collab.setQuantityValue(shared.doc, shared.wall, SET, 'Duration', 13, { type: 'IfcQuantityCount' });
+    oldWrite(shared.doc, shared.wall, SET, 'Duration', 12);
+    const { records, warnings } = await exported(store);
+    assert.deepEqual(records, ["IFCQUANTITYLENGTH('Length',$,$,3000.)", "IFCQUANTITYTIME('Duration',$,$,12.)"]);
+    assert.deepEqual(warnings, [`2 quantity value(s) of the shared model not written: #10 ${SET}.Length ${UNKNOWN}, #10 ${SET}.Duration ${UNKNOWN}`]);
+  });
+
   it('has a number in the unit of the file when this person took its own unit away', async () => {
     const shared = await share(FILE);
     collab.setQuantityValue(shared.doc, shared.wall, SET, 'Length', 3.5, { type: 'IfcQuantityLength', unit: { symbol: 'm', siScale: 1 } });

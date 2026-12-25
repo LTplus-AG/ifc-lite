@@ -71,15 +71,14 @@ test('pip cache dependency lockfile exists on disk', () => {
   assert.equal(existsSync(join(REPO_ROOT, PIP_LOCK)), true, `${PIP_LOCK} must exist`);
 });
 
-test('server-binaries.yml drops unused stable toolchain and caches Cargo per target', () => {
+test('server-binaries.yml drops unused stable toolchain, caches validation jobs, and keeps release cache-isolated', () => {
   const wf = loadWorkflow('.github/workflows/server-binaries.yml');
-  const expectedJobs = [
+  const validatedJobs = [
     'validate-server-binaries',
     'validate-server-binaries-cross',
-    'release-server-binaries',
   ];
 
-  for (const jobId of expectedJobs) {
+  for (const jobId of validatedJobs) {
     const steps = wf.jobs[jobId]?.steps ?? [];
     assert.equal(
       steps.some((s) => isAction(s, 'dtolnay/rust-toolchain')),
@@ -105,23 +104,35 @@ test('server-binaries.yml drops unused stable toolchain and caches Cargo per tar
     assert.ok(cacheStep.with?.['save-if'], `${jobId}: rust-cache must define save-if`);
 
     assert.equal(
-      Boolean(evalExpr(cacheStep.with['save-if'], { github: { ref: 'refs/heads/main' }, inputs: { 'upload-to-tag': '' } })),
+      Boolean(evalExpr(cacheStep.with['save-if'], { github: { ref: 'refs/heads/main' } })),
       true,
       `${jobId}: save-if must be true on main`,
     );
     assert.equal(
-      Boolean(evalExpr(cacheStep.with['save-if'], { github: { ref: 'refs/pull/42/merge' }, inputs: { 'upload-to-tag': '' } })),
+      Boolean(evalExpr(cacheStep.with['save-if'], { github: { ref: 'refs/pull/42/merge' } })),
       false,
       `${jobId}: save-if must be false on PRs`,
     );
-    if (jobId === 'release-server-binaries') {
-      assert.equal(
-        Boolean(evalExpr(cacheStep.with['save-if'], { github: { ref: 'refs/heads/main' }, inputs: { 'upload-to-tag': 'server-v2.0.0' } })),
-        false,
-        `${jobId}: historical tag backfill must not overwrite main cache`,
-      );
-    }
   }
+
+  // Publishing job (`contents: write`) must drop unused stable toolchain too,
+  // but must NOT restore Cargo cache shared with validation jobs.
+  const releaseSteps = wf.jobs['release-server-binaries']?.steps ?? [];
+  assert.equal(
+    releaseSteps.some((s) => isAction(s, 'dtolnay/rust-toolchain')),
+    false,
+    'release-server-binaries must not install unused dtolnay/rust-toolchain stable',
+  );
+  assert.notEqual(
+    releaseSteps.findIndex((s) => typeof s.run === 'string' && /\brustup show\b/.test(s.run)),
+    -1,
+    'release-server-binaries: missing rustup show step',
+  );
+  assert.equal(
+    releaseSteps.some((s) => isAction(s, 'Swatinem/rust-cache')),
+    false,
+    'release-server-binaries must remain cache-isolated (no Swatinem/rust-cache step)',
+  );
 });
 
 test('autodesk-cloud.yml caches Cargo before building ifc-lite-cloud-import', () => {

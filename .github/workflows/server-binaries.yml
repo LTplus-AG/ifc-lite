@@ -413,12 +413,9 @@ jobs:
       - name: Setup Rust (pinned by rust-toolchain.toml)
         run: rustup show
 
-      - name: Cargo cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          prefix-key: ci-server-bin-${{ matrix.target }}
-          shared-key: main
-          save-if: ${{ github.ref == 'refs/heads/main' && inputs.upload-to-tag == '' }}
+      # Publishing job (contents: write): intentionally no Cargo cache restore
+      # so release binaries build cleanly without sharing cache with validation
+      # jobs (same isolation policy as release.yml).
 
       - name: Install cross
         if: matrix.target == 'linux-x64-musl'

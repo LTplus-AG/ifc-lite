@@ -27,6 +27,7 @@ import { preselectTopicTypes, publicationRules, unknownTopicTypes, type TopicTyp
 import { publicationCounts } from '@/lib/bcf-publication/outbox-state';
 import { useBcfOutbox } from '@/lib/bcf-publication/outbox-store';
 import type { PublicationTarget } from '@/lib/bcf-publication/outbox-types';
+import { refusal, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import { BCFOutboxEntry } from './BCFOutboxEntry';
 
 export function useBcfConnection(): { config: BcfServerConfig | null; connect: () => Promise<PublicationConnection | null> } {
@@ -63,7 +64,7 @@ export function BCFPublicationPanel({ batch, onUsers, onRecordId }: BCFPublicati
   // double press is refused before it publishes twice.
   const flight = useAsyncRun();
   const busy = flight.busy;
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
   const [preflight, setPreflight] = useState<PreflightReport | null>(null);
   const [report, setReport] = useState<DispatchReport | null>(null);
   const [connection, setConnection] = useState<PublicationConnection | null>(null);
@@ -127,7 +128,7 @@ export function BCFPublicationPanel({ batch, onUsers, onRecordId }: BCFPublicati
       setProjectId(current => current && list.some(item => item.project_id === current) ? current : config.projectId || list[0]?.project_id || '');
     }).catch(cause => {
       console.warn('[BCF publication] Projects could not be listed', cause);
-      if (live) { setProjects([]); setError(cause instanceof Error ? cause.message : String(cause)); }
+      if (live) { setProjects([]); setError(refusalFrom(cause)); }
     });
     return () => { live = false; };
   }, [config, connect]);
@@ -147,7 +148,7 @@ export function BCFPublicationPanel({ batch, onUsers, onRecordId }: BCFPublicati
     try { await work(isCurrent); }
     catch (cause) {
       console.warn('[BCF publication] Action failed', cause);
-      if (isCurrent()) setError(cause instanceof Error ? cause.message : String(cause));
+      if (isCurrent()) setError(refusalFrom(cause));
     }
   });
   const adopt = (result: PreflightReport) => {
@@ -170,7 +171,7 @@ export function BCFPublicationPanel({ batch, onUsers, onRecordId }: BCFPublicati
     if (!target || !connection) return;
     const published = await publishNativeBcfReview(batch, target, connection, topicTypes);
     if (!isCurrent()) return;
-    if (!published) { setError(t('bcfDrafts.publish.storageRefused')); return; }
+    if (!published) { setError(refusal('bcfDrafts.publish.storageRefused')); return; }
     setReport(published.report);
     if (published.report.preflight) adopt(published.report.preflight);
   });
@@ -225,7 +226,7 @@ export function BCFPublicationPanel({ batch, onUsers, onRecordId }: BCFPublicati
       {counts && (counts.uncertain > 0 || counts.blocked > 0) && (
         <div role="alert" className="rounded bg-warn-surface px-2 py-1 text-warn">{t('bcfDrafts.publish.uncertainGuidance')}</div>
       )}
-      {error && <p role="alert" className="text-danger">{error}</p>}
+      {error && <p role="alert" className="text-danger">{shownRefusal(error, t)}</p>}
       {record && (
         <div>
           <p className="text-muted-foreground">{t('bcfDrafts.publish.queue', { done: counts?.done ?? 0, total: record.entries.length })}</p>

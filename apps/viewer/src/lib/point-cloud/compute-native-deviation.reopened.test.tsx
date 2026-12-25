@@ -57,6 +57,7 @@ const model = () => {
 interface DeviationHarness {
   renderer: Renderer;
   computer: DeviationComputer;
+  computeCalls: number;
   dispatches: number;
   bvhUploads: number;
   lastResult: Awaited<ReturnType<DeviationComputer['compute']>> | null;
@@ -68,6 +69,7 @@ function installDeviationRenderer(scene: Scene, opts: {
   delayCompute?: () => Promise<void>;
   delayRead?: () => Promise<void>;
 } = {}): DeviationHarness {
+  let computeCalls = 0;
   let dispatches = 0;
   let bvhUploads = 0;
   let lastResult: Awaited<ReturnType<DeviationComputer['compute']>> | null = null;
@@ -118,6 +120,7 @@ function installDeviationRenderer(scene: Scene, opts: {
     ...base,
     getScene: () => scene,
     computeDeviations: async (computeOpts: DeviationComputeOptions = {}) => {
+      computeCalls++;
       opts.onBeforeCompute?.();
       const result = await computer.compute(computeOpts, ctx);
       lastResult = result;
@@ -134,6 +137,7 @@ function installDeviationRenderer(scene: Scene, opts: {
   return {
     renderer,
     computer,
+    get computeCalls() { return computeCalls; },
     get dispatches() { return dispatches; },
     get bvhUploads() { return bvhUploads; },
     get lastResult() { return lastResult; },
@@ -599,7 +603,7 @@ it('#14770 a superseded or ModelShapesChangedError failure never clears a newer 
   assert.equal(state().pointCloudColorMode, 'deviation');
 });
 
-it('#14770/#14752 pointclouds.computeDeviation and DeviationPanel wait during storedSceneRead and stamp the published state', async () => {
+it('#14770/#14752 pointclouds.computeDeviation waits during storedSceneRead and stamps the published state', async () => {
   await firstOpening();
   const reopenedScene = await reopen();
   const harness = installDeviationRenderer(reopenedScene);
@@ -611,7 +615,7 @@ it('#14770/#14752 pointclouds.computeDeviation and DeviationPanel wait during st
     commitAsync: <T,>(fn: () => Promise<T>) => fn(),
   } as unknown as OperationExecutionContext;
 
-  // 1. Operation path: publish bumps geometryContentVersion and applies a translation placement.
+  // Publish bumps geometryContentVersion and applies a translation placement.
   useViewerStore.setState({
     models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
     ifcDataStore: null,
@@ -623,7 +627,7 @@ it('#14770/#14752 pointclouds.computeDeviation and DeviationPanel wait during st
     const pending = computeOp.execute({ tolerance_metres: 0.05 }, opCtx).then((res) => { settled = true; return res; });
     await advance(15);
     assert.equal(settled, false, 'computeDeviation operation waits while storedSceneRead is active');
-    assert.equal(harness.bvhUploads, 0);
+    assert.equal(harness.computeCalls, 0);
 
     const movedPlacement = importPlacements(emptyPlacementState(), new Map([[MODEL, { translation: [0.5, 0, 0], locked: false }]]));
     useViewerStore.setState((s) => ({
@@ -644,8 +648,13 @@ it('#14770/#14752 pointclouds.computeDeviation and DeviationPanel wait during st
   } finally {
     endOpRead(true);
   }
+});
 
-  // 2. Panel path: running during wait (ignores second click), publish moves contentVersion + placement, stats are not outdated.
+it('#14770/#14752 DeviationPanel waits during storedSceneRead, ignores a second click, and stamps the published state', async () => {
+  await firstOpening();
+  const reopenedScene = await reopen();
+  const reopenedModel = state().models.get(MODEL)!;
+
   useViewerStore.setState({
     pointCloudDeviationComputed: false,
     pointCloudDeviationStatistics: null,
@@ -665,7 +674,7 @@ it('#14770/#14752 pointclouds.computeDeviation and DeviationPanel wait during st
     assert.match(btn()?.textContent ?? '', /Computing…/);
     click(btn()!); // second click while waiting must start nothing
     await advance(15);
-    assert.equal(panelHarness.bvhUploads, 0);
+    assert.equal(panelHarness.computeCalls, 0);
 
     const nextPlacement = importPlacements(state().modelPlacement, new Map([[MODEL, { translation: [1.0, 0, 0], locked: false }]]));
     useViewerStore.setState((s) => ({
@@ -678,7 +687,8 @@ it('#14770/#14752 pointclouds.computeDeviation and DeviationPanel wait during st
     endPanelRead(true);
 
     for (let i = 0; i < 60 && !state().pointCloudDeviationStatistics; i++) await advance(10);
-    assert.equal(panelHarness.bvhUploads, 1, 'second click during wait did not trigger a second run');
+    assert.equal(panelHarness.computeCalls, 1, 'second click during wait did not trigger a second run');
+    assert.equal(panelHarness.dispatches, 1, 'second click during wait did not dispatch a second GPU pass');
     assert.match(document.body.textContent ?? '', /72 tris/);
     const panelStats = state().pointCloudDeviationStatistics;
     assert.ok(panelStats, 'panel derived deviation statistics');
@@ -735,8 +745,8 @@ it('#14770/#14752 pointclouds.computeDeviation answers stale and DeviationPanel 
 
     for (let i = 0; i < 40 && btn()?.disabled; i++) await advance(10);
     assert.equal(btn()?.disabled, false, 'panel stops running after withdrawn storedSceneRead');
-    assert.match(document.body.textContent ?? '', /changed while its shapes were read/);
-    assert.equal(panelHarness.bvhUploads, 0);
+    assert.match(document.body.textContent ?? '', CHANGED);
+    assert.equal(panelHarness.computeCalls, 0);
     assert.equal(state().pointCloudDeviationComputed, false);
   } finally {
     endPanelRead(false);

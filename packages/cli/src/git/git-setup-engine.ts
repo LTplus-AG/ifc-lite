@@ -130,14 +130,26 @@ export function buildGitSetupPlan(options: Pick<GitSetupOptions, 'command' | 'sc
 }
 
 function hasIfcAttributesRule(content: string): boolean {
+  let diffDriver: string | null = null;
+  let mergeDriver: string | null = null;
   for (const rawLine of content.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (line === '' || line.startsWith('#')) continue;
     const tokens = line.split(/\s+/);
-    if (tokens[0] !== '*.ifc') continue;
-    if (tokens.includes('diff=ifc') && tokens.includes('merge=ifc')) return true;
+    const pattern = tokens[0];
+    if (pattern !== '*.ifc' && pattern !== '*') continue;
+    for (const attr of tokens.slice(1)) {
+      if (attr === 'diff' || attr === '-diff' || attr === '!diff') diffDriver = null;
+      else if (attr.startsWith('diff=')) diffDriver = attr.slice('diff='.length);
+      else if (attr === 'merge' || attr === '-merge' || attr === '!merge') mergeDriver = null;
+      else if (attr.startsWith('merge=')) mergeDriver = attr.slice('merge='.length);
+      else if (attr === 'binary') {
+        diffDriver = null;
+        mergeDriver = null;
+      }
+    }
   }
-  return false;
+  return diffDriver === 'ifc' && mergeDriver === 'ifc';
 }
 
 function resolveGitRepoRoot(cwd: string): string {

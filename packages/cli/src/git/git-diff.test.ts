@@ -14,6 +14,7 @@ import { renumberStepIds } from '@ifc-lite/export';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { crc32 } from 'node:zlib';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { parseGitDiffArgs } from '../commands/git-diff.js';
 import { buildCommandHelp, buildHelp } from '../help.js';
@@ -401,4 +402,111 @@ describe('runGitDiff', () => {
       to: '3HR',
     });
   }, 60_000);
+
+  it('detects OverallHeight/OverallWidth changes on a door without geometry (r5056088808)', async () => {
+    const dir = await makeTempDir();
+    const doorModel = (height: number, width: number) => [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_DESCRIPTION((''),'2;1');",
+      "FILE_NAME('door.ifc','2026-01-01',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      'DATA;',
+      `#1= IFCPROJECT('${guid('PROJ')}',$,'Project',$,$,$,$,(#20),#30);`,
+      "#20= IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#21,$);",
+      '#21= IFCAXIS2PLACEMENT3D(#22,$,$);',
+      '#22= IFCCARTESIANPOINT((0.,0.,0.));',
+      '#30= IFCUNITASSIGNMENT((#31));',
+      '#31= IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#40= IFCLOCALPLACEMENT($,#21);',
+      `#41= IFCBUILDINGSTOREY('${guid('STR1')}',$,'Level 1',$,$,#40,$,$,.ELEMENT.,0.);`,
+      `#42= IFCRELAGGREGATES('${guid('AGG1')}',$,$,$,#1,(#41));`,
+      `#70= IFCDOOR('${guid('DOR1')}',$,'Entry Door',$,$,#40,$,'D1',${height},${width},.DOOR.,$,$);`,
+      `#90= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CNT1')}',$,$,$,(#70),#41);`,
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+      '',
+    ].join('\n');
+
+    const oldPath = join(dir, 'd1.ifc');
+    const newPath = join(dir, 'd2.ifc');
+    await writeFile(oldPath, doorModel(2.1, 0.9), 'utf-8');
+    await writeFile(newPath, doorModel(2.4, 1.0), 'utf-8');
+
+    const res = await runGitDiff({ displayPath: 'door.ifc', oldPath, newPath });
+    expect(res.status).toBe('modified');
+    expect(res.counts.modified).toBe(1);
+    expect(res.modified[0].attributes).toContainEqual({ name: 'OverallHeight', from: '2.1', to: '2.4' });
+    expect(res.modified[0].attributes).toContainEqual({ name: 'OverallWidth', from: '0.9', to: '1' });
+  });
+
+  it('escapes control characters and newlines from model names in human-readable diff reports (r5056088829)', () => {
+    const report = formatGitDiffReport({
+      path: 'model.ifc',
+      status: 'modified',
+      scope: 'data',
+      geometryMode: 'none',
+      counts: { added: 1, modified: 0, deleted: 0, unchanged: 0 },
+      added: [{
+        globalId: guid('WALA'),
+        ifcType: 'IfcWall',
+        name: 'Wall\x1b[31mEvil\n+ IfcWall SPOOF',
+        container: 'Proj/\rFake',
+      }],
+      deleted: [],
+      modified: [],
+      contentMatches: [],
+      warnings: [],
+    }, { color: false });
+    expect(report).not.toContain('\x1b');
+    expect(report).not.toContain('\n+ IfcWall SPOOF');
+    expect(report).toContain('\\x1b[31mEvil\\n+ IfcWall SPOOF');
+    expect(report).toContain('Proj/\\rFake');
+  });
+
+  it('enforces maxBytes during ZIP extraction before allocating oversized entries (r5056088832)', async () => {
+    const dir = await makeTempDir();
+    const makeStoredZip = (entryName: string, payload: Buffer): Buffer => {
+      const nameBuf = Buffer.from(entryName, 'utf-8');
+      const crc = crc32(payload) >>> 0;
+      const lfh = Buffer.alloc(30);
+      lfh.writeUInt32LE(0x04034b50, 0);
+      lfh.writeUInt16LE(20, 4);
+      lfh.writeUInt32LE(crc, 14);
+      lfh.writeUInt32LE(payload.length, 18);
+      lfh.writeUInt32LE(payload.length, 22);
+      lfh.writeUInt16LE(nameBuf.length, 26);
+      const cdh = Buffer.alloc(46);
+      cdh.writeUInt32LE(0x02014b50, 0);
+      cdh.writeUInt16LE(20, 4);
+      cdh.writeUInt16LE(20, 6);
+      cdh.writeUInt32LE(crc, 16);
+      cdh.writeUInt32LE(payload.length, 20);
+      cdh.writeUInt32LE(payload.length, 24);
+      cdh.writeUInt16LE(nameBuf.length, 28);
+      const cdOffset = lfh.length + nameBuf.length + payload.length;
+      const cdSize = cdh.length + nameBuf.length;
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(1, 8);
+      eocd.writeUInt16LE(1, 10);
+      eocd.writeUInt32LE(cdSize, 12);
+      eocd.writeUInt32LE(cdOffset, 16);
+      return Buffer.concat([lfh, nameBuf, payload, cdh, nameBuf, eocd]);
+    };
+    // Claim an uncompressed size of 5000 bytes inside a tiny 400-byte archive; limit is 1000 bytes.
+    const fakePayload = Buffer.from('ISO-10303-21;\nEND-ISO-10303-21;\n', 'utf-8');
+    const zipBuf = makeStoredZip('model.ifc', fakePayload);
+    // Patch declared uncompressed size in both local header (offset 22) and central directory (offset cdOffset+24) to 5000.
+    const cdOffset = 30 + 'model.ifc'.length + fakePayload.length;
+    zipBuf.writeUInt32LE(5000, 22);
+    zipBuf.writeUInt32LE(5000, cdOffset + 24);
+    const zipPath = join(dir, 'bomb.ifczip');
+    await writeFile(zipPath, zipBuf);
+
+    await expect(
+      runGitDiff({ displayPath: 'bomb.ifczip', oldPath: null, newPath: zipPath, maxBytes: 1000 }),
+    ).rejects.toMatchObject({ name: 'GitIfcLimitError', code: 'size-limit', exitCode: 2 });
+  });
 });

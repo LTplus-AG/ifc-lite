@@ -8,7 +8,7 @@
  */
 
 import { readFile, stat } from 'node:fs/promises';
-import { unwrapIfcZipView, type IfcDataStore } from '@ifc-lite/parser';
+import { unwrapIfcZipWithResources, type IfcDataStore } from '@ifc-lite/parser';
 import { parseStep, type ParsedStep } from '@ifc-lite/export';
 import { parseIfcBytes } from '../loader.js';
 
@@ -114,6 +114,18 @@ export function isGitNullPath(filePath: string, hex?: string, mode?: string): bo
   return false;
 }
 
+/** Escape terminal control sequences and newlines in model-controlled strings. */
+export function sanitizeTerminalText(value: string): string {
+  // eslint-disable-next-line no-control-regex
+  return value.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, (ch) => {
+    if (ch === '\n') return '\\n';
+    if (ch === '\r') return '\\r';
+    if (ch === '\t') return '\\t';
+    if (ch === '\x1b') return '\\x1b';
+    return `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`;
+  });
+}
+
 /** Read a local IFC file with upfront size checks on both compressed and unwrapped bytes. */
 export async function readBoundedIfcBytes(
   filePath: string,
@@ -147,10 +159,21 @@ export async function readBoundedIfcBytes(
   }
 
   let unwrapped: Uint8Array;
-  try {
-    unwrapped = new Uint8Array(await unwrapIfcZipView(raw));
-  } catch (error) {
-    throw new GitIfcInputError('invalid-step', `Cannot unpack ${label} (${filePath}): ${(error as Error).message}`);
+  const isZip = raw.byteLength >= 4 && raw[0] === 0x50 && raw[1] === 0x4b && raw[2] === 0x03 && raw[3] === 0x04;
+  if (isZip) {
+    try {
+      const slice = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer;
+      const { model } = await unwrapIfcZipWithResources(slice, maxBytes);
+      unwrapped = new Uint8Array(model);
+    } catch (error) {
+      const msg = (error as Error).message;
+      if (/exceed|limit|too large|uncompressed|maximum/i.test(msg)) {
+        throw new GitIfcLimitError('size-limit', `${label} (${filePath}) exceeds the ${maxBytes}-byte limit: ${msg}`);
+      }
+      throw new GitIfcInputError('invalid-step', `Cannot unpack ${label} (${filePath}): ${msg}`);
+    }
+  } else {
+    unwrapped = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
   }
   if (unwrapped.byteLength > maxBytes) {
     throw new GitIfcLimitError(

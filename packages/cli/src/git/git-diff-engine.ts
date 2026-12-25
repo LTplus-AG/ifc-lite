@@ -18,6 +18,7 @@ import {
   attachStepGeometryFallback,
   diffElementSnapshots,
   extractElementSnapshot,
+  hasExtraTrackedAttrChange,
   type ElementDiffDetail,
   type ElementSummary,
 } from './element-details.js';
@@ -27,6 +28,7 @@ import {
   loadGitStepModel,
   parseGitStepBytes,
   readBoundedIfcBytes,
+  sanitizeTerminalText,
 } from './errors.js';
 import { buildStyledItemIndex } from './step-graph.js';
 
@@ -206,6 +208,7 @@ export async function runGitDiff(input: GitDiffInput): Promise<GitDiffResult> {
   const deleted: ElementSummary[] = [];
   const modified: ElementDiffDetail[] = [];
 
+  let extraModified = 0;
   for (const entry of diff.entries) {
     if (entry.state === 'added' && entry.head) {
       const entity = headById.get(entry.head.ref);
@@ -232,8 +235,31 @@ export async function runGitDiff(input: GitDiffInput): Promise<GitDiffResult> {
       const baseSnap = extractElementSnapshot(base.store, baseEntity, baseUnits);
       const headSnap = extractElementSnapshot(head.store, headEntity, headUnits);
       modified.push(diffElementSnapshots(baseSnap, headSnap, entry));
+    } else if (
+      entry.state === 'unchanged' && entry.base && entry.head &&
+      hasExtraTrackedAttrChange(base.parsed, head.parsed, entry.base.ref, entry.head.ref, entry.head.ifcType)
+    ) {
+      const baseEntity = baseById.get(entry.base.ref);
+      const headEntity = headById.get(entry.head.ref);
+      if (!baseEntity || !headEntity) continue;
+      const baseSnap = extractElementSnapshot(base.store, baseEntity, baseUnits);
+      const headSnap = extractElementSnapshot(head.store, headEntity, headUnits);
+      const detail = diffElementSnapshots(baseSnap, headSnap, {
+        ...entry,
+        state: 'modified',
+        changeKinds: ['data'],
+        changedComponents: ['attributes'],
+      });
+      if (detail.attributes.length > 0) {
+        modified.push(detail);
+        extraModified += 1;
+      }
     }
   }
+
+  const counts: DiffCounts = extraModified > 0
+    ? { ...diff.counts, modified: diff.counts.modified + extraModified, unchanged: Math.max(0, diff.counts.unchanged - extraModified) }
+    : diff.counts;
 
   added.sort((a, b) => a.ifcType.localeCompare(b.ifcType) || a.globalId.localeCompare(b.globalId));
   deleted.sort((a, b) => a.ifcType.localeCompare(b.ifcType) || a.globalId.localeCompare(b.globalId));
@@ -251,7 +277,7 @@ export async function runGitDiff(input: GitDiffInput): Promise<GitDiffResult> {
     status: hasChanges ? 'modified' : 'unchanged',
     scope: diff.scope,
     geometryMode,
-    counts: diff.counts,
+    counts,
     added,
     deleted,
     modified,
@@ -281,10 +307,12 @@ function palette(enabled: boolean): ColorPalette {
   };
 }
 
+const s = sanitizeTerminalText;
+
 function formatElementTag(item: { ifcType: string; globalId: string; name?: string; container?: string }): string {
-  const namePart = item.name ? ` "${item.name}"` : '';
-  const containerPart = item.container ? ` [${item.container}]` : '';
-  return `${item.ifcType} ${item.globalId}${namePart}${containerPart}`;
+  const namePart = item.name ? ` "${s(item.name)}"` : '';
+  const containerPart = item.container ? ` [${s(item.container)}]` : '';
+  return `${s(item.ifcType)} ${s(item.globalId)}${namePart}${containerPart}`;
 }
 
 /** Render a `GitDiffResult` as a human-readable, element-level Git diff report. */
@@ -292,7 +320,7 @@ export function formatGitDiffReport(result: GitDiffResult, options: { color?: bo
   const c = palette(options.color ?? false);
   const lines: string[] = [];
 
-  lines.push(c.bold(`diff --ifc a/${result.path} b/${result.path}`));
+  lines.push(c.bold(`diff --ifc a/${s(result.path)} b/${s(result.path)}`));
   if (result.status === 'unchanged') {
     lines.push(c.dim(`No semantic element changes (${result.counts.unchanged} unchanged, scope: ${result.scope}).`));
     return lines.join('\n') + '\n';
@@ -314,55 +342,55 @@ export function formatGitDiffReport(result: GitDiffResult, options: { color?: bo
   }
   for (const item of result.modified) {
     const typeLabel = item.ifcTypeChange
-      ? `${item.ifcTypeChange.from} -> ${item.ifcTypeChange.to}`
-      : item.ifcType;
+      ? `${s(item.ifcTypeChange.from)} -> ${s(item.ifcTypeChange.to)}`
+      : s(item.ifcType);
     const namePart = item.nameFrom !== undefined
-      ? ` "${item.nameFrom}" -> "${item.name ?? ''}"`
-      : item.name ? ` "${item.name}"` : '';
-    const containerPart = item.container ? ` [${item.container}]` : '';
-    lines.push(c.yellow(`~ ${typeLabel} ${item.globalId}${namePart}${containerPart}`));
+      ? ` "${s(item.nameFrom)}" -> "${s(item.name ?? '')}"`
+      : item.name ? ` "${s(item.name)}"` : '';
+    const containerPart = item.container ? ` [${s(item.container)}]` : '';
+    lines.push(c.yellow(`~ ${typeLabel} ${s(item.globalId)}${namePart}${containerPart}`));
 
     for (const attr of item.attributes) {
-      lines.push(`    attr ${attr.name}: ${JSON.stringify(attr.from)} -> ${JSON.stringify(attr.to)}`);
+      lines.push(`    attr ${s(attr.name)}: ${s(JSON.stringify(attr.from))} -> ${s(JSON.stringify(attr.to))}`);
     }
     for (const prop of item.properties) {
       if (prop.kind === 'added') {
-        lines.push(c.green(`    + prop ${prop.set}.${prop.name}: ${JSON.stringify(prop.to ?? '')}`));
+        lines.push(c.green(`    + prop ${s(prop.set)}.${s(prop.name)}: ${s(JSON.stringify(prop.to ?? ''))}`));
       } else if (prop.kind === 'removed') {
-        lines.push(c.red(`    - prop ${prop.set}.${prop.name}: ${JSON.stringify(prop.from ?? '')}`));
+        lines.push(c.red(`    - prop ${s(prop.set)}.${s(prop.name)}: ${s(JSON.stringify(prop.from ?? ''))}`));
       } else {
-        lines.push(`    prop ${prop.set}.${prop.name}: ${JSON.stringify(prop.from ?? '')} -> ${JSON.stringify(prop.to ?? '')}`);
+        lines.push(`    prop ${s(prop.set)}.${s(prop.name)}: ${s(JSON.stringify(prop.from ?? ''))} -> ${s(JSON.stringify(prop.to ?? ''))}`);
       }
     }
     for (const qty of item.quantities) {
       if (qty.kind === 'added') {
-        lines.push(c.green(`    + qty ${qty.set}.${qty.name}: ${qty.to}`));
+        lines.push(c.green(`    + qty ${s(qty.set)}.${s(qty.name)}: ${qty.to}`));
       } else if (qty.kind === 'removed') {
-        lines.push(c.red(`    - qty ${qty.set}.${qty.name}: ${qty.from}`));
+        lines.push(c.red(`    - qty ${s(qty.set)}.${s(qty.name)}: ${qty.from}`));
       } else {
-        lines.push(`    qty ${qty.set}.${qty.name}: ${qty.from} -> ${qty.to}`);
+        lines.push(`    qty ${s(qty.set)}.${s(qty.name)}: ${qty.from} -> ${qty.to}`);
       }
     }
     if (item.typeAssignments) {
-      for (const addedType of item.typeAssignments.added) lines.push(c.green(`    + type ${addedType}`));
-      for (const removedType of item.typeAssignments.removed) lines.push(c.red(`    - type ${removedType}`));
+      for (const addedType of item.typeAssignments.added) lines.push(c.green(`    + type ${s(addedType)}`));
+      for (const removedType of item.typeAssignments.removed) lines.push(c.red(`    - type ${s(removedType)}`));
     }
     if (item.classifications) {
-      for (const addedCls of item.classifications.added) lines.push(c.green(`    + classification ${addedCls}`));
-      for (const removedCls of item.classifications.removed) lines.push(c.red(`    - classification ${removedCls}`));
+      for (const addedCls of item.classifications.added) lines.push(c.green(`    + classification ${s(addedCls)}`));
+      for (const removedCls of item.classifications.removed) lines.push(c.red(`    - classification ${s(removedCls)}`));
     }
     if (item.containerChange) {
-      lines.push(`    container: ${JSON.stringify(item.containerChange.from)} -> ${JSON.stringify(item.containerChange.to)}`);
+      lines.push(`    container: ${s(JSON.stringify(item.containerChange.from))} -> ${s(JSON.stringify(item.containerChange.to))}`);
     }
     if (item.geometry) {
-      lines.push(`    geometry: ${item.geometry.summary}`);
+      lines.push(`    geometry: ${s(item.geometry.summary)}`);
     }
   }
 
   if (result.contentMatches.length > 0) {
     lines.push(c.dim(`content matches (${result.contentMatches.length}):`));
     for (const match of result.contentMatches) {
-      lines.push(c.dim(`  ${match.kind}: ${match.base.join(', ')} -> ${match.head.join(', ')}`));
+      lines.push(c.dim(`  ${s(match.kind)}: ${match.base.map(s).join(', ')} -> ${match.head.map(s).join(', ')}`));
     }
   }
 

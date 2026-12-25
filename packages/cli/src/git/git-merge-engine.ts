@@ -39,6 +39,7 @@ import {
   GitIfcInputError,
   parseGitStepBytes,
   readBoundedIfcBytes,
+  sanitizeTerminalText,
   type LoadedGitStepModel,
 } from './errors.js';
 import { buildStyledItemIndex, renumberRecordsSequential, type MutableStepRecord } from './step-graph.js';
@@ -51,6 +52,7 @@ import {
 import { assertSameUnits } from './step-merge-contexts.js';
 import { planExtraRelationsAndGeoref } from './step-merge-extra-rels.js';
 import { buildMergeModelContext, type MergeModelContext } from './step-merge-state.js';
+import { formatComponentKeyForDisplay } from './step-merge-state-relations.js';
 
 export interface GitMergeInput {
   readonly basePath: string;
@@ -209,7 +211,7 @@ function buildConflictReports(
         globalId: conflict.path,
         ifcType: meta?.ifcType ?? 'IfcObjectDefinition',
         name: meta?.name,
-        componentKey: conflict.componentKey,
+        componentKey: formatComponentKeyForDisplay(conflict.componentKey),
         base: summarizeSnapshot(conflict.base),
         ours: summarizeSnapshot(conflict.ours),
         theirs: summarizeSnapshot(conflict.theirs),
@@ -362,20 +364,21 @@ export async function runGitMerge(input: GitMergeInput): Promise<GitMergeResult>
 
 /** Format human-readable conflict details for stderr when Git pauses a merge. */
 export function formatGitMergeConflicts(result: GitMergeResult): string {
+  const s = sanitizeTerminalText;
   const lines: string[] = [];
   lines.push(
-    `IFC merge conflict in ${result.path}: ${result.conflicts.length} conflict(s), ` +
+    `IFC merge conflict in ${s(result.path)}: ${result.conflicts.length} conflict(s), ` +
       `${result.stats.autoMerged} auto-merged change(s).`,
   );
   for (const conflict of result.conflicts) {
-    const namePart = conflict.name ? ` "${conflict.name}"` : '';
-    const compPart = conflict.componentKey ? ` [${conflict.componentKey}]` : '';
-    lines.push(`  CONFLICT (${conflict.kind}): ${conflict.ifcType} ${conflict.globalId}${namePart}${compPart}`);
-    if (conflict.base !== undefined) lines.push(`    base:   ${conflict.base}`);
-    if (conflict.ours !== undefined) lines.push(`    ours:   ${conflict.ours}`);
-    if (conflict.theirs !== undefined) lines.push(`    theirs: ${conflict.theirs}`);
+    const namePart = conflict.name ? ` "${s(conflict.name)}"` : '';
+    const compPart = conflict.componentKey ? ` [${s(conflict.componentKey)}]` : '';
+    lines.push(`  CONFLICT (${conflict.kind}): ${s(conflict.ifcType)} ${s(conflict.globalId)}${namePart}${compPart}`);
+    if (conflict.base !== undefined) lines.push(`    base:   ${s(conflict.base)}`);
+    if (conflict.ours !== undefined) lines.push(`    ours:   ${s(conflict.ours)}`);
+    if (conflict.theirs !== undefined) lines.push(`    theirs: ${s(conflict.theirs)}`);
     if (conflict.subtree && conflict.subtree.length > 0) {
-      lines.push(`    affected descendants: ${conflict.subtree.join(', ')}`);
+      lines.push(`    affected descendants: ${conflict.subtree.map(s).join(', ')}`);
     }
   }
   lines.push(

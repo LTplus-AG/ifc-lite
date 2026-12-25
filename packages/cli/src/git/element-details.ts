@@ -11,6 +11,7 @@
 
 import { RelationshipType, resolvedTypeName } from '@ifc-lite/data';
 import type { DiffEntry } from '@ifc-lite/diff';
+import type { ParsedStep } from '@ifc-lite/export';
 import {
   extractAllEntityAttributes,
   extractClassificationsOnDemand,
@@ -18,6 +19,7 @@ import {
   extractQuantitiesOnDemand,
   extractTypeEntityOwnProperties,
   extractTypeEntityOwnQuantities,
+  getAttributeNamesAcrossSchemas,
   quantitySiScale,
   roundToScale,
   scaledPropertyValue,
@@ -33,6 +35,31 @@ import {
   describeGeometryDiff,
   type GeometryDiffDetail,
 } from './element-geometry-diff.js';
+import { normalizeStepToken, parseStepRecordSlots } from './step-graph.js';
+
+const EXTRA_DIFF_ATTRS = ['OverallHeight', 'OverallWidth', 'LongName', 'Elevation'] as const;
+
+/** True when any tracked attribute omitted from `buildFileFingerprints` changed on an otherwise unchanged element. */
+export function hasExtraTrackedAttrChange(
+  baseParsed: ParsedStep,
+  headParsed: ParsedStep,
+  baseId: number,
+  headId: number,
+  ifcType: string,
+): boolean {
+  const bRec = baseParsed.instances.get(baseId);
+  const hRec = headParsed.instances.get(headId);
+  if (!bRec || !hRec) return false;
+  const names = getAttributeNamesAcrossSchemas(ifcType);
+  const bSlots = parseStepRecordSlots(bRec);
+  const hSlots = parseStepRecordSlots(hRec);
+  for (const attr of EXTRA_DIFF_ATTRS) {
+    const idx = names.indexOf(attr);
+    if (idx < 0) continue;
+    if (normalizeStepToken(bSlots[idx] ?? '$') !== normalizeStepToken(hSlots[idx] ?? '$')) return true;
+  }
+  return false;
+}
 
 export { attachStepGeometryFallback, type GeometryDiffDetail };
 

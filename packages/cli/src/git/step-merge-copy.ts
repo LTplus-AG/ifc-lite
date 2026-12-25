@@ -33,7 +33,7 @@ import type { MergeModelContext } from './step-merge-state.js';
 export type MergeResolveStrategy = 'ours' | 'theirs';
 
 /** Conflicts on the model as a whole; `applyExtraRelationsAndGeoref` settles them. */
-const MODEL_LEVEL_KEY = /^(?:child:|rel:|context:|records:|attached:|georef$)/;
+const MODEL_LEVEL_KEY = /^(?:child:|rel:|rel-attr:|context:|records:|attached:|georef$)/;
 
 /** Convert conflicts into additional ops when `--resolve theirs` is requested. */
 export function expandConflictOps(

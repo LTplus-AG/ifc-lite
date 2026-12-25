@@ -427,5 +427,17 @@ describe('git-setup and temporary Git repository end-to-end', () => {
     const tildeRes = runCli(wrapper, ['git-setup', '--command', '~/my tools/ifc-lite', '--json']);
     expect(tildeRes.status, tildeRes.stderr).toBe(0);
     expect(JSON.parse(tildeRes.stdout).plan.diffCommand).toBe('~/"my tools/ifc-lite" git-diff');
+
+    // Later override in `.gitattributes` (`*.ifc -diff -merge`) must cause `--write` to append an effective rule (r5056088834).
+    const overrideRepo = join(workRoot, 'override-repo');
+    execFileSync('git', ['init', '-b', 'main', overrideRepo], { encoding: 'utf8' });
+    await writeFile(join(overrideRepo, '.gitattributes'), '*.ifc diff=ifc merge=ifc\n*.ifc -diff -merge\n', 'utf-8');
+    const overrideWrite = runCli(wrapper, ['git-setup', '--write', '--repo', overrideRepo, '--command', wrapper, '--json']);
+    expect(overrideWrite.status, overrideWrite.stderr).toBe(0);
+    expect(JSON.parse(overrideWrite.stdout).attributesStatus).toBe('updated');
+    const checkAttr = git(overrideRepo, ['check-attr', 'diff', 'merge', '--', 'model.ifc']);
+    expect(checkAttr.status, checkAttr.stderr).toBe(0);
+    expect(checkAttr.stdout).toContain('diff: ifc');
+    expect(checkAttr.stdout).toContain('merge: ifc');
   }, 60_000);
 });

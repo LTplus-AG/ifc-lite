@@ -24,6 +24,41 @@ import {
 } from './step-graph.js';
 import type { EntityMergeMeta, SpatialRelType } from './step-merge-state.js';
 
+/** Encode a property/quantity/set-attribute component key as an injective tuple (collision-free on `:`). */
+export function makeSetComponentKey(
+  prefix: 'pset' | 'qset' | 'pset-attr' | 'qset-attr',
+  setName: string,
+  memberName: string,
+): string {
+  return `${prefix}:${JSON.stringify([setName, memberName])}`;
+}
+
+/** Decode a structured set component key created by {@link makeSetComponentKey}. */
+export function parseSetComponentKey(
+  compKey: string,
+): { prefix: 'pset' | 'qset' | 'pset-attr' | 'qset-attr'; setName: string; memberName: string } | null {
+  const colon = compKey.indexOf(':');
+  if (colon <= 0) return null;
+  const prefix = compKey.slice(0, colon);
+  if (prefix !== 'pset' && prefix !== 'qset' && prefix !== 'pset-attr' && prefix !== 'qset-attr') return null;
+  try {
+    const parsed: unknown = JSON.parse(compKey.slice(colon + 1));
+    if (Array.isArray(parsed) && parsed.length === 2 && typeof parsed[0] === 'string' && typeof parsed[1] === 'string') {
+      return { prefix, setName: parsed[0], memberName: parsed[1] };
+    }
+  } catch {
+    // swallow-ok: non-structured component keys return null
+  }
+  return null;
+}
+
+/** Format a component key for human-readable conflict output. */
+export function formatComponentKeyForDisplay(compKey: string | undefined): string | undefined {
+  if (!compKey) return undefined;
+  const parsed = parseSetComponentKey(compKey);
+  return parsed ? `${parsed.prefix}:${parsed.setName}:${parsed.memberName}` : compKey;
+}
+
 /** Extract target property-set IDs from `IfcRelDefinesByProperties.RelatingPropertyDefinition`. */
 export function parsePropertyDefinitionTargets(slot: string): number[] {
   const single = slotRefId(slot);
@@ -105,19 +140,19 @@ export function attachPropertyDefinition(
       globalIdToken: stripSlotTrivia(defSlots[0] ?? '$'),
       descriptionToken: stripSlotTrivia(descRaw),
     });
-    if (descNorm !== '$') {
-      entityState.components.set(`pset-attr:${setName}:Description`, {
-        token: descNorm,
-        display: decodeSlotString(descRaw) ?? descNorm,
-      });
-    }
+    // Always track set header state (even when `$`) so deleting a set while the
+    // other side edits Description becomes a conflict instead of a silent drop.
+    entityState.components.set(makeSetComponentKey('pset-attr', setName, 'Description'), {
+      token: descNorm,
+      display: decodeSlotString(descRaw) ?? descNorm,
+    });
     const propIds = slotRefList(defSlots[4] ?? '') ?? [];
     for (const propId of propIds) {
       const propRec = parsed.instances.get(propId);
       if (!propRec) continue;
       const propSlots = parseStepRecordSlots(propRec);
       const propName = decodeSlotString(propSlots[0] ?? '') ?? `#${propId}`;
-      const compKey = `pset:${setName}:${propName}`;
+      const compKey = makeSetComponentKey('pset', setName, propName);
       const hash = canonicalSubgraphHash([propId], parsed, anchors, attachments);
       const display = summarizePropertyDisplay(propRec);
       entityState.components.set(compKey, { hash, display });
@@ -137,25 +172,21 @@ export function attachPropertyDefinition(
       descriptionToken: stripSlotTrivia(descRaw),
       methodToken: stripSlotTrivia(methodRaw),
     });
-    if (descNorm !== '$') {
-      entityState.components.set(`qset-attr:${setName}:Description`, {
-        token: descNorm,
-        display: decodeSlotString(descRaw) ?? descNorm,
-      });
-    }
-    if (methodNorm !== '$') {
-      entityState.components.set(`qset-attr:${setName}:MethodOfMeasurement`, {
-        token: methodNorm,
-        display: decodeSlotString(methodRaw) ?? methodNorm,
-      });
-    }
+    entityState.components.set(makeSetComponentKey('qset-attr', setName, 'Description'), {
+      token: descNorm,
+      display: decodeSlotString(descRaw) ?? descNorm,
+    });
+    entityState.components.set(makeSetComponentKey('qset-attr', setName, 'MethodOfMeasurement'), {
+      token: methodNorm,
+      display: decodeSlotString(methodRaw) ?? methodNorm,
+    });
     const qtyIds = slotRefList(defSlots[5] ?? '') ?? [];
     for (const qtyId of qtyIds) {
       const qtyRec = parsed.instances.get(qtyId);
       if (!qtyRec) continue;
       const qtySlots = parseStepRecordSlots(qtyRec);
       const qtyName = decodeSlotString(qtySlots[0] ?? '') ?? `#${qtyId}`;
-      const compKey = `qset:${setName}:${qtyName}`;
+      const compKey = makeSetComponentKey('qset', setName, qtyName);
       const hash = canonicalSubgraphHash([qtyId], parsed, anchors, attachments);
       const display = summarizePropertyDisplay(qtyRec);
       entityState.components.set(compKey, { hash, display });

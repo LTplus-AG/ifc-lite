@@ -31,6 +31,7 @@ import {
 import type { MergeResolveStrategy } from './step-merge-copy.js';
 import { applyContexts, planContexts, type ContextPlan } from './step-merge-contexts.js';
 import { planLooseRecords, type LooseRecordPlan } from './step-merge-loose.js';
+import { applyIndexedRelAttrs, planIndexedRelAttrs, type IndexedRelAttrsPlan } from './step-merge-rel-attrs.js';
 import type { MergeModelContext } from './step-merge-state.js';
 
 const INDEXED_REL_TYPES = new Set([
@@ -51,6 +52,7 @@ export interface ExtraRelationsPlan {
   readonly georefConflicted: boolean;
   readonly takeTheirsRelTypes: ReadonlySet<string>;
   readonly conflictedRelTypes: ReadonlySet<string>;
+  readonly indexedRelAttrs: IndexedRelAttrsPlan;
   /** Relation conflicts that `--resolve theirs` cannot apply without resurrecting deleted elements. */
   readonly manualRelKeys: ReadonlySet<string>;
   readonly contexts: ContextPlan;
@@ -223,6 +225,11 @@ export function planExtraRelationsAndGeoref(
     }
   }
 
+  // 2b. Compare Name & Description (slots 2 & 3) on all indexed `IFCREL*` types.
+  const indexedRelAttrs = planIndexedRelAttrs(baseCtx, oursCtx, theirsCtx, INDEXED_REL_TYPES, projectKey);
+  for (const key of indexedRelAttrs.manualKeys) manualRelKeys.add(key);
+  conflicts.push(...indexedRelAttrs.conflicts);
+
   // 3. Representation contexts, then every record no comparison above covers.
   const contexts = planContexts(baseCtx, oursCtx, theirsCtx, projectKey);
   const loose = planLooseRecords(baseCtx, oursCtx, theirsCtx, projectKey);
@@ -233,11 +240,12 @@ export function planExtraRelationsAndGeoref(
     georefConflicted,
     takeTheirsRelTypes,
     conflictedRelTypes,
+    indexedRelAttrs,
     manualRelKeys,
     contexts,
     loose,
     conflicts,
-    takenCount: takeTheirsRelTypes.size + (takeTheirsGeoref ? 1 : 0) + contexts.take.size + loose.take.length,
+    takenCount: takeTheirsRelTypes.size + indexedRelAttrs.take.length + (takeTheirsGeoref ? 1 : 0) + contexts.take.size + loose.take.length,
   };
 }
 
@@ -289,5 +297,10 @@ export function applyExtraRelationsAndGeoref(
       if (rec.type === relType) copyFromTheirs(rec.id, false);
     }
   }
+
+  applyIndexedRelAttrs(records, [
+    ...extraPlan.indexedRelAttrs.take,
+    ...(resolve === 'theirs' ? extraPlan.indexedRelAttrs.conflicted : []),
+  ]);
   return { releasedContexts, retainedCopies };
 }

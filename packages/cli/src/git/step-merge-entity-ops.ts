@@ -35,6 +35,7 @@ import {
   setSpatialParent,
 } from './step-merge-spatial.js';
 import type { EntityMergeMeta, MergeModelContext } from './step-merge-state.js';
+import { parseSetComponentKey } from './step-merge-state-relations.js';
 
 export interface EntityOpContext {
   readonly ws: StepMutationWorkspace;
@@ -214,19 +215,27 @@ export function applySingleEntityOp(
       }
     }
   } else if (compKey.startsWith('pset-attr:') || compKey.startsWith('qset-attr:')) {
-    const isQset = compKey.startsWith('qset-attr:');
-    const rest = compKey.slice(isQset ? 'qset-attr:'.length : 'pset-attr:'.length);
-    const splitAt = rest.lastIndexOf(':');
-    if (splitAt > 0) {
-      const setName = rest.slice(0, splitAt);
-      const attrName = rest.slice(splitAt + 1);
+    const parsedKey = parseSetComponentKey(compKey);
+    if (parsedKey) {
+      const isQset = parsedKey.prefix === 'qset-attr';
+      const setName = parsedKey.setName;
+      const attrName = parsedKey.memberName;
+      const setType = isQset ? 'IFCELEMENTQUANTITY' : 'IFCPROPERTYSET';
       const header = theirsMeta?.setHeaders.get(`${isQset ? 'qset' : 'pset'}:${setName}`);
+      // If ours deleted the whole set and `--resolve theirs` chose theirs's header edit, restore its members too.
+      if (!isDelete && theirsMeta && !oursMeta.setHeaders.has(`${isQset ? 'qset' : 'pset'}:${setName}`)) {
+        if (isQset) {
+          for (const h of theirsMeta.quantities.values()) {
+            if (h.qsetName === setName) upsertSetMember(ctx.ws, mergedId, activeType, oursMeta.isTypeObject, setType, h.qsetName, h.qtyName, h.qtyId, key, header);
+          }
+        } else {
+          for (const h of theirsMeta.properties.values()) {
+            if (h.psetName === setName) upsertSetMember(ctx.ws, mergedId, activeType, oursMeta.isTypeObject, setType, h.psetName, h.propName, h.propId, key, header);
+          }
+        }
+      }
       const rawToken = isDelete ? '$' : (attrName === 'MethodOfMeasurement' ? header?.methodToken : header?.descriptionToken) ?? '$';
-      setPropertySetAttr(
-        ctx.ws, mergedId, activeType, oursMeta.isTypeObject,
-        isQset ? 'IFCELEMENTQUANTITY' : 'IFCPROPERTYSET',
-        setName, attrName, rawToken, key,
-      );
+      setPropertySetAttr(ctx.ws, mergedId, activeType, oursMeta.isTypeObject, setType, setName, attrName, rawToken, key);
     }
   } else if (compKey.startsWith('psetdef:')) {
     const owner = { id: mergedId, ifcType: activeType, isTypeObject: oursMeta.isTypeObject, seedTag: `${key}:${compKey}` };

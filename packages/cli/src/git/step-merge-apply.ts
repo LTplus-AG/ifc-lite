@@ -11,7 +11,7 @@
 
 import type { MergeOp, MergePlan } from '@ifc-lite/merge';
 import { deterministicGlobalId, getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
-import { parseStepRecordSlots, slotRefId, type MutableStepRecord } from './step-graph.js';
+import { parseStepRecordSlots, refsInStepText, slotRefId, type MutableStepRecord } from './step-graph.js';
 import {
   createTheirsSubgraphCopier,
   expandConflictOps,
@@ -36,6 +36,7 @@ import {
   setSpatialParent,
 } from './step-merge-spatial.js';
 import type { EntityMergeMeta, MergeModelContext } from './step-merge-state.js';
+import { parseSetComponentKey } from './step-merge-state-relations.js';
 
 export type { MergeResolveStrategy };
 
@@ -66,6 +67,10 @@ export function applyStepMergePlan(
   for (const [id, rec] of ours.model.parsed.instances) {
     records.set(id, { id, type: rec.type, body: rec.body });
     if (id > maxId) maxId = id;
+    // Reserve referenced-but-missing IDs in `ours` so newly allocated copies never hijack dangling refs.
+    for (const ref of refsInStepText(rec.body)) {
+      if (ref > maxId) maxId = ref;
+    }
   }
 
   let nextId = maxId + 1;
@@ -81,9 +86,29 @@ export function applyStepMergePlan(
     copyFromTheirs,
   };
 
-  const holdBack = resolve === undefined ? options.blockedAutoPaths : undefined;
+  // Keep blocked paths out unless `--resolve theirs` restores their deleted targets.
+  const holdBack = resolve === 'theirs' ? undefined : options.blockedAutoPaths;
+  // When a set has a header conflict kept at `ours`, don't auto-tombstone its members away.
+  const conflictedSets = new Set<string>();
+  if (resolve !== 'theirs') {
+    for (const conflict of plan.conflicts) {
+      const parsed = conflict.componentKey ? parseSetComponentKey(conflict.componentKey) : null;
+      if (parsed && (parsed.prefix === 'pset-attr' || parsed.prefix === 'qset-attr')) {
+        conflictedSets.add(`${conflict.path}\0${parsed.prefix === 'qset-attr' ? 'qset' : 'pset'}\0${parsed.setName}`);
+      }
+    }
+  }
   const effectiveOps = [
-    ...plan.autoOps.filter((op) => !holdBack?.has(op.path)),
+    ...plan.autoOps.filter((op) => {
+      if (holdBack?.has(op.path)) return false;
+      if (op.op === 'tombstone-component' && conflictedSets.size > 0) {
+        const parsed = parseSetComponentKey(op.componentKey);
+        if (parsed && (parsed.prefix === 'pset' || parsed.prefix === 'qset')) {
+          if (conflictedSets.has(`${op.path}\0${parsed.prefix}\0${parsed.setName}`)) return false;
+        }
+      }
+      return true;
+    }),
     ...expandConflictOps(plan.conflicts, ours, theirs, resolve),
   ];
   const deletedKeys = new Set<string>();

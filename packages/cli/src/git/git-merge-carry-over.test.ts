@@ -575,4 +575,134 @@ describe('git-merge: contexts, units and predefined property sets', () => {
     expect(idOf(resolveOurs.parsed, 'WALB')).toBeUndefined();
     expect(ofType(resolveOurs.parsed, 'IFCRELASSOCIATESDOCUMENT')).toHaveLength(0);
   });
+
+  it('keeps blocked additions out when --resolve ours chooses a deleted storey (r5056088805)', async () => {
+    const storey2 = `#42= IFCBUILDINGSTOREY('${guid('STR2')}',$,'Level 2',$,$,#40,$,$,.ELEMENT.,3.);`;
+    const agg2 = `#43= IFCRELAGGREGATES('${guid('AGG1')}',$,$,$,#1,(#41,#42));`;
+    const base2 = model([...INFRA.filter((l) => !l.startsWith('#43=')), storey2, agg2, ...WALL_A, contained('#70')]);
+    const oursDeletedS2 = model([...INFRA, ...WALL_A, contained('#70')]);
+    const theirsAddedWallInS2 = model([
+      ...INFRA.filter((l) => !l.startsWith('#43=')),
+      storey2, agg2, ...WALL_A, plainWall(175, 'WAL2'),
+      contained('#70'),
+      `#91= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CNT2')}',$,$,$,(#175),#42);`,
+    ]);
+
+    const unresolved = await merge(base2, oursDeletedS2, theirsAddedWallInS2);
+    expect(unresolved.result.exitCode).toBe(1);
+    expect(idOf(unresolved.parsed, 'WAL2')).toBeUndefined();
+
+    // `--resolve ours` keeps Level 2 deleted and MUST NOT emit orphan Wall 2 without its container.
+    const resolveOurs = await merge(base2, oursDeletedS2, theirsAddedWallInS2, { resolve: 'ours' });
+    expect(resolveOurs.result.exitCode).toBe(0);
+    expect(idOf(resolveOurs.parsed, 'STR2')).toBeUndefined();
+    expect(idOf(resolveOurs.parsed, 'WAL2')).toBeUndefined();
+  });
+
+  it('does not bind a dangling reference in ours onto a newly allocated copied record (r5056088819)', async () => {
+    // Wall A in ours holds a dangling OwnerHistory ref `#171` (exact maxDeclaredId + 1).
+    const danglingOurs = base.replace(
+      `#70= IFCWALL('${guid('WALA')}',$,`,
+      `#70= IFCWALL('${guid('WALA')}',#171,`,
+    );
+    // Theirs adds Wall C with normal records so allocator runs.
+    const theirsAddedC = model([...INFRA, ...WALL_A, wallB(), plainWall(175, 'WALC'), contained('#70', '#170', '#175')]);
+    const dir = await mkdtemp(join(tmpdir(), 'ifc-lite-git-dangling-'));
+    tempDirs.push(dir);
+    const [basePath, oursPath, theirsPath] = ['b', 'o', 't'].map((n) => join(dir, `${n}.ifc`));
+    await writeFile(basePath, base, 'utf-8');
+    await writeFile(oursPath, danglingOurs, 'utf-8');
+    await writeFile(theirsPath, theirsAddedC, 'utf-8');
+
+    const res = await runGitMerge({ basePath, oursPath, theirsPath, geometry: false });
+    expect(res.exitCode).toBe(0);
+    const parsed = parseStep(res.mergedStep);
+    const wallARec = parsed.instances.get(idOf(parsed, 'WALA')!)!;
+    const ohRef = slotRefId(parseStepRecordSlots(wallARec)[1])!;
+    // `#999` must remain unallocated/dangling, NEVER silently bound to a copied record from theirs.
+    expect(parsed.instances.has(ohRef)).toBe(false);
+  });
+
+  it('distinguishes colon-containing set and property names with structured keys (r5056088822)', async () => {
+    const colonBase = model([
+      ...INFRA, ...WALL_A, wallB(), contained('#70', '#170'),
+      "#81= IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('v1'),$);",
+      `#80= IFCPROPERTYSET('${guid('PST1')}',$,'A:B',$,(#81));`,
+      `#84= IFCRELDEFINESBYPROPERTIES('${guid('RLP1')}',$,$,$,(#70),#80);`,
+      "#86= IFCPROPERTYSINGLEVALUE('B:C',$,IFCLABEL('v2'),$);",
+      `#85= IFCPROPERTYSET('${guid('PST2')}',$,'A',$,(#86));`,
+      `#89= IFCRELDEFINESBYPROPERTIES('${guid('RLP2')}',$,$,$,(#70),#85);`,
+    ]);
+    // Ours edits `A` -> `B:C`; theirs edits `A:B` -> `C`. With flat `:` keys these collided.
+    const colonOurs = colonBase.replace("IFCLABEL('v2')", "IFCLABEL('v2-ours')");
+    const colonTheirs = colonBase.replace("IFCLABEL('v1')", "IFCLABEL('v1-theirs')");
+
+    const merged = await merge(colonBase, colonOurs, colonTheirs);
+    expect(merged.result.exitCode).toBe(0);
+    const psetAB = ofType(merged.parsed, 'IFCPROPERTYSET').find((r) => parseStepRecordSlots(r)[2] === "'A:B'")!;
+    const psetA = ofType(merged.parsed, 'IFCPROPERTYSET').find((r) => parseStepRecordSlots(r)[2] === "'A'")!;
+    const propAB = merged.parsed.instances.get(slotRefList(parseStepRecordSlots(psetAB)[4])![0])!;
+    const propA = merged.parsed.instances.get(slotRefList(parseStepRecordSlots(psetA)[4])![0])!;
+    expect(propAB.body).toContain("'v1-theirs'");
+    expect(propA.body).toContain("'v2-ours'");
+  });
+
+  it('reports a conflict when ours deletes a set whose header description theirs edited (r5056088826)', async () => {
+    const setBase = model([
+      ...INFRA, ...WALL_A, wallB(), contained('#70', '#170'),
+      "#81= IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('1HR'),$);",
+      `#80= IFCPROPERTYSET('${guid('PSTA')}',$,'Pset_WallCommon',$,(#81));`,
+      `#84= IFCRELDEFINESBYPROPERTIES('${guid('RLPA')}',$,$,$,(#70),#80);`,
+    ]);
+    // Ours deletes the whole property set; theirs adds a Description without changing FireRating.
+    const oursDeletedSet = model([...INFRA, ...WALL_A, wallB(), contained('#70', '#170')]);
+    const theirsAddedDesc = setBase.replace("'Pset_WallCommon',$,(#81)", "'Pset_WallCommon','Added Desc',(#81)");
+
+    const conflict = await merge(setBase, oursDeletedSet, theirsAddedDesc);
+    expect(conflict.result.exitCode).toBe(1);
+    expect(conflict.result.conflicts.some((c) => c.componentKey === 'pset-attr:Pset_WallCommon:Description')).toBe(true);
+
+    // `--resolve theirs` restores the set with theirs's Description instead of silently dropping it.
+    const resolved = await merge(setBase, oursDeletedSet, theirsAddedDesc, { resolve: 'theirs' });
+    expect(resolved.result.exitCode).toBe(0);
+    const restoredPset = ofType(resolved.parsed, 'IFCPROPERTYSET').find((r) => parseStepRecordSlots(r)[2] === "'Pset_WallCommon'");
+    expect(restoredPset).toBeDefined();
+    expect(parseStepRecordSlots(restoredPset!)[3]).toBe("'Added Desc'");
+  });
+
+  it('carries over or conflicts on indexed relationship Name and Description edits (r5056088816)', async () => {
+    const matBase = model([
+      ...INFRA, ...WALL_A, wallB(), contained('#70', '#170'),
+      "#110= IFCMATERIAL('Concrete',$,$);",
+      `#111= IFCRELASSOCIATESMATERIAL('${guid('RMAT')}',$,'MatRel','Base Mat Desc',(#70),#110);`,
+    ]);
+    const matOurs = matBase.replace("'Wall B'", "'Wall B Renamed'");
+    const matTheirs = matBase.replace("'Base Mat Desc'", "'Theirs Mat Desc'");
+
+    // One-sided edit to indexed relationship Description must be carried over cleanly.
+    const carried = await merge(matBase, matOurs, matTheirs);
+    expect(carried.result.exitCode).toBe(0);
+    const matRel = ofType(carried.parsed, 'IFCRELASSOCIATESMATERIAL')[0]!;
+    expect(parseStepRecordSlots(matRel)[3]).toBe("'Theirs Mat Desc'");
+
+    // Divergent edit to indexed relationship Description must report a conflict.
+    const matOursConflict = matBase.replace("'Base Mat Desc'", "'Ours Mat Desc'");
+    const conflicted = await merge(matBase, matOursConflict, matTheirs);
+    expect(conflicted.result.exitCode).toBe(1);
+    expect(conflicted.result.conflicts.some((c) => c.componentKey === 'rel-attr:IFCRELASSOCIATESMATERIAL')).toBe(true);
+
+    // Adding an element to a named containment rel with the same GlobalId must not false-conflict.
+    const namedBase = model([
+      ...INFRA, ...WALL_A,
+      `#90= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CONT')}',$,'BuildingStoreyContainer',$,(#70),#50);`,
+    ]);
+    const namedOurs = namedBase.replace("'Wall A'", "'Wall A Renamed'");
+    const namedTheirs = model([
+      ...INFRA, ...WALL_A, wallB(),
+      `#90= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CONT')}',$,'BuildingStoreyContainer',$,(#70,#170),#50);`,
+    ]);
+    const noFalseConflict = await merge(namedBase, namedOurs, namedTheirs);
+    expect(noFalseConflict.result.exitCode).toBe(0);
+    expect(ofType(noFalseConflict.parsed, 'IFCWALL').length).toBe(2);
+  });
 });

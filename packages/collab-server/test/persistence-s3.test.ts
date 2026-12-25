@@ -9,6 +9,7 @@ import {
   type S3Commands,
   type S3LikeClient,
 } from '../src/persistence-s3.js';
+import { fetchAll, LoadSlots } from '../src/s3-load-slots.js';
 
 /** Real per-transaction update frames, mirroring the server's onDocUpdate. */
 function makeFrames(values: number[]): Uint8Array[] {
@@ -163,9 +164,8 @@ describe('S3Persistence', () => {
     expect(remaining).toEqual([]);
   });
 
-  it('load fetches log frames with at most 16 requests at once, keeps order, and reads snap before list', async () => {
+  it('load fetches log frames with at most 16 requests at once', async () => {
     const { client: baseClient, commands } = makeFakeS3();
-    const order: string[] = [];
     let getInFlight = 0;
     let peakGetInFlight = 0;
     let totalGets = 0;
@@ -176,7 +176,6 @@ describe('S3Persistence', () => {
         if (command instanceof commands.GetObjectCommand) {
           const key = (command as { input: { Key: string } }).input.Key;
           if (delayMs > 0) {
-            order.push(key.endsWith('.snap') ? 'get:snap' : 'get:log');
             if (!key.endsWith('.snap')) {
               totalGets++;
               getInFlight++;
@@ -188,7 +187,6 @@ describe('S3Persistence', () => {
           return baseClient.send(command);
         }
         if (command instanceof commands.ListObjectsV2Command && delayMs > 0) {
-          order.push('list');
           await new Promise((r) => setTimeout(r, delayMs));
         }
         return baseClient.send(command);
@@ -208,9 +206,6 @@ describe('S3Persistence', () => {
     // >1 in flight and never exceeds 16.
     expect(peakGetInFlight).toBeGreaterThan(1);
     expect(peakGetInFlight).toBeLessThanOrEqual(16);
-    // Safety order: snapshot GET must finish before listing log keys.
-    expect(order[0]).toBe('get:snap');
-    expect(order[1]).toBe('list');
   });
 
   it('load skips log objects removed concurrently (NoSuchKey) while keeping remaining frames', async () => {
@@ -301,94 +296,130 @@ describe('S3Persistence', () => {
     }
   });
 
-  /** A store with one snapshot-less room per count, and a client that holds every log GET until `open()`. */
-  async function heldRooms(counts: number[]) {
+  /** A store with one snapshot-less room per count. `gate` holds requests, and all requests are counted. */
+  async function gatedRooms(counts: number[]) {
     const { client: base, commands } = makeFakeS3();
     const writer = new S3Persistence({ client: base, commands, bucket: 'b' });
     for (const [room, count] of counts.entries()) {
       for (const f of makeFrames(Array.from({ length: count }, (_, i) => i))) await writer.append(`r${room}`, f);
     }
-    let openNow = 0;
-    let peak = 0;
-    const started = new Map<string, number>();
-    let hold: Promise<void> | null = null;
-    let open = () => {};
+    const s3 = { open: 0, peak: 0, frames: new Map<string, number>(), failFirstFrame: false, abortable: true };
+    let held: { which: 'all' | 'frames'; until: Promise<void> } | null = null;
     const client: S3LikeClient = {
       async send(command, options) {
-        const key = command instanceof commands.GetObjectCommand
-          ? (command as { input: { Key: string } }).input.Key : '';
-        if (!key.endsWith('.bin')) return base.send(command);
-        const room = key.split('.log/')[0];
-        started.set(room, (started.get(room) ?? 0) + 1);
-        peak = Math.max(peak, ++openNow);
+        s3.peak = Math.max(s3.peak, ++s3.open);
         try {
-          if (failFirst && started.get(room) === 1) throw new Error('ECONNRESET');
-          await new Promise<void>((resolve, reject) => {
-            void hold!.then(resolve);
-            if (!ignoresAbort) options?.abortSignal?.addEventListener('abort', () => reject(new Error('AbortError')));
-          });
+          const key = command instanceof commands.GetObjectCommand
+            ? (command as { input: { Key: string } }).input.Key : '';
+          const isFrame = key.endsWith('.bin');
+          if (isFrame) {
+            const room = key.split('.log/')[0];
+            const nth = (s3.frames.get(room) ?? 0) + 1;
+            s3.frames.set(room, nth);
+            if (s3.failFirstFrame && nth === 1) throw new Error('ECONNRESET');
+          }
+          if (held && (isFrame || held.which === 'all')) {
+            const { until } = held;
+            await new Promise<void>((resolve, reject) => {
+              void until.then(resolve);
+              if (s3.abortable) options?.abortSignal?.addEventListener('abort', () => reject(new Error('AbortError')));
+            });
+          }
           return await base.send(command);
         } finally {
-          openNow--;
+          s3.open--;
         }
       },
     };
-    let failFirst = false;
-    let ignoresAbort = false;
-    hold = new Promise((resolve) => { open = resolve; });
-    return {
+    return Object.assign(s3, {
       persistence: new S3Persistence({ client, commands, bucket: 'b' }),
-      started,
-      open: () => open(),
-      openNow: () => openNow,
-      peak: () => peak,
-      fail: (options: { ignoresAbort: boolean }) => { failFirst = true; ignoresAbort = options.ignoresAbort; },
-    };
+      /** Hold requests from now on; the result lets them go. */
+      hold(which: 'all' | 'frames'): () => void {
+        let release = () => {};
+        held = { which, until: new Promise((resolve) => { release = () => { held = null; resolve(); }; }) };
+        return () => release();
+      },
+    });
   }
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
   it('gives every opening room a request of its own, however busy a large room is', async () => {
-    const s3 = await heldRooms([60, ...Array.from({ length: 20 }, () => 3)]);
+    const s3 = await gatedRooms([60, ...Array.from({ length: 20 }, () => 3)]);
+    const release = s3.hold('frames');
     const large = s3.persistence.load('r0');
     await settle();
-    expect(s3.openNow()).toBe(16);
+    expect(s3.open).toBe(16);
     const small = Array.from({ length: 20 }, (_, i) => s3.persistence.load(`r${i + 1}`));
     await settle();
-    expect([...s3.started.values()]).toEqual([16, ...Array.from({ length: 20 }, () => 1)]);
-    s3.open();
+    expect([...s3.frames.values()]).toEqual([16, ...Array.from({ length: 20 }, () => 1)]);
+    release();
     expect((await Promise.all(small)).map((state) => replay(state))).toEqual(small.map(() => [0, 1, 2]));
     expect(replay(await large)).toHaveLength(60);
   });
 
-  it('never opens more than 40 requests for loads, so that saves find a connection', async () => {
-    const s3 = await heldRooms([30, ...Array.from({ length: 59 }, () => 2)]);
+  it('never has more than 40 requests of any kind open for loads, so that saves find a connection', async () => {
+    const s3 = await gatedRooms([30, ...Array.from({ length: 59 }, () => 2)]);
+    const release = s3.hold('all');
     const loads = Array.from({ length: 60 }, (_, i) => s3.persistence.load(`r${i}`));
     await settle();
-    s3.open();
+    expect(s3.open).toBe(40);
+    release();
     expect((await Promise.all(loads)).map((state) => replay(state).length)).toEqual([30, ...Array.from({ length: 59 }, () => 2)]);
-    expect(s3.peak()).toBe(40);
+    expect(s3.peak).toBe(40);
   });
 
-  it('ends the other requests of a failed load', async () => {
-    const s3 = await heldRooms([30]);
-    s3.fail({ ignoresAbort: false });
-    await expect(s3.persistence.load('r0')).rejects.toThrow('ECONNRESET');
-    await settle();
-    expect(s3.openNow()).toBe(0);
-  });
-
-  it('does not pile up requests over retries when the client cannot end them', async () => {
-    const s3 = await heldRooms([30]);
-    s3.fail({ ignoresAbort: true });
+  it.each([[true, 0], [false, 15]])('a failed load gives its places back (client can end requests: %s)', async (abortable, leftOpen) => {
+    const s3 = await gatedRooms([30, 30]);
+    s3.failFirstFrame = true;
+    s3.abortable = abortable;
+    const release = s3.hold('frames');
     for (let attempt = 0; attempt < 60; attempt++) {
-      s3.started.clear();
-      await Promise.race([s3.persistence.load('r0').catch(() => {}), settle()]);
+      s3.frames.clear();
+      await expect(s3.persistence.load('r0')).rejects.toThrow('ECONNRESET');
     }
-    expect(s3.peak()).toBeLessThanOrEqual(40);
-    s3.open();
+    await settle();
+    expect(s3.open).toBeLessThanOrEqual(leftOpen);
+    release();
+    await settle();
+    expect(s3.open).toBe(0);
+
+    s3.failFirstFrame = false;
+    const releaseAgain = s3.hold('frames');
+    const load = s3.persistence.load('r1');
+    await settle();
+    expect(s3.open).toBe(16);
+    releaseAgain();
+    expect(replay(await load)).toHaveLength(30);
   });
 
-  it('keeps an update that is saved while a compaction clears the log, and rejects a throttled load', async () => {
+  it('returns results in the order of the keys, whatever order they arrive in', async () => {
+    const answers = new Map<string, (value: string) => void>();
+    const all = fetchAll(['a', 'b', 'c', 'd'], new LoadSlots(), {}, (key) => new Promise<string>((resolve) => answers.set(key, resolve)));
+    await settle();
+    for (const key of ['c', 'a', 'd', 'b']) answers.get(key)!(key.toUpperCase());
+    expect(await all).toEqual(['A', 'B', 'C', 'D']);
+  });
+
+  // With 5 frames in pages of 3: two list pages, the snapshot, then the frames.
+  it.each([1, 2, 3, 4, 6, 8])('loses nothing when another server compacts the room just before request %i of a load', async (nth) => {
+    const { client: base, commands, store } = makeFakeS3();
+    const other = new S3Persistence({ client: base, commands, bucket: 'b' });
+    const frames = makeFrames([1, 2, 3, 4, 5, 6]);
+    await other.compact('room', frames[0]);
+    for (const frame of frames.slice(1)) await other.append('room', frame);
+    let requests = 0;
+    const client: S3LikeClient = {
+      async send(command) {
+        if (++requests === nth) await other.compact('room', Y.mergeUpdates(frames));
+        return base.send(command);
+      },
+    };
+    const loaded = await new S3Persistence({ client, commands, bucket: 'b' }).load('room');
+    expect([...store.keys()]).toEqual(['room.snap']);
+    expect(replay(loaded)).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it('does not retry a throttled compaction or load', async () => {
     const { client: base, commands } = makeFakeS3();
     const writer = new S3Persistence({ client: base, commands, bucket: 'b' });
     const [first, second] = makeFrames([1, 2]);
@@ -397,6 +428,7 @@ describe('S3Persistence', () => {
     const client: S3LikeClient = {
       async send(command) {
         if (command instanceof commands.ListObjectsV2Command && ++lists === 1) {
+          // A retry of this list would find the new update and delete it.
           await writer.append('room', second);
           throw { name: 'SlowDown', $metadata: { httpStatusCode: 503 } };
         }

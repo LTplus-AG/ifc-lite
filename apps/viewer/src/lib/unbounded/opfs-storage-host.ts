@@ -116,6 +116,8 @@ export interface FinalizeColdPayload {
 
 export interface WarmCheckResult {
   hit: boolean;
+  /** The files are there, but this tab or another one has them open. */
+  inUse?: boolean;
   manifest?: UnboundedManifest;
   blocksBuf?: ArrayBuffer;
   tilesMetaBuf?: ArrayBuffer;
@@ -141,6 +143,13 @@ export function replaceContent(h: SyncAccessHandleLike, name: string, data: Arra
     if (written !== data.byteLength) throw shortWrite(`OPFS short write for ${name}`, written, data.byteLength);
   }
   h.flush();
+}
+
+/** Whether an open file holds exactly these bytes. */
+export function holdsContent(h: SyncAccessHandleLike, data: ArrayBuffer): boolean {
+  if (h.getSize() !== data.byteLength) return false;
+  const stored = new Uint8Array(data.byteLength), wanted = new Uint8Array(data);
+  return h.read(stored, { at: 0 }) === wanted.length && stored.every((byte, i) => byte === wanted[i]);
 }
 
 /**

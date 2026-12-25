@@ -67,6 +67,7 @@ export function streamingCoordinates(min: Point, max: Point, frame: StreamingFra
 function explainOrdinaryLoad(storage: UnboundedStorageCheckResult | undefined): void {
   let message: string;
   if (!storage) message = resolve('unboundedStreaming.fallback.webgpu');
+  else if (storage.reason === 'already-open') message = resolve('unboundedStreaming.fallback.alreadyOpen');
   else if (storage.reason && storageRefusal(storage.reason).code === 'unbounded_storage_too_small') {
     message = resolve('unboundedStreaming.fallback.space', { needed: formatSize(storage.requiredBytes), available: formatSize(storage.availableBytes ?? 0) });
   } else message = resolve('unboundedStreaming.fallback.storage');

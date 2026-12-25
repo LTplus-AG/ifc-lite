@@ -318,6 +318,11 @@ pub const CHORD_TOL_M: f64 = 5.0e-4;
 /// questions).
 pub const PARTIAL_VOID_EPS: f64 = 0.001;
 
+/// Formerly the profile width or height below which the aspect-ratio limit on
+/// end caps did not apply. That limit is gone (#15210). Unit: model units.
+#[deprecated(note = "no longer used: every extrusion gets its end caps, whatever its proportions")]
+pub const MIN_PROFILE_DIMENSION: f64 = 0.001;
+
 /// An extrusion direction component below this is zero (the extrusion is
 /// along local Z). Unit: dimensionless.
 pub const EXTRUSION_AXIS_COMPONENT_EPS: f64 = 0.001;

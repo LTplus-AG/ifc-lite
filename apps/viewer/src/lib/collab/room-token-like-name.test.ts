@@ -89,9 +89,8 @@ function client(doc: RoomDoc, modelId: string, store: IfcDataStore) {
     recordMutationBatch: (id, mutations, batchId) => recordMutationBatch(set, id, mutations, batchId),
   }));
   attachRemoteApply(collab as unknown as Parameters<typeof attachRemoteApply>[0], session, () => ({ modelId, store }), {
-    onEntityCreate: (_target, path, ifcClass, attributes, sourceExpressId) => {
-      createRemoteOverlayEntity(store, view, path, ifcClass, attributes, (reason) => rejected.push(reason), sourceExpressId);
-    },
+    onEntityCreate: (_target, path, ifcClass, attributes, sourceExpressId) =>
+      createRemoteOverlayEntity(store, view, path, ifcClass, attributes, (reason) => rejected.push(reason), sourceExpressId),
   } as RemoteApplyHandlers);
   return { store, view, rejected, adapter: createStoreAdapter(viewer) };
 }

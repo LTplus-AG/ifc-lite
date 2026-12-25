@@ -123,7 +123,7 @@ export default function GeorefSiteSection({ modelId, editable }: GeorefSiteSecti
         <div className="divide-y divide-border border-t border-border">
           {ATTRIBUTES.map((attribute) => (
             <GeorefRow
-              key={attribute}
+              key={`${owner}/${attribute}`} // an open editor ends with the model it was opened for
               label={attribute}
               value={shown(attribute)}
               suffix={attribute === 'RefElevation' ? undefined : '°'}

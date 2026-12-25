@@ -277,6 +277,22 @@ it('a held coordinate is not combined with one entered for a replacement of its 
   assert.deepEqual(new Map(siteEdits()), new Map([[9, [10, 30, 0, 0]], [10, [8, 15, 0, 0]]]));
 });
 
+it('an editor left open when its model is replaced closes, and writes nothing to the replacement', async () => {
+  const { row } = await openSite();
+  await arrive();
+  click(row('RefElevation').querySelector('button')!);
+  const input = row('RefElevation').querySelector('input');
+  assert.ok(input);
+  type(input, '123');
+  await replaceModel();
+  const open = row('RefElevation').querySelector('input');
+  press(open ?? input, 'Enter');
+  await settle();
+  assert.deepEqual(siteEdits(), []);
+  assert.equal(open, null, 'the editor is gone');
+  assert.doesNotMatch(row('RefElevation').textContent ?? '', /123/);
+});
+
 const LOCATED = '(46,0,0,0),(7,0,0,0)';
 
 it('coordinates that waited for a located site are one undo step', async () => {

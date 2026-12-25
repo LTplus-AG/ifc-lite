@@ -119,7 +119,8 @@ export class Engine implements World {
       back: () => {
         // Start over with what is in the browser cache.
         this.parts = this.build();
-        this.lost = false;
+        this.modes.restart();
+        this.lost = this.unread = false;
         this.resume();
       },
       gone: () => this.options.onFail?.('The graphics context was lost.'),
@@ -243,8 +244,7 @@ export class Engine implements World {
     const near = wrap(Math.round(follow.value));
     const exact = settle === 1 && !swaying && this.modes.plain && this.parts.plates.hasFull(near);
     const refine = step(this.refine, exact && calm, 0.9, 0.14);
-    const { composer, pipeline } = this.parts;
-    const turned = this.modes.step(dt, this.still, (mode) => composer.shown.every((layer) => pipeline.shows(layer, mode)));
+    const turned = this.modes.step(dt, this.still, (mode) => this.parts.composer.draws(mode));
     busy ||= swaying || settle !== this.settle || refine !== this.refine || turned;
     this.settle = settle;
     this.refine = refine;
@@ -265,7 +265,7 @@ export class Engine implements World {
   private tell(p: number): void {
     const { width, height } = this.size;
     tell(this.state, this.parts.streamer, {
-      p, height, aspect: width / height, laps: this.laps, mode: this.modes.chosen, refine: this.refine, start: this.options.start ?? 0,
+      p, height, aspect: width / height, laps: this.laps, mode: this.modes.chosen, shown: this.modes.to, refine: this.refine, start: this.options.start ?? 0,
     });
   }
 

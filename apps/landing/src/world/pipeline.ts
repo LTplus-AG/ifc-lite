@@ -129,6 +129,11 @@ export class Pipeline {
     return this.canTrace(RANK.lacking) && (mode !== 'mesh' || this.ready.has(layer, layer.turn ?? RANK.lacking, (card) => this.wires.render(card, layer, 0)));
   }
 
+  /** Whether a level can never be shown in this mode, because the shaders for it failed. */
+  fails(layer: LevelScene, mode: Mode): boolean {
+    return mode !== 'render' && (this.ready.hasFailed(this.surfaceQuad) || (mode === 'mesh' && this.ready.hasFailed(layer)));
+  }
+
   /** Where levels are compiled for and warmed up in. */
   get levelTarget(): WebGLRenderTarget {
     return this.layers[0];

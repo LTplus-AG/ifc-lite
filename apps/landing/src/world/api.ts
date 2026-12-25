@@ -28,7 +28,10 @@ export interface WorldState {
   progress: number;
   /** The finished still has replaced the live picture. */
   resting: boolean;
+  /** The way of drawing that was chosen. It goes back if that one cannot be had. */
   mode: Mode;
+  /** The one the picture shows, or turns to now. Behind `mode` while the shaders for that are built. */
+  shown: Mode;
   quality: Quality;
 }
 

@@ -66,13 +66,20 @@ export class Composer {
   constructor(
     private readonly streamer: Pick<Streamer, 'layer'>,
     private readonly plates: Pick<Plates, 'get' | 'view'>,
-    private readonly can: Pick<Pipeline, 'shows' | 'canJoin'> = { shows: () => true, canJoin: true },
+    private readonly can: Pick<Pipeline, 'shows' | 'fails' | 'canJoin'> = { shows: () => true, fails: () => false, canJoin: true },
   ) {}
 
   /** The level of a stop, if it can be drawn. */
   private layer(k: number, { modeFrom, modeTo, wipe }: Pick<View, 'modeFrom' | 'modeTo' | 'wipe'>): LevelScene | null {
     const layer = this.streamer.layer(k);
     return layer && this.can.shows(layer, modeTo) && (wipe >= 1 || this.can.shows(layer, modeFrom)) ? layer : null;
+  }
+
+  /** Whether what is on screen can be drawn in this mode now, if there is anything yet. Null: it never can. */
+  draws(mode: Mode): boolean | null {
+    if (this.shown.length === 0) return false;
+    if (this.shown.some((layer) => this.can.fails(layer, mode))) return null;
+    return this.shown.every((layer) => this.can.shows(layer, mode));
   }
 
   pose(k: number, view: View): Pose {

@@ -24,15 +24,30 @@ export class Modes {
     return this.chosen === 'render' && this.wipe === 1;
   }
 
+  /** All shaders have to be built anew: the photograph comes first, and what was chosen when it can be drawn. */
+  restart(): void {
+    const { chosen } = this;
+    [this.from, this.to, this.wipe] = ['render', 'render', 1];
+    this.choose(chosen);
+  }
+
   choose(mode: Mode): void {
     this.next = mode === this.to ? null : mode;
   }
 
-  /** `ready` tells whether what is on screen can be drawn in a mode. Returns whether the picture changes. */
-  step(dt: number, still: boolean, ready: (mode: Mode) => boolean): boolean {
+  /**
+   * `can` tells whether what is on screen can be drawn in a mode; null: it never can, and the choice is taken back.
+   * Returns whether there is something new to draw or to tell.
+   */
+  step(dt: number, still: boolean, can: (mode: Mode) => boolean | null): boolean {
     const before = this.wipe;
     this.wipe = Math.min(1, before + dt / WIPE_SECONDS);
-    if (!this.next || !ready(this.next)) return this.wipe !== before;
+    const ready = this.next && can(this.next);
+    if (!this.next || ready === false) return this.wipe !== before;
+    if (ready === null) {
+      this.next = null;
+      return true;
+    }
     [this.from, this.to, this.next] = [this.to, this.next, null];
     this.wipe = still ? 1 : 0;
     return true;

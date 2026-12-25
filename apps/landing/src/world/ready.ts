@@ -47,8 +47,15 @@ export class Ready {
       if (turn.signal?.aborted) return;
       console.warn('[world] a part of the picture stays away, its shaders are not ready', error);
       failed?.(error);
+      // Whoever waits for it finds that out with the next picture.
+      this.again();
     });
     return false;
+  }
+
+  /** Whether `part` will never be ready. */
+  hasFailed(part: object): boolean {
+    return this.parts.get(part)?.state === 'failed';
   }
 
   dispose(): void {

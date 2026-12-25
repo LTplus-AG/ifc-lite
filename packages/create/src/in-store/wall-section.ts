@@ -39,11 +39,13 @@ const angledCache = new WeakMap<readonly PlanRing[], boolean>();
 
 /**
  * True when at least 80% of the wall's total plan-outline edge length runs in one
- * direction (modulo 180°) that lies more than 40° off the placement +X axis, and no
- * ring has a usable straight stretch along X (edges within 40° of X exceeding 3 × ring
- * thickness, where thickness = 2 × area / perimeter).
+ * direction (modulo 180°) that lies more than 40° off the placement +X axis, the wall
+ * as a whole is longer along that direction than across it, and no ring has a usable
+ * straight stretch along X (edges within 40° of X exceeding 3 × ring thickness, where
+ * thickness = 2 × area / perimeter).
  * Catches both diagonal walls (single-leaf or multi-leaf cavity) and 90°-turned walls,
- * while keeping short stubs, L/T/C shapes with a straight leg along X, and curves out.
+ * while keeping short stubs, board-stack walls of side-by-side solids, L/T/C shapes
+ * with a straight leg along X, and curves out.
  * Callers check this ahead of `MAX_POINTS` (2,000) so turned walls above the section
  * point budget still refuse new openings instead of falling back to bounding-box cuts.
  */
@@ -89,7 +91,21 @@ export function isAngledWall(rings: readonly PlanRing[]): boolean {
         if (diff > Math.PI / 2) diff = Math.PI - diff;
         if (diff <= ANGLED_BAND) aligned += len;
       }
-      result = aligned / totalLen >= ANGLED_SHARE;
+      if (aligned / totalLen >= ANGLED_SHARE) {
+        const ux = Math.cos(dominant), uy = Math.sin(dominant);
+        let minAlong = Infinity, maxAlong = -Infinity, minAcross = Infinity, maxAcross = -Infinity;
+        for (const ring of rings) {
+          for (const [x, y] of ring) {
+            const along = x * ux + y * uy;
+            const across = -x * uy + y * ux;
+            if (along < minAlong) minAlong = along;
+            if (along > maxAlong) maxAlong = along;
+            if (across < minAcross) minAcross = across;
+            if (across > maxAcross) maxAcross = across;
+          }
+        }
+        result = maxAlong - minAlong > maxAcross - minAcross;
+      }
     }
   }
   angledCache.set(rings, result);

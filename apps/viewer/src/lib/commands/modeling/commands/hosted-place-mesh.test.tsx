@@ -420,6 +420,33 @@ describe('mesh wall host selection and door placement (#15254)', () => {
     move(4.25, WALL_Y + 0.1);
     assert.equal(gesture().host?.expressId, WALL);
     assert.deepEqual(DOOR_PLACE.validate!(gesture(), ctx()), { ok: true });
+    s().exitModelWorkspace();
+
+    // 5. Straight board-stack wall: 2 m along X × 0.2 m thick = 50 extruded boards of 0.04 (X) × 0.20 (Y).
+    let nextId = 970000;
+    const boardLines: string[] = [];
+    const boardRefs: string[] = [];
+    for (let i = 0; i < 50; i++) {
+      const x0 = 3 + i * 0.04, x1 = x0 + 0.04;
+      const p1 = ++nextId, p2 = ++nextId, p3 = ++nextId, p4 = ++nextId, poly = ++nextId, prof = ++nextId, solid = ++nextId;
+      boardLines.push(
+        `#${p1}= IFCCARTESIANPOINT((${x0.toFixed(4)},0.));`,
+        `#${p2}= IFCCARTESIANPOINT((${x1.toFixed(4)},0.));`,
+        `#${p3}= IFCCARTESIANPOINT((${x1.toFixed(4)},0.2));`,
+        `#${p4}= IFCCARTESIANPOINT((${x0.toFixed(4)},0.2));`,
+        `#${poly}= IFCPOLYLINE((#${p1},#${p2},#${p3},#${p4},#${p1}));`,
+        `#${prof}= IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,'',#${poly});`,
+        `#${solid}= IFCEXTRUDEDAREASOLID(#${prof},#18669,#18670,2.5);`,
+      );
+      boardRefs.push(`#${solid}`);
+    }
+    const boardStep = FZK
+      .replace(/^#(18771|18839)=IFCRELVOIDSELEMENT.*$/gm, '')
+      .replace(/^#18676=[^;]*;/m, `#18676= IFCSHAPEREPRESENTATION(#118,'Body','SweptSolid',(${boardRefs.join(',')}));\n${boardLines.join('\n')}`);
+    await openFzk(boardStep);
+    move(4.0, WALL_Y + 0.1);
+    assert.equal(gesture().host?.expressId, WALL);
+    assert.deepEqual(DOOR_PLACE.validate!(gesture(), ctx()), { ok: true });
   });
 
   it('extruded walls: two-leaf cavity wall keeps cavity hits; L-shaped and curved walls win inside their body', async () => {

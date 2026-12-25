@@ -644,6 +644,97 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
     expect(() => place(cavStubSess, 'opening', 0.1, { Width: 0.15 })).toThrow(SECTION_REFUSAL.angled);
   });
 
+  it('board-stack wall of many side-by-side extruded solids (single and two-leaf cavity) accepts doors; 45° and 90° cavity walls still refuse', async () => {
+    const multiExtrudedSession = async (rings: readonly (readonly P2[])[]) => {
+      const src = await baseHelloWall();
+      let nextId = 960000;
+      const lines: string[] = [];
+      const solidRefs: string[] = [];
+      for (const ring of rings) {
+        const pts = [...ring, ring[0]].map(([x, y]) => `(${x.toFixed(6)},${y.toFixed(6)})`).join(',');
+        const ptId = ++nextId, curveId = ++nextId, profId = ++nextId, solidId = ++nextId;
+        lines.push(
+          `#${ptId}=IFCCARTESIANPOINTLIST2D((${pts}));`,
+          `#${curveId}=IFCINDEXEDPOLYCURVE(#${ptId},$,$);`,
+          `#${profId}=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#${curveId});`,
+          `#${solidId}=IFCEXTRUDEDAREASOLID(#${profId},#1259,#1254,3.);`,
+        );
+        solidRefs.push(`#${solidId}`);
+      }
+      const step = src
+        .replace(/^#(1328|1457)=IFCRELVOIDSELEMENT.*$/gm, '')
+        .replace(/^#1261=.*$/m, `#1261=IFCSHAPEREPRESENTATION(#15,'Body','SweptSolid',(${solidRefs.join(',')}));\n${lines.join('\n')}`);
+      const store = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer as ArrayBuffer, { disableWorkerScan: true });
+      const view = new MutablePropertyView(null, 'm');
+      return { store, view, editor: new StoreEditor(store, view) };
+    };
+
+    // 1. Single-leaf board-stack wall: 2 m along X, 0.2 m thick = 50 boards of 0.04 (X) × 0.20 (Y).
+    // Each board has 83% Y edge share and ringXLen = 0.08 <= 3*T = 0.10, but whole wall spans 2.0 m along X vs 0.2 m along Y.
+    const singleBoards: P2[][] = Array.from({ length: 50 }, (_, i) => {
+      const x0 = i * 0.04, x1 = x0 + 0.04;
+      return [[x0, 0], [x1, 0], [x1, 0.2], [x0, 0.2]];
+    });
+    const sBoards = await multiExtrudedSession(singleBoards);
+    const placedSingle = addHostedElementInStore(sBoards.store, sBoards.editor, WALL, {
+      kind: 'door',
+      params: { Offset: 1.0, Sill: 0, Width: 0.9, Height: 2 },
+    } as never);
+    const cutSingle = placedBodyExtent(sBoards.store, placedSingle.openingId, sBoards.view)!;
+    expect(cutSingle.min[1]).toBeCloseTo(-0.05, 5);
+    expect(cutSingle.max[1]).toBeCloseTo(0.25, 5);
+
+    // 2. Two-leaf cavity board-stack wall: 2 m along X, 0.25 m thick = two leaves of 100 boards each (0.02 × 0.10 m, 83.3% Y share).
+    const cavityBoards: P2[][] = [];
+    for (let i = 0; i < 100; i++) {
+      const x0 = i * 0.02, x1 = x0 + 0.02;
+      cavityBoards.push([[x0, 0], [x1, 0], [x1, 0.1], [x0, 0.1]]);
+      cavityBoards.push([[x0, 0.15], [x1, 0.15], [x1, 0.25], [x0, 0.25]]);
+    }
+    const sCavBoards = await multiExtrudedSession(cavityBoards);
+    const placedCav = addHostedElementInStore(sCavBoards.store, sCavBoards.editor, WALL, {
+      kind: 'door',
+      params: { Offset: 1.0, Sill: 0, Width: 0.9, Height: 2 },
+    } as never);
+    const cutCav = placedBodyExtent(sCavBoards.store, placedCav.openingId, sCavBoards.view)!;
+    expect(cutCav.min[1]).toBeCloseTo(-0.05, 5);
+    expect(cutCav.max[1]).toBeCloseTo(0.30, 5);
+
+    // 3. Same board stack turned 90° (0.2 m along X, 2.0 m along Y = 50 boards of 0.20 × 0.04 m): 0.9 m door refused as fit (same as main).
+    const boards90: P2[][] = Array.from({ length: 50 }, (_, i) => {
+      const y0 = i * 0.04, y1 = y0 + 0.04;
+      return [[0, y0], [0.2, y0], [0.2, y1], [0, y1]];
+    });
+    const sBoards90 = await multiExtrudedSession(boards90);
+    expect(() => addHostedElementInStore(sBoards90.store, sBoards90.editor, WALL, {
+      kind: 'door',
+      params: { Offset: 0.1, Sill: 0, Width: 0.9, Height: 2 },
+    } as never)).toThrow(/doesn't fit/);
+
+    // 4. 45° and 90° extruded cavity walls still refuse as angled.
+    const rotate = (ring: readonly P2[], deg: number): P2[] => {
+      const r = (deg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+      return ring.map(([x, y]): P2 => [x * c - y * s, x * s + y * c]);
+    };
+    const extCav45 = await multiExtrudedSession([
+      rotate([[0, 0], [10, 0], [10, 0.1], [0, 0.1]], 45),
+      rotate([[0, 0.15], [10, 0.15], [10, 0.25], [0, 0.25]], 45),
+    ]);
+    expect(() => addHostedElementInStore(extCav45.store, extCav45.editor, WALL, {
+      kind: 'door',
+      params: { Offset: 3.5, Sill: 0, Width: 0.9, Height: 2 },
+    } as never)).toThrow(SECTION_REFUSAL.angled);
+
+    const extCav90 = await multiExtrudedSession([
+      [[0, 0], [0.1, 0], [0.1, 10], [0, 10]],
+      [[0.15, 0], [0.25, 0], [0.25, 10], [0.15, 10]],
+    ]);
+    expect(() => addHostedElementInStore(extCav90.store, extCav90.editor, WALL, {
+      kind: 'opening',
+      params: { Offset: 0.125, Sill: 0, Width: 0.15, Height: 2 },
+    } as never)).toThrow(SECTION_REFUSAL.angled);
+  });
+
   it('refused mesh with valid PnIndex keeps only its picked bounds, matching localBodyExtent', async () => {
     for (const kind of ['tri', 'poly'] as const) {
       const openMesh = prismMesh(L_RING, 0, 3, kind);

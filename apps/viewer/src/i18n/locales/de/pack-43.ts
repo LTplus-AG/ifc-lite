@@ -103,6 +103,7 @@ export const pack43De = {
   "zonesPanel.volumeBreakdown.quantityUnitsUnavailable": "Aktuelle Mengeneinheiten sind nicht verfügbar ({reason}).",
   'zonesPanel.volumeBreakdown.reason.precedence': 'die eigenen Mengen des Bauteils sind nicht lesbar',
   'zonesPanel.volumeBreakdown.reason.unitUnresolved': 'eine Menge nennt eine Einheit, die sich nicht auflösen lässt',
+  'zonesPanel.volumeBreakdown.reason.projectUnitUnresolved': 'eine Einheit des Modells lässt sich nicht lesen',
   'zonesPanel.volumeBreakdown.reason.unverified': 'die aktuellen Daten sind nicht überprüfbar',
   "zonesPanel.volumeBreakdown.unknownReasonMessage": "Sein Volumen konnte nicht aufgeteilt werden ({reason}).",
   "zonesPanel.volumeBreakdown.splitButton": "Volumen nach Zone aufteilen",

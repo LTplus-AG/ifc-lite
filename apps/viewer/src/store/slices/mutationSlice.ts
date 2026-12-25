@@ -19,6 +19,7 @@ import { createHistoryActions } from './mutationSlice.historyActions.js';
 import { createPlacementActions } from './mutationSlice.placementActions.js';
 import { createDataActions } from './mutationSlice.dataActions.js';
 import { rebuildKeepingEdits } from './mutation-room-rebuild.js';
+import { forgetGoneElements } from './mutation-room-gone.js';
 import { createSplitActions } from './mutationSlice.splitActions.js';
 import { createMutationSliceState, type MutationSlice } from './mutationSlice.types.js';
 
@@ -36,7 +37,11 @@ export const createMutationSlice: StateCreator<
 
   ...createCostUndoMutations(set),
   ...createDataActions(set, get),
-  rebuildRoomModel: (modelId, install) => rebuildKeepingEdits(api, modelId, install),
+  rebuildRoomModel: (modelId, install) => {
+    const lost = rebuildKeepingEdits(api, modelId, install);
+    forgetGoneElements(api, modelId);
+    return lost;
+  },
 
   ...createPlacementActions(set, get, api),
 

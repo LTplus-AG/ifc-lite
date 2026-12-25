@@ -45,6 +45,8 @@ export interface ServerParseResult {
   cache_key: string;
   metadata: {
     schema_version: string;
+    length_unit_scale?: number;
+    length_unit_refused?: number;
     coordinate_info?: {
       origin_shift?: [number, number, number];
       is_geo_referenced?: boolean;
@@ -308,12 +310,25 @@ export function convertServerDataModel(
     schemaVersion = 'IFC4';
   }
 
+  const rawLengthUnitScale = parseResult.metadata.length_unit_scale;
+  const projectCount = byType.get('IFCPROJECT')?.length ?? 0;
+  const lengthUnitScale =
+    projectCount <= 1
+    && parseResult.metadata.length_unit_refused == null
+    && typeof rawLengthUnitScale === 'number'
+    && Number.isFinite(rawLengthUnitScale)
+    && rawLengthUnitScale > 0
+      ? rawLengthUnitScale
+      : undefined;
+
   return {
     fileSize: file.size,
     schemaVersion,
     entityCount: dataModel.entities.size,
     parseTime: parseResult.stats.total_time_ms,
     source: EMPTY_SOURCE_BYTES,
+    sourceKind: 'tabular',
+    ...(lengthUnitScale !== undefined ? { lengthUnitScale } : { lengthUnitUnknown: true as const }),
     entityIndex: { byId: entityById, byType },
     strings,
     entities,

@@ -347,6 +347,7 @@ export class Ifc5Exporter {
         globalIdsLeftOut: options.changesOnly ? globalIdsLeftOut(this.dataStore, emittedRows) : [],
         quantitiesLeftOut: quantities.leftOut,
         propertiesLeftOut: sinks.propertiesLeftOut,
+        ...(quantities.serverLengthUnitNote ? { serverLengthUnitNote: quantities.serverLengthUnitNote } : {}),
       },
     };
   }

@@ -11,7 +11,7 @@
 
 import { QuantityType, type Quantity } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { effectiveMetadataRecord, type IfcDataStore } from '@ifc-lite/parser';
+import { declaredProjectUnits, effectiveMetadataRecord, type IfcDataStore } from '@ifc-lite/parser';
 import { Ifc5ProjectUnits, type ProjectUnit } from './ifc5-project-units.js';
 import type { QuantityOrigin } from './ifc5-quantity-read.js';
 
@@ -63,12 +63,36 @@ export class Ifc5QuantityUnits {
   private readonly units: Ifc5ProjectUnits;
   /** The session measures every element with the units the file gives this project; `undefined` where it has none. */
   private readonly measuredIn: number | undefined;
+  /** For a model without a STEP source, such as one a server opened: the size of its length unit, `null` where that is not known. */
+  private readonly tabularLength: number | null | undefined;
 
   constructor(store: IfcDataStore, view: MutablePropertyView | null, parentOf: ReadonlyMap<number, number>) {
     this.units = new Ifc5ProjectUnits(store, view, parentOf);
     this.touched = touchedKinds(store, view, this.units);
     // @raw-entity-enumeration-ok the project whose units the session reads from the file to measure with, whatever was edited since
     this.measuredIn = store.entityIndex?.byType.get('IFCPROJECT')?.[0];
+    this.tabularLength = this.lengthOfTabular(store);
+  }
+
+  /**
+   * Such a model has no records of units. It can say how large its length unit is (#15311), which is certain for one
+   * project only: of several it does not say whose unit that is. `undefined` for any other model, and for one whose
+   * units were all stated.
+   */
+  private lengthOfTabular(store: IfcDataStore): number | null | undefined {
+    if (store.sourceKind !== 'tabular' || store.source?.length || declaredProjectUnits(store.entityIndex) !== undefined) return undefined;
+    // @raw-entity-enumeration-ok the projects the model was opened with; `edited` says whether the session changed them
+    const isCertain = !store.lengthUnitUnknown && !this.units.edited && (store.entityIndex?.byType.get('IFCPROJECT')?.length ?? 0) < 2;
+    return isCertain && store.lengthUnitSource !== 'default' ? store.lengthUnitScale ?? null : null;
+  }
+
+  private tabularScale(length: number | null, { lengthPower }: SiUnit, origin: QuantityOrigin): number | null {
+    if (lengthPower === 1) return length;
+    // It says nothing about the units of weights and times.
+    if (lengthPower === undefined) return null;
+    // The session measures in m² and m³. The file may have named another unit than the one that follows from its
+    // lengths. In a file in metres that is taken to be m² and m³.
+    return origin !== 'file' || length === 1 ? 1 : null;
   }
 
   private isTouched({ unitType }: SiUnit): boolean {
@@ -100,6 +124,7 @@ export class Ifc5QuantityUnits {
     const si = SI_UNITS[type];
     if (explicitUnitUnresolved || !si) return explicitUnitUnresolved ? null : 1;
     if (explicitUnitSiScale !== undefined) return Number.isFinite(explicitUnitSiScale) ? explicitUnitSiScale : null;
+    if (this.tabularLength !== undefined) return this.tabularScale(this.tabularLength, si, origin);
     // What no edit touched is as in the file, which reads some units that an edited assignment refuses.
     if (origin === 'file') return this.units.unitOf(entityId, si.unitType, scaleOfUnit, !this.canDiffer(si))?.siScale ?? null;
     if (si === LENGTH || si.lengthPower === undefined) return this.units.unitOfProject(this.measuredIn, si.unitType, !this.isTouched(si))?.siScale ?? null;

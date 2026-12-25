@@ -351,3 +351,71 @@ test('a directive that suppresses a real finding still passes', () => {
   const run = lintFixture('// eslint-disable-next-line no-eval\neval("1");\n');
   assert.equal(run.status, 0, `a live directive must not fail\n${run.stdout}${run.stderr}`);
 });
+
+test('standalone and --with-ratchets work in a checkout path containing spaces (and prefer JS entry without shell)', () => {
+  const outer = mkdtempSync(join(tmpdir(), 'check lint spaces '));
+  const dir = join(outer, 'work tree checkout');
+  const bin = join(outer, 'bin');
+  try {
+    mkdirSync(dir, { recursive: true });
+    copyFileSync(join(ROOT, 'pnpm-workspace.yaml'), join(dir, 'pnpm-workspace.yaml'));
+    writeFileSync(join(dir, '.oxlintrc.json'), '{}\n', 'utf8');
+    for (const { dir: targetDir } of TARGETS) mkdirSync(join(dir, targetDir), { recursive: true });
+    mkdirSync(join(dir, 'apps', 'viewer', 'src'), { recursive: true });
+    writeFileSync(
+      join(dir, 'apps', 'viewer', 'src', 'Panel.tsx'),
+      `import { useEffect } from 'react';\nexport function P({ a }: { a: number }) {\n  useEffect(() => { console.log(a); }, [a]);\n  return null;\n}\n`,
+      'utf8',
+    );
+    mkdirSync(join(dir, 'scripts'), { recursive: true });
+    for (const [name, data] of Object.entries({
+      'jsx-a11y-baseline.json': {},
+      'exhaustive-deps-baseline.json': {},
+      'set-state-in-effect-baseline.json': {},
+      'viewer-use-effect-baseline.json': { 'apps/viewer/src': 1 },
+    })) {
+      writeFileSync(join(dir, 'scripts', name), `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+    }
+
+    // Install fake package JS entrypoint at node_modules/oxlint/bin/oxlint (the real pnpm layout)
+    // and assert --config receives the intact path with spaces intact.
+    writeExecutable(
+      join(dir, 'node_modules', 'oxlint', 'bin', 'oxlint'),
+      `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const cfgIdx = args.indexOf('--config');
+const cfg = cfgIdx >= 0 ? args[cfgIdx + 1] : '';
+if (args.includes('json')) {
+  if (!cfg.includes('work tree checkout')) {
+    console.error('CONFIG_PATH_SPLIT: ' + cfg);
+    process.exit(2);
+  }
+  fs.writeSync(1, JSON.stringify({
+    diagnostics: [],
+    number_of_files: 2000,
+    number_of_rules: 161,
+    threads_count: 4,
+    start_time: 0.02,
+  }));
+} else {
+  fs.writeSync(1, 'Finished in 10ms on 2000 files with 161 rules using 4 threads.\\n');
+}
+`,
+    );
+    writeExecutable(
+      join(bin, 'pnpm'),
+      `#!/usr/bin/env node\nconsole.error('UNEXPECTED_PNPM_INVOCATION');\nprocess.exit(99);\n`,
+    );
+
+    const standalone = runGate(dir, bin);
+    assert.equal(standalone.status, 0, `standalone in spaced path failed:\n${standalone.stdout}\n${standalone.stderr}`);
+    assert.doesNotMatch(standalone.stderr, /UNEXPECTED_PNPM_INVOCATION/);
+
+    const unified = runGate(dir, bin, ['--with-ratchets']);
+    assert.equal(unified.status, 0, `--with-ratchets in spaced path failed:\n${unified.stdout}\n${unified.stderr}`);
+    assert.doesNotMatch(unified.stderr, /UNEXPECTED_PNPM_INVOCATION|CONFIG_PATH_SPLIT/);
+  } finally {
+    rmSync(outer, { recursive: true, force: true });
+  }
+});

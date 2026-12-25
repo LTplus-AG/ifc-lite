@@ -70,6 +70,7 @@ pub mod rooted_type;
 mod scene_input;
 mod schema_attr_maps;
 mod schema_convert;
+mod schema_legacy_losses;
 mod schema_type_maps;
 mod schema_structural;
 mod schema_structural_diagnostics;

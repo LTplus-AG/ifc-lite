@@ -255,6 +255,30 @@ describe('dense clash clustering — exact edge cases and pairwise reference par
     ]);
   });
 
+  it('decides pairs at the limit distance the same way when either end sits in a crowded cell', () => {
+    // Copies of one end crowd its cell without changing which points belong together,
+    // so the sub-cells, and not the sparse grid, have to decide the pair.
+    const step = 0.5773502692; // 3 * step^2 = 1.000000000035 > 1
+    const pairs: Array<{ name: string; ends: [Vec3, Vec3]; joined: boolean }> = [
+      { name: 'exact limit across zero', ends: [[-1e-17, 10, 0], [1, 10, 0]], joined: true },
+      { name: 'one step past the limit', ends: [[0, 20, 0], [1 + Number.EPSILON, 20, 0]], joined: false },
+      { name: 'exact limit on a diagonal', ends: [[0, 0, 30], [0.6, 0.8, 30]], joined: true },
+      { name: 'two sub-cells away on one axis', ends: [[0.57, 0, 0], [1.56, 0, 0]], joined: true },
+      { name: 'diagonal just over the limit at 1e8', ends: [[1e8, 1e8, 1e8], [1e8 + step, 1e8 + step, 1e8 + step]], joined: false },
+      { name: 'diagonal just over the limit at 0', ends: [[0, 0, 0], [step, step, step]], joined: false },
+      { name: 'negative zero', ends: [[-0, 40, 0], [0, 40, -0]], joined: true },
+    ];
+    for (const { name, ends, joined } of pairs) {
+      for (const crowdedEnd of [0, 1]) {
+        const clashes = Array.from({ length: 250 }, (_, i) => makeClash(`crowd-${i}`, [...ends[crowdedEnd]]));
+        clashes.push(makeClash('other', [...ends[1 - crowdedEnd]]));
+        const got = groupClashes(makeResult(clashes), { by: 'cluster', epsilon: 1 });
+        expect(got.length, `${name}, crowded end ${crowdedEnd}`).toBe(joined ? 1 : 2);
+        assertExactGroupsEqual(got, referenceClusterGroups(clashes, 1));
+      }
+    }
+  });
+
   it('handles epsilon = 0, negative epsilon, all-identical points, and very large coordinates identically to pairwise reference', () => {
     const samePts = Array.from({ length: 400 }, (_, i) =>
       makeClash(`same-${i}`, [3.5, -2.25, 7.125], { severity: i === 50 ? 'critical' : 'minor' }),

@@ -162,4 +162,251 @@ describe('S3Persistence', () => {
     const remaining = Array.from(store.keys()).filter((k) => k.includes('room'));
     expect(remaining).toEqual([]);
   });
+
+  it('load fetches log frames with at most 16 requests at once, keeps order, and reads snap before list', async () => {
+    const { client: baseClient, commands } = makeFakeS3();
+    const order: string[] = [];
+    let getInFlight = 0;
+    let peakGetInFlight = 0;
+    let totalGets = 0;
+    let delayMs = 0;
+
+    const client: S3LikeClient = {
+      async send(command) {
+        if (command instanceof commands.GetObjectCommand) {
+          const key = (command as { input: { Key: string } }).input.Key;
+          if (delayMs > 0) {
+            order.push(key.endsWith('.snap') ? 'get:snap' : 'get:log');
+            if (!key.endsWith('.snap')) {
+              totalGets++;
+              getInFlight++;
+              peakGetInFlight = Math.max(peakGetInFlight, getInFlight);
+            }
+            await new Promise((r) => setTimeout(r, delayMs));
+            if (!key.endsWith('.snap')) getInFlight--;
+          }
+          return baseClient.send(command);
+        }
+        if (command instanceof commands.ListObjectsV2Command && delayMs > 0) {
+          order.push('list');
+          await new Promise((r) => setTimeout(r, delayMs));
+        }
+        return baseClient.send(command);
+      },
+    };
+
+    const p = new S3Persistence({ client, commands, bucket: 'b' });
+    const values = Array.from({ length: 48 }, (_, i) => i + 1);
+    for (const f of makeFrames(values)) await p.append('room', f);
+
+    delayMs = 5;
+    const loaded = await p.load('room');
+
+    expect(replay(loaded)).toEqual(values);
+    expect(totalGets).toBe(48);
+    // Regression: serial load had peakGetInFlight === 1. Bounded pool runs
+    // >1 in flight and never exceeds 16.
+    expect(peakGetInFlight).toBeGreaterThan(1);
+    expect(peakGetInFlight).toBeLessThanOrEqual(16);
+    // Safety order: snapshot GET must finish before listing log keys.
+    expect(order[0]).toBe('get:snap');
+    expect(order[1]).toBe('list');
+  });
+
+  it('load skips log objects removed concurrently (NoSuchKey) while keeping remaining frames', async () => {
+    const { client: baseClient, commands, store } = makeFakeS3();
+    const p = new S3Persistence({ client: baseClient, commands, bucket: 'b' });
+    // Use an independent Y.Doc (client) per frame so later frames do not depend
+    // on frame 2's clock and we can verify frames after the 404 actually survive.
+    for (let i = 0; i < 5; i++) {
+      const d = new Y.Doc();
+      d.getMap<number>('m').set(`k${i}`, i);
+      await p.append('room', Y.encodeStateAsUpdate(d));
+      d.destroy();
+    }
+
+    const logKeys = Array.from(store.keys()).filter((k) => k.startsWith('room.log/')).sort();
+    const vanishedKey = logKeys[2];
+    const client: S3LikeClient = {
+      async send(command) {
+        if (
+          command instanceof commands.GetObjectCommand &&
+          (command as { input: { Key: string } }).input.Key === vanishedKey
+        ) {
+          throw { name: 'NoSuchKey', $metadata: { httpStatusCode: 404 } };
+        }
+        return baseClient.send(command);
+      },
+    };
+    const p2 = new S3Persistence({ client, commands, bucket: 'b' });
+    // Frame 2 (k2) disappeared during load; frames before AND after it still load.
+    const doc = new Y.Doc();
+    const loaded = await p2.load('room');
+    expect(loaded).not.toBeNull();
+    Y.applyUpdate(doc, loaded!);
+    expect(doc.getMap<number>('m').toJSON()).toEqual({ k0: 0, k1: 1, k3: 3, k4: 4 });
+    doc.destroy();
+  });
+
+  it('load fails promptly on mid-load error, starts no further GETs, and leaves no unhandled rejection', async () => {
+    const { client: baseClient, commands } = makeFakeS3();
+    const p = new S3Persistence({ client: baseClient, commands, bucket: 'b' });
+    for (const f of makeFrames(Array.from({ length: 64 }, (_, i) => i))) {
+      await p.append('room', f);
+    }
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+
+    let logGetsStarted = 0;
+    let getsAfterReject = 0;
+    let loadRejected = false;
+
+    const client: S3LikeClient = {
+      async send(command) {
+        if (command instanceof commands.GetObjectCommand) {
+          const key = (command as { input: { Key: string } }).input.Key;
+          if (!key.endsWith('.snap')) {
+            if (loadRejected) getsAfterReject++;
+            const n = ++logGetsStarted;
+            if (n === 5) {
+              await new Promise((r) => setTimeout(r, 5));
+              throw new Error('ECONNRESET: connection dropped');
+            }
+            if (n === 6 || n === 7) {
+              // Secondary in-flight rejections after the first failure must not
+              // escape as unhandledRejection.
+              await new Promise((r) => setTimeout(r, 20));
+              throw new Error('ECONNRESET: sibling socket reset');
+            }
+            await new Promise((r) => setTimeout(r, 15));
+          }
+        }
+        return baseClient.send(command);
+      },
+    };
+
+    try {
+      const p2 = new S3Persistence({ client, commands, bucket: 'b' });
+      await expect(p2.load('room')).rejects.toThrow('ECONNRESET: connection dropped');
+      loadRejected = true;
+      // Wait past sibling rejection timers to catch any leaked rejections or new GETs.
+      await new Promise((r) => setTimeout(r, 50));
+      expect(getsAfterReject).toBe(0);
+      expect(logGetsStarted).toBeLessThan(64);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  /** A store with one snapshot-less room per count, and a client that holds every log GET until `open()`. */
+  async function heldRooms(counts: number[]) {
+    const { client: base, commands } = makeFakeS3();
+    const writer = new S3Persistence({ client: base, commands, bucket: 'b' });
+    for (const [room, count] of counts.entries()) {
+      for (const f of makeFrames(Array.from({ length: count }, (_, i) => i))) await writer.append(`r${room}`, f);
+    }
+    let openNow = 0;
+    let peak = 0;
+    const started = new Map<string, number>();
+    let hold: Promise<void> | null = null;
+    let open = () => {};
+    const client: S3LikeClient = {
+      async send(command, options) {
+        const key = command instanceof commands.GetObjectCommand
+          ? (command as { input: { Key: string } }).input.Key : '';
+        if (!key.endsWith('.bin')) return base.send(command);
+        const room = key.split('.log/')[0];
+        started.set(room, (started.get(room) ?? 0) + 1);
+        peak = Math.max(peak, ++openNow);
+        try {
+          if (failFirst && started.get(room) === 1) throw new Error('ECONNRESET');
+          await new Promise<void>((resolve, reject) => {
+            void hold!.then(resolve);
+            if (!ignoresAbort) options?.abortSignal?.addEventListener('abort', () => reject(new Error('AbortError')));
+          });
+          return await base.send(command);
+        } finally {
+          openNow--;
+        }
+      },
+    };
+    let failFirst = false;
+    let ignoresAbort = false;
+    hold = new Promise((resolve) => { open = resolve; });
+    return {
+      persistence: new S3Persistence({ client, commands, bucket: 'b' }),
+      started,
+      open: () => open(),
+      openNow: () => openNow,
+      peak: () => peak,
+      fail: (options: { ignoresAbort: boolean }) => { failFirst = true; ignoresAbort = options.ignoresAbort; },
+    };
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it('gives every opening room a request of its own, however busy a large room is', async () => {
+    const s3 = await heldRooms([60, ...Array.from({ length: 20 }, () => 3)]);
+    const large = s3.persistence.load('r0');
+    await settle();
+    expect(s3.openNow()).toBe(16);
+    const small = Array.from({ length: 20 }, (_, i) => s3.persistence.load(`r${i + 1}`));
+    await settle();
+    expect([...s3.started.values()]).toEqual([16, ...Array.from({ length: 20 }, () => 1)]);
+    s3.open();
+    expect((await Promise.all(small)).map((state) => replay(state))).toEqual(small.map(() => [0, 1, 2]));
+    expect(replay(await large)).toHaveLength(60);
+  });
+
+  it('never opens more than 40 requests for loads, so that saves find a connection', async () => {
+    const s3 = await heldRooms([30, ...Array.from({ length: 59 }, () => 2)]);
+    const loads = Array.from({ length: 60 }, (_, i) => s3.persistence.load(`r${i}`));
+    await settle();
+    s3.open();
+    expect((await Promise.all(loads)).map((state) => replay(state).length)).toEqual([30, ...Array.from({ length: 59 }, () => 2)]);
+    expect(s3.peak()).toBe(40);
+  });
+
+  it('ends the other requests of a failed load', async () => {
+    const s3 = await heldRooms([30]);
+    s3.fail({ ignoresAbort: false });
+    await expect(s3.persistence.load('r0')).rejects.toThrow('ECONNRESET');
+    await settle();
+    expect(s3.openNow()).toBe(0);
+  });
+
+  it('does not pile up requests over retries when the client cannot end them', async () => {
+    const s3 = await heldRooms([30]);
+    s3.fail({ ignoresAbort: true });
+    for (let attempt = 0; attempt < 60; attempt++) {
+      s3.started.clear();
+      await Promise.race([s3.persistence.load('r0').catch(() => {}), settle()]);
+    }
+    expect(s3.peak()).toBeLessThanOrEqual(40);
+    s3.open();
+  });
+
+  it('keeps an update that is saved while a compaction clears the log, and rejects a throttled load', async () => {
+    const { client: base, commands } = makeFakeS3();
+    const writer = new S3Persistence({ client: base, commands, bucket: 'b' });
+    const [first, second] = makeFrames([1, 2]);
+    await writer.append('room', first);
+    let lists = 0;
+    const client: S3LikeClient = {
+      async send(command) {
+        if (command instanceof commands.ListObjectsV2Command && ++lists === 1) {
+          await writer.append('room', second);
+          throw { name: 'SlowDown', $metadata: { httpStatusCode: 503 } };
+        }
+        return base.send(command);
+      },
+    };
+    const p = new S3Persistence({ client, commands, bucket: 'b' });
+    await expect(p.compact('room', first)).rejects.toMatchObject({ name: 'SlowDown' });
+    expect(replay(await p.load('room'))).toEqual([1, 2]);
+    lists = 0;
+    await expect(p.load('room')).rejects.toMatchObject({ name: 'SlowDown' });
+  });
 });

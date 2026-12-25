@@ -16,6 +16,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as Y from 'yjs';
 
+const MERGE_CHUNK_SIZE = 64;
+
 /**
  * Merge an ordered list of persisted Yjs update frames into one update.
  *
@@ -24,9 +26,25 @@ import * as Y from 'yjs';
  * `Y.applyUpdate` decodes only the first update in a naive concatenation and
  * silently ignores the rest, so every edit after the first frame is lost on
  * room reload (up to `compactEvery` updates between compactions).
+ *
+ * `Y.mergeUpdates` is quadratic in the number of input updates, so lists larger
+ * than `MERGE_CHUNK_SIZE` are reduced iteratively in chunks of 64.
  */
 export function mergeUpdateFrames(frames: Uint8Array[]): Uint8Array {
-  return frames.length === 1 ? frames[0] : Y.mergeUpdates(frames);
+  if (frames.length === 0) return Y.mergeUpdates(frames);
+  if (frames.length === 1) return frames[0];
+  if (frames.length <= MERGE_CHUNK_SIZE) return Y.mergeUpdates(frames);
+
+  let current = frames;
+  while (current.length > 1) {
+    const next: Uint8Array[] = [];
+    for (let i = 0; i < current.length; i += MERGE_CHUNK_SIZE) {
+      const end = Math.min(i + MERGE_CHUNK_SIZE, current.length);
+      next.push(end - i === 1 ? current[i] : Y.mergeUpdates(current.slice(i, end)));
+    }
+    current = next;
+  }
+  return current[0];
 }
 
 export interface Persistence {

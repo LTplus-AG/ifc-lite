@@ -4,11 +4,11 @@
 
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { withFileLock } from './lib/gh-cache-store.mjs';
+import { atomicWriteFile, withFileLock } from './lib/gh-cache-store.mjs';
 import {
   assertTrustedAuthOrigin,
   cachedGhApi,
@@ -376,7 +376,7 @@ test('CLI supports --stats, --clear, cache directory resolution, lock timeout sa
 
   await withTempCache(async (cacheDir) => {
     const busyLock = join(cacheDir, 'busy.lock');
-    writeFileSync(busyLock, 'held');
+    writeFileSync(busyLock, 'own:other:1:deadbeef\n');
     let ranUnlocked = false;
     assert.equal(
       withFileLock(busyLock, () => { ranUnlocked = true; return 1; }, { maxWaitMs: 25, skipOnTimeout: true }),
@@ -388,6 +388,38 @@ test('CLI supports --stats, --clear, cache directory resolution, lock timeout sa
       /Timed out/i,
     );
     assert.equal(ranUnlocked, false);
+
+    // Expired/slow holder must NOT delete a successor's lock on release.
+    const ownedLock = join(cacheDir, 'owned.lock');
+    withFileLock(ownedLock, () => {
+      // Simulate another process reaping our expired lock and acquiring its own fresh owner token.
+      rmSync(ownedLock);
+      writeFileSync(ownedLock, 'own:successor:2:cafebabe\n', { mode: 0o600 });
+    });
+    assert.equal(existsSync(ownedLock), true, 'expired holder must not unlink successor lock');
+    assert.equal(readFileSync(ownedLock, 'utf8').trim(), 'own:successor:2:cafebabe');
+
+    // Stale lock is reaped atomically and leaves no .reap or .claim artifacts.
+    const staleLock = join(cacheDir, 'stale.lock');
+    writeFileSync(staleLock, 'own:dead:0:00000000\n', { mode: 0o600 });
+    const oldTime = new Date(Date.now() - 60_000);
+    utimesSync(staleLock, oldTime, oldTime);
+    let acquiredAfterReap = false;
+    withFileLock(staleLock, () => { acquiredAfterReap = true; }, { staleMs: 100 });
+    assert.equal(acquiredAfterReap, true);
+    assert.equal(existsSync(staleLock), false);
+    assert.equal(existsSync(`${staleLock}.reap`), false);
+
+    // atomicWriteFile must enforce 0600 on the written file without chmod'ing a pre-existing arbitrary parent dir.
+    const sharedParent = join(cacheDir, 'shared-parent');
+    mkdirSync(sharedParent, { mode: 0o755 });
+    if (process.platform !== 'win32') chmodSync(sharedParent, 0o755);
+    const outFile = join(sharedParent, 'state.json');
+    atomicWriteFile(outFile, '{"ok":true}\n');
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(sharedParent).mode & 0o777, 0o755, 'must not chmod pre-existing arbitrary parent dir');
+      assert.equal(statSync(outFile).mode & 0o777, 0o600, 'written file must remain 0600');
+    }
   });
 
   await withTempCache(async (cacheDir) => {

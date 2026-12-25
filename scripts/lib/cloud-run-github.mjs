@@ -104,16 +104,19 @@ function deleteOwnedRemoteBranch(opts, deps, { expectedInvocationId, expectedGen
   const state = loadState(opts.stateFile);
   const entry = state.lanes[opts.lane];
   const branch = cloudRunBranchFor(opts.lane);
+  const owned = entry?.ownedBranch || (entry?.ownsRemoteBranch
+    ? { branch, sha: entry.sha, invocationId: entry.invocationId, generation: entry.generation }
+    : null);
 
-  if (!entry || !entry.ownsRemoteBranch) {
+  if (!owned) {
     throw new Error(
-      `Refusing to delete ${branch}: lane "${opts.lane}" is not an owned push branch in ${opts.stateFile}`,
+      `Refusing to delete ${branch}: lane "${opts.lane}" has no owned push branch in ${opts.stateFile}`,
     );
   }
-  if (expectedInvocationId && (entry.invocationId !== expectedInvocationId || entry.generation !== expectedGeneration)) {
+  if (expectedInvocationId && (owned.invocationId !== expectedInvocationId || owned.generation !== expectedGeneration)) {
     return {
       skipped: true,
-      reason: `superseded by generation ${entry.generation} (${entry.invocationId})`,
+      reason: `superseded by generation ${owned.generation} (${owned.invocationId})`,
       branch,
     };
   }
@@ -121,30 +124,44 @@ function deleteOwnedRemoteBranch(opts, deps, { expectedInvocationId, expectedGen
   const remoteSha = readRemoteRefSha(opts.remote, opts.lane, deps.git);
   if (!remoteSha) {
     updateLaneRun(opts.stateFile, opts.lane, {
-      ownsRemoteBranch: false, status: 'cleaned', cleanedUpAt: new Date().toISOString(),
+      ownsRemoteBranch: false, ownedBranch: null, status: 'cleaned', cleanedUpAt: new Date().toISOString(),
     }, { expectedInvocationId: entry.invocationId });
     return { skipped: false, alreadyAbsent: true, branch };
   }
-  if (remoteSha !== entry.sha) {
+  if (remoteSha !== owned.sha) {
     throw new Error(
-      `Refusing to delete ${branch}: remote SHA ${remoteSha} does not match owned SHA ${entry.sha}`,
+      `Refusing to delete ${branch}: remote SHA ${remoteSha} does not match owned SHA ${owned.sha}`,
     );
   }
 
-  const leaseArg = buildLeaseArg(opts.lane, entry.sha);
+  const leaseArg = buildLeaseArg(opts.lane, owned.sha);
   const deleteArgs = ['push', leaseArg, opts.remote, `:${cloudRunRefFor(opts.lane)}`];
   if (opts.dryRun) {
     return { skipped: false, dryRun: true, branch, command: `git ${deleteArgs.join(' ')}` };
   }
   deps.git(deleteArgs);
   updateLaneRun(opts.stateFile, opts.lane, {
-    ownsRemoteBranch: false, status: 'cleaned', cleanedUpAt: new Date().toISOString(),
+    ownsRemoteBranch: false, ownedBranch: null, status: 'cleaned', cleanedUpAt: new Date().toISOString(),
   }, { expectedInvocationId: entry.invocationId });
-  return { skipped: false, deleted: true, branch, leasedSha: entry.sha };
+  return { skipped: false, deleted: true, branch, leasedSha: owned.sha };
+}
+
+/** Validate that a workflow_dispatch ref is strictly a non-main `cloud-run/<lane>` branch. */
+export function resolveDispatchWorkflowRef(rawRef, lane) {
+  const candidate = (rawRef || cloudRunBranchFor(lane)).trim().replace(/^refs\/heads\//, '');
+  if (!/^cloud-run\/[a-z0-9][a-z0-9._-]{0,62}$/.test(candidate) || candidate.endsWith('.') || candidate.endsWith('.lock')) {
+    throw new Error(
+      `Refusing workflow_dispatch on "${rawRef || candidate}": --workflow-ref must be a non-main cloud-run/<lane> branch to isolate Actions caches from main`,
+    );
+  }
+  return candidate;
 }
 
 export async function handleGithubRun(opts, deps) {
   if (!opts.lane) throw new Error('--lane <name> is required');
+  if (opts.cleanup && !opts.wait) {
+    throw new Error('--cleanup on run requires --wait (or use the standalone "cleanup --lane <name>" subcommand)');
+  }
   if (opts.mode === 'dispatch' && opts.cleanup) {
     throw new Error('--cleanup is only supported with --mode push (dispatch does not own a cloud-run/<lane> branch)');
   }
@@ -163,6 +180,7 @@ export async function handleGithubRun(opts, deps) {
   const branch = cloudRunBranchFor(opts.lane);
   const ref = cloudRunRefFor(opts.lane);
   const refspec = buildSupersedeRefspec(sha, opts.lane);
+  const workflowRef = opts.mode === 'dispatch' ? resolveDispatchWorkflowRef(opts.workflowRef, opts.lane) : '';
   const effectivePreset = opts.mode === 'push' ? 'auto' : opts.preset;
   const effectiveCrates = opts.mode === 'push' ? '' : opts.crates;
   const effectiveFilter = opts.mode === 'push' ? '' : opts.filter;
@@ -181,7 +199,8 @@ export async function handleGithubRun(opts, deps) {
       );
     }
     const existing = loadState(opts.stateFile).lanes[opts.lane];
-    const ownedByUs = Boolean(existing?.ownsRemoteBranch && existing?.sha === remoteSha);
+    const ownedSha = existing?.ownedBranch?.sha || (existing?.ownsRemoteBranch ? existing.sha : null);
+    const ownedByUs = Boolean(ownedSha && ownedSha === remoteSha);
     if (remoteSha && !ownedByUs && !opts.takeover) {
       throw new Error(
         `Refusing to overwrite unowned remote ${branch} at ${remoteSha} (pass --takeover to claim with lease)`,
@@ -193,10 +212,10 @@ export async function handleGithubRun(opts, deps) {
   const plan = {
     action: 'run', backend: 'github', mode: opts.mode, lane: opts.lane, invocationId,
     branch, ref, sha, preset: effectivePreset, crates: effectiveCrates, filter: effectiveFilter,
-    baseSha, workflowRef: opts.workflowRef, repo, dryRun: opts.dryRun,
+    baseSha, workflowRef, repo, dryRun: opts.dryRun,
     commands: opts.mode === 'push'
       ? [`git push ${pushLeaseArg} ${opts.remote} ${refspec}`]
-      : [`POST repos/${repo || '<owner/repo>'}/actions/workflows/${WORKFLOW_FILE}/dispatches (ref=${opts.workflowRef}, inputs.ref=${sha}, inputs.invocation_id=${invocationId})`],
+      : [`POST repos/${repo || '<owner/repo>'}/actions/workflows/${WORKFLOW_FILE}/dispatches (ref=${workflowRef}, inputs.ref=${sha}, inputs.invocation_id=${invocationId})`],
   };
 
   if (opts.dryRun) {
@@ -218,7 +237,7 @@ export async function handleGithubRun(opts, deps) {
     await githubPost(
       `repos/${repo}/actions/workflows/${WORKFLOW_FILE}/dispatches`,
       {
-        ref: opts.workflowRef,
+        ref: workflowRef,
         inputs: {
           ref: sha, lane: opts.lane, invocation_id: invocationId,
           preset: effectivePreset, crates: effectiveCrates, filter: effectiveFilter, base_sha: baseSha,
@@ -235,7 +254,7 @@ export async function handleGithubRun(opts, deps) {
     lane: opts.lane, backend: 'github', mode: opts.mode, invocationId,
     ownsRemoteBranch: opts.mode === 'push', branch, ref, sha,
     preset: effectivePreset, crates: effectiveCrates, filter: effectiveFilter, baseSha,
-    workflowRef: opts.workflowRef, repo, runId: null, priorRunIds, dispatchedAt,
+    workflowRef, repo, runId: null, priorRunIds, dispatchedAt,
     status: 'dispatched', conclusion: null,
   });
 

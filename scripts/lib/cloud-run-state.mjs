@@ -153,12 +153,20 @@ export function recordLaneRun(statePath, record) {
     }
     const nowIso = new Date().toISOString();
     const generation = (typeof prev?.generation === 'number' ? prev.generation : 0) + 1;
+    const invocationId = record.invocationId || newInvocationId();
+    // Preserve an existing owned push branch when a dispatch runs on the same lane so cleanup is not orphaned.
+    const ownedBranch = record.ownedBranch !== undefined
+      ? record.ownedBranch
+      : record.ownsRemoteBranch
+        ? { branch: record.branch || cloudRunBranchFor(lane), sha: record.sha, invocationId, generation }
+        : (prev?.ownedBranch ?? null);
     state.lanes[lane] = {
       ...record,
       lane,
       generation,
-      invocationId: record.invocationId || newInvocationId(),
-      ownsRemoteBranch: Boolean(record.ownsRemoteBranch),
+      invocationId,
+      ownsRemoteBranch: Boolean(ownedBranch),
+      ownedBranch,
       updatedAt: record.updatedAt || nowIso,
       history: history.slice(0, MAX_HISTORY_PER_LANE),
     };

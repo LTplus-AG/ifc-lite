@@ -88,10 +88,24 @@ jobs:
       run_rust: ${{ steps.resolve.outputs.run_rust }}
       run_wasm: ${{ steps.resolve.outputs.run_wasm }}
     steps:
+      - name: Enforce isolated cloud-run cache scope
+        env:
+          GITHUB_REF_VAL: ${{ github.ref }}
+        run: |
+          node -e '
+            const ref = (process.env.GITHUB_REF_VAL || "").trim();
+            const ok = /^refs\/heads\/cloud-run\/[a-z0-9][a-z0-9._-]{0,62}$/.test(ref)
+              && !ref.endsWith(".") && !ref.endsWith(".lock");
+            if (!ok) {
+              console.error(`Refusing to run cloud-check outside refs/heads/cloud-run/<lane> (got "${ref}"). Never dispatch on main.`);
+              process.exit(1);
+            }
+          '
+
       - name: Checkout target commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && (inputs.ref || 'main') || github.sha }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && (inputs.ref || github.sha) || github.sha }}
           fetch-depth: 2
           lfs: false
           persist-credentials: false
@@ -131,9 +145,10 @@ jobs:
               crates = (process.env.INPUT_CRATES || DEFAULT_CRATES).trim();
               filter = (process.env.INPUT_FILTER || "").trim();
               baseSha = (process.env.INPUT_BASE_SHA || "").trim();
-              lane = (process.env.INPUT_LANE || process.env.GITHUB_REF_NAME_VAL || "dispatch").trim();
+              const defaultLane = (process.env.GITHUB_REF_NAME_VAL || "").replace(/^cloud-run\//, "");
+              lane = (process.env.INPUT_LANE || defaultLane).trim().toLowerCase();
             } else {
-              lane = (process.env.GITHUB_REF_NAME_VAL || "").replace(/^cloud-run\//, "") || "push";
+              lane = (process.env.GITHUB_REF_NAME_VAL || "").replace(/^cloud-run\//, "").trim().toLowerCase();
               if (fs.existsSync(".cloud-run.json")) {
                 const cfg = JSON.parse(fs.readFileSync(".cloud-run.json", "utf8"));
                 if (typeof cfg.preset === "string") preset = cfg.preset.trim();
@@ -168,6 +183,10 @@ jobs:
               }
             }
 
+            if (!/^[a-z0-9][a-z0-9._-]{0,62}$/.test(lane) || lane.endsWith(".") || lane.endsWith(".lock")) {
+              console.error(`Invalid lane value "${lane}".`);
+              process.exit(1);
+            }
             if (!VALID_PRESETS.has(preset)) {
               console.error(`Invalid preset "${preset}". Expected one of: ts, rust, wasm, full.`);
               process.exit(1);
@@ -239,6 +258,12 @@ jobs:
               `run_rust=${runRust}`,
               `run_wasm=${runWasm}`,
             ];
+            for (const line of lines) {
+              if (/[\r\n]/.test(line)) {
+                console.error("Refusing multiline value in GITHUB_OUTPUT.");
+                process.exit(1);
+              }
+            }
             fs.appendFileSync(process.env.GITHUB_OUTPUT, lines.join("\n") + "\n");
             console.log(lines.join("\n"));
           '
@@ -246,7 +271,7 @@ jobs:
   ts:
     name: Cloud TS Checks
     needs: [plan]
-    if: needs.plan.outputs.run_ts == 'true'
+    if: startsWith(github.ref, 'refs/heads/cloud-run/') && needs.plan.outputs.run_ts == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -377,7 +402,7 @@ jobs:
   rust:
     name: Cloud Rust Checks
     needs: [plan]
-    if: needs.plan.outputs.run_rust == 'true'
+    if: startsWith(github.ref, 'refs/heads/cloud-run/') && needs.plan.outputs.run_rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -473,7 +498,7 @@ jobs:
   wasm:
     name: Cloud WASM Checks
     needs: [plan]
-    if: needs.plan.outputs.run_wasm == 'true'
+    if: startsWith(github.ref, 'refs/heads/cloud-run/') && needs.plan.outputs.run_wasm == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:

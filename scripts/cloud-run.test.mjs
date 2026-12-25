@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parseCloudRunArgs, runCloudCli } from './cloud-run.mjs';
 import { buildDispatchRunMarker, matchInvocationRun } from './lib/cloud-run-correlate.mjs';
+import { resolveDispatchWorkflowRef } from './lib/cloud-run-github.mjs';
 import {
   buildLeaseArg,
   buildSupersedeRefspec,
@@ -130,9 +131,25 @@ test('push mode rejects unsupported runtime options and no-op pushes; dispatch r
     }
 
     await assert.rejects(
-      () => runCloudCli(['--mode', 'dispatch', '--lane', 'lane-x', '--cleanup', '--state-file', stateFile], { io: captureIo().io, git: fakeGit }),
+      () => runCloudCli(['--mode', 'dispatch', '--lane', 'lane-x', '--wait', '--cleanup', '--state-file', stateFile], { io: captureIo().io, git: fakeGit }),
       /--cleanup is only supported with --mode push/i,
     );
+
+    await assert.rejects(
+      () => runCloudCli(['--mode', 'push', '--lane', 'lane-x', '--cleanup', '--state-file', stateFile], { io: captureIo().io, git: fakeGit }),
+      /--cleanup on run requires --wait/i,
+    );
+
+    // workflow_dispatch MUST refuse main and any non-cloud-run/* ref to prevent main-cache poisoning.
+    for (const badRef of ['main', 'refs/heads/main', 'production', 'feat/foo', 'cloud/carrier']) {
+      assert.throws(() => resolveDispatchWorkflowRef(badRef, 'lane-x'), /must be a non-main cloud-run\/<lane>/i);
+      await assert.rejects(
+        () => runCloudCli(['--mode', 'dispatch', '--lane', 'lane-x', '--workflow-ref', badRef, '--dry-run', '--state-file', stateFile], { io: captureIo().io, git: fakeGit }),
+        /must be a non-main cloud-run\/<lane>/i,
+      );
+    }
+    assert.equal(resolveDispatchWorkflowRef('', 'lane-x'), 'cloud-run/lane-x');
+    assert.equal(resolveDispatchWorkflowRef('refs/heads/cloud-run/lane-x', 'lane-x'), 'cloud-run/lane-x');
 
     // No-op push of unchanged SHA is rejected because GitHub push won't trigger a new run.
     remoteSha = sha;
@@ -292,6 +309,7 @@ test('dispatch pins resolved 40-char SHA, verifies config digest, correlates on 
 
       assert.equal(code, 0, cap.stderr);
       assert.equal(dispatchedBodies.length, 1);
+      assert.equal(dispatchedBodies[0].ref, 'cloud-run/disp-lane', 'dispatch must target non-main cloud-run/<lane> branch');
       const inputs = dispatchedBodies[0].inputs;
       assert.equal(inputs.ref, targetSha, 'dispatch must pin resolved 40-char target SHA');
       assert.equal(inputs.base_sha, baseSha, 'dispatch must pin resolved 40-char base SHA');
@@ -304,11 +322,26 @@ test('dispatch pins resolved 40-char SHA, verifies config digest, correlates on 
       assert.equal(out.run.id, 501, 'must match new dispatch run 501, not prior run 500');
       assert.equal(seenUrls.some((u) => u.includes('branch=cloud-run')), false, 'dispatch must never poll branch=cloud-run/<lane>');
 
-      // Cleanup on a dispatch-tracked lane MUST be refused (dispatch does not own any remote branch).
+      // Cleanup on a dispatch-only lane MUST be refused (dispatch does not own any remote branch).
       await assert.rejects(
         () => runCloudCli(['cleanup', '--lane', 'disp-lane', '--state-file', stateFile], { io: captureIo().io, git: fakeGit }),
-        /not an owned push branch/i,
+        /has no owned push branch/i,
       );
+
+      // Running dispatch on a lane that ALREADY owns a pushed branch preserves ownedBranch so cleanup still works.
+      const pushedLaneState = join(dir, 'mixed-state.json');
+      const pushedSha = '5555555555555555555555555555555555555555';
+      recordLaneRun(pushedLaneState, {
+        lane: 'mixed', backend: 'github', mode: 'push', ownsRemoteBranch: true,
+        branch: 'cloud-run/mixed', sha: pushedSha, preset: 'auto', status: 'dispatched',
+      });
+      recordLaneRun(pushedLaneState, {
+        lane: 'mixed', backend: 'github', mode: 'dispatch', ownsRemoteBranch: false,
+        branch: 'cloud-run/mixed', sha: targetSha, preset: 'ts', status: 'dispatched',
+      });
+      const mixed = loadState(pushedLaneState).lanes.mixed;
+      assert.equal(mixed.ownsRemoteBranch, true);
+      assert.equal(mixed.ownedBranch?.sha, pushedSha);
     });
   });
 });
@@ -427,10 +460,16 @@ test('push --wait --cleanup uses atomic lease, skips cleanup if superseded, and 
   });
 });
 
-test('cloud-check.yml uses pinned checkout_sha, config digest verification, unified lane concurrency, and root Turbo pnpm test --filter', () => {
+test('cloud-check.yml enforces cloud-run/* cache scope, strict lane validation, pinned checkout_sha, and root Turbo pnpm test --filter', () => {
   const wf = readFileSync(join(REPO_ROOT, '.github/workflows/cloud-check.yml'), 'utf8');
   assert.match(wf, /branches:\s*\n\s*-\s*'cloud-run\/\*\*'/);
   assert.doesNotMatch(wf, /branches:[\s\S]*'cloud\/\*'/);
+  assert.match(wf, /Refusing to run cloud-check outside refs\/heads\/cloud-run\/<lane>/);
+  assert.match(wf, /startsWith\(github\.ref, 'refs\/heads\/cloud-run\/'\) && needs\.plan\.outputs\.run_ts == 'true'/);
+  assert.match(wf, /startsWith\(github\.ref, 'refs\/heads\/cloud-run\/'\) && needs\.plan\.outputs\.run_rust == 'true'/);
+  assert.match(wf, /startsWith\(github\.ref, 'refs\/heads\/cloud-run\/'\) && needs\.plan\.outputs\.run_wasm == 'true'/);
+  assert.match(wf, /Invalid lane value/);
+  assert.match(wf, /Refusing multiline value in GITHUB_OUTPUT/);
   assert.match(wf, /format\('cloud-run\/\{0\}', inputs\.lane \|\| github\.ref_name\) \|\| github\.ref_name/);
   assert.match(wf, /fetch-depth:\s*\$\{\{\s*needs\.plan\.outputs\.base_sha != '' && '0' \|\| '1'\s*\}\}/);
   assert.match(wf, /checkout_sha:/);

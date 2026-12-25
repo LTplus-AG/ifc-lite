@@ -163,6 +163,7 @@ export async function cachedGhApi(endpoint, options = {}) {
   const authContext = authContextKeyFor(resolvedToken, noAuth);
   const key = cacheKeyFor(url, 'GET', accept, authContext);
   ensurePrivateDir(cacheDir);
+  ensurePrivateDir(join(cacheDir, 'entries'));
   const entryPath = join(cacheDir, 'entries', `${key}.json`);
   const cached = readEntry(entryPath);
 

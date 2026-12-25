@@ -1409,9 +1409,30 @@ jobs:
       # The codegen freshness gate regenerates the public Rust IfcType files
       # and applies the same rustfmt finalization used for committed output
       # before byte comparison (#5054). Keep that check in this Node-owned
-      # lane, but make its formatter dependency explicit rather than relying
-      # on a runner image incidental.
+      # lane, but install its formatter dependency only when changed paths can
+      # reach codegen or Rust rather than on every frontend PR.
+      - name: Detect paths needing Rust formatter
+        id: rustfmt
+        run: |
+          if git diff --name-only --diff-filter=d origin/main...HEAD -- \
+            'rust' \
+            'packages/codegen' \
+            'packages/parser/src/generated' \
+            'packages/data/src/ifc-schema/generated' \
+            'packages/data/scripts' \
+            'scripts/check-codegen-sync.mjs' \
+            'scripts/check-codegen-sync.test.mjs' \
+            'scripts/lib/check-canonical-rust-codegen.mjs' \
+            'scripts/lib/codegen-parser-mirror.mjs' \
+            'Cargo.toml' \
+            'Cargo.lock' \
+            'rust-toolchain.toml' | grep -q .; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Install Rust formatter for codegen freshness
+        if: steps.rustfmt.outputs.needed == 'true'
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-05
         with:
           toolchain: stable
@@ -1520,20 +1541,53 @@ jobs:
       - name: Provision report integration witnesses
         if: steps.report-integration.outputs.needed == 'true'
         uses: ./.github/actions/setup-report-integration
+      # #8042: only diff/wasm parity witnesses consume IFC_LITE_CURRENT_MAIN_DIFF_ORACLE
+      # (packages/wasm/test/diff-host-*.test.mjs). Gate staging on diff/wasm paths and
+      # restore the immutable 97d8add207104d5801c0c8d62e40fa7066e848f8 bundle from
+      # main-cache; ORACLE_PROOF always runs on both hits and misses.
+      - name: Detect changed diff oracle paths
+        id: diff-oracle
+        run: |
+          if git diff --name-only --diff-filter=d origin/main...HEAD -- 'packages/wasm' 'packages/diff' 'rust/diff*' | grep -q .; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Cache independent current-main TS diff oracle (#8042)
+        id: diff-oracle-cache
+        if: steps.diff-oracle.outputs.needed == 'true'
+        uses: ./.github/actions/main-cache
+        with:
+          path: ~/.cache/ifc-lite-diff-main-oracle/97d8add207104d5801c0c8d62e40fa7066e848f8
+          key: diff-main-oracle-v1-${{ runner.os }}-97d8add207104d5801c0c8d62e40fa7066e848f8
       - name: Stage independent current-main TS diff oracle (#8042)
+        if: steps.diff-oracle.outputs.needed == 'true'
+        env:
+          ORACLE_CACHE_HIT: ${{ steps.diff-oracle-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          oracle="$RUNNER_TEMP/diff-main-oracle"
-          git worktree add --detach "$oracle" 97d8add207104d5801c0c8d62e40fa7066e848f8
-          (
-            cd "$oracle"
-            test "$(git rev-parse HEAD)" = 97d8add207104d5801c0c8d62e40fa7066e848f8
-            pnpm install --frozen-lockfile
-            # This independent TS graph needs only its committed WASM declarations.
-            pnpm --filter '@ifc-lite/diff' build
-            git diff --exit-code HEAD --
-          )
+          oracle="$HOME/.cache/ifc-lite-diff-main-oracle/97d8add207104d5801c0c8d62e40fa7066e848f8"
           entry="$oracle/packages/diff/dist/index.js"
+          if [ "${ORACLE_CACHE_HIT:-}" != "true" ] || [ ! -f "$entry" ] || [ ! -f "$oracle/packages/diff/package.json" ]; then
+            src="$RUNNER_TEMP/diff-main-oracle-src"
+            rm -rf "$src" "$oracle"
+            git worktree prune
+            git worktree add --detach "$src" 97d8add207104d5801c0c8d62e40fa7066e848f8
+            trap 'git worktree remove --force "$src" 2>/dev/null || rm -rf "$src"' EXIT
+            (
+              cd "$src"
+              test "$(git rev-parse HEAD)" = 97d8add207104d5801c0c8d62e40fa7066e848f8
+              pnpm install --frozen-lockfile
+              # This independent TS graph needs only its committed WASM declarations.
+              pnpm --filter '@ifc-lite/diff' build
+              git diff --exit-code HEAD --
+            )
+            mkdir -p "$oracle/packages/diff"
+            cp -R "$src/packages/diff/dist" "$oracle/packages/diff/dist"
+            cp "$src/packages/diff/package.json" "$oracle/packages/diff/package.json"
+            git worktree remove --force "$src"
+            trap - EXIT
+          fi
           node --input-type=module - "$entry" <<'ORACLE_PROOF'
           import assert from 'node:assert/strict';
           import { readFileSync } from 'node:fs';
@@ -2889,21 +2943,41 @@ jobs:
       # scripts/ci-node-test-shards.test.mjs, which proves the four shards
       # partition the real workspace). Assigned, not piped, so a refusal
       # fails this step under `bash -e` instead of running turbo unfiltered.
+      - name: Cache independent current-main TS diff oracle (#8042)
+        id: diff-oracle-cache
+        if: matrix.shard == 4
+        uses: ./.github/actions/main-cache
+        with:
+          path: ~/.cache/ifc-lite-diff-main-oracle/97d8add207104d5801c0c8d62e40fa7066e848f8
+          key: diff-main-oracle-v1-${{ runner.os }}-97d8add207104d5801c0c8d62e40fa7066e848f8
       - name: Stage independent current-main TS diff oracle (#8042)
         if: matrix.shard == 4
+        env:
+          ORACLE_CACHE_HIT: ${{ steps.diff-oracle-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          oracle="$RUNNER_TEMP/diff-main-oracle"
-          git worktree add --detach "$oracle" 97d8add207104d5801c0c8d62e40fa7066e848f8
-          (
-            cd "$oracle"
-            test "$(git rev-parse HEAD)" = 97d8add207104d5801c0c8d62e40fa7066e848f8
-            pnpm install --frozen-lockfile
-            # This independent TS graph needs only its committed WASM declarations.
-            pnpm --filter '@ifc-lite/diff' build
-            git diff --exit-code HEAD --
-          )
+          oracle="$HOME/.cache/ifc-lite-diff-main-oracle/97d8add207104d5801c0c8d62e40fa7066e848f8"
           entry="$oracle/packages/diff/dist/index.js"
+          if [ "${ORACLE_CACHE_HIT:-}" != "true" ] || [ ! -f "$entry" ] || [ ! -f "$oracle/packages/diff/package.json" ]; then
+            src="$RUNNER_TEMP/diff-main-oracle-src"
+            rm -rf "$src" "$oracle"
+            git worktree prune
+            git worktree add --detach "$src" 97d8add207104d5801c0c8d62e40fa7066e848f8
+            trap 'git worktree remove --force "$src" 2>/dev/null || rm -rf "$src"' EXIT
+            (
+              cd "$src"
+              test "$(git rev-parse HEAD)" = 97d8add207104d5801c0c8d62e40fa7066e848f8
+              pnpm install --frozen-lockfile
+              # This independent TS graph needs only its committed WASM declarations.
+              pnpm --filter '@ifc-lite/diff' build
+              git diff --exit-code HEAD --
+            )
+            mkdir -p "$oracle/packages/diff"
+            cp -R "$src/packages/diff/dist" "$oracle/packages/diff/dist"
+            cp "$src/packages/diff/package.json" "$oracle/packages/diff/package.json"
+            git worktree remove --force "$src"
+            trap - EXIT
+          fi
           node --input-type=module - "$entry" <<'ORACLE_PROOF'
           import assert from 'node:assert/strict';
           import { readFileSync } from 'node:fs';
@@ -2949,6 +3023,8 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: tools/ifcopenshell_reference/requirements.lock
       - name: Reopen current Haus crop with IfcOpenShell
         if: matrix.shard == 3
         env:

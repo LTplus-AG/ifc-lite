@@ -16,13 +16,15 @@
 import type { Aggregation, ReportPageSetup } from '@ifc-lite/charts';
 import { countRows, rowCountHeader } from '@/lib/charts/row-noun';
 import { isRecordedChart } from '@/lib/charts/chart-source';
+import { REPORT_MARGIN } from './report-constants.js';
+
+export { REPORT_MARGIN };
 
 export const PAGE_SIZES_PT: Record<ReportPageSetup['size'], { w: number; h: number }> = {
   A4: { w: 595.28, h: 841.89 },
   A3: { w: 841.89, h: 1190.55 },
 };
 
-export const REPORT_MARGIN = 40;
 const TITLE_HEIGHT = 48;
 const HEADER_HEIGHT = 30;
 const FOOTER_HEIGHT = 24;

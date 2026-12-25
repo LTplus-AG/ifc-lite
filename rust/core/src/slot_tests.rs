@@ -493,3 +493,33 @@ fn schema_slot_is_const_constructible() {
     );
     let _: SchemaSlot<kind::Enum> = slot::IfcAlignment::PREDEFINED_TYPE;
 }
+
+/// Exhaustive parity between `KNOWN_SCHEMA_MASKS` (used by two-arg
+/// `SchemaSlot::new` in `entity_declared_in`) and `SchemaVersion::attribute_names`
+/// across all 1,021 canonical + supplemental `IfcType` variants and all 5 bundled schemas.
+#[test]
+fn legacy_schema_slot_declared_mask_matches_all_five_registries() {
+    let mut seen_discriminants = HashSet::new();
+    let mut seen_ids = HashSet::new();
+    for ty in crate::IFC_TYPES.iter().chain(crate::generated::SUPPLEMENTAL_IFC_TYPES) {
+        assert!(
+            seen_discriminants.insert(std::mem::discriminant(ty)),
+            "duplicate IfcType discriminant for {ty:?}",
+        );
+        assert!(seen_ids.insert(ty.id()), "duplicate type id for {ty:?}");
+        let slot = SchemaSlot::<kind::Ref>::new([0; 5], ty.id());
+        for schema in ALL_SCHEMAS {
+            assert_eq!(
+                slot.entity_declared_in(schema),
+                schema.attribute_names(ty.as_str()).is_some(),
+                "{ty:?} in {schema:?}",
+            );
+        }
+    }
+    assert_eq!(seen_discriminants.len(), 1021);
+    assert!(seen_ids.contains(&crate::generated::IFCDOORSTYLE));
+    let unknown_owner = SchemaSlot::<kind::Ref>::new([0; 5], 0xDEAD_BEEF);
+    for schema in ALL_SCHEMAS {
+        assert!(!unknown_owner.entity_declared_in(schema), "unknown owner in {schema:?}");
+    }
+}

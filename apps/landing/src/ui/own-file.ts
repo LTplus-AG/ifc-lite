@@ -14,8 +14,8 @@ interface Hosts {
   /** The file picker, where the keyboard goes back to when a button it stood on is gone. */
   picker: HTMLElement;
   world: World;
-  /** Makes the triangles as well and writes the timing into an element, or why there is none. */
-  mesh(file: File, into: HTMLElement, onFail: () => void): void;
+  /** Makes the triangles as well and writes the timing into an element, or why there is none. `onEnd` hears whether it worked. */
+  mesh(file: File, into: HTMLElement, onEnd: (made: boolean) => void): void;
 }
 
 /** The visitor's own file in the picture: its lines at stop `point`, its bytes at stop `bits`. */
@@ -81,9 +81,18 @@ export class OwnFile {
         const more = make('button', 'btn', 'Make the triangles too');
         const timing = make('div', 'out');
         const row = get('.more', out);
+        // It stays where it is while the work runs, and in the keyboard's reach: `disabled` would take the focus away.
         more.addEventListener('click', () => {
-          more.remove();
-          mesh(file, timing, () => row.prepend(more));
+          if (more.hasAttribute('aria-disabled')) return;
+          more.setAttribute('aria-disabled', 'true');
+          mesh(file, timing, (made) => {
+            more.removeAttribute('aria-disabled');
+            if (!made) return;
+            // Only for somebody at the keyboard who is still here. A mouse leaves the focus on the button as well, and to
+            // focus something on a sheet the visitor has left would travel back there.
+            if (more.matches('.here :focus-visible')) get('.link', row).focus();
+            more.remove();
+          });
         });
         row.before(timing);
         row.prepend(more);

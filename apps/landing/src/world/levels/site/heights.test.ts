@@ -25,6 +25,7 @@ test('every piece of land is added to the ones before, also where the renderer c
   assert.ok(done.every(({ into }) => into?.texture === heights.texture));
   assert.equal(card.autoClear, true, 'the renderer does not clear any more');
   assert.ok(card.getRenderTarget() === screen, 'the target before was not put back');
+  assert.deepEqual([card.clearColour.getHex(), card.clearAlpha], [0x123456, 0.5], 'the clear colour before was not put back');
   heights.dispose();
   assert.deepEqual(targets(held), []);
 });
@@ -39,6 +40,15 @@ test('nothing is drawn after the visitor has left, and the picture is freed', as
     assert.equal(done.length, last, `drawn on after step ${last}`);
     assert.deepEqual(targets(held), [], `the picture stayed after step ${last}`);
   }
+});
+
+test('a draw that fails leaves the renderer as it was', async () => {
+  const { card, renderer, screen, held } = testCard(({ kind }) => { if (kind === 'draw') throw new Error('no draw'); });
+  const { root, land } = country();
+  await assert.rejects(drawHeights(renderer, root, land, 24, 8, new AbortController().signal), /no draw/);
+  assert.equal(card.autoClear, true);
+  assert.ok(card.getRenderTarget() === screen, 'the target before was not put back');
+  assert.deepEqual(targets(held), []);
 });
 
 test('a visitor who has left before gets nothing', async () => {

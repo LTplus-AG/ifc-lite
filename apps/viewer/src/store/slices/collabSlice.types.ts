@@ -190,16 +190,16 @@ export interface CollabSlice {
     value: unknown,
     valueType: PropertyValueType,
     dataType?: string,
-  ) => void;
+  ) => boolean | void;
   mirrorPropertyDelete: (
     modelId: string,
     entityId: number,
     psetName: string,
     propName: string,
-  ) => void;
+  ) => boolean | void;
   /** Give the room this property set as the model has it now: made, removed, or changed back by an undo. */
   mirrorPropertySet: (modelId: string, entityId: number, psetName: string) => void;
-  mirrorAttributeEdit: (modelId: string, entityId: number, attrName: string, value: unknown) => void;
+  mirrorAttributeEdit: (modelId: string, entityId: number, attrName: string, value: unknown) => boolean | void;
   /**
    * Mirror a geometry move/rotate to the CRDT after a local STEP edit. Composes
    * the IFC-frame translation `deltaIfc` and yaw `deltaYaw` (radians, about Z)
@@ -247,6 +247,8 @@ export interface CollabSlice {
    * or edit rights.
    */
   mirrorEntityRemove: (modelId: string, entityId: number) => void;
+  /** Give the room back an element whose deletion here is undone, as it was. False when it was not deleted in this room. */
+  mirrorEntityRestore: (modelId: string, entityId: number, meshes?: readonly MeshData[]) => boolean;
   /**
    * Mirror a local element creation (addElement) to the room: creates the
    * entity node + records an identity placement baseline (the mesh blob is

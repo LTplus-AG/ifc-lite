@@ -26,6 +26,7 @@ import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-back
 import type { MeshData } from '@ifc-lite/geometry';
 import { replayReleasedGeometry, type ReleasedSceneRebuild } from '@ifc-lite/renderer/core';
 import { captureLevelLift, captureSceneLift } from '@/lib/level-lift-fence';
+import { publishPlacementBounds } from '@/lib/model-placement/bounds-revision';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import { hasInstancedShards } from '@/store/instancedShardModels';
@@ -137,5 +138,7 @@ export const rebuildReleasedScene: ReleasedSceneRebuild = async ({ device, pipel
     }
   }
   requestRender();
-  return isCurrent();
+  if (!isCurrent()) return false;
+  publishPlacementBounds();
+  return true;
 };

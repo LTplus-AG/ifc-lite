@@ -4492,6 +4492,7 @@
     "promoteEntityType: function",
     "publishLayer: function",
     "readBranchMeta: function",
+    "readableSnapshot: function",
     "redactAuthorMeta: function",
     "relationshipsMap: function",
     "removeCSGOp: function",
@@ -4526,7 +4527,8 @@
     "structuredAttributeKey: function",
     "sweepBlobs: function",
     "updateAnnotation: function",
-    "upsertGeometry: function"
+    "upsertGeometry: function",
+    "withOlderAttributeEdits: function"
   ],
   "@ifc-lite/collab-server": [
     "AccessControl: interface",
@@ -4747,12 +4749,14 @@
     "isPropertyValueShaped: function",
     "parseIfcxInput: function",
     "publishLayer: function",
+    "readableSnapshot: function",
     "runSnapshotWorker: function",
     "seedFromIfcx: function",
     "seedFromStep: function",
     "serializeIfcx: function",
     "snapshotToIfcx: function",
-    "structuredAttributeKey: function"
+    "structuredAttributeKey: function",
+    "withOlderAttributeEdits: function"
   ],
   "@ifc-lite/collab/snapshot/worker": [
     "WorkerRequest: type",
@@ -6282,6 +6286,7 @@
     "ParquetExportOptions: interface",
     "ParquetExporter: class",
     "ParsedStep: interface",
+    "RecordWarning: interface",
     "RelatedEntities: interface",
     "RelatedEntityGroup: interface",
     "RelatedEntityOptions: interface",
@@ -8315,6 +8320,7 @@
     "parseFederatedIfcx: function",
     "parseIfcx: function",
     "parseIfcxJson: function",
+    "parseIfcxLayerJson: function",
     "parsePath: function",
     "parseV5aKey: function",
     "readExportScene: function",
@@ -10288,6 +10294,7 @@
     "extractTypeEntityOwnQuantities: function",
     "extractTypePropertiesOnDemand: function",
     "extractTypeQuantitiesOnDemand: function",
+    "fileUnitByName: function",
     "findDivergentAttributes: function",
     "findFileUnit: function",
     "findSourceProjectLengthUnit: function",
@@ -10345,6 +10352,7 @@
     "parseSourceHeader: function",
     "parseStepValue: function",
     "positionalMetadataValue: function",
+    "projectUnitSiScale: function",
     "propertyDefinitionRefsOfValue: function",
     "propertyDefinitionsInModel: function",
     "quantitySetsUnchanged: function",
@@ -10369,6 +10377,7 @@
     "sampleTypeIds: function",
     "scaleMeasureValue: function",
     "scaledPropertyValue: function",
+    "scaledQuantityValue: function",
     "scanIfcEntities: function",
     "schemaFromIdentifier: function",
     "secondsToIso8601Duration: function",

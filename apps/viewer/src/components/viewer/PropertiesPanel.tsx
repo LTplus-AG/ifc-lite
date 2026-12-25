@@ -62,7 +62,8 @@ export function PropertiesPanel() {
   // the user has the merge-layers load setting active so they
   // understand the displayed solid is the aggregated representation.
   const mergeLayersActive = useViewerStore((s) => s.mergeLayers);
-  const { query, ifcDataStore, geometryResult, models } = useIfc();
+  const { ifcDataStore, geometryResult, models } = useIfc();
+  const query = useMemo(() => (ifcDataStore ? new IfcQuery(ifcDataStore) : null), [ifcDataStore]);
   const overlayAwareQuery = useMemo(() => createQueryAdapter(useViewerStore), []);
 
   // Get model-aware query based on selectedEntity

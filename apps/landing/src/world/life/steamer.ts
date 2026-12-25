@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 /** A paddle steamer under way: hull from steamer.bin, the wave pattern every ship draws, and the wash of two wheels. */
 import { BufferAttribute, BufferGeometry, Color, Group, InterleavedBuffer, InterleavedBufferAttribute, Mesh, PlaneGeometry, type ShaderMaterial } from 'three';
+import { fetchFile } from '../again.js';
 import type { LevelContext } from '../contract.js';
 import type { Light } from './boats.js';
 import { overlay, PICTURE_GLSL } from './overlay.js';
@@ -166,9 +167,7 @@ interface Steamer {
 
 /** `scale`: metres to level units. `level`: height of the water in level units. */
 export async function steamer(context: LevelContext, passage: Passage, light: Light, scale: number, level: number): Promise<Steamer> {
-  const response = await fetch(context.asset('life/steamer.bin'), { signal: context.signal });
-  if (!response.ok) throw new Error(`steamer.bin: ${response.status}`);
-  const geometry = read(await response.arrayBuffer());
+  const geometry = read(await (await fetchFile(context.asset('life/steamer.bin'), context)).arrayBuffer());
   const shared = { shore: { value: level + 0.6 * scale }, strength: { value: 0 }, time: { value: 0 }, sun: { value: light.sun }, sky: { value: light.sky } };
   const paints = Array.from({ length: PAINTS.length / 3 }, (_, i) => new Color(...(PAINTS.slice(i * 3, i * 3 + 3) as [number, number, number])));
   const paint = (mirrored: number): ShaderMaterial => overlay({

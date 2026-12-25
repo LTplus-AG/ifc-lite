@@ -44,7 +44,6 @@ import {
   wellKnownTextFor,
 } from './georef-coordinate-operation.js';
 import { extractProjectedCRS } from './georef-projected-crs.js';
-import { getAttributeNames } from './ifc-schema.js';
 
 export interface MapConversion {
   id: number;
@@ -259,11 +258,15 @@ function isCrsEntity(entity: IfcEntity | undefined, typeName: string): entity is
   return (entity?.type ?? '').toUpperCase() === typeName.toUpperCase();
 }
 
-function getAttributeValueByName(entity: IfcEntity, attributeName: string): unknown {
-  const attributeNames = getAttributeNames(entity.type);
-  const index = attributeNames.indexOf(attributeName);
-  if (index < 0) return undefined;
-  return entity.attributes[index];
+/** Positional attribute indices on `IfcSite` (identical across IFC2X3, IFC4, and IFC4X3). */
+const IFC_SITE_ATTRIBUTE_INDEX = {
+  RefLatitude: 9,
+  RefLongitude: 10,
+  RefElevation: 11,
+} as const;
+
+function getSiteAttributeValue(entity: IfcEntity, attributeName: keyof typeof IFC_SITE_ATTRIBUTE_INDEX): unknown {
+  return entity.attributes[IFC_SITE_ATTRIBUTE_INDEX[attributeName]];
 }
 
 // Canonical sign lives on the first non-zero component (`minutesRaw < 0`
@@ -306,10 +309,10 @@ export function extractLegacySiteGeoreference(
     if (!site) continue;
 
     const latitude = compoundPlaneAngleToDecimalDegrees(
-      getAttributeValueByName(site, 'RefLatitude'),
+      getSiteAttributeValue(site, 'RefLatitude'),
     );
     const longitude = compoundPlaneAngleToDecimalDegrees(
-      getAttributeValueByName(site, 'RefLongitude'),
+      getSiteAttributeValue(site, 'RefLongitude'),
     );
     // The same rule again, on the legacy site path. An absent `RefElevation`
     // legitimately means "at the datum" and keeps its `0`; an elevation the
@@ -317,7 +320,7 @@ export function extractLegacySiteGeoreference(
     // one — or no georeference at all — is reported instead of a model pinned
     // to the datum. `?? 0` alone stopped being safe when `getNumber` began
     // answering `undefined` for such a literal.
-    const rawElevation = getAttributeValueByName(site, 'RefElevation');
+    const rawElevation = getSiteAttributeValue(site, 'RefElevation');
     if (isUnrepresentableNumericValue(rawElevation)) {
       console.warn(
         `[georef-extractor] IfcSite #${site.expressId} RefElevation is outside the ` +

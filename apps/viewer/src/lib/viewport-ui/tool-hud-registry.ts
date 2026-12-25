@@ -17,8 +17,6 @@ const measure = lazyToolComponent(() =>
 export const loadMeasureTool = measure.ready;
 import { SelectEditSceneHost } from './lazy-select-edit-scene';
 import { CommandBar, CommandScene } from './lazy-command-hud';
-// Workplane resolvers needed before any command runs; built-in commands load on first use.
-import '@/lib/commands/modeling/builtin-resolvers';
 
 /**
  * `TOOL_HUD` registry (#5485, #5503; charter #5478 item 3).

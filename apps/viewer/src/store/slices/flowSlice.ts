@@ -15,7 +15,7 @@ import type { StateCreator } from 'zustand';
 import type { Refusal } from '@/lib/refusal';
 import { flowStorageProblems } from '@/lib/flow/storage-problems';
 import type { FlowDocument, RunResult } from '@ifc-lite/flow';
-import { isContributedFlowId } from '../../services/extensions/host-flows.js';
+import { isContributedFlowId } from '../../services/extensions/contributed-flow-id.js';
 import { BrowserTrackingStore, canCreateFlow, isFlowWithinSizeLimit, loadSavedFlows, newFlowDocument, saveFlows, storageMayHoldFlow, type SavedFlow } from '../../lib/flow/persistence.js';
 import type { WorkflowArtifact } from '../../lib/flow/artifact.js';
 import { cancelFlowRun } from '../../lib/flow/run-session.js';

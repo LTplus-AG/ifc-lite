@@ -16,16 +16,21 @@ import { createSchemaEntityNameSnapshot, EntityExtractor, getSchemaRegistryForVe
 import { iterateEffectiveEntities, type EffectiveEntityOverlay } from '@ifc-lite/data';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import type { SpatialAnchor, SpatialAnchorSchema } from './anchor.js';
-import { knownDeclaredUnits, projectMeasureScales } from './project-measure-scales.js';
-import { safeLengthUnitScale } from './length-unit-scale.js';
+import { projectMeasureScales, writableLengthUnitScale } from './project-measure-scales.js';
 
 export function resolveSpatialAnchor(
   store: IfcDataStore,
   storeyExpressId: number,
   view?: MutablePropertyView | null,
 ): SpatialAnchor {
-  // Every element is written in metres turned into the file's unit, so refuse a shared model whose units nobody knows.
-  knownDeclaredUnits(store);
+  // Builder params are metres; the file may not be (e.g. millimetre Revit
+  // exports). Resolve the length-unit scale here so builders can emit
+  // coordinates in the file's native unit — mirrors the read-side
+  // conversion in extract-walls.ts.
+  // Keep the metre fallback on a failed lookup, but don't hide it — a wrong
+  // scale emits silently mis-sized geometry. `safeLengthUnitScale` warns.
+  // A shared model says when its unit is not known, and is refused (#14943).
+  const lengthUnitScale = writableLengthUnitScale(store, 'resolveSpatialAnchor');
   const reader = new AnchorEntityReader(store, view);
   // OwnerHistory is OPTIONAL from IFC4 onward — minimal files (including
   // ifc-lite's own exports) legitimately omit it. Builders emit `$` then.
@@ -62,16 +67,6 @@ export function resolveSpatialAnchor(
         'IFC2X3), but the store has none — cannot author new IFC2X3 elements without one',
     );
   }
-
-  // Builder params are metres; the file may not be (e.g. millimetre Revit
-  // exports). Resolve the length-unit scale here so builders can emit
-  // coordinates in the file's native unit — mirrors the read-side
-  // conversion in extract-walls.ts.
-  // Keep the metre fallback on a failed lookup, but don't hide it — a wrong
-  // scale emits silently mis-sized geometry. `safeLengthUnitScale` warns.
-  const lengthUnitScale = store.source.byteLength > 0
-    ? safeLengthUnitScale(store.source, store.entityIndex, 'resolveSpatialAnchor') ?? 1.0
-    : 1.0;
 
   return { ownerHistoryId, bodyContextId, axisContextId, rootContextId, storeyId: storeyExpressId, storeyPlacementId, schema, lengthUnitScale, getMeasureUnitScales: () => projectMeasureScales(store) };
 }

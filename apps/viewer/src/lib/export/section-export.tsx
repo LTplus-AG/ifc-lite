@@ -14,6 +14,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
+import { statsAfterSectionCut } from './section-warnings';
 import { rotateWorkspacePoint, workspacePointToModelFrame } from '@/lib/model-placement/rotation';
 
 type State = ReturnType<typeof useViewerStore.getState>;
@@ -85,8 +86,8 @@ export async function sectionMergeInputs(
       warnings.push(`${label}: Georeferencing edits were not written. ${error.message}`);
       return crop(undefined);
     });
-    for (const warning of source.stats.warnings) warnings.push(`${label}: ${warning}`);
     const cropped = await exportSectionedStep(source.content, options);
+    for (const warning of statsAfterSectionCut(source.stats, source.content, cropped.content).warnings) warnings.push(`${label}: ${warning}`);
     const buffer = new ArrayBuffer(cropped.content.byteLength);
     new Uint8Array(buffer).set(cropped.content);
     // The cropped bytes carry the edits, so the merge must not apply them again.

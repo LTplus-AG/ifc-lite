@@ -64,6 +64,7 @@ const FIELDS: readonly CommandField<RoomPlaceGesture>[] = [
 function readyRooms(s: ViewerState, modelId: string, storeyId: number, plane: Workplane, weld: number, minArea: number): RoomCandidate[] {
   const rooms = storeyRooms(s, modelId, storeyId, plane, weld, minArea);
   if (rooms.status === 'loading') throw new Error(translate('roomTool.loading'));
+  if (rooms.status === 'unavailable') throw new Error(rooms.reason);
   return rooms.status === 'ready' ? rooms.rooms : [];
 }
 
@@ -211,6 +212,7 @@ export const ROOM_PLACE: ModelingCommand<RoomPlaceGesture> = {
     if (g.action === 'autoAll') return { ok: true };
     const rooms = sessionRooms(ctx, weldOf(g), isEdit(g) ? 0 : g.minArea);
     if (!rooms || rooms.status === 'loading') return { ok: false, reasonKey: 'roomTool.loading' };
+    if (rooms.status === 'unavailable') return { ok: false, reasonKey: 'modelLoad.shapesUnreadable', reason: rooms.reason };
     if (rooms.status === 'noWalls') return { ok: false, reasonKey: 'roomTool.noWalls' };
     if (isEdit(g)) return editOp(g) ? { ok: true } : { ok: false, reasonKey: 'roomLayout.edit.none' };
     if (g.action === 'footprint') return { ok: true };

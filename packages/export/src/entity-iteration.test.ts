@@ -160,9 +160,10 @@ describe('writtenSourceRecords (#14624)', () => {
       deferredEntityIndex: new Map([[2, ref('IFCPROPERTYSINGLEVALUE', 5)], [4, ref('IFCPROPERTYSINGLEVALUE', 30)], [9, ref('IFCPROPERTYSINGLEVALUE', 25)]]),
     } as unknown as IfcDataStore);
     for (const part of [index, ...(index.parts ?? [])]) part.get = () => { throw new Error('looked up'); };
-    const warnings: string[] = [];
-    expect([...writtenSourceRecords(index, () => false, warnings)].map(([id, r]) => [id, r.byteOffset]))
+    const sink = { warnings: [] as string[], recordWarnings: [] as { recordId: number; message: string }[] };
+    expect([...writtenSourceRecords(index, () => false, sink)].map(([id, r]) => [id, r.byteOffset]))
       .toEqual([[1, 0], [2, 5], [6, 20], [9, 25], [4, 30]]);
-    expect(warnings).toEqual(['Entity #4 appears more than once in the source; only its last record was written, and every earlier record with that id was dropped.']);
+    const message = 'Entity #4 appears more than once in the source; only its last record was written, and every earlier record with that id was dropped.';
+    expect(sink).toEqual({ warnings: [message], recordWarnings: [{ recordId: 4, message }] });
   });
 });

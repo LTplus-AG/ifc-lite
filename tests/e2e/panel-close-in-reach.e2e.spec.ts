@@ -610,11 +610,12 @@ test.describe('narrowest sidebar', () => {
         }
         store.showWorkspacePanel('properties');
       });
-      const globeRadiogroup = page.locator('[data-detach-root] fieldset[role="radiogroup"]').first();
+      const globeRadiogroup = page.locator('[data-detach-root] fieldset[role="radiogroup"]:has(input[value="exact"])');
       await expect(globeRadiogroup).toBeVisible({ timeout: 15_000 });
       const globeRowGeometry = () => globeRadiogroup.evaluate((group) => {
         const label = group.previousElementSibling;
         if (!label) return null;
+        const panelWidth = Math.round(group.closest('[data-detach-root]')?.getBoundingClientRect().width ?? 0);
         const groupBox = group.getBoundingClientRect();
         const rects: Array<{ left: number; right: number; top: number; bottom: number }> = [];
         const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
@@ -627,6 +628,7 @@ test.describe('narrowest sidebar', () => {
           }
         }
         if (rects.length === 0) return null;
+        const textLeft = Math.min(...rects.map((r) => r.left));
         const textRight = Math.max(...rects.map((r) => r.right));
         const textBottom = Math.max(...rects.map((r) => r.bottom));
         const textTop = Math.min(...rects.map((r) => r.top));
@@ -634,25 +636,45 @@ test.describe('narrowest sidebar', () => {
           r.right > groupBox.left + 1 && r.left < groupBox.right - 1 && r.bottom > groupBox.top + 1 && r.top < groupBox.bottom - 1);
         const stackedAbove = textBottom <= groupBox.top + 1;
         const sideBySide = !overlapsSwitch && textRight <= groupBox.left + 1 && textBottom > groupBox.top && textTop < groupBox.bottom;
-        return { overlapsSwitch, stackedAbove, sideBySide };
+        const box = `panel=${panelWidth}px label=[${Math.round(textLeft)},${Math.round(textTop)}..${Math.round(textRight)},${Math.round(textBottom)}] switch=[${Math.round(groupBox.left)},${Math.round(groupBox.top)}..${Math.round(groupBox.right)},${Math.round(groupBox.bottom)}]`;
+        return { overlapsSwitch, stackedAbove, sideBySide, box };
       });
       problems.push(...await controlProblems(page, 'properties, globe placement'));
       const narrowGlobeGeo = await globeRowGeometry();
       if (!narrowGlobeGeo?.stackedAbove || narrowGlobeGeo.overlapsSwitch) {
-        problems.push('properties, globe placement: label was not stacked cleanly above switch when narrow');
+        problems.push(`properties, globe placement: label was not stacked cleanly above switch when narrow (${narrowGlobeGeo?.box ?? 'missing'})`);
       }
       if (locale === 'de') {
-        // 800 px window (112 px pane): OrthogonalHeight checkbox description must stay inside the pane.
+        // 800 px window (112 px pane): OrthogonalHeight button/checkbox and stacked inspector rows stay readable inside the pane.
         await page.setViewportSize({ width: 800, height: 800 });
         await expect.poll(() => page.locator('[data-detach-root]').first().evaluate((el) => el.getBoundingClientRect().width)).toBeLessThan(120);
         problems.push(...await controlProblems(page, 'properties, globe placement 800px'));
+        const narrowKvProblems = await page.locator('[data-detach-root] .inspector-kv').evaluateAll((rows) =>
+          rows.flatMap((row) => {
+            const key = row.children[0] as HTMLElement | undefined;
+            const val = row.children[1] as HTMLElement | undefined;
+            if (!key || !val) return [];
+            const keyBox = key.getBoundingClientRect();
+            const valBox = val.getBoundingClientRect();
+            if (keyBox.width < 4 || valBox.width < 4) return [];
+            const name = (key.textContent ?? '').trim();
+            const issues: string[] = [];
+            if (keyBox.bottom > valBox.top + 1) issues.push(`${name}: key not stacked above value`);
+            if (keyBox.width < 60) issues.push(`${name}: key squeezed to ${Math.round(keyBox.width)} px`);
+            if (getComputedStyle(key).textOverflow !== 'ellipsis' && key.scrollWidth > key.clientWidth + 1) {
+              issues.push(`${name}: key clipped (${key.scrollWidth} > ${key.clientWidth} px)`);
+            }
+            return issues;
+          }),
+        );
+        if (narrowKvProblems.length > 0) problems.push(`properties, globe placement 800px: ${narrowKvProblems.join(', ')}`);
         // ~256 px boundary (just above @max-3xs/panel): real label text ranges must not overlap the radio group.
         await page.setViewportSize({ width: 1000, height: 800 });
         await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setSidebarWidthPct(26));
         await expect.poll(() => page.locator('[data-detach-root]').first().evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThanOrEqual(256);
         const at256GlobeGeo = await globeRowGeometry();
         if (!at256GlobeGeo || at256GlobeGeo.overlapsSwitch) {
-          problems.push('properties, globe placement 256px: label text overlapped switch');
+          problems.push(`properties, globe placement 256px: label text overlapped switch (${at256GlobeGeo?.box ?? 'missing'})`);
         }
         problems.push(...await controlProblems(page, 'properties, globe placement 256px'));
         await page.setViewportSize({ width: 900, height: 800 });
@@ -665,7 +687,7 @@ test.describe('narrowest sidebar', () => {
         problems.push(...await controlProblems(page, 'properties normal width, globe placement'));
         const itNormalGeo = await globeRowGeometry();
         if (!itNormalGeo || itNormalGeo.overlapsSwitch || (!itNormalGeo.sideBySide && !itNormalGeo.stackedAbove)) {
-          problems.push('properties normal width: Italian globe placement label text overlapped switch');
+          problems.push(`properties normal width: Italian globe placement label text overlapped switch (${itNormalGeo?.box ?? 'missing'})`);
         }
         await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setCesiumEnabled(false));
       }
@@ -681,7 +703,7 @@ test.describe('narrowest sidebar', () => {
             await expect(globeRadiogroup).toBeVisible({ timeout: 15_000 });
             const normalGlobeGeo = await globeRowGeometry();
             if (!normalGlobeGeo || normalGlobeGeo.overlapsSwitch || !normalGlobeGeo.sideBySide) {
-              problems.push('properties normal width: globe placement label and switch did not stay on one row without overlap');
+              problems.push(`properties normal width: globe placement label and switch did not stay on one row without overlap (${normalGlobeGeo?.box ?? 'missing'})`);
             }
             await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setCesiumEnabled(false));
           }

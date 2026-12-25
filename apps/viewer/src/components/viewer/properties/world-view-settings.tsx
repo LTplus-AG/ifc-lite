@@ -54,10 +54,12 @@ export function WorldViewSettings({ onSetOrthogonalHeight }: {
         <div className="flex items-center gap-1 ml-5 @max-3xs/panel:ml-0">
           <PlainButton
             onClick={() => onSetOrthogonalHeight(cesiumTerrainSaveHeight)}
-            className={`flex items-center gap-0.5 text-xs ${TEXT_LINK_CLASS}`}
+            className={`flex items-start gap-1 max-w-full min-w-0 text-left text-xs ${TEXT_LINK_CLASS}`}
           >
-            <Mountain className="h-2.5 w-2.5" />
-            {t('properties.georef.setOrthogonalHeightButton', { value: metres(cesiumTerrainSaveHeight) })}
+            <Mountain className="mt-0.5 h-2.5 w-2.5 shrink-0" />
+            <span className="min-w-0 @max-3xs/panel:wrap-anywhere">
+              {t('properties.georef.setOrthogonalHeightButton', { value: metres(cesiumTerrainSaveHeight) })}
+            </span>
           </PlainButton>
         </div>
       )}

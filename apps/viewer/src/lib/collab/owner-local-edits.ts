@@ -18,13 +18,23 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ViewerState } from '@/store/index.js';
 import { fromGlobalIdFromModels } from '@/store/globalId.js';
 
+export {
+  captureRoomEditMark,
+  deleteRoomEditMark,
+  hasOwnEditForRoom,
+  hasUnuploadedShapeEdit,
+  noteHistoryInvalidatedForStore,
+  noteRoomPeerConflict,
+  noteSentRoomPlacement,
+} from './owner-local-edit-marks';
+
 /** Explicit provenance required on store geometry/placement writes. */
 export type MeshEditSource = 'own' | 'peer' | 'view';
 
-type Vec3 = readonly [number, number, number];
-type LedgerState = Partial<Pick<ViewerState, 'models' | 'mutationViews' | 'undoStacks' | 'mutationMeshTranslations'>>;
+export type Vec3 = readonly [number, number, number];
+export type LedgerState = Partial<Pick<ViewerState, 'models' | 'mutationViews' | 'undoStacks' | 'mutationMeshTranslations'>>;
 
-interface LocalEditLedger {
+export interface LocalEditLedger {
   directToken: number;
   directTokenSincePeer: number;
   replaceCauseIds: Set<string>;
@@ -37,23 +47,14 @@ interface LocalEditLedger {
   peerEpoch: number;
 }
 
-interface RoomEditMark {
-  directToken: number;
-  replaceCausesSig: string;
-  nonMoveUndoSig: string;
-  moveUndoSig: string;
-  netMove: Vec3;
-  netTurn: number;
-  peerEpoch: number;
-  hadPeerConflict: boolean;
-  conflictUndoSig: string;
-}
-
-const ledgersByStore = new WeakMap<IfcDataStore, Map<number, LocalEditLedger>>();
-const roomMarksByStore = new WeakMap<IfcDataStore, Map<string, Map<string, RoomEditMark>>>();
+export const ledgersByStore = new WeakMap<IfcDataStore, Map<number, LocalEditLedger>>();
 let nextDirectToken = 0;
 
-function ledgerFor(store: IfcDataStore, entityId: number): LocalEditLedger {
+export function nextDirectTokenId(): number {
+  return ++nextDirectToken;
+}
+
+export function ledgerFor(store: IfcDataStore, entityId: number): LocalEditLedger {
   let byEntity = ledgersByStore.get(store);
   if (!byEntity) ledgersByStore.set(store, (byEntity = new Map()));
   let ledger = byEntity.get(entityId);
@@ -73,14 +74,6 @@ function ledgerFor(store: IfcDataStore, entityId: number): LocalEditLedger {
     byEntity.set(entityId, ledger);
   }
   return ledger;
-}
-
-function marksForRoom(store: IfcDataStore, roomId: string): Map<string, RoomEditMark> {
-  let byRoom = roomMarksByStore.get(store);
-  if (!byRoom) roomMarksByStore.set(store, (byRoom = new Map()));
-  let marks = byRoom.get(roomId);
-  if (!marks) byRoom.set(roomId, (marks = new Map()));
-  return marks;
 }
 
 function resolveEntity(
@@ -110,7 +103,7 @@ function isShapeOrPlacementMutation(m: { type: string; attributeName?: string })
 }
 
 /** Never-reused `Mutation.id` signatures on `undoStacks` for `entityId`, split into shape/placement vs move steps. */
-function entityUndoSignatures(
+export function entityUndoSignatures(
   state: LedgerState,
   modelId: string,
   entityId: number,
@@ -132,7 +125,7 @@ function entityUndoSignatures(
   return { nonMove: nonMoveIds.join(','), move: moveIds.join(','), stackTopId: stack[stack.length - 1].id, stackIds };
 }
 
-function activeReplaceCausesSig(causeIds: ReadonlySet<string>, stackIds: ReadonlySet<string>): string {
+export function activeReplaceCausesSig(causeIds: ReadonlySet<string>, stackIds: ReadonlySet<string>): string {
   if (causeIds.size === 0 || stackIds.size === 0) return '';
   const active: string[] = [];
   for (const id of causeIds) if (stackIds.has(id)) active.push(id);
@@ -140,7 +133,7 @@ function activeReplaceCausesSig(causeIds: ReadonlySet<string>, stackIds: Readonl
 }
 
 /** Hosted openings and filling windows/doors carried along when a host moves or turns. */
-function carriedElementsOf(store: IfcDataStore, entityId: number): number[] {
+export function carriedElementsOf(store: IfcDataStore, entityId: number): number[] {
   const rels = store.relationships;
   if (!rels?.getRelated) return [];
   const openings = rels.getRelated(entityId, RelationshipType.VoidsElement, 'forward');
@@ -189,12 +182,15 @@ export function recordMeshReplaceEdit(
         ledger.replaceCauseIdsSincePeer.add(causeId);
       }
       if (causeId) ledger.knownStackIds.add(causeId);
-    } else if (stackTopId && !ledger.knownStackIds.has(stackTopId)) {
-      ledger.replaceCauseIds.add(stackTopId);
-      ledger.replaceCauseIdsSincePeer.add(stackTopId);
-    } else if (stackTopId === ledger.lastStackTopId) {
-      ledger.directToken = ++nextDirectToken;
-      ledger.directTokenSincePeer = ledger.directToken;
+    } else {
+      const isMoveTop = Boolean(stackTopId && state.mutationMeshTranslations?.has(stackTopId));
+      if (!isMoveTop && stackTopId && !ledger.knownStackIds.has(stackTopId)) {
+        ledger.replaceCauseIds.add(stackTopId);
+        ledger.replaceCauseIdsSincePeer.add(stackTopId);
+      } else if (isMoveTop || stackTopId === ledger.lastStackTopId) {
+        ledger.directToken = nextDirectTokenId();
+        ledger.directTokenSincePeer = ledger.directToken;
+      }
     }
     for (const id of stackIds) ledger.knownStackIds.add(id);
     ledger.lastStackTopId = stackTopId;
@@ -247,142 +243,4 @@ export function recordMeshTurnEdit(
       }
     }
   }
-}
-
-/** Capture the ledger state last synced with `roomId` for `entityPath`. Pass `afterPeerApply` after peer Undo invalidation. */
-export function captureRoomEditMark(
-  state: LedgerState,
-  store: IfcDataStore,
-  roomId: string,
-  modelId: string,
-  entityPath: string,
-  entityId: number,
-  afterPeerApply = false,
-): void {
-  const ledger = ledgerFor(store, entityId);
-  const { nonMove, move, stackTopId, stackIds } = entityUndoSignatures(state, modelId, entityId);
-  for (const id of stackIds) ledger.knownStackIds.add(id);
-  ledger.lastStackTopId = stackTopId;
-  if (afterPeerApply) ledger.peerNonMoveUndoSig = nonMove;
-  const replaceCausesSig = activeReplaceCausesSig(ledger.replaceCauseIds, stackIds);
-  marksForRoom(store, roomId).set(entityPath, {
-    directToken: ledger.directToken,
-    replaceCausesSig,
-    nonMoveUndoSig: nonMove,
-    moveUndoSig: move,
-    netMove: [ledger.netMove[0], ledger.netMove[1], ledger.netMove[2]],
-    netTurn: ledger.netTurn,
-    peerEpoch: ledger.peerEpoch,
-    hadPeerConflict: false,
-    conflictUndoSig: `${replaceCausesSig}|${nonMove}|${move}`,
-  });
-}
-
-/** Remove the room sync mark when an entity is deleted from the room live. */
-export function deleteRoomEditMark(store: IfcDataStore, roomId: string, entityPath: string): void {
-  roomMarksByStore.get(store)?.get(roomId)?.delete(entityPath);
-}
-
-/** Mark an entity as having suffered an away peer conflict against `roomId` (blocks manual net-zero move clearing). */
-export function noteRoomPeerConflict(
-  state: LedgerState,
-  store: IfcDataStore,
-  roomId: string,
-  modelId: string,
-  entityPath: string,
-  entityId: number,
-): void {
-  const mark = roomMarksByStore.get(store)?.get(roomId)?.get(entityPath);
-  if (!mark) return;
-  const ledger = ledgerFor(store, entityId);
-  const { nonMove, move, stackIds } = entityUndoSignatures(state, modelId, entityId);
-  mark.hadPeerConflict = true;
-  mark.conflictUndoSig = `${activeReplaceCausesSig(ledger.replaceCauseIds, stackIds)}|${nonMove}|${move}`;
-}
-
-/** Whether the entity has an own shape/representation edit that was never confirmed in `roomId` by `noteLocalGeometryWrite`. */
-export function hasUnuploadedShapeEdit(
-  state: LedgerState,
-  store: IfcDataStore,
-  roomId: string,
-  modelId: string,
-  entityPath: string,
-  entityId: number,
-): boolean {
-  const ledger = ledgersByStore.get(store)?.get(entityId);
-  const { nonMove, stackIds } = entityUndoSignatures(state, modelId, entityId);
-  const mark = roomMarksByStore.get(store)?.get(roomId)?.get(entityPath);
-  if (!mark) {
-    if (!ledger) return nonMove.length > 0;
-    return nonMove.length > 0 || ledger.directToken > 0 || activeReplaceCausesSig(ledger.replaceCauseIds, stackIds).length > 0;
-  }
-  if (!ledger) return nonMove !== mark.nonMoveUndoSig;
-  if (ledger.peerEpoch !== mark.peerEpoch) {
-    return ledger.directTokenSincePeer > 0
-      || activeReplaceCausesSig(ledger.replaceCauseIdsSincePeer, stackIds).length > 0
-      || nonMove !== ledger.peerNonMoveUndoSig;
-  }
-  return ledger.directToken !== mark.directToken
-    || activeReplaceCausesSig(ledger.replaceCauseIds, stackIds) !== mark.replaceCausesSig
-    || nonMove !== mark.nonMoveUndoSig;
-}
-
-/** Whether the owner has an un-reverted own edit on `(store, entityId)` relative to `roomId`. */
-export function hasOwnEditForRoom(
-  state: LedgerState,
-  store: IfcDataStore,
-  roomId: string,
-  modelId: string,
-  entityPath: string,
-  entityId: number,
-): boolean {
-  const ledger = ledgersByStore.get(store)?.get(entityId);
-  const { nonMove, move, stackIds } = entityUndoSignatures(state, modelId, entityId);
-  const mark = roomMarksByStore.get(store)?.get(roomId)?.get(entityPath);
-
-  if (!mark) {
-    if (!ledger) return nonMove.length > 0 || move.length > 0;
-    return nonMove.length > 0
-      || ledger.directToken > 0
-      || activeReplaceCausesSig(ledger.replaceCauseIds, stackIds).length > 0
-      || Math.hypot(ledger.netMove[0], ledger.netMove[1], ledger.netMove[2]) > 1e-6
-      || Math.abs(ledger.netTurn) > 1e-6;
-  }
-
-  if (!ledger) return nonMove !== mark.nonMoveUndoSig;
-
-  if (ledger.peerEpoch !== mark.peerEpoch) {
-    return ledger.directTokenSincePeer > 0
-      || activeReplaceCausesSig(ledger.replaceCauseIdsSincePeer, stackIds).length > 0
-      || nonMove !== ledger.peerNonMoveUndoSig
-      || Math.hypot(ledger.netMove[0], ledger.netMove[1], ledger.netMove[2]) > 1e-6
-      || Math.abs(ledger.netTurn) > 1e-6;
-  }
-
-  const curReplaceCauses = activeReplaceCausesSig(ledger.replaceCauseIds, stackIds);
-  if (ledger.directToken !== mark.directToken) return true;
-  if (curReplaceCauses !== mark.replaceCausesSig) return true;
-  if (nonMove !== mark.nonMoveUndoSig) return true;
-
-  const curCombined = `${curReplaceCauses}|${nonMove}|${move}`;
-  const markCombined = `${mark.replaceCausesSig}|${mark.nonMoveUndoSig}|${mark.moveUndoSig}`;
-  if (mark.hadPeerConflict && mark.conflictUndoSig !== markCombined && curCombined === markCombined) {
-    const moveZero = Math.hypot(
-      ledger.netMove[0] - mark.netMove[0],
-      ledger.netMove[1] - mark.netMove[1],
-      ledger.netMove[2] - mark.netMove[2],
-    ) <= 1e-6;
-    if (moveZero && Math.abs(ledger.netTurn - mark.netTurn) <= 1e-6) {
-      mark.hadPeerConflict = false;
-      return false;
-    }
-  }
-
-  if (mark.hadPeerConflict) return true;
-
-  return Math.hypot(
-    ledger.netMove[0] - mark.netMove[0],
-    ledger.netMove[1] - mark.netMove[1],
-    ledger.netMove[2] - mark.netMove[2],
-  ) > 1e-6 || Math.abs(ledger.netTurn - mark.netTurn) > 1e-6;
 }

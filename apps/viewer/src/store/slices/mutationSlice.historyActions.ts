@@ -13,6 +13,7 @@ import { pruneStashByModel } from './mutation-mesh-stash.js';
 import { movedEntityOf } from './mutation-room-history.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
 import { collabNotice } from '@/lib/collab/collab-notices';
+import { noteHistoryInvalidatedForStore } from '@/lib/collab/owner-local-edits';
 import { clearViewAndTypeOverrides } from './mutation-history-apply.js';
 import { replayHistory } from './mutation-history-replay.js';
 import { dropFromChangeSets, newChangeSet, parseChangeSetFile } from './mutation-history-record.js';
@@ -59,7 +60,10 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
     // Whatever the patch removed from this model's undo stack also leaves its change sets.
     if (!patch.undoStacks) return patch;
     const kept = new Set((patch.undoStacks.get(modelId) ?? []).map((m) => m.id));
-    return { ...patch, ...dropFromChangeSets(s, (s.undoStacks.get(modelId) ?? []).filter((m) => !kept.has(m.id))) };
+    const dropped = (s.undoStacks.get(modelId) ?? []).filter((m) => !kept.has(m.id));
+    const store = s.models.get(modelId)?.ifcDataStore;
+    if (store && dropped.length > 0) noteHistoryInvalidatedForStore(store, dropped.map((m) => m.id));
+    return { ...patch, ...dropFromChangeSets(s, dropped) };
   }),
   // Change Sets (#6232 D4). Edits are filed by `recordHistory`.
   createChangeSet: (name) => {

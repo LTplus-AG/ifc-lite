@@ -66,6 +66,7 @@ export const noticesDe = {
   'notices.collab.reconnectReopenedNotSynced': 'Nach dem erneuten Öffnen der Datei einem bestehenden Raum beigetreten. Formen, die in der Abwesenheit geändert wurden, fehlen möglicherweise hier und im IFC-Export.',
   'notices.collab.reconnectAwayChangesMissed': 'Erneut einem bestehenden Raum beigetreten. Bauteile, die in der Abwesenheit hinzugefügt oder entfernt wurden, stimmen möglicherweise nicht mit dem lokalen Modell oder dem IFC-Export überein.',
   'notices.collab.reconnectLocalConflict': 'Erneut einem bestehenden Raum beigetreten, aber „{name}“ wurde während der Abwesenheit sowohl lokal als auch im Raum geändert. Die lokale Form blieb unverändert.',
+  'notices.collab.liveLocalConflict': '„{name}“ wurde sowohl lokal als auch im Raum geändert. Die lokale Form blieb unverändert.',
   'notices.collab.reconnectLocalUnsynced': 'Erneut dem Raum beigetreten: Lokale Formänderungen an „{name}“ wurden hier behalten, sind aber noch nicht im Raum geteilt.',
   'notices.collab.textureTooLarge': 'Texturen dürfen höchstens 8192 Pixel je Seite und 16.777.216 Pixel insgesamt haben. Das Ausgangsbild verkleinern, die IFCZIP neu laden und erneut teilen.',
   'notices.collab.textureSurfacesNotShared': { one: '{message} {count} Fläche wurde nicht geteilt.', other: '{message} {count} Flächen wurden nicht geteilt.' },

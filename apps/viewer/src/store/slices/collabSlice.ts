@@ -187,8 +187,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         const store = roomStoreFor(get(), modelId);
         if (!store) return;
         const entityPath = rt.pathForEntity(store, entityId);
-        const keptNotice = seed && entityPath && rt.keepLocalEditOnPeerDelete(get(), store, roomId, modelId, entityPath, entityId);
-        if (keptNotice) { set({ collabGeometryNotice: keptNotice }); return; }
+        const kept = seed && entityPath && rt.keepLocalEditOnPeerDelete(get(), store, roomId, modelId, entityPath, entityId);
+        if (kept) { if (kept.notice) set({ collabGeometryNotice: kept.notice }); return; }
         const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
         const wasOwnerHidden = get().hiddenEntities.has(globalId);
         if (!rt.deleteRemoteOverlayEntity(store, roomMutationViewFor(get(), modelId), entityId)) return;
@@ -282,7 +282,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
   mirrorPlacementEdit: (modelId, entityId, deltaIfc, deltaYaw = 0) => {
     const session = get().collabSession, store = roomStoreFor(get(), modelId), attempt = liveCollabAttempt(), apis = attempt?.apis, rt = collabSessionRuntime;
     if (!session || !store || !attempt || !apis || !rt || !get().canCollabEdit()) return false;
-    return rt.applyMirroredPlacementEdit({ session, store, attempt, apis, rt, models: get().models, modelId, entityId, deltaIfc: rt.moveAlongModel(get(), modelId, entityId, deltaIfc), deltaYaw: rt.yawAlongModel(get(), modelId, entityId, deltaYaw), setNotice: (msg) => set({ collabGeometryNotice: msg }) });
+    return rt.applyMirroredPlacementEdit({ state: get(), session, store, attempt, apis, rt, models: get().models, modelId, entityId, deltaIfc: rt.moveAlongModel(get(), modelId, entityId, deltaIfc), deltaYaw: rt.yawAlongModel(get(), modelId, entityId, deltaYaw), setNotice: (msg) => set({ collabGeometryNotice: msg }) });
   },
 
   readCollabPlacement: (modelId, entityId) => {

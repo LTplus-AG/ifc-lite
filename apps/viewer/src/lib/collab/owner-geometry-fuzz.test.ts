@@ -171,6 +171,11 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
       'restored-session-real-remesh-vs-peer',
       'offline-move-then-live-peer',
       'view-exploded-and-turn-only-vs-peer',
+      'connected-move-sent-then-live-peer-reshape',
+      'connected-move-sent-then-live-peer-delete',
+      'connected-move-and-reshape-sent-leave-rejoin-direct',
+      'connected-move-and-real-remesh-sent-leave-rejoin',
+      'unsent-real-remesh-survives-history-invalidation',
     ] as const;
 
     for (let idx = 0; idx < scenarios.length; idx++) {
@@ -287,6 +292,19 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
           if (wall45()?.indices.length !== 9) e2eFailures.push(`${scenario}: live peer overwrote kept 3-tri (${wall45()?.indices.length})`);
           if (!useViewerStore.getState().canUndo(MODEL)) e2eFailures.push(`${scenario}: live peer cleared Undo of kept work`);
           if (!/Existing/i.test(liveNotice)) e2eFailures.push(`${scenario}: live peer over kept work lacked notice (${JSON.stringify(liveNotice)})`);
+          if (/while you were away/i.test(liveNotice)) e2eFailures.push(`${scenario}: live conflict notice falsely said "while you were away" (${JSON.stringify(liveNotice)})`);
+          // A second consecutive live peer edit on the same conflicted element must not repeat the notice.
+          if (scenario === 'offline-reshape-conflict-then-live-peer') {
+            useViewerStore.setState({ collabGeometryNotice: null });
+            sendLivePeer((pd) => {
+              collab.createGeometry(pd, peerHash4, { type: 'mesh', source: 'mesh-blob', blobHash: peerHash4 });
+              collab.setGeometryRef(pd, WALL_PATH, { geomIds: [peerHash4] });
+            });
+            await new Promise((r) => setTimeout(r, 80));
+            if (useViewerStore.getState().collabGeometryNotice !== null) {
+              e2eFailures.push(`${scenario}: repeated live peer edit spammed conflict notice (${JSON.stringify(useViewerStore.getState().collabGeometryNotice)})`);
+            }
+          }
         } else if (scenario === 'connected-upload-hangs-leave-peer-rejoin' || scenario === 'connected-upload-fails-leave-peer-rejoin'
           || scenario === 'connected-upload-done-leave-peer-rejoin') {
           const attempt = liveCollabAttempt()!;
@@ -437,6 +455,88 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
           if (/changed both here and in the room/i.test(useViewerStore.getState().collabGeometryNotice ?? '')) {
             e2eFailures.push(`${scenario}: false conflict on view-only ops`);
           }
+        } else if (scenario === 'connected-move-sent-then-live-peer-reshape' || scenario === 'connected-move-sent-then-live-peer-delete') {
+          const moved = useViewerStore.getState().translateEntity(MODEL, 45, [2, 0, 0]);
+          assert.equal(moved.ok, true);
+          const doc = useViewerStore.getState().collabSession!.doc;
+          assert.deepEqual(collab.getEntityPlacement(doc, WALL_PATH)?.location, [2, 0, 0], 'move reached room');
+          useViewerStore.setState({ collabGeometryNotice: null });
+          if (scenario === 'connected-move-sent-then-live-peer-reshape') {
+            sendLivePeer((pd) => {
+              collab.createGeometry(pd, peerHash4, { type: 'mesh', source: 'mesh-blob', blobHash: peerHash4 });
+              collab.setGeometryRef(pd, WALL_PATH, { geomIds: [peerHash4] });
+            });
+            const deadline = Date.now() + 300;
+            while (Date.now() < deadline && wall45()?.indices.length !== 12) await new Promise((r) => setTimeout(r, 15));
+            if (wall45()?.indices.length !== 12) e2eFailures.push(`${scenario}: sent move blocked live peer 4-tri (${wall45()?.indices.length})`);
+            if (/changed both here and in the room/i.test(useViewerStore.getState().collabGeometryNotice ?? '')) {
+              e2eFailures.push(`${scenario}: false conflict after sent move (${JSON.stringify(useViewerStore.getState().collabGeometryNotice)})`);
+            }
+          } else {
+            sendLivePeer((pd) => collab.deleteEntity(pd, WALL_PATH));
+            await new Promise((r) => setTimeout(r, 80));
+            const view = useViewerStore.getState().mutationViews.get(MODEL)!;
+            if (!view.isDeleted(45) || wall45() !== undefined) {
+              e2eFailures.push(`${scenario}: sent move blocked live peer delete (deleted=${view.isDeleted(45)}, mesh=${Boolean(wall45())})`);
+            }
+            if (/changed both here and in the room/i.test(useViewerStore.getState().collabGeometryNotice ?? '')) {
+              e2eFailures.push(`${scenario}: false conflict after sent move delete (${JSON.stringify(useViewerStore.getState().collabGeometryNotice)})`);
+            }
+          }
+        } else if (scenario === 'connected-move-and-reshape-sent-leave-rejoin-direct' || scenario === 'connected-move-and-real-remesh-sent-leave-rejoin') {
+          const moved = useViewerStore.getState().translateEntity(MODEL, 45, [2, 0, 0]);
+          assert.equal(moved.ok, true);
+          const mesh3 = makeMesh(3, startCoord, 5);
+          if (scenario === 'connected-move-and-reshape-sent-leave-rejoin-direct') {
+            useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[45, [mesh3]]]), undefined, 'own');
+            useViewerStore.getState().mirrorEntityGeometry(MODEL, 45, [mesh3]);
+          } else {
+            setRemeshClientFactory(async (): Promise<RemeshClientLike> => ({
+              alive: true, setConfig() {}, dispose() {},
+              styleWire: async () => emptyWire,
+              remesh: async () => ({ meshes: [mesh3], csgFailures: 0, ms: { prepass: 0, produce: 0 } }),
+            }));
+            useViewerStore.getState().setAttribute(MODEL, 45, 'Representation', '#99');
+            const out = await requestRemesh(useViewerStore.getState, MODEL, [45], 'shape');
+            assert.equal(out.status, 'applied');
+            useViewerStore.getState().mirrorEntityGeometry(MODEL, 45, [mesh3]);
+            setRemeshClientFactory(null);
+          }
+          await new Promise((r) => setTimeout(r, 120));
+          useViewerStore.getState().stopCollab();
+          useViewerStore.setState({ collabGeometryNotice: null });
+          await useViewerStore.getState().startCollab({ roomId, role: 'admin', seed: seedOf() });
+          await new Promise((r) => setTimeout(r, 100));
+          const rejoinNotice = useViewerStore.getState().collabGeometryNotice ?? '';
+          if (/not shared in the room yet|changed both here/i.test(rejoinNotice)) {
+            e2eFailures.push(`${scenario}: false rejoin notice after sent move+reshape (${JSON.stringify(rejoinNotice)})`);
+          }
+          sendLivePeer((pd) => {
+            collab.createGeometry(pd, peerHash4, { type: 'mesh', source: 'mesh-blob', blobHash: peerHash4 });
+            collab.setGeometryRef(pd, WALL_PATH, { geomIds: [peerHash4] });
+          });
+          const deadline = Date.now() + 300;
+          while (Date.now() < deadline && wall45()?.indices.length !== 12) await new Promise((r) => setTimeout(r, 15));
+          if (wall45()?.indices.length !== 12) e2eFailures.push(`${scenario}: live peer 4-tri blocked after sent move+reshape rejoin (${wall45()?.indices.length})`);
+        } else if (scenario === 'unsent-real-remesh-survives-history-invalidation') {
+          useViewerStore.getState().stopCollab();
+          setRemeshClientFactory(async (): Promise<RemeshClientLike> => ({
+            alive: true, setConfig() {}, dispose() {},
+            styleWire: async () => emptyWire,
+            remesh: async () => ({ meshes: [makeMesh(3, startCoord, 5)], csgFailures: 0, ms: { prepass: 0, produce: 0 } }),
+          }));
+          useViewerStore.getState().setAttribute(MODEL, 45, 'Representation', '#99');
+          const out = await requestRemesh(useViewerStore.getState, MODEL, [45], 'shape');
+          assert.equal(out.status, 'applied');
+          setRemeshClientFactory(null);
+          // Even if history is pruned (e.g., by peer placement/attribute invalidation), the unsent 3-tri shape stays protected.
+          useViewerStore.getState().invalidateHistoryForEntity(MODEL, 45);
+          assert.equal(useViewerStore.getState().canUndo(MODEL), false, 'undo entry was actually invalidated');
+          await peerEditAway('reshape4');
+          useViewerStore.setState({ collabGeometryNotice: null });
+          await useViewerStore.getState().startCollab({ roomId, role: 'admin', seed: seedOf() });
+          await new Promise((r) => setTimeout(r, 120));
+          if (wall45()?.indices.length !== 9) e2eFailures.push(`${scenario}: unsent shape lost after history invalidation (${wall45()?.indices.length})`);
         }
       } finally {
         setRemeshClientFactory(null);

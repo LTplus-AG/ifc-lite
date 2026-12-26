@@ -14,6 +14,7 @@ import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { deletedRoomEntity } from '@/lib/collab/deleted-room-entities';
+import { noteSentRoomPlacement } from '@/lib/collab/owner-local-edits';
 import { collabNotice } from '@/lib/collab/collab-notices';
 import { pathForEntity } from '@/lib/collab/entity-paths';
 import type { BakedFilePlacement, CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
@@ -54,6 +55,7 @@ function composePlacement(
 }
 
 export function applyMirroredPlacementEdit(params: {
+  state?: ViewerState;
   session: CollabSession;
   store: IfcDataStore;
   attempt: CollabAttempt;
@@ -66,7 +68,7 @@ export function applyMirroredPlacementEdit(params: {
   deltaYaw: number;
   setNotice?: (message: string) => void;
 }): boolean {
-  const { session, store, attempt, apis, rt, models, modelId, entityId, deltaIfc, deltaYaw, setNotice } = params;
+  const { state, session, store, attempt, apis, rt, models, modelId, entityId, deltaIfc, deltaYaw, setNotice } = params;
   const { doc: docApi, placement: placementApi } = apis;
   const path = pathForEntity(store, entityId);
   if (!path) {
@@ -92,6 +94,7 @@ export function applyMirroredPlacementEdit(params: {
     const { move, yaw } = file.get(entityId) ?? { move: [0, 0, 0], yaw: 0 }, by = rt.rendererDeltaForPlacement(prev, next);
     file.set(entityId, { move: [move[0] + by[0], move[1] + by[1], move[2] + by[2]], yaw: yaw + deltaYaw });
   }
+  if (state) noteSentRoomPlacement(state, store, attempt.roomId, modelId, path, entityId);
   return true;
 }
 

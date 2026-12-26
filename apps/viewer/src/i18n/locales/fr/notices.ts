@@ -66,6 +66,7 @@ export const noticesFr = {
   'notices.collab.reconnectReopenedNotSynced': 'Vous avez rejoint une salle existante après avoir rouvert le fichier. Les formes modifiées en votre absence peuvent manquer ici et dans votre export IFC.',
   'notices.collab.reconnectAwayChangesMissed': 'Vous avez rejoint une salle existante. Les éléments ajoutés ou supprimés en votre absence peuvent ne pas correspondre à votre modèle local ou à l’export IFC.',
   'notices.collab.reconnectLocalConflict': 'Vous avez rejoint une salle existante, mais « {name} » a été modifié à la fois ici et dans la salle en votre absence. Votre forme locale a été conservée telle quelle.',
+  'notices.collab.liveLocalConflict': '« {name} » a été modifié à la fois ici et dans la salle. Votre forme locale a été conservée telle quelle.',
   'notices.collab.reconnectLocalUnsynced': 'Vous avez rejoint la salle : vos modifications locales de forme sur « {name} » ont été conservées ici, mais elles ne sont pas encore partagées dans la salle.',
   'notices.collab.textureTooLarge': 'Les textures doivent tenir dans 8 192 pixels par côté et 16 777 216 pixels au total. Réduisez l’image source, rechargez l’IFCZIP, puis partagez à nouveau.',
   'notices.collab.textureSurfacesNotShared': { one: '{message} {count} surface n’a pas été partagée.', many: '{message} {count} de surfaces n’ont pas été partagées.', other: '{message} {count} surfaces n’ont pas été partagées.' },

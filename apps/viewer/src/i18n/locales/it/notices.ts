@@ -66,6 +66,7 @@ export const noticesIt = {
   'notices.collab.reconnectReopenedNotSynced': 'Sei rientrato in una stanza esistente dopo aver riaperto il file. Le forme modificate in tua assenza potrebbero mancare qui e nel download IFC.',
   'notices.collab.reconnectAwayChangesMissed': 'Sei rientrato in una stanza esistente. Gli elementi aggiunti o rimossi in tua assenza potrebbero non corrispondere al modello locale o al download IFC.',
   'notices.collab.reconnectLocalConflict': 'Sei rientrato in una stanza esistente, ma «{name}» è stato modificato sia qui sia nella stanza in tua assenza. La tua forma locale è rimasta invariata.',
+  'notices.collab.liveLocalConflict': '«{name}» è stato modificato sia qui sia nella stanza. La tua forma locale è rimasta invariata.',
   'notices.collab.reconnectLocalUnsynced': 'Sei rientrato nella stanza: le modifiche locali alla forma di «{name}» sono state mantenute qui, ma non sono ancora condivise nella stanza.',
   'notices.collab.textureTooLarge': 'Le texture devono stare in 8192 pixel per lato e 16.777.216 pixel in totale. Riduci l’immagine di origine, ricarica l’IFCZIP e condividi di nuovo.',
   'notices.collab.textureSurfacesNotShared': { one: '{message} {count} superficie non è stata condivisa.', many: '{message} {count} di superfici non sono state condivise.', other: '{message} {count} superfici non sono state condivise.' },

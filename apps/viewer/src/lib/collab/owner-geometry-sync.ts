@@ -88,6 +88,7 @@ export function attachOwnerGeometrySync(deps: OwnerGeometrySyncDeps): OwnerGeome
   const shapeLeftOut = new Map<string, string>();
   const reopenedScanPaths = new Set<string>();
   const keptOfflinePaths = new Set<string>();
+  const notifiedLiveConflicts = new Set<string>();
   const downloadQueue: string[] = [];
   const queuedPaths = new Set<string>();
   const pendingFlush = new Map<string, Map<number, ReadyBatchEntry>>();
@@ -136,7 +137,7 @@ export function attachOwnerGeometrySync(deps: OwnerGeometrySyncDeps): OwnerGeome
     pendingFlush.clear();
     if (byModel.size === 0) return;
     applyOwnerMeshBatches(
-      { attempt, doc, geomApi, placementApi, get, notify, reconcile, peerDeletedPaths, ownerHiddenPaths, appliedSignature, shapeLeftOut, repFreshness, keptOfflinePaths },
+      { attempt, doc, geomApi, placementApi, get, notify, reconcile, peerDeletedPaths, ownerHiddenPaths, appliedSignature, shapeLeftOut, repFreshness, keptOfflinePaths, notifiedLiveConflicts },
       byModel,
     );
     pruneOwnerGeomCache(geomCache, appliedSignature);
@@ -256,6 +257,7 @@ export function attachOwnerGeometrySync(deps: OwnerGeometrySyncDeps): OwnerGeome
       const hashesKey = hashes.join(',');
       appliedSignature.set(entityPath, `${entityId}:${hashesKey}`);
       keptOfflinePaths.delete(entityPath);
+      notifiedLiveConflicts.delete(entityPath);
       const rec = shapesForStore(target.store, attempt.roomId);
       rec.unchecked.delete(entityPath);
       rec.synced.set(entityPath, hashesKey);
@@ -279,14 +281,15 @@ export function attachOwnerGeometrySync(deps: OwnerGeometrySyncDeps): OwnerGeome
     if (!target) return;
     const entityId = entityForPath(target.store, entityPath);
     if (!isLocal && entityId !== null) {
-      const keptNotice = keepLocalEditOnPeerDelete(state, target.store, attempt.roomId, target.modelId, entityPath, entityId);
-      if (keptNotice) { keptOfflinePaths.add(entityPath); notify(keptNotice); return; }
+      const kept = keepLocalEditOnPeerDelete(state, target.store, attempt.roomId, target.modelId, entityPath, entityId, notifiedLiveConflicts);
+      if (kept) { keptOfflinePaths.add(entityPath); if (kept.notice) notify(kept.notice); return; }
     }
     const rec = shapesForStore(target.store, attempt.roomId);
     rec.synced.delete(entityPath);
     rec.unchecked.delete(entityPath);
     deleteRoomEditMark(target.store, attempt.roomId, entityPath);
     keptOfflinePaths.delete(entityPath);
+    notifiedLiveConflicts.delete(entityPath);
     if (entityId !== null) screenShapesForStore(target.store).delete(entityId);
   };
 
@@ -384,7 +387,7 @@ export function attachOwnerGeometrySync(deps: OwnerGeometrySyncDeps): OwnerGeome
       downloadQueue.length = 0;
       geomIndex.clear();
       repFreshness.clear();
-      for (const s of [queuedPaths, deferredAfterUpload, notifiedFailed, reopenedScanPaths, keptOfflinePaths]) s.clear();
+      for (const s of [queuedPaths, deferredAfterUpload, notifiedFailed, reopenedScanPaths, keptOfflinePaths, notifiedLiveConflicts]) s.clear();
       for (const m of [failedRetryAt, shapeLeftOut, pendingFlush, geomCache]) m.clear();
     },
   };

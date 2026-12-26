@@ -69,12 +69,14 @@ export function pruneDeletedOwnerMesh(state: ViewerState, modelId: string, entit
 /** If the owner holds un-shared local work on `entityPath`, record the peer-delete conflict and return the warning. */
 export function keepLocalEditOnPeerDelete(
   state: ViewerState, store: IfcDataStore, roomId: string, modelId: string, entityPath: string, entityId: number,
-): string | null {
+  notifiedLiveConflicts?: Set<string>,
+): { kept: true; notice: string | null } | null {
   if (!hasOwnEditForRoom(state, store, roomId, modelId, entityPath, entityId)) return null;
   noteRoomPeerConflict(state, store, roomId, modelId, entityPath, entityId);
-  return translate('notices.collab.reconnectLocalConflict', {
-    name: elementDisplayName(store, roomMutationViewFor(state, modelId), entityId),
-  });
+  if (notifiedLiveConflicts?.has(entityPath)) return { kept: true, notice: null };
+  notifiedLiveConflicts?.add(entityPath);
+  const name = elementDisplayName(store, roomMutationViewFor(state, modelId), entityId);
+  return { kept: true, notice: translate('notices.collab.liveLocalConflict', { name }) };
 }
 
 export interface ReadyBatchEntry {
@@ -109,6 +111,7 @@ export interface OwnerBatchApplyDeps {
   shapeLeftOut: Map<string, string>;
   repFreshness: RepFreshnessTracker;
   keptOfflinePaths?: Set<string>;
+  notifiedLiveConflicts?: Set<string>;
 }
 
 const isStepRef = (value: unknown): boolean =>
@@ -213,7 +216,7 @@ export function applyOwnerMeshBatches(
 ): void {
   const {
     attempt, doc, placementApi, get, notify, reconcile,
-    peerDeletedPaths, ownerHiddenPaths, appliedSignature, shapeLeftOut, repFreshness, keptOfflinePaths,
+    peerDeletedPaths, ownerHiddenPaths, appliedSignature, shapeLeftOut, repFreshness, keptOfflinePaths, notifiedLiveConflicts,
   } = deps;
   let warnedMerged = false;
   let addedShapeLeftOut = false;
@@ -267,7 +270,10 @@ export function applyOwnerMeshBatches(
         if (decision.warning === 'local-conflict') {
           keptOfflinePaths?.add(entry.entityPath);
           noteRoomPeerConflict(state, entry.store, attempt.roomId, modelId, entry.entityPath, entry.entityId);
-          localConflicts.push(elementDisplayName(entry.store, view, entry.entityId));
+          if (!notifiedLiveConflicts?.has(entry.entityPath)) {
+            notifiedLiveConflicts?.add(entry.entityPath);
+            localConflicts.push(elementDisplayName(entry.store, view, entry.entityId));
+          }
         }
         continue;
       }
@@ -338,17 +344,12 @@ export function applyOwnerMeshBatches(
   }
 
   const notices: string[] = [];
-  if (localConflicts.length > 0) {
-    notices.push(translate('notices.collab.reconnectLocalConflict', { name: formatNames(localConflicts) }));
-  }
+  if (localConflicts.length > 0) notices.push(translate('notices.collab.liveLocalConflict', { name: formatNames(localConflicts) }));
   if (warnedMerged) notices.push(translate('remesh.refused.colourMerged'));
-  if (addedShapeLeftOut && shapeLeftOut.size > 0) {
-    notices.push(translate('notices.collab.shapeNotInFile', { name: formatNames([...shapeLeftOut.values()]) }));
-  }
+  if (addedShapeLeftOut && shapeLeftOut.size > 0) notices.push(translate('notices.collab.shapeNotInFile', { name: formatNames([...shapeLeftOut.values()]) }));
   if (clearedHistoryNotice) {
-    if (notices.length > 0) {
-      notices.push(clearedHistoryNotice);
-    } else {
+    if (notices.length > 0) notices.push(clearedHistoryNotice);
+    else {
       const liveNotice = get().collabGeometryNotice;
       if (liveNotice && !liveNotice.includes(clearedHistoryNotice)) notices.push(liveNotice, clearedHistoryNotice);
     }

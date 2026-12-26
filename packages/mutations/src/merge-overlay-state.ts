@@ -93,6 +93,7 @@ function mergeSides(left: MergeSide, right: MergeSide): MergeSide {
     attributeKeysByEntity: unionIndexes(other.attributeKeysByEntity, preferred.attributeKeysByEntity),
     detachedSets: unionBuckets(other.detachedSets, preferred.detachedSets),
     deletedPsets: setUnion(other.deletedPsets, preferred.deletedPsets),
+    blindPropertyEntities: setUnion(other.blindPropertyEntities, preferred.blindPropertyEntities),
     deletedQsets: setUnion(other.deletedQsets, preferred.deletedQsets),
     newPsets: unionBuckets(other.newPsets, preferred.newPsets),
     newQsets: unionBuckets(other.newQsets, preferred.newQsets),

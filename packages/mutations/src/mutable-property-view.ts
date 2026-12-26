@@ -144,7 +144,7 @@ export class MutablePropertyView extends MutableOverlayState {
   peekNextExpressId(): number { return this.nextAllocatedId + 1; }
   setPredefinedSetNames(lookup: PredefinedSetLookup | null): void { this.predefinedSetNames = lookup ?? undefined; }
   /** With `readsByName`, the extractor also gets the test that `getForEntity` was called with. */ setOnDemandExtractor(extractor: NamedPropertyExtractor, options: { readsByName: true }): void; setOnDemandExtractor(extractor: PropertyExtractor): void;
-  setOnDemandExtractor(extractor: NamedPropertyExtractor, options?: { readsByName: true }): void { if (!this.hasPropertyBase()) this.noteBlindPropertyEntities(); this.onDemandExtractor = extractor; this.namedExtractor = options?.readsByName ? extractor : null; }
+  setOnDemandExtractor(extractor: NamedPropertyExtractor, options?: { readsByName: true }): void { this.onDemandExtractor = extractor; this.namedExtractor = options?.readsByName ? extractor : null; }
   setQuantityExtractor(extractor: QuantityExtractor): void { settlePendingQuantityUnits(this.overlayContext(), this.mutationHistory, id => this.getBaseQuantitiesForEntity(id, extractor)); this.quantityExtractor = extractor; }
   setQuantityBaseRevisions(provider: ((view: MutablePropertyView) => Iterable<QuantityBaseRevision>) | null): void { this.quantityBaseRevisions = provider; }
   getQuantityBaseRevisions(): Iterable<QuantityBaseRevision> { return this.quantityBaseRevisions?.(this) ?? []; }
@@ -375,7 +375,7 @@ export class MutablePropertyView extends MutableOverlayState {
       modelId: this.modelId, resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: (id, asked) => asked && this.getBasePropertiesForEntity === readBaseSets ? this.baseSets(id, asked) : this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
-      sourceQuantitySets: id => this.sourceQuantitySets(id), hasPropertyBase: () => this.hasPropertyBase(), hasQuantityBase: () => this.quantityExtractor !== null,
+      sourceQuantitySets: id => this.sourceQuantitySets(id), hasPropertyBase: () => this.hasPropertyBase(), hasQuantityBase: () => this.quantityExtractor !== null, markBlindEntity: id => { this.blindPropertyEntities.add(id); },
       refuseParameterValues: (id, name, action) => refuseDerivedParameterValues(name, action,
         name === PARAMETER_VALUES_SET ? this.getBasePropertiesForEntity(id) : []),
       sourcePropertySets: id => this.sourcePropertySets(id), listedInFile: id => this.listedSets(id, true),

@@ -37,9 +37,12 @@ export function readSetOverlay(value: unknown, kind: Kind, setName: string | und
     const properties = propertyRows(members, setName).map(row => ({ ...row, type: row.type ?? PropertyValueType.String }));
     read = properties.length;
     const blindSet = isRecord(created) && created.blindRename === true;
+    const blindRemoved = blindSet && Array.isArray(created.blindRemoved) && created.blindRemoved.every(item => typeof item === 'string')
+      ? created.blindRemoved : undefined;
     side = { ...base, kind, entries: rows((row, name) => propertyEdit(row, name, setName)),
       created: created === null ? null : { name: setName, globalId: id ?? '', properties,
-        ...(blindSet && { blindRename: true as const }), ...(blindSet && typeof created.renamedFrom === 'string' && { renamedFrom: created.renamedFrom }) } };
+        ...(blindSet && { blindRename: true as const }), ...(blindSet && typeof created.renamedFrom === 'string' && { renamedFrom: created.renamedFrom }),
+        ...(blindRemoved?.length && { blindRemoved }) } };
   } else {
     const quantities = quantityRows(members.map(row => isRecord(row) ? { ...row, quantityType: row.type } : row), setName)
       .map(({ quantityType, ...row }) => ({ ...row, type: quantityType }));

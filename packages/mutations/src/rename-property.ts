@@ -8,7 +8,7 @@ import {
   readPropertyMutation, readPropertyValue, removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext,
 } from './property-overlay-ops.js';
 import { hasUnidentifiableHiddenSibling, memberId, survivingBaseMember } from './rename-member-visibility.js';
-import { hiddenIdsForSet } from './same-name-set-claims.js';
+import { hiddenIdsForSet, setPropertyMutations } from './same-name-set-claims.js';
 import type { PropertyPath, PropertyMutation } from './types.js';
 
 /** Resolve the same effective source for selection and for the atomic edit. */
@@ -75,9 +75,13 @@ export function renamePropertyOverlay(
     if (origins.size !== source.properties.length) throw new Error(`Duplicate property names in "${source.name}" on #${id}`);
     // Without a reader the file may have a set of this name. An export then asks where the new one came from (#14977).
     const blind = ctx.hasPropertyBase() || ctx.deletedPsets.has(`${id}:${source.name}`) ? undefined : source.name;
+    const blindRemoved = [...(source.blindRemoved ?? []), ...setPropertyMutations(id, source.name, ctx.propertyKeysByEntity, ctx.propertyMutations)
+      .filter(([, row]) => row.blindRename && row.renameRemoval !== undefined).map(([name]) => name)];
+    const blindMembers = new Set(source.properties.filter(p => readPropertyMutation(ctx.propertyMutations, id, source.name, p.name)?.blindRename).map(p => p.name));
     deletePropertySetOverlay(ctx, id, source.name).renamedPath = renamedPath;
     createPropertySetOverlay(ctx, id, to.psetName, source.properties, {
-      name: source.renamedFrom ?? baseSets[0]?.name ?? blind, origins, maskBase: base.some(set => set.name === to.psetName), blind: !ctx.hasPropertyBase(),
+      name: source.renamedFrom ?? baseSets[0]?.name ?? blind, origins, maskBase: base.some(set => set.name === to.psetName),
+      blind: !ctx.hasPropertyBase() || source.blindRename === true || blindRemoved.length > 0 || blindMembers.size > 0, blindMembers, blindRemoved,
     }).renamedPath = renamedPath;
     return;
   }
@@ -98,13 +102,14 @@ export function renamePropertyOverlay(
   const original = origin(property);
   // Write first so a one-member in-session set keeps its identity when
   // renaming in place. Replacing a previously deleted set needs a new row.
+  const blindProp = !ctx.hasPropertyBase() || sourcePrior?.blindRename === true;
   if (!target && ctx.deletedPsets.has(`${id}:${to.psetName}`)) {
     createPropertySetOverlay(ctx, id, to.psetName, [{ ...property, name: to.propName }], {
-      origins: new Map([[to.propName, original]]),
+      origins: new Map([[to.propName, original]]), ...(blindProp && { blind: true, blindMembers: new Set([to.propName]) }),
     }).renamedPath = renamedPath;
   } else {
     const write = writePropertyOverlay(ctx, id, to.psetName, to.propName, property.value, property.type,
-      property.unit, false, property.dataType, original, true);
+      property.unit, false, property.dataType, original, true, blindProp);
     Object.assign(write, { renamedPath, rows: { before: before.target, after: rowAt(to.psetName, to.propName) } });
   }
   const vacated = source.name !== to.psetName && source.properties.length === 1;

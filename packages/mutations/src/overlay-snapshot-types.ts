@@ -51,6 +51,7 @@ export interface OverlaySnapshotV1 {
      * entities, where they differ from the id. Merged records get negative ones.
      * An older version ignores the list, and drops it when it saves the state. */
     creationPositions?: Array<[number, number]>;
+    blindPropertyEntities?: number[];
     tombstones: number[];
     aliases: Array<[number, number]>;
     forgotten: Array<{ expressId: number; rows: ForgottenEntityOverlayV1 | null }>;

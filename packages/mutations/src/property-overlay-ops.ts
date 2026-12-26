@@ -14,7 +14,7 @@ import { dropReplacedProperties } from './replaced-set-members.js';
 import { historyRows, type PropertyRow } from './set-history-rows.js';
 import { generateMutationId, type Mutation, type PropertyMutation, type PropertyValue, type SetOverlaySnapshot } from './types.js';
 
-export type OverlayPropertySet = PropertySet & { renamedFrom?: string; blindRename?: true };
+export type OverlayPropertySet = PropertySet & { renamedFrom?: string; blindRename?: true; blindRemoved?: string[] };
 
 export interface PropertyOverlayContext {
   detachedSets: DetachedSets;
@@ -28,6 +28,7 @@ export interface PropertyOverlayContext {
   resolveBaseEntityId: (entityId: number) => number;
   getBasePropertiesForEntity: (entityId: number, asked?: (setName: string) => boolean) => PropertySet[];
   hasPropertyBase: () => boolean;
+  markBlindEntity?: (entityId: number) => void;
   refuseParameterValues: (entityId: number, name: string, action: string) => void; refusePredefinedSet: (entityId: number, psetName: string, action: string, propName?: string, preferOrdinary?: boolean) => void;
   setPropertyMutation: (entityId: number, key: string, mutation: PropertyMutation, target: readonly [string, string]) => void;
   deletePropertyMutation: (entityId: number, key: string) => void;
@@ -153,9 +154,10 @@ export function writePropertyOverlay(
   givenUnit: string | null | undefined,
   skipHistory: boolean,
   dataType: string | undefined,
-  renamedFrom?: PropertyMutation['renamedFrom'], renameDestination = false,
+  renamedFrom?: PropertyMutation['renamedFrom'], renameDestination = false, blindRename = false,
 ): Mutation {
   ctx.refusePredefinedSet(entityId, psetName, 'edit', propName, skipHistory);
+  if (!ctx.hasPropertyBase()) ctx.markBlindEntity?.(entityId);
   const key = overlayRowKey(entityId, psetName, propName);
   const prior = readPropertyMutation(ctx.propertyMutations, entityId, psetName, propName);
   const old = prior?.operation === 'SET' ? prior : unwrittenMember(ctx, entityId, psetName, propName, prior), unit = givenUnit === undefined && !renamedFrom ? unitKept(prior) : givenUnit ?? undefined;
@@ -187,7 +189,7 @@ export function writePropertyOverlay(
     operation: 'SET',
     ...preserved,
     ...(renamedFrom && { renamedFrom }), ...((renameDestination || prior?.renameDestination) && { renameDestination: true as const }),
-    ...((renameDestination && !ctx.hasPropertyBase() || prior?.blindRename) && { blindRename: true as const }),
+    ...((blindRename || (renameDestination && !ctx.hasPropertyBase()) || prior?.blindRename) && { blindRename: true as const }),
     value,
     valueType,
     unit,
@@ -228,6 +230,7 @@ export function removePropertyOverlay(
   ctx.refusePredefinedSet(entityId, psetName, 'delete from', propName);
   const oldValue = readPropertyValue(ctx, entityId, psetName, propName, ignoreClaimProp);
   if (oldValue === undefined) return null;
+  if (!ctx.hasPropertyBase()) ctx.markBlindEntity?.(entityId);
   const key = overlayRowKey(entityId, psetName, propName);
   const prior = readPropertyMutation(ctx.propertyMutations, entityId, psetName, propName);
   const masked = ctx.deletedPsets.has(`${entityId}:${psetName}`);
@@ -271,9 +274,10 @@ export function createPropertySetOverlay(
   entityId: number,
   psetName: string,
   properties: PropertyRow[],
-  rename?: { name?: string; maskBase?: boolean; origins: Map<string, PropertyMutation['renamedFrom']>; blind?: boolean }, besidePredefined = false,
+  rename?: { name?: string; maskBase?: boolean; origins: Map<string, PropertyMutation['renamedFrom']>; blind?: boolean; blindMembers?: ReadonlySet<string>; blindRemoved?: readonly string[] }, besidePredefined = false,
 ): Mutation {
   if (besidePredefined) ctx.refuseParameterValues(entityId, psetName, 'replace'); else ctx.refusePredefinedSet(entityId, psetName, 'replace');
+  if (!ctx.hasPropertyBase() && !besidePredefined) ctx.markBlindEntity?.(entityId);
   const preserved = properties.map(prop => {
     const prior = rename?.maskBase ? undefined : readPropertyMutation(ctx.propertyMutations, entityId, psetName, prop.name);
     return preservedRenameRemoval(prior, rename?.origins.get(prop.name), { psetName, propName: prop.name });
@@ -285,6 +289,7 @@ export function createPropertySetOverlay(
 
   const pset: OverlayPropertySet = {
     ...(rename?.name && { renamedFrom: rename.name }), ...(rename?.blind && { blindRename: true as const }),
+    ...(rename?.blindRemoved?.length && { blindRemoved: [...new Set(rename.blindRemoved)] }),
     name: psetName,
     globalId: `new_${generateMutationId()}`,
     properties: properties.map(p => ({
@@ -305,6 +310,7 @@ export function createPropertySetOverlay(
       operation: 'SET',
       ...preserved[i],
       ...(renamedFrom && { renamedFrom }), ...(rename && { renameDestination: true as const }),
+      ...((rename?.blindMembers?.has(prop.name) || (rename?.blind && !renamedFrom)) && { blindRename: true as const }),
       value: prop.value,
       valueType: prop.type ?? PropertyValueType.String,
       unit: prop.unit,
@@ -333,6 +339,7 @@ export function deletePropertySetOverlay(
   ctx: PropertyOverlayContext, entityId: number, psetName: string, besidePredefined?: true,
 ): Mutation {
   if (besidePredefined) ctx.refuseParameterValues(entityId, psetName, 'delete'); else ctx.refusePredefinedSet(entityId, psetName, 'delete');
+  if (!ctx.hasPropertyBase() && !besidePredefined) ctx.markBlindEntity?.(entityId);
   const baseSets = ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !set.predefined);
   const before = ctx.captureSetOverlay('property', entityId, psetName);
 

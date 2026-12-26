@@ -721,14 +721,53 @@ describe('an edited property set of a view without a property reader (#14977)', 
     attach(propRename);
     expect(() => step(store, propRename)).toThrow(/rename of "Pset_X\.B".*type and unit/);
 
-    // 3. Blind edit of an empty predefined set, then reader attached: still refuses.
+    // 3. Blind edit of an empty predefined set, then reader attached (direct AND via snapshot restore into a reader view): still refuses.
     const emptyLiningStore = await parse(SOURCE.replace(`#34=IFCDOORLININGPROPERTIES('${guid(34)}',$,'Lining',$,50.,$,$,$,$,$,$,$,$,$,$,$,$);`, `#34=IFCDOORLININGPROPERTIES('${guid(34)}',$,'Lining',$,$,$,$,$,$,$,$,$,$,$,$,$,$);`));
     const lining = new MutablePropertyView(null, 'm');
     lining.setProperty(TYPE, 'Lining', 'LiningDepth', 60, PropertyValueType.Real);
+    const liningSnap = snapshotOverlay(lining, hash);
     lining.setOnDemandExtractor((id, current = lining, owner = id) => extractPropertiesOnDemand(emptyLiningStore, id, current, owner));
     expect(() => step(emptyLiningStore, lining)).toThrow(/edit of "Lining".*predefined property set/);
+    const restoredLining = makeView(emptyLiningStore, 'reader');
+    restoreOverlay(restoredLining, liningSnap, hash);
+    expect(() => step(emptyLiningStore, restoredLining)).toThrow(/edit of "Lining".*predefined property set/);
 
-    // 4. Control: blind rename of a purely in-session set (not in file), then reader attached: exports cleanly.
+    // 4. Second rename after reader attaches keeps the blind mark (set Y -> Z, prop B2 -> B3, and prop B -> B2 then set X -> Y).
+    const chainSet = new MutablePropertyView(null, 'm');
+    chainSet.setProperty(WALL, 'Pset_X', 'B', 'new', PropertyValueType.Label);
+    chainSet.renameProperty([WALL], { psetName: 'Pset_X' }, { psetName: 'Pset_Y' });
+    attach(chainSet);
+    chainSet.renameProperty([WALL], { psetName: 'Pset_Y' }, { psetName: 'Pset_Z' });
+    expect(() => step(store, chainSet)).toThrow(/rename of "Pset_X".*other properties were not renamed/);
+
+    const chainProp = new MutablePropertyView(null, 'm');
+    chainProp.setProperty(WALL, 'Pset_X', 'B', 'new', PropertyValueType.Label);
+    chainProp.renameProperty([WALL], { psetName: 'Pset_X', propName: 'B' }, { psetName: 'Pset_X', propName: 'B2' });
+    attach(chainProp);
+    chainProp.renameProperty([WALL], { psetName: 'Pset_X', propName: 'B2' }, { psetName: 'Pset_X', propName: 'B3' });
+    expect(() => step(store, chainProp)).toThrow(/rename of "Pset_X\.B".*type and unit/);
+
+    const propThenSet = new MutablePropertyView(null, 'm');
+    propThenSet.setProperty(WALL, 'Pset_X', 'B', 'new', PropertyValueType.Label);
+    propThenSet.renameProperty([WALL], { psetName: 'Pset_X', propName: 'B' }, { psetName: 'Pset_X', propName: 'B2' });
+    attach(propThenSet);
+    propThenSet.renameProperty([WALL], { psetName: 'Pset_X' }, { psetName: 'Pset_Y' });
+    expect(() => step(store, propThenSet)).toThrow(/rename of "Pset_X\.B".*type and unit/);
+
+    // 5. Reader-made besidePredefined set restored before attaching the reader is NOT falsely refused.
+    const beside = makeView(store, 'reader');
+    beside.createPropertySet(TYPE, 'Lining', [{ name: 'B', value: 'b', type: PropertyValueType.Label }], true);
+    const besideSnap = snapshotOverlay(beside, hash);
+    const besideRestored = new MutablePropertyView(null, 'm');
+    restoreOverlay(besideRestored, besideSnap, hash);
+    attach(besideRestored);
+    expect(() => besideRestored.refuseBlindEdits(
+      TYPE,
+      () => extractPropertiesOnDemand(store, TYPE, besideRestored).map(s => ({ ...s, globalId: s.globalId ?? '' })),
+      () => ['Lining'],
+    )).not.toThrow();
+
+    // 6. Control: blind rename of a purely in-session set (not in file), then reader attached: exports cleanly.
     const inSession = new MutablePropertyView(null, 'm');
     inSession.setProperty(WALL, 'Pset_OnlyNew', 'C', 'c', PropertyValueType.Label);
     inSession.renameProperty([WALL], { psetName: 'Pset_OnlyNew' }, { psetName: 'Pset_OnlyNew2' });

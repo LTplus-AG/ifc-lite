@@ -49,10 +49,12 @@ export function keepDeletion(history: Mutation[], context: () => Overlay, member
 }
 
 /** The state of one element that `refuseBlindEdits` reads. */
-type Rows = Pick<PropertyOverlayContext, 'propertyMutations' | 'propertyTargets' | 'propertyKeysByEntity' | 'deletedPsets' | 'newPsets' | 'detachedSets'>;
+type Rows = Pick<PropertyOverlayContext, 'propertyMutations' | 'propertyTargets' | 'propertyKeysByEntity' | 'deletedPsets' | 'newPsets' | 'detachedSets'> & {
+  blindPropertyEntities?: ReadonlySet<number>;
+};
 
-function hasBlindEdits(ctx: Rows, entityId: number, blindEntities?: ReadonlySet<number>): boolean {
-  if (blindEntities?.has(entityId)) return true;
+function hasBlindEdits(ctx: Rows, entityId: number): boolean {
+  if (ctx.blindPropertyEntities?.has(entityId)) return true;
   for (const set of ctx.newPsets.get(entityId)?.values() ?? []) if (set.blindRename) return true;
   for (const key of ctx.propertyKeysByEntity.get(entityId) ?? []) if (ctx.propertyMutations.get(key)?.blindRename) return true;
   return false;
@@ -69,10 +71,9 @@ export function refuseBlindEdits(
   ctx: Rows, entityId: number,
   baseOrFn: readonly PropertySet[] | (() => readonly PropertySet[]),
   predefinedOrFn: Iterable<string> | (() => Iterable<string>),
-  blindEntities?: ReadonlySet<number>,
 ): void {
   const lazy = typeof baseOrFn === 'function';
-  if (lazy && !hasBlindEdits(ctx, entityId, blindEntities)) return;
+  if (lazy && !hasBlindEdits(ctx, entityId)) return;
   const base = lazy ? baseOrFn() : baseOrFn;
   const predefined = typeof predefinedOrFn === 'function' ? predefinedOrFn() : predefinedOrFn;
   const rowsOf = (set: string) => setPropertyMutations(entityId, set, ctx.propertyKeysByEntity, ctx.propertyMutations);
@@ -92,17 +93,24 @@ export function refuseBlindEdits(
   const targets = new Set([...ctx.propertyKeysByEntity.get(entityId) ?? []].map(key => ctx.propertyTargets.get(key)?.[0]));
   const written = [...targets].flatMap(set => set === undefined ? [] : rowsOf(set).map(([, row]) => row))
     .filter(row => row.operation === 'SET' && row.renameDestination && (!lazy || row.blindRename));
-  for (const { renamedFrom, name, blindRename } of created?.values() ?? []) {
+  const claimed = new Set(written.map(row => row.renamedFrom && JSON.stringify([row.renamedFrom.psetName, row.renamedFrom.property.name])));
+  const blind = written.some(row => !row.renamedFrom);
+  for (const { renamedFrom, name, blindRename, blindRemoved } of created?.values() ?? []) {
     if (renamedFrom === undefined || (lazy && !blindRename)) continue;
     const seen = new Set(rowsOf(renamedFrom).map(([member]) => member));
     // A deletion with a reader leaves a row for each property of the set.
     if (masked(renamedFrom) && ordinary.some(set => set.name === renamedFrom && set.properties.some(property => !seen.has(property.name)))) {
       refuseRename(`"${renamedFrom}"`, 'so the set\'s other properties were not renamed');
     }
+    if (blind && blindRemoved?.length) {
+      for (const prop of blindRemoved) {
+        if (ordinary.some(set => set.name === renamedFrom && set.properties.some(property => property.name === prop))) {
+          refuseRename(`"${renamedFrom}.${prop}"`, 'so the type and unit it has in the file are unknown');
+        }
+      }
+    }
     if (ordinaryNames.has(name) && !masked(name)) refuseRename(`"${renamedFrom}"`, `and the file has a set "${name}" too`);
   }
-  const claimed = new Set(written.map(row => row.renamedFrom && JSON.stringify([row.renamedFrom.psetName, row.renamedFrom.property.name])));
-  const blind = written.some(row => !row.renamedFrom);
   for (const set of ordinary) {
     if (masked(set.name)) continue;
     for (const [name, row] of rowsOf(set.name)) {

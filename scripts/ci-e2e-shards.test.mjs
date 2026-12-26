@@ -339,6 +339,7 @@ test('guard: real repo stays within unmeasured E2E spec limit and passes --check
       { encoding: 'utf8' },
     );
     assert.equal(res.status, 0, res.stdout + res.stderr);
+    assert.doesNotMatch(res.stdout + res.stderr, /::warning::/);
   } finally {
     rmSync(listDir, { recursive: true, force: true });
   }
@@ -356,6 +357,14 @@ test('guard: --check-list warns on 1-3 unmeasured specs and refuses 4+ unmeasure
   assert.match(twoMissing.output, /tests\/e2e\/s4\.e2e\.spec\.ts/);
   assert.match(twoMissing.output, /tests\/e2e\/s5\.e2e\.spec\.ts/);
 
+  const threeMissing = runCheckListFixture(names, {
+    'tests/e2e/s1.e2e.spec.ts': 50,
+    'tests/e2e/s2.e2e.spec.ts': 50,
+  });
+  assert.equal(threeMissing.status, 0, threeMissing.output);
+  assert.match(threeMissing.output, /::warning::ci-e2e-shards: 3 selected E2E spec\(s\) have no measured timing/);
+  assert.doesNotMatch(threeMissing.output, /::error::/);
+
   const fourMissing = runCheckListFixture(names, {
     'tests/e2e/s1.e2e.spec.ts': 50,
   });
@@ -364,17 +373,34 @@ test('guard: --check-list warns on 1-3 unmeasured specs and refuses 4+ unmeasure
 });
 
 test('guard: --check-list warns when a shard nears the 13m cap and refuses when it exceeds the safe ceiling', () => {
-  const near = runCheckListFixture(['heavy', 'light'], {
-    'tests/e2e/heavy.e2e.spec.ts': 510,
+  const atWarnLimit = runCheckListFixture(['heavy', 'light'], {
+    'tests/e2e/heavy.e2e.spec.ts': 490,
     'tests/e2e/light.e2e.spec.ts': 20,
   });
-  assert.equal(near.status, 0, near.output);
-  assert.match(near.output, /::warning::ci-e2e-shards: shard 1\/12 \(510s\) approach the 553s planned ceiling/);
+  assert.equal(atWarnLimit.status, 0, atWarnLimit.output);
+  assert.doesNotMatch(atWarnLimit.output, /::warning::/);
+  assert.doesNotMatch(atWarnLimit.output, /::error::/);
 
-  const over = runCheckListFixture(['heavy', 'light'], {
-    'tests/e2e/heavy.e2e.spec.ts': 560,
+  const justOverWarn = runCheckListFixture(['heavy', 'light'], {
+    'tests/e2e/heavy.e2e.spec.ts': 491,
     'tests/e2e/light.e2e.spec.ts': 20,
   });
-  assert.equal(over.status, 1, over.output);
-  assert.match(over.output, /::error::ci-e2e-shards: shard 1\/12 \(560s\) exceed\(s\) the safe planned ceiling of 553s/);
+  assert.equal(justOverWarn.status, 0, justOverWarn.output);
+  assert.match(justOverWarn.output, /::warning::ci-e2e-shards: shard 1\/12 \(491s\) approach the 553s planned ceiling/);
+  assert.doesNotMatch(justOverWarn.output, /::error::/);
+
+  const atFailLimit = runCheckListFixture(['heavy', 'light'], {
+    'tests/e2e/heavy.e2e.spec.ts': 553,
+    'tests/e2e/light.e2e.spec.ts': 20,
+  });
+  assert.equal(atFailLimit.status, 0, atFailLimit.output);
+  assert.match(atFailLimit.output, /::warning::ci-e2e-shards: shard 1\/12 \(553s\) approach the 553s planned ceiling/);
+  assert.doesNotMatch(atFailLimit.output, /::error::/);
+
+  const justOverFail = runCheckListFixture(['heavy', 'light'], {
+    'tests/e2e/heavy.e2e.spec.ts': 554,
+    'tests/e2e/light.e2e.spec.ts': 20,
+  });
+  assert.equal(justOverFail.status, 1, justOverFail.output);
+  assert.match(justOverFail.output, /::error::ci-e2e-shards: shard 1\/12 \(554s\) exceed\(s\) the safe planned ceiling of 553s/);
 });

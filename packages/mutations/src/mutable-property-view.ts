@@ -26,8 +26,7 @@ import { propertyKey, quantityKey, attributeKey, generateMutationId } from './ty
 import { EffectiveDetaches, predefinedNames, withPredefined, type ListedSets, type PredefinedSetLookup } from './effective-detaches.js';
 import { changesForEntity, editedIds, writeGroupsWithoutDetaches } from './effective-entity-changes.js';
 import { collectEffectiveChanges, type AttributeExtractor } from './effective-changes.js';
-import { applyMutationsBatch } from './apply-mutations.js';
-import { importedMutationJournal } from './imported-mutation-journal.js';
+import { applyMutationsBatch, recordRestoredCreation } from './apply-mutations.js';
 import { MutableOverlayState } from './mutable-overlay-state.js';
 import {
   createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity,
@@ -47,6 +46,7 @@ import { removePositionalAttributeOverlay, writeAttributeOverlay } from './attri
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 import { draftExpressIdLimit, giveExpressId, type DraftPurpose } from './express-id-watermark.js';
 import type { RecordedUnit } from './quantity-unit-size.js';
+
 export type { AttributeExtractor } from './effective-changes.js';
 export type { PropertyExtractor, QuantityExtractor, QuantityBaseRevision } from './base-property-sets.js';
 
@@ -344,7 +344,7 @@ export class MutablePropertyView extends MutableOverlayState {
         },
         // A read-only set stays visible whatever a selector names; refusing it would drop the whole journal (#14584).
         (id, kind, name, guid, record) => detachSet({ ...draft.overlayContext(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),
-        importedMutationJournal(draft.mutationHistory, draft.modelId, id => draft.newEntities.peek(id)));
+        mutation => recordRestoredCreation(draft.mutationHistory, mutation, draft.newEntities.peek(mutation.entityId), draft.modelId));
     });
   }
   exportMutations(): string {

@@ -12,11 +12,11 @@ import type { QuantityType } from '@ifc-lite/data';
 import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
 import { recordsInEffect } from './settled-journal.js';
-import type { ImportedMutationJournal } from './imported-mutation-journal.js';
+import { historyRow } from './indexed-mutation-history.js';
 import { recordedSetOverlay, replaySetOverlay, type SetReplayTarget } from './set-overlay-replay.js';
 import { propertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
-import { quantityKey, type IfcAttributeValue, type PropertyValue, type PropertyPath, type Mutation } from './types.js';
+import { quantityKey, type IfcAttributeValue, type PropertyValue, type PropertyPath, type Mutation, type NewEntity } from './types.js';
 
 /**
  * The subset of `MutablePropertyView`'s public API `applyMutationsBatch`
@@ -93,7 +93,7 @@ export function applyMutationsBatch(
     retainHistory: boolean,
   ) => void,
   detach?: (id: number, kind: 'property' | 'quantity', name: string, guid: string, record?: number) => void,
-  journal?: ImportedMutationJournal,
+  recordCreation?: (mutation: Mutation) => boolean,
 ): void {
   mutations = recordsInEffect(mutations); // getMutations() also lists undone ones, an exported journal none (#14640).
   // A legacy two-argument delete method silently ignores extra arguments.
@@ -135,7 +135,6 @@ export function applyMutationsBatch(
   }
 
   const skipped = new SkippedRenames();
-  journal?.prepare(mutations);
 
   // Pass 2: apply mutations against the now-complete skip set.
   for (const mutation of target.renameProperty ? replayOrder(mutations) : mutations) {
@@ -162,8 +161,6 @@ export function applyMutationsBatch(
     }
     if (mutation.type !== 'CREATE_ENTITY' && orphaned(mutation.entityId)) continue;
     if (skipped.shouldSkip(mutation)) continue;
-    const propertyImport = journal?.beginPropertyEdit(mutation);
-    if (propertyImport === false) continue;
     switch (mutation.type) {
       case 'SESSION_EDIT':
         // Imported IFC changes cannot replay a host-owned native layout.
@@ -331,7 +328,7 @@ export function applyMutationsBatch(
         break;
 
       case 'CREATE_ENTITY': {
-        if (journal?.recordCreation(mutation)) break;
+        if (recordCreation?.(mutation)) break;
         // A journal row carries no body. Only a separately restored body can
         // supply a record, and only a matching one supplies its chronology.
         console.warn(
@@ -354,6 +351,15 @@ export function applyMutationsBatch(
         );
         break;
     }
-    if (propertyImport !== undefined) journal?.finishPropertyEdit(mutation, propertyImport);
   }
+}
+
+/** Put a restored entity's creation at its journal position without writing the entity again. */
+export function recordRestoredCreation(history: Mutation[], mutation: Mutation, entity: NewEntity | undefined, modelId: string): boolean {
+  if (!entity?.creationId || entity.creationId !== mutation.id) return false;
+  if (!historyRow(history, mutation.id)) {
+    history.push({ id: mutation.id, type: 'CREATE_ENTITY', timestamp: mutation.timestamp, modelId,
+      entityId: entity.expressId, attributeName: entity.type });
+  }
+  return true;
 }

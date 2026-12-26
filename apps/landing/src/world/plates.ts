@@ -8,7 +8,7 @@ import { fetchFile } from './again.js';
 import { assetUrl, hasAsset } from './context.js';
 import type { Quality } from './contract.js';
 import { STOPS } from './journey.js';
-import type { PlateView } from './pipeline.js';
+import type { PlateView } from './shot.js';
 import { COUNT, type Pose, restAt, UPRIGHT, wrap } from './route.js';
 import { halfHeight, PLATE_ASPECT } from './scene.js';
 import type { Streamer } from './streamer.js';
@@ -132,7 +132,7 @@ export class Plates {
    * Lays a stop's still over the screen where the camera would see it. At the rest pose that is the exact cover
    * crop; away from it the still grows or shrinks about the stop's origin like a flat picture hung there.
    */
-  view(index: number, pose: Pose, aspect: number, alpha: number, aim: (camera: PerspectiveCamera, pose: Pose, aspect: number) => void): PlateView | null {
+  view(index: number, pose: Pose, aspect: number, alpha: number, aim: (camera: PerspectiveCamera, pose: Pose, aspect: number) => void): Omit<PlateView, 'instead'> | null {
     const texture = this.get(index);
     if (!texture || alpha <= 0) return null;
     const rest = restAt(index, aspect);

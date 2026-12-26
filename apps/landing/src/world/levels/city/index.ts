@@ -101,14 +101,15 @@ export const load: LoadLevel = async (context) => {
   };
   // The two height pictures want kilometres: the country's own, and the quarter with its roofs for the shore.
   const [far, near] = [inKm(UNIT / 1000), inKm(UNIT / 1000)];
+  const turn = context.turn ?? { rank: () => 0, signal: context.signal };
   const heightsOf = async (group: Group, pieces: readonly Mesh[], half: number): Promise<Texture> => {
-    const heights = await drawHeights(renderer, group, pieces, half, low ? 512 : 1024, context.signal);
+    const heights = await drawHeights(renderer, group, pieces, half, low ? 512 : 1024, context.signal, turn);
     parts.push(heights);
     return heights.texture;
   };
   let shore: Texture;
   try {
-    await shadow.prepare(renderer);
+    await shadow.prepare(renderer, turn);
     far.add(country.root);
     farHeights.value = await heightsOf(far, country.land, 24);
     far.remove(country.root);

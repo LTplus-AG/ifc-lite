@@ -14,11 +14,12 @@ import { boundedPage } from './result-limit';
 import { stateRevision } from './state-revision';
 import { invalidInput, stale, unavailable } from './refusals';
 import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
-import { pendingStoredSceneIds } from '@/lib/geometry-backing/stored-scene-read';
+import { pendingStoredSceneIds, storedSceneReadRevision } from '@/lib/geometry-backing/stored-scene-read';
 import {
   captureZoneWaitPin,
   finalizeZoneExecution,
   hasPendingSceneDrains,
+  sceneDrainRevision,
   waitZoneReads,
 } from '@/lib/zones/zone-wait-gate';
 import { mutationRefusal } from './mutation-refusal';
@@ -33,7 +34,7 @@ const meta = (id: string, description: string, effect: 'read' | 'model' | 'artif
   capability: effect === 'read' ? 'read' as const : 'commands-and-edits' as const, implementation: 'native-store' as const, outputSchema,
   policy: effect === 'model' ? { model: 'native-reviewed' as const } : effect === 'artifact' ? { artifact: 'native-export' as const } : undefined });
 type ViewerState = ReturnType<typeof useViewerStore.getState>;
-interface Candidate { setId: string; basis: VolumeBasis; modelIds: string[]; action: 'write' | 'remove'; models: ViewerState['models']; revision: number; geometry: ViewerState['geometryResult']; content: number; placementRevision: number; inputs: string; result?: unknown }
+interface Candidate { setId: string; basis: VolumeBasis; modelIds: string[]; action: 'write' | 'remove'; models: ViewerState['models']; revision: number; geometry: ViewerState['geometryResult']; content: number; placementRevision: number; readRev: number; drainRev: number; inputs: string; result?: unknown }
 const hosts = new WeakMap<ToolHost, Map<string, Candidate>>();
 function owned(c: OperationContext) { let value = hosts.get(c.host); if (!value) { value = new Map(); hosts.set(c.host, value); } return value; }
 function zoneSet(id: string) { const set = findZoneSet(id); if (!set) throw invalidInput('unknown-target', 'Unknown zone set.'); return set; }
@@ -54,7 +55,9 @@ function writebackInputs(set: ZoneSet, rows: unknown) { return stateRevision({ s
 /** Checks before the digest: models and geometry (identity first, a colour-tolerant walk on mismatch), mutation version, edit permission. */
 function validate(candidate: Candidate) {
   const state = useViewerStore.getState();
-  if (pendingStoredSceneIds().length > 0 || hasPendingSceneDrains(state)) throw stale(WRITEBACK_STALE);
+  if (pendingStoredSceneIds().length > 0 || hasPendingSceneDrains(state)
+    || storedSceneReadRevision() !== candidate.readRev
+    || sceneDrainRevision() !== candidate.drainRev) throw stale(WRITEBACK_STALE);
   // Geometry too: a geometry-only update changes the proved volumes without touching mutationVersion, and an in-place
   // one (realignFederation) bumps only geometryContentVersion.
   if (!sameModels(state.models, candidate.models) || state.mutationVersion !== candidate.revision || !sameGeometry(state.geometryResult, candidate.geometry)
@@ -106,6 +109,8 @@ export const zoneWriteOperations = [
     if (i.action === 'write') {
       const beforeRev = zoneSetRevision(initialSet);
       const beforeAssignSig = zoneAssignmentSignature(before.zoneAssignments, initialSet.id);
+      const beforeReadRev = storedSceneReadRevision();
+      const beforeDrainRev = sceneDrainRevision();
       try {
         await ensureZoneApportionmentAsync(initialSet, c.signal);
       } catch (err) {
@@ -119,6 +124,8 @@ export const zoneWriteOperations = [
       const liveSet = findZoneSet(i.set_id);
       if (!liveSet || zoneSetRevision(liveSet) !== beforeRev || liveSet.name !== initialSet.name
         || zoneAssignmentSignature(after.zoneAssignments, initialSet.id) !== beforeAssignSig
+        || pendingStoredSceneIds().length > 0 || storedSceneReadRevision() !== beforeReadRev
+        || hasPendingSceneDrains(after) || sceneDrainRevision() !== beforeDrainRev
         || !sameModels(after.models, before.models)
         || !sameGeometry(after.geometryResult, before.geometryResult)
         || after.mutationVersion !== before.mutationVersion || after.geometryContentVersion !== before.geometryContentVersion
@@ -128,7 +135,7 @@ export const zoneWriteOperations = [
     const state = useViewerStore.getState();
     const set = zoneSet(i.set_id), { rows } = writebackRows(i, set, { buildZoneTable, planZoneRemoval });
     const candidate: Candidate = { setId: i.set_id, basis: i.basis, modelIds: [...i.model_ids], action: i.action, models: state.models, revision: state.mutationVersion, geometry: state.geometryResult, content: state.geometryContentVersion,
-      placementRevision: state.modelPlacement.revision, inputs: writebackInputs(set, rows) };
+      placementRevision: state.modelPlacement.revision, readRev: storedSceneReadRevision(), drainRev: sceneDrainRevision(), inputs: writebackInputs(set, rows) };
     validate(candidate); evictOldest(owned(c), 32); const token = crypto.randomUUID();
     retainCandidate(c, owned(c), token, candidate, { keep: entry => entry.result !== undefined });
     // The token covers every row; the preview carries as many as fit the result limit (#10794).
@@ -193,6 +200,7 @@ export const zoneWriteOperations = [
       const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, {
         requireLiveSet: Boolean(pinnedSet),
         checkDisplaced: true,
+        requireScene: true,
       });
       set = settled.zoneSet ?? zoneSet(i.set_id);
     } catch (err) {

@@ -27,7 +27,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { shallow } from 'zustand/shallow';
 import { useShallow } from 'zustand/react/shallow';
-import { keepsFlatMeshesStored } from '@/lib/geometry-backing/stored-flat-meshes';
+import { keepsFlatMeshesStored, ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { storedSceneRead, storedSceneReadRevision, subscribeStoredSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { selectModelEvidenceInputs } from '@/lib/model-evidence-inputs';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
@@ -125,25 +125,22 @@ export function recomputeZoneAssignmentsNow(): void {
 export function ensureZoneAssignmentsCurrent(force = false): void {
   const state = useViewerStore.getState();
   if (storedSceneRead() || hasPendingSceneDrains(state)) return;
-  if (force) {
-    recomputeZoneAssignmentsNow();
-    return;
-  }
-  const stamp = assignmentInputStamps.get(state.zoneAssignments);
-  if (stamp) {
-    if (!sameAssignmentInputs(stamp, captureAssignmentInputs(state))) {
-      recomputeZoneAssignmentsNow();
+  let needsRefresh = force || pendingSyncDebounce;
+  if (!needsRefresh) {
+    const stamp = assignmentInputStamps.get(state.zoneAssignments);
+    if (stamp) {
+      needsRefresh = !sameAssignmentInputs(stamp, captureAssignmentInputs(state));
+    } else if (state.zoneAssignments.size === 0 && state.zoneSets.length > 0
+      && (Boolean(getGlobalRenderer()?.getScene()) || hasStoredFlatModel(state))) {
+      needsRefresh = true;
     }
-    return;
   }
-  if (pendingSyncDebounce) {
-    recomputeZoneAssignmentsNow();
-    return;
+  if (!needsRefresh) return;
+  if ((state.models.size > 0 || state.geometryResult !== null) && !getGlobalRenderer()?.getScene()) {
+    const first = state.models.entries().next().value;
+    throw new ModelShapesChangedError({ id: first?.[0] ?? '', name: first?.[1]?.name ?? '' });
   }
-  if (state.zoneAssignments.size === 0 && state.zoneSets.length > 0
-    && (getGlobalRenderer()?.getScene() || hasStoredFlatModel(state))) {
-    recomputeZoneAssignmentsNow();
-  }
+  recomputeZoneAssignmentsNow();
 }
 
 /** Mount once (e.g. in `ViewportContainer`) to keep `zoneAssignments` live

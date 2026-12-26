@@ -242,7 +242,7 @@ async function runExport(
   if (!customPieces) {
     const pin = captureZoneWaitPin(zoneSet, signal);
     const waited = await waitZoneReads(pin, signal);
-    const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { checkDisplaced: true });
+    const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { checkDisplaced: true, requireScene: true });
     activeSet = settled.zoneSet!;
     assignments = settled.assignments;
     beforeExport = settled.snapshot!;

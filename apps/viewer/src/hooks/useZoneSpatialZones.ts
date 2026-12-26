@@ -306,7 +306,7 @@ export function removeZoneSpatialZones(zoneSet: ZoneSet): ZoneEmitRemoval {
 export async function emitZoneSpatialZonesAsync(zoneSet: ZoneSet): Promise<ZoneEmitResult> {
   const pin = captureZoneWaitPin(zoneSet);
   const waited = await waitZoneReads(pin);
-  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { requireLiveSet: true, checkDisplaced: true });
+  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { requireLiveSet: true, checkDisplaced: true, requireScene: true });
   return emitZoneSpatialZones(settled.zoneSet!, settled.assignments);
 }
 

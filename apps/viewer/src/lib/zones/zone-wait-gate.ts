@@ -5,18 +5,6 @@
 /**
  * Single pre-wait pin, wait loop, and synchronous post-await verification gate
  * shared by every async zone UI hook and agent operation (#14770).
- *
- * Pattern enforced for every caller:
- *   1. `const pin = captureZoneWaitPin(zoneSet, signal)` BEFORE the first `await`
- *      (including dynamic imports in agent tools).
- *   2. `const waited = await waitZoneReads(pin, signal)` — loops until every
- *      pinned `storedSceneRead` finishes, pins each publication as it settles,
- *      and refuses any unexpected or replacement read.
- *   3. `const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, opts)`
- *      — runs SYNCHRONOUSLY right after the caller resumes (zero microtask gap),
- *      verifies scene availability/identity, no pending mesh drains, and pinned
- *      stores/publications/zoneSet, flushes stale debounced assignments, and
- *      returns a fixed snapshot for the caller to consume.
  */
 
 import {
@@ -28,14 +16,20 @@ import {
   pendingStoredSceneEntries,
   pendingStoredSceneIds,
   storedSceneRead,
+  storedSceneReadRevision,
   subscribeStoredSceneRead,
 } from '@/lib/geometry-backing/stored-scene-read';
-import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { zoneSetRevision } from '@/lib/zones/apportionment-cache';
 import { zoneAssignmentSignature } from '@/lib/zones/assignment-signature';
 import type { ZoneSet } from '@/lib/zones/types';
 import { useViewerStore, type ViewerState } from '@/store';
-import { hasPendingSceneDrains, sceneDrainRevision } from './scene-drain-state';
+import {
+  captureSceneHandle,
+  hasPendingSceneDrains,
+  sceneDrainRevision,
+  sceneHandleMatches,
+  type SceneHandle,
+} from './scene-drain-state';
 
 export {
   hasPendingSceneDrains,
@@ -62,7 +56,8 @@ export interface ZoneWaitPin {
   readonly legacyStore: unknown;
   readonly existingMutationViews: ReadonlyMap<string, unknown>;
   readonly capturedRead: Promise<unknown> | undefined;
-  readonly scene: unknown;
+  readonly startReadRev: number;
+  readonly scene: SceneHandle;
   unexpectedId: string | null;
   disposeListener: (() => void) | null;
 }
@@ -77,7 +72,8 @@ export interface ZoneInputsSnapshot {
   readonly geometryContentVersion: number;
   readonly mutationVersion: number;
   readonly drainRev: number;
-  readonly scene: unknown;
+  readonly readRev: number;
+  readonly scene: SceneHandle;
 }
 
 export interface SettledZoneExecution<TSet extends ZoneSet | null = ZoneSet> {
@@ -143,20 +139,22 @@ export function captureZoneInputsSnapshot(zoneSet: ZoneSet): ZoneInputsSnapshot 
     geometryContentVersion: state.geometryContentVersion,
     mutationVersion: state.mutationVersion,
     drainRev: sceneDrainRevision(),
-    scene: getGlobalRenderer()?.getScene() ?? null,
+    readRev: storedSceneReadRevision(),
+    scene: captureSceneHandle(),
   };
 }
 
-/** Refuse with `ModelShapesChangedError` if inputs, scene identity, pending drains, or pending reads changed since `before`. */
+/** Refuse with `ModelShapesChangedError` if inputs, scene identity, pending drains, or read revisions changed since `before`. */
 export function assertZoneInputsCurrent(zoneSet: ZoneSet, before: ZoneInputsSnapshot, requireLiveSet = false): ZoneSet {
   const activeReads = pendingStoredSceneIds();
-  if (activeReads.length > 0) throw new ModelShapesChangedError({ id: activeReads[0], name: zoneSet.name });
+  if (activeReads.length > 0 || storedSceneReadRevision() !== before.readRev) {
+    throw new ModelShapesChangedError({ id: activeReads[0] ?? zoneSet.id, name: zoneSet.name });
+  }
   const state = useViewerStore.getState();
   if (hasPendingSceneDrains(state) || sceneDrainRevision() !== before.drainRev) {
     throw new ModelShapesChangedError({ id: state.models.keys().next().value ?? '', name: zoneSet.name });
   }
-  const liveScene = getGlobalRenderer()?.getScene() ?? null;
-  if (before.scene !== null && liveScene !== before.scene) {
+  if (!sceneHandleMatches(before.scene)) {
     throw new ModelShapesChangedError({ id: state.models.keys().next().value ?? '', name: zoneSet.name });
   }
   assertNoDisplacedStoredModels(state);
@@ -197,6 +195,7 @@ function pinModelEntry(model: { ifcDataStore?: unknown; geometryResult?: ViewerS
  */
 export function captureZoneWaitPin(zoneSet: ZoneSet | null, signal?: AbortSignal): ZoneWaitPin {
   const state = useViewerStore.getState();
+  const startReadRev = storedSceneReadRevision();
   const pendingReads = new Map(pendingStoredSceneEntries());
   const existingStores = new Map<string, PinnedModelStore>();
   for (const [id, model] of state.models) {
@@ -208,7 +207,6 @@ export function captureZoneWaitPin(zoneSet: ZoneSet | null, signal?: AbortSignal
     if (!pendingReads.has(id)) existingMutationViews.set(id, view);
   }
   const capturedRead = storedSceneRead(signal);
-  capturedRead?.catch(() => { /* swallow-ok: awaited in waitZoneReads */ });
   const pin: ZoneWaitPin = {
     zoneSet,
     hadSet: zoneSet ? state.zoneSets.some((s) => s.id === zoneSet.id) : false,
@@ -220,10 +218,12 @@ export function captureZoneWaitPin(zoneSet: ZoneSet | null, signal?: AbortSignal
     legacyStore: state.ifcDataStore ?? null,
     existingMutationViews,
     capturedRead,
-    scene: getGlobalRenderer()?.getScene() ?? null,
+    startReadRev,
+    scene: captureSceneHandle(),
     unexpectedId: null,
     disposeListener: null,
   };
+  capturedRead?.catch(() => { pin.unexpectedId ??= pendingReads.keys().next().value ?? 'withdrawn'; });
   if (pendingReads.size > 0) {
     const syncPending = () => {
       const liveEntries = new Map(pendingStoredSceneEntries());
@@ -267,9 +267,10 @@ export async function waitZoneReads(pin: ZoneWaitPin, signal?: AbortSignal): Pro
       waited = true;
       signal?.throwIfAborted();
     }
+    const expectedReadRev = pin.startReadRev + pin.pendingReads.size;
     for (;;) {
-      if (pin.unexpectedId !== null) {
-        throw new ModelShapesChangedError({ id: pin.unexpectedId, name: pin.name ?? pin.unexpectedId });
+      if (pin.unexpectedId !== null || storedSceneReadRevision() > expectedReadRev) {
+        throw new ModelShapesChangedError({ id: pin.unexpectedId ?? pin.name ?? '', name: pin.name ?? '' });
       }
       const activeEntries = pendingStoredSceneEntries();
       if (activeEntries.length === 0) break;
@@ -283,6 +284,9 @@ export async function waitZoneReads(pin: ZoneWaitPin, signal?: AbortSignal): Pro
       await pending;
       waited = true;
       signal?.throwIfAborted();
+    }
+    if (pin.unexpectedId !== null || storedSceneReadRevision() !== expectedReadRev) {
+      throw new ModelShapesChangedError({ id: pin.unexpectedId ?? pin.name ?? '', name: pin.name ?? '' });
     }
     return waited;
   } finally {
@@ -361,16 +365,14 @@ export function finalizeZoneExecution(
   pin.disposeListener?.();
   pin.disposeListener = null;
   const activeIds = pendingStoredSceneIds();
-  if (activeIds.length > 0) {
-    throw new ModelShapesChangedError({ id: activeIds[0], name: pin.name ?? activeIds[0] });
+  if (activeIds.length > 0 || storedSceneReadRevision() !== pin.startReadRev + pin.pendingReads.size) {
+    throw new ModelShapesChangedError({ id: activeIds[0] ?? pin.unexpectedId ?? pin.name ?? '', name: pin.name ?? activeIds[0] ?? '' });
   }
   const state = useViewerStore.getState();
   if (hasPendingSceneDrains(state)) {
     throw new ModelShapesChangedError({ id: state.models.keys().next().value ?? '', name: pin.name ?? '' });
   }
-  const liveScene = getGlobalRenderer()?.getScene() ?? null;
-  if ((pin.scene !== null && liveScene !== pin.scene)
-    || ((options.requireScene || (waited && state.models.size > 0)) && liveScene === null)) {
+  if (!sceneHandleMatches(pin.scene, Boolean(options.requireScene || (waited && state.models.size > 0)))) {
     throw new ModelShapesChangedError({ id: state.models.keys().next().value ?? '', name: pin.name ?? '' });
   }
   const liveSet = assertZoneWaitPinCurrent(pin, state, options.requireLiveSet ?? false);

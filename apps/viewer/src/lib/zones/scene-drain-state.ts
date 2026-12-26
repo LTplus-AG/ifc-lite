@@ -9,6 +9,7 @@
  * immediately (#14770).
  */
 
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import {
   registerApportionmentDrainStaleCheck,
   validEntry,
@@ -111,4 +112,27 @@ export class ListZoneGeometryChangedError extends Error {
     super(message);
     this.name = 'ListZoneGeometryChangedError';
   }
+}
+
+export interface SceneHandle {
+  readonly renderer: unknown;
+  readonly scene: unknown;
+  readonly stableScene: boolean;
+}
+
+/** Capture the current mounted renderer/scene pair, noting whether `getScene()` returns a stable instance. */
+export function captureSceneHandle(): SceneHandle {
+  const renderer = getGlobalRenderer() ?? null;
+  const scene = renderer?.getScene() ?? null;
+  return { renderer, scene, stableScene: scene !== null && renderer?.getScene() === scene };
+}
+
+/** Verify the mounted renderer/scene still matches `before` (and is present when `requireScene` is set). */
+export function sceneHandleMatches(before: SceneHandle, requireScene = false): boolean {
+  const renderer = getGlobalRenderer() ?? null;
+  const scene = renderer?.getScene() ?? null;
+  if (requireScene && scene === null) return false;
+  if (before.scene === null) return true;
+  if (scene === null || renderer !== before.renderer) return false;
+  return before.stableScene ? scene === before.scene : true;
 }

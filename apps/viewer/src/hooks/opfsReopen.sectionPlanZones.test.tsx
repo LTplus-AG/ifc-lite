@@ -13,7 +13,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { act } from 'react';
-import { IfcTypeEnum } from '@ifc-lite/data';
+import { IfcTypeEnum, PropertyValueType } from '@ifc-lite/data';
 import type { Drawing2D } from '@ifc-lite/drawing-2d';
 import { GEOM_CLASS_INSTANCED_TYPE } from '@ifc-lite/geometry/geometry-class';
 import type { ListDefinition } from '@ifc-lite/lists';
@@ -25,7 +25,7 @@ import { rotatePlacements, placementFor } from '@/lib/model-placement/state';
 import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import type { Workplane } from '@/lib/commands/modeling/types';
 import type { SplitMeshByZonesFn } from '@/lib/zones/split';
-import type { Zone, ZoneSet } from '@/lib/zones';
+import { ZONE_PROPERTY_NAMES, ZONE_SET_NAME_PREFIX, zonePropertySetName, type Zone, type ZoneSet } from '@/lib/zones';
 import { zoneEvaluationIsCurrent } from '@/lib/zones/evaluation-owner';
 import { ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { storedSceneDrawn } from '@/lib/geometry-backing/stored-scene-read';
@@ -2999,6 +2999,197 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
       current.ifcDataStore.entities.getByType = origGetByType;
       cleanup();
       setLocale('en');
+    }
+  });
+
+  it('refuses assignment-dependent emission, write-back, and split when renderer is already absent without a pending read', async () => {
+    await firstOpening([]);
+    await reopen();
+    const reopenedModel = model();
+    const origRenderer = getGlobalRenderer()!;
+    const clearAllToasts = () => { for (const item of getToasts()) dismiss(item.id); };
+
+    const existingView = new MutablePropertyView(reopenedModel.ifcDataStore!.properties, MODEL);
+    const existingEditor = new StoreEditor(reopenedModel.ifcDataStore!, existingView);
+    existingEditor.addEntity(
+      'IfcSpatialZone',
+      ['gid-zone-pre', null, 'Zone A', null, null, null, null, ZONE_SET.name, null],
+    );
+    existingView.createPropertySet(2, zonePropertySetName(ZONE_SET.name), [
+      { name: ZONE_PROPERTY_NAMES.zoneSetId, value: ZONE_SET.id, type: PropertyValueType.Label },
+      { name: ZONE_PROPERTY_NAMES.zone, value: 'Zone A', type: PropertyValueType.Label },
+    ]);
+    const zoneCount = () => existingView.getNewEntities().filter((e) => e.type === 'IfcSpatialZone').length;
+    const psetCount = () => existingView.getForEntity(2).filter((p) => p.name.startsWith(`${ZONE_SET_NAME_PREFIX} [`)).length;
+    assert.equal(zoneCount(), 1, 'prior emitted IfcSpatialZone exists');
+    assert.equal(psetCount(), 1, 'prior zone property set exists on Wall 2');
+
+    // Empty/cleared assignments, NO pending storedSceneRead, renderer already absent BEFORE click.
+    useViewerStore.setState({
+      editEnabled: true,
+      models: new Map([[MODEL, reopenedModel]]),
+      ifcDataStore: reopenedModel.ifcDataStore,
+      geometryResult: reopenedModel.geometryResult,
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map([[2, {}]]),
+      zoneApportionment: new Map(),
+      mutationViews: new Map([[MODEL, existingView]]),
+      storeEditors: new Map([[MODEL, existingEditor]]),
+    });
+    clearAllToasts();
+    setGlobalRendererRef(null);
+    const rendered = render(<TooltipProvider><ZoneWriteBackControl zoneSet={ZONE_SET} /></TooltipProvider>);
+    try {
+      // Part 1: "Write zones to IFC" (emitZoneSpatialZonesAsync) must refuse and NOT sweep prior IfcSpatialZone.
+      const emitBtn = [...rendered.querySelectorAll('button')].find((b) => /write zones to ifc/i.test(b.textContent ?? ''));
+      assert.ok(emitBtn, 'Write zones to IFC button rendered');
+      act(() => { emitBtn.click(); });
+      await waitFor(() => getToasts().length > 0, 'emission settles when renderer is already absent');
+      assert.ok(
+        getToasts().some((item) => item.type === 'error'),
+        'absent renderer at emission click must refuse with an error toast',
+      );
+      assert.equal(
+        zoneCount(),
+        1,
+        'absent renderer at emission click must not sweep previously emitted spatial zones',
+      );
+
+      // Part 2: "Write to model" (applyZoneWriteBackAsync) must refuse and NOT sweep prior zone pset on Wall 2.
+      clearAllToasts();
+      const writeBtn = [...rendered.querySelectorAll('button')].find((b) => /write to model/i.test(b.textContent ?? ''));
+      assert.ok(writeBtn, 'Write to model button rendered');
+      act(() => { writeBtn.click(); });
+      await waitFor(() => getToasts().length > 0, 'write-back settles when renderer is already absent');
+      assert.ok(
+        getToasts().some((item) => item.type === 'error'),
+        'absent renderer at write-back click must refuse with an error toast',
+      );
+      assert.equal(
+        psetCount(),
+        1,
+        'absent renderer at write-back click must not sweep prior zone property sets',
+      );
+
+      // Part 3: exportZoneGeometry without customPieces must also refuse when renderer is already absent.
+      await assert.rejects(
+        () => exportZoneGeometry(ZONE_SET, 0, { split: fakeSplit, emit: () => {} }),
+        (err: unknown) => err instanceof ModelShapesChangedError,
+        'exportZoneGeometry must refuse with ModelShapesChangedError when renderer is already absent',
+      );
+    } finally {
+      setGlobalRendererRef({ current: origRenderer });
+      clearAllToasts();
+      cleanup();
+    }
+  });
+
+  it('fences unexpected storedSceneRead revisions during imports, after last pinned publication, and through commit', async () => {
+    await firstOpening([]);
+    const baseModelA = useViewerStore.getState().models.get(MODEL)!;
+    const wallA = { ...wall(102, 0.5, [0, 1, 0, 1]), geometryVolume: 1 };
+    const reopenedScene = await reopen();
+    const reopenedModelB = model();
+    const renderer = getGlobalRenderer()!;
+    reopenedScene.queueMeshes([wallA]);
+    reopenedScene.flushPending(renderer.getGPUDevice()!, renderer.getPipeline()!, 10);
+
+    const existingView = new MutablePropertyView(reopenedModelB.ifcDataStore!.properties, MODEL);
+    existingView.createPropertySet(2, zonePropertySetName(ZONE_SET.name), [
+      { name: ZONE_PROPERTY_NAMES.zoneSetId, value: ZONE_SET.id, type: PropertyValueType.Label },
+      { name: ZONE_PROPERTY_NAMES.zone, value: 'Zone A', type: PropertyValueType.Label },
+    ]);
+    const psetCount = () => existingView.getForEntity(2).filter((p) => p.name.startsWith(`${ZONE_SET_NAME_PREFIX} [`)).length;
+
+    useViewerStore.setState({
+      editEnabled: true,
+      models: new Map([[MODEL, reopenedModelB]]),
+      ifcDataStore: reopenedModelB.ifcDataStore,
+      geometryResult: reopenedModelB.geometryResult,
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+      mutationViews: new Map([[MODEL, existingView]]),
+    });
+    recomputeZoneAssignmentsNow();
+
+    const prepareOp = zoneWriteOperations.find((op) => op.id === 'zones.writeback.prepare')!;
+    const applyOp = zoneWriteOperations.find((op) => op.id === 'zones.writeback.apply')!;
+    const sharedHost = {} as OperationExecutionContext['host'];
+    const makeCtx = (): OperationExecutionContext => ({
+      host: sharedHost,
+      signal: new AbortController().signal,
+      model: { id: MODEL, name: MODEL, expressIdOffset: 0, maxExpressId: 7 } as unknown as OperationExecutionContext['model'],
+      commit: (fn) => fn(),
+      commitAsync: async (fn) => fn(),
+      artifacts: { create: async () => ({ artifact_id: 'a', filename: 'a', mime_type: 'text/plain', bytes: 0 }) } as unknown as OperationExecutionContext['artifacts'],
+      ownGeometry: async (work) => work(),
+      retain: () => {},
+    });
+
+    // Part 1 (initially idle pin): start apply FIRST, then start & withdraw a read wholly inside imports.
+    const prepRaw1 = await prepareOp.execute({ set_id: ZONE_SET.id, model_ids: [MODEL], basis: 'mesh', action: 'remove' }, makeCtx()) as { native_json: string };
+    const { token: token1, row_count: rowCount1 } = JSON.parse(prepRaw1.native_json) as { token: string; row_count: number };
+    assert.equal(rowCount1, 1, 'removal preview targets Wall 2 prior zone pset');
+    const applyP1 = Promise.resolve(applyOp.execute({ token: token1 }, makeCtx()));
+    const endInsideImport = storedSceneDrawn({ id: MODEL, name: MODEL });
+    endInsideImport(false);
+    await assert.rejects(
+      applyP1,
+      (err: unknown) => err instanceof ToolExecutionError && err.code === ToolErrorCode.STATE_CHANGED,
+      'withdrawn read wholly inside imports must refuse zones.writeback.apply with STATE_CHANGED',
+    );
+    assert.equal(psetCount(), 1, 'refused apply must not delete Wall 2 prior zone pset');
+
+    // Part 2 (between prepare and apply / through commit): start & withdraw read after prepare before apply starts.
+    const prepRaw2 = await prepareOp.execute({ set_id: ZONE_SET.id, model_ids: [MODEL], basis: 'mesh', action: 'remove' }, makeCtx()) as { native_json: string };
+    const { token: token2 } = JSON.parse(prepRaw2.native_json) as { token: string };
+    const endBetween = storedSceneDrawn({ id: MODEL, name: MODEL });
+    endBetween(false);
+    await assert.rejects(
+      () => Promise.resolve(applyOp.execute({ token: token2 }, makeCtx())),
+      (err: unknown) => err instanceof ToolExecutionError && err.code === ToolErrorCode.STATE_CHANGED,
+      'withdrawn read between prepare and apply must refuse zones.writeback.apply with STATE_CHANGED',
+    );
+    assert.equal(psetCount(), 1, 'refused apply after intervening withdrawn read must keep Wall 2 prior zone pset');
+
+    // Part 3 (after last pinned publication detaches listener): pinned read publishes, then unexpected read starts & withdraws before waitZoneReads resumes.
+    const modelA1: FederatedModel = {
+      ...baseModelA,
+      id: 'model-a',
+      name: 'model-a',
+      idOffset: 100,
+      maxExpressId: 7,
+      geometryResult: { ...baseModelA.geometryResult!, meshes: [wallA] },
+    };
+    useViewerStore.setState({
+      models: new Map([
+        ['model-a', { ...modelA1, ifcDataStore: null, geometryResult: null }],
+        [MODEL, reopenedModelB],
+      ]),
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    const endPinA = storedSceneDrawn({ id: 'model-a', name: 'model-a' });
+    let tableEmitted = 0;
+    try {
+      const tableP = exportZoneTable(ZONE_SET, 'mesh', 'csv', () => { tableEmitted += 1; });
+      useViewerStore.setState({
+        models: new Map([['model-a', modelA1], [MODEL, reopenedModelB]]),
+      });
+      // Last pinned read publishes (detaches subscriber), then an unexpected read starts and withdraws immediately before resume.
+      endPinA(true);
+      const endUnexpected = storedSceneDrawn({ id: 'model-x', name: 'model-x' });
+      endUnexpected(false);
+      await assert.rejects(
+        tableP,
+        (err: unknown) => err instanceof ModelShapesChangedError,
+        'unexpected withdrawn read after last pinned publication must refuse exportZoneTable',
+      );
+      assert.equal(tableEmitted, 0, 'refused exportZoneTable must not emit CSV');
+    } finally {
+      endPinA(true);
     }
   });
 });

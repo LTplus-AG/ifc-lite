@@ -371,7 +371,7 @@ export function removeZoneWriteBack(zoneSet: ZoneSet, plan = planZoneRemoval(zon
 export async function applyZoneWriteBackAsync(zoneSet: ZoneSet, basis: VolumeBasis): Promise<ZoneWriteBackResult> {
   const pin = captureZoneWaitPin(zoneSet);
   const waited = await waitZoneReads(pin);
-  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { requireLiveSet: true, checkDisplaced: true });
+  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { requireLiveSet: true, checkDisplaced: true, requireScene: true });
   const checkedSet = settled.zoneSet!;
   await ensureZoneApportionmentAsync(checkedSet);
   const liveSet = assertZoneInputsCurrent(checkedSet, settled.snapshot!, true);

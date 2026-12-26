@@ -2,6 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { pendingStoredSceneIds, storedSceneReadRevision } from '@/lib/geometry-backing/stored-scene-read';
+import {
+  captureSceneHandle,
+  hasPendingSceneDrains,
+  sceneDrainRevision,
+  sceneHandleMatches,
+} from '@/lib/zones/scene-drain-state';
 import { useViewerStore } from '@/store';
 import type { ZoneSet } from '@/lib/zones/types';
 import { zoneSetRevision } from '@/lib/zones/apportionment-cache';
@@ -46,6 +53,7 @@ export function sameModels(a: ViewerState['models'], b: ViewerState['models']) {
 export function captureZoneExportInputs(set: ZoneSet) {
   const { models, geometryResult, geometryContentVersion, mutationVersion, zoneAssignments } = useViewerStore.getState();
   const signature = zoneSetRevision(set), assignments = zoneAssignmentSignature(zoneAssignments, set.id);
+  const readRev = storedSceneReadRevision(), drainRev = sceneDrainRevision(), scene = captureSceneHandle();
 
   let invalidated = false;
   const release = useViewerStore.subscribe((now, previous) => {
@@ -57,6 +65,9 @@ export function captureZoneExportInputs(set: ZoneSet) {
   function current() {
     const now = useViewerStore.getState();
     if (invalidated || now.geometryContentVersion !== geometryContentVersion || now.mutationVersion !== mutationVersion) return false;
+    if (pendingStoredSceneIds().length > 0 || storedSceneReadRevision() !== readRev
+      || hasPendingSceneDrains(now) || sceneDrainRevision() !== drainRev) return false;
+    if (!sceneHandleMatches(scene)) return false;
     if (!sameModels(now.models, models) || !sameGeometry(now.geometryResult, geometryResult)) return false;
     const current = now.zoneSets.find(zoneSet => zoneSet.id === set.id);
     return current !== undefined && current.name === set.name && zoneSetRevision(current) === signature

@@ -265,7 +265,7 @@ export async function computeZoneApportionmentForElementAsync(
 ): Promise<ApportionOneResult> {
   const pin = captureZoneWaitPin(zoneSet);
   const waited = await waitZoneReads(pin);
-  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { checkDisplaced: true });
+  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { checkDisplaced: true, requireScene: true });
   const checkedSet = settled.zoneSet!;
   const loaded = await readZoneStoredPieces([globalId]);
   const liveSet = assertZoneInputsCurrent(checkedSet, settled.snapshot!);

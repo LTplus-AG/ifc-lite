@@ -160,7 +160,7 @@ export function storeyRoomGeometryIds(s: ViewerState, modelId: string, storeyId:
 
 let wallsCache: {
   modelId: string; store: unknown; view: unknown; revision: number | undefined;
-  meshes: unknown; count: number; coord: unknown; version: number;
+  meshes: unknown; count: number; coord: unknown; alignment: unknown; version: number;
   storedRev: number; placementRev: number; previewRev: number; instancedMissing: boolean;
   plane: Workplane; storeyId: number; walls: LocalWall[];
 } | null = null;
@@ -177,7 +177,7 @@ export function storeyWalls(s: ViewerState, modelId: string, storeyId: number, p
   const c = wallsCache;
   if (c && c.modelId === modelId && c.store === store && c.view === view && c.revision === revision
     && c.storedRev === storedRev && c.placementRev === placementRev && c.previewRev === previewRev && c.instancedMissing === instancedMissing
-    && c.meshes === residentMeshes && c.count === (residentMeshes?.length ?? 0) && c.coord === coord
+    && c.meshes === residentMeshes && c.count === (residentMeshes?.length ?? 0) && c.coord === coord && c.alignment === model?.instanceAlignment
     && c.version === s.mutationVersion && c.plane === plane && c.storeyId === storeyId) {
     return c.walls;
   }
@@ -187,7 +187,7 @@ export function storeyWalls(s: ViewerState, modelId: string, storeyId: number, p
     : deriveStoreyWalls(s, modelId, storeyId, plane, stored.status === 'ready' ? stored.meshes : residentMeshes);
   wallsCache = {
     modelId, store, view, revision, storedRev, placementRev, previewRev, instancedMissing,
-    meshes: residentMeshes, count: residentMeshes?.length ?? 0, coord, version: s.mutationVersion, plane, storeyId, walls,
+    meshes: residentMeshes, count: residentMeshes?.length ?? 0, coord, alignment: model?.instanceAlignment, version: s.mutationVersion, plane, storeyId, walls,
   };
   return walls;
 }
@@ -253,6 +253,7 @@ interface CacheEntry {
   meshes: readonly MeshData[] | undefined;
   meshCount: number;
   coord: unknown;
+  alignment: unknown;
   mutationVersion: number;
   head: string;
   layouts: number;
@@ -285,7 +286,7 @@ export function storeyRooms(s: ViewerState, modelId: string, storeyId: number, p
   const c = cached;
   if (c && c.store === store && c.view === view && c.revision === revision && c.storedRev === storedRev && c.placementRev === placementRev
     && c.previewRev === previewRev && c.instancedMissing === instancedMissing && c.meshes === meshes && c.meshCount === (meshes?.length ?? 0)
-    && c.coord === coord && c.mutationVersion === s.mutationVersion
+    && c.coord === coord && c.alignment === model?.instanceAlignment && c.mutationVersion === s.mutationVersion
     && c.head === head && c.layouts === layoutVersion() && c.plane === plane && c.storeyId === storeyId && c.modelId === modelId && c.weld === weld && c.minArea === minArea) {
     return c.result;
   }
@@ -306,7 +307,7 @@ export function storeyRooms(s: ViewerState, modelId: string, storeyId: number, p
         walls: rects.length,
       };
   }
-  cached = { store, view, revision, storedRev, placementRev, previewRev, instancedMissing, meshes, meshCount: meshes?.length ?? 0, coord, mutationVersion: s.mutationVersion, head, layouts: layoutVersion(), plane, storeyId, modelId, weld, minArea, result };
+  cached = { store, view, revision, storedRev, placementRev, previewRev, instancedMissing, meshes, meshCount: meshes?.length ?? 0, coord, alignment: model?.instanceAlignment, mutationVersion: s.mutationVersion, head, layouts: layoutVersion(), plane, storeyId, modelId, weld, minArea, result };
   return result;
 }
 

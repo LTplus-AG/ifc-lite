@@ -30,7 +30,7 @@ import {
   subscribeStoredSceneRead,
 } from '@/lib/geometry-backing/stored-scene-read';
 import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
-import { drawnInstanceRotation, instancesInPlace, instanceTurnsRevision, subscribeInstanceTurns } from '@/lib/model-placement/instance-turns';
+import { drawnInstanceRotation, drawnInstanceTranslation, instancesInPlace, instanceTurnsRevision, subscribeInstanceTurns } from '@/lib/model-placement/instance-turns';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { isZeroRotation, workspacePointToModelFrame } from '@/lib/model-placement/rotation';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
@@ -68,7 +68,7 @@ export function instancedRoomMeshes(
   const singleModel = state.models.size <= 1;
   const view = state.mutationViews.get(modelId) ?? null;
   const placement = {
-    translation: displayedTranslation(state.modelPlacement, modelId),
+    translation: drawnInstanceTranslation(scene, ownerIndex, displayedTranslation(state.modelPlacement, modelId)),
     rotation: drawnInstanceRotation(scene, ownerIndex, placementFor(state.modelPlacement, modelId).rotation),
   };
   const [sx, sy, sz] = toRenderTranslation(placement.translation);
@@ -86,7 +86,7 @@ export function instancedRoomMeshes(
     for (const piece of pieces) {
       const pieceOwner = piece.modelIndex ?? (singleModel ? 0 : undefined);
       if (ownerIndex !== undefined && pieceOwner !== ownerIndex) continue;
-      if (!instancesInPlace(scene, ownerIndex, modelId, model)) throw new ModelShapesChangedError(model);
+      if (!instancesInPlace(scene, ownerIndex, model)) throw new ModelShapesChangedError(model);
       const copy = copyMeshShell(piece);
       copy.ifcType = ifcType;
       if (hasRotation) {

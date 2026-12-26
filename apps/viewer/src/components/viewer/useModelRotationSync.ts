@@ -67,7 +67,7 @@ export function syncModelRotationsToRenderer(
       const rotation = placementFor(state.modelPlacement, modelId).rotation;
       if (previous && equalRotation(rotation, placementFor(previous.modelPlacement, modelId).rotation)) continue;
       settleQueuedMoves(modelId); // a model of repeated parts only has no vertices to rebuild, so the bake skipped it
-      turnInstances(renderer, modelId, index, rotation);
+      turnInstances(renderer, index, rotation);
       turnQueuedMoves(modelId);
     }
   });
@@ -82,7 +82,7 @@ export function syncModelRotationsToRenderer(
  * whichever half answers first disagreeing with the other. */
 function clearRendererRotations(renderer: Renderer, indices: ReadonlyMap<string, number>): void {
   oweInstanceTurns();
-  for (const [modelId, index] of indices) turnInstances(renderer, modelId, index, ZERO_ROTATION);
+  for (const index of indices.values()) turnInstances(renderer, index, ZERO_ROTATION);
 }
 
 export function reconcileModelRotations(state: ViewerState, previous?: ViewerState): string[] {

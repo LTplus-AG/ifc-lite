@@ -20,7 +20,7 @@ export const asked: string[] = [];
 /** Levels whose shapes have another set of attributes, by name: the shaders that draw them in one material for all are then their own. */
 export const APART = new Set<string>();
 /** How the levels come and go, copied from their own files (levels/<name>/index.ts). For tests that ask for it: `driver.fades`. */
-const FADES: Record<string, Pick<Level, 'fade' | 'portal'>> = {
+export const FADES: Record<string, Pick<Level, 'fade' | 'portal'>> = {
   city: { fade: { out: [0.765, 0.83] } },
   building: { fade: { in: [-0.66, -0.64], out: [0.74, 0.92], veil: true } },
   storey: { fade: { in: [-0.28, -0.12], out: [0.8, 0.92], thins: true } },

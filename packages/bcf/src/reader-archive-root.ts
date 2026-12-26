@@ -91,3 +91,43 @@ export function discoverTopicMarkupPaths(zip: JSZip, root: string, warn: ReportW
   });
   return topicFolders;
 }
+
+/** One folder on the way to a topic; `viewpoints` is set when it is a topic folder. */
+interface TopicFolderNode {
+  children: Map<string, TopicFolderNode>;
+  viewpoints?: string[];
+}
+
+/**
+ * The `.bcfv` entries under each topic folder, in archive order, from one pass
+ * over the archive. An entry in a nested topic belongs to every topic folder
+ * above it, as `startsWith` would match it. The walk reads each part of a path
+ * once and stops at the first folder that leads to no topic, so neither a path
+ * of thousands of segments nor deeply nested topics cost more than their names.
+ */
+export function indexTopicViewpointPaths(zip: JSZip, topicFolders: Iterable<string>): Map<string, string[]> {
+  const viewpointPaths = new Map<string, string[]>();
+  const archive: TopicFolderNode = { children: new Map() };
+  for (const folder of topicFolders) {
+    let node = archive;
+    for (const segment of folder.split('/')) {
+      let child = node.children.get(segment);
+      if (!child) node.children.set(segment, child = { children: new Map() });
+      node = child;
+    }
+    viewpointPaths.set(folder, node.viewpoints ??= []);
+  }
+  zip.forEach((relativePath) => {
+    // Case-insensitive like the markup.bcf match above: `viewpoint.BCFV` was silently lost.
+    if (!relativePath.toLowerCase().endsWith('.bcfv')) return;
+    let node: TopicFolderNode | undefined = archive;
+    let start = 0;
+    for (let end = relativePath.indexOf('/'); end !== -1; end = relativePath.indexOf('/', start)) {
+      node = node.children.get(relativePath.slice(start, end));
+      if (!node) return;
+      node.viewpoints?.push(relativePath);
+      start = end + 1;
+    }
+  });
+  return viewpointPaths;
+}

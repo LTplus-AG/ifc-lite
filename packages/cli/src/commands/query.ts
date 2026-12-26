@@ -10,8 +10,8 @@
  * classifications, attributes, relationships, type properties.
  */
 
-import { SelectorUnsupportedError } from '@ifc-lite/sdk';
-import { createReadContext } from '../type-inherited-values.js';
+import { SelectorUnsupportedError } from '@ifc-lite/query';
+import { createReadOnlyInheritedContext } from '../type-inherited-values.js';
 import { getFlag, hasFlag, fatal, validateLimit, positionals } from '../output.js';
 import { sortEntities } from './query-aggregation.js';
 import { QUERY_VALUE_FLAGS } from './query-flags.js';
@@ -81,7 +81,7 @@ export async function queryCommand(args: string[]): Promise<void> {
     type = normalizeTypeName(type);
   }
 
-  const { bim } = await createReadContext(filePath);
+  const { bim } = await createReadOnlyInheritedContext(filePath);
 
   // --quantity-names: list available quantities per entity type
   if (quantityNames) {

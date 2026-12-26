@@ -45,6 +45,7 @@ const DISPLAY_OPTIONS = {
 const TYPE_VISIBILITY = { spaces: true, spatialZones: true, openings: true, virtualElements: true, site: true, ifcAnnotations: true };
 const HIDDEN_IDS = new Set<number>();
 const NOOP = () => {};
+const actEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 
 const WALL = 1;
 const IN_SLAB = 10; // elevation 0, 1 m below the cut
@@ -520,9 +521,8 @@ describe('IfcAnnotation linework in the plan (#12725)', () => {
       typeVisibility: { ...useViewerStore.getState().typeVisibility, ifcGrid: true },
     } as never);
 
-    // Sub-case A: imperative cut (panelVisible: false, or live move landing before React flushes a re-render).
-    // Without the placement snapshot + stale-placement guard, drawingWithGrid reads the moved placement
-    // after the cut and publishes a mixed drawing (wall=[0..2], annotation=[10..11], grid=35).
+    // Sub-case A: imperative cut with no drawing view open (panelVisible: false). The cut the move interrupts is not
+    // published (mixed: wall=[0..2], annotation=[10..11], grid=35); it is cut again at the new placement (#15204).
     const imperativePublished: Drawing2D[] = [];
     let imperativeMoved = false;
     let runImperative: (() => Promise<void>) | null = null;
@@ -530,6 +530,7 @@ describe('IfcAnnotation linework in the plan (#12725)', () => {
       const hook = useDrawingGeneration({
         activeTool: 'select',
         geometryResult: geomB,
+        placeGeometry: () => placedViewGeometry(geomB),
         ifcDataStore: storeB,
         sectionPlane: SECTION_PLANE,
         displayOptions: DISPLAY_OPTIONS,
@@ -565,8 +566,11 @@ describe('IfcAnnotation linework in the plan (#12725)', () => {
       document.body.appendChild(container);
       root = createRoot(container);
       await act(async () => { root!.render(<ImperativeProbe />); });
-      await act(async () => { await runImperative!(); });
+      // Outside act: the second attempt needs the render the move causes, and act holds renders back until it ends.
+      actEnvironment.IS_REACT_ACT_ENVIRONMENT = false;
+      await runImperative!();
     } finally {
+      actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
       if (root) await act(async () => root!.unmount());
       container?.remove();
       useViewerStore.getState().closeReposition();
@@ -574,7 +578,12 @@ describe('IfcAnnotation linework in the plan (#12725)', () => {
     }
 
     assert.equal(imperativeMoved, true, 'imperative cut saw mid-cut live translation preview');
-    assert.equal(imperativePublished.length, 0, 'mid-cut placement change must invalidate stale imperative cut rather than publishing mixed wall/annotation/grid placements');
+    assert.equal(imperativePublished.length, 1, 'only the cut made at the new placement is published');
+    const [imperative] = imperativePublished;
+    const imperativeWallXs = imperative.lines.filter((l) => l.entityId === WALL).flatMap((l) => [l.line.start.x, l.line.end.x]);
+    assert.deepEqual([Math.min(...imperativeWallXs), Math.max(...imperativeWallXs)], [25, 27]);
+    assert.equal(imperative.lines.find((l) => l.entityId === IN_SLAB)?.line.start.x, 35);
+    assert.equal(imperative.gridSymbols?.find((g) => g.entityId === GRID_AXIS)?.line.start.x, 35);
 
     // Sub-case B: open panel (panelVisible: true, mirroring DrawingGenerationActive's placedViewGeometry).
     const published: Drawing2D[] = [];

@@ -19,16 +19,12 @@ import { selectModelEvidenceInputs } from '@/lib/model-evidence-inputs';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ViewerState } from '@/store';
 import { getEffectiveGeoreference } from '@/lib/geo/effective-georef';
+import { georeferenceKnowable } from '@/lib/geo/georef-edit-refusal';
 import { detectDoubleGeoreference } from '@/lib/geo/double-georeference';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
 import { evidenceRow, unavailableCapture, type EvidenceAdapter } from './types';
 
 type GeoreferenceStatus = 'present' | 'absent' | 'unknown';
-
-/** Without its STEP source (or a pre-extracted result) a store cannot say whether it is georeferenced. */
-function georeferenceKnowable(store: IfcDataStore | null | undefined): store is IfcDataStore {
-  return Boolean(store && (store.georeferencing !== undefined || (store.source?.length && store.entityIndex)));
-}
 
 function modelRow(s: ViewerState, modelId: string) {
   const model = s.models.get(modelId);

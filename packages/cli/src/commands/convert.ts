@@ -31,7 +31,7 @@ import {
 const QUANTITY_REASONS: Record<Ifc5LeftOutQuantity['reason'], string> = {
   'no-official-name': 'IFC5 has no official name for it',
   'name-taken': 'another value has the same name',
-  'unknown-unit': 'its unit cannot be read',
+  'unknown-unit': 'its unit is not known',
   'not-writable': 'its name or value cannot be written',
   grouped: 'it groups other quantities, and IFCX has no form for that',
   unreadable: 'the model has no readable value for it',

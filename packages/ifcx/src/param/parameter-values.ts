@@ -12,8 +12,7 @@
  * mapping ("Values and properties").
  */
 
-import { PropertyValueType } from '@ifc-lite/data';
-import { PARAMETER_VALUES_SET } from '@ifc-lite/mutations';
+import { PARAMETER_VALUES_SET, PropertyValueType } from '@ifc-lite/data';
 import { EXPORTED_VALUES_PREFIX, USER_PREFIX } from '../integer-json-constants.js';
 import { ATTR, V5A_ATTR_PREFIX, type ComposedNode } from '../types.js';
 import { definitionKeyOf, PARAM_REF, paramRecord } from './inputs-hash.js';

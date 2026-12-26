@@ -4,7 +4,8 @@
 
 import type { QuantitySet } from '@ifc-lite/data';
 import type { QuantityOverlayContext } from './quantity-overlay-ops.js';
-import { generateMutationId, quantityKey, type Mutation, type QuantityMutation } from './types.js';
+import { overlayRowKey } from './overlay-row-key.js';
+import { generateMutationId, type Mutation, type QuantityMutation } from './types.js';
 
 export interface QuantityMemberDeleteState {
   modelId: string;
@@ -116,9 +117,9 @@ export function deleteQuantityOverlay(
       if (!skipHistory) ctx.pushHistory(mutation);
     },
     mutationId: generateMutationId,
-    key: () => quantityKey(entityId, qsetName, quantName),
+    key: () => overlayRowKey(entityId, qsetName, quantName),
   });
-  if (!deleted && markDeleted) ctx.setQuantityMutation(entityId, quantityKey(entityId, qsetName, quantName), { operation: 'DELETE' }, [qsetName, quantName]);
+  if (!deleted && markDeleted) ctx.setQuantityMutation(entityId, overlayRowKey(entityId, qsetName, quantName), { operation: 'DELETE' }, [qsetName, quantName]);
   return deleted;
 }
 
@@ -137,9 +138,9 @@ export function deleteQuantitySetOverlayOp(
     baseQsets: ctx.getBaseQuantitiesForEntity(entityId),
     entityQsets: ctx.newQsets.get(entityId),
     deleteEntityQsets: () => { ctx.newQsets.delete(entityId); },
-    deleteMutation: name => { ctx.deleteQuantityMutation(entityId, quantityKey(entityId, qsetName, name)); },
+    deleteMutation: name => { ctx.deleteQuantityMutation(entityId, overlayRowKey(entityId, qsetName, name)); },
     maskSet: () => { ctx.deletedQsets.add(`${entityId}:${qsetName}`); },
-    setMutation: name => ctx.setQuantityMutation(entityId, quantityKey(entityId, qsetName, name), { operation: 'DELETE' }, [qsetName, name]),
+    setMutation: name => ctx.setQuantityMutation(entityId, overlayRowKey(entityId, qsetName, name), { operation: 'DELETE' }, [qsetName, name]),
     mutationId: generateMutationId,
     pushHistory: mutation => {
       ctx.stampSetOverlay(mutation, before);

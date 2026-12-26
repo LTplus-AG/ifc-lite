@@ -167,15 +167,17 @@ export async function buildChangedArtifacts(
   const skipped: SkippedModel[] = [];
   const usedNames = new Set<string>();
   let scheduleSpliced = false;
-  let scheduleRefused: Refusal | null = null;
-  const skip = (name: string, reasons: readonly Refusal[], deliberate?: true) => {
-    const reason = reasons.map((each) => shownRefusal(each)).join(' '), english = reasons.map((each) => each.reason).join(' ');
+  // The shown text is made once: the notice of the export finds it in the reason, also when the language changed since.
+  const say = (why: Refusal) => ({ shown: shownRefusal(why), english: why.reason });
+  let scheduleRefused: ReturnType<typeof say> | null = null;
+  const skip = (name: string, reasons: readonly ReturnType<typeof say>[], deliberate?: true) => {
+    const reason = reasons.map((each) => each.shown).join(' '), english = reasons.map((each) => each.english).join(' ');
     skipped.push({ name, reason, ...(english !== reason && { english }), ...(deliberate && { deliberate }) });
   };
 
   for (const entry of changed) {
     if (exportableChangeCount(entry) === 0) {
-      if (entry.georefLeftOut) skip(entry.name, [refusal(entry.georefLeftOut)], true);
+      if (entry.georefLeftOut) skip(entry.name, [say(refusal(entry.georefLeftOut))], true);
       continue;
     }
     const view = state.mutationViews.get(entry.id);
@@ -196,7 +198,7 @@ export async function buildChangedArtifacts(
         const model = state.models.get(entry.id);
         const dataStore = model?.ifcDataStore ?? (entry.id === LEGACY_MODEL_ID ? state.ifcDataStore : null);
         if (!dataStore) {
-          skip(entry.name, [refusal('notices.export.noIfcData')]);
+          skip(entry.name, [say(refusal('notices.export.noIfcData'))]);
           continue;
         }
         const geometryResult = model?.geometryResult ?? (entry.id === LEGACY_MODEL_ID ? state.geometryResult : null);
@@ -210,16 +212,16 @@ export async function buildChangedArtifacts(
         const dataStore = await deps.resolveStepDataStore(entry.id);
         // No store means no bytes at all; a tabular store's bytes are not STEP. Neither can take a splice.
         if (!dataStore || dataStore.sourceKind === 'tabular') {
-          skip(entry.name, [refusal(dataStore ? 'notices.export.noStepSource' : 'anonymizedExport.dialog.modelDataUnavailableError')]);
+          skip(entry.name, [say(refusal(dataStore ? 'notices.export.noStepSource' : 'anonymizedExport.dialog.modelDataUnavailableError'))]);
           continue;
         }
         const schema = mapStepSchema(entry.schemaVersion);
         const scheduleNote = scheduleArg && scheduleRefusal(schema, dataStore, scheduleArg.scheduleIsEdited, view);
         if (scheduleNote) {
-          scheduleRefused = refusal(scheduleNote);
+          scheduleRefused = say(refusal(scheduleNote));
           changeCount -= scheduleChangeCount(state);
           if (changeCount === 0) { // the file would be the source file again
-            skip(entry.name, [...(entry.georefLeftOut ? [refusal(entry.georefLeftOut)] : []), scheduleRefused], true);
+            skip(entry.name, [...(entry.georefLeftOut ? [say(refusal(entry.georefLeftOut))] : []), scheduleRefused], true);
             continue;
           }
         }
@@ -248,12 +250,12 @@ export async function buildChangedArtifacts(
         georefLeftOut: entry.georefLeftOut,
       });
     } catch (err) {
-      const why = err instanceof Error ? refusalFrom(err) : refusal('bulkPropertyEditor.unknownError');
+      const why = say(err instanceof Error ? refusalFrom(err) : refusal('bulkPropertyEditor.unknownError'));
       // Another fault of the same model must not hide its refused schedule.
       skip(entry.name, entry.id === scheduleTargetModelId && scheduleRefused ? [why, scheduleRefused] : [why]);
     }
   }
 
   return { files, skipped, scheduleTargetModelId, scheduleSpliced,
-    scheduleRefused: scheduleRefused && shownRefusal(scheduleRefused), scheduleRefusedEnglish: scheduleRefused && scheduleRefused.reason };
+    scheduleRefused: scheduleRefused && scheduleRefused.shown, scheduleRefusedEnglish: scheduleRefused && scheduleRefused.english };
 }

@@ -13,6 +13,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import { materializeCompactMesh } from '@ifc-lite/geometry/compact';
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
+import { notice } from '@/lib/remesh/remesh-notices';
 import { getGpuParametricEntityIds } from '@/store/gpuParametricQueue';
 import type { FederatedModel } from '@/store/types';
 
@@ -30,20 +31,27 @@ export interface SceneHolds {
 }
 
 /** The shapes found for the last elements asked for, per list. A replaced or removed shape makes a new list. */
-const found = new WeakMap<readonly MeshData[], { length: number; idOffset: number; ids: ReadonlySet<number>; shapes: MeshData[] }>();
+interface UndrawnShapes { shapes: MeshData[]; merged: boolean }
+const found = new WeakMap<readonly MeshData[], UndrawnShapes & { length: number; idOffset: number; ids: ReadonlySet<number>; checkedMerged: boolean }>();
 /** More elements than a drag moves are a storey switch, which is asked once: that is not kept. */
 const KEPT_IDS = 1000;
 
 /** The shapes of `ids` in the model. The steps of a drag ask for the same ones, so only the first goes through the list. */
-function shapesOf({ geometryResult, idOffset }: FederatedModel, ids: ReadonlySet<number>): readonly MeshData[] {
+function shapesOf({ geometryResult, idOffset }: FederatedModel, ids: ReadonlySet<number>, checkMerged: boolean): UndrawnShapes {
   const list = geometryResult?.meshes;
-  if (!list) return [];
+  if (!list) return { shapes: [], merged: false };
   const last = found.get(list);
-  if (last && last.length === list.length && last.idOffset === idOffset && last.ids.size === ids.size && [...ids].every((id) => last.ids.has(id))) return last.shapes;
+  if (last && (!checkMerged || last.checkedMerged) && last.length === list.length && last.idOffset === idOffset
+    && last.ids.size === ids.size && [...ids].every((id) => last.ids.has(id))) return last;
   const shapes: MeshData[] = [];
-  for (const mesh of list) if (ids.has(mesh.expressId)) shapes.push(mesh);
-  if (ids.size <= KEPT_IDS) found.set(list, { length: list.length, idOffset, ids, shapes });
-  return shapes;
+  let merged = false;
+  for (const mesh of list) {
+    const wanted = ids.has(mesh.expressId);
+    if (wanted) shapes.push(mesh);
+    if (checkMerged && !merged && (wanted || mesh.entityIds?.some((id) => ids.has(id))) && hostsOtherEntities(mesh)) merged = true;
+  }
+  if (ids.size <= KEPT_IDS) found.set(list, { length: list.length, idOffset, ids, shapes, merged, checkedMerged: checkMerged });
+  return { shapes, merged };
 }
 
 /**
@@ -53,7 +61,7 @@ function shapesOf({ geometryResult, idOffset }: FederatedModel, ids: ReadonlySet
  */
 export function writeUndrawn(
   models: Models, ids: Iterable<number>, owns: (modelId: string, id: number) => boolean, scene: SceneHolds,
-  beforeWrite: (mesh: MeshData) => void, write: (mesh: MeshData) => void,
+  beforeWrite: (mesh: MeshData) => void, write: (mesh: MeshData) => void, warnIfMerged = false,
 ): number {
   const missed = [...ids].filter((id) => scene.partial || !scene.ids.has(id));
   if (missed.length === 0) return 0;
@@ -67,7 +75,9 @@ export function writeUndrawn(
       && (scene.instanced(id) || getGpuParametricEntityIds(modelId)?.has(id) === true);
     const wanted = new Set(missed.filter((id) => (unowned.has(id) || owns(modelId, id)) && !drawnOtherwise(id)));
     if (wanted.size === 0) continue;
-    for (const mesh of shapesOf(model, wanted)) {
+    const { shapes, merged } = shapesOf(model, wanted, warnIfMerged);
+    if (warnIfMerged && merged) notice(modelId, 'remesh.refused.colourMerged');
+    for (const mesh of shapes) {
       if (hostsOtherEntities(mesh)) continue;
       materializeCompactMesh(mesh); // its records describe the place before
       if (mesh.positions.length === 0 || written.has(mesh.positions)) continue;

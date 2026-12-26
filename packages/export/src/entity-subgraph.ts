@@ -204,6 +204,14 @@ export function gridPlacementDependents(
   return collectGridPlacementDependents(index, (id) => writer.line(id, false), schema, gridIds);
 }
 
+/** Resolve the grid behind a placement using the same ownership rules as the STEP subgraph. */
+export function effectiveGridPlacementOwner(store: IfcDataStore, view: MutablePropertyView | null): (placementId: number) => number | null {
+  const index = getEffectiveEntityIndex(store, view, true);
+  const schema = (store.schemaVersion as IfcSchemaVersion | undefined) || 'IFC4';
+  const writer = new LineWriter(store, view, index, schema);
+  return gridReferenceContext(index, (id) => writer.line(id, false), schema);
+}
+
 /** Geometric slab parts of edited roofs, using the same effective records as
  * mini STEP export. A saved roof may have no Body of its own (#9357). */
 export function roofPlaneDependents(

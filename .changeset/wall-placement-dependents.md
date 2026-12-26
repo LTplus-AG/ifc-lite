@@ -1,5 +1,6 @@
 ---
 '@ifc-lite/viewer': patch
+'@ifc-lite/export': patch
 ---
 
-Moving an IFC element now moves the elements placed relative to it in the viewer, including windows, doors and nested parts. Undo, redo and moves made in a shared room follow the same placement chain as the saved IFC file (#14992).
+Typed position edits and drag handles carry parts placed relative to the edited IFC element, including windows, doors and nested parts. Undo, redo and moves received in a shared room follow the same placement chain as the saved IFC file (#14992).

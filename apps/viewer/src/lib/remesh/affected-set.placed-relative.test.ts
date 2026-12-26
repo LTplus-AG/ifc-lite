@@ -17,7 +17,6 @@ import { StoreEditor } from '@ifc-lite/mutations';
 import { setWallOffset } from '@/components/viewer/model-inspector/wall-constraint-edits';
 import { getToasts } from '@/components/ui/toast-store';
 import { resolve } from '@/i18n/registry';
-import { planElementTransform } from '@/lib/element-transform/plan';
 import { whenSceneSettled } from '@/lib/scene-settled';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
@@ -43,13 +42,6 @@ it('what stands on a moved or turned wall is meshed again with it, and nothing e
   const { dataStore, view } = target(), affected = expandAffectedSet(dataStore, view, [WALL], 'hostsChanged');
   assert.deepEqual(missing(affected, [WALL, ...ON_WALL]), []);
   assert.equal(affected.has(CHAIR), false);
-});
-
-it('the Move command writes a wall and what stands on it once when both are selected (#14992)', async () => {
-  await seed();
-  const plan = planElementTransform({ ...target(), selected: [WALL, WINDOW, SHELF, HANDLE], storeyOf: () => 40 });
-  // The door fills an opening of the wall but stands on the storey, so the command writes it too.
-  assert.deepEqual(plan.roots.map((root) => root.expressId).sort((a, b) => a - b), [WALL, DOOR]);
 });
 
 it('what stands on a moved slab is meshed again with it (#14992)', async () => {

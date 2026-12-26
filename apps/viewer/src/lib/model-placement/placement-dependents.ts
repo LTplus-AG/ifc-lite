@@ -2,18 +2,20 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { effectiveReferencers, sourceReferencers } from '@ifc-lite/export';
+import { effectiveReferencers, gridPlacementDependents, sourceReferencers } from '@ifc-lite/export';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { getAttributeNamesForSchema, type IfcDataStore } from '@ifc-lite/parser';
 import { readPlacementAttributes } from '../../../../../packages/create/src/in-store/edit/placement-read.js';
 import { asExpressIdRef } from '../../../../../packages/create/src/in-store/edit/placement-reference.js';
+import { effectiveGridPlacementOwner } from '../../../../../packages/export/src/entity-subgraph.js';
 
 /** A synchronous view of the placement graph, including overlay reference edits. */
 export function placementGraph(store: IfcDataStore, view: MutablePropertyView | null) {
   const references = () => view ? effectiveReferencers(store, view) : sourceReferencers(store);
   let referencers: ReturnType<typeof references> | undefined;
+  let gridOwner: ReturnType<typeof effectiveGridPlacementOwner> | undefined;
   const referrers = (id: number) => (referencers ??= references())(id);
-  const rows = new Map<number, { object: number | null; parent: number | null }>();
+  const rows = new Map<number, { object: number | null; parent: number | null; type?: string }>();
   function row(id: number) {
     const cached = rows.get(id);
     if (cached) return cached;
@@ -23,7 +25,7 @@ export function placementGraph(store: IfcDataStore, view: MutablePropertyView | 
     const object = names.indexOf('ObjectPlacement'), parent = names.indexOf('PlacementRelTo');
     const attrs = object < 0 && parent < 0 ? null
       : view ? readPlacementAttributes(store, view, view, id) : source?.attributes;
-    const result = { object: asExpressIdRef(attrs?.[object]), parent: asExpressIdRef(attrs?.[parent]) };
+    const result = { object: asExpressIdRef(attrs?.[object]), parent: asExpressIdRef(attrs?.[parent]), type: type?.toUpperCase() };
     rows.set(id, result);
     return result;
   }
@@ -32,28 +34,44 @@ export function placementGraph(store: IfcDataStore, view: MutablePropertyView | 
     /** Products that share a target's placement or stand below it, excluding the targets. */
     dependents(ids: Iterable<number>): Set<number> {
       const roots = new Set(ids), found = new Set<number>(), seen = new Set<number>();
+      const grids = new Set<number>();
       const queue: number[] = [];
       const enqueue = (id: number) => { if (!seen.has(id)) { seen.add(id); queue.push(id); } };
       for (const root of roots) {
-        const placement = row(root).object;
+        const { object: placement, type } = row(root);
         if (placement !== null && !view?.isDeleted(placement)) enqueue(placement);
+        if (type === 'IFCGRID' && !view?.isDeleted(root)) grids.add(root);
       }
       for (let i = 0; i < queue.length; i++) {
         const placement = queue[i];
         for (const id of referrers(placement)) {
-          const { object, parent } = row(id);
+          const { object, parent, type } = row(id);
           if (parent === placement) enqueue(id);
-          if (object === placement && !roots.has(id)) found.add(id);
+          if (object !== placement || roots.has(id)) continue;
+          found.add(id);
+          if (type === 'IFCGRID') grids.add(id);
         }
       }
+      if (grids.size) for (const id of gridPlacementDependents(store, view, grids)) if (!roots.has(id)) found.add(id);
       return found;
     },
     /** The products along the same placement chain that can move this one. */
     carriers(id: number): Iterable<number> {
       const found = new Set<number>(), seen = new Set<number>();
-      for (let placement = row(id).object; placement !== null && !seen.has(placement) && !view?.isDeleted(placement); placement = row(placement).parent) {
+      let placement = row(id).object;
+      while (placement !== null && !seen.has(placement) && !view?.isDeleted(placement)) {
         seen.add(placement);
         for (const other of referrers(placement)) if (other !== id && row(other).object === placement) found.add(other);
+        const { type, parent } = row(placement);
+        if (type === 'IFCGRIDPLACEMENT') {
+          const grid = (gridOwner ??= effectiveGridPlacementOwner(store, view))(placement);
+          if (grid !== null && grid !== id) {
+            found.add(grid);
+            placement = row(grid).object;
+            continue;
+          }
+        }
+        placement = parent;
       }
       return found;
     },

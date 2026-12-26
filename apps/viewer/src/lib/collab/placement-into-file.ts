@@ -11,7 +11,7 @@
  * person who shared the model that the room never saw stay as they are.
  */
 
-import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { LocalPlacement } from '@ifc-lite/collab';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import type { ViewerState } from '@/store/index.js';
@@ -24,28 +24,10 @@ import { resolveRotationState, rotateProductYaw } from '@/lib/placement-rotate.j
 import '@/lib/placement-edit.boot';
 import { placementChange, yawOf } from './placement-sweep.js';
 import type { RoomSymbolicSource } from './room-symbolic-source.js';
+import { isSharedSourcePlacement } from './source-placement-ownership.js';
 import { noteOrigin } from './sent-edits.js';
 
 type Vec3 = [number, number, number];
-
-const placedAt = new WeakMap<IfcDataStore, Map<number, number>>();
-
-/** How many elements of the file use this very placement as their own. */
-function elementsAt(store: IfcDataStore, placementId: number): number {
-  let counts = placedAt.get(store);
-  if (!counts) {
-    counts = new Map();
-    const extractor = new EntityExtractor(store.source);
-    // @raw-entity-enumeration-ok which records the file itself shares; an edit gives an element its own
-    for (const id of store.entities.expressId) {
-      // @raw-entity-enumeration-ok the same count, of the records in the file
-      const ref = store.entityIndex.byId.get(id), at = ref ? asExpressIdRef(extractor.extractEntity(ref)?.attributes?.[5]) : null;
-      if (at !== null) counts.set(at, (counts.get(at) ?? 0) + 1);
-    }
-    placedAt.set(store, counts);
-  }
-  return counts.get(placementId) ?? 0;
-}
 
 /** Whether edits of this model end up in an IFC file of its own. A model rebuilt from a room, or an IFCX file, has none. */
 export function hasOwnFile(store: IfcDataStore): boolean {
@@ -64,7 +46,7 @@ function writePlacement(
 ): number[] | null {
   const chain = resolvePlacementChain(store, view, editor, entityId);
   if (!chain || editor.getEntityType(chain.axisPlacementId)?.toUpperCase() !== 'IFCAXIS2PLACEMENT3D') return null;
-  if (!view.getNewEntity(chain.localPlacementId) && elementsAt(store, chain.localPlacementId) > 1) return null;
+  if (!view.getNewEntity(chain.localPlacementId) && isSharedSourcePlacement(store, chain.localPlacementId)) return null;
   const axes = ownAxes(store, view, entityId), up = axes[2][1];
   // The file turns an element about its parent's vertical axis, the room about the model's.
   if (yaw !== 0 && Math.abs(Math.abs(up) - 1) > 1e-9) return null;

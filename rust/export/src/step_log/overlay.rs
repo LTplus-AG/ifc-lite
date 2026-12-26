@@ -65,6 +65,12 @@ fn ordered_insert<T: PartialEq>(v: &mut Vec<T>, item: T) {
 }
 
 #[derive(Default)]
+pub(crate) struct PostDeletePropertyEdits {
+    pub(crate) removed: HashSet<String>,
+    pub(crate) replaced: bool,
+}
+
+#[derive(Default)]
 pub(crate) struct Overlay {
     /// `(entity, set, member)` keys, per entity in insertion order.
     pub(crate) prop_keys: HashMap<u32, Vec<(String, String)>>,
@@ -73,7 +79,8 @@ pub(crate) struct Overlay {
     pub(crate) deleted_psets: HashSet<(u32, String)>,
     /// Owner -> (source set, defining relation; none for a direct type attachment).
     pub(crate) deleted_empty_pset_attachments: HashMap<u32, HashSet<PsetAttachment>>,
-    pub(crate) deleted_pset_names: HashMap<u32, HashSet<String>>,
+    pub(crate) deleted_source_pset_ids: HashMap<u32, HashSet<u32>>,
+    pub(crate) property_edits_after_delete: HashMap<u32, HashMap<String, PostDeletePropertyEdits>>,
     pub(crate) restored_source_pset_attachments: HashMap<u32, HashSet<PsetAttachment>>,
     pub(crate) empty_only_pset_deletions: HashSet<(u32, String)>,
     pub(crate) quant_keys: HashMap<u32, Vec<(String, String)>>,
@@ -270,6 +277,9 @@ impl Overlay {
         if !self.has_property(base, e, set, name) {
             return Ok(());
         }
+        if let Some(edits) = self.property_edits_after_delete.get_mut(&e).and_then(|sets| sets.get_mut(set)) {
+            edits.removed.insert(name.to_string());
+        }
         if self.base_has_property(base, e, set, name) {
             self.set_prop(e, set, name, PropMut { op: Op::Delete, value: Value::Null, value_type: None, unit: None, data_type: None });
         } else {
@@ -292,6 +302,9 @@ impl Overlay {
     /// `createPropertySet`.
     pub(crate) fn create_property_set(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, members: &[Value]) -> Result<(), String> {
         self.refuse_predefined(base, e, set, "replace", None)?;
+        if let Some(edits) = self.property_edits_after_delete.get_mut(&e).and_then(|sets| sets.get_mut(set)) {
+            edits.replaced = true;
+        }
         let mut properties = Vec::new();
         for m in members {
             let name = m.get("name").map(json_to_js_string).unwrap_or_else(|| "undefined".to_string());
@@ -340,10 +353,13 @@ impl Overlay {
                 restored.remove(edge);
             }
         }
+        self.deleted_source_pset_ids.entry(e).or_default().extend(
+            attachments.empty.iter().chain(&attachments.filled).map(|&(set, _)| set),
+        );
         if !attachments.empty.is_empty() {
             self.deleted_empty_pset_attachments.entry(e).or_default().extend(attachments.empty);
         }
-        self.deleted_pset_names.entry(e).or_default().insert(set.to_string());
+        self.property_edits_after_delete.entry(e).or_default().insert(set.to_string(), PostDeletePropertyEdits::default());
         if !base_sets.is_empty() {
             self.deleted_psets.insert(name_key);
         }

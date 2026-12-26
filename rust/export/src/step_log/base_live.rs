@@ -136,7 +136,7 @@ impl BaseSets<'_, '_> {
     }
 
     pub(crate) fn restore_explicit_type_attachments(&self, o: &mut Overlay, owner: u32, ids: Vec<u32>) {
-        if ids.is_empty() || !o.deleted_pset_names.contains_key(&owner) {
+        if ids.is_empty() || !o.property_edits_after_delete.contains_key(&owner) {
             return;
         }
         if self.live(o, owner).is_some_and(|(ty, _)| is_type_class(&ty)) {
@@ -148,7 +148,7 @@ impl BaseSets<'_, '_> {
 
     /// Use the references supplied by this write and the other effective slot.
     pub(crate) fn restore_explicit_relationship_attachments(&self, o: &mut Overlay, rel: u32, index: usize, ids: &[u32]) {
-        if ids.is_empty() || o.deleted_pset_names.is_empty() {
+        if ids.is_empty() || o.property_edits_after_delete.is_empty() {
             return;
         }
         let Some((ty, attrs)) = self.live(o, rel) else { return };
@@ -173,7 +173,7 @@ impl BaseSets<'_, '_> {
     }
 
     fn restore_pset_attachment(&self, o: &mut Overlay, owner: u32, edge: PsetAttachment) {
-        let Some(deleted_names) = o.deleted_pset_names.get(&owner) else { return };
+        let Some(deleted_names) = o.property_edits_after_delete.get(&owner) else { return };
         if let Some(removed) = o.deleted_empty_pset_attachments.get_mut(&owner) {
             removed.remove(&edge);
         }
@@ -183,7 +183,7 @@ impl BaseSets<'_, '_> {
         }
         let Some((ty, attrs)) = self.live(o, set) else { return };
         if ty == "IFCPROPERTYSET"
-            && attrs.get(slot::IfcPropertySet::NAME.index()).and_then(JsVal::as_str).is_some_and(|name| deleted_names.contains(name))
+            && attrs.get(slot::IfcPropertySet::NAME.index()).and_then(JsVal::as_str).is_some_and(|name| deleted_names.contains_key(name))
             && matches!(attrs.get(HAS_PROPERTIES_SLOT), Some(JsVal::Arr(_)))
         {
             o.restored_source_pset_attachments.entry(owner).or_default().insert(edge);

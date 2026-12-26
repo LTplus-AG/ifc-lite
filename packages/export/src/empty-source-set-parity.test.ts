@@ -63,28 +63,33 @@ describe('empty source set ownership (#15105)', () => {
         .export({ schema: 'IFC4', timeStamp: '2020-01-01T00:00:00', ...visibility }).content);
       const text = exportStep(view);
 
-      const rows = new Map(text.split('\n').flatMap(line => {
+      const rowsById = new Map(text.split('\n').flatMap(line => {
         const id = /^#\d+/.exec(line)?.[0];
         const record = id && readStepSlots(line);
         return id && record ? [[id, record] as const] : [];
       }));
-      const setsOf = (owner: string) => [...rows.values()].flatMap(({ type, slots }) =>
+      const setsOf = (owner: string) => [...rowsById.values()].flatMap(({ type, slots }) =>
         type === 'IFCRELDEFINESBYPROPERTIES' && refs(slots[4]).includes(owner) ? refs(slots[5]) : []);
       const occurrenceSets = setsOf('#10');
-      const ownSlot = rows.get('#50')?.slots[5]?.trim();
+      const ownSlot = rowsById.get('#50')?.slots[5]?.trim();
       const ownSets = refs(ownSlot ?? '$');
       if (test.ownerTypeSlot !== undefined) expect(ownSlot).toBe(test.ownerTypeSlot);
       const membersOf = (sets: string[], expected: string[]) => {
         expect(new Set(sets).size).toBe(sets.length);
         expect(sets.map(id => {
-          const set = rows.get(id);
+          const set = rowsById.get(id);
           expect(set).toBeDefined();
           const members = refs(set!.slots[set!.type === 'IFCPROPERTYSET' ? 4 : 5]);
           if (members.length === 0) return 'empty';
-          expect(members).toHaveLength(1);
-          const member = rows.get(members[0]);
-          expect(member).toBeDefined();
-          return member!.type === 'IFCPROPERTYSINGLEVALUE' ? member!.slots[2] : ',' + Number(member!.slots[3]);
+          const rows = members.map(memberId => {
+            const member = rowsById.get(memberId);
+            expect(member).toBeDefined();
+            return member!;
+          });
+          const value = ({ type, slots }: typeof rows[number]) => type === 'IFCPROPERTYSINGLEVALUE'
+            ? slots[2] : ',' + Number(slots[3]);
+          if (rows.length === 1) return value(rows[0]);
+          return rows.map(member => `${member.slots[0]}=${value(member)}`).sort().join(', ');
         }).sort()).toEqual([...expected].sort());
       };
       membersOf(occurrenceSets, test.occurrence);
@@ -95,7 +100,7 @@ describe('empty source set ownership (#15105)', () => {
         expect(occurrenceSets.some(id => peerSets.includes(id))).toBe(false);
       }
       for (const guid of test.keepGuids) expect(text.split("'" + guid + "'")).toHaveLength(2);
-      for (const record of test.keepRecords ?? []) expect(rows.has(record.slice(0, -1))).toBe(true);
+      for (const record of test.keepRecords ?? []) expect(rowsById.has(record.slice(0, -1))).toBe(true);
 
       const reopened = makeView();
       const created = view.getNewEntities();

@@ -23,6 +23,7 @@ import { collectRenameSources, memberReuseDestination } from './step-renamed-mem
 import { liveSetMembers, refuseUnwritableMembers } from './step-pset-live-members.js';
 import { collectTypeQuantitySources, projectTypeQuantityEdits } from './step-type-owned-quantities.js';
 import type { EmptyPropertySetDeletions } from './step-empty-source-psets.js';
+import { retainRetargetedSetMembers } from './step-retargeted-set-members.js';
 
 /** The mutation groupings `export()` builds before the collection phase runs. */
 export interface PropertyMutationGroups {
@@ -157,12 +158,18 @@ export function collectPropertyAndQuantitySetMutations(
     const overlayBase = pass.isOverlayCreated(entityId)
       ? overlayPropertyBase(ctx, entityId, relDefinesByEntity.get(entityId)) : undefined;
     const sourceBase = overlayBase?.properties.length ? overlayBase.properties : undefined;
-    const { base, live, unwritable, conflictLive } = liveSetMembers(ctx, mutationView, entityId, sourceSetOffers, sourceBase, complexBudget, groups.renamedOwners.has(entityId));
+    const editsAfterDelete = groups.emptyDeletions.editsAfterDelete.get(entityId);
+    const deletedSourceIds = groups.emptyDeletions.deletedSourceIds.get(entityId);
+    const retargeted = preservedOffers.filter(([name, setId, relId]) =>
+      restoredSource?.get(relId)?.has(setId) && !deletedSourceIds?.has(setId) && !editsAfterDelete?.get(name)?.replaced);
+    const { base, live, unwritable, conflictLive } = liveSetMembers(ctx, mutationView, entityId,
+      [...sourceSetOffers, ...retargeted], sourceBase, complexBudget, groups.renamedOwners.has(entityId));
     const allPsets = mutationView.getForEntity(entityId, base ? () => base : undefined);
     // A predefined set (`IfcDoorLiningProperties`, …) is never regenerated as an ordinary `IfcPropertySet`, even beside an ordinary namesake.
     const relevantPsets = allPsets.filter((pset: PropertySet) => psetNames.has(pset.name) && !pset.predefined);
     // The copy references the source member of every property the session left alone, so it keeps its IFC class (#5794).
     const regeneratedPsetNames = new Set(relevantPsets.map((pset: PropertySet) => pset.name));
+    const retainedAtoms = retainRetargetedSetMembers(ctx, relevantPsets, retargeted, live, editsAfterDelete, complexBudget);
     const renames = groups.renamedOwners.has(entityId) ? collectRenameSources(mutationView, entityId, relevantPsets, live, conflictLive) : undefined;
     const destination = renames?.destination ?? ((name: string) => name);
     const populatedNames = new Set(sourceSetOffers.map(([name]) => name));
@@ -202,6 +209,7 @@ export function collectPropertyAndQuantitySetMutations(
       if (noted === 'first') {
         if (!renames?.renamedDestinations.has(psetName) && memberDestination(sourceName) === psetName) {
           const untouched = unmodifiedSourceMembers(mutationView, entityId, psetName, live.get(sourceName) ?? []);
+          for (const [name, rows] of retainedAtoms.get(psetName) ?? []) untouched.set(name, rows);
           for (const [name, rows] of renames?.reused.get(psetName) ?? []) untouched.set(name, rows);
           sourceMembers.set(psetName, untouched);
         }

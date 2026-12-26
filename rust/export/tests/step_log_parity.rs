@@ -715,7 +715,15 @@ fn empty_source_set_ownership_15105() {
                         Some(("IFCQUANTITYLENGTH", slots)) => result.push(format!(",{}", slots[3].trim().parse::<f64>().expect("quantity value"))),
                         _ => result.push(format!("missing member {member}")),
                     },
-                    _ => result.push(format!("unexpected members {members:?}")),
+                    _ => {
+                        let mut entries: Vec<_> = members.iter().map(|member| match rows.get(member) {
+                            Some(("IFCPROPERTYSINGLEVALUE", slots)) => format!("{}={}", slots[0], slots[2]),
+                            Some(("IFCQUANTITYLENGTH", slots)) => format!("{}=,{}", slots[0], slots[3].trim().parse::<f64>().expect("quantity value")),
+                            _ => format!("missing member {member}"),
+                        }).collect();
+                        entries.sort();
+                        result.push(entries.join(", "));
+                    }
                 }
             }
             result.sort();

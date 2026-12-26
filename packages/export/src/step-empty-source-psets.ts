@@ -25,9 +25,16 @@ interface RecordSlots {
 }
 type SetAttachments = Map<number, Map<number | undefined, Set<number>>>;
 
+export interface PostDeletePropertyEdits {
+  removed: Set<string>;
+  replaced: boolean;
+}
+
 export interface EmptyPropertySetDeletions {
   attachments: SetAttachments;
   restoredSource: SetAttachments;
+  deletedSourceIds: Map<number, Set<number>>;
+  editsAfterDelete: Map<number, Map<string, PostDeletePropertyEdits>>;
   emptyOnly: Map<number, Set<string>>;
 }
 
@@ -61,8 +68,10 @@ function stepName(slot: string | undefined): string | null {
 /** Replay native ownership and member-slot changes just for the owners with a
  * name-wide delete. Capture the source attachments that exist at the delete row. */
 export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mutation[]): EmptyPropertySetDeletions {
-  const result: EmptyPropertySetDeletions = { attachments: new Map(), restoredSource: new Map(), emptyOnly: new Map() };
-  const deletedNames = new Map<number, Set<string>>();
+  const result: EmptyPropertySetDeletions = {
+    attachments: new Map(), restoredSource: new Map(), deletedSourceIds: new Map(),
+    editsAfterDelete: new Map(), emptyOnly: new Map(),
+  };
   if (!mutations.some(row => !row.undone && deletionName(row) !== undefined)) return result;
   const active = recordsInEffect(mutations);
   const related = new Map<number, Set<number>>();
@@ -114,7 +123,7 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
   }
 
   function restoreAttachments(owner: number, rel: number | undefined, ids: readonly number[]): void {
-    const names = deletedNames.get(owner);
+    const names = result.editsAfterDelete.get(owner);
     if (!names) return;
     const empty = result.attachments.get(owner)?.get(rel);
     for (const setId of ids) {
@@ -168,9 +177,11 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
     if (name !== undefined) {
       const owner = read(id);
       if (owner?.type === '') continue;
-      let names = deletedNames.get(id);
-      if (!names) deletedNames.set(id, names = new Set());
-      names.add(name);
+      let names = result.editsAfterDelete.get(id);
+      if (!names) result.editsAfterDelete.set(id, names = new Map());
+      names.set(name, { removed: new Set(), replaced: false });
+      let deletedSourceIds = result.deletedSourceIds.get(id);
+      if (!deletedSourceIds) result.deletedSourceIds.set(id, deletedSourceIds = new Set());
       const candidates = new Map<number, Set<number | undefined>>();
       const add = (setIds: number[], rel?: number) => {
         for (const setId of setIds) {
@@ -188,6 +199,7 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
       for (const [setId, relations] of candidates) {
         const set = read(setId);
         if (set?.type !== PROPERTY_SET || stepName(set.slots[NAME]) !== name) continue;
+        if (ctx.dataStore.entityIndex.byId.has(setId)) deletedSourceIds.add(setId);
         const sourceEmpty = fileEmpty.get(setId) ?? hasEmptySourceMembers(ctx, setId, PROPERTY_SET);
         fileEmpty.set(setId, sourceEmpty);
         const members = unwrapReferenceListSlot(set.slots[MEMBERS] ?? '');
@@ -203,6 +215,12 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
       else emptyOnly.delete(name);
       result.emptyOnly.set(id, emptyOnly);
       continue;
+    }
+
+    if (row.psetName !== undefined && row.setGlobalId === undefined) {
+      const edits = result.editsAfterDelete.get(id)?.get(row.psetName);
+      if (edits && row.type === 'DELETE_PROPERTY' && row.propName !== undefined) edits.removed.add(row.propName);
+      if (edits && row.type === 'CREATE_PROPERTY_SET') edits.replaced = true;
     }
 
     if (row.type !== 'UPDATE_POSITIONAL_ATTRIBUTE' && row.type !== 'UPDATE_ATTRIBUTE'

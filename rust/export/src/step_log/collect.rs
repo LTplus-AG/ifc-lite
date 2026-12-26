@@ -21,6 +21,7 @@ use super::live_members::{current_line, current_set_name, live_set_members, refu
 use super::pass::Pass;
 use super::quantity_sources::{collect_quantity_sets, retain_quantity_members, QuantityCopy};
 use super::readers;
+use super::retargeted_members::retain_retargeted_members;
 use super::record::effective_record;
 use super::refs::{authored_refs, record_refs, Slot};
 use super::values::Unwritable;
@@ -178,10 +179,19 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
                 offers.push((name, set, rel));
             }
         }
+        let edits_after_delete = pass.overlay.property_edits_after_delete.get(&entity);
+        let deleted_source_ids = pass.overlay.deleted_source_pset_ids.get(&entity);
+        let retargeted: Vec<_> = preserved_offers.iter().filter(|(name, set, rel)| {
+            restored_source.is_some_and(|edges| edges.contains(&(*set, *rel)))
+                && !deleted_source_ids.is_some_and(|ids| ids.contains(set))
+                && !edits_after_delete.and_then(|edits| edits.get(name)).is_some_and(|edits| edits.replaced)
+        }).cloned().collect();
         let sets = base.psets(&pass.overlay, entity);
-        let (base_sets, live, unwritable) = live_set_members(pass, base, entity, sets, &offers);
-        let relevant: Vec<PSet> =
+        let read_offers = (!retargeted.is_empty()).then(|| offers.iter().chain(&retargeted).cloned().collect::<Vec<_>>());
+        let (base_sets, live, unwritable) = live_set_members(pass, base, entity, sets, read_offers.as_deref().unwrap_or(&offers));
+        let mut relevant: Vec<PSet> =
             psets_for(&pass.overlay, base_sets, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
+        let retained_atoms = retain_retargeted_members(base, &pass.overlay, &mut relevant, &retargeted, &live, edits_after_delete);
         let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
         let populated: HashSet<String> = offers.iter().map(|(name, ..)| name.clone()).collect();
         let filled: HashSet<&str> = relevant.iter().filter(|s| !s.properties.is_empty()).map(|s| s.name.as_str()).collect();
@@ -224,6 +234,11 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         let mut reuse = ReuseByName::default();
         for (name, set, rel) in offers.iter().filter(|(name, ..)| regenerated.contains(name)) {
             reuse.offer(pass, entity, name, *set, *rel, live.get(name).map_or(&[], Vec::as_slice));
+        }
+        for (name, atoms) in retained_atoms {
+            if let Some(source) = reuse.get_mut(&name) {
+                source.members.atoms.extend(atoms);
+            }
         }
         if !relevant.is_empty() {
             out.new_psets.push((entity, relevant, reuse));

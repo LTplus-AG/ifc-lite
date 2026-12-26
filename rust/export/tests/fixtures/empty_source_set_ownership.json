@@ -2215,9 +2215,12 @@
    ],
    "occurrence": [],
    "ownerType": [
-    "IFCLABEL('B')"
+    "'Added'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')"
    ],
-   "keepGuids": []
+   "keepGuids": [],
+   "keepRecords": [
+    "#45="
+   ]
   },
   {
    "name": "occurrence uses a new member authored after retargeting a deleted set (#15365)",
@@ -2244,10 +2247,13 @@
     }
    ],
    "occurrence": [
-    "IFCLABEL('B')"
+    "'Added'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')"
    ],
    "ownerType": [],
-   "keepGuids": []
+   "keepGuids": [],
+   "keepRecords": [
+    "#45="
+   ]
   }
  ]
 }

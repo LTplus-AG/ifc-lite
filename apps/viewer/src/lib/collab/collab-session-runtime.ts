@@ -22,6 +22,7 @@ import type { BootstrappedCollabSession, CollabSliceSet } from '@/store/slices/c
 
 type RoomIfcxParser = (buffer: ArrayBuffer, knownIds?: ReadonlyMap<string, number>) => Promise<ViewerModelPayload>;
 
+export { watchRoomStoreyNotices } from './room-storey-notices';
 export { attachRoomSpatialContextMirror } from './room-spatial-context-mirror';
 export {
   attachRemoteApply,

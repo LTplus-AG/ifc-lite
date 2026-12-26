@@ -19,6 +19,7 @@ import type { ViewerState } from '@/store';
 import { pathForEntity } from './entity-paths';
 import { roomSlotFor } from './room-model-target';
 import { liveCollabAttempt } from './session-attempt';
+import { roomStoreyNoticesFor } from './room-storey-notices';
 import { treeMoves, type TreeBefore, type TreeMove } from './tree-relations';
 
 export interface RoomTreeApi {
@@ -76,7 +77,7 @@ function heldByRestored(entities: RoomEntities, store: IfcDataStore, view: Mutab
  */
 export function mirrorTreeMoves(
   state: ViewerState, modelId: string, store: IfcDataStore, view: MutablePropertyView, before: TreeBefore,
-  { replay = false }: { replay?: boolean } = {},
+  { replay }: { replay?: 'undo' | 'redo' } = {},
 ): () => void {
   const session = state.collabSession, api = liveCollabAttempt()?.apis?.tree;
   if (!session || !api || !roomSlotFor(state, modelId) || !state.canCollabEdit()) return () => {};
@@ -99,13 +100,15 @@ export function mirrorTreeMoves(
 
 function moveEdges(
   session: CollabSession, api: RoomTreeApi, moves: readonly EdgeMove[], outdated: readonly HeldEdge[],
-  holders: Holders, replay: boolean,
+  holders: Holders, replay: 'undo' | 'redo' | undefined,
 ): () => void {
   if (moves.length + outdated.length === 0) return () => {};
   const { doc } = session, entities = entitiesOf(doc), undo: Array<() => void> = [];
   const takeBack = () => session.transact(() => { for (const step of undo.splice(0).reverse()) step(); });
   try {
     session.transact(() => {
+      const takeBackNotices = roomStoreyNoticesFor(doc)?.record(moves, replay === 'undo');
+      if (takeBackNotices) undo.push(takeBackNotices);
       for (const { holder, name, child } of outdated) {
         undo.push(() => api.setChild(doc, holder, name, child));
         api.removeChild(doc, holder, name);

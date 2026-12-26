@@ -110,7 +110,7 @@ export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, mo
     const stack = state[stackKeys(direction).source].get(modelId) ?? [];
     const before = store && view ? treeBefore(store, view, recordsOfTop(api, stack, state.mutationBatchTags)) : null;
     const mirrorMoves = store && view && before
-      ? () => { mirrorTreeMoves(get(), modelId, store, view, before, { replay: true }); }
+      ? () => { mirrorTreeMoves(get(), modelId, store, view, before, { replay: direction }); }
       : undefined;
     replayHistoryBatch(get, set, api, modelId, direction, false, mirrorMoves);
   };

@@ -96,7 +96,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     });
     if (!bootstrapped || !current()) return;
 
-    const { session, apis, rt } = bootstrapped;
+    const { session, apis, rt, collabMod } = bootstrapped;
     if (seed) {
       // Loaded lazily so the collab feature stays code-split.
       const { parseIfcxViewerModel } = await import('@/hooks/ingest/viewerModelIngest');
@@ -182,6 +182,28 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
 
     if (seed) rt.takeEarlierPlacements(get, apis, session.doc, onPlacement);
     const detachSpatial = rt.attachRoomSpatialContextMirror(api, session);
+    const roomAttribute = (path: string, name: string): unknown => {
+      const attrs = collabMod.getEntity(session.doc, path)?.get('attributes');
+      return typeof attrs === 'object' && attrs !== null && 'get' in attrs && typeof attrs.get === 'function'
+        ? attrs.get(name) : undefined;
+    };
+    const storeyNotices = rt.watchRoomStoreyNotices(session.doc, {
+      isStorey: (path) => {
+        const kind = roomAttribute(path, 'bsi::ifc::class');
+        return typeof kind === 'object' && kind !== null && 'code' in kind && kind.code === 'IfcBuildingStorey';
+      },
+      notify: (children) => {
+        if (!current() || get().collabSession !== session) return;
+        if (children.length === 1) {
+          const name = roomAttribute(children[0], 'bsi::ifc::prop::Name');
+          const element = typeof name === 'string' && name.trim() ? name : translate('notices.edit.unnamedEntity');
+          toast.info(translate('notices.collab.concurrentStoreyMove', { element }), undefined, 6000);
+          return;
+        }
+        toast.info(translate('notices.collab.concurrentStoreyMoves', { count: children.length }), undefined, 6000);
+      },
+    });
+    attempt.onRetire(storeyNotices.detach);
     const stopWatch = watchUnsentEdits(api, () => toast.info(translate('notices.collab.editsNotShared')));
     attempt.onRetire(() => { detachRemoteApply(); detachSpatial(); stopWatch(); });
     rt.attachCollabAnnotations(attempt, session, apis, rt, get);

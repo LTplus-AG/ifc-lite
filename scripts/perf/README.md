@@ -1775,6 +1775,20 @@ edges: skipping them merely because assignments target shape models would lose
 layers reached through representation maps. This is an index-only measurement,
 not a geometry throughput or browser click-to-populated claim.
 
+## Report, chart and filter editing (#15259)
+
+**Measured win on loaded models.** Report typing and chart saves reuse element
+datasets when the full ordered bindings are equal. The filter editor reuses
+scoped property suggestions when the ordered IFC classes are equal. Include
+the whole binding because value kind, unit and declared type can change while
+the field still names the same attribute.
+
+A populated entity-table column already supplies the value for its attribute
+on an unedited entity. Read it directly and use full record resolution for
+blank columns and attribute overlays. Resolve scalar status and declared type
+through the shared reader for both paths. Compare complete datasets,
+aggregations and suggestions as well as counting the reads removed.
+
 ## Retained selection highlights (#9835, #9916)
 
 **Diagnostic win on the real large-model WebGPU path.** Retaining merged highlight

@@ -254,10 +254,12 @@ export function exportRadianceFromMeshes(
     }
   }
 
+  let overlappingGlazingElements = 0;
   for (const expressId of Array.from(glazingSubmeshesById.keys()).sort((a, b) => a - b)) {
-    const groups = simplifyGlazingElement(glazingSubmeshesById.get(expressId)!, materialLib);
+    const simplified = simplifyGlazingElement(glazingSubmeshesById.get(expressId)!, materialLib);
+    if (simplified.hasOverlappingLayers) overlappingGlazingElements++;
     let emitted = 0;
-    for (const group of groups) {
+    for (const group of simplified.groups) {
       for (const tri of group.triangles) {
         emitPolygon(glazingLines, group.material.id, expressId, tri, true);
         emitted++;
@@ -280,6 +282,11 @@ export function exportRadianceFromMeshes(
     sensorConfig,
   );
   warnings.push(...materialLib.collectWarnings());
+  if (overlappingGlazingElements > 0) {
+    warnings.push(
+      `${overlappingGlazingElements} glazing element(s) contain overlapping glazing layers that could not be reduced to a single sheet; rays crossing those overlaps attenuate through multiple glazing surfaces.`,
+    );
+  }
   if (skippedDegenerateTriangles > 0 || skippedEmptyMeshes > 0) {
     const parts: string[] = [];
     if (skippedDegenerateTriangles > 0) parts.push(`${skippedDegenerateTriangles} degenerate or out-of-range triangle(s)`);

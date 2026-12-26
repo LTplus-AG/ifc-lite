@@ -89,11 +89,14 @@ export async function exportRadianceCli(
   }
 
   await mkdir(outPath, { recursive: true });
-  // Remove stale per-space grids and glazing.rad from earlier exports into the same directory.
+  // Remove stale exporter-generated space grids (`*_<expressId>.pts`) and glazing.rad
+  // from earlier exports into the same directory without deleting user-added `.pts` files.
   const gridsDir = join(outPath, 'grids');
   const existingGrids = await readdir(gridsDir).catch(() => [] as string[]);
   for (const name of existingGrids) {
-    if (name.endsWith('.pts')) await rm(join(gridsDir, name), { force: true });
+    if (/_\d+\.pts$/.test(name) && !result.files[`grids/${name}`]) {
+      await rm(join(gridsDir, name), { force: true });
+    }
   }
   if (!result.files['glazing.rad']) {
     await rm(join(outPath, 'glazing.rad'), { force: true });

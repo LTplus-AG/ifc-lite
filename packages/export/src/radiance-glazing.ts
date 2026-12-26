@@ -14,21 +14,34 @@
  *
  * This module:
  *  1. Splits each glazing element's triangles into welded connected components.
- *  2. Collapses each thin planar solid pane (or double-sided zero-thickness sheet)
+ *  2. Collapses a thin planar solid pane (all vertices within its slab, no
+ *     significant projected non-rim faces, opposite face fully covered in 2D)
  *     onto one single-sided mid-plane sheet carrying the unit's full `T`.
- *  3. Deduplicates stacked parallel panes belonging to the same glazing unit
- *     (same `expressId`, parallel normal, cavity <= 0.30 m, overlapping 2D
- *     footprint) into one mid-plane sheet, while keeping side-by-side casements
- *     and angled corner panes distinct.
- *  4. For non-planar closed glazing solids that cannot be collapsed to a plane,
- *     splits transmittance across the entry/exit faces (`sqrt(T)`).
+ *  3. Deduplicates stacked parallel panes (and nested non-planar bodies) of the
+ *     same glazing unit ONLY when the kept sheet completely covers the removed
+ *     part in 2D triangle area — never deleting rotated skylights, diagonal
+ *     panes, bent bay-window legs, or frame/pane regions.
+ *  4. Splits transmittance (`sqrt(T)`) on non-planar closed solids that cannot
+ *     be collapsed to a plane, and flags any residual overlapping glazing layers
+ *     so the exporter warns explicitly instead of silently double-attenuating.
  */
 
 import type { RadianceMaterialLibrary } from './radiance-materials.js';
 import type { RadianceMaterialInfo } from './radiance-types.js';
+import {
+  allVerticesInSlab,
+  canonicalAxis,
+  dot,
+  hasOverlappingGlazingLayers,
+  isSheetCovered2D,
+  orthonormalBasis,
+  shiftTrianglesAlongAxis,
+  triGeom,
+  type Tri3D,
+  type Vec3,
+} from './radiance-glazing-geom.js';
 
-export type Vec3 = readonly [number, number, number];
-export type Tri3D = readonly [Vec3, Vec3, Vec3];
+export type { Tri3D, Vec3 };
 
 export interface GlazingSubmeshInput {
   readonly material: RadianceMaterialInfo;
@@ -40,64 +53,17 @@ export interface GlazingOutputGroup {
   readonly triangles: readonly Tri3D[];
 }
 
+export interface GlazingSimplificationResult {
+  readonly groups: GlazingOutputGroup[];
+  /** True when surviving glazing parts in this element still overlap along rays. */
+  readonly hasOverlappingLayers: boolean;
+}
+
 const WELD_SCALE = 1e4; // 0.1 mm vertex weld precision
 const PARALLEL_COS = 0.98;
 const PLANE_TOL_M = 0.005;
 const MAX_PANE_THICKNESS_M = 0.30;
-const MIN_MAIN_FACE_AREA_FRAC = 0.55;
-const MIN_OPPOSITE_FACE_RATIO = 0.50;
-const MIN_STACK_OVERLAP_FRAC = 0.50;
-
-function dot(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-function triGeom(t: Tri3D): { normal: Vec3; area: number; centroid: Vec3 } {
-  const [p0, p1, p2] = t;
-  const ux = p1[0] - p0[0], uy = p1[1] - p0[1], uz = p1[2] - p0[2];
-  const vx = p2[0] - p0[0], vy = p2[1] - p0[1], vz = p2[2] - p0[2];
-  const nx = uy * vz - uz * vy;
-  const ny = uz * vx - ux * vz;
-  const nz = ux * vy - uy * vx;
-  const mag = Math.hypot(nx, ny, nz);
-  const normal: Vec3 = mag > 1e-12 ? [nx / mag, ny / mag, nz / mag] : [0, 0, 1];
-  return {
-    normal,
-    area: 0.5 * mag,
-    centroid: [(p0[0] + p1[0] + p2[0]) / 3, (p0[1] + p1[1] + p2[1]) / 3, (p0[2] + p1[2] + p2[2]) / 3],
-  };
-}
-
-function canonicalAxis(n: Vec3): Vec3 {
-  if (Math.abs(n[0]) > 1e-6) return n[0] < 0 ? [-n[0], -n[1], -n[2]] : n;
-  if (Math.abs(n[1]) > 1e-6) return n[1] < 0 ? [-n[0], -n[1], -n[2]] : n;
-  return n[2] < 0 ? [-n[0], -n[1], -n[2]] : n;
-}
-
-function orthonormalBasis(axis: Vec3): [Vec3, Vec3] {
-  const ref: Vec3 = Math.abs(axis[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
-  const ux = ref[1] * axis[2] - ref[2] * axis[1];
-  const uy = ref[2] * axis[0] - ref[0] * axis[2];
-  const uz = ref[0] * axis[1] - ref[1] * axis[0];
-  const uLen = Math.hypot(ux, uy, uz) || 1;
-  const u: Vec3 = [ux / uLen, uy / uLen, uz / uLen];
-  const v: Vec3 = [
-    axis[1] * u[2] - axis[2] * u[1],
-    axis[2] * u[0] - axis[0] * u[2],
-    axis[0] * u[1] - axis[1] * u[0],
-  ];
-  return [u, v];
-}
-
-function shiftTrianglesAlongAxis(tris: readonly Tri3D[], axis: Vec3, delta: number): Tri3D[] {
-  if (Math.abs(delta) < 1e-7) return [...tris];
-  const dx = axis[0] * delta, dy = axis[1] * delta, dz = axis[2] * delta;
-  return tris.map(([p0, p1, p2]) => [
-    [p0[0] + dx, p0[1] + dy, p0[2] + dz],
-    [p1[0] + dx, p1[1] + dy, p1[2] + dz],
-    [p2[0] + dx, p2[1] + dy, p2[2] + dz],
-  ]);
-}
+const MAX_NON_MAIN_PROJ_FRAC = 0.01;
 
 function vertexKey(p: Vec3): string {
   return `${Math.round(p[0] * WELD_SCALE)},${Math.round(p[1] * WELD_SCALE)},${Math.round(p[2] * WELD_SCALE)}`;
@@ -179,33 +145,6 @@ interface GeneralGlazing {
 
 type SimplifiedPart = PlanarSheet | GeneralGlazing;
 
-function projectBounds2D(tris: readonly Tri3D[], u: Vec3, v: Vec3): [number, number, number, number] {
-  let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
-  for (const tri of tris) {
-    for (const p of tri) {
-      const pu = dot(p, u), pv = dot(p, v);
-      if (pu < minU) minU = pu;
-      if (pu > maxU) maxU = pu;
-      if (pv < minV) minV = pv;
-      if (pv > maxV) maxV = pv;
-    }
-  }
-  return [minU, maxU, minV, maxV];
-}
-
-function boundsOverlapRatio(
-  a: readonly [number, number, number, number],
-  b: readonly [number, number, number, number],
-): number {
-  const ou = Math.max(0, Math.min(a[1], b[1]) - Math.max(a[0], b[0]));
-  const ov = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[2], b[2]));
-  const areaA = Math.max(0, a[1] - a[0]) * Math.max(0, a[3] - a[2]);
-  const areaB = Math.max(0, b[1] - b[0]) * Math.max(0, b[3] - b[2]);
-  const minArea = Math.min(areaA, areaB);
-  if (minArea <= 1e-8) return 0;
-  return (ou * ov) / minArea;
-}
-
 function simplifyComponent(
   triangles: readonly Tri3D[],
   material: RadianceMaterialInfo,
@@ -215,7 +154,6 @@ function simplifyComponent(
   let totalArea = 0;
   for (const g of geoms) totalArea += g.area;
 
-  // Find the dominant normal axis by total parallel triangle area.
   const axisBuckets: Array<{ axis: Vec3; area: number }> = [];
   for (const g of geoms) {
     const ca = canonicalAxis(g.normal);
@@ -237,6 +175,7 @@ function simplifyComponent(
     const negTris: Tri3D[] = [];
     let posArea = 0, negArea = 0;
     let posDSum = 0, negDSum = 0;
+    let nonMainProjectedArea = 0;
 
     for (let i = 0; i < triangles.length; i++) {
       const g = geoms[i];
@@ -249,59 +188,70 @@ function simplifyComponent(
         negTris.push(triangles[i]);
         negArea += g.area;
         negDSum += dot(g.centroid, axis) * g.area;
+      } else {
+        nonMainProjectedArea += g.area * Math.abs(align);
       }
     }
 
-    const mainFrac = (posArea + negArea) / totalArea;
     const isCoplanar = (tris: readonly Tri3D[], planeD: number): boolean =>
       tris.every((tri) => tri.every((p) => Math.abs(dot(p, axis) - planeD) <= PLANE_TOL_M));
 
-    // Case 1: Thin closed solid pane or zero-thickness double-sided sheet -> collapse to one mid-plane sheet.
-    if (posArea > 0 && negArea > 0 && mainFrac >= MIN_MAIN_FACE_AREA_FRAC) {
+    // Case 1: Thin closed planar pane or zero-thickness double-sided sheet -> collapse to one mid-plane sheet
+    // ONLY if every vertex lies in the slab, non-main faces are rim edges (not angled legs), and the kept face
+    // completely covers the dropped opposite face in 2D.
+    if (posArea > 0 && negArea > 0) {
       const dPos = posDSum / posArea;
       const dNeg = negDSum / negArea;
-      const thickness = Math.abs(dPos - dNeg);
-      const areaRatio = Math.min(posArea, negArea) / Math.max(posArea, negArea);
+      const minD = Math.min(dPos, dNeg);
+      const maxD = Math.max(dPos, dNeg);
+      const keepPos = posArea >= negArea;
+      const kept = keepPos ? posTris : negTris;
+      const dropped = keepPos ? negTris : posTris;
+      const keptArea = Math.max(posArea, negArea);
+      const keptD = keepPos ? dPos : dNeg;
       if (
-        thickness <= MAX_PANE_THICKNESS_M &&
-        areaRatio >= MIN_OPPOSITE_FACE_RATIO &&
+        maxD - minD <= MAX_PANE_THICKNESS_M &&
+        nonMainProjectedArea <= MAX_NON_MAIN_PROJ_FRAC * keptArea &&
         isCoplanar(posTris, dPos) &&
-        isCoplanar(negTris, dNeg)
+        isCoplanar(negTris, dNeg) &&
+        allVerticesInSlab(triangles, axis, minD, maxD, PLANE_TOL_M)
       ) {
-        const midD = 0.5 * (dPos + dNeg);
-        const keepPos = posArea >= negArea;
-        const kept = keepPos ? posTris : negTris;
-        const keptD = keepPos ? dPos : dNeg;
-        return {
-          kind: 'planar',
-          axis,
-          d: midD,
-          area: Math.max(posArea, negArea),
-          triangles: shiftTrianglesAlongAxis(kept, axis, midD - keptD),
-          material,
-        };
+        const [u, v] = orthonormalBasis(axis);
+        if (isSheetCovered2D(dropped, kept, u, v)) {
+          const midD = 0.5 * (dPos + dNeg);
+          return {
+            kind: 'planar',
+            axis,
+            d: midD,
+            area: keptArea,
+            triangles: shiftTrianglesAlongAxis(kept, axis, midD - keptD),
+            material,
+          };
+        }
       }
     }
 
-    // Case 2: Single open planar sheet (already one surface).
-    if (mainFrac >= 0.95 && (posArea === 0 || negArea === 0)) {
+    // Case 2: Single open planar sheet (already one surface, all triangles coplanar).
+    if ((posArea === 0 || negArea === 0) && nonMainProjectedArea <= 1e-6) {
       const sheetTris = posArea > 0 ? posTris : negTris;
       const sheetArea = posArea > 0 ? posArea : negArea;
-      const sheetD = (posArea > 0 ? posDSum : negDSum) / sheetArea;
-      if (isCoplanar(sheetTris, sheetD)) {
-        return {
-          kind: 'planar',
-          axis,
-          d: sheetD,
-          area: sheetArea,
-          triangles: [...triangles],
-          material,
-        };
+      if (sheetArea > 0 && sheetTris.length === triangles.length) {
+        const sheetD = (posArea > 0 ? posDSum : negDSum) / sheetArea;
+        if (isCoplanar(sheetTris, sheetD)) {
+          return {
+            kind: 'planar',
+            axis,
+            d: sheetD,
+            area: sheetArea,
+            triangles: [...triangles],
+            material,
+          };
+        }
       }
     }
   }
 
-  // Case 3: Non-planar glazing — split transmittance across entry/exit faces if closed.
+  // Case 3: Non-planar or multi-angled glazing — split transmittance across entry/exit faces if closed.
   if (isClosedWeldedMesh(triangles)) {
     const splitMat = materialLib.resolveSplitTransmittance(material, 2);
     return { kind: 'general', triangles: [...triangles], material: splitMat };
@@ -309,15 +259,23 @@ function simplifyComponent(
   return { kind: 'general', triangles: [...triangles], material };
 }
 
+interface KeptPlanarCluster {
+  readonly sheet: PlanarSheet;
+  readonly u: Vec3;
+  readonly v: Vec3;
+  minD: number;
+  maxD: number;
+}
+
 /**
  * Simplify all glazing triangles belonging to one IFC element (`expressId`) so
- * a light ray crossing a closed solid pane or multi-pane glazing unit crosses
- * one Radiance `glass` surface carrying the unit's full transmittance `T`.
+ * thin planar panes and stacked parallel multi-pane units reduce to one
+ * Radiance `glass` surface without deleting any uncovered glass.
  */
 export function simplifyGlazingElement(
   submeshes: readonly GlazingSubmeshInput[],
   materialLib: RadianceMaterialLibrary,
-): GlazingOutputGroup[] {
+): GlazingSimplificationResult {
   const planarSheets: PlanarSheet[] = [];
   const generalParts: GeneralGlazing[] = [];
 
@@ -329,52 +287,76 @@ export function simplifyGlazingElement(
     }
   }
 
-  // Deduplicate stacked parallel panes belonging to the same glazing unit (e.g. double/triple glazing).
-  const visited = new Uint8Array(planarSheets.length);
-  const outputs: GlazingOutputGroup[] = [];
+  // Sort larger planar sheets first so a full pane can absorb smaller stacked inner panes.
+  planarSheets.sort((a, b) => b.area - a.area);
+  const keptPlanar: KeptPlanarCluster[] = [];
 
-  for (let i = 0; i < planarSheets.length; i++) {
-    if (visited[i]) continue;
-    visited[i] = 1;
-    const base = planarSheets[i];
-    const [u, v] = orthonormalBasis(base.axis);
-    const cluster: Array<{ sheet: PlanarSheet; signedD: number }> = [{ sheet: base, signedD: base.d }];
-    const baseBounds = projectBounds2D(base.triangles, u, v);
-
-    for (let j = i + 1; j < planarSheets.length; j++) {
-      if (visited[j]) continue;
-      const cand = planarSheets[j];
-      const align = dot(base.axis, cand.axis);
+  for (const cand of planarSheets) {
+    let absorbed = false;
+    for (const rep of keptPlanar) {
+      const align = dot(rep.sheet.axis, cand.axis);
       if (Math.abs(align) <= PARALLEL_COS) continue;
       const candD = align >= 0 ? cand.d : -cand.d;
-      if (Math.abs(candD - base.d) > MAX_PANE_THICKNESS_M) continue;
-      const candBounds = projectBounds2D(cand.triangles, u, v);
-      if (boundsOverlapRatio(baseBounds, candBounds) < MIN_STACK_OVERLAP_FRAC) continue;
-      visited[j] = 1;
-      cluster.push({ sheet: cand, signedD: candD });
+      const gap = Math.abs(candD - rep.sheet.d);
+      // Coplanar panes (e.g. side-by-side skylights or diagonal triangles) are never stacked.
+      if (gap <= PLANE_TOL_M || gap > MAX_PANE_THICKNESS_M) continue;
+      const nextMin = Math.min(rep.minD, candD);
+      const nextMax = Math.max(rep.maxD, candD);
+      if (nextMax - nextMin > MAX_PANE_THICKNESS_M) continue;
+      if (!isSheetCovered2D(cand.triangles, rep.sheet.triangles, rep.u, rep.v)) continue;
+      rep.minD = nextMin;
+      rep.maxD = nextMax;
+      absorbed = true;
+      break;
     }
-
-    if (cluster.length === 1) {
-      outputs.push({ material: base.material, triangles: base.triangles });
-      continue;
+    if (!absorbed) {
+      const [u, v] = orthonormalBasis(cand.axis);
+      keptPlanar.push({ sheet: cand, u, v, minD: cand.d, maxD: cand.d });
     }
-
-    // Multiple stacked panes in one window unit: keep the largest-area sheet at the unit's mid-plane.
-    let rep = cluster[0];
-    let minD = cluster[0].signedD;
-    let maxD = cluster[0].signedD;
-    for (const entry of cluster) {
-      if (entry.signedD < minD) minD = entry.signedD;
-      if (entry.signedD > maxD) maxD = entry.signedD;
-      if (entry.sheet.area > rep.sheet.area) rep = entry;
-    }
-    const meanD = 0.5 * (minD + maxD);
-    const shifted = shiftTrianglesAlongAxis(rep.sheet.triangles, base.axis, meanD - rep.signedD);
-    outputs.push({ material: rep.sheet.material, triangles: shifted });
   }
 
+  const shiftedPlanar: Array<{
+    readonly cluster: KeptPlanarCluster;
+    readonly midD: number;
+    readonly triangles: Tri3D[];
+    readonly material: RadianceMaterialInfo;
+  }> = keptPlanar.map((cluster) => {
+    const midD = 0.5 * (cluster.minD + cluster.maxD);
+    return {
+      cluster,
+      midD,
+      triangles: shiftTrianglesAlongAxis(cluster.sheet.triangles, cluster.sheet.axis, midD - cluster.sheet.d),
+      material: cluster.sheet.material,
+    };
+  });
+
+  // Drop non-planar glazing parts that sit within a kept planar unit's thickness and are 100% covered by it.
+  const survivingGeneral: GeneralGlazing[] = [];
   for (const part of generalParts) {
-    outputs.push({ material: part.material, triangles: part.triangles });
+    let coveredByPlanar = false;
+    for (const rep of shiftedPlanar) {
+      if (
+        allVerticesInSlab(
+          part.triangles,
+          rep.cluster.sheet.axis,
+          rep.midD - MAX_PANE_THICKNESS_M,
+          rep.midD + MAX_PANE_THICKNESS_M,
+          PLANE_TOL_M,
+        ) &&
+        isSheetCovered2D(part.triangles, rep.triangles, rep.cluster.u, rep.cluster.v)
+      ) {
+        coveredByPlanar = true;
+        break;
+      }
+    }
+    if (!coveredByPlanar) survivingGeneral.push(part);
   }
-  return outputs;
+
+  const groups: GlazingOutputGroup[] = [
+    ...shiftedPlanar.map((p) => ({ material: p.material, triangles: p.triangles })),
+    ...survivingGeneral.map((p) => ({ material: p.material, triangles: p.triangles })),
+  ];
+
+  const hasOverlappingLayers = hasOverlappingGlazingLayers(groups);
+  return { groups, hasOverlappingLayers };
 }

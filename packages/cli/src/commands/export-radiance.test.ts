@@ -89,10 +89,12 @@ describe('CLI export --format radiance', () => {
     expect(Object.keys(parsed.grids).length).toBeGreaterThan(0);
 
     const dirOut = join(tmp, 'daylight-dir');
-    // Pre-seed a stale sensor grid from an earlier export into the same folder.
+    // Pre-seed a stale exporter-generated grid (`*_<id>.pts`) and a user-added custom grid.
     await mkdir(join(dirOut, 'grids'), { recursive: true });
-    const stalePts = join(dirOut, 'grids', 'stale_old_room.pts');
+    const stalePts = join(dirOut, 'grids', 'stale_old_room_999.pts');
+    const userPts = join(dirOut, 'grids', 'custom-desk-grid.pts');
     await writeFile(stalePts, '0 0 0.8 0 0 1\n', 'utf-8');
+    await writeFile(userPts, '1 1 0.8 0 0 1\n', 'utf-8');
     await exportCommand([
       BUILDING_IFC,
       '--format', 'radiance',
@@ -101,6 +103,7 @@ describe('CLI export --format radiance', () => {
       '--out', dirOut,
     ]);
     expect(existsSync(stalePts)).toBe(false);
+    expect(existsSync(userPts)).toBe(true);
     const rif = await readFile(join(dirOut, 'scene.rif'), 'utf-8');
     expect(rif).toContain('sky.rad');
     const sky = await readFile(join(dirOut, 'sky.rad'), 'utf-8');

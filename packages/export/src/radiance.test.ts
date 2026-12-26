@@ -479,6 +479,247 @@ describe('Radiance daylight simulation export', () => {
     expect(res.warnings).toEqual([]);
   });
 
+  it('never deletes glass on rotated skylights, diagonal triangles, 135-deg bay windows, or opaque frame+pane windows, and warns on residual overlaps', () => {
+    const hitTri = (
+      orig: readonly [number, number, number],
+      dir: readonly [number, number, number],
+      verts: ReadonlyArray<readonly [number, number, number]>,
+    ): boolean => {
+      const [v0, v1, v2] = verts;
+      const e1x = v1[0] - v0[0], e1y = v1[1] - v0[1], e1z = v1[2] - v0[2];
+      const e2x = v2[0] - v0[0], e2y = v2[1] - v0[1], e2z = v2[2] - v0[2];
+      const px = dir[1] * e2z - dir[2] * e2y;
+      const py = dir[2] * e2x - dir[0] * e2z;
+      const pz = dir[0] * e2y - dir[1] * e2x;
+      const det = e1x * px + e1y * py + e1z * pz;
+      if (Math.abs(det) < 1e-10) return false;
+      const inv = 1 / det;
+      const tx = orig[0] - v0[0], ty = orig[1] - v0[1], tz = orig[2] - v0[2];
+      const u = (tx * px + ty * py + tz * pz) * inv;
+      if (u < -1e-6 || u > 1 + 1e-6) return false;
+      const qx = ty * e1z - tz * e1y;
+      const qy = tz * e1x - tx * e1z;
+      const qz = tx * e1y - ty * e1x;
+      const v = (dir[0] * qx + dir[1] * qy + dir[2] * qz) * inv;
+      if (v < -1e-6 || u + v > 1 + 1e-6) return false;
+      const t = (e2x * qx + e2y * qy + e2z * qz) * inv;
+      return t > 1e-6;
+    };
+
+    const transOfRad = (
+      res: ReturnType<typeof exportRadianceFromMeshes>,
+      orig: [number, number, number],
+      dir: [number, number, number],
+    ): { hits: number; t: number } => {
+      const mats = new Map(parseRadianceRad(res.files['materials.rad']).materials.map((m) => [m.id, m]));
+      const polys = parseRadianceRad(res.files['glazing.rad'] ?? '').polygons;
+      let hits = 0;
+      let totalT = 1;
+      for (const poly of polys) {
+        if (!hitTri(orig, dir, poly.vertices)) continue;
+        hits++;
+        const mat = mats.get(poly.materialId)!;
+        expect(mat.primitive).toBe('glass');
+        totalT *= transmissivityToTransmittance(mat.args[0]);
+      }
+      return { hits, t: totalT };
+    };
+
+    const assertNoRayHoles = (
+      label: string,
+      origMeshes: readonly MeshData[],
+      res: ReturnType<typeof exportRadianceFromMeshes>,
+      rays: ReadonlyArray<readonly [[number, number, number], [number, number, number]]>,
+    ): void => {
+      const origTris: Array<readonly [[number, number, number], [number, number, number], [number, number, number]]> = [];
+      for (const m of origMeshes) {
+        for (let i = 0; i + 2 < m.indices.length; i += 3) {
+          const toZ = (idx: number): [number, number, number] => [
+            m.positions[idx * 3], -m.positions[idx * 3 + 2], m.positions[idx * 3 + 1],
+          ];
+          origTris.push([toZ(m.indices[i]), toZ(m.indices[i + 1]), toZ(m.indices[i + 2])]);
+        }
+      }
+      const exportedPolys = parseRadianceRad(res.files['glazing.rad'] ?? '').polygons;
+      let origHitCount = 0;
+      for (const [orig, dir] of rays) {
+        if (!origTris.some((tri) => hitTri(orig, dir, tri))) continue;
+        origHitCount++;
+        const expHit = exportedPolys.some((poly) => hitTri(orig, dir, poly.vertices));
+        expect(expHit, `${label}: ray from [${orig.join(',')}] hit original glass but missed exported glass`).toBe(true);
+      }
+      expect(origHitCount, `${label}: sample rays must hit original glass`).toBeGreaterThan(0);
+    };
+
+    const rotatedBoxZ = (
+      expressId: number,
+      cx: number,
+      cy: number,
+      w: number,
+      d: number,
+      z0: number,
+      z1: number,
+      angleDeg: number,
+      color: [number, number, number, number],
+    ): MeshData => {
+      const rad = (angleDeg * Math.PI) / 180;
+      const c = Math.cos(rad), s = Math.sin(rad);
+      const corners: [number, number][] = [
+        [-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2],
+      ];
+      // Build in Radiance Z-up, then convert to viewer Y-up (vx = rx, vy = rz, vz = -ry).
+      const pts: number[] = [];
+      for (const z of [z0, z1]) {
+        for (const [lx, ly] of corners) {
+          const rx = cx + lx * c - ly * s;
+          const ry = cy + lx * s + ly * c;
+          pts.push(rx, z, -ry);
+        }
+      }
+      const indices = new Uint32Array([
+        0, 2, 1, 0, 3, 2,
+        4, 5, 6, 4, 6, 7,
+        0, 1, 5, 0, 5, 4,
+        1, 2, 6, 1, 6, 5,
+        2, 3, 7, 2, 7, 6,
+        3, 0, 4, 3, 4, 7,
+      ]);
+      return {
+        expressId, ifcType: 'IfcWindow',
+        positions: new Float32Array(pts), normals: new Float32Array(pts.length),
+        indices, color,
+      };
+    };
+
+    // 1. Flat skylight with two 1 x 3 m panes side by side, rotated 30° and 45° in plan.
+    for (const deg of [30, 45]) {
+      const rad = (deg * Math.PI) / 180;
+      const dx = Math.cos(rad) * 1.1;
+      const dy = Math.sin(rad) * 1.1;
+      const p1 = rotatedBoxZ(91, 0, 0, 1, 3, 3, 3.02, deg, [1, 1, 1, 0.4]);
+      const p2 = rotatedBoxZ(91, dx, dy, 1, 3, 3, 3.02, deg, [1, 1, 1, 0.4]);
+      const res = exportRadianceFromMeshes([p1, p2], { latitude: 47.3769, longitude: 8.5417 });
+      const h1 = transOfRad(res, [0.15, 0.1, 0], [0, 0, 1]);
+      const h2 = transOfRad(res, [dx + 0.15, dy + 0.1, 0], [0, 0, 1]);
+      expect(h1.hits, `skylight ${deg} deg pane 1`).toBe(1);
+      expect(h2.hits, `skylight ${deg} deg pane 2`).toBe(1);
+      expect(h1.t).toBeCloseTo(0.6, 2);
+      expect(h2.t).toBeCloseTo(0.6, 2);
+      expect(res.warnings).toEqual([]);
+      const skylightRays: Array<[[number, number, number], [number, number, number]]> = [];
+      for (let gx = -2.2; gx <= 2.5; gx += 0.35) {
+        for (let gy = -2.2; gy <= 2.5; gy += 0.35) skylightRays.push([[gx, gy, 0], [0, 0, 1]]);
+      }
+      assertNoRayHoles(`skylight ${deg} deg`, [p1, p2], res, skylightRays);
+    }
+
+    // 2. Two extruded triangular panes divided by a diagonal (same element).
+    const triPrism = (
+      expressId: number,
+      a: [number, number],
+      b: [number, number],
+      c: [number, number],
+    ): MeshData => {
+      // Viewer Y-up: vx = rx, vy = rz, vz = -ry; extrude in ry from 0 to 0.02.
+      const v = (p: [number, number], ry: number): [number, number, number] => [p[0], p[1], -ry];
+      const pts = [
+        ...v(a, 0), ...v(b, 0), ...v(c, 0),
+        ...v(a, 0.02), ...v(b, 0.02), ...v(c, 0.02),
+      ];
+      const idx = new Uint32Array([
+        0, 1, 2, 3, 5, 4,
+        0, 3, 4, 0, 4, 1,
+        1, 4, 5, 1, 5, 2,
+        2, 5, 3, 2, 3, 0,
+      ]);
+      return {
+        expressId, ifcType: 'IfcWindow',
+        positions: new Float32Array(pts), normals: new Float32Array(pts.length),
+        indices: idx, color: [1, 1, 1, 0.4],
+      };
+    };
+    const diagA = triPrism(92, [0, 0], [2, 0], [2, 2]);
+    const diagB = triPrism(92, [0, 0], [2, 2], [0, 2]);
+    const diagRes = exportRadianceFromMeshes([diagA, diagB], { latitude: 47.3769, longitude: 8.5417 });
+    expect(transOfRad(diagRes, [1.5, -1, 0.5], [0, 1, 0]).t).toBeCloseTo(0.6, 2);
+    expect(transOfRad(diagRes, [0.5, -1, 1.5], [0, 1, 0]).t).toBeCloseTo(0.6, 2);
+    expect(diagRes.warnings).toEqual([]);
+
+    // 3. Bay window as one welded bent closed solid (135°, legs 2 m and 1 m).
+    const buildBentBaySolid = (expressId: number): MeshData => {
+      // Plan outline (rx, ry) of an extruded 0.02 m thick bent bay: leg 1 along +X (0..2),
+      // leg 2 turning 45° (135° interior angle) for 1 m.
+      const s2 = Math.SQRT1_2;
+      const t = 0.02;
+      const outer: [number, number][] = [
+        [0, 0], [2, 0], [2 + s2, s2],
+        [2 + s2 - t * s2, s2 + t * s2],
+        [2 - t * Math.tan(Math.PI / 8), t],
+        [0, t],
+      ];
+      const n = outer.length;
+      const pts: number[] = [];
+      for (const z of [0, 1.5]) {
+        for (const [rx, ry] of outer) pts.push(rx, z, -ry);
+      }
+      const idx: number[] = [];
+      // Bottom & top caps (fan from vertex 4 which sees all vertices in this reflex-free decomposition via strip).
+      const quadFans: [number, number, number][] = [[0, 1, 4], [0, 4, 5], [1, 2, 3], [1, 3, 4]];
+      for (const [a, b, c] of quadFans) {
+        idx.push(a, c, b); // bottom (z=0)
+        idx.push(n + a, n + b, n + c); // top (z=1.5)
+      }
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        idx.push(i, j, n + j, i, n + j, n + i);
+      }
+      return {
+        expressId, ifcType: 'IfcWindow',
+        positions: new Float32Array(pts), normals: new Float32Array(pts.length),
+        indices: new Uint32Array(idx), color: [1, 1, 1, 0.4],
+      };
+    };
+    const bayRes = exportRadianceFromMeshes([buildBentBaySolid(93)], { latitude: 47.3769, longitude: 8.5417 });
+    const leg1Hit = transOfRad(bayRes, [0.7, -1, 0.4], [0, 1, 0]);
+    const leg2Hit = transOfRad(bayRes, [2 + 0.4 * Math.SQRT1_2 + 0.5, 0.4 * Math.SQRT1_2 - 0.5, 0.4], [-Math.SQRT1_2, Math.SQRT1_2, 0]);
+    expect(leg1Hit.hits).toBe(2);
+    expect(leg2Hit.hits).toBe(2);
+    expect(leg1Hit.t).toBeCloseTo(0.6, 2);
+    expect(leg2Hit.t).toBeCloseTo(0.6, 2);
+
+    // 4. Opaque-styled window: separate pane + hollow frame ring (both 0.10 m and 0.25 m frames) -> zero holes.
+    for (const fw of [0.10, 0.25]) {
+      const frameParts = [
+        boxMesh(94, 'IfcWindow', [0, 0, -0.06], [2, fw, 0], [0.5, 0.5, 0.5, 1]),
+        boxMesh(94, 'IfcWindow', [0, 1.5 - fw, -0.06], [2, 1.5, 0], [0.5, 0.5, 0.5, 1]),
+        boxMesh(94, 'IfcWindow', [0, fw, -0.06], [fw, 1.5 - fw, 0], [0.5, 0.5, 0.5, 1]),
+        boxMesh(94, 'IfcWindow', [2 - fw, fw, -0.06], [2, 1.5 - fw, 0], [0.5, 0.5, 0.5, 1]),
+      ];
+      const pane = boxMesh(94, 'IfcWindow', [fw, fw, -0.04], [2 - fw, 1.5 - fw, -0.02], [0.5, 0.5, 0.5, 1]);
+      const res = exportRadianceFromMeshes([...frameParts, pane], { latitude: 47.3769, longitude: 8.5417 });
+      const paneHit = transOfRad(res, [0.7, -1, 0.5], [0, 1, 0]);
+      const frameHit = transOfRad(res, [fw * 0.4, -1, 0.5], [0, 1, 0]);
+      expect(paneHit.hits, `opaque window frame=${fw} pane`).toBe(1);
+      expect(frameHit.hits, `opaque window frame=${fw} frame`).toBe(1);
+      expect(paneHit.t).toBeCloseTo(0.65, 2);
+      expect(frameHit.t).toBeCloseTo(0.65, 2);
+      const winRays: Array<[[number, number, number], [number, number, number]]> = [];
+      for (let gx = 0.04; gx <= 1.96; gx += 0.12) {
+        for (let gz = 0.04; gz <= 1.46; gz += 0.12) winRays.push([[gx, -1, gz], [0, 1, 0]]);
+      }
+      assertNoRayHoles(`opaque window frame=${fw}`, [...frameParts, pane], res, winRays);
+    }
+
+    // 5. Planar pane + nested vs protruding closed non-planar body in the same element.
+    const bigPane = boxMesh(95, 'IfcWindow', [0, 0, -0.02], [2, 2, 0], [0.8, 0.9, 1, 0.25]);
+    const nestedBent = buildBentBaySolid(95); // extends beyond y=0.30, so overlaps bigPane without being covered
+    const overlapRes = exportRadianceFromMeshes([bigPane, nestedBent], { latitude: 47.3769, longitude: 8.5417 });
+    // Both parts survive (no hole on leg 2) and an explicit overlap warning is emitted.
+    expect(transOfRad(overlapRes, [1.0, -1, 0.75], [0, 1, 0]).hits).toBeGreaterThanOrEqual(1);
+    expect(transOfRad(overlapRes, [2 + 0.5 * Math.SQRT1_2 + 0.5, 0.5 * Math.SQRT1_2 - 0.5, 0.75], [-Math.SQRT1_2, Math.SQRT1_2, 0]).hits).toBeGreaterThanOrEqual(1);
+    expect(overlapRes.warnings.some((w) => w.includes('overlapping glazing layers'))).toBe(true);
+  });
+
   it('reads VLT from IfcWindowType (with occurrence winning), promotes opaque VLT IfcPlate, and warns on opaque VLT IfcDoor', async () => {
     const ifcText = `ISO-10303-21;
 HEADER;

@@ -1534,12 +1534,15 @@ Export an IFC model for daylight simulation as a complete set of **Radiance** fi
   and optical properties.
 - `geometry.rad` and `glazing.rad` — Z-up metric `polygon` geometry with glazing separated for
   daylight workflows (`IfcSpace`, opening volumes, `IfcVirtualElement`, `IfcAnnotation`, and
-  `IfcGrid` excluded from solid geometry). Closed solid window panes and stacked multi-pane
-  glazing units within one element are simplified to single mid-plane `glass` surfaces so light
-  rays apply the unit transmittance once rather than squaring it. Georeferenced models are
-  exported in the engine's shifted local coordinates (near the origin) rather than large map
-  coordinates, and image textures are not exported (each surface uses its uniform material
-  reflectance or transmittance).
+  `IfcGrid` excluded from solid geometry). Simple closed planar window panes and stacked parallel
+  multi-pane glazing units within one element are simplified to single mid-plane `glass` surfaces
+  when the kept sheet fully covers the removed pane (never removing uncovered glass, rotated
+  skylights, diagonal panes, or bent bay legs); non-planar closed glazing solids split
+  transmittance (`sqrt(T)`), and when an element still contains overlapping glazing layers that
+  cannot be reduced without opening holes, all parts are kept and a warning is emitted.
+  Georeferenced models are exported in the engine's shifted local coordinates (near the origin)
+  rather than large map coordinates, and image textures are not exported (each surface uses its
+  uniform material reflectance or transmittance).
 - `sky.rad` — CIE clear, CIE overcast, or uniform sky, with a `solar` source for the clear
   sky when the sun is above the horizon, computed from site latitude/longitude (`IfcSite` or explicit
   coordinates), site elevation (`IfcSite.RefElevation` when using the model's site, or `0` when

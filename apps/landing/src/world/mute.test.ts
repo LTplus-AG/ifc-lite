@@ -44,3 +44,17 @@ test('nothing is drawn there with a shader that is not ready, for all that wait 
   assert.ok(drew(card.drawn, 'out vec4 surface;'));
   engine.dispose();
 });
+
+test('whether the browser can be asked is asked anew when the graphics card comes back', async () => {
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer);
+  const engine = new Engine(canvas, renderer, { start: 1, quality: 'high' });
+  await pass(frame, 5000);
+  canvas.dispatchEvent(new Event('webglcontextlost'));
+  card.forget();
+  driver.mute = true;
+  canvas.dispatchEvent(new Event('webglcontextrestored'));
+  await pass(frame, 6000);
+  assert.deepEqual([engine.state.ready, card.early], [true, []]);
+  engine.dispose();
+});

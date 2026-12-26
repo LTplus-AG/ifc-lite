@@ -128,11 +128,11 @@ class Line {
    * The browser cannot be asked whether a shader is ready, and three calls each one ready at once. The page stands still
    * for it sooner or later. That may as well be here: for one at a time, and with a breath after it.
    */
-  private readonly mute: boolean;
-
-  constructor(private readonly renderer: Card) {
-    this.mute = !renderer.extensions.has('KHR_parallel_shader_compile');
+  private get mute(): boolean {
+    return !this.renderer.extensions.has('KHR_parallel_shader_compile');
   }
+
+  constructor(private readonly renderer: Card) {}
 
   add(key: object, steps: readonly Step[], turn: Turn): Promise<void> {
     if (this.closed) return Promise.reject(this.closed);

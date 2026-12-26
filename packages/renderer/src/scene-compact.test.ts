@@ -739,6 +739,25 @@ describe('compact meshes in the scene', () => {
     assert.deepEqual(entitiesOf(buckets(scene)), [111, 112]);
   });
 
+  it('#14787 a partial bucket append leaves one registration per paged piece on retry', async t => {
+    const gpu = fakeGpu(), scene = await newScene();
+    upload(scene, gpu, compactBatch([111, 112].map((expressId, i) => ({ expressId, at: [2 * i, 0, 0], size: 1, color: GREY }))));
+    scene.finalizeStreaming(gpu.device, gpu.pipeline);
+    const route = scene.resolveActiveBucket.bind(scene);
+    const fail = t.mock.method(scene, 'resolveActiveBucket', (...args: Parameters<typeof route>) => {
+      if (args[1].expressId === 112) throw new RangeError('routing');
+      return route(...args);
+    });
+    const moves = new Map<number, [number, number, number]>([[111, [7, 0, 0]], [112, [7, 0, 0]]]);
+    assert.throws(() => scene.translateMeshesForEntities(moves), /routing/);
+    fail.mock.restore();
+    for (const id of moves.keys()) assert.equal(scene.getMeshDataPieceList(id)?.length, 1);
+    assert.equal(scene.translateMeshesForEntities(moves), 2);
+    scene.rebuildPendingBatches(gpu.device, gpu.pipeline);
+    assert.equal(scene.getEntityBoundingBox(111)?.min.x, 7);
+    assert.deepEqual([...scene.buckets.values()].flatMap(b => b.meshData.map(m => m.expressId)).sort(), [111, 112]);
+  });
+
   it('#14787 retries page index retirement without appending the same mesh twice', async (t) => {
     const gpu = fakeGpu(), scene = await newScene();
     upload(scene, gpu, compactBatch([

@@ -17,7 +17,8 @@ import { compactRow, materializeCompactMesh } from '@ifc-lite/geometry/compact';
 import type { PageLodBuild } from './compact-lod.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { CompactUploadQueue } from './compact-upload-queue.js';
-import type { SceneCompactHost, Selection } from './scene-compact-host.js';
+import { BATCH_CONSTANTS } from './constants.js';
+import { forgetRegistrations, type SceneCompactHost, type Selection } from './scene-compact-host.js';
 
 export type MoveReason = 'exact' | 'shared';
 export interface MoveChunk { reason: MoveReason; meshes: MeshData[] }
@@ -89,6 +90,20 @@ export class SettleMoves {
     }
     return this.next >= this.chunks.length;
   }
+}
+
+/** Routing failed before the GPU build. The old page still owns the whole selection. */
+export function undoPartialAppend(scene: SceneCompactHost, placed: MeshData[], sources: MeshData[]): void {
+  forgetRegistrations(scene.meshDataMap, new Set(placed));
+  for (const piece of placed) {
+    const bucket = scene.meshDataBucket.get(piece);
+    if (!bucket) continue;
+    const at = bucket.meshData.lastIndexOf(piece);
+    if (at >= 0) bucket.meshData.splice(at, 1);
+    bucket.vertexBytes -= piece.positions.length / 3 * BATCH_CONSTANTS.BYTES_PER_VERTEX;
+    scene.meshDataBucket.delete(piece);
+  }
+  for (const source of sources) scene.addMeshData(source);
 }
 
 /** Keep ownership until the next queue or the buckets accept each mesh. The GPU build may throw after registration. */

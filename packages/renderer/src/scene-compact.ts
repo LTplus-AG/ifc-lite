@@ -24,7 +24,7 @@ import { chosenMembers, forgetRegistrations, normalize, pageMode, pageRefusal, t
 import { registerPlacedMesh } from './scene-meshdata-registry.js';
 import { CompactUploadQueue } from './compact-upload-queue.js';
 import { settlePages, type PageLodBuild } from './compact-lod.js';
-import { appendPaged, cutMoves, demoteQueued, decodedToBuckets, MOVE_CHUNK_INDICES, SettleMoves, type MoveChunk } from './compact-moves.js';
+import { undoPartialAppend, appendPaged, cutMoves, demoteQueued, decodedToBuckets, MOVE_CHUNK_INDICES, SettleMoves, type MoveChunk } from './compact-moves.js';
 import { forgetGroups } from './compact-groups.js';
 import { pageFrame } from './compact-frames.js';
 import type { CompactSnapshotSource } from './scene-snapshot-compact-pages.js';
@@ -349,7 +349,7 @@ export class SceneCompact {
     // The append skips none of these (`demoteChosen` judged their placed copies by its rule; a piece keeps its source's origin) and builds GPU batches last.
     // If it threw before registering them they are in no bucket: the pages still draw them, so pages and registrations stay.
     if (failed && !placed.every((piece) => scene.meshDataMap.get(piece.expressId)?.includes(piece))) {
-      for (const source of sources) scene.addMeshData(source);
+      undoPartialAppend(scene, placed, sources);
       throw failure;
     }
     // Buckets hold them now (their batches built, or pending like any bucket whose build failed): their page ranges go.

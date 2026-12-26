@@ -111,10 +111,11 @@ pub(crate) struct BaseSets<'s, 'a> {
     complex: OnceCell<ComplexValues>,
 }
 
-/// One entity's live property base at one overlay revision.
+/// One entity's live property base at one overlay revision and creation position.
 #[derive(Default)]
 struct Live {
     revision: u64,
+    pending_creations: usize,
     psets: Vec<PSet>,
     predefined: Vec<PredefinedSet>,
 }
@@ -172,7 +173,9 @@ impl<'s, 'a> BaseSets<'s, 'a> {
     }
 
     fn current(&mut self, o: &Overlay, id: u32) -> &Live {
-        if self.cache_p.get(&id).is_none_or(|hit| hit.revision != o.entity_revision) {
+        if self.cache_p.get(&id).is_none_or(|hit| {
+            hit.revision != o.entity_revision || hit.pending_creations != o.pending_creates.len()
+        }) {
             let live = self.read_live(o, id);
             self.cache_p.insert(id, live);
         }

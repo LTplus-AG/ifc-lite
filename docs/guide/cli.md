@@ -474,6 +474,9 @@ ifc-lite export model.ifc --format 3dm --out model.3dm
 # OpenUSD (.usda) — a real Z-up USD stage (whole model; opens in usdview/Blender/Omniverse)
 ifc-lite export model.ifc --format usd --out model.usda
 
+# Phone-ready USDZ (.usdz) — uncompressed 64-byte-aligned Y-up package with textures
+ifc-lite export model.ifc --format usdz --units centimeters --out model.usdz
+
 # CityJSON 2.0 (.city.json) or CityJSONSeq (.city.jsonl) — buildings for city models / GIS,
 # in the model's EPSG CRS when its IfcMapConversion resolves (whole model)
 ifc-lite export model.ifc --format cityjson --out model.city.json
@@ -493,7 +496,7 @@ ifc-lite export model.ifc --format csv --out walls.csv
 
 | Flag | Description |
 |------|-------------|
-| `--format <fmt>` | `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `step`, `ifcx`, `usd`, `3dm`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq`, or `geoparquet` |
+| `--format <fmt>` | `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `step`, `ifcx`, `usd`, `usdz`, `3dm`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq`, or `geoparquet` |
 | `--type <T>` | Filter entities by type |
 | `--where <filter>` | Property filter: `PsetName.PropName=Value` |
 | `--storey <name>` | Filter to elements in a storey |
@@ -507,6 +510,7 @@ ifc-lite export model.ifc --format csv --out walls.csv
 | `--scale <step>` | `cityjson`/`cityjsonseq`: vertex grid in output units (default `0.001`, millimetres) |
 | `--blocks-only` | `cityjson`/`cityjsonseq`: buildings as LoD0/LoD1 only; rooms and elements keep their attributes but no geometry |
 | `--name-by-global-id` | `gltf`/`glb`: make each element one node named by its `GlobalId`, with its mesh parts as children |
+| `--units`, `--up-axis`, `--no-center`, `--no-textures` | `usdz`: output units (`centimeters`/`meters`), vertical axis (`Y`/`Z`), disable origin centering, or omit embedded textures |
 | `--out <file>` | Write to file instead of stdout |
 
 The CityJSON mapping, LoD claims and georeferencing rules are in the
@@ -1369,6 +1373,28 @@ ifc-lite git-diff old.ifc new.ifc --json
 
 ---
 
+### `git-merge` — Semantic Three-Way IFC Merge Driver
+
+Three-way merge `.ifc` files semantically by `GlobalId` and content (`@ifc-lite/diff` + `@ifc-lite/merge`), isolating shared property/quantity sets via copy-on-write, renumbering merged STEP IDs sequentially (`#1..#N`), and running an independent post-merge verification pass before writing output.
+
+```bash
+# Run directly on three files
+ifc-lite git-merge base.ifc ours.ifc theirs.ifc --out merged.ifc
+ifc-lite git-merge base.ifc ours.ifc theirs.ifc --resolve ours --out merged.ifc
+
+# Configure Git to invoke `ifc-lite git-merge` for `*.ifc` merges
+git config merge.ifc.name "IFC semantic three-way merge driver"
+git config merge.ifc.driver "ifc-lite git-merge %O %A %B %L %P"
+# And add `*.ifc merge=ifc` to `.gitattributes` (alongside `*.ifc diff=ifc` if using `git-diff`)
+```
+
+- **Exit codes & working-tree safety**: follows Git's merge driver convention — `0` clean merge, `1` conflicts reported on stderr while keeping the working-tree IFC file valid and parseable (or without modifying the file when verification fails), `2` fatal input, schema, encoding, unit, or size/entity limit refusal without modifying `%A`. Fixed-arity Git driver calls (`%O %A %B %L %P`) are dispatched before global CLI flag parsing so tracked filenames resembling options (such as `--help` or `--out=x.ifc`) work safely.
+- **Independent post-merge verification**: before writing output, `git-merge` independently checks entity presence, IFC class, positional attribute slots, property/quantity/predefined sets, spatial/feature/type/material/classification relations, `IfcRelNests` order, unindexed `IfcRel*` (grouped per anchor), relation `Name`/`Description`, styles/layers/material properties, georeferencing, representation contexts, loose records, and structural/referential integrity — failing closed without writing if any checked edit is unaccounted for or any reference is broken. STEP `#id` numbering, `GlobalId` on content-realigned entities (keeps `ours` and warns when `theirs` re-GUIDed an element), `OwnerHistory`, `HEADER` metadata, and formatting whitespace are intentionally excluded.
+- **Carry-over & refusals**: colours, textures, layers, material properties, representation contexts, `IfcRelNests` child order, relationship `Name`/`Description` attributes, and predefined property sets (such as door linings) are merged along with the elements they describe. Changes that cannot be carried over safely (including models with duplicate identical representation contexts) are reported as conflicts. Zipped `.ifczip` archives and branches declaring different schemas, encodings, or project units are refused (exit `2`); STEP header metadata and `OwnerHistory` keep `ours`.
+- **`--resolve ours` / `--resolve theirs` & known limits**: `--resolve ours` keeps your branch on conflicts and omits newly-added `theirs` elements whose parent storey/host was deleted in `ours` (naming each omitted addition in a warning). `--resolve theirs` deletes what `theirs` deleted while keeping elements unique to `ours` (naming them in a warning; an opening/projection added by `ours` to a deleted host is deleted with it while a door/window in that opening stays, and the warning names both). Warnings are always printed to stderr even when conflicts remain (exit `1`). **Known limits:** under `--resolve theirs`, (1) when `ours` deleted an element and `theirs` changed a group, document, or wall-connection relation that still names it, `--resolve theirs` keeps `ours`'s relation, reports the conflict, and exits `1` (resolve that relation by hand); and (2) when both branches delete walls and also modify the same group or document relation, the independent verifier can fail closed (exit `1`, writing nothing so zero data is lost) rather than completing automatically.
+
+---
+
 ### `rekey` — Carry a Table Across a Revision
 
 Rewrite a CSV or JSON table keyed on one revision's element keys to the next revision, through a lineage `diff --lineage-out` (or the viewer) wrote.
@@ -2199,6 +2225,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `convert` | Convert between IFC schemas (--schema required for IFC/IFCX) |
 | `diff` | Compare two IFC files |
 | `git-diff` | Git external diff driver (element-level IFC semantic diff; also accepts Git's 1/7/9-arg forms) |
+| `git-merge` | Git three-way merge driver for .ifc by GlobalId and content, with sequential ID renumbering |
 | `git-setup` | Print (or with --write, apply) Git .gitattributes & diff.ifc.command setup for .ifc files |
 | `rekey` | Carry a table keyed on old element keys across a revision |
 | `validate` | Structural validation checks (--express: IFC EXPRESS schema rules) |

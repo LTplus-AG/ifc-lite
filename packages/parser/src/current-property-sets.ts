@@ -4,7 +4,7 @@
 import { PropertyValueType, RelationshipType, type PropertySet } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { EntityExtractor } from './entity-extractor.js';
-import type { MetadataReadView } from './effective-metadata-record.js';
+import { hasViewAttributeValue, type MetadataReadView } from './effective-metadata-record.js';
 import { extractPsetsFromIds, type TypePropertyInfo } from './on-demand-extractors.js';
 import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
 import { namesMember } from './relation-members.js';
@@ -45,7 +45,14 @@ function definitions(store: IfcDataStore, id: number, view: PropertyReadView): {
     if (++references > MAX_PROPERTY_REFERENCES) throw new RangeError('Property definition references exceed the read limit');
     return propertyReference(member);
   });
-  const own = type ? refs(record.attributes[5]) : [];
+  const ownSourceRef = type && !hasViewAttributeValue(view, id, 5, 'HasPropertySets')
+    ? getEntityRefFromStore(store, id) : undefined;
+  const own = !type ? [] : ownSourceRef && store.source.length
+    ? new EntityExtractor(store.source).referencesInList(ownSourceRef, 5).filter(target => {
+      if (++references > MAX_PROPERTY_REFERENCES) throw new RangeError('Property definition references exceed the read limit');
+      return target > 0;
+    })
+    : refs(record.attributes[5]);
   const related: number[] = [];
   for (const rel of relations(store, view, id, 'IFCRELDEFINESBYPROPERTIES', RelationshipType.DefinesByProperties)) {
     related.push(...refs(propertyRecord(store, rel, view)?.attributes[5]));

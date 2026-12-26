@@ -87,6 +87,8 @@ const THROWN_RE = new RegExp(`^apps/viewer/src/(${[
   'components/viewer/(csv-import-refusal|import-csv-draft)\\.', 'components/viewer/charts/ChartCard\\.', 'lib/charts/source-filter\\.', 'lib/scripts/import-script',
   // Terrain replacement, zone emission, comparison and BCF review (#14777)
   'lib/site-context/terrain-replacement(-geometry)?\\.', 'lib/zones/emit-spatial-zones\\.', 'lib/compare/(gpu-mesh-evidence|savedComparisons)\\.', 'lib/bcf-publication/review-candidate\\.',
+  // Warnings of an export (#14777)
+  'lib/export/(export-warnings|shown-warning)\\.', 'components/viewer/step-export-source\\.',
   // Opening files (#14777)
   'hooks/ingest/(unsupportedFormat|usePreparedModelFileRoute)\\.', 'lib/file-opening-text\\.', 'services/gltf-bundle\\.',
   // Gaussian captures, IDS BCF viewpoints, and edited-model information check (#14777)

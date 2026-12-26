@@ -3,18 +3,39 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Lossless STEP record & graph utilities for `ifc-lite git-diff`:
+ * Lossless STEP record & graph utilities for Git diff and three-way merge:
  * string/comment-aware reference scanning and rewriting, canonical `#id`-free
- * subgraph hashing, and styled-item indexing.
+ * subgraph hashing, styled-item indexing, forward closure, and sequential
+ * `#1..#N` renumbering.
  */
 
 import { createHash } from 'node:crypto';
 import {
+  decodeStepStringLiteral,
   splitStepTopLevel,
   stepStringLiteralEnd,
 } from '@ifc-lite/encoding';
 import type { ParsedStep, StepRecord } from '@ifc-lite/export';
+import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import { GitIfcLimitError, MAX_STEP_GRAPH_NODES } from './errors.js';
+
+const ATTR_NAMES_CACHE = new Map<string, readonly string[]>();
+
+/** Cached wrapper around `getAttributeNamesAcrossSchemas` so inner loops over 50k+ records stay O(1). */
+export function cachedAttributeNames(ifcType: string): readonly string[] {
+  let names = ATTR_NAMES_CACHE.get(ifcType);
+  if (names === undefined) {
+    names = getAttributeNamesAcrossSchemas(ifcType);
+    ATTR_NAMES_CACHE.set(ifcType, names);
+  }
+  return names;
+}
+
+export interface MutableStepRecord {
+  id: number;
+  type: string;
+  body: string;
+}
 
 /** Records that point at a visited record and therefore belong to its content. */
 export interface AttachmentIndex {
@@ -101,6 +122,35 @@ export function slotRefId(slot: string): number | null {
   const trimmed = stripSlotTrivia(slot);
   const match = /^#(\d+)$/.exec(trimmed);
   return match ? Number(match[1]) : null;
+}
+
+/** Parse a parenthesized reference list `(#1,#2)` -> `[1, 2]`, or `null` if not a ref list. */
+export function slotRefList(slot: string): number[] | null {
+  const trimmed = stripSlotTrivia(slot);
+  if (!trimmed.startsWith('(') || !trimmed.endsWith(')')) return null;
+  const inner = stripSlotTrivia(trimmed.slice(1, -1));
+  if (inner === '') return [];
+  const items = splitStepTopLevel(inner);
+  const ids: number[] = [];
+  for (const item of items) {
+    const id = slotRefId(item);
+    if (id === null) return null;
+    ids.push(id);
+  }
+  return ids;
+}
+
+/** Format a list of express IDs as a STEP SET/LIST literal `(#1,#2)`. */
+export function formatRefList(ids: readonly number[]): string {
+  return `(${ids.map((id) => `#${id}`).join(',')})`;
+}
+
+/** Decode a STEP string literal slot `'...'` to its Unicode string, or `null` if not a string literal. */
+export function decodeSlotString(slot: string): string | null {
+  const trimmed = stripSlotTrivia(slot);
+  if (!trimmed.startsWith("'") || !trimmed.endsWith("'") || trimmed.length < 2) return null;
+  if (stepStringLiteralEnd(trimmed, 0) !== trimmed.length) return null;
+  return decodeStepStringLiteral(trimmed.slice(1, -1));
 }
 
 /** Normalize whitespace outside STEP string literals/comments so formatting-only diffs fold. */
@@ -236,4 +286,104 @@ export function canonicalSubgraphHash(
   }
 
   return `sha256:${createHash('sha256').update(emitted.join('\n')).digest('hex')}`;
+}
+
+/**
+ * Iterative work-budgeted forward closure from `seeds`, stopping before
+ * `stopIds` and pulling in `IFCSTYLEDITEM` records attached to visited items.
+ */
+export function collectForwardClosure(
+  seeds: Iterable<number>,
+  records: ReadonlyMap<number, Pick<StepRecord, 'id' | 'type' | 'body'>>,
+  options: {
+    stopIds?: ReadonlySet<number>;
+    styledIndex?: ReadonlyMap<number, readonly number[]>;
+    maxNodes?: number;
+  } = {},
+): Set<number> {
+  const maxNodes = options.maxNodes ?? MAX_STEP_GRAPH_NODES;
+  const visited = new Set<number>();
+  const stack: number[] = [];
+
+  for (const seed of seeds) {
+    if (!visited.has(seed) && records.has(seed)) {
+      visited.add(seed);
+      stack.push(seed);
+    }
+  }
+
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    const record = records.get(id);
+    if (!record) continue;
+    for (const ref of refsInStepText(record.body)) {
+      if (visited.has(ref) || options.stopIds?.has(ref) || !records.has(ref)) continue;
+      if (visited.size >= maxNodes) {
+        throw new GitIfcLimitError(
+          'graph-budget',
+          `STEP closure walk exceeded ${maxNodes} records.`,
+        );
+      }
+      visited.add(ref);
+      stack.push(ref);
+    }
+    const styled = options.styledIndex?.get(id);
+    if (styled) {
+      for (const styleId of styled) {
+        if (visited.has(styleId) || options.stopIds?.has(styleId) || !records.has(styleId)) continue;
+        if (visited.size >= maxNodes) {
+          throw new GitIfcLimitError(
+            'graph-budget',
+            `STEP closure walk exceeded ${maxNodes} records.`,
+          );
+        }
+        visited.add(styleId);
+        stack.push(styleId);
+      }
+    }
+  }
+
+  return visited;
+}
+
+/**
+ * Renumber a set of STEP records cleanly to consecutive IDs `#1..#N` (skipping
+ * any pre-existing dangling reference IDs so they never collide with real
+ * records), rewrite all `#id` references outside strings/comments, and emit a
+ * valid ISO-10303-21 STEP file.
+ */
+export function renumberRecordsSequential(
+  header: string,
+  records: readonly MutableStepRecord[],
+): { text: string; idMap: Map<number, number>; danglingReferences: number[] } {
+  const sorted = [...records].sort((a, b) => a.id - b.id);
+  const declared = new Set<number>(sorted.map((r) => r.id));
+  const danglingSet = new Set<number>();
+  for (const record of sorted) {
+    for (const ref of refsInStepText(record.body)) {
+      if (!declared.has(ref)) danglingSet.add(ref);
+    }
+  }
+  const danglingReferences = [...danglingSet].sort((a, b) => a - b);
+
+  const idMap = new Map<number, number>();
+  let nextId = 1;
+  for (const record of sorted) {
+    while (danglingSet.has(nextId)) nextId++;
+    idMap.set(record.id, nextId++);
+  }
+
+  const normalizedHeader = header.endsWith('\n') ? header : `${header}\n`;
+  const lines = sorted.map((record) => {
+    const newId = idMap.get(record.id)!;
+    const rewrittenBody = rewriteStepRefs(record.body, (oldId) => `#${idMap.get(oldId) ?? oldId}`);
+    return `#${newId}= ${record.type}(${rewrittenBody});`;
+  });
+
+  const body = lines.length > 0 ? `${lines.join('\n')}\n` : '';
+  return {
+    text: `${normalizedHeader}${body}ENDSEC;\nEND-ISO-10303-21;\n`,
+    idMap,
+    danglingReferences,
+  };
 }

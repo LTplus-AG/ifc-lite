@@ -8,8 +8,9 @@
  */
 
 import { create } from 'zustand';
+import type { ExportWarning } from '@/lib/export/shown-warning';
 
 /** One written file and why it is not a plain success. */
-export interface WarnedFile { modelId: string; filename: string; warnings: readonly string[] }
+export interface WarnedFile { modelId: string; filename: string; warnings: readonly ExportWarning[] }
 
 export const useExportChangesWarnings = create<{ files: readonly WarnedFile[] }>(() => ({ files: [] }));

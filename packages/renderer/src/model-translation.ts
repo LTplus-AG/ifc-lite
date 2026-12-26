@@ -65,6 +65,10 @@ export class ModelTranslations {
   private authored = new WeakMap<Mesh, { base: number[]; written: number[]; offset: Offset; bounds?: Bounds; writtenBounds?: Bounds }>();
   private offsets = new Map<number, Offset>();
   private unfinished = new Set<number>();
+  private pendingInstances = new Set<number>();
+  instancesPending(index: number): boolean { return this.pendingInstances.has(index); }
+  beginInstances(index: number): void { this.pendingInstances.add(index); }
+  endInstances(index: number): void { this.pendingInstances.delete(index); }
   private yaws = new Map<number, ModelYaw>();
   private meshes = new MeshPlacementCache();
   private batches = new WeakMap<Drawable, BatchPlacement>();
@@ -310,6 +314,7 @@ export class ModelTranslations {
   clear(): void {
     this.offsets.clear();
     this.unfinished.clear();
+    this.pendingInstances.clear();
     this.yaws.clear();
     this.authored = new WeakMap();
     this.meshes = new MeshPlacementCache();

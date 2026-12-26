@@ -39,6 +39,10 @@ function dropOrphanedSuppressedBounds(scene: SceneEntityLayer): void {
   }
 }
 
+// Rebuilds replace the frame tuple. A new tuple starts a new baseline.
+type Frame = [number, number, number];
+const frameSources = new WeakMap<Frame, Frame>();
+
 /**
  * A bucket's routing frame is a placed (world) point, like its batch origin, so it moves with its
  * model. Left behind, routing judged later arrivals against a frame the bucket no longer draws in:
@@ -47,12 +51,14 @@ function dropOrphanedSuppressedBounds(scene: SceneEntityLayer): void {
  * were taken against the old placement too.
  */
 function stageBucketFrames(scene: SceneEntityLayer, modelIndex: number, from: readonly [number, number, number], to: readonly [number, number, number]): () => void {
-  const delta = [to[0] - from[0], to[1] - from[1], to[2] - from[2]] as const;
   const moved: { bucket: { frameOrigin?: [number, number, number] }; frame: [number, number, number] }[] = [];
   for (const bucket of scene.buckets.values()) {
     if (!bucket.frameOrigin || bucketModelIndex(bucket.key) !== modelIndex) continue;
     const [x, y, z] = bucket.frameOrigin;
-    moved.push({ bucket, frame: [x + delta[0], y + delta[1], z + delta[2]] });
+    const base: Frame = frameSources.get(bucket.frameOrigin) ?? [x - from[0], y - from[1], z - from[2]];
+    const frame: Frame = [base[0] + to[0], base[1] + to[1], base[2] + to[2]];
+    frameSources.set(frame, base);
+    moved.push({ bucket, frame });
   }
   return () => {
     for (const { bucket, frame } of moved) bucket.frameOrigin = frame;
@@ -93,7 +99,7 @@ export function setModelRotationIn(scene: SceneEntityLayer, bridge: SceneEntityT
 
 /** Show `modelIndex`'s instanced occurrences in the frame its flat meshes were aligned into (#14862). */
 export function setModelInstanceFrameIn(scene: SceneEntityLayer, bridge: SceneEntityTransformBridge, modelIndex: number, frame: InstanceFrame | null): boolean {
-  if (scene.modelTranslations.getInstanceFrame(modelIndex) === frame) return false;
+  if (scene.modelTranslations.getInstanceFrame(modelIndex) === frame && !scene.modelTranslations.instancesPending(modelIndex)) return false;
   scene.keyedInstancing.seal(scene, modelIndex);
   frameSceneModelInstances(translationScope(scene, bridge), modelIndex, frame);
   dropOrphanedSuppressedBounds(scene);

@@ -88,6 +88,15 @@ describe('a model placement that memory runs out in', () => {
     scene.setModelTranslation(0, [7, 0, 0]);
     return scene;
   };
+  it('#14787 restores the routing frames and both edges of GPU boxes after an offset beyond unit precision', () => {
+    const scene = build();
+    scene.setModelTranslation(0, [0, 0, 0]);
+    const before = drawn(scene);
+    scene.setModelTranslation(0, [2 ** 54, 0, 0]);
+    scene.setModelTranslation(0, [0, 0, 0]);
+    assert.deepEqual(drawn(scene), before);
+  });
+
   const full = () => { throw new RangeError('Array buffer allocation failed'); };
   for (const [at, runOut] of [
     ['between two shapes', ({ modelTranslations }: Inside, t: TestContext) => {

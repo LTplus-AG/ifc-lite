@@ -246,10 +246,15 @@ export function translateEntityInGpuBatch(
   return true;
 }
 
-/**
- * Shift every analytical entity box belonging to `modelIndex` for a model translation update. The boxes are moved by the
- * difference, so all of them are made first: nothing changes before the returned function is called. It says whether any moved.
- */
+// Keep the model-space edges. Undoing a large offset by subtraction can erase a whole span.
+const sourceBoxes = new WeakMap<BoundingBox, BoundingBox>();
+export function placedBox(source: BoundingBox, dx: number, dy: number, dz: number): BoundingBox {
+  const placed = cloneBox(source, dx, dy, dz);
+  sourceBoxes.set(placed, source);
+  return placed;
+}
+
+/** Stage every analytical entity box from its baseline before publishing any of them. */
 export function stageModelBoxesInGpuBatches(
   batches: readonly BatchedMesh[],
   modelIndex: number,
@@ -258,16 +263,14 @@ export function stageModelBoxesInGpuBatches(
   batchEntityBoxes: Map<BatchedMesh, Map<number, BoundingBox[]>>,
   cachedRaycastLayers: WeakMap<BatchedMesh, Map<number, BoundingBox>[]>,
 ): () => boolean {
-  const dx = to[0] - from[0];
-  const dy = to[1] - from[1];
-  const dz = to[2] - from[2];
-  if (dx === 0 && dy === 0 && dz === 0) return () => false;
+  if (to.every((v, i) => v === from[i])) return () => false;
+  const place = (box: BoundingBox) => placedBox(sourceBoxes.get(box) ?? cloneBox(box, -from[0], -from[1], -from[2]), ...to);
   const staged: { batch: BatchedMesh; map: Map<number, BoundingBox[]>; boxes: Map<number, BoundingBox[]> }[] = [];
   for (const b of batches) {
     if ((b.modelIndices?.[0] ?? 0) !== modelIndex) continue;
     const map = batchEntityBoxes.get(b);
     if (!map) continue;
-    staged.push({ batch: b, map, boxes: new Map([...map].map(([id, list]) => [id, list.map((box) => cloneBox(box, dx, dy, dz))])) });
+    staged.push({ batch: b, map, boxes: new Map([...map].map(([id, list]) => [id, list.map(place)])) });
   }
   return () => {
     for (const { batch, map, boxes } of staged) {

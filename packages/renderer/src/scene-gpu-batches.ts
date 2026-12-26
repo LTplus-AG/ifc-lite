@@ -9,7 +9,7 @@ import { destroyGpuResources, unionOfBoxes } from './scene-geometry.js';
 import type { BatchedMesh, PickClipState, Vec3 } from './types.js';
 
 import {
-  cloneBox, deleteGpuBatchSpanMeta, getEntityBoundsForModelInGpuBatches, getGpuBatchSpanMeta, mergeBox,
+  cloneBox, placedBox, deleteGpuBatchSpanMeta, getEntityBoundsForModelInGpuBatches, getGpuBatchSpanMeta, mergeBox,
   registerGpuBatchSpanMeta, sameBox, translateEntityInGpuBatch,
   stageModelBoxesInGpuBatches, zeroIndexSpan,
 } from './scene-gpu-translate.js';
@@ -62,16 +62,8 @@ export class SceneGpuBatches {
     const rawModel = batch.modelIndices?.[0];
     const translationModel = rawModel ?? 0;
     const [dx, dy, dz] = translations ? translations.get(translationModel) : ([0, 0, 0] as const);
-    if (dx !== 0 || dy !== 0 || dz !== 0) {
-      batch.origin = batch.origin ? [batch.origin[0] + dx, batch.origin[1] + dy, batch.origin[2] + dz] : [dx, dy, dz];
-      if (batch.bounds) {
-        batch.bounds = {
-          min: [batch.bounds.min[0] + dx, batch.bounds.min[1] + dy, batch.bounds.min[2] + dz],
-          max: [batch.bounds.max[0] + dx, batch.bounds.max[1] + dy, batch.bounds.max[2] + dz],
-        };
-      }
-    }
-    translations?.registerDrawable(batch, translationModel);
+    const original = batch.bounds;
+    translations?.registerDrawable(batch, translationModel, false);
     this.batches.push(batch);
     this.batchSet.add(batch);
     const meta = getGpuBatchSpanMeta(batch);
@@ -81,17 +73,17 @@ export class SceneGpuBatches {
       const explicit = bounds?.get(id);
       if (explicit) {
         const u = spanList && spanList.length > 1 ? unionOfBoxes(spanList) : null;
-        boxMap.set(id, u && sameBox(u, explicit) ? spanList!.map((box) => cloneBox(box, dx, dy, dz)) : [cloneBox(explicit, dx, dy, dz)]);
+        boxMap.set(id, u && sameBox(u, explicit) ? spanList!.map((box) => placedBox(box, dx, dy, dz)) : [placedBox(explicit, dx, dy, dz)]);
       } else if (spanList && spanList.length > 0) {
-        boxMap.set(id, spanList.map((box) => cloneBox(box, dx, dy, dz)));
+        boxMap.set(id, spanList.map((box) => placedBox(box, dx, dy, dz)));
       }
     }
-    if (boxMap.size === 0 && batch.bounds && distinctIds.size === 1) {
+    if (boxMap.size === 0 && original && distinctIds.size === 1) {
       const id = batch.expressIds[0]!;
-      boxMap.set(id, [{
-        min: { x: batch.bounds.min[0], y: batch.bounds.min[1], z: batch.bounds.min[2] },
-        max: { x: batch.bounds.max[0], y: batch.bounds.max[1], z: batch.bounds.max[2] },
-      }]);
+      boxMap.set(id, [placedBox({
+        min: { x: original.min[0], y: original.min[1], z: original.min[2] },
+        max: { x: original.max[0], y: original.max[1], z: original.max[2] },
+      }, dx, dy, dz)]);
     }
     if (boxMap.size > 0) this.batchEntityBoxes.set(batch, boxMap);
     this.invalidateCache();

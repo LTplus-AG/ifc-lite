@@ -117,6 +117,10 @@ export function translateSceneModel(scene: TranslationScene, modelIndex: number,
  * `translateSceneModel`, `rotateSceneModelInstances` and `frameSceneModelInstances`,
  * the writers of an instanced occurrence's transform (#4890, #14862). */
 function placeSceneInstances(scene: TranslationScene, modelIndex: number): void {
+  // CPU placement can succeed before the record or cull upload fails. Until both and
+  // the bounds have finished, resend even an unchanged pose (including yaw/frame retries).
+  const retry = scene.translations.instancesPending(modelIndex);
+  scene.translations.beginInstances(modelIndex);
   for (let i = 0; i < scene.templates.length; i++) {
     const gpu = scene.templates[i], cpu = scene.cpu[i];
     if (!gpu || !cpu || gpu.modelIndex !== modelIndex) continue;
@@ -127,7 +131,7 @@ function placeSceneInstances(scene: TranslationScene, modelIndex: number): void 
       cpu.canonicalAnchors,
       cpu.canonicalMatrixTranslations,
       { min: cpu.localMin, max: cpu.localMax },
-    )) {
+    ) || retry) {
       // A GPU-pool template holds the shared 16 B stand-in (never written); the pool re-uploads via placedTemplate.
       if (gpu.instanceBuffer.size >= cpu.instanceData.byteLength) scene.device?.queue.writeBuffer(gpu.instanceBuffer, 0, cpu.instanceData);
       // placeInstances moved the canonical anchors the delta stream derives from.
@@ -155,6 +159,7 @@ function placeSceneInstances(scene: TranslationScene, modelIndex: number): void 
     }
     scene.clearUnfolded?.(id);
   }
+  scene.translations.endInstances(modelIndex);
 }
 
 /** Turn `modelIndex`'s GPU-instanced occurrences about `yaw` (or clear the
@@ -162,7 +167,7 @@ function placeSceneInstances(scene: TranslationScene, modelIndex: number): void 
  * rotation (#4890); flat/authored/batched geometry rotates through the
  * viewer's bake instead, so nothing else here needs revisiting. */
 export function rotateSceneModelInstances(scene: TranslationScene, modelIndex: number, yaw: ModelYaw | null): boolean {
-  if (!scene.translations.setYaw(modelIndex, yaw)) return false;
+  if (!scene.translations.setYaw(modelIndex, yaw) && !scene.translations.instancesPending(modelIndex)) return false;
   placeSceneInstances(scene, modelIndex);
   return true;
 }
@@ -171,7 +176,7 @@ export function rotateSceneModelInstances(scene: TranslationScene, modelIndex: n
  * `null`): the instanced half of a federation alignment (#14862), whose other
  * half is baked into the flat vertices by the viewer. */
 export function frameSceneModelInstances(scene: TranslationScene, modelIndex: number, frame: InstanceFrame | null): boolean {
-  if (!scene.translations.setInstanceFrame(modelIndex, frame)) return false;
+  if (!scene.translations.setInstanceFrame(modelIndex, frame) && !scene.translations.instancesPending(modelIndex)) return false;
   placeSceneInstances(scene, modelIndex);
   return true;
 }

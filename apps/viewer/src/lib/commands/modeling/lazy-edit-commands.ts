@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
+import { hydrateSnapSolve, isSnapSolveLoaded } from '@/lib/commands/modeling/snap-runtime.entry';
+import { ensureMutationAuthoringRuntime, isMutationAuthoringRuntimeLoaded } from '@/store/slices/mutationSlice.entry';
 import { getModelingCommand, registerModelingCommand } from './registry';
 
 export const BUILTIN_COMMAND_IDS: ReadonlySet<string> = new Set([
@@ -13,9 +14,19 @@ export const BUILTIN_COMMAND_IDS: ReadonlySet<string> = new Set([
 let builtinLoaded = false;
 let builtinPending: Promise<void> | null = null;
 
+// Handles and Paste in Place set up a gesture immediately after launch.
+// Both must wait for the same runtime as startCommand, even for registered commands.
+export function isCommandRuntimeLoaded(): boolean {
+  return isMutationAuthoringRuntimeLoaded() && isSnapSolveLoaded();
+}
+
+function loadCommandRuntime() {
+  return Promise.all([ensureMutationAuthoringRuntime(), hydrateSnapSolve()]);
+}
+
 /** The built-in commands and authoring runtime load on first use. A failed load is retried. */
 export function loadBuiltinCommands(): Promise<void> {
-  builtinPending ??= Promise.all([import('./builtin'), ensureMutationAuthoringRuntime()]).then(
+  builtinPending ??= Promise.all([import('./builtin'), loadCommandRuntime()]).then(
     () => { builtinLoaded = true; },
     (error: unknown) => { builtinPending = null; throw error; },
   );
@@ -27,12 +38,12 @@ export function isLazyEditCommand(id: string): boolean {
   return id === 'element.mirror' || id === 'element.offset' || (!builtinLoaded && BUILTIN_COMMAND_IDS.has(id));
 }
 export async function loadEditCommand(id: string): Promise<void> {
-  if (getModelingCommand(id)) { await ensureMutationAuthoringRuntime(); return; }
+  if (getModelingCommand(id)) { await loadCommandRuntime(); return; }
   if (id === 'element.mirror') {
-    const [{ ELEMENT_MIRROR }] = await Promise.all([import('./commands/element-mirror'), ensureMutationAuthoringRuntime()]);
+    const [{ ELEMENT_MIRROR }] = await Promise.all([import('./commands/element-mirror'), loadCommandRuntime()]);
     if (!getModelingCommand(id)) registerModelingCommand(ELEMENT_MIRROR);
   } else if (id === 'element.offset') {
-    const [{ ELEMENT_OFFSET }] = await Promise.all([import('./commands/element-offset'), ensureMutationAuthoringRuntime()]);
+    const [{ ELEMENT_OFFSET }] = await Promise.all([import('./commands/element-offset'), loadCommandRuntime()]);
     if (!getModelingCommand(id)) registerModelingCommand(ELEMENT_OFFSET);
   } else if (BUILTIN_COMMAND_IDS.has(id)) {
     await loadBuiltinCommands();

@@ -34,7 +34,7 @@ interface Profile { readonly stretches: readonly Stretch[]; readonly ends: Inter
 
 /** Shorter stretches between two outline points are drawing noise, metres. The limits below include it, so that a size
  * exactly on a limit is judged alike in every unit. */
-const NOISE = 1e-6;
+export const NOISE = 1e-6;
 /** Solids this close across the wall are its layers, with or without a cavity, metres. */
 const MAX_CAVITY = 0.5 + NOISE;
 /** A face that moves by more than this at one point of the length is a step, metres. */
@@ -54,8 +54,9 @@ const depth = ([lo, hi]: Interval): number => hi - lo;
 const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
 const cross = ({ at: [a, b] }: Part, t: number): Interval => [mix(a[0], b[0], t), mix(a[1], b[1], t)];
 
-/** The wall between two neighbouring outline points, where all outlines run straight. */
-function partsOver(edges: readonly (readonly [id: number, ax: number, ay: number, bx: number, by: number])[], [from, to]: Interval, metre: number): Part[] {
+/** The wall between two neighbouring outline points, where all outlines run straight; or the point between
+ * them where two of its pieces come too far apart, or close enough, to be one part. */
+function partsOver(edges: readonly (readonly [id: number, ax: number, ay: number, bx: number, by: number])[], [from, to]: Interval, metre: number): Part[] | number {
   const middle = (from + to) / 2;
   const faces = new Map<number, Interval[]>();
   for (const [id, ax, ay, bx, by] of edges) {
@@ -75,8 +76,13 @@ function partsOver(edges: readonly (readonly [id: number, ax: number, ay: number
   const parts: { id: number; at: [Interval, Interval] }[] = [];
   for (const { id, at } of pieces) {
     const last = parts.at(-1);
-    const gap = last ? (at[0][0] + at[1][0] - last.at[0][1] - last.at[1][1]) / 2 : Infinity;
-    if (last && gap <= (id === last.id ? STEP : MAX_CAVITY) * metre) {
+    const gaps = [0, 1].map((i) => (last ? at[i][0] - last.at[i][1] : Infinity));
+    const limit = (last && id === last.id ? STEP : MAX_CAVITY) * metre;
+    if (last && (gaps[0] <= limit) !== (gaps[1] <= limit)) {
+      const x = mix(from, to, (limit - gaps[0]) / (gaps[1] - gaps[0]));
+      if (Math.min(x - from, to - x) > NOISE * metre) return x;
+    }
+    if (last && (gaps[0] + gaps[1]) / 2 <= limit) {
       if (at[0][1] + at[1][1] > last.at[0][1] + last.at[1][1]) last.id = id;
       const both = (i: 0 | 1): Interval => [Math.min(last.at[i][0], at[i][0]), Math.max(last.at[i][1], at[i][1])];
       last.at = [both(0), both(1)];
@@ -149,12 +155,12 @@ function readProfile(rings: readonly PlanRing[], metre: number): Profile {
   })).filter(([, ax, , bx]) => bx > ax);
   const xs = rings.flatMap((ring) => ring.map(([x]) => x)).sort((a, b) => a - b);
   const stretches: Stretch[] = [];
-  for (let i = 1; i < xs.length; i++) {
-    if (xs[i] - xs[i - 1] <= tiny) continue; // points this close count as one
-    const x: Interval = [xs[i - 1], xs[i]];
+  const read = (x: Interval): void => {
+    if (x[1] - x[0] <= tiny) return; // points this close count as one
     const parts = partsOver(edges, x, metre);
-    if (parts.length) stretches.push({ x, parts });
-  }
+    if (typeof parts === 'number') { read([x[0], parts]); read([parts, x[1]]); } else if (parts.length) stretches.push({ x, parts });
+  };
+  for (let i = 1; i < xs.length; i++) read([xs[i - 1], xs[i]]);
   for (let i = 0, next = 0; i < stretches.length; i = Math.max(next, i + 1)) {
     for (next = i; next < stretches.length && stretches[next].parts.length > 1; next++);
     if (next === i || stretches[next - 1].x[1] - stretches[i].x[0] > SLIVER * metre) continue;
@@ -206,6 +212,13 @@ export function wallSectionAcross(rings: readonly PlanRing[], from: number, to: 
   if (points === 0 || points > MAX_POINTS || !(to > from)) return null;
   const { stretches, ends } = profileOf(rings, metre);
   const tiny = NOISE * metre;
+  const first = stretches[0]?.x[0] ?? 0, last = stretches.at(-1)?.x[1] ?? 0;
+  if (to > first && from < last) {
+    // Over a mitre, or where layers are still to begin, the wall is as deep as where it is whole. A wall that is a wedge never is.
+    const [whole, wholeTo] = ends;
+    if (from < whole - tiny && whole < last - tiny) to = Math.max(to, whole);
+    if (to > wholeTo + tiny && wholeTo > first + tiny) from = Math.min(from, wholeTo);
+  }
   const here = stretches.map((stretch) => clip(stretch, from, to, tiny)).filter((stretch) => stretch !== null);
   if (here.length === 0) return null;
   if (here.some(({ parts }) => parts.length > 1)) return 'split';

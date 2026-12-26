@@ -24,7 +24,7 @@
 import { generateIfcGuid } from '@ifc-lite/encoding';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { toNativeLength, type HostAnchor } from './anchor.js';
-import { hostSection, SECTION_REFUSAL } from './wall-section.js';
+import { hostSection, NOISE, SECTION_REFUSAL } from './wall-section.js';
 import {
   assertPositiveFinite,
   emitBodyRepresentation,
@@ -130,10 +130,11 @@ function resolveCutDepth(host: HostAnchor, thickness: number | null, requested: 
   if (requested !== undefined) {
     assertPositiveFinite([requested], `${op}: CutDepth must be positive`);
     const cut = toNativeLength(host, requested);
-    if (thickness !== null && cut < thickness) {
+    // The caller's depth is rounded to the file's unit, the thickness is not: one that is meant to be the thickness is.
+    if (thickness !== null && cut < thickness - NOISE * toNativeLength(host, 1)) {
       throw new Error(`${op}: CutDepth ${requested} is shallower than the host #${host.hostId} body; the opening would not cut through`);
     }
-    return cut;
+    return Math.max(cut, thickness ?? 0);
   }
   if (thickness === null) {
     throw new Error(`${op}: cannot read the thickness of host #${host.hostId} from its Body geometry; pass CutDepth`);

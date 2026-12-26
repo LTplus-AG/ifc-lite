@@ -28,6 +28,11 @@ const C: P[] = [[0, 0], [10, 0], [10, 0.2], [0.2, 0.2], [0.2, 2], [8, 2], [8, 2.
 const STEP: P[] = [[0, 0], [10, 0], [10, 0.4], [6, 0.4], [6, 0.2], [0, 0.2]];
 const MITRED: P[] = [[0, 0], [10, 0], [9.8, 0.2], [0.2, 0.2]];
 const CURVED: P[] = [...arc(0), ...arc(0.2).reverse()];
+const ACUTE: P[] = [[0, 0], [1.5, 0], [0.8, 0.2], [0.7, 0.2]];
+/** 0.1 m apart at one end and 0.9 m at the other, on average as far as layers may be. */
+const APART: P[][] = [box(0, 0, 10, 0.1), [[0, 0.2], [10, 1], [10, 1.1], [0, 0.3]]];
+/** One solid of 0.4 m with a slit in it from the right, 1.9 mm wide at the end and on average less than a step. */
+const SLIT: P[][] = [[[0, 0], [10, 0], [10, 0.2], [0.1, 0.2], [10, 0.2019], [10, 0.4], [0, 0.4]]];
 const LAYERS = [box(0, 0, 10, 0.1), box(0, 0.15, 10, 0.3)];
 
 describe('wallSectionAcross (#15251)', () => {
@@ -88,6 +93,21 @@ describe('wallSectionAcross (#15251)', () => {
     ['a short L, whose leg is no layer', [[[0, 0], [0.7, 0], [0.7, 0.2], [0.2, 0.2], [0.2, 2], [0, 2]]], 0.15, 0.65, 'uneven'],
     ['a rebated end that overhangs by 2 mm', [[[7, 0], [7, 0.124], [0.068, 0.124], [0.07, 0.064], [0, 0.063], [0.002, 0]]], 0, 0.9, [0, 0.124]],
     ['a double wall with a wide cavity', [box(0, 0, 10, 0.12), box(0, 0.47, 10, 0.62)], 2, 3, [0, 0.62]],
+    // An opening that ends before the wall has its full thickness: it still goes through all of the wall.
+    ['an acutely mitred wall, an opening within the mitre', [ACUTE], 0.05, 0.45, [0, 0.2]],
+    ['the same at the other end', [ACUTE.map(([x, y]): P => [0 - x, y])], -0.45, -0.05, [0, 0.2]],
+    ['a mitre that ends at a step, an opening within the mitre', [[[0, 0], [10, 0], [10, 0.6], [0.2, 0.6], [0.2, 0.2]]], 0.02, 0.18, [0, 0.2]],
+    ['layers that end one after another, an opening before the second', [box(0, 0, 10, 0.1), box(0.4, 0.1, 10, 0.3)], 0.05, 0.35, [0, 0.3]],
+    ['the same at the other end of the wall', [box(0, 0, 10, 0.1), box(0, 0.1, 9.6, 0.3)], 9.65, 9.95, [0, 0.3]],
+    ['three layers, an opening before the second', [box(0, 0, 10, 0.1), box(0.3, 0.1, 10, 0.2), box(0.45, 0.2, 10, 0.3)], 0.02, 0.28, [0, 0.3]],
+    ['a wall that is a wedge from end to end', [[[0, 0], [10, 0], [10, 0.4]]], 2, 3, [0, 0.12]],
+    // Two parts that move apart: together where they are close, two walls where they are not.
+    ['parts that move apart, where they are far apart', APART, 9, 9.9, 'split'],
+    ['parts that move apart, where they are close', APART, 1, 1.9, [0, 0.452]],
+    ['parts that move apart, where they come too far apart', APART, 4.5, 5.5, 'split'],
+    ['parts that come together, where they are far apart', APART.map((ring) => ring.map(([x, y]): P => [10 - x, y])), 0.1, 1, 'split'],
+    ['a slit that opens slowly, where it is open', SLIT, 7, 8, 'split'],
+    ['a slit that opens slowly, where it is closed', SLIT, 1, 2, [0, 0.4]],
     ['nothing beside the wall', [PLAIN], 12, 13, null],
     ['no outline', [], 2, 3, null],
   ];
@@ -187,6 +207,14 @@ describe('doors, windows and openings in walls that are not a box (#15251)', () 
     expect(placedBodyExtent(s.store, placed.openingId, s.view)!.max[1]).toBeCloseTo(0.225, 6);
   });
 
+  it('cuts all of a mitred wall, and stands in its middle, where the mitre is longer than the door is wide', async () => {
+    const s = await session(ACUTE);
+    const placed = place(s, 'door', 0.25, { Width: 0.4 });
+    const cut = placedBodyExtent(s.store, placed.openingId, s.view)!, fill = placedBodyExtent(s.store, placed.expressId, s.view)!;
+    expect([cut.min[1], cut.max[1]].map((y) => y.toFixed(6))).toEqual(['-0.050000', '0.250000']);
+    expect(cut.max[1] - (fill.min[2] + fill.max[2]) / 2).toBeCloseTo(0.1, 6);
+  });
+
   const POLYCURVE = /^#1253=.*$/m;
   it('follows the order of an indexed curve, not that of its point list', async () => {
     const s = await session([[0, 0], [0, 0.2], [10, 0], [10, 0.2]], (step) => step.replace(POLYCURVE, '#1253=IFCINDEXEDPOLYCURVE(#1252,(IFCLINEINDEX((1,3,4,2,1))),.F.);'));
@@ -254,6 +282,20 @@ describe('doors, windows and openings in walls that are not a box (#15251)', () 
       }
     });
   }
+
+  it('takes a CutDepth of exactly the wall in millimetres too, and refuses a shallower one', async () => {
+    const s = await session(BOWED.map(([x, y]): P => [x * 1000, y * 1000]), (step) => arcs(step).replace('.LENGTHUNIT.,$,', '.LENGTHUNIT.,.MILLI.,'));
+    const host = resolveHostAnchor(s.store, WALL, s.view);
+    expect(host.lengthUnitScale).toBe(0.001);
+    for (const at of [1.7, 2, 2.9, 3.3, 5, 6.1, 7.3, 8.4]) {
+      const [low, top] = hostSection(host, at * 1000 - 50, at * 1000 + 50) as readonly [number, number];
+      const params = (CutDepth: number) => ({ Width: 0.1, Height: 0.001, CutDepth });
+      expect(() => place(s, 'opening', at, params((top - low) / 1000 - 2e-6))).toThrow(/shallower/);
+      const cut = placedBodyExtent(s.store, place(s, 'opening', at, params((top - low) / 1000)).openingId, s.view)!;
+      expect(cut.min[1] - low).toBeLessThan(1e-9);
+      expect(top - cut.max[1]).toBeLessThan(1e-9);
+    }
+  });
 
   it('takes curved layers without a gap between them for one wall', async () => {
     // Two solids of 0.1 m each; the outline of the lower one reaches a little into the upper one.

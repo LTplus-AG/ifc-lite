@@ -7,7 +7,7 @@ import { createRoomsInStore, updateRoomOutlineInStore, type NewRoom, type RoomUp
 import { roomOutline } from '../../../../../packages/create/src/in-store/room-candidates.js';
 import type { ViewerState } from '@/store';
 import { modelEditTarget, recordModellingEdit, type ModellingStore } from '@/store/slices/mutation-modelling-records';
-import { registerAuthoredElement } from '@/utils/spatialHierarchy';
+import { authoredElementName, registerAuthoredElement } from '@/utils/spatialHierarchy';
 import type { RoomBoundary, RoomCandidate } from './storey-rooms';
 export type { NewRoom, RoomUpdate } from '../../../../../packages/create/src/in-store/room-store.js';
 
@@ -19,8 +19,7 @@ export function registerRooms(store: ModellingStore, modelId: string, storeyId: 
   for (const id of ids) {
     const record = target.view.getNewEntity(id);
     if (!record) continue;
-    const name = record.attributes[2];
-    registerAuthoredElement(hierarchy, storeyId, id, record.type.toUpperCase(), typeof name === 'string' ? name : '');
+    registerAuthoredElement(hierarchy, storeyId, id, record.type.toUpperCase(), authoredElementName(record));
   }
 }
 

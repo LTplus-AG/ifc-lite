@@ -20,7 +20,7 @@ interface SplitPlacement {
 
 /** Read the effective section basis before emitting a piece. The source may
  * have a tilted axis, section roll, or placement parent below the storey. */
-export function readSplitPlacement(env: SplitEnvironment, id: number): SplitPlacement {
+export function readSplitPlacement(env: Pick<SplitEnvironment, 'dataStore' | 'view' | 'editor'>, id: number): SplitPlacement {
   const chain = resolvePlacementChain(env.dataStore, env.view, env.editor, id);
   const reader = new AnchorEntityReader(env.dataStore, env.view);
   const placement = chain ? reader.entity(chain.localPlacementId) : null;

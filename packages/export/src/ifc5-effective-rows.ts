@@ -15,7 +15,12 @@ export interface Ifc5EntityRow {
   description: string;
 }
 
+const quoteLiteral = (value: unknown): unknown =>
+  value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string'
+    ? `'${value.literal.replaceAll("'", "''")}'` : value;
+
 function text(value: unknown): string {
+  if (value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string') return value.literal;
   if (typeof value !== 'string' || value === '$') return '';
   return value.startsWith("'") && value.endsWith("'")
     ? value.slice(1, -1).replaceAll("''", "'") : value;
@@ -93,11 +98,11 @@ export function ifc5EntityRows(store: IfcDataStore, mutationView: MutablePropert
     const created = view?.readNewEntity?.(entity.expressId) ?? view?.getNewEntity(entity.expressId);
     if (!created) continue;
     const record = resolveEffectiveEntityRecord(
-      { type: created.type, attributes: created.attributes },
+      { type: created.type, attributes: created.attributes.map(quoteLiteral) },
       {
         retype: view?.getTypeMutations?.().get(entity.expressId)?.newType,
         named: (view?.getAttributeMutationsForEntity(entity.expressId) ?? []).map(({ name, value }) => [name, value] as const),
-        positional: view?.getPositionalMutationsForEntity(entity.expressId) ?? [],
+        positional: [...(view?.getPositionalMutationsForEntity(entity.expressId) ?? [])].map(([slot, value]) => [slot, quoteLiteral(value)] as const),
       },
       store.schemaVersion,
     );

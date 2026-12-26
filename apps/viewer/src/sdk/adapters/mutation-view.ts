@@ -77,9 +77,11 @@ export function applyAttributeMutationsToEntityData(
     // class does not declare is gone from the saved file, so it is gone here.
     if (retype && names.length > 0 && !names.includes('ObjectType')) next.objectType = '';
     for (const [index, value] of positional ?? []) {
+      const literal = value !== null && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string'
+        ? value.literal : null;
       const trimmed = typeof value === 'string' ? value.trim() : '';
-      const unset = value == null || trimmed === '' || trimmed === '$' || trimmed === '*';
-      const text = unset ? '' : typeof value === 'string'
+      const unset = literal === null && (value == null || trimmed === '' || trimmed === '$' || trimmed === '*');
+      const text = literal !== null ? literal : unset ? '' : typeof value === 'string'
         ? trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")
           ? trimmed.slice(1, -1).replace(/''/g, "'")
           : trimmed

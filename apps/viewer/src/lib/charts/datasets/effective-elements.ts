@@ -8,6 +8,7 @@ import { getAttributeNamesForSchema, normalizeIfcTypeName, resolveEffectiveEntit
 import type { ElementsEntityTable } from '@ifc-lite/charts';
 
 function textValue(value: unknown): string {
+  if (value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string') return value.literal;
   if (typeof value !== 'string' || value === '$' || value === '*') return '';
   const text = value.trim();
   return text.length >= 2 && text.startsWith("'") && text.endsWith("'")

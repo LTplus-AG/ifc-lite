@@ -129,3 +129,35 @@ it('#9352 viewer query reads current raw sets on an occurrence and its type', as
   assert.equal(inherited?.typeName, '');
   assert.equal(inherited?.properties[0].properties[0].value, 'EI90');
 });
+
+it('#14568 query and CSV/JSON export adapters read positional { literal } text (#12, $, "\'#12\'") on a file element verbatim', async () => {
+  await seed();
+  const state = useViewerStore.getState();
+  const view = state.mutationViews.get(MODEL_ID)!;
+  const query = createQueryAdapter(useViewerStore);
+  const exporter = createExportAdapter(useViewerStore);
+
+  for (const text of ['#12', '$', "'#12'"]) {
+    view.setPositionalAttribute(50, 2, { literal: text });
+    view.setPositionalAttribute(50, 3, { literal: text });
+    view.setPositionalAttribute(50, 4, { literal: text });
+
+    const entity = query.entityData(ref);
+    assert.equal(entity?.name, text, `query.entityData Name (${text})`);
+    assert.equal(entity?.description, text, `query.entityData Description (${text})`);
+    assert.equal(entity?.objectType, text, `query.entityData ObjectType (${text})`);
+
+    const [found] = query.entities({ types: ['IfcWall'] });
+    assert.equal(found?.name, text, `query.entities Name (${text})`);
+    assert.equal(found?.description, text, `query.entities Description (${text})`);
+    assert.equal(found?.objectType, text, `query.entities ObjectType (${text})`);
+
+    const jsonRows = exporter.json([ref], ['Name', 'Description', 'ObjectType']) as Record<string, unknown>[];
+    assert.equal(jsonRows[0]?.Name, text, `export.json Name (${text})`);
+    assert.equal(jsonRows[0]?.Description, text, `export.json Description (${text})`);
+    assert.equal(jsonRows[0]?.ObjectType, text, `export.json ObjectType (${text})`);
+
+    const csv = exporter.csv([ref], { columns: ['Name', 'Description', 'ObjectType'] });
+    assert.equal(csv.split('\n')[1], `${text},${text},${text}`, `export.csv row (${text})`);
+  }
+});

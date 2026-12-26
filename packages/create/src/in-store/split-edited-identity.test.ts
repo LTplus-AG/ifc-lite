@@ -52,8 +52,7 @@ describe.each(Object.keys(splits))('a room split by the %s', how => {
     const [globalId, name, objectType] = savedRoom(s, splits[how](s, room));
     expect(globalId).toBe(`'${deriveSplitGlobalId(EDITED, () => false)}'`);
     expect(name).toBe("'New name'");
-    // The split tool leaves the ObjectType of the new room empty.
-    expect(objectType).toBe(how === 'room layout' ? "'Office'" : '$');
+    expect(objectType).toBe("'Office'");
   });
 
   it.each<[string, (s: Session) => void]>([
@@ -72,6 +71,12 @@ describe.each(Object.keys(splits))('a room split by the %s', how => {
   it.each(['#42', '$', '*', '.A.'])('keeps %s as text', async text => {
     const { s, room } = await start();
     for (const slot of ['Name', 'ObjectType'] as const) edits['as literal text'](s, room, slot, text);
-    expect(savedRoom(s, splits[how](s, room)).slice(1)).toEqual([`'${text}'`, how === 'room layout' ? `'${text}'` : '$']);
+    expect(savedRoom(s, splits[how](s, room)).slice(1)).toEqual([`'${text}'`, `'${text}'`]);
+  });
+
+  it('keeps a cleared Name unset instead of defaulting to Space', async () => {
+    const { s, room } = await start();
+    s.view.setAttribute(room, 'Name', '$');
+    expect(savedRoom(s, splits[how](s, room))[1]).toBe('$');
   });
 });

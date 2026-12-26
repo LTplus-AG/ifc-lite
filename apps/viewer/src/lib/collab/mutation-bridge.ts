@@ -29,7 +29,7 @@ import type { CollabSession, CreateEntityOptions, LocalPlacement } from '@ifc-li
 import { noteDeletedRoomEntity } from './deleted-room-entities';
 import { entityForPath, pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
-import { roomAttributeEntityType } from './schema-attribute-names';
+import { roomAttributeEntityType, roomSlotAttributeValue } from './schema-attribute-names';
 import { decodeRoomSlotValue } from './entity-reference-wire';
 import { roomAttributeEdit } from './attribute-edit-wire';
 import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
@@ -201,7 +201,11 @@ export function applyRemoteAttribute(
     const referenceType = sourceMixed ? (id: number) => roomAttributeEntityType(store, view, id) : undefined;
     const decoded = decodeRoomSlotValue(store, entityType, index, value ?? null, referenceType);
     if (!decoded.ok) return decoded.reason;
-    view.setPositionalAttribute(entityId, index, decoded.value);
+    view.setPositionalAttribute(
+      entityId,
+      index,
+      roomSlotAttributeValue(store, entityType, index, decoded.value, attrName.startsWith('bsi::ifc::prop::')) as Parameters<MutablePropertyView['setPositionalAttribute']>[2],
+    );
     return null;
   }
   if (attrName === 'bsi::ifc::class') return isSameIfcClassAttribute(value, entityType) ? null : `no IFC slot for structured attribute ${plainName}`;

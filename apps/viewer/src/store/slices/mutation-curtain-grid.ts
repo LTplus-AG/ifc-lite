@@ -33,7 +33,7 @@ import {
   type GridInStoreParams,
 } from '@ifc-lite/create';
 import type { StoreEditor } from '@ifc-lite/mutations';
-import { registerAuthoredElement } from '@/utils/spatialHierarchy.js';
+import { authoredElementName, registerAuthoredElement } from '@/utils/spatialHierarchy.js';
 import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import { modelEditTarget, recordModellingEdit, type ModellingStore } from './mutation-modelling-records.js';
 import { ensureStoreyPlacement } from './storeyPlacement.js';
@@ -77,8 +77,8 @@ function listInStorey(store: ModellingStore, modelId: string, storeyId: number, 
   const target = modelEditTarget(store.getState(), modelId);
   const hierarchy = target?.dataStore.spatialHierarchy;
   if (!target || !hierarchy) return;
-  const name = target.view.getNewEntity(entityId)?.attributes?.[2];
-  registerAuthoredElement(hierarchy, storeyId, entityId, ifcType, typeof name === 'string' ? name : '');
+  const name = authoredElementName(target.view.getNewEntity(entityId));
+  registerAuthoredElement(hierarchy, storeyId, entityId, ifcType, name);
 }
 
 export function addCurtainWallIn(

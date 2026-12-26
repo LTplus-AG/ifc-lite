@@ -28,6 +28,7 @@ import { activateStorey, deleteStorey, reviewStoreyDeletion } from '@/lib/storey
 import { formatElevation } from '@/lib/storeys/storey-length';
 import { notApplied, storeyOutcomeRefusal } from '@/lib/storeys/storey-text';
 import { modelStoreys } from '@/lib/commands/modeling/workspace-storeys';
+import { authoredElementName } from '@/utils/authoredText';
 import { addStoreyKeepingSession } from './add-storey';
 import { loadStoreyToastAction, storeyUndoAction } from './storey-toast';
 import { StoreyRow } from './StoreyRow';
@@ -80,7 +81,7 @@ export function StoreyManager({ onBack }: { onBack: () => void }) {
     if (!modelId) return;
     const state = useViewerStore.getState();
     const entity = state.mutationViews.get(modelId)?.getNewEntity(storeyId);
-    const name = typeof entity?.attributes[2] === 'string' ? entity.attributes[2] : '';
+    const name = authoredElementName(entity);
     const store = state.models.get(modelId)?.ifcDataStore;
     const elevation = store ? formatElevation(effectiveStoreyElevation(store, state.mutationViews.get(modelId), storeyId)) : '';
     toast.success(t('storeyManager.added', { storey: name, elevation }), [{

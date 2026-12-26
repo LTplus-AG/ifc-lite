@@ -120,6 +120,9 @@ export function usePlacementMutationDrain(params: Params): void {
       if (pending.size > 0) {
         const settled = settledStoreOf(getViewerStoreApi());
         const preserve = (mesh: MeshData) => settled.preserveMeshBuffers(mesh, kind === 'rotations');
+        // Copies the panels still need are taken before the first shape moves: if memory runs out, the queue holds and nothing has moved.
+        for (const id of pending.keys()) scene.getMeshDataPieces?.(id)?.forEach(preserve);
+        for (const { geometryResult } of now.models.values()) for (const mesh of geometryResult?.meshes ?? []) if (pending.has(mesh.expressId)) preserve(mesh);
         const moved = kind === 'translations'
           ? moveShapes(scene, pending, preserve, (write) => translateMeshes(scene, pending, write))
           : moveShapes(scene, null, preserve, (write) => rotateMeshes(scene, pending, write));

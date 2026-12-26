@@ -46,6 +46,7 @@ interface BatchPlacement { modelIndex: number; origin: Offset; bounds: Bounds | 
 export class ModelTranslations {
   private authored = new WeakMap<Mesh, { base: number[]; written: number[]; offset: Offset; bounds?: Bounds; writtenBounds?: Bounds }>();
   private offsets = new Map<number, Offset>();
+  private unfinished = new Map<number, Offset>();
   private yaws = new Map<number, ModelYaw>();
   private meshes = new MeshPlacementCache();
   private batches = new WeakMap<Drawable, BatchPlacement>();
@@ -56,6 +57,14 @@ export class ModelTranslations {
 
   get(modelIndex = 0): Offset { return this.offsets.get(modelIndex) ?? ZERO; }
   isPlaced(modelIndex = 0): boolean { return this.yaws.has(modelIndex) || this.get(modelIndex).some((value) => value !== 0); } // moved or turned from its source frame
+
+  /**
+   * A move of a whole model rewrites many parts, and memory can run out in between. Until {@link endMove} the offset it
+   * came from is kept, so that the next move, also one to the same place, goes over all parts again. Null: none is open.
+   */
+  unfinishedMove(modelIndex: number): Offset | null { return this.unfinished.get(modelIndex) ?? null; }
+  beginMove(modelIndex: number, from: Offset): void { this.unfinished.set(modelIndex, from); }
+  endMove(modelIndex: number): void { this.unfinished.delete(modelIndex); }
 
   set(modelIndex: number, offset: Offset): boolean {
     assertModelTranslation(modelIndex, offset);
@@ -273,6 +282,7 @@ export class ModelTranslations {
 
   clear(): void {
     this.offsets.clear();
+    this.unfinished.clear();
     this.yaws.clear();
     this.authored = new WeakMap();
     this.meshes = new MeshPlacementCache();

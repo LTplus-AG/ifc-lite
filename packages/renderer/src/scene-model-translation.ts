@@ -42,8 +42,9 @@ interface TranslationScene {
 }
 
 export function translateSceneModel(scene: TranslationScene, modelIndex: number, translation: readonly [number, number, number]): boolean {
-  const previous = scene.translations.get(modelIndex);
-  if (!scene.translations.set(modelIndex, translation)) return false;
+  const unfinished = scene.translations.unfinishedMove(modelIndex), previous = unfinished ?? scene.translations.get(modelIndex);
+  if (!scene.translations.set(modelIndex, translation) && !unfinished) return false;
+  scene.translations.beginMove(modelIndex, previous); // the caller ends it, once its own parts have moved too
   const releasedIds = new Set(scene.translations.releasedEntityIds(modelIndex));
   for (const batch of scene.batches) {
     if ((batch.modelIndices?.[0] ?? 0) === modelIndex) for (const id of batchEntities(batch)) releasedIds.add(id);

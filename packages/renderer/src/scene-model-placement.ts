@@ -64,12 +64,13 @@ export function setModelTranslationIn(scene: SceneEntityLayer, bridge: SceneEnti
     scene.compact?.demote({ modelIndex }); // pages cannot follow this: the model draws from buckets first
     scene.keyedInstancing.seal(scene, modelIndex); // placement sizes records from instanceData
   }
-  const previous = scene.modelTranslations.get(modelIndex);
+  const previous = scene.modelTranslations.unfinishedMove(modelIndex) ?? scene.modelTranslations.get(modelIndex);
   const changed = translateSceneModel(translationScope(scene, bridge), modelIndex, translation);
   if (changed) {
     moveBucketFrames(scene, modelIndex, previous, translation);
     bridge.gpuBatches(scene).translateModelBounds(modelIndex, previous, translation);
   }
+  scene.modelTranslations.endMove(modelIndex);
   dropOrphanedSuppressedBounds(scene);
   if (changed) scene.bumpPickGeometryRevision();
   return changed;

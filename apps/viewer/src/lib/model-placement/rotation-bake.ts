@@ -263,6 +263,7 @@ export class ModelRotationBaker {
     const moved: string[] = [];
     for (const [modelId, entry] of this.entries) {
       if (geometryFor(modelId) === entry.geometry && !isZeroRotation(entry.applied)) {
+        entry.owed = true; // if memory runs out here, this model is turned again whatever `applied` says
         applyModelRotation(entry.geometry, entry.baseline, ZERO_ROTATION);
         moved.push(modelId);
       }

@@ -67,6 +67,36 @@ describe('a model placement moves its buckets\' routing frames', () => {
   });
 });
 
+describe('a model placement that memory runs out in', () => {
+  type Inside = { buckets: Map<string, { frameOrigin?: number[] }>; modelTranslations: { placeMesh(mesh: MeshData): MeshData } };
+  const drawn = (scene: Scene) => ({ frames: [...(scene as unknown as Inside).buckets.values()].map(({ frameOrigin }) => frameOrigin),
+    batches: scene.getBatchedMeshes().map(({ origin, bounds }) => ({ origin, bounds })), offset: scene.getModelTranslation(0),
+    boxes: [1, 2, 3].map((id) => scene.getEntityBoundingBox(id)) });
+  for (const [next, offset] of [['the same place', [25, 0, 0]], ['a further one', [40, 5, 0]], ['where it came from', [7, 0, 0]]] as const) {
+    it(`#14787 is finished by the next one, to ${next}`, (t) => {
+      const build = () => {
+        const gpu = fakeGpu(), scene = new Scene();
+        scene.appendToBatches([mesh(1, [0, 0, 0]), mesh(2, [20, 0, 0]), mesh(3, [40, 0, 0])], gpu.device, gpu.pipeline, false);
+        scene.setModelTranslation(0, [7, 0, 0]);
+        return scene;
+      };
+      const expected = build(), scene = build();
+      expected.setModelTranslation(0, offset);
+      const { modelTranslations } = scene as unknown as Inside, place = modelTranslations.placeMesh.bind(modelTranslations);
+      let placed = 0;
+      const full = t.mock.method(modelTranslations, 'placeMesh', (piece: MeshData) => {
+        if (++placed === 2) throw new RangeError('Array buffer allocation failed');
+        return place(piece);
+      });
+      assert.throws(() => scene.setModelTranslation(0, [25, 0, 0]), RangeError);
+      full.mock.restore();
+      assert.equal(scene.setModelTranslation(0, offset), true);
+      assert.deepEqual(drawn(scene), drawn(expected));
+      assert.equal(scene.setModelTranslation(0, offset), false, 'and then nothing is left to do');
+    });
+  }
+});
+
 describe('an element move re-routes a mesh its bucket\'s frame no longer holds', () => {
   // Element 2 carries its own far anchor (origin ~70 km out) with positions pulling it back near the model frame,
   // so routing puts it in the same bucket as element 1. Moving it 65,535 m out keeps its own f32 positions exact

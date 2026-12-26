@@ -170,6 +170,15 @@ export function mirrorEntityDelete(
 
 export type ScalarValue = string | number | boolean | null;
 
+function isSameIfcClassAttribute(value: unknown, entityType: string): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).some((key) => key !== 'code' && key !== 'uri')) return false;
+  if (typeof record.code !== 'string' || record.code.length === 0) return false;
+  if (record.uri !== undefined && typeof record.uri !== 'string') return false;
+  return entityType !== 'Unknown' && record.code.toUpperCase() === entityType.toUpperCase();
+}
+
 /** Apply a room edit by IFC slot where possible. A received null clears the
  * slot (#4931) rather than revealing the stale value in the last snapshot. */
 export function applyRemoteAttribute(
@@ -199,6 +208,9 @@ export function applyRemoteAttribute(
     if (!decoded.ok) return decoded.reason;
     view.setPositionalAttribute(entityId, index, decoded.value);
     return null;
+  }
+  if (attrName === 'bsi::ifc::class') {
+    return isSameIfcClassAttribute(value, entityType) ? null : `no IFC slot for structured attribute ${plainName}`;
   }
   if (value === null || value === undefined) return null;
   if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {

@@ -17,7 +17,8 @@ import {
   extractTypePropertiesOnDemand, IfcParser, mergeInheritedPropertySets, type IfcDataStore,
 } from '@ifc-lite/parser';
 import { __internal, evaluateFilterRules, evaluateFilterRulesFederated } from './filter-evaluate.js';
-import { quantitySetsFor, typePropertySetsFor } from './filter-evaluate-mutations.js';
+import { effectiveFilterFields } from './effective-filter-fields.js';
+import { isTypeObjectClass, quantitySetsFor, typePropertySetsFor } from './filter-evaluate-mutations.js';
 import { Rule, type Combinator, type FilterRule, type PropertyRule, type QuantityRule } from './filter-rules.js';
 
 const ALL = { limit: Number.MAX_SAFE_INTEGER };
@@ -175,7 +176,10 @@ function reference(store: IfcDataStore, rules: readonly FilterRule[], combinator
   const out: number[] = [];
   for (const id of Array.from(__internal.selectIterationSource(store, rules, combinator, undefined, 'm', view) as Iterable<number>)) {
     if (!id || view?.isDeleted(id)) continue;
+    const isType = isTypeObjectClass(effectiveFilterFields(store, view, id).ifcType);
     const matches = (rule: FilterRule): boolean => {
+      // Property and quantity rules without a class rule exclude type objects (#15341).
+      if (isType) return false;
       if (rule.kind === 'quantity') return __internal.matchQuantityRule(rule, __internal.flattenQtys(quantitySetsFor(store, id, view)));
       if (rule.kind !== 'property') throw new Error(rule.kind);
       const own = view ? view.getForEntity(id) as ReturnType<typeof extractPropertiesOnDemand> : extractPropertiesOnDemand(store, id);
@@ -233,6 +237,25 @@ describe('a filter that reads sets by name answers like one that reads all (#152
     expect(raised).toBeGreaterThan(10);
     for (const shape of ['unset name', 'empty name', 'name of another type', 'enumeration', 'list', 'complex', 'missing member', 'empty set', 'broken quantities',
       'missing quantity', 'predefined set', 'set related to a type', 'shared set', 'set listed twice', 'set of definitions', 'predefined set on an element']) expect(seen).toContain(shape);
+  });
+
+  it('still finds IFCDOORTYPE rows when a class rule explicitly names IfcDoorType, with and without a view (#15341)', async () => {
+    const model = randomModel(randomOf(7919));
+    const store = await parse(model.records);
+    const untouched = viewOf(store);
+    const edited = viewOf(store);
+    edited.setProperty(model.walls[0], 'Pset_WallCommon', 'Unrelated', '1', PropertyValueType.String);
+    const propRules: FilterRule[] = [Rule.ifcType(['IfcDoorType']), property('Pset_Missing', 'C', { op: 'isNotSet' })];
+    const qtyRules: FilterRule[] = [Rule.ifcType(['IfcDoorType']), quantity('Other', 'Q', { op: 'lt', value: 100 })];
+    const noViewProp = evaluateFilterRules('m', store, propRules, 'AND', ALL).map((e) => e.expressId).sort((a, b) => a - b);
+    const noViewQty = evaluateFilterRules('m', store, qtyRules, 'AND', ALL).map((e) => e.expressId).sort((a, b) => a - b);
+    expect(noViewProp).toEqual([...model.types].sort((a, b) => a - b));
+    expect(noViewProp).toEqual([42, 43]);
+    expect(noViewQty.every((id) => model.types.includes(id))).toBe(true);
+    for (const view of [untouched, edited]) {
+      expect(evaluateFilterRules('m', store, propRules, 'AND', { ...ALL, mutationView: view }).map((e) => e.expressId).sort((a, b) => a - b)).toEqual(noViewProp);
+      expect(evaluateFilterRules('m', store, qtyRules, 'AND', { ...ALL, mutationView: view }).map((e) => e.expressId).sort((a, b) => a - b)).toEqual(noViewQty);
+    }
   });
 });
 

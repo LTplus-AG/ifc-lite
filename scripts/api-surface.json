@@ -11460,6 +11460,7 @@
     "orderRulesByCost: function",
     "ownPropertySetsFor: function",
     "ownTypeObjectPropertySetsFor: function",
+    "ownTypeObjectQuantitySetsFor: function",
     "parseFilterGroups: function",
     "parseFilterRules: function",
     "parseRequirement: function",

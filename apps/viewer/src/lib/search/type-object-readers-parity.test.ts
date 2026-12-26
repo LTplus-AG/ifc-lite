@@ -395,4 +395,35 @@ describe('viewer reader type-object parity across no view / untouched view / unr
       else assert.equal(idPrefix, baselineFilteredFingerprint, `${label}: filtered chart id fingerprint stays stable`);
     }
   });
+
+  it('Lens, Lists, and Search schema treat type-object HasPropertySets quantities consistently across all three states (#15341)', async () => {
+    const withTypeQto = FIXTURE
+      .replace('#208=IFCWALLTYPE(\'0WType000000000000002A\',$,\'WT-Unused\',$,$,(#210,#218),$,$,$,.STANDARD.);',
+        '#208=IFCWALLTYPE(\'0WType000000000000002A\',$,\'WT-Unused\',$,$,(#210,#218,#220),$,$,$,.STANDARD.);')
+      .replace('ENDSEC;\nEND-ISO-10303-21;',
+        '#220=IFCELEMENTQUANTITY(\'0Qset0000000000000001A\',$,\'Qto_UnusedTypeOnly\',$,$,(#221));\n'
+        + '#221=IFCQUANTITYVOLUME(\'NetVolume\',$,$,9.5,$);\n'
+        + 'ENDSEC;\nEND-ISO-10303-21;');
+    const bytes = new TextEncoder().encode(withTypeQto);
+    const store = await new IfcParser().parseColumnar(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), { disableWorkerScan: true });
+    const models = new Map([['m1', makeModel(store)]]);
+
+    for (const [label, view] of threeViews(store)) {
+      // Lens leaves type objects out of quantity auto-colour and discovery.
+      const lensProvider = createLensDataProvider(models, null, view ? new Map([['m1', view]]) : undefined);
+      assert.equal(lensProvider.getQuantityValue?.(208, 'Qto_UnusedTypeOnly', 'NetVolume'), undefined, `${label}: Lens getQuantityValue excludes type`);
+      assert.deepEqual(lensProvider.getQuantitySets?.(208), [], `${label}: Lens getQuantitySets excludes type`);
+
+      // Lists targeting IfcWallType read the type object's own HasPropertySets quantity set.
+      const listProvider = createListDataProvider(store, 'm1', undefined, view);
+      const qsets = listProvider.getQuantitySets(208);
+      assert.equal(qsets.find((s) => s.name === 'Qto_UnusedTypeOnly')?.quantities[0]?.value, 9.5, `${label}: List reads type HasPropertySets qset`);
+
+      // Search schema omits type-only qsets in whole-model discovery and includes them when IfcWallType is selected.
+      const whole = discoverPropertyAndQuantitySchema(store, undefined, view ?? null);
+      assert.equal(whole.qtos.some(([name]) => name === 'Qto_UnusedTypeOnly'), false, `${label}: whole-model omits type-only qset`);
+      const wallTypeScoped = discoverPropertyAndQuantitySchema(store, ['IfcWallType'], view ?? null);
+      assert.equal(wallTypeScoped.qtos.some(([name]) => name === 'Qto_UnusedTypeOnly'), true, `${label}: IfcWallType includes type-only qset`);
+    }
+  });
 });

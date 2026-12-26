@@ -18,9 +18,9 @@
  */
 import {
   extractPropertiesOnDemand, extractQuantitiesOnDemand, extractAllEntityAttributes,
-  extractTypeEntityOwnProperties, getInheritanceChainAcrossSchemas, normalizeIfcTypeName, type IfcDataStore,
+  extractTypeEntityOwnProperties, extractTypeEntityOwnQuantities, getInheritanceChainAcrossSchemas, normalizeIfcTypeName, type IfcDataStore,
 } from '@ifc-lite/parser';
-import type { PropertyValueType } from '@ifc-lite/data';
+import type { PropertyValueType, QuantitySet } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { AttrRows } from './filter-match.js';
 import { createdFilterRecord } from './effective-filter-fields.js';
@@ -126,6 +126,38 @@ export function quantitySetsFor(store: IfcDataStore, expressId: number, mutation
   if (mutationView.hasQuantityBase()) return overlay;
   const base = extractQuantitiesOnDemand(store, expressId).filter((set) => !mutationView.isQuantitySetDeleted(expressId, set.name));
   return overlayFirstQtySets(overlay, base);
+}
+
+/** A type object's own quantity sets (`HasPropertySets` + `IfcRelDefinesByProperties`),
+ *  with live edits applied when `mutationView` has pending changes — identical
+ *  with and without an untouched view (#15341). */
+export function ownTypeObjectQuantitySetsFor(
+  store: IfcDataStore,
+  expressId: number,
+  mutationView: MutablePropertyView | undefined,
+): QtySets {
+  if (mutationView?.isDeleted(expressId)) return [];
+  const baseOf = (baseId: number): QtySets => {
+    if (!store.source?.length || store.sourceKind === 'tabular') {
+      return store.quantities?.getForEntity?.(baseId) ?? [];
+    }
+    if (!mutationView?.hasPendingChanges()) {
+      return extractTypeEntityOwnQuantities(store, baseId);
+    }
+    let own: QtySets;
+    try {
+      own = extractTypeEntityOwnQuantities(store, baseId, mutationView).filter((set) => set.quantities.length > 0);
+    } catch {
+      // swallow-ok: filter/display reads fall back to source type quantities when an unrelated broken ref trips strict write-back validation
+      own = extractTypeEntityOwnQuantities(store, baseId);
+    }
+    const key = (set: QtySets[number]) => set.globalId ?? set.name;
+    const known = new Set(own.map(key));
+    const related = extractQuantitiesOnDemand(store, baseId, mutationView).filter((set) => !known.has(key(set)));
+    return [...own, ...related];
+  };
+  if (!mutationView?.hasPendingChanges()) return baseOf(expressId);
+  return mutationView.getQuantitiesForEntity(expressId, (baseId) => baseOf(baseId) as QuantitySet[]);
 }
 
 /** The occurrence's root attributes, an edited one overriding its base value

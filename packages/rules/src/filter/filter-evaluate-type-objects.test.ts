@@ -21,8 +21,8 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'vitest';
-import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
-import { PropertyValueType } from '@ifc-lite/data';
+import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, extractTypeEntityOwnQuantities, type IfcDataStore } from '@ifc-lite/parser';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { evaluateFilterRules, evaluateFilterRulesFederated } from './filter-evaluate.js';
 import { evaluateFilterGroups } from './filter-evaluate-groups.js';
@@ -394,5 +394,60 @@ describe('evaluateFilterRules — type object parity with and without mutation v
     } finally {
       store.entityIndex.byId.get = origGet;
     }
+  });
+
+  it('quantity rules exclude type objects without a class rule and match type HasPropertySets identically across all three states (#15341)', async () => {
+    const withTypeQto = FIXTURE
+      .replace('#200=IFCWALLTYPE(\'0WType000000000000001A\',$,\'WT-Std\',$,$,(#210),$,$,$,.STANDARD.);',
+        '#200=IFCWALLTYPE(\'0WType000000000000001A\',$,\'WT-Std\',$,$,(#210,#220),$,$,$,.STANDARD.);')
+      .replace('#208=IFCWALLTYPE(\'0WType000000000000002A\',$,\'WT-Unused\',$,$,(#210),$,$,$,.STANDARD.);',
+        '#208=IFCWALLTYPE(\'0WType000000000000002A\',$,\'WT-Unused\',$,$,(#210,#220),$,$,$,.STANDARD.);')
+      .replace('ENDSEC;\nEND-ISO-10303-21;',
+        '#220=IFCELEMENTQUANTITY(\'0Qset0000000000000001A\',$,\'Qto_WallTypeOwn\',$,$,(#221));\n'
+        + '#221=IFCQUANTITYVOLUME(\'NetVolume\',$,$,12.5,$);\n'
+        + '#270=IFCELEMENTQUANTITY(\'0Qset0000000000000002A\',$,\'Qto_WallTypeOwn\',$,$,(#271));\n'
+        + '#271=IFCQUANTITYVOLUME(\'NetVolume\',$,$,4.0,$);\n'
+        + '#272=IFCRELDEFINESBYPROPERTIES(\'0Rdbq0000000000000001A\',$,$,$,(#100),#270);\n'
+        + 'ENDSEC;\nEND-ISO-10303-21;');
+    const bytes = new TextEncoder().encode(withTypeQto);
+    const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true }) as unknown as IfcDataStore;
+    const viewerViewWithTypeQtos = () => {
+      const view = untouchedViewerView(store);
+      view.setQuantityExtractor((id, current = view) => {
+        if (TYPE_IDS.has(id)) return extractTypeEntityOwnQuantities(store, id, current);
+        return extractQuantitiesOnDemand(store, id, current);
+      });
+      return view;
+    };
+    const editedView = () => {
+      const view = viewerViewWithTypeQtos();
+      view.setProperty(100, 'Pset_Unrelated', 'Note', 'edited-wall', PropertyValueType.Label);
+      view.setProperty(200, 'Pset_Unrelated', 'Note', 'edited-type', PropertyValueType.Label);
+      return view;
+    };
+
+    const untypedQty: FilterRule[] = [Rule.quantity('Qto_WallTypeOwn', 'NetVolume', 'gt', 1)];
+    const untypedSiQty: FilterRule[] = [{ ...Rule.quantity('Qto_WallTypeOwn', 'NetVolume', 'gt', 0), valueUnit: 'si' }];
+    const typedQty: FilterRule[] = [Rule.ifcType(['IfcWallType']), Rule.quantity('Qto_WallTypeOwn', 'NetVolume', 'gt', 10)];
+    const typedSiQty: FilterRule[] = [Rule.ifcType(['IfcWallType']), { ...Rule.quantity('Qto_WallTypeOwn', 'NetVolume', 'gt', 0), valueUnit: 'si' }];
+
+    for (const [rules, expected] of [
+      [untypedQty, [100]],
+      [untypedSiQty, [100]],
+      [typedQty, [200, 208]],
+      [typedSiQty, [200, 208]],
+    ] as Array<[FilterRule[], number[]]>) {
+      const noView = idsFor(store, rules, 'AND', undefined);
+      const untouched = idsFor(store, rules, 'AND', viewerViewWithTypeQtos());
+      const edited = idsFor(store, rules, 'AND', editedView());
+      assert.deepStrictEqual(noView, expected);
+      assert.deepStrictEqual(untouched, expected);
+      assert.deepStrictEqual(edited, expected);
+    }
+
+    // Live quantity edit on a type object (#200) is reflected when the type class is named.
+    const viewWithTypeQtyEdit = viewerViewWithTypeQtos();
+    viewWithTypeQtyEdit.setQuantity(200, 'Qto_WallTypeOwn', 'NetVolume', 2.0, QuantityType.Volume);
+    assert.deepStrictEqual(idsFor(store, typedQty, 'AND', viewWithTypeQtyEdit), [208]);
   });
 });

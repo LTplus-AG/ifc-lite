@@ -15,7 +15,7 @@ import {
 } from '@ifc-lite/parser';
 import { askedSetReads, type AskedSetReads } from './asked-set-reads.js';
 import {
-  ownPropertySetsFor, ownTypeObjectPropertySetsFor, typePropertySetsFor,
+  ownPropertySetsFor, ownTypeObjectPropertySetsFor, ownTypeObjectQuantitySetsFor, typePropertySetsFor,
   quantitySetsFor, attributesFor, mutatedAttributeValue, isTypeObjectClass,
 } from './filter-evaluate-mutations.js';
 
@@ -181,7 +181,11 @@ export function evaluateOneEntity(
     return psetCache ??= flattenPsets(mergeInheritedPropertySets(sourcePsets[0], sourcePsets[1]));
   };
   const qtysFor = (): QtyRows => {
-    if (!qtyCache) qtyCache = flattenQtys(ctx.asked.ownQuantitySets(expressId) ?? quantitySetsFor(ctx.store, expressId, ctx.mutationView));
+    if (!qtyCache) {
+      qtyCache = flattenQtys(isTypeObject
+        ? ownTypeObjectQuantitySetsFor(ctx.store, expressId, ctx.mutationView)
+        : (ctx.asked.ownQuantitySets(expressId) ?? quantitySetsFor(ctx.store, expressId, ctx.mutationView)));
+    }
     return qtyCache;
   };
   const matNamesFor = (): string[] => {
@@ -313,6 +317,7 @@ function evaluateRule(
       if (readsThroughSubject(rule)) return matchRuleThroughSubject(rule, ctx.store, expressId, ctx.mutationView, subjectPsetsFor());
       return psetsFor ? matchPropertyRule(rule, psetsFor(rule.legacyListFirst)) : false;
     case 'quantity':
+      if (isTypeObject && !ctx.allowTypeProperty && !ctx.scopedTypeClasses?.has(normalizeIfcTypeName(fields.ifcType))) return false;
       if (readsThroughSubject(rule)) return matchRuleThroughSubject(rule, ctx.store, expressId, ctx.mutationView);
       return qtysFor ? matchQuantityRule(rule, qtysFor()) : false;
     case 'material': {

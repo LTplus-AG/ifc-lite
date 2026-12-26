@@ -271,6 +271,7 @@ export function createLensDataProvider(
       if (!resolved) return undefined;
       const { ifcDataStore: store, mutationView } = resolved.entry;
       const id = resolved.expressId;
+      if (isTypeObject(store, id, mutationView)) return undefined;
       const findIn = (qsets: ReadonlyArray<{ name: string; quantities: ReadonlyArray<{ name: string; value: number | string }> }>) => {
         for (const qset of qsets) {
           if (qset.name !== qsetName) continue;
@@ -314,6 +315,7 @@ export function createLensDataProvider(
       if (!resolved) return [];
       const { ifcDataStore: store, mutationView } = resolved.entry;
       const id = resolved.expressId;
+      if (isTypeObject(store, id, mutationView)) return [];
 
       // Occurrence qsets, mutation-aware (#5207); merged with type-inherited
       // qsets, base-only (see getQuantityValue), occurrence wins per QUANTITY.

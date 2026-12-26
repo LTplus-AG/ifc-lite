@@ -43,7 +43,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertyRule, QuantityRule } from './filter-rules.js';
 import { nameMatches, propertyCandidates, stringifyValue } from './filter-match.js';
 import { ownUnitSiScale, projectSiScale, projectUnitSymbol, quantityValueSiScale, QUANTITY_MEASURE_TYPE } from './measure-units.js';
-import { isTypeObjectClass, ownPropertySetsFor, ownTypeObjectPropertySetsFor, quantitySetsFor, typePropertySetsFor } from './filter-evaluate-mutations.js';
+import { isTypeObjectClass, ownPropertySetsFor, ownTypeObjectPropertySetsFor, ownTypeObjectQuantitySetsFor, quantitySetsFor, typePropertySetsFor } from './filter-evaluate-mutations.js';
 import { effectiveFilterFields } from './effective-filter-fields.js';
 
 type MeasureSubject = Omit<PropertyRule, 'op' | 'value' | 'valueKind'> | Omit<QuantityRule, 'op' | 'value'>;
@@ -112,7 +112,7 @@ function readProperty(
   const cacheKey = `${expressId}:${fileOnly ? 1 : 0}`;
   let merged = propertySetCache?.get(cacheKey);
   if (!merged) {
-    const isType = isTypeObjectClass(effectiveFilterFields(store, view, expressId).ifcType);
+    const isType = store.entities ? isTypeObjectClass(effectiveFilterFields(store, view, expressId).ifcType) : false;
     const own = isType
       ? ownTypeObjectPropertySetsFor(store, expressId, view)
       : ownPropertySetsFor(store, expressId, editsOf(view, expressId));
@@ -155,11 +155,14 @@ function inheritedTypeQsets(store: IfcDataStore, expressId: number) {
 }
 
 function readQuantity(subject: Extract<MeasureSubject, { kind: 'quantity' }>, store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined): MeasureValue {
-  const own = quantitySetsFor(store, expressId, editsOf(mutationView, expressId));
+  const isType = store.entities ? isTypeObjectClass(effectiveFilterFields(store, mutationView, expressId).ifcType) : false;
+  const own = isType
+    ? ownTypeObjectQuantitySetsFor(store, expressId, mutationView)
+    : quantitySetsFor(store, expressId, editsOf(mutationView, expressId));
   // Both options read the type's quantities: 'aggregation' falls back to
   // the aggregate parent only when neither the element nor its type has
   // the value, the same "own (type included) first" rule as properties.
-  const sets = subject.inherit === 'type' || subject.inherit === 'aggregation'
+  const sets = !isType && (subject.inherit === 'type' || subject.inherit === 'aggregation')
     ? mergeInheritedQuantitySets(own, inheritedTypeQsets(store, expressId))
     : own;
   const values: number[] = [];

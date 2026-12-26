@@ -26,7 +26,7 @@ import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/m
 import { hasClassificationEdits } from '@/components/viewer/properties/effective-classification-systems';
 import {
   propertyCandidates, materialMatchCandidates, ownPropertySetsFor, ownTypeObjectPropertySetsFor,
-  quantitySetsFor, attributesFor, mutatedAttributeValue, isTypeObjectClass,
+  ownTypeObjectQuantitySetsFor, quantitySetsFor, attributesFor, mutatedAttributeValue, isTypeObjectClass,
 } from '@ifc-lite/rules';
 import { resolveEntityPredefinedType } from '@ifc-lite/rules';
 import { canonicalEffectiveType, effectiveCandidateIds, effectiveStoreyOption } from './filter-schema-effective.js';
@@ -153,12 +153,13 @@ export function discoverPropertyAndQuantitySchema(
       for (const p of set.properties) bucket.add(p.name);
     }
   };
-  const addQtos = (entityId: number) => {
-    for (const set of quantitySetsFor(store, entityId, view ?? undefined)) {
+  const addQtos = (entityId: number, allowTypeObject = false) => {
+    const isType = isTypeObjectClass(entityType(entityId));
+    if (isType && !allowTypeObject) return;
+    const sets = isType ? ownTypeObjectQuantitySetsFor(store, entityId, view ?? undefined) : quantitySetsFor(store, entityId, view ?? undefined);
+    for (const set of sets) {
       let bucket = qtoMap.get(set.name);
       if (!bucket) { bucket = new Map(); qtoMap.set(set.name, bucket); }
-      // Unit isn't carried in the on-demand quantity row today - emit "" so the
-      // schema shape matches `filter.rs::FilterSchema`.
       for (const q of set.quantities) if (!bucket.has(q.name)) bucket.set(q.name, '');
     }
   };
@@ -171,7 +172,7 @@ export function discoverPropertyAndQuantitySchema(
     : null;
   if (scopedIds) {
     const allowTypeObject = typeFilter!.some(isTypeObjectClass);
-    for (const id of scopedIds) { addPsets(id, allowTypeObject); addQtos(id); }
+    for (const id of scopedIds) { addPsets(id, allowTypeObject); addQtos(id, allowTypeObject); }
     return finalizePsetQto(psetMap, qtoMap);
   }
 

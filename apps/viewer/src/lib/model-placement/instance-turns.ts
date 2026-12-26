@@ -53,8 +53,8 @@ export function turnInstances(renderer: Pick<Renderer, 'setModelRotation' | 'get
   const drawn = () => { const yaw = (renderer.getScene?.() as Scene | undefined)?.getModelRotation?.(index); return yaw && `${yaw.angle} ${yaw.px} ${yaw.pz}`; };
   const before = drawn();
   try {
-    // The scene skips a heading it already names, so a model that stopped halfway goes back to none first.
-    if (halfTurned.has(modelId)) renderer.setModelRotation(index, 0, [0, 0, 0]);
+    // The scene skips a heading it already names, so a model that stopped halfway gets another one first.
+    if (halfTurned.has(modelId)) renderer.setModelRotation(index, rotation.angle === 0 ? 1 : 0, [0, 0, 0]);
     renderer.setModelRotation(index, rotation.angle, toRenderTranslation(rotation.pivot));
     halfTurned.delete(modelId);
   } catch (error) {

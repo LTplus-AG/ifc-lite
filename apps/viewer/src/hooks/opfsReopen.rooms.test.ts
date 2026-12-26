@@ -676,7 +676,7 @@ async function twoTurnedModels() {
     return found.status === 'ready' ? { walls: found.walls, rooms: found.rooms.map(({ inner }) => corners(inner)) } : found.status;
   };
   const headings = () => [0, 1].map((index) => scene.getModelRotation(index));
-  return { scene, room, headings };
+  return { scene, room, headings, planes };
 }
 
 for (const [when, fail] of [
@@ -721,6 +721,34 @@ for (const [when, fail] of [
     });
   }
 }
+
+it('#14787 a turn that is taken back only in part when memory runs out is taken back completely with the next change', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  await ensureSpaceWasm();
+  const { scene, room, headings, planes } = await twoTurnedModels();
+  const before = room(OTHER, true);
+  assert.ok(typeof before !== 'string');
+  const placed = (scene as unknown as { modelTranslations: { placeInstances(...args: unknown[]): boolean } }).modelTranslations;
+  const place = placed.placeInstances.bind(placed), stop = subscribeModelRotationSync();
+  let shapesTurned = 0;
+  t.mock.method(placed, 'placeInstances', (...args: unknown[]) => {
+    if (++shapesTurned === 3) throw new RangeError('Array buffer allocation failed');
+    return place(...args);
+  });
+  try {
+    assert.throws(() => useViewerStore.setState(({ modelPlacement }) => {
+      const placements = new Map(modelPlacement.placements), other = placements.get(OTHER)!;
+      placements.set(OTHER, { ...other, rotation: { angle: 0, pivot: [0, 0, 0] } });
+      return { modelPlacement: { ...modelPlacement, placements, revision: modelPlacement.revision + 1 } };
+    }), RangeError);
+    assert.equal(headings()[1], null, 'the scene names no turn already');
+    planes.set(OTHER, buildStoreyWorkplane(useViewerStore.getState(), OTHER, STOREY, 0)); // it stands with the heading
+    assert.equal(room(OTHER), 'unavailable');
+    t.mock.restoreAll();
+    useViewerStore.getState().updateModel(OTHER, {});
+    for (const fresh of [false, true]) assert.deepEqual(room(OTHER, fresh), before);
+  } finally { t.mock.restoreAll(); stop(); }
+});
 
 it('#14787 a Room tool that is open while the reference model changes does not keep repeated walls at their old place', async (t) => {
   if (!ensureRoomWasm(t)) return;

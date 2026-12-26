@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
-import { isParserReaderOf, type IfcDataStore } from './columnar-parser.js';
+import { isParserReaderOf, type extractPropertiesOnDemand, type extractQuantitiesOnDemand, type IfcDataStore } from './columnar-parser.js';
 import { readOccurrenceQuantities } from './current-occurrence-quantities.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { extractPsetsFromIds } from './on-demand-extractors.js';
@@ -77,9 +77,10 @@ export function createNamedSetReader(store: IfcDataStore): NamedSetReader | unde
   };
 }
 
+/** What a full read gives. A set without a readable `GlobalId` has none here either. */
 interface SourceSets {
-  propertySets: PropertySet[];
-  quantitySets: QuantitySet[];
+  propertySets: ReturnType<typeof extractPropertiesOnDemand>;
+  quantitySets: ReturnType<typeof extractQuantitiesOnDemand>;
 }
 
 /**
@@ -108,7 +109,7 @@ export function createSourceSetReader<K extends keyof SourceSets>(
   const extractor = new EntityExtractor(store.source);
   const decode = (setIds: number[], asked: (setName: string) => boolean) => (kind === 'propertySets'
     ? extractPsetsFromIds(store, extractor, setIds, undefined, true, asked)
-    : readOccurrenceQuantities(store, setIds, undefined, undefined, undefined, undefined, undefined, false, asked)) as SourceSets[K];
+    : readOccurrenceQuantities(store, setIds, undefined, undefined, undefined, undefined, undefined, false, asked)) satisfies SourceSets[keyof SourceSets] as SourceSets[K];
 
   // A look at the name alone is cheaper than the whole record, but comes on top of it for a set
   // that is asked for. So look first only while most of the last sets were passed over.

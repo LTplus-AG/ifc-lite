@@ -4,7 +4,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { StepTokenizer } from '../src/tokenizer.js';
-import { ColumnarParser, extractPropertiesOnDemand, type IfcDataStore } from '../src/columnar-parser.js';
+import { ColumnarParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '../src/columnar-parser.js';
 import { COMPLEX_PROPERTY_BUDGET_MARKER, complexPropertyOutputBudget } from '../src/property-complex-value.js';
 import { complexPropertyCuts } from '../src/complex-property-store.js';
 import { createNamedSetReader, createSourceSetReader } from '../src/named-set-reader.js';
@@ -122,6 +122,23 @@ describe('a complex property shared by many entities (#7675)', () => {
     }
     // Nothing is kept.
     expect(properties(1, 'Other')[0]).not.toBe(properties(1, 'Other')[0]);
+  });
+
+  it('gives a set without a GlobalId as a full read does, and its type says so', async () => {
+    const store = await parse([
+      "#1=IFCWALL('W000000000000000000001',$,'W',$,$,$,$,$,$);",
+      "#2=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);", '#3=IFCPROPERTYSET($,$,\'S\',$,(#2));',
+      "#4=IFCQUANTITYLENGTH('L',$,$,1.,$);", '#5=IFCELEMENTQUANTITY($,$,\'S\',$,$,(#4));',
+      "#6=IFCRELDEFINESBYPROPERTIES('R000000000000000000006',$,$,$,(#1),#3);", "#7=IFCRELDEFINESBYPROPERTIES('R000000000000000000007',$,$,$,(#1),#5);",
+    ].join('\n'));
+    const [properties] = createSourceSetReader(store, 'propertySets')!(1, 'S'), [quantities] = createSourceSetReader(store, 'quantitySets')!(1, 'S');
+    expect(properties).toEqual(extractPropertiesOnDemand(store, 1)[0]);
+    expect(quantities).toEqual(extractQuantitiesOnDemand(store, 1)[0]);
+    // @ts-expect-error a property set may have no GlobalId
+    const ofProperties: string = properties.globalId;
+    // @ts-expect-error a quantity set may have none either
+    const ofQuantities: string = quantities.globalId;
+    expect([ofProperties, ofQuantities]).toEqual([undefined, undefined]);
   });
 
   it('reads one kind of set without building the map of the other', async () => {

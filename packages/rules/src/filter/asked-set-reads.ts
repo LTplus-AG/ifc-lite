@@ -111,8 +111,8 @@ export function askedSetReads(store: IfcDataStore, rules: readonly FilterRule[],
   const quantities = namedReads(store, 'quantitySets', () => store.onDemandQuantityMap);
   const ofType = new WeakMap<PsetSets, PsetSets>();
   return {
-    ownPropertySets: (expressId) => properties()?.(expressId, askedProperty) as PsetSets | undefined,
-    ownQuantitySets: (expressId) => quantities()?.(expressId, askedQuantity) as QtySets | undefined,
+    ownPropertySets: (expressId) => properties()?.(expressId, askedProperty),
+    ownQuantitySets: (expressId) => quantities()?.(expressId, askedQuantity),
     namedOf(typeSets) {
       // An element without a type brings a new empty list each time.
       if (typeSets.length === 0) return typeSets;

@@ -71,8 +71,10 @@ export async function runListFederated(
     const needsSetReaders = hasRules || definition.columns.some(column => column.source === 'property' || column.source === 'quantity');
     const matchedByModel = new Map<string, Set<number>>();
     const canonical = new Map(options.evaluatorModels?.map((model) => [model.id, model] as const));
-    const runProviders = scoped.map(pair => (needsSetReaders && !canonical.get(pair.modelId)?.mutationView
-      ? pair.providerForRun?.() ?? pair.provider : pair.provider));
+    const runProviders = scoped.map(pair => {
+      const view = canonical.get(pair.modelId)?.mutationView ?? pair.mutationView;
+      return needsSetReaders && view === pair.mutationView ? pair.providerForRun?.() ?? pair.provider : pair.provider;
+    });
     const models: EvaluatorModel[] = scoped.map(({ modelId, store, mutationView }, i) => ({
       ...canonical.get(modelId), id: modelId, store,
       tagIds: state.modelTagAssignments.get(modelId),

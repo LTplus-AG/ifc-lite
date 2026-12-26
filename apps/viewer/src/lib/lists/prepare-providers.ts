@@ -40,7 +40,7 @@ export function prepareListProviders(state: ListProviderState, renderFrame: Rend
     };
     const provider = createProjectUnitListDataProvider(store, name, zoneContext, view);
     pairs.push({ modelId, store, mutationView: view, provider,
-      ...(view ? {} : { providerForRun: () => withNamedListSetReads(provider, store) }),
+      providerForRun: () => withNamedListSetReads(provider, store, view),
     });
   }
   return { pairs, providers: pairs.map((pair) => pair.provider), stores: pairs.map((pair) => pair.store), modelUnits, hasData: pairs.length > 0 };

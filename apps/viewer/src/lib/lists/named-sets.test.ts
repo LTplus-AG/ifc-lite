@@ -17,7 +17,7 @@ import { createLensDataProvider } from '@/lib/lens/adapter';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { createModelMutationView } from '@/utils/model-mutation-view';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { replayPropertyMutation, type MutablePropertyView } from '@ifc-lite/mutations';
 import { prepareListProviders } from './prepare-providers';
 import { runListFederated } from './run-list';
 
@@ -430,4 +430,145 @@ test('#15259 Lists share a set for several conditions and columns of each row', 
     20, 21, 50, 51, 20, 21, 50, 51,
     20, 21, 50, 51, 20, 21, 50, 51,
   ]);
+});
+
+test('#15259 named consumer reads through a live view skip unrelated property members', async (t) => {
+  const decoded = decodedEntityIds(t);
+  for (const kind of ['lens', 'list', 'chart'] as const) {
+    const store = await parse(withoutComplex);
+    const view = createModelMutationView(store, 'm');
+    view.setAttribute(wall, 'Name', 'Edited wall');
+    decoded.length = 0;
+    const value = kind === 'lens' ? lens(store, view).getPropertyValue(wall, propertySet, 'Value')
+      : kind === 'list' ? (await lists(store, view)([property()])).rows[0].values[0]
+        : chartValue(store, property(), wall, view).value;
+    assert.equal(value, 'First', kind);
+    assert.equal(decoded.includes(25), false, `${kind} decoded the unrelated property`);
+  }
+});
+
+test('#15259 named live reads match full reads across generated sets, edits and undo', { timeout: 30_000 }, async () => {
+  for (let seed = 1; seed <= 24; seed++) {
+    let random = seed;
+    const next = () => (random = (Math.imul(random, 1664525) + 1013904223) >>> 0);
+    const generated = withoutComplex.map(row => {
+      if (row.startsWith('#20=')) return row.replace("IFCLABEL('First')", `IFCLABEL('seed-${next() % 31}')`);
+      if (row.startsWith('#21=')) return row.replace("IFCLABEL('Second')", `IFCLABEL('seed-${next() % 31}')`);
+      if (row.startsWith('#42=') && next() % 2 === 0) return row.replace('(#10)', '(#11)');
+      if (row.startsWith('#44=') && next() % 3 === 0) return row.replace('(#10,#11)', '(#11)');
+      return row;
+    });
+    const store = await parse(generated);
+    const view = createModelMutationView(store, 'm');
+    const copy = view.createEntity('IfcWall', ['Wall000000000000000012']).expressId;
+    view.setEntityAlias(copy, wall);
+    if (seed % 2 === 0) view.setAttribute(33, 'Name', propertySet);
+    if (seed % 3 === 0) view.setAttribute(31, 'Name', 'Pset_Renamed');
+    if (seed % 4 === 0) view.deletePropertySet(wall, propertySet, { globalId: 'Set0000000000000000030' });
+    if (seed % 5 === 0) view.deletePropertySet(secondWall, propertySet);
+    if (seed % 7 === 0) view.createPropertySet(secondWall, 'Pset_Added', [{ name: 'Value', value: 'Added' }]);
+    const editId = [wall, secondWall, copy][next() % 3];
+    const previous = view.getForEntity(editId).find(set => set.name === propertySet)?.properties.find(member => member.name === 'Value')?.value;
+    const edit = view.setProperty(editId, propertySet, 'Value', `edit-${next() % 29}`);
+    const names = [propertySet, 'Pset_Unrelated', 'Pset_Renamed', 'Pset_Added'];
+    const columns = names.map(name => property(name));
+    const provider = lens(store, view);
+    const ids = [wall, secondWall, copy];
+    const seen = new Set<number>();
+    provider.forEachEntity(id => {
+      if (!ids.includes(id)) return;
+      seen.add(id);
+      const full = view.getForEntity(id);
+      for (const name of names) {
+        const value = full.filter(set => set.name === name).flatMap(set => set.properties).find(member => member.name === 'Value')?.value;
+        const chart = chartValue(store, property(name), id, view);
+        const expected = chartValue(store, property(name), id, view, true);
+        assert.deepEqual(chart, expected, `chart seed ${seed}, #${id}, ${name}`);
+        // Only Pset_Wanted.Value can fall back to the type in this fixture.
+        if (value !== undefined || name !== propertySet) {
+          assert.equal(provider.getPropertyValue(id, name, 'Value'), value, `lens seed ${seed}, #${id}, ${name}`);
+        }
+      }
+    });
+    assert.deepEqual(seen, new Set(ids));
+    assert.deepEqual(payload(await lists(store, view)(columns)), payload(await lists(store, view, true)(columns)), `list seed ${seed}`);
+    replayPropertyMutation(view, edit, 'undo', true);
+    const restored = view.getForEntity(editId).find(set => set.name === propertySet)?.properties.find(member => member.name === 'Value')?.value;
+    assert.equal(restored, previous, `undo seed ${seed}`);
+    provider.forEachEntity(id => {
+      if (id !== editId) return;
+      const named = provider.getPropertyValue(id, propertySet, 'Value');
+      assert.equal(named ?? null, chartValue(store, property(), id, view, true).value, `lens after undo seed ${seed}`);
+    });
+  }
+});
+
+test('#15259 the same live Lens row sees an edit before its next named field read', async () => {
+  const store = await repeatedFieldsStore();
+  const view = createModelMutationView(store, 'm');
+  const provider = lens(store, view);
+  provider.forEachEntity(id => {
+    if (id !== wall) return;
+    assert.equal(provider.getPropertyValue(id, propertySet, 'First'), 'A');
+    view.setProperty(id, propertySet, 'Second', 'Changed');
+    assert.equal(provider.getPropertyValue(id, propertySet, 'Second'), 'Changed');
+  });
+});
+
+test('#15259 live named readers distinguish the same express id in two models', async () => {
+  const models = new Map<string, ReturnType<typeof fixtureModel>>();
+  const views = new Map<string, MutablePropertyView>();
+  for (const [modelId, idOffset] of [['west', 0], ['east', 1_000_000]] as const) {
+    const store = await repeatedFieldsStore();
+    store.entities.flags[store.entities.expressId.indexOf(wall)] |= EntityFlags.HAS_GEOMETRY;
+    models.set(modelId, { ...fixtureModel(modelId, { idOffset }), ifcDataStore: store, maxExpressId: secondWall });
+    const view = createModelMutationView(store, modelId);
+    view.setProperty(wall, propertySet, 'First', modelId);
+    views.set(modelId, view);
+  }
+  const provider = createLensDataProvider(models, null, views);
+  const seen: string[] = [];
+  provider.forEachEntity((id, modelId) => {
+    if (provider.getEntityAttribute?.(id, 'Name') !== 'Wall') return;
+    assert.equal(provider.getPropertyValue(id, propertySet, 'First'), modelId);
+    seen.push(modelId);
+  });
+  assert.deepEqual(seen, ['west', 'east']);
+  const state = { ...useViewerStore.getState(), models, mutationViews: views, activeModelId: 'west' };
+  const field = { kind: 'property', psetName: propertySet, propertyName: 'First', valueKind: 'category' } as const;
+  const chart = buildElementsDataset({ kind: 'all' }, [field], state);
+  assert.deepEqual(chart.rows.map(row => row.values.at(-1)), ['west', 'east']);
+  const result = await runListFederated({
+    id: 'x', name: 'Both models', createdAt: 0, updatedAt: 0, groups: [], columns: [property(propertySet, 'First')],
+    entityTypes: [IfcTypeEnum.IfcWall], expressIdsByModel: { west: [wall], east: [wall] },
+  }, prepareListProviders(state, {}).pairs, state);
+  assert.deepEqual(result.rows.map(row => row.values[0]), ['west', 'east']);
+});
+
+test('#15259 a chunked list sees a live property added during its yield', { timeout: 30_000 }, async (t) => {
+  const first = 1_000;
+  const last = 21_000;
+  const store = await parse(Array.from({ length: last - first + 1 }, (_, i) => {
+    const id = first + i;
+    return `#${id}=IFCWALL('${String(id).padStart(22, '0')}',$,'Wall',$,$,$,$,$,.NOTDEFINED.);`;
+  }));
+  const view = createModelMutationView(store, 'm');
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'scheduler');
+  let yields = 0;
+  Object.defineProperty(globalThis, 'scheduler', {
+    configurable: true,
+    value: { yield: async () => {
+      if (++yields === 1) view.setProperty(last, propertySet, 'Value', 'Added after the first chunk');
+    } },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'scheduler', previous);
+    else Reflect.deleteProperty(globalThis, 'scheduler');
+  });
+  const groups: ListDefinition['groups'] = [{ combinator: 'AND', rules: [Rule.listCondition({
+    source: 'property', psetName: propertySet, propertyName: 'Value', operator: 'exists', value: '',
+  })] }];
+  const result = await lists(store, view)([property()], groups);
+  assert.ok(yields > 0);
+  assert.deepEqual(result.rows.map(row => [row.entityId, ...row.values]), [[last, 'Added after the first chunk']]);
 });

@@ -80,16 +80,19 @@ export function createElementFieldReader(
   // native source provider, before numeric overlays discard that metadata (#7210).
   const sourceProvider = mutationView ? createListDataProvider(store) : provider;
   const schema = createElementAttributeSchema(store);
-  const named = mutationView ? undefined : createNamedSourceSetReader(store);
+  const named = createNamedSourceSetReader(store, mutationView);
   const propertyNames = new Set<string>();
   const quantityNames = new Set<string>();
   for (const field of fields) {
     if (field.kind === 'property') propertyNames.add(field.psetName);
     if (field.kind === 'quantity') quantityNames.add(field.qsetName);
   }
-  const readProperties = named && limitNamedReads((id, name) => named.propertySets?.(id, name), propertyNames);
+  const readProperties = named && limitNamedReads(
+    (id, name) => name.startsWith('/') ? undefined : named.propertySets?.(id, name),
+    propertyNames,
+  );
   const quantityQueries = new Map<string, string | ((setName: string) => boolean)>();
-  const readQuantities = named && limitNamedReads((id, name) => {
+  const readQuantities = !mutationView && named ? limitNamedReads((id, name) => {
     let query = quantityQueries.get(name);
     if (query === undefined) {
       const legacy = legacyQuantitySetName(name);
@@ -97,7 +100,7 @@ export function createElementFieldReader(
       quantityQueries.set(name, query);
     }
     return named.quantitySets?.(id, query);
-  }, quantityNames);
+  }, quantityNames) : undefined;
   const families = createElementFamilyReader(provider, (id) => definingTypeId(id), sourceProvider, mutationView, readQuantities);
   const attributes = new Map<number, Map<string, unknown>>();
   const occurrenceSets = new Map<number, PropertySet[]>();

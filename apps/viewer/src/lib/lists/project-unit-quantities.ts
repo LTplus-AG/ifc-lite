@@ -83,9 +83,9 @@ export function createProjectUnitListDataProvider(
   };
 }
 
-/** Attach a source-only reader for one list run. The provider can outlive it. */
-export function withNamedListSetReads(provider: ListDataProvider, store: IfcDataStore): ListDataProvider {
-  const named = createNamedSourceSetReader(store);
+/** Attach a reader for one list run. The provider can outlive it. */
+export function withNamedListSetReads(provider: ListDataProvider, store: IfcDataStore, view?: MutablePropertyView): ListDataProvider {
+  const named = createNamedSourceSetReader(store, view);
   if (!named) return provider;
   return {
     ...provider,
@@ -93,7 +93,7 @@ export function withNamedListSetReads(provider: ListDataProvider, store: IfcData
       named.forElement(id);
       return named.propertySets?.(id, name);
     },
-    getQuantitySetsByName: (id, name) => {
+    getQuantitySetsByName: view ? undefined : (id, name) => {
       named.forElement(id);
       const sets = named.quantitySets?.(id, name);
       return sets && quantitySetsInProjectUnits(store, sets);

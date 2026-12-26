@@ -295,8 +295,35 @@ function validPlacementVector(value: IfcAttributeValue, direction: boolean): boo
   return numbers.every(Number.isFinite) && (!direction || numbers.some(number => number !== 0));
 }
 
+// The STEP reader exposes a qualified value as [type, value]. Writing that
+// pair as a positional aggregate would change its meaning.
+function hasDefinedValueTuple(value: IfcAttributeValue): boolean {
+  return Array.isArray(value) && ((value.length === 2 && typeof value[0] === 'string'
+    && /^IFC[A-Z][A-Z0-9_]*$/i.test(value[0])) || value.some(hasDefinedValueTuple));
+}
+
+function trimValues(value: IfcAttributeValue): IfcAttributeValue[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  const result: IfcAttributeValue[] = [];
+  for (const member of value) {
+    if (isReferenceToken(member)) {
+      result.push(member);
+      continue;
+    }
+    const parameter = Array.isArray(member) && member.length === 2 && member[0] === 'IFCPARAMETERVALUE'
+      ? member[1]
+      : member && typeof member === 'object' && 'typed' in member && member.typed.type.toUpperCase() === 'IFCPARAMETERVALUE'
+        ? member.typed.value : undefined;
+    if (typeof parameter !== 'number' || !Number.isFinite(parameter)) return undefined;
+    result.push({ typed: { type: 'IfcParameterValue', value: parameter } });
+  }
+  return result;
+}
+
 /** Refuse damaged or ill-shaped references before they replace valid IFC data. */
-export function decodeRoomSlotValue(store: IfcDataStore, type: string, index: number, value: unknown):
+export function decodeRoomSlotValue(
+  store: IfcDataStore, type: string, index: number, value: unknown, sourceMixed = false,
+):
   { ok: true; value: IfcAttributeValue } | { ok: false; reason: string } {
   const decoded = decodeRoomAttributeValue(store, value);
   if (!decoded.ok) return decoded;
@@ -312,6 +339,14 @@ export function decodeRoomSlotValue(store: IfcDataStore, type: string, index: nu
     : Array.isArray(candidate) && (slot !== 'nonempty-list' || candidate.length > 0) && candidate.every(isReferenceToken);
   if (slot && !omitted && !matchesSlot) {
     return { ok: false, reason: 'expected IFC references in this room attribute' };
+  }
+  if (sourceMixed) {
+    const name = attributeNamesForStore(store, type)[index];
+    if (type.toUpperCase() === 'IFCTRIMMEDCURVE' && (name === 'Trim1' || name === 'Trim2')) {
+      const trims = trimValues(candidate);
+      return trims ? { ok: true, value: trims } : { ok: false, reason: 'unsupported IFC defined value in a curve trim' };
+    }
+    if (hasDefinedValueTuple(candidate)) return { ok: false, reason: 'unsupported IFC defined value in this room attribute' };
   }
   return { ok: true, value: candidate };
 }

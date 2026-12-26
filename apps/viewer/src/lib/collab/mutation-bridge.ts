@@ -29,7 +29,7 @@ import type { CollabSession, CreateEntityOptions, LocalPlacement } from '@ifc-li
 import { noteDeletedRoomEntity } from './deleted-room-entities';
 import { entityForPath, pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
-import { attributeNamesForStore, referenceOnlyAttributeSlotsForStore, roomAttributeEntityType } from './schema-attribute-names';
+import { attributeNamesForStore, referenceAttributeSlotsForStore, referenceOnlyAttributeSlotsForStore, roomAttributeEntityType } from './schema-attribute-names';
 import { decodeRoomSlotValue, placementVectorAttribute } from './entity-reference-wire';
 import { roomAttributeEdit } from './attribute-edit-wire';
 import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
@@ -186,11 +186,14 @@ export function applyRemoteAttribute(
   const existingSlot = attributeNamesForStore(store, previousType).indexOf(plainName);
   const entityType = roomAttributeEntityType(store, view, entityId);
   const index = attributeNamesForStore(store, entityType).indexOf(plainName);
-  // A newly resolved STEP helper needs positional writes for placement data.
-  // Other attributes keep the viewer's existing named path and its text quoting.
+  // Source-only mixed SELECTs need positional writes for structured values.
+  // Scalar text keeps the named path so STEP still quotes it.
   const placementVector = plainName === placementVectorAttribute(entityType);
-  if (index >= 0 && (existingSlot >= 0 || referenceOnlyAttributeSlotsForStore(store, entityType)[index] || placementVector)) {
-    const decoded = decodeRoomSlotValue(store, entityType, index, value ?? null);
+  const referenceOnly = Boolean(referenceOnlyAttributeSlotsForStore(store, entityType)[index]);
+  const sourceMixed = existingSlot < 0 && !referenceOnly && value !== null && typeof value === 'object'
+    && referenceAttributeSlotsForStore(store, entityType)[index] === true;
+  if (index >= 0 && (existingSlot >= 0 || referenceOnly || placementVector || sourceMixed)) {
+    const decoded = decodeRoomSlotValue(store, entityType, index, value ?? null, sourceMixed);
     if (!decoded.ok) return decoded.reason;
     view.setPositionalAttribute(entityId, index, decoded.value);
     return null;

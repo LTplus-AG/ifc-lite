@@ -8,7 +8,7 @@ import { jobNameMatches } from '../core/glob.js';
 import { latestJobs } from '../core/plan-batches.js';
 import type { DoMemory, JobState, RunState, RunStatus } from '../core/world.js';
 import type { GitHubClient } from './client.js';
-import { GitHubApiError, GitHubTransportError } from './errors.js';
+import { BudgetExceededError, GitHubApiError, GitHubTransportError, RateLimitError } from './errors.js';
 import { readJobLog, type JobLogResult } from './job-logs.js';
 import { QUEUE_ACTION_REQUEST_RESERVE } from './workflow-approval.js';
 
@@ -65,6 +65,40 @@ const FAILED = new Set(['failure', 'timed_out']);
 function degradeOrThrow(error: unknown, what: string): void {
   if (!(error instanceof GitHubTransportError || (error instanceof GitHubApiError && error.status >= 500))) throw error;
   console.warn(`queue-bot: ${what} unreadable this tick: ${error.message}`);
+}
+
+// #15101: Actions reports a job limit as cancellation, even when an
+// always() upload then fails. A step timeout or generic cancellation is
+// insufficient. Only the job-level Checks annotation establishes the limit.
+interface Annotation {
+  path: string;
+  annotation_level: string;
+  message: string;
+}
+
+async function readCancellation(client: GitHubClient, api: string, id: number | undefined, job: JobState): Promise<void> {
+  if (id !== undefined && canReadPage(client)) {
+    try {
+      // No resends. Leave all three log reads and the mutation reserve intact.
+      const pagesLeft = client.remainingBudget - QUEUE_ACTION_REQUEST_RESERVE - MAX_EXCERPTS;
+      const { pages, truncated } = await client.paginateChecked<Annotation[]>(
+        `${api}/check-runs/${id}/annotations`, { retry: false }, Math.min(3, pagesLeft),
+      );
+      if (pages.flat().some((a) => a?.path === '.github' && a.annotation_level === 'failure' &&
+          /^The job has exceeded the maximum execution time of (?:\d+h)?(?:\d+m)?\d+s\.?$/.test(a.message))) {
+        job.conclusion = 'timed_out';
+      } else if (!truncated && pages.every(Array.isArray)) {
+        return; // An ordinary cancellation retains its existing classification.
+      }
+    } catch (error) {
+      if (!(error instanceof GitHubApiError || error instanceof GitHubTransportError ||
+          error instanceof RateLimitError || error instanceof BudgetExceededError)) throw error;
+      console.warn(`queue-bot: cannot read cancellation annotations for job ${id}: ${error.message}`);
+    }
+  }
+  // A cleanup failure must not be blamed on the PR when the cause is a
+  // timeout or could not be read. Without evidence keep the cancellation.
+  delete job.failedStep;
 }
 
 /**
@@ -170,6 +204,16 @@ export async function readRuns(
     }
     return 4;
   };
+  // Look only at current required or gated jobs, in batch order. A cancelled
+  // advisory job or an older attempt cannot influence this decision.
+  for (const { run, raws } of out) {
+    const latest = latestBySha.get(run.headSha);
+    for (const [i, job] of run.jobs.entries()) {
+      if (job.conclusion !== 'cancelled' || (!required.includes(job.name) && !jobNameMatches(job.name, failFast))) continue;
+      const hit = latest?.get(job.name);
+      if (hit?.runId === run.runId && hit.attempt === run.attempt) await readCancellation(client, api, raws[i].id, job);
+    }
+  }
   // No budget check: every page read held back MAX_EXCERPTS requests, and a log read costs one (#13701).
   await addExcerpts(out, rank, (id) => readJobLog(client, api, id));
   return out.map((o) => o.run);

@@ -249,7 +249,7 @@ export interface BatchMemory {
   conflict: { pr: number; detail: string } | null;
   /** C-5: the action taken per failed run attempt (`<runId>#<attempt>`), so it is taken once. Optional for older memory. */
   failures?: Record<string, FailureRecord>;
-  /** Runs whose failed jobs were rerun: at most once per (batch, run). */
+  /** Runs whose failed jobs were rerun. A first job timeout has its own retry (#15101). */
   reruns?: number[];
   /** Refused rerun requests per run id; a refusal does not use the rerun up (plan-failure.ts). */
   rerunRequests?: Record<string, { refused: number; at: Millis; detail: string }>;
@@ -263,6 +263,8 @@ export interface FailureRecord {
   action: 'rerun' | 'decide' | 'eject' | 'breaker' | 'rebuild' | 'bisect';
   rule: string;
   decisionId?: string;
+  /** Runs that spent their timeout retry in this rerun request (#15101). */
+  timeoutRunIds?: number[];
   /** Sorted unique gated job names already covered by an early `decide` record (fail-fast). */
   failedJobs?: string[];
 }

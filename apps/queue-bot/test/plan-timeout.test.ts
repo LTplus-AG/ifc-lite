@@ -19,8 +19,7 @@ function fixture(numbers: number[]) {
     m.batches = [batch];
     m.counters.batchSeq = 1;
   });
-  function tick(result: JobState, previous?: DoMemory, superseded = false) {
-    const attempt = previous ? 2 : 1;
+  function tick(result: JobState, previous?: DoMemory, superseded = false, attempt = previous ? 2 : 1) {
     const runs = [run(batch.refSha ?? '', [result], { attempt })];
     if (superseded) runs.push(run(batch.refSha ?? '', [job(node, 'success')], { runId: 101, attempt }));
     return step(world({
@@ -130,4 +129,7 @@ it('#15101: losing the runner does not spend the timeout retry', () => {
   const timeout = tick(job(node, 'timed_out'), lost.memory);
   expect(timeout.actions).toContainEqual({ kind: 'rerunFailed', runId: 100 });
   expect(timeout.memory.pause.safety).toBeNull();
+  const repeated = tick(job(node, 'timed_out'), timeout.memory, false, 3);
+  expect(repeated.actions).toContainEqual(expect.objectContaining({ kind: 'eject', pr: 1 }));
+  expect(repeated.memory.pause.safety).toBeNull();
 });

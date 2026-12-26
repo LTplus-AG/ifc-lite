@@ -79,3 +79,14 @@ it('#15101: limited request budget preserves the action reserve and never assume
   expect(gh.calls('GET', annotations)).toHaveLength(0);
   expect(client.remainingBudget).toBeGreaterThanOrEqual(QUEUE_ACTION_REQUEST_RESERVE);
 });
+
+it.each([
+  { ...limit, message: 'The run was canceled by @maintainer.' },
+  { ...limit, message: 'The step has exceeded the maximum execution time of 25m0s' },
+  { ...limit, path: 'app.ts' },
+])('#15101: a different annotation keeps the cancellation-only gate policy ($message, $path)', async (annotation) => {
+  const { tick } = fixture(true, { status: 200, body: [annotation] });
+  const first = await tick();
+  expect(first.memory.counters.consecutiveInfra).toBe(1);
+  expect((await tick(first.memory)).memory.pause.safety?.cause).toBe('breaker');
+});

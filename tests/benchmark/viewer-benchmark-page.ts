@@ -141,12 +141,11 @@ export class ViewerBenchmarkPage {
    * global and no `VIEWER_BENCHMARK_*` override is applied in that mode, so a
    * global can never shadow the literal query (flags read a global first).
    * The upload mode and worker count are read back from the query itself.
-   */
-  /**
+   *
    * `until` says when the app counts as ready. `quiet-network` is what the benchmarks have always
-   * measured from, and it costs the full 30 s: the model-tabs SharedWorker script never reports as
-   * finished, so the network never goes idle. A functional test asks for `viewport-ready` instead:
-   * the 3D view has its renderer and nothing is loading.
+   * measured from. In CI it runs into its 30 s limit: the network never counts as idle there (the one
+   * request left open in the trace of run 51894160221 was the model-tabs SharedWorker script). A
+   * functional test asks for `viewport-ready`: the 3D view has its renderer and nothing is loading.
    */
   async setup(options: { query?: string; until?: 'quiet-network' | 'viewport-ready' } = {}) {
     // Capture all console logs

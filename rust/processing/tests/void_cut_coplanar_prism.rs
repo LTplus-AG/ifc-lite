@@ -515,17 +515,11 @@ fn own_origin_extended_prism_with_overlapping_residual_stays_closed() {
 
 #[test]
 fn issue_098_wall_10185_own_origin_does_not_regress_open_edges() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/models/ara3d/ISSUE_098_R8_F1_MAB_AR_M3_XX_XXX_MO_7000.IFC");
-    if !path.exists() {
-        assert!(
-            std::env::var_os("IFC_LITE_REQUIRE_FIXTURES").is_none(),
-            "missing required fixture: {}",
-            path.display()
-        );
+    let Some(content) =
+        ifc_lite_testkit::fixture_text("ara3d/ISSUE_098_R8_F1_MAB_AR_M3_XX_XXX_MO_7000.IFC")
+    else {
         return;
-    }
-    let content = std::fs::read_to_string(&path).expect("read ISSUE_098");
+    };
     let mut void_index: rustc_hash::FxHashMap<u32, Vec<u32>> = Default::default();
     void_index.insert(10185, vec![10338, 1849846, 1850016, 1850202, 1850388]);
     let rtc = (1507991.4022561687, 5039635.928772694, 0.07);

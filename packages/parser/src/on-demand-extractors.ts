@@ -161,12 +161,12 @@ export function extractPsetMemberRows(
     });
 }
 
-/** Extract property sets from IDs, shared by instance- and type-level extraction. */
+/** Extract property sets from IDs, shared by instance- and type-level extraction. An ordinary set whose name `asked` refuses is left out before its members are read. */
 export function extractPsetsFromIds(
     store: IfcDataStore,
     extractor: EntityExtractor,
     psetIds: number[], view?: MetadataReadView,
-    includePredefined = true,
+    includePredefined = true, asked?: (setName: string) => boolean,
 ): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> {
     const result: Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> = [];
 
@@ -188,6 +188,7 @@ export function extractPsetsFromIds(
         const psetAttrs = psetEntity.attributes || [];
         const psetGlobalId = typeof psetAttrs[0] === 'string' ? psetAttrs[0] : undefined;
         const psetName = typeof psetAttrs[2] === 'string' ? psetAttrs[2] : ''; // not `PropertySet #<id>` (#3530)
+        if (asked && !asked(psetName)) continue;
         const hasProperties = psetAttrs[4];
 
         const properties: Array<ExtractedProperty> = [];

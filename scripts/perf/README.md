@@ -1248,6 +1248,40 @@ start-up, not cache work. Moving cache work earlier gives first-frame gains
 that interactive time does not show, and every change on the shared pick path
 must be checked on cold misses.
 
+## Filters that read only the sets they name (#15259)
+
+**Shipped.** A property or quantity rule names a set, but the filter evaluator
+decoded every set of every element. It now reads the set names first and
+decodes only what a rule of the run can match (`asked-set-reads.ts` in
+`@ifc-lite/rules`, over `createSourceSetReader`). The rules that ask for absence
+gain as well: they too are decided by the rows of the named set alone.
+
+Lessons:
+
+- A gate on `store.getProperties` being the parser's own reader shuts out every
+  model that comes from the parse worker or the cache, so a gain measured on a
+  directly parsed store would not have reached the viewer. The evaluator reads
+  the file whatever is on the store, so its reader does as well.
+- **Rejected: the same for a mutation view without edits.** Such a view is not
+  the same as no view. It can have another reader or an element that stands for
+  another, it reads a repeated relationship record in its own way, and it has
+  limits of its own. With a view all sets are read, through the view. The viewer
+  makes one when an element is selected, so the gain ends there.
+- **Rejected: a reader that remembers decoded sets across elements, for filters.**
+  Unbounded it held hundreds of MB for a small file with long values. Bounded and
+  cleared as a whole, it made SDK queries over cyclically shared sets several
+  times slower. Filters never kept anything, and they gain as much without it.
+  SDK queries keep their unbounded cache. A benchmark that visits the elements in
+  the order of the relationship map does not show the cyclic case.
+- A look at the name alone comes on top of the full read where a set is asked for.
+  Without a cache that made a filter slower than before on a model where every
+  set is asked for. Testing the name on the decoded record instead gave away half
+  the gain where most sets are passed over. The reader does the first or the
+  second by what the last sets needed.
+- A `WeakMap` entry for each element costs more than the work it saves. The
+  sets of a type are cached by their list, and an element without a type brings
+  a new empty list each time.
+
 ## Renderer device requested at the file pick (#9825, closed)
 
 **Rejected: asking for the renderer's WebGPU device at the file pick, before

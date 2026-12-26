@@ -10270,6 +10270,7 @@
     "createNamedSetReader: function",
     "createPathIndex: function",
     "createSchemaEntityNameSnapshot: function",
+    "createSourceSetReader: function",
     "createSyntheticDataStore: function",
     "declareLengthUnitScale: function",
     "declareProjectUnits: function",

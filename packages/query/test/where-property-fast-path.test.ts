@@ -191,4 +191,19 @@ ENDSEC;END-ISO-10303-21;`;
     expect(actual).toHaveLength(1);
     expect(actual).toEqual(expected);
   });
+
+  it('passes over a set whose name has a malformed escape (#15259)', async () => {
+    const lines = ['ISO-10303-21;', "HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('b.ifc','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;", 'DATA;',
+      "#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,$);", "#2=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);", "#3=IFCQUANTITYLENGTH('Q',$,$,4.,$);"];
+    [`\\S\\${String.fromCodePoint(0x10ffff)}`, 'S'].forEach((name, i) => {
+      const id = (n: number) => 10 * (i + 1) + n, guid = (n: number) => String(id(n)).padStart(22, '0');
+      lines.push(`#${id(0)}=IFCWALL('${guid(0)}',$,'W',$,$,$,$,$,$);`, `#${id(1)}=IFCPROPERTYSET('${guid(1)}',$,'${name}',$,(#2));`,
+        `#${id(2)}=IFCELEMENTQUANTITY('${guid(2)}',$,'${name}',$,$,(#3));`, `#${id(3)}=IFCRELDEFINESBYPROPERTIES('${guid(3)}',$,$,$,(#${id(0)}),#${id(1)});`,
+        `#${id(4)}=IFCRELDEFINESBYPROPERTIES('${guid(4)}',$,$,$,(#${id(0)}),#${id(2)});`);
+    });
+    lines.push('ENDSEC;', 'END-ISO-10303-21;');
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(lines.join('\n')).buffer as ArrayBuffer);
+    expect(await new EntityQuery(store, null).whereProperty('S', 'A', '=', 'x').ids()).toEqual([20]);
+    expect(await new EntityQuery(store, null).whereProperty('S', 'Q', '>', 1).ids()).toEqual([20]);
+  });
 });

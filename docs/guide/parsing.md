@@ -347,6 +347,22 @@ It is `undefined` for a store that does not read its sets from STEP bytes, or
 whose `getProperties` or `getQuantities` was replaced. It does not see unsaved
 edits.
 
+`createSourceSetReader(store, 'propertySets')`, or `'quantitySets'`, reads one
+kind of set. It takes a name or a test of names, always reads the file, as
+`extractPropertiesOnDemand` does without a view, and keeps no sets between
+elements. The test must give the same answer each time for the same name, which
+a regular expression with the flag `g` or `y` does not.
+
+```typescript
+import { createSourceSetReader } from '@ifc-lite/parser';
+
+const read = createSourceSetReader(store, 'propertySets');
+for (const id of wallIds) {
+  const common = read?.(id, (name) => name.endsWith('Common')) ?? [];
+  console.log(common.map((set) => set.name));
+}
+```
+
 `extractAllEntityAttributes(store, wallId, { includeDisplaySkipped: true })`
 includes populated attributes such as `GlobalId`, `OwnerHistory`,
 `ObjectPlacement`, and `Representation` in the named attribute list. Entity

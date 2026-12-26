@@ -8,7 +8,7 @@ import type { ForgottenEntityOverlay } from './mutable-overlay-state.js';
 import type { ForgottenEntityOverlayV1, OverlaySnapshotV1, PropertySnapshotRow, QuantitySnapshotRow } from './overlay-snapshot-types.js';
 import { overlayRowKey } from './overlay-row-key.js';
 import { upgradeChoices } from './predefined-type.js';
-import { attributeKey } from './types.js';
+import { attributeKey, type AttributeMutation, type EntityTypeMutation } from './types.js';
 
 function memberRows<T>(rows: Iterable<[string, T]>, targets: ReadonlyMap<string, readonly [string, string]>, idOf: (key: string) => number): Array<[number, string, string, T]> {
   return Array.from(rows, ([key, row]) => {
@@ -21,11 +21,29 @@ const entityId = (key: string): number => Number(key.slice(0, key.indexOf(':')))
 const attributeName = (key: string): string => key.slice(key.indexOf(':attr:') + 6);
 const setName = (key: string): string => key.slice(key.indexOf(':') + 1);
 
+// A v1 viewer reads the class name from retypes and PredefinedType only from
+// attributes. Project the choice into the wire rows, never the live view or journal.
+function attributeRows(entries: Iterable<[string, AttributeMutation]>, types: Iterable<[number, EntityTypeMutation]>) {
+  const rows: OverlaySnapshotV1['state']['attributes'] = [];
+  const named = new Set<number>();
+  for (const [key, row] of entries) {
+    const id = entityId(key), name = attributeName(key);
+    rows.push([id, name, row]);
+    if (name === 'PredefinedType') named.add(id);
+  }
+  for (const [id, type] of types) {
+    if (type.predefinedType && !named.has(id)) {
+      rows.push([id, 'PredefinedType', { attribute: 'PredefinedType', value: type.predefinedType }]);
+    }
+  }
+  return rows;
+}
+
 function forgottenRows(id: number, rows: ForgottenEntityOverlay, state: OverlaySnapshot): ForgottenEntityOverlayV1 {
   return {
     properties: memberRows(rows.propertyEntries, state.propertyTargets, () => id),
     quantities: memberRows(rows.quantityEntries, state.quantityTargets, () => id),
-    attributes: rows.attributeEntries.map(([key, row]) => [id, attributeName(key), row]),
+    attributes: attributeRows(rows.attributeEntries, rows.typeMutation ? [[id, rows.typeMutation]] : []),
     positional: [...(rows.positionalAttrs ?? [])], retype: rows.typeMutation,
     createdSets: { property: [...(rows.newPsets?.values() ?? [])], quantity: [...(rows.newQsets?.values() ?? [])] },
     deletedSets: { property: rows.deletedPsetKeys.map(setName), quantity: rows.deletedQsetKeys.map(setName) },
@@ -38,7 +56,7 @@ export function snapshotRows(state: OverlaySnapshot): OverlaySnapshotV1['state']
   return {
     properties: memberRows(state.propertyMutations, state.propertyTargets, entityId),
     quantities: memberRows(state.quantityMutations, state.quantityTargets, entityId),
-    attributes: [...state.attributeMutations].map(([key, row]) => [entityId(key), attributeName(key), row]),
+    attributes: attributeRows(state.attributeMutations, state.typeMutations),
     positional: [...state.positionalAttrMutations].flatMap(([id, rows]) => [...rows].map(([index, value]): [number, number, typeof value] => [id, index, value])),
     retypes: [...state.typeMutations],
     createdSets: {

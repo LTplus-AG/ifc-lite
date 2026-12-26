@@ -10,6 +10,7 @@
 import '@/test/setup-dom.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { MutablePropertyView, restoreOverlay, snapshotOverlay } from '@ifc-lite/mutations';
 import { PropertyValueType } from '@ifc-lite/data';
 import { useViewerStore } from '@/store';
 import { WALL_ID, model, parseHelloWall, parseStep, seed } from '@/test/agent-tools-fixture';
@@ -38,6 +39,34 @@ const state = () => useViewerStore.getState();
 const take = () => mirrored.splice(0);
 
 describe('undo and redo publish what the forward edit published (#10695)', () => {
+  it('restoring a class choice adds no attribute edit to Undo or the room (#15380)', () => {
+    const writer = new MutablePropertyView(null, 'hello');
+    const choice = writer.setEntityType(WALL_ID, 'IfcSlab', 'BASESLAB', 'IfcWall');
+    const options = { sourceContentHash: 'a'.repeat(64) };
+    const history = { undo: [choice.id], redo: [], groups: [], parked: [] };
+    const saved = snapshotOverlay(writer, { ...options, history });
+    const view = state().getMutationView('hello')!;
+    const opened = restoreOverlay(view, saved, options);
+    assert.deepEqual(opened.history, history);
+    const journal = view.getMutations();
+    assert.deepEqual(journal.map(row => row.id), [choice.id]);
+    useViewerStore.setState({ undoStacks: new Map([['hello', journal]]) });
+    const choices = () => view.getAttributeMutationsForEntity(WALL_ID).filter(row => row.name === 'PredefinedType');
+    assert.deepEqual(choices(), [{ name: 'PredefinedType', value: 'BASESLAB' }]);
+    state().undo('hello');
+    assert.equal(view.getEntityTypeMutation(WALL_ID), null);
+    assert.deepEqual(choices(), []);
+    assert.equal(state().undoStacks.get('hello')?.length ?? 0, 0);
+    state().redo('hello');
+    assert.deepEqual(choices(), [{ name: 'PredefinedType', value: 'BASESLAB' }]);
+    assert.deepEqual(take(), []);
+    // A real edit in this session must still reach the same room.
+    state().setAttribute('hello', WALL_ID, 'Name', 'Renamed', 'Before');
+    assert.deepEqual(take(), [['attribute', 'hello', WALL_ID, 'Name', 'Renamed']]);
+    state().undo('hello');
+    assert.deepEqual(take(), [['attribute', 'hello', WALL_ID, 'Name', 'Before']]);
+  });
+
   it('a property update: undo restores the old value, redo the new one', () => {
     state().setProperty('hello', WALL_ID, 'Pset_Custom', 'FireRating', 'REI30', PropertyValueType.String);
     state().setProperty('hello', WALL_ID, 'Pset_Custom', 'FireRating', 'REI60', PropertyValueType.String);

@@ -310,6 +310,12 @@ argument or passing `null` keeps the last choice. STEP export reports a choice
 that the new class cannot represent. Undo restores the earlier edit, or the
 source value when no edit preceded it. Raw positional overrides still apply last.
 
+Version 1 snapshots also save the class choice as a named attribute so older
+viewers can display it. Restoring the snapshot keeps a single edit in history.
+If you edit the attribute in an older viewer and save again, that later edit wins.
+The optional `Mutation.predefinedBefore` field records the prior class and
+attribute values for Undo.
+
 ### Change Sets
 
 Change sets group related mutations for export and sharing:

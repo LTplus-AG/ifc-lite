@@ -58,38 +58,57 @@ type SavedAttribute = [number, string, AttributeMutation];
 /** Old snapshots kept both independently. Replay only this pair of slots, in journal order.
  * Leave unrelated and unrecorded overlay values alone. */
 export function upgradeChoices(journal: Mutation[], attributes: SavedAttribute[], types: Map<number, EntityTypeMutation>): void {
-  const choices = new Map<number, Choice>(), lastNamed = new Map<number, string>();
-  for (const row of journal) {
-    const id = row.entityId;
-    const isClass = row.type === 'UPDATE_ENTITY_TYPE' && typeof row.entityType === 'string';
-    if (!isClass && !(row.type === 'UPDATE_ATTRIBUTE' && row.attributeName === 'PredefinedType' && typeof row.newValue === 'string')) continue;
-    if (row.undone) continue;
-    if (row.predefinedBefore) { choices.delete(id); continue; }
-    const before = choices.get(id) ?? { type: null, named: null };
-    if (isClass) {
-      choices.set(id, nextClass(before, row.entityType!, row.predefinedType ?? null, typeof row.oldValue === 'string' ? row.oldValue : undefined));
-    } else {
-      lastNamed.set(id, String(row.newValue));
-      choices.set(id, { type: before.type && { ...before.type, predefinedType: null },
-        named: { attribute: 'PredefinedType', value: String(row.newValue) } });
-    }
-  }
-  if (!choices.size) return;
+  if (!types.size) return;
   const saved = new Map<number, AttributeMutation>();
   for (const [id, name, edit] of attributes) {
     if (name !== 'PredefinedType') continue;
     if (saved.has(id)) throw new Error('Duplicate overlay snapshot target.');
     saved.set(id, edit);
   }
+  const choices = new Map<number, Choice>(), lastNamed = new Map<number, string>();
+  const legacy = new Set<number>();
+  for (const row of journal) {
+    const id = row.entityId;
+    if (!types.has(id) || row.undone) continue;
+    const isClass = row.type === 'UPDATE_ENTITY_TYPE' && typeof row.entityType === 'string';
+    if (!isClass && !(row.type === 'UPDATE_ATTRIBUTE' && row.attributeName === 'PredefinedType' && typeof row.newValue === 'string')) continue;
+    // An old writer can append to a new journal. Start its replay at the
+    // actual preceding choice, including the attribute that writer saw.
+    const before = row.predefinedBefore ?? choices.get(id) ?? { type: null, named: null };
+    if (row.predefinedBefore) legacy.delete(id);
+    else legacy.add(id);
+    if (isClass) {
+      const after = nextClass(before, row.entityType!, row.predefinedType ?? null, typeof row.oldValue === 'string' ? row.oldValue : undefined);
+      choices.set(id, after);
+      if (row.predefinedBefore) {
+        const shown = after.type?.predefinedType ?? after.named?.value;
+        if (shown === undefined) lastNamed.delete(id);
+        else lastNamed.set(id, shown);
+      } else if (before.type?.predefinedType && before.type.predefinedType === saved.get(id)?.value) {
+        // A newer reader may have re-saved between two old class edits.
+        lastNamed.set(id, before.type.predefinedType);
+      }
+    } else {
+      lastNamed.set(id, String(row.newValue));
+      choices.set(id, { type: before.type && { ...before.type, predefinedType: null },
+        named: { attribute: 'PredefinedType', value: String(row.newValue) } });
+    }
+  }
   const drop = new Set<number>();
-  for (const [id, { type, named }] of choices) {
-    const current = types.get(id);
-    if (!type || !current || type.newType !== current.newType || saved.get(id)?.value !== lastNamed.get(id)) continue;
-    if (current.predefinedType && current.predefinedType !== type.predefinedType && !named) continue;
-    current.predefinedType = type.predefinedType;
+  for (const [id, current] of types) {
+    const previous = saved.get(id);
+    // The projection also exists for edits made without recording history.
+    // A subsequent real named edit wins even if it chose the very same value.
+    if (current.predefinedType && current.predefinedType === previous?.value) drop.add(id);
+    if (!legacy.has(id)) continue;
+    const { type, named } = choices.get(id)!;
+    if (type && type.newType !== current.newType) continue;
+    if (previous?.value !== lastNamed.get(id)) continue;
+    if (!named && current.predefinedType && current.predefinedType !== type?.predefinedType) continue;
+    current.predefinedType = type?.predefinedType ?? null;
     if (!named) drop.add(id);
     else {
-      const previous = saved.get(id);
+      drop.delete(id);
       if (previous) previous.value = named.value;
       else attributes.push([id, 'PredefinedType', named]);
     }

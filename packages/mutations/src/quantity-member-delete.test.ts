@@ -12,6 +12,7 @@
 import { describe, expect, it } from 'vitest';
 import { QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
+import { changeSetToOps } from './change-set-to-ops.js';
 
 const WALL = 7;
 
@@ -70,5 +71,19 @@ describe('deleteQuantity of a quantity added in the session (#14826)', () => {
     const v = view();
     expect(v.deleteQuantity(WALL, 'Qto_Own', 'Missing')).toBeNull();
     expect(v.getMutations()).toEqual([]);
+  });
+
+  it('answers null for a quantity added to a set that was deleted since, and the set stays deleted', () => {
+    const v = view();
+    v.setQuantity(WALL, 'Qto_Own', 'Added', 1, QuantityType.Length);
+    v.deleteQuantitySet(WALL, 'Qto_Own');
+
+    expect(v.deleteQuantity(WALL, 'Qto_Own', 'Added')).toBeNull();
+
+    const { ops } = changeSetToOps(
+      { id: 'c', name: 'c', createdAt: 0, mutations: v.getMutations(), applied: true },
+      { globalIdOf: () => 'wall' },
+    );
+    expect(ops).toEqual([expect.objectContaining({ op: 'tombstone-component', componentKey: 'qset:Qto_Own' })]);
   });
 });

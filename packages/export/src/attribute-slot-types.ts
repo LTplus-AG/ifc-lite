@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Schema-aware detection of ENUMERATION- and STRING-typed STEP attribute slots.
+ * Schema-aware detection of aggregate, ENUMERATION and STRING attribute slots.
  *
  * `serializeAttributeValue` infers a named attribute's STEP form from the token
  * it is replacing. That works while there IS a token to read — a current
@@ -52,6 +52,7 @@ import {
   type SchemaRegistry,
 } from '@ifc-lite/parser';
 import { IFC_ENTITY_NAMES, getEntitiesIfc2x3, getEntitiesIfc4Express, getEntitiesIfc4x3, type IfcEntityInfo } from '@ifc-lite/data';
+import { getSelectMembers } from './select-qualification.js';
 import { ifc4Registry } from './ifc4-registry.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { escapeStepString, resolveExpressBase, TextEditValue } from './step-serialization.js';
@@ -74,11 +75,13 @@ function getUnionByUpper(): Map<string, IfcEntityInfo> {
 /** The declared-type classification of one class's positional slots. */
 interface SlotTypes {
   /** Slots whose declared type is an EXPRESS ENUMERATION. */
-  readonly enums: ReadonlySet<number>;
+  readonly enums: Set<number>;
   /** Slots whose declared type bottoms out in EXPRESS STRING. */
-  readonly strings: ReadonlySet<number>;
-  /** 1D LIST/SET/ARRAY slots whose declared element type is strictly entity-reference-bearing. */
-  readonly refLists: ReadonlySet<number>;
+  readonly strings: Set<number>;
+  /** Includes defined aggregates such as IfcCompoundPlaneAngleMeasure. */
+  readonly aggregates: Set<number>;
+  /** One-dimensional aggregates admitting references, including mixed SELECTs. */
+  readonly refLists: Set<number>;
 }
 
 const slotTypeCache = new Map<string, SlotTypes>();
@@ -109,31 +112,25 @@ function pinnedAncestorAttributeTypes(info: IfcEntityInfo): Map<string, { type: 
   return null;
 }
 
-function isEntityRefOnlyType(declaredType: string, registry: SchemaRegistry, seen = new Set<string>()): boolean {
-  if (registry.entities[declaredType]) return true;
-  if (seen.has(declaredType)) return false;
-  const nextSeen = new Set(seen);
-  nextSeen.add(declaredType);
-  const members = registry.selects[declaredType];
-  return Boolean(members && members.length > 0 && members.every((m) => isEntityRefOnlyType(m, registry, nextSeen)));
-}
-
 /** Classify one slot by its declared EXPRESS type. */
 function classify(
   declaredType: string,
   index: number,
-  enums: Set<number>,
-  strings: Set<number>,
-  refLists: Set<number>,
+  slots: SlotTypes,
   isAggregate: boolean,
   registry: SchemaRegistry = ifc4Registry(),
 ): void {
-  if (isAggregate && isEntityRefOnlyType(declaredType, registry)) {
-    refLists.add(index);
+  if (isAggregate || /^(LIST|SET|ARRAY)\b/.test(registry.types[declaredType] ?? '')) {
+    slots.aggregates.add(index);
+    // A mixed SELECT can admit both a reference and a typed value. A nested
+    // element (e.g. IfcCartesianPoint[]) admits neither as a whole row.
+    if (registry.entities[declaredType] || getSelectMembers(declaredType, registry).some(m => registry.entities[m])) {
+      slots.refLists.add(index);
+    }
   } else if (registry.enums[declaredType]) {
-    enums.add(index);
+    slots.enums.add(index);
   } else if (resolveExpressBase(declaredType, registry) === 'STRING') {
-    strings.add(index);
+    slots.strings.add(index);
   }
 }
 
@@ -158,47 +155,51 @@ function getSlotTypes(entityType: string, version?: IfcSchemaVersion): SlotTypes
   const cached = slotTypeCache.get(key);
   if (cached) return cached;
 
-  const enums = new Set<number>();
-  const strings = new Set<number>();
-  const refLists = new Set<number>();
+  const slots: SlotTypes = { enums: new Set(), strings: new Set(), aggregates: new Set(), refLists: new Set() };
   const registry = own && getSchemaRegistryForVersion(own);
   const declared = registry?.entities[IFC_ENTITY_NAMES[upper] ?? canonical]?.allAttributes;
   const pinned = getAllAttributesForEntity(canonical);
   if (declared) {
     declared.forEach(({ type, isList, isSet, isArray }, i) =>
-      classify(type, i, enums, strings, refLists, Boolean(isList || isSet || isArray), registry));
+      classify(type, i, slots, Boolean(isList || isSet || isArray), registry));
   } else if (pinned.length > 0) {
     for (let i = 0; i < pinned.length; i++) {
       const a = pinned[i];
-      classify(a.type, i, enums, strings, refLists, Boolean(a.isList || a.isSet || a.isArray));
+      classify(a.type, i, slots, Boolean(a.isList || a.isSet || a.isArray));
     }
   } else {
     const info = getUnionByUpper().get(upper);
     if (info) {
       const names = getAttributeNamesAcrossSchemas(canonical);
+      // Match inherited slots by name. An ancestor's attributes need not
+      // be a prefix: ProjectedOrTrue moves from index 10 to 11 on
+      // IfcStructuralLinearActionVarying, whose slot 10 is CausedBy.
       const ancestorTypes = pinnedAncestorAttributeTypes(info);
       if (ancestorTypes) {
         for (let i = 0; i < names.length; i++) {
           const declaredAttr = ancestorTypes.get(names[i]);
-          if (declaredAttr) classify(declaredAttr.type, i, enums, strings, refLists, declaredAttr.isAggregate);
+          if (declaredAttr) classify(declaredAttr.type, i, slots, declaredAttr.isAggregate);
         }
       }
+      // A leaf's PredefinedType has no inherited declaration. Its nonempty
+      // domain tells us it is an enum even without the type name.
       if (info.predefinedTypes.length > 0) {
         const index = names.indexOf('PredefinedType');
-        if (index >= 0) enums.add(index);
+        if (index >= 0) slots.enums.add(index);
       }
     }
   }
 
-  const resolved: SlotTypes = { enums, strings, refLists };
-  slotTypeCache.set(key, resolved);
-  return resolved;
+  slotTypeCache.set(key, slots);
+  return slots;
 }
 
-/**
- * Zero-based positional slots on `entityType` whose declared type is a 1D
- * LIST/SET/ARRAY of entity references (or entity-only SELECTs).
- */
+/** Aggregate slots must never reach scalar inference, even when the source is absent. */
+export function getAggregateSlots(entityType: string, version?: IfcSchemaVersion): ReadonlySet<number> {
+  return getSlotTypes(entityType, version).aggregates;
+}
+
+/** One-dimensional aggregates with an entity or an entity-bearing SELECT as element. */
 export function getRefListTypedSlots(entityType: string, version?: IfcSchemaVersion): ReadonlySet<number> {
   return getSlotTypes(entityType, version).refLists;
 }

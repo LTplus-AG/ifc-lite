@@ -24,7 +24,7 @@ export function aggregateVectors(registries, resolveExpressBase) {
   for (const [i, registry] of registries.entries()) {
     const schema = ['IFC2X3', 'IFC4', 'IFC4X3'][i];
     const admitsRef = type => !!registry.entities[type] || !!registry.selects[type]?.some(admitsRef);
-    function example(entity, type) {
+    const example = (entity, type) => {
       // #15069 retains the named OffsetValues refusal, even for a reference.
       if (entity === 'IfcOffsetCurveByDistances') return 'points';
       if (admitsRef(type)) return 'reference';
@@ -40,7 +40,7 @@ export function aggregateVectors(registries, resolveExpressBase) {
       if (base === 'REAL' || base === 'NUMBER') return type === leaf ? 'real' : 'matrix';
       if (registry.entities[leaf]) return 'grid';
       throw new Error(`No aggregate example for ${entity}.${type}`);
-    }
+    };
     for (const entity of Object.values(registry.entities)) {
       const attrs = entity.allAttributes ?? entity.attributes;
       attrs.forEach((a, index) => {

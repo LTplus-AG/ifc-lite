@@ -3,8 +3,9 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
-import { getSchemaRegistryForVersion, type IfcAttributeValue } from '@ifc-lite/parser';
+import { IfcParser, getSchemaRegistryForVersion, type IfcAttributeValue } from '@ifc-lite/parser';
 import { effectiveCreatedRecord, effectiveSourceRecord } from './effective-source-record.js';
+import { StepExporter } from './step-exporter.js';
 
 const schemas = ['IFC2X3', 'IFC4', 'IFC4X3'] as const;
 type Schema = typeof schemas[number];
@@ -54,4 +55,27 @@ it.each(schemas)('%s writes or reports every aggregate in all three edit orders 
     }
   }
   expect(failures.slice(0, 8), `${failures.length} aggregate writes failed`).toEqual([]);
+});
+
+it.each(['IFC2X3', 'IFC4'] as const)('%s keeps the mixed SELECT Styles aggregate in a saved file (#15337)', async schema => {
+  const data = `ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('${schema}'));
+ENDSEC;
+DATA;
+#14=IFCSURFACESTYLE('Old',.BOTH.,());
+#16=IFCPRESENTATIONSTYLEASSIGNMENT((#14));
+#18=IFCSURFACESTYLE('New',.BOTH.,());
+ENDSEC;
+END-ISO-10303-21;`;
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(data).buffer);
+  for (const input of ['#18', '(#18)']) {
+    const view = new MutablePropertyView(null, 'styles');
+    const editor = new StoreEditor(store, view);
+    editor.setPositionalAttribute(16, 0, ['#14', '#18']);
+    editor.setAttribute(16, 'Styles', input);
+    const { content, stats } = new StepExporter(store, view).export({ schema });
+    expect(new TextDecoder().decode(content)).toContain('#16=IFCPRESENTATIONSTYLEASSIGNMENT((#18));');
+    expect(stats.warnings.filter(w => w.includes('Styles'))).toEqual([]);
+  }
 });

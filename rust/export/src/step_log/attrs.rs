@@ -101,11 +101,6 @@ pub(crate) fn is_real_slot(upper: &str, index: usize, schema: &str) -> bool {
     row(upper).is_some_and(|r| has(r.2.reals[mask_column(schema)], index))
 }
 
-/// `getRefListTypedSlots(type, version).has(index)`.
-pub(crate) fn is_ref_list_slot(upper: &str, index: usize, schema: &str) -> bool {
-    row(upper).is_some_and(|r| has(r.2.ref_lists[mask_column(schema)], index))
-}
-
 /// `serializeStringSlot`: `$` clears the slot. `*` is text, since no IFC
 /// schema derives a text attribute (#14669).
 pub(crate) fn string_slot(value: &str) -> String {
@@ -225,6 +220,22 @@ pub(crate) fn named_attribute(
     notes: &mut Notes,
     reason: &mut Option<String>,
 ) -> Result<Option<String>, super::values::Unwritable> {
+    // Aggregate shape takes precedence over scalar and SELECT formatting (#15337).
+    let column = mask_column(to.schema);
+    if let Some((_, _, masks)) = row(upper).filter(|r| has(r.2.aggregates[column], index)) {
+        let points = upper == "IFCOFFSETCURVEBYDISTANCES" && index == 1;
+        if !points && has(masks.ref_lists[column], index) {
+            let written = super::ref_lists::ref_list_slot(value);
+            if written.is_none() { *reason = Some(super::ref_lists::invalid_ref_list(value)); }
+            return Ok(written);
+        }
+        *reason = Some(if (points || has(masks.reals[column], index)) && !super::jsval::js_to_number(&Value::from(value.trim())).is_finite() {
+            not_a_number(value, true)
+        } else {
+            format!("{} is not a STEP list; use a positional array", Value::from(value))
+        });
+        return Ok(None);
+    }
     if is_enum_slot(upper, index, to.schema) {
         return Ok(Some(enum_token(value)));
     }
@@ -239,8 +250,7 @@ pub(crate) fn named_attribute(
         }
         super::select_named::NamedSelect::NotNumericSelect => {}
     }
-    // A named edit cannot give a list of point records for `IfcOffsetCurveByDistances.OffsetValues` (#14967, #15069).
-    if is_real_slot(upper, index, to.schema) || (upper == "IFCOFFSETCURVEBYDISTANCES" && index == 1) {
+    if is_real_slot(upper, index, to.schema) {
         let trimmed = value.trim();
         if trimmed.is_empty() {
             return Ok(Some("$".to_string()));
@@ -279,11 +289,6 @@ pub(crate) fn named_attribute(
         let digits = integer_digits(&Value::from(trimmed))?;
         note(notes, &Value::from(value), &digits);
         return Ok(Some(digits));
-    }
-    if is_ref_list_slot(upper, index, to.schema) {
-        let written = super::ref_lists::ref_list_slot(value);
-        if written.is_none() { *reason = Some(super::ref_lists::invalid_ref_list(value)); }
-        return Ok(written);
     }
     Ok(Some(attribute_value(value, current, notes)))
 }

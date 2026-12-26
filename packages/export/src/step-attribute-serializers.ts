@@ -13,7 +13,7 @@
 import type { NoteWhole } from './rounded-records.js';
 import { IFC_ENTITY_NAMES, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
-import { getEnumTypedSlots, getRefListTypedSlots, getStringTypedSlots, serializeEnumToken, serializeStringSlot } from './attribute-slot-types.js';
+import { getAggregateSlots, getEnumTypedSlots, getRefListTypedSlots, getStringTypedSlots, serializeEnumToken, serializeStringSlot } from './attribute-slot-types.js';
 import { getWholeTypedSlots, isLiteralMarker, isTypedMarker, notANumberReason, typeRegistry } from './attribute-real-slots.js';
 import { serializeNamedSelectSlot, serializeQualifiedSelectSlot } from './select-qualification.js';
 import {
@@ -100,6 +100,20 @@ export function serializeNamedAttribute(
   countSchema?: IfcSchemaVersion,
   onReason?: (reason: string) => void,
 ): string | null {
+  // The named API supplies a string. Only a list of references has an
+  // unambiguous spelling here. Other lists need a positional array (#15337).
+  if (getAggregateSlots(entityType, schemaVersion).has(index)) {
+    const points = entityType.toUpperCase() === 'IFCOFFSETCURVEBYDISTANCES' && index === 1;
+    if (!points && getRefListTypedSlots(entityType, schemaVersion).has(index)) {
+      const token = serializeRefListSlot(value);
+      if (token === null) onReason?.(invalidRefList(value));
+      return token;
+    }
+    // Retain the diagnostic for refused numeric edits and OffsetValues (#15069).
+    if ((points || realSlots.has(index)) && !Number.isFinite(Number(value))) onReason?.(notANumber(value, true));
+    else onReason?.(`${JSON.stringify(value)} is not a STEP list; use a positional array`);
+    return null;
+  }
   if (getEnumTypedSlots(entityType, schemaVersion).has(index)) return serializeEnumToken(value);
   if (getStringTypedSlots(entityType, schemaVersion).has(index)) return serializeStringSlot(value);
   const selectResult = serializeNamedSelectSlot(entityType, index, value, {
@@ -111,8 +125,7 @@ export function serializeNamedAttribute(
     onReason?.(selectResult.reason);
     return null;
   }
-  // A named edit cannot give a list of point records for `IfcOffsetCurveByDistances.OffsetValues` (#14967, #15069).
-  if (realSlots.has(index) || (entityType.toUpperCase() === 'IFCOFFSETCURVEBYDISTANCES' && index === 1)) {
+  if (realSlots.has(index)) {
     const trimmed = value.trim();
     if (trimmed === '') return '$';
     const numberValue = Number(trimmed);
@@ -155,11 +168,6 @@ export function serializeNamedAttribute(
     if (digits === null) throw new Error(`Cannot write ${Number(value)} as a STEP INTEGER: it is not a finite value below 1e21`);
     note?.(value, digits);
     return digits;
-  }
-  if (getRefListTypedSlots(entityType, schemaVersion).has(index)) {
-    const token = serializeRefListSlot(value);
-    if (token === null) onReason?.(invalidRefList(value));
-    return token;
   }
   return serializeAttributeValue(value, currentToken, note);
 }

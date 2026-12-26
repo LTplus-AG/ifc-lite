@@ -83,3 +83,24 @@ ENDSEC;\nEND-ISO-10303-21;\n";
     assert!(out.lines().any(|line| line == "#15=IFCSTYLEDITEM(#11,(#14),$);"), "{out}");
     assert!(stats.warnings.iter().any(|w| w.contains("not a valid STEP reference list")), "{:?}", stats.warnings);
 }
+
+#[test]
+fn issue_15337_named_styles_in_a_mixed_select_keep_the_list() {
+    for schema in ["IFC2X3", "IFC4"] {
+        let source = format!("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('{schema}'));\nENDSEC;\nDATA;\n\
+#14=IFCSURFACESTYLE('Old',.BOTH.,());\n\
+#16=IFCPRESENTATIONSTYLEASSIGNMENT((#14));\n\
+#18=IFCSURFACESTYLE('New',.BOTH.,());\n\
+ENDSEC;\nEND-ISO-10303-21;\n");
+        let options = StepOptions { schema: Some(schema.to_string()), ..StepOptions::default() };
+        for input in ["#18", "(#18)"] {
+            let log = MutationLog::from_json(&serde_json::json!({"mutations":[
+                {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":16,"attributeName":"@0","newValue":["#14","#18"]},
+                {"type":"UPDATE_ATTRIBUTE","entityId":16,"attributeName":"Styles","newValue":input}
+            ]}).to_string()).unwrap();
+            let (out, stats) = export_step_with_log(source.as_bytes(), &options, &log).unwrap();
+            assert!(out.contains("#16=IFCPRESENTATIONSTYLEASSIGNMENT((#18));"), "{out}");
+            assert!(!stats.warnings.iter().any(|w| w.contains("Styles")), "{:?}", stats.warnings);
+        }
+    }
+}

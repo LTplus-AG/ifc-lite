@@ -102,19 +102,23 @@ interface MetadataSourceScope {
 
 function metadataSourceScope(store: IfcDataStore): MetadataSourceScope | undefined {
   if (store.sourceKind !== 'step' || !store.source?.byteLength || store.relationshipsPending
-    || !isNativeSourceBytes(store.source) || !isStepEntityAccessor(store.getEntity)
-    || !(store.entityIndex.byId instanceof CompactEntityIndex)
+    || !isNativeSourceBytes(store.source) || !isStepEntityAccessor(store.getEntity)) return undefined;
+  // @raw-entity-enumeration-ok keeps the identity of the index, reads no entity
+  const byId = store.entityIndex.byId;
+  if (!(byId instanceof CompactEntityIndex)
     || (store.deferredEntityIndex && !(store.deferredEntityIndex instanceof CompactEntityIndex))) return undefined;
   return {
-    byId: store.entityIndex.byId, schema: store.schemaVersion, getEntity: store.getEntity,
+    byId, schema: store.schemaVersion, getEntity: store.getEntity,
     entities: store.entities, properties: store.properties, quantities: store.quantities,
     relationships: store.relationships, decodeUtf8: store.source.decodeUtf8, byteLength: store.source.byteLength,
   };
 }
 
 function matchesMetadataSource(scope: MetadataSourceScope, store: IfcDataStore): boolean {
-  return store.sourceKind === 'step' && !store.relationshipsPending
-    && scope.byId === store.entityIndex.byId && scope.schema === store.schemaVersion
+  if (store.sourceKind !== 'step' || store.relationshipsPending) return false;
+  // @raw-entity-enumeration-ok compares the identity of the index, reads no entity
+  const byId = store.entityIndex.byId;
+  return scope.byId === byId && scope.schema === store.schemaVersion
     && scope.getEntity === store.getEntity && scope.entities === store.entities
     && scope.properties === store.properties && scope.quantities === store.quantities
     && scope.relationships === store.relationships && scope.decodeUtf8 === store.source.decodeUtf8

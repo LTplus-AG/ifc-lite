@@ -125,7 +125,7 @@ async function main(): Promise<void> {
       await (await import('./commands/props.js')).propsCommand(commandArgs);
       break;
     case 'export':
-      await (await import('./commands/export.js')).exportCommand(commandArgs);
+      await (await import('./commands/export-command.js')).exportCommand(commandArgs);
       break;
     case 'schedule':
       await (await import('./commands/schedule.js')).scheduleCommand(commandArgs);

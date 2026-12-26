@@ -161,7 +161,7 @@ export const zoneOperations = [
     try {
       const waited = await waitZoneReads(pin, c.signal);
       assertToolActive(c);
-      finalizeZoneExecution(pin, undefined, waited, { checkDisplaced: true });
+      finalizeZoneExecution(pin, undefined, waited, { checkDisplaced: true, requireScene: true });
     } catch (err) {
       assertToolActive(c);
       if (err instanceof ModelShapesChangedError) throw stale(err.message);
@@ -170,6 +170,7 @@ export const zoneOperations = [
     }
     assertToolActive(c);
     return out(c.commit(() => {
+      if (!getGlobalRenderer()?.getScene()) throw unavailable('A mounted native renderer is required for zone evaluation.');
       assertNoDisplacedStoredModels(useViewerStore.getState());
       recomputeZoneAssignmentsNow();
       const s = useViewerStore.getState();
@@ -194,7 +195,11 @@ export const zoneOperations = [
       const waited = await waitZoneReads(pin, c.signal);
       assertToolActive(c);
       const targetSet = initialSet ?? set(i.set_id);
-      const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { requireLiveSet: Boolean(initialSet), checkDisplaced: true });
+      const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, {
+        requireLiveSet: Boolean(initialSet),
+        checkDisplaced: true,
+        requireScene: true,
+      });
       const activeSet = settled.zoneSet ?? targetSet;
       const snapshot = settled.snapshot ?? captureZoneInputsSnapshot(activeSet);
       loaded = await readZoneStoredPieces(straddlerIdsFor(activeSet.id, settled.assignments), c.signal);
@@ -229,7 +234,11 @@ export const zoneOperations = [
       const waited = await waitZoneReads(pin, c.signal);
       assertToolActive(c);
       const targetSet = initialSet ?? set(i.set_id);
-      const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { requireLiveSet: Boolean(initialSet), checkDisplaced: true });
+      const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, {
+        requireLiveSet: Boolean(initialSet),
+        checkDisplaced: true,
+        requireScene: true,
+      });
       zoneSet = settled.zoneSet ?? targetSet;
     } catch (err) {
       assertToolActive(c);

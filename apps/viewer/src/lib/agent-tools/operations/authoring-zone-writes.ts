@@ -14,9 +14,11 @@ import { boundedPage } from './result-limit';
 import { stateRevision } from './state-revision';
 import { invalidInput, stale, unavailable } from './refusals';
 import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { pendingStoredSceneIds } from '@/lib/geometry-backing/stored-scene-read';
 import {
   captureZoneWaitPin,
   finalizeZoneExecution,
+  hasPendingSceneDrains,
   waitZoneReads,
 } from '@/lib/zones/zone-wait-gate';
 import { mutationRefusal } from './mutation-refusal';
@@ -52,6 +54,7 @@ function writebackInputs(set: ZoneSet, rows: unknown) { return stateRevision({ s
 /** Checks before the digest: models and geometry (identity first, a colour-tolerant walk on mismatch), mutation version, edit permission. */
 function validate(candidate: Candidate) {
   const state = useViewerStore.getState();
+  if (pendingStoredSceneIds().length > 0 || hasPendingSceneDrains(state)) throw stale(WRITEBACK_STALE);
   // Geometry too: a geometry-only update changes the proved volumes without touching mutationVersion, and an in-place
   // one (realignFederation) bumps only geometryContentVersion.
   if (!sameModels(state.models, candidate.models) || state.mutationVersion !== candidate.revision || !sameGeometry(state.geometryResult, candidate.geometry)
@@ -138,23 +141,32 @@ export const zoneWriteOperations = [
     type: 'object', properties: { token: { type: 'string', minLength: 1, maxLength: 100 } }, required: ['token'], additionalProperties: false,
   }, async (i, c) => {
     const candidate = owned(c).get(i.token); if (!candidate) throw invalidInput('unknown-target', 'Unknown zone candidate for this host.'); if (candidate.result) return out(candidate.result);
-    const [{ applyZoneWriteBack, removeZoneWriteBack, planZoneRemoval }, { buildZoneTable }, { ensureZoneApportionmentAsync }] = await Promise.all([
-      import('@/hooks/useZoneWriteBack'), import('@/hooks/useZoneTableExport'), import('@/hooks/zoneFacts'),
+    const pinnedSet = findZoneSet(candidate.setId) ?? null;
+    const pin = captureZoneWaitPin(pinnedSet, c.signal);
+    const [{ applyZoneWriteBack, removeZoneWriteBack, planZoneRemoval }, { buildZoneTable }, { ensureZoneApportionmentAsync }, { ensureZoneAssignmentsCurrent }] = await Promise.all([
+      import('@/hooks/useZoneWriteBack'), import('@/hooks/useZoneTableExport'), import('@/hooks/zoneFacts'), import('@/hooks/useZoneAssignmentSync'),
     ]);
-    validate(candidate); assertToolActive(c);
-    if (candidate.action === 'write') {
-      const liveSet = findZoneSet(candidate.setId);
-      if (!liveSet) throw stale(WRITEBACK_STALE);
-      try {
-        await ensureZoneApportionmentAsync(liveSet, c.signal);
-      } catch (err) {
-        assertToolActive(c);
-        if (err instanceof ModelShapesChangedError) throw stale(err.message);
-        if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
-        throw err;
-      }
+    assertToolActive(c);
+    try {
+      const waited = await waitZoneReads(pin, c.signal);
       assertToolActive(c);
+      finalizeZoneExecution(pin, candidate.action === 'write' ? ensureZoneAssignmentsCurrent : undefined, waited, {
+        requireLiveSet: Boolean(pinnedSet),
+        checkDisplaced: candidate.action === 'write',
+      });
+      validate(candidate);
+      if (candidate.action === 'write') {
+        const liveSet = findZoneSet(candidate.setId);
+        if (!liveSet) throw stale(WRITEBACK_STALE);
+        await ensureZoneApportionmentAsync(liveSet, c.signal);
+      }
+    } catch (err) {
+      assertToolActive(c);
+      if (err instanceof ModelShapesChangedError) throw stale(err.message);
+      if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
+      throw err;
     }
+    assertToolActive(c);
     validate(candidate);
     // A refusal throws inside commit, so it is never reported as a committed write.
     candidate.result = c.commit(() => {

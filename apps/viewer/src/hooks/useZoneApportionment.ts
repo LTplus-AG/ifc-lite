@@ -53,6 +53,7 @@ import {
   waitZoneReads,
   type ZoneStoredPieces,
 } from '@/lib/zones/zone-stored-meshes';
+import { stampApportionmentDrain } from '@/lib/zones/zone-wait-gate';
 import { ensureZoneAssignmentsCurrent } from './useZoneAssignmentSync';
 
 /**
@@ -194,6 +195,7 @@ export function computeZoneApportionmentNow(
     elapsedMs: performance.now() - t0,
   };
   if (loaded) verifyZoneStoredPieces(loaded);
+  stampApportionmentDrain(entry);
   recordZoneResultSource(entry, source, false);
   useViewerStore.getState().setZoneApportionment(zoneSet.id, entry);
   return entry;
@@ -250,6 +252,7 @@ export function computeZoneApportionmentForElement(
     elapsedMs: (fresh ? previous.elapsedMs : 0) + elapsedMs,
   };
   if (loaded) verifyZoneStoredPieces(loaded);
+  stampApportionmentDrain(entry);
   recordZoneResultSource(entry, source, true, fresh ? previous : undefined);
   useViewerStore.getState().setZoneApportionment(zoneSet.id, entry);
   return result;

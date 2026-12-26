@@ -29,6 +29,7 @@ import {
   finalizeZoneExecution,
   waitZoneReads,
 } from '@/lib/zones/zone-stored-meshes';
+import { isApportionmentDrainStale } from '@/lib/zones/zone-wait-gate';
 import { ensureZoneAssignmentsCurrent } from './useZoneAssignmentSync';
 import {
   declaredVolumeBases,
@@ -252,7 +253,7 @@ export function freshZoneApportionmentEntry(
   zoneSet: ZoneSet,
 ): ZoneApportionmentEntry | null {
   const entry = validEntry(state.zoneApportionment, zoneSet);
-  if (!entry) return null;
+  if (!entry || isApportionmentDrainStale(entry)) return null;
   for (const id of straddlerIdsFor(zoneSet.id)) {
     if (!entry.byElement.has(id) && !entry.refused.has(id)) return null;
   }

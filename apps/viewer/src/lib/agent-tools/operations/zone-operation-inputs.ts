@@ -9,13 +9,16 @@ import { zoneAssignmentSignature } from '@/lib/zones/assignment-signature';
 
 type ViewerState = ReturnType<typeof useViewerStore.getState>;
 
+const IGNORED_MODEL_FIELDS: ReadonlySet<string> = new Set(['geometryResult', 'cacheState', 'collapsed', 'visible']);
+
 /** Same own fields, by identity, except `ignored`. */
-function sameExcept(a: object, b: object, ignored: string) {
+function sameExcept(a: object, b: object, ignored: string | ReadonlySet<string>) {
   if (a === b) return true;
-  const keys = Object.keys(a).filter(key => key !== ignored);
+  const skip = (key: string) => (typeof ignored === 'string' ? key === ignored : ignored.has(key));
+  const keys = Object.keys(a).filter((key) => !skip(key));
   // Some native meshes carry NaN for an unavailable proved volume.
-  return keys.length === Object.keys(b).filter(key => key !== ignored).length
-    && keys.every(key => Object.hasOwn(b, key) && Object.is(Reflect.get(a, key), Reflect.get(b, key)));
+  return keys.length === Object.keys(b).filter((key) => !skip(key)).length
+    && keys.every((key) => Object.hasOwn(b, key) && Object.is(Reflect.get(a, key), Reflect.get(b, key)));
 }
 /**
  * Geometry as the proved volumes read it. A recolour replaces every mesh with `{ ...mesh, color }`, and with it
@@ -26,12 +29,12 @@ export function sameGeometry(a: ViewerState['geometryResult'] | undefined, b: Vi
   if (!a || !b || a.meshes.length !== b.meshes.length || !sameExcept(a, b, 'meshes')) return false;
   return a.meshes.every((mesh, index) => sameExcept(mesh, b.meshes[index], 'color'));
 }
-/** Stricter than streaming-refresh's sameModelsExceptGeometry, which also ignores retained geometry. */
+/** Stricter than streaming-refresh's sameModelsExceptGeometry, which also ignores retained geometry, while ignoring non-geometry UI/cache metadata. */
 export function sameModels(a: ViewerState['models'], b: ViewerState['models']) {
   if (a === b) return true;
   return a.size === b.size && [...a].every(([id, model]) => {
     const other = b.get(id);
-    return other !== undefined && sameExcept(model, other, 'geometryResult') && sameGeometry(model.geometryResult, other.geometryResult);
+    return other !== undefined && sameExcept(model, other, IGNORED_MODEL_FIELDS) && sameGeometry(model.geometryResult, other.geometryResult);
   });
 }
 /**

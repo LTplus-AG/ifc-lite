@@ -260,11 +260,26 @@ export function bindStoredModels(modelIds?: Iterable<string>, ignoreEdits = fals
   return bound.size ? bound : undefined;
 }
 
+function sameBoundMeshes(a: readonly MeshData[], b: readonly MeshData[] | undefined, count: number): boolean {
+  if (!b || a.length !== count || b.length !== count) return false;
+  if (a === b) return true;
+  for (let i = 0; i < count; i++) {
+    const ma = a[i], mb = b[i];
+    if (ma === mb) continue;
+    if (ma.expressId !== mb.expressId || ma.positions !== mb.positions || ma.indices !== mb.indices
+      || ma.normals !== mb.normals || ma.origin !== mb.origin || ma.ifcType !== mb.ifcType
+      || ma.modelIndex !== mb.modelIndex || ma.geometryClass !== mb.geometryClass
+      || ma.geometryVolume !== mb.geometryVolume || ma.entityIds !== mb.entityIds
+      || ma.compact !== mb.compact) return false;
+  }
+  return true;
+}
+
 /** Refuse when a bound model was closed, loaded again, partly meshed again or edited in a way that can change a shape: the operation holds shapes of both states. */
 function assertStillBound({ model, backing, meshes, count, edits }: BoundModel): void {
   const state = getViewerState(), now = findStoredOwner(state, model.id);
   const liveBacking = now?.ifcDataStore ? getOpfsAnalysisBacking(now.ifcDataStore) : undefined;
-  if (now?.ifcDataStore !== model.ifcDataStore || liveBacking !== backing || now.geometryResult?.meshes !== meshes || meshes.length !== count
+  if (now?.ifcDataStore !== model.ifcDataStore || liveBacking !== backing || !sameBoundMeshes(meshes, now.geometryResult?.meshes, count)
     || (edits && shapesEditedSince(edits, state, model.id))) throw new ModelShapesChangedError(model);
 }
 

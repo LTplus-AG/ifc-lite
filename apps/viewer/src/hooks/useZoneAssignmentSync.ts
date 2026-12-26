@@ -33,6 +33,7 @@ import { selectModelEvidenceInputs } from '@/lib/model-evidence-inputs';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { gatherZoneElementBounds } from '@/lib/zones/element-bounds';
 import { recordZoneEvaluationOwner } from '@/lib/zones/evaluation-owner';
+import { hasPendingSceneDrains, sceneDrainRevision, subscribeSceneDrain } from '@/lib/zones/zone-wait-gate';
 import { useViewerStore, type ViewerState } from '@/store';
 import { assignElementsToZoneSets } from '../lib/zones/index.js';
 
@@ -47,6 +48,7 @@ interface AssignmentInputsStamp {
   readonly mutationVersion: number;
   readonly zoneSets: ViewerState['zoneSets'];
   readonly sceneReadRev: number;
+  readonly drainRev: number;
 }
 
 const assignmentInputStamps = new WeakMap<ViewerState['zoneAssignments'], AssignmentInputsStamp>();
@@ -61,6 +63,7 @@ function captureAssignmentInputs(state: ViewerState): AssignmentInputsStamp {
     mutationVersion: state.mutationVersion,
     zoneSets: state.zoneSets,
     sceneReadRev: storedSceneReadRevision(),
+    drainRev: sceneDrainRevision(),
   };
 }
 
@@ -71,6 +74,7 @@ function sameAssignmentInputs(a: AssignmentInputsStamp, b: AssignmentInputsStamp
     && a.mutationVersion === b.mutationVersion
     && a.zoneSets === b.zoneSets
     && a.sceneReadRev === b.sceneReadRev
+    && a.drainRev === b.drainRev
     && (a.modelInputs === b.modelInputs || shallow(a.modelInputs, b.modelInputs));
 }
 
@@ -86,9 +90,10 @@ function hasStoredFlatModel(state: ViewerState): boolean {
  * "recompute now" button); `useZoneAssignmentSync` is the auto-recompute
  * wiring. */
 export function recomputeZoneAssignmentsNow(): void {
-  if (storedSceneRead()) return;
-  pendingSyncDebounce = false;
   const state = useViewerStore.getState();
+  if (storedSceneRead() || hasPendingSceneDrains(state)) return;
+  if ((state.models.size > 0 || state.geometryResult !== null) && !getGlobalRenderer()?.getScene()) return;
+  pendingSyncDebounce = false;
   const stamp = captureAssignmentInputs(state);
   if (state.zoneSets.length === 0) {
     if (state.zoneAssignments.size > 0 || state.zoneAssignmentTiming !== null) {
@@ -118,12 +123,12 @@ export function recomputeZoneAssignmentsNow(): void {
  * stored-scene-read revision (including inside the 200 ms sync debounce window).
  */
 export function ensureZoneAssignmentsCurrent(force = false): void {
-  if (storedSceneRead()) return;
+  const state = useViewerStore.getState();
+  if (storedSceneRead() || hasPendingSceneDrains(state)) return;
   if (force) {
     recomputeZoneAssignmentsNow();
     return;
   }
-  const state = useViewerStore.getState();
   const stamp = assignmentInputStamps.get(state.zoneAssignments);
   if (stamp) {
     if (!sameAssignmentInputs(stamp, captureAssignmentInputs(state))) {
@@ -150,6 +155,7 @@ export function useZoneAssignmentSync(): void {
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const zoneSets = useViewerStore((s) => s.zoneSets);
   const sceneReadRev = useSyncExternalStore(subscribeStoredSceneRead, storedSceneReadRevision);
+  const drainRev = useSyncExternalStore(subscribeSceneDrain, sceneDrainRevision);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -169,5 +175,5 @@ export function useZoneAssignmentSync(): void {
       }
       pendingSyncDebounce = false;
     };
-  }, [modelInputs, geometryUpdateTick, modelPlacement, mutationVersion, zoneSets, sceneReadRev]);
+  }, [modelInputs, geometryUpdateTick, modelPlacement, mutationVersion, zoneSets, sceneReadRev, drainRev]);
 }

@@ -285,3 +285,48 @@ fn a_search_reports_being_cut_short_exactly_when_it_is() {
     let complete = search(MAX_WORK);
     assert!((enough..enough + 200).all(|work| search(work) == complete));
 }
+
+// #14574, PR #15179. Each interior break has multiplicity equal to the degree.
+fn bezier_chain(degree: usize, start: f64, points: &[Control]) -> Option<(f64, bool)> {
+    let n = (points.len() - 1) / degree;
+    let mut knots = vec![start];
+    for i in 0..=n {
+        knots.extend(std::iter::repeat_n(start + i as f64, degree));
+    }
+    knots.push(start + n as f64);
+    let spans: Vec<_> = (1..=n).map(|i| i * degree).collect();
+    nearest_place(degree, points, &knots, &spans, MAX_WORK)
+}
+
+#[test]
+fn cancellation_in_x_does_not_erase_the_y_offset() {
+    let f = 2.0_f64.powi(50);
+    let points = [[-f, 1.0], [f, 1.0], [0.0, 0.0]].map(|[x, y]| ([x, y, 0.0], 1.0));
+    assert_eq!(bezier_chain(1, 0.0, &points), Some((2.0, false)));
+}
+
+#[test]
+fn a_chord_crossing_between_adjacent_knots_is_not_a_curve_hit() {
+    let k = 2.0_f64.powi(52);
+    // x = 2u - 1, y = 4u(1-u). Where x vanishes, y = 1.
+    let points = [[-1.0, 0.0], [0.0, 2.0], [1.0, 0.0], [1.0, -1.0], [0.0, 0.0]]
+        .map(|[x, y]| ([x, y, 0.0], 1.0));
+    assert_eq!(bezier_chain(2, k, &points), Some((k + 2.0, false)));
+}
+
+#[test]
+fn an_unrepresentable_first_crossing_cannot_be_replaced_by_a_later_hit() {
+    let k = 2.0_f64.powi(52);
+    // Neither neighbour of K + 1.5 is within tolerance. Refuse this trim.
+    let points = [[0.0, 0.25], [1.0, 0.0], [-1.0, 0.0], [0.0, 0.0]].map(|[x, y]| ([x, y, 0.0], 1.0));
+    assert_eq!(bezier_chain(1, k, &points), None);
+}
+
+#[test]
+fn a_tiny_weight_still_lifts_a_quadratic_above_its_chord() {
+    let heavy = 2.0_f64.powi(512);
+    let mut points = [[-1.0, 0.0], [0.0, 2.0_f64.powi(1020)], [1.0, 0.0], [1.0, -1.0], [0.0, 0.0]]
+        .map(|[x, y]| ([x, y, 0.0], heavy));
+    points[1].1 = 2.0_f64.powi(-511);
+    assert_eq!(bezier_chain(2, 0.0, &points), Some((2.0, false)));
+}

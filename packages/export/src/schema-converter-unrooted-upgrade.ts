@@ -60,24 +60,19 @@ function record(line: string): OutputRecord | undefined {
   return { id, type, line, raw, frame };
 }
 
-/** Collect direct omissions from this source model and return the id of a quantity it loses. */
-function noteUpgradeSeed(line: string, seeds: Set<number>, from: IfcSchemaVersion, to: IfcSchemaVersion, varying?: Set<number>): number | undefined {
-  if (isOmittedQuantityNumber(line, to)) {
-    const id = outputRecordId(line);
-    seeds.add(id);
-    return id;
-  }
+/** Collect obsolete resources from the source schema. The caller owns any quantity omissions. */
+function noteResourceUpgrade(line: string, seeds: Set<number>, from: IfcSchemaVersion, to: IfcSchemaVersion, varying?: Set<number>): void {
   if (!removesObsoleteResources(from, to)) return;
   const head = stepRecordHead(line);
   if (!head) return;
   const type = line.slice(head.typeStart, head.typeEnd).toUpperCase();
+  if (type === 'IFCQUANTITYNUMBER') return;
   if (varying && from === 'IFC2X3' && to === 'IFC4' && varyingTarget(type)) varying.add(outputRecordId(line));
   if (from === 'IFC5' || to === 'IFC5') return;
   const route = missingTypeRoute(type, from, to, attributes(type, from) !== undefined, attributes(type, to) !== undefined);
   if (route !== 'omitted') return;
   const id = outputRecordId(line);
   if (Number.isSafeInteger(id)) seeds.add(id);
-  return undefined;
 }
 
 function listMembers(value: string): string[] | null {
@@ -246,8 +241,13 @@ export class MergedUpgradePruning {
   noteOmitted(id: number): void { this.seeds.add(id); }
 
   note(line: string, from: IfcSchemaVersion, label: string): void {
-    const quantityId = noteUpgradeSeed(line, this.seeds, from, this.target, this.varying);
-    if (quantityId !== undefined) this.quantityLabels.set(quantityId, label);
+    if (isOmittedQuantityNumber(line, this.target)) {
+      const id = outputRecordId(line);
+      this.seeds.add(id);
+      this.quantityLabels.set(id, label);
+      return;
+    }
+    noteResourceUpgrade(line, this.seeds, from, this.target, this.varying);
   }
 
   /**
@@ -309,6 +309,6 @@ export function pruneUpgradeFromSource(lines: string[], from: IfcSchemaVersion, 
   if (!removesObsoleteResources(from, to)) return pruneUpgrade(lines, assignments, to, onOmitted, issue);
   const seeds = new Set(omitted);
   for (const id of assignments) seeds.add(id);
-  for (const line of lines) noteUpgradeSeed(line, seeds, from, to);
+  for (const line of lines) noteResourceUpgrade(line, seeds, from, to);
   return pruneUpgrade(lines, seeds, to, onOmitted);
 }

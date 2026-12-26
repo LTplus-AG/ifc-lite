@@ -34,12 +34,17 @@ const GEOREF_NOT_WRITTEN = 'Georeferencing edits were not written.';
 
 /**
  * The name a merge warning gives `model`, unique among `models` (ids unique) since the warnings reach a
- * de-duplicated list: its name (or its id when the name is empty or only spaces), or `base (id)` when another model
- * has that base or that base is another model's `base (id)` ("Same (a)"). An id holding `(`, `)` or `"` is written as
+ * de-duplicated list: use its name, id, or input index, in that order. Use `base (id)` when another model has
+ * that base or that base is another model's `base (id)` ("Same (a)"). An id holding `(`, `)` or `"` is written as
  * a JSON string, so `base (id)` always reads back to one id and two qualified labels never agree.
  */
 export function mergeWarningLabel(model: Pick<MergeModelInput, 'id' | 'name'>, models: readonly Pick<MergeModelInput, 'id' | 'name'>[]): string {
-  const base = (entry: Pick<MergeModelInput, 'id' | 'name'>) => (entry.name.trim() ? entry.name : entry.id);
+  const base = (entry: Pick<MergeModelInput, 'id' | 'name'>) => {
+    if (entry.name.trim()) return entry.name;
+    if (entry.id) return entry.id;
+    const index = models.findIndex(other => other.id === entry.id);
+    return index < 0 ? 'Unnamed model' : `Model ${index}`;
+  };
   const qualified = (entry: Pick<MergeModelInput, 'id' | 'name'>) => `${base(entry)} (${/[()"]/.test(entry.id) ? JSON.stringify(entry.id) : entry.id})`;
   const label = base(model);
   return models.some(other => other.id !== model.id && (base(other) === label || qualified(other) === label))

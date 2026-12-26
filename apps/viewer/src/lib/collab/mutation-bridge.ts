@@ -333,8 +333,11 @@ export function attachRemoteApply(
             continue;
           }
           // Preserve structured IFC values; the mutation view validates them against the schema.
-          const previous = change.action === 'update' ? { value: change.oldValue } : undefined;
-          handlers.onAttribute(modelId, entityId, attrName, target.get(attrName), previous);
+          if (change.action === 'update') {
+            handlers.onAttribute(modelId, entityId, attrName, target.get(attrName), { value: change.oldValue });
+          } else {
+            handlers.onAttribute(modelId, entityId, attrName, target.get(attrName));
+          }
         }
       } else if (path[1] === 'psets' && path.length === 3 && typeof path[2] === 'string') {
         const psetName = path[2];

@@ -13,7 +13,7 @@
 import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { RemoteApplyHandlers } from './mutation-bridge';
-import { attributeNamesForStore } from './schema-attribute-names';
+import { attributeNamesForStore, roomAttributeEntityType } from './schema-attribute-names';
 
 /** What a send put into the document. */
 export type SentPart =
@@ -36,7 +36,7 @@ const plainName = (name: string): string => name.startsWith(PROPERTY) ? name.sli
 export function editedAttribute(mutation: Mutation, view: MutablePropertyView, store: IfcDataStore): string | undefined {
   const { attributeName, entityId } = mutation;
   if (attributeName?.[0] !== '@') return attributeName === undefined ? undefined : plainName(attributeName);
-  const type = view.getNewEntityType(entityId) ?? store.entities.getTypeName(entityId);
+  const type = roomAttributeEntityType(store, view, entityId);
   return attributeNamesForStore(store, type)[Number(attributeName.slice(1))] ?? attributeName;
 }
 

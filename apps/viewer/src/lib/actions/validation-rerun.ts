@@ -16,6 +16,7 @@ import type { ViewerState } from '@/store';
 import { captureAnalysisStamp, stampAnalysisReport } from '@/hooks/useAnalysisStaleness';
 import { isNativeWorkflowBusy } from '@/lib/flow/run-session';
 import { definedModelTagIdsOf, evaluatorModelsFromState } from '@/lib/model-tags/evaluator-models';
+import { refusalFrom, shownRefusal } from '@/lib/refusal';
 import { runIdsCheck } from '@/lib/validation/run-ids-check';
 import { runInformationCheck } from '@/lib/validation/run-information-check';
 import type { ModelChangeReceipt } from './model-change-commit';
@@ -56,7 +57,7 @@ export async function rerunReceiptValidation(store: StoreApi<ViewerState>, recei
     return { ok: true, receipt: { ...receipt, validation: { ...baseline, after: verdictCounts(result.report), rerunAt: new Date().toISOString() } } };
   } catch (error) {
     console.error('[model-changes] validation rerun failed', error);
-    return { ok: false, reason: 'failed', detail: error instanceof Error ? error.message : String(error) };
+    return { ok: false, reason: 'failed', detail: shownRefusal(refusalFrom(error)) };
   }
 }
 

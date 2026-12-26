@@ -101,6 +101,7 @@ export const featureRefusalsEn = {
   // Site context and maps
   'featureRefusal.site.radiusCut': 'The surroundings end at 180° longitude, 84° north or 80° south, so part of the chosen radius may be missing.',
   'featureRefusal.site.detailedKept': 'The detailed source is unavailable. The detailed layer already loaded stays.',
+  'featureRefusal.site.completeKept': 'The new data is incomplete. The complete detailed layer already loaded stays.',
   'featureRefusal.site.sourceFailed': 'The source could not be loaded at this location.',
   'featureRefusal.site.subjectAmbiguous': 'Several nearby buildings overlap the project footprint. Review their visibility before using the scene for shadows.',
   'featureRefusal.site.unplaced': { one: '{count} footprint lacked a usable ground sample or height and was omitted from the 3D preview.', other: '{count} footprints lacked a usable ground sample or height and were omitted from the 3D preview.' },

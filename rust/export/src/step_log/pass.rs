@@ -362,7 +362,8 @@ pub(crate) fn apply_record_edits(
         out = edited;
     }
     if !positionals.is_empty() {
-        let edited = super::attrs::apply_positional(&out, &working, positionals, to, &mut delivery.rounded);
+        let (edited, rejected) = super::attrs::apply_positional(&out, &working, positionals, to, &mut delivery.rounded);
+        warnings.extend(rejected.into_iter().map(|(attr, reason)| format!("entity #{id}: attribute {attr} not written - {reason}")));
         delivery.positional = edited != out;
         out = edited;
     }

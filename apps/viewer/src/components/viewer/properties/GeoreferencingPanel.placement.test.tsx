@@ -220,3 +220,27 @@ it('#14679 heights marked as ellipsoidal in one model leave a height picked for 
   store.setCesiumSourceModelId('a');
   assert.equal(useViewerStore.getState().cesiumHeightsAreEllipsoidal, true, 'and the mark is still there on return');
 });
+
+it('#14848 says that the georeferencing is unknown, and offers no edit, when the file of the model cannot be read', async () => {
+  const model = fixtureModel('m');
+  assert.ok(model.ifcDataStore);
+  const show = (georeferencing: null | undefined, schemaVersion = 'IFC4', enableEditing = true) => {
+    useViewerStore.setState({ ...fixtureModels({ ...model, ifcDataStore: { ...model.ifcDataStore!, georeferencing } }), georefMutations: new Map() });
+    return render(<GeoreferencingPanel georef={null} modelId="m" schemaVersion={schemaVersion} enableEditing={enableEditing} />);
+  };
+  const unknown = show(undefined);
+  assert.ok(unknown.textContent?.includes(resolve('properties.georef.unknownInFile')));
+  assert.equal(button('Add Georeferencing'), undefined);
+  cleanup();
+  const readOnly = show(undefined, 'IFC4', false);
+  assert.ok(readOnly.textContent?.includes(resolve('properties.georef.unknownInFile')), 'also when editing is off');
+  assert.ok(!readOnly.textContent?.includes(resolve('properties.georef.noGeoreferencing')));
+  cleanup();
+  const oldSchema = show(undefined, 'IFC2X3');
+  assert.ok(oldSchema.textContent?.includes(resolve('properties.georef.unknownInFile')));
+  assert.ok(oldSchema.textContent?.includes(resolve('properties.georef.unsupportedSchemaNotice')), 'and what the schema cannot store');
+  cleanup();
+  const none = show(null);
+  assert.ok(!none.textContent?.includes(resolve('properties.georef.unknownInFile')));
+  assert.ok(button('Add Georeferencing'), 'a model known to have none can take one');
+});

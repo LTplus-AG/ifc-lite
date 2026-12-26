@@ -201,7 +201,7 @@ function mapRule(rule: FilterRule, scaleOf: StoredUnitScaleOf): Mapped {
         ? boundsOf(rule.op, rule.value)
         : valueConstraint(rule.op, rule.value, rule.valueKind);
       if (typeof value === 'string') return { reason: value };
-      const key = `${rule.kind}:${rule.setName}:${isQuantity ? rule.quantityName : rule.propertyName}`;
+      const key = JSON.stringify([rule.kind, rule.setName, isQuantity ? rule.quantityName : rule.propertyName]);
       const numeric = value !== null && (isQuantity || value.type === 'bounds'
         || (value.type === 'simpleValue' && value.value.trim() !== '' && Number.isFinite(Number(value.value))));
       let exported = value;

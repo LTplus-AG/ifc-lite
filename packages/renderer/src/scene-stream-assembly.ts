@@ -88,6 +88,8 @@ export class StreamAssembly {
   private readonly finalizing: ReadonlySet<BatchedMesh>[] = [];
   /** A fragment's CPU vertex records while a capture is armed, until `record` takes them. */
   private readonly kept = new WeakMap<BatchedMesh, ArrayBuffer | Float32Array>();
+  /** Exact vertex counts of ephemeral streaming fragments for GPU-side consolidation (#15080). */
+  private readonly ephemeralVertices = new WeakMap<BatchedMesh, number>();
 
   visitMeshes(visit: (mesh?: MeshData, bytes?: ArrayBuffer | Float32Array, salts?: Uint8Array) => void): void {
     for (const run of this.runs.values()) {
@@ -115,6 +117,12 @@ export class StreamAssembly {
   }
 
   keepBytes(fragment: BatchedMesh, bytes: ArrayBuffer | Float32Array): void { this.kept.set(fragment, bytes); }
+
+  /** Record an ephemeral fragment's exact vertex count (zero CPU geometry retained). */
+  recordEphemeral(fragment: BatchedMesh, vertexCount: number): void { this.ephemeralVertices.set(fragment, vertexCount); }
+
+  /** Recorded vertex count of an ephemeral fragment, if any. */
+  ephemeralVertexCount(fragment: BatchedMesh): number | undefined { return this.ephemeralVertices.get(fragment); }
 
   /** Origins moved (a model placement): fragments move whole, but no verdict can be trusted. */
   forgetVerdicts(): void {

@@ -9,9 +9,10 @@
 import { logger } from './logger.js';
 import { readModelInput, type ModelInput } from './model-input.js';
 import { IfcParser, IfcInputError, assertParsedEntities, validateStepInput, type IfcDataStore } from '@ifc-lite/parser';
-import { createBimContext, type BimContext } from '@ifc-lite/sdk';
-import { HeadlessBackend } from './headless-backend.js';
-import { createStreamingViewerAdapter, createStreamingVisibilityAdapter } from './streaming-viewer.js';
+import type { BimContext } from '@ifc-lite/sdk';
+import type { HeadlessReadBim } from '@ifc-lite/sdk/headless/read';
+import type { HeadlessBackend } from './headless-backend.js';
+import { normalizePropertyValue } from './normalize-property-value.js';
 
 /**
  * Parse an IFC model (a local path or an `oci://` reference) into an
@@ -133,12 +134,31 @@ async function parseValidStep(bytes: Uint8Array, label: string): Promise<IfcData
 }
 
 /**
+ * Create a lightweight read-only query context backed directly by the parsed
+ * store (no mutation overlay, authoring, or export namespaces).
+ */
+export async function createReadOnlyContext(source: string | ModelInput): Promise<{ bim: HeadlessReadBim; store: IfcDataStore; input: ModelInput }> {
+  const input = typeof source === 'string' ? await readModelInput(source) : source;
+  const store = await loadIfcBytes(input.bytes, input.label);
+  const { createHeadlessReadBim } = await import('@ifc-lite/sdk/headless/read');
+  const bim = createHeadlessReadBim(store, 'default', {
+    paginationError: TypeError,
+    normalizeTypePropertyValue: normalizePropertyValue,
+  });
+  return { bim, store, input };
+}
+
+/**
  * Create a BimContext backed by a headless backend from an IFC model: a path
  * or `oci://` reference, or a {@link ModelInput} the caller already read.
  */
 export async function createHeadlessContext(source: string | ModelInput): Promise<{ bim: BimContext; store: IfcDataStore; backend: HeadlessBackend }> {
   const input = typeof source === 'string' ? await readModelInput(source) : source;
   const store = await loadIfcBytes(input.bytes, input.label);
+  const [{ createBimContext }, { HeadlessBackend }] = await Promise.all([
+    import('@ifc-lite/sdk'),
+    import('./headless-backend.js'),
+  ]);
   const backend = new HeadlessBackend(store, input.name);
   const bim = createBimContext({ backend });
   return { bim, store, backend };
@@ -156,6 +176,11 @@ export async function createStreamingContext(
 ): Promise<{ bim: BimContext; store: IfcDataStore }> {
   const input = await readModelInput(filePath);
   const store = await loadIfcBytes(input.bytes, input.label);
+  const [{ createBimContext }, { HeadlessBackend }, { createStreamingViewerAdapter, createStreamingVisibilityAdapter }] = await Promise.all([
+    import('@ifc-lite/sdk'),
+    import('./headless-backend.js'),
+    import('./streaming-viewer.js'),
+  ]);
   const backend = new HeadlessBackend(store, input.name);
 
   backend.attachStreamingAdapters(createStreamingViewerAdapter(viewerPort), createStreamingVisibilityAdapter(viewerPort));

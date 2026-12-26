@@ -21,7 +21,7 @@ const skip = existsSync(wasmPath) ? false : 'Run pnpm build to supply the real W
 if (!skip) initSync({ module: readFileSync(wasmPath) });
 
 const bounds: [number, number, number, number] = [120_600, 487_100, 120_800, 487_300];
-const ITEMS = 'https://api.3dbag.nl/collections/pand/items';
+const ITEMS = 'https://archive.3dbag.nl/v20250903/api/features/collections/pand/items';
 const FIRST = 'NL.IMBAG.Pand.0363100012168595';
 const SECOND = 'NL.IMBAG.Pand.0363100012168597';
 const THIRD = 'NL.IMBAG.Pand.0363100012168600';

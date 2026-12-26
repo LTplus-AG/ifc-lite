@@ -482,6 +482,32 @@ it('leaves no old property members when a hidden owner was also edited (#14891)'
   expect(recs.get(34)?.type).toBe('IFCPROPERTYBOUNDEDVALUE');
 });
 
+it.each([false, true])('keeps a nested candidate only when a written record reaches it (%s) (#14891)', async reachable => {
+  let source = SHARED_PSET_IFC
+    .replace(/^(#2[0-2]=)IFCWALL\(([^\n]+),\$,\$\);$/gm, (_line, id: string, head: string) => id + 'IFCSPACE(' + head + ',$,.ELEMENT.,$,$);')
+    .replace("'B1',$,IFCLABEL('b1')", "'Reference',$,IFCLABEL('old')")
+    .replace("'Nested',$,'Usage',(#36)", "'Nested',$,'Usage',(#30)");
+  if (reachable) {
+    source = source.replace('ENDSEC;\nEND-ISO', `
+#42=IFCCOMPLEXPROPERTY('Outer',$,'Usage',(#37));
+#43=IFCPROPERTYSET('1yqM3I0Wn6ah7BCQg6Cf_U',$,'Kept',$,(#42));
+#44=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1M2',$,$,$,(#21),#43);
+ENDSEC;
+END-ISO`);
+  }
+  const { text, store } = await exportEdited(view => {
+    view.deleteProperty(WALL_A, 'Custom_B', 'Range');
+    view.setProperty(WALL_B, 'Custom_B', 'Reference', 'only-b', PropertyValueType.Label);
+    view.deleteProperty(WALL_B, 'Custom_B', 'Layers');
+    view.deleteProperty(WALL_B, 'Custom_B', 'Nested');
+  }, source, new Set([WALL_A, WALL_C]));
+  expect(customBValues(store, WALL_B)).toMatchObject({ Reference: 'only-b' });
+  expect(customBValues(store, WALL_B)).not.toHaveProperty('Nested');
+  const recs = records(text);
+  if (reachable) expect(recs.get(42)?.args).toContain('(#37)');
+  expect([37, 30].filter(id => recs.has(id))).toEqual(reachable ? [37, 30] : []);
+});
+
 it('leaves no old quantity members when a hidden owner was also edited (#14891)', async () => {
   const qset = 'Qto_WallBaseQuantities';
   const source = SHARED_PSET_IFC.replace('ENDSEC;\nEND-ISO', `

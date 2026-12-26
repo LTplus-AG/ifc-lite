@@ -13,9 +13,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
@@ -402,4 +402,68 @@ test('heavy non-required PR workflows skip the generated release PR changeset-re
       assert.ok(prGuard.includes("github.event.pull_request.head.ref != 'changeset-release/main'"), `${file}:${key}: ${prGuard}`); // @source-text-assertion-ok parsed workflow condition
     }
   }
+});
+
+function withFakeGh(body, fn) {
+  const binDir = mkdtempSync(join(TMP, 'fake-gh-'));
+  const ghPath = join(binDir, 'gh');
+  writeFileSync(ghPath, `#!${process.execPath}\n${body}\n`);
+  chmodSync(ghPath, 0o755);
+  try {
+    return fn(`${binDir}${delimiter}${process.env.PATH ?? ''}`);
+  } finally {
+    rmSync(binDir, { recursive: true, force: true });
+  }
+}
+
+test('CLI --decide reads live PR labels so ci:full applied right after PR open takes the full lane', { skip: process.platform === 'win32' }, () => {
+  withFakeGh(
+    `console.log(JSON.stringify({ labels: [{ name: ${JSON.stringify(FULL_LABEL)} }] }));`,
+    (pathWithGh) => {
+      const res = cli(['--decide'], {
+        PATH: pathWithGh,
+        GITHUB_EVENT_NAME: 'pull_request',
+        CI_PR_LANE: 'fast',
+        PR_LABELS: labels(),
+        GITHUB_REPOSITORY: 'LTplus-AG/ifc-lite',
+        PR_NUMBER: '15362',
+        GH_TOKEN: 'test-token',
+      });
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(res.outputs.lane, 'full', `expected live ${FULL_LABEL} to force full lane, got ${JSON.stringify(res.outputs)}`);
+    },
+  );
+});
+
+test('CLI --decide FAILS CLOSED to full lanes with a warning when live PR label lookup fails', { skip: process.platform === 'win32' }, () => {
+  withFakeGh(
+    `console.error('simulated 502'); process.exit(1);`,
+    (pathWithGh) => {
+      const res = cli(['--decide'], {
+        PATH: pathWithGh,
+        GITHUB_EVENT_NAME: 'pull_request',
+        CI_PR_LANE: 'fast',
+        PR_LABELS: labels(),
+        GITHUB_REPOSITORY: 'LTplus-AG/ifc-lite',
+        PR_NUMBER: '15362',
+        GH_TOKEN: 'test-token',
+      });
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(res.outputs.lane, 'full');
+      assert.match(res.stdout, /::warning::could not read live PR labels/); // @source-text-assertion-ok subject is the CLI's emitted annotation, not a source file
+    },
+  );
+});
+
+test('WIRING: changes passes live-label inputs and rust-tests announces skipped tests in fast mode', () => {
+  const decide = jobs.changes.steps.find((s) => s.id === 'lane');
+  // eslint-disable-next-line no-template-curly-in-string
+  assert.equal(decide.env.GH_TOKEN, '${{ github.token }}');
+  // eslint-disable-next-line no-template-curly-in-string
+  assert.equal(decide.env.PR_NUMBER, '${{ github.event.pull_request.number }}');
+  // eslint-disable-next-line no-template-curly-in-string
+  assert.equal(decide.env.GITHUB_REPOSITORY, '${{ github.repository }}');
+  const note = jobs['rust-tests'].steps.find((s) => s.name === 'Note skipped Rust tests (fast PR lane)');
+  assert.ok(note, 'rust-tests must announce when heavy test steps were skipped in fast mode');
+  assert.equal(note.if, "needs.changes.outputs.lane == 'fast'");
 });

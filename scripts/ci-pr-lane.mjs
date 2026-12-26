@@ -47,6 +47,7 @@
 
 import { appendFileSync } from 'node:fs';
 
+import { gh } from './lib/gh.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 import { QUEUE_REF_PREFIXES, isQueuePush, isQueueRef } from './lib/queue-ref.mjs';
 
@@ -188,11 +189,45 @@ function summary(lines) {
   if (f) appendFileSync(f, `${lines.join('\n')}\n`);
 }
 
+function fetchLivePrLabels({ repo, prNumber }, fetchJson = gh) {
+  if (!/^[^/\s]+\/[^/\s]+$/.test(String(repo ?? '')) || !/^\d+$/.test(String(prNumber ?? ''))) {
+    throw new Error(`invalid repository or PR number (${JSON.stringify(repo)} #${JSON.stringify(prNumber)})`);
+  }
+  const pr = fetchJson(['api', `repos/${repo}/pulls/${prNumber}`], `PR #${prNumber} labels`);
+  if (!Array.isArray(pr?.labels) || pr.labels.some((l) => typeof l?.name !== 'string')) {
+    throw new Error('live PR response has no readable labels array');
+  }
+  return pr.labels.map((l) => l.name);
+}
+
+function decideWithLiveLabels(input, { repo, prNumber, token } = {}) {
+  const initial = decideLane(input);
+  if (input.event !== 'pull_request' || (!initial.wouldBeFast && initial.lane !== 'fast')) return initial;
+  if (!repo || !prNumber || !token) return initial;
+  try {
+    const live = fetchLivePrLabels({ repo, prNumber });
+    const merged = [...new Set([...parseLabels(input.labels), ...live])];
+    return decideLane({ ...input, labels: JSON.stringify(merged) });
+  } catch (err) {
+    return {
+      lane: 'full',
+      mode: initial.mode,
+      wouldBeFast: false,
+      reason: 'live PR labels unreadable, full lanes',
+      warning: `could not read live PR labels (${err.message}); running the full lanes`,
+    };
+  }
+}
+
 export function run(argv, env = process.env) {
   const cmd = argv[0];
   const input = { event: env.GITHUB_EVENT_NAME, mode: env.CI_PR_LANE, labels: env.PR_LABELS, headRef: env.HEAD_REF };
   if (cmd === '--decide') {
-    const d = decideLane(input);
+    const d = decideWithLiveLabels(input, {
+      repo: env.GITHUB_REPOSITORY,
+      prNumber: env.PR_NUMBER,
+      token: env.GH_TOKEN,
+    });
     if (d.warning) console.log(`::warning::${d.warning}`);
     console.log(`[ci-pr-lane] lane=${d.lane} mode=${d.mode}: ${d.reason}`);
     const out = env.GITHUB_OUTPUT;

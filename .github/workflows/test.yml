@@ -394,6 +394,11 @@ jobs:
           CI_PR_LANE: ${{ vars.CI_PR_LANE }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           HEAD_REF: ${{ github.head_ref }}
+          # Read live PR labels at decision time so `ci:full` added right after
+          # opening a PR does not race the stale `opened` event payload (#15343/#15362).
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: node scripts/ci-pr-lane.mjs --decide
       # A fast or lean run records no tree: the push replay would otherwise skip, on
       # main, the lanes this run never executed. A `queue/**` push (a batch, full
@@ -3744,6 +3749,12 @@ jobs:
         uses: taiki-e/install-action@7d7411b181173c48350233b3f42241a9ccc6aa2b # cargo-machete (snapshot pinned 2026-10)
       - name: Unused dependencies (cargo machete)
         run: cargo machete
+      - name: Note skipped Rust tests (fast PR lane)
+        if: needs.changes.outputs.lane == 'fast'
+        run: |
+          msg="Fast PR lane: clippy, cargo machete, and Cargo.lock check ran; cargo nextest, C4-0 parity, and doctests were skipped (add label ci:full for full Rust tests)."
+          echo "::notice title=Rust tests skipped (fast PR lane)::${msg}"
+          echo "> ${msg}" >> "$GITHUB_STEP_SUMMARY"
       # cargo-nextest, not `cargo test`, for the test binaries. Measured on a
       # green PR run: `cargo test --workspace` was 26 min, of which compile was
       # 5m45s and the remaining ~20 min was ~290 test binaries run ONE AFTER

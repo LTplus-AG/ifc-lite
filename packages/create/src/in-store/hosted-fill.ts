@@ -36,6 +36,8 @@ import { windowAttributeTail, type WindowInStoreParams } from './window.js';
 interface HostedPlacementParams {
   /** Distance along the host wall's local X from its placement origin to the filling's centre (metres). */
   Offset: number;
+  /** Host-local pick in metres, to distinguish returns and the sides of curved walls. */
+  WallFace?: import('./wall-face-frame.js').WallFace;
   /** Length of the opening cut through the wall (metres). Defaults to the wall's body thickness + 2 × 50 mm. */
   CutDepth?: number;
 }
@@ -101,6 +103,7 @@ function addHostedFill(
   const label = type === 'IfcDoor' ? 'Door' : 'Window';
   const opening = addOpeningToStore(editor, host, {
     Offset: params.Offset,
+    WallFace: params.WallFace,
     Sill: sill,
     Width: params.Width,
     Height: params.Height,

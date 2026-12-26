@@ -24,6 +24,7 @@
 import { generateIfcGuid } from '@ifc-lite/encoding';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { toNativeLength, type HostAnchor } from './anchor.js';
+import { across, along, wallFaceFrame, outsideWall } from './wall-face-frame.js';
 import { hostSection, NOISE, SECTION_REFUSAL } from './wall-section.js';
 import {
   assertPositiveFinite,
@@ -53,6 +54,8 @@ interface OpeningCommonParams {
 export interface WallOpeningInStoreParams extends OpeningCommonParams {
   /** Distance along the wall's local X axis from its placement origin to the opening centre (metres). */
   Offset: number;
+  /** Host-local pick in metres, to distinguish returns and the sides of curved walls. */
+  WallFace?: import('./wall-face-frame.js').WallFace;
   /** Height of the opening's bottom edge above the wall's placement origin (metres). Defaults to 0. */
   Sill?: number;
   Width: number;
@@ -151,22 +154,26 @@ function wallOpeningGeometry(editor: StoreEditor, host: HostAnchor, params: Open
 
   const width = toNativeLength(host, params.Width);
   const offset = toNativeLength(host, params.Offset);
-  const section = hostSection(host, offset - width / 2, offset + width / 2);
+  const frame = wallFaceFrame(host, params);
+  if (frame === 'outside') throw new Error(outsideWall);
+  const section = frame ? null : hostSection(host, offset - width / 2, offset + width / 2);
   if (typeof section === 'string') throw new Error(SECTION_REFUSAL[section]);
-  const thickness = section ? section[1] - section[0] : null;
+  const thickness = frame?.thickness ?? (section ? section[1] - section[0] : null);
   const cutDepth = resolveCutDepth(host, thickness, params.CutDepth, op);
   const centreY = section ? (section[0] + section[1]) / 2 : 0;
   const height = toNativeLength(host, params.Height);
 
-  // Local Z (extrusion) = wall -Y, local X = wall X, so local Y = wall Z (up)
+  const axis = frame?.axis ?? [1, 0], normal = across(axis);
+  const origin = along(frame?.centre ?? [offset, centreY], normal, cutDepth / 2);
+  // Local Z points through the wall, X along its face and Y up
   // and the profile is drawn as Width × Height in the wall's elevation. The
   // origin sits on the +Y side so the extrusion runs through the body.
   const placementId = emitLocalPlacement(
     editor,
     host.hostPlacementId,
-    [offset, centreY + cutDepth / 2, toNativeLength(host, sill)],
-    [0, -1, 0],
-    [1, 0, 0],
+    [origin[0], origin[1], toNativeLength(host, sill)],
+    [-normal[0], -normal[1], 0],
+    [axis[0], axis[1], 0],
   );
   const profileId = emitRectangleProfile(editor, width, height, 0, height / 2);
   const solidId = emitExtrudedSolid(editor, profileId, cutDepth);

@@ -66,6 +66,7 @@ function direction(rings: Rings, point: XY | undefined, normal: XY | undefined, 
     axis = point && !aim ? tangent(ring, i, t) : u;
   }
   if (!axis) return null;
+  if (!point && rings.length > 2) return null;
   if (!point && longestX && (longestX >= -best / 2 || rings.some(r => r.length > 4))) return null;
   // Use the same sense from either face. With only a scalar offset, follow
   // the wall away from its placement origin.
@@ -107,7 +108,7 @@ function section(rings: Rings, origin: XY, u: XY, half: number, metre: number): 
  * 'outside' means the chosen face stops inside the proposed cut. */
 export function wallFaceFrame(host: HostAnchor, request: FaceRequest): WallFrame | 'outside' | null {
   const mesh = host.wallMesh;
-  if (!mesh && !host.hostOutlines) return null;
+  if (!mesh && (!host.hostOutlines || host.hostOutlines.some(r => r.length !== 4))) return null;
   const native = (v: number) => toNativeLength(host, v);
   const metre = native(1), tiny = NOISE * metre;
   const sill = native(request.Sill ?? 0), height = native(request.Height), half = native(request.Width) / 2;
@@ -131,7 +132,12 @@ export function wallFaceFrame(host: HostAnchor, request: FaceRequest): WallFrame
   if (levels.some(rings => rings.reduce((n, r) => n + r.length, 0) > MAX_POINTS)) return null;
   const u = direction(levels[0], point, pick?.normal, tiny);
   if (!u) return null;
-  if (!mesh?.meshes.length && Math.abs(u[1]) < 1e-12 && (!point || !mesh || base.every(r => r.length === 4))) return null;
+  if (!mesh?.meshes.length && Math.abs(u[1]) < 1e-12) {
+    if (!point || !mesh || base.every(r => r.length === 4)) return null;
+    // Keep the existing section and its diagnostics where host X is unambiguous.
+    if (profileOf(base, metre)?.stretches.every(s => s.parts.length === 1)) return null;
+  }
+  if (!point && request.Offset === undefined) return null;
   const offset = request.Offset === undefined ? dot(point!, u) : native(request.Offset);
   const origin = point ? along(point, u, offset - dot(point, u)) : along([0, 0], u, offset);
   let low = Infinity, high = -Infinity;

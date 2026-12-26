@@ -17,7 +17,7 @@ const ref = (id: number) => `#${id}`;
 
 export function scaleHostedShape(
   store: IfcDataStore, reader: AnchorEntityReader, editor: StoreEditor, productId: number,
-  inHost: Frame3, hostAnchor: Vec3, widthScale: number, heightScale: number,
+  inHost: Frame3, hostAnchor: Vec3, widthScale: number, heightScale: number, depthScale = 1,
 ): void {
   const product = reader.entity(productId);
   const shapeId = product ? refId(product.attributes[6]) : null;
@@ -67,7 +67,7 @@ export function scaleHostedShape(
       target = editor.addEntity('IfcCartesianTransformationOperator2DnonUniform', [ref(x), ref(y), ref(point), width, 1]).expressId;
     } else {
       target = editor.addEntity('IfcCartesianTransformationOperator3DnonUniform', [
-        ref(directions[0]), ref(directions[1]), ref(point3), width, ref(directions[2]), 1, height,
+        ref(directions[0]), ref(directions[1]), ref(point3), width, ref(directions[2]), depthScale, height,
       ]).expressId;
     }
     const map = editor.addEntity('IfcRepresentationMap', [ref(origin), ref(retained?.repId ?? repId)]).expressId;

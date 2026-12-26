@@ -19,6 +19,7 @@
 
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { axis3d } from './host-geometry-frame.js';
 import { fromNativeLength } from './anchor.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
 import {
@@ -221,13 +222,16 @@ function readOpeningInHost(reader: AnchorEntityReader, scale: number, openingId:
   if (!location.every(Number.isFinite)) return null;
 
   const unit = { lengthUnitScale: scale };
+  const frame = axis3d(reader, axisId);
+  const along = frame && Math.abs(frame.y[2] - 1) < 1e-9
+    ? location[0] * frame.x[0] + location[1] * frame.x[1] : location[0];
   return {
     hostId,
     openingId,
     fillingId,
     locationPointId,
     location,
-    offset: fromNativeLength(unit, location[0]),
+    offset: fromNativeLength(unit, along),
     sill: fromNativeLength(unit, location[2]),
   };
 }

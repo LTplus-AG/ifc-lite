@@ -8,7 +8,9 @@ import type { StoreEditor, MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { toNativeLength, type AuthoringGuidOptions, type HostAnchor, type HostBounds } from './anchor.js';
 import { assertPositiveFinite } from './_emit-helpers.js';
-import { hostSection, isAngledWall, SECTION_REFUSAL } from './wall-section.js';
+import { wallFaceFrame, outsideWall, type WallFrame } from './wall-face-frame.js';
+import { footprintOverlap, frameBounds } from './hosted-footprint.js';
+import { hostSection } from './wall-section.js';
 import { addOpeningToStore, type OpeningInStoreParams } from './opening.js';
 import {
   addHostedDoorToStore, addHostedWindowToStore,
@@ -81,8 +83,12 @@ function validateWallCut(store: IfcDataStore, view: MutablePropertyView, host: H
   if (!bounds) throw new Error(`The body of host #${host.hostId} cannot be read, so hosted placement is refused`);
   const x = toNativeLength(host, params.Offset), w = toNativeLength(host, params.Width);
   const z = toNativeLength(host, sill), h = toNativeLength(host, params.Height);
-  // A wall turned past 40° in its own placement frame cannot align any opening, even before fit checks.
-  if (host.hostOutlines && isAngledWall(host.hostOutlines)) throw new Error(SECTION_REFUSAL.angled);
+  const frame = wallFaceFrame(host, params);
+  if (frame === 'outside') throw new Error(outsideWall);
+  if (frame) {
+    validateWallOpeningBounds(store, view, host, frameBounds(frame, w, z, h), undefined, { frame, width: w });
+    return;
+  }
   // An uneven stretch is refused by the opening builder, after a better reason such as a bad size or place.
   const section = hostSection(host, x - w / 2, x + w / 2);
   const [y0, y1] = Array.isArray(section) ? section : [bounds.min[1], bounds.max[1]];
@@ -97,6 +103,7 @@ export function validateWallOpeningBounds(
   host: HostAnchor,
   proposed: HostBounds,
   excludeOpeningId?: number,
+  oriented?: { frame: WallFrame; width: number },
 ): void {
   if (host.hostKind !== 'wall') return;
   if ([...proposed.min, ...proposed.max].some(value => !Number.isFinite(value))
@@ -106,7 +113,7 @@ export function validateWallOpeningBounds(
   const bounds = host.hostBounds;
   if (!bounds) throw new Error(`The body of host #${host.hostId} cannot be read, so hosted placement is refused`);
   const eps = toNativeLength(host, 1e-6);
-  if (proposed.min[0] < bounds.min[0] - eps || proposed.max[0] > bounds.max[0] + eps
+  if ((!oriented && (proposed.min[0] < bounds.min[0] - eps || proposed.max[0] > bounds.max[0] + eps))
     || proposed.min[2] < bounds.min[2] - eps || proposed.max[2] > bounds.max[2] + eps) {
     throw new Error("It doesn't fit in this wall: change its offset or sill");
   }
@@ -117,7 +124,8 @@ export function validateWallOpeningBounds(
   const overlap = existing.cuts.find(({ openingId, bounds: cut }) => openingId !== excludeOpeningId
     && Math.min(proposed.max[0], cut.max[0]) - Math.max(proposed.min[0], cut.min[0]) > eps
     && Math.min(proposed.max[2], cut.max[2]) - Math.max(proposed.min[2], cut.min[2]) > eps
-    && Math.min(bounds.max[1], proposed.max[1], cut.max[1]) - Math.max(bounds.min[1], proposed.min[1], cut.min[1]) > eps);
+    && Math.min(bounds.max[1], proposed.max[1], cut.max[1]) - Math.max(bounds.min[1], proposed.min[1], cut.min[1]) > eps
+    && (!oriented || footprintOverlap(store, view, openingId, oriented.frame, oriented.width, eps)));
   if (overlap) throw new Error(`The new opening overlaps opening #${overlap.openingId} in wall #${host.hostId}`);
 }
 

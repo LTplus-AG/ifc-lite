@@ -263,7 +263,17 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
     expect(resolveHostAnchor(missingFaceSess.store, WALL, missingFaceSess.view).hostOutlines).toBeUndefined();
   });
 
-  it('straight mesh wall rotated 45° in its own frame refuses with angled reason; 30° stays accepted', async () => {
+  it('aligns the opening and door plane to a mesh face perpendicular to placement X (#15254)', async () => {
+    const session = await meshWallSession('tri', prismMesh([[0, 0], [0.2, 0], [0.2, 10], [0, 10]], 0, 3, 'tri'));
+    const placed = place(session, 'door', 3);
+    const cut = placedBodyExtent(session.store, placed.openingId, session.view)!;
+    expect(cut.min[0]).toBeCloseTo(-0.05, 7);
+    expect(cut.max[0]).toBeCloseTo(0.25, 7);
+    expect(cut.min[1]).toBeCloseTo(2.55, 7);
+    expect(cut.max[1]).toBeCloseTo(3.45, 7);
+  });
+
+  it('straight mesh walls at 45° and 30° take doors', async () => {
     const rotate = (ring: readonly P2[], deg: number): P2[] => {
       const r = (deg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
       return ring.map(([x, y]): P2 => [x * c - y * s, x * s + y * c]);
@@ -272,8 +282,8 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
     const s45 = await meshWallSession('tri', prismMesh(rotate(PLAIN, 45), 0, 3, 'tri'));
     const anchor45 = resolveHostAnchor(s45.store, WALL, s45.view);
     expect(anchor45.hostOutlines).toHaveLength(1);
-    expect(() => place(s45, 'door', 3)).toThrow(SECTION_REFUSAL.angled);
-    expect(s45.view.getNewEntities()).toEqual([]);
+    const door = place(s45, 'door', 3);
+    expect(localBodyExtent(s45.store, door.openingId, s45.view)!.max[2]).toBeCloseTo(.3, 7);
 
     const s30 = await meshWallSession('tri', prismMesh(rotate(PLAIN, 30), 0, 3, 'tri'));
     const anchor30 = resolveHostAnchor(s30.store, WALL, s30.view);
@@ -282,7 +292,7 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
     expect(placedBodyExtent(s30.store, placed30.openingId, s30.view)).not.toBeNull();
   });
 
-  it('90° wall refuses both 0.9 m door and narrow opening as angled; 45° cavity refuses as angled; short stub stays accepted', async () => {
+  it('90° wall accepts a fitting cut and rejects a real overhang; 45° cavity and short stub take openings', async () => {
     const rotate = (ring: readonly P2[], deg: number): P2[] => {
       const r = (deg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
       return ring.map(([x, y]): P2 => [x * c - y * s, x * s + y * c]);
@@ -291,17 +301,17 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
     // 90° wall: 0.2 m along X, 10 m along Y.
     const s90 = await meshWallSession('tri', prismMesh([[0, 0], [0.2, 0], [0.2, 10], [0, 10]], 0, 3, 'tri'));
     expect(resolveHostAnchor(s90.store, WALL, s90.view).hostOutlines).toHaveLength(1);
-    expect(() => place(s90, 'door', 0.1)).toThrow(SECTION_REFUSAL.angled);
-    expect(() => place(s90, 'opening', 0.1, { Width: 0.15 })).toThrow(SECTION_REFUSAL.angled);
-    expect(s90.view.getNewEntities()).toEqual([]);
+    expect(() => place(s90, 'door', 0.1)).toThrow(/doesn't fit/);
+    expect(() => place(s90, 'opening', 0.1, { Width: 0.15 })).not.toThrow();
+    expect(s90.view.getNewEntities().some(e => e.type.toUpperCase() === 'IFCOPENINGELEMENT')).toBe(true);
 
     // 45° two-leaf cavity wall (leaves y in [0, 0.10] and [0.15, 0.30], rotated 45°).
     const leaf1 = prismMesh(rotate([[0, 0], [10, 0], [10, 0.1], [0, 0.1]], 45), 0, 3, 'tri');
     const leaf2 = prismMesh(rotate([[0, 0.15], [10, 0.15], [10, 0.3], [0, 0.3]], 45), 0, 3, 'tri');
     const sCav45 = await meshWallSession('tri', combineMeshes(leaf1, leaf2));
     expect(resolveHostAnchor(sCav45.store, WALL, sCav45.view).hostOutlines).toHaveLength(2);
-    expect(() => place(sCav45, 'door', 3)).toThrow(SECTION_REFUSAL.angled);
-    expect(sCav45.view.getNewEntities()).toEqual([]);
+    const cavity = place(sCav45, 'door', 3);
+    expect(localBodyExtent(sCav45.store, cavity.openingId, sCav45.view)!.max[2]).toBeCloseTo(.4, 7);
 
     // Short stub (0.5 m long along X, 0.6 m thick along Y): stays accepted, not misclassified as 90° angled.
     const stub = await meshWallSession('tri', prismMesh([[0, 0], [0.5, 0], [0.5, 0.6], [0, 0.6]], 0, 3, 'tri'));
@@ -372,7 +382,7 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
     expect(crankCut.max[1]).toBeCloseTo(0.25, 5);
   });
 
-  it('extruded 45° and 90° walls refuse as angled; 90° short stub (0.2×0.6) matches main for single leaf and refuses as angled for cavity leaves', async () => {
+  it('extruded 45° and 90° walls and short stubs check fit along the wall', async () => {
     const extrudedSession = async (ring: readonly P2[]) => {
       const src = await baseHelloWall();
       const pts = [...ring, ring[0]].map(([x, y]) => `(${x.toFixed(6)},${y.toFixed(6)})`).join(',');
@@ -388,16 +398,16 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
       return ring.map(([x, y]): P2 => [x * c - y * s, x * s + y * c]);
     };
 
-    // Extruded 45° (was uneven on main -> now angled) and extruded 90° (was fit / 10 m cut on main -> now angled).
+
     const ext45 = await extrudedSession(rotate(PLAIN, 45));
     expect(() => addHostedElementInStore(ext45.store, ext45.editor, WALL, { kind: 'door', params: { Offset: 3.5, Sill: 0, Width: 0.9, Height: 2 } } as never))
-      .toThrow(SECTION_REFUSAL.angled);
+      .not.toThrow();
 
     const ext90 = await extrudedSession([[0, 0], [0.2, 0], [0.2, 10], [0, 10]]);
     expect(() => addHostedElementInStore(ext90.store, ext90.editor, WALL, { kind: 'door', params: { Offset: 0.1, Sill: 0, Width: 0.9, Height: 2 } } as never))
-      .toThrow(SECTION_REFUSAL.angled);
+      .toThrow(/doesn't fit/);
     expect(() => addHostedElementInStore(ext90.store, ext90.editor, WALL, { kind: 'opening', params: { Offset: 0.1, Sill: 0, Width: 0.15, Height: 2 } } as never))
-      .toThrow(SECTION_REFUSAL.angled);
+      .not.toThrow();
 
     // 90° short stub (0.2 m × 0.6 m, below 4:1): single leaf stays fit-refused for 0.9 m door and accepted for 0.15 m opening (same as main).
     const stub90Mesh = await meshWallSession('tri', prismMesh([[0, 0], [0.2, 0], [0.2, 0.6], [0, 0.6]], 0, 3, 'tri'));
@@ -411,14 +421,14 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
     const placedStub90Ext = addHostedElementInStore(stub90Ext.store, stub90Ext.editor, WALL, { kind: 'opening', params: { Offset: 0.1, Sill: 0, Width: 0.15, Height: 2 } } as never);
     expect(placedBodyExtent(stub90Ext.store, placedStub90Ext.openingId, stub90Ext.view)).not.toBeNull();
 
-    // 90° short cavity stub (two 0.08 × 0.6 m leaves with 0.04 m cavity along Y; 7.5:1 leaves -> angled).
+    // 90° short cavity stub (two 0.08 × 0.6 m leaves with 0.04 m cavity along Y; 7.5:1 leaves).
     const cavStub1 = prismMesh([[0, 0], [0.08, 0], [0.08, 0.6], [0, 0.6]], 0, 3, 'tri');
     const cavStub2 = prismMesh([[0.12, 0], [0.2, 0], [0.2, 0.6], [0.12, 0.6]], 0, 3, 'tri');
     const cavStubSess = await meshWallSession('tri', combineMeshes(cavStub1, cavStub2));
-    expect(() => place(cavStubSess, 'opening', 0.1, { Width: 0.15 })).toThrow(SECTION_REFUSAL.angled);
+    expect(() => place(cavStubSess, 'opening', 0.1, { Width: 0.15 })).not.toThrow();
   });
 
-  it('board-stack wall of many side-by-side extruded solids (single and two-leaf cavity) accepts doors; 45° and 90° cavity walls still refuse', async () => {
+  it('board-stack wall of many side-by-side extruded solids (single and two-leaf cavity) accepts doors; 45° and 90° cavity walls align', async () => {
     const multiExtrudedSession = async (rings: readonly (readonly P2[])[]) => {
       const src = await baseHelloWall();
       let nextId = 960000;
@@ -497,7 +507,7 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
     expect(() => addHostedElementInStore(extCav45.store, extCav45.editor, WALL, {
       kind: 'door',
       params: { Offset: 3.5, Sill: 0, Width: 0.9, Height: 2 },
-    } as never)).toThrow(SECTION_REFUSAL.angled);
+    } as never)).not.toThrow();
 
     const extCav90 = await multiExtrudedSession([
       [[0, 0], [0.1, 0], [0.1, 10], [0, 10]],
@@ -506,7 +516,7 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
     expect(() => addHostedElementInStore(extCav90.store, extCav90.editor, WALL, {
       kind: 'opening',
       params: { Offset: 0.125, Sill: 0, Width: 0.15, Height: 2 },
-    } as never)).toThrow(SECTION_REFUSAL.angled);
+    } as never)).not.toThrow();
   });
 
   it('refused mesh with valid PnIndex keeps only its picked bounds, matching localBodyExtent', async () => {

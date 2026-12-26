@@ -15,7 +15,8 @@ const ref = (id: number) => `#${id}`;
 
 /** A fresh placement prevents a shared source Location/RelativePlacement
  * from moving another occurrence. A filling directly follows its opening. */
-export function moveHostedOpeningPlacement(reader: AnchorEntityReader, editor: StoreEditor, read: HostedFillRead, next: Vec3, targetHostId = read.hostId): void {
+export function moveHostedOpeningPlacement(reader: AnchorEntityReader, editor: StoreEditor, read: HostedFillRead, next: Vec3, targetHostId = read.hostId,
+  turn?: { axis: readonly [number, number]; depthShift: number }): void {
   if (next.length !== 3 || !next.every(Number.isFinite)) throw new Error('The opening location must contain three finite native lengths');
   const opening = reader.entity(read.openingId)!;
   const oldPlacementId = refId(opening.attributes[5]);
@@ -42,7 +43,10 @@ export function moveHostedOpeningPlacement(reader: AnchorEntityReader, editor: S
     return ref(id);
   };
   const point = editor.addEntity('IfcCartesianPoint', [next]).expressId;
-  const axis = editor.addEntity('IfcAxis2Placement3D', [ref(point), direction(oldAxis.attributes[1]), direction(oldAxis.attributes[2])]).expressId;
+  const vector = (v: Vec3) => ref(editor.addEntity('IfcDirection', [v]).expressId);
+  const z = turn ? vector([turn.axis[1], -turn.axis[0], 0]) : direction(oldAxis.attributes[1]);
+  const x = turn ? vector([...turn.axis, 0]) : direction(oldAxis.attributes[2]);
+  const axis = editor.addEntity('IfcAxis2Placement3D', [ref(point), z, x]).expressId;
   const placement = editor.addEntity('IfcLocalPlacement', [ref(targetPlacementId!), ref(axis)]).expressId;
   if (read.fillingId !== null) {
     const filling = reader.entity(read.fillingId)!;
@@ -53,7 +57,15 @@ export function moveHostedOpeningPlacement(reader: AnchorEntityReader, editor: S
       || fillingPlacementId === null || !placementInAncestor(reader, fillingPlacementId, parent)) {
       throw new Error('A filling not placed directly in its opening cannot be moved safely');
     }
-    const nextFilling = editor.addEntity('IfcLocalPlacement', [ref(placement), ref(fillingAxis)]).expressId;
+    let nextAxis = fillingAxis;
+    if (turn?.depthShift) {
+      const local = axis3d(reader, fillingAxis), record = reader.entity(fillingAxis);
+      if (!local || !record) throw new Error('Unreadable filling placement');
+      const [x, y, depth] = local.o;
+      const p = editor.addEntity('IfcCartesianPoint', [[x, y, depth + turn.depthShift]]).expressId;
+      nextAxis = editor.addEntity('IfcAxis2Placement3D', [ref(p), direction(record.attributes[1]), direction(record.attributes[2])]).expressId;
+    }
+    const nextFilling = editor.addEntity('IfcLocalPlacement', [ref(placement), ref(nextAxis)]).expressId;
     editor.setPositionalAttribute(read.fillingId, 5, ref(nextFilling));
   }
   editor.setPositionalAttribute(read.openingId, 5, ref(placement));

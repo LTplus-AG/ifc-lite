@@ -15,7 +15,6 @@
 
 import type { HostAnchor } from './anchor.js';
 import { toNativeLength } from './anchor.js';
-import { polygonArea } from './polygon-2d.js';
 import {
   clip, CORNER, depth, directions, FLUSH, growth, MAX_POINTS, mirrored, NOISE, profileOf, SAME,
   type Interval, type PlanRing, type Profile, type Stretch,
@@ -26,91 +25,10 @@ export { NOISE, type PlanRing } from './wall-profile.js';
 /**
  * The wall across a stretch of its length: its extent in `y`, or why it has no
  * single one there. `uneven`: a corner, leg or step. `split`: a second part of
- * the wall in line with the stretch. `angled`: the whole wall runs at an angle
- * to its own placement frame.
+ * the wall in line with the stretch.
  */
-export type WallSection = readonly [number, number] | 'uneven' | 'split' | 'angled';
+export type WallSection = readonly [number, number] | 'uneven' | 'split';
 
-/** Minimum share of total ring-edge length running at one steep angle (> CORNER) to classify a wall as angled. */
-const ANGLED_SHARE = 0.8;
-const ANGLED_BAND = 0.1;
-
-const angledCache = new WeakMap<readonly PlanRing[], boolean>();
-
-/**
- * True when at least 80% of the wall's total plan-outline edge length runs in one
- * direction (modulo 180°) that lies more than 40° off the placement +X axis, the wall
- * as a whole is longer along that direction than across it, and no ring has a usable
- * straight stretch along X (edges within 40° of X exceeding 3 × ring thickness, where
- * thickness = 2 × area / perimeter).
- * Catches both diagonal walls (single-leaf or multi-leaf cavity) and 90°-turned walls,
- * while keeping short stubs, board-stack walls of side-by-side solids, L/T/C shapes
- * with a straight leg along X, and curves out.
- * Callers check this ahead of `MAX_POINTS` (2,000) so turned walls above the section
- * point budget still refuse new openings instead of falling back to bounding-box cuts.
- */
-export function isAngledWall(rings: readonly PlanRing[]): boolean {
-  const cached = angledCache.get(rings);
-  if (cached !== undefined) return cached;
-  let totalLen = 0, cos2 = 0, sin2 = 0, hasStraightLeg = false;
-  const edges: Array<[len: number, theta: number]> = [];
-  for (const ring of rings) {
-    let ringPerim = 0, ringXLen = 0;
-    for (let i = 0; i < ring.length; i++) {
-      const a = ring[i]!, b = ring[(i + 1) % ring.length]!;
-      const dx = b[0] - a[0], dy = b[1] - a[1];
-      const len = Math.hypot(dx, dy);
-      if (!(len > 0)) continue;
-      let theta = Math.atan2(dy, dx);
-      if (theta < 0) theta += Math.PI;
-      if (theta >= Math.PI) theta -= Math.PI;
-      ringPerim += len;
-      if (Math.min(theta, Math.PI - theta) <= CORNER) ringXLen += len;
-      totalLen += len;
-      cos2 += len * Math.cos(2 * theta);
-      sin2 += len * Math.sin(2 * theta);
-      edges.push([len, theta]);
-    }
-    if (ringPerim > 0) {
-      const thickness = (2 * polygonArea(ring)) / ringPerim;
-      if (ringXLen > 3 * thickness) {
-        hasStraightLeg = true;
-        break;
-      }
-    }
-  }
-  let result = false;
-  if (!hasStraightLeg && totalLen > 0 && Math.hypot(cos2, sin2) > 1e-9 * totalLen) {
-    const dominant = Math.atan2(sin2, cos2) / 2; // in (-pi/2, pi/2]
-    const offX = Math.abs(dominant);
-    if (offX > CORNER) {
-      const domFold = dominant < 0 ? dominant + Math.PI : dominant;
-      let aligned = 0;
-      for (const [len, theta] of edges) {
-        let diff = Math.abs(theta - domFold);
-        if (diff > Math.PI / 2) diff = Math.PI - diff;
-        if (diff <= ANGLED_BAND) aligned += len;
-      }
-      if (aligned / totalLen >= ANGLED_SHARE) {
-        const ux = Math.cos(dominant), uy = Math.sin(dominant);
-        let minAlong = Infinity, maxAlong = -Infinity, minAcross = Infinity, maxAcross = -Infinity;
-        for (const ring of rings) {
-          for (const [x, y] of ring) {
-            const along = x * ux + y * uy;
-            const across = -x * uy + y * ux;
-            if (along < minAlong) minAlong = along;
-            if (along > maxAlong) maxAlong = along;
-            if (across < minAcross) minAcross = across;
-            if (across > maxAcross) maxAcross = across;
-          }
-        }
-        result = maxAlong - minAlong > maxAcross - minAcross;
-      }
-    }
-  }
-  angledCache.set(rings, result);
-  return result;
-}
 /** How far the wall goes on to the right of `x` without getting thinner than `least`. */
 function runTo(stretches: readonly Stretch[], x: number, least: number, tiny: number): number {
   let run = 0;
@@ -176,7 +94,6 @@ export function wallSectionAcross(rings: readonly PlanRing[], from: number, to: 
   const profile = profileOf(rings, metre);
   if (!profile) return null;
   const { stretches, ends: [whole, wholeTo] } = profile;
-  if (isAngledWall(rings)) return 'angled';
   const tiny = NOISE * metre;
   const first = stretches[0]?.x[0] ?? 0, last = stretches.at(-1)?.x[1] ?? 0;
   if (to > first && from < last) {
@@ -191,13 +108,12 @@ export function wallSectionAcross(rings: readonly PlanRing[], from: number, to: 
   return sectionOver(profile, from, to, metre);
 }
 
-export type SectionRefusal = 'uneven' | 'split' | 'angled' | 'shallow';
+export type SectionRefusal = 'uneven' | 'split' | 'shallow';
 
 /** Why an opening cannot go to a place in its wall. */
 export const SECTION_REFUSAL: Readonly<Record<SectionRefusal, string>> = {
   uneven: 'The wall has a corner, leg or step here: move the opening to a straight stretch of the wall',
   split: 'Another part of this wall lies in line with the opening: move the opening clear of it',
-  angled: 'This wall runs at an angle to its own placement frame, so an opening cannot be aligned with it',
   shallow: 'The opening does not cut through the wall there, because the wall is thicker or curved: place a new one there instead',
 };
 

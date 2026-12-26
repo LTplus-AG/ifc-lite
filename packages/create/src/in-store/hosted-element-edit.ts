@@ -16,6 +16,7 @@ import { cutRefusal, hostSection, SECTION_REFUSAL } from './wall-section.js';
 import { scaleHostedShape } from './hosted-shape-edit.js';
 import { moveHostedOpeningPlacement } from './hosted-placement-edit.js';
 import { placementInAncestor, refId, transformBounds, type Frame3, type Vec3 } from './host-geometry-frame.js';
+import { editOnFace } from './hosted-face-edit.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
 
 export interface HostedElementSize {
@@ -26,6 +27,8 @@ export interface HostedElementSize {
 }
 
 export interface HostedElementEdit {
+  /** Host-local point to follow when dragging around a bend. */
+  readonly WallFace?: import('./wall-face-frame.js').WallFace;
   readonly OverallWidth?: number;
   readonly OverallHeight?: number;
   /** Along the host's local X to the opening placement origin, metres. */
@@ -96,7 +99,8 @@ function sectionRefusal(host: HostAnchor, cut: HostBounds): string | null {
 export function editHostedElementInStore(store: IfcDataStore, editor: StoreEditor, id: number, patch: HostedElementEdit): HostedFillRead {
   if (!['IFC2X3', 'IFC4', 'IFC4X3'].includes(store.schemaVersion ?? 'IFC4')) throw new Error('Hosted edits support IFC2X3, IFC4 and IFC4X3 only');
   for (const [name, value] of Object.entries(patch)) {
-    if (value !== undefined && (!Number.isFinite(value) || ((name === 'OverallWidth' || name === 'OverallHeight') && value <= 0))) {
+    if (name === 'WallFace') continue;
+    if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || (name.startsWith('Overall') && value <= 0))) {
       throw new Error(`${name} must be ${name.startsWith('Overall') ? 'positive and ' : ''}finite`);
     }
   }
@@ -114,18 +118,21 @@ export function editHostedElementInStore(store: IfcDataStore, editor: StoreEdito
     const dx = patch.Offset === undefined ? 0 : toNativeLength(host, patch.Offset) - read.location[0];
     const dz = patch.Sill === undefined ? 0 : toNativeLength(host, patch.Sill) - read.location[2];
     const anchor: Vec3 = [(cut.min[0] + cut.max[0]) / 2, (cut.min[1] + cut.max[1]) / 2, cut.min[2]];
-    const proposed: HostBounds = {
+    const aligned = editOnFace(store, reader, draft, host, current, patch, widthScale, heightScale);
+    const proposed: HostBounds = aligned ?? {
       min: [anchor[0] + (cut.min[0] - anchor[0]) * widthScale + dx, cut.min[1], cut.min[2] + dz],
       max: [anchor[0] + (cut.max[0] - anchor[0]) * widthScale + dx, cut.max[1], cut.min[2] + (cut.max[2] - cut.min[2]) * heightScale + dz],
     };
-    validateWallOpeningBounds(store, view, host, proposed, read.openingId);
-    // A cut that opens the wall where it is must still do so where it goes; one that never did stays editable.
-    const now = sectionRefusal(host, cut), then = sectionRefusal(host, proposed);
-    if (now === null && then !== null) throw new Error(then);
-    if (widthScale !== 1 || heightScale !== 1) {
-      scaleHostedShape(store, reader, draft, read.openingId, current.openingFrame, anchor, widthScale, heightScale);
-      if (read.fillingId !== null && current.fillingFrame) {
-        scaleHostedShape(store, reader, draft, read.fillingId, current.fillingFrame, anchor, widthScale, heightScale);
+    if (!aligned) {
+      validateWallOpeningBounds(store, view, host, proposed, read.openingId);
+      // A cut that opens the wall where it is must still do so where it goes; one that never did stays editable.
+      const now = sectionRefusal(host, cut), then = sectionRefusal(host, proposed);
+      if (now === null && then !== null) throw new Error(then);
+      if (widthScale !== 1 || heightScale !== 1) {
+        scaleHostedShape(store, reader, draft, read.openingId, current.openingFrame, anchor, widthScale, heightScale);
+        if (read.fillingId !== null && current.fillingFrame) {
+          scaleHostedShape(store, reader, draft, read.fillingId, current.fillingFrame, anchor, widthScale, heightScale);
+        }
       }
     }
     if (read.fillingId !== null && size) {
@@ -138,7 +145,7 @@ export function editHostedElementInStore(store: IfcDataStore, editor: StoreEdito
         }
       }
     }
-    if (dx !== 0 || dz !== 0) moveHostedOpeningPlacement(reader, draft, read, [read.location[0] + dx, read.location[1], read.location[2] + dz]);
+    if (!aligned && (dx !== 0 || dz !== 0)) moveHostedOpeningPlacement(reader, draft, read, [read.location[0] + dx, read.location[1], read.location[2] + dz]);
     const updated = readHostedFill(store, id, view);
     const actual = placedBodyExtent(store, read.openingId, view);
     const eps = toNativeLength(host, 1e-6);

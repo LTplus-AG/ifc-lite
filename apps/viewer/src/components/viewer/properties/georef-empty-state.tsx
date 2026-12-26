@@ -53,8 +53,11 @@ export function GeorefEmptyState({ georef, modelId, editable, schemaNotice, coor
       <div ref={addRow} tabIndex={-1} className={GEOREF_FOCUS_CLASS}>
         {editable && denied ? (
           <output className="block px-3 py-2 text-xs">{t(mutationDenialKey(denied))}</output>
-        ) : editable && refused ? (
-          <output className="block px-3 py-2 text-xs">{t(refused)}</output>
+        ) : refused ? (
+          <>
+            <output className="block px-3 py-2 text-xs">{t(refused)}</output>
+            {schemaNotice && <GeorefReadOnlyNotices georef={georef} schemaNotice />}
+          </>
         ) : editable && modelId && choice ? (
           <GeorefPlacementDraft choice={choice} modelId={modelId} coordinateInfo={coordinateInfo} storeyElevations={storeyElevations} lengthUnitScale={lengthUnitScale}
             onPlaced={onPlaced} onCancel={() => setChoice(undefined)} />

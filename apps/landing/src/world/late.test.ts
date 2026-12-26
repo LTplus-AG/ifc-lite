@@ -6,8 +6,9 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 import { STOPS } from './journey.js';
+import { opening, whileOpen } from './state.js';
 import { testPage } from './test-page.js';
-import { asked, driver, Engine, FILES, PAINTS, pass, slow } from './test/slow.js';
+import { asked, driver, Engine, FILES, GONE, PAINTS, pass, slow } from './test/slow.js';
 
 test('a level that waits for a shader of its own while it loads is given up after a minute, not after three', async () => {
   const { id } = STOPS[1];
@@ -70,4 +71,49 @@ test('a page that is closed while a shader hangs hears nothing of it later, and 
     assert.deepEqual([told, card.handed.slice(handed), freed.mock.callCount()], [[], [], 1], name);
     warned.mock.restore();
   }
+});
+
+test('a page that is closed hears nothing at all any more, whatever still comes in and whatever it asks for', async () => {
+  // Its level is not on the server, and that is known only after the page was closed, while a shader still hangs.
+  FILES.set(STOPS[1].id, 1000);
+  GONE.add(STOPS[1].id);
+  const { canvas, renderer, frame } = testPage();
+  slow(renderer, (name) => name.includes('plateFeather'));
+  const told: string[] = [];
+  const say = (what: string) => (): void => { told.push(what); };
+  const engine = new Engine(canvas, renderer, { start: 1, quality: 'high', onFrame: say('frame'), onHover: say('hover'), onLost: say('lost'), onFail: say('fail') });
+  await pass(frame, 200);
+  engine.dispose();
+  told.length = 0;
+  const before = [...asked];
+  assert.ok(before.includes(STOPS[1].id));
+  engine.setCovered(false);
+  engine.setPosition(3);
+  assert.equal(frame(), false, 'it goes on drawing');
+  await pass(frame, 5000);
+  assert.deepEqual([told, asked], [[], before]);
+  // A page that stood still when it was closed does not wake up either.
+  const other = testPage();
+  slow(other.renderer);
+  const still = new Engine(other.canvas, other.renderer, { start: 2, quality: 'high' });
+  await pass(other.frame, 12_000);
+  assert.equal(other.frame(), false, 'it never came to rest, so this shows nothing');
+  still.dispose();
+  still.setCovered(false);
+  still.setMode('drawing');
+  assert.equal(other.frame(), false, 'it wakes up');
+});
+
+test('every callback of the engine is behind the same door', () => {
+  const closed = new AbortController();
+  const told: string[] = [];
+  const say = (what: string) => (): void => { told.push(what); };
+  const { onFrame, onHover, onLost, onFail, start } = whileOpen(closed.signal, { onFrame: say('frame'), onHover: say('hover'), onLost: say('lost'), onFail: say('fail'), start: 4 });
+  const all = (): void => { onFrame?.(opening(0, 'low')); onHover?.(null, null); onLost?.(1); onFail?.(''); };
+  all();
+  assert.deepEqual([told, start], [['frame', 'hover', 'lost', 'fail'], 4]);
+  closed.abort();
+  all();
+  assert.equal(told.length, 4);
+  assert.equal(whileOpen(closed.signal, {}).onHover, undefined, 'it would look under the pointer for nobody');
 });

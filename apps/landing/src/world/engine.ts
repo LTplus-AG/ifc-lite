@@ -22,7 +22,7 @@ import type { Plates } from './plates.js';
 import { COUNT, wrap } from './route.js';
 import { leanTo } from './scene.js';
 import { ScrollDriver, wayTo } from './scroll.js';
-import { opening, tell } from './state.js';
+import { opening, tell, whileOpen } from './state.js';
 
 /** Milliseconds of loading work allowed inside one animation frame. */
 const WORK = 3.5;
@@ -62,7 +62,8 @@ export class Engine implements World {
   private opened = false;
   private breath = 0;
 
-  constructor(private readonly canvas: HTMLCanvasElement, private readonly renderer: WebGLRenderer, private readonly options: WorldOptions) {
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly renderer: WebGLRenderer, private options: WorldOptions) {
+    this.options = options = whileOpen(this.watching.signal, options);
     const start = options.start ?? 0;
     this.eyes = new Eyes(options.onHover);
     const gpu = cardOf(renderer.getContext());
@@ -134,7 +135,7 @@ export class Engine implements World {
 
   private wake(): void {
     clearTimeout(this.breath);
-    if (this.queued || this.lost || this.covered || document.hidden) return;
+    if (this.queued || this.lost || this.covered || document.hidden || this.watching.signal.aborted) return;
     const next = (): void => { this.queued = requestAnimationFrame((now) => this.frame(now)); };
     // A machine this slow would do nothing but draw. Leave it as long again for everything else on the page.
     if (this.gap > 120) this.queued = -window.setTimeout(next, Math.min(500, this.gap));
@@ -386,7 +387,6 @@ export class Engine implements World {
     if (this.queued > 0) cancelAnimationFrame(this.queued);
     else clearTimeout(-this.queued);
     clearTimeout(this.breath);
-    this.covered = true;
     this.watching.abort();
     this.resize.disconnect();
     this.scroll?.dispose();

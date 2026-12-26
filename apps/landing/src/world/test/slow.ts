@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock } from 'node:test';
 import { BoxGeometry, Color, Group, type Material, Mesh, MeshBasicMaterial, type Object3D, PerspectiveCamera, Scene, Texture, type WebGLRenderer, WebGLRenderTarget } from 'three';
+import { LostFile } from '../again.js';
 import { build } from '../building.js';
 import type { Level, LevelContext } from '../contract.js';
 import { STOPS } from '../journey.js';
@@ -16,11 +17,14 @@ export const FILES = new Map<string, number>();
 export const PAINTS = new Set<string>();
 /** The levels that were asked for, by name, one entry for each time. */
 export const asked: string[] = [];
+/** Levels with a file that the server does not have, by name. */
+export const GONE = new Set<string>();
 const level = (id: string) => async (): Promise<{ load(context: LevelContext): Promise<Level> }> => ({
   load: async ({ renderer, turn }) => {
     asked.push(id);
     const wait = FILES.get(id);
     if (wait) await new Promise((resolve) => { setTimeout(resolve, wait); });
+    if (GONE.has(id)) throw new LostFile(`${id}: 404`);
     if (PAINTS.has(id)) {
       const paint = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ name: `paint of ${id}` }));
       await build(renderer, new Scene().add(paint), new PerspectiveCamera(), new WebGLRenderTarget(4, 4), turn);
@@ -64,15 +68,13 @@ export function slow(renderer: WebGLRenderer, never: (name: string, attributes: 
     scene[all]((object) => { if (object instanceof Mesh) for (const material of [object.material].flat()) visit(object, material); });
   let busy = 0;
   const draw = renderer.render.bind(renderer);
-  const { mute } = driver;
-  if (mute) {
-    // Any question about a shader stands still until it is done.
-    const getProgramParameter = ({ at }: { at: number }): boolean => { driver.now = Math.max(driver.now, at); return true; };
-    const gl = { ...renderer.getContext(), LINK_STATUS: 1, getProgramParameter };
-    Object.assign(renderer, { getContext: () => gl, extensions: { has: (name: string) => name !== 'KHR_parallel_shader_compile' } });
-  }
+  // Where the browser cannot be asked, any question about a shader stands still until it is done.
+  const getProgramParameter = ({ at }: { at: number }): boolean => { driver.now = Math.max(driver.now, at); return true; };
+  const gl = { ...renderer.getContext(), LINK_STATUS: 1, getProgramParameter };
   Object.assign(renderer, {
     xr: { enabled: false },
+    getContext: () => gl,
+    extensions: { has: (name: string) => name !== 'KHR_parallel_shader_compile' || !driver.mute },
     initRenderTarget: () => undefined,
     initTexture: () => undefined,
     properties: { get: (material: Material) => books.get(material) ?? {} },
@@ -90,6 +92,7 @@ export function slow(renderer: WebGLRenderer, never: (name: string, attributes: 
         together.push([...ready.values()].filter((at) => at > driver.now).length + 1);
         const at = never(nameOf(material), Object.keys(mesh.geometry.attributes)) ? Infinity : busy;
         ready.set(key, at);
+        const { mute } = driver;
         book.currentProgram = { isReady: () => mute || driver.now >= (ready.get(key) ?? Infinity), program: { at } };
         book.programs.set(key, book.currentProgram);
       }, 'traverse');
@@ -116,6 +119,7 @@ const failures = { warn: mock.fn(), error: mock.fn() };
 beforeEach(() => {
   FILES.clear();
   PAINTS.clear();
+  GONE.clear();
   asked.length = 0;
   driver.takes = 100;
   driver.sideBySide = false;

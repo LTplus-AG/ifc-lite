@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** What the page is told with every picture. */
-import type { WorldState } from './api.js';
+import type { WorldOptions, WorldState } from './api.js';
 import type { Level, Mode, Quality } from './contract.js';
 import { STOPS } from './journey.js';
 import { COUNT, poseIn, wrap } from './route.js';
@@ -50,4 +50,16 @@ export function tell(state: WorldState, streamer: Loaded, { p, aspect, height, l
   state.resting = refine === 1;
   state.mode = mode;
   state.shown = shown;
+}
+
+/** The page's own callbacks, as long as it is open: whatever still comes in after that, nobody hears of it. */
+export function whileOpen(closed: AbortSignal, options: WorldOptions): WorldOptions {
+  const { onFrame, onHover, onLost, onFail } = options;
+  return {
+    ...options,
+    onFrame: onFrame && ((state) => { if (!closed.aborted) onFrame(state); }),
+    onHover: onHover && ((fact, at) => { if (!closed.aborted) onHover(fact, at); }),
+    onLost: onLost && ((stop) => { if (!closed.aborted) onLost(stop); }),
+    onFail: onFail && ((reason) => { if (!closed.aborted) onFail(reason); }),
+  };
 }

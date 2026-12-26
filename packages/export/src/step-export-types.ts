@@ -25,7 +25,7 @@ import type { IfcAttributeValue, IfcSourceHeader } from '@ifc-lite/parser';
 import type { PropertySet, QuantitySet, StepTargetIdentifier } from '@ifc-lite/data';
 import type { RandomSource } from '@ifc-lite/encoding';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import type { ModificationLedger, SourceLineDelivery } from './delta-modification-ledger.js'; import type { ChangedValue } from './changed-integer-values.js'; import type { RecordWarning } from './record-warnings.js'; import type { RoundedSlots } from './rounded-records.js';
+import type { ModificationLedger, SourceLineDelivery } from './delta-modification-ledger.js'; import type { ChangedValue } from './changed-integer-values.js'; import type { RecordWarning } from './record-warnings.js'; import type { ExportWarningDetail } from './export-warning-details.js'; import type { RoundedSlots } from './rounded-records.js';
 import type { EffectiveEntityIndex } from './effective-index.js'; import type { SourceEnumeration } from './step-property-set-enumerations.js';
 // A function, referenced only in type position: `ExportPass.isReadableSourceRef`
 // is `ReturnType<typeof createSourceRefReader>` rather than a restatement of the
@@ -174,7 +174,7 @@ export interface StepExportResult {
      * happen on a plain full export with no options set at all, so it is
      * reported rather than left to be discovered by a diff.
      */
-    warnings: string[];
+    warnings: string[]; /** Which warning a line of `warnings` is and the values in it, for those that have a code (#14777). */ warningDetails?: ExportWarningDetail[];
     /** The `warnings` the georefMutations phase raised: an edit it refused or wrote only in part. */ georeferencingWarnings?: string[]; /** The `warnings` about values saved without their unit (#14672). */ unitWarnings?: string[];
     /** The `warnings` for a value written rounded, or left out, where only whole numbers can stand (#14819). */ changedValues?: ChangedValue[]; /** The other `warnings` that are about single records, with their ids (#14968). A line in neither list is about the whole file, or counts records. */ recordWarnings?: RecordWarning[];
   };
@@ -362,7 +362,7 @@ export interface ExportPass {
   readonly skipRelationshipIds: Set<number>;
   readonly relationSplits: Map<number, RelationSplit>; readonly anchoredQuantityRels: { readonly positions: Map<number, { before: number; after: number }>; readonly pending: Array<{ anchorRelId: number; index: number; before: boolean }> }; // shared rel splits (#5794, #14583) and same-name quantity rel order (#15056)
   readonly newGeorefLines: string[];
-  readonly warnings: string[]; readonly recordWarnings: RecordWarning[]; readonly changedValues: ChangedValue[]; readonly roundedValues: ChangedValue[]; // values the export changed, the second those in edited records before `reportRoundedRecords` (#14819)
+  readonly warnings: string[]; readonly warningDetails: ExportWarningDetail[]; readonly recordWarnings: RecordWarning[]; readonly changedValues: ChangedValue[]; readonly roundedValues: ChangedValue[]; // values the export changed, the second those in edited records before `reportRoundedRecords` (#14819)
   readonly georeferencingWarnings: string[]; readonly unitWarnings: string[]; // the `warnings` those phases added (same names in `stats`)
   /** The slots an IFC2X3 downgrade must settle: `OwnerHistory` by reuse
    *  (#4686), every other required slot from the generated table (#4714). The

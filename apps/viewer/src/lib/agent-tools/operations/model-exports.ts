@@ -8,6 +8,7 @@ import { isFeatureEnabled } from '@/lib/features';
 import { buildChangedArtifacts, collectExportableModels, exportableChangeCount } from '@/lib/export/changed-artifacts';
 import { defaultBuildArtifactsDeps } from '@/lib/export/changed-model-export';
 import { zipArtifacts } from '@/lib/export/artifact-bundle';
+import { englishWarning } from '@/lib/export/shown-warning';
 import { viewerOperation, emptySchema } from './contract';
 import { disabled, internal, stale, unavailable } from './refusals';
 const artifact = { type: 'object', properties: {
@@ -55,7 +56,7 @@ export const modelExportOperations = [
     current();
     const saved = await c.artifacts.create({ filename: single ? `${first.base}.${first.ext}` : 'ifc-lite-changes.zip',
       mimeType: single ? first.mime : 'application/zip', data });
-    return { artifact: saved, files: result.files.map(file => ({ filename: single ? saved.filename : `${file.base}.${file.ext}`, model_id: file.modelId, changes: file.changeCount, skipped_psets: file.skippedCount, warnings: file.warnings, georeferencing_left_out: file.georefLeftOut !== null, elements_left_out: [...file.elementNotes] })),
+    return { artifact: saved, files: result.files.map(file => ({ filename: single ? saved.filename : `${file.base}.${file.ext}`, model_id: file.modelId, changes: file.changeCount, skipped_psets: file.skippedCount, warnings: file.warnings.map(englishWarning), georeferencing_left_out: file.georefLeftOut !== null, elements_left_out: [...file.elementNotes] })),
       skipped: skipped.map(({ name, reason }) => ({ name, reason })), schedule_spliced: result.scheduleSpliced, schedule_refused: result.scheduleRefusedEnglish };
   }),
 ];

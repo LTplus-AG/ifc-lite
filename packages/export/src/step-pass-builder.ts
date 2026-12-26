@@ -340,6 +340,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     // assembly, which is why they are pass state and not phase locals.
     newGeorefLines: [],
     warnings: [],
+    warningDetails: [],
     georeferencingWarnings: [],
     changedValues: [],
     recordWarnings: [],

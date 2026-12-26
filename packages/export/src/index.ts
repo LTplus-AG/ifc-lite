@@ -16,6 +16,7 @@ export { ParquetExporter, type ParquetExportOptions } from './parquet-exporter.j
 export { StepExporter, exportToStep, type StepExportOptions, type StepExportResult, type StepExportProgress } from './step-exporter.js';
 export type { ChangedValue } from './changed-integer-values.js';
 export type { RecordWarning } from './record-warnings.js';
+export { leftOutDetail, type ExportWarningCode, type ExportWarningDetail } from './export-warning-details.js';
 export { isGeorefRefusal } from './step-coordinate-options.js';
 export { mergeWarningLabel } from './merged-bake.js';
 export { isExpressibleMapUnit } from './step-map-unit.js';

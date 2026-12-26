@@ -14,6 +14,7 @@ import { workflowRefusalsFr } from './fr/workflow-refusals';
 import { readingRefusalsFr } from './fr/reading-refusals';
 import { panelHintsFr } from './fr/panel-hints';
 import { terrainRefusalsFr } from './fr/terrain-refusals';
+import { exportWarningsFr } from './fr/export-warnings';
 import { fileOpeningFr } from './fr/file-opening';
 import { captureValidationRefusalsFr } from './fr/capture-validation-refusals';
 import { productEditorFr } from './fr/product-editor';
@@ -127,6 +128,7 @@ export default {
   ...readingRefusalsFr,
   ...panelHintsFr,
   ...terrainRefusalsFr,
+  ...exportWarningsFr,
   ...fileOpeningFr,
   ...captureValidationRefusalsFr,
 } satisfies Catalogue;

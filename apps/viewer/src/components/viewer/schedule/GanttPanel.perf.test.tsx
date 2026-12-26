@@ -6,6 +6,8 @@ import '@/test/setup-dom.js';
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
+import { createPortal } from 'react-dom';
+import { Window } from 'happy-dom';
 import type { IfcDataStore, ScheduleExtraction, ScheduleTaskInfo } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { cleanup, click, render } from '@/test/render.js';
@@ -261,7 +263,7 @@ test('large schedules window rows, bars, and arrows while preserving scroll heig
   assert.ok(grid);
   assert.equal(grid.getAttribute('aria-rowcount'), String(LARGE));
 
-  const taskRows = Array.from(container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr[aria-rowindex]'));
+  const taskRows = Array.from(container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr:not([aria-hidden])'));
   assert.ok(taskRows.length > 0 && taskRows.length < 60, `Expected windowed task rows, got ${taskRows.length}`);
   assert.equal(taskRows[0].getAttribute('aria-rowindex'), '1');
 
@@ -444,11 +446,11 @@ test('collapsing while scrolled down keeps remaining rows visible and print moun
 
   // Print: beforeprint mounts all rows and arrows; afterprint restores windowing
   act(() => { window.dispatchEvent(new Event('beforeprint')); });
-  assert.equal(container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr[aria-rowindex]').length, LARGE);
+  assert.equal(container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr:not([aria-hidden])').length, LARGE);
   assert.equal(container.querySelectorAll('[data-testid="gantt-timeline-body"] g > path').length, LARGE - 1);
 
   act(() => { window.dispatchEvent(new Event('afterprint')); });
-  assert.ok(container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr[aria-rowindex]').length < 60);
+  assert.ok(container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr:not([aria-hidden])').length < 60);
 
   // Scroll down to row 80, then collapse task-0 via store toggle
   const treePane = container.querySelector<HTMLElement>('[data-testid="gantt-task-tree"]');
@@ -457,13 +459,9 @@ test('collapsing while scrolled down keeps remaining rows visible and print moun
   assert.ok(container.querySelector('[data-testid="gantt-task-tree"] tbody td[aria-label="Task 80"]'));
 
   act(() => { useViewerStore.getState().toggleTaskExpanded('task-0'); });
-  const rowsAfterCollapse = container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr[aria-rowindex]');
+  const rowsAfterCollapse = container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr:not([aria-hidden])');
   assert.equal(rowsAfterCollapse.length, 1);
   assert.ok(container.querySelector('[data-testid="gantt-task-tree"] tbody td[aria-label="Task 0"]'));
-  assert.equal(
-    container.querySelector('[data-testid="gantt-task-tree"] table[role="grid"]')?.getAttribute('aria-rowcount'),
-    '1',
-  );
 });
 
 test('small schedules mount every row without spacer rows', () => {
@@ -471,7 +469,7 @@ test('small schedules mount every row without spacer rows', () => {
   seedStore(data, BASE + 4 * HOUR);
   const container = render(<GanttPanel />);
 
-  assert.equal(container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr[aria-rowindex]').length, 20);
+  assert.equal(container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr:not([aria-hidden])').length, 20);
   assert.equal(container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr[aria-hidden="true"]').length, 0);
   assert.equal(container.querySelectorAll('[data-testid="gantt-timeline-body"] g > path').length, 19);
 });
@@ -656,12 +654,12 @@ test('beforeprint mounts all rows synchronously before returning and matchMedia(
     seedStore(data, BASE + 4 * HOUR);
     const container = render(<GanttPanel />);
 
-    assert.ok(container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr[aria-rowindex]').length < 60);
+    assert.ok(container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr:not([aria-hidden])').length < 60);
 
     // Dispatch beforeprint OUTSIDE act(): rows and arrows must already be mounted before dispatchEvent returns.
     window.dispatchEvent(new Event('beforeprint'));
     assert.equal(
-      container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr[aria-rowindex]').length,
+      container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr:not([aria-hidden])').length,
       LARGE,
       'beforeprint must flushSync all task rows before the event handler returns',
     );
@@ -673,7 +671,7 @@ test('beforeprint mounts all rows synchronously before returning and matchMedia(
 
     window.dispatchEvent(new Event('afterprint'));
     assert.ok(
-      container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr[aria-rowindex]').length < 60,
+      container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr:not([aria-hidden])').length < 60,
       'afterprint must restore row windowing',
     );
 
@@ -681,7 +679,7 @@ test('beforeprint mounts all rows synchronously before returning and matchMedia(
     matches = true;
     for (const cb of listeners) cb({ matches: true, media: 'print' } as MediaQueryListEvent);
     assert.equal(
-      container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr[aria-rowindex]').length,
+      container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr:not([aria-hidden])').length,
       LARGE,
       'matchMedia(print) change must mount all rows even without beforeprint',
     );
@@ -693,7 +691,7 @@ test('beforeprint mounts all rows synchronously before returning and matchMedia(
     matches = false;
     for (const cb of listeners) cb({ matches: false, media: 'print' } as MediaQueryListEvent);
     assert.ok(
-      container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr[aria-rowindex]').length < 60,
+      container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr:not([aria-hidden])').length < 60,
       'leaving print media must restore windowing',
     );
   } finally {
@@ -709,13 +707,13 @@ test('500 vs 501 row threshold, collapse all, and expand all keep panes clamped 
   // Exact threshold boundary: 500 rows all drawn (0 spacers) vs 501 rows windowed with pinned ends.
   seedStore(buildSchedule(500), BASE + 4 * HOUR);
   const container500 = render(<GanttPanel />);
-  assert.equal(container500.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr[aria-rowindex]').length, 500);
+  assert.equal(container500.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr:not([aria-hidden])').length, 500);
   assert.equal(container500.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr[aria-hidden="true"]').length, 0);
   cleanup();
 
   seedStore(buildSchedule(501), BASE + 4 * HOUR);
   const container501 = render(<GanttPanel />);
-  const rows501 = Array.from(container501.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr[aria-rowindex]'));
+  const rows501 = Array.from(container501.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr:not([aria-hidden])'));
   assert.ok(rows501.length < 60, `Expected 501-row schedule to window rows, got ${rows501.length}`);
   assert.equal(rows501[0]?.getAttribute('aria-rowindex'), '1');
   assert.equal(rows501[rows501.length - 1]?.getAttribute('aria-rowindex'), '501');
@@ -753,21 +751,14 @@ test('500 vs 501 row threshold, collapse all, and expand all keep panes clamped 
     const expectedClamped = 28 + 100 * GANTT_ROW_HEIGHT + 24 - 400;
     assert.equal(treePane.scrollTop, expectedClamped);
     assert.equal(timelinePane.scrollTop, expectedClamped);
-    assert.equal(
-      container.querySelector('[data-testid="gantt-task-tree"] table[role="grid"]')?.getAttribute('aria-rowcount'),
-      '100',
-    );
-    const mountedAfterCollapse = Array.from(
-      container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr[aria-rowindex]'),
-    ).map(tr => Number(tr.getAttribute('aria-rowindex')));
-    assert.ok(mountedAfterCollapse.includes(90), `Expected visible row 90 mounted after collapseAll, got ${mountedAfterCollapse.join(',')}`);
+    assert.equal(container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr').length, 100);
 
     // Expand all rows again: panes stay aligned at clamped offset with visible rows mounted.
     act(() => {
       useViewerStore.getState().expandAllTasks();
     });
     const mountedAfterExpand = Array.from(
-      container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr[aria-rowindex]'),
+      container.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr:not([aria-hidden])'),
     ).map(tr => Number(tr.getAttribute('aria-rowindex')));
     assert.ok(mountedAfterExpand.includes(90), 'Expected rows around current scrollTop mounted after expandAll');
   } finally {
@@ -871,4 +862,84 @@ test('offscreen hover and selection, scroll-sync echoes, and cancelled drags sta
   } finally {
     restoreScrollTop();
   }
+});
+
+const paneOf = (container: HTMLElement, id: 'gantt-task-tree' | 'gantt-timeline') => {
+  const pane = container.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  assert.ok(pane);
+  return pane;
+};
+const drawnRows = (root: ParentNode) => root.querySelectorAll('[data-testid="gantt-task-tree"] tbody tr:not([aria-hidden])').length;
+
+for (const rows of [400, LARGE]) {
+  test(`both panes end where the last scroll went when two come before React renders, ${rows} rows`, () => {
+    seedStore(buildSchedule(rows), BASE);
+    const container = render(<GanttPanel />);
+    const tree = paneOf(container, 'gantt-task-tree'), timeline = paneOf(container, 'gantt-timeline');
+    for (const [pane, others] of [[tree, timeline], [timeline, tree]]) {
+      act(() => {
+        for (const top of [300, 900]) {
+          pane.scrollTop = top;
+          pane.dispatchEvent(new Event('scroll'));
+        }
+      });
+      assert.deepEqual([pane.scrollTop, others.scrollTop], [900, 900]);
+      scrollPane(pane, 0);
+    }
+    act(() => {
+      tree.scrollTop = 150;
+      tree.dispatchEvent(new Event('scroll'));
+      timeline.scrollTop = 300;
+      timeline.dispatchEvent(new Event('scroll'));
+    });
+    assert.equal(tree.scrollTop, timeline.scrollTop);
+  });
+}
+
+test('a large schedule in a window of its own is printed in full and fills a higher window', () => {
+  const view = new Window({ height: 400 }) as unknown as globalThis.Window & typeof globalThis;
+  const host = view.document.createElement('div');
+  view.document.body.append(host);
+  seedStore(buildSchedule(LARGE), BASE);
+  render(createPortal(<GanttPanel />, host));
+  const before = drawnRows(host);
+  assert.ok(before < 60, `${before} rows`);
+  window.dispatchEvent(new Event('beforeprint'));
+  assert.equal(drawnRows(host), before, 'the print of the main window is not its print');
+  view.dispatchEvent(new view.Event('beforeprint'));
+  assert.equal(drawnRows(host), LARGE);
+  view.dispatchEvent(new view.Event('afterprint'));
+  assert.equal(drawnRows(host), before);
+  act(() => {
+    Object.defineProperty(view, 'innerHeight', { value: 2000, configurable: true });
+    view.dispatchEvent(new view.Event('resize'));
+  });
+  assert.ok(drawnRows(host) > 2000 / GANTT_ROW_HEIGHT);
+});
+
+test('the rows that set the column widths stay in the page', () => {
+  const data = buildSchedule(LARGE);
+  data.tasks[300].name = 'A name that is much longer than the pane of the task tree is wide';
+  const time = data.tasks[400].taskTime;
+  assert.ok(time);
+  time.scheduleDuration = 'P1234D';
+  seedStore(data, BASE);
+  const container = render(<GanttPanel />);
+  const drawn = () => Array.from(container.querySelectorAll('tr[aria-rowindex]'), (row) => row.getAttribute('aria-rowindex'));
+  assert.ok(drawn().includes('301') && drawn().includes('401'));
+  scrollPane(paneOf(container, 'gantt-task-tree'), 550 * GANTT_ROW_HEIGHT);
+  assert.ok(drawn().includes('301') && drawn().includes('401'));
+});
+
+test('up to 500 rows the page is as it was: no counts, no spacers, and moving the focus renders nothing', () => {
+  const reads = new Map<string, number>();
+  seedStore(buildSchedule(100, { countMilestoneReads: reads }), BASE);
+  const container = render(<GanttPanel />);
+  assert.equal(container.querySelector('[aria-rowcount], [aria-rowindex], tbody tr[aria-hidden]'), null);
+  const cells = container.querySelectorAll<HTMLElement>('[data-testid="gantt-task-tree"] td[tabindex="0"]');
+  reads.clear();
+  act(() => { cells[3].focus(); });
+  act(() => { cells[4].focus(); });
+  assert.equal(document.activeElement, cells[4]);
+  assert.equal(reads.size, 0);
 });

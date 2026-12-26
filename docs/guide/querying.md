@@ -433,6 +433,8 @@ WHERE e.type LIKE 'IfcWall%'
 
 ## Direct Data Access
 
+When fetching candidate sets for `findQuantityInSets`, use `legacyQuantitySetName(setName)` to include the alternate set, if one exists. The lookup checks exact matches first and then checks `BaseQuantities` for standard `Qto_*BaseQuantities` names. This keeps quantity reads compatible with IFC2X3 files.
+
 For performance-critical operations, access columnar data directly:
 
 ```typescript

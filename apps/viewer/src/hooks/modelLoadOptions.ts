@@ -107,10 +107,14 @@ export interface SiteContextArrival {
   wholeCategory?: boolean;
   /** Recorded with the model, so a changed project location retires it from the moment it is registered. */
   worldwideAnchor?: WorldwideAnchor;
+  /** Recorded with a Swiss layer, so a later load can tell whether it asks for the same area. */
+  fetchedArea?: string;
   /** False once the run was cancelled, replaced or detached: its model is then not adopted. */
   isCurrent(): boolean;
   /** Panel-owned handler when a valid footprint preview yields zero buildings (empty area, underground-only, or 0/N placed in source-heights mode). Return true if handled inline so global load-error UI is not shown. */
   onEmptyFootprintPreview?: (detail: EmptyFootprintPreviewDetail) => boolean;
+  /** Asked before a layer with known gaps goes into the scene. Return true to leave it out: the panel then reports why. */
+  onIncompleteLayer?: (issues: readonly SiteContextIssue[]) => boolean;
 }
 
 /** Federation placement/display options share loader ownership and source handles. */

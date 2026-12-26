@@ -600,13 +600,131 @@ test.describe('narrowest sidebar', () => {
       if (shortened.length > 0) problems.push(`validation: group name shortened: ${shortened.join(', ')}`);
       problems.push(...await controlProblems(page, 'validation, long checklist'));
 
+      // 6b. Properties: georeferenced model with globe enabled shows WorldViewSettings + GlobePlacementControl (#15240).
+      // Return HTTP 404 with CORS for external terrain tiles so GroundHeightReader settles once as final `no-data` without retrying.
+      await page.route('https://tiles.mapterhorn.com/**', (route) => route.fulfill({
+        status: 404,
+        headers: { 'access-control-allow-origin': '*' },
+      }));
+      await page.evaluate(() => {
+        const store = globalThis.__ifc_lite_viewer_store__.getState();
+        const modelId = [...store.models.keys()][0];
+        if (modelId) {
+          store.setCesiumSourceModelId(modelId);
+          store.setCesiumEnabled(true);
+        }
+        store.showWorkspacePanel('properties');
+      });
+      const globeRadiogroup = page.locator('[data-detach-root] fieldset[role="radiogroup"]:has(input[value="exact"])');
+      await expect(globeRadiogroup).toBeVisible({ timeout: 15_000 });
+      const globeRowGeometry = () => globeRadiogroup.evaluate((group) => {
+        const label = group.previousElementSibling;
+        if (!label) return null;
+        const panelWidth = Math.round(group.closest('[data-detach-root]')?.getBoundingClientRect().width ?? 0);
+        const groupBox = group.getBoundingClientRect();
+        const rects: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+        const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.textContent?.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          for (const r of range.getClientRects()) {
+            if (r.width > 0.5 && r.height > 0.5) rects.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+          }
+        }
+        if (rects.length === 0) return null;
+        const textLeft = Math.min(...rects.map((r) => r.left));
+        const textRight = Math.max(...rects.map((r) => r.right));
+        const textBottom = Math.max(...rects.map((r) => r.bottom));
+        const textTop = Math.min(...rects.map((r) => r.top));
+        const overlapsSwitch = rects.some((r) =>
+          r.right > groupBox.left + 1 && r.left < groupBox.right - 1 && r.bottom > groupBox.top + 1 && r.top < groupBox.bottom - 1);
+        const stackedAbove = textBottom <= groupBox.top + 1;
+        const sideBySide = !overlapsSwitch && textRight <= groupBox.left + 1 && textBottom > groupBox.top && textTop < groupBox.bottom;
+        const box = `panel=${panelWidth}px label=[${Math.round(textLeft)},${Math.round(textTop)}..${Math.round(textRight)},${Math.round(textBottom)}] switch=[${Math.round(groupBox.left)},${Math.round(groupBox.top)}..${Math.round(groupBox.right)},${Math.round(groupBox.bottom)}]`;
+        return { overlapsSwitch, stackedAbove, sideBySide, box };
+      });
+      problems.push(...await controlProblems(page, 'properties, globe placement'));
+      const narrowGlobeGeo = await globeRowGeometry();
+      if (!narrowGlobeGeo?.stackedAbove || narrowGlobeGeo.overlapsSwitch) {
+        problems.push(`properties, globe placement: label was not stacked cleanly above switch when narrow (${narrowGlobeGeo?.box ?? 'missing'})`);
+      }
+      if (locale === 'de') {
+        // 800 px window (112 px pane): OrthogonalHeight button/checkbox and stacked inspector rows stay readable inside the pane.
+        // Wait for the terrain query to settle as a final (non-retrying) source before seeding 9.5 so nothing can overwrite it later.
+        await page.waitForFunction(() => {
+          const src = globalThis.__ifc_lite_viewer_store__.getState().cesiumTerrainSource;
+          return src !== null && (src.ok || src.reason !== 'unavailable');
+        }, null, { timeout: 15_000 });
+        await page.evaluate(() => {
+          const store = globalThis.__ifc_lite_viewer_store__.getState();
+          if (store.cesiumTerrainHeight === null) store.setCesiumTerrainHeight(9.5);
+          if (store.cesiumTerrainSaveHeight === null) store.setCesiumTerrainSaveHeight(9.5);
+        });
+        await page.setViewportSize({ width: 800, height: 800 });
+        await expect.poll(() => page.locator('[data-detach-root]').first().evaluate((el) => el.getBoundingClientRect().width)).toBeLessThan(120);
+        const orthoButton = page.locator('[data-detach-root] button').filter({ hasText: 'OrthogonalHeight' });
+        await expect(orthoButton).toBeVisible({ timeout: 5_000 });
+        problems.push(...await controlProblems(page, 'properties, globe placement 800px'));
+        await expect(orthoButton).toBeVisible({ timeout: 5_000 });
+        const narrowKvProblems = await page.locator('[data-detach-root] .inspector-kv').evaluateAll((rows) =>
+          rows.flatMap((row) => {
+            const key = row.children[0] as HTMLElement | undefined;
+            const val = row.children[1] as HTMLElement | undefined;
+            if (!key || !val) return [];
+            const keyBox = key.getBoundingClientRect();
+            const valBox = val.getBoundingClientRect();
+            if (keyBox.width < 4 || valBox.width < 4) return [];
+            const name = (key.textContent ?? '').trim();
+            const issues: string[] = [];
+            if (keyBox.bottom > valBox.top + 1) issues.push(`${name}: key not stacked above value`);
+            if (keyBox.width < 60) issues.push(`${name}: key squeezed to ${Math.round(keyBox.width)} px`);
+            if (getComputedStyle(key).textOverflow !== 'ellipsis' && key.scrollWidth > key.clientWidth + 1) {
+              issues.push(`${name}: key clipped (${key.scrollWidth} > ${key.clientWidth} px)`);
+            }
+            return issues;
+          }),
+        );
+        if (narrowKvProblems.length > 0) problems.push(`properties, globe placement 800px: ${narrowKvProblems.join(', ')}`);
+        // ~256 px boundary (just above @max-3xs/panel): real label text ranges must not overlap the radio group.
+        await page.setViewportSize({ width: 1000, height: 800 });
+        await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setSidebarWidthPct(26));
+        await expect.poll(() => page.locator('[data-detach-root]').first().evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThanOrEqual(256);
+        const at256GlobeGeo = await globeRowGeometry();
+        if (!at256GlobeGeo || at256GlobeGeo.overlapsSwitch) {
+          problems.push(`properties, globe placement 256px: label text overlapped switch (${at256GlobeGeo?.box ?? 'missing'})`);
+        }
+        problems.push(...await controlProblems(page, 'properties, globe placement 256px'));
+        await page.setViewportSize({ width: 900, height: 800 });
+        await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setSidebarWidthPct(0));
+      }
+      if (locale === 'it') {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().resetSidebarLayout());
+        await expect(globeRadiogroup).toBeVisible({ timeout: 15_000 });
+        problems.push(...await controlProblems(page, 'properties normal width, globe placement'));
+        const itNormalGeo = await globeRowGeometry();
+        if (!itNormalGeo || itNormalGeo.overlapsSwitch || (!itNormalGeo.sideBySide && !itNormalGeo.stackedAbove)) {
+          problems.push(`properties normal width: Italian globe placement label text overlapped switch (${itNormalGeo?.box ?? 'missing'})`);
+        }
+        await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setCesiumEnabled(false));
+      }
+
       // 7. Normal width (1440×900, default sidebar): touched panels keep single-row desktop layout.
       if (locale === 'en' || locale === 'de') {
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().resetSidebarLayout());
-        for (const panelId of ['validation', 'clash', 'lens', 'zones', 'sources', 'appearance', 'assistant', 'solarAnalysis', 'site'] as const) {
+        for (const panelId of ['properties', 'validation', 'clash', 'lens', 'zones', 'sources', 'appearance', 'assistant', 'solarAnalysis', 'site'] as const) {
           await page.evaluate((id) => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel(id), panelId);
           problems.push(...await controlProblems(page, `${panelId} normal width`));
+          if (panelId === 'properties') {
+            await expect(globeRadiogroup).toBeVisible({ timeout: 15_000 });
+            const normalGlobeGeo = await globeRowGeometry();
+            if (!normalGlobeGeo || normalGlobeGeo.overlapsSwitch || !normalGlobeGeo.sideBySide) {
+              problems.push(`properties normal width: globe placement label and switch did not stay on one row without overlap (${normalGlobeGeo?.box ?? 'missing'})`);
+            }
+            await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setCesiumEnabled(false));
+          }
           if (panelId === 'validation') {
             const nameWidth = await page.locator('[data-validation-panel] input[aria-label]:not([type=file])').first().evaluate((el) => Math.round(el.getBoundingClientRect().width));
             if (nameWidth < 90) problems.push(`validation normal width: checklist name squeezed to ${nameWidth} px`);
@@ -731,6 +849,140 @@ test.describe('narrowest sidebar', () => {
       await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel('solarAnalysis'));
       await expect(page.locator('[data-detach-root] form button[type=submit]').first()).toBeAttached({ timeout: 20_000 });
       problems.push(...await controlProblems(page, 'solarAnalysis without a location, narrowest'));
+      expect(problems).toEqual([]);
+    });
+  }
+});
+
+/**
+ * Controls and texts of the shown panels that no scrolling brings into view (#14517). Every
+ * scroller moves its contents by what is left of its scroll range, and every box that clips must
+ * then still show them. Measured at the first and last 24 px, as a long text may exceed its
+ * scroller. Folded sections are opened first.
+ */
+function outOfReach(): { loaded: boolean; count: number; hidden: string[] } {
+  const roots = [...document.querySelectorAll<HTMLElement>('.panel-container, [data-detach-root]')]
+    .filter((el) => el.getBoundingClientRect().width > 0 && !el.parentElement?.closest('.panel-container, [data-detach-root]'));
+  const loaded = roots.length > 0 && !document.querySelector('[data-panel-loading], [data-chunk-error]');
+  const hidden: string[] = [];
+  let count = 0;
+  for (const root of roots) {
+    for (const section of root.querySelectorAll('details')) section.open = true;
+    for (const el of root.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, summary, h3, p, [role=switch], [role=tab]')) {
+      const rect = el.getBoundingClientRect();
+      if (rect.height < 4 || !el.checkVisibility({ visibilityProperty: true }) || el.closest('.sr-only, [aria-hidden=true]')) continue;
+      count++;
+      const strip = Math.min(rect.height, 24);
+      const short = Math.max(...[rect.top, rect.bottom - strip].map((start) => {
+        // Where scrolling can put the upper edge of this strip, inside every box so far.
+        let from = start;
+        let to = start;
+        for (let box = el.parentElement; box && box !== document.documentElement; box = box.parentElement) {
+          const { overflowY } = getComputedStyle(box);
+          if (overflowY === 'visible') continue;
+          if (overflowY === 'auto' || overflowY === 'scroll') {
+            from -= box.scrollHeight - box.clientHeight - box.scrollTop;
+            to += box.scrollTop;
+          }
+          const clip = box.getBoundingClientRect();
+          from = Math.max(from, clip.top);
+          to = Math.min(to, clip.bottom - strip);
+          if (from - to > 2) return from - to;
+        }
+        return Math.max(from, 0) - Math.min(to, innerHeight - strip);
+      }));
+      if (short > 2) {
+        const name = (el.getAttribute('aria-label') || el.innerText || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 40);
+        hidden.push(`${name} (${Math.round(short)} px short)`);
+      }
+    }
+  }
+  return { loaded, count, hidden };
+}
+
+/** Out-of-reach contents once two readings in a row agree. */
+async function reachProblems(page: Page, where: string): Promise<string[]> {
+  let before = '';
+  for (let i = 0; i < 30; i++) {
+    const reading = await page.evaluate(outOfReach);
+    const now = JSON.stringify(reading);
+    if (reading.loaded && reading.count > 0 && now === before) {
+      return reading.hidden.length > 0 ? [`${where}: out of reach: ${reading.hidden.join(', ')}`] : [];
+    }
+    before = now;
+    await page.waitForTimeout(300);
+  }
+  return [`${where}: the panel did not load or settle`];
+}
+
+test.describe('low window', () => {
+  test('a control counts as in reach only where scrolling can bring it into view', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 620 });
+    const button = (name: string) => `<button style="display:block;height:24px">${name}</button>`;
+    const scroller = (height: number, name: string) =>
+      `<div style="height:${height}px;overflow-y:auto">${button(`${name} first`)}<div style="height:900px"></div>${button(`${name} last`)}</div>`;
+    const panel = (top: number, overflow: string, content: string) =>
+      `<div class="panel-container" style="position:absolute;top:${top}px;width:300px;height:200px;overflow-y:${overflow}">${content}</div>`;
+    await page.setContent(
+      panel(0, 'hidden', scroller(200, 'whole scroller'))
+      + panel(200, 'hidden', scroller(400, 'cut scroller'))
+      + panel(400, 'auto', scroller(400, 'nested scroller')),
+    );
+    expect((await page.evaluate(outOfReach)).hidden).toEqual(['cut scroller last (200 px short)']);
+  });
+
+  for (const { name, height, split } of [
+    { name: '1280x620', height: 620, split: false },
+    { name: 'lower half of a split sidebar at 1280x720', height: 720, split: true },
+  ]) {
+    test(`every panel can be scrolled to its last control, ${name} (#14517)`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height });
+      await page.addInitScript(() => localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'e2e acknowledged'));
+      await page.goto('/?model=/samples/building-architecture.ifc');
+      await page.waitForFunction(() => {
+        const state = globalThis.__ifc_lite_viewer_store__?.getState();
+        return Boolean(state && state.models.size > 0 && !state.loading);
+      }, null, { timeout: 120_000 });
+      const show = (id: WorkspacePanelId) => page.evaluate(({ panel, below }) => {
+        const store = globalThis.__ifc_lite_viewer_store__.getState();
+        store.showWorkspacePanel(below ? (panel === 'lens' ? 'zones' : 'lens') : panel);
+        if (below) store.setSidebarSecondaryPanel(panel);
+      }, { panel: id, below: split });
+
+      const problems: string[] = [];
+      // Properties gets its own scroller and test in #15095; Hierarchy is not a sidebar panel.
+      // The bottom strip stays open once shown, which leaves the panels after it about 180 px.
+      for (const { id } of WORKSPACE_PANELS.filter((panel) => panel.id !== 'properties' && (panel.region === 'side' || (!split && panel.region === 'bottom')))) {
+        await show(id);
+        // The assistant beside the script loads after the editor.
+        if (id === 'script') await expect(page.locator('[data-chat-messages]')).toBeVisible({ timeout: 20_000 });
+        problems.push(...await reachProblems(page, id));
+      }
+
+      // With a result, each section of the Clash panel opens above the list and leaves room for it.
+      await show('clash');
+      await page.evaluate(() => {
+        const clashes = Array.from({ length: 30 }, (_, i) => ({
+          id: `c${i}`, rule: 'hard-clash', status: 'hard' as const, severity: 'major' as const, distance: -0.05,
+          a: { key: `a${i}`, ref: 1, model: 'm', tag: 'IfcWall' }, b: { key: `b${i}`, ref: 2, model: 'm', tag: 'IfcColumn' },
+          point: [0, 0, 0] as [number, number, number],
+          bounds: { min: [0, 0, 0] as [number, number, number], max: [1, 1, 1] as [number, number, number] },
+        }));
+        globalThis.__ifc_lite_viewer_store__.getState().setClashResult({
+          clashes, rulesRun: [{ id: 'hard-clash', name: 'Hard', a: 'IfcWall', b: 'IfcColumn', mode: 'hard' }],
+          summary: { total: 30, byRule: { 'hard-clash': 30 }, byTypePair: {}, bySeverity: { critical: 0, major: 30, minor: 0, info: 0 } },
+          settings: { tolerance: 0.002, excludeVoidsAndHosts: true },
+        });
+      });
+      const sections = page.locator('[data-clash-section-strip] button[aria-controls]');
+      await expect(sections).toHaveCount(3);
+      for (const section of ['detection', 'quality', 'filters']) {
+        await page.locator(`[aria-controls="clash-section-${section}"]`).evaluate((button: HTMLElement) => button.click());
+        await expect(page.locator(`#clash-section-${section}`)).toBeVisible();
+        problems.push(...await reachProblems(page, `clash result, ${section} open`));
+        const listHeight = await page.locator('[data-tour="clash-results"]').evaluate((list) => list.clientHeight);
+        if (listHeight < 128) problems.push(`clash result, ${section} open: ${listHeight} px left for the list`);
+      }
       expect(problems).toEqual([]);
     });
   }

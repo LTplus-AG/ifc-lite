@@ -217,20 +217,21 @@ fn resolve_unit_entity(
         "IFCSIUNIT" => {
             // [1]=UnitType, [2]=Prefix, [3]=Name
             let unit_type = entity.enum_at(slot::IfcNamedUnit::UNIT_TYPE).map(str_token);
-            let (name, prefix) = if walk.wire {
+            if walk.wire {
                 let (name, prefix) = wire::read_si_unit(&entity)?;
                 if use_case == UnitUse::Measure && wire::is_celsius(name) {
                     return Some((unit_type, None, false));
                 }
-                (name, prefix)
-            } else {
-                (
-                    entity.enum_at(slot::IfcSIUnit::NAME)?,
-                    entity.attr(slot::IfcSIUnit::PREFIX).and_then(|a| a.as_enum()),
-                )
-            };
-            let (symbol, scale) = si_unit_symbol_and_scale(name, prefix)?;
-            Some((unit_type, Some(ResolvedUnit::new(symbol, scale)), false))
+                let (symbol, scale) = si_unit_symbol_and_scale(name, prefix)?;
+                return Some((unit_type, Some(ResolvedUnit::new(symbol, scale)), false));
+            }
+            let prefix = entity.attr(slot::IfcSIUnit::PREFIX).filter(|a| !a.is_null());
+            // An unknown name or prefix: declared, but nobody knows the size of it.
+            let resolved = entity
+                .enum_at(slot::IfcSIUnit::NAME)
+                .and_then(|name| si_unit_symbol_and_scale(name, prefix.map(|p| p.as_enum().unwrap_or(""))))
+                .map(|(symbol, scale)| ResolvedUnit::new(symbol, scale));
+            Some((unit_type, resolved, false))
         }
         "IFCCONVERSIONBASEDUNIT" | "IFCCONVERSIONBASEDUNITWITHOFFSET" => {
             // [1]=UnitType, [2]=Name, [3]=ConversionFactor (IFCMEASUREWITHUNIT)

@@ -32,7 +32,7 @@ export interface SceneReplayHost {
   streamingFragments: unknown;
   batchedMeshes: unknown;
   boundingBoxes: unknown;
-  readonly modelTranslations: { releasedEntities: unknown };
+  readonly modelTranslations: { releasedEntities: unknown; offset(modelIndex: number): readonly [number, number, number] | undefined };
 }
 
 /** An object or a function: what a method call needs (a Proxy over a function is callable). */
@@ -49,6 +49,12 @@ class TranslationsView {
   constructor(private readonly target: unknown) {}
   get releasedEntities(): unknown { return read(this.target, 'releasedEntities'); }
   set releasedEntities(value: unknown) { write(this.target, 'releasedEntities', value); }
+  offset(modelIndex: number): readonly [number, number, number] | undefined {
+    const fn = read(this.target, 'get');
+    if (typeof fn !== 'function') return undefined;
+    const value: unknown = Reflect.apply(fn, this.target, [modelIndex]);
+    return Array.isArray(value) && value.length >= 3 ? [Number(value[0]), Number(value[1]), Number(value[2])] : undefined;
+  }
 }
 
 class SceneReplayView implements SceneReplayHost {
@@ -109,4 +115,33 @@ export function boundsMap(value: unknown): Map<number, BoundingBox> {
 export function entityBoundsMap(value: unknown): EntityBounds {
   if (isEntityBounds(value)) return value;
   throw new TypeError("replayReleasedGeometry: the scene's 'releasedEntities' cannot be used as a map");
+}
+
+const EPHEMERAL_CONSOLIDATE_SCOPE = Symbol.for('ifc-lite.renderer.ephemeralConsolidateScope');
+
+/** Replay-scoped ownership hooks so GPU consolidation merges only this replay's fragments and tracks exact replacements (#15080). */
+export interface EphemeralConsolidateScope {
+  readonly allowed: ReadonlySet<BatchedFragment>;
+  onReplaced(sources: readonly BatchedFragment[], replacement: BatchedFragment): void;
+  shouldCommit(): boolean;
+}
+
+/** Attach or clear the active replay's consolidation scope on `scene` (works across proxies and separate package copies). */
+export function setEphemeralConsolidateScope(scene: object, scope: EphemeralConsolidateScope | undefined): void {
+  Reflect.set(scene, EPHEMERAL_CONSOLIDATE_SCOPE, scope);
+}
+
+/** Read the active replay's consolidation scope from `scene`, if one is installed. */
+export function readEphemeralConsolidateScope(scene: object): EphemeralConsolidateScope | undefined {
+  const value: unknown = Reflect.get(scene, EPHEMERAL_CONSOLIDATE_SCOPE);
+  if (typeof value !== 'object' || value === null) return undefined;
+  const allowed: unknown = Reflect.get(value, 'allowed');
+  const onReplaced: unknown = Reflect.get(value, 'onReplaced');
+  const shouldCommit: unknown = Reflect.get(value, 'shouldCommit');
+  if (!(allowed instanceof Set) || typeof onReplaced !== 'function' || typeof shouldCommit !== 'function') return undefined;
+  return {
+    allowed,
+    onReplaced: (sources, replacement) => { Reflect.apply(onReplaced, value, [sources, replacement]); },
+    shouldCommit: () => Boolean(Reflect.apply(shouldCommit, value, [])),
+  };
 }

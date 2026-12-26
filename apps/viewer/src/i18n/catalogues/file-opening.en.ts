@@ -47,6 +47,9 @@ export const fileOpeningEn = {
   'fileOpening.phase.pointsDownsampled': 'Streaming ({stride}× downsampled, {points} pts)',
   'fileOpening.phase.pointsLoaded': 'Streaming ({loaded} / {total})',
   'fileOpening.phase.pointsComplete': 'Streaming complete',
+  'fileOpening.phase.unboundedHeader': 'Reading the IFC header and first products…',
+  'fileOpening.phase.unboundedIndexing': { one: 'Indexing {countDisplay} entity…', other: 'Indexing {countDisplay} entities…' },
+  'fileOpening.phase.unboundedMergeIndex': 'Merging external OPFS indices…',
   // Why a load failed (`lib/load-error-message.ts`). `subject` is the quoted file name or `theModel`
   'fileOpening.theModel': 'the model',
   'fileOpening.error.unknown': 'Unknown error',

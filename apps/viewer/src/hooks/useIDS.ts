@@ -18,7 +18,7 @@
 import { beginActivity, finishActivity, updateActivity } from '@/lib/activity/activity-journal';
 import { resolveIdsTargetFilter, targetFilterRefusal } from '@/lib/ids/resolve-target-filter';
 import { featureRefusal } from '@/lib/feature-refusals';
-import { refusalFrom } from '@/lib/refusal';
+import { refusalFrom, type Refusal } from '@/lib/refusal';
 import { runIdsCheck } from '@/lib/validation/run-ids-check';
 import { isNativeWorkflowBusy } from '@/lib/flow/run-session';
 import { useCallback, useEffect, useRef } from 'react';
@@ -213,7 +213,7 @@ export function useIDS(options: UseIDSOptions = {}): UseIDSResult {
     const job = beginActivity({ kind: 'check', title: 'activityTray.job.validation', panel: 'validation', subject: document.info.title,
       cancel: cancelThisRun });
     let outcome: 'completed' | 'failed' | 'cancelled' = 'cancelled';
-    let detail: string | undefined;
+    let failure: Refusal | undefined;
 
     try {
       setIdsLoading(true);
@@ -279,16 +279,15 @@ export function useIDS(options: UseIDSOptions = {}): UseIDSResult {
       return validationReport;
     } catch (err) {
       if (!stillWanted(myEpoch) || (err instanceof Error && err.name === 'AbortError')) return null;
-      const failure = err instanceof Error ? refusalFrom(err) : featureRefusal('checks.failed');
+      failure = err instanceof Error ? refusalFrom(err) : featureRefusal('checks.failed');
       outcome = 'failed';
-      detail = failure.reason;
       setIdsError(failure);
       posthog.captureException(err, { context: 'ids_validation', ...errorCaptureProps(err) });
       console.error('[IDS] Validation error:', err);
       return null;
     } finally {
       federation.dispose();
-      finishActivity(job, outcome, detail ? { detail } : {});
+      finishActivity(job, outcome, failure ? { detail: failure.reason, ...(failure.message && { detailMessage: failure.message }) } : {});
       if (workerAbortRef.current === abortController) workerAbortRef.current = null;
       // A superseded call must not report itself as no-longer-loading — the
       // call that superseded it is the one actually in flight (#2802).

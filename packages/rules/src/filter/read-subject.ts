@@ -47,8 +47,9 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { Subject } from '../rule-set/rule-set.js';
 import { stringifyValue, materialNamesOf } from './filter-match.js';
 import { defaultStoreyName } from './filter-storey.js';
-import { resolveEntityPredefinedType } from './entity-predefined-type.js';
+import { pickPredefinedType, resolveEntityPredefinedType } from './entity-predefined-type.js';
 import { readMeasureSubject } from './read-measure-subject.js';
+import { cachedGet, storeCacheOf, type RunCache } from '../engine/run-cache.js';
 import { assignedGroupNames } from './filter-group-rule.js';
 import { readModelFact } from './filter-model-fact.js';
 
@@ -94,7 +95,12 @@ export interface SubjectValue {
 
 /** `subject` read as whole values: each property once, as the set checks compare it (#5475). */
 export function readSubjectWhole(subject: Subject, ctx: ReadSubjectContext): SubjectValue {
-  const read = readSubject(subject, ctx);
+  return readSubjectWholeWithCache(subject, ctx);
+}
+
+/** Internal run-cached variant used by `runRuleSet` (not exported from package index). */
+export function readSubjectWholeWithCache(subject: Subject, ctx: ReadSubjectContext, runCache?: RunCache): SubjectValue {
+  const read = readSubjectWithCache(subject, ctx, runCache);
   if (!read.displayValues) return read;
   // Per-member unit arrays no longer line up with one value per property; drop them.
   return {
@@ -126,19 +132,28 @@ function relatingTypeName(store: IfcDataStore, expressId: number): string | unde
  * the extra `op`/`value`/`values` fields are simply ignored here.
  */
 export function readSubject(subject: Subject, ctx: ReadSubjectContext): SubjectValue {
+  return readSubjectWithCache(subject, ctx);
+}
+
+/** Internal run-cached variant used by `runRuleSet` (not exported from package index). */
+export function readSubjectWithCache(subject: Subject, ctx: ReadSubjectContext, runCache?: RunCache): SubjectValue {
   const { store, expressId } = ctx;
+  const cache = ctx.mutationView ? undefined : runCache;
+  const sc = storeCacheOf(cache, store);
   switch (subject.kind) {
     case 'attribute': {
       const wanted = subject.name.toLowerCase();
-      const found = extractAllEntityAttributes(store, expressId).find((a) => a.name.toLowerCase() === wanted);
+      const attrs = cachedGet(sc?.attrs, expressId, () => extractAllEntityAttributes(store, expressId));
+      const found = attrs.find((a) => a.name.toLowerCase() === wanted);
       return fromStrings([found === undefined ? undefined : stringifyValue(found.value)]);
     }
     case 'property':
     case 'quantity':
-      return readMeasureSubject(subject, store, expressId, ctx.mutationView);
+      return readMeasureSubject(subject, store, expressId, ctx.mutationView, cache);
     case 'classification': {
       const sys = subject.system?.trim().toLowerCase();
-      const refs = extractClassificationsOnDemand(store, expressId, ctx.mutationView).filter(
+      const allRefs = cachedGet(sc?.classifications, expressId, () => extractClassificationsOnDemand(store, expressId, ctx.mutationView));
+      const refs = allRefs.filter(
         (r) => !r.unresolved && (!sys || (r.system ?? '').toLowerCase() === sys),
       );
       // BOTH the code AND the name per ref, not one-or-the-other — review
@@ -156,7 +171,8 @@ export function readSubject(subject: Subject, ctx: ReadSubjectContext): SubjectV
     }
     case 'material': {
       const names = new Set<string>();
-      for (const info of extractAllMaterialsOnDemand(store, expressId, ctx.mutationView)) {
+      const rawMats = cachedGet(sc?.materials, expressId, () => extractAllMaterialsOnDemand(store, expressId, ctx.mutationView));
+      for (const info of rawMats) {
         for (const n of materialNamesOf(info)) names.add(n);
       }
       return fromStrings([...names]);
@@ -167,8 +183,12 @@ export function readSubject(subject: Subject, ctx: ReadSubjectContext): SubjectV
       return fromStrings([relatingTypeName(store, expressId)]);
     case 'ifcType':
       return fromStrings([store.entities.getTypeName(expressId)]);
-    case 'predefinedType':
-      return fromStrings([resolveEntityPredefinedType(store, expressId)]);
+    case 'predefinedType': {
+      if (!sc) return fromStrings([resolveEntityPredefinedType(store, expressId)]);
+      if (!(store.source?.length > 0) || !store.entityIndex) return fromStrings([undefined]);
+      const attrs = cachedGet(sc.attrs, expressId, () => extractAllEntityAttributes(store, expressId));
+      return fromStrings([pickPredefinedType(attrs)]);
+    }
     case 'globalId':
       return fromStrings([store.entities.getGlobalId(expressId)]);
     case 'storey': {

@@ -236,3 +236,149 @@ describe('ExtensionRuntime — sdk plumbing', () => {
     expect(record.activateResult?.value).toBe('undefined');
   });
 });
+
+describe('ExtensionRuntime.disposeAll — partial failure isolation (#15240)', () => {
+  it('continues disposing remaining sandboxes when one fails and re-runs activate on restart', async () => {
+    const baseFactory = createMemorySandboxFactory();
+    const disposedIds: string[] = [];
+    const counts = new Map<string, number>();
+    let failFirstA = true;
+    const runtime = new ExtensionRuntime({
+      factory: {
+        async create(opts) {
+          const handle = await baseFactory.create(opts);
+          return {
+            run: (src, runOpts) => handle.run(src, runOpts),
+            setGlobal: (name, value) => handle.setGlobal(name, value),
+            get isDisposed() {
+              return handle.isDisposed;
+            },
+            async dispose() {
+              if (opts.extensionId === 'com.example.a' && failFirstA) {
+                failFirstA = false;
+                throw new Error('sandbox a dispose boom');
+              }
+              disposedIds.push(opts.extensionId);
+              await handle.dispose();
+            },
+          };
+        },
+      },
+      sdk: {
+        bump(id: string) {
+          counts.set(id, (counts.get(id) ?? 0) + 1);
+          return counts.get(id);
+        },
+      },
+    });
+
+    const bundleA = makeBundle('function activate(ctx) { return ctx.bim.bump("com.example.a"); }');
+    const bundleB = makeBundle('function activate(ctx) { return ctx.bim.bump("com.example.b"); }');
+
+    const firstA = await runtime.activate('com.example.a', [], bundleA);
+    const firstB = await runtime.activate('com.example.b', [], bundleB);
+    expect(firstA.activateResult?.value).toBe(1);
+    expect(firstB.activateResult?.value).toBe(1);
+
+    await expect(runtime.disposeAll()).rejects.toThrow('sandbox a dispose boom');
+
+    expect(runtime.isActive('com.example.a')).toBe(false);
+    expect(runtime.isActive('com.example.b')).toBe(false);
+    expect(runtime.list()).toEqual([]);
+    expect(disposedIds).toEqual(['com.example.b']);
+
+    // Restart must create a fresh sandbox for com.example.b and re-run activate().
+    const secondB = await runtime.activate('com.example.b', [], bundleB);
+    expect(secondB).not.toBe(firstB);
+    expect(secondB.activateResult?.value).toBe(2);
+  });
+
+  it('collects multiple disposal failures into an AggregateError after attempting every sandbox', async () => {
+    const baseFactory = createMemorySandboxFactory();
+    const disposedIds: string[] = [];
+    const errA = new Error('sandbox a boom');
+    const errC = new Error('sandbox c sync boom');
+    const runtime = new ExtensionRuntime({
+      factory: {
+        async create(opts) {
+          const handle = await baseFactory.create(opts);
+          return {
+            run: (src, runOpts) => handle.run(src, runOpts),
+            setGlobal: (name, value) => handle.setGlobal(name, value),
+            dispose() {
+              if (opts.extensionId === 'com.example.a') return Promise.reject(errA);
+              if (opts.extensionId === 'com.example.c') throw errC;
+              disposedIds.push(opts.extensionId);
+              return handle.dispose();
+            },
+          };
+        },
+      },
+    });
+
+    await runtime.activate('com.example.a', []);
+    await runtime.activate('com.example.b', []);
+    await runtime.activate('com.example.c', []);
+
+    let caught: unknown;
+    try {
+      await runtime.disposeAll();
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(AggregateError);
+    if (!(caught instanceof AggregateError)) throw new Error('expected AggregateError');
+    expect(caught.errors).toEqual([errA, errC]);
+    expect(runtime.list()).toEqual([]);
+    expect(disposedIds).toEqual(['com.example.b']);
+  });
+
+  it('still disposes an activation that finished draining after an earlier sandbox throws', async () => {
+    const baseFactory = createMemorySandboxFactory();
+    const disposedIds: string[] = [];
+    let releaseB!: () => void;
+    const gateB = new Promise<void>((resolve) => {
+      releaseB = resolve;
+    });
+    let bStarted!: () => void;
+    const bCreateStarted = new Promise<void>((resolve) => {
+      bStarted = resolve;
+    });
+
+    const runtime = new ExtensionRuntime({
+      factory: {
+        async create(opts) {
+          if (opts.extensionId === 'com.example.b') {
+            bStarted();
+            await gateB;
+          }
+          const handle = await baseFactory.create(opts);
+          return {
+            run: (src, runOpts) => handle.run(src, runOpts),
+            setGlobal: (name, value) => handle.setGlobal(name, value),
+            async dispose() {
+              if (opts.extensionId === 'com.example.a') {
+                throw new Error('sandbox a boom');
+              }
+              disposedIds.push(opts.extensionId);
+              await handle.dispose();
+            },
+          };
+        },
+      },
+    });
+
+    await runtime.activate('com.example.a', []);
+    const pendingB = runtime.activate('com.example.b', []);
+    await bCreateStarted;
+
+    const disposePromise = runtime.disposeAll();
+    releaseB();
+    await pendingB;
+
+    await expect(disposePromise).rejects.toThrow('sandbox a boom');
+    expect(runtime.list()).toEqual([]);
+    expect(disposedIds).toEqual(['com.example.b']);
+  });
+});

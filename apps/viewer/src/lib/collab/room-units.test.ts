@@ -99,6 +99,17 @@ describe('the units of a shared file', () => {
     assert.equal(quantitySiScale({ name: 'Length', value: 3000, type: QuantityType.Length }, units), 0.001);
   });
 
+  it('keeps an unreadable SI prefix out of a joiner’s totals while preserving a known area (#15057)', async () => {
+    const step = ifc(MM.replace('.MILLI.', '.BANANA.'), '3000.', '#21=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);')
+      .replace('((#3))', '((#3,#21))');
+    const [store] = await join(await room(seed('a', await parse(step))));
+    assert.equal(shown(store!, { LENGTHUNIT: 'mm' }), '3000 null');
+    const units = extractProjectUnits(store!.source, store!.entityIndex);
+    const convert = siConverterFor(units);
+    assert.ok(Number.isNaN(convert({ name: 'Length', value: 3000, type: QuantityType.Length })));
+    assert.equal(convert({ name: 'Area', value: 12, type: QuantityType.Area }), 12);
+  });
+
   it('keeps a conversion unit: ten feet are ten feet', async () => {
     const owner = await parse(ifc(FEET, '10.'));
     const [store] = await join(await room(seed('a', owner)));

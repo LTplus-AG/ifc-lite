@@ -49,6 +49,8 @@ export const georeferencingFr = {
   'properties.georef.unsupportedSchemaNotice': 'La modification du géoréférencement nécessite IFC4 ou une version plus récente. IFC2X3 ne prend pas en charge IfcProjectedCRS ni IfcMapConversion.',
   'properties.georef.showFullWellKnownText': 'Afficher la définition WKT complète',
   'properties.georef.coordinateOperationReadOnlyNotice': 'Géoréférencé par une IfcRigidOperation IFC4X3 ou une définition de SRC IfcWellKnownText. Cette vue est en lecture seule.',
+  'properties.georef.unknownInFile': 'Le géoréférencement du fichier de ce modèle n’a pas pu être lu : une modification pourrait écraser ses coordonnées. Ouvrez le fichier IFC lui-même pour le modifier.',
+  'properties.georef.unknownInRoom': 'Cette salle n’indique pas de façon lisible où se trouve le modèle sur la carte : une modification pourrait écraser ses coordonnées. Demandez à son auteur de modifier une fois la position ou de partager à nouveau le modèle.',
   'properties.georef.noProjectedCrs': 'Aucun SRC projeté',
   'properties.georef.epsgButton': 'EPSG',
   'properties.georef.doubleGeorefHeading': 'Ce modèle est géoréférencé deux fois. IFClite l’a corrigé.',

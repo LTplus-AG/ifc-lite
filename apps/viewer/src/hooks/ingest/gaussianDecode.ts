@@ -31,7 +31,7 @@ export async function decodeGaussianFile(file: File): Promise<GaussianDecoded> {
     if (meta.numGaussians !== admission.count || meta.shBands !== admission.shDegree
       || meta.numLods !== 1 || meta.model !== 'default'
       || !GAUSSIAN_LAYERS.every(layer => meta.availableLayers.has(layer))) {
-      throw new Error('Unsupported or inconsistent decoded Gaussian schema.');
+      throw new GaussianFailure('decodedSchema');
     }
     // Only admitted Gaussian layers allocate output; unrelated PLY extras are
     // never materialized. Position locals are rebased before f32 narrowing.

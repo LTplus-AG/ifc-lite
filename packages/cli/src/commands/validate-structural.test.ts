@@ -15,7 +15,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IfcParser } from '@ifc-lite/parser';
-import { computeValidationIssues, validateCommand } from './validate.js';
+import { computeValidationIssues } from '@ifc-lite/sdk/headless/delivery';
+import { validateCommand } from './validate.js';
 
 const FIXTURE = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../tests/models/ara3d/ISSUE_171_IfcSurfaceCurveSweptAreaSolid.ifc');
 

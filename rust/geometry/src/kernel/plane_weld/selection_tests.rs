@@ -368,7 +368,7 @@ fn the_search_notes_every_exact_contact_in_order_15111() {
         ([1., 1., 0.5], 0), ([1., 1., 1.], 1), ([9., 0., 1.], 2), ([0., 4., 1.], 3), ([4., 1., 1. + g], 1), ([-0., 9., 9.], 1),
     ] {
         let mut on = Vec::new();
-        select_noting_contacts(point, &faces, &band, &HashSet::new(), |i| on.push(i));
+        select_noting_contacts(point, &faces, &band, &HashSet::new(), Some(&mut on));
         let asked: Vec<_> = (0..faces.len()).filter(|&i| faces[i].raw_offset(&point) == 0.0).collect();
         assert_eq!(on, asked, "{point:?}");
         assert_eq!(on.len(), 2 * planes, "{point:?}: two triangles a side");

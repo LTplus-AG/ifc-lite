@@ -125,18 +125,18 @@ pub(super) fn select<'a>(
     band: &NearBand,
     host_vertices: &HashSet<[u64; 3], impl std::hash::BuildHasher>,
 ) -> Option<(f64, &'a Face)> {
-    select_noting_contacts(point, faces, band, host_vertices, |_| {})
+    select_noting_contacts(point, faces, band, host_vertices, None)
 }
 
-/// The face to weld `point` onto. `on` is told of every face whose plane holds
-/// the point exactly, by index and in order: the search meets them anyway, and
-/// the separate-surface guard needs them (#15111).
+/// The face to weld `point` onto. `on` takes the index of every face whose plane
+/// holds the point exactly, in order: the search meets them anyway, and the
+/// separate-surface guard needs them (#15111).
 pub(super) fn select_noting_contacts<'a>(
     point: [f64; 3],
     faces: &'a [Face],
     band: &NearBand,
     host_vertices: &HashSet<[u64; 3], impl std::hash::BuildHasher>,
-    mut on: impl FnMut(usize),
+    mut on: Option<&mut Vec<usize>>,
 ) -> Option<(f64, &'a Face)> {
     if !point.iter().all(|c| c.is_finite()) {
         return None;
@@ -144,7 +144,7 @@ pub(super) fn select_noting_contacts<'a>(
     let mut nearest: Option<(f64, f64, &Face)> = None;
     for (index, face) in faces.iter().enumerate() {
         let offset = face.distance(point);
-        if offset.1 == 0.0 { on(index); }
+        if offset.1 == 0.0 { if let Some(on) = on.as_mut() { on.push(index); } }
         let Some((distance2, d)) = face.in_weld_band(offset) else { continue };
         if nearest.is_none_or(|(old, ..)| distance2 < old) {
             nearest = Some((distance2, d, face));

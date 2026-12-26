@@ -8,6 +8,7 @@ import { equalRotation } from '@/lib/model-placement/rotation';
 import { modelRotationBaker, type RotationTarget } from '@/lib/model-placement/rotation-bake';
 import { dropMovesOfClosedModels, holdElementMoves, releaseElementMoves } from '@/lib/model-placement/move-element';
 import { settleQueuedMoves, turnQueuedMoves } from '@/lib/model-placement/settle-moves';
+import { setInstanceTurnsTakenOut } from '@/lib/model-placement/instance-turns';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { invalidateSpatialIndex } from '@/utils/loadingUtils';
@@ -152,6 +153,7 @@ export async function withModelRotationsUnbaked<T>(run: () => Promise<T>): Promi
     // halves together once the operation has finished writing.
     const renderer = getGlobalRenderer();
     if (renderer) clearRendererRotations(renderer, modelIndices(state.models));
+    setInstanceTurnsTakenOut(true);
     for (const modelId of state.models.keys()) turnQueuedMoves(modelId, false);
     // A stored copy that is being written would get these vertices under the old heading (#14908): it starts again.
     if (unbaked.length > 0) state.bumpGeometryContentVersion(true);
@@ -162,6 +164,7 @@ export async function withModelRotationsUnbaked<T>(run: () => Promise<T>): Promi
     // on its final geometry. Also on a throw: the models must not be left
     // un-rotated under a placement that still declares a heading.
     if (suspended === 0) {
+      setInstanceTurnsTakenOut(false);
       try {
         reconcileModelRotations(useViewerStore.getState());
       } finally {

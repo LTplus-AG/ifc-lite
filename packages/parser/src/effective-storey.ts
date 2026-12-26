@@ -2,10 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { edgeSurvives, isStoreyLikeSpatialTypeName, RelationshipType } from '@ifc-lite/data';
+import { isSpaceLikeSpatialTypeName, isSpatialStructureTypeName, isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
+import { storeyThroughWholes } from './aggregate-parent.js';
 import type { IfcDataStore } from './columnar-parser.js';
+import { canonicalEntityName, effectiveSpatialEdges, treeClimber } from './effective-spatial-edges.js';
 import type { EffectiveSpatialContext } from './effective-spatial-members.js';
-import { normalizeIfcTypeName } from './ifc-schema.js';
 
 /** Resolve a product's containing storey after queued containment and aggregate edits. */
 export function effectiveStoreyId(
@@ -31,56 +32,70 @@ export function effectiveStoreyResolver(
   if (!spatial) return () => undefined;
   if (!context) return (expressId) => spatial.elementToStorey.get(expressId);
 
-  const superseded = (id: number) => context.isDeleted(id)
-    || context.relationships.supersededSourceIds.has(id);
-  const isStorey = (id: number) => !context.isDeleted(id)
-    && isStoreyLikeSpatialTypeName(normalizeIfcTypeName(context.typeName(id)));
-  const containmentParents = new Map<number, number[]>();
-  const aggregateParents = new Map<number, number[]>();
-  const append = (map: Map<number, number[]>, key: number, values: readonly number[]) => {
-    const row = map.get(key) ?? [];
-    row.push(...values);
-    map.set(key, row);
+  const isStorey = (id: number) => isStoreyLikeSpatialTypeName(canonicalEntityName(context.typeName(id)));
+  const isSpace = (id: number) => isSpaceLikeSpatialTypeName(canonicalEntityName(context.typeName(id)));
+
+  const isSpatial = (id: number) => isSpatialStructureTypeName(canonicalEntityName(context.typeName(id)));
+  const edges = effectiveSpatialEdges(store, context);
+  const { containers, inProject, treeParent, wholeOf } = edges;
+  /** A space that is part of the building, say, is on the first storey that contains it, as in `storeyContaining`. */
+  const nearestStorey = treeClimber(isStorey, (id) => {
+    const parent = treeParent(id);
+    if (parent === undefined || !isSpace(id) || isSpace(parent) || isStorey(parent)) return parent;
+    return containers(id).find((container) => isStorey(container) && inProject(container)) ?? parent;
+  });
+  const storeyOfSpace = (spaceId: number): number | undefined => {
+    const storeyId = nearestStorey(spaceId);
+    return storeyId !== undefined && inProject(storeyId) ? storeyId : undefined;
   };
-  for (const relation of context.relationships.relationships) {
-    const type = relation.relationshipType.toUpperCase();
-    if (type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE') {
-      for (const id of relation.related) append(containmentParents, id, relation.relating);
-    } else if (type === 'IFCRELAGGREGATES' || type === 'IFCRELNESTS') {
-      for (const id of relation.related) append(aggregateParents, id, relation.relating);
+
+  /** The storey that contains `id`, else the one that aggregates it when nothing contains it. */
+  const storeyHolding = (id: number): number | undefined => {
+    const holders = containers(id);
+    const whole = holders.length === 0 && !isStorey(id) ? wholeOf(id) : undefined;
+    return (whole === undefined ? holders : [whole]).find((holder) => isStorey(holder) && inProject(holder));
+  };
+  const lowest = (storeyIds: number[]) => storeyIds.reduce((a, b) => Math.min(a, b), Infinity);
+  /** The storey of the rooms that hold `id`, by the same rule; the lowest express id, if several. */
+  const storeyOfRooms = (id: number): number => {
+    const holders = containers(id);
+    const whole = holders.length === 0 ? wholeOf(id) : undefined;
+    return lowest((whole === undefined ? holders : [whole]).filter(isSpace).map((room) => storeyOfSpace(room) ?? Infinity));
+  };
+  /**
+   * Where an element's own wholes put it. A storey that holds it or one of them
+   * wins, the nearest first; else the lowest storey a room holds one of them on.
+   * `StoreyClaims` gives the parsed model the same answers from the top down.
+   */
+  const settled = new Map<number, { storeyId: number; room: boolean }>();
+  const settle = (start: number): number | undefined => {
+    const climbed: number[] = [];
+    const onPath = new Set<number>();
+    let id: number | undefined = start;
+    while (id !== undefined && !settled.has(id) && !onPath.has(id)) {
+      const storeyId = storeyHolding(id);
+      if (storeyId !== undefined) settled.set(id, { storeyId, room: false });
+      else {
+        climbed.push(id);
+        onPath.add(id);
+        const whole = wholeOf(id);
+        id = whole === undefined || isSpatial(whole) ? undefined : whole;
+      }
     }
-  }
+    let above = id === undefined ? undefined : settled.get(id);
+    // Back at a whole already passed: the rooms of that loop count for all on it.
+    if (id !== undefined && !above) above = { room: true, storeyId: lowest(climbed.slice(climbed.indexOf(id)).map(storeyOfRooms)) };
+    for (const passed of climbed.reverse()) {
+      if (above === undefined || above.room) above = { room: true, storeyId: Math.min(storeyOfRooms(passed), above?.storeyId ?? Infinity) };
+      settled.set(passed, above);
+    }
+    const { storeyId } = settled.get(start)!;
+    return Number.isFinite(storeyId) ? storeyId : undefined;
+  };
+  const storeyOf = storeyThroughWholes(settle, (id) => edges.wholes(id).filter((whole) => !isSpatial(whole)));
 
   return (expressId) => {
     if (context.isDeleted(expressId)) return undefined;
-    const queue = [expressId];
-    const visited = new Set<number>(queue);
-    for (let cursor = 0; cursor < queue.length; cursor++) {
-      const id = queue[cursor];
-      if (context.isDeleted(id)) continue;
-      const sourceContainers = store.relationships.inverse.getEdges(id, RelationshipType.ContainsElements)
-        .filter((edge) => edgeSurvives(edge, superseded)).map((edge) => edge.target);
-      for (const parent of [...sourceContainers, ...(containmentParents.get(id) ?? [])]) {
-        if (isStorey(parent)) return parent;
-        if (!context.isDeleted(parent) && !visited.has(parent)) {
-          visited.add(parent);
-          queue.push(parent);
-        }
-      }
-      const sourceParents = store.relationships.inverse.getEdges(id, RelationshipType.Aggregates)
-        .concat(store.relationships.inverse.getEdges(id, RelationshipType.Nests))
-        .filter((edge) => edgeSurvives(edge, superseded)).map((edge) => edge.target);
-      for (const parent of [...sourceParents, ...(aggregateParents.get(id) ?? [])]) {
-        // A spatial child a storey aggregates (IfcSpace, IfcSpatialZone) is on
-        // that storey — the rule `elementToStorey` applies to the parsed model
-        // (#1075), which this edited-model path must agree with.
-        if (isStorey(parent) && !isStorey(id)) return parent;
-        if (!context.isDeleted(parent) && !visited.has(parent)) {
-          visited.add(parent);
-          queue.push(parent);
-        }
-      }
-    }
-    return undefined;
+    return isSpace(expressId) ? storeyOfSpace(expressId) : storeyOf(expressId);
   };
 }

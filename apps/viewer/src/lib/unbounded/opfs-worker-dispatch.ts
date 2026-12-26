@@ -16,7 +16,8 @@ import { isQuotaExceededError } from './tile-cache-ring.js';
 export type OpfsWorkerRequest =
   | { id: number; kind: 'probeSyncAccessHandle' }
   | { id: number; kind: 'makeRoom'; key: string; requiredBytes: number }
-  | { id: number; kind: 'checkWarm'; key: string; fileSize: number; lastModified: number }
+  | { id: number; kind: 'checkWarm'; key: string; fileSize: number; lastModified: number; folder?: string }
+  | { id: number; kind: 'isInUse'; key: string }
   | { id: number; kind: 'beginCold'; key: string; requiredBytes: number }
   | ({ id: number; kind: 'appendScan' } & AppendScanPayload)
   | ({ id: number; kind: 'finalizeCold' } & FinalizeColdPayload)
@@ -25,6 +26,7 @@ export type OpfsWorkerRequest =
   | { id: number; kind: 'lookupEntityRels'; expressId: number }
   | { id: number; kind: 'readTileProducts'; tileId: number }
   | { id: number; kind: 'findTileForProduct'; productId: number; hintTileId?: number }
+  | { id: number; kind: 'findTilesForProducts'; productIds: Uint32Array }
   | { id: number; kind: 'lookupTileSideData'; sortedIds: Uint32Array }
   | { id: number; kind: 'readCachedTile'; tileId: number }
   | { id: number; kind: 'writeCachedTile'; tileId: number; buffer: ArrayBuffer; flushManifest?: boolean }
@@ -52,10 +54,11 @@ export function createSerializedOpfsDispatcher(
       else if (msg.kind === 'makeRoom') { await controller.host.makeRoom(msg.key, msg.requiredBytes); post({ id, ok: true }); }
       else if (msg.kind === 'checkWarm') {
         const { transfers, ...rest } = await controller.checkWarm(msg);
-        post({ id, ok: true, ...rest }, transfers);
+        post({ id, ok: true, ...rest, folder: controller.host.folderFor(msg.key) }, transfers);
         // Not awaited: a load never waits for its date.
         if (rest.hit) controller.host.markUsed(msg.key).catch((error: unknown) => console.debug('[opfs-storage] last use not saved:', error));
-      } else if (msg.kind === 'beginCold') { scanning = msg; post({ id, ok: true, ...(await controller.beginCold(msg)) }); }
+      } else if (msg.kind === 'isInUse') post({ id, ok: true, inUse: await controller.isInUse(msg.key) });
+      else if (msg.kind === 'beginCold') { scanning = msg; await controller.beginCold(msg); post({ id, ok: true }); }
       else if (msg.kind === 'appendScan') { controller.appendScan(msg); post({ id, ok: true }); }
       else if (msg.kind === 'finalizeCold') {
         post({ id, ...(await controller.finalizeCold(msg)) });
@@ -71,6 +74,9 @@ export function createSerializedOpfsDispatcher(
         post({ id, ok: true, productIds }, [productIds.buffer]);
       } else if (msg.kind === 'findTileForProduct') {
         post({ id, ok: true, tileId: controller.findTileForProduct(msg.productId, msg.hintTileId) });
+      } else if (msg.kind === 'findTilesForProducts') {
+        const pairs = controller.findTilesForProducts(msg.productIds);
+        post({ id, ok: true, pairs }, [pairs.buffer]);
       } else if (msg.kind === 'lookupTileSideData') {
         const side = controller.lookupTileSideData(msg.sortedIds);
         post({ id, ok: true, ...side }, [

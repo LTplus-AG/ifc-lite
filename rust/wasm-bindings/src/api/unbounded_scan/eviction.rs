@@ -13,13 +13,33 @@ use super::wire::*;
 /// unknown again: only a product that still references it reports a loss,
 /// rather than every later classification past a fixed cap (#14048).
 const MAX_NON_DRAWABLE: usize = 16_384;
+const MAX_DRAWABLE: usize = 16_384;
 const NON_DRAWABLE_TABLES: [usize; 4] = [M_NON_DRAWABLE, M_NON_DRAWABLE_OLD, M_SKIPPED_ITEMS, M_SKIPPED_ITEMS_OLD];
+const ITEM_CLASS_TABLES: [usize; 6] = [
+    M_DRAWABLE_ITEMS, M_DRAWABLE_ITEMS_OLD,
+    M_NON_DRAWABLE, M_NON_DRAWABLE_OLD,
+    M_SKIPPED_ITEMS, M_SKIPPED_ITEMS_OLD,
+];
 
 impl UnboundedStreamScannerCore {
+    /// Record a drawable representation item (0 for direct geometry, nonzero
+    /// map ID for `IfcMappedItem`). Generational eviction keeps the newest
+    /// 16,384..32,768 entries alive across chunk boundaries (#15083).
+    pub(super) fn classify_drawable(&mut self, id: u32, map_id: u32) {
+        if self.m(M_DRAWABLE_ITEMS).len() >= MAX_DRAWABLE {
+            self.maps.swap(M_DRAWABLE_ITEMS, M_DRAWABLE_ITEMS_OLD);
+            self.m_clear(M_DRAWABLE_ITEMS);
+        }
+        self.m_put(M_DRAWABLE_ITEMS, id, map_id);
+    }
+
+    pub(super) fn drawable_map_id(&self, id: u32) -> Option<u32> {
+        self.m_get(M_DRAWABLE_ITEMS, id).or_else(|| self.m_get(M_DRAWABLE_ITEMS_OLD, id))
+    }
+
     /// Record a representation item no body draws (a face draws only for a
     /// structural member). Skipped-body topology uses its own generations.
     pub(super) fn classify_non_drawable(&mut self, id: u32, skipped_body: bool, kind: u32) {
-        self.forget_non_drawable(id);
         let (live, old) = if skipped_body {
             (M_SKIPPED_ITEMS, M_SKIPPED_ITEMS_OLD)
         } else {
@@ -32,9 +52,9 @@ impl UnboundedStreamScannerCore {
         self.m_put(live, id, kind);
     }
 
-    /// A redefinition replaces every earlier classification of `id`.
-    pub(super) fn forget_non_drawable(&mut self, id: u32) {
-        for map in NON_DRAWABLE_TABLES { self.maps[map].remove(&id); }
+    /// A redefinition replaces every earlier representation-item classification of `id`.
+    pub(super) fn forget_item_class(&mut self, id: u32) {
+        for map in ITEM_CLASS_TABLES { self.maps[map].remove(&id); }
     }
 
     pub(super) fn non_drawable_kind(&self, id: u32) -> Option<u32> {
@@ -62,7 +82,6 @@ impl UnboundedStreamScannerCore {
         for (m, v1, v2) in [
             (M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS),
             (M_SHAPE_REPS, V_SHAPE_REP_PAIRS, V_SHAPE_REP_ITEMS),
-            (M_DRAWABLE_ITEMS, usize::MAX, usize::MAX),
         ] {
             self.maybe_clear_table(m, v1, v2);
         }
@@ -121,7 +140,16 @@ impl UnboundedStreamScannerCore {
         }
         for id in lost {
             self.forget_pending(id);
-            if self.record_omitted_shared_placement(id) && !self.promotions.counted.contains(&id) {
+            // Always record the omission so a later redefinition of a non-root
+            // shared placement still retries promotion after compaction.
+            // Unpublished placements leave products with prodUnresolvedParent
+            // for late lookup; only an already-published placement invalidated
+            // by a redefinition loses its replacement matrix (#15083).
+            let newly_omitted = self.record_omitted_shared_placement(id);
+            if newly_omitted
+                && self.m_get(M_SHARED_PLACE, id).is_some()
+                && !self.promotions.counted.contains(&id)
+            {
                 out.truncated_record_count += 1;
             }
         }

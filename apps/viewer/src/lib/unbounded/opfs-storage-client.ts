@@ -4,9 +4,11 @@
 
 import { resolve as translate } from '../../i18n/registry.js';
 import { isMissingWorkerScript, recoverMissingFile } from '../missing-file.js';
+import { keepFolder } from './opfs-folder-cleanup.js';
+import { noteOpenedHere } from './opfs-folder-owner.js';
 import { estimateRequiredOpfsBytes } from './opfs-quota-guard.js';
-import { OpfsRequestError, OpfsSilenceError, workerLost } from './opfs-storage-error.js';
-import { STEP_LIMIT_MS, type AppendScanPayload, type FinalizeColdPayload, type WarmCheckResult } from './opfs-storage-host.js';
+import { MissingWorkerScriptError, OpfsRequestError, OpfsSilenceError, workerLost } from './opfs-storage-error.js';
+import { folderOf, SHORT_LIMIT_MS, STEP_LIMIT_MS, type AppendScanPayload, type FinalizeColdPayload, type WarmCheckResult } from './opfs-storage-host.js';
 import type { OpfsStorageController } from './opfs-storage-session.js';
 import type { OpfsWorkerRequest } from './opfs-worker-dispatch.js';
 import type { UnboundedOpfsLookup } from './unbounded-data-store.js';
@@ -17,11 +19,12 @@ type Result<K extends Exclude<Kind, 'makeRoom'>> = Awaited<ReturnType<OpfsStorag
 type Replies = {
   probeSyncAccessHandle: Result<'probeSyncAccessHandle'>;
   checkWarm: Omit<WarmCheckResult, 'transfers'>;
-  beginCold: Result<'beginCold'>;
+  isInUse: { inUse: boolean };
   lookupGuid: { ids: number[] };
   lookupEntityRels: Result<'lookupEntityRels'>;
   readTileProducts: { productIds: Uint32Array };
   findTileForProduct: { tileId: number | null };
+  findTilesForProducts: { pairs: Uint32Array };
   lookupTileSideData: Result<'lookupTileSideData'>;
   readCachedTile: { buffer: ArrayBuffer | null };
   writeCachedTile: { written: boolean };
@@ -71,17 +74,21 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   private requiredBytes = 0;
   private failure?: Error;
   private closing?: Promise<void>;
+  /** Set while the worker has a stored folder open (#14916). */
+  private release?: ReturnType<typeof noteOpenedHere>;
   private readonly abort = () => this.dispose();
   /** Runs while a request waits for its answer. */
   private watch?: ReturnType<typeof setInterval>;
   private silentMs = 0;
   private limitMs = STEP_LIMIT_MS;
+  /** The worker has said something. Until then its script may never have started. */
+  private started = false;
   /** The part of the silence in which the page was awake and visible, counted up to `countedAt`. */
   private awakeMs = 0;
   private countedAt = 0;
   /** Whether the page has been visible since `countedAt`. */
   private visible = true;
-  /** The file opened last, and whether its index is complete, so that another worker can open it. */
+  /** The file opened last, with its folder, and whether its index is complete, so that another worker can open it. */
   private index?: { file: Extract<Command, { kind: 'checkWarm' }>; complete: boolean };
   private replaced = false;
   /** While a new worker opens the index: the requests it gets afterwards. */
@@ -98,16 +105,17 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   }
 
   private listen(worker: StorageWorker): void {
-    worker.onmessage = ({ data }: MessageEvent<{ id: number; ok: boolean; error?: string; name?: string } & { alive?: number; hit?: boolean }>) => {
+    worker.onmessage = ({ data }: MessageEvent<{ id: number; ok: boolean; error?: string; name?: string } & { alive?: number; hit?: boolean; folder?: string }>) => {
+      this.started = true;
       this.heard(data.alive);
-      const { id, ok, error, name, ...payload } = data;
+      const { id, ok, error, name, folder, ...payload } = data;
       const request = this.pending.get(id);
       if (!request) return;
       this.pending.delete(id);
       this.rest();
       const { command } = request;
       if (!ok) return request.reject(new OpfsRequestError(error ?? 'OPFS worker request failed', command.kind, name));
-      if (command.kind === 'checkWarm') this.index = { file: command, complete: payload.hit === true };
+      if (command.kind === 'checkWarm') this.index = { file: { ...command, folder }, complete: payload.hit === true };
       else if (command.kind === 'finalizeCold' && this.index) this.index.complete = true;
       request.resolve(payload);
     };
@@ -115,9 +123,17 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     worker.onerror = event => {
       if (!isMissingWorkerScript(event)) { this.crashed(event.message || 'OPFS worker failed'); return; }
       void recoverMissingFile({ shownByCaller: true });
-      this.fail(new Error(translate('viewerShell.missingFile.message')));
+      this.fail(new MissingWorkerScriptError(translate('viewerShell.missingFile.message')));
     };
     worker.onmessageerror = () => this.crashed('Could not deserialize OPFS worker reply');
+  }
+
+  /** Nothing can be asked any more: the worker is lost, or the client was disposed of. */
+  get ended(): boolean { return this.failure !== undefined; }
+
+  /** Set once the script of the worker, or one that it imports, turned out to be missing (#14928). */
+  get missingScript(): MissingWorkerScriptError | undefined {
+    return this.failure instanceof MissingWorkerScriptError ? this.failure : undefined;
   }
 
   private crashed(message: string): void { this.fail(this.inUse ? workerLost(message) : new Error(message)); }
@@ -128,7 +144,7 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   }
 
   /** The worker lives. While requests wait, its next sign is due within `limitMs`. */
-  private heard(limitMs = STEP_LIMIT_MS): void {
+  private heard(limitMs = this.started ? STEP_LIMIT_MS : SHORT_LIMIT_MS): void {
     this.count();
     this.silentMs = this.awakeMs = 0;
     this.limitMs = limitMs;
@@ -204,6 +220,8 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     this.rest();
     this.replaced = true;
     console.warn(`[opfs-storage] ${silence.message}: "${held[0]?.command.kind}" is waiting. Starting a new worker.`);
+    // No tab clears the index while neither worker holds it (#14851). It may be in a spare folder.
+    const file = this.index?.file, release = file && keepFolder(globalThis.navigator?.locks, file.folder ?? folderOf(file.key));
     try {
       // First, because its files are locked as long as it lives. This also ends its hold on the folder (#14767).
       this.endWorker();
@@ -213,6 +231,8 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
       await this.reopen();
     } catch (error) {
       return this.fail(error instanceof OpfsRequestError && error.storageLost ? error : workerLost(`No new storage worker: ${String(error)}`));
+    } finally {
+      release?.();
     }
     if (this.failure) return;
     this.held = undefined;
@@ -225,7 +245,7 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     }
   }
 
-  /** The new worker holds the folder from its first try on. If another tab has removed it before that, no try succeeds. */
+  /** The new worker holds the folder from its first try on. Without Web Locks another tab may have removed it before that, and no try succeeds. */
   private async reopen(): Promise<void> {
     const command = this.index?.file;
     if (command) for (const wait of REOPEN_WAITS_MS) {
@@ -264,17 +284,35 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   }
 
   probeSyncAccessHandle() { return this.request({ kind: 'probeSyncAccessHandle' }); }
-  checkWarm(key: string, fileSize: number, lastModified: number) {
+  async checkWarm(key: string, fileSize: number, lastModified: number) {
     this.requiredBytes = estimateRequiredOpfsBytes(fileSize);
-    return this.request({ kind: 'checkWarm', key, fileSize, lastModified });
+    return this.opening(key, this.request({ kind: 'checkWarm', key, fileSize, lastModified }), warm => warm.hit);
   }
+  /** Whether this tab or another one has the stored files of `key` open. Holds the folder, so ask after `makeRoom`. */
+  async isInUse(key: string): Promise<boolean> { return (await this.request({ kind: 'isInUse', key })).inUse; }
   /** Never fails: a file opens also when no old folder could be removed. */
   async makeRoom(key: string, requiredBytes: number): Promise<void> {
     await this.request({ kind: 'makeRoom', key, requiredBytes }).catch((error: unknown) => {
       if (!this.failure) console.warn('[opfs-storage] old folders not removed:', error);
     });
   }
-  beginCold(key: string) { return this.request({ kind: 'beginCold', key, requiredBytes: this.requiredBytes }); }
+  async beginCold(key: string): Promise<void> {
+    await this.opening(key, this.request({ kind: 'beginCold', key, requiredBytes: this.requiredBytes }), () => true);
+  }
+  /** Noted from the request on: the worker holds the folder before it answers. */
+  private async opening<T>(key: string, request: Promise<T>, opened: (reply: T) => boolean): Promise<T> {
+    if (!this.failure) this.release ??= noteOpenedHere(key);
+    const refused = () => { this.release?.(false); this.release = undefined; };
+    try {
+      const reply = await request;
+      if (!opened(reply)) refused();
+      return reply;
+    } catch (error) {
+      // Without an answer of the worker, it may hold the folder until it is ended.
+      if (error instanceof OpfsRequestError && !this.failure) refused();
+      throw error;
+    }
+  }
 
   /** Only explicitly transferred buffers are relinquished by the caller. */
   async appendScan(batch: AppendScanPayload, transfers: Transferable[] = []): Promise<void> {
@@ -305,6 +343,10 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   }
   async findTileForProduct(productId: number, hintTileId?: number) {
     return (await this.request({ kind: 'findTileForProduct', productId, hintTileId })).tileId;
+  }
+  /** The tile of each of these products that has one, as `[tile, product, ...]`. */
+  async findTilesForProducts(productIds: Uint32Array) {
+    return (await this.request({ kind: 'findTilesForProducts', productIds })).pairs;
   }
   /** Copies the ids: a new worker may need them again. */
   lookupTileSideData(sortedIds: Uint32Array) { return this.request({ kind: 'lookupTileSideData', sortedIds }); }
@@ -349,6 +391,7 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     this.failure = error;
     this.signal?.removeEventListener('abort', this.abort);
     this.endWorker();
+    this.release?.();
     for (const request of [...this.pending.values(), ...this.held ?? []]) request.reject(error);
     this.pending.clear();
     this.held = undefined;

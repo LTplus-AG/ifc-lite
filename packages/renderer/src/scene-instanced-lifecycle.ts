@@ -12,6 +12,8 @@ import { materializeInstances } from './scene-instance-materialization.js';
 import { destroyInstancedTemplateGpu, type InstancedOccurrence, type InstancedTemplateGPU } from './scene-instance-types.js';
 import { uploadInstancedTemplate } from './scene-instance-upload.js';
 import { applyInstancedOccurrenceOverride, type SceneInstancedAppearanceState } from './scene-instanced-appearance.js';
+import { unionBox } from './released-entity-bounds.js';
+import { worldAabbFromPieces } from './scene-geometry.js';
 import type { SceneInstanceLayer } from './scene-instance-layer.js';
 
 export interface SceneInstancedLifecycleBridge {
@@ -72,6 +74,7 @@ function recomputeInstancedWorldAabb(scene: SceneInstanceLayer, eid: number, occ
 /** Free every instanced template owned by `modelIndex`, pruning occurrences and updating shared bounds (#2073). */
 export function removeInstancedTemplatesForModelIn(scene: SceneInstanceLayer, bridge: SceneInstancedLifecycleBridge, modelIndex: number): number {
   scene.keyedInstancing.removeModel(modelIndex);
+  scene.modelTranslations.setInstanceFrame(modelIndex, null); // placed nothing but these; a next upload sets its own (#14862)
   if (scene.instanceSuppression.forgetModel(modelIndex)) {
     bridge.bumpInstancedEntityRevision(scene);
     bridge.onGeometryChanged(scene);
@@ -111,6 +114,16 @@ export function removeInstancedTemplatesForModelIn(scene: SceneInstanceLayer, br
       // is a union that also covered the freed occurrences — recompute it
       // from exactly the survivors rather than leave it oversized.
       recomputeInstancedWorldAabb(scene, eid, kept);
+      if (scene.meshDataMap.has(eid) && scene.boundingBoxes.has(eid)) {
+        scene.flatBoundsUnfolded.add(eid);
+      } else {
+        scene.flatBoundsUnfolded.delete(eid);
+        const releasedFlat = !scene.meshDataMap.has(eid) ? scene.modelTranslations.releasedEntityBounds(eid) : undefined;
+        if (releasedFlat) {
+          const current = scene.boundingBoxes.get(eid);
+          scene.boundingBoxes.set(eid, current ? unionBox(current, releasedFlat) : releasedFlat);
+        }
+      }
       continue;
     }
     // Last occurrence gone: the id is no longer instanced at all.
@@ -119,10 +132,18 @@ export function removeInstancedTemplatesForModelIn(scene: SceneInstanceLayer, br
     scene.instancedSelected.delete(eid);
     scene.instancedHidden.delete(eid);
     scene.instancedOverridden.delete(eid);
-    // Only drop the cached box when the id has no flat geometry either — a
-    // mixed id's box is owned by the flat-removal path (removeMeshesForEntity),
-    // which clears it on its own schedule.
-    if (!scene.meshDataMap.has(eid)) {
+    // Drop the removed occurrence's contribution: recompute from surviving flat
+    // pieces (or released flat bounds after CPU release) when present, or drop
+    // the cached box when instanced-only (#2073, #15027).
+    scene.flatBoundsUnfolded.delete(eid);
+    const flatPieces = scene.meshDataMap.get(eid);
+    const validFlat = flatPieces?.filter((piece) => Boolean(piece?.positions || piece?.compact));
+    const flatBox = validFlat && validFlat.length > 0
+      ? worldAabbFromPieces(validFlat, eid)
+      : (!flatPieces ? scene.modelTranslations.releasedEntityBounds(eid) : null);
+    if (flatBox) {
+      scene.boundingBoxes.set(eid, flatBox);
+    } else if (!flatPieces) {
       scene.boundingBoxes.delete(eid);
     }
   }
@@ -167,7 +188,8 @@ export function addInstancedShardIn(
   // Keyed records (global instance plan) join one model-wide slot per key; the rest upload one template each.
   // Keyed slots and the GPU instance pool are separate opt-ins; with the pool on, records upload as before.
   const keyedEligible = !!shard.templateKeys && !scene.instancePool.enabled
-    && scene.modelTranslations.get(modelIndex).every((v) => v === 0) && !scene.modelTranslations.getYaw(modelIndex);
+    && scene.modelTranslations.get(modelIndex).every((v) => v === 0) && !scene.modelTranslations.getYaw(modelIndex)
+    && !scene.modelTranslations.getInstanceFrame(modelIndex);
   const routed = scene.keyedInstancing.route(shard, prepared, modelIndex, keyedEligible);
   const previousSize = scene.instancedEntityMap.size;
   bridge.setCodecDevice(scene, device);

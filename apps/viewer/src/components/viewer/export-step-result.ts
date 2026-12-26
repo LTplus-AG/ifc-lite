@@ -21,3 +21,14 @@ export function stepExportResult(summary: string, warnings: readonly string[], t
   toast.info(message);
   return { success: true, message, warnings, warningLimit: 5 };
 }
+
+/** Warnings {@link toastExportWarnings} spells out before it only counts the rest. */
+const TOAST_WARNINGS = 2;
+
+/** The exporter's warnings where no dialog stays open to list them: their
+ * count and the first of them, until dismissed (#14672). */
+export function toastExportWarnings(warnings: readonly string[], t: UseTranslationResult['t']): void {
+  if (!warnings.length) return;
+  const more = warnings.length > TOAST_WARNINGS ? ' …' : '';
+  toast.persistentInfo(`${t('geometryExport.shell.warningsSummary', localeCount(getLocale(), warnings.length))}: ${warnings.slice(0, TOAST_WARNINGS).join(' ')}${more}`);
+}

@@ -8,6 +8,53 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Large-pack IDS linting (`perf/ids-lint-large-packs`)
+
+**Shipped: linear-time node sharing, candidate ranking, and cross-spec overlap checks in `@ifc-lite/ids-authoring`.**
+Linting large IDS packs spent quadratic time in four places: simulating quick fixes allocated a fresh `NodeIndex` and rebuilt the full document lookup map even when node ids and key order were unchanged (`reducer/edit.ts`, `reducer/value-ops.ts`), suggestion ranking re-lowercased, re-tokenized, and ran allocating Damerau-Levenshtein over all schema property-set names per specification (`gate/rank.ts`), `IDSL-SPEC-006` compared every earlier specification pair linearly (`lint/rules/spec-doc.ts`), and document-rule owner attribution and `IDSL-PSET-001` alternatives scanned linearly per finding (`lint/engine.ts`, `lint/rules/pset.ts`). Reusing unchanged node records when constraint ids and key order match, preparing candidate pools per array lifetime in a `WeakMap` (with per-slot value checks and never storing queries) plus reusable scratch buffers and an exact IEEE-754 length/token upper bound, and indexing `IDSL-SPEC-006` by applicability and required subject keep diagnostics, fixes, JSON serialization, and ordering byte-identical while removing the quadratic scaling.
+
+**Rejected:** Module-level string-keyed `PREPARED_CACHE` and per-pool query match caches (`markStaticPool` + freezing) kept entire IDS XML buffers alive through V8 sliced substrings, growing retained heap across dropped documents; `DELTA_CACHE` (`SpecDelta` in `document/node-index.ts`) brought no measurable lint gain over node sharing and risked missing in-place specification replacement by a host.
+
+**Lesson:** Never key a module-level cache on strings parsed from user documents (a short V8 substring retains its whole parent XML buffer), and reuse unchanged structural-sharing objects only when both values and key order match.
+
+## Detaching the five-schema attribute registries from core WASM
+
+**Shipped: remove the last two core-WASM roots reaching `SchemaVersion::attribute_layout` / `attribute_names`.**
+Even after #12969 replaced per-class `IfcType` match arms with static tables and
+#14771 compacted `attribute_names()` / `attribute_flags()` into static layout
+tables, all five generated EXPRESS schema registries (`ifc2x3`, `ifc4`,
+`ifc4x1`, `ifc4x2`, and canonical `schema` layout tables) remained linked into
+the single-thread core WASM bundle through just two call sites:
+
+1. `SchemaSlot::entity_declared_in` (`rust/core/src/slot.rs`) fell back to
+   `SchemaVersion::attribute_names` for legacy two-argument `SchemaSlot::new`
+   values, and dynamic callers (`EntityDecoder::slot_or`) prevented LLVM from
+   constant-folding that branch away. Codegen now emits a compact per-`IfcType`
+   declaration bitmask table (`KNOWN_SCHEMA_MASKS` in `generated/slots.rs`,
+   indexed by `IfcType::known_tag()`), preserving exact parity across every
+   canonical type and bundled schema without referencing the five full
+   registries.
+2. `AsymmetricI::read` (`rust/geometry/src/profiles/asymmetric_i.rs`) called
+   `EntityDecoder::attribute_index` solely to choose IFC2X3 vs IFC4+ error
+   strings; checking `decoder.slot(Shape::BOTTOM_FLANGE_EDGE_RADIUS).is_some()`
+   answers the same question through a const `SchemaSlot` without pulling in
+   `SchemaVersion::attribute`.
+
+The split reduced core WASM size with a small increase in extras. FZK mesh and
+triangle counts were unchanged. Instruction count rose slightly and interleaved
+timing was inconclusive.
+
+Lessons:
+
+- **Trace live call roots before compacting cold tables further.** Shrinking a
+  table saves part of its bytes; removing the last one or two dynamic fallback
+  references lets LTO drop the entire table family from the core bundle.
+- **Avoid dynamic `attribute_index` / `attribute_names` checks in geometry
+  readers.** Prefer generated `const` `Slot` / `SchemaSlot` lookups (or a
+  generated per-tag bitmask when legacy constructors need a runtime fallback)
+  so core geometry never pulls the full multi-schema attribute registries into
+  `wasm-core`.
+
 ## Enclosed voids need no boolean cut (#14136)
 
 **Shipped: `prism_cut::sealed` takes vertical openings that lie wholly inside
@@ -324,6 +371,13 @@ chunk boundaries meant less import/export glue.
 - The hosted error screen's translator gets its own chunk (`hosted-translator`),
   and the build fails if the hosted entry reaches boot other than through the viewer.
 
+## Autodesk Forma version check reads each proposal list once
+
+**Shipped: share a lazy per-site proposal index within one `AutodeskProvider.watchRevisions` call (Refs #15259).**
+`watchRevisions` previously restarted Forma proposal paging from page 1 for every watched proposal, turning multi-proposal checks on a multi-page site into quadratic repeated page fetches. Retaining a call-local `(region, project)` page cursor and first-seen revision map reads each site page at most once while stopping as soon as every requested proposal is located, and deduplicates repeated ACC item refs within the same check. ACC items already resolve one item endpoint per distinct model rather than re-reading a shared list, so they remain serial. Output order, deleted detection, error propagation, and abort handling match `main`.
+
+**Lesson:** Page lazily per site rather than eagerly reading every page up front: a single open proposal on page 1 stays at one request instead of regressing to a full-site sweep, and pages beyond the last watched proposal are never touched (avoiding spurious errors on later pages).
+
 ## IFCX parameter slice WASM payload (#13035)
 
 Linking the slice evaluator into the default engine exceeded the raw WASM size
@@ -537,6 +591,18 @@ await `initExtras()` before calling extras-backed entry points. The default
 initializer returns core WASM exports. Raw extras exports come from the
 secondary module.
 
+## Browser core source capture and stable sorting
+
+A constant opt-in check alone left the coefficient walker in the core engine.
+Curve extraction also calls the recorder on a default capture, so make the
+enabled check constant at that point too. Native and opt-in builds still
+consult the capture state on each visit.
+
+Identical closure bodies at separate call sites can produce separate copies
+of Rust’s stable sort in WASM. Reuse a closure or slice helper where both the
+element type and ordering match. Keep NaN-last and `total_cmp` separate and
+preserve insertion order for equal keys.
+
 ## Rust core WASM compaction and scoped `[profile.wasm-core]` (`perf/wasm-core-compaction`)
 
 Compacting generated `IfcType` dispatch tables (replacing per-variant match
@@ -580,6 +646,20 @@ and after engines emitted identical STEP bytes for the Archicad house and
 the indexed-curve and attribute-edit cases. Size-optimizing the entire
 export crate more aggressively also fit, but slowed the house export.
 
+## Linear deduplication when reading 4D schedules (`perf/schedule-reading`)
+
+**Shipped: replace per-link `.includes()` scans in `extractScheduleOnDemand` with call-local `Set`s.**
+Walking `IfcRelNests`, `IfcRelAssignsToControl`, and `IfcRelAssignsToProduct` previously checked
+`Array.prototype.includes` on growing `childGlobalIds`, `taskGlobalIds`, `childScheduleGlobalIds`,
+`outputProductExpressIds`, and `calendarGlobalIds` lists for every link, making schedule extraction
+quadratic on large master schedules. A call-local `Map<owner, Set<id>>` keeps exact insertion order
+and frees all state on return with no cross-call cache.
+
+- **Lesson:** removing the quadratic `.includes()` scans alone delivers the order-of-magnitude win
+  with zero semantic drift; bypassing `CostEntityReader.get` for product `GlobalId` reads was
+  deliberately skipped because the columnar entity table does not share `EntityExtractor`'s STEP
+  string unescaping, refused-record checks, or host-object/overlay semantics.
+
 ## IFC2X3 custom CRS from a property set (#12296)
 
 The native worker-pool probe on FZK-Haus produced identical ordered mesh
@@ -600,6 +680,14 @@ The paired cohort exceeded the baseline spread limit, leaving its timing
 inconclusive. Test the topology pass separately from ordinary model loading:
 only the analysis request collects door boundary evidence and restricts jobs
 to the required space, opening and host bodies.
+
+## Sub-cells for crowded places when clashes are grouped (`@ifc-lite/clash`)
+
+**Shipped: `clusterBucketPoints` keeps its `epsilon`-grid, but leaves cells with more than 16 points, and the points that reach one, to cells of `0.577 * epsilon`.** Two points in one such cell are always in reach of each other (`3 * 0.577^2 < 1`, with room for rounding), so they are joined without a test, and all pairs in reach lie at most two cells apart. Before, every new clash in a crowded place was compared with all earlier ones there. Groups, ids, titles and order are identical.
+
+Rejected: switching the whole set to the small cells, on the fullest cell or on the work done so far. One crowded spot in a large, spread-out set then slowed down all of it, and the result depended on the order of the clashes.
+
+Lesson: treat the crowded places, not the set they are in. Pick the cell factor with explicit room for rounding (`0.577`, not `1/sqrt(3)`). Mix the cell hash axis by axis: a plain XOR of three products put regularly spaced points into one run of slots, before this change too.
 
 ## Room occupancy, shared walls, and vertical connectivity
 
@@ -8710,6 +8798,14 @@ acceptance source for end-to-end timing.
 
 **Lesson.** A traced profile inflates small, call-heavy JavaScript the most. The profiler more than doubled this path (63 vs 29.6 ms). Size every candidate from untraced spans, or from an untraced micro-benchmark of the real code, before ranking it. The same correction cut the expectation for the chunk-decode-on-workers step (#9925) from 150-200 ms traced to an untraced estimate of about 75-110 ms on Holter's reopens.
 
+## SDK queries: counts, pages and filters
+
+`bim.query()` walked every record of the file for a count or a page of rows, and a filter for one property set decoded all sets of every element. Classes that cannot be objects are now skipped, rows are built only for the asked page, and the name of a set is read before its members.
+
+**Lesson:** make the shared step cheap before adding a second way around it. A separate count and a separate storey lookup on the backend were faster still, by a few milliseconds, and gave other answers for a wrapped backend, for a record number declared twice and after a direct change of a table. Making the shared lookup of related elements read one direction only gave most of the gain without them.
+
+**Keep:** a host may replace `getProperties` and `getQuantities` on a store, so the reader by name is only used while both are the parser's own. After a class change the full walk stays, because it decides place and number of rows.
+
 ## Parser store publish gate after the geometry tail (#9830, closed)
 
 **Rejected: holding the parser worker's store publications until the geometry
@@ -8997,6 +9093,16 @@ ArchiCAD FZK-Haus sample. STEP conversion trades some throughput for the
 smaller bundle. GLB export timing was comparable and native builds retain
 their existing optimization level.
 
+## Collaboration rooms: many saved updates (#15274)
+
+A room was loaded from S3 one update per request, and updates were merged with one `Y.mergeUpdates` call whose time grows with the square of their number. Loads now share a small number of requests, and merges go in groups of 64.
+
+**Lesson:** keep the order snapshot, log listing, log entries. Listing first loses an update that arrives before the snapshot is read, because the close of the room then deletes it.
+
+**Rejected:** reading the snapshot again when a listed entry is gone, because another server compacted the room meanwhile. Taking only the new snapshot loses what that server never saw, and taking both mixes a deleted room with its successor. A load skips such an entry, as before; a correct answer needs a mark that says which log a snapshot holds.
+
+**Rejected:** retries for throttled requests. A second listing during a compaction sees updates that came after the merge and deletes them, and a failed load kept its requests open. The AWS SDK retries single requests already. Writing the audit log in batches is not worth its failure handling: it only helps with file sync on and hundreds of entries at once.
+
 ## iOverlay 9 upgrade (#10834)
 
 The paired native probe found no phase change beyond the existing timing
@@ -9103,3 +9209,19 @@ remain release gates; native decode timing is not a substitute.
 ## EXPRESS string width counting (#14268)
 
 The FZK-Haus `validateStepText` comparison kept identical reports after excluding elapsed time. Ten alternating warm runs showed similar timings. The change removes the temporary array used to count code points; the end-to-end measurement does not establish a speedup.
+
+## Crossings of cut lines on one triangle skip pairs that lie apart (#14931)
+
+`split_crossings` compared every pair of cut lines on a triangle. A cutter with 24,576 arc segments puts 12,289 of them on one host triangle: 75,503,616 pairs, and only then did the budget (#1109) run out, in the step after it. From 65 cut lines on, the loop now takes its pairs from the same box tree as that step (`mixed_broadphase.rs`): 12,288 pairs. The boxes compare the two projected axes only, because a point welded onto the plane may lie a little off it.
+
+A check of the budget inside the loop does not help here: the loop of this cut spends none of it. Pieces of one straight line do spend it, one exact check per pair (31,653 checks before, 1,028 after, for a side in 100 pieces). A cut that was refused for those checks alone can now be accepted.
+
+**Open:** finding the triangle pairs is now the largest part of this refusal. It grows with the number of segments and spends no budget.
+
+## One write to the viewer store enumerated 1,700 keys
+
+The viewer state has over 1,700 own keys, about 1,090 of them actions. V8 cannot keep that many as fast properties (the limit is 1,020 per object), so the state is a dictionary, and zustand's `Object.assign({}, state, patch)` collects and sorts its keys on every write. That was about three quarters of the copy. Copying by a remembered key list (`apps/viewer/src/store/state-copy.ts`) removes it and commits the same plain object.
+
+**Rejected:** actions on a prototype. The gain is the same, but about 18 places in the viewer spread the whole state and some call an action on the copy, which type checks and then fails at run time. A `Proxy` that hides the split makes a write cheaper still, but every read of the state and every spread dearer.
+
+**Open:** with the whole layout mounted, most of what is left of one write is its subscribers' selectors, not the copy.

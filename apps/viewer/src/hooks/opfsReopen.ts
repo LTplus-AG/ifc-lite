@@ -40,6 +40,7 @@ import { buildGeometryCacheKey, buildOpfsOptionsKey } from './geometryCacheKey.j
 import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
 import { resolveLoadTessellationTier } from '../store/constants.js';
 import { decideCacheHit } from './cacheTier.js';
+import { holdStoredModel } from './ingest/storedModelUse.js';
 import { attestAdoptedShards, commitOpfsSceneSnapshot, waitRendererReady } from './sceneSnapshotLoad.js';
 import { computeHeadHash, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
 import {
@@ -55,6 +56,7 @@ import { decodeOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js'
 import { backOpfsAnalysis, decodeOpfsSections, needsWorldView, opfsGeometryResult, seedOpfsSymbolicFlat, type OpfsSections } from './opfsReopenSections.js';
 import { endUnusedOpfsRead, exceedsBufferLimit, policyNeedsQuantized, policyOfKey, readStoredCopy } from './opfsReopenRead.js';
 import { registerOpfsFastReopen, type OpfsFastReopenHookParams } from './opfsReopenBridge.js';
+import { loadPhase } from '@/lib/file-opening-text';
 
 const OPFS_MIN_BYTES = 4096;
 const OPFS_MAX_BYTES = 400 * 1024 * 1024;
@@ -99,6 +101,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
   let matchedEntry: OpfsManifestEntry | null = null;
   let retainedRead: RetainedOpfsRead | null = null;
   let sceneRead: ReturnType<typeof storedSceneDrawn> | undefined; // ends the wait of whoever needs the drawn model's shapes
+  const loading = new AbortController();
 
   const cleanupOnMiss = async (purge: boolean) => {
     if (committedAdoption) { clearDirectSnapshotOwner({ modelId, adoption: committedAdoption }); noteInstancedShardsWithdrawn(modelId, committedShards); forgetStoredOccurrences(modelId, committedFor); }
@@ -173,6 +176,9 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     const drawFirst = entry.worldView === false && !viewerHoldsModel();
     const stream = retainedRead ??= readOpfsSnapshotFiles(entry);
     const { needed, metadata, unreadable } = readStoredCopy(stream, trace);
+    // No tab clears any copy of this file from now on (#14851). A refused lock says nothing about the copy, so it is no reason to delete it.
+    let refused = false;
+    const holding = holdStoredModel(entry.key, modelId, loading.signal).then((held) => { refused = !held; return held; });
     const georefModPromise = importOptionalChunk(() => import('../lib/geo/georef-diagnosis.js'), error => {
       console.warn('[OPFS Cache] Georeference facts unavailable:', error);
     });
@@ -187,11 +193,11 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       return metaBuf && sourceBuf && !isStale() ? decodeOpfsSections(metaBuf, sourceBuf, file.name, trace) : null;
     };
 
-    const [gpuBuf, renderer] = await Promise.all([needed(trace.span('cache.snapshotRead', () => stream.gpu)), waitRendererReady(() => unreadable() || isStale(), trace)]);
+    const [gpuBuf, renderer, fileHeld] = await Promise.all([needed(trace.span('cache.snapshotRead', () => stream.gpu)), waitRendererReady(() => unreadable() || refused || isStale(), trace), holding]);
     if (isStale()) return 'stale';
     const device = renderer?.getGPUDevice();
     const pipeline = renderer?.getPipeline();
-    if (!gpuBuf || unreadable() || !renderer || !device || !pipeline) {
+    if (!gpuBuf || unreadable() || !fileHeld || !renderer || !device || !pipeline) {
       await cleanupOnMiss(unreadable());
       return 'miss';
     }
@@ -259,7 +265,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       return modelGone() ? 'stale' : 'miss';
     }
 
-    setProgress({ phase: 'Loading from cache', percent: 15 });
+    setProgress({ ...loadPhase('fromCache'), percent: 15 });
     setGeometryResult(null);
     committedAdoption = commitOpfsSceneSnapshot(renderer, device, pipeline, decodedGpu, modelId, trace);
     committedShards = instancedShardRevision(modelId); committedFor = owned;
@@ -323,7 +329,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
           publish();
           trace.milestone('cache.storeReady');
           totalMs = trace.finish({ journey: 'J2', loadPath: 'cache', cacheTier: 'opfs' });
-          trace.span('load.settleUi', () => settleLoadUi({ phase: 'Complete', percent: 100 }));
+          trace.span('load.settleUi', () => settleLoadUi({ ...loadPhase('complete'), percent: 100 }));
         },
       },
       decodedGpu.instancedShards,
@@ -374,7 +380,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     await cleanupOnMiss(true);
     return 'miss';
   } finally {
-    sceneRead?.(false); if (retainedRead) endUnusedOpfsRead(retainedRead, matchedEntry);
+    loading.abort(); sceneRead?.(false); if (retainedRead) endUnusedOpfsRead(retainedRead, matchedEntry);
   }
 }
 

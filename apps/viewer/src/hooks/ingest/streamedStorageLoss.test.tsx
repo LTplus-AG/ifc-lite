@@ -26,7 +26,8 @@ import type { UnboundedDataStore } from '@/lib/unbounded/unbounded-data-store.js
 import { SPATIAL_PROJECT } from '@/lib/unbounded/unbounded-spatial-tree.js';
 import { hashStripeSample } from '@/lib/unbounded/unbounded-stripe-hash.js';
 import { useViewerStore } from '@/store';
-import { UNBOUNDED_FEDERATION_REFUSAL_MESSAGE } from '@/store/unboundedStreaming.js';
+import { resolve as translate } from '@/i18n/registry';
+import { UNBOUNDED_FEDERATION_REASON } from '@/store/unboundedStreaming.js';
 import { MemoryOpfs, MemoryStorageWorker } from '@/test/memory-opfs.js';
 import { cleanup, click, render } from '@/test/render.js';
 import { useIfcFederation } from '../useIfcFederation.js';
@@ -121,7 +122,10 @@ function rendererStub(): Renderer {
   return {
     getGPUDevice: () => device, getPipeline: () => ({}), isReady: () => true, getScene: () => null, getModelPlacementBounds: () => null, requestRender: () => {}, isGpuTessellationEnabled: () => false,
     getExternalTileLayer: () => layer, setExternalTileLayer: (next: Layer | null) => { if (layer !== next) layer?.destroy(); layer = next; },
-    getCamera: () => ({ fitToBounds() {}, getPosition: () => ({ x: 5, y: 5, z: 5 }), getTarget: () => ({ x: 0, y: 0, z: 0 }) }),
+    getCamera: () => ({
+      fitToBounds() {}, getPosition: () => ({ x: 5, y: 5, z: 5 }), getTarget: () => ({ x: 0, y: 0, z: 0 }), getUp: () => ({ x: 0, y: 1, z: 0 }),
+      getFOV: () => 1, getAspect: () => 1.5, getActiveLensShift: () => ({ x: 0, y: 0 }), getProjectionMode: () => 'perspective', getOrthoSize: () => 10,
+    }),
   } as unknown as Renderer;
 }
 
@@ -234,7 +238,7 @@ for (const [loss, stage] of [
     const refusals: string[] = [];
     await act(async () => { assert.equal(await refuse({ onError: (message) => refusals.push(message) }), null); });
     assertRefusalTold(shown);
-    assert.deepEqual(refusals, [UNBOUNDED_FEDERATION_REFUSAL_MESSAGE], 'the caller of the add learns the reason');
+    assert.deepEqual(refusals, [translate(UNBOUNDED_FEDERATION_REASON)], 'the caller of the add learns the reason');
   });
 }
 
@@ -264,7 +268,7 @@ for (const stage of ['before the index', 'during the index', 'after the index', 
     const shown = await run(stage, () => { adding = refuse(); });
     await act(async () => { await adding; });
     const now = seen(shown);
-    assert.deepEqual([now.drawn, now.state, now.says, now.toasts], [true, 'complete', UNBOUNDED_FEDERATION_REFUSAL_MESSAGE, []], JSON.stringify(now));
+    assert.deepEqual([now.drawn, now.state, now.says, now.toasts], [true, 'complete', translate(UNBOUNDED_FEDERATION_REASON), []], JSON.stringify(now));
     assert.equal(await store().findByGlobalIdAsync(GUID), WALL);
   });
 }
@@ -282,4 +286,35 @@ it('RETRY opens the model after its files were lost and two adds were refused (#
   await draw();
   const now = seen(shown);
   assert.deepEqual([now.drawn, now.state, now.says], [true, 'complete', null], JSON.stringify(now));
+});
+
+/** The page is hidden for another one, and shown again if the browser `kept` it for Back. */
+function leave(kept: boolean): void {
+  for (const type of kept ? ['pagehide', 'pageshow'] : ['pagehide']) window.dispatchEvent(Object.assign(new Event(type), { persisted: kept }));
+}
+
+for (const stage of ['before the index', 'during the index', 'after the index', 'before the tile is saved', 'after the first draw'] as const) {
+  it(`BACK to a page the browser kept, left ${stage}: the model is shown and can be searched (#14726)`, async () => {
+    const shown = await run(stage, () => leave(true));
+    const now = seen(shown);
+    assert.deepEqual([now.drawn, now.state, now.says, now.toasts], [true, 'complete', null, []], JSON.stringify(now));
+    assert.equal(await store().findByGlobalIdAsync(GUID), WALL);
+  });
+}
+
+it('BACK to a page the browser kept, but its stored files are gone: the message and Retry are there (#14726)', async () => {
+  const shown = await run('after the first draw', () => { leave(true); losses['files gone, open ones fail'](); });
+  await act(async () => { await assert.rejects(store().findByGlobalIdAsync(GUID)); });
+  await quiet();
+  assertExplained(shown);
+});
+
+it('LEFT for good, also after a first Back: the session ends and frees its files (#14726)', async () => {
+  await run('after the first draw', () => leave(true));
+  assert.ok(layer, 'the session goes on after the first Back');
+  await act(async () => { leave(false); });
+  await quiet();
+  assert.equal(layer, null, 'the session has ended');
+  const folder = await opfs.host({}).getKeyDir('harbour', false);
+  (await folder.openSync('props.sst')).close();
 });

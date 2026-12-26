@@ -86,28 +86,51 @@ export class AutodeskProvider implements FileSourceProvider {
   }
   async watchRevisions(ctx: PluginContext, refs: readonly SourceFileRef[], _cursor?: string, options?: ListOptions): Promise<RevisionWatchResult> {
     if (refs.length > 200) throw new AutodeskError('watch-limit', 'Check no more than 200 Autodesk models at once.');
+    const api = this.api(ctx);
     const events: RevisionWatchResult['events'][number][] = [];
+    // Local to this watch call: read each site's proposal pages lazily once
+    // instead of starting from page 1 for every watched proposal.
+    const sitePages = new Map<string, { byId: Map<string, string>; cursor?: string; seen: Set<string>; done: boolean }>();
+    const accFiles = new Map<string, string | null>();
     for (const ref of refs) {
       const project = parseAddress(ref.projectId);
+      options?.signal?.throwIfAborted();
       if (project.kind === 'site') {
-        let cursor: string | undefined;
-        const seen = new Set<string>(); let found: SourceFile | undefined;
-        do {
-          if (seen.size >= 100 || (cursor && seen.has(cursor))) throw new AutodeskError('watch-limit', 'Forma proposal paging did not finish.');
-          if (cursor) seen.add(cursor);
-          const page = await proposals(this.api(ctx), project, ref.containerId, { ...options, cursor, limit: 100 });
-          found = page.items.find((file) => file.id === ref.fileId); cursor = page.cursor;
-        } while (!found && cursor);
-        if (!found) events.push({ fileId: ref.fileId, latestRevisionId: ref.revisionId ?? '', deleted: true });
-        else if (found.currentRevisionId !== ref.revisionId) events.push({ fileId: ref.fileId, latestRevisionId: found.currentRevisionId, previousRevisionId: ref.revisionId });
-      } else {
-        try {
-          const latest = await getFile(this.api(ctx), project, { ...ref, revisionId: undefined }, false, options?.signal);
-          if (latest.currentRevisionId !== ref.revisionId) events.push({ fileId: ref.fileId, latestRevisionId: latest.currentRevisionId, previousRevisionId: ref.revisionId });
-        } catch (error) {
-          if (error instanceof AutodeskError && error.status === 404) events.push({ fileId: ref.fileId, latestRevisionId: ref.revisionId ?? '', deleted: true });
-          else throw error;
+        const siteKey = `${project.region}\0${project.project}`;
+        let state = sitePages.get(siteKey);
+        if (!state) {
+          state = { byId: new Map(), cursor: undefined, seen: new Set(), done: false };
+          sitePages.set(siteKey, state);
         }
+        while (!state.done && !state.byId.has(ref.fileId)) {
+          if (state.seen.size >= 100 || (state.cursor && state.seen.has(state.cursor))) {
+            throw new AutodeskError('watch-limit', 'Forma proposal paging did not finish.');
+          }
+          if (state.cursor) state.seen.add(state.cursor);
+          const page = await proposals(api, project, ref.containerId, { ...options, cursor: state.cursor, limit: 100 });
+          for (const file of page.items) {
+            if (!state.byId.has(file.id)) state.byId.set(file.id, file.currentRevisionId);
+          }
+          state.cursor = page.cursor;
+          if (!state.cursor) state.done = true;
+        }
+        const latestRevisionId = state.byId.get(ref.fileId);
+        if (latestRevisionId === undefined) events.push({ fileId: ref.fileId, latestRevisionId: ref.revisionId ?? '', deleted: true });
+        else if (latestRevisionId !== ref.revisionId) events.push({ fileId: ref.fileId, latestRevisionId, previousRevisionId: ref.revisionId });
+      } else {
+        const itemKey = `${project.region}\0${project.project}\0${ref.fileId}`;
+        let latestRevisionId = accFiles.get(itemKey);
+        if (latestRevisionId === undefined) {
+          try {
+            latestRevisionId = (await getFile(api, project, { ...ref, revisionId: undefined }, false, options?.signal)).currentRevisionId;
+          } catch (error) {
+            if (error instanceof AutodeskError && error.status === 404) latestRevisionId = null;
+            else throw error;
+          }
+          accFiles.set(itemKey, latestRevisionId);
+        }
+        if (latestRevisionId === null) events.push({ fileId: ref.fileId, latestRevisionId: ref.revisionId ?? '', deleted: true });
+        else if (latestRevisionId !== ref.revisionId) events.push({ fileId: ref.fileId, latestRevisionId, previousRevisionId: ref.revisionId });
       }
     }
     return { events };

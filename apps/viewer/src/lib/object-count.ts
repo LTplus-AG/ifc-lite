@@ -47,7 +47,7 @@
  * has completed, an empty set is authoritative and correctly reports zero.
  */
 
-import { isPhysicalObjectType } from './physical-objects.js';
+import { isPhysicalObjectType } from '@/lib/physical-objects';
 import { hasAggregatedGeometry, type AggregationRelationships } from '@/utils/aggregation.js';
 
 /** What the shape test alone needs from one model. */

@@ -18,6 +18,7 @@ import { extractGeoreference } from './georeference.js';
 import { ATTR, SPATIAL_TYPES, isTypedPropertyValue, parseV5aKey } from './types.js';
 import { quantityTypeOf } from './quantity-records.js';
 import { extractEntities } from './entity-extractor.js';
+import { guessQuantityType } from './quantity-type-guess.js';
 import { extractProperties, mirroredFlatPropertyKeys, routesToQuantityTable } from './property-extractor.js';
 import { extractImportedScene } from './imported-scene.js';
 import { buildHierarchy } from './hierarchy-builder.js';
@@ -48,14 +49,14 @@ export async function finalizeIfcx(
   startTime: number,
   options: IfcxParseOptions
 ): Promise<IfcxParseResult> {
-  const georeferencing = extractGeoreference(composed);
+  const { georeference: georeferencing, paths: georeferencePaths } = extractGeoreference(composed);
   const types = typeDefinitions(composed);
   const getDefinition = embeddedDefinitionReader(composed);
 
   // Phase 3: Extract entities
   options.onProgress?.({ phase: 'entities', percent: 0 });
   const strings = new StringTable();
-  const { entities, derived, pathToId, idToPath } = extractEntities(composed, strings, types);
+  const { entities, derived, pathToId, idToPath } = extractEntities(composed, strings, types, options.knownIds);
   options.onProgress?.({ phase: 'entities', percent: 100 });
 
   // Phase 4: Extract properties
@@ -114,6 +115,7 @@ export async function finalizeIfcx(
     entityCount: entities.count,
     parseTime,
     georeferencing,
+    ...(georeferencing ? { georeferencePaths } : {}),
   };
 }
 
@@ -297,25 +299,6 @@ function buildQuantities(
 ): QuantityTable {
   const builder = new QuantityTableBuilder(strings);
 
-  // Map property names to quantity types
-  const LENGTH_NAME_RE = /(Length|Width|Height|Depth|Thickness|Perimeter|Radius|Diameter)$/;
-  const getQuantityType = (propName: string, qtoSet: boolean): number => {
-    // Volume types
-    if (propName === 'Volume' || propName.endsWith('Volume')) return 2; // QuantityType.Volume
-    // Area types
-    if (propName === 'Area' || propName.endsWith('Area')) return 1; // QuantityType.Area
-    // Count types
-    if (propName === 'Count' || propName.endsWith('Count')) return 3; // QuantityType.Count
-    // Weight types
-    if (propName === 'Weight' || propName === 'Mass' ||
-        propName.endsWith('Weight') || propName.endsWith('Mass')) return 4; // QuantityType.Weight
-    if (LENGTH_NAME_RE.test(propName)) return 0; // QuantityType.Length
-    // Standard Qto_* members are dimension-like by convention; a custom
-    // set's unrecognized numeric (FireResistance: 60) must not pick up a
-    // fabricated length unit in the viewer — Count renders unitless.
-    return qtoSet ? 0 : 3;
-  };
-
   for (const node of composed.values()) {
     const expressId = pathToId.get(node.path);
     if (expressId === undefined) continue;
@@ -342,7 +325,7 @@ function buildQuantities(
         qsetName: v5a ? v5a.setName : qsetName,
         qsetGlobalId: '', // IFCX's flat model has no qset GlobalId; parity with property-extractor.ts's psetGlobalId.
         quantityName: propName,
-        quantityType: (v5a ? quantityTypeOf(value) : undefined) ?? getQuantityType(propName, v5a ? v5a.setName.startsWith('Qto_') : true),
+        quantityType: (v5a ? quantityTypeOf(value) : undefined) ?? guessQuantityType(propName, v5a?.setName ?? 'Qto_'),
         value: effective as number,
         ...(isTypedPropertyValue(value) && value.unit ? { unitSymbol: value.unit } : {}),
       });

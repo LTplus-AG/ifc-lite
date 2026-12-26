@@ -367,3 +367,29 @@ it('#14635 relations edited in an IFC2X3 session come together', async () => {
   s.editor.setPositionalAttribute(21, 4, ['#2', '#4']);
   expect(await expectValid(save(s), { 1: [A], 2: [A], 3: [A], 4: [A] })).toEqual([kept(20, [1, 3, 2, 4], 11)]);
 });
+
+describe('the elements behind the messages about joined relations (#14968)', () => {
+  const entries = ({ store, view }: Session, text: string) =>
+    (new StepExporter(store, view).export({ schema: 'IFC2X3', applyMutations: true }).stats.recordWarnings ?? []).filter(({ message }) => message.includes(text));
+
+  it('names every element whose sets changed places, also those the message only counts', async () => {
+    const more = Array.from({ length: 11 }, (_, i) => 101 + i);
+    const keep = Array.from({ length: 13 }, (_, i) => 201 + i);
+    const walls = [...more, ...keep].map(id => `#${id}=IFCWALL('${guid(id)}',$,'W${id}',$,$,$,$,$,$);`);
+    // More walls carry #13 before #11 than #11 before #13, so settleSetOrder keeps #13 first and #1 + `more` swap.
+    const text = model('IFC4', ...walls, rel(20, keep, [13]), rel(25, keep, [11]), rel(30, [1, ...more], [11]), rel(40, [1, ...more], [13])).replace("'B',$,(#12)", "'A',$,(#12)");
+    const swapped = entries(await open(text), 'changed places');
+    expect(swapped.map(({ recordId }) => recordId)).toEqual([1, ...more]);
+    expect(swapped[0].message).toContain('#109 and 2 more.');
+    expect(swapped.every(({ elementGroup }) => elementGroup === true), 'marked as a line about a group').toBe(true);
+  });
+
+  it('names the elements of a joined relation, not the relation, which is not in the file', async () => {
+    const s = await open(model('IFC4', rel(20, [1], [11]), rel(21, [2, 3], [11])));
+    s.view.setAttribute(21, 'Name', 'mine');
+    const joined = entries(s, 'was joined');
+    expect(joined.map(({ recordId }) => recordId)).toEqual([2, 3]);
+    // The message is about the relation, so it is not one about a group of elements.
+    expect(joined.some(entry => 'elementGroup' in entry)).toBe(false);
+  });
+});

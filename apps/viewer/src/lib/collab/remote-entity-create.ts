@@ -2,48 +2,56 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
+import { ExpressIdsExhaustedError, StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
 import { getInheritanceChainAcrossSchemas, isInstantiable, type IfcDataStore } from '@ifc-lite/parser';
 import { entityForPath, registerEntityPath, unregisterEntityPath } from './entity-paths';
 import { applyRemoteAttribute } from './mutation-bridge';
+import { collabNotice } from './collab-notices';
 export { deleteRemoteOverlayEntity } from './remote-entity-delete';
 
+/** Create the entity a peer added, without its attributes. Returns what writes those, to run once every entity of the
+ * same change is there, since one can refer to another that comes after it (#14700). Null when it is not taken. */
 export function createRemoteOverlayEntity(
   store: IfcDataStore,
   view: MutablePropertyView,
   entityPath: string,
   ifcClass: string,
   attributes: Readonly<Record<string, unknown>>,
-  onAttributeRejected?: (reason: string) => void,
+  onRejected?: (reason: string) => void,
   sourceExpressId?: number,
-): boolean {
-  if (!isInstantiable(ifcClass)) return false;
+): (() => void) | null {
+  if (!isInstantiable(ifcClass)) return null;
+  const write = (expressId: number) => () => {
+    for (const [name, value] of Object.entries(attributes)) {
+      const rejected = applyRemoteAttribute(view, store, expressId, name, value);
+      if (rejected) onRejected?.(rejected);
+    }
+  };
   const currentOwner = entityForPath(store, entityPath);
-  if (currentOwner !== null) {
-    if (!view.isDeleted(currentOwner)) return false;
+  if (currentOwner !== null && !view.isDeleted(currentOwner)) return null;
+  const register = (expressId: number): void => {
     // A local delete keeps the path registration so outbound tombstoning can
     // resolve it. A later peer recreation of the same room path is a new live
     // entity; release the dead owner before rebinding the reverse map.
-    unregisterEntityPath(store, currentOwner);
-  }
+    if (currentOwner !== null) unregisterEntityPath(store, currentOwner);
+    registerEntityPath(store, expressId, entityPath);
+  };
   const guid = entityPath.slice(entityPath.lastIndexOf('/') + 1);
   if (sourceExpressId !== undefined && !view.isDeleted(sourceExpressId)) {
     const source = store.getEntity?.(sourceExpressId);
     if (source && !store.entities.getGlobalId(sourceExpressId) && source.type.toUpperCase() === ifcClass.toUpperCase()) {
-      registerEntityPath(store, sourceExpressId, entityPath);
-      for (const [name, value] of Object.entries(attributes)) {
-        const rejected = applyRemoteAttribute(view, store, sourceExpressId, name, value);
-        if (rejected) onAttributeRejected?.(rejected);
-      }
-      return true;
+      register(sourceExpressId);
+      return write(sourceExpressId);
     }
   }
   const initial = getInheritanceChainAcrossSchemas(ifcClass).includes('IfcRoot') ? [guid] : [];
-  const created = new StoreEditor(store, view).addEntity(ifcClass, initial);
-  registerEntityPath(store, created.expressId, entityPath);
-  for (const [name, value] of Object.entries(attributes)) {
-    const rejected = applyRemoteAttribute(view, store, created.expressId, name, value);
-    if (rejected) onAttributeRejected?.(rejected);
+  let created: ReturnType<StoreEditor['addEntity']>;
+  try { created = new StoreEditor(store, view).addEntity(ifcClass, initial); }
+  catch (error) {
+    if (!(error instanceof ExpressIdsExhaustedError)) throw error;
+    onRejected?.(collabNotice.noMoreElements());
+    return null;
   }
-  return true;
+  register(created.expressId);
+  return write(created.expressId);
 }

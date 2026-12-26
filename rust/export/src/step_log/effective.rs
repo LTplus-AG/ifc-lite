@@ -135,9 +135,8 @@ pub(crate) fn qsets_for(o: &Overlay, base: &mut BaseSets<'_, '_>, e: u32) -> Vec
                 }
             }
         }
-        if !members.is_empty() {
-            out.push(QSet { name: set.name.clone(), quantities: members });
-        }
+        // Also one left without a number: it may still hold complex quantities (#15056).
+        out.push(QSet { name: set.name.clone(), source: set.source, quantities: members });
     }
     for set in o.new_qsets.get(&e).map(Vec::as_slice).unwrap_or(&[]) {
         if !seen.contains(&set.name) {

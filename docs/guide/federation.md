@@ -124,6 +124,16 @@ default. Pinning moves nothing by itself: choose **Re-align**. This restores the
 anchor's original frame and realigns the other models that have geometry and
 usable georeferencing.
 
+Repeated parts that the viewer draws from one shared shape (GPU instancing) move
+with the rest of their model. Each occurrence keeps one transform. Between two
+different coordinate systems that transform approximates the reprojection at the
+centre of the part, and it is used only where the difference over the part is
+estimated to stay below 1 mm. The estimate covers the bend of the projection over
+the whole part, not only at its corners. An element with a larger part is meshed again and drawn as an
+ordinary mesh, whose vertices are reprojected one by one. That needs the source
+file: where it is not available, as for a model from a processing server, the
+part keeps its one transform.
+
 ### Global vs Local IDs
 
 - **Local expressId**: The original ID within a single IFC file (e.g., `#42`)
@@ -326,7 +336,7 @@ and automatic scan registration are separate operations.
 
 Positions are saved locally by source contents and coordinate frame. Reloading
 an unambiguous source restores its committed position; previews are never
-saved. Matching reads every source byte using bounded SHA-256 chunks; renaming a file keeps its identity, while changed contents require a new placement. For streamed scans, matching runs after loading completes so it does not delay the first points. Automatic restore and local saving become available once that background pass finishes; moves made meanwhile are preserved and then saved. Removing the scan stops the pass. **Export placements** downloads a versioned JSON manifest. Import
+saved. Matching reads every source byte using bounded SHA-256 chunks; renaming a file keeps its identity, while changed contents require a new placement. For streamed scans, matching runs after loading completes so it does not delay the first points. Automatic restore and local saving become available once that background pass finishes; moves made meanwhile are preserved and then saved. Saving replaces only the positions changed in this session; when the saved positions cannot be read, nothing is overwritten and the viewer says that the change was not saved. The point of a rotation that an earlier version saved is only certain once its model has loaded, so until then that model cannot be moved, turned or locked. For a model with repeated shapes such a rotation can also be read wrongly, by the order the files are opened in: the viewer says so, and saves changes to that model's position only once it is turned again, reset or its placement is imported. Removing the scan stops the pass. **Export placements** downloads a versioned JSON manifest. A rotation is saved with the offset its pivot was measured from (`pivotOffset`), so the pivot is found again whichever frame the model is drawn in when it is opened next; files without it are read as before. Import
 checks units, axes, frame and source identity before applying the entire group.
 Repeated copies of one source need explicit instance bindings. Import respects
 current locks. Placement is local to this browser workspace and is not shared

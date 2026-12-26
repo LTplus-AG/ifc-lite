@@ -17,15 +17,29 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { extractWallSegmentsForStorey } from '@ifc-lite/create';
 import type { WallAxis } from './semantic.js';
 
+const coldStoreyAxes = new WeakMap<IfcDataStore, Map<number, WallAxis[]>>();
+
+function extractAxes(store: IfcDataStore, storeyId: number, view?: MutablePropertyView): WallAxis[] {
+  const res = extractWallSegmentsForStorey(store, storeyId, view);
+  return res.segments.map((seg, i) => ({
+    expressId: res.contributingWallIds[i], a: seg.a, b: seg.b,
+  }));
+}
+
 export function storeyWallAxes(
   store: IfcDataStore,
-  view: MutablePropertyView,
+  view: MutablePropertyView | null | undefined,
   storeyId: number,
 ): WallAxis[] {
-  return derivedState(store, view, `walls:${storeyId}`, tracked => {
-    const res = extractWallSegmentsForStorey(store, storeyId, tracked);
-    return res.segments.map((seg, i) => ({
-      expressId: res.contributingWallIds[i], a: seg.a, b: seg.b,
-    }));
-  });
+  if (!view) {
+    let byStorey = coldStoreyAxes.get(store);
+    if (!byStorey) coldStoreyAxes.set(store, byStorey = new Map());
+    let axes = byStorey.get(storeyId);
+    if (!axes) {
+      axes = extractAxes(store, storeyId);
+      byStorey.set(storeyId, axes);
+    }
+    return axes;
+  }
+  return derivedState(store, view, `walls:${storeyId}`, tracked => extractAxes(store, storeyId, tracked));
 }

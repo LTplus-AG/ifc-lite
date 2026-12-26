@@ -223,7 +223,24 @@ test('the boot group claims startup modules and leaves the groups it defers to, 
     'vite/preload-helper.js',
     // Reached only through a side-effect-free barrel.
     'packages/ids/src/validation/validator.ts', 'packages/ids/dist/validation/validator.js',
+    'packages/data/src/ifc-schema/generated/attributes.ts', 'packages/data/src/ifc-schema/generated/entities-ifc4x3.ts',
+    'packages/parser/src/generated/schema-registry.ts', 'packages/parser/src/schema-family.ts',
+    'packages/parser/src/ifc-parser.ts', 'packages/parser/src/step-envelope.ts',
+    'packages/flow/dist/scheduler.js', 'packages/flow/dist/checkpoint.js',
+    'packages/clash/dist/run-document.js', 'packages/clash/dist/review.js',
+    'packages/rules/dist/filter/filter-evaluate-entity.js', 'packages/rules/dist/filter/filter-group-rule.js',
+    'packages/lists/src/engine.ts', 'packages/lens/src/engine.ts',
   ]) assert.equal(claims(id), false, id);
+  // Eager leaf helpers in those same packages stay in boot.
+  for (const id of [
+    'packages/data/src/ifc-schema/generated/entity-names.ts',
+    'packages/parser/src/schedule-task-products.ts',
+    'packages/flow/dist/document.js',
+    'packages/clash/dist/disciplines.js',
+    'packages/rules/dist/filter/empty-filter-group.js',
+    'packages/lists/src/legacy-condition-migration.ts',
+    'packages/lens/src/presets.ts',
+  ]) assert.ok(claims(id), id);
 
   const imports: Record<string, string[]> = {
     '/repo/apps/viewer/src/main-hosted.tsx': ['/repo/apps/viewer/src/lib/features/host-start.ts'],
@@ -269,4 +286,199 @@ test('the build fails when the hosted entry reaches the boot chunk other than th
   assert.throws(() => plugin.generateBundle(undefined, { ...bundle([]), 'main.js': { ...bundle([])['main.js']!, name: 'boot' } }), /reaches the boot chunk \(main\.js\)/, 'the entry itself');
   // A stock build has no viewer input, so nothing to check.
   plugin.generateBundle(undefined, { 'boot.js': { name: 'boot', imports: [] } });
+});
+
+test('lazy-barrel core allowlists stay self-contained so non-core files cannot orphan into cycles', () => {
+  const families = (chunks as Record<string, unknown>).lazyBarrelChunkFamilies as ReadonlyArray<{
+    pkg: string;
+    core: Group;
+    coreModules: readonly string[];
+    lazy: Group;
+  }> | undefined;
+  const schemaTables = (chunks as Record<string, unknown>).schemaTablesChunkGroup as Group | undefined;
+  assert.ok(families && families.length > 0 && schemaTables, 'vite-chunks must export lazyBarrelChunkFamilies and schemaTablesChunkGroup');
+
+  for (const { pkg: packageName, core, coreModules, lazy } of families) {
+    assert.equal(core.includeDependenciesRecursively, false, core.name);
+    assert.equal(lazy.includeDependenciesRecursively, false, lazy.name);
+    assert.ok(core.priority > lazy.priority && lazy.priority > 0, `${core.name} outranks ${lazy.name}`);
+    assert.ok(coreModules.length > 0, `${core.name} lists startup core leaves`);
+    for (const member of coreModules) {
+      assert.ok(core.test.test(`/repo/packages/${packageName}/src/${member}.ts`), `${core.name} claims src/${member}.ts`);
+      assert.ok(core.test.test(`/repo/packages/${packageName}/dist/${member}.js`), `${core.name} claims dist/${member}.js`);
+    }
+    // Catch-all lazy group claims arbitrary sibling files outside core so nothing leaks to upper chunks.
+    assert.ok(lazy.test.test(`/repo/packages/${packageName}/src/index.ts`), `${lazy.name} claims src/index.ts`);
+    assert.ok(lazy.test.test(`/repo/packages/${packageName}/dist/index.js`), `${lazy.name} claims dist/index.js`);
+  }
+  assert.ok(schemaTables.priority > families[0]!.core.priority, 'schema-tables outranks parser-core');
+  for (const schemaPath of [
+    '/repo/packages/data/src/ifc-schema/entity-aliases.ts',
+    '/repo/packages/data/src/ifc-schema/ifc4-express-corrections.ts',
+    '/repo/packages/data/src/ifc-schema/table-codec.ts',
+    '/repo/packages/data/src/ifc-schema/entities-ifc4-express.ts',
+    '/repo/packages/data/src/ifc-schema/descendants.ts',
+    '/repo/packages/data/src/ifc-schema/generated/entities-ifc4x3.ts',
+    '/repo/packages/parser/src/ifc-schema.ts',
+    '/repo/packages/parser/src/schema-family.ts',
+    '/repo/packages/parser/src/generated/schema-registry.ts',
+    '/repo/packages/parser/dist/schema-family.js',
+  ]) {
+    assert.ok(schemaTables.test.test(schemaPath), `schema-tables claims ${schemaPath}`);
+  }
+  for (const excludedPath of [
+    '/repo/packages/data/src/ifc-schema/generated/entity-names.ts',
+    '/repo/packages/parser/src/generated/serializers.ts',
+    '/repo/packages/parser/src/generated/index.ts',
+    '/repo/packages/parser/src/generated/test-compile.ts',
+  ]) {
+    assert.equal(schemaTables.test.test(excludedPath), false, `schema-tables excludes ${excludedPath}`);
+  }
+});
+
+test('generateBundle rejects static import cycles across cross-package chunk graphs and allows acyclic boot/schema-tables/parser-lazy layers', () => {
+  const { plugin, groups } = chunks.viewerCodeSplitting();
+  const orderedGroups = [...groups].sort((a, b) => b.priority - a.priority);
+
+  const assignChunk = (id: string, isInitial: boolean): string => {
+    for (const group of orderedGroups) {
+      const tags = 'tags' in group ? group.tags : undefined;
+      if (tags?.includes('$initial') && !isInitial) continue;
+      if ('test' in group) {
+        const matched = typeof group.test === 'function' ? group.test(id) : group.test.test(id);
+        if (matched) return group.name;
+      } else {
+        const vendorName = group.name(id);
+        if (vendorName) return vendorName;
+      }
+    }
+    return isInitial ? 'entry' : `lazy:${id}`;
+  };
+
+  const toBundle = (edges: Record<string, readonly string[]>, initialIds: ReadonlySet<string>) => {
+    const chunkOf = new Map<string, string>();
+    const allIds = new Set<string>([...Object.keys(edges), ...Object.values(edges).flat()]);
+    for (const id of allIds) chunkOf.set(id, assignChunk(id, initialIds.has(id)));
+    const chunkImports = new Map<string, Set<string>>();
+    for (const chunkName of chunkOf.values()) {
+      if (!chunkImports.has(chunkName)) chunkImports.set(chunkName, new Set());
+    }
+    for (const [fromId, targets] of Object.entries(edges)) {
+      const fromChunk = chunkOf.get(fromId)!;
+      for (const toId of targets) {
+        const toChunk = chunkOf.get(toId)!;
+        if (toChunk !== fromChunk) chunkImports.get(fromChunk)!.add(toChunk);
+      }
+    }
+    const bundle: Record<string, { name: string; imports: string[] }> = {};
+    for (const [chunkName, deps] of chunkImports) {
+      bundle[`${chunkName}.js`] = { name: chunkName, imports: [...deps].map((dep) => `${dep}.js`) };
+    }
+    return { bundle, chunkOf };
+  };
+
+  // Cross-package boot <-> schema-tables cycle: a boot module importing parser/ifc-schema
+  // while schema-tables/schema-family imports parser/source-bytes (boot) forms a 2-chunk cycle.
+  const bootCycleEdges = {
+    '/repo/apps/viewer/src/store/slices/collabSlice.createMirror.ts': ['/repo/packages/parser/src/ifc-schema.ts'],
+    '/repo/packages/parser/src/ifc-schema.ts': [
+      '/repo/packages/data/src/ifc-schema/entities-ifc4-express.ts',
+      '/repo/packages/parser/src/schema-family.ts',
+    ],
+    '/repo/packages/data/src/ifc-schema/entities-ifc4-express.ts': [
+      '/repo/packages/data/src/ifc-schema/ifc4-express-corrections.ts',
+      '/repo/packages/data/src/ifc-schema/table-codec.ts',
+    ],
+    '/repo/packages/parser/src/schema-family.ts': ['/repo/packages/parser/src/source-bytes.ts'],
+    '/repo/packages/parser/src/source-bytes.ts': [],
+  };
+  const bootCycleInitial = new Set([
+    '/repo/apps/viewer/src/store/slices/collabSlice.createMirror.ts',
+    '/repo/packages/parser/src/ifc-schema.ts',
+    '/repo/packages/data/src/ifc-schema/entities-ifc4-express.ts',
+    '/repo/packages/data/src/ifc-schema/ifc4-express-corrections.ts',
+    '/repo/packages/data/src/ifc-schema/table-codec.ts',
+    '/repo/packages/parser/src/schema-family.ts',
+    '/repo/packages/parser/src/source-bytes.ts',
+  ]);
+  const cyclic = toBundle(bootCycleEdges, bootCycleInitial);
+  assert.equal(cyclic.chunkOf.get('/repo/apps/viewer/src/store/slices/collabSlice.createMirror.ts'), 'boot');
+  assert.equal(cyclic.chunkOf.get('/repo/packages/parser/src/ifc-schema.ts'), 'schema-tables');
+  assert.equal(cyclic.chunkOf.get('/repo/packages/parser/src/source-bytes.ts'), 'boot');
+  assert.throws(
+    () => plugin.generateBundle(undefined, cyclic.bundle),
+    /Lazy barrel chunk\(s\) participate in a static import cycle: \[schema-tables\]/,
+  );
+
+  // Acyclic cross-package graph: boot uses entity-names leaf (boot), while lazy callers and
+  // parser-lazy (generated/serializers) import schema-tables, which only imports boot (source-bytes).
+  const acyclicEdges = {
+    '/repo/apps/viewer/src/store/slices/collabSlice.createMirror.ts': [
+      '/repo/packages/data/src/ifc-schema/generated/entity-names.ts',
+    ],
+    '/repo/packages/data/src/ifc-schema/generated/entity-names.ts': [],
+    '/repo/apps/viewer/src/lib/schema-tables/warm-schema-tables.ts': ['/repo/packages/parser/src/ifc-schema.ts'],
+    '/repo/packages/parser/src/generated/serializers.ts': [
+      '/repo/packages/parser/src/generated/schema-registry.ts',
+      '/repo/packages/data/src/step-serializers.ts',
+    ],
+    '/repo/packages/parser/src/ifc-schema.ts': [
+      '/repo/packages/data/src/ifc-schema/entities-ifc4-express.ts',
+      '/repo/packages/data/src/ifc-schema/descendants.ts',
+      '/repo/packages/parser/src/schema-family.ts',
+      '/repo/packages/parser/src/generated/schema-registry.ts',
+    ],
+    '/repo/packages/data/src/ifc-schema/entities-ifc4-express.ts': [
+      '/repo/packages/data/src/ifc-schema/ifc4-express-corrections.ts',
+      '/repo/packages/data/src/ifc-schema/table-codec.ts',
+    ],
+    '/repo/packages/data/src/ifc-schema/descendants.ts': ['/repo/packages/data/src/ifc-schema/entity-aliases.ts'],
+    '/repo/packages/parser/src/schema-family.ts': ['/repo/packages/parser/src/source-bytes.ts'],
+    '/repo/packages/parser/src/source-bytes.ts': [],
+    '/repo/packages/data/src/step-serializers.ts': [],
+  };
+  const acyclicInitial = new Set([
+    '/repo/apps/viewer/src/store/slices/collabSlice.createMirror.ts',
+    '/repo/packages/data/src/ifc-schema/generated/entity-names.ts',
+    '/repo/packages/parser/src/source-bytes.ts',
+    '/repo/packages/data/src/step-serializers.ts',
+  ]);
+  const acyclic = toBundle(acyclicEdges, acyclicInitial);
+  assert.equal(acyclic.chunkOf.get('/repo/packages/data/src/ifc-schema/generated/entity-names.ts'), 'boot');
+  assert.equal(acyclic.chunkOf.get('/repo/packages/data/src/ifc-schema/table-codec.ts'), 'schema-tables');
+  assert.equal(acyclic.chunkOf.get('/repo/packages/data/src/ifc-schema/entity-aliases.ts'), 'schema-tables');
+  assert.equal(acyclic.chunkOf.get('/repo/packages/data/src/ifc-schema/ifc4-express-corrections.ts'), 'schema-tables');
+  assert.equal(acyclic.chunkOf.get('/repo/packages/parser/src/generated/serializers.ts'), 'parser-lazy');
+  plugin.generateBundle(undefined, acyclic.bundle);
+
+  // Cross-package schema-tables <-> parser-lazy cycle is rejected.
+  const crossLazyCycle = toBundle(
+    {
+      '/repo/packages/parser/src/generated/schema-registry.ts': ['/repo/packages/parser/src/generated/serializers.ts'],
+      '/repo/packages/parser/src/generated/serializers.ts': ['/repo/packages/parser/src/generated/schema-registry.ts'],
+    },
+    new Set(),
+  );
+  assert.throws(
+    () => plugin.generateBundle(undefined, crossLazyCycle.bundle),
+    /Lazy barrel chunk\(s\) participate in a static import cycle: \[parser-lazy, schema-tables\]/,
+  );
+
+  // Multi-chunk lazy-barrel cycles (parser-lazy and clash-engine) are rejected; benign vendor cycles pass.
+  assert.throws(() => plugin.generateBundle(undefined, {
+    'parser-lazy.js': { name: 'parser-lazy', imports: ['mcp.js'] },
+    'mcp.js': { name: 'McpPlayground', imports: ['storey.js'] },
+    'storey.js': { name: 'storey-model', imports: ['parser-lazy.js'] },
+  }), /Lazy barrel chunk\(s\) participate in a static import cycle: \[parser-lazy\]/);
+
+  assert.throws(() => plugin.generateBundle(undefined, {
+    'clash.js': { name: 'clash-engine', imports: ['helper.js'] },
+    'helper.js': { name: 'clash-helper', imports: ['clash.js'] },
+  }), /Lazy barrel chunk\(s\) participate in a static import cycle: \[clash-engine\]/);
+
+  // Benign vendor-internal cycles (e.g. apache-arrow) do not trigger the lazy-barrel guard.
+  plugin.generateBundle(undefined, {
+    'arrow-a.js': { name: 'arrow', imports: ['arrow-b.js'] },
+    'arrow-b.js': { name: 'arrow-internal', imports: ['arrow-a.js'] },
+  });
 });

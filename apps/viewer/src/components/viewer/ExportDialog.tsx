@@ -39,8 +39,10 @@ import { landXmlExportExtension } from '@/lib/export/landXmlIfcImagery.js';
 import { preferredExportModelId } from './export-model-default';
 import { canExportRoomAsStep } from '@/lib/collab/room-step-export';
 import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
+import { mergedScheduleRefusal, pendingScheduleRefusal } from '@/sdk/adapters/export-schedule-splice';
+import { scheduleRefusalNotice, scheduleStopsIfc2x3 } from '@/sdk/adapters/schedule-refusal';
 import { canWriteIfcFromStores, listExportModels, resolveExportModel, stepSkipReason } from './export-model-selection';
-import { mergeSkipNotice, statedMergeSkips } from './export-merge-inputs';
+import { mergedModels, mergeSkipNotice, statedMergeSkips } from './export-merge-inputs';
 import { exportOutputInfo } from './export-output-format.js';
 import { ExportDialogShell } from './ExportDialogShell';
 import { ExportDialogScopeOptions } from './export-dialog-scope-options';
@@ -56,7 +58,7 @@ import {
   type SchemaVersion,
   type UnitReconciliationMode,
 } from './export-dialog-runner';
-import { changesGeoreferencing } from '@/lib/geo/georef-changes';
+import { ifcxGeoreferencing, ifcxGeorefNotes } from '@/lib/geo/georef-in-file';
 
 interface ExportDialogProps {
   surface: ExportSurface; trigger?: React.ReactNode;
@@ -200,6 +202,13 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
     [exportScope, changesOnly, selectedModelId, selectedModel?.ifcDataStore, schema, models, getMutationView, georefMutations, scheduleData, scheduleIsEdited, scheduleSourceModelId, mutationVersion],
   );
 
+  const georefLeftOut = useMemo(() => {
+    void mutationVersion; // the view changes in place
+    if (!isIfc5) return [];
+    const georeferencing = ifcxGeoreferencing(selectedModel?.ifcDataStore, georefMutations.get(selectedModelId), getMutationView(selectedModelId), changesOnly, applyMutations || changesOnly);
+    return ifcxGeorefNotes(georeferencing.leftOut);
+  }, [isIfc5, applyMutations, changesOnly, selectedModelId, selectedModel?.ifcDataStore, georefMutations, getMutationView, mutationVersion]);
+
   /**
    * Resolve local (per-model) hidden/isolated expressIds for `modelId` from
    * EVERY active visibility channel — hidden/isolated entities, the Class
@@ -241,6 +250,14 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
     ? mergeSkipNotice(statedMergeSkips(models), t) : '';
   // Still offered (`exportModelStep` refuses it by name, #10099); said before the click.
   const noRecordsNote = !isIfc5 && !changesOnly && exportScope === 'single' && !landXmlSource && selectedModel && stepSkipReason(selectedModel.ifcDataStore) === 'noRecords' ? t('exportDialog.stepRecords.noRecords', { model: selectedModel.name }) : '';
+  // An export that a schedule in the file stops writes nothing, so nothing is said about its changes.
+  const scheduleSources = isIfc5 || changesOnly || landXmlSource || !applyMutations ? []
+    : (exportScope === 'merged' ? mergedModels(models) : selectedModel ? [selectedModel] : []).map(({ id, ifcDataStore }) => ({ id, dataStore: ifcDataStore, mutationView: getMutationView(id) }));
+  const scheduleState = { scheduleData, scheduleIsEdited, scheduleSourceModelId, loadedModelCount: models.size };
+  const scheduleRefusal = schema === 'IFC2X3' && scheduleSources.some(({ dataStore, mutationView }) => dataStore && scheduleStopsIfc2x3(dataStore, mutationView)) ? null
+    : exportScope === 'merged' ? mergedScheduleRefusal(scheduleSources, schema, scheduleState)
+      : pendingScheduleRefusal(selectedModelId, schema, scheduleSources[0]?.dataStore, scheduleState, scheduleSources[0]?.mutationView);
+  const leftOutNote = [mergeSkipNote, scheduleRefusal && scheduleRefusalNotice(scheduleRefusal)].filter(Boolean).join(' ');
   const stepContainer = landXmlSource ? landXmlExportExtension(landXmlSource.document, landXmlSource.imagery)
     : exportScope === 'single' && modelAppearanceAssets.hasResources(selectedModelId) ? '.ifczip' : '.ifc';
   const outputInfo = useMemo(() => exportOutputInfo(isIfc5, changesOnly, stepContainer), [isIfc5, changesOnly, stepContainer]);
@@ -288,7 +305,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
       }
       icon={<Download className="h-5 w-5" />}
       title={t('exportDialog.title')}
-      description={!exportAllowed && canExportIfc && !changesOnly ? t('exportDialog.noStepRecords.error') : noRecordsNote || mergeSkipNote || (isIfc5 && !changesOnly ? t('exportDialog.description.ifc5') : t('exportDialog.description.default'))}
+      description={!exportAllowed && canExportIfc && !changesOnly ? t('exportDialog.noStepRecords.error') : noRecordsNote || leftOutNote || (isIfc5 && !changesOnly ? t('exportDialog.description.ifc5') : t('exportDialog.description.default'))}
       cancelLabel={t('common.cancel')}
       exportLabel={t('exportDialog.exportButton')}
       exportingLabel={t('exportDialog.exportingLabel')}
@@ -341,7 +358,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
         onlyKnownProperties={onlyKnownProperties}
         setOnlyKnownProperties={setOnlyKnownProperties}
         modifiedCount={modifiedCount}
-        georefEditsLeftOut={isIfc5 && changesGeoreferencing(selectedModel?.ifcDataStore, georefMutations.get(selectedModelId))}
+        georefLeftOut={georefLeftOut}
       />
 
       {/* The LandXML-derived IFC download never consumes section options, so it must not offer them. */}

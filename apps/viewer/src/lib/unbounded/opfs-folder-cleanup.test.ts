@@ -13,7 +13,9 @@ import { checkStorageAndMakeRoom } from './opfs-admission.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
 import { isStorageLost } from './opfs-storage-error.js';
 import type { SignOfLife } from './opfs-storage-host.js';
-import { UnboundedSessionCoordinator, type UnboundedPreAdmissionError } from './unbounded-coordinator.js';
+import { UnboundedSessionCoordinator } from './unbounded-coordinator.js';
+import type { UnboundedPreAdmissionError } from './unbounded-layer-binding.js';
+import { streamingFileKey } from './unbounded-warm-index.js';
 
 const GIB = 1024 ** 3, HALF_GIB = GIB / 2;
 const key = (name: string) => Buffer.from(name).toString('hex').padEnd(64, '0');
@@ -103,6 +105,23 @@ describe('stored folders of streamed files (#14767)', () => {
     await settled();
     failed.dispose();
     assert.deepEqual(opfs.keys(), [A, B, C, D, NEW].sort(), 'a load that fails costs nobody their data');
+  });
+
+  it('starts an index without asking a second time how much room there is (#14797)', async () => {
+    const opfs = new FolderOpfs(), env = opfs.env.bind(opfs);
+    let silent = false;
+    opfs.env = owner => {
+      const { storage, locks } = env(owner);
+      return { storage: Object.assign(storage, { estimate: silent ? () => new Promise<never>(() => {}) : storage.estimate }), locks };
+    };
+    assert.equal(await check(opfs, NEW), true);
+    silent = true;
+    const client = tab(opfs);
+    let begun = false;
+    void client.beginCold(NEW).then(() => { begun = true; });
+    await settled();
+    client.dispose();
+    assert.equal(begun, true);
   });
 
   it('removes nothing for the limit when the open files alone are above it', async () => {
@@ -223,7 +242,7 @@ describe('stored folders of streamed files (#14767)', () => {
     await settled();
     assert.deepEqual(opfs.keys(), [NEW], 'the other tab has finished removing it');
     assert.deepEqual(await client.readCachedTile(1), tile(5), 'the open model has lost nothing');
-    assert.deepEqual((await client.lookupGuid(1, 1)), []);
+    assert.deepEqual((await client.lookupGuid(1, 1)), [1001]);
     client.dispose();
     remover.dispose();
     t.mock.timers.reset();
@@ -623,11 +642,10 @@ describe('stored folders of streamed files (#14767)', () => {
 describe('opening a large file with little space left (#14767)', () => {
   let storage: MemoryStorageWorker;
   /** True when the load passed the storage check, else the reason why not. */
-  async function admitted(opfs: FolderOpfs, fileBytes?: number): Promise<true | string> {
+  async function admitted(opfs: FolderOpfs, fileBytes?: number, file = new File(['ISO-10303-21;'], 'new.ifc')): Promise<true | string> {
     installPage(opfs);
     Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class { constructor() { return storage = new MemoryStorageWorker(opfs); } } });
     const renderer = { getGPUDevice: () => ({}), getExternalTileLayer: () => null } as unknown as Renderer;
-    const file = new File(['ISO-10303-21;'], 'new.ifc');
     if (fileBytes) Object.defineProperty(file, 'size', { value: fileBytes });
     const session = new UnboundedSessionCoordinator(file, renderer);
     let passed = false, reason = '';
@@ -661,10 +679,25 @@ describe('opening a large file with little space left (#14767)', () => {
     opfs.seed(B, 3 * GIB, 10);
     assert.equal(await admitted(opfs, 100 * GIB), 'insufficient-disk-quota', 'it needs 8 GiB, and 6 are in use');
     assert.deepEqual(opfs.keys(), [A, B].sort());
-    assert.deepEqual(storage.received, []);
+    assert.deepEqual(storage.received, ['isInUse'], 'only whether the file is open already (#14916)');
     open.dispose();
     assert.equal(await admitted(opfs, 100 * GIB), true, 'closed, the 6 can go');
     assert.deepEqual(opfs.keys(), []);
+  });
+
+  it('says that another tab has the file open and removes nothing for it, and makes room once it is closed (#14916)', async () => {
+    const opfs = new FolderOpfs(), file = new File(['ISO-10303-21;'], 'open.ifc', { lastModified: 1 });
+    opfs.quota = 2 * GIB;
+    opfs.seed(A, 1.9 * GIB, 10);
+    // Not through a client: that would count as this tab.
+    const other = new MemoryStorageWorker(opfs), fileKey = await streamingFileKey(file);
+    other.postMessage({ id: 1, kind: 'beginCold', key: fileKey, requiredBytes: 0 }, []);
+    await settled();
+    assert.equal(await admitted(opfs, undefined, file), 'already-open');
+    assert.deepEqual(opfs.keys(), [A, fileKey].sort());
+    other.terminate();
+    assert.equal(await admitted(opfs, undefined, file), true, 'the question came after the room was made');
+    assert.ok(!opfs.keys().includes(A));
   });
 
   it('removes nothing in a browser that cannot store the file anyway', async () => {
@@ -697,7 +730,7 @@ describe('opening a large file with little space left (#14767)', () => {
     opfs.quota = opfs.usage();
     opfs.onLock = name => { if (name.includes('cleanup')) throw new Error('not now'); };
     assert.equal(await admitted(opfs), 'storage-full');
-    assert.deepEqual(storage.received, ['probeSyncAccessHandle']);
+    assert.deepEqual(storage.received, ['probeSyncAccessHandle', 'isInUse']);
     assert.deepEqual(opfs.keys(), [A]);
   });
 

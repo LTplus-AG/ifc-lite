@@ -17,6 +17,7 @@ import { useViewerStore } from '@/store';
 import { goHomeFromStore } from '@/store/homeView';
 import { applyLevelDisplayMode } from '@/store/levelDisplay';
 import { openSettings } from '@/lib/settings/open-settings';
+import { handleChunkImportError } from '@/lib/lazy-chunk';
 import type { Command } from './commandPaletteSearch';
 import { CAMERA_ORIENTATION_COMMANDS } from './surface-commands-camera-orientations';
 import { LOAD_SURFACE_COMMANDS } from './surface-commands-load';
@@ -199,19 +200,31 @@ const FILE_AND_VIEW_SURFACE_COMMANDS = [
     id: 'view:site', labelKey: 'ribbon.view.siteGroup',
     keywords: 'site location georeference coordinate system placement map context layers environment',
     category: 'View', icon: Globe, surfaces: paletteAndRibbon, enabled: alwaysEnabled,
-    run: ({ surface }: SurfaceCommandContext) => { void import('@/lib/site-context/site-context-command').then(({ openSiteWorkspace }) => openSiteWorkspace('location', surface)); },
+    run: ({ surface }: SurfaceCommandContext) => {
+      void import('@/lib/site-context/site-context-command')
+        .then(({ openSiteWorkspace }) => openSiteWorkspace('location', surface))
+        .catch((error: unknown) => handleChunkImportError(error, 'site-context-command'));
+    },
   },
   {
     id: 'view:site-context', labelKey: 'siteContext.palette.label', ribbonLabelKey: 'siteContext.ribbon.label', ribbonTooltipKey: 'siteContext.ribbon.tooltip',
     keywords: 'site context terrain parcel cadastre swisstopo swiss gis surroundings neighbours buildings georeference', category: 'View', icon: Mountain,
     surfaces: paletteAndRibbon, enabled: alwaysEnabled,
-    run: ({ surface }: SurfaceCommandContext) => { void import('@/lib/site-context/site-context-command').then(({ openSiteContext }) => openSiteContext(surface)); },
+    run: ({ surface }: SurfaceCommandContext) => {
+      void import('@/lib/site-context/site-context-command')
+        .then(({ openSiteContext }) => openSiteContext(surface))
+        .catch((error: unknown) => handleChunkImportError(error, 'site-context-command'));
+    },
   },
   {
     id: 'view:flood-check', labelKey: 'floodCheck.palette.label', ribbonLabelKey: 'floodCheck.ribbon.label', ribbonTooltipKey: 'floodCheck.ribbon.tooltip',
     keywords: 'flood surface runoff overland flow water hazard rain bafu swiss gis check', category: 'View', icon: Droplets,
     surfaces: paletteAndRibbon, enabled: alwaysEnabled,
-    run: ({ surface }: SurfaceCommandContext) => { void import('@/lib/site-context/site-context-command').then(({ openFloodCheck }) => openFloodCheck(surface)); },
+    run: ({ surface }: SurfaceCommandContext) => {
+      void import('@/lib/site-context/site-context-command')
+        .then(({ openFloodCheck }) => openFloodCheck(surface))
+        .catch((error: unknown) => handleChunkImportError(error, 'site-context-command'));
+    },
   },
 ] as const satisfies readonly SurfaceCommandDefinition[];
 type SurfaceCommandEntry =

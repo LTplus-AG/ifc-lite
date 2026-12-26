@@ -6,18 +6,21 @@ import { createModelMutationView } from '@/utils/model-mutation-view';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { PROPERTY_TYPE_NAMES } from '@ifc-lite/ifcx';
 import { getAttributeNamesAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
-import type { Property, PropertyValue, Quantity } from '@ifc-lite/data';
+import type { Property, PropertyValue } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
 import { roomSymbolicSource } from './room-symbolic-source';
+import { RoomExportQuantities } from './room-export-quantities';
 import { propertyValueTypeFor } from './mutation-bridge';
-import { asExpressIdRef, readAttributes, resolvePlacementChain } from '@/lib/placement-core';
-import { resolveRotationState } from '@/lib/placement-rotate';
-import '@/lib/placement-edit.boot';
+import { placementIntoSource, turnedAncestorPlacements } from './placement-into-file';
 
 export interface RoomStepExportSource {
   dataStore: IfcDataStore;
   mutationView?: MutablePropertyView;
   toSourceIds(ids: ReadonlySet<number> | null | undefined): Set<number> | null | undefined;
+  /** Elements that stand where they were when the model was shared, because their place is not certain. */
+  omittedPlacements?: readonly string[];
+  /** Quantities that are not in the file as they are in the room, each with its reason. */
+  omittedQuantities: readonly string[];
   resources?: { modelPath?: string; resources: ReadonlyMap<string, Uint8Array> };
 }
 
@@ -33,17 +36,16 @@ function propertyEqual(left: Property, right: Property): boolean {
   return valuesEqual(left.value, right.value) && (left.dataType ?? PROPERTY_TYPE_NAMES[left.type])?.toUpperCase() === (right.dataType ?? PROPERTY_TYPE_NAMES[right.type])?.toUpperCase();
 }
 
-function quantityEqual(left: Quantity, right: Quantity): boolean {
-  return left.value === right.value;
-}
-
 function snapshotView(
   roomStore: IfcDataStore,
   portable: NonNullable<ReturnType<typeof roomSymbolicSource>>,
   modelId: string,
-): MutablePropertyView {
+  unplaced: string[],
+): { view: MutablePropertyView; quantities: RoomExportQuantities } {
   const view = createModelMutationView(portable.dataStore, modelId);
+  const quantities = new RoomExportQuantities(roomStore, portable.dataStore, view);
   const editor = new StoreEditor(portable.dataStore, view);
+  const turnedAncestors = turnedAncestorPlacements(portable, view, editor);
   const attrs = [
     ['Name', (id: number) => portable.dataStore.entities.getName(id)],
     ['Description', (id: number) => portable.dataStore.entities.getDescription(id)],
@@ -55,8 +57,9 @@ function snapshotView(
     for (const [name, original] of attrs) {
       const value = roomAttributes[`bsi::ifc::prop::${name}`];
       const originalValue = original(sourceId);
-      if (value === undefined) {
-        if (!originalValue) continue;
+      if (value === undefined || value === null) {
+        // `null` was cleared in the room. The table does not have every Description and ObjectType of the file.
+        if (value === undefined && !originalValue) continue;
         const type = portable.dataStore.entities.getTypeName(sourceId);
         const index = getAttributeNamesAcrossSchemas(type).indexOf(name);
         if (index >= 0) editor.setPositionalAttribute(sourceId, index, null);
@@ -100,46 +103,19 @@ function snapshotView(
       );
     }
 
-    const roomQsets = portable.structuredQuantities.get(sourceId) ?? {};
-    const roomQsetDisplay = new Map(roomStore.getQuantities(roomId).map(qset => [qset.name, qset]));
-    const originalQsets = portable.dataStore.getQuantities(sourceId);
-    const originalQsetsByName = new Map(originalQsets.map(qset => [qset.name, qset]));
-    const roomQsetNames = new Set(Object.keys(roomQsets));
-    for (const qset of originalQsets) {
-      if (!roomQsetNames.has(qset.name)) view.deleteQuantitySet(sourceId, qset.name);
-      else for (const quantity of qset.quantities) {
-        if (!(quantity.name in roomQsets[qset.name]!)) view.deleteQuantity(sourceId, qset.name, quantity.name);
-      }
-    }
-    for (const [qsetName, quantities] of Object.entries(roomQsets)) for (const [quantityName, value] of Object.entries(quantities)) {
-      const original = originalQsetsByName.get(qsetName)?.quantities.find(item => item.name === quantityName);
-      const displayed = roomQsetDisplay.get(qsetName)?.quantities.find(item => item.name === quantityName);
-      const current: Quantity = { name: quantityName, type: original?.type ?? displayed?.type ?? 0, value };
-      if (original && quantityEqual(current, original)) continue;
-      view.setQuantity(
-        sourceId,
-        qsetName,
-        quantityName,
-        value,
-        original?.type ?? current.type,
-        original?.unit ?? displayed?.unit,
-      );
-    }
+    quantities.takeRoom(sourceId, roomId, portable.structuredQuantities.get(sourceId) ?? {}, portable.quantityNotes);
 
     const placement = portable.placements.get(sourceId);
-    if (!placement) continue;
-    const chain = resolvePlacementChain(portable.dataStore, view, editor, sourceId);
-    if (chain) editor.setPositionalAttribute(chain.cartesianPointId, 0, placement.location);
-    const axisAttrs = chain ? readAttributes(portable.dataStore, view, editor, chain.axisPlacementId) : null;
-    const axisId = asExpressIdRef(axisAttrs?.[1]);
-    if (axisId && placement.axis) editor.setPositionalAttribute(axisId, 0, placement.axis);
-    const rotation = resolveRotationState(portable.dataStore, view, editor, sourceId);
-    if (rotation?.refDirectionId && placement.refDirection) {
-      editor.setPositionalAttribute(rotation.refDirectionId, 0, placement.refDirection);
+    if (placement && !placementIntoSource(portable, view, editor, sourceId, placement, portable.baselines.get(sourceId), portable.points?.has(sourceId) === true, turnedAncestors)) {
+      const name = roomAttributes['bsi::ifc::prop::Name'] ?? portable.dataStore.entities.getName(sourceId);
+      unplaced.push(typeof name === 'string' && name ? `${name} (#${sourceId})` : `#${sourceId}`);
     }
   }
-  return view;
+  return { view, quantities };
 }
+
+/** The person's edits, without the ones undone. */
+const editsInEffect = (roomView: MutablePropertyView | undefined): Mutation[] => (roomView?.getMutations() ?? []).filter(({ undone }) => !undone);
 
 /**
  * True only while the portable source covers every root in the live room.
@@ -157,7 +133,7 @@ export function canExportRoomAsStep(
   if (portableRoomIds.size !== roomStore.entities.expressId.length) return false;
   if (!roomStore.entities.expressId.every(roomId => portableRoomIds.has(roomId))) return false;
   if (!roomView) return true;
-  return roomView.getMutations().every(mutation => portableRoomIds.has(mutation.entityId));
+  return editsInEffect(roomView).every(mutation => portableRoomIds.has(mutation.entityId));
 }
 
 /**
@@ -170,8 +146,10 @@ export function roomStepExportSource(
   roomView: MutablePropertyView | undefined,
   modelId: string,
 ): RoomStepExportSource | null {
-  const portable = roomSymbolicSource(roomStore);
-  if (!portable || !canExportRoomAsStep(roomStore, roomView)) return null;
+  const known = roomSymbolicSource(roomStore);
+  if (!known || !canExportRoomAsStep(roomStore, roomView)) return null;
+  const portable = known.current ? known.current() : known;
+  if (!portable) return null;
 
   const sourceIdByRoomId = new Map<number, number>();
   for (const [sourceId, roomId] of portable.ownerIds) sourceIdByRoomId.set(roomId, sourceId);
@@ -185,8 +163,9 @@ export function roomStepExportSource(
     }
     return out;
   };
-  const view = snapshotView(roomStore, portable, modelId);
-  const mutations: Mutation[] = (roomView?.getMutations() ?? []).map(({ setExpressId: _roomRecord, ...mutation }) => ({
+  const omittedPlacements: string[] = [];
+  const { view, quantities } = snapshotView(roomStore, portable, modelId, omittedPlacements);
+  const mutations: Mutation[] = quantities.takeEdits(roomView, editsInEffect(roomView), sourceIdByRoomId).map(({ setExpressId: _roomRecord, ...mutation }) => ({
     // A detachment also pins the room's own set record. In the source file that
     // id is another record, so the set's GlobalId alone selects it (#14641).
     ...mutation,
@@ -194,10 +173,13 @@ export function roomStepExportSource(
     entityId: sourceIdByRoomId.get(mutation.entityId)!,
   }));
   view.applyMutations(mutations);
+  const omittedQuantities = quantities.settle();
   return {
     dataStore: portable.dataStore,
     mutationView: view.hasPendingChanges() ? view : undefined,
     toSourceIds,
+    omittedPlacements,
+    omittedQuantities,
     resources: portable.resources,
   };
 }

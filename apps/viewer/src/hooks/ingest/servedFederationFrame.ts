@@ -51,7 +51,7 @@ export function servedFrameDelta(slot: CoordinateInfo, federation: CoordinateInf
   return { x: from.x - to.x, y: from.y - to.y, z: from.z - to.z };
 }
 
-/** One shard with every occurrence moved by `d` (Y-up); template keys, item ids and finishes kept. */
+/** One shard with every occurrence moved by `d` (Y-up); template keys, own-order mark, item ids and finishes kept. */
 function moveShard(shard: ArrayBuffer, d: Readonly<Vec3>): ArrayBuffer {
   const decoded = decodeInstancedShard(shard);
   const z = viewerToIfcAxes(d); // the transform is row-major in the shard's IFC Z-up frame
@@ -70,7 +70,25 @@ function moveShard(shard: ArrayBuffer, d: Readonly<Vec3>): ArrayBuffer {
         ...(instance.metallic !== undefined ? { metallic: instance.metallic } : {}),
         ...(instance.roughness !== undefined ? { roughness: instance.roughness } : {}) };
     }),
+    { ownOrder: decoded.ownOrder },
   );
+}
+
+/**
+ * Move every flat mesh (its origin, in place) and every shard by `d` (Y-up); returns the moved shards.
+ * `onShardError` answers for a shard that cannot be moved; without it the error is the caller's.
+ */
+export function moveGeometryParts(
+  geometry: Pick<GeometryResult, 'meshes'>,
+  shards: readonly ArrayBuffer[],
+  d: Readonly<Vec3>,
+  onShardError: (shard: ArrayBuffer, error: unknown) => ArrayBuffer = (_, error) => { throw error; },
+): ArrayBuffer[] {
+  for (const mesh of geometry.meshes) {
+    const origin = mesh.origin ?? [0, 0, 0]; // a new array: origins may be shared between pieces
+    mesh.origin = [origin[0] + d.x, origin[1] + d.y, origin[2] + d.z];
+  }
+  return shards.map((shard) => { try { return moveShard(shard, d); } catch (error) { return onShardError(shard, error); } });
 }
 
 /**
@@ -89,10 +107,10 @@ export function joinFederationFrame(
   if (!geometry || !federation) return shards;
   const d = servedFrameDelta(geometry.coordinateInfo, federation);
   if (isZero(d)) return shards;
-  for (const mesh of geometry.meshes) {
-    const origin = mesh.origin ?? [0, 0, 0]; // a new array: origins may be shared between pieces
-    mesh.origin = [origin[0] + d.x, origin[1] + d.y, origin[2] + d.z];
-  }
+  const moved = moveGeometryParts(geometry, shards, d, (shard, error) => {
+    console.warn(`[ifc-lite] Federation slot ${modelId}: an instanced shard could not join the federation frame and renders apart`, error);
+    return shard;
+  });
   const info = geometry.coordinateInfo;
   geometry.coordinateInfo = {
     ...info,
@@ -102,10 +120,5 @@ export function joinFederationFrame(
     shiftedBounds: shift(info.shiftedBounds, d),
   };
   console.info(`[ifc-lite] Federation slot ${modelId}: moved into the federation frame by (${d.x}, ${d.y}, ${d.z}) m`);
-  return shards.map((shard) => {
-    try { return moveShard(shard, d); } catch (error) {
-      console.warn(`[ifc-lite] Federation slot ${modelId}: an instanced shard could not join the federation frame and renders apart`, error);
-      return shard;
-    }
-  });
+  return moved;
 }

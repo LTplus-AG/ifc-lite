@@ -19,6 +19,7 @@ import type { LandXmlSchema, LandXmlTinDocument } from '../hooks/ingest/landXmlS
 import type { LandXmlGeorefAssumption } from '../hooks/ingest/landXmlGeorefAssumptions.js';
 import type { GaussianSplatModel } from '../hooks/ingest/gaussianIngest.js';
 import type { ModelSpatialPlacement } from '../hooks/ingest/federationAlign.js';
+import type { ModelInstanceAlignment } from '../lib/geo/instance-alignment.js';
 
 export type AuthoringOverlayChannel = 'command' | 'grids' | 'proposal' | 'scan'; // authoring ghost-mesh channels (#6232); 'proposal': reviewed AI authoring (P15A); 'scan': scan-to-BIM detections (#6894)
 
@@ -180,8 +181,12 @@ export interface FederatedModel extends ModelLoadReportFields {
   loadState?: 'pending' | 'streaming-geometry' | 'hydrating-metadata' | 'complete' | 'error';
   /** Present only on a retained-kernel load (#7955 M2): shape-only, with every unpublished product listed. */
   retainedGeometry?: import('./retainedGeometry.js').RetainedGeometrySummary;
+  /** Of a streamed model: which objects can't be shown, wherever the camera goes (#14800). Absent until there are any. */
+  streamingUnshown?: import('@/lib/unbounded/unbounded-unshown-objects').UnshownCounts;
   /** True when opened via read-only unbounded OPFS/WebGPU streaming (#13165). */
   isUnboundedStreaming?: boolean;
+  /** Of a streamed model: parts of the picture stay out because there is no room for them on the GPU. */
+  streamingPartsMissing?: boolean;
   /** Geometry-first readiness for large desktop loads. */
   geometryLoadState?: GeometryLoadState;
   /** Metadata availability state for lazy desktop loads. */
@@ -220,6 +225,14 @@ export interface FederatedModel extends ModelLoadReportFields {
    */
   preAlignment?: PreAlignmentSnapshot;
   /**
+   * The model's original pre-rebase coordinate frame, recorded once when
+   * `convergeFederationRtcFrame` first rebases the model or its `preAlignment`
+   * onto a shared federation RTC anchor (#15099). Kept immutable across anchor
+   * switches and subsequent realignments so overlay parsers stay in the model's
+   * native small-coordinate frame instead of quantizing against a distant anchor.
+   */
+  nativeCoordinateInfo?: CoordinateInfo;
+  /**
    * The anchor placement this model's geometry was re-baked into, set with a
    * `same-crs` or `reprojected` status and absent otherwise. Pinning another
    * anchor moves no mesh until a re-align, so anything placed next to the
@@ -227,6 +240,19 @@ export interface FederatedModel extends ModelLoadReportFields {
    * through the anchor the federation would pick now.
    */
   alignmentReference?: ModelSpatialPlacement;
+  /**
+   * The model's own georeference that alignment used; set and cleared together
+   * with `alignmentReference`. A georeference edit moves no mesh until a
+   * re-align either, so an element meshed again goes through this record, not
+   * through the georeference as it is edited by then (#14950).
+   */
+  alignmentSource?: ModelSpatialReference;
+  /**
+   * Where the model's GPU-instanced parts are drawn after that alignment
+   * (#14862). Their shard bytes stay as loaded, so this record is what moves
+   * them; set and cleared together with `alignmentReference`.
+   */
+  instanceAlignment?: ModelInstanceAlignment;
   /**
    * How this model was placed in the current federation:
    *   - `'anchor'`       — this model drives the world frame, no alignment

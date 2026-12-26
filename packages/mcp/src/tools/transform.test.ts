@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { splitStepTopLevel } from '@ifc-lite/encoding';
+import { PropertyValueType } from '@ifc-lite/data';
 import { parseStep } from '@ifc-lite/export';
 import type { ToolContext } from '../context.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } from '../context.js';
@@ -256,6 +257,18 @@ describe('model_convert', () => {
     expect(reloaded.store.schemaVersion).toBe('IFC2X3');
   });
 
+  it('returns the warnings of the export: the dates of IFC2X3 tasks are missing in IFC4', async () => {
+    const source = join(tmp, 'schedule.ifc');
+    const text = model('S', 'Level 1', "#90= IFCSCHEDULETIMECONTROL('0000000000000000000TC1',$,$,$,$,$,$,$,$,$,$,$,$,345600.,$,$,$,$,.F.,$,$,$,$);\n").replace("(('IFC4'))", "(('IFC2X3'))");
+    await writeFile(source, text, 'utf-8');
+    ctx.registry.add(await loadIfcModel(source, { modelId: 's' }));
+    const res = await call('model_convert', { model_id: 's', schema: 'IFC4', file_path: join(tmp, 'schedule-4.ifc') });
+    const lost = '1 IfcScheduleTimeControl record(s) were not converted: the durations and criticality of their tasks are missing from the exported file.';
+    expectMatchesOutputSchema('model_convert', res.structuredContent);
+    expect(res.structuredContent.warnings).toContain(lost);
+    expect(res.content[0]).toMatchObject({ text: expect.stringContaining(lost) });
+  });
+
   it('says how many indexed poly curves became polylines, though nothing was lost (#12611)', async () => {
     const source = join(tmp, 'curve.ifc');
     await writeFile(source, model('C', 'Level 1', '#90= IFCCARTESIANPOINTLIST2D(((0.,0.),(1.,0.)));\n#91= IFCINDEXEDPOLYCURVE(#90,$,$);\n'), 'utf-8');
@@ -369,6 +382,37 @@ describe('model_extract', () => {
     expect(sub.bim.query().byType('IfcWall').toArray().map((e) => e.name)).toEqual(['Wall A A']);
     expect(sub.bim.query().byType('IfcSlab').toArray()).toHaveLength(0);
     expect(sub.bim.storeys().map((s) => s.name)).toEqual(['Level 1']);
+  });
+
+  /** Loads, as the only model, an IFC2X3 file with a relation whose OwnerHistory it does not define. */
+  async function loadDamagedModel() {
+    const damaged = model('O', 'Level 1', "#90= IFCELEMENTASSEMBLY('000000000000000000AS1O',$,'Assembly',$,$,#50,$,$,$,$);\n#91= IFCRELAGGREGATES('000000000000000000RL1O',#888,$,$,#90,(#73));\n")
+      .replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC2X3'))");
+    expect(damaged).toContain("'IFC2X3'");
+    await writeFile(join(tmp, 'damaged.ifc'), damaged, 'utf-8');
+    const loaded = await loadIfcModel(join(tmp, 'damaged.ifc'), { modelId: 'o' });
+    ctx.registry.remove('a');
+    ctx.registry.add(loaded);
+    return loaded;
+  }
+
+  it('passes on what the extract says about a damaged IFC2X3 file (#15018)', async () => {
+    await loadDamagedModel();
+    const res = await call('model_extract', { express_ids: [90], file_path: join(tmp, 'extract-damaged.ifc') });
+    expectMatchesOutputSchema('model_extract', res.structuredContent);
+    expect(res.structuredContent.warnings).toEqual([expect.stringMatching(/not valid IFC2X3/)]);
+  });
+
+  it('reports a lost unit and a damaged relation of the same extract, each once (#14672, #15018)', async () => {
+    const { backend } = await loadDamagedModel();
+    backend.mutate.setProperty({ modelId: 'o', expressId: 90 }, 'Pset_New', 'B', 'text');
+    backend.getMutationView()!.setProperty(90, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+    const res = await call('model_extract', { global_ids: ['000000000000000000AS1O'], file_path: join(tmp, 'extract-both.ifc') });
+    expectMatchesOutputSchema('model_extract', res.structuredContent);
+    const warnings = res.structuredContent.warnings as string[];
+    expect(warnings).toEqual([expect.stringMatching(/"furlong" could not be written/), expect.stringMatching(/not valid IFC2X3/)]);
+    const text = res.content.map((block) => (block.type === 'text' ? block.text : '')).join('');
+    for (const warning of warnings) expect(text.split(warning)).toHaveLength(2);
   });
 
   it('unions selectors: a type plus an express id', async () => {

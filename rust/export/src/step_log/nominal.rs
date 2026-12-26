@@ -16,7 +16,7 @@ use ifc_lite_core::SchemaFamily;
 use serde_json::Value;
 
 use super::base::pvt;
-use super::jsval::{format_step_real, js_to_number, json_number, json_to_js_string, step_integer};
+use super::jsval::{format_step_real, js_to_number, js_trim, json_number, json_to_js_string, step_integer};
 use super::values::large_integer_digits;
 use crate::generated::step_log_tables::{BaseKind, ValueMember, ValueType, IFC_VALUE_MEMBERS};
 use crate::step_text::quoted;
@@ -225,7 +225,9 @@ fn is_absent(value: &Value) -> bool {
 /// `declaredNominalValueType`. The declared type is read as the TypeScript
 /// twin reads it, an IFC4 `IfcValue` member with its IFC4 base whatever the
 /// file's schema, so regeneration stays byte-identical to it (#5941).
-fn declared_type(value: &Value, ty: u8, data_type: Option<&str>) -> Option<&'static str> {
+fn resolve_nominal_value<'a>(
+    value: &'a Value, ty: u8, data_type: Option<&str>,
+) -> Option<(&'static str, Cow<'a, Value>)> {
     if is_absent(value) {
         return None;
     }
@@ -236,19 +238,24 @@ fn declared_type(value: &Value, ty: u8, data_type: Option<&str>) -> Option<&'sta
         _ => None,
     };
     if let Some(named) = named {
-        return value.is_string().then_some(named);
+        return value.is_string().then_some((named, Cow::Borrowed(value)));
     }
     let (member, ValueType::Leaf(base)) = value_member(SchemaFamily::Ifc4, data_type?.trim())? else { return None };
     if !accepted_bases(ty)?.contains(&base) {
         return None;
     }
-    if !fits_base(value, base) {
+    // NUMBER members can carry fractions. Only round values for an INTEGER base.
+    let written = match (base, value.as_f64()) {
+        (BaseKind::Integer, Some(n)) if n.fract() != 0.0 => Cow::Owned(Value::from(js_round(n))),
+        _ => Cow::Borrowed(value),
+    };
+    if !fits_base(&written, base) {
         return None;
     }
-    if member.constrained && !satisfies(member.name, js_to_number(value)) {
-        return (!member.relaxed.is_empty()).then_some(member.relaxed);
+    if member.constrained && !satisfies(member.name, js_to_number(&written)) {
+        return (!member.relaxed.is_empty()).then_some((member.relaxed, written));
     }
-    Some(member.name)
+    Some((member.name, written))
 }
 
 /// `Math.round`: halves go toward +Infinity. Not `(v + 0.5).floor()`, which
@@ -259,6 +266,16 @@ pub(super) fn js_round(v: f64) -> f64 {
         floor + 1.0
     } else {
         floor
+    }
+}
+
+/// `statedNumber`: `Number(value)`, but NaN for blank text, which states no
+/// number where `Number('')` is 0 (#14650).
+fn stated_number(value: &Value) -> f64 {
+    if value.as_str().is_some_and(|text| js_trim(text).is_empty()) {
+        f64::NAN
+    } else {
+        js_to_number(value)
     }
 }
 
@@ -273,14 +290,14 @@ pub(crate) fn serialize_property_value(value: &Value, ty: u8) -> String {
         pvt::TEXT => format!("IFCTEXT({})", quoted(&json_to_js_string(value))),
         pvt::IDENTIFIER => format!("IFCIDENTIFIER({})", quoted(&json_to_js_string(value))),
         pvt::REAL => {
-            let n = js_to_number(value);
+            let n = stated_number(value);
             if n.is_finite() {
                 format!("IFCREAL({})", format_step_real(n))
             } else {
                 "$".to_string()
             }
         }
-        pvt::INTEGER => match large_integer_digits(value).or_else(|| step_integer(js_round(js_to_number(value)))) {
+        pvt::INTEGER => match large_integer_digits(value).or_else(|| step_integer(js_round(stated_number(value)))) {
             Some(digits) => format!("IFCINTEGER({digits})"),
             None => "$".to_string(),
         },
@@ -307,10 +324,10 @@ pub(crate) fn serialize_property_value(value: &Value, ty: u8) -> String {
 
 /// `serializeNominalValue`.
 pub(crate) fn serialize_nominal_value(value: &Value, ty: u8, data_type: Option<&str>) -> String {
-    match declared_type(value, ty, data_type) {
+    match resolve_nominal_value(value, ty, data_type) {
         // `fits_base` has gated the value, so the marker is writable; the `$`
         // (the whole NominalValue omitted) is the legal fallback if it is not.
-        Some(declared) => super::values::typed_marker(declared, value).unwrap_or_else(|_| "$".to_string()),
+        Some((declared, written)) => super::values::typed_marker(declared, &written).unwrap_or_else(|_| "$".to_string()),
         None => serialize_property_value(value, ty),
     }
 }
@@ -327,8 +344,8 @@ pub(crate) fn serialize_nominal_value_with_override(
 ) -> String {
     if let Some(dt) = explicit_data_type.map(str::trim).filter(|s| !s.is_empty()) {
         let base_ty = if matches!(ty, pvt::LABEL | pvt::IDENTIFIER | pvt::TEXT) { pvt::STRING } else { ty };
-        if let Some(declared) = declared_type(value, base_ty, Some(dt)) {
-            return super::values::typed_marker(declared, value).unwrap_or_else(|_| "$".to_string());
+        if let Some((declared, written)) = resolve_nominal_value(value, base_ty, Some(dt)) {
+            return super::values::typed_marker(declared, &written).unwrap_or_else(|_| "$".to_string());
         }
     }
     serialize_nominal_value(value, ty, data_type)

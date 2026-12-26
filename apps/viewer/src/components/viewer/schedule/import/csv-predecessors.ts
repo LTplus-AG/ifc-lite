@@ -11,6 +11,7 @@
  * plus the duration/lag unit table it shares with `parseCsvDuration`.
  */
 
+import { featureRefusal } from '@/lib/feature-refusals';
 import type { SequenceTypeEnum } from '@ifc-lite/parser';
 import type { ImportedDependency, ScheduleImportWarning } from './types.js';
 
@@ -172,7 +173,7 @@ export function parseCsvPredecessors(
   for (const entry of entries) {
     const match = PREDECESSOR_PATTERN.exec(entry);
     if (!match) {
-      warnings.push({ code: 'unparsable-predecessor', message: `Could not read predecessor "${entry}".`, line });
+      warnings.push({ code: 'unparsable-predecessor', ...featureRefusal('schedule.predecessorUnread', { value: entry }), line });
       continue;
     }
     const [, matchedId, code, lagRaw] = match;
@@ -206,7 +207,7 @@ export function parseCsvPredecessors(
         // rather than silently treating it as days.
         warnings.push({
           code: 'unparsable-predecessor',
-          message: `Predecessor "${entry}": unrecognised lag unit "${lagDetail.unit}", link kept, lag dropped.`,
+          ...featureRefusal('schedule.lagUnit', { value: entry, unit: lagDetail.unit }),
           line,
         });
       } else {

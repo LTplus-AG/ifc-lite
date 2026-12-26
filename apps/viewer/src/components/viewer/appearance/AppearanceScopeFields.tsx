@@ -69,7 +69,7 @@ export function AppearanceScopeFields(props: Pick<AppearancePanelViewProps,
         onClick={() => props.onScopeChange({ kind: 'filter', query: ownAppearanceQuery(latest) })}>{t('appearance.scopeFields.useUpdatedFilter')}</Button>}
       <p className="text-2xs text-muted-foreground">{t('appearance.scopeFields.filterNote')}</p>
     </div>}
-    <div className="flex items-center gap-2 text-2xs text-muted-foreground">
+    <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
       <span>{t('appearance.scopeFields.saveFiltersHint')}</span>
       <Button type="button" size="sm" variant="ghost" disabled={props.disabled}
         onClick={() => setFilters(loadSavedFilters(ownAppearanceQuery))}>{t('appearance.scopeFields.refreshFilters')}</Button>
@@ -78,7 +78,7 @@ export function AppearanceScopeFields(props: Pick<AppearancePanelViewProps,
       <Checkbox className="mt-0.5" checked={props.settings.representationPolicy === 'evaluatedOccurrence'}
         disabled={props.disabled || !props.modelId || props.settings.kind === 'existingUv'}
         onCheckedChange={checked => props.onSettingsChange({ representationPolicy: checked ? 'evaluatedOccurrence' : 'preserve' })} />
-      <span><span className="font-medium">{t('appearance.scopeFields.convertToMesh')}</span>
+      <span className="min-w-0"><span className="font-medium">{t('appearance.scopeFields.convertToMesh')}</span>
         <span className="mt-1 block text-muted-foreground">{t('appearance.scopeFields.convertToMeshNote')}</span>
         {props.settings.kind === 'existingUv' && <span className="mt-1 block text-muted-foreground">{t('appearance.scopeFields.existingUvNote')}</span>}
       </span>

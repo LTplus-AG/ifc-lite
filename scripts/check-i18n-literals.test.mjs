@@ -106,11 +106,12 @@ test('both arms of a conditional label are counted, in JSX text and in a policed
   assert.equal(countLiterals(`<div className={on ? 'a' : 'b'} />`), 0);
 });
 
+/** Fixtures are assembled so the test source itself carries no `${` in a plain string (oxlint no-template-curly-in-string). */
+const hole = (name) => '$' + '{' + name + '}';
+
 test('static concatenation and template-literal text are counted as copy (#4973 review)', () => {
   assert.deepEqual(findLiterals(`<b>{'Save ' + 'changes'}</b>`).map((l) => l.text), ['Save', 'changes']);
   assert.equal(countLiterals(`<b>{'Count: ' + n}</b>`), 1);
-  // Fixtures are assembled so the test source itself carries no `${` in a plain string (oxlint no-template-curly-in-string).
-  const hole = (name) => '$' + '{' + name + '}';
   assert.equal(countLiterals('<a aria-label={`View ' + hole('path') + '`} />'), 1);
   assert.equal(countLiterals('<a title={`' + hole('a') + hole('b') + '`} />'), 0);
 });
@@ -241,6 +242,11 @@ test('a helper that passes its message on to a toast counts', () => {
   assert.deepEqual(notices(`notifyCommandRefusal('Cannot split this wall')`), ['Cannot split this wall']);
   assert.deepEqual(notices(`notifyDeviceHealth('error', 'The device was lost.')`), ['The device was lost.']);
   assert.deepEqual(notices(`notifyDeviceHealth('error', translate('notices.gpu.lost'))`), []);
+  assert.deepEqual(notices('showLoadError(`GLB parsing failed: ' + hole('message') + '`, "glb_parse_failed")').length, 1); // #14777
+  assert.deepEqual(notices("showLoadError(state.setError, state.setLastLoadRetry, 'No model in this link', 'no_model', null)"), ['No model in this link'], 'the one of lib/analytics');
+  assert.deepEqual(notices("showLoadError(setError, setLastLoadRetry, t('a'), 'no_model', retry); showLoadError(t('a'), 'no_model', () => load('again now'))"), []);
+  assert.deepEqual(notices("reportFederationError('No files provided', 'no_files', null)"), ['No files provided']);
+  assert.deepEqual(notices("showLoadError(fileOpeningText('error.parsing', { format: 'GLB', reason }), 'glb_parse_failed')"), []);
 });
 
 test('shorthand properties and an action in a variable are found', () => {
@@ -399,13 +405,47 @@ test('a new fixed toast text outside components fails the check and names its li
   }
 });
 
+test('thrown and returned English sentences in terrain, zone, compare and BCF modules fail the check (#14777)', () => {
+  const { dir, componentsDir } = makeTree();
+  try {
+    writeComponent(componentsDir, 'Foo.tsx', '<div>{name}</div>;');
+    assert.equal(run(['--root', dir, '--update'], dir).status, 0);
+    const files = [
+      ['lib/site-context/terrain-replacement-geometry.ts', `throw new Error('Terrain replacement triangle budget exceeded');`],
+      ['lib/zones/emit-spatial-zones.ts', `export function f() { return 'No element is in a zone'; }`],
+      ['lib/compare/gpu-mesh-evidence.ts', `throw new Error('The model alignment is unavailable');`],
+      ['lib/bcf-publication/review-candidate.ts', `throw new Error('The staged BCF publication changed.');`],
+    ];
+    for (const [rel, body] of files) {
+      const full = join(dir, 'apps', 'viewer', 'src', rel);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, `${body}\n`);
+    }
+    const res = run(['--root', dir], dir);
+    assert.equal(res.status, 1);
+    for (const [rel] of files) assert.match(res.stderr, new RegExp(rel.replace(/[./]/g, '\\$&')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('every shape a refusal reports its reason in is found, unless it carries a catalogue key (#14777)', () => {
   assert.deepEqual(notices(`return { error: 'The wall is gone' };`, true), ['The wall is gone']);
   assert.deepEqual(notices(`return { refused: 'No storey here' };`, true), ['No storey here']);
   assert.deepEqual(notices(`return { ok: false, reason: 'quota', message: \`Too many rules (max \${MAX})\` };`, true), ['Too many rules (max']);
   assert.deepEqual(notices(`return { ok: false, reason: 'The wall is gone', message: { labelKey: 'a.b' } };`, true), []);
+  assert.deepEqual(notices(`return { ok: false, reason: 'quota', message: 'Storage is full', shown: { labelKey: 'a.b' } };`, true), []);
+  assert.deepEqual(notices(`return { ok: false, reason: 'quota', message: 'Storage is full', shown: full ? { labelKey: 'a.b' } : undefined };`, true), ['Storage is full']);
   assert.deepEqual(notices(`return { ok: false, reason: 'The wall is gone', message: undefined };`, true), ['The wall is gone']);
   assert.deepEqual(notices(`return { error: 'The wall is gone' };`), []);
+});
+
+test('a returned sentence is found only in code whose texts are shown', () => {
+  const hint = `function emptyHint(p) { if (p) return 'Cannot aggregate, edit the chart'; return t('chart.empty'); }`;
+  assert.deepEqual(notices(hint, 'thrown'), ['Cannot aggregate, edit the chart']);
+  assert.deepEqual(notices(hint, true), []);
+  assert.deepEqual(notices(`const hint = (n) => n > 0 ? \`\${n} rows left\` : 'none';`, 'thrown'), ['rows left']);
+  assert.deepEqual(notices("const kind = (n) => 'list'; const f = () => { const css = 'a b'; return css; };", 'thrown'), [], 'a code or a named value is no sentence of its own');
 });
 
 test('a thrown sentence is found only in code whose errors are shown', () => {
@@ -429,6 +469,9 @@ test('a sentence that a placeholder splits into single words is found (#14896)',
   assert.deepEqual(notices(`return { error: \`Wall \${id} missing\` };`, true), ['Wall … missing']);
   assert.deepEqual(notices(`return { error: \`wall-\${id}\` };`, true), [], 'a code with a number is not text');
   assert.deepEqual(notices(`return { error: gone ? 'gone' : 'stale' };`, true), [], 'two codes are not a sentence');
+  // An allowlisted piece is still part of the sentence (#14911).
+  assert.deepEqual(notices(`return { error: \`IFC \${id} missing\` };`, true), ['IFC … missing']);
+  assert.deepEqual(notices(`return { error: \`IFC \${id}\` };`, true), []);
 });
 
 test('--update refuses to raise a file past its baseline without --allow-raise', () => {

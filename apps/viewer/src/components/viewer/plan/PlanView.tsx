@@ -30,6 +30,7 @@ import { useCallback, useMemo, useRef, useState, type PointerEvent as ReactPoint
 import { useViewerStore } from '@/store';
 import type { ModelLayout } from '@/store/slices/authoringSessionSidebar';
 import { useTranslation } from '@/i18n';
+import '@/lib/commands/modeling/builtin-resolvers';
 import { resolveWorkplane } from '@/lib/commands/modeling/registry';
 import { commandPointerCancel, getCommandRuntime, useCommandRuntime } from '@/lib/commands/modeling/runtime';
 import type { Workplane } from '@/lib/commands/modeling/types';
@@ -77,6 +78,7 @@ function usePlanFrame(): { plane: Workplane | null; axes: WallAxis[] } {
   const storeyId = session?.storeyId ?? null;
   const workplane = session?.workplane ?? null;
   const models = useViewerStore((s) => s.models);
+  const mutationView = useViewerStore((s) => (modelId === null ? undefined : s.mutationViews.get(modelId)));
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const placement = useViewerStore((s) => s.modelPlacement);
   const plane = useMemo(() => {
@@ -87,14 +89,14 @@ function usePlanFrame(): { plane: Workplane | null; axes: WallAxis[] } {
   }, [modelId, workplane, models, placement]);
   const axes = useMemo(() => {
     void mutationVersion; // walls drawn or moved
+    void mutationView; // live view registered or replaced
     if (modelId === null || storeyId === null) return [];
     const s = useViewerStore.getState();
     const store = s.models.get(modelId)?.ifcDataStore;
-    const view = s.mutationViews.get(modelId);
-    if (!store || !view) return [];
-    return storeyWallAxes(store, view, storeyId);
+    if (!store) return [];
+    return storeyWallAxes(store, s.mutationViews.get(modelId), storeyId);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the model is read from the store, so models is its change key after a reload.
-  }, [modelId, storeyId, models, mutationVersion]);
+  }, [modelId, storeyId, models, mutationView, mutationVersion]);
   return { plane, axes };
 }
 

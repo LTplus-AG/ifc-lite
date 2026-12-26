@@ -27,6 +27,7 @@ import { atLoadedHeight } from '../held-lift.js';
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import type { BlobStore, CollabSession } from '@ifc-lite/collab';
 import { encodeMesh } from './mesh-codec';
+import { collabNotice } from './collab-notices';
 import { texturedMeshDecoder, textureUploader } from './room-texture';
 import {
   DEFAULT_UPLOAD_MAX_FAILURES,
@@ -185,7 +186,10 @@ export async function seedGeometryToRoom(
         list.push(hash);
         byPath.set(path, list);
       }
-      for (const [path, geomIds] of byPath) api.setGeometryRef(session.doc, path, { geomIds });
+      for (const [path, geomIds] of byPath) {
+        api.setGeometryRef(session.doc, path, { geomIds });
+        opts.onReplace?.(path);
+      }
     } else {
       for (const { path, hash } of refs) api.addGeometryRef(session.doc, path, hash);
     }
@@ -227,7 +231,7 @@ export async function seedGeometryToRoom(
  * Missing blobs are skipped (the seed may still be syncing).
  *
  * Blobs are fetched with bounded concurrency (not one-at-a-time, which left a
- * large model blank for a minute+) and decoded meshes are memoised by geomId in
+ * large model blank for a minute+) and decoded meshes are memoised by blob hash in
  * `opts.cache` so a later re-hydrate (e.g. after a peer edit) only fetches the
  * *new* blobs. `opts.onProgress` fires with the growing mesh list so the caller
  * can render incrementally instead of waiting for every blob.
@@ -235,7 +239,7 @@ export async function seedGeometryToRoom(
 export interface HydrateOptions {
   /** Max blobs fetched in parallel. Default 12. */
   concurrency?: number;
-  /** Decoded-mesh cache keyed by geomId, persisted across re-hydrates. */
+  /** Decoded-mesh cache keyed by blob hash (a record's blob can be replaced, #14699), persisted across re-hydrates. */
   cache?: Map<string, MeshData>;
   /** Called once if any geometry or image blob could not be hydrated. */
   onFailure?: (message: string) => void;
@@ -250,9 +254,8 @@ export async function hydrateGeometryFromRoom(
   pathToId?: Map<string, number>,
   opts: HydrateOptions = {},
 ): Promise<MeshData[]> {
-  // 1. Collect all (blobHash, expressId, geomId) jobs up front.
+  // 1. Collect all (blobHash, expressId) jobs up front.
   interface Job {
-    geomId: string;
     blobHash: string;
     expressId: number | undefined;
   }
@@ -265,7 +268,7 @@ export async function hydrateGeometryFromRoom(
       const node = api.getGeometry(session.doc, geomId);
       const blobHash = node?.get('blobHash');
       if (typeof blobHash !== 'string') continue;
-      jobs.push({ geomId, blobHash, expressId });
+      jobs.push({ blobHash, expressId });
     }
   }
 
@@ -281,7 +284,7 @@ export async function hydrateGeometryFromRoom(
   const worker = async (): Promise<void> => {
     while (nextJob < jobs.length) {
       const job = jobs[nextJob++];
-      let base = cache?.get(job.geomId);
+      let base = cache?.get(job.blobHash);
       if (!base) {
         // Isolate per-blob failures: a missing/corrupt/half-synced blob must not
         // abort the whole hydrate (which would lose every other mesh).
@@ -289,7 +292,7 @@ export async function hydrateGeometryFromRoom(
           const bytes = await blobStore.get(job.blobHash);
           if (!bytes) throw new Error('geometry blob is unavailable');
           base = await decode(bytes);
-          cache?.set(job.geomId, base);
+          cache?.set(job.blobHash, base);
         } catch (err) {
           failures++;
           console.warn(`[collab] skipping geometry blob ${job.blobHash} (fetch/decode failed):`, err);
@@ -310,7 +313,7 @@ export async function hydrateGeometryFromRoom(
     }
   };
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
-  if (failures) opts.onFailure?.(`${failures} shared surface(s) could not load their geometry or textures. Reconnect to retry.`);
+  if (failures) opts.onFailure?.(collabNotice.surfacesNotLoaded(failures));
   if (opts.onProgress) opts.onProgress(out);
   return out;
 }

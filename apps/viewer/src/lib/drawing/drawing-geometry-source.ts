@@ -12,9 +12,10 @@
  * Released (the CPU arrays of a model were freed, today only by the TEST-ONLY
  * release): a model whose flat meshes are not all resident streams them from
  * its backing chunk by chunk, re-indexed and placed like the merged list; and
- * once the scene's CPU templates are gone, instanced occurrences come from the
+ * once a model's CPU templates are gone, its instanced occurrences come from the
  * backed shards, materialized by the renderer's own upload preparation in
- * bounded groups. Each batch is discarded when the generator advances.
+ * bounded groups. Each batch is discarded when the generator advances. Models
+ * whose templates are in memory are drawn from the scene in the same drawing (#15013).
  *
  * Fences: a model's backing is pinned when the drawing starts and must stay
  * current and complete; the reader throws for a generation replaced while it
@@ -58,8 +59,8 @@ export interface DrawingGeometryDeps {
   /** Resident occurrences; null when the scene has none or released them. */
   scene: InstancedScene | null;
   tessellated?: { ids: ReadonlySet<number>; read(ids: ReadonlySet<number>): AsyncIterable<MeshData[]> };
-  /** Whether instanced occurrences must come from the backings (scene CPU templates released). */
-  instancedReleased: boolean;
+  /** The shown models whose instanced occurrences must come from their backing (CPU templates released). */
+  instancedReleased: ReadonlySet<string>;
   /** Whether the model ever streamed instanced shards (the store's record, independent of any backing). */
   hasInstanced(modelId: string): boolean;
   /** Instanced entity ids the scene still lists after releasing their CPU templates (opaque, uploaded ones), if it does. */
@@ -105,7 +106,7 @@ export class DrawingGeometry {
 
   constructor(private readonly meshes: readonly MeshData[], private readonly deps: DrawingGeometryDeps) {
     // Nothing to read back: the resident drawing needs no per-mesh ownership.
-    if (!deps.instancedReleased && meshes.every(meshIsResident)) { this.released = false; return; }
+    if (deps.instancedReleased.size === 0 && meshes.every(meshIsResident)) { this.released = false; return; }
     for (const mesh of meshes) {
       const modelId = deps.modelOf(mesh.expressId);
       let run = this.runs[this.runs.length - 1];
@@ -126,28 +127,29 @@ export class DrawingGeometry {
       releasedModels.add(run.modelId);
     }
     for (const run of this.runs) if (run.modelId !== undefined && releasedModels.has(run.modelId)) run.resident = false;
-    if (deps.instancedReleased) for (const modelId of deps.visibleModels) releasedModels.add(modelId);
+    for (const modelId of deps.instancedReleased) releasedModels.add(modelId);
     // Pin every generation this drawing reads now: a later generation must
     // never answer a pass that started on this one.
     for (const modelId of releasedModels) this.pinned.set(modelId, usableBacking(deps.backing(modelId), modelId));
     this.inPlace = stillInPlace([...this.pinned.values()].map((backing) => backing.placement), 'current');
     // Instanced occurrences come only from the backing once the scene let go of
     // them: a model that streamed shards but whose backing holds none is incomplete.
-    if (deps.instancedReleased) this.checkInstancedBacked();
+    this.checkInstancedBacked();
     this.released = releasedModels.size > 0;
   }
 
   /** Every instanced entity the model streamed must be held by its pinned backing's shards. */
   private checkInstancedBacked(): void {
     const { deps } = this;
-    for (const modelId of deps.visibleModels) {
+    for (const modelId of deps.instancedReleased) {
       if (deps.hasInstanced(modelId) && this.pinned.get(modelId)?.directory.shards.length === 0) {
         throw new GeometryUnavailableError(`Model ${modelId} streamed instanced geometry its backing does not hold`);
       }
     }
+    if (deps.instancedReleased.size === 0) return;
     for (const id of deps.listedInstanced?.() ?? []) {
       const modelId = deps.modelOf(id);
-      if (modelId === undefined || !deps.visibleModels.includes(modelId)) continue;
+      if (modelId === undefined || !deps.instancedReleased.has(modelId)) continue;
       if (this.pinned.get(modelId)?.directory.shardsOf(id).length) continue;
       throw new GeometryUnavailableError(`Instanced entity ${id} of model ${modelId} is in no backed shard`);
     }
@@ -183,24 +185,32 @@ export class DrawingGeometry {
   }
 
   private *instancedIds(): Iterable<number> {
+    yield* this.residentInstancedIds();
+    yield* this.releasedInstancedIds();
+  }
+
+  /** What the scene draws of the shown models whose occurrences are in memory. */
+  private *residentInstancedIds(): Iterable<number> {
     const { deps } = this;
-    if (!deps.instancedReleased) {
-      for (const id of deps.scene?.getInstancedEntityIds() ?? []) {
-        const modelId = deps.modelOf(id);
-        if (modelId !== undefined && deps.visibleModels.includes(modelId)) yield id;
-      }
-      return;
+    for (const id of deps.scene?.getInstancedEntityIds() ?? []) {
+      const modelId = deps.modelOf(id);
+      if (modelId !== undefined && deps.visibleModels.includes(modelId) && !deps.instancedReleased.has(modelId)) yield id;
     }
+  }
+
+  private *releasedInstancedIds(): Iterable<number> {
+    const { deps } = this;
+    if (deps.instancedReleased.size === 0) return;
     // The scene's list is what both routes draw (opaque occurrences only); the
     // shard directory also names translucent occurrences no route materializes.
     if (deps.listedInstanced) {
       for (const id of deps.listedInstanced()) {
         const modelId = deps.modelOf(id);
-        if (modelId !== undefined && deps.visibleModels.includes(modelId) && this.pinned.has(modelId)) yield id;
+        if (modelId !== undefined && deps.instancedReleased.has(modelId)) yield id;
       }
       return;
     }
-    for (const modelId of deps.visibleModels) {
+    for (const modelId of deps.instancedReleased) {
       const backing = this.pinned.get(modelId);
       if (!backing) continue;
       for (const shard of backing.directory.shards) yield* shard.entities;
@@ -274,20 +284,18 @@ export class DrawingGeometry {
 
   private async *instanced(keep: DrawingMeshFilter): AsyncGenerator<readonly MeshData[]> {
     const { deps } = this;
-    if (!deps.instancedReleased) {
-      for (const id of this.instancedIds()) {
-        this.fence();
-        const meta = this.occurrenceMeta(id);
-        if (!keep(meta)) continue;
-        const pieces = deps.scene?.getInstancedMeshDataPieces(id);
-        // Listed but not materializable (CPU templates gone): never draw without it.
-        if (!pieces?.length) throw new GeometryUnavailableError(`Instanced entity ${id} has no resident occurrence geometry`);
-        yield pieces.map((piece) => ({ ...piece, ifcType: meta.ifcType }));
-      }
-      return;
+    for (const id of this.residentInstancedIds()) {
+      this.fence();
+      const meta = this.occurrenceMeta(id);
+      if (!keep(meta)) continue;
+      const pieces = deps.scene?.getInstancedMeshDataPieces(id);
+      // Listed but not materializable (CPU templates gone): never draw without it.
+      if (!pieces?.length) throw new GeometryUnavailableError(`Instanced entity ${id} has no resident occurrence geometry`);
+      yield pieces.map((piece) => ({ ...piece, ifcType: meta.ifcType }));
     }
-    const listed = deps.listedInstanced ? new Set(this.instancedIds()) : undefined;
-    for (const modelId of deps.visibleModels) {
+    if (deps.instancedReleased.size === 0) return;
+    const listed = deps.listedInstanced ? new Set(this.releasedInstancedIds()) : undefined;
+    for (const modelId of deps.instancedReleased) {
       const backing = this.pinned.get(modelId);
       if (!backing) continue;
       const translation = deps.translationFor(modelId), heading = deps.headingFor(modelId);

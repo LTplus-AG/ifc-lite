@@ -10,7 +10,7 @@
 
 import { registerOverlayView } from './register-overlay-view.js';
 import { getLegacySourceMutationView, isLegacySourceRef, LEGACY_MUTATION_MODEL_IDS } from '@/sdk/adapters/model-compat';
-import type { Mutation, PropertyValue } from '@ifc-lite/mutations';
+import type { Mutation } from '@ifc-lite/mutations';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import type { MapConversion } from '@ifc-lite/parser';
@@ -26,6 +26,13 @@ import { syncTypeOverride } from './mutation-history-apply.js';
 import { recordMutationBatch } from './mutation-history-replay.js';
 import { dropFromChangeSets, recordHistory } from './mutation-history-record.js';
 import { positionalMutations } from './mutation-positional-batch.js';
+import {
+  applyMapConversionOrigin,
+  readMapConversionOrigin,
+  recordGeorefFieldOrigin,
+  type MapConversionField,
+  type MapConversionOrigin,
+} from './georef-explicit-notes.js';
 import { getOrCreateStoreEditor, writeView, type MutationGet, type MutationSet } from './mutationSlice.editor.js';
 import type { GeorefMutationData, MutationSlice } from './mutationSlice.types.js';
 
@@ -34,6 +41,13 @@ type DataActions = Pick<MutationSlice,
   | 'clearMutationView' | 'setProperty' | 'deleteProperty' | 'createPropertySet' | 'deletePropertySet'
   | 'setQuantity' | 'createQuantitySet' | 'setAttribute' | 'setEntityType' | 'setPositionalAttribute'
   | 'setPositionalAttributesBatch' | 'recordMutationBatch' | 'tagMutationBatch'>;
+
+/** Give the room a set that was made or removed as a whole, and let its undo and redo do the same. */
+function sharePropertySet(get: MutationGet, modelId: string, mutation: Mutation): void {
+  get().mirrorPropertySet(modelId, mutation.entityId, mutation.psetName!);
+  const session = mirroredSession(get(), modelId);
+  if (session) rememberPublishedEdit(mutation, session);
+}
 
 export const createDataActions = (set: MutationSet, get: MutationGet): DataActions => ({
   // Georeferencing Mutations
@@ -52,30 +66,55 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
         entityMuts[entry.field] = entry.value;
       }
       // An edit that leaves the map position incomplete completes it here, in the same undo step (see complete-position.ts).
-      type Written = { entity: 'projectedCRS' | 'mapConversion'; field: string; value: string | number; oldValue?: string | number };
-      const written: Written[] = fields.map((f) => ({ entity, ...f }));
+      type Written = {
+        entity: 'projectedCRS' | 'mapConversion';
+        field: string;
+        value: string | number;
+        oldValue?: string | number;
+        origin?: MapConversionOrigin | 'preserve';
+      };
+      const written: Written[] = fields.map((f) => ({
+        entity,
+        ...f,
+        ...(entity === 'mapConversion' ? { origin: f.explicit === false ? ('preserve' as const) : ('explicit' as const) } : {}),
+      }));
       const pending = { ...modelMuts, [entity]: entityMuts } as GeorefMutationData;
       const completion = positionCompletion(state.models.get(modelId)?.ifcDataStore, pending, state.mutationViews.get(modelId));
       const conversionMuts = { ...(entity === 'mapConversion' ? entityMuts : modelMuts.mapConversion) } as Record<string, unknown>;
       for (const done of completion) {
         conversionMuts[done.field] = done.value;
-        written.push({ entity: 'mapConversion', field: done.field, value: done.value });
+        written.push({ entity: 'mapConversion', field: done.field, value: done.value, origin: 'implicit' });
       }
-      newGeorefMuts.set(modelId, { ...modelMuts, [entity]: entityMuts, ...(completion.length ? { mapConversion: conversionMuts as Partial<MapConversion> } : {}) });
+      const nextModelMuts: GeorefMutationData = {
+        ...modelMuts,
+        [entity]: entityMuts,
+        ...(completion.length ? { mapConversion: conversionMuts as Partial<MapConversion> } : {}),
+      };
 
       // Track undo
-      const nextMutations: Mutation[] = written.map(entry => ({
-        id: `mut_georef_${entry.entity}_${entry.field}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-        type: 'UPDATE_ATTRIBUTE',
-        timestamp: Date.now(),
-        modelId,
-        entityId: 0, // georef entities don't map to a specific element
-        attributeName: `georef.${entry.entity}.${entry.field}`,
-        oldValue: entry.oldValue,
-        newValue: entry.value,
-        propName: entry.field,
-        psetName: entry.entity,
-      }));
+      const nextMutations: Mutation[] = written.map(entry => {
+        const mutation: Mutation = {
+          id: `mut_georef_${entry.entity}_${entry.field}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+          type: 'UPDATE_ATTRIBUTE',
+          timestamp: Date.now(),
+          modelId,
+          entityId: 0, // georef entities don't map to a specific element
+          attributeName: `georef.${entry.entity}.${entry.field}`,
+          oldValue: entry.oldValue,
+          newValue: entry.value,
+          propName: entry.field,
+          psetName: entry.entity,
+        };
+        if (entry.entity === 'mapConversion' && entry.origin) {
+          const mapField = entry.field as MapConversionField;
+          const prev = readMapConversionOrigin(nextModelMuts, mapField);
+          const next: MapConversionOrigin = entry.origin === 'preserve' ? prev : entry.origin;
+          recordGeorefFieldOrigin(mutation, { prev, next });
+          applyMapConversionOrigin(nextModelMuts, mapField, next);
+        }
+        return mutation;
+      });
+      newGeorefMuts.set(modelId, nextModelMuts);
       // An edit and its completion are one undo step (and one row in the Changes panel).
       const batchId = batch ?? (nextMutations.length > 1 ? newMutationBatchId() : null);
       return {
@@ -194,9 +233,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
   },
 
   createPropertySet: (modelId, entityId, psetName, properties) => {
-    // Shared mutation gate before the local commit — see setProperty. (Pset
-    // creation isn't mirrored yet, which is all the more reason a read-only
-    // role must not accumulate local-only psets in a shared session.)
+    // Shared mutation gate before the local commit — see setProperty.
     if (!canMutateData(get(), modelId)) return null;
     const view = get().getMutationView(modelId);
     if (!view) return null;
@@ -204,6 +241,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     const mutation = view.createPropertySet(entityId, psetName, properties);
 
     set((state) => recordHistory(state, modelId, [mutation]));
+    sharePropertySet(get, modelId, mutation);
 
     return mutation;
   },
@@ -220,6 +258,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     const mutation = view.deletePropertySet(entityId, psetName);
 
     set((state) => recordHistory(state, modelId, [mutation]));
+    sharePropertySet(get, modelId, mutation);
 
     return mutation;
   },
@@ -326,19 +365,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     // base STEP value from here without parsing the source — that's the
     // RawStepRow's job — so undo of "first override" simply removes the
     // override, falling back to the original buffer value.
-    const prior = view.getPositionalMutationsForEntity(entityId)?.get(index);
-    editor.setPositionalAttribute(entityId, index, value);
-
-    const mutation: Mutation = {
-      id: `mut_pos_${entityId}_${index}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-      type: 'UPDATE_POSITIONAL_ATTRIBUTE',
-      timestamp: Date.now(),
-      modelId,
-      entityId,
-      attributeName: `@${index}`,
-      oldValue: (prior ?? null) as PropertyValue,
-      newValue: value as PropertyValue,
-    };
+    const [mutation] = positionalMutations(editor, modelId, [{ entityId, index, value }]);
     set((state) => recordHistory(state, modelId, [mutation]));
     return mutation;
   },

@@ -274,7 +274,7 @@ describe('room-model-target', () => {
 
   /**
    * The same defect on the GEOMETRY side, which the first pass missed:
-   * `reconcilePlacementMesh` moves a mesh addressed by `globalId` (=
+   * `reconcilePlacement` moves a mesh addressed by `globalId` (=
    * `idOffset + expressId` of a NAMED model) and pivots it about that mesh's
    * bbox centre, and both reads went through the ACTIVE model.
    *

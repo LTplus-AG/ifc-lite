@@ -32,6 +32,12 @@ export type HistoryPatch = Pick<HistoryState, 'undoStacks' | 'redoStacks' | 'dir
  */
 const filedIn = new WeakMap<Mutation, string>();
 
+/** `next` stands for `mutation` from now on, so undo and redo move it out of and into the same set. */
+export function fileLike(next: Mutation | undefined, mutation: Mutation): void {
+  const id = filedIn.get(mutation);
+  if (next && id !== undefined) filedIn.set(next, id);
+}
+
 export function newChangeSet(name: string): ChangeSet {
   return { id: generateChangeSetId(), name, createdAt: Date.now(), mutations: [], applied: false };
 }

@@ -6,7 +6,7 @@
 //! collinear simplification, CCW area, an interior point and the
 //! cross-section stitcher.
 
-use super::kit::{bits, cross, dot, lerp, normalize, V2, V3};
+use super::kit::{bits, cross, dot, lerp, norm, normalize, scale, sub, V2, V3};
 use nalgebra::Point2;
 use rustc_hash::FxHashMap;
 
@@ -21,6 +21,56 @@ pub(super) fn basis_from_depth(d: V3) -> Option<(V3, V3)> {
     let u = normalize(cross(seed, d))?;
     let v = normalize(cross(d, u))?;
     Some((u, v))
+}
+
+/// [`basis_from_depth`], turned onto the sides of a rectilinear profile that is
+/// within 1° of it.
+///
+/// `snap_profiles` takes a coordinate that differs by up to 30 µm for the same
+/// jamb. In a basis along the project axes that is not jitter but the turn of
+/// a box standing in a slightly turned wall: 28 µm over 200 mm at 0.008°. It
+/// bent the jambs back towards the axes, and the cut tore (#14569). Beyond 1°
+/// the snap reaches no edge longer than 2 mm.
+pub(super) fn basis_along_sides(
+    d: V3,
+    verts: &[V3],
+    tris: &[[usize; 3]],
+    normals: &[Option<V3>],
+) -> Option<(V3, V3)> {
+    let (u, v) = basis_from_depth(d)?;
+    let across = |n: V3| normalize(sub(n, scale(d, dot(n, d))));
+    // The largest side gives the most exact normal; the first of equals.
+    let mut largest: Option<(f64, V3)> = None;
+    let mut sides = Vec::with_capacity(tris.len());
+    for (t, n) in tris.iter().zip(normals) {
+        let Some(n) = n.filter(|n| dot(*n, d).abs() < 0.5).and_then(across) else { continue };
+        let [a, b, c] = t.map(|i| verts[i]);
+        let area = norm(cross(sub(b, a), sub(c, a)));
+        if largest.is_none_or(|(most, _)| area > most) {
+            largest = Some((area, n));
+        }
+        sides.push(n);
+    }
+    let Some((_, side)) = largest else { return Some((u, v)) };
+    let onto_u = dot(side, u).abs() > dot(side, v).abs();
+    let old = if onto_u { u } else { v };
+    let new = scale(side, dot(side, old).signum());
+    // The turn as f32 storage can hold it: a box on the axes keeps its basis.
+    let magnitude = verts.iter().flatten().fold(1.0f64, |m, c| m.max(c.abs()));
+    let size = (0..3)
+        .map(|k| {
+            let (lo, hi) = verts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p[k]), hi.max(p[k])));
+            hi - lo
+        })
+        .fold(0.0, f64::max);
+    let turned = norm(cross(old, new)) * size > 2.0 * f64::from(f32::EPSILON) * magnitude;
+    // cos(1°).
+    let near = dot(old, new) > 0.999_847_695;
+    let rectilinear = || sides.iter().all(|n| dot(*n, new).abs().min(norm(cross(*n, new))) < 1.0e-3);
+    if !(turned && near && rectilinear()) {
+        return Some((u, v));
+    }
+    Some(if onto_u { (new, cross(d, new)) } else { (cross(new, d), new) })
 }
 
 /// Maximum number of depth slabs admitted (a rebated opening has 2-3; more

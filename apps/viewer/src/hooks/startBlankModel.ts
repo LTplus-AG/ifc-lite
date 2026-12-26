@@ -30,6 +30,7 @@ export async function startBlankModel(loadFile: ReturnType<typeof useIfcLoader>[
   const [{ createBlankIfcFile }, { launchModelCommand }] = await Promise.all([
     import('@/utils/createBlankIfc'),
     import('@/lib/commands/modeling/keys-workspace'),
+    import('@/lib/commands/modeling/builtin-resolvers'),
     ensureMutationAuthoringRuntime(),
   ]);
   if (!isCurrent() || blankModelUnavailable()) return;

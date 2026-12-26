@@ -9,7 +9,7 @@
  * out of `step-property-sets.ts` (#3184).
  */
 
-import { serializeValue, ref, getAttributeNamesForSchema } from '@ifc-lite/parser';
+import { serializeValue, ref, getAttributeNamesForSchema, quantityUnitNeed } from '@ifc-lite/parser';
 import { PropertyValueType, type Property, type PropertySet, type QuantitySet, type Quantity } from '@ifc-lite/data';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import type { SourceSetText } from './step-property-set-source-text.js';
@@ -19,13 +19,14 @@ import { escapeStepString, quantityTypeToIfcType } from './step-serialization.js
 import type { SourceMembers } from './step-pset-copy-on-write.js';
 import { renamedMemberLine, type MemberCopy } from './step-renamed-members.js';
 import { changedIntegerProperty, type ChangedValue } from './changed-integer-values.js';
+import type { QuantitySetMember } from './step-quantity-set-sources.js';
 import { declaredNominalValueType, serializeNominalValue } from './declared-property-type.js';
 import type { SourceEnumeration } from './step-property-set-enumerations.js';
 import { changedCount, quantityValueToken, wholeCountMeasure } from './quantity-count-value.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
+import { unitsInFile, type UnitUse } from './step-unit-reference.js';
 import {
   type PropertySetContext,
-  findUnitId,
   resolveOwnerHistoryRef,
 } from './step-property-set-readers.js';
 
@@ -78,7 +79,7 @@ function enumeratedValueTokens(
   if (!source || typeof prop.value !== 'string' || !canReference(source.ref)) return null;
   // An explicitly supplied unit must stay on the single-value path unless the source enumeration carries that same unit.
   if (prop.unit) {
-    const requestedUnit = findUnitId(ctx, prop.unit, effective);
+    const requestedUnit = unitsInFile(ctx, effective).assignedLength(prop.unit, { measure: undefined, siScale: prop.unitSiScale });
     if (requestedUnit === null || source.unitRef !== requestedUnit || !canReference(requestedUnit)) return null;
   }
   // An explicit named valueType or declared dataType must match every emitted member's wrapper; non-string types fall through.
@@ -191,12 +192,14 @@ export function generatePropertySetEntities(
       const unitOccurrence = unitOccurrences.get(prop.name) ?? 0;
       if (units) unitOccurrences.set(prop.name, unitOccurrence + 1);
       const source = rows?.[occurrence];
-      if (source && canReferenceSourceMember(source.id, source.name !== prop.name)) {
-        if (source.name === prop.name) {
+      const asIs = source?.name === prop.name && !source.losesUnit;
+      if (source && canReferenceSourceMember(source.id, !asIs)) {
+        if (asIs) {
           propertyIds.push(source.id);
         } else {
           const id = ctx.allocateExpressId();
           const copy = renamedMemberLine(ctx, source.id, id, prop.name);
+          for (const unit of copy.lostUnits) unitReference(ctx, unit, effective, { measure: undefined, subject: `${pset.name}.${prop.name}`, entityId });
           lines.push(copy.line);
           memberCopies.push(copy);
           propertyIds.push(id);
@@ -233,16 +236,17 @@ export function generatePropertySetEntities(
       const changed = changedIntegerProperty(ctx.dataStore, entityId, propId, pset.name, prop, valueStr);
       if (changed !== null) changedValues.push(changed);
       // A unit the edit did not name stays the source member's own `Unit`
-      // reference: `findUnitId` resolves length units only, so a mass, angle or
-      // derived unit would be re-emitted as `$` (the property would then read in
-      // the project unit). `sourceUnits` only holds members whose edit named no
+      // reference, also one no name resolves to. `sourceUnits` only holds members whose edit named no
       // unit, so reuse does not depend on the overlay carrying a unit symbol.
       // Each occurrence of a repeated name keeps its own unit, in set order,
       // tracked independently of `sourceMembers`.
       const sourceUnitId = units?.[unitOccurrence] ?? undefined;
       const unitId = sourceUnitId !== undefined && canReferenceSourceMember(sourceUnitId)
         ? sourceUnitId
-        : prop.unit ? findUnitId(ctx, prop.unit, effective) : null;
+        : prop.unit ? unitReference(ctx, prop.unit, effective, {
+          measure: /^\(?(\w+)\(/.exec(valueStr)?.[1] ?? prop.dataType, subject: `${pset.name}.${prop.name}`, entityId,
+          siScale: prop.unitSiScale, // only set while the unit is the one the file states
+        }) : null;
       const unitStr = unitId !== null ? ref(unitId) : null;
 
       // A list value is an `IfcPropertyListValue`: `NominalValue` is a single
@@ -288,19 +292,37 @@ export function generatePropertySetEntities(
   return { lines, count, generatedTypeOwnedPsetIds, changedValues, memberCopies };
 }
 
+/** `ctx.units` while an export runs; a caller without one gets the project's length units only. */
+function unitReference(ctx: PropertySetContext, name: string, effective: EffectiveEntityIndex, use: UnitUse): number | null {
+  if (ctx.units) return ctx.units.reference(name, use);
+  return unitsInFile(ctx, effective).assignedLength(name, use);
+}
+
+/** The unit `name` for a quantity of `ifcType`, never one of another dimension. */
+export function quantityUnitReference(
+  ctx: PropertySetContext, name: string, ifcType: string, effective: EffectiveEntityIndex, use: Omit<UnitUse, 'measure' | 'countOnly' | 'namedOnly'>,
+): number | null {
+  if (!ctx.units && ifcType !== 'IFCQUANTITYLENGTH') return null;
+  return unitReference(ctx, name, effective, { ...use, ...quantityUnitNeed(ifcType, ctx.targetSchema ?? ctx.dataStore.schemaVersion) });
+}
+
 /** Canonical scalar quantity serialization shared by ordinary and type-owned writers. */
 export function generateQuantityAtom(
   ctx: PropertySetContext, q: Quantity, effective: EffectiveEntityIndex,
-  requireExplicitUnitReference = false, target: IfcSchemaVersion = ctx.dataStore.schemaVersion,
+  owner: { entityId: number; setName: string } = { entityId: 0, setName: '' },
+  keptUnit?: (quantity: Quantity, ifcType: string) => number | undefined,
+  target: IfcSchemaVersion = ctx.dataStore.schemaVersion,
 ): { id: number; line: string } {
   const ifcType = quantityTypeToIfcType(q.type);
-  // Type-owned writer admission must not silently reinterpret explicit intent (#7355).
-  // Ordinary occurrence serialization keeps its existing API contract.
-  const unitId = q.unit !== undefined && ifcType === 'IFCQUANTITYLENGTH'
-    ? findUnitId(ctx, q.unit, effective) : null;
-  if (requireExplicitUnitReference && q.unit !== undefined && unitId === null) {
-    throw new Error(`Quantity ${q.name} explicit unit cannot resolve a native reference`);
-  }
+  const use = { subject: `${owner.setName}.${q.name}`, entityId: owner.entityId, quantityType: ifcType };
+  // The unit of a quantity from the file is its `explicitUnit`; `unit` is one an edit named (#14672).
+  const unitName = q.unit ?? q.explicitUnit;
+  let unitId = keptUnit?.(q, ifcType) ?? null;
+  if (unitId === null && unitName !== undefined) {
+    // An edit that repeats the symbol shown for the file's own unit means that unit, whatever its size.
+    const siScale = unitName === q.explicitUnit ? q.explicitUnitSiScale : undefined;
+    unitId = quantityUnitReference(ctx, unitName, ifcType, effective, { ...use, siScale });
+  } else if (unitId === null && q.explicitUnitUnresolved) ctx.units?.reportUnreadable(use);
   const id = ctx.allocateExpressId();
   const unit = unitId !== null ? serializeValue(ref(unitId)) : '$';
   const formula = getAttributeNamesForSchema(ifcType, ctx.dataStore.schemaVersion).includes('Formula') ? ',$' : '';
@@ -321,7 +343,9 @@ export function generateQuantitySetEntities(
   typeOwned = false,
   sourceText?: ReadonlyMap<string, SourceSetText>,
   keptGlobalId?: (setName: string, part: 'set' | 'rel') => string | undefined,
+  keptUnit?: (quantity: Quantity, ifcType: string) => number | undefined,
   target: IfcSchemaVersion = ctx.dataStore.schemaVersion,
+  members?: readonly QuantitySetMember[], canReferenceSourceMember: (id: number) => boolean = willBeEmitted,
 ): { lines: string[]; count: number; generatedSetIds: number[]; changedValues: ChangedValue[] } {
   const lines: string[] = [];
   const changedValues: ChangedValue[] = [];
@@ -330,18 +354,20 @@ export function generateQuantitySetEntities(
   const ownerHistoryRef = resolveOwnerHistoryRef(ctx, entityId, willBeEmitted, effective);
 
   for (const qset of qsets) {
-    // `Quantities` is `SET [1:?] OF IfcPhysicalQuantity` — same rule and same
-    // reasoning as `HasProperties` above; see that comment (#5199).
-    if (qset.quantities.length === 0) continue;
     const quantityIds: number[] = [];
 
-    for (const q of qset.quantities) {
-      const atom = generateQuantityAtom(ctx, q, effective, typeOwned, target);
+    for (const { id, row: q } of members ?? qset.quantities.map((row): QuantitySetMember => ({ row }))) {
+      // A quantity nobody edited stays the record of the file, a complex one with all it holds (#15056).
+      if (id !== undefined && canReferenceSourceMember(id)) { quantityIds.push(id); continue; }
+      if (!q) continue;
+      const atom = generateQuantityAtom(ctx, q, effective, { entityId, setName: qset.name }, keptUnit, target);
       const changed = changedCount(ctx.dataStore, entityId, atom.id, qset.name, q, target);
       if (changed !== null) changedValues.push(changed);
       lines.push(atom.line); quantityIds.push(atom.id); count++;
     }
 
+    // `Quantities` is `SET [1:?]`: no empty set, for the reason given at `HasProperties` above (#5199).
+    if (quantityIds.length === 0) continue;
     // Create IfcElementQuantity
     const qsetId = ctx.allocateExpressId();
     count++;

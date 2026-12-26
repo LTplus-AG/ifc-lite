@@ -16,6 +16,7 @@
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { copyMeshShell } from '@ifc-lite/geometry/compact';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { resolve as t } from '@/i18n/registry';
 import { isSeededSnapshot, sharedMeshedIds } from '@/lib/object-count';
 import { modelIndices } from '@/lib/model-placement/model-indices';
@@ -25,7 +26,10 @@ import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-back
 import type { FederatedModel, ViewerState } from '@/store';
 import { instancedPartMissing, storedOccurrenceOwners } from '@/store/instancedShardQueue';
 import { getViewerState } from '@/store/viewerStoreHandle';
+import { partitionResidentSharedMesh, remapStoredEntityIds, splitLiveSharedMesh, type SharedMeshState } from './shared-mesh-partition';
 import { storedShapesDisplaced } from './stored-shapes-frame';
+
+export { liveFlatMeshesForCpu, remapStoredEntityIds } from './shared-mesh-partition';
 
 type Model = Pick<FederatedModel, 'id' | 'name' | 'ifcDataStore' | 'geometryResult'>;
 
@@ -97,10 +101,17 @@ export async function readStoredFlatMeshes(model: Model): Promise<MeshData[] | n
  * index the model had when it was saved, which may be another model's by now (#14811). A re-mesh publishes all pieces
  * of an entity at once, so resident meshes replace that entity's stored ones as a group.
  * Every reader comes through here, so here a model whose stored meshes are out of place is refused.
+ *
+ * When `preserveSharedForRenderer` is `true` (hydration into live store geometry), colour-merged meshes remain intact
+ * so the renderer hides deleted owners via `hiddenEntities` and can restore them on undo. Otherwise (CPU analysis
+ * consumers), colour-merged meshes (both stored and already-resident) are partitioned by live vertex ownership so
+ * deleted triangles cannot leak into footprints/bounds and surviving siblings keep their own entity id when the
+ * primary host is deleted.
  */
 export function mergeStoredFlatMeshes(
-  state: Pick<ViewerState, 'toGlobalId' | 'getMutationView' | 'models' | 'modelPlacement'>, modelId: string,
+  state: SharedMeshState & Pick<ViewerState, 'modelPlacement'>, modelId: string,
   stored: readonly MeshData[], resident: readonly MeshData[],
+  preserveSharedForRenderer = false,
 ): MeshData[] {
   const model = state.models.get(modelId);
   if (model && storedShapesDisplaced(state, model)) throw new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced');
@@ -108,15 +119,34 @@ export function mergeStoredFlatMeshes(
   const edits = state.getMutationView(modelId), modelIndex = modelIndices(state.models).get(modelId);
   const merged: MeshData[] = [];
   for (const mesh of stored) {
+    const shared = hostsOtherEntities(mesh);
+    if (shared && !preserveSharedForRenderer) {
+      for (const part of splitLiveSharedMesh(state, modelId, mesh, { idsAreGlobal: false, edited, modelIndex })) {
+        merged.push(part);
+      }
+      continue;
+    }
     const globalId = state.toGlobalId(modelId, mesh.expressId);
-    if (edited.has(globalId) || edits?.isDeleted(mesh.expressId)) continue;
-    if (mesh.expressId === globalId && (modelIndex === undefined || mesh.modelIndex === modelIndex)) { merged.push(mesh); continue; }
+    if (edited.has(globalId) || (edits?.isDeleted(mesh.expressId) && !shared)) continue;
+    const mappedEntityIds = remapStoredEntityIds(state, modelId, mesh.entityIds);
+    const idsChanged = mappedEntityIds !== mesh.entityIds;
+    if (mesh.expressId === globalId && !idsChanged && (modelIndex === undefined || mesh.modelIndex === modelIndex)) {
+      merged.push(mesh);
+      continue;
+    }
     const shell = copyMeshShell(mesh); // compact meshes decode on access: a spread would decode them all
     shell.expressId = globalId;
+    if (idsChanged) shell.entityIds = mappedEntityIds;
     if (modelIndex !== undefined) shell.modelIndex = modelIndex;
     merged.push(shell);
   }
-  for (const mesh of resident) merged.push(mesh);
+  for (const mesh of resident) {
+    if (!preserveSharedForRenderer && hostsOtherEntities(mesh)) {
+      for (const part of partitionResidentSharedMesh(state, modelId, mesh)) merged.push(part);
+    } else {
+      merged.push(mesh);
+    }
+  }
   return merged;
 }
 
@@ -231,9 +261,10 @@ export async function whileBound<T>(bound: StoredBinding | undefined, work: () =
 }
 
 /** Read the flat meshes of the bound models. {@link withStoredFlatMeshes} checks them where they are used (#14770). */
-export async function readStoredModels(bound: StoredBinding): Promise<StoredMeshes> {
+export async function readStoredModels(bound: StoredBinding, shouldStop?: () => boolean): Promise<StoredMeshes> {
   const flat = new Map<string, readonly MeshData[]>();
   for (const entry of bound.values()) {
+    if (shouldStop?.()) throw new ModelShapesChangedError(entry.model);
     assertStillBound(entry);
     const meshes = await readStoredFlatMeshes(entry.model);
     if (meshes) flat.set(entry.model.id, meshes);

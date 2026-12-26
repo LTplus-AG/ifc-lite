@@ -19,6 +19,8 @@ import { HelpCircle, Wand2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { readSelector } from '@/lib/search/selector-to-rules';
+import { selectorProblem } from '@/lib/search/selector-problems';
+import { refusal } from '@/lib/refusal';
 import { groupsToSelectorText, type FilterGroup } from '@ifc-lite/rules';
 import { useTranslation } from '@/i18n';
 import { describeSelectorParseError, SelectorFeedbackList, type SelectorFeedback } from './SearchModal.filter.feedback';
@@ -46,12 +48,13 @@ export function SelectorTextEditor({ groups, onChange, schemaVersion }: Selector
       return;
     }
 
-    const { groups: readGroups, unsupported } = reading;
+    const { groups: readGroups } = reading;
+    const unsupported = reading.unsupported.map(selectorProblem);
 
     if (readGroups.length === 0) {
       setFeedback({
         tone: 'error',
-        lines: [t('searchModal.filterSelector.nothingMapped'), ...unsupported],
+        lines: [refusal('searchModal.filterSelector.nothingMapped'), ...unsupported],
       });
       return;
     }
@@ -59,10 +62,10 @@ export function SelectorTextEditor({ groups, onChange, schemaVersion }: Selector
     onChange(readGroups);
     setFeedback(
       unsupported.length > 0
-        ? { tone: 'warning', lines: [t('searchModal.filterSelector.appliedWithoutParts'), ...unsupported] }
+        ? { tone: 'warning', lines: [refusal('searchModal.filterSelector.appliedWithoutParts'), ...unsupported] }
         : null,
     );
-  }, [onChange, schemaVersion, t, text]);
+  }, [onChange, schemaVersion, text]);
 
   // Round-trips class-name / GlobalId groups back to selector text — a `+`
   // added via the builder's "Add group" button shows up here without

@@ -2,12 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import type { MutablePropertyView, NewEntity, StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { createCostStoreBackend, EntityRef } from '@ifc-lite/sdk';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
-import { encodeRoomAttributeValue } from '@/lib/collab/entity-reference-wire.js';
+import { encodeRoomAttributeValue, normalizeStepRealAttribute, referencedExpressIds } from '@/lib/collab/entity-reference-wire.js';
+import { pathForEntity } from '@/lib/collab/entity-paths.js';
+import { rememberRoomAttributes } from '@/lib/collab/room-attribute-restore.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
+import { mirrorTreeMoves } from '@/lib/collab/room-tree-moves.js';
+import { isTreeRelation, treeBefore } from '@/lib/collab/tree-relations.js';
 import { getMutationViewForModel, normalizeMutationModelId } from './mutation-view.js';
 import { ensureSourceRoomEntities } from './store-adapter-collab.js';
 import type { StoreApi } from './types.js';
@@ -19,13 +23,15 @@ export interface OverlaySnapshot {
   created: ReadonlySet<number>;
   deleted: ReadonlySet<number>;
   positional: ReadonlyMap<number, string>;
+  /** The added records that place elements in the tree: an edit can leave nothing of one. */
+  relations: ReadonlyMap<number, NewEntity>;
 }
 
 export function snapshotOverlay(view: MutablePropertyView | null): OverlaySnapshot {
-  if (!view) return { created: new Set(), deleted: new Set(), positional: new Map() };
-  const positional = new Map<number, string>();
+  if (!view) return { created: new Set(), deleted: new Set(), positional: new Map(), relations: new Map() };
+  const positional = new Map<number, string>(), added = view.getNewEntities();
   const ids = new Set([
-    ...view.getNewEntities().map(entity => entity.expressId),
+    ...added.map(entity => entity.expressId),
     ...view.getMutations().map(mutation => mutation.entityId),
   ]);
   for (const id of ids) {
@@ -33,9 +39,10 @@ export function snapshotOverlay(view: MutablePropertyView | null): OverlaySnapsh
     if (entries.length > 0) positional.set(id, JSON.stringify(entries));
   }
   return {
-    created: new Set(view.getNewEntities().map(entity => entity.expressId)),
+    created: new Set(added.map(entity => entity.expressId)),
     deleted: new Set(view.getTombstones()),
     positional,
+    relations: new Map(added.filter(({ type }) => isTreeRelation(type)).map(entity => [entity.expressId, entity])),
   };
 }
 
@@ -62,26 +69,82 @@ export function mirrorStoreOverlayDelta(
   const view = getMutationViewForModel(store, modelId);
   if (!view) return;
   const created = view.getNewEntities().map(entity => entity.expressId).filter(id => !before.created.has(id));
-  if (created.length > 0 && !ensureSourceRoomEntities(store, modelId, editor, created, dataStore, undefined, afterCreate)) {
-    throw new Error(`bim.store: the new ${label} entities could not be published to the room`);
-  }
-  for (const id of view.getTombstones()) {
-    if (!before.deleted.has(id)) state.mirrorEntityRemove(modelId, id);
-  }
+  const isNew = new Set(created);
+  const removed = [...view.getTombstones()].filter(id => !before.deleted.has(id));
+  const edits: Array<{ id: number; name: string; value: unknown; mayRefer: boolean }> = [];
+  const roots = new Set<number>(created);
   for (const id of new Set(view.getMutations().map(mutation => mutation.entityId))) {
-    if (created.includes(id) || view.isDeleted(id)) continue;
-    const positions = view.getPositionalMutationsForEntity(id);
-    if (!positions || JSON.stringify([...positions]) === before.positional.get(id)) continue;
-    const type = view.getNewEntity(id)?.type ?? dataStore.getEntity?.(id)?.type ?? dataStore.entities.getTypeName(id);
+    if (isNew.has(id) || view.isDeleted(id)) continue;
+    const positions = view.getPositionalMutationsForEntity(id), previous = before.positional.get(id);
+    if (!positions || JSON.stringify([...positions]) === previous) continue;
+    const type = (view.getNewEntity(id) ?? dataStore.getEntity?.(id))?.type ?? dataStore.entities.getTypeName(id);
     const names = attributeNamesForStore(dataStore, type);
     const referenceSlots = referenceAttributeSlotsForStore(dataStore, type);
+    roots.add(id);
     for (const [index, value] of positions) {
-      const name = names[index];
-      if (!name) continue;
-      state.mirrorAttributeEdit(modelId, id, `bsi::ifc::prop::${name}`,
-        encodeRoomAttributeValue(dataStore, value ?? null, referenceSlots[index] ?? false));
+      const mayRefer = referenceSlots[index] ?? false;
+      for (const refId of referencedExpressIds(value, mayRefer)) roots.add(refId);
+      if (names[index]) {
+        edits.push({
+          id,
+          name: `bsi::ifc::prop::${names[index]}`,
+          value: normalizeStepRealAttribute(type, names[index], value) ?? null,
+          mayRefer,
+        });
+      }
     }
   }
+  if (created.length + removed.length + edits.length === 0) return;
+  const editedIds = [...new Set(edits.map(edit => edit.id))];
+  const alreadyMaterialized = new Set(editedIds.filter(id => pathForEntity(dataStore, id) !== null));
+  const tree = treeBefore(dataStore, {
+    isDeleted: id => before.deleted.has(id),
+    getNewEntity: id => before.relations.get(id),
+    getPositionalMutationsForEntity: id => new Map<number, unknown>(JSON.parse(before.positional.get(id) ?? '[]')),
+  }, [...created, ...editedIds, ...removed]);
+  // One room transaction: what was sent before a refusal is taken back before anyone sees it (#14700).
+  let failure: unknown;
+  const published = ensureSourceRoomEntities(store, modelId, editor, roots, dataStore, undefined, () => {
+    // What the room held, not what the file says: that can name records the room never got.
+    const restore = [...alreadyMaterialized].map(id => rememberRoomAttributes(state.collabSession, dataStore, id));
+    let takeBackMoves = () => {}, tried = 0;
+    try {
+      if (created.length > 0) afterCreate?.();
+      for (const id of editedIds) {
+        if (!pathForEntity(dataStore, id)) {
+          throw new Error(`bim.store: the ${label} edit on #${id} could not be published to the room`);
+        }
+      }
+      for (const { id, name, value, mayRefer } of edits) {
+        if (!alreadyMaterialized.has(id)) continue;
+        if (state.mirrorAttributeEdit(modelId, id, name, encodeRoomAttributeValue(dataStore, value, mayRefer)) === false) {
+          throw new Error(`bim.store: the ${label} edit on #${id}.${name} could not be published to the room`);
+        }
+      }
+      // Before the removals: a storey takes the places of all it still holds with it.
+      takeBackMoves = mirrorTreeMoves(state, modelId, dataStore, view, tree);
+      for (const id of removed) {
+        tried += 1;
+        state.mirrorEntityRemove(modelId, id);
+      }
+    } catch (error) {
+      failure = error;
+      // First what is gone, for the rest to go back to. The one that failed too: it can have left the room before it did.
+      for (const id of removed.slice(0, tried).reverse()) {
+        try { state.mirrorEntityRestore(modelId, id); }
+        catch (restoreError) { console.error(`could not bring back #${id}`, restoreError); }
+      }
+      try { takeBackMoves(); }
+      catch (restoreError) { console.error('could not take back where the moved elements belong', restoreError); }
+      for (const putBack of restore) putBack();
+      throw error;
+    }
+  });
+  if (published) return;
+  if (created.length === 0 && failure) throw failure;
+  throw new Error(created.length > 0
+    ? `bim.store: the new ${label} entities could not be published to the room`
+    : `bim.store: the ${label} edits could not be published to the room`);
 }
 
 /**

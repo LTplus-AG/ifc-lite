@@ -107,7 +107,6 @@ export const pack12Fr = {
   "documentMenu.namePrompt": "Nom du document",
   "documentMenu.copySuffix": "{name} (copie)",
   "documentMenu.imported": "Document « {name} » importé",
-  "documentMenu.importFailed": "Échec de l’import du document",
   "documentMenu.importFailedWithReason": "Échec de l’import du document : {reason}",
   "documentMenu.actions": "Actions du document",
   "documentMenu.actionsTitle": "Renommer, dupliquer, supprimer, exporter ou importer un document",

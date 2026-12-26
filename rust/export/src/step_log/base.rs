@@ -82,6 +82,8 @@ pub(crate) struct Quantity {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct QSet {
     pub(crate) name: String,
+    /// The record it was read from; `None` for a set of the session.
+    pub(crate) source: Option<u32>,
     pub(crate) quantities: Vec<Quantity>,
 }
 
@@ -206,25 +208,25 @@ impl<'s, 'a> BaseSets<'s, 'a> {
     /// export writes it and under its Name. A complex member's parts come from
     /// set `set`'s source listing where the source set lists it, else the
     /// budget marker.
-    pub(crate) fn member_rows(&self, set: u32, members: &[LiveMember]) -> Vec<Prop> {
+    pub(crate) fn member_rows(&self, o: &Overlay, set: u32, members: &[LiveMember]) -> Vec<Prop> {
         let first_index = self.source_member_indices(set);
         members
             .iter()
             .map(|m| {
                 let index = first_index.get(&m.id).copied().unwrap_or(usize::MAX);
-                self.row(set, index, &m.ty, &m.attrs, &m.name)
+                self.row(o, set, index, &m.ty, &m.attrs, &m.name)
             })
             .collect()
     }
 
     /// One property row of set `set`, its member at `index` read under `name`.
-    fn row(&self, set: u32, index: usize, pty: &str, pattrs: &[JsVal], name: &str) -> Prop {
+    fn row(&self, o: &Overlay, set: u32, index: usize, pty: &str, pattrs: &[JsVal], name: &str) -> Prop {
         let (ty, value, data_type) = if pty == "IFCCOMPLEXPROPERTY" {
             self.complex_values().get(&(set, index)).cloned().unwrap_or_else(complex::budget_spent)
         } else {
             self.property_value(pty, pattrs)
         };
-        let unit = explicit_unit(self.src, pty, pattrs);
+        let unit = explicit_unit(self, o, pty, pattrs);
         Prop { name: name.to_string(), ty, value, unit, data_type }
     }
 
@@ -281,7 +283,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
                 quantities.push(Quantity { name: qname.to_string(), ty: quantity_type_of(&qty_type), value });
             }
         }
-        (!quantities.is_empty()).then_some(QSet { name, quantities })
+        (!quantities.is_empty()).then_some(QSet { name, source: Some(qid), quantities })
     }
 }
 
@@ -334,8 +336,8 @@ pub(crate) fn refs(v: Option<&JsVal>) -> Vec<u32> {
 /// monetary symbol normalises to a length-unit NAME. A conversion-based unit's
 /// symbol can: an uncommon name passes through `conversionUnitSymbol`
 /// unchanged. So SI and derived units report a symbol that cannot match, and
-/// conversion-based ones report their name's symbol.
-fn explicit_unit(src: &Source<'_>, ty: &str, attrs: &[JsVal]) -> Option<String> {
+/// conversion-based ones report the symbol of the name they have now (#15062).
+fn explicit_unit(base: &BaseSets<'_, '_>, o: &Overlay, ty: &str, attrs: &[JsVal]) -> Option<String> {
     let slot = match ty {
         "IFCPROPERTYBOUNDEDVALUE" => slot::IfcPropertyBoundedValue::UNIT.index(),
         "IFCPROPERTYSINGLEVALUE" => slot::IfcPropertySingleValue::UNIT.index(),
@@ -343,7 +345,7 @@ fn explicit_unit(src: &Source<'_>, ty: &str, attrs: &[JsVal]) -> Option<String> 
         _ => return None,
     };
     let unit_ref = attrs.get(slot)?.as_num()? as u32;
-    match src.entity(unit_ref) {
+    match base.live(o, unit_ref) {
         Some((uty, uattrs)) if uty == "IFCCONVERSIONBASEDUNIT" => {
             let name = uattrs.get(slot::IfcConversionBasedUnit::NAME.index()).and_then(JsVal::as_str).unwrap_or("");
             Some(super::units::conversion_unit_symbol(name))

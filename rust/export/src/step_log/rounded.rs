@@ -11,14 +11,16 @@ use super::attrs::schema_names;
 use super::finished::Changed;
 use super::jsval::{js_number_to_string, json_number};
 use super::pass::Pass;
+use super::values::Unwritable;
 
-/// The values rounded in one slot: each as given, and the digits written.
-pub(crate) type Notes = Vec<(String, String)>;
+/// The values rounded in one slot: each as given, and the digits written, or
+/// `None` for a number that is not finite, which leaves the slot without a value.
+pub(crate) type Notes = Vec<(String, Option<String>)>;
 
 /// `noteSlot`'s filter: keeps `value` if `digits` is another number.
 pub(crate) fn note(notes: &mut Notes, value: &Value, digits: &str) {
     if !is_given(value, digits) {
-        notes.push((shown(value), digits.to_string()));
+        notes.push((shown(value), Some(digits.to_string())));
     }
 }
 
@@ -76,27 +78,58 @@ pub(crate) fn is_given(value: &Value, digits: &str) -> bool {
 pub(crate) fn message(place: &str, given: &str, digits: Option<&str>, holder: &str) -> String {
     match digits {
         Some(digits) => format!("{place}: {given} was written as {digits}, because this {holder} holds whole numbers only."),
+        // Text is shown in quotes, so these are numbers.
+        None if matches!(given, "Infinity" | "-Infinity" | "NaN") => format!("{place}: {given} is not a finite number, so the {holder} was written without a value."),
         None => format!("{place}: {given} cannot be written as a whole number, so the {holder} was written without a value."),
     }
 }
 
-/// `RoundedSlots`: the rounded values of one record, by the slot they were written to.
+/// `RoundedSlots`: the rounded values of one record, by the slot they were
+/// written to, or why the value set there cannot be written.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Rounded(Vec<(usize, Notes)>);
+pub(crate) struct Rounded(Vec<(usize, Result<Notes, Unwritable>)>);
 
 impl Rounded {
     /// Slot `index` was written with `notes`, which replace what it held before.
-    pub(crate) fn set(&mut self, index: usize, notes: Notes) {
+    fn set(&mut self, index: usize, notes: Result<Notes, Unwritable>) {
         self.0.retain(|(slot, _)| *slot != index);
-        if !notes.is_empty() {
+        if !matches!(&notes, Ok(notes) if notes.is_empty()) {
             self.0.push((index, notes));
         }
+    }
+
+    /// `noteSlot`: writes slot `index` with `serialize`. `None` is a refused
+    /// edit, which leaves the slot as it is. A value that cannot be written is
+    /// kept as its error, as a later edit may replace it (#15053):
+    /// [`Self::refuse_unwritable`] has the last word.
+    pub(crate) fn slot(&mut self, index: usize, serialize: impl FnOnce(&mut Notes) -> Result<Option<String>, Unwritable>) -> Option<String> {
+        let mut notes = Notes::new();
+        match serialize(&mut notes) {
+            Ok(token) => {
+                if token.is_some() {
+                    self.set(index, Ok(notes));
+                }
+                token
+            }
+            Err(error) => {
+                self.set(index, Err(error));
+                // Never in a file: the record is refused unless the slot is written again.
+                Some("*".to_string())
+            }
+        }
+    }
+
+    /// `refuseUnwritable`: refuses a record that still holds a value that
+    /// cannot be written once all its edits are applied.
+    pub(crate) fn refuse_unwritable(&self) -> Result<(), Unwritable> {
+        self.0.iter().find_map(|(_, notes)| notes.as_ref().err()).map_or(Ok(()), |error| Err(error.clone()))
     }
 
     /// `retypeRoundedSlots`: in the slots a retype moves the attributes to; one
     /// the new class lacks is dropped.
     pub(crate) fn retyped(self, from: &str, to: &str, schema: &str) -> Self {
-        let (before, after) = (schema_names(from, schema), schema_names(to, schema));
+        // As in `retype_tokens`: without both layouts every argument stays in its slot.
+        let (Some(before), Some(after)) = (super::retype::layout(schema, from), super::retype::layout(schema, to)) else { return self };
         Self(self.0.into_iter().filter_map(|(slot, notes)| {
             let name = before.get(slot)?;
             Some((after.iter().position(|other| other == name)?, notes))
@@ -104,18 +137,18 @@ impl Rounded {
     }
 
     /// `noteRoundedRecord`: names the values in record `id`, which this export
-    /// writes as class `upper`.
+    /// writes as class `upper`. [`Self::refuse_unwritable`] has passed.
     pub(crate) fn report(self, pass: &mut Pass<'_, '_>, id: u32, upper: &str) {
         let names = schema_names(upper, pass.schema);
         for (slot, notes) in self.0 {
             let attribute = names.get(slot).map_or_else(|| slot.to_string(), |name| (*name).to_string());
             let class = ifc_lite_core::IfcType::from_str(upper);
             let place = format!("Attribute {attribute} of #{id} ({})", class.name());
-            pass.rounded.extend(notes.into_iter().map(|(given, digits)| Changed {
+            pass.rounded.extend(notes.into_iter().flatten().map(|(given, digits)| Changed {
                 record: id,
                 attribute: attribute.clone(),
-                message: message(&place, &given, Some(&digits), "attribute"),
-                written: Some(digits),
+                message: message(&place, &given, digits.as_deref(), "attribute"),
+                written: digits,
             }));
         }
     }
@@ -147,16 +180,16 @@ mod tests {
     #[test]
     fn an_edit_of_a_slot_replaces_its_notes_14870() {
         let mut rounded = Rounded::default();
-        rounded.set(8, vec![("2.5".into(), "3".into())]);
-        rounded.set(9, vec![("1.5".into(), "2".into())]);
-        rounded.set(8, Notes::new());
-        assert_eq!(rounded.0, [(9, vec![("1.5".to_string(), "2".to_string())])]);
+        rounded.set(8, Ok(vec![("2.5".into(), Some("3".into()))]));
+        rounded.set(9, Ok(vec![("1.5".into(), Some("2".into()))]));
+        rounded.set(8, Ok(Notes::new()));
+        assert_eq!(rounded.0, [(9, Ok(vec![("1.5".to_string(), Some("2".to_string()))]))]);
     }
 
     #[test]
     fn a_retype_moves_the_notes_with_the_attribute_14870() {
         let mut rounded = Rounded::default();
-        rounded.set(8, vec![("2.5".into(), "3".into())]);
+        rounded.set(8, Ok(vec![("2.5".into(), Some("3".into()))]));
         assert!(rounded.clone().retyped("IFCSTAIRFLIGHT", "IFCWALL", "IFC4").0.is_empty());
         assert_eq!(rounded.retyped("IFCSTAIRFLIGHT", "IFCSTAIRFLIGHT", "IFC4").0.len(), 1);
     }

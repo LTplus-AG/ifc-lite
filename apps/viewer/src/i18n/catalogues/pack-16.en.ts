@@ -152,7 +152,6 @@ export const pack16En = {
   'document.block.topicNotLoaded': '{guid} (not loaded)',
   'document.block.pickTopicOption': 'Pick a topic…',
   'document.block.topicSnapshotLabel': 'Viewpoint snapshot',
-  'document.block.imageReadError': 'Could not read the image',
   // DocumentPanel.tsx (#4918 doc slice): the "Add block" menu (a sibling
   // to the existing addBlock.spacer key).
   'document.addBlock.text': 'Text with fields',

@@ -135,7 +135,7 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
         </IconButton>
       </header>
 
-      <div className="border-b px-2 pt-2">
+      <div className="border-b px-2 @max-3xs/panel:px-1 pt-2">
         {hostModelId && (
           <div className="mb-2 flex items-center gap-2 px-1 text-xs text-muted-foreground">
             <span>{t('properties.modelMetadata.unknownModel')}</span>
@@ -165,9 +165,9 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
                 disabled={!available}
                 onClick={() => { if (available) setTabSelection({ revision: request.revision, tab: id }); }}
                 onKeyDown={(event) => handleTabKeyDown(event, id)}
-                className="inline-flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted aria-selected:bg-muted aria-selected:text-foreground disabled:opacity-50"
+                className="inline-flex max-w-full min-w-0 items-center gap-1 rounded px-2 py-1 @max-3xs/panel:gap-0.5 @max-3xs/panel:px-0.5 text-left text-xs text-muted-foreground hover:bg-muted aria-selected:bg-muted aria-selected:text-foreground disabled:opacity-50"
               >
-                <Icon className="h-3.5 w-3.5" />{t(labelKey)}
+                <Icon className="h-3.5 w-3.5 shrink-0" /><span className="min-w-0 break-words hyphens-auto">{t(labelKey)}</span>
               </PlainButton>
             );
           })}

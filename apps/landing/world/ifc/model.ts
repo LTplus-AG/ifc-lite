@@ -13,7 +13,6 @@ import { uuidToIfcGuid } from '@ifc-lite/encoding';
 import { StepAppender } from './step.ts';
 import type { Vec3 } from './step.ts';
 import type { Profile, Solid } from './shapes.ts';
-import type { Style } from './styles.ts';
 import { ElementWriter } from './writer.ts';
 
 type Discipline = 'architecture' | 'structure' | 'services';

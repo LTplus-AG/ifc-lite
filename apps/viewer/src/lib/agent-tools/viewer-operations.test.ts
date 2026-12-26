@@ -10,8 +10,9 @@ import { setImmediate } from 'node:timers/promises';
 import type { Renderer } from '@ifc-lite/renderer';
 import { coordinationDashboard } from '@/lib/charts/presets';
 import { registerAgentViewportHost } from '@/lib/agent-bridge/viewport-host';
+import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { configuredView } from '@/test/agent-tools-fixture';
+import { configuredView, parseProjectOnly } from '@/test/agent-tools-fixture';
 import { ClashNamespace, createBimContext } from '@ifc-lite/sdk';
 import { summarizeClashes, type ClashResult } from '@ifc-lite/clash';
 import { LocalBackend } from '@/sdk/local-backend';
@@ -140,9 +141,11 @@ describe('parameterized native viewer operations (#10525 follow-up)', () => {
   it('exports a real changed IFC artifact without downloading or discarding pending edits (#10796)', async () => {
     const view = new MutablePropertyView(null, 'A');
     view.setAttribute(1, 'Name', 'AGENT-EXPORTED-WALL');
+    view.setProperty(1, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
     useViewerStore.setState({ mutationViews: new Map([['A', view]]), mutationVersion: 1 });
-    const result = data<{ committed: boolean; result: { artifact: { artifact_id: string }; files: Array<{ model_id: string }> } }>(await execute('exports.changedModels'));
+    const result = data<{ committed: boolean; result: { artifact: { artifact_id: string }; files: Array<{ model_id: string; warnings: string[] }> } }>(await execute('exports.changedModels'));
     assert.equal(result.committed, true);
+    assert.ok(result.result.files[0].warnings.some(warning => warning.includes('The unit "furlong" could not be written for Pset_New.A of ')), '#14672 the caller learns which value lost its unit');
     assert.equal(result.result.files[0].model_id, 'A');
     const chunk = data<{ data: string; next_offset: number | null }>(await dispatchMainViewerTool(host, 'viewer_artifact_read', { artifact_id: result.result.artifact.artifact_id, offset: 0, length: 65536 }));
     assert.equal(chunk.next_offset, null);
@@ -153,6 +156,34 @@ describe('parameterized native viewer operations (#10525 follow-up)', () => {
     assert.equal(unload.isError, true);
     assert.match(unload.text, /unexported changes/);
     assert.ok(useViewerStore.getState().models.has('A'));
+  });
+  it('gives the reason when a schedule that IFC2X3 cannot hold is the only change', async () => {
+    const before = useViewerStore.getState(), models = new Map(before.models), model = models.get('A')!;
+    models.set('A', { ...model, schemaVersion: 'IFC2X3', ifcDataStore: await parseProjectOnly('IFC2X3') });
+    const task = { expressId: 0, globalId: 'new', name: 'New', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] };
+    const scheduleData = { hasSchedule: true, workSchedules: [], sequences: [], workCalendars: [], tasks: [task] };
+    const only = { models, scheduleData, scheduleIsEdited: false, scheduleSourceModelId: 'A' };
+    const REASON = 'Schedule changes are not exported, because a schedule cannot be written to an IFC2X3 file.';
+    try {
+      useViewerStore.setState({ ...only, mutationViews: new Map() });
+      const refused = await execute('exports.changedModels');
+      assert.equal(refused.isError, true);
+      assert.ok(refused.text.includes(REASON), refused.text);
+      // Another model that fails for a different reason must not hide the refused schedule.
+      const lost = new MutablePropertyView(null, 'lost');
+      lost.setAttribute(1, 'Name', 'Renamed');
+      useViewerStore.setState({ ...only, models: new Map([...models, ['lost', { ...model, id: 'lost', name: 'lost', ifcDataStore: null }]]), mutationViews: new Map([['lost', lost]]), mutationVersion: 1 });
+      const failed = await execute('exports.changedModels');
+      assert.equal(failed.isError, true);
+      assert.ok(failed.text.includes('lost: Model data is unavailable for export') && failed.text.includes(`${model.name}: ${REASON}`), failed.text);
+      const view = new MutablePropertyView(null, 'A');
+      view.setAttribute(1, 'Name', 'Renamed');
+      useViewerStore.setState({ ...only, mutationViews: new Map([['A', view]]), mutationVersion: 1 });
+      const { result } = data<{ result: { schedule_spliced: boolean; schedule_refused: string | null } }>(await execute('exports.changedModels'));
+      assert.deepEqual([result.schedule_spliced, result.schedule_refused], [false, REASON]);
+    } finally {
+      useViewerStore.setState({ models: before.models, scheduleData: before.scheduleData, scheduleIsEdited: before.scheduleIsEdited, scheduleSourceModelId: before.scheduleSourceModelId });
+    }
   });
   it('reports the actual artifact filename for a long single-model name (#10795 item 82)', async () => {
     const models = new Map(useViewerStore.getState().models);

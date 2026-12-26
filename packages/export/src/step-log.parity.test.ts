@@ -44,6 +44,7 @@ interface Case {
   log: { mutations: unknown[]; newEntities?: NewEntity[]; georefMutations?: StepExportOptions['georefMutations'] };
   expected: string[];
   wholeWarnings?: string[];
+  warnings?: string[];
 }
 
 interface MergedCase {
@@ -106,7 +107,7 @@ function normalise(lines: string[], maxId: number, sourceGuids: ReadonlySet<stri
 
 /** The warnings for values rounded, or left out, where only whole numbers can stand (#14870). */
 const whole = (warnings: readonly string[]): string[] =>
-  warnings.filter((w) => /(?:holds whole numbers only|cannot be written as a whole number, so the property was written without a value)\.$/.test(w));
+  warnings.filter((w) => /(?:holds whole numbers only|cannot be written as a whole number, so the property was written without a value|is not a finite number, so the (?:property|attribute) was written without a value)\.$/.test(w));
 
 describe('mutation-log STEP export parity with the Rust writer (#5941)', () => {
   it('carries cases', () => {
@@ -133,6 +134,7 @@ describe('mutation-log STEP export parity with the Rust writer (#5941)', () => {
       const sourceGuids = new Set(source.flatMap((l) => [...l.matchAll(/'([0-9A-Za-z_$]{22})'/g)].map((m) => m[1])));
       expect(normalise(lines, maxId, sourceGuids)).toEqual(c.expected);
       expect(whole(result.stats.warnings)).toEqual(c.wholeWarnings ?? []);
+      if (c.warnings !== undefined) expect([...result.stats.warnings].sort()).toEqual([...c.warnings].sort());
     });
   }
 

@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "For #14822, taking every older edit as text writes the record number of one file into the model of another.",
+  "key": "packages/collab/src/snapshot/older-attribute-edits.ts",
+  "mutation": "tests/evidence/14822-older-edits/older-edits.oracle.patch",
+  "test": "packages/collab/test/older-attribute-edits.test.ts"
+}

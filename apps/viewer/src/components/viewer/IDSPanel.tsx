@@ -20,7 +20,7 @@ import { useChanged } from '@/hooks/useChanged';
 import { FileText, Trash2, Upload } from 'lucide-react';
 import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useIDS } from '@/hooks/useIDS';
-import { resolveValidationTarget } from '@/hooks/ids/resolveValidationTarget';
+import { resolveValidationTarget, shownIdsError } from '@/hooks/ids/resolveValidationTarget';
 import { useViewerStore } from '@/store';
 import { endIdsRowFocusPresentation } from '@/lib/ids/visibility-ownership';
 import { IDSCorrectionDialog, getCorrectableRequirements } from './IDSCorrectionDialog';
@@ -224,7 +224,7 @@ export function IDSPanel({ onClose, embedded = false }: IDSPanelProps) {
         { id: 'ids-unload', label: t('idsPanel.unload'), icon: <Trash2 className="h-4 w-4" />, onSelect: () => { clearIDS(); clearValidation(); } },
       ] : undefined}
       dialogs={document && <HiddenFileInput ref={fileInputRef} accept=".ids,.xml" onChange={handleFileSelect} />}
-      error={error ? (typeof error === 'string' ? error : t(error.labelKey, error.params)) : null}
+      error={error ? shownIdsError(error, t) : null}
       progress={loading && progress ? idsProgressState(progress, t, locale) : null}
       staleFor={report}
     >

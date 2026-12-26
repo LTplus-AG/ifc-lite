@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
+import { shownRefusal, type Refusal } from '@/lib/refusal';
 import {
   probeTileAccess,
   validateCustomBasemap,
@@ -37,7 +38,7 @@ export function CustomBasemapEditor() {
   const [maximumLevel, setMaximumLevel] = useState(
     stored?.maximumLevel === undefined ? '' : String(stored.maximumLevel),
   );
-  const [problem, setProblem] = useState<{ field: CustomBasemapField; message: string } | null>(null);
+  const [problem, setProblem] = useState<{ field: CustomBasemapField; refusal: Refusal } | null>(null);
   const problemId = useId();
   const validation = (field: CustomBasemapField) => problem?.field === field
     ? { 'aria-invalid': true, 'aria-describedby': problemId, onInput: () => setProblem(null) }
@@ -55,7 +56,7 @@ export function CustomBasemapEditor() {
       maximumLevel: maximumLevel.trim() === '' ? undefined : Number(maximumLevel),
     });
     if (!result.ok) {
-      setProblem({ field: result.field, message: result.message });
+      setProblem(result);
       return;
     }
     setProblem(null);
@@ -164,20 +165,20 @@ export function CustomBasemapEditor() {
       </div>
 
       {problem && (
-        <p id={problemId} role="alert" className="break-words text-2xs leading-tight text-danger">{problem.message}</p>
+        <p id={problemId} role="alert" className="break-words text-2xs leading-tight text-danger">{shownRefusal(problem.refusal, t)}</p>
       )}
       {probe?.status === 'blocked' && (
-        <p role="alert" className="text-2xs leading-tight text-danger">{probe.message}</p>
+        <p role="alert" className="text-2xs leading-tight text-danger">{probe.refusal && shownRefusal(probe.refusal, t)}</p>
       )}
       {/* CORS passed, but the server still refused the tile (401/403). Calm
           `role="status"` wording would read as reassurance for a basemap that
           will never draw, so an actionable probe result gets alert treatment. */}
       {probe?.status === 'ok' && probe.concerning && (
-        <p role="alert" className="text-2xs leading-tight text-warn">{probe.message}</p>
+        <p role="alert" className="text-2xs leading-tight text-warn">{probe.refusal && shownRefusal(probe.refusal, t)}</p>
       )}
       {probe?.status === 'ok' && !probe.concerning && (
         <output className="block text-2xs leading-tight text-muted-foreground">
-          {probe.message ?? t('cesiumGeo.basemap.okStatus')}
+          {probe.refusal ? shownRefusal(probe.refusal, t) : t('cesiumGeo.basemap.okStatus')}
         </output>
       )}
     </div>

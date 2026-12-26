@@ -29,6 +29,7 @@ import { getCached, setCached, deleteCached, writeOfHit, type CacheResult } from
 import { recordFirstVisible } from '../lib/perf/loadTrace.js';
 import { publishMetadataAtMark } from '../lib/geometry-restore-gate.js';
 import { yieldForPaint } from '@ifc-lite/data';
+import { loadPhase } from '@/lib/file-opening-text';
 
 const cacheMiss = (): CacheLoadResult => ({ success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0 });
 const loadCacheRuntime = () => import('./ifcCacheRuntime.js').catch((error: unknown) => {
@@ -137,7 +138,7 @@ export function useIfcCache() {
       // A newer load can own active-model progress after the lookup or runtime import.
       if (isStale?.()) return cacheMiss();
 
-      setProgress({ phase: 'Loading from cache', percent: 10 });
+      setProgress({ ...loadPhase('fromCache'), percent: 10 });
 
       // Reset geometry first so Viewport detects this as a new file
       setGeometryResult(null);
@@ -178,7 +179,7 @@ export function useIfcCache() {
         }
 
         // Before anything draws: an entry with a shard that cannot be read throws, is deleted and the file is parsed.
-        const shards = adopted ? [] : readCachedInstancedShards({ dataStore, cacheBuffer, cacheBlob, headerInfo, geometrySection }); // an adoption drew its own
+        const shards = adopted ? [] : readCachedInstancedShards({ dataStore, cacheBuffer, cacheBlob, headerInfo, geometrySection }, cacheResult); // an adoption drew its own
         let allMeshes: MeshData[] = [];
         let superseded = false;
         let firstVisible: Promise<void> | undefined;
@@ -209,7 +210,7 @@ export function useIfcCache() {
               if (i === 0) firstVisible = recordFirstVisible(trace, trace.milestone('geometry.firstAppend')); // every load: ifc_model_loaded reads it (#6961)
               if ((i & 3) === 3 || i === open.chunks.length - 1) {
                 setProgress({
-                  phase: 'Loading geometry from cache',
+                  ...loadPhase('geometryFromCache'),
                   percent: 20 + Math.round((70 * (i + 1)) / open.chunks.length),
                 });
               }
@@ -282,7 +283,7 @@ export function useIfcCache() {
 
       trace.milestone('cache.storeReady'); // #6961: spatial tree and properties are queryable from here
       if (!earlyPublished) trace.milestone('load.metadataInteractive'); // no stored scene: the mark is the whole load
-      setProgress({ phase: 'Complete (from cache)', percent: 100 });
+      setProgress({ ...loadPhase('completeFromCache'), percent: 100 });
       const totalCacheTime = performance.now() - cacheLoadStart;
       console.log(`[useIfcCache] ✓ ${fileName} (cached) → ${meshCount} meshes | ${totalCacheTime.toFixed(0)}ms`);
       adopted = null; // served: Scene sync owns the adoption now
@@ -324,7 +325,7 @@ export function useIfcCache() {
     geometry: GeometryData,
     sourceBuffer: ArrayBuffer | SharedArrayBuffer,
     fileName: string,
-    options: { lastModified?: number; fullSourceHash?: Promise<string | undefined> } = {}
+    options: { lastModified?: number; fullSourceHash?: Promise<string | undefined>; ownFrame?: boolean } = {}
   ): Promise<SnapshotEntry | null> => {
     // The raw source is never persisted (cacheTier.ts `planCacheWrite`): on
     // re-open the freshly read file buffer rehydrates the lazy accessors, so a
@@ -368,7 +369,7 @@ export function useIfcCache() {
         fileName,
         sourceBuffer.byteLength,
         undefined,
-        { lastModified, fullSourceHash, sourceContentKey: dataStore.source.contentKey ?? undefined },
+        { lastModified, fullSourceHash, ownFrame: options.ownFrame, sourceContentKey: dataStore.source.contentKey ?? undefined, dropCensus: dataStore.dropCensus },
       );
       if (!write) return null;
       console.log(`[useIfcCache] ✓ Cache saved successfully (mtime=${lastModified ?? 'n/a'}, fullHash=${fullSourceHash ? 'yes' : 'no'})`);

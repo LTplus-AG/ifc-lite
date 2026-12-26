@@ -74,11 +74,12 @@ class Sheet {
 
   frame(t: number): void {
     this.holdStill();
+    this.section.classList.add('near');
     this.section.classList.toggle('here', Math.abs(t) < PLATEAU);
   }
 
   leave(): void {
-    this.section.classList.remove('here');
+    this.section.classList.remove('here', 'near');
   }
 
   /** The sticky child would slide off with its section as it leaves. This takes that slide out again. */

@@ -6,9 +6,9 @@ import { useEffect, useRef, type MutableRefObject } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
 import { getViewerStoreApi, settledStoreOf } from '@/store';
-import { moveShapes } from '@/lib/geometry-backing/moved-shapes';
+import { moveShapes } from '@/lib/geometry-backing/shape-moves';
 import { bringToLevel, heldLift, noteHeldLift } from '@/lib/held-lift';
-import { currentLevelYForModels, sceneLevelY } from '@/lib/level-arrival';
+import { currentLevelYForModels, sceneLevelY } from '@/lib/level-state';
 import { redrawReleasedShapes, redrawReleasedShapesSoon } from '@/lib/geometry-backing/released-redraw';
 import { sceneGeometryReleased } from '@/lib/geometry-backing/scene-released';
 import { shapesWereReleased } from '@/lib/released-mesh-provenance';
@@ -112,6 +112,8 @@ export function usePlacementMutationDrain(params: Params): void {
     const pipeline = renderer.getPipeline();
     if (!device || !pipeline) return;
     const scene = renderer.getScene();
+    // Taken over by `settleQueuedMoves` since this render: the next one brings what is left.
+    if (kind === 'translations' && pending !== null && getViewerStoreApi().getState().pendingMeshTranslations !== pending) return;
 
     if (pending !== null) {
       if (pending.size > 0) {

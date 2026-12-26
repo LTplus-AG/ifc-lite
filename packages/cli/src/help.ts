@@ -51,7 +51,8 @@ export function buildHelp(version: string): string {
     anonymize <file.ifc> --out F                 Export selected objects + context as an anonymized IFC
                       [--id N,...] [--guid G,...] [--type T] [--storey S]
                       [--keep-psets] [--keep-names] [--keep-other-names] [--keep-currency]
-                      [--no-rel-voids-element] [--no-rel-fills-element] [--no-rel-defines-by-type]
+                      [--no-rel-voids-element] [--no-rel-projects-element] [--no-rel-adheres-to-element]
+                      [--no-rel-fills-element] [--no-rel-defines-by-type]
                       [--no-rel-associates-material] [--no-rel-aggregates] [--no-rel-nests]
                       [--connect-depth N] [--guid-map F] [--json]
     ids       <file.ifc> <rules.ids>              Validate a model against IDS rules; audit, lint, format, diff and explain IDS files

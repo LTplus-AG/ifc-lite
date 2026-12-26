@@ -50,6 +50,8 @@ import {
 } from '@/components/viewer/tools/measure-modes/coordinates';
 import { viewerToIfcAxes } from '@/lib/geo/coordinate-frame';
 import { firstEffectiveStoreyId } from '@/lib/first-effective-storey';
+import { terrainRefusal } from '../terrain-refusals';
+import { shownRefusal } from '../refusal';
 import type { Zone, ZoneSet } from './types.js';
 
 /** One element's membership, as the assignment engine reports it. */
@@ -91,15 +93,15 @@ export interface EmitResult {
 export function emitRefusalText(refusal: EmitRefusal, modelName: string): string {
   switch (refusal) {
     case 'schema-too-old':
-      return `${modelName} is IFC2X3, which has no IfcSpatialZone`;
+      return shownRefusal(terrainRefusal('zones.schemaTooOld', { model: modelName }));
     case 'rescaled-by-alignment':
-      return `${modelName} was re-based to align with another model, so its own coordinates cannot be recovered`;
+      return shownRefusal(terrainRefusal('zones.rescaledByAlignment', { model: modelName }));
     case 'no-members':
-      return `No element of ${modelName} is in a zone of this set`;
+      return shownRefusal(terrainRefusal('zones.noMembers', { model: modelName }));
     case 'no-anchor':
-      return `${modelName} has no storey or representation context to anchor zones against`;
+      return shownRefusal(terrainRefusal('zones.noAnchor', { model: modelName }));
     case 'degenerate-zone':
-      return 'A zone in this set has a zero extent, so nothing was emitted. Give it a real size and try again.';
+      return shownRefusal(terrainRefusal('zones.degenerateZone'));
   }
 }
 
@@ -227,8 +229,10 @@ const RELATING_STRUCTURE = 5;
  * it goes in the file too - as a legible sentence rather than a bare uuid,
  * because this is a field people read in a property panel.
  */
+const ZONE_SET_MARKER_PREFIX = 'IfcLite zone set ';
+
 export function zoneSetMarker(zoneSetId: string): string {
-  return `IfcLite zone set ${zoneSetId}`;
+  return ZONE_SET_MARKER_PREFIX + zoneSetId;
 }
 
 /**

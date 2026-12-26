@@ -31,8 +31,7 @@ export async function loadLevel(index: number, context: LevelContext): Promise<L
   const module = modules[`./levels/${id}/index.ts`];
   try {
     if (!module) throw new Error(`there is no levels/${id}/index.ts`);
-    // Files read through the context have had their three tries by then. This is for the code itself and for files a
-    // level fetches on its own; what arrived the first time comes from the browser cache.
+    // Files have had their three tries by then. This is for the code itself.
     const level = await again(async () => {
       const { load } = await module();
       if (!load) throw new Error(`levels/${id}/index.ts does not export load`);

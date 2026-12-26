@@ -19,8 +19,7 @@ import type { TranslationValue } from '../types';
  * `chartEditor.sourceFilter*` / `chartCard.noSourceFilterMatches`.
  *
  * Deliberately out of scope for this slice, same incremental-slice approach
- * the rest of the sweep uses: `ChartCard.tsx`'s computed subtitle prose
- * (`subtitleFor`, `describeAggregation`, `EMPTY_HINTS`) and the `TYPE_LABELS`/
+ * the rest of the sweep uses: the `TYPE_LABELS`/
  * `SOURCE_LABELS`/`FOCUS_LABEL`/`SCOPE_LABEL`/`FAMILY_LABELS` select-option
  * data tables — none of these are hardcoded JSX text or a policed attribute
  * the `check-i18n-literals` gate flags (they are read through a variable, not

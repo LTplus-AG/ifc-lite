@@ -8,6 +8,13 @@ import { paramDefinitionRu } from './ru/param-definition';
 import { siteLayersRu } from './ru/site-layers';
 import { noticesRu } from './ru/notices';
 import { editRefusalsRu } from './ru/edit-refusals';
+import { featureRefusalsRu } from './ru/feature-refusals';
+import { storageRefusalsRu } from './ru/storage-refusals';
+import { workflowRefusalsRu } from './ru/workflow-refusals';
+import { readingRefusalsRu } from './ru/reading-refusals';
+import { panelHintsRu } from './ru/panel-hints';
+import { terrainRefusalsRu } from './ru/terrain-refusals';
+import { fileOpeningRu } from './ru/file-opening';
 import { productEditorRu } from './ru/product-editor';
 import { ifcrenderRu } from './ru/ifcrender';
 import { pack01Ru } from './ru/pack-01';
@@ -127,4 +134,11 @@ export default {
   ...siteLayersRu,
   ...noticesRu,
   ...editRefusalsRu,
+  ...featureRefusalsRu,
+  ...storageRefusalsRu,
+  ...workflowRefusalsRu,
+  ...readingRefusalsRu,
+  ...panelHintsRu,
+  ...terrainRefusalsRu,
+  ...fileOpeningRu,
 } satisfies Catalogue;

@@ -16,6 +16,7 @@ use std::borrow::Cow;
 use ifc_lite_core::slot;
 
 use super::super::attrs::schema_names;
+use super::super::counts::WriteAs;
 use super::super::collect::is_type_class;
 use super::super::extract::extract_entity;
 use super::super::jsval::JsVal;
@@ -50,13 +51,16 @@ impl BaseSets<'_, '_> {
         if !o.has_record_edits(id) {
             return self.src.entity(id);
         }
-        let (record_type, line) = match o.created(id) {
-            Some(e) => (e.entity_type.to_uppercase(), Cow::Owned(e.authored_line(self.schema).ok()?)),
-            None => (self.src.type_of(id)?, self.src.line(id)?),
+        let (record_type, (line, authored)) = match o.created(id) {
+            Some(e) => {
+                let (line, authored) = e.authored_line(WriteAs::own(self.schema));
+                (e.entity_type.to_uppercase(), (Cow::Owned(line), authored))
+            }
+            None => (self.src.type_of(id)?, (self.src.line(id)?, Default::default())),
         };
         let named = o.attributes.get(&id).map(Vec::as_slice).unwrap_or(&[]);
-        let edits = RecordEdits { retype: o.retypes.get(&id), named, positionals: o.positionals(id) };
-        let (text, _) = apply_record_edits(id, &line, &record_type, edits, self.schema, &|_| false, &mut Vec::new()).ok()?;
+        let edits = RecordEdits { retype: o.retypes.get(&id), named, positionals: o.positionals(id), authored };
+        let (text, _) = apply_record_edits(id, &line, &record_type, edits, WriteAs::own(self.schema), &|_| false, &mut Vec::new()).ok()?;
         extract_entity(&text).map(|(_, ty, attrs)| (ty, attrs))
     }
 
@@ -161,7 +165,7 @@ impl BaseSets<'_, '_> {
                         } else {
                             index
                         };
-                        properties.push(self.row(pid, source_index, &pty, &pattrs, pname));
+                        properties.push(self.row(o, pid, source_index, &pty, &pattrs, pname));
                     }
                 }
             }

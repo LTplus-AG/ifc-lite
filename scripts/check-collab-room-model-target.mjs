@@ -62,6 +62,7 @@ const ROOT =
     : join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const COLLAB_SLICE = 'apps/viewer/src/store/slices/collabSlice.ts';
+const COLLAB_PLACEMENT = 'apps/viewer/src/store/slices/collabSlice.placement.ts'; // the placement reconciler, since #14949
 const SLICES_DIR = 'apps/viewer/src/store/slices';
 // The mutation slice is mutationSlice.ts plus every `mutationSlice.*.ts` split
 // out of it (#13379), tests aside. The list is read from the directory rather
@@ -74,6 +75,7 @@ const MUTATION_SLICE_FILES = readdirSync(join(ROOT, SLICES_DIR))
 const MUTATION_WALL_RESIZE = 'apps/viewer/src/store/slices/mutation-wall-resize.ts';
 const REMESH_SERVICE = 'apps/viewer/src/lib/remesh/remesh-service.ts'; // re-meshed geometry is mirrored here (#6232)
 const MUTATION_ROTATE_ENTITY = 'apps/viewer/src/store/slices/mutation-rotate-entity.ts'; // the shared STEP rotate tail (#8446)
+const ROOM_PUBLISH = 'apps/viewer/src/sdk/adapters/store-adapter-collab.ts'; // the records of a tool's new element (#14700)
 const ROOM_RECONSTRUCT = 'apps/viewer/src/lib/collab/room-reconstruct.ts'; // the recipient's reconstruct, since #4444
 
 const failures = [];
@@ -88,10 +90,12 @@ const region = (file, marker, label) => scan.region(file, marker, label, fail);
 const assertRegion = (reg, spec) => scan.assertRegion(reg, spec, fail);
 
 const collab = load(COLLAB_SLICE);
+const collabPlacement = load(COLLAB_PLACEMENT);
 const mutationSlice = MUTATION_SLICE_FILES.map(load);
 const mutationWallResize = load(MUTATION_WALL_RESIZE);
 const remeshService = load(REMESH_SERVICE);
 const mutationRotateEntity = load(MUTATION_ROTATE_ENTITY);
+const roomPublish = load(ROOM_PUBLISH);
 const reconstruct = load(ROOM_RECONSTRUCT);
 
 // ── 1. The recipient's re-derivation (#2705) ────────────────────────────────
@@ -166,7 +170,7 @@ mutationHistory, i.e. the export path). Resolve the model from the path through
 
 // ── 2b. The shared mesh reconciler the inbound region CALLS ────────────────
 //
-// `reconcilePlacementMesh` is a module-level helper, so it sits OUTSIDE every
+// `reconcilePlacement` is a module-level helper, so it sits OUTSIDE every
 // region above even though the inbound apply's `onPlacement` and three of the
 // slice's own actions all funnel through it. That is exactly how it kept
 // `get().activeModelId` and `get().geometryResult` through the fix: check 2
@@ -179,6 +183,9 @@ mutationHistory, i.e. the export path). Resolve the model from the path through
 // unrelated mesh, or none. Same for the rotate pivot, which reads the bbox
 // centre out of the active model's meshes.
 //
+// `reconcileFile` is its other half and writes the same placement into the file's
+// edits, so a wrong model there reaches the saved file (#14949).
+//
 // A region that no longer exists fails closed via `region`, so extracting this
 // helper into its own module means re-pointing the guard, not dropping it.
 //
@@ -186,7 +193,7 @@ mutationHistory, i.e. the export path). Resolve the model from the path through
 // banning the `get().geometryResult` spelling only is evaded by
 // `const s = get(); … roomMeshesFor(get(), modelId) ?? s.geometryResult?.meshes`, which is
 // the same read under a different name and reinstates the fallback in full.
-assertRegion(region(collab, 'function reconcilePlacementMesh(', 'collab placement reconciler'), {
+assertRegion(region(collabPlacement, 'export function reconcilePlacement(', 'collab placement reconciler'), {
   // `.ifcDataStore` / `.mutationViews` complete the set: a reconciler that
   // re-derives a placement from the ACTIVE model's store or view is the same
   // wrong-model defect as reading its meshes, and was demonstrably unguarded.
@@ -196,6 +203,13 @@ assertRegion(region(collab, 'function reconcilePlacementMesh(', 'collab placemen
 NAMED model; resolving against the ACTIVE model moves the wrong mesh — or none —
 for a peer edit that was delivered correctly. Address it by the \`modelId\` the
 caller established; pivot from \`roomMeshesFor(get(), modelId)\` (room-model-target.ts).`,
+});
+assertRegion(region(collabPlacement, 'baseline: LocalPlacement, placement: LocalPlacement,\n): void {', 'collab placement into the file'), {
+  banned: ['.activeModelId', '.geometryResult', '.ifcDataStore', '.mutationViews'],
+  required: ['placementIntoFile(get, modelId, entityId,'],
+  consequence: `This writes a peer's move into the edits of a NAMED model, and so into the file
+its owner saves. Against the ACTIVE model it would change an unrelated element
+of the user's own file. Use the \`modelId\` the caller established.`,
 });
 
 // ── 3. Outbound: every entity action gates itself, by construction ─────────
@@ -304,20 +318,22 @@ const CALL_SITE_FLOOR = {
   'apps/viewer/src/store/slices/mutationSlice.dataActions.ts': {
     mirrorPropertyEdit: 1,
     mirrorPropertyDelete: 1,
+    mirrorPropertySet: 1, // a whole set made or removed (#14867)
     mirrorAttributeEdit: 1,
   },
   'apps/viewer/src/store/slices/mutationSlice.authoringActions.ts': {
     mirrorEntityRemove: 1,
-    mirrorEntityCreate: 1, // runInStoreElementBuilder: every add*, addColumn included
   },
+  // Every record an add* wrote, addColumn included, and the shells taken back when that fails (#14700).
+  [ROOM_PUBLISH]: { mirrorEntityCreate: 1, mirrorAttributeEdit: 1, mirrorEntityRemove: 1 },
   [MUTATION_ROTATE_ENTITY]: { mirrorPlacementEdit: 1 }, // the rotate (#10810)
   [REMESH_SERVICE]: { mirrorEntityGeometry: 1 }, // requestRemesh: every re-mesh (add*, resize, their undo / redo), one call per re-meshed element (#6232)
 };
 {
   const entityActionNames = new Set(entityActions.map((a) => a.name));
   const seen = new Map(); // file → (action → count)
-  const scanned = [...mutationSlice, mutationWallResize, remeshService, mutationRotateEntity];
-  const CALL_RE = /(?:get\(\)\.((?:mirror|collab|readCollab)[A-Za-z]*)\(|\bpublishMove\([^,]*,)\s*([A-Za-z0-9_.()!]*)/g;
+  const scanned = [...mutationSlice, mutationWallResize, remeshService, mutationRotateEntity, roomPublish];
+  const CALL_RE = /(?:(?:get|\.getState)\(\)\.((?:mirror|collab|readCollab)[A-Za-z]*)\(|\bpublishMove\([^,]*,)\s*([A-Za-z0-9_.()!]*)/g;
   for (const file of scanned) {
     const counts = new Map();
     seen.set(file.rel, counts);
@@ -375,5 +391,5 @@ const callSiteTotal = Object.values(CALL_SITE_FLOOR)
   .flatMap((floors) => Object.values(floors))
   .reduce((a, b) => a + b, 0);
 console.log(
-  `check-collab-room-model-target: OK (3 regions across 2 files, call sites across ${3 + MUTATION_SLICE_FILES.length} files, ${entityActions.length} entity actions self-gated, ${callSiteTotal} call sites bound to modelId)`,
+  `check-collab-room-model-target: OK (4 regions across 3 files, call sites across ${4 + MUTATION_SLICE_FILES.length} files, ${entityActions.length} entity actions self-gated, ${callSiteTotal} call sites bound to modelId)`,
 );

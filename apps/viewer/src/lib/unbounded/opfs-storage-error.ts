@@ -19,9 +19,23 @@ export function shortRead(what: string, got: number, wanted: number): Error {
   return Object.assign(new Error(`${what} (${got}/${wanted})`), { name: 'NotReadableError' });
 }
 
+/**
+ * A write that took less than it was given: the disk is full. With a count that cannot be one, such as Chromium's
+ * -4 for a file that is gone, the file is lost.
+ */
+export function shortWrite(what: string, written: number, wanted: number): Error {
+  const name = written >= 0 && written < wanted ? 'QuotaExceededError' : 'NotReadableError';
+  return Object.assign(new Error(`${what} (${written}/${wanted})`), { name });
+}
+
 /** The browser no longer has the file, or can no longer read it. */
 export function isLostStorageError(error: unknown): boolean {
   return LOST.has((error as { name?: string } | null)?.name ?? '');
+}
+
+/** The file is open in this tab or another one. The browser gives each stored file to one of them at a time (#14916). */
+export function isInUseStorageError(error: unknown): boolean {
+  return (error as { name?: string } | null)?.name === 'NoModificationAllowedError';
 }
 
 /** A failed request to the storage worker, with the name of the browser's error. */
@@ -44,6 +58,11 @@ export class OpfsSilenceError extends OpfsRequestError {
 /** The worker that has the files of an open model is gone, and with it the way to read them (#14653). */
 export function workerLost(message: string): OpfsRequestError { return new OpfsRequestError(message, 'worker', 'NotReadableError'); }
 
+/** The script of the storage worker, or one that it imports, is missing. That says nothing about the browser's storage (#14928). */
+export class MissingWorkerScriptError extends Error {
+  override readonly name = 'MissingWorkerScriptError';
+}
+
 function requestError(error: unknown): OpfsRequestError | undefined {
   // The scan driver adds a failed rollback to the error that caused it.
   const cause: unknown = error instanceof AggregateError ? error.errors[0] : error;
@@ -54,9 +73,12 @@ export function isStorageLost(error: unknown): boolean {
   return requestError(error)?.storageLost ?? false;
 }
 
+const ALREADY_OPEN = { key: 'unboundedStreaming.error.alreadyOpen', code: 'unbounded_already_open' } as const;
+
 /** Which message and code a failure of a running session gets, or none when it is not about storage. */
 export function storageFailure(error: unknown) {
   if (isStorageLost(error)) return { key: 'unboundedStreaming.error.storageLost', code: 'unbounded_storage_lost' } as const;
+  if (isInUseStorageError(requestError(error))) return ALREADY_OPEN;
   if (requestError(error)?.name === 'QuotaExceededError') return { key: 'unboundedStreaming.error.storageFull', code: 'unbounded_storage_full' } as const;
   return undefined;
 }
@@ -66,6 +88,8 @@ export function storageRefusal(reason: UnboundedStorageFailureReason) {
   switch (reason) {
     case 'quota-unavailable': case 'storage-failed':
       return { key: 'unboundedStreaming.error.storageCheckFailed', code: 'unbounded_storage_check_failed', retry: true } as const;
+    case 'already-open':
+      return { ...ALREADY_OPEN, retry: true } as const;
     case 'storage-full':
       return { key: 'unboundedStreaming.error.storageFull', code: 'unbounded_storage_full', retry: true } as const;
     case 'insufficient-disk-quota': case 'private-browsing-or-tiny-quota':

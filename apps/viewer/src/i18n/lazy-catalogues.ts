@@ -19,6 +19,14 @@ import type { agentBridgeEn } from './catalogues/agent-bridge.en';
 import type { a2uiEn } from './catalogues/a2ui.en';
 import type { paramDefinitionEn } from './catalogues/param-definition.en';
 import type { editRefusalsEn } from './catalogues/edit-refusals.en';
+import type { featureRefusalsEn } from './catalogues/feature-refusals.en';
+import type { startupRefusalsEn } from './catalogues/startup-refusals.en';
+import type { storageRefusalsEn } from './catalogues/storage-refusals.en';
+import type { workflowRefusalsEn } from './catalogues/workflow-refusals.en';
+import type { readingRefusalsEn } from './catalogues/reading-refusals.en';
+import type { panelHintsEn } from './catalogues/panel-hints.en';
+import type { terrainRefusalsEn } from './catalogues/terrain-refusals.en';
+import type { fileOpeningEn } from './catalogues/file-opening.en';
 
-export type LazyTranslationKey = keyof typeof flowReviewEn | keyof typeof retainedGeometryEn | keyof typeof registryEn | keyof typeof structuralGlyphsEn | keyof typeof structuralDeriveEn | keyof typeof agentBridgeEn | keyof typeof a2uiEn | keyof typeof paramDefinitionEn | keyof typeof editRefusalsEn;
+export type LazyTranslationKey = keyof typeof flowReviewEn | keyof typeof retainedGeometryEn | keyof typeof registryEn | keyof typeof structuralGlyphsEn | keyof typeof structuralDeriveEn | keyof typeof agentBridgeEn | keyof typeof a2uiEn | keyof typeof paramDefinitionEn | keyof typeof editRefusalsEn | keyof typeof featureRefusalsEn | keyof typeof startupRefusalsEn | keyof typeof storageRefusalsEn | keyof typeof workflowRefusalsEn | keyof typeof readingRefusalsEn | keyof typeof panelHintsEn | keyof typeof terrainRefusalsEn | keyof typeof fileOpeningEn;
 

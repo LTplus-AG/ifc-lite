@@ -79,33 +79,39 @@ export function LensCard({
       }}
       {...tourAnchor(lensCardAnchor(lens.id))}
     >
-      <div className="flex items-center justify-between px-3 py-2">
+      <div className="relative flex flex-wrap items-center justify-between gap-x-1 gap-y-1 px-3 py-2 @max-3xs/panel:px-2">
         <PlainButton
           aria-pressed={isActive}
           onClick={() => onToggle(lens.id)}
-          className="flex flex-1 items-center justify-between gap-2 min-w-0 self-stretch cursor-pointer text-left focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-primary focus-visible:ring-0"
+          className="flex grow shrink basis-28 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 min-w-0 self-stretch cursor-pointer text-left focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-primary focus-visible:ring-0"
         >
-          {isActive ? (
-            <Check className="h-3.5 w-3.5 text-primary flex-shrink-0" />
-          ) : isAutoColor ? (
-            <SwatchBook className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
-          ) : (
-            <Palette className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
-          )}
-          <span className="text-xs font-bold uppercase tracking-wider text-foreground truncate">
-            {lens.name}
+          <span className="flex grow shrink basis-24 min-w-0 items-center gap-2 @max-3xs/panel:basis-full @max-3xs/panel:flex-wrap @max-3xs/panel:gap-1.5">
+            {isActive ? (
+              <Check className="h-3.5 w-3.5 text-primary flex-shrink-0" />
+            ) : isAutoColor ? (
+              <SwatchBook className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
+            ) : (
+              <Palette className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
+            )}
+            <span className="min-w-0 text-xs font-bold uppercase tracking-wider truncate @max-3xs/panel:whitespace-normal @max-3xs/panel:overflow-visible @max-3xs/panel:text-clip @max-3xs/panel:break-words @max-3xs/panel:wrap-anywhere text-foreground @max-3xs/panel:basis-full @max-3xs/panel:text-2xs @max-3xs/panel:tracking-normal">
+              {lens.name}
+            </span>
           </span>
-          <span className="text-2xs text-muted-foreground font-mono ml-auto shrink-0">
+          <span className="text-2xs text-muted-foreground font-mono ml-auto @max-3xs/panel:ml-0 max-w-full truncate">
             {isAutoColor ? t(TYPE_LABEL_KEYS[lens.autoColor!.source]) : t('lensPanel.card.ruleCount', { count: enabledRuleCount })}
           </span>
         </PlainButton>
-        <div className="flex items-center gap-1">
+        {/* In a narrow panel the icon, the name and the rule count each take a line. The one action of a built-in lens
+            fits beside the icon; the three of a lens of one's own get a line, and always show so that it is not blank. */}
+        <div className={cn('ml-auto flex items-center gap-1 @max-3xs/panel:gap-0', lens.builtin
+          ? '@max-3xs/panel:absolute @max-3xs/panel:right-0.5 @max-3xs/panel:top-0.5'
+          : '@max-3xs/panel:basis-full @max-3xs/panel:flex-wrap @max-3xs/panel:justify-end')}>
           {onDuplicate && (
             <IconButton
               label={lens.builtin ? t('lensPanel.card.duplicateBuiltinTooltip') : t('lensPanel.card.duplicateTooltip')}
               size="icon-xs"
               onClick={(e) => { e.stopPropagation(); onDuplicate(lens.id); }}
-              className="h-6 w-6 p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-foreground"
+              className={cn('h-6 w-6 p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-foreground', !lens.builtin && '@max-3xs/panel:opacity-100')}
             >
               <Copy className="h-3 w-3" />
             </IconButton>
@@ -115,7 +121,7 @@ export function LensCard({
               label={t('lensPanel.card.editTooltip')}
               size="icon-xs"
               onClick={(e) => { e.stopPropagation(); onEdit(lens); }}
-              className="h-6 w-6 p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-foreground"
+              className="h-6 w-6 p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 @max-3xs/panel:opacity-100 text-muted-foreground hover:text-foreground"
             >
               <Pencil className="h-3 w-3" />
             </IconButton>
@@ -125,7 +131,7 @@ export function LensCard({
               label={t('lensPanel.card.deleteTooltip')}
               size="icon-xs"
               onClick={(e) => { e.stopPropagation(); onDelete(lens.id); }}
-              className="h-6 w-6 p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-foreground"
+              className="h-6 w-6 p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 @max-3xs/panel:opacity-100 text-muted-foreground hover:text-foreground"
             >
               <Trash2 className="h-3 w-3" />
             </IconButton>
@@ -135,7 +141,7 @@ export function LensCard({
 
       {isActive && legendToShow && legendToShow.length > 0 && (
         <div className="border-t border-border bg-muted/60" {...tourAnchor(TOUR_ANCHORS.lensLegend)}>
-          <div className="flex items-center justify-between px-3 py-1 border-b border-border/60">
+          <div className="flex flex-wrap items-center justify-between gap-1 px-3 py-1 border-b border-border/60">
             <span className="text-2xs uppercase tracking-wider text-muted-foreground font-medium">
               {t('lensPanel.card.legendValuesCount', { count: legendToShow.length })}
             </span>

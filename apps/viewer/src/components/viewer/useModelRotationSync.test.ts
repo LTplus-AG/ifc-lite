@@ -247,6 +247,7 @@ describe('model rotation reaches the geometry every render path reads (#4869)', 
         // position for anything that reads the scene after this call, and at
         // its ORIGINAL position for anything that reads it before. That is
         // what lets the assertions below tell "before" from "after" apart.
+        setModelInstanceFrame: () => false,
         setModelRotation: (index: number, angle: number, pivot: readonly [number, number, number]) => {
           calls.push({ index, angle, pivot: [...pivot] as [number, number, number] });
           const rotatedCorners = [0, 1].flatMap((cx) => [0, 1].flatMap((cy) => [0, 1].map((cz) =>
@@ -302,6 +303,7 @@ describe('model rotation reaches the geometry every render path reads (#4869)', 
       const calls: number[] = [];
       const fakeRenderer = {
         getScene: () => ({ getAllInstancedMeshData: () => [] }),
+        setModelInstanceFrame: () => false,
         setModelRotation: (index: number) => { calls.push(index); },
       } as unknown as Renderer;
       setGlobalRendererRef({ current: fakeRenderer } as RefObject<Renderer | null>);
@@ -320,6 +322,7 @@ describe('model rotation reaches the geometry every render path reads (#4869)', 
       const calls: Array<{ index: number; angle: number }> = [];
       const fakeRenderer = {
         getScene: () => ({ getAllInstancedMeshData: () => [] }),
+        setModelInstanceFrame: () => false,
         setModelRotation: (index: number, angle: number) => { calls.push({ index, angle }); },
       } as unknown as Renderer;
       setGlobalRendererRef({ current: fakeRenderer } as RefObject<Renderer | null>);
@@ -364,12 +367,6 @@ describe('model rotation reaches the geometry every render path reads (#4869)', 
       await withModelRotationsUnbaked(() => realignFederationModels({
         models: [...state.models] as Array<[string, FederatedModel]>, anchorModelId: 'ifc',
         anchorModel: state.models.get('ifc') as FederatedModel,
-        anchorGeoref: {
-          spatialReference: {
-            source: { axes: ['east', 'up', 'south'], horizontalUnitToMetres: 1, verticalUnitToMetres: 1 },
-            confidence: 'unknown',
-          },
-        } satisfies ModelSpatialPlacement,
         // A real re-alignment re-extracts the anchor after its baseline has
         // been restored. Keep this focused rotation test faithful to that
         // contract while leaving the non-anchor intentionally unreferenced.
@@ -379,7 +376,7 @@ describe('model rotation reaches the geometry every render path reads (#4869)', 
             confidence: 'unknown',
           },
         } satisfies ModelSpatialPlacement : null,
-        updateModel: state.updateModel,
+        commit: (patches) => patches.forEach((patch, id) => state.updateModel(id, patch as Partial<FederatedModel>)),
       }));
 
       const after = useViewerStore.getState().models.get('second') as FederatedModel;

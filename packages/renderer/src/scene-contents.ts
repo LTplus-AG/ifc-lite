@@ -45,6 +45,7 @@
 
 import type { Mesh, BatchedMesh } from './types.js';
 import type { MeshData, DecodedInstancedShard } from '@ifc-lite/geometry';
+import type { InstanceExtent, InstanceFrame, InstancePointMap } from './instance-frame.js';
 import type { CompactSnapshotSource, SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot } from './scene-snapshot.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { BoundingBox } from './scene-raycaster.js';
@@ -89,6 +90,13 @@ export interface SceneContents {
   getModelTranslation?(modelIndex: number): readonly [number, number, number];
   /** Absolute user yaw; terrain clipping conservatively retains rotated alternatives. */
   getModelRotation?(modelIndex: number): { angle: number; px: number; pz: number } | null;
+  /** The frame a model's instanced occurrences are drawn in after a federation alignment, and what a point map
+   * would do to them, measured from their source records (#14862). A host with a camera sets it on the `Renderer`.
+   * These three are optional so other `SceneContents` implementers keep compiling. */
+  setModelInstanceFrame?(modelIndex: number, frame: InstanceFrame | null): boolean;
+  /** The frame set last; null is the model's own. */
+  getModelInstanceFrame?(modelIndex: number): InstanceFrame | null;
+  measureModelInstances?(modelIndex: number, map: InstancePointMap, toleranceM: number): InstanceExtent;
   // ─── Streaming queue and GPU upload ──────────────────────────────────
   queueMeshes(meshes: MeshData[]): void;
   hasQueuedMeshes(): boolean;
@@ -137,7 +145,7 @@ export interface SceneContents {
   commitDirectSnapshot?(adoption: object, modelIndex?: number): boolean;
   hasDirectSnapshot?(): boolean;
   setDirectSnapshotHidden?(hidden: boolean): boolean;
-  clearDirectSnapshot?(): void;
+  clearDirectSnapshot?(keepInstanced?: boolean): void;
 
   // ─── Geometry read-back ──────────────────────────────────────────────
   getMeshes(): Mesh[];
@@ -270,6 +278,12 @@ export interface SceneContents {
   removeMeshesForEntities(expressIds: Iterable<number>): number;
   /** `beforeWrite` observes a flat piece immediately before its vertex buffers change. */
   translateMeshesForEntities(updates: Map<number, [number, number, number]>, beforeWrite?: (mesh: MeshData) => void): number;
+  /** Move only the entity's GPU-instanced occurrences. Optional so other `SceneContents` implementers keep compiling. */
+  translateInstancedEntity?(expressId: number, delta: [number, number, number]): boolean;
+  /** Where the entity's first GPU-instanced occurrence stands before frame, heading and model offset, moves included. Optional likewise. */
+  getInstancedEntitySource?(expressId: number): [number, number, number] | null;
+  /** What `delta`, as drawn, moves the entity's first GPU-instanced occurrence by before frame and heading; null when it has none. Optional likewise. */
+  instancedSourceMove?(expressId: number, delta: readonly [number, number, number]): [number, number, number] | null;
   rotateMeshesForEntities(
     updates: Map<number, { angle: number; pivot: [number, number, number] }>,
     beforeWrite?: (mesh: MeshData) => void,

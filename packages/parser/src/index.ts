@@ -6,8 +6,9 @@
  * Supports both IFC4 (STEP) and IFC5 (IFCX/JSON) formats
  */
 
-export { parseModel, IfcInputError, validateStepInput, assertParsedEntities } from './parse-model.js';
-export type { ParseModelOptions, ParsedModel, IfcInputErrorCode } from './parse-model.js';
+export { parseModel, validateStepInput, assertParsedEntities } from './parse-model.js';
+export type { ParseModelOptions, ParsedModel } from './parse-model.js';
+export { IfcInputError, type IfcInputErrorCode } from './ifc-input-error.js';
 export type { EntityScanReport, ScanDiagnostic, ScanCompleteness } from './scan-report.js';
 import { unwrapIfcZip } from './ifczip.js';
 // `unwrapIfcZip` unwraps an ArrayBuffer (no-op for non-zip); `unwrapIfcZipView`
@@ -68,9 +69,14 @@ export {
   CONVERSION_BASED_UNIT_FACTORS,
   SI_PREFIX_MULTIPLIERS, extractLengthUnitScale, declareLengthUnitScale,
   resolveEntityLengthUnitScale,
+  resolveLengthUnit,
   resolveOwningIfcProjectId,
   type LengthUnitSource,
+  type ResolvedLengthUnit,
 } from './unit-extractor.js';
+export { declareProjectUnits, declaredProjectUnits } from './project-unit-set.js';
+export { measureUnitTypes } from './project-units-symbols.js';
+export { declaredPlaneAngleToRadians } from './plane-angle-unit.js';
 export {
   extractProjectUnits,
   measureUnit,
@@ -78,16 +84,19 @@ export {
   type ResolvedUnit,
   type MeasureUnit,
 } from './project-units.js';
-export { quantitySiScale } from './quantity-collect.js';
-export { scaleMeasureValue, scaledPropertyValue, roundToScale } from './measure-unit-scale.js';
-export { ColumnarParser, type IfcDataStore, type EntityByIdIndex, extractPropertiesOnDemand, extractPredefinedPropertySetNames, extractQuantitiesOnDemand, extractEntityAttributesOnDemand, extractAllEntityAttributes, getRawNamedAttributes, extractRootAttributesFromEntity, extractClassificationsOnDemand, extractClassificationSystemsOnDemand, extractMaterialsOnDemand, extractAllMaterialsOnDemand, extractMaterialPropertiesOnDemand, extractMaterialPropertiesForMaterialId, resolveMaterialDefId, resolveAllMaterialDefIds, collectMaterialLeaves, buildMaterialUsageIndex, getMaterialDisplay, extractTypePropertiesOnDemand, extractTypeEntityOwnProperties, extractTypeQuantitiesOnDemand, extractTypeEntityOwnQuantities, extractPsetMemberRows, mergeInheritedPropertySets, mergeInheritedQuantitySets, extractDocumentsOnDemand, extractRelationshipsOnDemand, extractExactRelatedIds, extractGroupMembersOnDemand, extractGroupAssignmentFactorOnDemand, extractGeoreferencingOnDemand, type ClassificationInfo, type ClassificationSystemNames, type MaterialInfo, type MaterialLayerInfo, type MaterialProfileInfo, type MaterialConstituentInfo, type MaterialPsetGroup, type MaterialLeaf, type MaterialUsage, type TypePropertyInfo, type TypeQuantityInfo, type DocumentInfo, type EntityRelationships, type GroupMember } from './columnar-parser.js';
+export { fileUnitByName } from './unit-by-name.js';
+export { projectUnitSiScale, quantitySiScale } from './quantity-scale.js';
+export { scaleMeasureValue, scaledPropertyValue, scaledQuantityValue, roundToScale } from './measure-unit-scale.js';
+export { ColumnarParser, type IfcDataStore, type EntityByIdIndex, extractPropertiesOnDemand, extractPredefinedPropertySetNames, extractPredefinedPropertySetRefs, type PredefinedPropertySetRef, extractQuantitiesOnDemand, extractEntityAttributesOnDemand, extractAllEntityAttributes, getRawNamedAttributes, extractRootAttributesFromEntity, extractClassificationsOnDemand, extractClassificationSystemsOnDemand, extractMaterialsOnDemand, extractAllMaterialsOnDemand, extractMaterialPropertiesOnDemand, extractMaterialPropertiesForMaterialId, resolveMaterialDefId, resolveAllMaterialDefIds, collectMaterialLeaves, buildMaterialUsageIndex, getMaterialDisplay, extractTypePropertiesOnDemand, extractTypeEntityOwnProperties, extractTypeQuantitiesOnDemand, extractTypeEntityOwnQuantities, extractPsetMemberRows, mergeInheritedPropertySets, mergeInheritedQuantitySets, extractDocumentsOnDemand, extractRelationshipsOnDemand, extractExactRelatedIds, extractGroupMembersOnDemand, extractGroupAssignmentFactorOnDemand, extractGeoreferencingOnDemand, type ClassificationInfo, type ClassificationSystemNames, type MaterialInfo, type MaterialLayerInfo, type MaterialProfileInfo, type MaterialConstituentInfo, type MaterialPsetGroup, type MaterialLeaf, type MaterialUsage, type TypePropertyInfo, type TypeQuantityInfo, type DocumentInfo, type EntityRelationships, type GroupMember } from './columnar-parser.js';
 export { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
 export { extractMaterialVolumes, type MaterialVolumeShare, type MaterialVolumeAssociation, type ElementMaterialVolumes } from './material-volumes.js';
 export type { MaterialPropertiesView } from './on-demand-extractors.js';
+export { createNamedSetReader, type NamedSetReader } from './named-set-reader.js';
 export type { EntityTable, IfcSourceHeader, IfcStoreBase, SpatialHierarchy } from '@ifc-lite/data';
 export { parseSourceHeader } from './source-header.js';
 export { detectSchemaVersion, schemaFromIdentifier } from './schema-family.js';
 export type { ExtractedProperty } from './property-value-parser.js';
+export { singleValueIntegerDigits } from './current-property-record.js';
 export { ComplexPropertyBudget, COMPLEX_PROPERTY_BUDGET_MARKER } from './property-complex-value.js';
 export { complexPropertyCuts } from './complex-property-store.js';
 export { attachDataStoreAccessors, type IfcStoreData } from './data-store-accessors.js';
@@ -130,14 +139,14 @@ export { relatingValue } from './relation-members.js';
 export { GEOREF_PSET_NAMES, georefPsetKey, georefPsetsInUse, isCountedValue, readEPSetMapConversion, type GeorefPsetKey } from './georef-epset.js';
 export { inferMapUnitScaleFromLabel } from './map-unit-label.js'; // the readers' MapUnit label table, for the exporter that writes one
 export { extractGeoreferenceCandidatesOnDemand } from './on-demand-georeferencing.js';
-export { extractGeoreferencing, computeTransformMatrix, transformToWorld, transformToLocal, getCoordinateSystemDescription, computeAngleToGridNorth, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from './georef-extractor.js';
+export { extractGeoreferencing, mapAxisPair, computeTransformMatrix, transformToWorld, transformToLocal, getCoordinateSystemDescription, computeAngleToGridNorth, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from './georef-extractor.js';
 export { extractClassifications, getClassificationsForElement, getClassificationCodeForElement, getClassificationPath, groupElementsByClassification, type ClassificationsData, type Classification, type ClassificationReference } from './classification-extractor.js';
 export { buildClassificationUsageTree, type ClassificationEdition, type ClassificationUsageNode } from './classification-usage-tree.js';
 
 // 4D scheduling extractor: tasks, sequences, schedules, calendars and recurrence data.
 export {
   extractScheduleOnDemand,
-  parseIso8601Duration, taskProductExpressIds, taskProductGlobalIds,
+  parseIso8601Duration,
   type ScheduleExtraction,
   type ScheduleTaskInfo,
   type ScheduleTaskTimeInfo,
@@ -147,6 +156,7 @@ export {
   type SequenceTypeEnum,
   type TaskDurationType,
 } from './schedule-extractor.js';
+export { taskProductExpressIds, taskProductGlobalIds } from './schedule-task-products.js';
 
 // Structural analysis extractor: IfcStructuralAnalysisModel, the member,
 // connection and activity branches, load and result groups,
@@ -292,6 +302,9 @@ export async function parseAuto(
 }
 
 export { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
+export { findFileUnit, readFileUnits, standardUnit, unitNameStatesScale, type FileUnit, type StandardUnit, type UnitRequest } from './named-units.js';
+export { editedQuantityUnit, quantityUnitNeed, unitChoices, type UnitChoice, type UnitChoices, type UnitNeed, type UnitScope } from './unit-choice.js';
+export { editsInSets, quantitySetsUnchanged, type QuantityUnitEdit } from './quantity-journal-match.js';
 export { WASM_SOURCE_BYTE_LIMIT, WasmSourceSizeError, assertWasmSourceSize } from './wasm-source-limit.js';
 
 export { buildTabularDataStore, type TabularStoreMeta, type TabularStoreTables } from './tabular-data-store.js';

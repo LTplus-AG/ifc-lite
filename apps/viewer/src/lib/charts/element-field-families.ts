@@ -107,9 +107,9 @@ export function createElementFamilyReader(
     if (typeId < 0) return [];
     let cached = typeQsets.get(typeId);
     if (!cached) {
-      // The overlay's extractor only knows occurrence-oriented sets, so the
-      // type's own HasPropertySets quantities come from the provider; an edit
-      // on the type object still wins by set name (review find).
+      // The provider also answers for a store the overlay has no base of. A
+      // view with a base lists the type's own sets too, so each set is taken
+      // once, by its name, and an edited one from the overlay (review find).
       const base = (provider.getTypeQuantitySets?.(id) ?? []).filter((set) => !mutationView?.isQuantitySetDeleted(typeId, set.name));
       const overlay = mutationView?.hasChanges(typeId) ? mutationView.getQuantitiesForEntity(typeId) : [];
       cached = overlay.length > 0 ? overlayFirst(overlay, base) : base;

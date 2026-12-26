@@ -69,7 +69,7 @@ export function DeferredPanel({ id, onClose, load }: {
     <PanelHeader title={t(panelTitleKey(id))} onClose={onClose} />
     <div className="min-h-0 flex-1 p-4">{content}</div>
   </div>;
-  const loading = shell(<output aria-live="polite" className="flex items-center gap-2 text-sm text-muted-foreground">
+  const loading = shell(<output data-panel-loading="" aria-live="polite" className="flex items-center gap-2 text-sm text-muted-foreground">
     <Spinner className="h-4 w-4" />{t('shellChrome.statusBar.loadingFallback')}
   </output>);
   return <ChunkErrorBoundary key={id} label={labels[id]} renderFallback={shell}>

@@ -64,6 +64,12 @@ export async function parseStep(bytes: Uint8Array): Promise<IfcDataStore> {
   return store;
 }
 
+/** A file with nothing but a project, whose header names this version. */
+export function parseProjectOnly(schema: 'IFC2X3' | 'IFC4', globalId = '0GUID00000000000000001') {
+  const text = `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('${schema}'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('${globalId}',$,'P',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;`;
+  return parseStep(new TextEncoder().encode(text));
+}
+
 export const parseHelloWall = async () => parseStep(await fileBytes(HELLO_WALL));
 export const parseOther = () => parseStep(new TextEncoder().encode(OTHER));
 

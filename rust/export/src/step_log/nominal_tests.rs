@@ -28,6 +28,20 @@ fn a_named_member_outranks_the_source_token() {
 }
 
 #[test]
+fn nominal_integer_vectors_14986() {
+    let vectors: Vec<(&str, f64, &str)> =
+        serde_json::from_str(include_str!("../../tests/fixtures/nominal_integer_vectors.json"))
+            .expect("nominal integer vectors parse");
+    for (declared, value, expected) in vectors {
+        assert_eq!(
+            serialize_nominal_value(&json!(value), pvt::INTEGER, Some(declared)),
+            expected,
+            "{declared} with input {value}",
+        );
+    }
+}
+
+#[test]
 fn shape_fallbacks_match_serialize_property_value() {
     assert_eq!(serialize_property_value(&json!(null), pvt::LOGICAL), "IFCLOGICAL(.U.)");
     assert_eq!(serialize_property_value(&json!(null), pvt::STRING), "$");
@@ -37,6 +51,19 @@ fn shape_fallbacks_match_serialize_property_value() {
     assert_eq!(serialize_property_value(&json!("vendor"), pvt::STRING), "IFCLABEL('vendor')");
     // A vendor token is not an IfcValue member: the shape decides.
     assert_eq!(serialize_nominal_value(&json!("X"), pvt::STRING, Some("IFCACMEWIDGETCODE")), "IFCLABEL('X')");
+}
+
+/// (#14650) `Number('')` is 0, a value nobody entered.
+#[test]
+fn blank_text_in_a_numeric_property_states_no_number_14650() {
+    for (ty, zero) in [(pvt::REAL, "IFCREAL(0.)"), (pvt::INTEGER, "IFCINTEGER(0)")] {
+        for blank in ["", "  ", "\t\n", "\u{feff}"] {
+            assert_eq!(serialize_property_value(&json!(blank), ty), "$", "{ty} {blank:?}");
+            assert_eq!(serialize_nominal_value(&json!(blank), ty, Some("IFCNUMERICMEASURE")), "$", "{ty} {blank:?}");
+        }
+        assert_eq!(serialize_property_value(&json!("0"), ty), zero);
+        assert_eq!(serialize_property_value(&json!(0), ty), zero);
+    }
 }
 
 /// (#8142)

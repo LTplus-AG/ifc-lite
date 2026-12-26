@@ -293,7 +293,7 @@ export function filterVisibleSelectionBoxes(
   for (const [eid, box] of boxes) {
     const occ = instancedEntityMap.get(eid);
     if (!occ || !occ.some((o) => hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1))) { out.set(eid, box); continue; }
-    const flatBox = worldAabbFromPieces(meshDataMap.get(eid));
+    const flatBox = worldAabbFromPieces(meshDataMap.get(eid), eid);
     if (flatBox) out.set(eid, flatBox);
     for (const o of occ) {
       if (hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1)) continue;

@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { QuantitySet } from '@ifc-lite/data';
-import type { Mutation, QuantityMutation } from './types.js';
+import type { QuantityOverlayContext } from './quantity-overlay-ops.js';
+import { generateMutationId, quantityKey, type Mutation, type QuantityMutation } from './types.js';
 
 export interface QuantityMemberDeleteState {
   modelId: string;
@@ -80,4 +81,66 @@ export function deleteQuantitySetOverlay(state: QuantitySetDeleteState): Mutatio
   };
   state.pushHistory(mutation);
   return mutation;
+}
+
+/** Delete one quantity while retaining the rest of its quantity set. `markDeleted` leaves the mark of a
+ * deletion also where no file shows the quantity, as undoing an edit of a deleted one has to. */
+export function deleteQuantityOverlay(
+  ctx: QuantityOverlayContext,
+  entityId: number,
+  qsetName: string,
+  quantName: string,
+  skipHistory: boolean,
+  markDeleted = false,
+): Mutation | null {
+  ctx.refuseParameterValues(entityId, qsetName, 'delete from');
+  const before = ctx.captureSetOverlay('quantity', entityId, qsetName);
+  const deleted = deleteQuantityMember({
+    modelId: ctx.modelId,
+    entityId,
+    qsetName,
+    quantName,
+    baseQsets: ctx.getBaseQuantitiesForEntity(entityId),
+    entityQsets: ctx.newQsets.get(entityId),
+    setMutation: (key, mutation) => ctx.setQuantityMutation(entityId, key, mutation, [qsetName, quantName]),
+    deleteMutation: key => {
+      if (markDeleted) ctx.setQuantityMutation(entityId, key, { operation: 'DELETE' }, [qsetName, quantName]);
+      else ctx.deleteQuantityMutation(entityId, key);
+    },
+    deleteEntityQsets: () => { ctx.newQsets.delete(entityId); },
+    pushHistory: mutation => {
+      ctx.stampSetOverlay(mutation, before);
+      if (!skipHistory) ctx.pushHistory(mutation);
+    },
+    mutationId: generateMutationId,
+    key: () => quantityKey(entityId, qsetName, quantName),
+  });
+  if (!deleted && markDeleted) ctx.setQuantityMutation(entityId, quantityKey(entityId, qsetName, quantName), { operation: 'DELETE' }, [qsetName, quantName]);
+  return deleted;
+}
+
+/** Delete an entire quantity set from in-session newQsets and mask any base occurrences. */
+export function deleteQuantitySetOverlayOp(
+  ctx: QuantityOverlayContext,
+  entityId: number,
+  qsetName: string,
+): Mutation {
+  ctx.refuseParameterValues(entityId, qsetName, 'delete');
+  const before = ctx.captureSetOverlay('quantity', entityId, qsetName);
+  return deleteQuantitySetOverlay({
+    modelId: ctx.modelId,
+    entityId,
+    qsetName,
+    baseQsets: ctx.getBaseQuantitiesForEntity(entityId),
+    entityQsets: ctx.newQsets.get(entityId),
+    deleteEntityQsets: () => { ctx.newQsets.delete(entityId); },
+    deleteMutation: name => { ctx.deleteQuantityMutation(entityId, quantityKey(entityId, qsetName, name)); },
+    maskSet: () => { ctx.deletedQsets.add(`${entityId}:${qsetName}`); },
+    setMutation: name => ctx.setQuantityMutation(entityId, quantityKey(entityId, qsetName, name), { operation: 'DELETE' }, [qsetName, name]),
+    mutationId: generateMutationId,
+    pushHistory: mutation => {
+      ctx.stampSetOverlay(mutation, before);
+      ctx.pushHistory(mutation);
+    },
+  });
 }

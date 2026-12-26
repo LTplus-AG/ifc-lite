@@ -1692,6 +1692,63 @@ describe('CsvConnector.match: created entities follow the model schema (#14984)'
     expect(matchByName(connector, 'Layer-2')).toEqual([1]);
     expect(getExactTypeName).not.toHaveBeenCalled();
   });
+
+  it('#15086: retyping a parsed IfcWall to known 0-attribute IfcVertex drops Name and GlobalId matches across IFC2X3/IFC4/IFC4X3, while unknown and non-entity types keep fallback', () => {
+    const nonEntityTypes = [
+      'IfcLengthMeasure',
+      'IfcBinary',
+      'IfcArcIndex',
+      'IfcLineIndex',
+      'IfcComplexNumber',
+      'IfcCompoundPlaneAngleMeasure',
+      'IfcPropertySetDefinitionSet',
+    ];
+
+    for (const schema of ['IFC2X3', 'IFC4', 'IFC4X3'] as const) {
+      const { entities, strings } = makeEntities([
+        { expressId: 1, globalId: 'guid-wall-1', name: 'OriginalWall' },
+      ]);
+      entities.getTypeName = () => 'IfcWall';
+      const view = new MutablePropertyView(null, 'model-1');
+      view.setOnDemandExtractor(() => []);
+      const connector = new CsvConnector(entities, view, strings, undefined, schema);
+
+      const matchByGlobalId = (globalId: string) =>
+        connector
+          .match(connector.parse(`GlobalId,Note\n${globalId},ok`), {
+            matchStrategy: { type: 'globalId', column: 'GlobalId' },
+            propertyMappings: [],
+          })
+          .flatMap((m) => m.matchedEntityIds);
+
+      view.setAttribute(1, 'Name', 'RenamedWall');
+      expect(matchByName(connector, 'RenamedWall'), schema).toEqual([1]);
+      expect(matchByGlobalId('guid-wall-1'), schema).toEqual([1]);
+
+      // Known IFC class with zero explicit attributes: neither Name nor GlobalId matches.
+      view.setEntityType(1, 'IfcVertex');
+      expect(matchByName(connector, 'RenamedWall'), schema).toEqual([]);
+      expect(matchByName(connector, 'OriginalWall'), schema).toEqual([]);
+      expect(matchByGlobalId('guid-wall-1'), schema).toEqual([]);
+
+      // Undo restores Name and GlobalId matching.
+      view.removeTypeMutation(1);
+      expect(matchByName(connector, 'RenamedWall'), schema).toEqual([1]);
+      expect(matchByGlobalId('guid-wall-1'), schema).toEqual([1]);
+
+      // Genuinely unknown class keeps the existing fallback behavior.
+      view.setEntityType(1, 'IfcUnknownVendorClass');
+      expect(matchByName(connector, 'RenamedWall'), schema).toEqual([1]);
+      expect(matchByGlobalId('guid-wall-1'), schema).toEqual([1]);
+
+      // EXPRESS defined types (not entity classes) are unknown layouts, not 0-attribute entities.
+      for (const definedType of nonEntityTypes) {
+        view.setEntityType(1, definedType);
+        expect(matchByName(connector, 'RenamedWall'), `${schema}:${definedType}`).toEqual([1]);
+        expect(matchByGlobalId('guid-wall-1'), `${schema}:${definedType}`).toEqual([1]);
+      }
+    }
+  });
 });
 
 /**
@@ -1751,6 +1808,7 @@ describe('CsvConnector: a mid-import throw keeps the applied writes (#5958)', ()
       onApplied: () => { throw new Error('recorder failed'); },
     });
     expect(stats.errors).toEqual(['onApplied: recorder failed', 'transform failed']);
+    expect(stats.failures?.map(({ during, error }) => [during, (error as Error).message])).toEqual([['onApplied', 'recorder failed'], ['import', 'transform failed']]);
     expect(stats.mutations.map((m) => m.entityId)).toEqual([1]);
   });
 

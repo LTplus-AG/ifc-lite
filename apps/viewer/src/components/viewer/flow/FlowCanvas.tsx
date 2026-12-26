@@ -30,41 +30,36 @@ import {
   type OnNodesChange,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { isAssignable, type FlowDocument, type NodeRegistry, type NodeReport } from '@ifc-lite/flow';
+import { isAssignable, type FlowDocument, type NodeRegistry, type NodeReport, type RunResult } from '@ifc-lite/flow';
 import { connect, disconnect, moveNode, portTypes, removeNode } from '@/lib/flow/editor-ops';
 import { toCanvas, type CanvasEdge, type CanvasNode } from '@/lib/flow/view-model';
+import { flowRefusal } from '@/lib/flow/flow-refusals';
+import type { Refusal } from '@/lib/refusal';
 import { FlowNodeView } from './FlowNodeView';
 
 const NODE_TYPES = { flow: FlowNodeView };
 // React Flow 12's default 0.1 scaled the full viewport by 1 / 1.1.
 const FIT_VIEW_OPTIONS = { padding: '4.545454545454546%' } as const;
 
-/**
- * Said when a reconnect is dropped on a port that will not take it. Not in
- * the i18n catalogue with the rest of the panel's strings because the other
- * connection refusals it shares a line with come from `editor-ops`, which is
- * pure and has no translator; one half-translated line would read worse than
- * a consistent English one.
- */
-const RECONNECT_REFUSED = 'that port will not take this connection; the wire was left where it was';
-
 export interface FlowCanvasProps {
   readonly doc: FlowDocument;
   readonly registry: NodeRegistry<unknown>;
   readonly reports?: ReadonlyMap<string, NodeReport>;
+  /** The run `reports` came from; its log knows why a node failed. */
+  readonly lastRun: RunResult | null;
   readonly selectedNodeId: string | null;
   readonly onDocChange: (doc: FlowDocument) => void;
   readonly onSelect: (nodeId: string | null) => void;
-  readonly onConnectError: (message: string) => void;
+  readonly onConnectError: (refused: Refusal) => void;
 }
 
 /** Must render inside a `ReactFlowProvider` (the panel owns it so the palette can share it). */
 export function FlowCanvas(props: FlowCanvasProps) {
-  const { doc, registry, reports, selectedNodeId, onDocChange, onSelect, onConnectError } = props;
+  const { doc, registry, reports, lastRun, selectedNodeId, onDocChange, onSelect, onConnectError } = props;
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const { nodes, edges } = useMemo(
-    () => toCanvas(doc, registry, reports, selectedNodeId, selectedEdgeId),
-    [doc, registry, reports, selectedNodeId, selectedEdgeId],
+    () => toCanvas(doc, registry, reports, selectedNodeId, selectedEdgeId, lastRun),
+    [doc, registry, reports, selectedNodeId, selectedEdgeId, lastRun],
   );
   /** Set while an edge endpoint is being dragged, so a drop on empty canvas can delete it. */
   const reconnected = useRef(false);
@@ -147,7 +142,7 @@ export function FlowCanvas(props: FlowCanvasProps) {
   const onReconnectEnd = useCallback((_e: MouseEvent | TouchEvent, edge: Edge, _handleType: HandleType, state: FinalConnectionState) => {
     if (reconnected.current) return;
     if (state.toHandle) {
-      onConnectError(RECONNECT_REFUSED);
+      onConnectError(flowRefusal('connect.port'));
       return;
     }
     if (!edge.targetHandle) return;

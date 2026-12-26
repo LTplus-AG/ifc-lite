@@ -86,7 +86,8 @@ it('Room query refreshes its storey while an unrelated upper wall is colour-merg
   const spanningMeshes = geometry.meshes.filter(mesh => mesh.expressId === spanningWall.expressId);
   assert.ok(spanningMeshes.length, 'the spanning wall has actual native geometry');
   const spanBounds = new CoordinateHandler().calculateBounds(spanningMeshes);
-  const changed = geometry.meshes.filter(mesh => mesh.expressId !== spanningWall.expressId).map(mesh => mesh.expressId === upperWall.expressId ? { ...mesh, entityIds: Uint32Array.from(mesh.positions.filter((_value, index) => index % 3 === 0), () => 1222) } : mesh);
+  // Colour-merge upperWall with an unrelated entity (not storey 42's #1222, which would legitimately refuse a storey-42 remesh).
+  const changed = geometry.meshes.filter(mesh => mesh.expressId !== spanningWall.expressId).map(mesh => mesh.expressId === upperWall.expressId ? { ...mesh, entityIds: Uint32Array.from(mesh.positions.filter((_value, index) => index % 3 === 0), (_value, index) => (index === 0 ? 999_999 : upperWall.expressId)) } : mesh);
   useViewerStore.setState({ models: new Map([[MODEL, { ...model, geometryResult: { ...geometry, meshes: changed, instancedGeometryAabbs: new Map([[spanningWall.expressId, { min: [spanBounds.min.x, spanBounds.min.y, spanBounds.min.z], max: [spanBounds.max.x, spanBounds.max.y, spanBounds.max.z] }]]) } }]]) });
   const before = structuredClone(view.getEffectiveChanges()), history = depth();
   assert.deepEqual(await requestRemesh(useViewerStore.getState, MODEL, [upperWall.expressId], 'shape'), { status: 'refused', reason: 'colourMerged' }, 'the unrelated wall genuinely refuses shape remeshing');
@@ -98,6 +99,20 @@ it('Room query refreshes its storey while an unrelated upper wall is colour-merg
   assert.ok(requests.some(request => request.targets.includes(spanningWall.expressId)), 'geometry crossing the target height band refreshes even when another storey contains it');
   assert.equal(depth(), history);
   assert.deepEqual(view.getEffectiveChanges(), before);
+
+  // Pin the deliberate secondary-owner refusal: if upperWall's colour-merged mesh hosts target storey wall #1222,
+  // remeshing storey 42 refuses rather than duplicating #1222's triangles alongside the shared mesh.
+  const latestModel = useViewerStore.getState().models.get(MODEL)!;
+  const latestGeometry = latestModel.geometryResult!;
+  const crossStorey = latestGeometry.meshes.map(mesh => mesh.expressId === upperWall.expressId
+    ? { ...mesh, entityIds: Uint32Array.from(mesh.positions.filter((_value, index) => index % 3 === 0), (_value, index) => (index === 0 ? 1222 : upperWall.expressId)) }
+    : mesh);
+  assert.ok(crossStorey.some(mesh => mesh.expressId === upperWall.expressId && mesh.entityIds?.[0] === 1222), 'upper wall hosts #1222 as secondary owner');
+  useViewerStore.setState({ models: new Map([[MODEL, { ...latestModel, geometryResult: { ...latestGeometry, meshes: crossStorey } }]]) });
+  requests.length = 0;
+  assert.deepEqual(await requestRemesh(useViewerStore.getState, MODEL, [1222], 'shape'), { status: 'refused', reason: 'colourMerged' }, 'secondary owner #1222 refuses shape remeshing instead of duplicating shared triangles');
+  await assert.rejects(adapter.roomCommand!(MODEL, 42, { action: 'query' }), /Room native geometry preparation refused/, 'Room query refuses when a target storey wall is hosted inside a colour-merged mesh');
+  assert.equal(requests.length, 0, 'refused cross-storey colour-merged query does not dispatch the remesh worker');
 });
 
 it('layout-only SDK split before IFC rooms uses native viewer Undo and Redo without graph edits (#6758)', async t => {
@@ -139,14 +154,16 @@ it('native Room cut Undo and Redo preserve typed area/volume metadata in the act
     const bytes=new StepExporter(store,view).export({schema:'IFC4',applyMutations:true}).content;
     const parsed=await new IfcParser().parseColumnar(bytes.slice().buffer as ArrayBuffer,{disableWorkerScan:true});
     const extractor=new EntityExtractor(parsed.source);
-    const quantities=[...getCompleteEntityIndex(parsed)].flatMap(([expressId,location])=>{const row=extractor.extractEntity({...location,expressId,lineNumber:0})!;return row.type.startsWith('IFCQUANTITY')?[{type:row.type,attributes:row.attributes}]:[];}).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
-    return {typed:structuredClone(view.getQuantitiesForEntity(room.expressId)),quantities};
+    const rows=(type:string)=>[...getCompleteEntityIndex(parsed)].flatMap(([expressId,location])=>{const row=extractor.extractEntity({...location,expressId,lineNumber:0})!;return row.type.startsWith(type)?[{type:row.type,attributes:row.attributes}]:[];}).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    return {typed:structuredClone(view.getQuantitiesForEntity(room.expressId)),quantities:rows('IFCQUANTITY'),aggregates:rows('IFCRELAGGREGATES')};
   };
   const before=await snapshot();
   assert.ok(before.quantities.some(row=>row.type==='IFCQUANTITYAREA'));
   assert.ok(before.quantities.some(row=>row.type==='IFCQUANTITYVOLUME'));
-  await adapter.roomCommand!(MODEL,42,{action:'edit',operation:{kind:'split',a:[21,20],b:[21,23]}});
+  const {created}=await adapter.roomCommand!(MODEL,42,{action:'edit',operation:{kind:'split',a:[21,20],b:[21,23]}});
   await settle();const after=await snapshot();
+  assert.equal(created.length,1);
+  for(const {expressId} of [room,...created])assert.equal(after.aggregates.flatMap(row=>row.attributes[5]).filter(id=>id===expressId).length,1,`#${expressId} is in one IfcRelAggregates (#14636)`);
   useViewerStore.getState().undo(MODEL);await settle();assert.deepEqual(await snapshot(),before);
   useViewerStore.getState().redo(MODEL);await settle();assert.deepEqual(await snapshot(),after);
 });

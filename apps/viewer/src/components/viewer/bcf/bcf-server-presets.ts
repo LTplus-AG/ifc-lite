@@ -17,10 +17,13 @@
  * an access token) as the fallback.
  */
 
+import type { TranslationKey } from '@/i18n';
+
 export type BcfAuthMethod = 'password' | 'oauth' | 'token' | 'clientCredentials';
 
 export interface BcfServerPreset {
   id: string;
+  /** The vendor's name for its server; empty for the custom entry, which `BCFServerConnectForm` names. */
   label: string;
   /** Pre-filled base URL; empty when the user must supply their own. */
   baseUrl: string;
@@ -35,8 +38,8 @@ export interface BcfServerPreset {
    * form says so instead of asking the user to register an app they cannot.
    */
   vendorIssuedClientsOnly?: boolean;
-  /** Short hint rendered under the server picker. */
-  note?: string;
+  /** Short hint rendered under the server picker, as a catalogue key. */
+  note?: Extract<TranslationKey, `panelHint.bcf.note.${string}`>;
 }
 
 /**
@@ -184,16 +187,15 @@ export function vendorAppForPreset(presetId: string): BcfVendorApp | null {
 
 export const CUSTOM_PRESET_ID = 'custom';
 
-const VENDOR_NOTE =
-  'Sign in with your vendor account in the browser (needs the client id of an OAuth app registered with the vendor), or paste an access token.';
+const VENDOR_NOTE = 'panelHint.bcf.note.vendor';
 
 export const BCF_SERVER_PRESETS: readonly BcfServerPreset[] = [
   {
     id: CUSTOM_PRESET_ID,
-    label: 'Custom BCF server…',
+    label: '',
     baseUrl: '',
     authMethods: ['password', 'oauth', 'token', 'clientCredentials'],
-    note: 'Any BCF API 2.1 server, e.g. https://example.com/bcf.',
+    note: 'panelHint.bcf.note.custom',
   },
   {
     id: 'aconex-americas',
@@ -273,14 +275,14 @@ export const BCF_SERVER_PRESETS: readonly BcfServerPreset[] = [
     // client, so its code exchange and refreshes run through the server
     // token relay (`VITE_BCF_APP_BIMCOLLAB_TOKEN_RELAY`, #4919).
     vendorIssuedClientsOnly: true,
-    note: 'Your space URL, e.g. https://myspace.bimcollab.com. The same address you give Solibri or a BCF manager.',
+    note: 'panelHint.bcf.note.bimcollab',
   },
   {
     id: 'bimdata',
     label: 'BIMData.io',
     baseUrl: 'https://api.bimdata.io/bcf',
     authMethods: ['oauth', 'token'],
-    note: 'Paste an access token from your BIMData account (developers.bimdata.io).',
+    note: 'panelHint.bcf.note.bimdata',
   },
   {
     id: 'bimtrack',
@@ -300,14 +302,14 @@ export const BCF_SERVER_PRESETS: readonly BcfServerPreset[] = [
     oauthScope: 'openid offline_access api',
     // buildagil support issues client ids to applications; users cannot.
     vendorIssuedClientsOnly: true,
-    note: 'Sign in with your buildagil account.',
+    note: 'panelHint.bcf.note.buildagil',
   },
   {
     id: 'catenda',
     label: 'Catenda Hub (Bimsync)',
     baseUrl: 'https://api.catenda.com/opencde/bcf',
     authMethods: ['oauth', 'token'],
-    note: 'Paste an access token from a Catenda OAuth application.',
+    note: 'panelHint.bcf.note.catenda',
   },
   {
     id: 'dalux',
@@ -321,7 +323,7 @@ export const BCF_SERVER_PRESETS: readonly BcfServerPreset[] = [
     label: 'OpenProject',
     baseUrl: '',
     authMethods: ['oauth', 'clientCredentials', 'token'],
-    note: 'Your instance URL plus /api/bcf, e.g. https://project.example.com/api/bcf. Create an OAuth application with client credentials in the OpenProject admin settings.',
+    note: 'panelHint.bcf.note.openproject',
   },
   {
     id: 'streambim',
@@ -347,9 +349,9 @@ export function presetForServerUrl(serverUrl: string): BcfServerPreset {
   return match ?? findBcfServerPreset(CUSTOM_PRESET_ID);
 }
 
-export const AUTH_METHOD_LABELS: Record<BcfAuthMethod, string> = {
-  password: 'Email & password',
-  oauth: 'Sign in via browser',
-  token: 'Access token',
-  clientCredentials: 'Client ID & secret',
-};
+export const AUTH_METHOD_LABELS = {
+  password: 'panelHint.bcf.auth.password',
+  oauth: 'panelHint.bcf.auth.oauth',
+  token: 'panelHint.bcf.auth.token',
+  clientCredentials: 'panelHint.bcf.auth.clientCredentials',
+} as const satisfies Record<BcfAuthMethod, TranslationKey>;

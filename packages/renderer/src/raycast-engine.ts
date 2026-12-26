@@ -9,6 +9,7 @@ import { entityClip } from './section-exclusions.js';
  */
 
 import { Camera } from './camera.js';
+import { BVH } from './bvh.js';
 import { isEntityVisible } from './entity-visibility.js';
 import { Raycaster, type Intersection, type Ray } from './raycaster.js';
 import { SnapDetector, type SnapTarget, type SnapOptions, type EdgeLockInput, type MagneticSnapResult } from './snap-detector.js';
@@ -44,6 +45,8 @@ export class RaycastEngine {
     private sourceSnapCurves: readonly SourceSnapCurve[] = [];
     /** Flat pieces read back for released geometry (#10264); empty when unused. */
     private readbackMeshes: readonly MeshData[] = [];
+    private readonly readbackBvh = new BVH();
+    private readbackBvhPieces: readonly MeshData[] | null = null;
     private cornerInventory: { resident: readonly MeshData[]; pieces: readonly MeshData[] } | null = null;
     /** The one ray they were prepared for: canvas point and view stamp at set time. */
     private readbackCoverage: { x: number; y: number; view: string } | null = null;
@@ -69,14 +72,20 @@ export class RaycastEngine {
     /** Released geometry read back for an imminent raycast or snap (#10264), under the same visibility and clip
      *  rules as flat candidates; `null` clears. The host owns their lifetime and frame (`placeAppearanceSource`). */
     setReadbackMeshes(meshes: readonly MeshData[] | null, at?: { x: number; y: number }): void {
-        if (this.cornerInventory && (meshes?.length !== this.readbackMeshes.length ||
-            !meshes.every((piece, i) => piece === this.readbackMeshes[i]))) {
+        const next = meshes ?? [];
+        const unchanged = next.length === this.readbackMeshes.length
+            && next.every((piece, i) => piece === this.readbackMeshes[i]);
+        if (this.cornerInventory && !unchanged) {
             // Release the previous readback inventory and any pending idle build before its leases end.
             this.screenCorners.clear();
             this.cornerInventory = null;
             this.cornerMarkers.set(null);
         }
-        this.readbackMeshes = meshes ?? [];
+        if (!unchanged) {
+            this.readbackBvh.clear();
+            this.readbackBvhPieces = null;
+        }
+        this.readbackMeshes = next;
         this.readbackCoverage = meshes && at ? { x: at.x, y: at.y, view: this.readbackViewKey() } : null;
     }
 
@@ -112,8 +121,20 @@ export class RaycastEngine {
     /** Flat candidates near the ray, plus ray-culled instanced occurrences. */
     private meshesForRay(options: PickOptions | undefined, ray: Ray, at?: { x: number; y: number }): MeshData[] {
         const allMeshData = this.flatIndex.query(ray, this.visibilityFilter(options));
-        for (const piece of this.readbackForRay(at)) {
-            if (isEntityVisible(piece.expressId, options?.hiddenIds, options?.isolatedIds)) allMeshData.push(piece);
+        const readback = this.readbackForRay(at);
+        if (readback.length > BVH_THRESHOLD) {
+            if (this.readbackBvhPieces !== readback) {
+                this.readbackBvh.build(readback);
+                this.readbackBvhPieces = readback;
+            }
+            for (const i of this.readbackBvh.getMeshesForRay(ray, readback)) {
+                const piece = readback[i];
+                if (isEntityVisible(piece.expressId, options?.hiddenIds, options?.isolatedIds)) allMeshData.push(piece);
+            }
+        } else {
+            for (const piece of readback) {
+                if (isEntityVisible(piece.expressId, options?.hiddenIds, options?.isolatedIds)) allMeshData.push(piece);
+            }
         }
         pushInstancedPiecesOnRay(this.scene, ray, options, allMeshData);
         return allMeshData;
@@ -302,7 +323,7 @@ export class RaycastEngine {
         if (this.screenCorners.modelMoved(modelIndex)) this.cornerMarkers.set(null);
     }
 
-    private invalidateRayIndex(): void { this.cornerInventory = null; this.flatIndex.invalidate(); }
+    private invalidateRayIndex(): void { this.cornerInventory = null; this.readbackBvh.clear(); this.readbackBvhPieces = null; this.flatIndex.invalidate(); }
 
     /** Diagnostic (#10264): CPU geometry the raycast index and its BVH still reference. */
     visitCpuGeometry(visit: CpuGeometryVisitor): void {
@@ -321,6 +342,10 @@ export class RaycastEngine {
         this.snapDetector.clearCache();
         this.screenCorners.clear();
         this.cornerMarkers.set(null);
+        this.readbackMeshes = [];
+        this.readbackBvh.clear();
+        this.readbackBvhPieces = null;
+        this.readbackCoverage = null;
         this.pointCloudProvider = null;
         this.sourceSnapCurves = [];
     }

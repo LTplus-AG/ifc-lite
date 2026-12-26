@@ -24,7 +24,8 @@ import { useViewerStore, type FederatedModel } from '@/store';
 import { APPROXIMATE_HEIGHTS } from './site-context-model';
 import { FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED } from './site-context-snapshot';
 import { clearWorldwideContextPlanCache, type WorldwideContextPlanResult } from './worldwide-context-plan';
-import { FOOTPRINT_SOURCE_HEIGHTS_EMPTY, loadWorldwideContext } from './worldwide-context-load';
+import { FOOTPRINT_SOURCE_HEIGHTS_EMPTY } from './site-context-snapshot';
+import { loadWorldwideContext } from './worldwide-context-load';
 import { WorldwideContextSection } from '@/components/viewer/site-context/WorldwideContextSection';
 
 const initialState = useViewerStore.getState();

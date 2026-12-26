@@ -13,36 +13,46 @@
  * `applyFederationOffsetToMesh` exactly as the loader does for an added file.
  * Dependency-injected so it can run against a real document without a socket.
  */
-import type { BlobStore, CollabSession, LocalPlacement, ModelSlot, ModelSlotRef } from '@ifc-lite/collab';
+import type { BlobStore, CollabSession, DeclaredQuantity, LocalPlacement, ModelSlot, ModelSlotRef } from '@ifc-lite/collab';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { ViewerState } from '@/store';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { applyFederationOffsetToMesh } from '@/hooks/ingest/federationOffset';
 import { toGlobalIdFromModels } from '@/store/globalId';
+import { ownsExpressId } from '@/store/overlay-capacity';
+import { roomMutationViewFor } from './room-model-target';
 import { applyRoomModelData } from './room-model-apply';
 import { registerEntityMaps, registerStoreSlot } from './entity-paths';
 import { buildGeometryResultFromMeshes, hydrateGeometryFromRoom, type CollabGeomApi } from './geometry-sync';
 import { missingRoomGeometryMessage, readGeometrySeedMarker } from './geometry-seed-signal';
 import { highestExpressId, raisedMaxExpressId } from './express-id-bounds';
-import { clearAppliedPlacements, sweepPlacements, type PlacementSweepApi } from './placement-sweep';
+import { clearAppliedPlacements, clearPendingPlacementQueues, sweepPlacements, type PlacementSweepApi } from './placement-sweep';
 import { pathInRoomSlot, roomModelIdFor, roomModelNameFor } from './model-slot-ref';
+import { RoomEntityIds } from './room-entity-ids';
+import { dropReplacedMeshes, geometryCount, sameShapes, shapesIn, slotGeometry } from './room-slot-shapes';
 import type { ParsedRoomStepSource } from './room-step-source';
 import { applyRoomSpatialContext } from './room-spatial-context';
+import { applyRoomUnits } from './room-units';
+import { applyRoomQuantityTypes } from './room-quantity-types';
 import { attachRoomStepSource } from './room-step-attach';
 import { cleanupRoomModels } from './room-reconstruct-cleanup';
 import { hydrateStructuredEntityAttributes } from './room-structured-attributes';
+import { droppedEditsNotice } from './dropped-edits-notice';
+import { collabNotice, isRoomNoticeError } from './collab-notices';
 import { createCoalescingRunner } from './coalescing-runner';
-import { validatedRoomPropertySnapshot } from './room-property-snapshot';
+import { createRoomFollower } from './room-follow';
+import { snapshotForRecipient } from './room-property-snapshot';
 /** The slice of the collab runtime the reconstruct needs. */
 export type RoomReconstructRuntime = Pick<typeof import('@ifc-lite/collab'),
-  'snapshotToIfcx' | 'listModelSlots' | 'getEntity' | 'entityToJSON'>;
+  'snapshotToIfcx' | 'readableSnapshot' | 'withOlderAttributeEdits' | 'listModelSlots' | 'listDeclaredQuantities' | 'getEntity' | 'entityToJSON'>;
 /** The store actions and reads the reconstruct goes through (a narrow view of `ViewerState`). */
 export type RoomReconstructState = Pick<
   ViewerState,
-  'collabRoomId' | 'models' | 'upsertModel' | 'updateModel' | 'removeModel' | 'registerModelOffset' | 'clearMutationView'
+  'collabRoomId' | 'models' | 'upsertModel' | 'updateModel' | 'removeModel' | 'registerModelOffset' | 'rebuildRoomModel'
 > &
-  Parameters<typeof applyRoomModelData>[0];
+  Parameters<typeof applyRoomModelData>[0] & Parameters<typeof roomMutationViewFor>[0] &
+  Parameters<typeof clearPendingPlacementQueues>[0];
 export interface RoomReconstructDeps {
   roomId: string;
   session: CollabSession;
@@ -50,8 +60,8 @@ export interface RoomReconstructDeps {
   geomApi: CollabGeomApi;
   sweepApi: PlacementSweepApi;
   blobStore: BlobStore;
-  /** The viewer's IFCX importer, lazy-loaded by the caller (code-split). */
-  parseIfcx: (buffer: ArrayBuffer) => Promise<ViewerModelPayload>;
+  /** The viewer's IFCX importer, lazy-loaded by the caller (code-split). `knownIds`: the ids given so far, by path. */
+  parseIfcx: (buffer: ArrayBuffer, knownIds?: ReadonlyMap<string, number>) => Promise<ViewerModelPayload>;
   get: () => RoomReconstructState;
   /** Publish the room's models (viewer id → slot) once the slots are known. */
   setRoomModels: (models: Map<string, ModelSlotRef>) => void;
@@ -67,7 +77,9 @@ export interface RoomReconstructDeps {
 }
 export interface RoomReconstructor {
   /** Re-derive every slot from the doc (no-op while a run is in flight). */
-  reconstruct(): Promise<void>;
+  reconstruct(): Promise<boolean>;
+  /** The same, but a failure is told to the person instead of thrown. */
+  refresh(): Promise<void>;
   /** Re-run (debounced) whenever a peer edits the doc. */
   attachLive(): void;
   /** Stop listening and drop every model this reconstructor registered. */
@@ -76,18 +88,24 @@ export interface RoomReconstructor {
 interface SlotState {
   modelId: string;
   created: boolean;
+  ids: RoomEntityIds;
+  /** What the last hydrate drew (`shapesIn`). */
+  drawn?: ReadonlyMap<string, string>;
+  /** The room's `geometryCount` when a hydrate last failed in part. */
+  failedAt?: string;
+  meshCount: number;
+  /** The person was told that the numbers ran out. */
+  refused?: boolean;
 }
-const LIVE_DEBOUNCE_MS = 800;
 export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstructor {
   const { roomId, session, collab, geomApi, sweepApi, blobStore } = deps;
-  const live = (): boolean => deps.get().collabRoomId === roomId;
+  // The same room can be joined again while a build of this one still runs.
+  let closed = false;
+  const live = (): boolean => !closed && deps.get().collabRoomId === roomId;
   const slots = new Map<string, SlotState>();
-  let lastGeomSignature = '';
   // The missing-geometry warning fires at most once per room: reconstruct
   // re-runs on every peer edit, and a repeating alarm gets tuned out.
   let warnedMissingGeometry = false;
-  /** Meshes the last hydrate produced across every slot (0 until one has run). */
-  let lastMeshCount = 0;
   // Persist decoded meshes across reconstructions so peer edits fetch only
   // new content-addressed blobs.
   const geomCache = new Map<string, MeshData>();
@@ -115,32 +133,24 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     deps.setRoomModels(next);
   };
 
-  /**
-   * "Did the room's geometry change since the last hydrate?" — records AND
-   * refs. Geometry is content-addressed, so the second copy of a file whose
-   * meshes are byte-identical to the first's adds no record at all: only its
-   * entities' refs land. A record count alone read that as "nothing changed"
-   * and the second model stayed empty for good.
-   */
-  const geometrySignature = (): string => {
-    let refs = 0;
-    for (const [path] of geomApi.iterEntities(session.doc)) {
-      refs += geomApi.getGeometryRef(session.doc, path)?.geomIds.length ?? 0;
-    }
-    return `${session.doc.getMap('geometry').size}:${refs}`;
+  const structuredForPath = (path: string) => {
+    const entity = collab.getEntity(session.doc, path), json = entity && collab.entityToJSON(entity);
+    return json && { ...json, attributes: collab.withOlderAttributeEdits(json.attributes) };
   };
 
-  /** One slot: snapshot → parse → register/refresh the model, then geometry. */
-  const reconstructSlot = async (
-    slot: ModelSlot,
-    name: string,
-    geometryChanged: boolean,
-  ): Promise<{ payload: ViewerModelPayload; state: SlotState } | null> => {
-    const ifcxFile = validatedRoomPropertySnapshot(collab.snapshotToIfcx(session.doc, { slot }), deps.notify);
+  const pathsOf = (slot: ModelSlot): Set<string> => {
+    const paths = new Set<string>();
+    for (const [path] of sweepApi.iterEntities(session.doc)) if (pathInRoomSlot(slot, path)) paths.add(path);
+    return paths;
+  };
+
+  /** One slot's snapshot as a model of its own, not yet registered. Null once the room is left. */
+  const parseSlot = async (slot: ModelSlot, modelId: string, ids: RoomEntityIds): Promise<ViewerModelPayload | null> => {
+    const shown = pathsOf(slot);
+    const ifcxFile = snapshotForRecipient(collab.readableSnapshot(collab.snapshotToIfcx(session.doc, { slot })), deps.notify);
     const buffer = new TextEncoder().encode(JSON.stringify(ifcxFile)).buffer as ArrayBuffer;
-    const payload = await deps.parseIfcx(buffer);
+    const payload = await deps.parseIfcx(buffer, ids.known);
     if (!live()) return null;
-    const modelId = roomModelIdFor(roomId, slot.slotId);
     if (slot.stepSourceBlobHash && payload.pathToId) {
       const key = `${slot.slotId}:${slot.stepSourceBlobHash}`;
       try {
@@ -151,46 +161,66 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
           slot,
           blobStore,
           sources: symbolicSources,
-          placementForPath: path => sweepApi.getEntityPlacement(session.doc, path) ?? undefined,
-          baselineForPath: path => sweepApi.getPlacementBaseline(session.doc, path) ?? undefined,
-          structuredForPath: path => {
-            const entity = collab.getEntity(session.doc, path);
-            return entity ? collab.entityToJSON(entity) : undefined;
+          reads: {
+            placementForPath: path => sweepApi.getEntityPlacement(session.doc, path),
+            baselineForPath: path => sweepApi.getPlacementBaseline(session.doc, path),
+            pointForPath: path => sweepApi.getPlacementPoint(session.doc, path),
+            structuredForPath,
+            declaredQuantities: () => collab.listDeclaredQuantities(session.doc),
+            sameEntities: () => { const now = pathsOf(slot); return now.size === shown.size && [...now].every(path => shown.has(path)); },
           },
           live,
         });
         if (!live()) return null;
       } catch (error) {
         symbolicSources.delete(key);
-        if (live()) deps.notify(error instanceof Error ? error.message : String(error));
+        if (!isRoomNoticeError(error)) console.warn('[collab] portable room source could not be loaded:', error);
+        if (live()) deps.notify(isRoomNoticeError(error) ? error.message : collabNotice.roomSourceNotLoaded());
       } finally {
         pendingAppearanceModels.delete(modelId);
       }
       if (!live()) return null;
     }
+    return payload;
+  };
+
+  /** One slot: snapshot → parse → register/refresh the model, then geometry and placements. False once the room is left. */
+  const reconstructSlot = async (slot: ModelSlot, name: string, count: string, declared: readonly DeclaredQuantity[]): Promise<boolean> => {
+    const modelId = roomModelIdFor(roomId, slot.slotId);
+    let state = slots.get(modelId);
+    if (!state) slots.set(modelId, state = { modelId, created: false, ids: new RoomEntityIds(), meshCount: 0 });
+    let payload: ViewerModelPayload | null;
+    const lastGiven = () => (roomMutationViewFor(deps.get(), modelId)?.peekNextExpressId() ?? 1) - 1;
+    do {
+      state.ids.adopt(lastGiven());
+      payload = await parseSlot(slot, modelId, state.ids);
+      if (!payload) return false;
+      // Elements added while that ran keep the numbers they have on screen; one that needs the same number is given another.
+      state.ids.adopt(lastGiven());
+    } while (!state.ids.fits(payload.pathToId));
+    if (state.created && !ownsExpressId(modelId, highestExpressId(payload.idToPath))) {
+      // More elements were added and deleted than there are numbers for: past the last one they would be the next
+      // model's. What is on screen stays as it is, and joining again numbers the elements afresh.
+      if (!state.refused) deps.notify(collabNotice.noMoreChanges(name));
+      state.refused = true;
+      return true;
+    }
+    // No `await` from here until the model is registered: what is added in between would go by unnoticed.
+    state.ids.install(payload.dataStore, payload.pathToId);
     // Register the IFCX path maps so the recipient's outbound mirror and
     // inbound apply can resolve entity↔path (the reconstructed store has no
     // STEP `entityIndex.byId`). The snapshot's paths are the doc's, already
     // slot-qualified. Without this, recipient edits don't sync.
     if (payload.idToPath && payload.pathToId) {
       registerEntityMaps(payload.dataStore, payload.idToPath, payload.pathToId);
-      const diagnostics = hydrateStructuredEntityAttributes(payload.dataStore, payload.pathToId, path => {
-        const entity = collab.getEntity(session.doc, path);
-        return entity ? collab.entityToJSON(entity) : undefined;
-      });
-      for (const diagnostic of diagnostics) deps.notify(`Room attribute ${diagnostic}`);
+      const diagnostics = hydrateStructuredEntityAttributes(payload.dataStore, payload.pathToId, structuredForPath);
+      for (const diagnostic of diagnostics) deps.notify(collabNotice.roomAttribute(diagnostic));
     }
     applyRoomSpatialContext(payload, slot, deps.notify);
+    applyRoomUnits(payload.dataStore, slot);
+    applyRoomQuantityTypes(payload.dataStore, payload.pathToId, declared);
     registerStoreSlot(payload.dataStore, slot);
 
-    let state = slots.get(modelId);
-    if (!state) {
-      state = { modelId, created: false };
-      slots.set(modelId, state);
-    }
-    // A slot this reconstructor has never built hydrates regardless of the
-    // room-wide signal: it can first appear on a later run (the owner seeds
-    // slots in order, and a joiner mid-seed sees them land one by one).
     const firstBuild = !state.created;
     if (firstBuild) {
       // First build: register a real model record (like a normal file load),
@@ -222,18 +252,15 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
       // through the bare active-model setter: the recipient may have their
       // own model active (see `applyRoomModelData`), and writing there would
       // replace their file's store with the room's.
-      // Every overlay map is keyed by the previous snapshot's dense numeric
-      // ids. The room document already contains both local and remote edits,
-      // so the replacement snapshot is the new base and retaining any old
-      // view state (properties, positional attrs, types, creates, tombstones)
-      // can apply it to an unrelated path after ids shift. Cleared before the swap.
-      // Model-keyed georeference edits must survive changes to the entity ids.
-      deps.get().clearMutationView(modelId, { keepGeoref: true });
-      applyRoomModelData(deps.get(), modelId, { ifcDataStore: payload.dataStore });
+      // The snapshot has every edit the document holds, so the old view goes
+      // before the swap: it would lay an older value over the snapshot's. The
+      // edits the document does not hold are applied again to the new view.
+      const lost = deps.get().rebuildRoomModel(modelId,
+        () => applyRoomModelData(deps.get(), modelId, { ifcDataStore: payload.dataStore }));
+      if (lost.length > 0) deps.notify(droppedEditsNotice(lost));
       // `applyRoomModelData`'s ifcDataStore write leaves `maxExpressId` at
-      // whatever the FIRST reconstruct captured (#2719). The re-derive
-      // re-allocates dense ids from 1 (`entity-extractor.ts`), so a peer's
-      // newly created entity lands ABOVE that frozen bound, and `globalId.ts`
+      // whatever the FIRST reconstruct captured (#2719). A peer's newly
+      // created entity gets a number ABOVE that frozen bound, and `globalId.ts`
       // gates resolution on `localExpressId <= model.maxExpressId`. Raised,
       // never lowered: ids already handed out elsewhere (selection,
       // annotations) must keep resolving, so the bound is a high-water mark.
@@ -242,21 +269,15 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
       if (raised !== null) deps.get().updateModel(modelId, { maxExpressId: raised });
     }
 
-    if (geometryChanged || firstBuild) {
+    const slotApi = slotGeometry(geomApi, slot, payload.pathToId), shapes = shapesIn(slotApi, session.doc, payload.pathToId);
+    const hydrated = firstBuild || !sameShapes(shapes, state.drawn) || (state.failedAt !== undefined && state.failedAt !== count);
+    if (hydrated) {
+      state.failedAt = undefined;
       const idOffset = deps.get().models.get(modelId)?.idOffset ?? 0;
-      // Only this slot's entities: geometry is walked by entity path, and the
-      // paths of every other slot are not this model's.
-      const slotApi: CollabGeomApi = {
-        ...geomApi,
-        iterEntities: function* (doc) {
-          for (const entry of geomApi.iterEntities(doc)) {
-            if (pathInRoomSlot(slot, entry[0])) yield entry;
-          }
-        },
-      };
       const meshes = await hydrateGeometryFromRoom(slotApi, session, blobStore, payload.pathToId, {
         cache: geomCache,
         onFailure: (message) => {
+          state.failedAt = count;
           if (live()) deps.notify(message);
         },
         onProgress: (soFar) => {
@@ -267,38 +288,18 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
           }
         },
       });
-      lastMeshCount += meshes.length;
-      if (live()) {
-        applyRoomModelData(deps.get(), modelId, {
-          geometryResult:
-            meshes.length > 0 ? buildGeometryResultFromMeshes(rehome(meshes, idOffset), payload.geometryResult.coordinateInfo) : payload.geometryResult,
-        });
-      }
+      state.drawn = shapes;
+      state.meshCount = meshes.length;
+      if (!live()) return false;
+      applyRoomModelData(deps.get(), modelId, {
+        geometryResult:
+          meshes.length > 0 ? buildGeometryResultFromMeshes(rehome(meshes, idOffset), payload.geometryResult.coordinateInfo) : payload.geometryResult,
+      });
     }
-    return { payload, state };
-  };
 
-  const reconstructOnce = async (): Promise<void> => {
-    if (!live()) return;
-    const listed = collab.listModelSlots(session.doc);
-    publishRoomModels(listed);
-    const geomCount = session.doc.getMap('geometry').size;
-    const signature = geometrySignature();
-    const geometryChanged = signature !== lastGeomSignature;
-    if (geometryChanged) {
-      lastGeomSignature = signature;
-      lastMeshCount = 0;
-    }
-    const built: Array<{ payload: ViewerModelPayload; state: SlotState }> = [];
-    for (const slot of listed) {
-      const result = await reconstructSlot(slot, roomModelNameFor(listed, slot.slotId), geometryChanged);
-      if (!result) return;
-      built.push(result);
-    }
-    if (!live()) return;
-
-    const { loc, yaw } = deps.applied();
-    if (geometryChanged) {
+    const { loc, yaw } = deps.applied(), { models } = deps.get();
+    const globalId = (entityId: number): number => toGlobalIdFromModels(models, modelId, entityId);
+    if (hydrated) {
       // The meshes just installed are BAKED, i.e. back at
       // `meta.placementBaseline` (hydrate copies the vertex arrays per
       // consumer, so a re-hydrate returns the original geometry rather than
@@ -306,21 +307,23 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
       // applied-placement bookkeeping describes the meshes just replaced,
       // so it is now false — and false in the one direction that silently
       // pins the damage: the sweep below would read "already applied" and
-      // leave the entity reverted. Forget it here, AFTER every slot's
+      // leave the entity reverted. Forget it here, AFTER this slot's
       // `await hydrateGeometryFromRoom`: a remote placement event landing
-      // during those awaits re-stamps `applied` for a mesh that is
+      // during that await re-stamps `applied` for a mesh that is
       // discarded by this replacement, and clearing beforehand would let
       // that stale stamp survive into the sweep.
       //
       // SAFE FOR A NON-OBVIOUS REASON: the applied maps are shared with the
       // live placement-event path, so a clear here is only correct if
       // nothing can observe it mid-way. Nothing can — there is no `await`
-      // between this clear and the `sweepPlacements` calls below
+      // between this clear and the `sweepPlacements` call below
       // (`collectPlacementDrift` reads the doc synchronously), so the
       // clear-then-sweep pair is one uninterruptible turn of the event
       // loop. Inserting an `await` anywhere in that span reopens the window
       // this comment closes.
-      clearAppliedPlacements(loc, yaw);
+      const replacedIds = [...payload.idToPath?.keys() ?? []].map(globalId);
+      clearPendingPlacementQueues(deps.get(), replacedIds);
+      clearAppliedPlacements(loc, yaw, replacedIds);
     }
     // Placement is NOT carried by the blobs: a hydrated mesh sits at the
     // `usd::xformop` it was baked at, and only a live placement *event* ever
@@ -329,21 +332,26 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     // model existed, and for the meshes just re-hydrated. Idempotent:
     // `sweepPlacements` skips anything already applied, so this is a no-op
     // on a room where nothing has moved, and it is the ONLY
-    // placement-replay mechanism.
-    for (const { payload, state } of built) {
-      const models = deps.get().models;
-      sweepPlacements(
-        deps.sweepApi,
-        session.doc,
-        payload.pathToId,
-        loc,
-        yaw,
-        (entityId, placement) => {
-          deps.reconcile(state.modelId, payload.dataStore, entityId, placement);
-        },
-        (entityId) => toGlobalIdFromModels(models, state.modelId, entityId),
-      );
+    // placement-replay mechanism. Slot by slot, so that a later one that
+    // fails leaves none of these at its bake.
+    const { dataStore } = payload;
+    sweepPlacements(deps.sweepApi, session.doc, payload.pathToId, loc, yaw,
+      (entityId, placement) => deps.reconcile(modelId, dataStore, entityId, placement), globalId);
+    return true;
+  };
+
+  const reconstructOnce = async (): Promise<void> => {
+    if (!live()) return;
+    const listed = collab.listModelSlots(session.doc);
+    publishRoomModels(listed);
+    const geomCount = session.doc.getMap('geometry').size, count = geometryCount(geomApi, session.doc);
+    // Read once for all models. A quantity that changes from here on makes the room build again.
+    const declared = collab.listDeclaredQuantities(session.doc);
+    for (const slot of listed) {
+      if (!await reconstructSlot(slot, roomModelNameFor(listed, slot.slotId), count, declared)) return;
     }
+    if (!live()) return;
+    dropReplacedMeshes(geomCache, [...slots.values()].flatMap((state) => state.drawn ?? []));
     // Warn about a room that rendered nothing. The old guard was
     // `geomCount > 0`, which cannot fire in the case that actually breaks a
     // room: a failed upload leaves no geometry records at all. The owner's
@@ -355,7 +363,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
       const missing = missingRoomGeometryMessage({
         marker: readGeometrySeedMarker(session.doc),
         geometryRecords: geomCount,
-        hydratedMeshes: lastMeshCount,
+        hydratedMeshes: [...slots.values()].reduce((sum, state) => sum + state.meshCount, 0),
       });
       if (missing && live()) {
         warnedMissingGeometry = true;
@@ -369,26 +377,15 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
   // guard and leave that update cleared from the mutation overlay.
   const reconstruct = createCoalescingRunner(live, reconstructOnce);
 
-  let debounceHandle: ReturnType<typeof setTimeout> | null = null;
-  const onDocUpdate = (): void => {
-    if (debounceHandle) clearTimeout(debounceHandle);
-    debounceHandle = setTimeout(() => {
-      void reconstruct();
-    }, LIVE_DEBOUNCE_MS);
-  };
+  const follower = createRoomFollower({ doc: session.doc, reconstruct, live, hasModel: () => [...slots.values()].some((state) => state.created), notify: deps.notify });
 
   return {
     reconstruct,
-    attachLive: () => {
-      session.doc.on('update', onDocUpdate);
-    },
+    refresh: follower.refresh,
+    attachLive: follower.attach,
     teardown: () => {
-      if (debounceHandle) clearTimeout(debounceHandle);
-      try {
-        session.doc.off('update', onDocUpdate);
-      } catch {
-        /* swallow-ok: listener teardown during room leave is safe to ignore */
-      }
+      closed = true;
+      follower.detach();
       // Drop the reconstructed room models on leave so rejoining a different
       // room doesn't accumulate stale `room:*` models. (Only the recipient
       // path creates these; the owner shares its own local models.)

@@ -9,7 +9,13 @@
  */
 
 import type { Edge, Node } from '@xyflow/react';
-import type { FlowData, FlowDocument, NodeDef, NodeRegistry, NodeReport, NodeStatus, PortDef, ValueKind } from '@ifc-lite/flow';
+import type { FlowData, FlowDocument, NodeDef, NodeRegistry, NodeReport, NodeStatus, PortDef, RunResult, ValueKind } from '@ifc-lite/flow';
+import type { Refusal } from '@/lib/refusal';
+import type { useTranslation } from '@/i18n/useTranslation';
+import '@/lib/panel-hints';
+import { nodeRefusal } from './run-refusals';
+
+type Translate = ReturnType<typeof useTranslation>['t'];
 
 export interface FlowNodeData extends Record<string, unknown> {
   readonly nodeId: string;
@@ -24,7 +30,7 @@ export interface FlowNodeData extends Record<string, unknown> {
   readonly summary: string;
   readonly status?: NodeStatus;
   readonly lanes?: number;
-  readonly error?: string;
+  readonly error?: Refusal;
   readonly tracked: boolean;
   readonly isInput: boolean;
   readonly isOutput: boolean;
@@ -68,6 +74,7 @@ export function toCanvas(
   reports: ReadonlyMap<string, NodeReport> | undefined,
   selectedNodeId: string | null,
   selectedEdgeId: string | null = null,
+  run: Pick<RunResult, 'log'> | null = null,
 ): { nodes: CanvasNode[]; edges: CanvasEdge[] } {
   const nodes = doc.nodes.map((n): CanvasNode => {
     const def = registry.get(n.type);
@@ -89,7 +96,7 @@ export function toCanvas(
         summary: paramSummary(def, n.params),
         status: report?.status,
         lanes: report?.lanes,
-        error: report?.error,
+        error: nodeRefusal(run, report),
         tracked: def?.tracked === true,
         isInput: doc.inputs.some((i) => i.nodeId === n.id),
         isOutput: doc.outputs.some((o) => o.nodeId === n.id),
@@ -120,17 +127,17 @@ export function toCanvas(
 }
 
 /** A short, safe description of a value for the inspector and node badges. */
-export function describeData(data: FlowData | undefined): string {
+export function describeData(data: FlowData | undefined, t: Translate): string {
   if (!data) return '—';
   switch (data.kind) {
     case 'item':
-      return 'item';
+      return t('panelHint.flow.item');
     case 'list':
-      return `list · ${data.items.length}`;
+      return t('panelHint.flow.list', { count: data.items.length });
     case 'group': {
       let n = 0;
       for (const b of data.branches.values()) n += b.length;
-      return `group · ${data.branches.size} branch${data.branches.size === 1 ? '' : 'es'} · ${n}`;
+      return t('panelHint.flow.group', { count: data.branches.size, values: n });
     }
   }
 }

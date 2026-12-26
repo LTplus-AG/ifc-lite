@@ -17,7 +17,7 @@
 //! comes with a stage-order guard in `stage_order_tests.rs` and re-pinned
 //! determinism manifests if any output moves.
 
-use super::{world_host_bounds, VoidContext};
+use super::{flat_contact, world_host_bounds, VoidContext};
 use crate::program::openings::execute::Execution;
 use crate::Mesh;
 
@@ -76,8 +76,18 @@ impl Execution {
 
     pub(super) fn run_stages(&self, stages: &[HostStage], mut mesh: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
         let mut preserved = None;
+        let settled = std::cell::OnceCell::new();
+        let mut ctx = ctx;
         let result = 'cut: {
             for stage in stages {
+                // The stages before the prism read the authored boxes.
+                if let HostStage::Prism = stage {
+                    let authored = ctx;
+                    ctx = settled
+                        .get_or_init(|| flat_contact::as_bounds(&mesh, authored))
+                        .as_ref()
+                        .unwrap_or(authored);
+                }
                 match stage.try_cut(self, &mesh, ctx, element_id) {
                     Some(Cut::OneBody { mesh: active, sibling }) => {
                         mesh = active;

@@ -18,6 +18,7 @@ export type {
 import { composeIfcx } from './composition.js';
 import { finalizeIfcx, finalizeFederatedResult } from './finalize.js';
 import { safeUtf8Decode } from '@ifc-lite/data';
+import { parseIfcxJson } from './integer-json.js';
 
 // Federated composition imports
 import { LayerStack, createLayerStack } from './layer-stack.js';
@@ -31,10 +32,11 @@ import type { AttributeOpinions } from './opinions.js';
 export { IFCX_VERSION } from '@ifc-lite/data';
 
 export { detectFormat } from './detect-format.js';
+export { guessQuantityType } from './quantity-type-guess.js';
 export * from './types.js';
 export { QUANTITY_TYPE_NAMES } from './quantity-records.js';
 export { storedBakeDiagnostics } from './param/stored-bake-diagnostics.js';
-export { EXPORTED_VALUES_PREFIX } from './param/parameter-values.js';
+export { EXPORTED_VALUES_PREFIX, isQuantityProperty } from './integer-json-constants.js';
 export { IDENTITY_NAMESPACE } from './param/generated-use.js';
 export { readExportScene } from './param/export-scene.js';
 export { parseBakedName } from './param/export-meshes.js';
@@ -44,6 +46,7 @@ export type {
 export type { Matrix } from './param/matrix.js';
 export { encodeIfcxImage, IFCX_APPEARANCE, IFCX_IMAGE, IFCX_APPEARANCE_SCHEMAS, type IfcxPixels, type IfcxEncodedImage } from './appearance-wire.js';
 export { composeIfcx, findRoots, getDescendants } from './composition.js';
+export { resolveNodePaths } from './composition-paths.js';
 export { applyTombstones, isTombstoned } from './tombstones.js';
 export { bakeLayers, type BakeOptions } from './bake.js';
 export {
@@ -71,8 +74,10 @@ export {
   type WaivedCheck,
 } from './provenance.js';
 export { readProvenance, type StoredProvenance, type StoredProvenanceAuthor } from './provenance-read.js';
+export { ifcxPropertyValue, integerRounding, stringifyIfcx, type RoundedInteger } from './integer-json-write.js';
+export { parseIfcxJson, parseIfcxLayerJson } from './integer-json.js';
 export { extractEntities } from './entity-extractor.js';
-export { extractProperties, isQuantityProperty } from './property-extractor.js';
+export { extractProperties } from './property-extractor.js';
 export { extractGeometry, type MeshData } from './geometry-extractor.js';
 export {
   extractPointClouds,
@@ -80,6 +85,7 @@ export {
 } from './pointcloud-extractor.js';
 export { buildHierarchy } from './hierarchy-builder.js';
 export { IFCX_LENGTH_UNIT_SCALE } from './units.js';
+export { checkIfcxGeoreference, IFCX_GEOREFERENCE, IFCX_GEOREFERENCE_SCHEMAS, type IfcxGeoreference } from './georeference.js';
 export {
   findTraversalRoots,
   findTraversalSeeds,
@@ -143,7 +149,7 @@ export async function parseIfcx(
   let file: IfcxFile;
 
   try {
-    file = JSON.parse(text);
+    file = parseIfcxJson(text) as IfcxFile;
   } catch (e) {
     throw new Error(`Invalid IFCX file: JSON parse error - ${e}`);
   }
@@ -260,7 +266,7 @@ export async function parseFederatedIfcx(
     let file: IfcxFile;
 
     try {
-      file = JSON.parse(text);
+      file = parseIfcxJson(text) as IfcxFile;
     } catch (e) {
       throw new Error(`Invalid IFCX file "${name}": JSON parse error - ${e}`);
     }
@@ -321,7 +327,7 @@ export async function addIfcxOverlay(
   let file: IfcxFile;
 
   try {
-    file = JSON.parse(text);
+    file = parseIfcxJson(text) as IfcxFile;
   } catch (e) {
     throw new Error(`Invalid IFCX overlay "${overlayName}": JSON parse error - ${e}`);
   }

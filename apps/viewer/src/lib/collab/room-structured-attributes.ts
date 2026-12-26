@@ -4,7 +4,7 @@
 
 import type { IfcAttributeValue } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { decodeRoomSlotValue } from './entity-reference-wire.js';
+import { decodeRoomSlotValue, isCurveTrimAttribute } from './entity-reference-wire.js';
 import { attributeNamesForStore } from './schema-attribute-names.js';
 
 interface StructuredEntity {
@@ -19,6 +19,7 @@ export function hydrateStructuredEntityAttributes(
 ): string[] {
   const baseGetEntity = store.getEntity.bind(store);
   const baseGetEntitiesByType = store.getEntitiesByType.bind(store);
+  const referenceType = (id: number) => baseGetEntity(id)?.type ?? 'Unknown';
   const hydrated = new Map<number, IfcAttributeValue[]>();
   const diagnostics: string[] = [];
   for (const [path, expressId] of pathToId) {
@@ -39,7 +40,8 @@ export function hydrateStructuredEntityAttributes(
       const name = key.slice('bsi::ifc::prop::'.length);
       const index = names.indexOf(name);
       if (index < 0) continue;
-      const decoded = decodeRoomSlotValue(store, base.type, index, value);
+      const trimReferenceType = isCurveTrimAttribute(base.type, name) ? referenceType : undefined;
+      const decoded = decodeRoomSlotValue(store, base.type, index, value, trimReferenceType);
       if (!decoded.ok) {
         diagnostics.push(`${path}.${name}: ${decoded.reason}`);
         continue;

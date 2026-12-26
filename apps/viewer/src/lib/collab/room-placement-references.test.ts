@@ -10,13 +10,14 @@ import { planStoreyReassignment, reassignElementsToStoreyInStore } from '@ifc-li
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
 import { exportModelStep } from '@/lib/export/model-step-export.js';
+import { ensureSourceRoomEntities } from '@/sdk/adapters/store-adapter-collab.js';
 import { useViewerStore } from '@/store';
 import { rebuildKeepingEdits } from '@/store/slices/mutation-room-rebuild.js';
 import { commitStoreyOp } from '@/store/slices/mutation-storey.js';
 import { recordModellingCommit } from '@/store/slices/mutation-modelling-records.js';
 import { fakeSession, joiner, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { joinRoom, leaveRoom, roomPath, stepFile } from '@/test/room-viewer-harness.js';
-import { entityForPath, registerEntityMaps, registerEntityPath, registerStoreSlot } from './entity-paths.js';
+import { entityForPath, pathForEntity, registerEntityMaps, registerEntityPath, registerStoreSlot } from './entity-paths.js';
 import { hydrateStructuredEntityAttributes } from './room-structured-attributes.js';
 import { roomSlotRef } from './model-slot-ref.js';
 import { applyRemoteAttribute, attachRemoteApply } from './mutation-bridge.js';
@@ -260,6 +261,80 @@ it('#15350 reopening rejects invalid vectors and retains the original IFC values
   assert.deepEqual(source.getEntity(12)?.attributes[0], [0, 0, 3]);
   assert.deepEqual(source.getEntity(72)?.attributes[0], [1, 0, 0]);
   assert.deepEqual(source.getEntity(41)?.attributes[4], [50, 51]);
+});
+
+const STEP_WITH_TRIMS = STEP.replace('ENDSEC;\nEND-ISO-10303-21;', [
+  '#73=IFCCIRCLE(#6,1.);',
+  '#74=IFCTRIMMEDCURVE(#73,(#5),(IFCPARAMETERVALUE(1.)),.T.,.PARAMETER.);',
+  '#75=IFCTRIMMEDCURVE(#73,(#5),(IFCPARAMETERVALUE(2.)),.T.,.PARAMETER.);',
+  'ENDSEC;', 'END-ISO-10303-21;',
+].join('\n'));
+
+it('#15350 hydration normalizes curve trims and retains existing positional values on refusal', async () => {
+  const source = await parse(STEP_WITH_TRIMS);
+  const point = roomPath('trim-point');
+  const circle = roomPath('trim-circle');
+  const first = roomPath('first-trimmed-curve');
+  const second = roomPath('second-trimmed-curve');
+  const originalFirst = source.getEntity(74)?.attributes[2];
+  const originalSecond = source.getEntity(75)?.attributes[1];
+  assert.ok(originalFirst && originalSecond);
+  const paths = new Map([[point, 5], [circle, 73], [first, 74], [second, 75]]);
+  registerEntityMaps(source, new Map([...paths].map(([path, id]) => [id, path])), paths);
+  const updates = new Map<string, Record<string, unknown>>([
+    [first, {
+      'bsi::ifc::prop::Trim1': [{ 'ifc-lite::entityPath': point }, ['IFCPARAMETERVALUE', 0.25]],
+      'bsi::ifc::prop::Trim2': [{ 'ifc-lite::entityPath': circle }],
+    }],
+    [second, { 'bsi::ifc::prop::Trim1': '[object Object]' }],
+  ]);
+
+  const diagnostics = hydrateStructuredEntityAttributes(source, paths, path => ({ attributes: updates.get(path) }));
+
+  assert.deepEqual(diagnostics, [
+    `${first}.Trim2: invalid IFC curve trim`,
+    `${second}.Trim1: invalid IFC curve trim`,
+  ]);
+  assert.deepEqual(source.getEntity(74)?.attributes[1], ['#5', { typed: { type: 'IfcParameterValue', value: 0.25 } }]);
+  assert.deepEqual(source.getEntity(74)?.attributes[2], originalFirst);
+  assert.deepEqual(source.getEntity(75)?.attributes[1], originalSecond);
+});
+
+it('#15350 a joined room reopens mixed-case trims and reports an invalid curve reference', async () => {
+  const room = await joinRoom(STEP_WITH_TRIMS, { owner: true });
+  const state = useViewerStore.getState();
+  const source = state.models.get(room.modelId)?.ifcDataStore;
+  const editor = state.storeEditors.get(room.modelId);
+  assert.ok(source && editor);
+  assert.equal(ensureSourceRoomEntities(useViewerStore, room.modelId, editor, [74], source), true);
+  const curvePath = pathForEntity(source, 74);
+  const pointPath = pathForEntity(source, 5);
+  const circlePath = pathForEntity(source, 73);
+  assert.ok(curvePath && pointPath && circlePath);
+
+  const doc = collab.createCollabDoc();
+  const { reconstructor, store, notices } = joiner(doc, room.blobs, 'reopened-trim');
+  try {
+    roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(room.doc));
+    collab.setAttribute(doc, curvePath, 'bsi::ifc::prop::Trim1', [
+      { 'ifc-lite::entityPath': pointPath }, ['IfcParameterValue', 0.25],
+    ]);
+    collab.setAttribute(doc, curvePath, 'bsi::ifc::prop::Trim2', [{ 'ifc-lite::entityPath': circlePath }]);
+    await reconstructor.reconstruct();
+
+    const reopened = [...store.get().models.values()][0]?.ifcDataStore;
+    assert.ok(reopened);
+    const curveId = entityForPath(reopened, curvePath);
+    const pointId = entityForPath(reopened, pointPath);
+    assert.ok(curveId && pointId);
+    assert.deepEqual(reopened.getEntity(curveId)?.attributes.slice(1, 3), [
+      [`#${pointId}`, { typed: { type: 'IfcParameterValue', value: 0.25 } }],
+      null,
+    ]);
+    assert.ok(notices.some(notice => notice.includes(`${curvePath}.Trim2: invalid IFC curve trim`)));
+  } finally {
+    doc.destroy();
+  }
 });
 
 it('#15350 a room rebuild carries an unsent placement helper reference to the new IFC IDs', async () => {

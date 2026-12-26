@@ -318,7 +318,8 @@ function trimValues(value: IfcAttributeValue, referenceType: (id: number) => str
       result.push(member);
       continue;
     }
-    const parameter = Array.isArray(member) && member.length === 2 && member[0] === 'IFCPARAMETERVALUE'
+    const parameter = Array.isArray(member) && member.length === 2
+      && typeof member[0] === 'string' && member[0].toUpperCase() === 'IFCPARAMETERVALUE'
       ? member[1]
       : member && typeof member === 'object' && 'typed' in member && member.typed.type.toUpperCase() === 'IFCPARAMETERVALUE'
         ? member.typed.value : undefined;

@@ -45,6 +45,7 @@ const elements: { element: OrdinaryInStoreElement; cut: ElementSplitCut; eighth:
   { element: { kind: 'member', params: { ...run, Width: 0.2, Height: 0.3 } }, cut: linear, eighth: 'Tag' },
   { element: { kind: 'column', params: { ...saved, Tag: 'F-1', Position: [0, 5, 0], Width: 0.3, Depth: 0.3, Height: 6 } }, cut: linear, eighth: 'Tag' },
   { element: { kind: 'slab', params: { ...flat, Tag: 'F-1', Thickness: 0.2 } }, cut: area, eighth: 'Tag' },
+  { element: { kind: 'roof', params: { ...flat, Tag: 'F-1', Thickness: 0.2 } }, cut: area, eighth: 'Tag' },
   { element: { kind: 'plate', params: { ...flat, Tag: 'F-1', Thickness: 0.2 } }, cut: area, eighth: 'Tag' },
   { element: { kind: 'space', params: { ...flat, LongName: 'F-1', Height: 3 } }, cut: area, eighth: 'LongName' },
 ];
@@ -112,7 +113,7 @@ it.each(labelled)('a split $element.kind leaves an attribute cleared in the sess
   for (const piece of [id, addedId]) expect(await described(file, piece)).toEqual({ Name: saved.Name });
 });
 
-it.each(labelled)('a split $element.kind leaves a cleared Name empty on the new piece instead of restoring the default', async ({ element, cut, eighth }) => {
+it.each(elements)('a split $element.kind leaves a cleared Name empty on the new piece instead of restoring the default', async ({ element, cut, eighth }) => {
   const { store, view, editor, id, save } = await savedElement(element);
   view.setAttribute(id, 'Name', '$');
   for (const name of ['Description', eighth]) view.setAttribute(id, name, '$');

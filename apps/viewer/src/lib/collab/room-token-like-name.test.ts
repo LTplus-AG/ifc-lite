@@ -403,6 +403,31 @@ describe('flattened IFCX overlay plain token-like text applied to a STEP room ow
       const storeyLine = exported.split('\n').find((line) => line.startsWith('#30=IFCBUILDINGSTOREY('));
       assert.match(storeyLine ?? '', /^#30=IFCBUILDINGSTOREY\('0storey0000000000000000',[^,]*,\$,/);
     }
+
+    // 4. A newer local named edit in roomView beats the room snapshot (plain string, flattened '$', or { literal: '#12' }).
+    for (const [label, applySnapshot] of [
+      ['ordinary string', (doc: RoomDoc) => collab.setAttribute(doc, storeyPath, 'bsi::ifc::prop::Name', 'Peer')],
+      ['literal #12', (doc: RoomDoc) => collab.setAttribute(doc, storeyPath, 'bsi::ifc::prop::Name', { literal: '#12' })],
+      ['flattened $', (doc: RoomDoc) => {
+        const layer = collab.snapshotToIfcx(doc);
+        const node = layer.data.find((entry) => entry.path === storeyPath);
+        assert.ok(node?.attributes);
+        node.attributes['bsi::ifc::prop::Name'] = '$';
+        collab.applyIfcxOverlay(doc, layer);
+      }],
+    ] as const) {
+      const { blobs, ownerDoc } = await sharedRoom();
+      applySnapshot(ownerDoc);
+      const late = joiner(copyOf(ownerDoc), blobs, ROOM);
+      await late.reconstructor.reconstruct();
+      const lateModel = roomModel(late);
+      const roomView = new MutablePropertyView(lateModel.ifcDataStore!.properties, lateModel.id);
+      const roomStoreyId = localIdOf(lateModel, storeyPath);
+      roomView.setAttribute(roomStoreyId, 'Name', 'Local');
+      const exported = await exportStep(lateModel.id, lateModel.ifcDataStore!, roomView);
+      const storeyLine = exported.split('\n').find((line) => line.startsWith('#30=IFCBUILDINGSTOREY('));
+      assert.match(storeyLine ?? '', /^#30=IFCBUILDINGSTOREY\('0storey0000000000000000',[^,]*,'Local',/, label);
+    }
   });
 
   it('keeps both apostrophes in a split wall Description "\'#12\'" across STEP, IFCX, IFC5, and Parquet (#14568)', async () => {

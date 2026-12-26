@@ -4,6 +4,7 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { StoreEditor } from '@ifc-lite/mutations';
+import { SPLITTABLE_ENTITY_TYPES } from './edit/split-target.js';
 import { createStyleEntityReader } from './style-entity-reader.js';
 
 /** The descriptive attributes a new piece takes from its source, as the builders name them. */
@@ -24,15 +25,11 @@ export function readSplitSource(store: IfcDataStore, editor: StoreEditor, id: nu
   return { attributes, identity };
 }
 
-const SPLIT_PRODUCT_TYPES = new Set([
-  'IFCWALL', 'IFCWALLSTANDARDCASE', 'IFCBEAM', 'IFCMEMBER', 'IFCCOLUMN', 'IFCSLAB', 'IFCPLATE', 'IFCSPACE',
-]);
-
 /**
  * When a split source has no `Name`, write `null` directly into slot 2 of the
  * newly created product record instead of layering a positional override over
- * the builder's default `'Wall'`/`'Space'` name — so both STEP (`$`) and
- * `IfcxWriter` (omitted `Name`) agree without leaving an extra override (#14568).
+ * the builder's default `'Wall'`/`'Roof'`/`'Space'` name — so both STEP (`$`)
+ * and `IfcxWriter` (omitted `Name`) agree without leaving an extra override (#14568).
  */
 export function withSplitClearedName<T>(
   editor: StoreEditor,
@@ -45,7 +42,7 @@ export function withSplitClearedName<T>(
     get(target, prop, receiver) {
       if (prop === 'addEntity') {
         return (type: string, attributes: Parameters<StoreEditor['addEntity']>[1]) => {
-          if (!patched && SPLIT_PRODUCT_TYPES.has(type.toUpperCase()) && attributes.length > 2) {
+          if (!patched && SPLITTABLE_ENTITY_TYPES.has(type.toUpperCase()) && attributes.length > 2) {
             patched = true;
             const next = [...attributes];
             next[2] = null;

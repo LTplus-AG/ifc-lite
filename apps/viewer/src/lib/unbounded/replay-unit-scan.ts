@@ -8,28 +8,71 @@ import { UNIT_RECORD_TYPES } from './step-unit-decode.js';
 
 const UTF8_DECODER = new TextDecoder('utf-8');
 
-/** Per-block summary of non-unit IDs (null when >512 non-unit records would saturate the 2048-bit filter). */
-export type NonUnitBloom = Uint32Array | null;
-export const NON_UNIT_BLOOM_WORDS = 64; // 2048 bits (256 bytes/block), <2% FP up to 512 non-unit IDs
-export const NON_UNIT_BLOOM_MAX_IDS = 512;
+const EXACT_ID_LIMIT = 32;
+const MAX_BLOOM_BITS = 524_288; // 64 KiB max per block (~1.5% FP even at 50k uncached records)
+const MAX_TOTAL_BLOOM_BYTES = 2 * 1024 * 1024;
 
-export function bloomMark(bits: Uint32Array, id: number): void {
-  const h1 = Math.imul(id ^ 0x9e3779b9, 0x85ebca6b) >>> 0;
-  const h2 = Math.imul(h1 ^ (h1 >>> 13), 0xc2b2ae35) >>> 0;
-  for (let k = 0; k < 3; k++) {
-    const bit = (h1 + Math.imul(k, h2)) & 2047;
-    bits[bit >>> 5]! |= 1 << (bit & 31);
-  }
+/** Negative-evidence summary of records in a scanned block that were not stored in `cachedUnits`. */
+export type BlockPresence =
+  | { readonly kind: 'empty' }
+  | { readonly kind: 'exact'; readonly ids: ReadonlySet<number> }
+  | { readonly kind: 'bloom'; readonly bits: Uint32Array; readonly mask: number }
+  | null; // total Bloom memory cap reached: conservatively treated as possibly present
+
+const EMPTY_PRESENCE: BlockPresence = { kind: 'empty' };
+
+function nextPow2(value: number): number {
+  let n = 64;
+  while (n < value && n < MAX_BLOOM_BITS) n <<= 1;
+  return n;
 }
 
-export function bloomHas(bits: Uint32Array, id: number): boolean {
+export function buildBlockPresence(uncachedIds: readonly number[], bloomBudget: { remainingBytes: number }): BlockPresence {
+  if (uncachedIds.length === 0) return EMPTY_PRESENCE;
+  if (uncachedIds.length <= EXACT_ID_LIMIT) return { kind: 'exact', ids: new Set(uncachedIds) };
+  const bitCount = nextPow2(Math.max(256, uncachedIds.length * 16));
+  const bytes = bitCount >>> 3;
+  if (bloomBudget.remainingBytes < bytes) return null;
+  bloomBudget.remainingBytes -= bytes;
+  const bits = new Uint32Array(bitCount >>> 5);
+  const mask = bitCount - 1;
+  for (let i = 0; i < uncachedIds.length; i++) {
+    const id = uncachedIds[i]!;
+    const h1 = Math.imul(id ^ 0x9e3779b9, 0x85ebca6b) >>> 0;
+    const h2 = Math.imul(h1 ^ (h1 >>> 13), 0xc2b2ae35) >>> 0;
+    for (let k = 0; k < 3; k++) {
+      const bit = (h1 + Math.imul(k, h2)) & mask;
+      bits[bit >>> 5]! |= 1 << (bit & 31);
+    }
+  }
+  return { kind: 'bloom', bits, mask };
+}
+
+export function createBloomBudget(maxBytes = MAX_TOTAL_BLOOM_BYTES): { remainingBytes: number } {
+  return { remainingBytes: maxBytes };
+}
+
+export function blockMayHaveUncachedId(presence: BlockPresence, id: number): boolean {
+  if (presence === null) return true;
+  if (presence.kind === 'empty') return false;
+  if (presence.kind === 'exact') return presence.ids.has(id);
   const h1 = Math.imul(id ^ 0x9e3779b9, 0x85ebca6b) >>> 0;
   const h2 = Math.imul(h1 ^ (h1 >>> 13), 0xc2b2ae35) >>> 0;
   for (let k = 0; k < 3; k++) {
-    const bit = (h1 + Math.imul(k, h2)) & 2047;
-    if ((bits[bit >>> 5]! & (1 << (bit & 31))) === 0) return false;
+    const bit = (h1 + Math.imul(k, h2)) & presence.mask;
+    if ((presence.bits[bit >>> 5]! & (1 << (bit & 31))) === 0) return false;
   }
   return true;
+}
+
+export function lowerBoundU32(sorted: Uint32Array, target: number): number {
+  let lo = 0, hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sorted[mid]! < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
 function isIdentCode(ch: number): boolean {

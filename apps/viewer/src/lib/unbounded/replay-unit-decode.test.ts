@@ -360,6 +360,32 @@ describe('replay unit search (#14979)', () => {
     assert.ok(scanned <= 10 * 1024 * 1024, `expected <=10 MiB scanned, got ${scanned}`);
   });
 
+  it('batches project block lookup instead of burning >65,536 probes on 1,024 high project IDs x 65 blocks (ASTRA 2 #1b)', async () => {
+    const highProjectIds = Array.from({ length: 1024 }, (_, i) => 1001 + i);
+    const tailPeople = highProjectIds.map(id => `#${id}=IFCPERSON($,'P',$,$,$,$,$,$);`);
+    const specs: Parameters<typeof buildVirtualBudgetModel>[0] = [
+      {
+        minId: 20, maxId: 22, byteLength: 256,
+        lines: [
+          "#20=IFCPROJECT('0000000000000000000020',$,'MM',$,$,$,$,$,#21);",
+          '#21=IFCUNITASSIGNMENT((#22));',
+          '#22=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+        ],
+      },
+      // 65 small blocks bracketing only #1001..2024: per-ID probing would spend 1,024 x 65 = 66,560 > 65,536 probes.
+      ...Array.from({ length: 65 }, () => ({ minId: 1001, maxId: 2024, byteLength: 256 })),
+      { minId: 1001, maxId: 2024, byteLength: 64 * 1024, lines: tailPeople },
+    ];
+    const model = buildVirtualBudgetModel(specs);
+    let scanCalls = 0;
+    const units = await resolveReplayUnits(
+      [20, ...highProjectIds], () => yieldIds([]), model.blocks, model.read,
+      { onScan: () => { scanCalls++; } },
+    );
+    assert.equal(units.lengthScale, 0.001);
+    assert.equal(scanCalls, 1, 'finds #20 in Block 0 without reading any of the 65 high-ID blocks');
+  });
+
   it('scans once when 4,095 unrelated IFCSIUNITs overflow cachedUnits inside the project block (ASTRA 3 a)', async () => {
     const lines: string[] = ["#1=IFCPROJECT('0000000000000000000001',$,'MM',$,$,$,$,$,#4097);"];
     for (let id = 2; id <= 4096; id++) lines.push(`#${id}=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);`);
@@ -374,6 +400,24 @@ describe('replay unit search (#14979)', () => {
     assert.equal(units.lengthScale, 0.001);
     assert.equal(scanCalls, 1, 'block must be read and scanned exactly once');
     assert.equal(bytesScanned, model.blockSizes[0]);
+  });
+
+  it('does not re-read an overflowed block for missing IDs in later blocks (ASTRA 2 #3)', async () => {
+    const firstBlock: string[] = ["#1=IFCPROJECT('0000000000000000000001',$,'MM',$,$,$,$,$,#4097);"];
+    for (let id = 2; id <= 4096; id++) firstBlock.push(`#${id}=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);`);
+    firstBlock.push('#4099=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);'); // overflows cachedUnits and spans #4097 & #4098
+    const model = buildBlockedModel([
+      firstBlock,
+      ['#4097=IFCUNITASSIGNMENT((#4098));'],
+      ['#4098=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);'],
+    ]);
+    let scanCalls = 0, bytesScanned = 0;
+    const units = await resolveReplayUnits(model.projectIds, () => yieldIds([]), model.blocks, model.read, {
+      onScan: b => { scanCalls++; bytesScanned += b; },
+    });
+    assert.equal(units.lengthScale, 0.001);
+    assert.equal(scanCalls, 3, 'Block 0, Block 1, Block 2 each scanned once (no triple-read of overflowed Block 0)');
+    assert.equal(bytesScanned, model.blockSizes[0]! + model.blockSizes[1]! + model.blockSizes[2]!);
   });
 
   it('resolves early project with late units behind 22 x 3 MiB filler blocks (ASTRA 3 b)', async () => {
@@ -424,7 +468,7 @@ describe('replay unit search (#14979)', () => {
     assert.equal(sameRes.lengthScale, 1);
     assert.equal(sameScans, 1);
 
-    // Cross-block (saturated >512 non-unit records so Block 0 takes the Pass 2C scanned-block fallback):
+    // Cross-block (>512 non-unit records in an already-scanned block):
     // surviving #21=IFCPERSON sits in Block 0 (scanned during Phase 1 for shadowed #10),
     // masked >4 MiB #21 in Block 1, surviving #20 -> #21 in Block 2.
     const saturatedLines = [
@@ -445,14 +489,29 @@ describe('replay unit search (#14979)', () => {
     const crossRes = await resolveReplayUnits([10, 20], () => yieldIds([]), crossBlock.blocks, crossBlock.read);
     assert.equal(crossRes.lengthScale, 1);
 
-    // Condition 2: if main budget runs out during the Pass 2C cross-block fallback, refuse clearly (never guess).
+    // Condition 2: if main budget runs out when re-reading the scanned block for cross-block non-unit #21, refuse clearly.
     await assert.rejects(
       resolveReplayUnits([10, 20], () => yieldIds([]), crossBlock.blocks, crossBlock.read, {
-        maxReadBytes: 1024, // Block 0 (32 KiB) exceeds remaining main budget during Pass 2C fallback
-        nearReadBytes: 64 * 1024,
+        maxReadBytes: 1024, // Block 0 (32 KiB) exceeds remaining main budget during Pass 2B re-read
+        nearReadBytes: 0,
       }),
       { name: 'ReplayUnitBudgetError', message: 'IFC replay unit read budget exceeded' },
     );
+
+    // ASTRA 2 #2: tail block with >512 non-units including surviving #21=IFCPERSON scanned in Pass 1B must be
+    // checked in its natural tail/nearest position before exhausting 64 MiB across 24 x 3 MiB earlier blocks.
+    const tailHeavyModel = buildVirtualBudgetModel([
+      ...Array.from({ length: 24 }, () => ({ minId: 21, maxId: 29, byteLength: 3 * 1024 * 1024 })), // 72 MiB [21,29]
+      ...Array.from({ length: 3 }, () => ({ minId: 10, maxId: 20, byteLength: 3 * 1024 * 1024 })), // 9 MiB [10,20]
+      { minId: 20, maxId: 20, byteLength: 256, lines: ["#20=IFCPROJECT('0000000000000000000020',$,'P',$,$,$,$,$,#21);"] },
+      { minId: 19, maxId: 2000, byteLength: 32 * 1024, lines: saturatedLines },
+    ]);
+    let tailScanned = 0;
+    const tailRes = await resolveReplayUnits([20], () => yieldIds([]), tailHeavyModel.blocks, tailHeavyModel.read, {
+      onScan: b => { tailScanned += b; },
+    });
+    assert.equal(tailRes.lengthScale, 1);
+    assert.ok(tailScanned < 10 * 1024 * 1024, `expected <10 MiB scanned without reading 72 MiB prefix, got ${tailScanned}`);
   });
 
   it('refuses cleanly instead of guessing metres when >64 MiB separates a mid-file project from both ends', async () => {

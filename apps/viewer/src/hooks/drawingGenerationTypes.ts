@@ -40,6 +40,11 @@ export interface DrawingDisplayOptionsInput {
 
 export interface UseDrawingGenerationParams {
   geometryResult: GeometryResult | null | undefined;
+  /**
+   * `geometryResult` at this render's model placement, asked for when a cut starts. For a host that hands over the
+   * unplaced geometry while no drawing view is open: a cut requested then still needs the placed one (#15204).
+   */
+  placeGeometry?: () => GeometryResult | null | undefined;
   // `spatialHierarchy` (optional — absent on cache-reopened models) backs the
   // current-floor projection scoping (issue #979 follow-up).
   ifcDataStore: { source: IfcSourceBytes; spatialHierarchy?: SpatialHierarchy } | null;

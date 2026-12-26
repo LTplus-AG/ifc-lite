@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, it, expect } from 'vitest';
+import { EMPTY_SOURCE_BYTES, type IfcDataStore } from '@ifc-lite/parser';
 
-import { applyUnitConversion } from './units.js';
+import { applyUnitConversion, resolveEntityMeasureScales } from './units.js';
 
 /**
  * IDS literal values are always base SI (metres), but the IFC store keeps
@@ -183,6 +184,51 @@ describe('applyUnitConversion', () => {
     it('control: IFCLENGTHMEASURE itself IS scaled by the same factor', () => {
       const result = applyUnitConversion(2000, undefined, 'IFCLENGTHMEASURE', 0.001);
       expect(result.value).toBe(2);
+    });
+  });
+
+  describe('resolveEntityMeasureScales on tabular sourceless stores (#15311)', () => {
+    const sourceless = (extra: Partial<IfcDataStore>): IfcDataStore => ({
+      source: EMPTY_SOURCE_BYTES,
+      entityIndex: { byId: new Map(), byType: new Map() },
+      ...extra,
+    } as unknown as IfcDataStore);
+
+    it('keeps area and volume unconverted (1) on a mm tabular store without STEP bytes instead of squaring/cubing length', () => {
+      const scales = resolveEntityMeasureScales(sourceless({ sourceKind: 'tabular', lengthUnitScale: 0.001 }), 10);
+      expect(scales).toEqual({ length: 0.001, area: 1, volume: 1 });
+      expect(applyUnitConversion(3000, undefined, 'IFCLENGTHMEASURE', scales.length, scales).value).toBe(3);
+      expect(applyUnitConversion(25, undefined, 'IFCAREAMEASURE', scales.length, scales).value).toBe(25);
+      expect(applyUnitConversion(10, undefined, 'IFCVOLUMEMEASURE', scales.length, scales).value).toBe(10);
+    });
+
+    it('ignores lengthUnitScale when lengthUnitUnknown is set on a tabular store', () => {
+      const scales = resolveEntityMeasureScales(
+        sourceless({ sourceKind: 'tabular', lengthUnitScale: 0.001, lengthUnitUnknown: true }),
+        10,
+      );
+      expect(scales).toEqual({ length: undefined, area: 1, volume: 1 });
+      expect(applyUnitConversion(3000, undefined, 'IFCLENGTHMEASURE', scales.length, scales).value).toBe(3000);
+      expect(applyUnitConversion(25, undefined, 'IFCAREAMEASURE', scales.length, scales).value).toBe(25);
+    });
+
+    it('ignores lengthUnitScale when a sourceless tabular store contains more than one IFCPROJECT', () => {
+      const scales = resolveEntityMeasureScales(
+        sourceless({
+          sourceKind: 'tabular',
+          lengthUnitScale: 0.001,
+          entityIndex: { byId: new Map(), byType: new Map([['IFCPROJECT', [1, 2]]]) },
+        }),
+        10,
+      );
+      expect(scales).toEqual({ length: undefined, area: 1, volume: 1 });
+      expect(applyUnitConversion(3, undefined, 'IFCLENGTHMEASURE', scales.length, scales).value).toBe(3);
+    });
+
+    it('preserves length-power fallback for non-tabular sourceless stores', () => {
+      const scales = resolveEntityMeasureScales(sourceless({ lengthUnitScale: 0.001 }), 10);
+      expect(scales).toEqual({ length: 0.001 });
+      expect(applyUnitConversion(2_000_000, undefined, 'IFCAREAMEASURE', scales.length, scales).value).toBe(2);
     });
   });
 });

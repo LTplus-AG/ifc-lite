@@ -25,9 +25,9 @@ export function geoParquetOutPath(args: string[]): string {
   return out;
 }
 
-export async function exportGeoParquet(out: string, store: IfcDataStore): Promise<void> {
-  if (store.source.byteLength === 0) throw new Error('Export: the parsed model kept no source bytes');
-  const result = await runGeoParquetExport(store.source.materialize());
+export async function exportGeoParquetBytes(out: string, bytes: Uint8Array): Promise<void> {
+  if (bytes.byteLength === 0) throw new Error('Export: the parsed model kept no source bytes');
+  const result = await runGeoParquetExport(bytes);
   for (const warning of result.warnings) process.stderr.write(`Warning: ${warning}\n`);
   if (result.elements === 0) {
     fatal('GeoParquet export produced 0 footprints: no element has placed geometry with a plan outline (see any warnings above).');
@@ -38,4 +38,9 @@ export async function exportGeoParquet(out: string, store: IfcDataStore): Promis
       (result.approximated > 0 ? ` (${result.approximated} convex hull)` : '') +
       `, ${result.crs ?? 'IFC world coordinates (no CRS)'}\n`,
   );
+}
+
+export async function exportGeoParquet(out: string, store: IfcDataStore): Promise<void> {
+  if (store.source.byteLength === 0) throw new Error('Export: the parsed model kept no source bytes');
+  await exportGeoParquetBytes(out, store.source.materialize());
 }

@@ -7,7 +7,8 @@ import { ensureDrawingRuntime } from '@/lib/drawing/drawing-runtime';
 import { isToolAvailable } from '@/lib/features/tools';
 import { viewerOperation, emptySchema } from './contract';
 import { metadata, idSchema, artifactSchema, removedSchema, checkpoint } from './analytics-common';
-import { disabled, internal, invalidInput, unavailable } from './refusals';
+import { ShapesMovedError } from '@/lib/geometry-backing/shapes-moved';
+import { disabled, internal, invalidInput, stale, unavailable } from './refusals';
 function drawingState() {
   const s = useViewerStore.getState();
   return { status: s.drawing2DStatus, progress: s.drawing2DProgress, phase: s.drawing2DPhase, error: s.drawing2DError,
@@ -24,9 +25,16 @@ export const analyticsDrawingAppearanceOperations = [
     if (!isToolAvailable('section')) throw disabled('Section tools are disabled by the host.');
     const runtime = await ensureDrawingRuntime();
     if (useViewerStore.getState().drawing2DStatus === 'generating' || runtime.isRegenerating) throw unavailable('A native drawing generation is already running.');
-    checkpoint(c); await c.commitAsync(() => runtime.generateDrawing(i.regenerate));
+    const previous = useViewerStore.getState().drawing2D;
+    checkpoint(c);
+    try { await c.commitAsync(() => runtime.generateDrawing(i.regenerate)); } catch (error) {
+      if (error instanceof ShapesMovedError) throw stale('A model moved during every attempt to cut the drawing. Generate it again when the models stand still.');
+      throw error;
+    }
     const state = useViewerStore.getState();
     if (state.drawing2DStatus !== 'ready' || !state.drawing2D) throw internal(state.drawing2DError ?? 'The native drawing queue completed without a drawing.');
+    // An abandoned cut leaves the earlier drawing in place, which is not the one that was asked for (#15204).
+    if (state.drawing2D === previous) throw stale('The cut was abandoned before it finished, so the drawing is still the earlier one. Generate it again.');
     return drawingState();
   }),
   viewerOperation<{ hidden_lines: boolean; hatching: boolean; annotations: boolean; overlay_3d: boolean; scale: number; symbolic: boolean; ifc_annotations: boolean }>(metadata('drawing.configureDisplay', 'drawing', 'Configure native drawing visibility, scale and IFC/symbolic annotation settings used by the drawing runtime.', ['configuration', 'view'], stateSchema), {

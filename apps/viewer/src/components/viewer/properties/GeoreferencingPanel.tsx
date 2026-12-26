@@ -27,11 +27,7 @@ import { LocationMap, type PickedPosition } from './location-map-gate';
 import { computeOrthogonalHeightForBaseAltitude } from '@/lib/geo/cesium-placement';
 import {
   detectScaleUnitMismatch,
-  foreignPositionFields,
-  mergeMapConversion,
   mapUnitDisplaySuffix,
-  mergeProjectedCRS,
-  resolveEpsetMapUnitScale,
   supportsStandardGeoreferencing,
 } from '@/lib/geo/effective-georef';
 import { detectDoubleGeoreference } from '@/lib/geo/double-georeference';
@@ -45,7 +41,18 @@ import { SiteContextSection } from '../site-context/SiteContextSection';
 import { FloodCheckSection } from '../site-context/FloodCheckSection';
 import { CrsAssumedBadge } from './crs-assumed-badge';
 import { VisualPlacement } from './VisualPlacement';
-import { beginGeorefEdit, declareVerticalDatum, epsgFields, isVerticalDatumTarget, preloadGeorefMutationRuntime, saveGeorefField, withGeorefMutationRuntime } from './georef-authoring';
+import {
+  beginGeorefEdit,
+  declareVerticalDatum,
+  defaultMapConversionFields,
+  epsgFields,
+  isVerticalDatumTarget,
+  mergeEffectiveGeoref,
+  preloadGeorefMutationRuntime,
+  readLiveGeoref,
+  saveGeorefField,
+  withGeorefMutationRuntime,
+} from './georef-authoring';
 import { GeorefEmptyState } from './georef-empty-state';
 import { GeorefCompleteRow } from './georef-complete-row';
 import { GeorefDiagnosis, GeorefSiteLocation } from './georef-diagnosis-gate';
@@ -109,33 +116,10 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
   const mutations = modelId ? georefMutations?.get(modelId) : undefined;
   const canUseStandardGeoreferencing = supportsStandardGeoreferencing(schemaVersion, georef);
 
-  const mergedCRS = useMemo((): ProjectedCRS | undefined => {
-    const merged = mergeProjectedCRS(georef?.projectedCRS, mutations?.projectedCRS, lengthUnitScale ?? 1);
-    if (!merged) return merged;
-    // `mergeProjectedCRS` alone doesn't know the georeference's `source`, so an
-    // IFC2x3 `ePSet_MapConversion` file with no explicit ePset MapUnit leaves
-    // `mapUnitScale` undefined here -- which `resolveMapUnitToMetreScale` then
-    // reads as "treat offsets as metres" instead of the buildingSMART
-    // convention (project length unit). Every other consumer routes through
-    // `getEffectiveGeoreference`, which applies this same correction; this
-    // panel built its own `georef` via `extractGeoreferencingOnDemand` and
-    // never did, so `detectDoubleGeoreference` below was scaling a millimetre
-    // project's eastings/northings by 1 instead of 0.001 -- 1000x off.
-    return {
-      ...merged,
-      mapUnitScale: resolveEpsetMapUnitScale(georef?.source, merged.mapUnitScale, lengthUnitScale ?? 1),
-    };
-  }, [georef?.projectedCRS, georef?.source, mutations?.projectedCRS, lengthUnitScale]);
-
-  const mergedConversion = useMemo((): MapConversion | undefined => {
-    return mergeMapConversion(
-      georef?.mapConversion,
-      mutations?.mapConversion,
-      mutations?.explicitMapConversion,
-      mutations?.implicitMapConversion,
-      foreignPositionFields(georef, mergedCRS),
-    );
-  }, [georef, mergedCRS, mutations?.mapConversion, mutations?.explicitMapConversion, mutations?.implicitMapConversion]);
+  const { mergedCRS, mergedConversion } = useMemo(
+    () => mergeEffectiveGeoref(georef, mutations, lengthUnitScale ?? 1),
+    [georef, mutations, lengthUnitScale],
+  );
 
   const angleToGridNorth = useMemo(() => {
     return computeAngleToGridNorth(mergedConversion?.xAxisAbscissa, mergedConversion?.xAxisOrdinate);
@@ -171,16 +155,20 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
    * "Set OrthogonalHeight to the ground height" button lands where
    * the model is drawn.
    */
-  const oHeightForBaseAltitude = useCallback((targetBaseAltitude: number): number => {
+  const oHeightForBaseAltitude = useCallback((
+    targetBaseAltitude: number,
+    liveCRS: ProjectedCRS | undefined,
+    liveConversion: MapConversion | undefined,
+  ): number => {
     return computeOrthogonalHeightForBaseAltitude({
       coordinateInfo,
-      projectedCRS: mergedCRS,
-      mapConversion: mergedConversion,
+      projectedCRS: liveCRS,
+      mapConversion: liveConversion,
       lengthUnitScale: lengthUnitScale ?? 1,
       storeyElevations,
       targetBaseAltitude,
     });
-  }, [coordinateInfo, mergedCRS, mergedConversion, lengthUnitScale, storeyElevations]);
+  }, [coordinateInfo, lengthUnitScale, storeyElevations]);
 
   const isMutated = useCallback((entity: 'projectedCRS' | 'mapConversion', field: string): boolean => {
     if (!mutations) return false;
@@ -190,10 +178,10 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
   }, [mutations]);
 
   const requestAlignmentReload = useCallback(() => {
-    if (models.size > 1) {
+    if (useViewerStore.getState().models.size > 1) {
       setShowReloadPrompt(true);
     }
-  }, [models.size]);
+  }, []);
 
   const reloadForAlignment = useCallback(async () => {
     if (await reloadModelsForAlignment(addModel, { t, locale })) setShowReloadPrompt(false);
@@ -201,38 +189,56 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
 
   const handleSave = useCallback((entity: 'projectedCRS' | 'mapConversion', field: string, value: string | number) => {
     if (!modelId) return;
-    const oldValue = entity === 'projectedCRS' ? mergedCRS?.[field as keyof ProjectedCRS] : mergedConversion?.[field as keyof MapConversion];
     withGeorefMutationRuntime(modelId, t, () => {
+      const { mergedCRS: liveCRS, mergedConversion: liveConversion } = readLiveGeoref(georef, modelId, lengthUnitScale ?? 1);
+      const oldValue = entity === 'projectedCRS' ? liveCRS?.[field as keyof ProjectedCRS] : liveConversion?.[field as keyof MapConversion];
       if (!saveGeorefField(modelId, t, entity, field, value, oldValue as string | number | undefined)) return;
       posthog.capture('georeference_set', { method: 'crs_field', entity, field });
       requestAlignmentReload();
     });
-  }, [t, modelId, mergedCRS, mergedConversion, requestAlignmentReload]);
+  }, [t, modelId, georef, lengthUnitScale, requestAlignmentReload]);
+
+  const handleApplyTerrainHeight = useCallback((targetBaseAltitude: number) => {
+    if (!modelId) return;
+    withGeorefMutationRuntime(modelId, t, () => {
+      const { mergedCRS: liveCRS, mergedConversion: liveConversion } = readLiveGeoref(georef, modelId, lengthUnitScale ?? 1);
+      const nextHeight = oHeightForBaseAltitude(targetBaseAltitude, liveCRS, liveConversion);
+      if (!saveGeorefField(modelId, t, 'mapConversion', 'orthogonalHeight', nextHeight, liveConversion?.orthogonalHeight)) return;
+      posthog.capture('georeference_set', { method: 'crs_field', entity: 'mapConversion', field: 'orthogonalHeight' });
+      requestAlignmentReload();
+    });
+  }, [t, modelId, georef, lengthUnitScale, oHeightForBaseAltitude, requestAlignmentReload]);
 
   const handleAngleChange = useCallback((abscissa: number, ordinate: number) => {
     if (!modelId) return;
     withGeorefMutationRuntime(modelId, t, () => {
+      const { mergedConversion: liveConversion } = readLiveGeoref(georef, modelId, lengthUnitScale ?? 1);
       const write = useViewerStore.getState().setGeorefFields;
       if (!write || !beginGeorefEdit(modelId, t)) return;
       write(modelId, 'mapConversion', [
-        { field: 'xAxisAbscissa', value: abscissa, oldValue: mergedConversion?.xAxisAbscissa },
-        { field: 'xAxisOrdinate', value: ordinate, oldValue: mergedConversion?.xAxisOrdinate },
+        { field: 'xAxisAbscissa', value: abscissa, oldValue: liveConversion?.xAxisAbscissa },
+        { field: 'xAxisOrdinate', value: ordinate, oldValue: liveConversion?.xAxisOrdinate },
       ]);
       posthog.capture('georeference_set', { method: 'true_north' });
       requestAlignmentReload();
     });
-  }, [t, modelId, mergedConversion, requestAlignmentReload]);
+  }, [t, modelId, georef, lengthUnitScale, requestAlignmentReload]);
 
   const handleApplyPosition = useCallback((position: PickedPosition) => {
     if (!modelId) return;
-    const fields: Array<{ field: string; value: number; oldValue?: number }> = [
-      { field: 'eastings', value: position.easting, oldValue: mergedConversion?.eastings },
-      { field: 'northings', value: position.northing, oldValue: mergedConversion?.northings },
-    ];
-    if (position.terrainHeight !== null) {
-      fields.push({ field: 'orthogonalHeight', value: oHeightForBaseAltitude(position.terrainHeight), oldValue: mergedConversion?.orthogonalHeight });
-    }
     withGeorefMutationRuntime(modelId, t, () => {
+      const { mergedCRS: liveCRS, mergedConversion: liveConversion } = readLiveGeoref(georef, modelId, lengthUnitScale ?? 1);
+      const fields: Array<{ field: string; value: number; oldValue?: number }> = [
+        { field: 'eastings', value: position.easting, oldValue: liveConversion?.eastings },
+        { field: 'northings', value: position.northing, oldValue: liveConversion?.northings },
+      ];
+      if (position.terrainHeight !== null) {
+        fields.push({
+          field: 'orthogonalHeight',
+          value: oHeightForBaseAltitude(position.terrainHeight, liveCRS, liveConversion),
+          oldValue: liveConversion?.orthogonalHeight,
+        });
+      }
       const write = useViewerStore.getState().setGeorefFields;
       if (!write || !beginGeorefEdit(modelId, t)) return;
       write(modelId, 'mapConversion', fields);
@@ -240,46 +246,43 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
       setConversionOpen(true);
       requestAlignmentReload();
     });
-  }, [t, modelId, mergedConversion, requestAlignmentReload, oHeightForBaseAltitude]);
+  }, [t, modelId, georef, lengthUnitScale, requestAlignmentReload, oHeightForBaseAltitude]);
 
   const initializeMapConversionDefaults = useCallback((batch?: string) => {
     if (!modelId) return;
     withGeorefMutationRuntime(modelId, t, () => {
+      const { mergedConversion: liveConversion } = readLiveGeoref(georef, modelId, lengthUnitScale ?? 1);
       const write = useViewerStore.getState().setGeorefFields;
       if (!write || !beginGeorefEdit(modelId, t)) return;
-      write(modelId, 'mapConversion', [
-        { field: 'eastings', value: mergedConversion?.eastings ?? 0, oldValue: mergedConversion?.eastings },
-        { field: 'northings', value: mergedConversion?.northings ?? 0, oldValue: mergedConversion?.northings },
-        { field: 'orthogonalHeight', value: mergedConversion?.orthogonalHeight ?? 0, oldValue: mergedConversion?.orthogonalHeight },
-        { field: 'xAxisAbscissa', value: mergedConversion?.xAxisAbscissa ?? 1, oldValue: mergedConversion?.xAxisAbscissa },
-        { field: 'xAxisOrdinate', value: mergedConversion?.xAxisOrdinate ?? 0, oldValue: mergedConversion?.xAxisOrdinate },
-        { field: 'scale', value: mergedConversion?.scale ?? 1, oldValue: mergedConversion?.scale },
-      ], batch);
+      write(modelId, 'mapConversion', defaultMapConversionFields(liveConversion), batch);
       setConversionOpen(true);
       requestAlignmentReload();
     });
-  }, [t, modelId, mergedConversion, requestAlignmentReload]);
+  }, [t, modelId, georef, lengthUnitScale, requestAlignmentReload]);
 
   const handleEpsgSelect = useCallback((result: EpsgResult) => {
     if (!modelId) return;
-    const fieldUpdates = epsgFields(result, mergedCRS);
     withGeorefMutationRuntime(modelId, t, () => {
+      const { mutations: liveMutations, mergedCRS: liveCRS, mergedConversion: liveConversion } = readLiveGeoref(georef, modelId, lengthUnitScale ?? 1);
       const write = useViewerStore.getState().setGeorefFields;
       if (!write || !beginGeorefEdit(modelId, t)) return;
       // The CRS and its default conversion are one undo step: undoing only the conversion would leave a CRS with no position.
       const batch = newMutationBatchId();
-      write(modelId, 'projectedCRS', fieldUpdates, batch);
-      if (!mergedConversion && !mutations?.mapConversion) initializeMapConversionDefaults(batch);
+      write(modelId, 'projectedCRS', epsgFields(result, liveCRS), batch);
+      if (!liveConversion && !liveMutations?.mapConversion) {
+        write(modelId, 'mapConversion', defaultMapConversionFields(liveConversion), batch);
+        setConversionOpen(true);
+      }
       setCrsOpen(true);
       requestAlignmentReload();
     });
-  }, [t, modelId, mergedCRS, mergedConversion, mutations, initializeMapConversionDefaults, requestAlignmentReload]);
+  }, [t, modelId, georef, lengthUnitScale, requestAlignmentReload]);
 
   const hasData = mergedCRS || mergedConversion;
   const editable = enableEditing && !!modelId && canUseStandardGeoreferencing && !isReadOnlyCoordinateOperation(georef);
   const canConfirmVerticalDatum = !!mergedCRS && editable && !!modelId && isVerticalDatumTarget(modelId, siteContextModels);
   const handleConfirmVerticalDatum = canConfirmVerticalDatum
-    ? (verticalCrs: string) => { declareVerticalDatum(modelId, t, verticalCrs, mergedCRS.verticalDatum); }
+    ? (verticalCrs: string) => { declareVerticalDatum(modelId, t, verticalCrs, georef?.projectedCRS?.verticalDatum); }
     : undefined;
 
   // No georeferencing: the add row (or why it cannot be added) and the sections that need it (#10603).
@@ -368,7 +371,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
           isMutated={isMutated}
           onSave={handleSave}
           onAngleChange={handleAngleChange}
-          onApplyTerrainHeight={(h) => handleSave('mapConversion', 'orthogonalHeight', oHeightForBaseAltitude(h))}
+          onApplyTerrainHeight={handleApplyTerrainHeight}
         />
       )}
 
@@ -378,7 +381,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
       {/* World-view settings — only when the Cesium overlay is active */}
       {cesiumEnabled && isActiveCesiumModel && mergedConversion && (
         <WorldViewSettings
-          onSetOrthogonalHeight={editable && modelId ? (h) => handleSave('mapConversion', 'orthogonalHeight', oHeightForBaseAltitude(h)) : undefined}
+          onSetOrthogonalHeight={editable && modelId ? handleApplyTerrainHeight : undefined}
         />
       )}
 

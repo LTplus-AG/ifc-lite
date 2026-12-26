@@ -256,7 +256,7 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
       assert.equal(coldTarget?.entry?.offsets.get(FIXTURE_WALL_A), undefined, 'pre-hydration read keeps Wall A on Storey 1 (zero-lift omitted)');
       assert.equal(coldTarget?.entry?.offsets.get(FIXTURE_WALL_B), 2, 'Wall B lifts on Storey 2 (gap 5 - elevation 3 = 2)');
 
-      // Cold effectiveSpatialProject must preserve parsed storeys without poisoning derivedState's cache.
+      // Cold effectiveSpatialProject must preserve parsed storeys without poisoning derivedState's cache (#15338).
       const coldProject = effectiveSpatialProject(store, view);
       assert.equal(coldProject, store.spatialHierarchy?.project, 'pre-hydration effectiveSpatialProject returns parsed project');
 
@@ -311,12 +311,13 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
     }
 
     // Call both .lazy loaders and wait for their subscribed hooks to return non-null modules.
+    const HYDRATION_TIMEOUT_MS = 15_000;
     const waitForValue = async <T,>(
       read: () => T | null,
       getError: () => unknown,
       label: string,
     ): Promise<T> => {
-      const deadline = Date.now() + 3000;
+      const deadline = Date.now() + HYDRATION_TIMEOUT_MS;
       while (Date.now() < deadline) {
         const err = getError();
         if (err !== null && err !== undefined) throw new Error(`${label} failed to load: ${String(err)}`);
@@ -326,7 +327,7 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
           await new Promise((done) => setTimeout(done, 10));
         });
       }
-      assert.fail(`${label} did not hydrate within 3000ms`);
+      assert.fail(`${label} did not hydrate within ${HYDRATION_TIMEOUT_MS}ms`);
     };
 
     const lazyLevel = await importOptionalLazy<{
@@ -342,6 +343,11 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
       };
       render(createElement(LevelProbe));
       try {
+        assert.equal(
+          currentLevel,
+          null,
+          'level-targets.lazy must start unloaded before ensureLevelTargetsLoaded()',
+        );
         lazyLevel.ensureLevelTargetsLoaded();
         const hydratedLevel = await waitForValue(
           () => currentLevel,
@@ -361,6 +367,11 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
       getAuthoredGridLoadError?: () => unknown;
     }>('../grids/authored-grid-meshes.lazy.js');
     if (lazyGrids) {
+      // Pre-warm the target module only after all cold-boot assertions have completed so
+      // `tsx` compilation of `authored-grid-meshes.ts` (and `@ifc-lite/create`) does not
+      // count against the hydration wait on slow runners. `authored-grid-meshes.lazy.ts`
+      // still starts with `state.mod === null` until `ensureAuthoredGridModuleLoaded()` resolves.
+      await import('../grids/authored-grid-meshes.js');
       let currentGrids: { authoredGridMeshes?: unknown; gridMeshesKey?: unknown } | null = null;
       const GridProbe = () => {
         currentGrids = lazyGrids.useAuthoredGridModule();
@@ -368,6 +379,11 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
       };
       render(createElement(GridProbe));
       try {
+        assert.equal(
+          currentGrids,
+          null,
+          'authored-grid-meshes.lazy must start unloaded before ensureAuthoredGridModuleLoaded()',
+        );
         lazyGrids.ensureAuthoredGridModuleLoaded();
         const hydratedGrids = await waitForValue(
           () => currentGrids,

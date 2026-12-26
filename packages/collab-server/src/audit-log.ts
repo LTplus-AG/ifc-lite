@@ -85,6 +85,8 @@ export interface JsonlFileAuditSinkOptions {
  */
 export class JsonlFileAuditSink implements AuditSink {
   private bytesWritten = 0;
+  private lastRotateStamp = '';
+  private rotateSeq = 0;
   private readonly filePath: string;
   private readonly rotateAtBytes: number;
   private readonly fsync: boolean;
@@ -138,15 +140,40 @@ export class JsonlFileAuditSink implements AuditSink {
 
   private async rotate(): Promise<void> {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const rotated = `${this.filePath}.${stamp}`;
-    try {
-      await fs.promises.rename(this.filePath, rotated);
+    if (stamp === this.lastRotateStamp) {
+      this.rotateSeq++;
+    } else {
+      this.lastRotateStamp = stamp;
+      this.rotateSeq = 1;
+    }
+    while (true) {
+      const seq = String(this.rotateSeq).padStart(4, '0');
+      const rotated = `${this.filePath}.${stamp}.${seq}`;
+      try {
+        // Exclusively claim a fresh target filename so two processes rotating
+        // in the same millisecond never pick the same destination.
+        const fh = await fs.promises.open(rotated, 'wx');
+        await fh.close();
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
+          this.rotateSeq++;
+          continue;
+        }
+        throw err;
+      }
+      try {
+        // One atomic rename moves the active log onto our claimed placeholder,
+        // avoiding the link+unlink race where a second process could unlink a
+        // newly created active log after the first process rotated and appended.
+        await fs.promises.rename(this.filePath, rotated);
+      } catch (err) {
+        await fs.promises.unlink(rotated).catch(() => {
+          // swallow-ok: best-effort cleanup of empty placeholder we just created
+        });
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      }
       this.bytesWritten = 0;
-    } catch (err) {
-      // If the source has already been moved by an external process,
-      // continue against the empty path.
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-      this.bytesWritten = 0;
+      return;
     }
   }
 

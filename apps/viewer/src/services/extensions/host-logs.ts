@@ -18,20 +18,24 @@ export interface HostLogDeps {
   logStorage: IdbLogStorage;
 }
 
-/** Subscribe the IndexedDB mirror (and the miner) to new log events. */
-export function persistHostLogs(deps: HostLogDeps): void {
+/** Subscribe the IndexedDB mirror (and the miner) to new log events. Returns an unsubscribe handle. */
+export function persistHostLogs(deps: HostLogDeps): () => void {
   // Pipe every logged action into the miner so the idle timer
   // re-arms as the user works. Also queue for IDB persistence so
   // the log survives reload.
-  deps.actionLog.subscribe((event) => {
+  const offAction = deps.actionLog.subscribe((event) => {
     deps.miner.push(event);
     deps.logStorage.appendAction(event);
   });
   // Mirror audit events to IDB so the audit history survives a
   // reload too — otherwise "Audit log" misleads users.
-  deps.audit.subscribe((event) => {
+  const offAudit = deps.audit.subscribe((event) => {
     deps.logStorage.appendAudit(event);
   });
+  return () => {
+    offAction();
+    offAudit();
+  };
 }
 
 /** Load the persisted logs into memory; a failure leaves them empty. */

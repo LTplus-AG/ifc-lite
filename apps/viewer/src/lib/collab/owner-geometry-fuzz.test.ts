@@ -863,6 +863,7 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
         editEnabled: true, undoStacks: new Map(), redoStacks: new Map(), mutationBatchTags: new Map(),
         mutationMeshTranslations: new Map(), collabGeometryNotice: null,
       });
+      if (tag === 'redo-after-other-wall') useViewerStore.getState().setAttribute(MODEL, 45, 'Name', 'Shared wall');
       const roomId = `r9-${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const seedOf = () => ({
         models: [{
@@ -897,7 +898,7 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
     };
     const peerMove = (doc: RoomDoc) => collab.setEntityPlacement(doc, WALL_PATH, { location: [4, 0, 0] });
     const state = useViewerStore.getState;
-    for (const mode of ['undo-offline', 'held', 'away-move-shape', 'failed-upload'] as const) {
+    for (const mode of ['undo-offline', 'held', 'away-move-shape', 'failed-upload', 'redo-after-other-wall'] as const) {
       const { roomId, seedOf, meshOf, sendLivePeer, peerAway } = await setupRoom(mode);
       const own = makeMesh(3, 0, 5, undefined, 45);
       if (mode === 'held') {
@@ -926,6 +927,22 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
         state().stopCollab();
         if (mode === 'undo-offline') {
           assert.ok(state().translateEntity(MODEL, 45, [2, 0, 0]).ok);
+        } else if (mode === 'redo-after-other-wall') {
+          // A different wall indexes C before its mesh arrives. While C is undone,
+          // the result for A must not mark C as already shared on wall 45.
+          const top = () => state().undoStacks.get(MODEL)!.at(-1)!.id;
+          const a = top();
+          state().setPositionalAttribute(MODEL, 10, 0, [1, 0, 0]);
+          const c = top();
+          assert.notEqual(c, a);
+          state().replaceEntityMeshes(MODEL, new Map([[60, [makeMesh(1, 0, 2, undefined, 60)]]]), undefined, 'own', c);
+          state().undo(MODEL);
+          assert.equal(top(), a);
+          state().replaceEntityMeshes(MODEL, new Map([[45, [makeMesh(1, 0, 1, undefined, 45)]]]), undefined, 'own', a);
+          state().redo(MODEL);
+          assert.equal(top(), c);
+          state().replaceEntityMeshes(MODEL, new Map([[45, [own]]]), undefined, 'own', c);
+          await peerAway(peerShape);
         } else {
           state().replaceEntityMeshes(MODEL, new Map([[45, [own]]]), undefined, 'own');
           await peerAway((pd) => { peerMove(pd); peerShape(pd); });
@@ -938,7 +955,7 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
         }
       }
       await new Promise((r) => setTimeout(r, 150));
-      const keep = mode === 'away-move-shape' || mode === 'failed-upload';
+      const keep = mode === 'redo-after-other-wall' || mode === 'away-move-shape' || mode === 'failed-upload';
       if (meshOf(45)?.indices.length !== (keep ? 9 : 12) || state().mutationViews.get(MODEL)?.isDeleted(45)) {
         failures.push(mode + ': wrong wall after peer change, indices=' + meshOf(45)?.indices.length);
       }

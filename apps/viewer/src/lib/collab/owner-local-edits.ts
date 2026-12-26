@@ -136,10 +136,14 @@ export function entityUndoSignatures(state: LedgerState, modelId: string, entity
       if (!row) byEntity.set(id, (row = { nonMove: [], move: [] }));
       row[kind].push(mutationId);
     };
+    // Another mesh can have indexed an edit that is currently undone.
+    // Only count ordinals present in this snapshot when advancing a mesh.
+    let through = 0;
     for (const mutation of stack) {
       let ordinal = ordinals.get(mutation);
       if (ordinal === undefined) ordinals.set(mutation, (ordinal = ++sequence));
       stackIds.set(mutation.id, ordinal);
+      through = Math.max(through, ordinal);
       const move = translations?.get(mutation.id);
       if (move) {
         append(mutation.entityId, 'move', mutation.id);
@@ -147,7 +151,7 @@ export function entityUndoSignatures(state: LedgerState, modelId: string, entity
         if (moved !== undefined && moved !== mutation.entityId) append(moved, 'move', mutation.id);
       } else if (isShapeOrPlacementMutation(mutation)) append(mutation.entityId, 'nonMove', mutation.id);
     }
-    index = { translations, modelId, offset, stackIds, byEntity, through: sequence };
+    index = { translations, modelId, offset, stackIds, byEntity, through };
     indexes.set(stack, index);
   }
   const row = index.byEntity.get(entityId);

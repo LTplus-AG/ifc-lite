@@ -83,7 +83,7 @@ export async function runListFederated(
       mutationView: canonical.get(modelId)?.mutationView ?? mutationView,
       // `listCondition` rules read through this model's own Lists provider (#6190).
       // Inherit instead of copy: the filter can yield, and a method replaced meanwhile must count.
-      listConditions: listConditionMatcher(setReads[i] ? Object.assign(Object.create(runProviders[i]), setReads[i]) : runProviders[i]),
+      listConditions: listConditionMatcher(setReads[i] ? Object.create(runProviders[i], Object.getOwnPropertyDescriptors(setReads[i])) : runProviders[i]),
     }));
     const definedModelTagIds = new Set(state.modelTags.keys());
     if (hasRules) {

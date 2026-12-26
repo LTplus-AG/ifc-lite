@@ -627,8 +627,8 @@ test('#15259 Lists use provider methods replaced after the run started', async (
       ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
       mutationViews: new Map(live ? [['m', createModelMutationView(store, 'm')]] : []),
     };
-    const run = (replace: (provider: ListDataProvider) => void) => {
-      const { pairs } = prepareListProviders(state, {});
+    const run = (replace: (provider: ListDataProvider) => void, wrap = (provider: ListDataProvider) => provider) => {
+      const pairs = prepareListProviders(state, {}).pairs.map(pair => ({ ...pair, provider: wrap(pair.provider) }));
       const result = runListFederated({
         id: 'x', name: 'Wrapped list', createdAt: 0, updatedAt: 0, entityTypes: [IfcTypeEnum.IfcWall], expressIdsByModel: { m: [wall] },
         groups: [{ combinator: 'AND', rules: [Rule.listCondition({
@@ -644,6 +644,8 @@ test('#15259 Lists use provider methods replaced after the run started', async (
     assert.deepEqual(await run(provider => { provider.getPropertySetsByName = () => [wrapped]; }), [name, 'updated', length]);
     assert.deepEqual(await run(provider => { provider.getQuantitySets = () => [lengths]; }), [name, second, 99]);
     assert.deepEqual(await run(provider => { provider.getEntityName = () => 'Wrapped wall'; }), ['Wrapped wall', second, length]);
+    const frozen = await run(() => {}, provider => Object.freeze({ ...provider, getPropertySetsByName: undefined }));
+    assert.deepEqual(frozen, [name, second, length]);
   }
 });
 

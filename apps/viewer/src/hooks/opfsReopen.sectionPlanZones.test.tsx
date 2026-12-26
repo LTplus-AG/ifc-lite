@@ -1876,4 +1876,286 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
       cleanup();
     }
   });
+
+  it('refreshes assignments synchronously after await on same-task translation and refuses a second storedSceneRead', async () => {
+    await firstOpening([]);
+    await reopen();
+    const reopenedModel = model();
+    const clearAllToasts = () => { for (const item of getToasts()) dismiss(item.id); };
+
+    // Part 1: click Write zones to IFC (no read pending), then translate model outside all zones in the SAME task.
+    useViewerStore.setState({
+      editEnabled: true,
+      models: new Map([[MODEL, reopenedModel]]),
+      ifcDataStore: reopenedModel.ifcDataStore,
+      geometryResult: reopenedModel.geometryResult,
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+      mutationViews: new Map(),
+    });
+    recomputeZoneAssignmentsNow();
+    assert.ok(useViewerStore.getState().zoneAssignments.size > 0, 'model initially inside zones');
+    clearAllToasts();
+
+    const rendered = render(<TooltipProvider><ZoneWriteBackControl zoneSet={ZONE_SET} /></TooltipProvider>);
+    try {
+      const emitBtn = [...rendered.querySelectorAll('button')].find((b) => /write zones to ifc/i.test(b.textContent ?? ''));
+      assert.ok(emitBtn, 'Write zones to IFC button rendered');
+      act(() => {
+        emitBtn.click();
+        translateModelX(20); // same synchronous task before emitZoneSpatialZonesAsync resumes after await
+      });
+      await waitFor(() => getToasts().length > 0, 'spatial-zone emission settles after same-task translation');
+      assert.equal(
+        useViewerStore.getState().mutationViews.get(MODEL)?.getMutations().length ?? 0,
+        0,
+        'same-task translation must flush assignments synchronously after await and emit no stale spatial zones',
+      );
+    } finally {
+      clearAllToasts();
+      cleanup();
+    }
+
+    // Part 2: start exportZoneGeometry (no read pending), then translate model outside all zones in the SAME task.
+    translateModelX(0);
+    recomputeZoneAssignmentsNow();
+    let glbEmitted = 0;
+    const glbP = exportZoneGeometry(ZONE_SET, 0, {
+      split: fakeSplit,
+      batch: async (req) => runZoneSplitBatch(fakeSplit, req),
+      emit: () => { glbEmitted += 1; },
+    });
+    translateModelX(20); // same synchronous task before runExport resumes after await
+    const glbRes = await glbP;
+    assert.equal(glbRes.ok, false, 'GLB export must flush same-task translation and produce no stale geometry');
+    assert.equal(glbEmitted, 0, 'GLB must not be emitted for pre-translation membership');
+
+    // Part 3: a second unexpected storedSceneRead starting while the first resolves must refuse instead of skipping flush.
+    translateModelX(0);
+    useViewerStore.setState({
+      models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+      ifcDataStore: null,
+      geometryResult: null,
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    const endB = storedSceneDrawn({ id: MODEL, name: MODEL });
+    let endC: ((published: boolean) => void) | null = null;
+    let csvEmitted = 0;
+    try {
+      const csvP = exportZoneTable(ZONE_SET, 'mesh', 'csv', () => { csvEmitted += 1; });
+      useViewerStore.setState({
+        models: new Map([[MODEL, reopenedModel]]),
+        ifcDataStore: reopenedModel.ifcDataStore,
+        geometryResult: reopenedModel.geometryResult,
+      });
+      endB(true);
+      endC = storedSceneDrawn({ id: 'unexpected-model-c', name: 'unexpected-model-c' });
+      await assert.rejects(
+        csvP,
+        (err: unknown) => err instanceof ModelShapesChangedError,
+        'a second unexpected storedSceneRead starting as the first settles must refuse with ModelShapesChangedError',
+      );
+      assert.equal(csvEmitted, 0, 'CSV must not emit when a second storedSceneRead interrupts flush');
+    } finally {
+      endB(true);
+      endC?.(false);
+    }
+  });
+
+  it('zone agent tools refuse with STATE_CHANGED when a zone keeps its ID and moves while waiting', async () => {
+    await firstOpening([]);
+    await reopen();
+    const reopenedModel = model();
+    const movedZoneSet: ZoneSet = {
+      ...ZONE_SET,
+      zones: ZONE_SET.zones.map((z, idx) => (idx === 0 ? { ...z, center: [0.5, 0.5, 0.5] } : z)),
+    };
+    const tableExportOp = zoneOperations.find((op) => op.id === 'zones.table.export')!;
+    const apportionOp = zoneOperations.find((op) => op.id === 'zones.apportion')!;
+    const prepareOp = zoneWriteOperations.find((op) => op.id === 'zones.writeback.prepare')!;
+    const geomExportOp = zoneWriteOperations.find((op) => op.id === 'zones.geometry.export')!;
+    let createdCount = 0;
+    const makeCtx = (): OperationExecutionContext => ({
+      host: {} as OperationExecutionContext['host'],
+      signal: new AbortController().signal,
+      model: { id: MODEL, name: MODEL, expressIdOffset: 0, maxExpressId: 7 } as unknown as OperationExecutionContext['model'],
+      commit: (fn) => fn(),
+      commitAsync: async (fn) => fn(),
+      artifacts: {
+        create: async (req: { filename: string; mimeType: string; data: Uint8Array | string }) => {
+          createdCount += 1;
+          const bytes = typeof req.data === 'string' ? req.data.length : req.data.byteLength;
+          return { artifact_id: `a-${createdCount}`, filename: req.filename, mime_type: req.mimeType, bytes };
+        },
+      } as unknown as OperationExecutionContext['artifacts'],
+      ownGeometry: async (work) => work(),
+      retain: () => {},
+    });
+
+    const resetPending = () => {
+      useViewerStore.setState({
+        editEnabled: true,
+        models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+        ifcDataStore: null,
+        geometryResult: null,
+        zoneSets: [ZONE_SET],
+        zoneAssignments: new Map(),
+        zoneApportionment: new Map(),
+      });
+    };
+    const publishMoved = (end: (ok: boolean) => void) => {
+      useViewerStore.setState({
+        zoneSets: [movedZoneSet],
+        models: new Map([[MODEL, reopenedModel]]),
+        ifcDataStore: reopenedModel.ifcDataStore,
+        geometryResult: reopenedModel.geometryResult,
+      });
+      end(true);
+    };
+
+    // 1. zones.table.export
+    resetPending();
+    const end1 = storedSceneDrawn({ id: MODEL, name: MODEL });
+    try {
+      const p = Promise.resolve(tableExportOp.execute({ set_id: ZONE_SET.id, basis: 'mesh', format: 'csv' }, makeCtx()));
+      publishMoved(end1);
+      await assert.rejects(
+        p,
+        (err: unknown) => err instanceof ToolExecutionError && err.code === ToolErrorCode.STATE_CHANGED,
+        'zones.table.export must refuse with STATE_CHANGED when zone moves while waiting',
+      );
+      assert.equal(createdCount, 0, 'zones.table.export must not create artifact for moved zone');
+    } finally { end1(true); }
+
+    // 2. zones.apportion
+    resetPending();
+    const end2 = storedSceneDrawn({ id: MODEL, name: MODEL });
+    try {
+      const p = Promise.resolve(apportionOp.execute({ set_id: ZONE_SET.id }, makeCtx()));
+      publishMoved(end2);
+      await assert.rejects(
+        p,
+        (err: unknown) => err instanceof ToolExecutionError && err.code === ToolErrorCode.STATE_CHANGED,
+        'zones.apportion must refuse with STATE_CHANGED when zone moves while waiting',
+      );
+      assert.equal(useViewerStore.getState().zoneApportionment.size, 0);
+    } finally { end2(true); }
+
+    // 3. zones.writeback.prepare
+    resetPending();
+    const end3 = storedSceneDrawn({ id: MODEL, name: MODEL });
+    try {
+      const p = Promise.resolve(prepareOp.execute({ set_id: ZONE_SET.id, model_ids: [MODEL], basis: 'mesh', action: 'write' }, makeCtx()));
+      publishMoved(end3);
+      await assert.rejects(
+        p,
+        (err: unknown) => err instanceof ToolExecutionError && err.code === ToolErrorCode.STATE_CHANGED,
+        'zones.writeback.prepare must refuse with STATE_CHANGED when zone moves while waiting',
+      );
+    } finally { end3(true); }
+
+    // 4. zones.geometry.export
+    resetPending();
+    const end4 = storedSceneDrawn({ id: MODEL, name: MODEL });
+    try {
+      const p = Promise.resolve(geomExportOp.execute({ set_id: ZONE_SET.id, zone_id: ZONE_SET.zones[0].id }, makeCtx()));
+      publishMoved(end4);
+      await assert.rejects(
+        p,
+        (err: unknown) => err instanceof ToolExecutionError && err.code === ToolErrorCode.STATE_CHANGED,
+        'zones.geometry.export must refuse with STATE_CHANGED when zone moves while waiting',
+      );
+      assert.equal(createdCount, 0);
+    } finally { end4(true); }
+  });
+
+  it('useZoneAssignmentSync timer still recomputes after a late scene mesh drain following an eager flush', async () => {
+    await firstOpening([]);
+    const baseModel = model();
+    const renderer = getGlobalRenderer()!;
+    const scene = renderer.getScene();
+    const movedWall = wall(99, 2.0, [0, 1, 0, 1]); // starts in Zone B (x in 2..3)
+    const modelResident: FederatedModel = {
+      ...baseModel,
+      id: 'resident-sync',
+      name: 'resident-sync',
+      geometryResult: { ...baseModel.geometryResult!, meshes: [movedWall] },
+    };
+    scene.clear();
+    scene.queueMeshes([movedWall]);
+    scene.flushPending(renderer.getGPUDevice()!, renderer.getPipeline()!, 10);
+
+    useViewerStore.setState({
+      models: new Map([['resident-sync', modelResident]]),
+      ifcDataStore: modelResident.ifcDataStore,
+      geometryResult: modelResident.geometryResult,
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    recomputeZoneAssignmentsNow();
+    assert.equal(useViewerStore.getState().zoneAssignments.get(99)?.[ZONE_SET.id]?.zoneId, 'z-b', 'starts in Zone B');
+
+    const SyncHost = (): null => { useZoneAssignmentSync(); return null; };
+    render(<SyncHost />);
+    try {
+      // Simulate replaceEntityMeshes bumping geometryUpdateTick before useMeshEditDrain updates the scene.
+      act(() => {
+        useViewerStore.setState((s) => ({ geometryUpdateTick: s.geometryUpdateTick + 1 }));
+      });
+      // Eager flush runs before the scene drain, stamping the new geometryUpdateTick with Zone B still in scene.
+      await exportZoneTable(ZONE_SET, 'mesh', 'csv', () => {});
+      assert.equal(useViewerStore.getState().zoneAssignments.get(99)?.[ZONE_SET.id]?.zoneId, 'z-b');
+
+      // Now the late scene drain moves wall 99 into Zone A (x in -1..0) without bumping geometryUpdateTick.
+      const inZoneA = wall(99, -1.0, [0, 1, 0, 1]);
+      scene.clear();
+      scene.queueMeshes([inZoneA]);
+      scene.flushPending(renderer.getGPUDevice()!, renderer.getPipeline()!, 10);
+
+      // Wait past the 200 ms debounce; the timer must still recompute and pick up Zone A.
+      await waitFor(
+        () => useViewerStore.getState().zoneAssignments.get(99)?.[ZONE_SET.id]?.zoneId === 'z-a',
+        'useZoneAssignmentSync timer must still recompute and move wall 99 to Zone A after late scene drain',
+        1200,
+      );
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('cacheState, collapsed, and visible model updates during GLB export do not abort with ModelShapesChangedError', async () => {
+    await firstOpening([]);
+    await reopen();
+    const reopenedModel = model();
+    useViewerStore.setState({
+      models: new Map([[MODEL, reopenedModel]]),
+      ifcDataStore: reopenedModel.ifcDataStore,
+      geometryResult: reopenedModel.geometryResult,
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    recomputeZoneAssignmentsNow();
+
+    let emittedBytes = 0;
+    const result = await exportZoneGeometry(ZONE_SET, 0, {
+      split: fakeSplit,
+      batch: async (req) => {
+        useViewerStore.setState((s) => {
+          const next = new Map(s.models);
+          const cur = next.get(MODEL)!;
+          next.set(MODEL, { ...cur, cacheState: 'hit', collapsed: true, visible: false });
+          return { models: next };
+        });
+        return runZoneSplitBatch(fakeSplit, req);
+      },
+      emit: (bytes) => { emittedBytes = bytes.byteLength; },
+    });
+    assert.equal(result.ok, true, 'non-geometry model metadata updates (cacheState, collapsed, visible) must not abort GLB export');
+    assert.ok(emittedBytes > 0, 'GLB emitted cleanly across cacheState/collapsed/visible updates');
+  });
 });

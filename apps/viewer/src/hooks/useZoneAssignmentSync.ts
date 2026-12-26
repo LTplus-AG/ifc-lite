@@ -157,15 +157,10 @@ export function useZoneAssignmentSync(): void {
     pendingSyncDebounce = true;
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
-      const shouldRun = pendingSyncDebounce;
       pendingSyncDebounce = false;
-      if (shouldRun) {
-        const state = useViewerStore.getState();
-        const stamp = assignmentInputStamps.get(state.zoneAssignments);
-        if (!stamp || !sameAssignmentInputs(stamp, captureAssignmentInputs(state))) {
-          recomputeZoneAssignmentsNow();
-        }
-      }
+      // Always recompute on timer expiry: scene mesh drains (`useMeshEditDrain`,
+      // streamed uploads) can update scene bounds after the store tick bumped.
+      recomputeZoneAssignmentsNow();
     }, RECOMPUTE_DEBOUNCE_MS);
     return () => {
       if (timerRef.current !== null) {

@@ -44,14 +44,13 @@ import { captureZoneResultInputs, recordZoneResultSource } from '@/lib/zones/res
 import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
 import {
   assertNoUnreadStoredModels,
-  assertPreWaitZoneContextCurrent,
   assertZoneInputsCurrent,
-  awaitZoneSceneReady,
-  capturePreWaitZoneContext,
-  captureZoneInputsSnapshot,
+  captureZoneWaitPin,
+  finalizeZoneExecution,
   readZoneStoredPieces,
   resolveZoneMeshPieces,
   verifyZoneStoredPieces,
+  waitZoneReads,
   type ZoneStoredPieces,
 } from '@/lib/zones/zone-stored-meshes';
 import { ensureZoneAssignmentsCurrent } from './useZoneAssignmentSync';
@@ -128,8 +127,10 @@ function piecesFor(globalId: number, loaded: ZoneStoredPieces | null = null): El
 
 /** The straddlers of `zoneSet` per v1's classification — the only elements
  *  worth clipping, and the reason this stays cheap. */
-export function straddlerIdsFor(zoneSetId: string): number[] {
-  const assignments = useViewerStore.getState().zoneAssignments;
+export function straddlerIdsFor(
+  zoneSetId: string,
+  assignments = useViewerStore.getState().zoneAssignments,
+): number[] {
   const ids: number[] = [];
   for (const [globalId, record] of assignments) {
     if (record[zoneSetId]?.straddles) ids.push(globalId);
@@ -203,13 +204,13 @@ export async function computeZoneApportionmentAsync(
   zoneSet: ZoneSet,
   signal?: AbortSignal,
 ): Promise<ZoneApportionmentEntry> {
-  const preWait = capturePreWaitZoneContext(zoneSet);
-  await awaitZoneSceneReady(ensureZoneAssignmentsCurrent, signal);
-  const checkedSet = assertPreWaitZoneContextCurrent(zoneSet, preWait, false);
-  const snapshot = captureZoneInputsSnapshot(checkedSet);
-  const ids = straddlerIdsFor(checkedSet.id);
+  const pin = captureZoneWaitPin(zoneSet, signal);
+  const waited = await waitZoneReads(pin, signal);
+  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { checkDisplaced: true });
+  const checkedSet = settled.zoneSet!;
+  const ids = straddlerIdsFor(checkedSet.id, settled.assignments);
   const loaded = await readZoneStoredPieces(ids, signal);
-  const liveSet = assertZoneInputsCurrent(checkedSet, snapshot);
+  const liveSet = assertZoneInputsCurrent(checkedSet, settled.snapshot!);
   return computeZoneApportionmentNow(liveSet, loaded);
 }
 
@@ -259,12 +260,12 @@ export async function computeZoneApportionmentForElementAsync(
   zoneSet: ZoneSet,
   globalId: number,
 ): Promise<ApportionOneResult> {
-  const preWait = capturePreWaitZoneContext(zoneSet);
-  await awaitZoneSceneReady(ensureZoneAssignmentsCurrent);
-  const checkedSet = assertPreWaitZoneContextCurrent(zoneSet, preWait, false);
-  const snapshot = captureZoneInputsSnapshot(checkedSet);
+  const pin = captureZoneWaitPin(zoneSet);
+  const waited = await waitZoneReads(pin);
+  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { checkDisplaced: true });
+  const checkedSet = settled.zoneSet!;
   const loaded = await readZoneStoredPieces([globalId]);
-  const liveSet = assertZoneInputsCurrent(checkedSet, snapshot);
+  const liveSet = assertZoneInputsCurrent(checkedSet, settled.snapshot!);
   return computeZoneApportionmentForElement(liveSet, globalId, loaded);
 }
 

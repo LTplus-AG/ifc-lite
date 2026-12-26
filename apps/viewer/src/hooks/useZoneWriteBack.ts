@@ -55,11 +55,10 @@ import {
   type ZoneSet,
 } from '@/lib/zones';
 import {
-  assertPreWaitZoneContextCurrent,
   assertZoneInputsCurrent,
-  awaitZoneSceneReady,
-  capturePreWaitZoneContext,
-  captureZoneInputsSnapshot,
+  captureZoneWaitPin,
+  finalizeZoneExecution,
+  waitZoneReads,
 } from '@/lib/zones/zone-stored-meshes';
 import { gatherProvedVolumes } from './useZoneApportionment.js';
 import { ensureZoneAssignmentsCurrent } from './useZoneAssignmentSync.js';
@@ -370,12 +369,12 @@ export function removeZoneWriteBack(zoneSet: ZoneSet, plan = planZoneRemoval(zon
 
 /** Wait for any in-flight stored-scene read, ensure apportionment is fresh, verify inputs did not change, and write back. */
 export async function applyZoneWriteBackAsync(zoneSet: ZoneSet, basis: VolumeBasis): Promise<ZoneWriteBackResult> {
-  const preWait = capturePreWaitZoneContext(zoneSet);
-  await awaitZoneSceneReady(ensureZoneAssignmentsCurrent);
-  const checkedSet = assertPreWaitZoneContextCurrent(zoneSet, preWait, true);
-  const before = captureZoneInputsSnapshot(checkedSet);
+  const pin = captureZoneWaitPin(zoneSet);
+  const waited = await waitZoneReads(pin);
+  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { requireLiveSet: true, checkDisplaced: true });
+  const checkedSet = settled.zoneSet!;
   await ensureZoneApportionmentAsync(checkedSet);
-  const liveSet = assertZoneInputsCurrent(checkedSet, before, true);
+  const liveSet = assertZoneInputsCurrent(checkedSet, settled.snapshot!, true);
   return applyZoneWriteBack(liveSet, basis);
 }
 

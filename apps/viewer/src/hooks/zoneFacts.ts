@@ -25,9 +25,9 @@ import { isAnalysisStale } from '@/hooks/useAnalysisStaleness';
 import { zoneResultSource } from '@/lib/zones/result-source';
 import {
   assertNoDisplacedStoredModels,
-  assertPreWaitZoneContextCurrent,
-  awaitZoneSceneReady,
-  capturePreWaitZoneContext,
+  captureZoneWaitPin,
+  finalizeZoneExecution,
+  waitZoneReads,
 } from '@/lib/zones/zone-stored-meshes';
 import { ensureZoneAssignmentsCurrent } from './useZoneAssignmentSync';
 import {
@@ -280,12 +280,11 @@ export function ensureZoneApportionment(zoneSet: ZoneSet) {
 
 /** Async sibling of {@link ensureZoneApportionment} that waits for storedSceneRead and reads OPFS-stored meshes first (#14770). */
 export async function ensureZoneApportionmentAsync(zoneSet: ZoneSet, signal?: AbortSignal) {
-  const preWait = capturePreWaitZoneContext(zoneSet);
-  await awaitZoneSceneReady(ensureZoneAssignmentsCurrent, signal);
-  const liveSet = assertPreWaitZoneContextCurrent(zoneSet, preWait, false);
-  const state = useViewerStore.getState();
-  assertNoDisplacedStoredModels(state);
-  return freshZoneApportionmentEntry(state, liveSet) ?? computeZoneApportionmentAsync(liveSet, signal);
+  const pin = captureZoneWaitPin(zoneSet, signal);
+  const waited = await waitZoneReads(pin, signal);
+  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { checkDisplaced: true });
+  const liveSet = settled.zoneSet!;
+  return freshZoneApportionmentEntry(useViewerStore.getState(), liveSet) ?? computeZoneApportionmentAsync(liveSet, signal);
 }
 
 /**

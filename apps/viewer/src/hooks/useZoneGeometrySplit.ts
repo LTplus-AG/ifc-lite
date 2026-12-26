@@ -41,14 +41,13 @@ import { ensureWasmExtras, type MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { buildMergedGLB } from '@/lib/geo/cesium-glb';
 import {
-  assertPreWaitZoneContextCurrent,
   assertZoneInputsCurrent,
-  awaitZoneSceneReady,
-  capturePreWaitZoneContext,
-  captureZoneInputsSnapshot,
+  captureZoneWaitPin,
+  finalizeZoneExecution,
   readZoneStoredPieces,
   resolveZoneMeshPieces,
   verifyZoneStoredPieces,
+  waitZoneReads,
   type ZoneInputsSnapshot,
 } from '@/lib/zones/zone-stored-meshes';
 import { ensureZoneAssignmentsCurrent } from './useZoneAssignmentSync';
@@ -238,17 +237,19 @@ async function runExport(
   { customPieces, meshPieces, emit, batch, onProgress, signal }: ResolvedDeps,
 ): Promise<ZoneGeometryExportResult> {
   let activeSet = zoneSet;
+  let assignments = useViewerStore.getState().zoneAssignments;
   let beforeExport: ZoneInputsSnapshot | null = null;
   if (!customPieces) {
-    const preWait = capturePreWaitZoneContext(zoneSet);
-    await awaitZoneSceneReady(ensureZoneAssignmentsCurrent, signal);
-    activeSet = assertPreWaitZoneContextCurrent(zoneSet, preWait, false);
-    beforeExport = captureZoneInputsSnapshot(activeSet);
+    const pin = captureZoneWaitPin(zoneSet, signal);
+    const waited = await waitZoneReads(pin, signal);
+    const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { checkDisplaced: true });
+    activeSet = settled.zoneSet!;
+    assignments = settled.assignments;
+    beforeExport = settled.snapshot!;
   }
   const t0 = performance.now();
-  const state = useViewerStore.getState();
   const touchedIds: number[] = [];
-  for (const [globalId, record] of state.zoneAssignments) {
+  for (const [globalId, record] of assignments) {
     if (record[activeSet.id]?.touchedZoneIds.includes(zone.id)) touchedIds.push(globalId);
   }
   const stored = customPieces ? null : await readZoneStoredPieces(touchedIds, signal);
@@ -265,7 +266,7 @@ async function runExport(
   const jobs: ZoneSplitJob[] = [];
   const pending = new Map<number, { provedVolume: number; color: MeshData['color'] }>();
 
-  for (const [globalId, record] of state.zoneAssignments) {
+  for (const [globalId, record] of assignments) {
     const assignment = record[activeSet.id];
     if (!assignment || !assignment.touchedZoneIds.includes(zone.id)) continue;
     const pieces = resolvePieces(globalId);

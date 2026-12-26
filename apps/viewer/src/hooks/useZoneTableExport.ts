@@ -36,11 +36,10 @@ import {
   type ZoneSet,
 } from '@/lib/zones';
 import {
-  assertPreWaitZoneContextCurrent,
   assertZoneInputsCurrent,
-  awaitZoneSceneReady,
-  capturePreWaitZoneContext,
-  captureZoneInputsSnapshot,
+  captureZoneWaitPin,
+  finalizeZoneExecution,
+  waitZoneReads,
 } from '@/lib/zones/zone-stored-meshes';
 import { ensureZoneAssignmentsCurrent } from './useZoneAssignmentSync.js';
 import { ensureZoneApportionmentAsync, gatherZoneFacts } from './zoneFacts.js';
@@ -103,10 +102,11 @@ export async function exportZoneTable(
   format: ZoneTableFormat,
   emit: (bytes: Uint8Array, filename: string, mime: string) => void = downloadFile,
 ): Promise<ZoneTableExportResult> {
-  const preWait = capturePreWaitZoneContext(zoneSet);
-  await awaitZoneSceneReady(ensureZoneAssignmentsCurrent);
-  const liveSet = assertPreWaitZoneContextCurrent(zoneSet, preWait, false);
-  const before = captureZoneInputsSnapshot(liveSet);
+  const pin = captureZoneWaitPin(zoneSet);
+  const waited = await waitZoneReads(pin);
+  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { checkDisplaced: true });
+  const liveSet = settled.zoneSet!;
+  const before = settled.snapshot!;
   await ensureZoneApportionmentAsync(liveSet);
   const currentSet = assertZoneInputsCurrent(liveSet, before, false);
   const rows = buildZoneTable(currentSet, basis);

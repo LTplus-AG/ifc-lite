@@ -121,7 +121,7 @@ export function collectPropertyAndQuantitySetMutations(
     const typeIds = isType ? pass.typeOwnedPsetIdsByEntity.get(entityId) ?? getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective) : [];
     const sourceSetOffers: Array<[name: string, setId: number, relId?: number]> = [];
     const emptyOffers: typeof sourceSetOffers = [];
-    const keptEmptyTypeIds = new Set<number>();
+    const keptSourceTypeIds = new Set<number>();
     const removedEmptyTypeIds = new Set<number>();
     const detach = (setId: number, relId: number | undefined) => {
       if (relId === undefined) {
@@ -132,6 +132,7 @@ export function collectPropertyAndQuantitySetMutations(
       }
     };
     const deletedAttachments = groups.emptyDeletions.attachments.get(entityId);
+    const restoredFilled = groups.emptyDeletions.restoredFilled.get(entityId);
     const collect = (setId: number, relId?: number) => {
       if (deletedAttachments?.get(relId)?.has(setId)) {
         detach(setId, relId);
@@ -141,6 +142,10 @@ export function collectPropertyAndQuantitySetMutations(
       const name = getPropertySetName(ctx, setId);
       if (!name) return;
       if (relId !== undefined) relDefinedPsetNames.add(name);
+      if (restoredFilled?.get(relId)?.has(setId)) {
+        if (relId === undefined) keptSourceTypeIds.add(setId);
+        return;
+      }
       if (!psetNames.has(name)) return;
       if (remainsEmptySourcePropertySet(ctx, setId)) {
         emptyOffers.push([name, setId, relId]);
@@ -173,7 +178,7 @@ export function collectPropertyAndQuantitySetMutations(
         detach(setId, relId);
         if (relId === undefined) typeOwnedAffected.add(name);
       } else if (relId === undefined) {
-        keptEmptyTypeIds.add(setId);
+        keptSourceTypeIds.add(setId);
       }
     }
     if (isType) {
@@ -181,7 +186,7 @@ export function collectPropertyAndQuantitySetMutations(
       if (typeOwnedAffected.size || removedEmptyTypeIds.size) {
         pass.typeOwnedPsetNamesByEntity.set(entityId, typeOwnedAffected);
         pass.typeOwnedPsetIdsByEntity.set(entityId, typeIds.filter(id => !removedEmptyTypeIds.has(id)));
-        pass.retainedEmptyTypePsets.set(entityId, keptEmptyTypeIds);
+        pass.retainedSourceTypePsets.set(entityId, keptSourceTypeIds);
         pass.rewrittenEntityIds.add(entityId);
       }
     }

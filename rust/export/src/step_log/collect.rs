@@ -146,6 +146,8 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         let type_owner = pass.type_of(entity).is_some_and(|t| is_type_class(&t));
         let owned = if type_owner { type_owned_ids(pass, entity)? } else { Vec::new() };
         let empty_deletions = pass.overlay.deleted_empty_pset_attachments.get(&entity);
+        let restored_filled = pass.overlay.restored_filled_pset_attachments.get(&entity);
+        let mut retained_source_owned = HashSet::new();
         let mut rel_defined = HashSet::new();
         let mut offers: Vec<(String, u32, Option<u32>)> = Vec::new();
         let mut empty_offers = Vec::new();
@@ -160,6 +162,10 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
             }
             let Some(name) = current_set_name(pass, set).filter(|n| !n.is_empty()) else { continue };
             if rel.is_some() { rel_defined.insert(name.clone()); }
+            if restored_filled.is_some_and(|attachments| attachments.contains(&(set, rel))) {
+                if rel.is_none() { retained_source_owned.insert(set); }
+                continue;
+            }
             if !names.contains(&name) { continue; }
             let slot = slot::IfcPropertySet::HAS_PROPERTIES.index();
             let empty = |line: &str| readers::has_empty_source_members(line, "IFCPROPERTYSET", slot);
@@ -179,13 +185,12 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
         let populated: HashSet<String> = offers.iter().map(|(name, ..)| name.clone()).collect();
         let filled: HashSet<&str> = relevant.iter().filter(|s| !s.properties.is_empty()).map(|s| s.name.as_str()).collect();
-        let mut retained_empty_owned = HashSet::new();
         for (name, set, rel) in empty_offers {
             if filled.contains(name.as_str()) && !populated.contains(&name) {
                 detached.push((set, rel));
                 offers.push((name, set, rel));
             } else if rel.is_none() {
-                retained_empty_owned.insert(set);
+                retained_source_owned.insert(set);
             }
         }
         for (set, rel) in detached {
@@ -207,7 +212,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
             if !affected.is_empty() || !removed_empty_owned.is_empty() {
                 pass.type_owned_names.push((entity, affected));
                 pass.type_owned_ids.insert(entity, owned.into_iter().filter(|id| !removed_empty_owned.contains(id)).collect());
-                pass.retained_empty_type_psets.insert(entity, retained_empty_owned);
+                pass.retained_source_type_psets.insert(entity, retained_source_owned);
                 pass.rewritten.insert(entity);
             }
         }

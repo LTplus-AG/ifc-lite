@@ -289,7 +289,7 @@ fn resolve_owned(pass: &Pass<'_, '_>, owner: u32, original: &[u32], affected: &[
     let mut resolved = Vec::new();
     let mut used: HashSet<&str> = HashSet::new();
     for &set in original {
-        let name = if pass.retained_empty_type_psets.get(&owner).is_some_and(|ids| ids.contains(&set)) { None } else { current_set_name(pass, set) };
+        let name = if pass.retained_source_type_psets.get(&owner).is_some_and(|ids| ids.contains(&set)) { None } else { current_set_name(pass, set) };
         if let Some(name) = name.filter(|n| affected.contains(n)) {
             if let Some((n, id)) = replacements.iter().find(|(n, _)| *n == name) {
                 if used.insert(n.as_str()) { resolved.push(*id); }

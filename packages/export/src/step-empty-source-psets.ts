@@ -4,6 +4,7 @@
 
 import { recordsInEffect, type Mutation } from '@ifc-lite/mutations';
 import { decodeIfcString } from '@ifc-lite/encoding';
+import { serializeNamedAttribute, serializePositionalOverride } from './step-attribute-serializers.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { readRelation } from './step-property-set-index.js';
 import { entityLineText, hasEmptySourceMembers, type PropertySetContext } from './step-property-set-readers.js';
@@ -22,9 +23,20 @@ interface RecordSlots {
   type: string;
   slots: string[];
 }
+type SetAttachments = Map<number, Map<number | undefined, Set<number>>>;
+
 export interface EmptyPropertySetDeletions {
-  attachments: Map<number, Map<number | undefined, Set<number>>>;
+  attachments: SetAttachments;
+  restoredFilled: SetAttachments;
   emptyOnly: Map<number, Set<string>>;
+}
+
+function addAttachment(attachments: SetAttachments, owner: number, rel: number | undefined, setId: number): void {
+  let edges = attachments.get(owner);
+  if (!edges) attachments.set(owner, edges = new Map());
+  let sets = edges.get(rel);
+  if (!sets) edges.set(rel, sets = new Set());
+  sets.add(setId);
 }
 
 function deletionName(row: Mutation): string | undefined {
@@ -49,7 +61,8 @@ function stepName(slot: string | undefined): string | null {
 /** Replay native ownership and member-slot changes just for the owners with a
  * name-wide delete. Capture the source attachments that exist at the delete row. */
 export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mutation[]): EmptyPropertySetDeletions {
-  const result: EmptyPropertySetDeletions = { attachments: new Map(), emptyOnly: new Map() };
+  const result: EmptyPropertySetDeletions = { attachments: new Map(), restoredFilled: new Map(), emptyOnly: new Map() };
+  const deletedFilled: SetAttachments = new Map();
   if (!mutations.some(row => !row.undone && deletionName(row) !== undefined)) return result;
   const active = recordsInEffect(mutations);
   const related = new Map<number, Set<number>>();
@@ -100,6 +113,42 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
     if (pending.get(id) == null && entity.type.toUpperCase() === RELATION) attachCreatedRelation(id);
   }
 
+  function restoreAttachments(owner: number, rel: number | undefined, ids: readonly number[]): void {
+    const empty = result.attachments.get(owner)?.get(rel);
+    const filled = deletedFilled.get(owner)?.get(rel);
+    for (const setId of ids) {
+      empty?.delete(setId);
+      if (filled?.delete(setId)) addAttachment(result.restoredFilled, owner, rel, setId);
+    }
+  }
+
+  const schema = ctx.dataStore.schemaVersion;
+  const sourceSchema = schema === 'IFC2X3' || schema === 'IFC4X3' || schema === 'IFC5' ? schema : 'IFC4';
+  const realSlots = new Set<number>();
+
+  function updateRelationship(id: number, record: RecordSlots, slot: number, row: Mutation): void {
+    const value = row.newValue ?? null;
+    const previous = record.slots[slot] ?? '$';
+    const positional = row.type === 'UPDATE_POSITIONAL_ATTRIBUTE';
+    const written = positional
+      ? serializePositionalOverride(RELATION, slot, value, previous, realSlots, sourceSchema)
+      : serializeNamedAttribute(RELATION, slot, String(value), previous, realSlots, sourceSchema);
+    if (written === null) return;
+    record.slots[slot] = written;
+    if (slot === MEMBERS && positional) {
+      const owners = namedTypeOwnedPsetIds(written);
+      if (owners?.length) {
+        const sets = slotReferences(record.slots[DEFINITIONS]);
+        for (const owner of owners) restoreAttachments(owner, id, sets);
+      }
+    } else if (slot === DEFINITIONS && typeof value === 'string' && /^#\d+$/.test(value.trim())) {
+      const sets = slotReferences(written);
+      if (sets.length) {
+        for (const owner of slotReferences(record.slots[MEMBERS])) restoreAttachments(owner, id, sets);
+      }
+    }
+  }
+
   const fileEmpty = new Map<number, boolean>();
   for (const row of active) {
     const id = row.entityId;
@@ -124,7 +173,6 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
       for (const rel of related.get(id) ?? []) add(slotReferences(read(rel)?.slots[DEFINITIONS]), rel);
 
       const emptyOnly = result.emptyOnly.get(id) ?? new Set<string>();
-      const attachments = result.attachments.get(id) ?? new Map<number | undefined, Set<number>>();
       let empty = false;
       let other = false;
       for (const [setId, relations] of candidates) {
@@ -134,20 +182,19 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
         fileEmpty.set(setId, sourceEmpty);
         const members = unwrapReferenceListSlot(set.slots[MEMBERS] ?? '');
         if (sourceEmpty && members && withoutComments(members.body).trim() === '') {
-          for (const rel of relations) {
-            const sets = attachments.get(rel) ?? new Set<number>();
-            sets.add(setId);
-            attachments.set(rel, sets);
-          }
+          for (const rel of relations) addAttachment(result.attachments, id, rel, setId);
           empty = true;
         } else {
           other = true;
+          if (members && ctx.dataStore.entityIndex.byId.has(setId)) {
+            for (const rel of relations) addAttachment(deletedFilled, id, rel, setId);
+          }
         }
+        for (const rel of relations) result.restoredFilled.get(id)?.get(rel)?.delete(setId);
       }
       if (empty && !other) emptyOnly.add(name);
       else emptyOnly.delete(name);
       result.emptyOnly.set(id, emptyOnly);
-      result.attachments.set(id, attachments);
       continue;
     }
 
@@ -176,10 +223,9 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
             ? value : serializeStepValue(value));
           record.slots[slot] = ids === null ? serializeStepValue(value) : hasPropertySetsToken(ids);
           // Only an explicit list supplied by this write restores direct links.
-          const removed = result.attachments.get(id)?.get(undefined);
-          if (removed?.size && ids !== null) {
-            for (const setId of ids) removed.delete(setId);
-          }
+          if (ids !== null) restoreAttachments(id, undefined, ids);
+        } else if (record.type === RELATION) {
+          updateRelationship(id, record, slot, row);
         } else {
           record.slots[slot] = row.type === 'UPDATE_ATTRIBUTE' && slot !== NAME && typeof value === 'string'
             ? value : serializeStepValue(value);

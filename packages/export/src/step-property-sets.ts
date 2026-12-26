@@ -190,7 +190,7 @@ export function generatePropertyAndQuantitySetEntities(
       pass.typeOwnedPsetIdsByEntity.get(entityId) ?? [],
       typeOwnedPsetNames,
       generatedTypeOwnedPsetIds.get(entityId) ?? new Map(),
-      (psetId) => pass.retainedEmptyTypePsets.get(entityId)?.has(psetId) ? null : getPropertySetName(ctx, psetId),
+      (psetId) => pass.retainedSourceTypePsets.get(entityId)?.has(psetId) ? null : getPropertySetName(ctx, psetId),
     );
     const quantityReplacements = pass.typeOwnedQuantityIdsByEntity.get(entityId);
     const resolved = propertyResolved.flatMap(id => {

@@ -11,7 +11,7 @@
 //! the record's own attributes) are read beside the ordinary ones for the edit
 //! guard only (`extractPredefinedPropertySetNames`): an edit of one is refused.
 
-use std::{borrow::Cow, collections::HashSet};
+use std::borrow::Cow;
 
 use ifc_lite_core::slot;
 
@@ -32,6 +32,14 @@ const PREDEFINED_CLASSES: [&str; 4] =
 const HEADER: [&str; 4] = ["GlobalId", "OwnerHistory", "Name", "Description"];
 
 const PROPERTY_RELATION: &str = "IFCRELDEFINESBYPROPERTIES";
+
+pub(crate) type PsetAttachment = (u32, Option<u32>);
+
+#[derive(Default)]
+pub(crate) struct SourcePsetAttachments {
+    pub(crate) empty: Vec<PsetAttachment>,
+    pub(crate) filled: Vec<PsetAttachment>,
+}
 
 /// A predefined property set: its Name and the attributes that hold a value
 /// (`readPredefinedPropertySet`), one with none included (the guard's read).
@@ -103,30 +111,62 @@ impl BaseSets<'_, '_> {
         (own, related)
     }
 
-    /// Attachments to explicit empty source sets at the moment a journal row deletes them.
-    pub(crate) fn empty_source_pset_attachments(&mut self, o: &Overlay, owner: u32, name: &str) -> Vec<(u32, Option<u32>)> {
-        let Some((ty, attrs)) = self.live(o, owner) else { return Vec::new() };
+    /// Source-backed attachments as they exist at a name-wide delete.
+    pub(crate) fn source_pset_attachments(&mut self, o: &Overlay, owner: u32, name: &str) -> SourcePsetAttachments {
+        let mut attachments = SourcePsetAttachments::default();
+        let Some((ty, attrs)) = self.live(o, owner) else { return attachments };
         let (own, related) = self.property_set_attachments(o, owner, &ty, &attrs);
         let occurrences = related.into_iter().map(|(set, rel)| (set, Some(rel)));
-        own.into_iter().map(|set| (set, None)).chain(occurrences).filter(|&(set, _)| {
-            self.src.line(set).is_some_and(|line| super::super::readers::has_empty_source_members(&line, "IFCPROPERTYSET", HAS_PROPERTIES_SLOT))
-                && self.live(o, set).is_some_and(|(ty, attrs)| {
-                    ty == "IFCPROPERTYSET" && attrs.get(slot::IfcPropertySet::NAME.index()).and_then(JsVal::as_str) == Some(name)
-                        && matches!(attrs.get(HAS_PROPERTIES_SLOT), Some(JsVal::Arr(items)) if items.is_empty())
-                })
-        }).collect()
+        for (set, rel) in own.into_iter().map(|set| (set, None)).chain(occurrences) {
+            let Some(source) = self.src.line(set) else { continue };
+            let Some((ty, attrs)) = self.live(o, set) else { continue };
+            if ty != "IFCPROPERTYSET" || attrs.get(slot::IfcPropertySet::NAME.index()).and_then(JsVal::as_str) != Some(name) {
+                continue;
+            }
+            let Some(JsVal::Arr(members)) = attrs.get(HAS_PROPERTIES_SLOT) else { continue };
+            if members.is_empty()
+                && super::super::readers::has_empty_source_members(&source, "IFCPROPERTYSET", HAS_PROPERTIES_SLOT)
+            {
+                attachments.empty.push((set, rel));
+            } else {
+                attachments.filled.push((set, rel));
+            }
+        }
+        attachments
     }
 
-    /// An explicit HasPropertySets write restores every direct link it names.
     pub(crate) fn restore_explicit_type_attachments(&self, o: &mut Overlay, owner: u32, ids: Vec<u32>) {
-        if ids.is_empty() || !o.deleted_empty_pset_attachments.contains_key(&owner) {
+        if ids.is_empty() || !o.has_deleted_pset_attachments(owner) {
             return;
         }
-        let Some((ty, _)) = self.live(o, owner) else { return };
-        if is_type_class(&ty) {
-            let set_ids: HashSet<_> = ids.into_iter().collect();
-            if let Some(removed) = o.deleted_empty_pset_attachments.get_mut(&owner) {
-                removed.retain(|(set, rel)| rel.is_some() || !set_ids.contains(set));
+        if self.live(o, owner).is_some_and(|(ty, _)| is_type_class(&ty)) {
+            for set in ids {
+                o.restore_pset_attachment(owner, (set, None));
+            }
+        }
+    }
+
+    /// Use the references supplied by this write and the other effective slot.
+    pub(crate) fn restore_explicit_relationship_attachments(&self, o: &mut Overlay, rel: u32, index: usize, ids: &[u32]) {
+        if ids.is_empty() || (o.deleted_empty_pset_attachments.is_empty() && o.deleted_filled_pset_attachments.is_empty()) {
+            return;
+        }
+        let Some((ty, attrs)) = self.live(o, rel) else { return };
+        if ty != PROPERTY_RELATION {
+            return;
+        }
+        let related = slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index();
+        let definition = slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index();
+        let mut owners = refs(attrs.get(related));
+        let mut sets = refs(attrs.get(definition));
+        if index == related {
+            owners.retain(|owner| ids.contains(owner));
+        } else if index == definition {
+            sets.retain(|set| ids.contains(set));
+        }
+        for owner in owners {
+            for &set in &sets {
+                o.restore_pset_attachment(owner, (set, Some(rel)));
             }
         }
     }

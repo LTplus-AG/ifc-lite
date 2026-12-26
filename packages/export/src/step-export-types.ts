@@ -361,7 +361,7 @@ export interface ExportPass {
   readonly typeOwnedQuantityIdsByEntity: Map<number, Map<number, number | null>>;
   readonly addedTypeOwnedQuantityIds: Map<number, number[]>;
   readonly typeOwnedPsetNamesByEntity: Map<number, Set<string>>;
-  readonly retainedEmptyTypePsets: Map<number, Set<number>>;
+  readonly retainedSourceTypePsets: Map<number, Set<number>>;
   readonly typeOwnedPsetIdsByEntity: Map<number, number[]>;
   readonly rewrittenEntityIds: Set<number>;
   readonly rewrittenEntityLines: Map<number, string>;

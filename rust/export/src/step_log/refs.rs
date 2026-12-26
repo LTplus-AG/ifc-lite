@@ -35,7 +35,7 @@ pub(crate) fn positional_type_pset_ids(value: &Value) -> Option<Vec<u32>> {
     value.as_array()?.iter().map(|item| type_pset_id(item.as_str()?)).collect()
 }
 
-fn type_pset_id(item: &str) -> Option<u32> {
+pub(crate) fn type_pset_id(item: &str) -> Option<u32> {
     parse_ref(item.trim().as_bytes()).filter(|&id| id != 0)
 }
 

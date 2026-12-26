@@ -126,7 +126,7 @@ type ComplexValues = HashMap<(u32, usize), (u8, Value, Option<String>)>;
 mod complex;
 #[path = "base_live.rs"]
 mod live;
-pub(crate) use live::PredefinedSet;
+pub(crate) use live::{PredefinedSet, PsetAttachment};
 
 impl<'s, 'a> BaseSets<'s, 'a> {
     /// The working class and source schema used to match a named edit to an argument slot.

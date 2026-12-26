@@ -11,7 +11,7 @@ use super::attrs::attr_index;
 use super::base::{qty, BaseSets, QSet, Quantity};
 use super::jsval::{js_to_number, json_number, json_to_js_string};
 use super::overlay::{Op, Overlay, QuantMut};
-use super::refs::{named_type_pset_ids, positional_type_pset_ids};
+use super::refs::{named_type_pset_ids, positional_type_pset_ids, type_pset_id};
 use super::base::{pvt, Prop};
 use super::entities::is_entity_name;
 use super::wire::{MutationKind, MutationLog};
@@ -272,7 +272,13 @@ pub(crate) fn replay(
                             base.restore_explicit_type_attachments(&mut o, e, ids);
                         }
                     }
+                    let definition = (attr == "RelatingPropertyDefinition").then(|| type_pset_id(&value)).flatten();
                     o.set_attribute(e, attr, value);
+                    if let Some(set) = definition {
+                        base.restore_explicit_relationship_attachments(
+                            &mut o, e, slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index(), &[set],
+                        );
+                    }
                 }
             }
             MutationKind::CreatePropertySet => {
@@ -303,6 +309,15 @@ pub(crate) fn replay(
                         }
                     }
                     o.set_positional(e, index, value.clone());
+                    if index == slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index() {
+                        if let Some(owners) = positional_type_pset_ids(value) {
+                            base.restore_explicit_relationship_attachments(&mut o, e, index, &owners);
+                        }
+                    } else if index == slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index() {
+                        if let Some(set) = value.as_str().and_then(type_pset_id) {
+                            base.restore_explicit_relationship_attachments(&mut o, e, index, &[set]);
+                        }
+                    }
                 }
             }
             MutationKind::UpdateEntityType => {

@@ -737,9 +737,10 @@ test.describe('narrowest sidebar', () => {
 });
 
 /**
- * Controls and texts of the shown panels that no scrolling brings into view: a box that clips
- * them, or one that ends below the window, cannot scroll that far (#14517). What a scroller
- * holds counts as in reach, if the scroller itself shows. Folded sections are opened first.
+ * Controls and texts of the shown panels that no scrolling brings into view (#14517). Every
+ * scroller moves its contents by what is left of its scroll range, and every box that clips must
+ * then still show them. Measured at the first and last 24 px, as a long text may exceed its
+ * scroller. Folded sections are opened first.
  */
 function outOfReach(): { loaded: boolean; count: number; hidden: string[] } {
   const roots = [...document.querySelectorAll<HTMLElement>('.panel-container, [data-detach-root]')]
@@ -750,31 +751,31 @@ function outOfReach(): { loaded: boolean; count: number; hidden: string[] } {
   for (const root of roots) {
     for (const section of root.querySelectorAll('details')) section.open = true;
     for (const el of root.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, summary, h3, p, [role=switch], [role=tab]')) {
-      let { top, bottom } = el.getBoundingClientRect();
-      const height = bottom - top;
-      if (height < 4 || !el.checkVisibility({ visibilityProperty: true }) || el.closest('.sr-only, [aria-hidden=true]')) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.height < 4 || !el.checkVisibility({ visibilityProperty: true }) || el.closest('.sr-only, [aria-hidden=true]')) continue;
       count++;
-      let shown = height;
-      let whole = height;
-      for (let box = el.parentElement; box && box !== document.documentElement; box = box.parentElement) {
-        const { overflowY } = getComputedStyle(box);
-        if (overflowY === 'visible') continue;
-        const clip = box.getBoundingClientRect();
-        // Above the start of a scroller is out of reach too: it cannot scroll back past zero.
-        if ((overflowY === 'auto' || overflowY === 'scroll') && top - clip.top + box.scrollTop >= -2) {
-          ({ top, bottom } = clip);
-          whole = Math.min(height, 24);
-          shown = Math.min(whole, bottom - top);
-          continue;
+      const strip = Math.min(rect.height, 24);
+      const short = Math.max(...[rect.top, rect.bottom - strip].map((start) => {
+        // Where scrolling can put the upper edge of this strip, inside every box so far.
+        let from = start;
+        let to = start;
+        for (let box = el.parentElement; box && box !== document.documentElement; box = box.parentElement) {
+          const { overflowY } = getComputedStyle(box);
+          if (overflowY === 'visible') continue;
+          if (overflowY === 'auto' || overflowY === 'scroll') {
+            from -= box.scrollHeight - box.clientHeight - box.scrollTop;
+            to += box.scrollTop;
+          }
+          const clip = box.getBoundingClientRect();
+          from = Math.max(from, clip.top);
+          to = Math.min(to, clip.bottom - strip);
+          if (from - to > 2) return from - to;
         }
-        shown = Math.min(shown, Math.min(bottom, clip.bottom) - Math.max(top, clip.top));
-        // Cut off here for good: a scroller further out cannot bring it back.
-        if (shown < whole - 2) break;
-      }
-      shown = Math.min(shown, Math.min(bottom, innerHeight) - Math.max(top, 0));
-      if (shown < whole - 2) {
+        return Math.max(from, 0) - Math.min(to, innerHeight - strip);
+      }));
+      if (short > 2) {
         const name = (el.getAttribute('aria-label') || el.innerText || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 40);
-        hidden.push(`${name} (${Math.round(Math.max(0, shown))} of ${Math.round(height)} px)`);
+        hidden.push(`${name} (${Math.round(short)} px short)`);
       }
     }
   }
@@ -797,6 +798,21 @@ async function reachProblems(page: Page, where: string): Promise<string[]> {
 }
 
 test.describe('low window', () => {
+  test('a control counts as in reach only where scrolling can bring it into view', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 620 });
+    const button = (name: string) => `<button style="display:block;height:24px">${name}</button>`;
+    const scroller = (height: number, name: string) =>
+      `<div style="height:${height}px;overflow-y:auto">${button(`${name} first`)}<div style="height:900px"></div>${button(`${name} last`)}</div>`;
+    const panel = (top: number, overflow: string, content: string) =>
+      `<div class="panel-container" style="position:absolute;top:${top}px;width:300px;height:200px;overflow-y:${overflow}">${content}</div>`;
+    await page.setContent(
+      panel(0, 'hidden', scroller(200, 'whole scroller'))
+      + panel(200, 'hidden', scroller(400, 'cut scroller'))
+      + panel(400, 'auto', scroller(400, 'nested scroller')),
+    );
+    expect((await page.evaluate(outOfReach)).hidden).toEqual(['cut scroller last (200 px short)']);
+  });
+
   for (const { name, height, split } of [
     { name: '1280x620', height: 620, split: false },
     { name: 'lower half of a split sidebar at 1280x720', height: 720, split: true },
@@ -847,7 +863,7 @@ test.describe('low window', () => {
         await expect(page.locator(`#clash-section-${section}`)).toBeVisible();
         problems.push(...await reachProblems(page, `clash result, ${section} open`));
         const listHeight = await page.locator('[data-tour="clash-results"]').evaluate((list) => list.clientHeight);
-        if (listHeight < 100) problems.push(`clash result, ${section} open: ${listHeight} px left for the list`);
+        if (listHeight < 128) problems.push(`clash result, ${section} open: ${listHeight} px left for the list`);
       }
       expect(problems).toEqual([]);
     });

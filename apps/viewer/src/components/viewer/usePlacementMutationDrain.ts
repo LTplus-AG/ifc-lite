@@ -4,7 +4,6 @@
 
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
-import { materializeCompactMesh } from '@ifc-lite/geometry/compact';
 import type { Renderer } from '@ifc-lite/renderer';
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { getViewerStoreApi, settledStoreOf } from '@/store';
@@ -53,15 +52,12 @@ const owns = (modelId: string, id: number) => getViewerStoreApi().getState().res
 /**
  * Decode the shapes about to be written, and take the copies of them that panels still need, before the first one moves.
  * A move is added to what stands there: if memory runs out here, nothing has moved, and the queue brings all of it again.
+ * Reading `positions` decodes a compact shape, and its copies share and keep what was decoded.
  */
 function takeMemoryFirst(scene: Scene, ids: Iterable<number>, lifts: boolean, preserve: (mesh: MeshData) => void): void {
   const state = getViewerStoreApi().getState(), moving = [...ids], { holds, note } = sceneWrites(scene, preserve);
-  scene.compact?.demote({ ids: moving });
   for (const id of moving) for (const mesh of scene.getMeshDataPieces?.(id) ?? []) if (!hostsOtherEntities(mesh)) note(mesh);
-  const take = (mesh: MeshData) => {
-    materializeCompactMesh(mesh);
-    if (mesh.positions.length > 0) preserve(mesh);
-  };
+  const take = (mesh: MeshData) => { if (mesh.positions.length > 0) preserve(mesh); };
   undrawnShapes(state.models, moving, owns, holds).forEach(take);
   if (!lifts) return;
   const now = currentLevelYForModels(state.models, state.appliedEntityLevelOffsets);

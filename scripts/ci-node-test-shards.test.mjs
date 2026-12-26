@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -81,7 +81,7 @@ test('the CLI prints one filter per line and exits non-zero on a bad shard', () 
  * against the base parent contains exactly `prFiles`, then run
  * `ci-node-test-shards.mjs` against it.
  */
-function withShadowRepo(prFiles, fn, { packages = ['collab', 'diff', 'wasm'], baseFiles = {}, dependencies = [] } = {}) {
+function withShadowRepo(prFiles, fn, { packages = ['collab', 'diff', 'wasm'], baseFiles = {}, dependencies = [], turboConfig = { globalDependencies: ['rust/**', 'scripts/build-wasm.sh', 'pnpm-lock.yaml'] } } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'ci-node-shadow-'));
   try {
     const git = (args) => execFileSync('git', args, {
@@ -105,7 +105,11 @@ function withShadowRepo(prFiles, fn, { packages = ['collab', 'diff', 'wasm'], ba
         JSON.stringify({ name: `@ifc-lite/${pkg}`, version: '0.0.0', scripts: { test: 'echo ok' }, dependencies: Object.fromEntries(dependencies.filter((d) => d !== pkg).map((d) => [`@ifc-lite/${d}`, '0.0.0'])) }, null, 2) + '\n',
       );
     }
-    writeFileSync(join(root, 'turbo.json'), JSON.stringify({ globalDependencies: ['rust/**', 'scripts/build-wasm.sh', 'pnpm-lock.yaml'] }));
+    if (turboConfig === 'real') {
+      copyFileSync(join(ROOT, 'turbo.json'), join(root, 'turbo.json'));
+    } else {
+      writeFileSync(join(root, 'turbo.json'), JSON.stringify(turboConfig));
+    }
     for (const [relPath, content] of Object.entries(baseFiles)) {
       mkdirSync(dirname(join(root, relPath)), { recursive: true });
       writeFileSync(join(root, relPath), content);
@@ -397,4 +401,37 @@ test('only the advisory job may skip tests for a missing context WASM; the merge
   const { jobs } = parse(readFileSync(join(dir, 'test.yml'), 'utf8'));
   assert.equal(jobs.test.needs.filter((needed) => needed === 'node-tests').length, 1);
   assert.equal(assignment(['@ifc-lite/cli']).get('@ifc-lite/cli').length, 1);
+});
+
+test('shadow preflight declines repo-root build scripts declared in package-scoped $TURBO_ROOT$/ task inputs', () => {
+  const scopedTurbo = {
+    globalDependencies: ['pnpm-lock.yaml'],
+    tasks: {
+      '@ifc-lite/wasm#build': {
+        inputs: ['$TURBO_DEFAULT$', '$TURBO_ROOT$/rust/**', '$TURBO_ROOT$/scripts/build-wasm.sh'],
+      },
+    },
+  };
+  const scopedPre = runPreflight({
+    'packages/collab/src/foo.ts': 'export const foo = 1;\n',
+    'scripts/build-wasm.sh': 'changed\n',
+  }, false, { turboConfig: scopedTurbo });
+  assert.match(scopedPre.stdout, /unmapped paths:/);
+  assert.ok(scopedPre.stdout.includes('scripts/build-wasm.sh'));
+
+  for (const relPath of ['scripts/build-wasm.sh', 'scripts/build-imported-geometry.mjs', 'scripts/lib/wasm-build-inputs.mjs']) {
+    const pre = runPreflight({
+      'packages/collab/src/foo.ts': 'export const foo = 1;\n',
+      [relPath]: 'changed\n',
+    }, false, { turboConfig: 'real' });
+    assert.match(pre.stdout, /unmapped paths:/, `${relPath} must still decline as unmapped`);
+    assert.ok(pre.stdout.includes(relPath), `${relPath} must be named in decline output`);
+  }
+
+  // Rust source changes remain eligible when paired with package code, mapping to packages/wasm.
+  const rustPre = runPreflight({
+    'packages/collab/src/foo.ts': 'export const foo = 1;\n',
+    'rust/core/src/lib.rs': '// changed\n',
+  }, true, { turboConfig: 'real' });
+  assert.equal(rustPre.stdout.trim(), '');
 });

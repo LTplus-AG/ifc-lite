@@ -105,7 +105,11 @@ base64 = "0.23"
 [dev-dependencies]
 # Test-only (publish = false). Path-only: cargo strips it when packaging.
 ifc-lite-testkit = { path = "../../rust/testkit" }
-criterion = { version = "0.8", features = ["html_reports"] }
+# `default-features = false` drops `plotters` (`plotters`, `plotters-svg`,
+# `plotters-backend`) and `html_reports` from every `cargo test --workspace`
+# and `cargo clippy --workspace --all-targets` build; the serialization bench
+# only needs Criterion's core console harness.
+criterion = { version = "0.8", default-features = false }
 # Paused-clock transport timeout regressions; test-only so production timer
 # behavior cannot be frozen accidentally.
 tokio = { workspace = true, features = ["test-util"] }

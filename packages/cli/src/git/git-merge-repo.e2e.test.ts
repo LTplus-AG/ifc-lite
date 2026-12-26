@@ -233,12 +233,38 @@ describe('git-merge temporary Git repository end-to-end', () => {
     expect(mergedHelpStore.entities.getName(helpWallA)).toBe('Wall A HelpPath');
     expect(mergedHelpStore.entities.getName(helpWallB)).toBe('Wall B HelpPath');
 
-    // Tracked path containing `$(...)` must never execute shell syntax.
-    const pwnFile = join(workRoot, 'pwn');
-    const maliciousPath = `$(touch ${pwnFile}).ifc`;
-    await writeFile(tmpOurs, modelText({ wallAName: 'Wall A Safe' }), 'utf-8');
-    const mergeShellPath = runCli(wrapper, ['git-merge', tmpBase, tmpOurs, tmpTheirs, '7', maliciousPath]);
-    expect(mergeShellPath.status, mergeShellPath.stderr).toBe(0);
+    // Real `git merge` (invoked through Git's shell) on a tracked file named `$(touch ...).ifc`
+    // must merge cleanly without executing shell syntax.
+    const shellRepo = join(workRoot, 'shell-repo');
+    execFileSync('git', ['init', '-b', 'main', shellRepo], { encoding: 'utf8' });
+    expect(git(shellRepo, ['config', 'merge.ifc.name', 'IFC semantic three-way merge driver']).status).toBe(0);
+    expect(git(shellRepo, ['config', 'merge.ifc.driver', `${wrapper} git-merge %O %A %B %L %P`]).status).toBe(0);
+    await writeFile(join(shellRepo, '.gitattributes'), '*.ifc merge=ifc\n', 'utf-8');
+    const pwnFile = join(shellRepo, 'pwn');
+    const maliciousName = '$(touch pwn).ifc';
+    const maliciousFile = join(shellRepo, maliciousName);
+    await writeFile(maliciousFile, modelText(), 'utf-8');
+    expect(git(shellRepo, ['add', '.gitattributes', '--', maliciousName]).status).toBe(0);
+    expect(git(shellRepo, ['commit', '-m', 'Base hostile filename']).status).toBe(0);
+    await writeFile(maliciousFile, modelText({ wallAName: 'Wall A Safe' }), 'utf-8');
+    expect(git(shellRepo, ['add', '--', maliciousName]).status).toBe(0);
+    expect(git(shellRepo, ['commit', '-m', 'Ours hostile filename']).status).toBe(0);
+    expect(git(shellRepo, ['checkout', '-b', 'branch-shell', 'HEAD~1']).status).toBe(0);
+    await writeFile(maliciousFile, modelText({ wallBName: 'Wall B Safe' }), 'utf-8');
+    expect(git(shellRepo, ['add', '--', maliciousName]).status).toBe(0);
+    expect(git(shellRepo, ['commit', '-m', 'Theirs hostile filename']).status).toBe(0);
+    expect(git(shellRepo, ['checkout', 'main']).status).toBe(0);
+    const realShellMerge = git(shellRepo, ['merge', '--no-edit', 'branch-shell']);
+    expect(realShellMerge.status, realShellMerge.stderr).toBe(0);
     expect(existsSync(pwnFile)).toBe(false);
+    const safeMerged = await parseIfcBytes(new Uint8Array(await readFile(maliciousFile)), maliciousName);
+    const safeWallA = [...safeMerged.entityIndex.byType.get('IFCWALL')!].find(
+      (id) => safeMerged.entities.getGlobalId(id) === guid('WALA'),
+    )!;
+    const safeWallB = [...safeMerged.entityIndex.byType.get('IFCWALL')!].find(
+      (id) => safeMerged.entities.getGlobalId(id) === guid('WALB'),
+    )!;
+    expect(safeMerged.entities.getName(safeWallA)).toBe('Wall A Safe');
+    expect(safeMerged.entities.getName(safeWallB)).toBe('Wall B Safe');
   }, 60_000);
 });

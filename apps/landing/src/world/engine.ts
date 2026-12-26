@@ -153,7 +153,7 @@ export class Engine implements World {
 
   private frame(now: number): void {
     this.queued = 0;
-    if (!this.lost && this.faults.during(() => this.step(now))) this.invalidate();
+    if (!this.lost && !this.covered && this.faults.during(() => this.step(now))) this.invalidate();
   }
 
   private step(now: number): void {

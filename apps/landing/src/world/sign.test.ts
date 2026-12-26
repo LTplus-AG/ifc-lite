@@ -15,9 +15,10 @@ function start(at: number) {
   const { canvas, renderer, frame } = testPage();
   const card = slow(renderer, (name, attributes) => name === 'MeshBasicMaterial' && !attributes.includes('uv'));
   const seen: { mode: string | null; at: number; flies: boolean }[] = [];
-  const coming = new Coming((mode) => seen.push({ mode, at: driver.now, flies: Reflect.get(engine, 'flight') !== null }), () => undefined, () => 0);
+  const coming = new Coming((mode) => seen.push({ mode, at: driver.now, flies: Reflect.get(engine, 'flight') !== null }), () => { said += 1; }, () => 0);
+  let said = 0;
   const engine = new Engine(canvas, renderer, { start: at, quality: 'high', onFrame: (state) => coming.frame(state) });
-  return { engine, card, frame, seen, close: () => { coming.end(); engine.dispose(); } };
+  return { engine, coming, card, frame, seen, said: () => said, close: () => { coming.end(); engine.dispose(); } };
 }
 
 test('a level whose lines are not ready is still coming, whether its still is late or cannot be had', async () => {
@@ -59,4 +60,21 @@ test('nothing is said in flight, however long the visitor waited before it began
     close();
     await pass(frame, 5000);
   }
+});
+
+test('under the index nothing is said, and it is still said once the picture is back', async () => {
+  FILES.set(STOPS[1].id, 30_000);
+  const { engine, coming, frame, seen, said, close } = start(1);
+  while (!Reflect.get(engine, 'opened')) await pass(frame, 20);
+  await pass(frame, 500);
+  // As the page does it. A picture that was already asked for may still come.
+  engine.setCovered(true);
+  coming.end();
+  await pass(frame, 5000);
+  assert.deepEqual([seen, said()], [[], 0]);
+  engine.setCovered(false);
+  await pass(frame, 1200);
+  assert.deepEqual([seen.map(({ mode }) => mode), said()], [['render'], 1]);
+  close();
+  await pass(frame, 5000);
 });

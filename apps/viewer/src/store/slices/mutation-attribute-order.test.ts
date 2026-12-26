@@ -267,3 +267,37 @@ it('validates snapshot Undo against the bound layout before restoring displaced 
     assert.match(result.historyDroppedReason ?? '', /displaced attribute/i);
   }
 });
+
+for (const oldType of [undefined, 'IfcWall']) {
+  it(`snapshot Undo restores the displaced wall slot after undoing a retype (${oldType ?? 'source type'}, #15337)`, async () => {
+    const store = await parse(), from = new MutablePropertyView(null, 'm');
+    configureMutationView(from, store);
+    const positional = from.setPositionalAttribute(50, 8, '.MOVABLE.');
+    const named = from.setAttribute(50, 'PredefinedType', 'STANDARD');
+    const retype = from.setEntityType(50, 'IfcDoor', null, oldType);
+    const history = { undo: [positional.id, named.id, retype.id], redo: [], groups: [], parked: [] };
+    const json = snapshotOverlay(from, { ...snapshotSource, history });
+    const restored = new MutablePropertyView(null, 'm');
+    configureMutationView(restored, store);
+    const result = restoreOverlay(restored, json, snapshotSource);
+    assert.deepEqual(result.history, history, 'the wall inverse survives the later door retype');
+    const rows = new Map(restored.getMutations().map((row) => [row.id, row]));
+    useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+      mutationViews: new Map([['m', restored]]),
+      undoStacks: new Map([['m', history.undo.map((id) => rows.get(id)!)]]),
+      redoStacks: new Map(), mutationVersion: 0, mutationBatchTags: new Map(), storeEditors: new Map(), editEnabled: true });
+    useViewerStore.getState().undo('m');
+    assert.match(line(saved(store, restored), 50), /IFCWALL\(/);
+    useViewerStore.getState().undo('m');
+    assert.equal(slot(saved(store, restored), 50, 8), '.MOVABLE.', 'undo restores the wall’s displaced override');
+
+    const malformed = JSON.parse(json) as OverlaySnapshotV1;
+    malformed.journal.find((row) => row.id === named.id)!.displacedAttribute = { index: 10, value: '.MOVABLE.' };
+    const rejected = new MutablePropertyView(null, 'm');
+    configureMutationView(rejected, store);
+    const rejection = restoreOverlay(rejected, JSON.stringify(malformed), snapshotSource);
+    assert.equal(rejection.history, undefined, 'the final door layout cannot authorize a wrong wall slot');
+    assert.match(rejection.historyDroppedReason ?? '', /invalid displaced attribute/);
+    assert.match(line(saved(store, rejected), 50), /IFCDOOR\(/, 'the saved retype is preserved');
+  });
+}

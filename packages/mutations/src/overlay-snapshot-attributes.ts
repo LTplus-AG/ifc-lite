@@ -43,11 +43,10 @@ function losingNamedRows(
   return remove;
 }
 
-function displacedAttributeIsValid(row: Mutation, layoutFor: Layout): boolean {
+function displacedAttributeIsValid(row: Mutation, layout: ReturnType<Layout>): boolean {
   try {
     const displaced = record(row.displacedAttribute);
     if (Object.keys(displaced).length !== 2 || !Object.hasOwn(displaced, 'value')) return false;
-    const layout = layoutFor(row.entityId);
     if (!layout || !row.attributeName) return false;
     if (row.type === 'UPDATE_ATTRIBUTE' && typeof displaced.index === 'number'
       && Number.isSafeInteger(displaced.index) && displaced.index >= 0 && layout[displaced.index] === row.attributeName) {
@@ -62,9 +61,47 @@ function displacedAttributeIsValid(row: Mutation, layoutFor: Layout): boolean {
   }
 }
 
-/** Restore effective attribute writes on detached snapshot maps and validate inverses against the bound layout. */
+/** Each stack starts at the saved state and replays from its last entry.
+ * A retype changes the layout for the inverse writes below it on that stack. */
+function historyAttributeLayouts(
+  journals: readonly (readonly Mutation[])[],
+  history: OverlaySnapshotHistory | undefined,
+  finalLayout: Layout,
+  layoutForType: (id: number, type: string | null) => ReturnType<Layout>,
+): Map<string, ReturnType<Layout>> {
+  const result = new Map<string, ReturnType<Layout>>();
+  if (!history || !journals.some(journal => journal.some(row => row.displacedAttribute !== undefined))) return result;
+  const rows = new Map<string, Mutation>();
+  for (const journal of journals) {
+    for (const row of journal) rows.set(row.id, row);
+  }
+  const walk = (stack: readonly string[], undo: boolean) => {
+    const layoutByEntity = new Map<number, ReturnType<Layout>>();
+    for (let position = stack.length - 1; position >= 0; position--) {
+      const row = rows.get(stack[position])!;
+      const { entityId } = row;
+      if (row.displacedAttribute !== undefined) {
+        result.set(row.id, layoutByEntity.has(entityId) ? layoutByEntity.get(entityId) : finalLayout(entityId));
+      }
+      if (row.type === 'UPDATE_ENTITY_TYPE') {
+        const type = undo ? row.oldValue : (row.entityType ?? row.newValue);
+        if (typeof type === 'string' && type.length > 0) layoutByEntity.set(entityId, layoutForType(entityId, type));
+        else if (undo) layoutByEntity.set(entityId, type == null || type === '' ? layoutForType(entityId, null) : undefined);
+      }
+    }
+  };
+  walk(history.undo, true);
+  walk(history.redo, false);
+  return result;
+}
+
+/** Reconcile saved rows in the final layout, and validate inverses in their replay layout. */
 export function settleSnapshotAttributes(
-  snapshot: OverlaySnapshot, draft: () => MutablePropertyView, schema: string | undefined, history: OverlaySnapshotHistory | undefined,
+  snapshot: OverlaySnapshot,
+  draft: () => MutablePropertyView,
+  boundLayout: (id: number, type: string | null) => ReturnType<Layout>,
+  schema: string | undefined,
+  history: OverlaySnapshotHistory | undefined,
 ): string | undefined {
   const parked = new Map(history?.parked.map((row) => [row.expressId, row.type]));
   const declared = schema === 'IFC4' || schema === 'IFC2X3' || schema === 'IFC4X3' || schema === 'IFC5' ? schema : undefined;
@@ -110,9 +147,15 @@ export function settleSnapshotAttributes(
     repaired ||= remove.size > 0 || before !== rows.positionalAttrs.size;
   }
 
+  const historyLayouts = historyAttributeLayouts(journals, history, layoutFor, (id, type) => {
+    const classAtStep = type ?? snapshot.newEntities.peek(id)?.type ?? parked.get(id) ?? null;
+    return boundLayout(id, classAtStep) ?? (classAtStep ? resolveAttributeNames(classAtStep, declared) : undefined);
+  });
   let invalidInverse = false;
   for (const journal of journals) for (const row of journal) {
-    if (row.displacedAttribute === undefined || displacedAttributeIsValid(row, layoutFor)) continue;
+    if (row.displacedAttribute === undefined) continue;
+    const layout = historyLayouts.has(row.id) ? historyLayouts.get(row.id) : layoutFor(row.entityId);
+    if (displacedAttributeIsValid(row, layout)) continue;
     delete row.displacedAttribute;
     invalidInverse = true;
   }

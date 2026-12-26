@@ -66,6 +66,7 @@ export class MutablePropertyView extends MutableOverlayState {
       transact: (edit, record) => runSparseAtomic(this, edit, record),
       capture: () => this.overlayState(),
       hasGlobalId: id => this.hasGlobalId(id),
+      attributeLayout: (id, type) => attributeLayout(this.attributeSource, id, type),
       rebuild: snapshot => {
         const draft = this.detachedReadView(snapshot);
         draft.configureExpressIdAllocator(() => this.expressIdFloor(), undefined, draftExpressIdLimit(this.expressIdLimit, 'trial'));

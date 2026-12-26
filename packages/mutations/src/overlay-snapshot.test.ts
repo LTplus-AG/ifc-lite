@@ -276,3 +276,25 @@ it.each([
   expect((copy.getMutations()[0] as typeof annotated).portableNote).toEqual(portableNote);
   expect(dto(copy).journal).toEqual(dto(view).journal);
 });
+
+it('checks a detached redo inverse in the class restored by the earlier redo (#15337)', () => {
+  const view = new MutablePropertyView(null, 'm');
+  const model = { schemaVersion: 'IFC4', entityIndex: { byId: new Map() } };
+  const editor = new StoreEditor(model, view);
+  const wall = editor.addEntity('IfcWall', []);
+  const retype = view.setEntityType(wall.expressId, 'IfcDoor');
+  const prior = view.setPositionalAttribute(wall.expressId, 10, '.DOOR.');
+  const named = view.setAttribute(wall.expressId, 'PredefinedType', 'USERDEFINED');
+  const snapshot = dto(view);
+  snapshot.state.retypes = [];
+  snapshot.state.attributes = [];
+  const steps = [named.id, prior.id, retype.id];
+  for (const row of snapshot.journal) if (steps.includes(row.id)) row.undone = true;
+  snapshot.history = { undo: [], redo: steps, groups: [], parked: [] };
+
+  const restored = new MutablePropertyView(null, 'm');
+  new StoreEditor(model, restored);
+  expect(restoreOverlay(restored, JSON.stringify(snapshot), options).history, 'redo restores Door before replaying its attribute edits')
+    .toEqual(snapshot.history);
+  expect(restored.getAttributeSlotNames(wall.expressId)?.[8]).toBe('PredefinedType');
+});

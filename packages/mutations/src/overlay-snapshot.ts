@@ -79,7 +79,9 @@ export function restoreOverlay(view: MutablePropertyView, json: string, options:
   const empty = cooperativeOverlay(new MutablePropertyView(null, access.modelId)).capture();
   empty.nextAllocatedId = original.nextAllocatedId;
   const restored = restoreRows(parsed, empty);
-  const attributeHistoryError = settleSnapshotAttributes(restored, () => access.draft(restored, 'trial'), parsed.source.schema, result.history);
+  const attributeHistoryError = settleSnapshotAttributes(
+    restored, () => access.draft(restored, 'trial'), access.attributeLayout, parsed.source.schema, result.history,
+  );
   if (attributeHistoryError) {
     delete result.history;
     result.historyDroppedReason = attributeHistoryError;

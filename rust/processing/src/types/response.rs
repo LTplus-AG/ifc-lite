@@ -77,6 +77,7 @@ impl ParseResponse {
 
 /// Model metadata extracted from the IFC file.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ModelMetadata {
     /// IFC schema version (e.g., "IFC2X3", "IFC4", "IFC4X3").
     pub schema_version: String,
@@ -131,6 +132,7 @@ pub struct ModelMetadata {
 
 /// Declared units of one `IfcProject`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ProjectUnitsMeta {
     pub project_id: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]

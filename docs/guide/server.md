@@ -156,7 +156,8 @@ The same metadata also carries optional `area_unit_scale` / `area_unit_status`,
 `volume_unit_scale` / `volume_unit_status`, `time_unit_scale` / `time_unit_status`
 and `mass_unit_scale` / `mass_unit_status` for the first `IfcProject`, plus a
 `projects` array with each project's declared length, area and volume units.
-A status is `declared`, `undeclared`, `unreadable` or `not_convertible`. An
+A status is `declared`, `undeclared`, `unreadable`, `not_convertible` or
+`unknown`. An
 undeclared unit has a status and no scale: the SI default is not sent as if the
 file declared it. A file that really declares square metres sends scale `1.0`
 with status `declared`. Quantity and property rows carry the same optional
@@ -165,9 +166,9 @@ compatible `Unit` uses that unit. An unreadable declaration or a unit of the
 wrong dimension has status `unreadable` and no scale. Offset units and
 temperature units without a known zero point send the symbol with status
 `not_convertible` and no scale. A temperature in a derived unit represents a
-difference, so its scale contributes to that unit without an offset. A set
-with more than one owning project or
-an unresolved owner has status `unknown`.
+difference, so its scale contributes to that unit without an offset. Without an
+explicit unit, a row whose set has more than one owning project or an unresolved
+owner has status `unknown`.
 
 ### Cache Endpoints
 

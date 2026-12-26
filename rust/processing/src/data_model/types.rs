@@ -101,6 +101,7 @@ pub struct PropertySet {
 
 /// Single property value.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Property {
     /// Property name.
     pub property_name: String,
@@ -142,10 +143,33 @@ pub struct Property {
     pub unit_symbol: Option<String>,
     /// Own `IfcProperty*.Unit` express id, filled during extraction.
     #[serde(skip, default)]
-    pub unit_ref: Option<u32>,
+    pub(crate) unit_ref: Option<u32>,
     /// Own Unit slot was present but not an entity reference.
     #[serde(skip, default)]
-    pub invalid_unit_ref: bool,
+    pub(crate) invalid_unit_ref: bool,
+}
+
+impl Property {
+    /// Construct a property value with optional metadata and unit fields unset.
+    pub fn new(
+        property_name: impl Into<String>,
+        property_value: impl Into<String>,
+        property_type: impl Into<String>,
+    ) -> Self {
+        Self {
+            property_name: property_name.into(),
+            property_value: property_value.into(),
+            property_type: property_type.into(),
+            data_type: None,
+            data_type_mixed: false,
+            values: None,
+            unit_scale: None,
+            unit_status: None,
+            unit_symbol: None,
+            unit_ref: None,
+            invalid_unit_ref: false,
+        }
+    }
 }
 
 /// Quantity set (IfcElementQuantity).
@@ -163,6 +187,7 @@ pub struct QuantitySet {
 
 /// Single quantity value.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Quantity {
     /// Quantity name.
     pub quantity_name: String,
@@ -181,10 +206,30 @@ pub struct Quantity {
     pub unit_symbol: Option<String>,
     /// Own `IfcPhysicalSimpleQuantity.Unit` express id.
     #[serde(skip, default)]
-    pub unit_ref: Option<u32>,
+    pub(crate) unit_ref: Option<u32>,
     /// Own Unit slot was present but not an entity reference.
     #[serde(skip, default)]
-    pub invalid_unit_ref: bool,
+    pub(crate) invalid_unit_ref: bool,
+}
+
+impl Quantity {
+    /// Construct a quantity value with optional unit fields unset.
+    pub fn new(
+        quantity_name: impl Into<String>,
+        quantity_value: f64,
+        quantity_type: impl Into<String>,
+    ) -> Self {
+        Self {
+            quantity_name: quantity_name.into(),
+            quantity_value,
+            quantity_type: quantity_type.into(),
+            unit_scale: None,
+            unit_status: None,
+            unit_symbol: None,
+            unit_ref: None,
+            invalid_unit_ref: false,
+        }
+    }
 }
 
 /// Relationship between entities.

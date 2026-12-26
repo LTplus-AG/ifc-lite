@@ -320,7 +320,7 @@ fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_n
         _ => return None,
     };
 
-    let (unit_ref, invalid_unit_ref) = property_unit_reference(entity, decoder, &ty);
+    let (unit_ref, invalid_unit_ref) = property_unit_reference(entity, decoder);
 
     Some(Property {
         property_name,
@@ -340,13 +340,12 @@ fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_n
 fn property_unit_reference(
     entity: &DecodedEntity,
     decoder: &mut EntityDecoder,
-    property_type: &str,
 ) -> (Option<u32>, bool) {
-    let value = match property_type {
-        "IFCPROPERTYSINGLEVALUE" => entity.attr(slot::IfcPropertySingleValue::UNIT),
-        "IFCPROPERTYLISTVALUE" => entity.attr(slot::IfcPropertyListValue::UNIT),
-        "IFCPROPERTYBOUNDEDVALUE" => entity.attr(slot::IfcPropertyBoundedValue::UNIT),
-        "IFCPROPERTYENUMERATEDVALUE" => {
+    let value = match entity.ifc_type {
+        IfcType::IfcPropertySingleValue => entity.attr(slot::IfcPropertySingleValue::UNIT),
+        IfcType::IfcPropertyListValue => entity.attr(slot::IfcPropertyListValue::UNIT),
+        IfcType::IfcPropertyBoundedValue => entity.attr(slot::IfcPropertyBoundedValue::UNIT),
+        IfcType::IfcPropertyEnumeratedValue => {
             let Some(reference) = entity.attr(slot::IfcPropertyEnumeratedValue::ENUMERATION_REFERENCE) else {
                 return (None, true);
             };

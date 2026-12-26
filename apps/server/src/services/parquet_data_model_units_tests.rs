@@ -407,6 +407,6 @@ fn issue_15311_empty_unit_columns_are_null_for_a_labels_only_file() {
     assert_eq!(scale_at(&properties, reference), None);
     assert_eq!(symbol_at(&properties, reference), None);
     let status = utf8(&properties, "unit_status");
-    assert!(status.is_null(reference) || status.value(reference).is_empty());
+    assert!(status.is_null(reference));
     assert!(!payload.is_empty());
 }

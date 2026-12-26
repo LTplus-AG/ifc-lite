@@ -182,31 +182,16 @@ fn serializes_and_reads_back_property_values_json() {
             pset_id: 42,
             pset_name: "Pset_WallCommon".into(),
             properties: vec![
-                Property {
-                    property_name: "AcousticRating".into(),
-                    property_value: "R1, R2".into(),
-                    property_type: "string".into(),
-                    data_type: None,
-                    data_type_mixed: true,
-                    values: Some(vec!["R1".into(), "R2".into()]),
-                    unit_scale: None,
-                    unit_status: None,
-                    unit_symbol: None,
-                    unit_ref: None,
-                    invalid_unit_ref: false,
+                {
+                    let mut prop = Property::new("AcousticRating", "R1, R2", "string");
+                    prop.data_type_mixed = true;
+                    prop.values = Some(vec!["R1".into(), "R2".into()]);
+                    prop
                 },
-                Property {
-                    property_name: "FireRating".into(),
-                    property_value: "REI 120".into(),
-                    property_type: "string".into(),
-                    data_type: Some("IFCLABEL".into()),
-                    data_type_mixed: false,
-                    values: None,
-                    unit_scale: None,
-                    unit_status: None,
-                    unit_symbol: None,
-                    unit_ref: None,
-                    invalid_unit_ref: false,
+                {
+                    let mut prop = Property::new("FireRating", "REI 120", "string");
+                    prop.data_type = Some("IFCLABEL".into());
+                    prop
                 },
             ],
         }],

@@ -272,7 +272,7 @@ fn issue_15311_review_followup_conversion_factor_must_use_the_same_kind() {
     let ifc = MIXED_UNITS_IFC.replace("IFCLENGTHMEASURE(5.),#6", "IFCLENGTHMEASURE(5.),#91");
     let ifc = append_records(
         &ifc,
-        "#90=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(2.),#4);\n#91=IFCCONVERSIONBASEDUNIT(*,.LENGTHUNIT.,'CustomLength',#90);",
+        "#89=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n#90=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(2.),#4);\n#91=IFCCONVERSIONBASEDUNIT(#89,.LENGTHUNIT.,'CustomLength',#90);",
     );
     let (properties, _, _) = payload_tables(&ifc);
     let height = row_named(&properties, "property_name", "OwnMetreHeight");

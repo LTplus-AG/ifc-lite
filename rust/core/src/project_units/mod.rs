@@ -234,10 +234,16 @@ fn resolve_unit_entity(
             Some((unit_type, resolved, false))
         }
         "IFCCONVERSIONBASEDUNIT" | "IFCCONVERSIONBASEDUNITWITHOFFSET" => {
-            // [1]=UnitType, [2]=Name, [3]=ConversionFactor (IFCMEASUREWITHUNIT)
+            // [0]=Dimensions, [1]=UnitType, [2]=Name, [3]=ConversionFactor (IFCMEASUREWITHUNIT)
             let unit_type = entity.enum_at(slot::IfcNamedUnit::UNIT_TYPE).map(str_token);
-            if walk.wire && unit_type.is_none() {
-                return None;
+            if walk.wire {
+                let kind = unit_type.as_deref()?;
+                let Some(dims) = dimensions::read_dimensional_exponents(decoder, &entity) else {
+                    return Some((unit_type, None, false));
+                };
+                if !dimensions::dimensions_match_kind(kind, dims) {
+                    return Some((unit_type, None, false));
+                }
             }
             let name = entity.string_at(slot::IfcConversionBasedUnit::NAME).unwrap_or("");
             if entity.ifc_type.as_str() == "IFCCONVERSIONBASEDUNITWITHOFFSET"
@@ -280,19 +286,31 @@ fn resolve_unit_entity(
                 .unwrap_or_default();
             let mut parts: Vec<(String, i32)> = Vec::new();
             let mut scale = 1.0f64;
+            let mut dims = [0i32; 7];
             for er in elem_refs {
                 // Without a factor we cannot read, the product of the rest is
                 // not this unit's symbol or scale (#4833 in the TS twin).
-                let Some((sym, unit_scale, exponent)) =
+                let Some((sym, unit_scale, exponent, elem_dims)) =
                     er.and_then(|er| resolve_derived_element(decoder, er, walk))
                 else {
                     return Some((unit_type, None, false));
                 };
                 scale *= unit_scale.powi(exponent);
-                if walk.wire && !(scale.is_finite() && scale > 0.0) {
-                    return Some((unit_type, None, false));
+                if walk.wire {
+                    if !(scale.is_finite() && scale > 0.0) {
+                        return Some((unit_type, None, false));
+                    }
+                    let Some(elem_dims) = elem_dims else {
+                        return Some((unit_type, None, false));
+                    };
+                    if dimensions::add_scaled_dims(&mut dims, elem_dims, exponent).is_none() {
+                        return Some((unit_type, None, false));
+                    }
                 }
                 parts.push((sym, exponent));
+            }
+            if walk.wire && unit_type.as_deref().is_none_or(|kind| !dimensions::dimensions_match_kind(kind, dims)) {
+                return Some((unit_type, None, false));
             }
             let symbol = compose_derived(&parts);
             if symbol.is_empty() {
@@ -317,12 +335,12 @@ fn resolve_unit_entity(
     }
 }
 
-/// Resolve one `IFCDERIVEDUNITELEMENT` into `(base_symbol, unit_si_scale, exponent)`.
+/// Resolve one `IFCDERIVEDUNITELEMENT` into `(base_symbol, unit_si_scale, exponent, dims)`.
 fn resolve_derived_element(
     decoder: &mut EntityDecoder,
     elem_ref: u32,
     walk: &mut UnitWalk,
-) -> Option<(String, f64, i32)> {
+) -> Option<(String, f64, i32, Option<dimensions::Dim>)> {
     if !walk.charge() {
         return None;
     }
@@ -342,7 +360,8 @@ fn resolve_derived_element(
         exponent.unwrap_or(1).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
     };
     let resolved = resolve_unit_by_ref_walk(decoder, unit_ref, walk, UnitUse::DerivedElement)?.1?;
-    Some((resolved.symbol, resolved.si_scale, exponent))
+    let dims = walk.wire.then(|| dimensions::named_unit_dimensions(decoder, unit_ref)).flatten();
+    Some((resolved.symbol, resolved.si_scale, exponent, dims))
 }
 
 /// Normalise a STEP enum token (`.LENGTHUNIT.`) to a bare uppercase token.
@@ -361,6 +380,7 @@ fn currency_symbol(code: &str) -> String {
         _ => c.to_string(),
     }
 }
+mod dimensions;
 mod wire;
 pub use wire::{project_unit_declaration, resolve_unit_wire, UnitWire};
 #[cfg(test)]

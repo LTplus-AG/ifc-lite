@@ -182,6 +182,8 @@ impl OwnerIndex {
             } else if kind.eq_ignore_ascii_case("IFCRELCONTAINEDINSPATIALSTRUCTURE")
                 || kind.eq_ignore_ascii_case("IFCRELAGGREGATES")
                 || kind.eq_ignore_ascii_case("IFCRELNESTS")
+                || kind.eq_ignore_ascii_case("IFCRELDECLARES")
+                || kind.eq_ignore_ascii_case("IFCRELVOIDSELEMENT")
             {
                 index.projects.parents.entry(rel.related_id).or_default().push(rel.relating_id);
             }

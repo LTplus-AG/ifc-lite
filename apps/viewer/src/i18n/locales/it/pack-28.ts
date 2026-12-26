@@ -83,6 +83,7 @@ export const pack28It = {
   'lists.panel.editConfiguration': 'Modifica configurazione',
   'lists.panel.backToLists': 'Torna agli elenchi',
   'lists.panel.copyName': '{name} (copia)',
+  'lists.panel.zoneGeometryChanged': 'Qualcosa si è spostato durante l’esecuzione dell’elenco. Ripeti l’esecuzione dell’elenco.',
   'lists.library.newList': 'Nuovo elenco',
   'lists.library.import': 'Importa',
   'lists.layerCount': 'Strati · {count}',

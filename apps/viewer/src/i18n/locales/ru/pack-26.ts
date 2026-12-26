@@ -104,6 +104,7 @@ export const pack26Ru = {
   "lists.panel.editConfiguration": "Редактировать конфигурацию",
   "lists.panel.backToLists": "Вернуться к спискам",
   "lists.panel.copyName": "{name} (Копия)",
+  "lists.panel.zoneGeometryChanged": "Во время выполнения списка что-то переместилось. Запустите список снова.",
   "lists.library.newList": "Новый список",
   "lists.library.import": "Импортировать",
   'lists.layerCount': 'Слои · {count}',

@@ -66,6 +66,7 @@ export const pack25De = {
   'lists.panel.editConfiguration': 'Konfiguration bearbeiten',
   'lists.panel.backToLists': 'Zurück zu Listen',
   'lists.panel.copyName': '{name} (Kopie)',
+  'lists.panel.zoneGeometryChanged': 'Während der Listenausführung wurde etwas verschoben. Liste erneut ausführen.',
   'lists.library.newList': 'Neue Liste',
   'lists.library.import': 'Importieren',
   'lists.layerCount': 'Schichten · {count}',

@@ -25,6 +25,7 @@ import {
 } from '@/lib/lists';
 import type { ListDefinition, ListGrouping } from '@/lib/lists';
 import { executeNativeList } from '@/lib/lists/execute-native-list';
+import { ListZoneGeometryChangedError } from '@/lib/zones/scene-drain-state';
 import { shownSaveFailure } from '@/lib/storage/save-result';
 import { carryListRun, listResultGrouping, listRunDefinition } from '@/lib/lists/run-provenance';
 import { beginActivity, finishActivity } from '@/lib/activity/activity-journal';
@@ -123,7 +124,9 @@ export function ListPanel() {
         // column compileNameMatcher's ReDoS guard rejects. `view` stays put
         // (never reaches 'results'), so the error box renders over it.
         console.error('[Lists] Execution failed:', err);
-        detail = err instanceof Error ? err.message : String(err);
+        detail = err instanceof ListZoneGeometryChangedError
+          ? t('lists.panel.zoneGeometryChanged')
+          : err instanceof Error ? err.message : String(err);
         outcome = 'failed';
         setListError(detail);
       } finally {

@@ -104,3 +104,11 @@ export function validFreshEntry(
 }
 
 registerApportionmentDrainStaleCheck((entry) => isApportionmentDrainStale(entry));
+
+/** Thrown when zone geometry moves or drains mid-run during a zone-volume list; tools/assistant keep the English message while UI panels translate it (#14770). */
+export class ListZoneGeometryChangedError extends Error {
+  constructor(message = 'Zone geometry changed during the list run. Discarded result.') {
+    super(message);
+    this.name = 'ListZoneGeometryChangedError';
+  }
+}

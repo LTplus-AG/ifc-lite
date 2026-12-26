@@ -22,7 +22,8 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ListDefinition } from '@ifc-lite/lists';
 import { useViewerStore } from '@/store';
-import { apportionmentDrainStateKey, subscribeDrainStaleness } from '@/lib/zones/scene-drain-state';
+import { apportionmentDrainStateKey, ListZoneGeometryChangedError, subscribeDrainStaleness } from '@/lib/zones/scene-drain-state';
+import { resolve as resolveMessage } from '@/i18n/registry';
 import { listReadsZoneVolumes } from '@/lib/lists/list-condition-fields';
 import type { DocumentSpec, ListTableSource, TableBlock, ValidationTableSource } from '@/lib/document/types';
 import type { TableState } from '@/lib/document/resolve-table';
@@ -172,7 +173,12 @@ export function useDocumentTables(document: DocumentSpec | null): ReadonlyMap<st
           if (cancelled) return;
           // Shown in the block (preview and PDF), like the Lists panel's error box (#4317).
           console.error('[Documents] table block list run failed:', err);
-          state = { status: 'error', message: err instanceof Error ? err.message : String(err) };
+          state = {
+            status: 'error',
+            message: err instanceof ListZoneGeometryChangedError
+              ? resolveMessage('lists.panel.zoneGeometryChanged')
+              : err instanceof Error ? err.message : String(err),
+          };
         }
         setResults((prev) => {
           const base = prev.key === dataKey ? prev.byFingerprint : EMPTY;

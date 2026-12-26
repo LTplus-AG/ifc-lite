@@ -44,6 +44,10 @@ import { executeNativeList } from '@/lib/lists/execute-native-list';
 import { ZONE_MODE_VOLUME_LABEL } from '@/lib/lists/list-condition-fields';
 import { prepareListTable } from '@/lib/document/prepare-list-table';
 import { useListProviders } from '@/components/viewer/lists/useListProviders';
+import { ListPanel } from '@/components/viewer/lists/ListPanel';
+import { downloadListWorkbook } from '@/components/viewer/lists/download-list-workbook';
+import { registerLocale, setLocale } from '@/i18n';
+import { resolve as resolveMessage } from '@/i18n/registry';
 import { useDocumentTables } from '@/components/viewer/document/useDocumentTables';
 import { DOCUMENT_VERSION, type DocumentSpec } from '@/lib/document/types';
 import type { TableState } from '@/lib/document/resolve-table';
@@ -54,7 +58,7 @@ import type { OperationExecutionContext } from '@/lib/agent-tools/operations/con
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { useViewerStore, type FederatedModel } from '@/store/index';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
-import { cleanup, render, waitFor } from '@/test/render';
+import { cleanup, click, render, waitFor } from '@/test/render';
 import { disk, editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '@/test/reopened-model-fixture';
 import { useDrawingGeneration } from './useDrawingGeneration';
 import { useExtraSectionCaps } from './useExtraSectionCaps';
@@ -2878,5 +2882,122 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     };
     const plainResult = await executeNativeList(plainFilteredList, { pairs: plainPairs });
     assert.equal(plainResult.rows.length, ROW_COUNT, 'plain >20,000-row list completes with all 25,000 rows even if a move occurs mid-run');
+  });
+
+  it('shows a German translated retry message in ListPanel and workbook export while keeping English for executeNativeList', async () => {
+    registerLocale('de', (await import('@/i18n/locales/de')).default);
+    await firstOpening([]);
+    const current = model();
+    const origGetByType = current.ifcDataStore.entities.getByType.bind(current.ifcDataStore.entities);
+    let armMove = false;
+    current.ifcDataStore.entities.getByType = (type) => {
+      if (armMove) {
+        armMove = false;
+        useViewerStore.getState().setPendingMeshTranslations(new Map([[2, [0, 0.5, 0]]]));
+      }
+      return origGetByType(type);
+    };
+
+    const zoneFilteredList: ListDefinition = {
+      id: 'list-zone-de-error',
+      name: 'Takt-Volumen',
+      createdAt: 0,
+      updatedAt: 0,
+      entityTypes: [IfcTypeEnum.IfcWall],
+      groups: [{
+        combinator: 'AND',
+        rules: [Rule.listCondition({
+          source: 'zone',
+          psetName: ZONE_SET.id,
+          propertyName: ZONE_MODE_VOLUME_LABEL,
+          operator: 'gt',
+          value: '0.1',
+        })],
+      }],
+      columns: [{ id: 'col-name', source: 'attribute', propertyName: 'Name', label: 'Name' }],
+    };
+
+    useViewerStore.setState({
+      mutationViews: new Map(),
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+      listDefinitions: [zoneFilteredList],
+      activeListId: null,
+      listResult: null,
+      listExecuting: false,
+      listError: null,
+      pendingListDraft: null,
+    });
+    recomputeZoneAssignmentsNow();
+    await exportZoneTable(ZONE_SET, 'mesh', 'csv', () => {});
+    useViewerStore.setState({ mutationViews: new Map() });
+
+    setLocale('de');
+    try {
+      // 1. ListPanel in German: shows translated retry guidance in ListErrorBox, not English.
+      const container = render(<ListPanel />);
+      const runBtn = container.querySelector('button[aria-label="Liste Takt-Volumen ausführen"]');
+      assert.ok(runBtn, 'German run button rendered');
+      armMove = true;
+      click(runBtn);
+      await waitFor(
+        () => Boolean(useViewerStore.getState().listError || useViewerStore.getState().listResult),
+        'ListPanel settles when zone geometry moves mid-run',
+      );
+      assert.ok(
+        useViewerStore.getState().listError,
+        `ListPanel must surface listError (armMove=${armMove}, listResult=${Boolean(useViewerStore.getState().listResult)})`,
+      );
+      const shownText = container.textContent ?? '';
+      assert.match(
+        shownText,
+        /Während der Listenausführung wurde etwas verschoben\. Liste erneut ausführen\./,
+        'ListPanel must show translated German retry message in ListErrorBox',
+      );
+      assert.doesNotMatch(
+        shownText,
+        /Zone geometry changed during the list run/,
+        'ListPanel must not show raw English error text when viewer is in German',
+      );
+
+      // 2. Workbook export in German: refuses with translated German retry message (`lists.library.modelChanged`).
+      useViewerStore.getState().clearPendingMeshTranslations();
+      await exportZoneTable(ZONE_SET, 'mesh', 'csv', () => {});
+      const s = useViewerStore.getState();
+      const base = createListDataProvider(current.ifcDataStore, current.name, {
+        zoneSets: s.zoneSets,
+        zoneAssignments: s.zoneAssignments,
+        apportionment: s.zoneApportionment,
+        toGlobalId: (id) => id,
+      });
+      armMove = true;
+      await assert.rejects(
+        () => downloadListWorkbook(
+          [zoneFilteredList],
+          [{ modelId: MODEL, store: current.ifcDataStore, provider: base }],
+          new Map([[MODEL, ProjectUnits.empty()]]),
+          resolveMessage('lists.library.modelChanged'),
+        ),
+        /Modelldaten wurden geändert\. Export erneut starten\./,
+        'workbook export must surface translated German retry message',
+      );
+
+      // 3. Direct executeNativeList (agent tools / assistant) stays in English even when viewer locale is German.
+      useViewerStore.getState().clearPendingMeshTranslations();
+      await exportZoneTable(ZONE_SET, 'mesh', 'csv', () => {});
+      armMove = true;
+      await assert.rejects(
+        () => executeNativeList(zoneFilteredList, {
+          pairs: [{ modelId: MODEL, store: current.ifcDataStore, provider: base }],
+        }),
+        /Zone geometry changed during the list run\. Discarded result\./,
+        'executeNativeList must keep English text for tools and assistant',
+      );
+    } finally {
+      current.ifcDataStore.entities.getByType = origGetByType;
+      cleanup();
+      setLocale('en');
+    }
   });
 });

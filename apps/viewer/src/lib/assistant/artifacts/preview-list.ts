@@ -16,7 +16,7 @@ import type { ViewerState } from '@/store';
 import { prepareListProviders } from '@/lib/lists/prepare-providers';
 import { listReadsZoneVolumes } from '@/lib/lists/list-condition-fields';
 import { runListFederated } from '@/lib/lists/run-list';
-import { apportionmentDrainStateKey } from '@/lib/zones/scene-drain-state';
+import { apportionmentDrainStateKey, ListZoneGeometryChangedError } from '@/lib/zones/scene-drain-state';
 import { resolveListColumnUnits } from '@/lib/units/list-column-units';
 import { evaluatorModelsFromState } from '@/lib/model-tags/evaluator-models';
 import { resolveRenderFrame } from '@/hooks/useRenderFrameOffsets';
@@ -39,7 +39,7 @@ export async function previewList(proposal: ListProposal, state: ViewerState, si
   const drainKeyBefore = tracksZoneVolumes ? apportionmentDrainStateKey() : null;
   const result = await runListFederated(definition, pairs, state, { evaluatorModels: evaluatorModelsFromState(state), signal });
   if (tracksZoneVolumes && apportionmentDrainStateKey() !== drainKeyBefore) {
-    throw new Error('Zone geometry changed during the list run. Discarded result.');
+    throw new ListZoneGeometryChangedError();
   }
   const units = resolveListColumnUnits(result.columns, modelUnits, state.unitDisplayOverrides);
   const measures: MeasureSummary[] = [];

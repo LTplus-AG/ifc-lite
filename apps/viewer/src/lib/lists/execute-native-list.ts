@@ -5,7 +5,7 @@ import type { ListDefinition } from '@ifc-lite/lists';
 import { useViewerStore } from '@/store';
 import { captureAnalysisStamp } from '@/hooks/useAnalysisStaleness';
 import { resolveRenderFrame } from '@/hooks/useRenderFrameOffsets';
-import { apportionmentDrainStateKey } from '@/lib/zones/scene-drain-state';
+import { apportionmentDrainStateKey, ListZoneGeometryChangedError } from '@/lib/zones/scene-drain-state';
 import { evaluatorModelsFromState } from '../model-tags/evaluator-models';
 import { listReadsZoneVolumes } from './list-condition-fields';
 import { prepareListProviders } from './prepare-providers';
@@ -30,7 +30,7 @@ export async function executeNativeList(definition: ListDefinition, options: {
   options.signal?.throwIfAborted(); options.checkpoint?.();
   const now = useViewerStore.getState();
   if (tracksZoneVolumes && apportionmentDrainStateKey(now) !== drainKeyBefore) {
-    throw new Error('Zone geometry changed during the list run. Discarded result.');
+    throw new ListZoneGeometryChangedError();
   }
   if (options.checkpoint && (now.models !== state.models || now.mutationVersion !== state.mutationVersion || now.geometryContentVersion !== state.geometryContentVersion)) throw new Error('The federation changed during the list run. Discarded result.');
   return recordListRun(result, definition, stamp, models);

@@ -6,7 +6,7 @@ import type { ProjectUnits } from '@ifc-lite/parser';
 import type { ViewerState } from '@/store';
 import { runListFederated, type ModelProviderPair } from '../lists/run-list';
 import { listReadsZoneVolumes } from '../lists/list-condition-fields';
-import { apportionmentDrainStateKey } from '@/lib/zones/scene-drain-state';
+import { apportionmentDrainStateKey, ListZoneGeometryChangedError } from '@/lib/zones/scene-drain-state';
 import { evaluatorModelsFromState } from '../model-tags/evaluator-models';
 import { buildExportModel } from '../lists/export/model';
 import { detectNumericColumns } from '@/components/viewer/lists/list-table-utils';
@@ -25,7 +25,7 @@ export async function prepareListTable(list: ListDefinition, pairs: readonly Mod
   });
   options.signal?.throwIfAborted();
   if (tracksZoneVolumes && apportionmentDrainStateKey() !== drainKeyBefore) {
-    throw new Error('Zone geometry changed during the list run. Discarded result.');
+    throw new ListZoneGeometryChangedError();
   }
   return { status: 'ok', model: buildExportModel({
     incompleteMaterials: result.incompleteMaterials,

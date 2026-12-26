@@ -2214,9 +2214,9 @@ store now refuses as still loading without reading a relationship; the full stor
 
 ## Records of the file survive an edit (#15259)
 
-**Measured win on loaded models, Node, no browser run.** `effectiveMetadataRecord` keeps decoded records per view and edit revision, so one renamed element made the next filter, lens, list or chart decode every record of the model again. Records that come only from the file now move into the memo of the next revision, one by one as they are read. Heap in the measured sessions stayed level with main.
+**Measured win on loaded models, Node, no browser run.** `effectiveMetadataRecord` keeps decoded records per view and edit revision, so one renamed element made the next filter, lens, list or chart decode every record of the model again. Records that come only from the file now move into the memo of the next revision, one by one as they are read. A large read followed by an edit and a few small reads can keep the earlier heap level until another edit and read. This extends the lifetime of those rows while keeping the measured session peak near main.
 
-**Lesson:** a cache keyed by revision throws away what the edit never touched. Before it may be kept, list all inputs of a record: source, indexes, schema, accessor, tables and the edits of that entity. A guarded read may leave out a nested list, so the first one of a revision still builds its record. Without a limit on misses, the records of the last search stay in memory beside those of the next one, which searches something else.
+**Lesson:** a cache keyed by revision throws away what the edit never touched. Before it may be kept, list all inputs of a record: source, indexes, schema, accessor, tables and the edits of that entity. A guarded read may leave out a nested list, so the first one of a revision still builds its record. Without a limit on misses, the records of the last search stay in memory beside those of the next one, which searches something else. Count only file rows that could have been reused. Edited and guarded reads need fresh work even when the search stays the same.
 
 **Rejected:** a small cache that drops most records. It holds far less memory, but a repeated filter gets several times slower.
 

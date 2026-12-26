@@ -271,8 +271,6 @@ export function guardedMetadataRecord(
         (carried.type.toUpperCase() === sourceType ? memo.sourceRows : memo.rows).set(expressId, carried);
         return carried;
       }
-    } else if (previousSource && ++previousSource.misses >= MAX_SOURCE_REUSE_MISSES) {
-      memo.previousSource = undefined;
     }
   }
   const created = view && viewNewEntity(view, expressId);
@@ -295,13 +293,20 @@ export function guardedMetadataRecord(
     };
   });
   const named = view?.getAttributeMutationsForEntity(expressId).map(row => [row.name, namedMetadataValue(row.value, retype ?? base.type, row.name, store.schemaVersion)] as const) ?? [];
-  const positional = [...(view?.getPositionalMutationsForEntity(expressId) ?? [])].map(([index, value]) => [index, readValue(value)] as const);
+  const positionalEdits = view?.getPositionalMutationsForEntity(expressId);
+  const positional = [...(positionalEdits ?? [])].map(([index, value]) => [index, readValue(value)] as const);
   const result = resolveEffectiveEntityRecord(base, { retype, named, positional }, store.schemaVersion, memo?.names, guard);
   const normalized = { ...result, type: normalizeIfcTypeName(result.type) };
   // A row with a skipped aggregate is one caller's view, not the shared record.
   if (complete && memo) {
     const fromSource = memo.sourceScope && !created && !sourceRecord && retype === undefined
-      && named.length === 0 && positional.length === 0 && normalized.type.toUpperCase() === row.type;
+      && named.length === 0 && !positionalEdits && normalized.type.toUpperCase() === row.type;
+    // A complete, unguarded file row could have been reused. Only its absence
+    // from the previous memo signals that the reader has shifted to other rows.
+    if (fromSource && !beforeMaterialize && memo.previousSource
+      && ++memo.previousSource.misses >= MAX_SOURCE_REUSE_MISSES) {
+      memo.previousSource = undefined;
+    }
     (fromSource ? memo.sourceRows : memo.rows).set(expressId, normalized);
   }
   return normalized;

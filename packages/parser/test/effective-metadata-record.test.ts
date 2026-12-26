@@ -176,6 +176,53 @@ describe('effective metadata across edits (#15259)', () => {
     expect(read()?.attributes[2]).toBe('Source wall');
   });
 
+  it('invalidates remaining source rows if the accessor changes within a revision', async () => {
+    const { store, view } = await fixture();
+    expect(effectiveMetadataRecord(store, 1, view)?.attributes[2]).toBe('Source wall');
+    expect(effectiveMetadataRecord(store, 2, view)?.attributes[2]).toBe('Other wall');
+    view.setAttribute(6, 'Name', 'Edited project');
+    expect(effectiveMetadataRecord(store, 1, view)?.attributes[2]).toBe('Source wall');
+
+    store.getEntity = expressId => ({ expressId, type: 'IFCWALL', attributes: [null, null, 'Replacement'] });
+    expect(effectiveMetadataRecord(store, 2, view)?.attributes[2]).toBe('Replacement');
+  });
+
+  it('still reuses unchanged rows after another edit in a view with 300 renamed rows', async () => {
+    const { store, view } = await fixture('Source wall', 300);
+    const decode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+    for (let id = 100; id < 400; id++) view.setAttribute(id, 'Name', 'Renamed');
+    for (let id = 100; id < 400; id++) expect(effectiveMetadataRecord(store, id, view)?.attributes[2]).toBe('Renamed');
+    expect(effectiveMetadataRecord(store, 1, view)?.attributes[2]).toBe('Source wall');
+    decode.mockClear();
+
+    view.setAttribute(100, 'Name', 'Renamed again');
+    for (let id = 100; id < 400; id++) {
+      expect(effectiveMetadataRecord(store, id, view)?.attributes[2]).toBe(id === 100 ? 'Renamed again' : 'Renamed');
+    }
+    expect(effectiveMetadataRecord(store, 1, view)?.attributes[2]).toBe('Source wall');
+    expect(decode).toHaveBeenCalledTimes(300);
+  });
+
+  it.each(['guarded', 'supplied', 'missing'])('keeps reuse after 300 %s reads', async kind => {
+    const { store, view } = await fixture('Source wall', kind === 'missing' ? 0 : 300);
+    const decode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+    expect(effectiveMetadataRecord(store, 1, view)?.attributes[2]).toBe('Source wall');
+    view.setAttribute(2, 'Name', 'Unrelated edit');
+    for (let id = 100; id < 400; id++) {
+      if (kind === 'guarded') {
+        expect(guardedMetadataRecord(store, id, view, undefined, () => () => true)?.attributes[2]).toBe('Extra wall');
+      } else if (kind === 'supplied') {
+        expect(effectiveMetadataRecord(store, id, view, {
+          type: 'IFCWALL', attributes: [null, null, 'Snapshot'], names: [],
+        })?.attributes[2]).toBe('Snapshot');
+      } else {
+        expect(effectiveMetadataRecord(store, id, view)).toBeNull();
+      }
+    }
+    expect(effectiveMetadataRecord(store, 1, view)?.attributes[2]).toBe('Source wall');
+    expect(decode.mock.calls.filter(([ref]) => ref.expressId === 1)).toHaveLength(1);
+  });
+
   it('releases the previous query when the new revision reads different rows', async () => {
     const { store, view } = await fixture('Source wall', 300);
     const decode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');

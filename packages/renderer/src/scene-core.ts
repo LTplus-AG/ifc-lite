@@ -293,6 +293,7 @@ export abstract class SceneCore {
 
   geometryReleased: boolean = false;
   ephemeralStreamingMode: boolean = false;
+  ephemeralConsolidate: boolean = false;
 
   arenaCopySource = false;
 

@@ -266,6 +266,28 @@ interface EncodedSchemaRegistry {
   se: [number, number[]][];
 }
 
+interface TrackedEntityMapState {
+  version: number;
+  target: Record<string, EntityMetadata>;
+  names: Map<string, string> | undefined;
+  namesVersion: number;
+}
+
+function getTrackedEntityNameMap(entities: object): Map<string, string> | undefined {
+  const state = entityMapKeyVersions.get(entities);
+  if (!state) return undefined;
+  if (state.names === undefined || state.namesVersion !== state.version) {
+    const names = new Map<string, string>();
+    for (const key of Object.keys(state.target)) {
+      const upper = key.toUpperCase();
+      if (!names.has(upper)) names.set(upper, key);
+    }
+    state.names = names;
+    state.namesVersion = state.version;
+  }
+  return state.names;
+}
+
 function decodeSchemaRegistry(d: EncodedSchemaRegistry): SchemaRegistry {
   const s = d.s;
   const attribute = (i: number): AttributeMetadata => {
@@ -315,7 +337,25 @@ function decodeSchemaRegistry(d: EncodedSchemaRegistry): SchemaRegistry {
   for (const [k, v] of d.en) enums[s[k]] = v.map((i) => s[i]);
   const selects: Record<string, string[]> = {};
   for (const [k, v] of d.se) selects[s[k]] = v.map((i) => s[i]);
-  return { name: d.n, entities, types, enums, selects };
+  // Track structural writes on decoded bundled entity maps in O(1) without
+  // sealing or freezing them; the backing object never escapes this function.
+  const keyState: TrackedEntityMapState = { version: 0, target: entities, names: undefined, namesVersion: -1 };
+  const trackedEntities = new Proxy(entities, {
+    set(target, prop, value, receiver) {
+      keyState.version++;
+      return Reflect.set(target, prop, value, receiver);
+    },
+    deleteProperty(target, prop) {
+      keyState.version++;
+      return Reflect.deleteProperty(target, prop);
+    },
+    defineProperty(target, prop, descriptor) {
+      keyState.version++;
+      return Reflect.defineProperty(target, prop, descriptor);
+    },
+  });
+  entityMapKeyVersions.set(trackedEntities, keyState);
+  return { name: d.n, entities: trackedEntities, types, enums, selects };
 }
 `;
 

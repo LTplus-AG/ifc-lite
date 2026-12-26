@@ -2,8 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { SchemaRegistry } from './generated/schema-registry-by-version.js';
+import { getTrackedEntityNameMap } from './generated/schema-registry-decoder.js';
 
-const indexes = new WeakMap<SchemaRegistry['entities'], { keys: readonly string[]; names: Map<string, string> }>();
+const indexes = new WeakMap<
+  SchemaRegistry['entities'],
+  { keys: readonly string[]; names: Map<string, string> }
+>();
 
 /** Ordered entity keys captured for one finite operation; definitions remain live. */
 export interface SchemaEntityNameSnapshot {
@@ -26,6 +30,12 @@ export function createSchemaEntityNameSnapshot(registry: SchemaRegistry): Schema
   return { registry, resolve: type => names.get(type.toUpperCase()) };
 }
 
+/** Live view for long-lived per-version caches: resolves against current
+ * registry keys (O(1) on write-tracked bundled maps, full check on custom maps). */
+export function createLiveSchemaEntityNameSnapshot(registry: SchemaRegistry): SchemaEntityNameSnapshot {
+  return { registry, resolve: type => getCanonicalEntityName(registry, type) };
+}
+
 /** The same key list in the same order. A serialised signature answered this
  * too, at one `JSON.stringify` of every entity name per lookup: about 18
  * microseconds, paid per record by any reader without a snapshot (#9906). */
@@ -36,13 +46,16 @@ function sameKeys(a: readonly string[], b: readonly string[]): boolean {
 }
 
 function entityNameIndex(entities: SchemaRegistry['entities']): Map<string, string> {
-  const keys = Object.keys(entities);
   let index = indexes.get(entities);
-  if (!index || !sameKeys(index.keys, keys)) {
-    index = { keys, names: indexNames(keys) };
-    indexes.set(entities, index);
-  }
+  const keys = Object.keys(entities);
+  if (index && sameKeys(index.keys, keys)) return index.names;
+  index = { keys, names: indexNames(keys) };
+  indexes.set(entities, index);
   return index.names;
+}
+
+function liveEntityNameIndex(entities: SchemaRegistry['entities']): Map<string, string> {
+  return getTrackedEntityNameMap(entities) ?? entityNameIndex(entities);
 }
 
 /** Resolve the first own registry key matching the IFC name, case-insensitively.
@@ -51,5 +64,5 @@ function entityNameIndex(entities: SchemaRegistry['entities']): Map<string, stri
  */
 export function getCanonicalEntityName(registry: SchemaRegistry, type: string, snapshot?: SchemaEntityNameSnapshot): string | undefined {
   if (snapshot?.registry === registry) return snapshot.resolve(type);
-  return entityNameIndex(registry.entities).get(type.toUpperCase());
+  return liveEntityNameIndex(registry.entities).get(type.toUpperCase());
 }

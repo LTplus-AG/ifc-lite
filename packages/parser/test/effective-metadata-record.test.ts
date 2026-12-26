@@ -223,6 +223,32 @@ describe('effective metadata across edits (#15259)', () => {
     expect(decode.mock.calls.filter(([ref]) => ref.expressId === 1)).toHaveLength(1);
   });
 
+  it('refreshes names once for reused and fresh rows across the 256-miss limit (#15344, #15357)', async () => {
+    const { store, view } = await fixture('Source wall', 256);
+    const { entities } = getSchemaRegistryForVersion('IFC4');
+    const wall = entities.IfcWall;
+    const read = (id: number) => effectiveMetadataRecord(store, id, view);
+    expect(read(1)?.names[2]).toBe('Name');
+    expect(read(2)?.names[2]).toBe('Name');
+    view.setAttribute(6, 'Name', 'Edited project');
+    try {
+      entities.IfcWall = {
+        ...wall,
+        allAttributes: wall.allAttributes?.map(a => a.name === 'Name' ? { ...a, name: 'UpdatedName' } : a),
+      };
+      const keys = vi.spyOn(Object, 'keys');
+      const decode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+      for (let id = 100; id < 355; id++) expect(read(id)?.attributes[2]).toBe('Extra wall');
+      expect(read(1)?.names[2]).toBe('UpdatedName');
+      expect(read(355)?.attributes[2]).toBe('Extra wall');
+      expect(read(2)?.names[2]).toBe('UpdatedName');
+      expect(decode.mock.calls.filter(([ref]) => ref.expressId <= 2).map(([ref]) => ref.expressId)).toEqual([2]);
+      expect(keys.mock.calls.filter(([target]) => Object.hasOwn(target, 'IfcWall'))).toHaveLength(1);
+    } finally {
+      entities.IfcWall = wall;
+    }
+  });
+
   it('releases the previous query when the new revision reads different rows', async () => {
     const { store, view } = await fixture('Source wall', 300);
     const decode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');

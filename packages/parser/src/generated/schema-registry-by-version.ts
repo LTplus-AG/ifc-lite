@@ -39,6 +39,7 @@
 import { getSchemaRegistry as getSchemaRegistryIfc4, type SchemaRegistry } from './schema-registry.js';
 import { getSchemaRegistry as getSchemaRegistryIfc4x3 } from './ifc4x3/schema-registry.js';
 import { getSchemaRegistry as getSchemaRegistryIfc2x3 } from './ifc2x3/schema-registry.js';
+import { getTrackedEntityNameMap } from './schema-registry-decoder.js';
 
 export type { SchemaRegistry };
 
@@ -90,16 +91,16 @@ export function assertNonEmptyRegistry(
   registry: SchemaRegistry,
   version: SchemaVersionWithRegistry,
 ): SchemaRegistry {
-  const entityCount = Object.keys(registry.entities).length;
-  if (entityCount === 0) {
-    throw new Error(
-      `getSchemaRegistryForVersion(${JSON.stringify(version)}): the codegen-generated registry has zero ` +
-        'entities. This means the generator did not run (or ran against an unreachable/empty schema file) ' +
-        'rather than that the schema has no entities — no bundled IFC schema does. Regenerate with ' +
-        '`pnpm --filter @ifc-lite/codegen run generate:' +
-        version.toLowerCase() +
-        '` and re-copy into packages/parser/src/generated.',
-    );
+  const tracked = getTrackedEntityNameMap(registry.entities);
+  if (tracked !== undefined ? tracked.size > 0 : Object.keys(registry.entities).length > 0) {
+    return registry;
   }
-  return registry;
+  throw new Error(
+    `getSchemaRegistryForVersion(${JSON.stringify(version)}): the codegen-generated registry has zero ` +
+      'entities. This means the generator did not run (or ran against an unreachable/empty schema file) ' +
+      'rather than that the schema has no entities — no bundled IFC schema does. Regenerate with ' +
+      '`pnpm --filter @ifc-lite/codegen run generate:' +
+      version.toLowerCase() +
+      '` and re-copy into packages/parser/src/generated.',
+  );
 }

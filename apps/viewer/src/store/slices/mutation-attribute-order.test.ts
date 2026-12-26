@@ -301,3 +301,58 @@ for (const oldType of [undefined, 'IfcWall']) {
     assert.match(line(saved(store, rejected), 50), /IFCDOOR\(/, 'the saved retype is preserved');
   });
 }
+
+it('snapshot Undo preserves a retype after clearing the earlier wall edits from the stack (#15337)', async () => {
+  const store = await parse(), from = new MutablePropertyView(null, 'm');
+  configureMutationView(from, store);
+  from.setPositionalAttribute(50, 8, '.MOVABLE.');
+  const earlier = from.setAttribute(50, 'PredefinedType', 'STANDARD');
+  const retype = from.setEntityType(50, 'IfcDoor', null, 'IfcWall');
+  const history = { undo: [retype.id], redo: [], groups: [], parked: [] };
+  const snapshot = snapshotOverlay(from, { ...snapshotSource, history });
+  const restored = new MutablePropertyView(null, 'm');
+  configureMutationView(restored, store);
+  const result = restoreOverlay(restored, snapshot, snapshotSource);
+  assert.deepEqual(result.history, history, 'off-stack metadata does not discard the remaining retype Undo');
+  assert.equal(result.historyDroppedReason, undefined);
+  assert.equal(restored.getMutations().find((row) => row.id === earlier.id)?.displacedAttribute, undefined);
+  const undo = restored.getMutations().find((row) => row.id === retype.id)!;
+  useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+    mutationViews: new Map([['m', restored]]), undoStacks: new Map([['m', [undo]]]),
+    redoStacks: new Map(), mutationVersion: 0, mutationBatchTags: new Map(), storeEditors: new Map(), editEnabled: true });
+  useViewerStore.getState().undo('m');
+  const step = saved(store, restored);
+  assert.match(line(step, 50), /IFCWALL\(/);
+  assert.equal(slot(step, 50, 8), '.STANDARD.', 'undoing the retype keeps the earlier effective wall edit');
+});
+
+for (const undoNamed of [false, true]) {
+  it(`snapshot preserves independent Door edits that overlap only after retyping to Wall (named Undo=${undoNamed}, #15337)`, async () => {
+    const store = await parse(), from = new MutablePropertyView(null, 'm');
+    configureMutationView(from, store);
+    const door = from.setEntityType(50, 'IfcDoor', null, 'IfcWall');
+    const height = from.setPositionalAttribute(50, 8, 2100);
+    const named = from.setAttribute(50, 'PredefinedType', 'DOOR', 'GATE');
+    useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+      mutationViews: new Map([['m', from]]), undoStacks: new Map([['m', [door, height, named]]]),
+      redoStacks: new Map(), mutationVersion: 0, mutationBatchTags: new Map(), storeEditors: new Map(), editEnabled: true });
+    if (undoNamed) useViewerStore.getState().undo('m');
+    const wall = from.setEntityType(50, 'IfcWall', null, 'IfcDoor');
+    const history = { undo: undoNamed ? [door.id, height.id, wall.id] : [door.id, height.id, named.id, wall.id], redo: [], groups: [], parked: [] };
+    const snapshot = snapshotOverlay(from, { ...snapshotSource, history });
+    const restingWall = saved(store, from);
+    const restored = new MutablePropertyView(null, 'm');
+    configureMutationView(restored, store);
+    const result = restoreOverlay(restored, snapshot, snapshotSource);
+    assert.deepEqual(result.history, history, 'a retype overlap is not an old colliding write');
+    assert.equal(line(saved(store, restored), 50), line(restingWall, 50), 'reopening keeps the same effective STEP row');
+    const rows = new Map(restored.getMutations().map((row) => [row.id, row]));
+    useViewerStore.setState({ mutationViews: new Map([['m', restored]]), undoStacks: new Map([['m', history.undo.map((id) => rows.get(id)!)]]),
+      redoStacks: new Map(), storeEditors: new Map() });
+    useViewerStore.getState().undo('m');
+    const doorStep = saved(store, restored);
+    assert.match(line(doorStep, 50), /IFCDOOR\(/);
+    assert.equal(Number(slot(doorStep, 50, 8)), 2100, 'the Door regains its independent height');
+    assert.equal(slot(doorStep, 50, 10), undoNamed ? '.GATE.' : '.DOOR.');
+  });
+}

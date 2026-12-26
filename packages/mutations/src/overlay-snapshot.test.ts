@@ -298,3 +298,18 @@ it('checks a detached redo inverse in the class restored by the earlier redo (#1
     .toEqual(snapshot.history);
   expect(restored.getAttributeSlotNames(wall.expressId)?.[8]).toBe('PredefinedType');
 });
+
+it.each(['IfcWall', 'IfcPrivateAuthoringTest'])('restores deleted %s edits using the forgotten creation record (#15337)', type => {
+  const view = new MutablePropertyView(null, 'm');
+  const editor = new StoreEditor({ schemaVersion: 'IFC4', entityIndex: { byId: new Map() } }, view);
+  const created = editor.addEntity(type, []);
+  view.setAttribute(created.expressId, 'Name', 'Deleted wall');
+  view.setPositionalAttribute(created.expressId, 5, null);
+  view.deleteEntity(created.expressId);
+
+  const snapshot = snapshotOverlay(view, options), restored = new MutablePropertyView(null, 'm');
+  expect(() => restoreOverlay(restored, snapshot, options), 'recover a forgotten product without host history').not.toThrow();
+  const forgotten = dto(restored).state.forgotten.find(row => row.expressId === created.expressId);
+  expect(forgotten?.rows?.attributes[0]?.[2].value).toBe('Deleted wall');
+  expect(forgotten?.rows?.positional).toEqual([[5, null]]);
+});

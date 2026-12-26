@@ -7,7 +7,6 @@
  * (`scripts/check-export-georef-lazy.mjs`).
  */
 
-import { resolve as translate } from '@/i18n/registry';
 import type { TranslationKey } from '@/i18n';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -17,7 +16,7 @@ import type { GeorefMutationData } from '@/store/slices/mutationSlice';
 import type { ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
 import { scheduleRefusal } from '@/sdk/adapters/schedule-refusal';
 import { pendingGeoreferencing } from '@/lib/geo/georef-in-file';
-import { refusalFrom, shownRefusal } from '@/lib/refusal';
+import { refusal, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import type { ExportWarning } from './shown-warning';
 import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
 import { sanitizeFilename, stripExtension } from './download.js';
@@ -125,7 +124,13 @@ export interface ArtifactFile {
 }
 
 /** `deliberate`: the model has nothing its file can hold. Otherwise its export failed. */
-export interface SkippedModel { name: string; reason: string; deliberate?: true }
+export interface SkippedModel {
+  name: string;
+  reason: string;
+  /** The same reason for scripts and agents, where the user reads another text (#14777). */
+  english?: string;
+  deliberate?: true;
+}
 
 export interface BuildArtifactsResult {
   files: ArtifactFile[];
@@ -135,6 +140,8 @@ export interface BuildArtifactsResult {
   scheduleSpliced: boolean;
   /** Why the pending schedule was left out, for a reader; null when it was not. */
   scheduleRefused: string | null;
+  /** The same for scripts and agents, which read English (#14777). */
+  scheduleRefusedEnglish: string | null;
 }
 
 /**
@@ -160,11 +167,15 @@ export async function buildChangedArtifacts(
   const skipped: SkippedModel[] = [];
   const usedNames = new Set<string>();
   let scheduleSpliced = false;
-  let scheduleRefused: string | null = null;
+  let scheduleRefused: Refusal | null = null;
+  const skip = (name: string, reasons: readonly Refusal[], deliberate?: true) => {
+    const reason = reasons.map((each) => shownRefusal(each)).join(' '), english = reasons.map((each) => each.reason).join(' ');
+    skipped.push({ name, reason, ...(english !== reason && { english }), ...(deliberate && { deliberate }) });
+  };
 
   for (const entry of changed) {
     if (exportableChangeCount(entry) === 0) {
-      if (entry.georefLeftOut) skipped.push({ name: entry.name, reason: translate(entry.georefLeftOut), deliberate: true });
+      if (entry.georefLeftOut) skip(entry.name, [refusal(entry.georefLeftOut)], true);
       continue;
     }
     const view = state.mutationViews.get(entry.id);
@@ -185,7 +196,7 @@ export async function buildChangedArtifacts(
         const model = state.models.get(entry.id);
         const dataStore = model?.ifcDataStore ?? (entry.id === LEGACY_MODEL_ID ? state.ifcDataStore : null);
         if (!dataStore) {
-          skipped.push({ name: entry.name, reason: translate('notices.export.noIfcData') });
+          skip(entry.name, [refusal('notices.export.noIfcData')]);
           continue;
         }
         const geometryResult = model?.geometryResult ?? (entry.id === LEGACY_MODEL_ID ? state.geometryResult : null);
@@ -199,18 +210,16 @@ export async function buildChangedArtifacts(
         const dataStore = await deps.resolveStepDataStore(entry.id);
         // No store means no bytes at all; a tabular store's bytes are not STEP. Neither can take a splice.
         if (!dataStore || dataStore.sourceKind === 'tabular') {
-          const reason = translate(dataStore ? 'notices.export.noStepSource' : 'anonymizedExport.dialog.modelDataUnavailableError');
-          skipped.push({ name: entry.name, reason });
+          skip(entry.name, [refusal(dataStore ? 'notices.export.noStepSource' : 'anonymizedExport.dialog.modelDataUnavailableError')]);
           continue;
         }
         const schema = mapStepSchema(entry.schemaVersion);
-        const refusal = scheduleArg && scheduleRefusal(schema, dataStore, scheduleArg.scheduleIsEdited, view);
-        if (refusal) {
-          scheduleRefused = translate(refusal);
+        const scheduleNote = scheduleArg && scheduleRefusal(schema, dataStore, scheduleArg.scheduleIsEdited, view);
+        if (scheduleNote) {
+          scheduleRefused = refusal(scheduleNote);
           changeCount -= scheduleChangeCount(state);
           if (changeCount === 0) { // the file would be the source file again
-            const reasons = [...(entry.georefLeftOut ? [translate(entry.georefLeftOut)] : []), scheduleRefused];
-            skipped.push({ name: entry.name, reason: reasons.join(' '), deliberate: true });
+            skip(entry.name, [...(entry.georefLeftOut ? [refusal(entry.georefLeftOut)] : []), scheduleRefused], true);
             continue;
           }
         }
@@ -239,11 +248,12 @@ export async function buildChangedArtifacts(
         georefLeftOut: entry.georefLeftOut,
       });
     } catch (err) {
-      const reason = err instanceof Error ? shownRefusal(refusalFrom(err)) : translate('bulkPropertyEditor.unknownError');
+      const why = err instanceof Error ? refusalFrom(err) : refusal('bulkPropertyEditor.unknownError');
       // Another fault of the same model must not hide its refused schedule.
-      skipped.push({ name: entry.name, reason: entry.id === scheduleTargetModelId && scheduleRefused ? `${reason} ${scheduleRefused}` : reason });
+      skip(entry.name, entry.id === scheduleTargetModelId && scheduleRefused ? [why, scheduleRefused] : [why]);
     }
   }
 
-  return { files, skipped, scheduleTargetModelId, scheduleSpliced, scheduleRefused };
+  return { files, skipped, scheduleTargetModelId, scheduleSpliced,
+    scheduleRefused: scheduleRefused && shownRefusal(scheduleRefused), scheduleRefusedEnglish: scheduleRefused && scheduleRefused.reason };
 }

@@ -31,3 +31,25 @@ test('exports.changedModels delivers the file with its georeferencing warnings a
     'Cannot express map unit "YARD" as an IfcNamedUnit: only metres (with any SI prefix), FOOT and US SURVEY FOOT are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.',
   ]]);
 });
+
+test('exports.changedModels tells an agent in English why the export of a model was refused (#14777)', async () => {
+  resetFeaturesForTest();
+  registerLocale('de', (await import('@/i18n/locales/de')).default);
+  seed([model('A', await parseOther(), { schemaVersion: 'IFC4' }), model('B', await parseOther(), { schemaVersion: 'IFC4' })]);
+  const run = () => dispatchMainViewerTool(viewerHost(), 'viewer_operation_execute',
+    { operation_id: 'exports.changedModels', input: {} }, { canEdit: () => true });
+  const why = 'Georeferencing was not exported: Cannot create IfcMapConversion: no IfcProjectedCRS was requested and none exists in the file to reference as TargetCRS. Nothing was written.';
+  useViewerStore.getState().getMutationView('A')!.setAttribute(50, 'Name', 'Renamed');
+  useViewerStore.setState({ mutationVersion: 1, georefMutations: new Map([['A', {
+    mapConversion: { eastings: 1, northings: 2, orthogonalHeight: 3 },
+  }]]) });
+  setLocale('de');
+  const nothing = JSON.stringify(await run());
+  assert.ok(nothing.includes(why), nothing);
+  assert.doesNotMatch(nothing, /Georeferenzierung/);
+
+  useViewerStore.getState().getMutationView('B')!.setAttribute(50, 'Name', 'Renamed');
+  useViewerStore.setState({ mutationVersion: 2 });
+  const { files, skipped } = (ok(await run()).structured as { result: { files: { model_id: string }[]; skipped: { reason: string }[] } }).result;
+  assert.deepEqual([files.map((file) => file.model_id), skipped.map(({ reason }) => reason)], [['B'], [why]]);
+});

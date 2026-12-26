@@ -861,4 +861,69 @@ describe('Safari handle-free duplicate replay (#14979)', () => {
     await rejected;
   });
 
+  it('opens with unresolvedDuplicates warning when duplicate check hits >8 MiB block or saturated byte span (#14979)', async t => {
+    const file = new File([header, "#10=IFCWALL('10',$,'W',$,$,$,$,$,$);\nENDSEC;END-ISO-10303-21;"], 'oversized-dup.ifc');
+    const over8MiB = new EntityBlockIndex();
+    over8MiB.appendBatch(
+      Uint32Array.of(15, 10), Uint32Array.of(25, 20),
+      Uint32Array.of(0, file.size), Uint32Array.of(0, 0),
+      Uint32Array.of(file.size, 9 * 1024 * 1024),
+    );
+    const saturated = new EntityBlockIndex();
+    saturated.appendBatch(
+      Uint32Array.of(10, 10), Uint32Array.of(10, 10),
+      Uint32Array.of(0, 0), Uint32Array.of(0, 1),
+      Uint32Array.of(0xffff_ffff, 64),
+    );
+    for (const [label, blocks] of [['>8 MiB overlap', over8MiB.finalize()], ['saturated span', saturated.finalize()]] as const) {
+      const env = createNestedOpfsEnv();
+      const key = (label === '>8 MiB overlap' ? '1' : '2').repeat(64);
+      const open = makeSafariStorageClient(env);
+      t.after(() => open.client.dispose());
+      let onReplayReady: (() => void) | undefined;
+      const worker: Options['worker'] = {
+        onmessage: null, onmessageerror: null, onerror: null,
+        postMessage(raw) {
+          const msg = safariPostClone(raw);
+          if (msg.kind === 'replayReady') { onReplayReady?.(); onReplayReady = undefined; return; }
+          if (msg.kind !== 'scanFull') return;
+          const emit = (data: ScanReply) => queueMicrotask(() => worker.onmessage?.(new MessageEvent('message', { data: safariPostClone(data) })));
+          void scanWithDuplicateReplay(
+            msg.file,
+            msg.frame,
+            () => callOpenHeldFolder(msg.folder ?? '', env.storageFor({})),
+            async () => {
+              emit({ kind: 'scanBatch', batch: {}, bytesScanned: msg.file.size, totalEntities: 2 });
+              return {
+                totalEntities: 2, totalProducts: 0, truncatedRecordCount: 0, oversizedIdCount: 0,
+                stripeHashes: ['0000000000000000'], knownRepMapIds: new Uint32Array(),
+                blocks, tiles: [], boundsMinYup: [0, 0, 0], boundsMaxYup: [0, 0, 0],
+                spatialTree: { nodes: [], truncated: false },
+              };
+            },
+            async () => { await new Promise<void>(resolve => { onReplayReady = resolve; emit({ kind: 'scanReplay' }); }); },
+          ).then(
+            result => emit({ kind: 'scanComplete', result }),
+            error => emit({
+              kind: 'error',
+              error: error instanceof Error ? error.message : String(error),
+              ...(error instanceof UnusableLengthUnitError ? { lengthUnitRefused: true } : {}),
+            }),
+          );
+        },
+        terminate() {},
+      };
+      const result = await driveFullBackgroundScan({
+        worker, opfs: open.client, signal: new AbortController().signal, fingerprint: key, file,
+        scout: makeScout(file, blocks),
+      });
+      assert.equal(result.unresolvedDuplicates, true, `${label} opens with unresolvedDuplicates warning`);
+      assert.equal(result.shadowedRecords, undefined, `${label} writes no shadowed.bin`);
+      open.client.dispose();
+      const nextOpen = makeSafariStorageClient(env);
+      t.after(() => nextOpen.client.dispose());
+      assert.equal((await nextOpen.client.checkWarm(key, file.size, file.lastModified)).hit, false, `${label} misses warm cache on fresh open`);
+    }
+  });
+
 });

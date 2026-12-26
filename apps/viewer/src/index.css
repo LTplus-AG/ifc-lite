@@ -443,6 +443,13 @@
     border-color: var(--color-border);
   }
 
+  /* Browsers never make a fieldset narrower than its content, so one long
+     `truncate` line pushed a whole group past the edge of its panel. `auto`
+     gives it the same rules as any other box. */
+  fieldset {
+    min-width: auto;
+  }
+
   /* The focus ring's colour, width and offset, held at all times by every
      element that can take keyboard focus (the rules below repeat them under
      :focus-visible to win over components). Focusing then only flips

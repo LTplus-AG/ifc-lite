@@ -645,4 +645,22 @@ describe('an edited property set of a view without a property reader (#14977)', 
     expect(readNamed('Pset_Dup')).toEqual(['Pset_Dup.D1=d1', 'Pset_Dup.D2=d2']);
     expect(askedCalls.at(-1)).toEqual(['Pset_Dup', 'Pset_Dup']);
   });
+
+  it('still reads source sets and refuses predefined-set edits on a minimal store without getEntity', async () => {
+    const store = await parse(SOURCE);
+    const minimal: IfcDataStore = { ...store };
+    Reflect.deleteProperty(minimal, 'getEntity');
+
+    const view = new MutablePropertyView(null, 'm');
+    view.setProperty(WALL, 'Pset_X', 'B', 'new', PropertyValueType.Label);
+    expect(await readBack(step(minimal, view), WALL)).toMatchObject({
+      'Pset_X.A': ['a', 'IFCLABEL', undefined],
+      'Pset_X.B': ['new', 'IFCLABEL', undefined],
+      'Pset_X.Depth': [120, 'IFCLENGTHMEASURE', 'mm'],
+    });
+
+    const liningView = new MutablePropertyView(null, 'm');
+    liningView.setProperty(TYPE, 'Lining', 'LiningDepth', 60, PropertyValueType.Real);
+    expect(() => step(minimal, liningView)).toThrow(/edit of "Lining".*predefined property set/);
+  });
 });

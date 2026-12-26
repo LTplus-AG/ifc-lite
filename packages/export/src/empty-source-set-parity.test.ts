@@ -15,7 +15,7 @@ const fixture: {
   footer: string[];
   sources: Record<string, string[]>;
   cases: { name: string; source: string; edits: Partial<Mutation>[]; occurrence: string[]; ownerType: string[]; ownerTypeSlot?: string; keepGuids: string[]; keepRecords?: string[];
-    noPropertyBase?: boolean; isolatedOccurrence?: boolean; restoreWithoutCreationToken?: boolean; replaySavedPayload?: boolean; newEntities?: NewEntity[] }[];
+    noPropertyBase?: boolean; isolatedOccurrence?: boolean; restoreWithoutCreationToken?: boolean; replaySavedPayload?: boolean; visibilityRoots?: number[]; newEntities?: NewEntity[] }[];
 } = JSON.parse(readFileSync(new URL('../../../rust/export/tests/fixtures/empty_source_set_ownership.json', import.meta.url), 'utf8'));
 
 const refs = (slot: string) => Array.from(slot.matchAll(/#\d+/g), match => match[0]);
@@ -57,8 +57,10 @@ describe('empty source set ownership (#15105)', () => {
         }
         view.importMutations(JSON.stringify({ modelId: 'model', mutations: mutations.slice(from) }));
       }
+      const visibility = test.visibilityRoots
+        ? { visibleOnly: true, hiddenEntityIds: new Set<number>(), isolatedEntityIds: new Set(test.visibilityRoots) } : {};
       const exportStep = (edited: MutablePropertyView) => new TextDecoder().decode(new StepExporter(store, edited)
-        .export({ schema: 'IFC4', timeStamp: '2020-01-01T00:00:00' }).content);
+        .export({ schema: 'IFC4', timeStamp: '2020-01-01T00:00:00', ...visibility }).content);
       const text = exportStep(view);
 
       const rows = new Map(text.split('\n').flatMap(line => {

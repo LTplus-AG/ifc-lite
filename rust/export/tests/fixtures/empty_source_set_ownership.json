@@ -141,6 +141,12 @@
    "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,());",
    "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#60),#41);",
    "#60=IFCWALL('1A00000000000000000060',$,'Other wall',$,$,$,$,$);"
+  ],
+  "property set reachable only after named edit": [
+   "#10=IFCWALL('1A00000000000000000010',$,'Wall',$,$,$,$,$);",
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,$,$,$,$,.STANDARD.);",
+   "#51=IFCRELDEFINESBYTYPE('1A00000000000000000051',$,$,$,(#10),#50);"
   ]
  },
  "cases": [
@@ -1502,6 +1508,78 @@
    "keepRecords": [
     "#31="
    ]
+  },
+  {
+   "name": "visible-only export follows a named type-set attachment (#15365)",
+   "source": "property set reachable only after named edit",
+   "edits": [
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "(#31)"
+    }
+   ],
+   "visibilityRoots": [
+    1,
+    10,
+    50,
+    51
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "empty"
+   ],
+   "ownerTypeSlot": "(#31)",
+   "keepGuids": [
+    "1A00000000000000000031"
+   ],
+   "keepRecords": [
+    "#31=",
+    "#51="
+   ]
+  },
+  {
+   "name": "an empty named HasPropertySets list writes an unset slot (#15365)",
+   "source": "property single type",
+   "edits": [
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "()"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "ownerTypeSlot": "$",
+   "keepGuids": []
+  },
+  {
+   "name": "a subsequent deletion removes a reattached type set (#15365)",
+   "source": "property single type",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "(#31)"
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "ownerTypeSlot": "$",
+   "keepGuids": []
   }
  ]
 }

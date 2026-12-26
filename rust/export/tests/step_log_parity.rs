@@ -636,6 +636,7 @@ fn empty_source_set_ownership_15105() {
         occurrence: Vec<String>,
         owner_type: Vec<String>,
         owner_type_slot: Option<String>,
+        visibility_roots: Option<Vec<u32>>,
         keep_guids: Vec<String>,
         #[serde(default)]
         keep_records: Vec<String>,
@@ -671,7 +672,13 @@ fn empty_source_set_ownership_15105() {
         }).collect();
         let log = MutationLog::from_json(&serde_json::json!({"modelId":"model","mutations":edits,"newEntities":case.new_entities}).to_string())
             .expect("set edit log parses");
-        let (text, _) = match export_step_with_log(source.as_bytes(), &StepOptions::default(), &log) {
+        let result = if let Some(roots) = &case.visibility_roots {
+            let models = [MergedModel { content: source.as_bytes(), id: "model".into(), included: Some(roots.clone()) }];
+            export_merged_models_with_logs(&models, &[Some(&log)], &MergedOptions::default()).map(|(text, _)| text)
+        } else {
+            export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).map(|(text, _)| text)
+        };
+        let text = match result {
             Ok(result) => result,
             Err(error) => {
                 failures.push(format!("{}: export failed: {error:?}", case.name));

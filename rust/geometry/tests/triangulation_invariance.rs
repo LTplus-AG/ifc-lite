@@ -1619,16 +1619,25 @@ fn issue_4627_candidate_failures_preserve_prior_analytic_cuts() {
                 // IfcOpenShell 0.8.2 reads 0.019690 m3 and 3.3908 m2).
                 // 148 -> 20 unbisected, 3.3907 m2 still.
                 (11690, 0, 0, 20, 0),
-                (31156, 0, 0, 68, 0),
+                // #14136: the openings of #31156, #25914 and #10191 repeat holes
+                // their own shapes already have. They are no longer cut again, so
+                // each host now has the triangles it has without its openings
+                // (68 -> 72, 100 -> 84 with strict 22 -> 6, 44 -> 48). Closed as
+                // before; the volume of #31156 moves by +0.04%.
+                (31156, 0, 0, 72, 0),
                 (17553, 0, 0, 12, 0),
                 (17615, 0, 0, 12, 0),
-                (25914, 0, 22, 100, 0),
+                (25914, 0, 6, 84, 0),
+                // #14136: closed as shipped. The alternate reads 12 open, the same
+                // edges as on the wall's own shape without openings; the cut that
+                // is no longer made had hidden them.
+                (7834, 0, 57, 188, 12),
                 (26610, 0, 0, 20, 0),
                 // rvt01 wall hosts the #3977 local-frame selector must leave
                 // closed (pinned after 0e8a42175 tore #10191 open via a -Z cutter depth).
                 // #7292: preserve the ordinary exactly closed boundary; the
                 // stronger exact fixture below checks both triangulators.
-                (10191, 0, 0, 44, 0),
+                (10191, 0, 0, 48, 0),
                 // #8047: retain the supported convex thin patches instead of
                 // dropping their finite faces. DEFAULT now closes; the exact
                 // boundary is checked separately below, beyond this 1mm pin.

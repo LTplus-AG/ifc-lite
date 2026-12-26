@@ -636,6 +636,10 @@ fn empty_source_set_ownership_15105() {
         occurrence: Vec<String>,
         owner_type: Vec<String>,
         keep_guids: Vec<String>,
+        #[serde(default)]
+        keep_records: Vec<String>,
+        #[serde(default)]
+        isolated_occurrence: bool,
     }
     #[derive(Deserialize)]
     struct EmptySetFixture {
@@ -671,9 +675,10 @@ fn empty_source_set_ownership_15105() {
             let args = ifc_lite_core::parser::split_top_level_args_str(slots);
             Some((id, (kind, args)))
         }).collect();
-        let occurrence: Vec<_> = rows.values().filter(|(kind, slots)| {
-            *kind == "IFCRELDEFINESBYPROPERTIES" && references(slots[4]).any(|id| id == "#10")
-        }).flat_map(|(_, slots)| references(slots[5])).collect();
+        let sets_of = |owner| rows.values().filter(|(kind, slots)| {
+            *kind == "IFCRELDEFINESBYPROPERTIES" && references(slots[4]).any(|id| id == owner)
+        }).flat_map(|(_, slots)| references(slots[5])).collect::<Vec<_>>();
+        let occurrence = sets_of("#10");
         let owner_type: Vec<_> = rows.get("#50").map(|(_, slots)| references(slots[5]).collect()).unwrap_or_default();
         let members_of = |sets: &[&str]| {
             let mut result = Vec::new();
@@ -700,7 +705,12 @@ fn empty_source_set_ownership_15105() {
         let got = (members_of(&occurrence), members_of(&owner_type));
         let want = (sorted(&case.occurrence), sorted(&case.owner_type));
         let unique = |sets: &[&str]| sets.iter().collect::<std::collections::HashSet<_>>().len() == sets.len();
-        if got != want || !unique(&occurrence) || !unique(&owner_type)
+        let separated = !case.isolated_occurrence || {
+            let peer = sets_of("#11");
+            members_of(&peer) == want.0 && peer.iter().all(|id| !occurrence.contains(id))
+        };
+        if got != want || !unique(&occurrence) || !unique(&owner_type) || !separated
+            || case.keep_records.iter().any(|row| !text.lines().any(|line| line.starts_with(row)))
             || case.keep_guids.iter().any(|guid| text.matches(format!("'{guid}'").as_str()).count() != 1)
         {
             failures.push(format!("{}: expected {want:?}, got {got:?}\n{text}", case.name));

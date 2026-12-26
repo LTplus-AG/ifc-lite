@@ -14,7 +14,8 @@ const fixture: {
   header: string[];
   footer: string[];
   sources: Record<string, string[]>;
-  cases: { name: string; source: string; edits: Partial<Mutation>[]; occurrence: string[]; ownerType: string[]; keepGuids: string[] }[];
+  cases: { name: string; source: string; edits: Partial<Mutation>[]; occurrence: string[]; ownerType: string[]; keepGuids: string[]; keepRecords?: string[];
+    noPropertyBase?: boolean; isolatedOccurrence?: boolean }[];
 } = JSON.parse(readFileSync(new URL('../../../rust/export/tests/fixtures/empty_source_set_ownership.json', import.meta.url), 'utf8'));
 
 const refs = (slot: string) => Array.from(slot.matchAll(/#\d+/g), match => match[0]);
@@ -25,7 +26,7 @@ describe('empty source set ownership (#15105)', () => {
       const input = [...fixture.header, ...fixture.sources[test.source], ...fixture.footer].join('\n');
       const store = await new IfcParser().parseColumnar(new TextEncoder().encode(input).buffer, { disableWorkerScan: true });
       const view = new MutablePropertyView(null, 'model');
-      view.setOnDemandExtractor((id, current = view, owner = id) => extractPropertiesOnDemand(store, id, current, owner));
+      if (!test.noPropertyBase) view.setOnDemandExtractor((id, current = view, owner = id) => extractPropertiesOnDemand(store, id, current, owner));
       view.setQuantityExtractor(id => extractQuantitiesOnDemand(store, id));
       const mutations = test.edits.map((edit, timestamp) => ({ id: String(timestamp), timestamp, modelId: 'model', ...edit }));
       view.importMutations(JSON.stringify({ modelId: 'model', mutations }));
@@ -36,8 +37,9 @@ describe('empty source set ownership (#15105)', () => {
         const record = id && readStepSlots(line);
         return id && record ? [[id, record] as const] : [];
       }));
-      const occurrenceSets = [...rows.values()].flatMap(({ type, slots }) =>
-        type === 'IFCRELDEFINESBYPROPERTIES' && refs(slots[4]).includes('#10') ? refs(slots[5]) : []);
+      const setsOf = (owner: string) => [...rows.values()].flatMap(({ type, slots }) =>
+        type === 'IFCRELDEFINESBYPROPERTIES' && refs(slots[4]).includes(owner) ? refs(slots[5]) : []);
+      const occurrenceSets = setsOf('#10');
       const ownSets = refs(rows.get('#50')?.slots[5] ?? '$');
       const membersOf = (sets: string[], expected: string[]) => {
         expect(new Set(sets).size).toBe(sets.length);
@@ -54,7 +56,13 @@ describe('empty source set ownership (#15105)', () => {
       };
       membersOf(occurrenceSets, test.occurrence);
       membersOf(ownSets, test.ownerType);
+      if (test.isolatedOccurrence) {
+        const peerSets = setsOf('#11');
+        membersOf(peerSets, test.occurrence);
+        expect(occurrenceSets.some(id => peerSets.includes(id))).toBe(false);
+      }
       for (const guid of test.keepGuids) expect(text.split("'" + guid + "'")).toHaveLength(2);
+      for (const record of test.keepRecords ?? []) expect(rows.has(record.slice(0, -1))).toBe(true);
     });
   }
 });

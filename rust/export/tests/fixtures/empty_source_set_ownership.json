@@ -110,6 +110,24 @@
    "#41=IFCPROPERTYSET('1A00000000000000000041',$,'Other',$,(#43));",
    "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#10),#41);",
    "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('A'),$);"
+  ],
+  "types that swap ownership": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,());",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);",
+   "#60=IFCWALLTYPE('1A00000000000000000060',$,'Another type',$,$,(#41),$,$,$,.STANDARD.);"
+  ],
+  "shared empty set filled later": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);",
+   "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('A'),$);"
+  ],
+  "filled set shared by two walls": [
+   "#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43));",
+   "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#10,#11),#41);",
+   "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('A'),$);"
   ]
  },
  "cases": [
@@ -726,6 +744,10 @@
    "keepGuids": [
     "1A00000000000000000041",
     "1A00000000000000000042"
+   ],
+   "keepRecords": [
+    "#41=",
+    "#42="
    ]
   },
   {
@@ -768,6 +790,153 @@
    "keepGuids": [
     "1A00000000000000000031",
     "1A00000000000000000032"
+   ]
+  },
+  {
+   "name": "an empty set newly attached to a type survives an earlier delete",
+   "source": "types that swap ownership",
+   "edits": [
+    {
+     "entityId": 50,
+     "type": "DELETE_PROPERTY_SET",
+     "psetName": "P"
+    },
+    {
+     "entityId": 50,
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "attributeName": "@5",
+     "newValue": [
+      "#41"
+     ]
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "empty"
+   ],
+   "keepGuids": [
+    "1A00000000000000000041"
+   ]
+  },
+  {
+   "name": "the wall stays detached when a type fills its shared source set",
+   "source": "shared empty set filled later",
+   "edits": [
+    {
+     "entityId": 10,
+     "type": "DELETE_PROPERTY_SET",
+     "psetName": "P"
+    },
+    {
+     "entityId": 31,
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "attributeName": "@4",
+     "newValue": [
+      "#43"
+     ]
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "IFCLABEL('A')"
+   ],
+   "keepGuids": [
+    "1A00000000000000000031"
+   ]
+  },
+  {
+   "name": "a type-owned filled set can be deleted without a property base",
+   "source": "property mixed type",
+   "edits": [
+    {
+     "entityId": 50,
+     "type": "DELETE_PROPERTY_SET",
+     "psetName": "P"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "keepGuids": [],
+   "noPropertyBase": true
+  },
+  {
+   "name": "an occurrence-owned filled set can be deleted without a property base",
+   "source": "property mixed occurrence",
+   "edits": [
+    {
+     "entityId": 10,
+     "type": "DELETE_PROPERTY_SET",
+     "psetName": "P"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "keepGuids": [],
+   "noPropertyBase": true
+  },
+  {
+   "name": "a manual add and delete on a filled shared set uses the same copy on write",
+   "source": "filled set shared by two walls",
+   "edits": [
+    {
+     "entityId": 10,
+     "type": "UPDATE_PROPERTY",
+     "psetName": "P",
+     "propName": "Extra",
+     "newValue": "X",
+     "valueType": 0
+    },
+    {
+     "entityId": 10,
+     "type": "DELETE_PROPERTY",
+     "psetName": "P",
+     "propName": "Extra"
+    }
+   ],
+   "occurrence": [
+    "IFCLABEL('A')"
+   ],
+   "ownerType": [],
+   "keepGuids": [
+    "1A00000000000000000041"
+   ],
+   "isolatedOccurrence": true
+  },
+  {
+   "name": "the arriving populated name keeps its records after an empty-only add and delete",
+   "source": "property empty-only delete then populated name arrives",
+   "edits": [
+    {
+     "entityId": 10,
+     "type": "UPDATE_PROPERTY",
+     "psetName": "P",
+     "propName": "Extra",
+     "newValue": "X",
+     "valueType": 0
+    },
+    {
+     "entityId": 10,
+     "psetName": "P",
+     "type": "DELETE_PROPERTY_SET"
+    },
+    {
+     "entityId": 41,
+     "attributeName": "Name",
+     "newValue": "P",
+     "type": "UPDATE_ATTRIBUTE"
+    }
+   ],
+   "occurrence": [
+    "IFCLABEL('A')"
+   ],
+   "ownerType": [],
+   "keepGuids": [
+    "1A00000000000000000041",
+    "1A00000000000000000042"
+   ],
+   "keepRecords": [
+    "#41=",
+    "#42="
    ]
   }
  ]

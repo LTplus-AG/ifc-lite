@@ -472,6 +472,72 @@ describe('FrustumUtils', () => {
   });
 });
 
+describe('BVH query traversal', () => {
+  it('visits each visible box once and allocates no array iterators during traversal', () => {
+    const meshes = row(17);
+    const bvh = BVH.build(meshes);
+    const region = box(-1, -1, -1, 200, 1, 1);
+    let projections = 0;
+    const frustum: Frustum = { planes: [{
+      normal: [1, 0, 0],
+      get distance() { projections++; return 1; },
+    }] };
+    // Observe iterator creation on the actual plane and leaf loops, including
+    // destructuring swaps for negative rays. Keep the probe synchronous and
+    // restore the original before assertions or any test framework calls.
+    const iterate = Array.prototype[Symbol.iterator];
+    let iterators = 0;
+    let visible: number[], picked: number[], overlapping: number[];
+    try {
+      Array.prototype[Symbol.iterator] = function (this: unknown[]) {
+        iterators++;
+        return iterate.call(this);
+      };
+      visible = bvh.queryFrustum(frustum);
+      picked = bvh.raycast([200, 0, 0], [-1, 0, -0]);
+      overlapping = bvh.queryAABB(region);
+    } finally {
+      Array.prototype[Symbol.iterator] = iterate;
+    }
+    expect(iterators).toBe(0);
+    expect(projections).toBe(2 * meshes.length - 1);
+    const ids = meshes.map(m => m.expressId);
+    expect(visible).toEqual(ids);
+    expect(picked).toEqual(ids);
+    expect(overlapping).toEqual(ids);
+    // The public result arrays must remain independently caller-owned.
+    visible.length = 0;
+    expect(picked).toEqual(ids);
+    expect(bvh.queryFrustum(frustum)).toEqual(ids);
+    expect(visible).toEqual([]);
+  });
+
+  it('still requires both the original leaf and replacement mesh bounds to pass', () => {
+    const mesh = cube(42, [0, 0, 0]);
+    const bvh = BVH.build([mesh]);
+    mesh.bounds = box(9, 9, 9, 11, 11, 11);
+    for (const sign of [1, -1]) {
+      const c = sign === 1 ? 10 : 0;
+      expect(bvh.queryAABB(box(c, c, c, c, c, c))).toEqual([]);
+      expect(bvh.raycast([c, c, c], [1, 0, 0])).toEqual([]);
+      expect(bvh.queryFrustum({ planes: [{ normal: [sign, 0, 0], distance: -5 * sign }] })).toEqual([]);
+    }
+    expect(bvh.queryFrustum({ planes: [] })).toEqual([42]);
+    expect(bvh.queryAABB(box(-1, -1, -1, 11, 11, 11))).toEqual([42]);
+    expect(bvh.raycast([0, 0, 0], [1, 1, 1])).toEqual([42]);
+  });
+
+  it('keeps cancellation order near the plane margin and rejects non-finite boxes', () => {
+    const huge = Number.MAX_VALUE;
+    const f: Frustum = { planes: [{ normal: [1, -1, 1], distance: 0.5 }] };
+    expect(BVH.build([cube(1, [huge, huge, -1], 0)]).queryFrustum(f)).toEqual([1]);
+    expect(BVH.build([cube(1, [huge, huge, -1 - Number.EPSILON], 0)]).queryFrustum(f)).toEqual([]);
+    for (const value of [Infinity, -Infinity, NaN]) {
+      expect(BVH.build([cube(1, [value, 0, 0])]).queryFrustum({ planes: [] })).toEqual([]);
+    }
+  });
+});
+
 describe('BVH property harness — tree query vs. brute-force leaf oracle', () => {
   // Deterministic xorshift32, no dependency added.
   function makeRng(seed: number): () => number {
@@ -502,10 +568,20 @@ describe('BVH property harness — tree query vs. brute-force leaf oracle', () =
     return { min: [cx - hx, cy - hy, cz - hz], max: [cx + hx, cy + hy, cz + hz] };
   }
 
-  function sortedEq(a: number[], b: number[]): boolean {
-    const sa = [...a].sort((x, y) => x - y);
-    const sb = [...b].sort((x, y) => x - y);
-    return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
+  // Independent of quickselect and query traversal. Establish the expected
+  // order once for finite inputs, then scan every mesh without pruning.
+  function referenceOrder(meshes: MeshWithBounds[]): MeshWithBounds[] {
+    const centers = meshes.map(m => AABBUtils.center(m.bounds));
+    function order(indices: number[]): MeshWithBounds[] {
+      if (indices.length < 2) return indices.map(i => meshes[i]);
+      const bounds = indices.map(i => meshes[i].bounds).reduce(AABBUtils.union);
+      const extents = AABBUtils.size(bounds);
+      const axis = extents.lastIndexOf(Math.max(...extents));
+      indices.sort((a, b) => centers[a][axis] - centers[b][axis] || a - b);
+      const mid = Math.floor(indices.length / 2);
+      return [...order(indices.slice(0, mid)), ...order(indices.slice(mid))];
+    }
+    return order(meshes.map((_, i) => i));
   }
 
   // Leaf-level oracles: the exact predicates each query claims to accelerate,
@@ -518,13 +594,22 @@ describe('BVH property harness — tree query vs. brute-force leaf oracle', () =
     origin: [number, number, number],
     dir: [number, number, number],
   ): number[] {
-    const len = Math.hypot(dir[0], dir[1], dir[2]);
-    const d: [number, number, number] =
-      len === 0 ? [NaN, NaN, NaN] : [dir[0] / len, dir[1] / len, dir[2] / len];
+    // Match the original normalization even when squaring overflows or underflows.
+    const len = Math.sqrt(dir[0] ** 2 + dir[1] ** 2 + dir[2] ** 2);
+    const d: [number, number, number] = [dir[0] / len, dir[1] / len, dir[2] / len];
     return meshes.filter((m) => rayIntersectsAABB(origin, d, m.bounds)).map((m) => m.expressId);
   }
   function bruteFrustum(meshes: MeshWithBounds[], frustum: Frustum): number[] {
-    return meshes.filter((m) => FrustumUtils.isAABBVisible(frustum, m.bounds)).map((m) => m.expressId);
+    // Test all eight corners of each finite box, without selecting a positive vertex.
+    return meshes.filter(({ bounds: { min, max } }) => frustum.planes.every(({ normal, distance }) => {
+      for (let mask = 0; mask < 8; mask++) {
+        const x = mask & 1 ? max[0] : min[0];
+        const y = mask & 2 ? max[1] : min[1];
+        const z = mask & 4 ? max[2] : min[2];
+        if (x * normal[0] + y * normal[1] + z * normal[2] + distance >= -0.5) return true;
+      }
+      return false;
+    })).map(m => m.expressId);
   }
   function rayIntersectsAABB(
     origin: [number, number, number],
@@ -543,36 +628,57 @@ describe('BVH property harness — tree query vs. brute-force leaf oracle', () =
       if (invD < 0) [t0, t1] = [t1, t0];
       tmin = Math.max(tmin, t0);
       tmax = Math.min(tmax, t1);
-      if (tmax < tmin) return false;
+      if (tmax * (1 + 2 ** -40) < tmin) return false;
     }
     return tmax >= 0;
   }
 
+  it('preserves slab rounding, parallel axes and exceptional normalized directions', () => {
+    const directions: [number, number, number][] = [
+      [0, 0, 0], [1, -0, 0], [-1, -1, 1], [1, 1, 0],
+      [Number.MIN_VALUE, 1, 0], [Number.MIN_VALUE, Number.MIN_VALUE, Number.MIN_VALUE],
+      [Number.MAX_VALUE, 1, 0], [Infinity, 0, 0], [0, NaN, 0],
+    ];
+    const meshes = [
+      cube(1, [0, 0, 0], 0), cube(2, [1, 1 + 2 ** -42, 0], 0),
+      cube(3, [1, 1 + 2 ** -38, 0], 0), cube(4, [-1, 1, 0], 1),
+      cube(5, [1e300, 0, 0], 1e290),
+    ];
+    for (const mesh of meshes) {
+      const bvh = BVH.build([mesh]);
+      for (const dir of directions) {
+        expect(bvh.raycast([0, 0, 0], dir)).toEqual(bruteRay([mesh], [0, 0, 0], dir));
+      }
+    }
+  });
+
   it('agrees with the brute-force oracle across randomized configurations (200+ queries/type)', async () => {
     const rng = makeRng(0xC0FFEE);
-    const configs = 12;
-    const queriesPerConfig = 18; // 12 * 18 = 216 queries per query type, >= 200.
+    const planeRng = makeRng(0xBEAD);
+    const configs = 13;
+    const queriesPerConfig = 18;
     let aabbChecked = 0, rayChecked = 0, frustumChecked = 0;
 
     for (let c = 0; c < configs; c++) {
-      // The last configuration crosses the >1024 async partition threshold;
-      // the small cases alone exercise only its synchronous-node fast path.
-      const n = c === configs - 1 ? 2049 : 1 + Math.floor(rng() * 25);
-      const mag = [1, 100, 1e5][c % 3];
+      // The last two configurations cross the >1024 async partition threshold.
+      const large = c >= configs - 2;
+      const n = large ? 2049 : 1 + Math.floor(rng() * 25);
+      const mag = c === configs - 1 ? 1e120 : [1, 100, 1e5][c % 3];
       const meshes: MeshWithBounds[] = [];
       for (let i = 0; i < n; i++) meshes.push({ expressId: i + 1, bounds: randomBox(rng, mag) });
       // Occasional duplicate expressId (submeshes sharing one element id).
-      if (meshes.length > 1 && (c === configs - 1 || rng() < 0.3)) {
+      if (meshes.length > 1 && (large || rng() < 0.3)) {
         meshes.push({ expressId: meshes[0].expressId, bounds: randomBox(rng, mag) });
       }
+      const ordered = referenceOrder(meshes);
       const bvh = BVH.build(meshes);
       const asyncBvh = await BVH.buildAsync(meshes, 4, async () => {});
 
       for (let q = 0; q < queriesPerConfig; q++) {
         const qbox = randomBox(rng, mag * 1.5);
-        const expectedAabb = bruteAABB(meshes, qbox).sort((a, b) => a - b);
-        expect(bvh.queryAABB(qbox).sort((a, b) => a - b)).toEqual(expectedAabb);
-        expect(asyncBvh.queryAABB(qbox).sort((a, b) => a - b)).toEqual(expectedAabb);
+        const expectedAabb = bruteAABB(ordered, qbox);
+        expect(bvh.queryAABB(qbox)).toEqual(expectedAabb);
+        expect(asyncBvh.queryAABB(qbox)).toEqual(expectedAabb);
         aabbChecked++;
 
         const origin: [number, number, number] = [
@@ -586,8 +692,9 @@ describe('BVH property harness — tree query vs. brute-force leaf oracle', () =
           dir = [0, 0, 0];
           dir[axis] = rng() < 0.5 ? 1 : -1;
         }
-        expect(sortedEq(bvh.raycast(origin, dir), bruteRay(meshes, origin, dir))).toBe(true);
-        expect(sortedEq(asyncBvh.raycast(origin, dir), bruteRay(meshes, origin, dir))).toBe(true);
+        const expectedRay = bruteRay(ordered, origin, dir);
+        expect(bvh.raycast(origin, dir)).toEqual(expectedRay);
+        expect(asyncBvh.raycast(origin, dir)).toEqual(expectedRay);
         rayChecked++;
 
         const fb = randomBox(rng, mag * 1.5);
@@ -601,8 +708,15 @@ describe('BVH property harness — tree query vs. brute-force leaf oracle', () =
             { normal: [0, 0, -1], distance: fb.max[2] },
           ],
         };
-        expect(sortedEq(bvh.queryFrustum(frustum), bruteFrustum(meshes, frustum))).toBe(true);
-        expect(sortedEq(asyncBvh.queryFrustum(frustum), bruteFrustum(meshes, frustum))).toBe(true);
+        if (q % 2 === 1) {
+          frustum.planes.unshift({
+            normal: [planeRng() - 0.5, planeRng() - 0.5, planeRng() - 0.5],
+            distance: mag * (planeRng() - 0.5),
+          });
+        }
+        const expectedFrustum = bruteFrustum(ordered, frustum);
+        expect(bvh.queryFrustum(frustum)).toEqual(expectedFrustum);
+        expect(asyncBvh.queryFrustum(frustum)).toEqual(expectedFrustum);
         frustumChecked++;
       }
     }

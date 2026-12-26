@@ -71,9 +71,16 @@ export function serializeNamedAttribute(
   countSchema?: IfcSchemaVersion,
   onReason?: (reason: string) => void,
 ): string | null {
+  const shape = getStepSlotShapes(entityType, schemaVersion).get(index);
+  if (shape && shape.depth > 0) {
+    const trimmed = value.trim();
+    if (trimmed === '' || trimmed === '$') return '$';
+    if (trimmed === '*') return '*';
+    onReason?.(slotShapeMismatchReason(shape));
+    return null;
+  }
   if (getEnumTypedSlots(entityType, schemaVersion).has(index)) return serializeEnumToken(value);
   if (getStringTypedSlots(entityType, schemaVersion).has(index)) return serializeStringSlot(value);
-  const shape = getStepSlotShapes(entityType, schemaVersion).get(index);
   if (shape?.kind === 'reference' && shape.depth === 0) {
     const trimmed = value.trim();
     if (trimmed === '' || trimmed === '$') return '$';
@@ -91,8 +98,7 @@ export function serializeNamedAttribute(
     onReason?.(selectResult.reason);
     return null;
   }
-  // A named edit cannot give a list of point records for `IfcOffsetCurveByDistances.OffsetValues` (#14967, #15069).
-  if (realSlots.has(index) || (entityType.toUpperCase() === 'IFCOFFSETCURVEBYDISTANCES' && index === 1)) {
+  if (realSlots.has(index)) {
     const trimmed = value.trim();
     if (trimmed === '') return '$';
     const numberValue = Number(trimmed);
@@ -158,11 +164,11 @@ export function serializePositionalOverride(
   countSchema?: IfcSchemaVersion,
   onRejected?: (value: unknown, reason?: string) => void,
 ): string | null {
-  let rejected: { value: unknown; reason?: string } | undefined;
+  const rejected: { hit?: { value: unknown; reason?: string } } = {};
   const form = {
     note,
     registry: typeRegistry(schemaVersion, countSchema),
-    reject: (bad: unknown, reason?: string) => { if (!rejected) rejected = { value: bad, reason }; },
+    reject: (bad: unknown, reason?: string) => { if (!rejected.hit) rejected.hit = { value: bad, reason }; },
   };
   const shape = getStepSlotShapes(entityType, schemaVersion).get(index);
   let token: string;
@@ -172,14 +178,18 @@ export function serializePositionalOverride(
     token = serializeSlotValue(value, form);
   } else {
     const qualified = serializeQualifiedSelectSlot(entityType, index, value, form);
+    if (rejected.hit) {
+      onRejected?.(rejected.hit.value, rejected.hit.reason);
+      return null;
+    }
     if (qualified !== null) return qualified;
     const whole = getWholeTypedSlots(entityType, schemaVersion, countSchema).has(index);
     const real = !whole && (realSlots.has(index) || tokenIsRealLiteral(currentToken));
     const number = !whole && !real && getWholeTypedSlots(entityType, schemaVersion, 'IFC4X3').has(index);
     token = serializeSlotValue(value, { ...form, real, whole, number });
   }
-  if (rejected) {
-    onRejected?.(rejected.value, rejected.reason);
+  if (rejected.hit) {
+    onRejected?.(rejected.hit.value, rejected.hit.reason);
     return null;
   }
   return token;

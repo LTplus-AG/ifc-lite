@@ -335,7 +335,7 @@ END-ISO-10303-21;
 
     const refused = (stats.warnings ?? []).filter((w) => w.includes('not written'));
     expect(refused).toHaveLength(1);
-    expect(refused[0]).toContain(`entity #${createdCurve}: attribute OffsetValues not written - "#7" is not a number`);
+    expect(refused[0]).toContain(`entity #${createdCurve}: attribute OffsetValues not written - expected a STEP reference list`);
   });
 
   it('writes IfcImageTexture.Parameter and IfcTriangulatedIrregularNetwork.Coordinates under IFC4 without refusal', async () => {

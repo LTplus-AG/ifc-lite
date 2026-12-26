@@ -45,6 +45,17 @@ function casesOf(schema: Schema): Case[] {
       // Nor can a reference stand in a SELECT of measures only.
       .filter(({ index }) => !registry.selects[attributes[index].type]
         || getSelectMembers(attributes[index].type, registry).some((member) => registry.entities[member]))
+      // Named edits are scalar strings and cannot overwrite aggregate text/reference lists (#15350).
+      .filter(({ index }) => {
+        const at = attributes[index];
+        const isAgg = Boolean(at.isList || at.isSet || at.isArray || /\[\]/.test(at.type));
+        if (!isAgg) return true;
+        const name = at.type.replace(/\[\]/g, '');
+        const isStr = name === 'STRING' || resolveExpressBase(name, registry) === 'STRING';
+        const isRef = Boolean(registry.entities[name]) || (Boolean(registry.selects[name])
+          && getSelectMembers(name, registry).every((m) => Boolean(registry.entities[m])));
+        return !(isStr || isRef);
+      })
       // One reference is refused in place of the list of points; that has its own test below.
       .filter(({ type, name }) => `${type}.${name}` !== 'IfcOffsetCurveByDistances.OffsetValues');
   });
@@ -210,6 +221,6 @@ describe('references set by name (#14967)', () => {
       (name, reason) => refused.push(`${name} ${reason}`));
 
     expect(text).toBe(line);
-    expect(refused).toEqual([expect.stringContaining('OffsetValues "#7" is not a number')]);
+    expect(refused).toEqual([expect.stringContaining('OffsetValues expected a STEP reference list')]);
   });
 });

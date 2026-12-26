@@ -31,7 +31,7 @@ import { IFC_ENTITY_NAMES, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { ifc4Registry } from './ifc4-registry.js';
 import type { IfcAttributeValue, SchemaRegistry } from '@ifc-lite/parser';
-import { resolveExpressBase, serializeTypedMarker, type SlotForm } from './step-serialization.js';
+import { resolveExpressBase, serializeSlotValue, serializeTypedMarker, type SlotForm } from './step-serialization.js';
 
 function isSelectType(type: string, registry: SchemaRegistry = ifc4Registry()): boolean {
   return Object.prototype.hasOwnProperty.call(registry.selects, type);
@@ -92,31 +92,53 @@ export function getSelectDefinedLeaves(selectName: string, registry: SchemaRegis
   return leaves;
 }
 
-// Memoized, per registry, `ENTITY` → Map<slotIndex, selectName> for scalar
-// (non-aggregate) slots whose declared type is a SELECT.
-const selectSlotCache = new WeakMap<SchemaRegistry, Map<string, Map<number, string>>>();
+// Memoized, per registry, `ENTITY` → Map<slotIndex, { select: selectName; isAggregate: boolean }>
+// for scalar and 1D-aggregate SELECT slots.
+interface SelectSlotEntry { readonly select: string; readonly isAggregate: boolean }
+const selectSlotCache = new WeakMap<SchemaRegistry, Map<string, Map<number, SelectSlotEntry>>>();
 
-function getSelectSlots(entityType: string, registry: SchemaRegistry = ifc4Registry()): Map<number, string> {
+function getSelectSlots(entityType: string, registry: SchemaRegistry = ifc4Registry()): Map<number, SelectSlotEntry> {
   let cache = selectSlotCache.get(registry);
   if (!cache) selectSlotCache.set(registry, (cache = new Map()));
   const key = entityType.toUpperCase();
   const cached = cache.get(key);
   if (cached) return cached;
-  const slots = new Map<number, string>();
+  const slots = new Map<number, SelectSlotEntry>();
   const canonical = IFC_ENTITY_NAMES[key] ?? entityType;
   const entity = Object.prototype.hasOwnProperty.call(registry.entities, canonical)
     ? registry.entities[canonical]
     : undefined;
   const attrs = entity?.allAttributes ?? entity?.attributes ?? [];
   attrs.forEach((attr, i) => {
-    // Only scalar SELECT slots — an aggregate of a select carries a list value
-    // and is left to the default serializer.
-    if (!attr.isArray && !attr.isList && !attr.isSet && isSelectType(attr.type, registry)) {
-      slots.set(i, attr.type);
+    const baseName = attr.type.replace(/\[\]/g, '');
+    if (isSelectType(baseName, registry)) {
+      const isAggregate = Boolean(attr.isArray || attr.isList || attr.isSet || attr.type !== baseName);
+      slots.set(i, { select: baseName, isAggregate });
     }
   });
   cache.set(key, slots);
   return slots;
+}
+
+/**
+ * Serialize a parser/room 2-tuple `['IFCTYPE', value]` (e.g. `['IFCPARAMETERVALUE', 1.5]`,
+ * `['IFCMONETARYMEASURE', 5]`, `['IFCLINEINDEX', [1, 2]]`) when `type` names a
+ * declared defined-type member of `selectName` (#15350). Returns `null` otherwise.
+ */
+function serializeSelectTuple(
+  selectName: string,
+  value: unknown,
+  registry: SchemaRegistry,
+  form?: SlotForm,
+): string | null {
+  if (!Array.isArray(value) || value.length !== 2 || typeof value[0] !== 'string') return null;
+  let upper = value[0].trim().toUpperCase();
+  if (!upper.startsWith('IFC')) upper = `IFC${upper}`;
+  const member = getSelectMembers(selectName, registry).find(
+    (m) => m.toUpperCase() === upper && isDefinedType(m, registry),
+  );
+  if (!member) return null;
+  return serializeTypedMarker(member, value[1] as string | number | boolean | number[], form);
 }
 
 /**
@@ -183,10 +205,35 @@ export function serializeQualifiedSelectSlot(
   form?: SlotForm,
 ): string | null {
   const registry = form?.registry ?? ifc4Registry();
-  const selectName = getSelectSlots(entityType, registry).get(index);
-  if (selectName === undefined) return null;
+  const slot = getSelectSlots(entityType, registry).get(index);
+  if (slot === undefined) return null;
+  if (slot.isAggregate) {
+    if (!Array.isArray(value)) return null;
+    if (!value.some((item) => Array.isArray(item) && item.length === 2 && typeof item[0] === 'string')) {
+      return null;
+    }
+    const parts: string[] = [];
+    for (const item of value) {
+      let bad = false;
+      const itemForm = form?.reject
+        ? { ...form, reject: (x: unknown, r?: string) => { bad = true; form.reject?.(x, r); } }
+        : form;
+      const tupleToken = serializeSelectTuple(slot.select, item, registry, itemForm);
+      if (bad) return '$';
+      if (tupleToken !== null) {
+        parts.push(tupleToken);
+      } else {
+        const part = serializeSlotValue(item, itemForm ?? {}, true);
+        if (bad) return '$';
+        parts.push(part);
+      }
+    }
+    return `(${parts.join(',')})`;
+  }
+  const tupleToken = serializeSelectTuple(slot.select, value, registry, form);
+  if (tupleToken !== null) return tupleToken;
   if (!isQualifiableScalar(value)) return null;
-  const member = qualifyingMember(selectName, value, registry);
+  const member = qualifyingMember(slot.select, value, registry);
   if (member === null) return null;
   return serializeTypedMarker(member, value, form);
 }
@@ -282,8 +329,9 @@ export function serializeNamedSelectSlot(
   form?: SlotForm,
 ): NamedSelectResult {
   const registry = form?.registry ?? ifc4Registry();
-  const selectName = getSelectSlots(entityType, registry).get(index);
-  if (selectName === undefined) return { kind: 'not-numeric-select' };
+  const slot = getSelectSlots(entityType, registry).get(index);
+  if (slot === undefined || slot.isAggregate) return { kind: 'not-numeric-select' };
+  const selectName = slot.select;
   const leaves = getSelectDefinedLeaves(selectName, registry);
   let hasNumeric = false;
   let hasBoolOrLogical = false;

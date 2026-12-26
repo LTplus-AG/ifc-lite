@@ -80,27 +80,23 @@ export function serializeAttributeSlot(
 ): string {
   const form = { note, registry: typeRegistry(version, countSchema) };
   const shape = getStepSlotShapes(entityType, version).get(index);
-  let rejected: { value: unknown; reason?: string } | undefined;
-  const reject = (bad: unknown, reason?: string): void => { if (!rejected) rejected = { value: bad, reason }; };
+  const rejected: { hit?: { value: unknown; reason?: string } } = {};
+  const reject = (bad: unknown, reason?: string): void => { if (!rejected.hit) rejected.hit = { value: bad, reason }; };
+  const report = (real: boolean): '$' => {
+    const name = schemaAttributeNames(entityType, version)[index] ?? String(index);
+    onRejected?.(name, rejected.hit!.reason ?? notANumberReason(rejected.hit!.value, real));
+    return '$';
+  };
   if (shape) {
     const token = serializeShapedSlotValue(value, shape, { ...form, reject });
-    if (rejected) {
-      const name = schemaAttributeNames(entityType, version)[index] ?? String(index);
-      onRejected?.(name, rejected.reason ?? notANumberReason(rejected.value, false));
-      return '$';
-    }
-    return token;
+    return rejected.hit ? report(false) : token;
   }
   if (isTypedMarker(value) && !isLiteralMarker(value)) {
     const token = serializeSlotValue(value, { ...form, reject });
-    if (rejected) {
-      const name = schemaAttributeNames(entityType, version)[index] ?? String(index);
-      onRejected?.(name, rejected.reason ?? notANumberReason(rejected.value, false));
-      return '$';
-    }
-    return token;
+    return rejected.hit ? report(false) : token;
   }
-  const qualified = serializeQualifiedSelectSlot(entityType, index, value, form);
+  const qualified = serializeQualifiedSelectSlot(entityType, index, value, { ...form, reject });
+  if (rejected.hit) return report(false);
   if (qualified !== null) return qualified;
   const real = getRealTypedSlots(entityType, version).has(index);
   const whole = getWholeTypedSlots(entityType, version, countSchema).has(index);
@@ -115,11 +111,7 @@ export function serializeAttributeSlot(
       number,
       reject,
     });
-    if (rejected) {
-      const name = schemaAttributeNames(entityType, version)[index] ?? String(index);
-      onRejected?.(name, rejected.reason ?? notANumberReason(rejected.value, real));
-      return '$';
-    }
+    if (rejected.hit) return report(real);
     for (const [given, digits] of pending) note?.(given, digits);
     return token;
   } catch (error) {

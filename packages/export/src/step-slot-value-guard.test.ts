@@ -187,6 +187,101 @@ describe('#15350 PR 2: declared text, reference, and object guards', () => {
     expect(overlayWarnings).toEqual(['OwnerHistory: expected a STEP reference value']);
   });
 
+  it('refuses scalar named edits on text-list and reference-list slots, keeping old lists and warning', () => {
+    const personOrig = "#8=IFCPERSON($,'Doe','Ann',('M'),$,$,$,$);";
+    const personWarns: string[] = [];
+    const personMut = applySourceLineMutations(
+      null,
+      8,
+      personOrig,
+      'IFCPERSON',
+      new Map([['MiddleNames', '#12']]),
+      'IFC4',
+      false,
+      (attr, reason) => personWarns.push(`${attr}: ${reason}`),
+    );
+    expect(personMut.text).toBe(personOrig);
+    expect(personMut.attributed).toBe(false);
+    expect(personWarns).toEqual(['MiddleNames: expected a STEP text list']);
+
+    const relOrig = "#9=IFCRELAGGREGATES('g',$,$,$,#1,(#2));";
+    const relWarns: string[] = [];
+    const relMut = applySourceLineMutations(
+      null,
+      9,
+      relOrig,
+      'IFCRELAGGREGATES',
+      new Map([['RelatedObjects', '#7']]),
+      'IFC4',
+      false,
+      (attr, reason) => relWarns.push(`${attr}: ${reason}`),
+    );
+    expect(relMut.text).toBe(relOrig);
+    expect(relMut.attributed).toBe(false);
+    expect(relWarns).toEqual(['RelatedObjects: expected a STEP reference list']);
+
+    const overlayWarns: string[] = [];
+    const overlayRel = applyOverlayEntityOverrides(
+      "'g',$,$,$,#1,(#2)",
+      'IfcRelAggregates',
+      new Map([['RelatedObjects', '#7']]),
+      null,
+      'IFC4',
+      (attr, reason) => overlayWarns.push(`${attr}: ${reason}`),
+    );
+    expect(overlayRel).toBe("'g',$,$,$,#1,(#2)");
+    expect(overlayWarns).toEqual(['RelatedObjects: expected a STEP reference list']);
+  });
+
+  it('refuses unsupported objects inside typed segment index arrays without throwing when reject is present', () => {
+    const badSeg = [{ typed: { type: 'IfcLineIndex', value: [1, ROOM_REF] } }] as unknown as IfcAttributeValue;
+    const rejCreate: string[] = [];
+    expect(serializeAttributeSlot('IfcIndexedPolyCurve', 1, badSeg, 'IFC4', undefined, undefined, (n, r) => rejCreate.push(`${n}: ${r}`)))
+      .toBe('$');
+    expect(rejCreate).toEqual(['Segments: this object is not a supported STEP attribute value']);
+
+    const rejEdit: string[] = [];
+    expect(serializePositionalOverride('IfcIndexedPolyCurve', 1, badSeg, '(IFCLINEINDEX((1,2)))', new Set(), 'IFC4', undefined, undefined, (_v, r) => rejEdit.push(r ?? '')))
+      .toBeNull();
+    expect(rejEdit).toEqual(['this object is not a supported STEP attribute value']);
+  });
+
+  it('writes parser/room [type, value] tuples as typed SELECT tokens across scalar and aggregate SELECT slots', () => {
+    for (const version of ['IFC2X3', 'IFC4', 'IFC4X3'] as const) {
+      const warns: string[] = [];
+      expect(serializeAttributeSlot('IfcTrimmedCurve', 1, [['IFCPARAMETERVALUE', 1.5]], version, undefined, undefined, (_n, r) => warns.push(r)))
+        .toBe('(IFCPARAMETERVALUE(1.5))');
+      expect(serializeAttributeSlot('IfcTrimmedCurve', 2, ['#12', ['IFCPARAMETERVALUE', 3]], version, undefined, undefined, (_n, r) => warns.push(r)))
+        .toBe('(#12,IFCPARAMETERVALUE(3.))');
+      expect(serializePositionalOverride('IfcTrimmedCurve', 1, [['IFCPARAMETERVALUE', 1.5]], '$', new Set(), version, undefined, undefined, (_v, r) => warns.push(r ?? '')))
+        .toBe('(IFCPARAMETERVALUE(1.5))');
+      expect(warns).toEqual([]);
+    }
+
+    // Scalar SELECT slots
+    expect(serializeAttributeSlot('IfcAppliedValue', 2, ['IFCMONETARYMEASURE', 5], 'IFC4')).toBe('IFCMONETARYMEASURE(5.)');
+    expect(serializeAttributeSlot('IfcPropertySingleValue', 2, ['IFCLABEL', 'Wall A'], 'IFC4')).toBe("IFCLABEL('Wall A')");
+    // Aggregate SELECT slots
+    expect(serializeAttributeSlot('IfcIndexedPolyCurve', 1, [['IFCLINEINDEX', [1, 2]], ['IFCARCINDEX', [2, 3, 4]]], 'IFC4'))
+      .toBe('(IFCLINEINDEX((1,2)),IFCARCINDEX((2,3,4)))');
+    expect(serializeAttributeSlot('IfcPropertyListValue', 2, [['IFCLABEL', '#12'], ['IFCLENGTHMEASURE', 3]], 'IFC4'))
+      .toBe("(IFCLABEL('#12'),IFCLENGTHMEASURE(3.))");
+    // Text list slot must NOT reinterpret ['IFCPARAMETERVALUE', '1.5'] as a typed token
+    expect(serializeAttributeSlot('IfcCartesianPointList3D', 1, ['IFCPARAMETERVALUE', '1.5'], 'IFC4X3'))
+      .toBe("('IFCPARAMETERVALUE','1.5')");
+
+    // Unsupported object inside a typed tuple is refused with warning (both create and edit)
+    const rejCreate: string[] = [];
+    expect(serializeAttributeSlot('IfcTrimmedCurve', 1, [['IFCPARAMETERVALUE', ROOM_REF]], 'IFC4', undefined, undefined, (n, r) => rejCreate.push(`${n}: ${r}`)))
+      .toBe('$');
+    expect(rejCreate).toEqual(['Trim1: this object is not a supported STEP attribute value']);
+
+    const rejEdit: string[] = [];
+    expect(serializePositionalOverride('IfcTrimmedCurve', 1, [['IFCPARAMETERVALUE', ROOM_REF]], '(#12)', new Set(), 'IFC4', undefined, undefined, (_v, r) => rejEdit.push(r ?? '')))
+      .toBeNull();
+    expect(rejEdit).toEqual(['this object is not a supported STEP attribute value']);
+  });
+
   it('all-slots sweep across IFC2X3, IFC4, and IFC4X3: every text and reference slot at every depth', () => {
     const TEXTS = ['#12', '#012', '.T.', '.U.', '.USERDEFINED.', '*', '12', '1.5', '(#1)', "IFCLABEL('x')", '[object Object]', ' #12 ', "O'x"];
     const q = (t: string) => `'${t.replace(/'/g, "''")}'`;

@@ -160,6 +160,8 @@ export function serializeTypedMarker(type: string, value: string | number | bool
     throw new Error(`Cannot write ${JSON.stringify(type)} as a STEP type name: it is not an IFC identifier`);
   }
   if (Array.isArray(value)) {
+    const badObject = value.find((item) => typeof item === 'object' && item !== null);
+    if (badObject !== undefined) return refuseStepValue(badObject, form);
     // IFC4 indexed segments are defined aggregate SELECT members (#8447).
     const validLength = token === 'IFCLINEINDEX' ? value.length >= 2
       : token === 'IFCARCINDEX' && value.length === 3;

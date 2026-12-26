@@ -171,7 +171,7 @@ function classify(
     return;
   }
   shapes.set(index, { kind: shape.kind, depth: shape.depth });
-  if (shape.kind === 'text') strings.add(index);
+  if (shape.depth === 0 && shape.kind === 'text') strings.add(index);
 }
 
 /**

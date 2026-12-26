@@ -43,6 +43,7 @@ describe('#15350 unsupported objects in STEP attributes', () => {
   it('refuses ambiguous markers and invalid typed payloads', () => {
     for (const value of [
       { typed: { type: 'IfcLabel', value: roomRef } },
+      { typed: { type: 'IfcLineIndex', value: [1, roomRef] } },
       { typed: { type: 'IfcLabel', value: 'text' }, literal: 'other text' },
     ] as unknown as IfcAttributeValue[]) {
       expect(() => serializeStepValue(value)).toThrow('Unsupported STEP attribute value');

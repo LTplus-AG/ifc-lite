@@ -1,5 +1,11 @@
 # @ifc-lite/source-dalux
 
+## 0.6.2
+
+### Patch Changes
+
+- [#15307](https://github.com/LTplus-AG/ifc-lite/pull/15307) [`78df141`](https://github.com/LTplus-AG/ifc-lite/commit/78df14128c836ed8f4f321c4b5079230ef245c19) Thanks [@louistrue](https://github.com/louistrue)! - Load the version history of a Dalux model faster: the file lists of its version sets are loaded up to four at a time. When Dalux refuses a request or the connection drops, the lists not yet started are loaded one at a time and refused lists are tried again. When a list stays refused, the history reports that at once instead of asking for every other list first.
+
 ## 0.6.1
 
 ### Patch Changes

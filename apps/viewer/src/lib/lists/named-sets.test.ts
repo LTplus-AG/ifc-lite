@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { IfcTypeEnum } from '@ifc-lite/data';
+import { EntityFlags, IfcTypeEnum } from '@ifc-lite/data';
 import type { ColumnDefinition, ListDefinition } from '@ifc-lite/lists';
 import {
   attachDataStoreAccessors, EntityExtractor, extractPropertiesOnDemand, extractQuantitiesOnDemand,
@@ -12,6 +12,7 @@ import {
 } from '@ifc-lite/parser';
 import { Rule } from '@ifc-lite/rules';
 import { createElementFieldReader } from '@/lib/charts/element-field-reader';
+import { buildElementsDataset } from '@/lib/charts/datasets/elements';
 import { createLensDataProvider } from '@/lib/lens/adapter';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
@@ -362,4 +363,71 @@ test('#15259 unrelated quantity warnings can be skipped and a requested warning 
   assert.equal(warning.mock.callCount(), 0);
   assert.equal(provider.getQuantityValue(wall, 'Qto_Bad', 'BadLength'), undefined);
   assert.match(String(warning.mock.calls[0]?.arguments[0]), /outside the IEEE-754 double range/);
+});
+
+async function repeatedFieldsStore() {
+  return parse([
+    "#20=IFCPROPERTYSINGLEVALUE('First',$,IFCLABEL('A'),$);",
+    "#21=IFCPROPERTYSINGLEVALUE('Second',$,IFCLABEL('B'),$);",
+    "#30=IFCPROPERTYSET('Set0000000000000000030',$,'Pset_Wanted',$,(#20,#21));",
+    "#41=IFCRELDEFINESBYPROPERTIES('Rel0000000000000000041',$,$,$,(#10,#11),#30);",
+    "#50=IFCQUANTITYLENGTH('First',$,$,7.,$);",
+    "#51=IFCQUANTITYLENGTH('Second',$,$,11.,$);",
+    "#60=IFCELEMENTQUANTITY('Set0000000000000000060',$,'Qto_Wanted',$,$,(#50,#51));",
+    "#71=IFCRELDEFINESBYPROPERTIES('Rel0000000000000000071',$,$,$,(#10,#11),#60);",
+  ]);
+}
+
+const fieldDecodes = (ids: number[]) => ids.filter(id => id === 20 || id === 21 || id === 50 || id === 51);
+
+test('#15259 a chart decodes one set per row for several fields', async (t) => {
+  const store = await repeatedFieldsStore();
+  store.entities.expressId.forEach((id, index) => {
+    if (id === wall || id === secondWall) store.entities.flags[index] |= EntityFlags.HAS_GEOMETRY;
+  });
+  const state = {
+    ...useViewerStore.getState(),
+    ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+    mutationViews: new Map(),
+  };
+  const decoded = decodedEntityIds(t);
+  const fields = ['First', 'Second'].flatMap(name => [
+    { kind: 'property', psetName: propertySet, propertyName: name, valueKind: 'category' } as const,
+    { kind: 'quantity', qsetName: quantitySet, quantityName: name, valueKind: 'number', dataType: 'IFCLENGTHMEASURE' } as const,
+  ]);
+  const dataset = buildElementsDataset({ kind: 'all' }, fields, state);
+  assert.deepEqual(dataset.rows.map(row => row.values.slice(-4)), [['A', 7, 'B', 11], ['A', 7, 'B', 11]]);
+  assert.deepEqual(fieldDecodes(decoded), [20, 21, 50, 51, 20, 21, 50, 51]);
+});
+
+test('#15259 a lens shares a set inside each entity callback', async (t) => {
+  const store = await repeatedFieldsStore();
+  const provider = lens(store);
+  const decoded = decodedEntityIds(t);
+  for (let pass = 0; pass < 2; pass++) {
+    provider.forEachEntity(id => {
+      if (id !== wall) return;
+      assert.equal(provider.getPropertyValue(id, propertySet, 'First'), 'A');
+      assert.equal(provider.getQuantityValue(id, quantitySet, 'First'), 7);
+      assert.equal(provider.getPropertyValue(id, propertySet, 'Second'), 'B');
+      assert.equal(provider.getQuantityValue(id, quantitySet, 'Second'), 11);
+    });
+  }
+  assert.deepEqual(fieldDecodes(decoded), [20, 21, 50, 51, 20, 21, 50, 51]);
+});
+
+test('#15259 Lists share a set for several conditions and columns of each row', async (t) => {
+  const store = await repeatedFieldsStore();
+  const columns = ['First', 'Second'].flatMap(name => [property(propertySet, name), quantity(quantitySet, name)]);
+  const groups: ListDefinition['groups'] = [{ combinator: 'AND', rules: columns.map(column => Rule.listCondition({
+    source: column.source === 'property' ? 'property' : 'quantity',
+    psetName: column.psetName, propertyName: column.propertyName, operator: 'exists', value: '',
+  })) }];
+  const decoded = decodedEntityIds(t);
+  const result = await lists(store)(columns, groups);
+  assert.deepEqual(result.rows.map(row => row.values), [['A', 7, 'B', 11], ['A', 7, 'B', 11]]);
+  assert.deepEqual(fieldDecodes(decoded), [
+    20, 21, 50, 51, 20, 21, 50, 51,
+    20, 21, 50, 51, 20, 21, 50, 51,
+  ]);
 });

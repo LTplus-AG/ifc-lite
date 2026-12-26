@@ -51,6 +51,8 @@ export type ResolvedElementFieldValue = NormalizedElementFieldValue & { unit?: s
 export interface ElementFieldReader {
   read(expressId: number, binding: ElementFieldBinding): CellValue;
   readResolved(expressId: number, binding: ElementFieldBinding): ResolvedElementFieldValue;
+  /** Call for the fields of one dataset row in order, marking its final field. */
+  readRowField(expressId: number, binding: ElementFieldBinding, last: boolean): ResolvedElementFieldValue;
   /** The value shapes these elements expose, mergeable across chunks and models. */
   observe(expressIds: readonly number[]): ElementFieldObservations;
   /** `catalogFromObservations(observe(ids))` — one model's catalog. */
@@ -271,6 +273,14 @@ export function createElementFieldReader(
   return {
     read: (id, binding) => readResolved(id, binding).value,
     readResolved,
+    readRowField: (id, binding, last) => {
+      named?.forElement(id);
+      try {
+        return readResolved(id, binding);
+      } finally {
+        if (last) named?.forElement();
+      }
+    },
     observe,
     discover: (expressIds) => catalogFromObservations(observe(expressIds)),
   };

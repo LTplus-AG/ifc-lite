@@ -28,7 +28,7 @@ import { scopeModelPairs, type ListModelTagState } from './model-tag-scope.js';
 export interface ModelProviderPair {
   modelId: string;
   provider: ListDataProvider;
-  /** Build optional set readers whose decoded records live for this run. */
+  /** Build set readers scoped to one run, with decoded records shared only for the current element. */
   providerForRun?: () => ListDataProvider;
   store: IfcDataStore;
   /** Only used by the single-model fallback when the canonical model list is empty. */

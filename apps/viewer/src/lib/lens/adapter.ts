@@ -100,12 +100,15 @@ export function createLensDataProvider(
 
   const groupOverlays = new Map<string, EffectiveGroups | null>();
   const namedSets = new Map<ModelEntry, ReturnType<typeof createNamedSourceSetReader>>();
-  const namedSetsOf = (entry: ModelEntry) => {
+  let readingRow = false;
+  const namedSetsOf = (entry: ModelEntry, id: number) => {
     // Even an unedited view uses the live readers, with their own definition
     // sources and read limits.
     if (entry.mutationView) return undefined;
     if (!namedSets.has(entry)) namedSets.set(entry, createNamedSourceSetReader(entry.ifcDataStore));
-    return namedSets.get(entry);
+    const named = namedSets.get(entry);
+    if (readingRow && current?.entry === entry && current.expressId === id) named?.forElement(id);
+    return named;
   };
 
   // Lens evaluation reads several fields inside forEachEntity's callback.
@@ -145,7 +148,13 @@ export function createLensDataProvider(
             current.entry = entry;
             current.expressId = expressId;
           }
-          callback(globalId, entry.id);
+          readingRow = true;
+          try {
+            callback(globalId, entry.id);
+          } finally {
+            readingRow = false;
+            namedSets.get(entry)?.forElement();
+          }
         }
       }
     },
@@ -181,7 +190,7 @@ export function createLensDataProvider(
       // Mutation-aware (#5207) via filter-evaluate-mutations.ts's
       // ownPropertySetsFor, which handles both extraction modes internally.
       if (mutationView || (store.onDemandPropertyMap && store.source?.length > 0)) {
-        const named = namedSetsOf(resolved.entry);
+        const named = namedSetsOf(resolved.entry, id);
         const own = findValue(named?.propertySets?.(id, propertySetName)
           ?? ownPropertySetsFor(store, id, mutationView));
         if (own !== undefined) return own;
@@ -283,7 +292,7 @@ export function createLensDataProvider(
       // Mutation-aware occurrence read (#5207). Type-inherited quantities
       // stay base-only below: search's own qtysFor has no type-quantity
       // overlay to mirror, so this doesn't out-run that model.
-      const own = findIn(namedSetsOf(resolved.entry)?.quantitySets?.(id, qsetName) ?? quantitySetsFor(store, id, mutationView));
+      const own = findIn(namedSetsOf(resolved.entry, id)?.quantitySets?.(id, qsetName) ?? quantitySetsFor(store, id, mutationView));
       if (own !== undefined) return own;
 
       // Type-inherited qsets (Qto_*BaseQuantities is sometimes attached to

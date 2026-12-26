@@ -89,8 +89,12 @@ export function withNamedListSetReads(provider: ListDataProvider, store: IfcData
   if (!named) return provider;
   return {
     ...provider,
-    getPropertySetsByName: (id, name) => named.propertySets?.(id, name),
+    getPropertySetsByName: (id, name) => {
+      named.forElement(id);
+      return named.propertySets?.(id, name);
+    },
     getQuantitySetsByName: (id, name) => {
+      named.forElement(id);
       const sets = named.quantitySets?.(id, name);
       return sets && quantitySetsInProjectUnits(store, sets);
     },

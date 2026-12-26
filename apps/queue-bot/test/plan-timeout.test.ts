@@ -133,3 +133,26 @@ it('#15101: losing the runner does not spend the timeout retry', () => {
   expect(repeated.actions).toContainEqual(expect.objectContaining({ kind: 'eject', pr: 1 }));
   expect(repeated.memory.pause.safety).toBeNull();
 });
+
+it('#15101: another workflow with the same shard name cannot take the gate’s timeout retry', () => {
+  const pull = pr(1);
+  const batch = multiBatch('b-0001', [pull]);
+  const tip = batch.refSha ?? '';
+  const initial = memory((m) => {
+    admitted(m, pull);
+    m.batches = [batch];
+  });
+  function tick(previous: DoMemory, attempt: number) {
+    const gate = job(REQUIRED[0], 'failure', { failedStep: 'Gate on dependencies', logExcerpt: 'node-tests: cancelled' });
+    const jobs = [gate, ...REQUIRED.slice(1).map((name) => job(name, 'success')), job(node, attempt === 1 ? 'cancelled' : 'timed_out')];
+    return step(world({
+      prs: [pull], memory: previous, now: T0 + attempt * 60_000,
+      runs: [run(tip, jobs, { attempt }), run(tip, [job(node, 'success')], { runId: 200, attempt })],
+    }));
+  }
+  const lost = tick(initial, 1);
+  expect(lost.memory.counters.consecutiveInfra).toBe(1);
+  const timeout = tick(lost.memory, 2);
+  expect(timeout.actions).toContainEqual({ kind: 'rerunFailed', runId: 100 });
+  expect(tick(timeout.memory, 3).actions).toContainEqual(expect.objectContaining({ kind: 'eject', pr: 1 }));
+});

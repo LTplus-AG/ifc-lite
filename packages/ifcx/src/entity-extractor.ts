@@ -12,7 +12,7 @@ import type { ComposedNode, IfcClass } from './types.js';
 import { ATTR } from './types.js';
 import { buildReachableAttributeIndex, collectIncomingEdgeNames, collectSiblingEdgeNames } from './traversal.js';
 import { nodeName } from './names.js';
-import { materialDefinitions, typeDefinitions } from './definitions.js';
+import { ifcClassCode, materialDefinitions, typeDefinitions } from './definitions.js';
 import { POINTCLOUD_ATTR_KEYS } from '@ifc-lite/pointcloud/ifcx';
 import {
   StringTable,
@@ -88,10 +88,11 @@ export function extractEntities(
     // Pointcloud nodes that omit bsi::ifc::class get a synthetic class
     // — IfcGeographicElement is the closest IFC4.3 fit for "georeferenced
     // scan attached to a project". Real IFC class wins when present.
-    const typeCode = typeDefs.get(node.path) ?? ifcClass?.code ?? (isPointCloud ? 'IfcGeographicElement' : '');
+    const rawCode = ifcClassCode(node);
+    const typeCode = typeDefs.get(node.path) ?? rawCode ?? (isPointCloud ? 'IfcGeographicElement' : '');
 
     const expressId = idFor(node.path);
-    if (typeDefs.has(node.path) && ifcClass?.code) retyped.set(expressId, ifcClass.code);
+    if (typeDefs.has(node.path) && rawCode) retyped.set(expressId, rawCode);
     for (const [key, value] of node.attributes) {
       if (value !== null && key.startsWith('ifcxparam::')) { parametric.add(expressId); break; }
     }

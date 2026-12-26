@@ -7,12 +7,12 @@
  * Builds spatial hierarchy from composed nodes
  */
 
-import type { ComposedNode, IfcClass } from './types.js';
+import type { ComposedNode } from './types.js';
 import { ATTR, SPATIAL_TYPES } from './types.js';
 import { nodeName } from './names.js';
 import { collectIncomingEdgeNames, collectSiblingEdgeNames } from './traversal.js';
 import { localZ } from './placement.js';
-import { typeDefinitions } from './definitions.js';
+import { ifcClassCode, typeDefinitions } from './definitions.js';
 import { IfcTypeEnum, IfcTypeEnumFromString, findStoreyByElevation, isSpaceLikeSpatialType } from '@ifc-lite/data';
 import type { SpatialHierarchy, SpatialNode } from '@ifc-lite/data';
 
@@ -130,8 +130,7 @@ export function buildHierarchy(
  */
 function findProjectRoot(composed: Map<string, ComposedNode>): ComposedNode | null {
   for (const node of composed.values()) {
-    const ifcClass = node.attributes.get(ATTR.CLASS) as IfcClass | undefined;
-    if (ifcClass?.code === 'IfcProject') {
+    if (ifcClassCode(node) === 'IfcProject') {
       return node;
     }
   }
@@ -148,9 +147,9 @@ function buildSpatialNode(
   siblingEdgeNames: ReadonlyMap<string, ReadonlySet<string>>,
   types: ReadonlyMap<string, string>,
 ): SpatialNode {
-  const ifcClass = node.attributes.get(ATTR.CLASS) as IfcClass | undefined;
+  const nodeClass = ifcClassCode(node);
   const expressId = pathToId.get(node.path) ?? 0;
-  const typeEnum = IfcTypeEnumFromString(ifcClass?.code ?? '');
+  const typeEnum = IfcTypeEnumFromString(nodeClass ?? '');
   const elementIds = new Set<number>();
 
   // No source attribute means the spatial node genuinely has no Name —
@@ -189,19 +188,19 @@ function buildSpatialNode(
   // Process children
   for (const [, child] of node.children) {
     if (types.has(child.path)) continue;
-    const childClass = child.attributes.get(ATTR.CLASS) as IfcClass | undefined;
+    const childCode = ifcClassCode(child);
 
-    if (childClass && SPATIAL_TYPES.has(childClass.code)) {
+    if (childCode && SPATIAL_TYPES.has(childCode)) {
       // Spatial child - recurse
       spatialNode.children.push(buildSpatialNode(child, pathToId, incomingEdgeNames, siblingEdgeNames, types));
     } else {
-      if (ifcClass?.code === 'IfcSpace' && isSpaceBoundaryRelationshipClass(childClass?.code)) {
+      if (nodeClass === 'IfcSpace' && isSpaceBoundaryRelationshipClass(childCode)) {
         collectSpaceBoundaryElementIds(child, pathToId, elementIds);
         continue;
       }
 
       collectElementIds(child, pathToId, elementIds, new Set(), types);
-      if (ifcClass?.code === 'IfcSpace') {
+      if (nodeClass === 'IfcSpace') {
         collectSpaceBoundaryElementIds(child, pathToId, elementIds);
       }
     }
@@ -330,9 +329,9 @@ function collectElementIds(
   if (visited.has(node.path) || types.has(node.path)) return;
   visited.add(node.path);
 
-  const ifcClass = node.attributes.get(ATTR.CLASS) as IfcClass | undefined;
-  if (ifcClass?.code) {
-    if (SPATIAL_TYPES.has(ifcClass.code) || isSpaceBoundaryRelationshipClass(ifcClass.code)) return;
+  const code = ifcClassCode(node);
+  if (code) {
+    if (SPATIAL_TYPES.has(code) || isSpaceBoundaryRelationshipClass(code)) return;
     const elementId = pathToId.get(node.path);
     if (elementId !== undefined) {
       elementIds.add(elementId);

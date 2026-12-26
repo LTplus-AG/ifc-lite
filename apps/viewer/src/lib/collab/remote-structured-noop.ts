@@ -61,23 +61,40 @@ export function resolveRemoteAttributeSlot(
   return { plainName, entityType, index, sourceMixed, hasSlot };
 }
 
-/** True when `value` is a valid ASCII `{ code, uri? }` matching `entityType` case-insensitively. */
-export function isSameIfcClassAttribute(value: unknown, entityType: string): boolean {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || entityType === 'Unknown') return false;
+function isValidIfcClassAttribute(value: unknown): value is { readonly code: string; readonly uri?: string } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const { code, uri, ...extra } = value as Record<string, unknown>;
   return Object.keys(extra).length === 0 && typeof code === 'string' && ASCII_IFC_CLASS.test(code)
-    && (uri === undefined || typeof uri === 'string') && code.toUpperCase() === entityType.toUpperCase();
+    && (uri === undefined || typeof uri === 'string');
 }
 
-/** True when an inbound `bsi::ifc::class` matches the entity's current ASCII class name. */
+/** True when `value` is a valid ASCII `{ code, uri? }` matching `entityType` case-insensitively. */
+export function isSameIfcClassAttribute(value: unknown, entityType: string): boolean {
+  return entityType !== 'Unknown' && isValidIfcClassAttribute(value)
+    && value.code.toUpperCase() === entityType.toUpperCase();
+}
+
+/**
+ * True when an inbound `bsi::ifc::class` is a no-op: either its ASCII code matches
+ * the entity's current live type, or on a Yjs `update` it repeats the previous valid
+ * class attribute (e.g. a buildingSMART IFCX type node whose room class is `IfcWindow`
+ * while the viewer types it as `IfcWindowType`) with no live local type override.
+ */
 export function isUnchangedRemoteClassAttribute(
   view: MutablePropertyView,
   store: IfcDataStore,
   entityId: number,
   attrName: string,
   value: unknown,
+  previous?: RemoteAttributePrevious,
 ): boolean {
-  return attrName === 'bsi::ifc::class' && isSameIfcClassAttribute(value, roomAttributeEntityType(store, view, entityId));
+  if (attrName !== 'bsi::ifc::class' || !isValidIfcClassAttribute(value)) return false;
+  if (isSameIfcClassAttribute(value, roomAttributeEntityType(store, view, entityId))) return true;
+  if (!previous || !isValidIfcClassAttribute(previous.value)) return false;
+  if (view.getEntityTypeMutation(entityId) !== undefined) return false;
+  if (view.getAttributeMutationsForEntity(entityId).some(({ name }) => name === 'bsi::ifc::class')) return false;
+  return previous.value.code.toUpperCase() === value.code.toUpperCase()
+    && (value.uri === undefined || previous.value.uri === value.uri);
 }
 
 function isPlainObject(value: object): boolean {
@@ -86,9 +103,9 @@ function isPlainObject(value: object): boolean {
 }
 
 /**
- * Exact, allocation-free equality for structured JSON / typed-array values.
- * Short-circuits in O(1) on reference equality, shape/length/key-count mismatch,
- * and first differing element so large meshes do not allocate strings.
+ * Direct structural equality for JSON / typed-array values: avoids `JSON.stringify`
+ * and walks mesh arrays without copying, short-circuiting on reference equality,
+ * shape/length/key-count mismatch, and first differing element.
  */
 export function structuredValuesEqual(a: unknown, b: unknown, depth = 0): boolean {
   if (a === b) return true;
@@ -165,6 +182,6 @@ export function isUnchangedRemoteAttribute(
   value: unknown,
   previous?: RemoteAttributePrevious,
 ): boolean {
-  return isUnchangedRemoteClassAttribute(view, store, entityId, attrName, value)
+  return isUnchangedRemoteClassAttribute(view, store, entityId, attrName, value, previous)
     || isUnchangedRemoteStructuredAttribute(view, store, entityId, attrName, value, previous);
 }

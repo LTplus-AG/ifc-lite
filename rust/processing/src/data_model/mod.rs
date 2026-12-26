@@ -249,6 +249,7 @@ where
     units::fill_units(
         content,
         &entity_index,
+        &buckets.project_libraries,
         &model.relationships,
         &mut model.property_sets,
         &mut model.quantity_sets,

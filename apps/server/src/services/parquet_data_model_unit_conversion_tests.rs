@@ -254,13 +254,72 @@ fn issue_15311_review_conflicting_type_declaration_and_occurrence_is_unknown() {
          #91=IFCPROPERTYSET('PsetConf0000000000001',$,'Pset_ConflictType',$,(#90));\n\
          #92=IFCWALLTYPE('TypeConf0000000000001',$,'ConflictingWallType',$,$,(#91),$,$,$,.STANDARD.);\n\
          #93=IFCRELDECLARES('DeclConf0000000000001',$,$,$,#1,(#92));\n\
-         #94=IFCRELDEFINESBYTYPE('RdbtConf0000000000001',$,$,$,(#60),#92);",
+         #94=IFCRELDEFINESBYTYPE('RdbtConf0000000000001',$,$,$,(#60),#92);\n\
+         #95=IFCPROPERTYSINGLEVALUE('DualDeclTypeWidth',$,IFCLENGTHMEASURE(200.),$);\n\
+         #96=IFCPROPERTYSET('PsetDual0000000000001',$,'Pset_DualDecl',$,(#95));\n\
+         #97=IFCWALLTYPE('TypeDual0000000000001',$,'DualDeclWallType',$,$,(#96),$,$,$,.STANDARD.);\n\
+         #98=IFCRELDECLARES('DeclDual0000000000001',$,$,$,#1,(#97));\n\
+         #99=IFCRELDECLARES('DeclDual0000000000002',$,$,$,#50,(#97));\n\
+         #100=IFCRELDEFINESBYTYPE('RdbtDual0000000000001',$,$,$,(#60),#97);",
     );
     let (properties, _, _) = payload_tables(&ifc);
-    let row = row_named(&properties, "property_name", "ConflictTypeWidth");
-    assert_eq!(status_at(&properties, row), "unknown");
-    assert_eq!(scale_at(&properties, row), None);
-    assert_eq!(symbol_at(&properties, row), None);
+    for name in ["ConflictTypeWidth", "DualDeclTypeWidth"] {
+        let row = row_named(&properties, "property_name", name);
+        assert_eq!(status_at(&properties, row), "unknown", "{name}");
+        assert_eq!(scale_at(&properties, row), None, "{name}");
+        assert_eq!(symbol_at(&properties, row), None, "{name}");
+    }
+}
+
+#[test]
+fn issue_15311_review_shared_assignment_and_orphan_library_preserve_declared_units() {
+    // 1. Library #216 shares #2 (IfcUnitAssignment) with project #1, declares type #240,
+    //    and occurrence #10 sits in project #1 -> same unit assignment, must stay declared.
+    // 2. Orphan `$` library #217 has no parent (and even names #1 as a child, like
+    //    wall-with-opening-and-window.ifc): type #241 with occurrence #10 uses project #1;
+    //    unused type #242 stays unknown.
+    // 3. Library #218 (mm, #2) hangs under m project #50 via IfcRelAggregates only;
+    //    `$` sub-library #219 declared inside #218 inherits #218's mm, not #50's m.
+    let ifc = append_records(
+        MIXED_UNITS_IFC,
+        "#216=IFCPROJECTLIBRARY('LibSh0000000000000001',$,'LibShared',$,$,$,$,$,#2);\n\
+         #217=IFCPROJECTLIBRARY('LibOr0000000000000001',$,'LibOrphan',$,$,$,$,$,$);\n\
+         #218=IFCPROJECTLIBRARY('LibAg0000000000000001',$,'LibAggMm',$,$,$,$,$,#2);\n\
+         #219=IFCPROJECTLIBRARY('LibSb0000000000000001',$,'LibSubNoUnits',$,$,$,$,$,$);\n\
+         #230=IFCRELDECLARES('DeclSh000000000000001',$,$,$,#1,(#216));\n\
+         #231=IFCRELAGGREGATES('AggLib000000000000001',$,$,$,#50,(#218));\n\
+         #232=IFCRELDECLARES('DeclSub00000000000001',$,$,$,#218,(#219));\n\
+         #240=IFCWALLTYPE('TypeSh000000000000001',$,'TShared',$,$,(#260),$,$,$,.STANDARD.);\n\
+         #241=IFCWALLTYPE('TypeOrU00000000000001',$,'TOrphanUsed',$,$,(#261),$,$,$,.STANDARD.);\n\
+         #242=IFCWALLTYPE('TypeOrN00000000000001',$,'TOrphanUnused',$,$,(#262),$,$,$,.STANDARD.);\n\
+         #243=IFCWALLTYPE('TypeAg000000000000001',$,'TAggSub',$,$,(#263),$,$,$,.STANDARD.);\n\
+         #233=IFCRELDECLARES('DeclTSh00000000000001',$,$,$,#216,(#240));\n\
+         #234=IFCRELDECLARES('DeclTOr00000000000001',$,$,$,#217,(#1,#241,#242));\n\
+         #235=IFCRELDECLARES('DeclTAg00000000000001',$,$,$,#219,(#243));\n\
+         #236=IFCRELDEFINESBYTYPE('RdbtSh000000000000001',$,$,$,(#10),#240);\n\
+         #237=IFCRELDEFINESBYTYPE('RdbtOr000000000000001',$,$,$,(#10),#241);\n\
+         #250=IFCPROPERTYSINGLEVALUE('SharedAssignmentTypeWidth',$,IFCLENGTHMEASURE(200.),$);\n\
+         #251=IFCPROPERTYSINGLEVALUE('OrphanLibUsedTypeWidth',$,IFCLENGTHMEASURE(200.),$);\n\
+         #252=IFCPROPERTYSINGLEVALUE('OrphanLibUnusedTypeWidth',$,IFCLENGTHMEASURE(200.),$);\n\
+         #253=IFCPROPERTYSINGLEVALUE('AggregatedLibSubTypeWidth',$,IFCLENGTHMEASURE(200.),$);\n\
+         #260=IFCPROPERTYSET('PsSh00000000000000001',$,'Pset_Shared',$,(#250));\n\
+         #261=IFCPROPERTYSET('PsOrU0000000000000001',$,'Pset_OrphanUsed',$,(#251));\n\
+         #262=IFCPROPERTYSET('PsOrN0000000000000001',$,'Pset_OrphanUnused',$,(#252));\n\
+         #263=IFCPROPERTYSET('PsAg00000000000000001',$,'Pset_AggSub',$,(#253));",
+    );
+    let (properties, _, _) = payload_tables(&ifc);
+
+    for (name, expected_status, expected_scale, expected_symbol) in [
+        ("SharedAssignmentTypeWidth", "declared", Some(0.001), Some("mm")),
+        ("OrphanLibUsedTypeWidth", "declared", Some(0.001), Some("mm")),
+        ("OrphanLibUnusedTypeWidth", "unknown", None, None),
+        ("AggregatedLibSubTypeWidth", "declared", Some(0.001), Some("mm")),
+    ] {
+        let row = row_named(&properties, "property_name", name);
+        assert_eq!(status_at(&properties, row), expected_status, "{name}");
+        assert_eq!(scale_at(&properties, row), expected_scale, "{name}");
+        assert_eq!(symbol_at(&properties, row).as_deref(), expected_symbol, "{name}");
+    }
 }
 
 #[test]

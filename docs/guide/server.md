@@ -167,8 +167,9 @@ wrong dimension has status `unreadable` and no scale. Offset units and
 temperature units without a known zero point send the symbol with status
 `not_convertible` and no scale. A temperature in a derived unit represents a
 difference, so its scale contributes to that unit without an offset. Without an
-explicit unit, a row whose set has more than one owning project or an unresolved
-owner has status `unknown`.
+explicit unit, a row whose set has more than one owning project or project
+library with different unit assignments, or an unresolved owner, has status
+`unknown`.
 
 ### Cache Endpoints
 

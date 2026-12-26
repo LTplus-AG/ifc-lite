@@ -41,7 +41,7 @@ const GEOREF_NOT_WRITTEN = 'Georeferencing edits were not written.';
 export function mergeWarningLabel(model: Pick<MergeModelInput, 'id' | 'name'>, models: readonly Pick<MergeModelInput, 'id' | 'name'>[]): string {
   const base = (entry: Pick<MergeModelInput, 'id' | 'name'>) => {
     if (entry.name.trim()) return entry.name;
-    if (entry.id) return entry.id;
+    if (entry.id.trim()) return entry.id;
     const index = models.findIndex(other => other.id === entry.id);
     return index < 0 ? 'Unnamed model' : `Model ${index}`;
   };

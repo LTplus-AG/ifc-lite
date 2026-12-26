@@ -7,7 +7,12 @@ use super::{
 };
 
 fn append_records(ifc: &str, records: &str) -> String {
-    ifc.replace("\nENDSEC;\nEND-ISO", &format!("\n{records}\nENDSEC;\nEND-ISO"))
+    replace_required(ifc, "\nENDSEC;\nEND-ISO", &format!("\n{records}\nENDSEC;\nEND-ISO"))
+}
+
+fn replace_required(src: &str, from: &str, to: &str) -> String {
+    assert!(src.contains(from), "fixture needle missing: {from:?}");
+    src.replace(from, to)
 }
 
 #[test]
@@ -49,14 +54,40 @@ fn issue_15311_review_unknown_prefix_does_not_become_a_base_unit() {
 
 #[test]
 fn issue_15311_review_dangling_unit_assignment_does_not_become_undeclared() {
-    let ifc = MIXED_UNITS_IFC.replace("'Pmm',$,$,$,$,#2", "'Pmm',$,$,$,$,#999");
+    let ifc = replace_required(MIXED_UNITS_IFC, "'Pmm',$,$,$,$,$,#2", "'Pmm',$,$,$,$,$,#999");
     let metadata = metadata_json(&ifc);
     assert_eq!(metadata["area_unit_status"], "unreadable");
     assert!(metadata["area_unit_scale"].is_null());
-    let (_, quantities, _) = payload_tables(&ifc);
+    for (status_key, scale_key) in [
+        ("volume_unit_status", "volume_unit_scale"),
+        ("time_unit_status", "time_unit_scale"),
+        ("mass_unit_status", "mass_unit_scale"),
+    ] {
+        assert_eq!(metadata[status_key], "unreadable", "{status_key}");
+        assert!(metadata[scale_key].is_null(), "{scale_key}");
+    }
+    let projects = metadata["projects"].as_array().expect("projects");
+    assert_eq!(projects[0]["length_unit_status"], "unreadable");
+    assert!(projects[0]["length_unit_scale"].is_null());
+    assert_eq!(projects[0]["area_unit_status"], "unreadable");
+    assert_eq!(projects[0]["volume_unit_status"], "unreadable");
+    assert_eq!(projects[1]["length_unit_status"], "declared");
+    assert_eq!(projects[1]["length_unit_scale"], 1.0);
+    let (properties, quantities, _) = payload_tables(&ifc);
     let row = row_named(&quantities, "quantity_name", "NetArea");
     assert_eq!(status_at(&quantities, row), "unreadable");
     assert_eq!(scale_at(&quantities, row), None);
+    for name in ["HeightMm", "Duration", "Mass"] {
+        let q = row_named(&quantities, "quantity_name", name);
+        assert_eq!(status_at(&quantities, q), "unreadable", "{name}");
+        assert_eq!(scale_at(&quantities, q), None, "{name}");
+    }
+    let prop = row_named(&properties, "property_name", "ProjectHeight");
+    assert_eq!(status_at(&properties, prop), "unreadable");
+    assert_eq!(scale_at(&properties, prop), None);
+    let own = row_named(&quantities, "quantity_name", "OwnMetre");
+    assert_eq!(status_at(&quantities, own), "declared");
+    assert_eq!(scale_at(&quantities, own), Some(1.0));
 }
 
 #[test]
@@ -186,10 +217,20 @@ fn issue_15311_review_followup_derived_si_prefix_is_unreadable() {
 
 #[test]
 fn issue_15311_review_followup_derived_units_in_context_is_unreadable() {
-    let ifc = MIXED_UNITS_IFC.replace("'Pmm',$,$,$,$,#2", "'Pmm',$,$,$,$,*");
+    let ifc = replace_required(MIXED_UNITS_IFC, "'Pmm',$,$,$,$,$,#2", "'Pmm',$,$,$,$,$,*");
     let metadata = metadata_json(&ifc);
     assert_eq!(metadata["area_unit_status"], "unreadable");
     assert!(metadata["area_unit_scale"].is_null());
+    assert_eq!(metadata["volume_unit_status"], "unreadable");
+    assert_eq!(metadata["time_unit_status"], "unreadable");
+    assert_eq!(metadata["mass_unit_status"], "unreadable");
+    let projects = metadata["projects"].as_array().expect("projects");
+    assert_eq!(projects[0]["length_unit_status"], "unreadable");
+    assert!(projects[0]["length_unit_scale"].is_null());
+    let (_, quantities, _) = payload_tables(&ifc);
+    let row = row_named(&quantities, "quantity_name", "NetArea");
+    assert_eq!(status_at(&quantities, row), "unreadable");
+    assert_eq!(scale_at(&quantities, row), None);
 }
 
 #[test]
@@ -368,4 +409,124 @@ fn issue_15311_review_final_monetary_measure_cannot_use_a_length_unit() {
     let row = row_named(&properties, "property_name", "OwnMetreHeight");
     assert_eq!(status_at(&properties, row), "unreadable");
     assert_eq!(scale_at(&properties, row), None);
+}
+
+#[test]
+fn issue_15311_review_wrong_unit_assignment_and_broken_list_entries_are_unreadable() {
+    let wrong_target = replace_required(MIXED_UNITS_IFC, "'Pmm',$,$,$,$,$,#2", "'Pmm',$,$,$,$,$,#10");
+    let null_list = replace_required(
+        MIXED_UNITS_IFC,
+        "#2=IFCUNITASSIGNMENT((#3,#4,#5,#7,#8));",
+        "#2=IFCUNITASSIGNMENT($);",
+    );
+    let derived_list = replace_required(
+        MIXED_UNITS_IFC,
+        "#2=IFCUNITASSIGNMENT((#3,#4,#5,#7,#8));",
+        "#2=IFCUNITASSIGNMENT(*);",
+    );
+    for (label, ifc) in [
+        ("wrong_target", wrong_target),
+        ("null_list", null_list),
+        ("derived_list", derived_list),
+    ] {
+        let metadata = metadata_json(&ifc);
+        for key in ["area_unit_status", "volume_unit_status", "time_unit_status", "mass_unit_status"] {
+            assert_eq!(metadata[key], "unreadable", "{label}:{key}");
+        }
+        assert_eq!(metadata["projects"][0]["length_unit_status"], "unreadable", "{label}:length");
+        let (_, quantities, _) = payload_tables(&ifc);
+        let row = row_named(&quantities, "quantity_name", "HeightMm");
+        assert_eq!(status_at(&quantities, row), "unreadable", "{label}:HeightMm");
+        assert_eq!(scale_at(&quantities, row), None, "{label}:HeightMm");
+    }
+
+    // A dangling member alongside a valid LENGTHUNIT still marks omitted kinds unreadable,
+    // while keeping the explicitly declared LENGTHUNIT readable.
+    let partial = replace_required(
+        MIXED_UNITS_IFC,
+        "#2=IFCUNITASSIGNMENT((#3,#4,#5,#7,#8));",
+        "#2=IFCUNITASSIGNMENT((#3,#999));",
+    );
+    let metadata = metadata_json(&partial);
+    assert_eq!(metadata["projects"][0]["length_unit_status"], "declared");
+    assert_eq!(metadata["projects"][0]["length_unit_scale"], 0.001);
+    assert_eq!(metadata["area_unit_status"], "unreadable");
+    assert_eq!(metadata["volume_unit_status"], "unreadable");
+    assert_eq!(metadata["time_unit_status"], "unreadable");
+    assert_eq!(metadata["mass_unit_status"], "unreadable");
+}
+
+#[test]
+fn issue_15311_review_project_lookup_ignores_string_decoys_and_reads_legal_trivia() {
+    let decoy_before = replace_required(
+        MIXED_UNITS_IFC,
+        "#1=IFCPROJECT(",
+        "#99=IFCWALL('Decoy00000000000000001',$,'note; #3=IFCPROJECT(',$,$,$,$,$,$);\n#1=IFCPROJECT(",
+    );
+    let missing_decoy = replace_required(
+        MIXED_UNITS_IFC,
+        "#1=IFCPROJECT(",
+        "#99=IFCWALL('Decoy00000000000000001',$,'note; #999=IFCPROJECT(',$,$,$,$,$,$);\n#1=IFCPROJECT(",
+    );
+    let space_before_paren = replace_required(
+        &replace_required(MIXED_UNITS_IFC, "#1=IFCPROJECT(", "#1=IFCPROJECT ("),
+        "#50=IFCPROJECT(",
+        "#50=IFCPROJECT (",
+    );
+    let comment_around_eq = replace_required(
+        &replace_required(MIXED_UNITS_IFC, "#1=IFCPROJECT(", "#1 /* c */ = IFCPROJECT("),
+        "#50=IFCPROJECT(",
+        "#50 /* c */ = IFCPROJECT(",
+    );
+    let duplicate_project = replace_required(
+        MIXED_UNITS_IFC,
+        "#1=IFCPROJECT('Proj0000000000000000001',$,'Pmm',$,$,$,$,$,#2);",
+        "#1=IFCPROJECT('Proj0000000000000000001',$,'Old',$,$,$,$,$,#51);\n#1=IFCPROJECT('Proj0000000000000000001',$,'Pmm',$,$,$,$,$,#2);",
+    );
+
+    for (label, ifc) in [
+        ("decoy_before", decoy_before),
+        ("missing_decoy", missing_decoy),
+        ("space_before_paren", space_before_paren),
+        ("comment_around_eq", comment_around_eq),
+        ("duplicate_project", duplicate_project),
+    ] {
+        let metadata = metadata_json(&ifc);
+        assert_eq!(metadata["area_unit_status"], "declared", "{label}");
+        assert_eq!(metadata["area_unit_scale"], 1.0, "{label}");
+        let projects = metadata["projects"].as_array().expect("projects");
+        assert_eq!(projects.len(), 2, "{label}: {projects:?}");
+        assert_eq!(projects[0]["project_id"], 1, "{label}");
+        assert_eq!(projects[0]["length_unit_scale"], 0.001, "{label}");
+        assert_eq!(projects[1]["project_id"], 50, "{label}");
+        assert_eq!(projects[1]["length_unit_scale"], 1.0, "{label}");
+        let (_, quantities, _) = payload_tables(&ifc);
+        let height_mm = row_named(&quantities, "quantity_name", "HeightMm");
+        assert_eq!(status_at(&quantities, height_mm), "declared", "{label}");
+        assert_eq!(scale_at(&quantities, height_mm), Some(0.001), "{label}");
+        let height_m = row_named(&quantities, "quantity_name", "HeightM");
+        assert_eq!(status_at(&quantities, height_m), "declared", "{label}");
+        assert_eq!(scale_at(&quantities, height_m), Some(1.0), "{label}");
+    }
+}
+
+#[test]
+fn issue_15311_review_unnamed_offset_unit_is_unreadable() {
+    let ifc = replace_required(
+        MIXED_UNITS_IFC,
+        "IFCLENGTHMEASURE(5.),#6",
+        "IFCTHERMODYNAMICTEMPERATUREMEASURE(20.),#92",
+    );
+    let ifc = append_records(
+        &ifc,
+        "#89=IFCDIMENSIONALEXPONENTS(0,0,0,0,1,0,0);\n\
+         #90=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.KELVIN.);\n\
+         #91=IFCMEASUREWITHUNIT(IFCTHERMODYNAMICTEMPERATUREMEASURE(1.),#90);\n\
+         #92=IFCCONVERSIONBASEDUNITWITHOFFSET(#89,.THERMODYNAMICTEMPERATUREUNIT.,$,#91,273.15);",
+    );
+    let (properties, _, _) = payload_tables(&ifc);
+    let row = row_named(&properties, "property_name", "OwnMetreHeight");
+    assert_eq!(status_at(&properties, row), "unreadable");
+    assert_eq!(scale_at(&properties, row), None);
+    assert_eq!(symbol_at(&properties, row), None);
 }

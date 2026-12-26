@@ -30,6 +30,26 @@ impl EntityDecoder<'_> {
         id
     }
 
+    /// Every `IFCPROJECT` express id in file order, confirmed against the
+    /// index so string decoys are dropped and deduplicated, falling back to
+    /// an entity scan when the byte search confirms none (trivia before `(`,
+    /// comments around `=`, or only decoys).
+    pub fn project_ids(&mut self) -> Vec<u32> {
+        let mut ids = crate::project_locator::find_project_ids(self.content);
+        ids.retain(|&id| self.record_is(id, "IFCPROJECT"));
+        if ids.is_empty() {
+            ids = crate::project_locator::scan_for_project_ids(self.content);
+            ids.retain(|&id| self.record_is(id, "IFCPROJECT"));
+        }
+        let mut unique = Vec::with_capacity(ids.len());
+        for id in ids {
+            if !unique.contains(&id) {
+                unique.push(id);
+            }
+        }
+        unique
+    }
+
     /// Whether `placement_id` is the `ObjectPlacement` of an `IfcSite`. The
     /// sites come from the project locator's byte search, each confirmed as
     /// an `IFCSITE` record before its placement counts; when it confirms none,

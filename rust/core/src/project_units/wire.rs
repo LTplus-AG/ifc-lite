@@ -58,16 +58,22 @@ fn resolve_decoded_unit_wire(
             if entity.enum_at(slot::IfcNamedUnit::UNIT_TYPE).is_some_and(|kind| {
                 temperature_needs_offset(kind, name)
             }) {
-                return if name.trim().is_empty() {
+                let symbol = conversion_unit_symbol(name);
+                return if symbol.is_empty() {
                     UNREADABLE
                 } else {
-                    UnitWire::NotConvertible { symbol: conversion_unit_symbol(name) }
+                    UnitWire::NotConvertible { symbol }
                 };
             }
         }
         IfcType::IfcConversionBasedUnitWithOffset => {
             let name = entity.string_at(slot::IfcConversionBasedUnitWithOffset::NAME).unwrap_or("");
-            return UnitWire::NotConvertible { symbol: conversion_unit_symbol(name) };
+            let symbol = conversion_unit_symbol(name);
+            return if symbol.is_empty() {
+                UNREADABLE
+            } else {
+                UnitWire::NotConvertible { symbol }
+            };
         }
         IfcType::IfcContextDependentUnit => {
             let name = entity.string_at(slot::IfcContextDependentUnit::NAME).unwrap_or("");

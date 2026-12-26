@@ -6,16 +6,13 @@
 //! scales and one row per `IfcProject`. Never invents an SI default.
 
 use crate::types::response::{ModelMetadata, ProjectUnitsMeta};
-use ifc_lite_core::{
-    find_project_ids, project_unit_declaration, EntityDecoder, UnitWire,
-};
+use ifc_lite_core::{project_unit_declaration, EntityDecoder, UnitWire};
 
 pub(super) fn fill_declared_units(
     metadata: &mut ModelMetadata,
-    content: &[u8],
     decoder: &mut EntityDecoder<'_>,
 ) {
-    let project_ids = find_project_ids(content);
+    let project_ids = decoder.project_ids();
     if project_ids.is_empty() {
         return;
     }

@@ -7,7 +7,7 @@
 
 use super::types::{PropertySet, QuantitySet, Relationship};
 use ifc_lite_core::{
-    find_project_ids, measure_unit, project_unit_declaration, resolve_unit_wire, EntityDecoder,
+    measure_unit, project_unit_declaration, resolve_unit_wire, EntityDecoder,
     EntityIndex, MeasureUnit, UnitWire,
 };
 use std::collections::{HashMap, HashSet};
@@ -20,9 +20,11 @@ pub(super) fn fill_units(
     property_sets: &mut [PropertySet],
     quantity_sets: &mut [QuantitySet],
 ) {
+    let mut decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
+    let owners = OwnerIndex::new(decoder.project_ids(), relationships);
     let mut ctx = FillCtx {
-        decoder: EntityDecoder::with_arc_index(content, entity_index.clone()),
-        owners: OwnerIndex::new(find_project_ids(content), relationships),
+        decoder,
+        owners,
         project_units: HashMap::new(),
     };
 

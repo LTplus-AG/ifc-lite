@@ -52,6 +52,24 @@ pub fn find_project_id(content: &[u8]) -> Option<u32> {
     first
 }
 
+/// Every `IFCPROJECT` an entity scan meets: the fallback of
+/// [`crate::EntityDecoder::project_ids`] when the byte search confirms none
+/// (trivia between the keyword and `(`, comments around `=`, or only string
+/// decoys). A file without the keyword at all skips the scan.
+pub(crate) fn scan_for_project_ids(content: &[u8]) -> Vec<u32> {
+    if find_keyword(content, b"IFCPROJECT").is_none() {
+        return Vec::new();
+    }
+    let mut scanner = crate::parser::EntityScanner::new(content);
+    let mut ids = Vec::new();
+    while let Some((id, kind, _, _)) = scanner.next_entity() {
+        if crate::parser::keyword_eq(kind, "IFCPROJECT") {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
 /// The first `IFCPROJECT` an entity scan meets: the fallback of
 /// [`crate::EntityDecoder::project_id`] for what the byte search cannot see
 /// (trivia between the keyword and `(`, a comment around `=`) or accepts

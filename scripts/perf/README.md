@@ -9460,6 +9460,12 @@ remain release gates; native decode timing is not a substitute.
 
 The FZK-Haus `validateStepText` comparison kept identical reports after excluding elapsed time. Ten alternating warm runs showed similar timings. The change removes the temporary array used to count code points; the end-to-end measurement does not establish a speedup.
 
+## CSV export of a large model runs in a worker (#15259)
+
+**Measured win for the longest main-thread stop, in Node with the real worker script; no browser run.** The export is one synchronous wasm call, so the page stood still for all of it. It now runs in a worker that is ended after the job (`apps/viewer/src/lib/export/csv.ts`). A first export takes about as long as before. A repeated one takes longer: every new worker starts its engine and runs it unoptimised at first, while the main thread kept its warm engine and the wasm memory.
+
+**Lesson:** the worker gets a copy of an `ArrayBuffer` source, never the source. `materialize()` can return the buffer the loaded model reads from, and the fallback on the main thread needs the bytes again. The copy costs a few milliseconds. A `SharedArrayBuffer` source is not copied: posting it takes nothing away from the page, and both sides only read it. Let the worker decode the text: the page takes over a finished string faster than it decodes the bytes. Small files stay on the main thread, because the engine start costs more than their export.
+
 ## Elements chart of an edited model (#15259)
 
 **Measured win on loaded models, CPU time of the dataset, no browser run.** With one pending edit, the Elements dataset asked for the attribute names of a class once per element and built the containment maps of the whole change list once per element. Both answers are the same for every row of one synchronous scan, so the scan now keeps the names per class and makes one storey resolver per model.

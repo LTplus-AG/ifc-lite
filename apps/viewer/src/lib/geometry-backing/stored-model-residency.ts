@@ -59,7 +59,10 @@ export interface ModelChange {
   modelIds: Iterable<string>;
   /** Those of them whose meshes the change rewrites, so they have to be in memory. */
   rewrites: Iterable<string>;
-  /** Throws when the change would be refused now. Asked before the model changes in any way. */
+  /**
+   * Throws when a change that has to wait would be refused now: asked before it starts to wait, and again right before it
+   * is committed. Not asked when it is committed in the same call: the caller has just looked at that very state itself.
+   */
   check?: () => void;
   commit: () => void;
   guard?: CommitGuard;

@@ -58,3 +58,24 @@ test('whether the browser can be asked is asked anew when the graphics card come
   assert.deepEqual([engine.state.ready, card.early], [true, []]);
   engine.dispose();
 });
+
+test('where the card comes back at once without being able to be asked, the hands that were at work do not all go on', async () => {
+  // In each part of the breath after a shader: all four of an Apple card wait there, and the new limit is one.
+  for (const after of [0, 10, 20, 30]) {
+    Object.assign(driver, { mute: false, takes: 90, sideBySide: true, now: 1000 });
+    const { renderer, frame } = testPage();
+    const card = slow(renderer);
+    suit(renderer, 'Apple GPU');
+    const things = Array.from({ length: 12 }, (_, i) => new Mesh(new BoxGeometry(), new MeshBasicMaterial({ name: `${i}` })));
+    void build(renderer, new Scene().add(...things), new PerspectiveCamera(), new WebGLRenderTarget(4, 4), { rank: () => 0 });
+    await pass(frame, 100 + after, undefined, 5);
+    assert.equal(card.handed.length, 4);
+    driver.mute = true;
+    const at: number[] = [];
+    // The page stands still for each: the clock goes on inside.
+    await pass(frame, 3000, () => { while (at.length < card.handed.length - 4) at.push(driver.now); }, 5);
+    assert.equal(at.length, 8);
+    const least = Math.min(...at.slice(1).map((time, i) => time - at[i]));
+    assert.ok(least >= 40, `${least} milliseconds from one to the next, back after ${after}`);
+  }
+});

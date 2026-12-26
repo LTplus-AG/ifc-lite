@@ -132,6 +132,8 @@ class Line {
     return !this.renderer.extensions.has('KHR_parallel_shader_compile');
   }
 
+  private get most(): number { return this.mute ? 1 : this.wide; }
+
   constructor(private readonly renderer: Card) {}
 
   add(key: object, steps: readonly Step[], turn: Turn): Promise<void> {
@@ -166,13 +168,14 @@ class Line {
   run(): void {
     const now = performance.now();
     if (this.hands === 0 && now - this.last >= AFTER) this.since = now;
-    while (this.hands < (this.mute ? 1 : this.wide) && this.next()) void this.takeTurns();
+    while (this.hands < this.most && this.next()) void this.takeTurns();
   }
 
   private async takeTurns(): Promise<void> {
     this.hands += 1;
     try {
-      for (let job = this.next(); job; job = this.next()) if (await this.step(job)) await pause(ROOM);
+      // The card may have come back meanwhile, and with it other limits: then the hands that are too many stop.
+      for (let job = this.next(); job && this.hands <= this.most; job = this.next()) if (await this.step(job)) await pause(ROOM);
     } finally {
       this.hands -= 1;
     }

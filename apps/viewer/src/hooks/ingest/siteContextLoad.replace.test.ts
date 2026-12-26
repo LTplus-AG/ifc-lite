@@ -95,13 +95,14 @@ afterEach(() => {
 
 let next = 0;
 /** The panel: the real fetch orchestrator, its addModel the real shared loader. */
-async function loadFromPanel(kind: 'terrain' | 'parcel' = 'terrain', anchorModelId = 'anchor', { gap = '', east = 2_600_000 } = {}): Promise<string> {
+async function loadFromPanel(kind: 'terrain' | 'parcel' = 'terrain', anchorModelId = 'anchor', { gap = '', east = 2_600_000, whileLoading = () => {}, drapeImagery = undefined as (() => Promise<void>) | undefined } = {}): Promise<string> {
   const run = loadSiteContext({
-    anchorModelId, centre: { x: east, y: 1_200_000 }, radius: 100, categories: [kind], imagery: false,
+    anchorModelId, centre: { x: east, y: 1_200_000 }, radius: 100, categories: [kind], imagery: drapeImagery !== undefined, ...(drapeImagery ? { drapeImagery } : {}),
     addModel: (_file, { name, siteContextArrival }) => load(`panel-${++next}`, terrainGlb(kind, !gap), { siteContextArrival }).then((id) => { if (id) useViewerStore.getState().updateModel(id, { name }); return id; }),
     removeModel: (id) => useViewerStore.getState().removeModel(id),
   });
   expectSceneMatchesCategories();
+  whileLoading();
   worker.send({ type: 'category', kind, bytes: terrainGlb(kind), hasGeometry: true, complete: !gap, attribution: [], issues: gap ? [{ code: 'gap', severity: 'warning', message: gap }] : [] } as Omit<SiteContextWorkerResponse, 'id'>);
   worker.send({ type: 'complete', stats: { requests: 1, bytes: 1, cacheHits: 0 } } as Omit<SiteContextWorkerResponse, 'id'>);
   await run;
@@ -176,11 +177,23 @@ test('complete Swiss terrain stays when a reload of the same area comes back inc
   assert.deepEqual([category()?.status, category()?.modelId], ['error', whole]);
   assert.deepEqual(category()?.issues.map(issue => issue.message), [resolve('featureRefusal.site.completeKept'), 'tile 3 answered 503']);
 
+  // Images that fail on the kept terrain are one more reason; the reload stays a failed one.
+  assert.equal(await loadFromPanel('terrain', 'anchor', { gap: 'tile 3 answered 503', drapeImagery: async () => { throw new Error('no images'); } }), whole);
+  assert.equal(category()?.status, 'error');
+  assert.deepEqual(category()?.issues.map(issue => issue.code), ['site-context-load-failed', 'gap', 'imagery-failed']);
+
   // Another place is another area: there, part of the terrain is better than the old one.
   const elsewhere = await loadFromPanel('terrain', 'anchor', { gap: 'tile 3 answered 503', east: 2_600_050 });
   assert.notEqual(elsewhere, whole);
   assert.deepEqual(terrains(), [elsewhere]);
   assert.equal(category()?.status, 'partial');
+
+  // A project moved while the reload ran has left the area of the loaded terrain.
+  const again = await loadFromPanel();
+  const moved = await loadFromPanel('terrain', 'anchor', { gap: 'tile 3 answered 503',
+    whileLoading: () => useViewerStore.setState({ georefMutations: new Map([['anchor', { mapConversion: { eastings: 2_600_500 } }]]) }) });
+  assert.notEqual(moved, again);
+  assert.deepEqual(terrains(), [moved]);
 });
 
 test('only the arriving kind is replaced: a loaded parcel stays when terrain arrives', async () => {

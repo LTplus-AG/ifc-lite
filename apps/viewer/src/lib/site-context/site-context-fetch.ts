@@ -92,7 +92,8 @@ export async function loadSiteContext(options: LoadSiteContextOptions): Promise<
       console.error('[site-context] imagery drape failed:', error);
       const terrain = store().siteContextCategories.terrain;
       store().setSiteContextCategory(abort, 'terrain', {
-        status: 'partial',
+        // A layer kept because its reload was incomplete stays a failed reload.
+        status: terrain?.status === 'error' ? 'error' : 'partial',
         issues: [...(terrain?.issues ?? []), viewerIssue('imagery-failed', 'warning', featureRefusal('site.imageryFailed', { reason: refusalFrom(error) }))],
       });
     }
@@ -108,7 +109,9 @@ export async function loadSiteContext(options: LoadSiteContextOptions): Promise<
     }
     const loadedId = store().siteContextCategories[kind]?.modelId;
     const loaded = loadedId ? store().siteContextModels.get(loadedId) : undefined;
-    if (!category.complete && loadedId && loaded?.complete && fetchedArea !== null && loaded.fetchedArea === fetchedArea) {
+    if (!category.complete && loadedId && loaded?.complete && fetchedArea !== null && loaded.fetchedArea === fetchedArea
+      // Edited during the run, the project is no longer where the loaded layer lies.
+      && swissContextArea(options) === fetchedArea) {
       // A source that stops partway is no reason to replace a complete layer by a part of it.
       store().setSiteContextCategory(abort, kind, {
         status: 'error', attribution: loaded.attribution,

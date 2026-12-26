@@ -15,6 +15,34 @@ import { resolveProjectionId } from '@/lib/geo/reproject';
 /** [west, south, east, north] */
 export type RequestBox = [number, number, number, number];
 
+/** What the surroundings of a site ask for. */
+export interface RequestArea {
+  cell: RequestBox;
+  radius: number;
+  /** The projected box of this area in each measured source's coordinate system. */
+  projected: Readonly<Record<string, RequestBox>>;
+}
+
+/** What one loaded layer was asked for: its box, in the metres of `crs`. */
+export interface LayerRequest {
+  cell: RequestBox;
+  radius: number;
+  crs: string;
+  bounds: RequestBox;
+}
+
+/**
+ * Whether what was asked for holds all of `area`. The boxes are compared in the layer's own coordinate
+ * system: the WGS84 boxes grow by whole cells, so they can nest where the requested metres do not.
+ */
+export function requestCovers(loaded: LayerRequest, area: RequestArea): boolean {
+  // The same cell needs no projection, which may be what cannot be reached.
+  if (area.radius <= loaded.radius && area.cell.every((value, side) => value === loaded.cell[side])) return true;
+  const wanted = area.projected[loaded.crs];
+  return wanted !== undefined && loaded.bounds[0] <= wanted[0] && loaded.bounds[1] <= wanted[1]
+    && loaded.bounds[2] >= wanted[2] && loaded.bounds[3] >= wanted[3];
+}
+
 const MIN_CELL_METRES = 100;
 const LAT_STEP = 0.001;
 /** On the equator, where a degree of latitude is shortest. */

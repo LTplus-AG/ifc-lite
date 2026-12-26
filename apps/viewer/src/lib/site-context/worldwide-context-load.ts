@@ -22,7 +22,7 @@ import {
 } from './site-context-snapshot';
 import { viewerIssue } from './shown-issue';
 import { endsAtLimit } from './request-boxes';
-import { boundsAroundWgs84, buildWorldwideLayerFile, type WorldwideContextPlanResult, type WorldwideLayer } from './worldwide-context-plan';
+import { boundsAroundWgs84, buildWorldwideLayerFile, layerRequest, type WorldwideContextPlanResult, type WorldwideLayer } from './worldwide-context-plan';
 
 const INLINE_EMPTY_FOOTPRINT_CODES = new Set([
   FOOTPRINT_SOURCE_HEIGHTS_EMPTY,
@@ -80,7 +80,7 @@ export async function loadWorldwideContext(
       let declinedGaps: readonly SiteContextIssue[] = [];
       // A measured layer that covers this area stays: a source that is down now is no reason to draw it less exactly.
       const loadedLayer = () => store().siteContextModels.get(store().siteContextCategories[layer.kind]?.modelId ?? '');
-      const keepsLayer = () => isKeptLayer(loadedLayer()?.worldwideAnchor, modelId, declaration, plan.bounds);
+      const keepsLayer = () => isKeptLayer(loadedLayer()?.worldwideAnchor, modelId, declaration, plan.area);
       if (layer.approximatePreview && keepsLayer()) failures.push(featureRefusal('site.detailedKept'));
       else for (const choice of layer.fallback ? [layer, layer.fallback] : [layer]) {
         let failure: Refusal | null = null;
@@ -93,7 +93,7 @@ export async function loadWorldwideContext(
           const added = await addModel(file, {
             siteContextArrival: {
               run, anchorModelId: modelId, isCurrent, wholeCategory: true,
-              worldwideAnchor: { modelId, declaration, radius, bounds: plan.bounds, approximate: choice.approximatePreview === true, ...(failures.length ? { standsIn: true } : {}) },
+              worldwideAnchor: { modelId, declaration, radius, ...layerRequest(choice, plan.area), approximate: choice.approximatePreview === true, ...(failures.length ? { standsIn: true } : {}) },
               // A source that stops partway is no reason to replace a complete layer by a part of it.
               onIncompleteLayer: gaps => {
                 if (!isCurrent() || !loadedLayer()?.complete || !keepsLayer()) return false;

@@ -24,6 +24,7 @@ import type { StateCreator } from 'zustand';
 import type { Attribution } from '@ifc-lite/geodata-ch';
 import type { ContextSnapshot, GeodeticPlacementReceipt, SiteContextIssue, SiteContextLayerKind, SiteContextProgress } from '@ifc-lite/site-context';
 import type { FootprintMassingMode } from '@/hooks/ingest/regionalContextClient';
+import type { LayerRequest } from '@/lib/site-context/request-boxes';
 import type { OwnedStreetscapePlan, StreetscapeFailure } from '@/lib/site-context/streetscape-plan';
 import type { ContextVisualStyle } from '@/lib/site-context/context-lookdev';
 import { defineSliceTeardown } from '../teardown.js';
@@ -101,8 +102,8 @@ export interface WorldwideAnchor {
   modelId: string;
   declaration: string;
   radius: SiteContextRadius;
-  /** The WGS84 box the layer was asked for: [west, south, east, north]. It moves with the model, also where the georeference stays. */
-  bounds: readonly [number, number, number, number];
+  /** What a measured layer was asked for. It moves with the model, also where the georeference stays. */
+  request?: LayerRequest;
   /** The approximate worldwide source, rather than a measured one. */
   approximate: boolean;
   /** Set when the planned source failed and this one was loaded instead. */

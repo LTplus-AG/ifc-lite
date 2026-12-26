@@ -381,6 +381,31 @@ test('one outage is reported once, and only for the model it was loaded for', as
   assert.deepEqual(await alerts(bern.id), ['too slow']);
 });
 
+test('a Swiss layer kept because its reload was incomplete lists every gap (#15385)', async () => {
+  const bern = georeferencedModel('bern', 'EPSG:2056', 2600000, 1199700, 540, 'LN02');
+  const terrain = { ...fixtureModel('whole-terrain'), visible: true };
+  const gaps = Array.from({ length: 12 }, (_, i) => `tile ${i} answered 503`);
+  const issue = (message: string) => ({ code: 'gap', severity: 'warning' as const, message });
+  const kept = 'The complete layer already loaded stays';
+  useViewerStore.setState({
+    models: new Map([[bern.id, bern], [terrain.id, terrain]]),
+    siteContextCategories: { terrain: {
+      status: 'error', modelId: terrain.id, anchorModelId: bern.id, requestedFor: bern.id, attribution: [],
+      issues: [kept, ...gaps].map(issue),
+    } },
+  });
+  const root = render(<SiteContextSection modelId={bern.id} editable />);
+  await waitFor(() => Boolean(buttonByText(root, 'Load site context')), 'the Swiss section is ready');
+  assert.deepEqual([...root.querySelectorAll('[role="alert"]')].map(el => el.textContent), [kept]);
+  const list = [...root.querySelectorAll('details')].find(el => el.textContent?.includes(gaps[0]));
+  const lines = () => [...list?.querySelectorAll('p') ?? []].map(el => el.textContent);
+  assert.deepEqual(lines().slice(0, 10), gaps.slice(0, 10));
+  const more = list?.querySelector('button');
+  assert.ok(more, 'the rest is offered');
+  click(more);
+  assert.deepEqual(lines(), gaps);
+});
+
 test('a layer that fails after its old model was removed during the reload still says why', async () => {
   const bern = georeferencedModel('bern', 'EPSG:2056', 2600000, 1199700, 540, 'LN02');
   const oldTerrain = { ...fixtureModel('old-terrain'), visible: true };
@@ -529,7 +554,7 @@ test('real IFC with no vertical datum offers approximate visual-only preview fir
       issues: [{ code: 'context-heights-approximate', severity: 'warning', message: 'Approximate terrain' }],
       complete: true,
       origin: [653_210, 6_862_010, 35],
-      worldwideAnchor: { modelId: parisNoDatum.id, declaration: oldDeclaration, radius: 100, bounds: [2.36, 48.85, 2.37, 48.86], approximate: true },
+      worldwideAnchor: { modelId: parisNoDatum.id, declaration: oldDeclaration, radius: 100, approximate: true },
     }]]),
   });
   watchWorldwideContextPlacement();

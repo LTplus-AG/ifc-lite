@@ -5,6 +5,7 @@
 import { removeFederatedModel } from '@/hooks/ingest/federationRemove';
 import { useViewerStore } from '@/store';
 import type { WorldwideAnchor } from '@/store/slices/siteContextSlice';
+import { requestCovers, type RequestArea } from './request-boxes';
 import { modelPlacement } from './site-context-anchor';
 
 /** A provider request belongs to the project's georeference, independent of renderer RTC rebasing. */
@@ -18,9 +19,9 @@ export function worldwideAnchorDeclaration(modelId: string): string | null {
 }
 
 /** Whether a loaded layer is a detailed one that covers this area. It then stays while its source cannot be reached. */
-export function isKeptLayer(layer: WorldwideAnchor | undefined, modelId: string, declaration: string | null, area: WorldwideAnchor['bounds']): boolean {
-  return layer !== undefined && !layer.approximate && layer.modelId === modelId && layer.declaration === declaration
-    && layer.bounds[0] <= area[0] && layer.bounds[1] <= area[1] && layer.bounds[2] >= area[2] && layer.bounds[3] >= area[3];
+export function isKeptLayer(layer: WorldwideAnchor | undefined, modelId: string, declaration: string | null, area: RequestArea): boolean {
+  return layer?.request !== undefined && !layer.approximate && layer.modelId === modelId && layer.declaration === declaration
+    && requestCovers(layer.request, area);
 }
 
 let watching = false;

@@ -486,6 +486,28 @@ test('a layer is not kept for a model that moved to another place under the same
   expectSceneMatchesCategories();
 });
 
+test('a smaller area next door that reaches past the loaded metres is not covered (#15385)', async () => {
+  const project = await projectAt(PARIS);
+  const { root, loader } = await openReady(project);
+  await choose(root, 200);
+  await loadAll(root);
+  const loaded = getWorldwideContextPlanSnapshot('project', 200);
+  // One grid cell to the north: the WGS84 boxes still nest, the requested Lambert-93 boxes no longer do.
+  const box = { min: { x: 0, y: 0, z: -111 }, max: { x: 20, y: 12, z: -91 } };
+  await act(() => state().updateModel('project', {
+    geometryResult: { ...project.geometryResult!, coordinateInfo: { ...COORDINATES, shiftedBounds: box, originalBounds: box } },
+  }));
+  await choose(root, 100);
+  const plan = getWorldwideContextPlanSnapshot('project', 100);
+  assert.ok(loaded && plan);
+  assert.ok(loaded.bounds[1] <= plan.bounds[1] && loaded.bounds[3] >= plan.bounds[3], 'the WGS84 boxes nest');
+  assert.ok(plan.area.projected['EPSG:2154'][3] > loaded.area.projected['EPSG:2154'][3], 'the requested boxes do not');
+  loader.gaps = ['HTTP 503 on page 3'];
+  await loadAll(root);
+  assert.deepEqual(scene().sort(), ['buildings-4', 'project', 'terrain-3']);
+  expectSceneMatchesCategories();
+});
+
 test('a measured layer also stays when only an approximate source can be planned', async () => {
   const { root, loader } = await openReady(await projectAt(PARIS));
   await loadAll(root);
@@ -591,7 +613,7 @@ test('the panel credits the datum grid that places a Dutch project', async t => 
   assert.match(root.textContent ?? '', /Datum grid nl_nsgi_rdtrans2018\.tif[^·]*NSGI/);
 });
 
-test('a long list of issues is cut after ten, and says how many are left', async () => {
+test('a long list of issues is cut after ten, says how many are left, and shows them when asked', async () => {
   const { root } = await openReady(await projectAt(TOKYO));
   await loadAll(root);
   const messages = Array.from({ length: 13 }, (_, i) => `Issue ${i}`);
@@ -604,6 +626,10 @@ test('a long list of issues is cut after ten, and says how many are left', async
   const list = [...root.querySelectorAll('details')].find(element => element.textContent?.includes('Issue 0'));
   assert.deepEqual([...list?.querySelectorAll('p') ?? []].map(element => element.textContent),
     [...messages.slice(0, 10), resolve('siteContext.card.issuesMore').replace('{count}', '3')]);
+  const more = list?.querySelector('button');
+  assert.ok(more);
+  click(more);
+  assert.deepEqual([...list?.querySelectorAll('p') ?? []].map(element => element.textContent), messages);
 });
 
 test('surroundings that have to end at 180° longitude are marked as incomplete', async () => {

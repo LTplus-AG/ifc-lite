@@ -60,7 +60,7 @@ function startRun(options: Partial<SiteContextArrival> = {}, kind: 'terrain' | '
     categories: [kind], imagery: false, startedAt: 0,
   }, run);
   return {
-    run, anchorModelId: 'project', wholeCategory: true, worldwideAnchor: { modelId: 'project', declaration: 'position 1', radius: 100, bounds: [2.36, 48.85, 2.37, 48.86], approximate: true },
+    run, anchorModelId: 'project', wholeCategory: true, worldwideAnchor: { modelId: 'project', declaration: 'position 1', radius: 100, approximate: true },
     isCurrent: () => useViewerStore.getState().siteContextAbort === run && !run.signal.aborted,
     ...options,
   };
@@ -139,7 +139,7 @@ test('the project position is on the record in the same step that registers the 
   await load('city', 'same-crs', startRun());
   stop();
   assert.ok(seen.length > 0);
-  assert.deepEqual(seen[0], { modelId: 'project', declaration: 'position 1', radius: 100, bounds: [2.36, 48.85, 2.37, 48.86], approximate: true });
+  assert.deepEqual(seen[0], { modelId: 'project', declaration: 'position 1', radius: 100, approximate: true });
   assert.deepEqual(new Set(seen).size, 1, 'and no later step changes it');
 });
 
@@ -199,4 +199,9 @@ test('an incomplete layer the panel declines never reaches the scene; a complete
   assert.deepEqual(asked, ['HTTP 503 on page 3']);
   assert.deepEqual(loaded(), ['project', 'whole']);
   assert.deepEqual(contextBudgetLedger.snapshot().used, used);
+
+  // Not declined, as for a wider area: the part replaces the whole one.
+  assert.deepEqual(await load('part', 'same-crs', startRun({ onIncompleteLayer: () => false }, 'buildings'), await cityOf('HTTP 503 on page 3')), []);
+  assert.deepEqual(loaded(), ['project', 'part']);
+  assert.equal(useViewerStore.getState().siteContextCategories.buildings?.status, 'partial');
 });

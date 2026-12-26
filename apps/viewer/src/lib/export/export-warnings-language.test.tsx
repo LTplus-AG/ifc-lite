@@ -82,6 +82,11 @@ test('#14777 a refused export of georeferencing edits says why in the language o
     assert.equal((error as Error).message, english);
     assert.equal(shownRefusal(refusalFrom(error)), german);
   }
+  // A line that names georeferencing itself is not introduced a second time.
+  const ifc2x3 = await exportChangedModelToStep('m', dataStore, undefined, { schema: 'IFC2X3', georefMutations: NO_POSITION, scheduleState: null, description: '' })
+    .then(() => null, (reason: unknown) => reason);
+  assert.equal(shownRefusal(refusalFrom(ifc2x3)),
+    'Georeferenzierung lässt sich erst ab IFC4 anlegen und bearbeiten. IFC2X3 unterstützt weder IfcProjectedCRS noch IfcMapConversion.');
 });
 
 test('#14777 a merge names the model in front of the translated warning, cropped or not', async () => {

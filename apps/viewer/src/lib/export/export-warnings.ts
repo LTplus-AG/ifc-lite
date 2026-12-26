@@ -59,9 +59,10 @@ export function exportRefusalError(error: unknown): unknown {
   if (!(error instanceof Error)) return error;
   const [detail] = leftOutDetail(error.message, error);
   if (!detail) return error;
-  const said = new RefusalError({ reason: error.message, message: { labelKey: 'exportWarning.notExported', params: { reason: {
-    reason: error.message, message: { labelKey: `exportWarning.${detail.code}`, params: detail.params },
-  } } } });
+  const why: Refusal = { reason: error.message, message: { labelKey: `exportWarning.${detail.code}`, params: detail.params } };
+  // The line for IFC2X3 says itself that georeferencing cannot be written.
+  const said = new RefusalError(detail.code === 'georefIfc2x3' ? why
+    : { reason: error.message, message: { labelKey: 'exportWarning.notExported', params: { reason: why } } });
   said.name = 'Error';
   return said;
 }

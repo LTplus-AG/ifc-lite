@@ -96,20 +96,21 @@ export function reportWarning<C extends ExportWarningCode>(sink: WarningDetailSi
   console.warn(`[StepExporter] ${detail.message}`);
 }
 
-/** Thrown for georeferencing edits an export cannot write. */
-class GeorefRefusalError extends Error {
-  constructor(message: string, readonly detail: ExportWarningDetail) { super(message); }
-}
+/** Which refusal an error of {@link georefRefusal} is. Kept beside the error: callers get a plain `Error`, as before #14777. */
+const refusalDetails = new WeakMap<Error, ExportWarningDetail>();
 
 /** A refusal of all georeferencing edits, for the reason `code`. `message` starts with "Georeferencing ", see `isGeorefRefusal`. */
 export function georefRefusal(code: ExportWarningCode & `georef${string}`): Error {
   const detail = warningDetail(code as 'georefNoCrs');
-  return new GeorefRefusalError(code === 'georefIfc2x3' ? detail.message : `Georeferencing was not exported: ${detail.message}`, detail);
+  const error = new Error(code === 'georefIfc2x3' ? detail.message : `Georeferencing was not exported: ${detail.message}`);
+  refusalDetails.set(error, detail);
+  return error;
 }
 
 /** The line for georeferencing edits left out because of `error`, which {@link georefRefusal} made; `line` ends with its message. */
 export function leftOutDetail(line: string, error: unknown): ExportWarningDetail[] {
-  return error instanceof GeorefRefusalError ? [{ ...error.detail, message: line, editsLeftOut: true }] : [];
+  const detail = error instanceof Error ? refusalDetails.get(error) : undefined;
+  return detail ? [{ ...detail, message: line, editsLeftOut: true }] : [];
 }
 
 /** `details` for the lines of one model of a merge, each written as `<label>: <line>`. */

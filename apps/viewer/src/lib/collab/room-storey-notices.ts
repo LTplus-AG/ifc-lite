@@ -14,7 +14,6 @@ interface Note {
   remaining: number;
   seen: Readonly<Record<string, number>>;
 }
-interface LocalMove { note: Note; batch: object }
 
 const authorId = /^(0|[1-9]\d{0,9})$/;
 const validRevision = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
@@ -45,7 +44,7 @@ export function watchRoomStoreyNotices(doc: Doc, {
 }) {
   const notes = doc.getMap<unknown>('ifclite::storeyMoveNotices');
   const byChild = new Map<string, Map<string, Note>>();
-  const local = new Map<string, LocalMove>();
+  const local = new Map<string, Note>();
   const index = (key: string, value: unknown) => {
     const split = key.lastIndexOf('\n');
     if (split < 0) return;
@@ -69,31 +68,29 @@ export function watchRoomStoreyNotices(doc: Doc, {
       if (child !== undefined) changed.add(child);
     }
     if (txn.local) return;
-    const batches = new Map<object, string[]>();
+    const overlaps: string[] = [];
     for (const child of changed) {
       const move = local.get(child);
-      if (!move || move.note.remaining === 0) continue;
+      if (!move || move.remaining === 0) continue;
       const group = [...byChild.get(child)?.values() ?? []];
       const newest = group.filter(note => !group.some(other => other !== note && saw(other, note)));
-      if (!newest.some(note => note.author === move.note.author && note.revision === move.note.revision)) {
+      if (!newest.some(note => note.author === move.author && note.revision === move.revision)) {
         local.delete(child);
         continue;
       }
-      const conflict = newest.some(note => note.author !== move.note.author && note.remaining > 0 && note.to !== move.note.to);
+      const conflict = newest.some(note => note.author !== move.author && note.remaining > 0 && note.to !== move.to);
       if (!conflict) continue;
-      let children = batches.get(move.batch);
-      if (!children) batches.set(move.batch, children = []);
-      children.push(child);
+      overlaps.push(child);
       local.delete(child);
     }
-    for (const children of batches.values()) notify(children);
+    if (overlaps.length > 0) notify(overlaps);
   };
   notes.observe(onNotes);
 
   const service = {
     record(moves: readonly StoreyMove[], undoing: boolean): () => void {
-      const author = String(doc.clientID), batch = {};
-      const previous: Array<{ key: string; child: string; raw: unknown; move: LocalMove | undefined }> = [];
+      const author = String(doc.clientID);
+      const previous: Array<{ key: string; child: string; raw: unknown; move: Note | undefined }> = [];
       for (const { child, from, to } of moves) {
         if ((from === null && to === null) || (from !== null && !isStorey(from)) || (to !== null && !isStorey(to))) continue;
         const key = keyFor(child, author);
@@ -113,7 +110,7 @@ export function watchRoomStoreyNotices(doc: Doc, {
           seen: Object.fromEntries(seen) };
         previous.push({ key, child, raw, move: local.get(child) });
         notes.set(key, note);
-        local.set(child, { note, batch });
+        local.set(child, note);
       }
       return () => {
         for (const { key, child, raw, move } of previous.reverse()) {

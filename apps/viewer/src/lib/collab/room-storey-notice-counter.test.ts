@@ -34,13 +34,15 @@ function editor() {
   };
 }
 
-test('#14789 overlapping storey edits have one notice per local batch', () => {
+test('#14789 one merged update groups overlaps across separate local edits', () => {
   const a = editor(), b = editor();
-  const children = [WALL, '/m0/anotherWall'];
+  const children = Array.from({ length: 5 }, (_, i) => `${WALL}-${i}`);
   try {
     const before = snapshotToIfcx(a.doc, { timestamp: '0' });
-    a.move(LOWER, TOP, false, children);
-    b.move(LOWER, UPPER, false, children);
+    for (const child of children) {
+      a.move(LOWER, TOP, false, [child]);
+      b.move(LOWER, UPPER, false, [child]);
+    }
     a.receive(b);
     b.receive(a);
     a.receive(b);

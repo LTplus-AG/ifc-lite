@@ -39,8 +39,15 @@ export function prepareListProviders(state: ListProviderState, renderFrame: Rend
       getWorldPosition: makeWorldPositionGetter(store, geometry, renderFrame, toGlobalId),
     };
     const provider = createProjectUnitListDataProvider(store, name, zoneContext, view);
+    const { getPropertySets, getQuantitySets } = provider;
     pairs.push({ modelId, store, mutationView: view, provider,
-      providerForRun: () => withNamedListSetReads(provider, store, view),
+      providerForRun: current => {
+        // Only the native provider's set methods can be replaced with direct
+        // named reads. A wrapper may change what a set read means.
+        if (current.getPropertySets !== getPropertySets || current.getQuantitySets !== getQuantitySets
+          || current.getPropertySetsByName || current.getQuantitySetsByName) return current;
+        return withNamedListSetReads(current, store, view);
+      },
     });
   }
   return { pairs, providers: pairs.map((pair) => pair.provider), stores: pairs.map((pair) => pair.store), modelUnits, hasData: pairs.length > 0 };

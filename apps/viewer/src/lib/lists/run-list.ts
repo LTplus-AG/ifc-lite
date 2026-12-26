@@ -29,7 +29,7 @@ export interface ModelProviderPair {
   modelId: string;
   provider: ListDataProvider;
   /** Build set readers scoped to one run, with decoded records shared only for the current element. */
-  providerForRun?: () => ListDataProvider;
+  providerForRun?: (provider: ListDataProvider) => ListDataProvider;
   store: IfcDataStore;
   /** Only used by the single-model fallback when the canonical model list is empty. */
   mutationView?: MutablePropertyView;
@@ -73,7 +73,7 @@ export async function runListFederated(
     const canonical = new Map(options.evaluatorModels?.map((model) => [model.id, model] as const));
     const runProviders = scoped.map(pair => {
       const view = canonical.get(pair.modelId)?.mutationView ?? pair.mutationView;
-      return needsSetReaders && view === pair.mutationView ? pair.providerForRun?.() ?? pair.provider : pair.provider;
+      return needsSetReaders && view === pair.mutationView ? pair.providerForRun?.(pair.provider) ?? pair.provider : pair.provider;
     });
     const models: EvaluatorModel[] = scoped.map(({ modelId, store, mutationView }, i) => ({
       ...canonical.get(modelId), id: modelId, store,

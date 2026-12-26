@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { EntityFlags, IfcTypeEnum } from '@ifc-lite/data';
+import { EntityFlags, IfcTypeEnum, PropertyValueType, QuantityType } from '@ifc-lite/data';
 import type { ColumnDefinition, ListDefinition } from '@ifc-lite/lists';
 import {
   attachDataStoreAccessors, EntityExtractor, extractPropertiesOnDemand, extractQuantitiesOnDemand,
@@ -571,4 +571,50 @@ test('#15259 a chunked list sees a live property added during its yield', { time
   const result = await lists(store, view)([property()], groups);
   assert.ok(yields > 0);
   assert.deepEqual(result.rows.map(row => [row.entityId, ...row.values]), [[last, 'Added after the first chunk']]);
+});
+
+test('#15259 Lists honor replacement provider methods in filters and columns', async () => {
+  const store = await repeatedFieldsStore();
+  const view = createModelMutationView(store, 'm');
+  const state = {
+    ...useViewerStore.getState(),
+    ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+    mutationViews: new Map([['m', view]]),
+  };
+  const [pair] = prepareListProviders(state, {}).pairs;
+  const provider = {
+    ...pair.provider,
+    getEntityName: () => 'Wrapped wall',
+    getPropertySets: () => [{
+      name: propertySet, globalId: 'wrapped', properties: [{ name: 'First', type: PropertyValueType.String, value: 'updated' }],
+    }],
+    getQuantitySets: () => [{ name: quantitySet, quantities: [{ name: 'First', type: QuantityType.Length, value: 99 }] }],
+  };
+  const groups: ListDefinition['groups'] = [{ combinator: 'AND', rules: [Rule.listCondition({
+    source: 'property', psetName: propertySet, propertyName: 'First', operator: 'equals', value: 'updated',
+  })] }];
+  const result = await runListFederated({
+    id: 'x', name: 'Wrapped list', createdAt: 0, updatedAt: 0, groups, entityTypes: [IfcTypeEnum.IfcWall],
+    expressIdsByModel: { m: [wall] },
+    columns: [{ id: 'name', source: 'attribute', propertyName: 'Name' }, property(propertySet, 'First'), quantity(quantitySet, 'First')],
+  }, [{ ...pair, provider }], state);
+  assert.deepEqual(result.rows.map(row => row.values), [['Wrapped wall', 'updated', 99]]);
+});
+
+test('#15259 a reused Lens provider reads replacement property and quantity maps', async () => {
+  const store = await parse(withoutComplex);
+  const provider = lens(store);
+  const read = () => {
+    const values: unknown[] = [];
+    provider.forEachEntity(id => {
+      if (id !== wall) return;
+      values.push(provider.getPropertyValue(id, propertySet, 'Value'), provider.getQuantityValue(id, quantitySet, 'Length'));
+    });
+    return values;
+  };
+  assert.deepEqual(read(), ['First', 7]);
+  store.onDemandPropertyMap = new Map([[wall, [31]]]);
+  assert.deepEqual(read(), ['Second', 7]);
+  store.onDemandQuantityMap = new Map([[wall, [61]]]);
+  assert.deepEqual(read(), ['Second', 11]);
 });

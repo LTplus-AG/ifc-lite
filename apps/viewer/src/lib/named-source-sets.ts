@@ -57,13 +57,13 @@ export function createNamedSourceSetReader(
     return read && memoizedRead(read, activeElement);
   };
   const quantityReader = () => {
-    // A live view validates the whole quantity collection, including unreadable sets and read limits.
-    if (view) return undefined;
     const read = createSourceSetReader(store, 'quantitySets');
     return read && memoizedRead(read, activeElement);
   };
   let properties: ReturnType<typeof propertyReader> | null = null;
   let quantities: ReturnType<typeof quantityReader> | null = null;
+  let propertyMap: IfcDataStore['onDemandPropertyMap'];
+  let quantityMap: IfcDataStore['onDemandQuantityMap'];
   const forElement = (id?: number) => {
     const revision = id === undefined ? undefined : view?.getMutationRevision();
     if (id === activeId && revision === activeRevision) return;
@@ -75,11 +75,21 @@ export function createNamedSourceSetReader(
   return {
     forElement,
     get propertySets() {
-      if (properties === null) properties = propertyReader();
+      const map = view ? undefined : store.onDemandPropertyMap;
+      if (properties === null || map !== propertyMap) {
+        propertyMap = map;
+        properties = propertyReader();
+      }
       return properties?.readSet;
     },
     get quantitySets() {
-      if (quantities === null) quantities = quantityReader();
+      // A live view validates the whole quantity collection.
+      if (view) return undefined;
+      const map = store.onDemandQuantityMap;
+      if (quantities === null || map !== quantityMap) {
+        quantityMap = map;
+        quantities = quantityReader();
+      }
       return quantities?.readSet;
     },
   };

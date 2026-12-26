@@ -5,13 +5,12 @@
 import type { Page } from '@playwright/test';
 
 /**
- * Switch request interception on before the page has any worker. Call it before the first
- * navigation in a test that routes requests later on.
+ * Switch request interception on before the first navigation, for a test that routes requests later on.
  *
- * A page's first `route()` makes Playwright ask every open session, one per worker, to intercept,
- * and wait for each answer. A worker that is busy or just closing may not answer, and the call then
- * waits until the test times out: `assistant-report-claims` stood still for 198 s right after a
- * clash run. Later `route()` calls find interception on and ask nobody.
+ * A page's first `route()` switches interception on in every open session of the page and waits for
+ * each answer. In CI run 51894160221 that wait lasted 198 s in `assistant-report-claims`, right after
+ * a clash run; which session did not answer is not known, and workers alone did not reproduce it.
+ * With interception already on, a later `route()` asks no session and has nothing to wait for.
  */
 export async function interceptFromStart(page: Page): Promise<void> {
   await page.route('**/api/chat', (route) => route.fallback());

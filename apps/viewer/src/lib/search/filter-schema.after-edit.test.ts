@@ -207,6 +207,69 @@ test('an edited element outside the sample of 5,000 joins the lists (#15259)', a
   assert.deepEqual([after.materials.length, after.classifications, after.predefinedTypes], [3, ['Code 0', 'Code 1', 'Common'], ['PARAPET', 'SHEAR', 'SOLIDWALL']]);
 });
 
+/** Every method of the view that writes, once or more, on the walls of {@link walls}. */
+const WRITES: Record<string, (view: MutablePropertyView) => void> = {
+  setProperty: (view) => { view.setProperty(1003, 'New', 'P', 'x', PropertyValueType.String); },
+  deleteProperty: (view) => { view.deleteProperty(1003, 'S', 'A'); },
+  removePropertyMutation: (view) => { view.setProperty(1003, 'S', 'A', 'x', PropertyValueType.String); view.removePropertyMutation(1003, 'S', 'A'); },
+  createPropertySet: (view) => { view.createPropertySet(1003, 'New', [{ name: 'P', value: 'x' }]); },
+  deletePropertySet: (view) => { view.deletePropertySet(1003, 'S'); view.deletePropertySet(1004, 'S', { globalId: guid(21_004) }); },
+  renameProperty: (view) => { view.renameProperty([1003], { psetName: 'S' }, { psetName: 'Renamed' }); view.renameProperty([1004], { psetName: 'S', propName: 'A' }, { psetName: 'S', propName: 'Z' }); },
+  restoreRenamedRow: (view) => {
+    view.renameProperty([1003], { psetName: 'S', propName: 'A' }, { psetName: 'S', propName: 'Z' });
+    for (const row of view.getMutationsForEntity(1003)) view.restoreRenamedRow(row, 'before');
+  },
+  setQuantity: (view) => { view.setQuantity(1000, 'Qto', 'New', 2, QuantityType.Length); },
+  setQuantityInFileUnit: (view) => { view.setQuantityInFileUnit(1000, 'Qto', 'L', 2, QuantityType.Length, { symbol: undefined }); },
+  deleteQuantity: (view) => { view.deleteQuantity(1000, 'Qto', 'L'); },
+  removeQuantityMutation: (view) => { view.setQuantity(1003, 'Qto', 'New', 2, QuantityType.Length); view.removeQuantityMutation(1003, 'Qto', 'New'); },
+  createQuantitySet: (view) => { view.createQuantitySet(1003, 'Added', [{ name: 'W', value: 1, quantityType: QuantityType.Length }]); },
+  deleteQuantitySet: (view) => { view.deleteQuantitySet(1000, 'Qto'); },
+  setAttribute: (view) => { view.setAttribute(1003, 'PredefinedType', 'SHEAR'); },
+  removeAttributeMutation: (view) => { view.setAttribute(1003, 'PredefinedType', 'SHEAR'); view.removeAttributeMutation(1003, 'PredefinedType'); },
+  setPositionalAttribute: (view) => { view.setPositionalAttribute(1003, 8, '.SHEAR.'); },
+  removePositionalMutation: (view) => { view.setPositionalAttribute(1003, 8, '.SHEAR.'); view.removePositionalMutation(1003, 8); },
+  setEntityType: (view) => { view.setEntityType(1003, 'IfcSlab', 'FLOOR'); },
+  removeTypeMutation: (view) => { view.setEntityType(1003, 'IfcSlab', 'FLOOR'); view.removeTypeMutation(1003); },
+  createEntity: (view) => { view.createEntity('IFCRELDEFINESBYPROPERTIES', [guid(90), null, null, null, ['#1003'], '#21004']); },
+  deleteEntity: (view) => { view.deleteEntity(1003); },
+  restoreFromTombstone: (view) => { view.setProperty(1003, 'New', 'P', 'x', PropertyValueType.String); view.deleteEntity(1003); view.restoreFromTombstone(1003); },
+  restoreNewEntity: (view) => { const wall = view.createEntity('IFCWALL', [guid(91), null, 'Added', null, null, null, null, null, '.SHEAR.']); view.deleteEntity(wall.expressId); view.restoreNewEntity(wall); },
+  setEntityAlias: (view) => { view.setEntityAlias(view.createEntity('IFCWALL', [guid(92), null, 'Copy']).expressId, 1003); },
+  restoreSetOverlay: (view) => { const row = view.deletePropertySet(1003, 'S'); if (row.setOverlay) view.restoreSetOverlay(row.setOverlay.before); },
+  replayRecord: (view) => { const row = view.setProperty(1003, 'S', 'A', 'x', PropertyValueType.String); view.replayRecord(row, 'undo', () => view.removePropertyMutation(1003, 'S', 'A')); },
+  runAtomic: (view) => { view.runAtomic((draft) => draft.setProperty(1003, 'S', 'A', 'x', PropertyValueType.String)); },
+  prepareAtomic: (view) => { view.prepareAtomic((draft) => draft.setProperty(1003, 'S', 'A', 'x', PropertyValueType.String)).commit(); },
+  applyMutations: (view) => { const row = view.setProperty(1003, 'S', 'A', 'x', PropertyValueType.String); view.clear(); view.applyMutations([row]); },
+  importMutations: (view) => { view.setProperty(1003, 'S', 'A', 'x', PropertyValueType.String); const saved = view.exportMutations(); view.clear(); view.importMutations(saved); },
+  clear: (view) => { view.deleteEntity(1003); view.clear(); },
+  setPredefinedSetNames: (view) => { view.setPredefinedSetNames(() => ['S']); },
+  setQuantityBaseRevisions: (view) => { view.setQuantityBaseRevisions(null); },
+  setAttributeExtractor: (view) => { view.setAttributeExtractor(() => 'x'); },
+  setOnDemandExtractor: (view) => { view.setOnDemandExtractor(() => []); },
+  setQuantityExtractor: (view) => { view.setQuantityExtractor(() => []); },
+};
+
+test('the lists are those of a scan after every method that writes (#15259)', async () => {
+  // A method added to the view needs a line in WRITES: `locallyEdited` may have to know it.
+  const methods = Object.getOwnPropertyNames(MutablePropertyView.prototype)
+    .filter((name) => /^(set|create|delete|remove|restore|rename|replay|apply|import|clear|run|prepare)/.test(name));
+  assert.deepEqual(methods.sort(), Object.keys(WRITES).sort());
+  for (const [method, write] of Object.entries(WRITES)) {
+    const store = await walls(80, { quantities: true, special: [1001, 1002] }), view = createModelMutationView(store, 'm');
+    view.setExpressIdWatermark(100_000);
+    listsOf(store, view);
+    const called = mock.method(view, method as 'setProperty');
+    write(view);
+    assert.ok(called.mock.callCount() > 0, method);
+    called.mock.restore();
+    assert.deepEqual(listsOf(store, view), scanned(store, view), method);
+    // The same with an ordinary edit on top, as the counts are asked again.
+    view.setProperty(1005, 'S', 'A', 'other', PropertyValueType.String);
+    assert.deepEqual(listsOf(store, view), scanned(store, view), `${method}, then another edit`);
+  }
+});
+
 test('a class bucket put in another order in place reads the model again (#15259)', async () => {
   for (const without of [undefined, 'onDemandMaterialMap', 'onDemandClassificationMap'] as const) {
     const special = [1001, 6199], store = await walls(5_200, { special });

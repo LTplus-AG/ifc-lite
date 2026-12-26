@@ -341,12 +341,12 @@ export function decodeRoomSlotValue(
     return { ok: false, reason: 'expected a valid numeric placement vector' };
   }
   const omitted = candidate === null || candidate === '$' || candidate === '*';
-  // Projected room records use an empty RelatedObjects to unlink the last
-  // child while retaining the relation's identity for undo and redo.
-  const projectedUnlink = store.schemaVersion === 'IFC5' && name === 'RelatedObjects'
+  // Room edits use an empty RelatedObjects to unlink the last child while
+  // retaining the relation's identity for undo and redo on every peer.
+  const roomUnlink = name === 'RelatedObjects'
     && /^(IFCRELAGGREGATES|IFCRELNESTS)$/i.test(type);
   const matchesSlot = slot === 'one' ? isReferenceToken(candidate)
-    : Array.isArray(candidate) && (slot !== 'nonempty-list' || candidate.length > 0 || projectedUnlink)
+    : Array.isArray(candidate) && (slot !== 'nonempty-list' || candidate.length > 0 || roomUnlink)
       && candidate.every(isReferenceToken);
   if (slot && !omitted && !matchesSlot) {
     return { ok: false, reason: 'expected IFC references in this room attribute' };

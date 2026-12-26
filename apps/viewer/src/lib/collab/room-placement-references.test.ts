@@ -194,10 +194,12 @@ it('#15350 refuses unknown structured attributes without breaking reference arra
   }
   assert.deepEqual(view.getPositionalMutationsForEntity(41)?.get(4), ['#50'], 'refusal preserves the previous reference list');
   for (const kind of ['IfcRelAggregates', 'IfcRelNests']) {
-    assert.deepEqual(decodeRoomSlotValue(source, kind, 5, []), {
-      ok: false, reason: 'expected IFC references in this room attribute',
-    }, `${kind} in source STEP still requires a related object`);
+    assert.deepEqual(decodeRoomSlotValue(source, kind, 5, []), { ok: true, value: [] },
+      `${kind} unlink also reaches a peer holding the source STEP model`);
   }
+  assert.equal(applyRemoteAttribute(view, source, 40, 'RelatedObjects', ['#30']), null);
+  assert.equal(applyRemoteAttribute(view, source, 40, 'RelatedObjects', []), null);
+  assert.deepEqual(view.getPositionalMutationsForEntity(40)?.get(5), [], 'the native peer also drops the last member');
   assert.match(applyRemoteAttribute(view, source, 22, 'RelativePlacement', { literal: '[object Object]' }) ?? '', /expected IFC references/);
   assert.match(applyRemoteAttribute(view, source, 70, 'Name', { literal: 'wrong', typed: { type: 'IfcLabel', value: 'value' } })
     ?? '', /no IFC slot for structured attribute/);

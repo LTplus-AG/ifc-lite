@@ -30,7 +30,7 @@ import { effectiveReferencers } from '@ifc-lite/export';
 import { StoreEditor } from '@ifc-lite/mutations';
 import { walkPlacementChain } from '@ifc-lite/data';
 import { refId, type Vec3 } from '../host-geometry-frame.js';
-import { isPlaceholderFallbackStorey, sortedBuildingSiblings } from './storey-placement-order.js';
+import { isPlaceholderFallbackStorey, sortedBuildingSiblings, splitCollapsedPairRefusal } from './storey-placement-order.js';
 import {
   crossStoreyRefusal, siblingStoreys, walkStoreyContents, storeyNeighbour, storeyRecord, storeyTooLarge,
   STOREY_CONTENT_LIMIT, type StoreyInventory, type StoreyRecord,
@@ -191,6 +191,8 @@ export function planStoreyLevelEdit(inventory: StoreyInventory, edit: StoreyLeve
   const deltas = storeyDeltas(inventory, edit);
   if (Array.isArray(deltas)) return emptyPlan(edit, deltas);
   if ([...deltas.values()].every((delta) => Math.abs(delta) < EPS)) return emptyPlan(edit, []);
+  const splitPair = splitCollapsedPairRefusal(inventory, deltas);
+  if (splitPair) return emptyPlan(edit, [splitPair]);
 
   // Enforce the public walk budget before constructing any detailed index.
   for (const storeyId of deltas.keys()) if (!walkStoreyContents(inventory, storeyId)) {

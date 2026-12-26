@@ -225,7 +225,7 @@ export function readStoreyInventory(store: IfcDataStore, view: MutablePropertyVi
   }
   const { entries, allModelPlaced } = resolveStoreyPlacementHeights(store, view, rawStoreys, reader);
   const storeys: StoreyRecord[] = sortStoreysConsistently(
-    entries.map(({ rawPlacement: _raw, collapsedPlaceholderZ, ...record }) => markPlaceholderFallbackStorey(record, collapsedPlaceholderZ)),
+    entries.map(({ rawPlacement, collapsedPlaceholderZ, ...record }) => markPlaceholderFallbackStorey(record, collapsedPlaceholderZ, rawPlacement)),
     allModelPlaced,
   );
   const inventory: StoreyInventory = {

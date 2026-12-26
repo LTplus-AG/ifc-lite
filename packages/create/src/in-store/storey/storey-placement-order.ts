@@ -16,6 +16,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { AnchorEntityReader } from '../resolve-anchor.js';
 import { storeyPlanFrames } from '../storey-plan-frame.js';
 import type { StoreyInventory, StoreyRecord } from './storey-model.js';
+import type { StoreyRefusal } from './storey-validation.js';
 
 /** Below `MIN_STOREY_SPACING` (1 mm) so an exact 1 mm gap is never treated as collapsed. */
 export const PLACEHOLDER_Z_EPS = 1e-4;
@@ -38,16 +39,51 @@ export interface PlacementOrderOutput {
 }
 
 const placeholderRecords = new WeakSet<StoreyRecord>();
+const rawPlacementRecords = new WeakMap<StoreyRecord, number | null>();
 const cachedBuildingSiblings = new WeakMap<StoreyInventory, Map<number, readonly StoreyRecord[]>>();
 
-export function markPlaceholderFallbackStorey(record: StoreyRecord, collapsed: boolean): StoreyRecord {
+export function markPlaceholderFallbackStorey(record: StoreyRecord, collapsed: boolean, rawPlacement: number | null = null): StoreyRecord {
   if (collapsed) placeholderRecords.add(record);
+  rawPlacementRecords.set(record, rawPlacement);
   return record;
 }
 
 /** True when `record` belongs to a building where every storey shares one placeholder placement Z. */
 export function isPlaceholderFallbackStorey(record: StoreyRecord): boolean {
   return placeholderRecords.has(record);
+}
+
+/**
+ * In a building that fell back to `Elevation` because a subset of its storeys
+ * share one placement Z (e.g. structural and finished floor records), refuse
+ * edits that move those coincident peers by different amounts: splitting the
+ * pair would flip the building to placement ordering and change or invert the
+ * saved gap on reread.
+ */
+export function splitCollapsedPairRefusal(inventory: StoreyInventory, deltas: ReadonlyMap<number, number>): StoreyRefusal | null {
+  const candidates = inventory.storeys.filter((s) => !s.usesPlacementElevation && !isPlaceholderFallbackStorey(s));
+  for (let i = 0; i < candidates.length; i++) {
+    const a = candidates[i];
+    const za = rawPlacementRecords.get(a);
+    if (za === null || za === undefined) continue;
+    for (let j = i + 1; j < candidates.length; j++) {
+      const b = candidates[j];
+      if (a.parentId !== b.parentId) continue;
+      const zb = rawPlacementRecords.get(b);
+      if (zb === null || zb === undefined) continue;
+      if (Math.abs(a.elevation - b.elevation) <= DISTINCT_ELEVATION_EPS || Math.abs(za - zb) >= PLACEHOLDER_Z_EPS) continue;
+      const da = deltas.get(a.expressId) ?? 0;
+      const db = deltas.get(b.expressId) ?? 0;
+      if (Math.abs(da - db) > 1e-9) {
+        return {
+          code: 'spacing',
+          elementIds: [a.expressId, b.expressId],
+          message: `${a.Name} and ${b.Name} share one placement height despite different Elevation values; moving them by different amounts would make their saved placement gap disagree with their Elevation gap`,
+        };
+      }
+    }
+  }
+  return null;
 }
 
 function finiteElevation(z: number | undefined): number | null {

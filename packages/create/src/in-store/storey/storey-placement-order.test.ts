@@ -694,4 +694,71 @@ describe('storey placement order in packages/create (#15348 Part 2 red proofs)',
     expect(deleted.unresizedAttachments).toContain(pendingWall);
     expect(deleted.unresizedAttachments).toContain(pendingBeam);
   });
+
+  it('23. partial collapsed pair (Z 0/3/3/6, Elev 0/3/3.05/6) refuses edits that split the pair while allowing edits that move both peers together', async () => {
+    const s = session(await parse(makeStep([{
+      id: 13, guid: '0000000000000000000013', name: 'Bldg', buildingZ: 0,
+      storeys: [
+        { id: 41, guid: '0000000000000000000041', name: 'L0', storeyZ: 0, elevation: 0 },
+        { id: 42, guid: '0000000000000000000042', name: 'L1_Str', storeyZ: 3, elevation: 3 },
+        { id: 43, guid: '0000000000000000000043', name: 'L1_Fin', storeyZ: 3, elevation: 3.05 },
+        { id: 44, guid: '0000000000000000000044', name: 'L2', storeyZ: 6, elevation: 6 },
+      ],
+    }])));
+
+    // Splitting #42 and #43 via floorHeight 0.10 or 0.025 (or elevation on #43 alone) must refuse atomically.
+    const plan010 = planStoreyLevelEdit(readStoreyInventory(s.store, s.view), { kind: 'floorHeight', storeyId: 42, Height: 0.10 });
+    expect(plan010.refusals.length).toBeGreaterThan(0);
+    expect(() => applyStoreyLevelEdit(s.store, s.editor, { kind: 'floorHeight', storeyId: 42, Height: 0.10 })).toThrow(/share one placement height/i);
+
+    const plan0025 = planStoreyLevelEdit(readStoreyInventory(s.store, s.view), { kind: 'floorHeight', storeyId: 42, Height: 0.025 });
+    expect(plan0025.refusals.length).toBeGreaterThan(0);
+
+    const planElev = planStoreyLevelEdit(readStoreyInventory(s.store, s.view), { kind: 'elevation', storeyId: 43, Elevation: 3.5 });
+    expect(planElev.refusals.length).toBeGreaterThan(0);
+
+    // Moving L2 alone (keeping the coincident pair together) still succeeds.
+    applyStoreyLevelEdit(s.store, s.editor, { kind: 'elevation', storeyId: 44, Elevation: 6.5 });
+    expect(storeyPlanFrame(s.store, 44, s.view)?.elevation).toBeCloseTo(6.5, 6);
+  });
+
+  it('24. deleting L0 moving an attached 3 m wall to L1 in a placeholder-Z building keeps 3 m height (and reports lifted walls unresized)', async () => {
+    const threeStoreyPlaceholder = () => makeStep([{
+      id: 13, guid: '0000000000000000000013', name: 'Bldg', buildingZ: 400,
+      storeys: [
+        { id: 41, guid: '0000000000000000000041', name: 'L0', storeyZ: 0, elevation: 0 },
+        { id: 42, guid: '0000000000000000000042', name: 'L1', storeyZ: 0, elevation: 3 },
+        { id: 43, guid: '0000000000000000000043', name: 'L2', storeyZ: 0, elevation: 6 },
+      ],
+    }]);
+
+    // 24a: unlifted 3 m L0 wall attached to L1; delete L0 moving contents to L1 -> binds to L2, stays 3 m (not 6 m), reapply is idempotent.
+    const s1 = session(await parse(threeStoreyPlaceholder()));
+    const w0 = addWall(s1, 41, 3);
+    setTopConstraintInStore(s1.store, s1.editor, w0, { kind: 'storeyAbove' });
+    const del1 = applyStoreyDelete(s1.store, s1.editor, 41, { kind: 'move', targetStoreyId: 42 });
+    expect(readTopAttachment(readStoreyInventory(s1.store, s1.view), w0)?.targetStoreyId).toBe(43);
+    expect(readAttachedTop(target(s1), w0, 'wall')).toBeCloseTo(3, 6);
+    expect(del1.unresizedAttachments).toEqual([]);
+    expect(setTopConstraintInStore(s1.store, s1.editor, w0, { kind: 'storeyAbove' }).remesh).toEqual([]);
+    expect(readAttachedTop(target(s1), w0, 'wall')).toBeCloseTo(3, 6);
+
+    // 24b: delete L1 while wall stays on L0 -> grows from 3 m to 6 m (L0 -> L2).
+    const s2 = session(await parse(threeStoreyPlaceholder()));
+    const wStay = addWall(s2, 41, 3);
+    setTopConstraintInStore(s2.store, s2.editor, wStay, { kind: 'storeyAbove' });
+    applyStoreyDelete(s2.store, s2.editor, 42, { kind: 'deleteContents' });
+    expect(readTopAttachment(readStoreyInventory(s2.store, s2.view), wStay)?.targetStoreyId).toBe(43);
+    expect(readAttachedTop(target(s2), wStay, 'wall')).toBeCloseTo(6, 6);
+
+    // 24c: lifted L0 wall (base 400.5, height 2.5) moved to L1 when L0 is deleted -> binds to L2, keeps 2.5 m, reported in unresizedAttachments.
+    const s3 = session(await parse(threeStoreyPlaceholder()));
+    const wLift = addWall(s3, 41, 3);
+    setTopConstraintInStore(s3.store, s3.editor, wLift, { kind: 'storeyAbove' });
+    applyStoreyLevelEdit(s3.store, s3.editor, { kind: 'elevation', storeyId: 41, Elevation: 0.5 });
+    const del3 = applyStoreyDelete(s3.store, s3.editor, 41, { kind: 'move', targetStoreyId: 42 });
+    expect(readTopAttachment(readStoreyInventory(s3.store, s3.view), wLift)?.targetStoreyId).toBe(43);
+    expect(readAttachedTop(target(s3), wLift, 'wall')).toBeCloseTo(2.5, 6);
+    expect(del3.unresizedAttachments).toContain(wLift);
+  });
 });

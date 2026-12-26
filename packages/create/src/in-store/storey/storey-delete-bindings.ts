@@ -52,8 +52,9 @@ export function planDeletionBindings(inventory: StoreyInventory, deleted: number
       let floorDelta: number | null = null;
       if (next) {
         if (placeholder) {
-          floorDelta = prev ? next.elevation - prev.elevation : null;
-          if (prev) {
+          const sameHome = home.expressId === homeId;
+          if (prev && sameHome) {
+            floorDelta = next.elevation - prev.elevation;
             targetWorldZ = floorZ(inventory, next.expressId);
           } else if (homeRecord && kind !== 'linear') {
             const sharedZ = floorZ(inventory, homeRecord.expressId);

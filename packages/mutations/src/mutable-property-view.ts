@@ -144,7 +144,7 @@ export class MutablePropertyView extends MutableOverlayState {
   peekNextExpressId(): number { return this.nextAllocatedId + 1; }
   setPredefinedSetNames(lookup: PredefinedSetLookup | null): void { this.predefinedSetNames = lookup ?? undefined; }
   /** With `readsByName`, the extractor also gets the test that `getForEntity` was called with. */ setOnDemandExtractor(extractor: NamedPropertyExtractor, options: { readsByName: true }): void; setOnDemandExtractor(extractor: PropertyExtractor): void;
-  setOnDemandExtractor(extractor: NamedPropertyExtractor, options?: { readsByName: true }): void { this.onDemandExtractor = extractor; this.namedExtractor = options?.readsByName ? extractor : null; }
+  setOnDemandExtractor(extractor: NamedPropertyExtractor, options?: { readsByName: true }): void { if (!this.hasPropertyBase()) this.noteBlindPropertyEntities(); this.onDemandExtractor = extractor; this.namedExtractor = options?.readsByName ? extractor : null; }
   setQuantityExtractor(extractor: QuantityExtractor): void { settlePendingQuantityUnits(this.overlayContext(), this.mutationHistory, id => this.getBaseQuantitiesForEntity(id, extractor)); this.quantityExtractor = extractor; }
   setQuantityBaseRevisions(provider: ((view: MutablePropertyView) => Iterable<QuantityBaseRevision>) | null): void { this.quantityBaseRevisions = provider; }
   getQuantityBaseRevisions(): Iterable<QuantityBaseRevision> { return this.quantityBaseRevisions?.(this) ?? []; }

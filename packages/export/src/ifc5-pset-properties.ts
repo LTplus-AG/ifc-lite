@@ -138,7 +138,7 @@ export function readPsetsForIfc5(dataStore: IfcDataStore, mutationView: MutableP
 function effectivePsets(dataStore: IfcDataStore, view: MutablePropertyView | null, entityId: number): readonly PsetLike[] {
   if (view) {
     const base = storePropertyBase(dataStore, view, entityId);
-    if (base) refuseBlindSetEdits(dataStore, view, entityId, base);
+    refuseBlindSetEdits(dataStore, view, entityId, base);
     return view.getForEntity(entityId, base && (() => base));
   }
   const eager = dataStore.properties?.getForEntity(entityId) ?? [];

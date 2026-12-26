@@ -156,4 +156,14 @@ describe('a view without a property base', () => {
     expect(names(blind)).toEqual(['A=a']);
     expect(blind.getMutations().at(-1)?.undone).toBeUndefined();
   });
+
+  it('does not emit duplicate deletion rows when a subclass overrides getBasePropertiesForEntity without a reader (#14977)', () => {
+    class HostOverrideView extends MutablePropertyView {
+      override getBasePropertiesForEntity(): ReturnType<typeof FILE_SETS> { return FILE_SETS(); }
+    }
+    const view = new HostOverrideView(null, 'm');
+    expect(view.hasPropertyBase()).toBe(false);
+    view.deleteProperty(1, 'Pset_X', 'B');
+    expect(view.getEffectiveChanges(1).filter(c => c.kind === 'property' && c.setName === 'Pset_X' && c.name === 'B')).toHaveLength(1);
+  });
 });

@@ -36,8 +36,10 @@ export function readSetOverlay(value: unknown, kind: Kind, setName: string | und
   if (kind === 'property') {
     const properties = propertyRows(members, setName).map(row => ({ ...row, type: row.type ?? PropertyValueType.String }));
     read = properties.length;
+    const blindSet = isRecord(created) && created.blindRename === true;
     side = { ...base, kind, entries: rows((row, name) => propertyEdit(row, name, setName)),
-      created: created === null ? null : { name: setName, globalId: id ?? '', properties } };
+      created: created === null ? null : { name: setName, globalId: id ?? '', properties,
+        ...(blindSet && { blindRename: true as const }), ...(blindSet && typeof created.renamedFrom === 'string' && { renamedFrom: created.renamedFrom }) } };
   } else {
     const quantities = quantityRows(members.map(row => isRecord(row) ? { ...row, quantityType: row.type } : row), setName)
       .map(({ quantityType, ...row }) => ({ ...row, type: quantityType }));
@@ -86,6 +88,7 @@ function propertyEdit(row: Fields, name: string, setName: string): PropertyMutat
     ...(removedIds !== undefined && { removedIds: removedIds as number[] }),
     ...(row.deleteAll === true && { deleteAll: true as const }),
     ...(row.renameDestination === true && { renameDestination: true as const }),
+    ...(row.blindRename === true && { blindRename: true as const }),
     ...(origin && { renamedFrom: origin }),
   };
   if (row.operation === 'DELETE') return { operation: 'DELETE', ...rename };

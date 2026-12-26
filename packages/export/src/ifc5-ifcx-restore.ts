@@ -307,8 +307,7 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
     const orderedChanges = [...(mutationView.getEffectiveChanges?.() ?? [])].sort((a, b) => rank(a.kind) - rank(b.kind));
 
     for (const id of new Set(orderedChanges.map(change => change.entityId))) {
-      const base = mutationView.isDeleted?.(id) ? undefined : storePropertyBase(dataStore, mutationView, id);
-      if (base) refuseBlindSetEdits(dataStore, mutationView, id, base);
+      if (!mutationView.isDeleted?.(id)) refuseBlindSetEdits(dataStore, mutationView, id, storePropertyBase(dataStore, mutationView, id));
     }
 
     const patchesByPath = new Map<string, Record<string, unknown>>();

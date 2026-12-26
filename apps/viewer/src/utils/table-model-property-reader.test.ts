@@ -9,7 +9,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { snapshotPropertyOverlay } from '../lib/ids/property-overlay-snapshot.js';
 import { createModelMutationView } from './model-mutation-view.js';
 
-it('leaves nothing behind when a property or quantity is added and deleted in a table model without properties or quantities', () => {
+it('leaves nothing behind when a property or quantity is added and deleted in a table model without properties or quantities (#14977)', () => {
   const strings = new StringTable();
   const properties = new PropertyTableBuilder(strings).build();
   const quantities = new QuantityTableBuilder(strings).build();

@@ -10,6 +10,7 @@
  */
 
 import type { PropertySet } from '@ifc-lite/data';
+import { attached } from './detached-sets.js';
 import { historyForMemberBefore } from './indexed-mutation-history.js';
 import { readPropertyMutation, type PropertyOverlayContext } from './property-overlay-ops.js';
 import { removedMemberIds } from './rename-member-visibility.js';
@@ -48,18 +49,37 @@ export function keepDeletion(history: Mutation[], context: () => Overlay, member
 }
 
 /** The state of one element that `refuseBlindEdits` reads. */
-type Rows = Pick<PropertyOverlayContext, 'propertyMutations' | 'propertyTargets' | 'propertyKeysByEntity' | 'deletedPsets' | 'newPsets'>;
+type Rows = Pick<PropertyOverlayContext, 'propertyMutations' | 'propertyTargets' | 'propertyKeysByEntity' | 'deletedPsets' | 'newPsets' | 'detachedSets'>;
+
+function hasBlindEdits(ctx: Rows, entityId: number, blindEntities?: ReadonlySet<number>): boolean {
+  if (blindEntities?.has(entityId)) return true;
+  for (const set of ctx.newPsets.get(entityId)?.values() ?? []) if (set.blindRename) return true;
+  for (const key of ctx.propertyKeysByEntity.get(entityId) ?? []) if (ctx.propertyMutations.get(key)?.blindRename) return true;
+  return false;
+}
 
 /**
  * Throw for an edit that a view without a reader accepted and an export cannot
  * write correctly. `base` is what the session could not see: the file's own sets
  * of the element. `predefined` names its predefined sets, also unreadable ones.
+ * When `base` is a callback (a view that already has a reader), the check runs
+ * only if `entityId` carries blind edits made before the reader connected.
  */
-export function refuseBlindEdits(ctx: Rows, entityId: number, base: readonly PropertySet[], predefined: Iterable<string>): void {
+export function refuseBlindEdits(
+  ctx: Rows, entityId: number,
+  baseOrFn: readonly PropertySet[] | (() => readonly PropertySet[]),
+  predefinedOrFn: Iterable<string> | (() => Iterable<string>),
+  blindEntities?: ReadonlySet<number>,
+): void {
+  const lazy = typeof baseOrFn === 'function';
+  if (lazy && !hasBlindEdits(ctx, entityId, blindEntities)) return;
+  const base = lazy ? baseOrFn() : baseOrFn;
+  const predefined = typeof predefinedOrFn === 'function' ? predefinedOrFn() : predefinedOrFn;
   const rowsOf = (set: string) => setPropertyMutations(entityId, set, ctx.propertyKeysByEntity, ctx.propertyMutations);
   const masked = (set: string) => ctx.deletedPsets.has(`${entityId}:${set}`);
   const created = ctx.newPsets.get(entityId);
-  const ordinary = base.filter(set => !set.predefined), ordinaryNames = new Set(ordinary.map(set => set.name));
+  const ordinary = attached(ctx.detachedSets, entityId, 'property', [...base], () => [...base]).filter(set => !set.predefined);
+  const ordinaryNames = new Set(ordinary.map(set => set.name));
   for (const name of new Set([...base.filter(set => set.predefined).map(set => set.name), ...predefined])) {
     if (ordinaryNames.has(name) || !(created?.has(name) || masked(name) || rowsOf(name).length)) continue;
     throw new Error(`Cannot export the edit of "${name}" on #${entityId}: it is a predefined property set (its values are attributes of the IFC record), which is read-only.`);
@@ -71,9 +91,9 @@ export function refuseBlindEdits(ctx: Rows, entityId: number, base: readonly Pro
   // Every place that a rename wrote. A view with a reader names the file's property there, a blind one cannot.
   const targets = new Set([...ctx.propertyKeysByEntity.get(entityId) ?? []].map(key => ctx.propertyTargets.get(key)?.[0]));
   const written = [...targets].flatMap(set => set === undefined ? [] : rowsOf(set).map(([, row]) => row))
-    .filter(row => row.operation === 'SET' && row.renameDestination);
-  for (const { renamedFrom, name } of created?.values() ?? []) {
-    if (renamedFrom === undefined) continue;
+    .filter(row => row.operation === 'SET' && row.renameDestination && (!lazy || row.blindRename));
+  for (const { renamedFrom, name, blindRename } of created?.values() ?? []) {
+    if (renamedFrom === undefined || (lazy && !blindRename)) continue;
     const seen = new Set(rowsOf(renamedFrom).map(([member]) => member));
     // A deletion with a reader leaves a row for each property of the set.
     if (masked(renamedFrom) && ordinary.some(set => set.name === renamedFrom && set.properties.some(property => !seen.has(property.name)))) {
@@ -87,6 +107,7 @@ export function refuseBlindEdits(ctx: Rows, entityId: number, base: readonly Pro
     if (masked(set.name)) continue;
     for (const [name, row] of rowsOf(set.name)) {
       if (!set.properties.some(property => property.name === name)) continue;
+      if (lazy && !row.blindRename) continue;
       if (blind && row.renameRemoval && !removedMemberIds(row) && !claimed.has(JSON.stringify([set.name, name]))) {
         refuseRename(`"${set.name}.${name}"`, 'so the type and unit it has in the file are unknown');
       }

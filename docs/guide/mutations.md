@@ -602,13 +602,13 @@ Set the reader before the first edit. Without one the view sees only its own edi
 ```typescript
 import { extractPropertiesOnDemand } from '@ifc-lite/parser';
 
-view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id));
+view.setOnDemandExtractor((id, current = view, occurrenceId = id) => extractPropertiesOnDemand(store, id, current, occurrenceId));
 ```
 
 The STEP, IFCX and Parquet exporters read the other properties of the model from their own store when the view has no reader, so none is lost, and leave the view as it is. Some edits still need the reader:
 
 - `deleteProperty` returns `null` and records nothing for a property the view cannot see. A property edited before in the same session, and a whole set, can be deleted. A deletion in an imported journal is always kept.
-- An export refuses the rename of a set or property that is in the file, and a rename to a name that the file already has. It also refuses the edit of a predefined set, which a view with a reader and `setPredefinedSetNames` refuses at once. An exporter of your own gets the same checks from `view.refuseBlindEdits(id, setsOfTheFile)`.
+- An export refuses the rename of a set or property that is in the file, and a rename to a name that the file already has. It also refuses the edit of a predefined set, which a view with a reader and `setPredefinedSetNames` refuses at once. An exporter of your own gets the same checks from `view.refuseBlindEdits(id, setsOfTheFile, predefinedNames)`, where `predefinedNames` comes from `extractPredefinedPropertySetNames`. Without `predefinedNames`, an empty predefined set such as `Lining` is not refused.
 - Undo and redo with `replayRecord` (or `replayPropertyMutation`), so that the view knows which edit is meant. Without a record, `deleteProperty(…, true)` can be the undo of a creation or the redo of a deletion. Where both fit, the view takes it as the undo, and an export keeps the property of the file.
 
 To look for a few sets on many elements, pass a name test: `view.getForEntity(id, undefined, { asked: name => name === 'Pset_WallCommon' })` returns the same sets as a filter of the full answer, and a parsed STEP model does not decode the others. An extractor of your own is called as before and returns all sets, and the view leaves out the others. To save reading them, register it with `view.setOnDemandExtractor(extractor, { readsByName: true })`: it then receives `{ asked }` as its fourth argument in such a read, and may leave out the sets whose name `asked` refuses. A later `setOnDemandExtractor(other)` ends this. The test must give the same answer each time for the same name. Sets that the element inherits from its type are not part of this answer; a filter still decodes those in full.

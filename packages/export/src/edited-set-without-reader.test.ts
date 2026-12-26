@@ -663,4 +663,79 @@ describe('an edited property set of a view without a property reader (#14977)', 
     liningView.setProperty(TYPE, 'Lining', 'LiningDepth', 60, PropertyValueType.Real);
     expect(() => step(minimal, liningView)).toThrow(/edit of "Lining".*predefined property set/);
   });
+
+  it('applies identity-based detach masks before rename validation across exporters (#14977)', async () => {
+    const store = await parse();
+    // Detach the sole Pset_X by GlobalId, then rename Pset_New -> Pset_X: destination is free.
+    const view = new MutablePropertyView(null, 'm');
+    view.deletePropertySet(WALL, 'Pset_X', { globalId: guid(23) });
+    view.setProperty(WALL, 'Pset_New', 'C', 'c', PropertyValueType.Label);
+    view.renameProperty([WALL], { psetName: 'Pset_New' }, { psetName: 'Pset_X' });
+
+    expect(await readBack(step(store, view), WALL)).toMatchObject({ 'Pset_X.C': ['c', 'IFCLABEL', undefined] });
+    expect(new Ifc5Exporter(store, null, view).export({ onlyKnownProperties: false }).content).toContain('bsi::ifc::v5a::Pset_X::C');
+    expect((await new ParquetExporter(store, undefined, view).exportTable('properties')).byteLength).toBeGreaterThan(0);
+
+    // Detach only ONE of the two Pset_Dup sets by GlobalId: the second remains attached, so renaming onto Pset_Dup still refuses.
+    const dupView = new MutablePropertyView(null, 'm');
+    dupView.deletePropertySet(WALL, 'Pset_Dup', { globalId: guid(26) });
+    dupView.setProperty(WALL, 'Pset_New', 'C', 'c', PropertyValueType.Label);
+    dupView.renameProperty([WALL], { psetName: 'Pset_New' }, { psetName: 'Pset_Dup' });
+    expect(() => step(store, dupView)).toThrow(/has a set "Pset_Dup"/);
+    expect(() => new Ifc5Exporter(store, null, dupView).export({ onlyKnownProperties: false })).toThrow(/has a set "Pset_Dup"/);
+    await expect(new ParquetExporter(store, undefined, dupView).exportTable('properties')).rejects.toThrow(/has a set "Pset_Dup"/);
+  });
+
+  it('still refuses blind renames and predefined-set edits when a reader is attached later (#14977)', async () => {
+    const store = await parse(), hash = { sourceContentHash: 'a'.repeat(64) };
+    const attach = (v: MutablePropertyView) => v.setOnDemandExtractor((id, current = v, owner = id) => extractPropertiesOnDemand(store, id, current, owner));
+
+    // 1. Blind whole-set rename Pset_X -> Pset_Y, then reader attached: must refuse across STEP, merged STEP, IFCX, and Parquet.
+    const setRename = new MutablePropertyView(null, 'm');
+    setRename.setProperty(WALL, 'Pset_X', 'B', 'new', PropertyValueType.Label);
+    setRename.renameProperty([WALL], { psetName: 'Pset_X' }, { psetName: 'Pset_Y' });
+    const savedSnapshot = snapshotOverlay(setRename, hash);
+    const savedJournal = setRename.exportMutations();
+    attach(setRename);
+    expect(() => step(store, setRename)).toThrow(/rename of "Pset_X".*other properties were not renamed/);
+    await expect(new MergedExporter([{ id: 'a', name: 'A', dataStore: store, mutationView: setRename }]).exportAsync({ schema: 'IFC4' })).rejects.toThrow(/rename of "Pset_X".*other properties were not renamed/);
+    expect(() => new Ifc5Exporter(store, null, setRename).export({ onlyKnownProperties: false })).toThrow(/rename of "Pset_X".*other properties were not renamed/);
+    await expect(new ParquetExporter(store, undefined, setRename).exportTable('properties')).rejects.toThrow(/rename of "Pset_X".*other properties were not renamed/);
+
+    // Same blind whole-set rename reopened from a saved snapshot or imported journal into a reader view: still refuses.
+    const reopened = makeView(store, 'reader');
+    restoreOverlay(reopened, savedSnapshot, hash);
+    expect(() => step(store, reopened)).toThrow(/rename of "Pset_X".*other properties were not renamed/);
+    const imported = makeView(store, 'reader');
+    imported.importMutations(savedJournal);
+    expect(await readBack(step(store, imported), WALL)).toMatchObject({
+      'Pset_Y.A': ['a', 'IFCLABEL', undefined],
+      'Pset_Y.B': ['new', 'IFCIDENTIFIER', undefined],
+      'Pset_Y.Depth': [120, 'IFCLENGTHMEASURE', 'mm'],
+    });
+
+    // 2. Blind property rename Pset_X.B -> Pset_X.B2, then reader attached: still refuses.
+    const propRename = new MutablePropertyView(null, 'm');
+    propRename.setProperty(WALL, 'Pset_X', 'B', 'new', PropertyValueType.Label);
+    propRename.renameProperty([WALL], { psetName: 'Pset_X', propName: 'B' }, { psetName: 'Pset_X', propName: 'B2' });
+    attach(propRename);
+    expect(() => step(store, propRename)).toThrow(/rename of "Pset_X\.B".*type and unit/);
+
+    // 3. Blind edit of an empty predefined set, then reader attached: still refuses.
+    const emptyLiningStore = await parse(SOURCE.replace(`#34=IFCDOORLININGPROPERTIES('${guid(34)}',$,'Lining',$,50.,$,$,$,$,$,$,$,$,$,$,$,$);`, `#34=IFCDOORLININGPROPERTIES('${guid(34)}',$,'Lining',$,$,$,$,$,$,$,$,$,$,$,$,$,$);`));
+    const lining = new MutablePropertyView(null, 'm');
+    lining.setProperty(TYPE, 'Lining', 'LiningDepth', 60, PropertyValueType.Real);
+    lining.setOnDemandExtractor((id, current = lining, owner = id) => extractPropertiesOnDemand(emptyLiningStore, id, current, owner));
+    expect(() => step(emptyLiningStore, lining)).toThrow(/edit of "Lining".*predefined property set/);
+
+    // 4. Control: blind rename of a purely in-session set (not in file), then reader attached: exports cleanly.
+    const inSession = new MutablePropertyView(null, 'm');
+    inSession.setProperty(WALL, 'Pset_OnlyNew', 'C', 'c', PropertyValueType.Label);
+    inSession.renameProperty([WALL], { psetName: 'Pset_OnlyNew' }, { psetName: 'Pset_OnlyNew2' });
+    attach(inSession);
+    expect(await readBack(step(store, inSession), WALL)).toMatchObject({
+      'Pset_X.A': ['a', 'IFCLABEL', undefined],
+      'Pset_OnlyNew2.C': ['c', 'IFCLABEL', undefined],
+    });
+  });
 });

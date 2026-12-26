@@ -51,7 +51,8 @@ export class MutableOverlayState extends OverlayRevisions {
   protected detachedSets: DetachedSets = new Map();
   protected deletedPsets: Set<string> = new Set(); // `${entityId}:${psetName}`
   protected deletedQsets: Set<string> = new Set(); // `${entityId}:${qsetName}`
-  protected newPsets: Map<number, Map<string, PropertySet & { renamedFrom?: string }>> = new OrderedOverlayMap(); // entityId -> psetName -> PropertySet
+  protected newPsets: Map<number, Map<string, PropertySet & { renamedFrom?: string; blindRename?: true }>> = new OrderedOverlayMap(); // entityId -> psetName -> PropertySet
+  protected readonly blindPropertyEntities = new Set<number>();
   protected newQsets: Map<number, Map<string, QuantitySet>> = new Map(); // entityId -> qsetName -> QuantitySet
   protected attributeMutations: Map<string, AttributeMutation> = new Map(); // `${entityId}:attr:${attrName}`
   protected positionalAttrMutations: Map<number, Map<number, IfcAttributeValue>> = new Map(); // entityId -> argIndex -> value
@@ -163,7 +164,8 @@ export class MutableOverlayState extends OverlayRevisions {
   /** Current property overrides targeting `psetName` on `entityId`, from the overlay index. */
   getPropertyMutationsForSet(entityId: number, psetName: string): Array<readonly [string, Readonly<PropertyMutation>]> { return setPropertyMutations(entityId, psetName, this.propertyKeysByEntity, this.propertyMutations); }
   /** For an export of a view without a property reader: throws for an edit that the file's own sets (`base`) show to be wrong (#14977). */
-  refuseBlindEdits(entityId: number, base: readonly PropertySet[], predefinedNames: Iterable<string> = []): void { refuseBlindEdits(this.overlayState(), entityId, base, predefinedNames); }
+  refuseBlindEdits(entityId: number, base: readonly PropertySet[] | (() => readonly PropertySet[]), predefinedNames: Iterable<string> | (() => Iterable<string>) = []): void { refuseBlindEdits(this.overlayState(), entityId, base, predefinedNames, this.blindPropertyEntities); }
+  protected noteBlindPropertyEntities(): void { for (const id of [...this.propertyKeysByEntity.keys(), ...this.newPsets.keys()]) this.blindPropertyEntities.add(id); for (const key of this.deletedPsets) this.blindPropertyEntities.add(Number(key.slice(0, key.indexOf(':')))); }
 
   /** Narrow creations by effective class; source rows remain conservative
    * candidates because this overlay does not own the immutable source index. */

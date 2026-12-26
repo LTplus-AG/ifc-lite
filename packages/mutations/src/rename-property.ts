@@ -77,7 +77,7 @@ export function renamePropertyOverlay(
     const blind = ctx.hasPropertyBase() || ctx.deletedPsets.has(`${id}:${source.name}`) ? undefined : source.name;
     deletePropertySetOverlay(ctx, id, source.name).renamedPath = renamedPath;
     createPropertySetOverlay(ctx, id, to.psetName, source.properties, {
-      name: source.renamedFrom ?? baseSets[0]?.name ?? blind, origins, maskBase: base.some(set => set.name === to.psetName),
+      name: source.renamedFrom ?? baseSets[0]?.name ?? blind, origins, maskBase: base.some(set => set.name === to.psetName), blind: !ctx.hasPropertyBase(),
     }).renamedPath = renamedPath;
     return;
   }

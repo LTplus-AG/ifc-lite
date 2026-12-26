@@ -58,6 +58,15 @@ function withEntityReader(store: IfcDataStore): IfcDataStore {
   };
 }
 
+function readStorePropertyBase(store: IfcDataStore, view: MutablePropertyView, entityId: number): PropertySet[] {
+  const baseId = view.resolveBaseEntityId?.(entityId) ?? entityId;
+  // A model without STEP bytes (server, table) has its properties in the table alone.
+  if (!store.source?.length) return store.properties?.getForEntity(baseId) ?? [];
+  const current = asMetadataReadView(view);
+  if (!current && !store.onDemandPropertyMap) return store.properties?.getForEntity(baseId) ?? [];
+  return asPropertySets(extractPropertiesOnDemand(withEntityReader(store), baseId, current, entityId));
+}
+
 /**
  * The file's own property sets of `entityId`, for a view that has no reader for
  * them; undefined when the view reads its own (or is too old to say). Without
@@ -67,21 +76,18 @@ function withEntityReader(store: IfcDataStore): IfcDataStore {
  */
 export function storePropertyBase(store: IfcDataStore, view: MutablePropertyView, entityId: number): PropertySet[] | undefined {
   if (typeof view.hasPropertyBase !== 'function' || view.hasPropertyBase()) return undefined;
-  const baseId = view.resolveBaseEntityId?.(entityId) ?? entityId;
-  // A model without STEP bytes (server, table) has its properties in the table alone.
-  if (!store.source?.length) return store.properties?.getForEntity(baseId) ?? [];
-  const current = asMetadataReadView(view);
-  if (!current && !store.onDemandPropertyMap) return store.properties?.getForEntity(baseId) ?? [];
-  return asPropertySets(extractPropertiesOnDemand(withEntityReader(store), baseId, current, entityId));
+  return readStorePropertyBase(store, view, entityId);
 }
 
-/** Refuse the edits that a view without a reader accepted and that `base`, which it could not see, shows to be wrong. */
-export function refuseBlindSetEdits(store: IfcDataStore, view: MutablePropertyView, entityId: number, base: readonly PropertySet[]): void {
+/** Refuse the edits that a view without a reader accepted and that `base`, which it could not see, shows to be wrong.
+ * When `base` is undefined (a reader is attached now), checks lazily so edits made before the reader connected are still caught. */
+export function refuseBlindSetEdits(store: IfcDataStore, view: MutablePropertyView, entityId: number, base?: readonly PropertySet[]): void {
   if (typeof view.refuseBlindEdits !== 'function') return;
   const current = asMetadataReadView(view);
   // Also names the predefined sets whose values the parser cannot read.
-  view.refuseBlindEdits(entityId, base, current && store.source?.length
-    ? extractPredefinedPropertySetNames(withEntityReader(store), view.resolveBaseEntityId(entityId), current, entityId) : undefined);
+  const predefined = () => current && store.source?.length
+    ? extractPredefinedPropertySetNames(withEntityReader(store), view.resolveBaseEntityId(entityId), current, entityId) : [];
+  view.refuseBlindEdits(entityId, base ?? (() => readStorePropertyBase(store, view, entityId)), base ? predefined() : predefined);
 }
 
 /** A new occurrence's saved definitions are reached through its new

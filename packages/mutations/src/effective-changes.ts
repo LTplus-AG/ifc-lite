@@ -255,6 +255,7 @@ function collectPropertyChanges(
     // Without a property reader only the row itself tells that a property of the file is gone (#14977).
     if (resolvers.hasPropertyBase?.() !== false) continue;
     for (const key of entityPropKeys) {
+      if (visited.has(key)) continue;
       const [setName, name] = snapshot.propertyTargets?.get(key) ?? [];
       if (setName === undefined || snapshot.propertyMutations.get(key)?.operation !== 'DELETE' || snapshot.deletedPsets.has(`${entityId}:${setName}`)) continue;
       changes.push({ entityId, kind: 'property', setName, name, deleted: true });

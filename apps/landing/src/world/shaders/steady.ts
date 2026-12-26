@@ -8,11 +8,12 @@
  *
  * What the frame before shows is held to the range of the nine pixels around it now, so nothing that has gone drags a trail.
  */
-import { SPACE } from './common.js';
+import { FINITE, SPACE } from './common.js';
 
 export const STEADY = /* glsl */ `
 precision highp float;
 ${SPACE}
+${FINITE}
 uniform sampler2D source, before, depth;
 uniform mat4 toBefore;  // view space (camera distance 1) to the clip space of the frame before
 uniform mat4 toLevel;   // view space to the units the lake is given in
@@ -41,13 +42,14 @@ vec3 sharp(vec2 uv) {
 
 void main() {
   color = texture(source, vUv);
+  color.rgb = mended(source, vUv);
   // A thin line moves with what is nearest around it, not with the ground behind.
   float front = texture(depth, vUv).r;
   vec3 now = squeeze(color.rgb * exposure), least = now, most = now;
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     if (x == 0 && y == 0) continue;
     vec2 uv = vUv + vec2(x, y) * texel;
-    vec3 c = squeeze(texture(source, uv).rgb * exposure);
+    vec3 c = squeeze(mended(source, uv) * exposure);
     least = min(least, c);
     most = max(most, c);
     float d = texture(depth, uv).r;

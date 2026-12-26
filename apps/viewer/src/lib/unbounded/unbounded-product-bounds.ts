@@ -5,6 +5,7 @@
 import { isStorageLost } from './opfs-storage-error.js';
 import type { MeasuredBounds, ProductBounds } from './unbounded-bounds-probe.js';
 import type { UnboundedDataStore } from './unbounded-data-store.js';
+import type { OnFrame } from './unbounded-framed-tiles.js';
 import type { TileDemand } from './unbounded-tile-demand.js';
 import { isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
 
@@ -40,16 +41,16 @@ function union(a: ProductBounds | null, b: ProductBounds | null): ProductBounds 
 export function bindProductBounds(
   store: Pick<UnboundedDataStore, 'productBounds'>, demand: Pick<TileDemand, 'meshProductBounds'>,
   originYup: readonly [number, number, number], session: AbortSignal,
-  onStorageLost: (error: Error) => void,
+  onStorageLost: (error: Error) => void, onFrame?: OnFrame,
 ): void {
   // The demand queues one bounds job at a time, so a request waits for the one it replaces.
   let last: Promise<unknown> = Promise.resolve();
   const source: ProductBoundsSource = (ids, signal) => {
     const deadline = AbortSignal.timeout(DEADLINE_MS);
     const either = AbortSignal.any([signal, deadline]);
+    const unique = [...new Set(ids)];
+    const products = pickProducts(unique);
     const run = last.then(async () => {
-      const unique = [...new Set(ids)];
-      const products = pickProducts(unique);
       let found: MeasuredBounds = { box: null, unread: unique.length - products.length };
       const parts: Uint32Array[] = [];
       for (let start = 0; start < products.length; start += CHUNK) parts.push(products.slice(start, start + CHUNK));
@@ -85,6 +86,7 @@ export function bindProductBounds(
       }
       return found;
     });
+    onFrame?.(products, signal, run);
     last = run.catch(() => { /* swallow-ok: the caller of this request handles its error */ });
     return run;
   };

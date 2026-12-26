@@ -17,6 +17,7 @@ import { createContext, lazy, useContext, useEffect, type ComponentType, type La
 import { isChunkLoadError } from './chunk-load-error.js';
 import { afterChunkReloadWindow, recoverChunkLoad } from './chunk-version-skew.js';
 import { posthog } from './analytics.js';
+import { errorCaptureProps } from './load-errors.js';
 
 /** True under a `ChunkErrorBoundary`, which has a fallback for a failed chunk. */
 export const ChunkBoundaryContext = createContext(false);
@@ -30,17 +31,54 @@ export const ChunkHostContext = createContext<{ chunk: unknown; open: boolean; c
 
 const reportedChunks = new WeakSet<object>();
 
+function chunkCaptureProps(
+  error: unknown,
+  context: 'lazy_chunk_boundary' | 'lazy_chunk_unavailable',
+  chunk?: string,
+): Record<string, unknown> {
+  return {
+    ...errorCaptureProps(error),
+    app_version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev',
+    app_build_sha: typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : 'dev',
+    context,
+    ...(chunk ? { lazy_chunk: chunk } : {}),
+  };
+}
+
 /** Share reporting when the same rejected import reaches multiple consumers. */
-export function captureUnavailableChunk(error: unknown, label?: string): void {
+export function captureUnavailableChunk(
+  error: unknown,
+  label?: string,
+  context: 'lazy_chunk_boundary' | 'lazy_chunk_unavailable' = label ? 'lazy_chunk_boundary' : 'lazy_chunk_unavailable',
+): void {
   if (typeof error === 'object' && error !== null) {
     if (reportedChunks.has(error)) return;
     reportedChunks.add(error);
   }
   afterChunkReloadWindow(() => {
-    posthog.captureException(error, label
-      ? { context: 'lazy_chunk_boundary', lazy_chunk: label }
-      : { context: 'lazy_chunk_unavailable' });
+    posthog.captureException(error, chunkCaptureProps(error, context, label));
   });
+}
+
+/**
+ * Handle a rejected imperative dynamic `import()` outside `React.lazy`:
+ * routes chunk-load failures through the shared outdated-file recovery
+ * (`recoverChunkLoad` / `StaleDeploymentNotice`) and reports once to PostHog
+ * with which chunk failed and which build it was.
+ */
+export function handleChunkImportError(error: unknown, chunk: string): void {
+  if (isChunkLoadError(error)) {
+    recoverChunkLoad(error);
+    captureUnavailableChunk(error, chunk, 'lazy_chunk_unavailable');
+    console.warn(`[lazy-chunk] "${chunk}" unavailable:`, error);
+    return;
+  }
+  console.error(`[lazy-chunk] "${chunk}" failed:`, error);
+  if (typeof error === 'object' && error !== null) {
+    if (reportedChunks.has(error)) return;
+    reportedChunks.add(error);
+  }
+  posthog.captureException(error, chunkCaptureProps(error, 'lazy_chunk_unavailable', chunk));
 }
 
 type DialogProps = { open: boolean; onOpenChange: (open: boolean) => void };

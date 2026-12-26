@@ -4,7 +4,7 @@
 
 /** Parquet exporter for ara3d BOS-compatible format */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import type { EffectiveRelationshipOverlay, IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { EntityFlags, IFC_ENTITY_NAMES, exactTypeName } from '@ifc-lite/data';
@@ -15,7 +15,7 @@ import { PARQUET_UINT32_COLUMNS } from './parquet-uint32-columns.js';
 import { writePropertiesOnDemand, writeQuantitiesOnDemand } from './parquet-exporter-ondemand.js';
 import { propertyValueTypeToString, quantityTypeToString } from './parquet-type-strings.js';
 import { appendCreatedParquetEntityRows } from './parquet-created-entity-rows.js';
-import { parquetRelationshipRows } from './parquet-relationship-rows.js';
+import { parquetRelationshipOverlay, parquetRelationshipRows } from './parquet-relationship-rows.js';
 import { buildIndexBufferColumns, buildMeshColumns, buildVertexBufferColumns } from './parquet-geometry-tables.js';
 import { buildParquetMetadata } from './parquet-metadata.js';
 
@@ -78,7 +78,8 @@ export class ParquetExporter {
         files.set('Properties.parquet', await this.writeProperties(count => { propertyCount = count; }));
         files.set('Quantities.parquet', await this.writeQuantities());
         const effective = this.getEffective();
-        const relationshipRows = parquetRelationshipRows(this.store, this.mutationView, effective);
+        const overlay = this.mutationView && parquetRelationshipOverlay(this.store, this.mutationView, effective);
+        const relationshipRows = parquetRelationshipRows(this.store, this.mutationView, effective, overlay);
         files.set('Relationships.parquet', await this.toParquet(relationshipRows));
         files.set('Strings.parquet', await this.writeStrings());
 
@@ -91,7 +92,7 @@ export class ParquetExporter {
 
         // Spatial hierarchy
         if (this.store.spatialHierarchy || effective) {
-            files.set('SpatialHierarchy.parquet', await this.writeSpatialHierarchy(relationshipRows, effective));
+            files.set('SpatialHierarchy.parquet', await this.writeSpatialHierarchy(relationshipRows, effective, overlay));
         }
 
         // Metadata
@@ -304,10 +305,11 @@ export class ParquetExporter {
     private async writeSpatialHierarchy(
         relationships: ReturnType<typeof parquetRelationshipRows>,
         effective: EffectiveEntityIndex | null,
+        overlay: EffectiveRelationshipOverlay | null,
     ): Promise<Uint8Array> {
         let rows;
-        if (effective) {
-            rows = parquetSpatialRows(relationships, effective);
+        if (effective && overlay) {
+            rows = parquetSpatialRows(this.store, overlay, relationships, effective);
         } else {
             if (!this.store.spatialHierarchy) {
                 throw new Error('Spatial hierarchy not available');

@@ -7,7 +7,7 @@ use crate::services::data_model::{DataModel, MaterialAssociation, Property, Prop
 use arrow::array::{Array, BooleanArray, Float64Array};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
-fn read_section(section: &[u8]) -> RecordBatch {
+pub(super) fn read_section(section: &[u8]) -> RecordBatch {
     let reader = ParquetRecordBatchReaderBuilder::try_new(bytes::Bytes::copy_from_slice(section))
         .expect("parquet reader")
         .build()
@@ -17,7 +17,7 @@ fn read_section(section: &[u8]) -> RecordBatch {
 }
 
 /// Split the combined data-model payload into its length-prefixed sections.
-fn split_sections(payload: &[u8]) -> Vec<Vec<u8>> {
+pub(super) fn split_sections(payload: &[u8]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     let mut offset = 0usize;
     while offset + 4 <= payload.len() {

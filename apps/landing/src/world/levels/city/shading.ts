@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Shading shared by everything in the quarter: ground photograph by place, sun with cast shadow, sky, haze. */
+import { DIRECTIONS } from '../../shaders/common.js';
 import { DAYLIGHT_GLSL } from '../site/daylight.js';
 import { SHADOW_GLSL } from './shadow.js';
 
@@ -23,6 +24,7 @@ void main() {
 }`;
 
 export const COMMON_GLSL = /* glsl */ `
+${DIRECTIONS}
 ${DAYLIGHT_GLSL}
 ${SHADOW_GLSL}
 uniform sampler2D photoNear, photoFar, photoHome, skyMap, noiseMap;
@@ -76,7 +78,7 @@ float plot(vec2 p, float pixel) {
 }
 
 void main() {
-  vec3 normal = normalize(cross(dFdx(vMetres), dFdy(vMetres)));
+  vec3 normal = facet(vMetres, vec3(0.0, 1.0, 0.0));
   if (normal.y < 0.0) normal = -normal;
   float steep = smoothstep(0.75, 0.35, normal.y);
   vec3 colour = photo(vMetres.xz, 0.0);
@@ -127,7 +129,7 @@ export const ROOF = /* glsl */ `
 ${COMMON_GLSL}
 varying vec3 vRoof;
 void main() {
-  vec3 normal = normalize(cross(dFdx(vMetres), dFdy(vMetres)));
+  vec3 normal = facet(vMetres, vec3(0.0, 1.0, 0.0));
   // The sides of chimneys and parapets stand upright: rounding must not decide pixel by pixel that they face down.
   bool under = normal.y < -0.05;
   if (under) normal = -normal;

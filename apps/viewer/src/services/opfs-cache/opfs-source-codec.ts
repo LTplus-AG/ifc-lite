@@ -81,6 +81,43 @@ export function encodeOpfsSource(transfer: IfcSourceTransfer): ArrayBuffer {
   }, packer);
 }
 
+type BlockedTransfer = Extract<IfcSourceTransfer, { kind: 'blocked' }>;
+
+/** Most blocks stored verbatim for `readableAtReopen` (2 MiB of a 64 KiB-block source). */
+const MAX_VERBATIM_BLOCKS = 32;
+
+/**
+ * Store the blocks holding `ranges` (records the reopening render reads, such as
+ * every storey) verbatim, so that render copies them instead of inflating each.
+ * `read` returns uncompressed source bytes. A longer list keeps its first blocks.
+ */
+export function storeReadableAtReopen(
+  transfer: BlockedTransfer,
+  ranges: Iterable<{ byteOffset: number; byteLength: number }>,
+  read: (start: number, end: number) => Uint8Array,
+): BlockedTransfer {
+  const { blocks, index, storedMask, blockSize, totalLength } = transfer;
+  const wanted = new Set<number>();
+  for (const { byteOffset, byteLength } of ranges) {
+    if (!(byteLength > 0) || byteOffset < 0 || byteOffset + byteLength > totalLength) continue;
+    const last = Math.floor((byteOffset + byteLength - 1) / blockSize);
+    for (let i = Math.floor(byteOffset / blockSize); i <= last && wanted.size < MAX_VERBATIM_BLOCKS; i++) if (storedMask[i] !== 1) wanted.add(i);
+  }
+  if (wanted.size === 0) return transfer;
+  const parts: Uint8Array[] = [];
+  const nextIndex = new Uint32Array(index.length);
+  const nextMask = storedMask.slice();
+  for (let i = 0; i < storedMask.length; i++) {
+    if (wanted.has(i)) nextMask[i] = 1;
+    const part = wanted.has(i) ? read(i * blockSize, Math.min((i + 1) * blockSize, totalLength)) : blocks.subarray(index[i], index[i + 1]);
+    parts.push(part);
+    nextIndex[i + 1] = nextIndex[i] + part.byteLength;
+  }
+  const nextBlocks = new Uint8Array(nextIndex[storedMask.length]);
+  parts.forEach((part, i) => nextBlocks.set(part, nextIndex[i]));
+  return { ...transfer, blocks: nextBlocks, index: nextIndex, storedMask: nextMask };
+}
+
 /** Decode `source.bin` into a zero-copy `IfcSourceBytes`, or null on any corruption/version mismatch. */
 export function decodeOpfsSource(buffer: ArrayBuffer, verifyPayload = true): IfcSourceBytes | null {
   const unpacked = unpackFramedSection<SourceTable>(buffer, SRC_MAGIC, OPFS_SNAPSHOT_FORMAT_VERSION, verifyPayload);

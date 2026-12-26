@@ -5,10 +5,12 @@
 /** #6499: immutable spatial facts belong to the model slot, not its GUID roots. */
 import { computeTransformMatrix, extractGeoreferencingOnDemand, type GeoreferenceInfo, type IfcDataStore, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
 import type { AABB, CoordinateInfo, RtcFrame, Vec3 } from '@ifc-lite/geometry';
-import type { ModelSlot } from '@ifc-lite/collab';
+import type { CollabSession, ModelSlot } from '@ifc-lite/collab';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { positionCompletion } from '@/lib/geo/complete-position';
-import { getEffectiveGeoreference, getIfcLengthUnitScale, type GeorefMutationDataLike } from '@/lib/geo/effective-georef';
+import { foreignPositionFields, getEffectiveGeoreference, getIfcLengthUnitScale, type GeorefMutationDataLike } from '@/lib/geo/effective-georef';
+import { markGeoreferenceStated, markGeoreferenceUnstated } from '@/lib/geo/georef-edit-refusal';
+import { collabNotice, isRoomNoticeError, roomNoticeError } from './collab-notices';
 
 interface RoomSpatialContext {
   version: 1;
@@ -52,6 +54,11 @@ function parseOptionalString(value: unknown): { ok: true; value: string | undefi
   if (value === undefined) return { ok: true, value: undefined };
   return typeof value === 'string' ? { ok: true, value } : { ok: false };
 }
+/** Which of `names` a marker lists; `undefined` without one, and `null` for anything else. */
+function parseNames<T extends string>(value: unknown, names: readonly T[]): T[] | undefined | null {
+  if (value === undefined) return undefined;
+  return Array.isArray(value) && value.every((name) => names.includes(name)) ? names.filter((name) => value.includes(name)) : null;
+}
 function parseMapConversion(value: unknown): MapConversion | null {
   if (!record(value)) return null;
   // A rigid operation is refused whatever carries it: an ePSet_RigidOperation reports the ePSet source (#12262).
@@ -64,6 +71,9 @@ function parseMapConversion(value: unknown): MapConversion | null {
   const factorX = parseOptionalFinite(value.factorX);
   const factorY = parseOptionalFinite(value.factorY);
   const factorZ = parseOptionalFinite(value.factorZ);
+  const unstated = parseNames(value.unstated, ['eastings', 'northings', 'orthogonalHeight']);
+  const zeroFactors = parseNames(value.zeroFactors, ['factorX', 'factorY', 'factorZ']);
+  if (unstated === null || zeroFactors === null) return null;
   if (!xAxisAbscissa.ok || !xAxisOrdinate.ok || !scale.ok || !factorX.ok || !factorY.ok || !factorZ.ok) return null;
   return {
     id: value.id,
@@ -78,6 +88,8 @@ function parseMapConversion(value: unknown): MapConversion | null {
     ...(factorX.value !== undefined ? { factorX: factorX.value } : {}),
     ...(factorY.value !== undefined ? { factorY: factorY.value } : {}),
     ...(factorZ.value !== undefined ? { factorZ: factorZ.value } : {}),
+    ...(unstated?.length ? { unstated } : {}),
+    ...(zeroFactors?.length ? { zeroFactors } : {}),
   };
 }
 function parseProjectedCrs(value: unknown): ProjectedCRS | null {
@@ -193,7 +205,7 @@ function parseCoordinateInfo(value: unknown): CoordinateInfo | null {
 /** One validator for owner writes and untrusted persisted/remote slot reads. */
 export function decodeRoomSpatialContext(value: unknown): RoomSpatialContext | undefined {
   if (value === undefined) return undefined; // Rooms created before #6499 retain their zero frame.
-  const invalid = () => new Error('The shared model has invalid or unsupported spatial metadata. Ask its owner to share it again.');
+  const invalid = () => roomNoticeError(collabNotice.spatialInvalid());
   if (!record(value) || value.version !== 1 || !finite(value.lengthUnitScale) || value.lengthUnitScale <= 0) {
     throw invalid();
   }
@@ -242,14 +254,33 @@ export function receivedGeorefMutations(
   georeferencing: Pick<GeoreferenceInfo, 'mapConversion' | 'projectedCRS'>,
   store?: IfcDataStore | null,
   view?: { isDeleted(id: number): boolean },
-) {
+): GeorefMutationDataLike {
   const pending = { mapConversion: georeferencing.mapConversion, projectedCRS: georeferencing.projectedCRS };
   const completion = positionCompletion(store, pending, view, { inheritSourcePosition: false });
+  const mapConversion = completion.length
+    ? { ...pending.mapConversion, ...Object.fromEntries(completion.map(({ field, value }) => [field, value])) }
+    : pending.mapConversion;
+  const roomMap = georeferencing.mapConversion;
+  const roomUnstated = roomMap?.unstated ?? [];
+  const sourceGeo = store?.sourceGeoreferencing !== undefined
+    ? store.sourceGeoreferencing
+    : (store ? extractGeoreferencingOnDemand(store) : null);
+  const sourceMap = sourceGeo?.mapConversion;
+  const sourceUnstated = sourceMap?.unstated ?? [];
+  const foreign = foreignPositionFields(sourceGeo, georeferencing.projectedCRS);
+  const positionFields = ['eastings', 'northings', 'orthogonalHeight'] as const;
+  const explicit = roomMap
+    ? positionFields.filter((field) =>
+      finite(roomMap[field])
+      && !roomUnstated.includes(field)
+      && (sourceUnstated.includes(field) || foreign.includes(field) || roomMap[field] !== sourceMap?.[field]))
+    : [];
+  const implicit = [...new Set([...roomUnstated, ...completion.map(({ field }) => field)])];
   return {
     ...pending,
-    mapConversion: completion.length
-      ? { ...pending.mapConversion, ...Object.fromEntries(completion.map(({ field, value }) => [field, value])) }
-      : pending.mapConversion,
+    mapConversion,
+    ...(explicit.length ? { explicitMapConversion: explicit } : {}),
+    ...(implicit.length ? { implicitMapConversion: implicit } : {}),
   };
 }
 
@@ -294,18 +325,44 @@ export function restoreRoomSpatialFacts(store: IfcDataStore, context: RoomSpatia
     && store.entities.getTypeName(resources.projectedCRS.id) === 'IfcProjectedCRS') {
     georef.projectedCRS.id = resources.projectedCRS.id;
   }
+  // The nodes of the file that carry it, which an export has to use again (#14805).
+  if (georef && previous?.ifcxPaths) georef.ifcxPaths = previous.ifcxPaths;
   store.georeferencing = georef;
+  markGeoreferenceStated(store);
   store.lengthUnitScale = context.lengthUnitScale;
 }
 
-export function applyRoomSpatialContext(payload: ViewerModelPayload, slot: ModelSlot, notify: (message: string) => void): void {
+/** Stores rebuilt from the room: they know the position only from its facts, unlike the owner's, who can write damaged ones again. */
+const rebuiltFromRoom = new WeakSet<IfcDataStore>();
+
+/** The facts of a room model became unreadable or went away: until readable ones arrive nobody may edit from the old ones. True when that applies. */
+export function forgetRoomSpatialFacts(store: IfcDataStore | null): boolean {
+  if (!store || !rebuiltFromRoom.has(store)) return false;
+  markGeoreferenceUnstated(store);
+  return true;
+}
+
+/** What the room says at this moment. A slot listed when a rebuild began can be older: the facts may have changed while it ran. */
+export function currentSpatialFacts(doc: CollabSession['doc'], { slotId }: ModelSlot): { spatialContext?: unknown } {
+  return { spatialContext: doc.getMap<{ spatialContext?: unknown } | undefined>('models').get(slotId)?.spatialContext };
+}
+
+export function applyRoomSpatialContext(payload: ViewerModelPayload, slot: { spatialContext?: unknown }, notify: (message: string) => void): void {
+  rebuiltFromRoom.add(payload.dataStore);
   try {
     const decoded = decodeRoomSpatialContext(slot.spatialContext);
     const context = decoded ? structuredClone(decoded) : undefined;
-    if (!context) return;
+    if (!context) {
+      // Neither the room nor an attached file says: an edit would be completed with 0 (#14602).
+      if (payload.dataStore.georeferencing === undefined) markGeoreferenceUnstated(payload.dataStore);
+      return;
+    }
     restoreRoomSpatialFacts(payload.dataStore, context);
     if (context.coordinateInfo) payload.geometryResult.coordinateInfo = context.coordinateInfo;
   } catch (error) {
-    notify(error instanceof Error ? error.message : String(error));
+    // Also with the file attached: the owner may have changed its position since.
+    markGeoreferenceUnstated(payload.dataStore);
+    if (!isRoomNoticeError(error)) console.warn('[collab] room spatial context could not be applied:', error);
+    notify(isRoomNoticeError(error) ? error.message : collabNotice.spatialNotApplied());
   }
 }

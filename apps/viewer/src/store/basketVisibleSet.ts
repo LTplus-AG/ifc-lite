@@ -16,7 +16,7 @@ import { computeVisibilityIsolation } from '../lib/visibility/effective-empty';
 import { resolveViewHiddenEntities, retypedClasses } from '../lib/visibility/structural-view';
 import { isMeshTypeVisible, isTypeVisible } from './typeVisibilityFilter.js';
 import { instancedPassDrawn } from '../lib/visibility/visible-bounds';
-import { getGlobalRenderer, readInstancedSceneRevision } from '../lib/renderer-ref.js';
+import { getGlobalRenderer, readInstancedMembershipRevision } from '../lib/renderer-ref.js';
 import { objectIdentity } from '../utils/objectIdentity.js';
 import {
   basketToGlobalIds,
@@ -72,7 +72,7 @@ export function visibilityFingerprint(state: ViewerStateSnapshot): string {
     state.classFilter ? digestNumberSet(state.classFilter.ids) : 'none',
     digestNumberSet(state.lensHiddenIds),
     digestNumberSet(state.selectedStoreys),
-    JSON.stringify(state.typeVisibility), state.structuralViewMode, instancedPassDrawn(state) ? readInstancedSceneRevision() : '',
+    JSON.stringify(state.typeVisibility), state.structuralViewMode, instancedPassDrawn(state) ? readInstancedMembershipRevision() : '',
     state.mutationVersion,
     // The structural mask, storey isolation and candidates read these objects
     // themselves; a collab reconstruct replaces them without a version bump.

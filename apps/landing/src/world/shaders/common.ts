@@ -53,6 +53,38 @@ vec3 agx(vec3 light) {
 }
 `;
 
+/**
+ * Every pass that reads a level's own light reads it through this. A sum without an answer in one pixel (the direction
+ * of nothing, a root below zero) is NaN, and a blur hands that on to all it touches: half the picture goes black.
+ *
+ * Graphics drivers may assume that NaN never happens and strike out \`isnan(x)\`, so the test looks at the bits, as whole
+ * numbers: all exponent bits set is what NaN and infinity have in common. \`max\` with 0 in front returns the 0 for NaN
+ * both as GLSL words it (x < y ? y : x) and in hardware that returns the operand that is a number.
+ */
+export const FINITE = /* glsl */ `
+bool broken(vec3 light) { return any(equal(floatBitsToUint(light) & 0x7f800000u, uvec3(0x7f800000u))); }
+vec3 finite(vec3 light) { return broken(light) ? vec3(0.0) : max(vec3(0.0), light); }
+/** Light where the picture is shown and not blurred: a broken pixel looks like the one two further on, not like a hole. */
+vec3 mended(sampler2D picture, vec2 uv) {
+  vec3 light = texture(picture, uv).rgb;
+  return finite(broken(light) ? texture(picture, uv + vec2(2.0 / float(textureSize(picture, 0).x), 0.0)).rgb : light);
+}
+`;
+
+/**
+ * Directions that may have no length, for fragment shaders: \`normalize\` of nothing is NaN. A triangle seen edge on, or
+ * smaller than a pixel, has no slope to take a normal from. The floor is a pixel a thousandth of a millimetre wide where
+ * a unit is a metre, far under what any camera of the journey sees.
+ */
+export const DIRECTIONS = /* glsl */ `
+vec3 headed(vec3 way, vec3 otherwise) {
+  float squared = dot(way, way);
+  return squared > 1e-24 ? way * inversesqrt(squared) : otherwise;
+}
+/** The way a flat surface faces, up to its sign, from how its place changes between pixels. */
+vec3 facet(vec3 place, vec3 otherwise) { return headed(cross(dFdx(place), dFdy(place)), otherwise); }
+`;
+
 /** Interleaved gradient noise: breaks up 8-bit banding in skies and dark rooms. */
 export const NOISE = /* glsl */ `
 float ign(vec2 pixel) { return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715)))); }

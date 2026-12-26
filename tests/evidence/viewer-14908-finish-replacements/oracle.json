@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "If the copy that a turn stores is not completed, a released model that is turned can no longer be exported, drawn or checked for clashes (#14908).",
+  "key": "apps/viewer/src/lib/geometry-backing/finish-replacements.ts",
+  "mutation": "tests/evidence/viewer-14908-finish-replacements/viewer-14908-finish-replacements.oracle.patch",
+  "test": "apps/viewer/src/lib/geometry-backing/moved-shapes.test.tsx"
+}

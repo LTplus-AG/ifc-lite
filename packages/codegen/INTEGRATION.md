@@ -57,8 +57,11 @@ regenerating IFC4, copy the files over:
 cp packages/codegen/generated/ifc4/*.ts packages/parser/src/generated/
 ```
 
-The `ifc4x3/` and `ifc2x3/` subfolders of the parser copy hold only
-`schema-registry.ts`. They deliberately carry no `entities.ts`, `types.ts`,
+The `ifc4x3/` and `ifc2x3/` subfolders of the parser copy hold
+`schema-registry.ts` and a `schema-registry-decoder.ts` that only re-exports
+the IFC4 copy's decoder. The generated decoder is the same for every schema, so
+the parser and every bundle built from it carry it once; do not copy the
+generated one over the re-export. The subfolders deliberately carry no `entities.ts`, `types.ts`,
 `enums.ts` or `selects.ts`, because three copies of those interfaces in one
 package would redeclare the same TypeScript type names. Copy only the
 registry:

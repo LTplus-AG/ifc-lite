@@ -4,7 +4,7 @@
 import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
 import { carryHeldLift, noteHeldLift } from '@/lib/held-lift';
-import { sceneLevelY } from '@/lib/level-arrival';
+import { sceneLevelY } from '@/lib/level-state';
 import type { AppearancePreviewParts } from './preview.js';
 
 export function geometryWithAppearance(modelId: string, groups: readonly AppearancePreviewParts[], renderer: Renderer) {

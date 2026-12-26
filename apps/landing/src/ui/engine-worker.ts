@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { news } from '../world/again.js';
 import type { Answer, Reply, Request } from './parse-worker.js';
 import { Patience, type Page } from './patience.js';
 
@@ -43,7 +44,11 @@ export class EngineWorker {
       if (this.worker !== worker) return;
       if (data.kind === 'failed') this.drop(worker);
       else if (data.kind === 'done') this.patience?.end();
-      else this.patience?.renew();
+      else {
+        this.patience?.renew();
+        // While its download fills a slow line, the files of the page wait their turn.
+        news();
+      }
       if (data.kind !== 'alive') this.answer(data);
     });
     worker.addEventListener('error', ({ message }) => {

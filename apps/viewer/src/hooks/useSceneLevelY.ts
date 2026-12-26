@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useMemo } from 'react';
-import { sceneLevelY } from '@/lib/level-arrival';
+import { sceneLevelY } from '@/lib/level-state';
 import { useViewerStore } from '@/store';
 
 /** The Exploded lifts the scene holds now. Built again only when the lifts change, not on each step of a move by hand (#14935). */

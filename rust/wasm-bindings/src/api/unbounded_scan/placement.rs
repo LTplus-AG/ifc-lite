@@ -114,13 +114,17 @@ impl UnboundedStreamScannerCore {
     }
 
     #[inline(never)]
-    pub(super) fn capture_axis(&mut self, id: u32, planar: bool) {
+    pub(super) fn capture_axis(&mut self, id: u32, planar: bool, out: &mut ChunkOutput, counted: bool) {
         self.wake_placements(id);
         let body = self.rec_body.as_slice();
         let mut flags = if planar { AXIS_FLAG_PLANAR } else { 0 };
         let pt = match parse_opt_ref_at(body, 0) {
             RefAttr::Valid(p) => p,
-            _ => { self.put_axis(id, 0, 0, 0, flags | AXIS_FLAG_REFUSED); return; }
+            _ => {
+                if !counted { out.truncated_record_count += 1; }
+                self.put_axis(id, 0, 0, 0, flags | AXIS_FLAG_REFUSED);
+                return;
+            }
         };
         let mut opt_dir = |slot| match top_level_attr(body, slot) {
             Some(tok) => match parse_opt_ref(tok) {
@@ -131,17 +135,22 @@ impl UnboundedStreamScannerCore {
             None => { flags |= AXIS_FLAG_REFUSED; 0 }
         };
         let (ax, rd) = if planar { (0, opt_dir(1)) } else { (opt_dir(1), opt_dir(2)) };
+        if (flags & AXIS_FLAG_REFUSED) != 0 && !counted { out.truncated_record_count += 1; }
         self.put_axis(id, pt, ax, rd, flags);
     }
 
     #[inline(never)]
-    pub(super) fn capture_local_placement(&mut self, id: u32, out: &mut ChunkOutput, counted: bool) {
+    pub(super) fn capture_local_placement(&mut self, id: u32, out: &mut ChunkOutput, mut counted: bool) {
         let body = self.rec_body.as_slice();
-        let (parent, axis) = match (parse_opt_ref_at(body, 0), parse_opt_ref_at(body, 1)) {
-            (RefAttr::Valid(p), RefAttr::Valid(a)) => (p, a),
-            (RefAttr::Absent, RefAttr::Valid(a)) => (0, a),
-            _ => (0, 0),
+        let (parent, axis, refused) = match (parse_opt_ref_at(body, 0), parse_opt_ref_at(body, 1)) {
+            (RefAttr::Valid(p), RefAttr::Valid(a)) => (p, a, false),
+            (RefAttr::Absent, RefAttr::Valid(a)) => (0, a, false),
+            _ => (0, 0, true),
         };
+        if refused && !counted {
+            out.truncated_record_count += 1;
+            counted = true;
+        }
         // Remove the retry keys while the old axis is still available.
         let pending = self.m_get(M_PENDING_PLACE, id).is_some();
         if pending { self.forget_pending(id); }
@@ -222,10 +231,10 @@ impl UnboundedStreamScannerCore {
                 }
                 if unresolved == 0 && cur != 0 { unresolved = cur; }
             }
-            let rep_map_id = self.resolve_rep_map_id(rep, flags & PRODUCT_MEMBER != 0).unwrap_or_else(|| {
-                if flags & PRODUCT_COUNTED == 0 { out.truncated_record_count += 1; }
-                0
-            });
+            // prodRepMapIds is an optional single-pass hint; missing or evicted
+            // representation hints do not lose the product or its block span,
+            // and real record defects are already counted when parsed (#15083).
+            let rep_map_id = self.resolve_rep_map_id(rep, flags & PRODUCT_MEMBER != 0).unwrap_or(0);
             let (mut fx, mut fy, mut fz) = (acc[3] as f32, acc[7] as f32, acc[11] as f32);
             if !(fx.is_finite() && fy.is_finite() && fz.is_finite()) {
                 if unresolved == 0 { unresolved = if place != 0 { place } else { pid }; }

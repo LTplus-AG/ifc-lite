@@ -19,6 +19,10 @@
 
 import type { BcfApiClient, BcfRequestOptions, BcfTopicDto } from '@ifc-lite/bcf-api';
 import { classifyWriteError } from '@ifc-lite/flow-nodes/bcf-publication';
+import { boundOutboxMessage, isValidOutboxGuid } from './outbox-codec.js';
+import { ownFailure } from './outbox-text.js';
+import { RefusalError } from '../refusal.js';
+import { startupRefusal } from '../startup-refusals.js';
 export { classifyWriteError } from '@ifc-lite/flow-nodes/bcf-publication';
 import { confirmedOwnedFields, normalizeServerUrl, sameOwnedFields } from './outbox-plan.js';
 import { preflightPublication, type PreflightReport } from './outbox-preflight.js';
@@ -69,16 +73,25 @@ function remoteTopic(record: BcfPublication, entry: OutboxEntry): { guid?: strin
 
 type Prepared = { send: (request: BcfRequestOptions) => Promise<OutboxReceipt> } | { refuse: OutboxFailure } | { block: 'remote-conflict' };
 
+class InvalidReceiptIdError extends RefusalError {
+  constructor() {
+    super(startupRefusal('bcf.receiptId'));
+    this.name = 'InvalidReceiptIdError';
+  }
+}
+
 /** Per-entry checks that need the server topic: its advertised actions and, for updates, unchanged owned fields. */
 async function prepare(connection: PublicationConnection, record: BcfPublication, entry: OutboxEntry, request: BcfRequestOptions,
   at: string): Promise<Prepared> {
   const { client } = connection;
   const projectId = record.target.projectId;
-  const receipt = (remoteGuid: string, topicActions?: string[] | null): OutboxReceipt =>
-    ({ remoteGuid, at, evidence: 'response', ...(Array.isArray(topicActions) ? { topicActions: [...topicActions] } : {}) });
+  const receipt = (remoteGuid: string, topicActions?: string[] | null): OutboxReceipt => {
+    if (!isValidOutboxGuid(remoteGuid)) throw new InvalidReceiptIdError();
+    return { remoteGuid, at, evidence: 'response', ...(Array.isArray(topicActions) ? { topicActions: [...topicActions] } : {}) };
+  };
   const { payload } = entry;
   const invalidPayload = (field: string): Prepared => ({
-    refuse: { code: 'rejected', message: `The queued BCF payload needs a string ${field}.`, at },
+    refuse: ownFailure(at, { code: 'rejected', cause: 'payload-field', subject: field }),
   });
   // A topic write's receipt keeps what the server stored, the baseline of the next update's conflict check.
   const topicReceipt = (written: BcfTopicDto): OutboxReceipt => ({ ...receipt(written.guid, written.authorization?.topic_actions),
@@ -89,11 +102,11 @@ async function prepare(connection: PublicationConnection, record: BcfPublication
     return { send: async options => topicReceipt(await client.createTopic(projectId, write, options)) };
   }
   const topic = remoteTopic(record, entry);
-  if (!topic.guid) return { refuse: { code: 'rejected', message: 'The server topic of this entry is unknown.', at } };
+  if (!topic.guid) return { refuse: ownFailure(at, { code: 'rejected', cause: 'topic-unknown' }) };
   const topicGuid = topic.guid;
   const denied = (action: string, actions?: string[] | null): Prepared | undefined =>
     Array.isArray(actions) && !actions.includes(action)
-      ? { refuse: { code: 'permission', message: `The server does not allow ${action} on this topic.`, at } } : undefined;
+      ? { refuse: ownFailure(at, { code: 'permission', cause: 'action-denied', subject: action }) } : undefined;
   if (entry.operation === 'updateTopic') {
     const remote = await client.getTopic(projectId, topicGuid, request);
     const refusal = denied('update', remote.authorization?.topic_actions);
@@ -172,7 +185,10 @@ export async function dispatchPublication(id: string, connection: PublicationCon
       outcome = { apply: latest => markDone(latest, receipt), receipt };
     } catch (error) {
       report.sent += 1;
-      const classified = classifyWriteError(error, now());
+      const classified = error instanceof InvalidReceiptIdError
+        ? { state: 'uncertain' as const, failure: ownFailure(now(), { code: 'no-response', cause: 'receipt-id' }) }
+        : classifyWriteError(error, now());
+      classified.failure.message = boundOutboxMessage(classified.failure.message);
       (classified.state === 'failed' ? report.failed : report.uncertain).push(entryId);
       outcome = { apply: latest => classified.state === 'failed' ? markFailed(latest, classified.failure) : markUncertain(latest, classified.failure) };
     } finally {

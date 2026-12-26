@@ -7,6 +7,7 @@ import { mkdtemp, readFile, writeFile, stat, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { analyzeConversionLoss } from '@ifc-lite/export';
+import { IFCX_GEOREFERENCE } from '@ifc-lite/ifcx';
 import { loadIfcFile } from '../loader.js';
 import { convertCommand } from './convert.js';
 
@@ -320,9 +321,33 @@ END-ISO-10303-21;`);
       const written = JSON.parse(await readFile(out, 'utf8')) as { data: Array<{ attributes?: Record<string, unknown> }> };
       expect(written.data.map((node) => node.attributes?.['bsi::ifc::prop::Name']).filter(Boolean)).toEqual(['Proj', 'Loose wall', 'Lot 1']);
       expect(JSON.parse(stdoutBuf).warnings).toEqual([
-        expect.stringMatching(/^12 openings are not written as elements, .*: #60, "Hole 1" \(#61\), .*"Hole 9" \(#69\) and 2 more\.$/),
+        expect.stringMatching(/^12 openings are not written as elements of their own .*: #60, "Hole 1" \(#61\), .*"Hole 9" \(#69\) and 2 more\.$/),
         expect.stringMatching(/, so 1 group has no members in the file: "Lot 1" \(#80\)\.$/), // #14922
       ]);
+    });
+
+    it('writes the georeferencing, and says why where it cannot (#14805)', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'ifc-lite-convert-georef-'));
+      tempDirs.push(dir);
+      const src = join(dir, 'in.ifc'), out = join(dir, 'out.ifcx');
+      for (const [name, warnings] of [
+        ['EPSG:2056', []],
+        ['LV95', ['The georeferencing is not written (preserved in STEP provenance): the name of the coordinate reference system has to hold one EPSG code and is "LV95".']],
+      ] as const) {
+        await writeFile(src, MODEL.replace("'IFC2X3'", "'IFC4'").replace('ENDSEC;\nEND-ISO', `#60=IFCPROJECTEDCRS('${name}',$,$,$,$,$,#31);
+#61=IFCMAPCONVERSION(#20,#60,2600000.,1200000.,400.,$,$,$);
+ENDSEC;\nEND-ISO`));
+        captureStdout();
+        captureStderr();
+        await convertCommand([src, '--schema', 'IFC5', '--out', out, '--json']);
+        expect(JSON.parse(stdoutBuf).warnings).toEqual(warnings);
+        const { data } = JSON.parse(await readFile(out, 'utf8')) as { data: Array<{ attributes?: Record<string, unknown> }> };
+        const written = data.flatMap(({ attributes }) => attributes?.[IFCX_GEOREFERENCE] ?? []);
+        expect(written).toEqual(warnings.length ? [] : [{
+          IfcProjectedCRS: { Name: 'EPSG:2056', MapUnit: 'METRE' },
+          IfcMapConversion: { Eastings: 2600000, Northings: 1200000, OrthogonalHeight: 400, XAxisAbscissa: 1, XAxisOrdinate: 0, Scale: 1 },
+        }]);
+      }
     });
 
     it('converts IFC4 -> IFC5 (IFCX) -> IFC4 losslessly and supports IFC5 -> IFC2X3 downgrade', async () => {
@@ -383,6 +408,21 @@ END-ISO-10303-21;`);
       captureStderr();
       await expect(convertCommand([badUtf8, '--schema', 'IFC5', '--out', join(dir, 'nope2.ifcx')])).rejects.toThrow();
       expect(stderrBuf).toContain('Invalid IFCX file');
+    });
+
+    it('warns about an integer beyond 2^53 that the IFCX file holds as a bare number (#14585)', async () => {
+      const { dir, src } = await makeInput();
+      await writeFile(src, MODEL.replace("FILE_SCHEMA(('IFC2X3'));", "FILE_SCHEMA(('IFC4'));").replace('ENDSEC;\nEND-ISO', `#50=IFCPROPERTYSINGLEVALUE('NumberOfStoreys',$,IFCINTEGER(1234567890123456789),$);
+#51=IFCPROPERTYSINGLEVALUE('Tag',$,IFCINTEGER(1234567890123456789),$);
+#53=IFCPROPERTYSET('012345678901234567890A',#45,'Pset_A',$,(#50,#51));
+#55=IFCRELDEFINESBYPROPERTIES('012345678901234567890C',#45,$,$,(#1),#53);
+ENDSEC;
+END-ISO`));
+      captureStdout(); captureStderr();
+      await convertCommand([src, '--schema', 'IFC5', '--out', join(dir, 'out.ifcx'), '--json']);
+      expect(JSON.parse(stdoutBuf).warnings).toEqual([
+        'Integer "NumberOfStoreys" of Pset_A on #1 is beyond 2^53: the file has every digit, but a reader that parses JSON numbers as doubles rounds it.',
+      ]);
     });
 
     it('round-trips a native IFCX file through IFC4 STEP and upgrades cleanly to IFC4X3', async () => {

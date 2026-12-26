@@ -31,6 +31,7 @@ import {
   UNIT_SCALE_COMBINED_MILLIMETRE_MODEL,
   UNIT_SCALE_COMBINED_PROPERTY_EDITED_MODEL,
   UNIT_SCALE_COMBINED_QUANTITY_EDITED_MODEL,
+  UNIT_SCALE_COMBINED_UNKNOWN_MODEL,
   UNIT_SCALE_METRE_MODEL,
   UNIT_SCALE_MILLIMETRE_EDITED_MODEL,
   UNIT_SCALE_MILLIMETRE_MODEL,
@@ -112,5 +113,16 @@ describe('diff --by-content: quantity and property unit scale do not interfere',
     expect(wall?.state).toBe('modified');
     expect(wall?.changedComponents).toContain('pset:Pset_X');
     expect(wall?.changedComponents).not.toContain('qset:Qto_WallBaseQuantities');
+  });
+});
+
+describe('diff --by-content: a length unit that cannot be read (#14926)', () => {
+  it('reports the same numbers in metres and in an unknown unit as changed, and a file against itself as unchanged', async () => {
+    const metre = await fingerprintsOf(UNIT_SCALE_COMBINED_METRE_MODEL);
+    const unknown = await fingerprintsOf(UNIT_SCALE_COMBINED_UNKNOWN_MODEL);
+    const again = await fingerprintsOf(UNIT_SCALE_COMBINED_UNKNOWN_MODEL);
+    const wall = (base: typeof metre, head: typeof metre) => diffModels(base, head, { scope: 'data' }).byKey.get(guid('WALL'))?.state;
+    expect(wall(metre, unknown)).toBe('modified');
+    expect(wall(unknown, again)).toBe('unchanged');
   });
 });

@@ -85,6 +85,8 @@ pub(crate) struct Delivery {
     pub(crate) attributed: bool,
     pub(crate) retyped: bool,
     pub(crate) positional: bool,
+    /// The whole numbers written in place of the values given (#14870).
+    pub(crate) rounded: super::rounded::Rounded,
 }
 
 /// The ids whose attribute / georeferencing edits a pass may nominate when

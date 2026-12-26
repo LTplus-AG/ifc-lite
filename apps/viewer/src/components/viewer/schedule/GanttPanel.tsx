@@ -11,7 +11,7 @@
  * highlight. The 4D animator runs completely uninterrupted either way.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { extractScheduleOnDemand } from '@ifc-lite/parser';
 import { createEffectiveRecordOverlay } from '@ifc-lite/sdk';
@@ -34,6 +34,7 @@ import { GanttWorkPlanSummary } from './GanttWorkPlanSummary';
 import { GenerateScheduleDialog } from './GenerateScheduleDialog';
 import { flattenTaskTree, shouldApplyExtractedSchedule } from './schedule-utils';
 import { canGenerateScheduleFrom, resolveActiveDataStore } from './generate-schedule';
+import { useScheduleGeometryAvailability } from './useScheduleGeometryContext';
 import { useConstructionSequence } from './useConstructionSequence';
 import { useScheduleFileImport } from './useScheduleFileImport';
 import { useGanttSelection3DHighlight } from './useGanttSelection3DHighlight';
@@ -184,20 +185,18 @@ export function GanttPanel() {
   // module-size split) — see apps/viewer/src/components/viewer/schedule/import/.
   const { importFileInputRef, pendingImport, handleImportFileChange, confirmPendingImport, cancelPendingImport } =
     useScheduleFileImport();
-  const canGenerate = useMemo(() => {
-    // Geometry-only models (no spatial hierarchy) can still generate via
-    // the Height strategy, so surface the button whenever EITHER a
-    // spatial tree OR meshes exist on the active source model.
-    const sourceModelId = resolveScheduleSourceModelId(models, activeModelId);
-    const meshes = sourceModelId ? models.get(sourceModelId)?.geometryResult?.meshes : undefined;
-    const ctx = meshes && meshes.length > 0
-      ? { meshes, idOffset: models.get(sourceModelId!)?.idOffset ?? 0 }
-      : undefined;
-    return canGenerateScheduleFrom(activeStore, ctx);
-  }, [activeStore, activeModelId, models]);
+  const geometryAvailability = useScheduleGeometryAvailability(models, activeModelId);
+  const canGenerate = useMemo(
+    () => Boolean(activeStore && !streamed && (canGenerateScheduleFrom(activeStore) || geometryAvailability.hasGeometry)),
+    [activeStore, streamed, geometryAvailability.hasGeometry],
+  );
+  const generateBlockedMessage = !canGenerate && !streamed ? geometryAvailability.unavailableReason : undefined;
 
-  const handleSelect = (globalId: string, multi: boolean) => {
-    const current = new Set(selectedTaskGlobalIds);
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+
+  const handleSelect = useCallback((globalId: string, multi: boolean) => {
+    const current = new Set(useViewerStore.getState().selectedTaskGlobalIds);
     if (multi) {
       // Ctrl/Shift-click — toggle membership of the clicked row.
       if (current.has(globalId)) current.delete(globalId);
@@ -216,7 +215,7 @@ export function GanttPanel() {
       }
     }
     setSelectedTaskGlobalIds(Array.from(current));
-  };
+  }, [setSelectedTaskGlobalIds]);
 
   /**
    * Empty-space click (task-tree background, timeline background) clears
@@ -224,9 +223,23 @@ export function GanttPanel() {
    * other list widget and gives the user a predictable "out" that doesn't
    * require hunting the same row again.
    */
-  const handleBackgroundClick = () => {
-    if (selectedTaskGlobalIds.size > 0) setSelectedTaskGlobalIds([]);
-  };
+  const handleBackgroundClick = useCallback(() => {
+    if (useViewerStore.getState().selectedTaskGlobalIds.size > 0) setSelectedTaskGlobalIds([]);
+  }, [setSelectedTaskGlobalIds]);
+
+  const handleReorder = useCallback((sourceGid: string, targetIdx: number) => {
+    // The target index is the flattened-rows position of the
+    // drop target. Map to the underlying tasks-array position
+    // via the row's globalId. With a single-level tree this
+    // is 1:1; nested children align because `rows` is a flat
+    // pre-order traversal.
+    const targetGid = rowsRef.current[targetIdx]?.task.globalId;
+    if (!targetGid) return;
+    const store = useViewerStore.getState();
+    const allTasks = store.scheduleData?.tasks ?? [];
+    const newIdx = allTasks.findIndex(t => t.globalId === targetGid);
+    if (newIdx >= 0) store.moveTask(sourceGid, newIdx);
+  }, []);
 
   const showEmpty = !scheduleData || !scheduleRange || rows.length === 0;
   const hasWorkPlans = scheduleData?.workSchedules.some(item => item.kind === 'WorkPlan') ?? false;
@@ -280,6 +293,7 @@ export function GanttPanel() {
         onOpenImport={() => importFileInputRef.current?.click()}
         canGenerate={canGenerate}
         generateBlockedReason={streamed ? UNBOUNDED_SCHEDULE_REASON : undefined}
+        generateBlockedMessage={generateBlockedMessage}
         importBlockedReason={importBlocked ? UNBOUNDED_SCHEDULE_IMPORT_REASON : undefined}
       />
 
@@ -328,6 +342,7 @@ export function GanttPanel() {
           hasModel={!!ifcDataStore || models.size > 0}
           streamed={streamed}
           canGenerate={canGenerate}
+          generateBlockedMessage={generateBlockedMessage}
           extractionError={extractionError}
           hasWorkPlans={hasWorkPlans}
           selectedScheduleEmpty={selectedScheduleEmpty}
@@ -348,19 +363,7 @@ export function GanttPanel() {
               onToggleExpand={toggleTaskExpanded}
               onSelect={handleSelect}
               onBackgroundClick={handleBackgroundClick}
-              onReorder={(sourceGid, targetIdx) => {
-                // The target index is the flattened-rows position of the
-                // drop target. Map to the underlying tasks-array position
-                // via the row's globalId. With a single-level tree this
-                // is 1:1; nested children align because `rows` is a flat
-                // pre-order traversal.
-                const targetGid = rows[targetIdx]?.task.globalId;
-                if (!targetGid) return;
-                const store = useViewerStore.getState();
-                const allTasks = store.scheduleData?.tasks ?? [];
-                const newIdx = allTasks.findIndex(t => t.globalId === targetGid);
-                if (newIdx >= 0) store.moveTask(sourceGid, newIdx);
-              }}
+              onReorder={handleReorder}
               onHover={setHoveredTaskGlobalId}
               calendarNamesByGlobalId={calendarNamesByGlobalId}
               scrollTop={scrollTop}

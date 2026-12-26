@@ -190,3 +190,50 @@ describe('splitVisibleIdsByPromotion', () => {
     assert.strictEqual(split!.remaining.size, 0);
   });
 });
+
+describe('ordered promotion parity (#677, #13179)', () => {
+  it('matches the eager partition for every combination of missing, ghost, deliberate and faded ids', () => {
+    // Include repeats on both sides of the first change. Comparing arrays
+    // (without sorting) checks the order in which pieces reach each draw.
+    const ids = [9, 9, 3, 8, 3, 1, 8];
+    for (let mask = 0; mask < 4 ** 4; mask++) {
+      const overrides: Overrides = new Map();
+      const faded = new Set<number>();
+      for (const [i, id] of [1, 8, 3, 9].entries()) {
+        const state = (mask >> (2 * i)) & 3;
+        if (state) overrides.set(id, [1, 0, 0, state === 1 ? 0.199 : 0.2]);
+        if (state === 3) faded.add(id);
+      }
+      const promoted = new Set<number>();
+      const remaining = new Set<number>();
+      for (const id of ids) {
+        const override = overrides.get(id);
+        if (override && override[3] >= 0.2 && !faded.has(id)) promoted.add(id);
+        else remaining.add(id);
+      }
+      const expected = promoted.size ? [[...promoted], [...remaining]] : null;
+      for (const input of [ids, new Set(ids), ids.values()]) {
+        const split = splitVisibleIdsByPromotion(input, overrides, (id) => faded.has(id));
+        assert.deepStrictEqual(split && [[...split.promoted], [...split.remaining]], expected, `mask ${mask}`);
+      }
+    }
+  });
+
+  it('observes in-place edits to direct inputs, including transitions at both alpha cutoffs', () => {
+    const color: [number, number, number, number] = [1, 0, 0, 0.199];
+    const overrides: Overrides = new Map([[4, color], [7, color]]);
+    const ids = new Set([7, 4]);
+    assert.strictEqual(splitVisibleIdsByPromotion(ids, overrides), null);
+    color[3] = 0.2;
+    assert.deepStrictEqual([...splitVisibleIdsByPromotion(ids, overrides)!.promoted], [7, 4]);
+    assert.strictEqual(shouldRouteBatchTransparent(0.989, [...ids], overrides), false);
+    overrides.delete(7);
+    assert.deepStrictEqual([...splitVisibleIdsByPromotion(ids, overrides)!.remaining], [7]);
+    assert.strictEqual(shouldRouteBatchTransparent(0.989, [...ids], overrides), true);
+    assert.strictEqual(shouldRouteBatchTransparent(0.99, [...ids], overrides), false);
+    ids.delete(4);
+    ids.add(5);
+    assert.strictEqual(splitVisibleIdsByPromotion(ids, overrides), null);
+    assert.strictEqual(splitVisibleIdsByPromotion([], overrides), null);
+  });
+});

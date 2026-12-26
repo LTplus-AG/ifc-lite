@@ -4,6 +4,7 @@
 
 import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 import type { LocalPlacement, PropertyValue as CollabPropertyValue } from '@ifc-lite/collab';
+import type { QuantityNotes } from './room-quantity-types';
 import type { FlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
 
 export interface RoomSymbolicSource {
@@ -17,14 +18,25 @@ export interface RoomSymbolicSource {
   placements: ReadonlyMap<number, LocalPlacement>;
   /** Mesh-bake placements used as the origin for room move/rotation deltas. */
   baselines: ReadonlyMap<number, LocalPlacement>;
+  /** The points turns go about before any move, in the renderer's axes. None in a room shared by an older version. */
+  points?: ReadonlyMap<number, readonly [number, number, number]>;
+  /** Every move is along the model's axes. Otherwise some may be along those of the element's parent placement. */
+  movesAlongModel?: boolean;
   /** Canonical CRDT property groups, separate from IFCX display projections. */
   structuredPsets: ReadonlyMap<number, Readonly<Record<string, Record<string, CollabPropertyValue>>>>;
   /** Canonical CRDT quantity groups, keyed in portable STEP id space. */
   structuredQuantities: ReadonlyMap<number, Readonly<Record<string, Record<string, number>>>>;
+  /** What the room notes for those quantities, read at the same moment. Only in `current`. */
+  quantityNotes?: QuantityNotes;
   /** Canonical CRDT root attributes, excluding IFCX display projections. */
   structuredAttributes: ReadonlyMap<number, Readonly<Record<string, unknown>>>;
   /** Original IFCZIP resources needed by relative IfcImageTexture URLs. */
   resources?: { modelPath?: string; resources: ReadonlyMap<string, Uint8Array> };
+  /**
+   * The same with all the room holds now, for a file. The model is rebuilt a moment after the last change, and
+   * until then the fields above are what is drawn (#14949). Null when elements were added or deleted since.
+   */
+  current?: () => RoomSymbolicSource | null;
 }
 
 const sources = new WeakMap<object, RoomSymbolicSource>();
@@ -93,7 +105,8 @@ export function placeRoomSymbolic(flat: FlatSymbolic, source: RoomSymbolicSource
   const point = (owner: number, x: number, y: number): [number, number] => {
     const d = delta(owner), b = bounds.get(owner);
     if (!d || !b) return [x, y];
-    const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+    const about = source.points?.get(owner); // as the meshes; the middle where the room has no point
+    const cx = about ? about[0] : (b[0] + b[2]) / 2, cy = about ? about[2] : (b[1] + b[3]) / 2;
     const dx = x - cx, dy = y - cy, c = Math.cos(d.angle), s = Math.sin(d.angle);
     return [cx + dx * c + dy * s + d.x, cy - dx * s + dy * c + d.y];
   };

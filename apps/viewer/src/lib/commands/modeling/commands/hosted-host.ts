@@ -8,9 +8,11 @@
  *
  * The candidates are the semantic snap source's walls: the session storey's
  * wall axes (`storeyWallAxes`, the same reader the snap engine and the plan
- * use). A snap onto a wall's axis, end or middle names that wall; otherwise
- * the wall whose body the cursor is over (in 3D, the pointer lands on a
- * wall face, which is within half its thickness of the axis) is the host.
+ * use). What the pointer is on names the host: in 3D the wall its ray hit, in
+ * plan the wall whose body it is inside. A snapped wall comes after both, because
+ * at a T-junction the joining wall's axis runs through to the far face, so its
+ * end is a snap target on a wall it does not belong to (#15206). The order in
+ * full is at `hostUnderCursor`.
  *
  * A host is read in its own frame, like the builders write it: `x` runs along
  * the wall from its placement origin, `y` across it, `z` up. Reads are cached
@@ -21,7 +23,7 @@ import { AnchorEntityReader } from '../../../../../../../packages/create/src/in-
 import { slabExtrusionFrame } from '@/lib/slab-edit-frame';
 import { readAttributes, resolvePlacementChain } from '@/lib/placement-core';
 import { resolveSlabEditChain } from '@/lib/slab-edit';
-import { readModelEditTarget } from '@/store/slices/mutation-modelling-records';
+import { readModelEditTarget, type ModelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { effectiveSpatialContext } from '@/lib/effective-storey';
 import type { Point2D } from '@/lib/polygon-clip';
 import { hostPlanFrame, pointInPolygon, resolveHostAnchor } from '@ifc-lite/create';
@@ -31,6 +33,7 @@ import { storeyWallAxes } from '@/lib/snap/sources/semantic-walls';
 import type { WallAxis } from '@/lib/snap/sources/semantic';
 import type { ViewerState } from '@/store';
 import type { CommandContext, Vec3 } from '../types.js';
+import { inConvexOutline, wallOutline } from './hosted-wall-outline.js';
 
 /** A wall for any hosted fill, or a horizontal slab for a bare opening; metres. */
 export interface HostHit {
@@ -38,6 +41,8 @@ export interface HostHit {
   readonly hostKind: 'wall' | 'slab';
   /** Slab outline in the host placement frame, metres. */
   readonly footprint?: readonly Vec2[];
+  /** Metres per length unit of the model. */
+  readonly unitScale: number;
   /** The wall's placement origin, storey-local (z: above the storey). */
   readonly origin: Vec3;
   /** Its local +X on the storey plane (unit). */
@@ -50,24 +55,53 @@ export interface HostHit {
 
 /** How far off a wall's axis a cursor may be and still pick it, beyond half its thickness. */
 const REACH = 0.05;
+/** Rounding on "inside a body": a pointer exactly on a wall's face is on that wall. */
+const FACE_EPS = 1e-6;
+/** Walls whose axis is farther than this from the point are not read, metres, except the `NEAREST` ones. */
+const MAX_AXIS_DISTANCE = 5;
+/** So many nearest walls are read at any distance: a body can lie far from its axis. */
+const NEAREST = 4;
 
 /**
  * Per loaded model: its parsed store is the cache key, so a model that is
  * unloaded or replaced (even under the same id, at the same
  * `mutationVersion`) never reads another's walls; entries die with the store.
  */
-interface ModelCache { axes: { key: string; axes: readonly WallAxis[] } | null; hosts: Map<string, HostHit | null>; slabs?: { key: string; hosts: readonly HostHit[] } }
+interface ModelCache { axes: { key: string; axes: readonly WallAxis[] } | null; hosts: HostCache; slabs?: { key: string; hosts: readonly HostHit[] }; cold?: ModelEditTarget }
+/** Hosts, and the wall outlines asked for, as of one `mutationVersion`. */
+interface HostCache { version: number; hosts: Map<number, HostHit | null>; outlines: Map<number, readonly Vec2[] | null> }
 const caches = new WeakMap<IfcDataStore, ModelCache>();
+
+const emptyHosts = (version: number): HostCache => ({ version, hosts: new Map(), outlines: new Map() });
 
 function cacheFor(store: IfcDataStore): ModelCache {
   let cache = caches.get(store);
-  if (!cache) caches.set(store, cache = { axes: null, hosts: new Map() });
+  if (!cache) caches.set(store, cache = { axes: null, hosts: emptyHosts(-1) });
   return cache;
+}
+
+/**
+ * The model's registered edit target, or, on a model nothing has edited or
+ * selected yet (no registered mutation view, #15004), a cold read target that
+ * is kept here and never registered: pointing at a wall must not mark the
+ * model as edited (#8947). The first commit registers the live view.
+ */
+function readTarget(s: ViewerState, modelId: string): ModelEditTarget | null {
+  const store = s.models.get(modelId)?.ifcDataStore;
+  if (!store) return null;
+  if (s.mutationViews.has(modelId)) return readModelEditTarget(s, modelId);
+  const cache = cacheFor(store);
+  if (!cache.cold) {
+    const cold = readModelEditTarget(s, modelId);
+    if (!cold) return null;
+    cache.cold = cold;
+  }
+  return cache.cold;
 }
 
 function storeyAxes(s: ViewerState, modelId: string, storeyId: number): readonly WallAxis[] {
   const store = s.models.get(modelId)?.ifcDataStore;
-  const view = s.mutationViews.get(modelId);
+  const view = readTarget(s, modelId)?.view;
   if (!store || !view) return [];
   const cache = cacheFor(store);
   const key = `${storeyId}:${s.mutationVersion}`;
@@ -81,19 +115,37 @@ function storeyAxes(s: ViewerState, modelId: string, storeyId: number): readonly
 export function readHost(s: ViewerState, modelId: string, expressId: number): HostHit | null {
   const store = s.models.get(modelId)?.ifcDataStore;
   if (!store) return null;
-  const hosts = cacheFor(store).hosts;
-  const key = `${expressId}:${s.mutationVersion}`;
-  if (hosts.has(key)) return hosts.get(key)!;
-  if (hosts.size > 64) hosts.clear();
+  const { hosts } = hostCache(s, store);
+  if (hosts.has(expressId)) return hosts.get(expressId)!;
   const host = readHostUncached(s, modelId, expressId);
-  hosts.set(key, host);
+  hosts.set(expressId, host);
   return host;
+}
+
+function hostCache(s: ViewerState, store: IfcDataStore): HostCache {
+  const cache = cacheFor(store);
+  if (cache.hosts.version !== s.mutationVersion) cache.hosts = emptyHosts(s.mutationVersion);
+  return cache.hosts;
+}
+
+/** The host's plan outline in its own frame, or null when it has none that says what is in the wall; read when first asked for. */
+function outlineOf(s: ViewerState, modelId: string, host: HostHit): readonly Vec2[] | null {
+  const store = s.models.get(modelId)?.ifcDataStore;
+  if (!store) return null;
+  const { outlines } = hostCache(s, store);
+  let outline = outlines.get(host.expressId);
+  if (outline === undefined) {
+    outline = wallOutline(store, readTarget(s, modelId)?.view ?? null, host.expressId, host.unitScale);
+    outlines.set(host.expressId, outline);
+  }
+  return outline;
 }
 
 function readHostUncached(s: ViewerState, modelId: string, expressId: number): HostHit | null {
   const store = s.models.get(modelId)?.ifcDataStore;
   if (!store) return null;
-  const view = s.mutationViews.get(modelId) ?? null;
+  const target = readTarget(s, modelId);
+  const view = target?.view ?? null;
   let anchor: ReturnType<typeof resolveHostAnchor>;
   try {
     anchor = resolveHostAnchor(store, expressId, view);
@@ -109,7 +161,7 @@ function readHostUncached(s: ViewerState, modelId: string, expressId: number): H
   const span = (i: number) => [bounds.min[i] * k, bounds.max[i] * k] as const;
   let footprint: Vec2[] | undefined;
   if (anchor.hostKind === 'slab') {
-    const editor = readModelEditTarget(s, modelId)?.editor;
+    const editor = target?.editor;
     if (!view || !editor) return null;
     const chain = resolveSlabEditChain(store, view, editor, expressId, k);
     if (!chain) return null;
@@ -127,7 +179,7 @@ function readHostUncached(s: ViewerState, modelId: string, expressId: number): H
 
     footprint = chain.footprint.map(p => [p[0] - chain.placementOrigin[0], p[1] - chain.placementOrigin[1]]);
   }
-  return { expressId, hostKind: anchor.hostKind, footprint, origin: frame.origin, axisX: frame.axisX, x: span(0), y: span(1), z: span(2) };
+  return { expressId, hostKind: anchor.hostKind, footprint, unitScale: k, origin: frame.origin, axisX: frame.axisX, x: span(0), y: span(1), z: span(2) };
 }
 
 /** A storey-local point in the host's own frame: [along, across]. */
@@ -150,15 +202,22 @@ function distanceToAxis(p: Vec2, w: WallAxis): number {
   return Math.hypot(p[0] - (w.a[0] + t * dx), p[1] - (w.a[1] + t * dy));
 }
 
-/** Whether `p` is over the host's body in plan (its footprint, grown by `REACH`). */
-function over(host: HostHit, p: Vec2): boolean {
+/** Whether `p` is over the host's body in plan (its footprint, grown by `reach`). */
+function over(host: HostHit, p: Vec2, reach: number): boolean {
   const [u, v] = toHostLocal(host, p);
-  return u >= host.x[0] - REACH && u <= host.x[1] + REACH && v >= host.y[0] - REACH && v <= host.y[1] + REACH;
+  return u >= host.x[0] - reach && u <= host.x[1] + reach && v >= host.y[0] - reach && v <= host.y[1] + reach;
+}
+
+/** Whether `p` is surely in the wall's body in plan, up to rounding; never for a wall without a convex outline. */
+function inBody(s: ViewerState, modelId: string, host: HostHit, p: Vec2): boolean {
+  if (!over(host, p, FACE_EPS)) return false;
+  const outline = outlineOf(s, modelId, host);
+  return outline !== null && inConvexOutline(outline, toHostLocal(host, p), FACE_EPS);
 }
 
 function slabCandidates(ctx: Pick<CommandContext, 'get' | 'modelId' | 'storeyId'>, state: ViewerState, s: SnapResult): HostHit[] {
   const store = state.models.get(ctx.modelId)?.ifcDataStore;
-  const view = state.mutationViews.get(ctx.modelId);
+  const view = readTarget(state, ctx.modelId)?.view;
   if (!store || !view) return [];
   const cache = cacheFor(store), key = `${ctx.storeyId}:${state.mutationVersion}`;
   if (cache.slabs?.key !== key) {
@@ -180,28 +239,45 @@ function slabCandidates(ctx: Pick<CommandContext, 'get' | 'modelId' | 'storeyId'
 }
 
 /**
- * The host under the solved cursor on the session storey. An explicit
- * wall/slab snap wins before nearby wall-axis and slab-footprint fallbacks.
+ * The host under the pointer on the session storey, first match wins:
+ *   1. with `slabs`, a slab the point snapped to (#9296);
+ *   2. the wall (or slab, with `slabs`) the 3D ray hit;
+ *   3. the wall whose (convex) body the unsnapped cursor is inside, also when the ray hit
+ *      something in it that is no host, like a window; where bodies overlap at a
+ *      corner, the snapped one, else the nearest axis;
+ *   4. the wall the point snapped to;
+ *   5. a wall within `REACH` of the solved point, then a slab under it.
  */
 export function hostUnderCursor(ctx: Pick<CommandContext, 'get' | 'modelId' | 'storeyId'>, s: SnapResult, slabs = false): HostHit | null {
   if (ctx.storeyId === null) return null;
   const state = ctx.get();
   const axes = storeyAxes(state, ctx.modelId, ctx.storeyId);
-  const snapped = s.winner?.entity?.modelId === ctx.modelId ? s.winner.entity.expressId : null;
-  if (snapped !== null && axes.some((w) => w.expressId === snapped)) {
-    const host = readHost(state, ctx.modelId, snapped);
-    if (host) return host;
-  }
-  const candidates = slabs ? slabCandidates(ctx, state, s) : [];
-  const snappedSlab = candidates.find(host => host.expressId === snapped);
-  if (snappedSlab) return snappedSlab;
-  const ranked = axes
-    .map((w) => ({ id: w.expressId, d: distanceToAxis(s.local, w) }))
-    .sort((a, b) => a.d - b.d);
-  for (const { id } of ranked.slice(0, 4)) {
-    const host = readHost(state, ctx.modelId, id);
-    if (host && over(host, s.local)) return host;
-  }
+  let slabsRead: readonly HostHit[] | undefined;
+  /** The slabs under the point; the storey's slabs are read only when a slab can be the answer. */
+  const slabsHere = () => slabsRead ??= slabs ? slabCandidates(ctx, state, s) : [];
+  const isWall = (expressId: number) => axes.some((w) => w.expressId === expressId);
+  const wallOf = (entity: SnapResult['pointed']): HostHit | null =>
+    entity?.modelId === ctx.modelId && isWall(entity.expressId) ? readHost(state, ctx.modelId, entity.expressId) : null;
+  const slabOf = (entity: SnapResult['pointed']): HostHit | null =>
+    (entity?.modelId === ctx.modelId && !isWall(entity.expressId) && slabsHere().find((slab) => slab.expressId === entity.expressId)) || null;
+  /** The first wall, nearest axis first, that passes `accepts`; no further wall is read. */
+  const nearestWall = (p: Vec2, accepts: (host: HostHit) => boolean): HostHit | null => {
+    const near = axes.map((w) => ({ id: w.expressId, d: distanceToAxis(p, w) }))
+      .sort((a, b) => a.d - b.d).filter(({ d }, i) => i < NEAREST || d <= MAX_AXIS_DISTANCE);
+    for (const { id } of near) {
+      const host = readHost(state, ctx.modelId, id);
+      if (host && accepts(host)) return host;
+    }
+    return null;
+  };
 
-  return candidates[0] ?? null;
+  const snappedTo = s.winner?.entity;
+  const named = slabOf(snappedTo) ?? wallOf(s.pointed) ?? slabOf(s.pointed);
+  if (named) return named;
+  const snapped = wallOf(snappedTo);
+  const { cursor } = s;
+  const holdsCursor = (host: HostHit) => cursor !== undefined && inBody(state, ctx.modelId, host, cursor);
+  if (snapped && holdsCursor(snapped)) return snapped;
+  return (cursor && nearestWall(cursor, holdsCursor))
+    ?? snapped ?? nearestWall(s.local, (host) => over(host, s.local, REACH)) ?? slabsHere()[0] ?? null;
 }

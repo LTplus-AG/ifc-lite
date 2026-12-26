@@ -15,6 +15,11 @@ function notifyModelReads() {
   for (const listener of modelReadListeners) listener();
 }
 
+/** A node asked for a resource this run does not hold. */
+export class WorkflowResourceError extends Error {
+  constructor(readonly kind: string) { super(`Invalid or expired workflow ${kind} resource`); }
+}
+
 export class WorkflowRun {
   /** `flow` runs a flow document; a document edit cancels only those. */
   constructor(readonly kind: 'flow' | 'realign' | 'refresh' = 'flow') {}
@@ -53,7 +58,7 @@ export class WorkflowRun {
   get<T>(token: unknown, kind: string): T {
     this.check();
     const entry = typeof token === 'string' ? this.resources.get(token) : undefined;
-    if (!entry || entry.kind !== kind) throw new Error(`Invalid or expired workflow ${kind} resource`);
+    if (!entry || entry.kind !== kind) throw new WorkflowResourceError(kind);
     return entry.value as T;
   }
   cancel(): void { this.controller.abort(); }
@@ -66,7 +71,7 @@ export class WorkflowRun {
   }
 }
 export function startWorkflowRun(kind: WorkflowRun['kind'] = 'flow'): WorkflowRun {
-  if (active) throw new Error('A workflow is already running or finishing cancellation');
+  if (active) throw new WorkflowBusy('A workflow is already running or finishing cancellation');
   active = new WorkflowRun(kind);
   return active;
 }

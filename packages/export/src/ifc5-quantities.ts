@@ -15,10 +15,12 @@
  * in the units of a STEP file is written in SI units: 3000 mm become 3 m.
  */
 
-import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
-import { extractProjectUnits, extractQuantitiesOnDemand, quantitySiScale, type IfcDataStore } from '@ifc-lite/parser';
+import { QuantityType, type Quantity } from '@ifc-lite/data';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { QUANTITY_TYPE_NAMES, V5A_ATTR_PREFIX, parseV5aKey, type TypedPropertyValue } from '@ifc-lite/ifcx';
+import { Ifc5QuantityReader, type QuantityOrigin } from './ifc5-quantity-read.js';
+import { Ifc5QuantityUnits, SI_UNITS } from './ifc5-quantity-units.js';
 
 /** A quantity that is missing in the exported file. */
 export interface Ifc5LeftOutQuantity {
@@ -29,88 +31,79 @@ export interface Ifc5LeftOutQuantity {
    * `no-official-name`: only names of the official IFC5 schema were asked for, and it has none for this one,
    * or the name stands for something else there, such as an area called `Length`.
    * `name-taken`: another value of the same element is written under the same key.
-   * `unknown-unit`: the file declares a unit for it that cannot be read.
+   * `unknown-unit`: its unit is not known. The unit declared for it cannot be read, or the file has several projects
+   * with different ones and does not say which of them the element belongs to, or the model no longer has its source to
+   * look it up, or a server opened it and does not say the unit. Or an edit of the project's units left its size open, or it is open whether the value is of the file or
+   * measured, and the two have different units.
    * `not-writable`: the value is no number or too large in SI units, or its name cannot be a part of a key.
+   * `grouped`: an `IfcPhysicalComplexQuantity`, which groups other quantities. IFCX has no form for it.
+   * `unreadable`: the record of the quantity or of its set has no value that can be read, for example after an edit,
+   * or the session shows another value and cannot say whether it measured it.
+   * A member without a name is given as `#id`.
    */
-  reason: 'no-official-name' | 'name-taken' | 'unknown-unit' | 'not-writable';
+  reason: 'no-official-name' | 'name-taken' | 'unknown-unit' | 'not-writable' | 'grouped' | 'unreadable';
 }
 
-const SI_UNITS: Partial<Record<QuantityType, { symbol: string; measure: string; unitType: string }>> = {
-  [QuantityType.Length]: { symbol: 'm', measure: 'IfcLengthMeasure', unitType: 'LENGTHUNIT' },
-  [QuantityType.Area]: { symbol: 'm²', measure: 'IfcAreaMeasure', unitType: 'AREAUNIT' },
-  [QuantityType.Volume]: { symbol: 'm³', measure: 'IfcVolumeMeasure', unitType: 'VOLUMEUNIT' },
-  [QuantityType.Weight]: { symbol: 'kg', measure: 'IfcMassMeasure', unitType: 'MASSUNIT' },
-  [QuantityType.Time]: { symbol: 's', measure: 'IfcTimeMeasure', unitType: 'TIMEUNIT' },
-};
 /** What the official names of quantities stand for. A reader knows only the name and takes the type and the unit from it. */
 const OFFICIAL_TYPES = new Map<string, QuantityType>([
   ...['Height', 'Width', 'Length', 'Depth'].map((name) => [name, QuantityType.Length] as const),
   ...['NetArea', 'NetSideArea', 'CrossSectionArea'].map((name) => [name, QuantityType.Area] as const),
   ...['Volume', 'NetVolume'].map((name) => [name, QuantityType.Volume] as const),
 ]);
-const LENGTH_POWER: Partial<Record<QuantityType, number>> = { [QuantityType.Length]: 1, [QuantityType.Area]: 2, [QuantityType.Volume]: 3 };
 
-/** Read an entity's quantity sets with the edits applied, also where the parser deferred them. */
-function readQuantitySets(store: IfcDataStore, view: MutablePropertyView | null, entityId: number): readonly QuantitySet[] {
-  const base = (id: number): QuantitySet[] => {
-    const eager = store.quantities?.getForEntity(id) ?? [];
-    return eager.length > 0 || !store.onDemandQuantityMap?.has(id) ? eager : extractQuantitiesOnDemand(store, id);
-  };
-  // Older integrations can supply property-only view shims.
-  return typeof view?.getQuantitiesForEntity === 'function' ? view.getQuantitiesForEntity(entityId, base) : base(entityId);
-}
+/** Headless note when a sourceless tabular (server-opened) model converted lengths with the project scale (#15311). */
+const SERVER_LENGTH_UNIT_NOTE =
+  'The server does not send units set on single values, so a length with a unit of its own may be exported wrongly; opening the file directly avoids this';
 
 /** Writes the quantities of one export and notes those it leaves out. */
 export class Ifc5QuantityWriter {
   readonly leftOut: Ifc5LeftOutQuantity[] = [];
-  private readonly units: ReturnType<typeof extractProjectUnits> | null;
-  private readonly fromIfcx: boolean;
+  private readonly reader: Ifc5QuantityReader;
+  private readonly units: Ifc5QuantityUnits | null;
+  private readonly sourcelessTabular: boolean;
+  private usedServerProjectLength = false;
 
-  constructor(private readonly store: IfcDataStore, private readonly view: MutablePropertyView | null, private readonly onlyKnown: boolean) {
-    this.fromIfcx = store.schemaVersion === 'IFC5';
-    this.units = !this.fromIfcx && store.source?.length ? extractProjectUnits(store.source, store.entityIndex) : null;
+  /** `parentOf` is the tree of the export: it says which project, and so which units, an element belongs to. */
+  constructor(store: IfcDataStore, view: MutablePropertyView | null, private readonly onlyKnown: boolean, parentOf: ReadonlyMap<number, number>) {
+    this.reader = new Ifc5QuantityReader(store, view);
+    this.units = store.schemaVersion === 'IFC5' ? null : new Ifc5QuantityUnits(store, view, parentOf);
+    this.sourcelessTabular = !store.source?.length && store.sourceKind === 'tabular';
+  }
+
+  /** Set once per export when at least one length was scaled with a non-1 project factor on a server-opened model. */
+  get serverLengthUnitNote(): string | undefined {
+    return this.usedServerProjectLength ? SERVER_LENGTH_UNIT_NOTE : undefined;
   }
 
   /** The value in SI units with the symbol of its unit; `null` where the unit cannot be read. */
-  private converted(quantity: Quantity): { value: number; unit?: string } | null {
-    const { type, value, unit, explicitUnit } = quantity;
+  private converted(entityId: number, quantity: Quantity, origins: readonly QuantityOrigin[]): { value: number; unit?: string; assumedProjectLength?: boolean } | null {
+    const { type, value, unit, explicitUnit, explicitUnitSiScale } = quantity;
     // A unit an edit names, or one an IFCX file states: the value belongs to it.
     if (unit !== undefined && unit !== explicitUnit) return { value, unit };
-    if (this.fromIfcx) return { value };
     const si = SI_UNITS[type];
-    if (!si) return { value };
-    let scale = quantity.explicitUnitSiScale ?? (this.store.lengthUnitScale ?? 1) ** (LENGTH_POWER[type] ?? 0);
-    if (this.units) {
-      if (quantity.explicitUnitSiScale === undefined) {
-        if (this.units.unitForMeasure(si.measure) === null) return null;
-        // Without a unit of its own, an area or a volume is in powers of the length unit, which may be the unreadable one.
-        const fromLength = LENGTH_POWER[type] !== undefined && !this.units.resolvedForUnitType(si.unitType);
-        if (fromLength && this.units.unitForMeasure('IfcLengthMeasure') === null) return null;
-      }
-      scale = quantitySiScale(quantity, this.units);
-    }
-    if (quantity.explicitUnitUnresolved || !Number.isFinite(scale)) return null;
+    if (!this.units || !si) return { value };
+    const scale = this.units.scaleOf(quantity, origins, entityId);
+    if (scale === null) return null;
+    const assumedProjectLength = this.sourcelessTabular && type === QuantityType.Length && explicitUnitSiScale === undefined && scale !== 1;
     // 2.7 rather than the 2.7000000000000002 that a factor of 0.001 leaves.
-    return { value: scale === 1 ? value : Number((value * scale).toPrecision(15)), unit: si.symbol };
+    return { value: scale === 1 ? value : Number((value * scale).toPrecision(15)), unit: si.symbol, assumedProjectLength };
   }
 
   write(attributes: Record<string, unknown>, entityId: number): void {
-    for (const { name: setName, quantities } of readQuantitySets(this.store, this.view, entityId)) {
-      for (const quantity of quantities) {
-        const reason = this.writeOne(attributes, setName, quantity);
-        if (reason) this.leftOut.push({ entityId, setName, quantityName: quantity.name, reason });
-      }
+    for (const { setName, quantity, origins, missing } of this.reader.read(entityId)) {
+      const reason = missing ?? this.writeOne(attributes, entityId, setName, quantity, origins);
+      if (reason) this.leftOut.push({ entityId, setName, quantityName: quantity.name, reason });
     }
   }
 
-  private writeOne(attributes: Record<string, unknown>, setName: string, quantity: Quantity): Ifc5LeftOutQuantity['reason'] | null {
+  private writeOne(attributes: Record<string, unknown>, entityId: number, setName: string, quantity: Quantity, origins: readonly QuantityOrigin[]): Ifc5LeftOutQuantity['reason'] | null {
     const { name, type } = quantity;
     const key = `${V5A_ATTR_PREFIX}${setName}::${name}`;
     const parsed = parseV5aKey(key);
     if (!Number.isFinite(quantity.value) || parsed?.setName !== setName || parsed.name !== name) return 'not-writable';
-    const converted = this.converted(quantity);
+    const converted = this.converted(entityId, quantity, origins);
     if (!converted) return 'unknown-unit';
-    const { value, unit } = converted;
+    const { value, unit, assumedProjectLength } = converted;
     // JSON has no infinity: it would become `null` without a word.
     if (!Number.isFinite(value)) return 'not-writable';
 
@@ -119,11 +112,16 @@ export class Ifc5QuantityWriter {
     const known = OFFICIAL_TYPES.get(name) === type && (unit === undefined || unit === SI_UNITS[type]?.symbol);
     const flatFree = known && !Object.hasOwn(attributes, flatKey);
     if (flatFree) attributes[flatKey] = value;
-    if (this.onlyKnown) return !known ? 'no-official-name' : flatFree || attributes[flatKey] === value ? null : 'name-taken';
+    if (this.onlyKnown) {
+      if (!known) return 'no-official-name';
+      if (flatFree) { if (assumedProjectLength) this.usedServerProjectLength = true; return null; }
+      return attributes[flatKey] === value ? null : 'name-taken';
+    }
 
     const typed: TypedPropertyValue = { type: QUANTITY_TYPE_NAMES[type] ?? QUANTITY_TYPE_NAMES[QuantityType.Number], value, ...(unit ? { unit } : {}) };
     if (Object.hasOwn(attributes, key)) return JSON.stringify(attributes[key]) === JSON.stringify(typed) ? null : 'name-taken';
     attributes[key] = typed;
+    if (assumedProjectLength) this.usedServerProjectLength = true;
     return null;
   }
 }

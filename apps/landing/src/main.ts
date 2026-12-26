@@ -6,6 +6,7 @@ import type { World } from './world/api.js';
 import { STOPS } from './world/journey.js';
 import { Address } from './ui/address.js';
 import { Callout, spoken } from './ui/callout.js';
+import { Coming } from './ui/coming.js';
 import { setUpCopying } from './ui/copy.js';
 import { get, isWorld, setWorld } from './ui/dom.js';
 import { IndexSheet } from './ui/index-sheet.js';
@@ -41,8 +42,11 @@ const lost = new Set<number>();
 /** The stop a key press is on its way to, so that three quick presses go three stops. */
 let heading: number | undefined;
 let patience: Patience | undefined;
+let coming: Coming | undefined;
 
 const index = new IndexSheet((covered) => {
+  // Nobody sees or hears it there. Its second begins again when the picture is back.
+  coming?.end();
   world?.setCovered(covered);
   patience?.hold('index', covered);
   if (!covered && isWorld()) address?.uncovered();
@@ -53,6 +57,7 @@ function plain(reason: string): void {
   console.warn(`[page] showing the plain document: ${reason}`);
   setWorld('plain');
   patience?.end();
+  coming?.end();
   // Or it goes on moving the page to where its picture would be.
   world?.dispose();
   world = undefined;
@@ -122,6 +127,11 @@ function listen(): void {
   for (const type of ['wheel', 'touchstart', 'pointerdown']) {
     addEventListener(type, () => { heading = undefined; }, { passive: true });
   }
+  // An open note scrolls by itself, and such a scroll does not bubble: caught on the way down.
+  addEventListener('scroll', () => address?.scrolled(), { capture: true, passive: true });
+  // The first for another tab, the second for another page: which of the two comes, and when, differs between browsers.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) address?.leave(); });
+  addEventListener('pagehide', () => address?.leave());
   // Tabbing into the text of another sheet travels there.
   get('#track').addEventListener('focusin', (event) => {
     const section = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-stop]') : null;
@@ -132,6 +142,7 @@ function listen(): void {
 
 async function open(): Promise<void> {
   const block = new TitleBlock(travel);
+  coming = new Coming((mode) => block.waitsFor(mode), (mode) => block.say(mode));
   const ruler = new Ruler();
   const bar = new ScaleBar();
   const callout = new Callout();
@@ -170,6 +181,8 @@ async function open(): Promise<void> {
       waiting.end();
       setWorld('live');
       read(state);
+      block.drawnAs(state.mode);
+      coming?.frame(state);
       sheets.frame(state);
       address?.at(state.stop);
       if (lost.has(state.stop)) void meet(state.stop);

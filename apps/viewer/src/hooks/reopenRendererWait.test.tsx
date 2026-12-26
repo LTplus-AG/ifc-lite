@@ -16,7 +16,10 @@ import { Viewport } from '@/components/viewer/Viewport.js';
 import { sceneSnapshotKey } from '@/components/viewer/sceneSnapshotOwnership.js';
 import { TypeHiddenIndex } from '@/components/viewer/type-hidden-index.js';
 import { getGlobalRenderer, setGlobalRendererRef } from '@/lib/renderer-ref.js';
+import { whenUnused } from '@/lib/storage/in-use-lock.js';
+import { storedModelLock } from '@/services/stored-model-lock.js';
 import { useViewerStore } from '@/store/index.js';
+import { FolderOpfs } from '@/test/folder-opfs.js';
 import { cleanup, render, waitFor } from '@/test/render.js';
 import { disk, file, firstOpening, installBrowser, MODEL, reopen, restoreBrowser } from '@/test/reopened-model-fixture.js';
 import { fixtureModels } from '@/test/store-fixture.js';
@@ -155,16 +158,73 @@ it('#14639 a speculative 3D view that fails is replaced, so the stored copy wait
 
 it('#14639 a stored copy that cannot be read does not hold up the load for a renderer that is still starting', async () => {
   mock.method(console, 'warn', () => {});
-  for (const part of ['gpu.bin', 'meta.bin', 'source.bin']) {
+  for (const drawFirst of [false, true]) for (const part of ['gpu.bin', 'meta.bin', 'source.bin']) {
     await firstOpening();
+    if (drawFirst) for (const entry of Object.values(disk.entries)) entry.worldView = false; // draws before it reads the rest (#14752)
     disk.files.delete(part);
+    disk.deleted.length = 0;
     setGlobalRendererRef({ current: startingRenderer() });
     const { outcome, touched } = openAgain(() => false);
     const { result, ms } = await timed(outcome);
     assert.equal(result, 'miss', `the file is read anew without ${part}`);
     assert.ok(ms < 1_000, `it does not wait for the renderer without ${part} (${Math.round(ms)} ms)`);
-    assert.deepEqual(touched, []);
+    assert.deepEqual(touched, drawFirst ? ['begin'] : []);
+    assert.equal(disk.deleted.length, 1, `the copy without ${part} is deleted`);
   }
+});
+
+for (const missing of ['meta.bin', 'source.bin', null]) for (const drawFirst of [false, true]) {
+  it(`#14752 without WebGPU the file loads at once, and the stored copy is ${missing ? `deleted when ${missing} turns out missing` : 'kept when it is whole'} (${drawFirst ? 'draws' : 'is checked'} first)`, async (t) => {
+    mock.method(console, 'warn', () => {});
+    await firstOpening();
+    const [entry] = Object.values(disk.entries);
+    if (drawFirst) entry.worldView = false;
+    if (missing) disk.files.delete(missing);
+    const gpu = Object.getOwnPropertyDescriptor(navigator, 'gpu');
+    assert.ok(gpu);
+    Object.defineProperty(navigator, 'gpu', { configurable: true, value: undefined });
+    let answer!: () => void;
+    disk.metadata = new Promise<void>((done) => { answer = done; }); // gpu.bin comes first, as from the real worker
+    t.after(() => { Object.defineProperty(navigator, 'gpu', gpu); disk.metadata = Promise.resolve(); });
+    disk.deleted.length = disk.released = 0;
+    const late = setTimeout(answer, 2_000); // so that an opening that waits for the read still ends
+    const { result, ms } = await timed(openAgain(() => false).outcome);
+    clearTimeout(late);
+    assert.equal(result, 'miss');
+    assert.ok(ms < 1_000, `the ordinary load does not wait for the read (${Math.round(ms)} ms)`);
+    await pause(20);
+    assert.deepEqual([disk.deleted, disk.released], [[], 0], 'nothing is known yet, and the copy being read is not let go');
+    answer();
+    await waitFor(() => disk.released > 0, 'the copy is let go once it has been read');
+    assert.deepEqual(disk.deleted, missing ? [entry.dirName] : [], 'only the generation that was read');
+    assert.equal(disk.released, 1);
+  });
+}
+for (const drawFirst of [false, true]) it(`#14851 the copies of the file stay locked during the whole wait, and without that lock there is no wait (${drawFirst ? 'draws' : 'is checked'} first)`, async t => {
+  mock.method(console, 'warn', () => {});
+  const opfs = new FolderOpfs(), page = opfs.env({}), others = Object.getOwnPropertyDescriptor(navigator, 'locks')!;
+  t.after(() => { Object.defineProperty(navigator, 'locks', others); });
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: page.locks });
+  await firstOpening();
+  const [entry] = Object.values(disk.entries), name = storedModelLock(entry.key);
+  if (drawFirst) entry.worldView = false;
+  disk.deleted.length = 0;
+  setGlobalRendererRef({ current: startingRenderer() });
+  let replaced = false;
+  const waiting = openAgain(() => replaced);
+  await pause(150);
+  assert.equal(await whenUnused(opfs.env({}).locks, [name], async () => 'cleared'), null, 'no tab can clear or evict it');
+  replaced = true;
+  assert.equal(await waiting.outcome, 'stale');
+  await pause(0);
+  assert.equal(await whenUnused(opfs.env({}).locks, [name], async () => 'cleared'), 'cleared', 'the lock is free again');
+
+  opfs.onLock = lock => { if (lock === name) throw new Error('refused'); };
+  const { result, ms } = await timed(openAgain(() => false).outcome);
+  assert.equal(result, 'miss');
+  assert.ok(ms < 1_000, `it does not wait for the renderer (${Math.round(ms)} ms)`);
+  await pause(20);
+  assert.deepEqual(disk.deleted, [], 'the copy is good and stays');
 });
 
 it('#14639 another file opened during the wait: the first one ends at once and shows nothing', async () => {

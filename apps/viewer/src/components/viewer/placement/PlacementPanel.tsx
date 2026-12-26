@@ -57,7 +57,7 @@ export function PlacementPanel({ onClose }: PlacementPanelProps) {
 
       <Tabs value={tab} onValueChange={(value) => setTab(value as 'local' | 'georeference')} className="flex flex-1 flex-col overflow-hidden">
         <div className="px-2 pt-2">
-          <TabsList className="w-full">
+          <TabsList scrollable className="w-full justify-start">
             <TabsTrigger value="local" className="flex-1">{t('placementPanel.tabs.local')}</TabsTrigger>
             <TabsTrigger value="georeference" className="flex-1">{t('placementPanel.tabs.georeference')}</TabsTrigger>
           </TabsList>

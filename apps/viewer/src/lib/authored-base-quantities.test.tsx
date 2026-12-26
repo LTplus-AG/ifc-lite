@@ -133,8 +133,8 @@ describe('the Quantities tab on an authored element', () => {
 
 describe('the Measure Quantities totals of quantities with their own unit (#14956)', () => {
   // A millimetre file: the wall's length names a unit, the slab's 2000 is in the file's unit.
-  const totals = async (wallUnit: string, before = '') => {
-    const step = fixtureStep({ unit: 'millimetre' }).replace(/ENDSEC;\s*END-ISO-10303-21;/, `${before}#900=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+  const totals = async (wallUnit: string, before = '', prefix = '.MILLI.') => {
+    const step = fixtureStep({ unit: 'millimetre' }).replace('.MILLI.', prefix).replace(/ENDSEC;\s*END-ISO-10303-21;/, `${before}#900=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
 #901=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
 #910=IFCQUANTITYLENGTH('Length',$,${wallUnit},3.,$);
 #911=IFCELEMENTQUANTITY('0OSuGGYUFyIf0LtE29OSuV',$,'Qto_WallBaseQuantities',$,$,(#910));
@@ -156,13 +156,19 @@ END-ISO-10303-21;`);
   it('counts 3 m in a millimetre file as 3 m', async () => {
     const text = await totals('#900');
     assert.match(text, /Length\s*5 m(?![²³])/, '3 m + 2000 mm');
-    assert.doesNotMatch(text, /names its own unit/);
+    assert.doesNotMatch(text, /in a unit that is not known/);
   });
 
   it('leaves out a quantity whose own unit cannot be read, and says so', async () => {
     const text = await totals('#901'); // a length measured in square metres
     assert.match(text, /Length\s*2 m(?![²³])/, 'only the 2000 mm');
-    assert.match(text, /1 authored quantity names its own unit, which cannot be read/);
+    assert.match(text, /1 element has quantities in a unit that is not known/);
+  });
+
+  it('leaves out a quantity in a project unit that cannot be read, and says so (#15057)', async () => {
+    const text = await totals('#900', '', '.BANANA.');
+    assert.match(text, /Length\s*3 m(?![²³])/, 'only the 3 m, whose unit is stated');
+    assert.match(text, /1 element has quantities in a unit that is not known/);
   });
 
   it('does not report an unreadable quantity that a preferred one would have replaced', async () => {
@@ -171,7 +177,7 @@ END-ISO-10303-21;`);
 #907=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OSua',$,$,$,(#${MESH_WALL}),#906);
 `);
     assert.match(text, /Length\s*5 m(?![²³])/);
-    assert.doesNotMatch(text, /names its own unit/);
+    assert.doesNotMatch(text, /in a unit that is not known/);
   });
 });
 

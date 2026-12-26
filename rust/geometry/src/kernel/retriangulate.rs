@@ -162,6 +162,11 @@ pub(crate) fn lex_cmp(it: &Interner, a: Vid, b: Vid) -> Ordering {
     }
 }
 
+/// Use the same stable lexicographic sort throughout constraint recovery.
+pub(super) fn sort_vids(it: &Interner, vids: &mut [Vid]) {
+    vids.sort_by(|&a, &b| lex_cmp(it, a, b));
+}
+
 /// PHASE B — intern `T`'s corners + every constraint endpoint into the shared
 /// `interner`, order each segment's endpoints by lex-rank, and sort the segment
 /// list canonically (deduplicating). The output is a pure function of the input
@@ -192,7 +197,7 @@ pub fn canonicalize(input: &RetriInput, interner: &mut Interner) -> Canonical {
     });
     segments.dedup();
     let mut points: Vec<Vid> = input.points.iter().map(|p| interner.intern(p.clone())).collect();
-    points.sort_by(|&a, &b| lex_cmp(interner, a, b));
+    sort_vids(interner, &mut points);
     points.dedup();
     Canonical { corners, segments, points }
 }
@@ -267,7 +272,7 @@ pub fn triangulate(input: &RetriInput, interner: &mut Interner) -> Option<Mesh2d
         pts.remove(&c);
     }
     let mut ordered: Vec<Vid> = pts.into_iter().collect();
-    ordered.sort_by(|&a, &b| lex_cmp(interner, a, b));
+    sort_vids(interner, &mut ordered);
     for p in ordered {
         // #1109 overshoot guard: a heavily-fragmented host face (a slab cut by
         // 24+ openings) inserts thousands of constraint points here, each

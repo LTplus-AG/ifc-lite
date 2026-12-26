@@ -8,6 +8,8 @@
 
 import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
 import { holdFolder, makeRoom, makeRoomAfterScan, markUsed, spareFolder, trimFolders, type StorageEnv } from './opfs-folder-cleanup.js';
+import { shortWrite } from './opfs-storage-error.js';
+import { SHADOWED_RECORD_BYTES } from './shadowed-record-file.js';
 import type { SyncAccessHandleLike } from './sorted-run-table.js';
 import { isQuotaExceededError, type SerializedRingState } from './tile-cache-ring.js';
 
@@ -21,11 +23,15 @@ export const folderOf = (key: string) => `m_${key}`;
  * 4: products are assigned to tiles by placements that the scanner alone cannot follow. A version-3 index has a tile
  * for each such product, at the origin.
  * 5: products without a known position share tiles that are marked as such.
+ * 6: a product number that appears twice in the file is in one tile. A version-5 index can have it in two.
+ * 7: units defined through other units are read as in whole files. A version-6 index can have the wrong size or angles.
+ * 8: duplicate records replay from their last definition; shadowed.bin masks the older definitions.
  */
-export const UNBOUNDED_MANIFEST_VERSION = 5;
+export const UNBOUNDED_MANIFEST_VERSION = 8;
 
 export interface OpfsDirLike {
   openSync(name: string): Promise<SyncAccessHandleLike>;
+  readFile?(name: string): Promise<File | null>;
   readSmallFile(name: string): Promise<ArrayBuffer | null>;
   writeSmallFile(name: string, data: ArrayBuffer | Uint8Array): Promise<void>;
   removeEntry(name: string): Promise<void>;
@@ -42,11 +48,13 @@ export interface OpfsStorageHost {
   markUsed(key: string): Promise<void>;
   /**
    * From the first call on, no tab removes this folder until the worker ends. While another tab is removing it, this is
-   * an empty folder of its own instead, so the file is read from its source.
+   * an empty folder of its own instead, so the file is read from its source. `folder` is the one that an earlier worker
+   * of this tab used.
    */
-  getKeyDir(key: string, create: boolean): Promise<OpfsDirLike>;
+  getKeyDir(key: string, create: boolean, folder?: string): Promise<OpfsDirLike>;
+  /** The name of the folder that this worker uses for `key`. */
+  folderFor(key: string): string;
   probeSyncAccessHandle(): Promise<{ supported: boolean; reason?: string }>;
-  estimateQuota(): Promise<{ quotaBytes: number; usageBytes: number }>;
 }
 
 export interface PairFenceMeta {
@@ -66,11 +74,16 @@ export interface UnboundedManifest {
   schema: string;
   lengthScale: number;
   planeAngleToRadians: number;
+  /** What the scan reported about the units. A load from this index does not read them, so it repeats the reports. */
+  unitReports?: string[];
   rtcZup: [number, number, number];
   needsShift: boolean;
   totalEntities: number;
   oversizedIdCount: number;
   truncatedRecordCount: number;
+  shadowedRecordBytes?: number;
+  /** True when repeated IFC record definitions were present but the scanner could not open storage to resolve them. */
+  unresolvedDuplicates?: boolean;
   totalProducts: number;
   boundsMinYup: [number, number, number];
   boundsMaxYup: [number, number, number];
@@ -90,6 +103,8 @@ export interface UnboundedManifest {
 }
 
 export interface AppendScanPayload {
+  /** Start the duplicate replay after all tentative first-pass batches. */
+  restart?: true;
   guidHashLo?: Uint32Array; guidHashHi?: Uint32Array; guidIds?: Uint32Array;
   propKeys?: Uint32Array; propVals?: Uint32Array;
   typeKeys?: Uint32Array; typeVals?: Uint32Array;
@@ -109,12 +124,15 @@ export interface FinalizeColdPayload {
 
 export interface WarmCheckResult {
   hit: boolean;
+  /** The files are there, but this tab or another one has them open. */
+  inUse?: boolean;
   manifest?: UnboundedManifest;
   blocksBuf?: ArrayBuffer;
   tilesMetaBuf?: ArrayBuffer;
   hlodBuf?: ArrayBuffer;
   protosBuf?: ArrayBuffer;
   spatialTreeBuf?: ArrayBuffer;
+  shadowedRecords?: File;
   transfers?: Transferable[];
 }
 
@@ -131,11 +149,16 @@ export function replaceContent(h: SyncAccessHandleLike, name: string, data: Arra
   h.truncate(0);
   if (data.byteLength > 0) {
     const written = h.write(data, { at: 0 });
-    if (written !== data.byteLength) {
-      throw new Error(`OPFS short write for ${name}: wrote ${written} of ${data.byteLength} bytes`);
-    }
+    if (written !== data.byteLength) throw shortWrite(`OPFS short write for ${name}`, written, data.byteLength);
   }
   h.flush();
+}
+
+/** Whether an open file holds exactly these bytes. */
+export function holdsContent(h: SyncAccessHandleLike, data: ArrayBuffer): boolean {
+  if (h.getSize() !== data.byteLength) return false;
+  const stored = new Uint8Array(data.byteLength), wanted = new Uint8Array(data);
+  return h.read(stored, { at: 0 }) === wanted.length && stored.every((byte, i) => byte === wanted[i]);
 }
 
 /**
@@ -145,8 +168,8 @@ export function replaceContent(h: SyncAccessHandleLike, name: string, data: Arra
 export type SignOfLife = (limitMs?: number) => void;
 /** Silence does not tell a slow step from one that never ends, so this is more than any step takes on a slow disk. */
 export const STEP_LIMIT_MS = 600_000;
-/** For closing a file, which writes nothing, and for the first test of the storage, which can be repeated. */
-const SHORT_LIMIT_MS = 30_000;
+/** For closing a file, which writes nothing, and until the first test of the storage is over, which can be repeated. */
+export const SHORT_LIMIT_MS = 30_000;
 
 /** `h`, with a sign of life at each step. */
 export function reportSteps(h: SyncAccessHandleLike, alive: SignOfLife): SyncAccessHandleLike {
@@ -179,16 +202,20 @@ export function wrapBrowserDir(dir: FileSystemDirectoryHandle, alive: SignOfLife
     }
     return reportSteps(await step(fh.createSyncAccessHandle()), alive);
   };
+  const readFile = async (name: string): Promise<File | null> => {
+    try {
+      return await step((await step(dir.getFileHandle(name))).getFile());
+    } catch (err) {
+      if (isOpfsNotFoundError(err)) return null;
+      throw err;
+    }
+  };
   return {
     openSync,
+    readFile,
     async readSmallFile(name: string): Promise<ArrayBuffer | null> {
-      try {
-        const file = await step((await step(dir.getFileHandle(name))).getFile());
-        return await step(file.arrayBuffer());
-      } catch (err) {
-        if (isOpfsNotFoundError(err)) return null;
-        throw err;
-      }
+      const file = await readFile(name);
+      return file ? await step(file.arrayBuffer()) : null;
     },
     async writeSmallFile(name: string, data: ArrayBuffer | Uint8Array): Promise<void> {
       const h = await openSync(name);
@@ -209,6 +236,44 @@ export function wrapBrowserDir(dir: FileSystemDirectoryHandle, alive: SignOfLife
   };
 }
 
+/**
+ * Open an already-held session folder by name without `getKeyDir` or its Web Lock.
+ * The storage worker holds the folder's lock for the lifetime of the cold session;
+ * taking it again in another worker would conflict or pick a spare folder.
+ */
+export async function openHeldFolder(
+  folder: string,
+  alive: SignOfLife = () => {},
+  storage: Pick<StorageManager, 'getDirectory'> | undefined = globalThis.navigator?.storage,
+): Promise<OpfsDirLike> {
+  if (!folder) throw new Error('Missing IFC scan folder');
+  if (!storage || typeof storage.getDirectory !== 'function') {
+    throw new Error('OPFS storage unavailable in IFC scanner worker');
+  }
+  alive();
+  const root = await storage.getDirectory();
+  alive();
+  const base = await root.getDirectoryHandle(UNBOUNDED_OPFS_ROOT_DIR, { create: false });
+  alive();
+  return wrapBrowserDir(await base.getDirectoryHandle(folder, { create: false }), alive);
+}
+
+const PROBE_FILE = /^_ifc_lite_sync_probe\..+\.tmp$/;
+const DAY_MS = 86_400_000;
+
+/** Remove test files that a closed tab or a stopped worker left behind. One of today can belong to a test in another tab. */
+async function removeOldProbeFiles(root: FileSystemDirectoryHandle): Promise<void> {
+  for await (const [name, entry] of root.entries()) {
+    if (entry.kind !== 'file' || !PROBE_FILE.test(name)) continue;
+    try {
+      const { lastModified } = await (entry as FileSystemFileHandle).getFile();
+      if (Date.now() - lastModified > DAY_MS) await root.removeEntry(name);
+    } catch (error) {
+      if (!isOpfsNotFoundError(error)) throw error; // Another tab has removed it.
+    }
+  }
+}
+
 export function createBrowserOpfsHost(alive: SignOfLife = () => {}, env: StorageEnv = navigator): OpfsStorageHost {
   const names = new Map<string, string>();
   const nameOf = (key: string) => names.get(key) ?? folderOf(key);
@@ -223,8 +288,9 @@ export function createBrowserOpfsHost(alive: SignOfLife = () => {}, env: Storage
     makeRoomAfterScan: (key, requiredBytes) => makeRoomAfterScan(env, UNBOUNDED_OPFS_ROOT_DIR, nameOf(key), requiredBytes),
     trim: key => trimFolders(env, UNBOUNDED_OPFS_ROOT_DIR, nameOf(key)),
     async markUsed(key: string): Promise<void> { await markUsed(await this.getKeyDir(key, false)); },
-    async getKeyDir(key: string, create: boolean): Promise<OpfsDirLike> {
-      let name = nameOf(key);
+    folderFor: nameOf,
+    async getKeyDir(key: string, create: boolean, folder?: string): Promise<OpfsDirLike> {
+      let name = names.get(key) ?? folder ?? folderOf(key);
       alive();
       if (!names.has(key)) {
         if (!(await holdFolder(env.locks, name))) {
@@ -257,7 +323,8 @@ export function createBrowserOpfsHost(alive: SignOfLife = () => {}, env: Storage
         const h = reportSteps(await fh.createSyncAccessHandle(), step);
         try {
           h.truncate(0);
-          h.write(new Uint8Array([1]), { at: 0 });
+          const written = h.write(new Uint8Array([1]), { at: 0 });
+          if (written !== 1) throw shortWrite('OPFS short write in the storage test', written, 1);
           h.flush();
         } finally {
           h.close();
@@ -271,15 +338,8 @@ export function createBrowserOpfsHost(alive: SignOfLife = () => {}, env: Storage
         step();
         await root?.removeEntry(probeName).catch(() => { /* swallow-ok: probe cleanup */ });
         alive();
-      }
-    },
-    async estimateQuota(): Promise<{ quotaBytes: number; usageBytes: number }> {
-      try {
-        const est = await env.storage.estimate();
-        return { quotaBytes: est.quota ?? 0, usageBytes: est.usage ?? 0 };
-      } catch {
-        // swallow-ok: navigator.storage.estimate optional
-        return { quotaBytes: 0, usageBytes: 0 };
+        // Nothing waits for this: a load must not fail or stop over old files.
+        if (root) void removeOldProbeFiles(root).catch(error => console.debug('[opfs-storage] old test files stay:', error));
       }
     },
   };
@@ -309,6 +369,9 @@ export function isValidUnboundedManifest(
   if (!isNonNegSafeInt(cand.totalEntities) || !isNonNegSafeInt(cand.totalProducts)
     || !isNonNegSafeInt(cand.oversizedIdCount) || !isNonNegSafeInt(cand.truncatedRecordCount)
     || !isNonNegSafeInt(cand.tileCount)) return false;
+  if (cand.shadowedRecordBytes !== undefined && (!isNonNegSafeInt(cand.shadowedRecordBytes)
+    || !cand.shadowedRecordBytes || cand.shadowedRecordBytes % SHADOWED_RECORD_BYTES !== 0)) return false;
+  if (cand.unresolvedDuplicates !== undefined && typeof cand.unresolvedDuplicates !== 'boolean') return false;
   const tf = cand.tableFences;
   if (!tf || !isValidPairFence(tf.props) || !isValidPairFence(tf.types)
     || !isValidPairFence(tf.voids) || !isValidPairFence(tf.styles)

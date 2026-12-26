@@ -25,6 +25,8 @@ console.log(result.rows);
 const csv = listResultToCSV(result);
 ```
 
+Providers can supply the optional `getPropertySetsByName` and `getQuantitySetsByName` methods for exact occurrence set names. The full-read methods also serve pattern matches and providers without the optional methods.
+
 ## Features
 
 - `ListDefinition`: entity types, Rules `FilterGroup[]`, columns, grouping, or an explicit express-ID scope per model

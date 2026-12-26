@@ -2,8 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-/** Two text reads of `parseStep` in `step-subset.ts` that need no parsed record. */
+/** Text reads of `step-subset.ts` that need no parsed record. */
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { detectSchemaVersion, parseSourceHeader } from '@ifc-lite/parser';
 import { skipStepComment } from './step-comment-skip.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 
@@ -15,6 +16,13 @@ export function firstStringSlot(body: string): string | null {
   if (end < 0) return null;
   const after = skipStepTrivia(body, end);
   return after === body.length || body[after] === ',' ? body.slice(start + 1, end - 1) : null;
+}
+
+/** The schema that FILE_SCHEMA in this header text names, or undefined when it names none. */
+export function headerSchema(header: string): string | undefined {
+  const bytes = new TextEncoder().encode(header);
+  const parsed = parseSourceHeader(bytes);
+  return parsed?.schemaIdentifiers.length ? detectSchemaVersion(bytes, parsed) : undefined;
 }
 
 /** Index after the DATA section opener, ignoring header strings and comments, or -1. */

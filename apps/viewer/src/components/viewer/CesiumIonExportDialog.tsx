@@ -104,9 +104,11 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
         },
       });
       abort.signal.throwIfAborted();
-      if (result.stats.warnings.length) {
+      // A value saved without its unit does not change what ion shows, so it is reported with the upload instead of stopping it (#14672).
+      const unitWarnings = result.stats.unitWarnings ?? [];
+      if (result.stats.warnings.length > unitWarnings.length) {
         return { success: false, message: t('ionUpload.exportWarnings', { count: result.stats.warnings.length }),
-          warnings: result.stats.warnings };
+          warnings: result.shownWarnings };
       }
       if (result.resources.exportResources().resources.size) {
         return { success: false, message: t('ionUpload.texturesUnsupported') };
@@ -122,7 +124,7 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
       });
       abort.signal.throwIfAborted();
       if (mounted.current) { setAssetId(response.assetId); setAssetName(response.name ?? exportedAssetName); }
-      return { success: true, message: t('ionUpload.accepted') };
+      return { success: true, message: t('ionUpload.accepted'), ...(unitWarnings.length ? { warnings: unitWarnings } : {}) };
     } catch (error) {
       if (mounted.current && error instanceof IonUploadError) {
         setAssetId(error.assetId); setAssetName(exportedAssetName);

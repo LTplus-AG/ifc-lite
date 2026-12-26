@@ -1,9 +1,17 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { expandTypeNamesToDescendants } from '@ifc-lite/data';
 import type { OverlaySnapshot } from './cooperative-overlay-access.js';
 import { overlayChanged, subscribeOverlayChanges } from './overlay-change-tracker.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
+
+let rootTypes: ReadonlySet<string> | null = null;
+/** Whether `ifcType` inherits from `IfcRoot`, so positions 0..3 are GlobalId, OwnerHistory, Name and Description. */
+export function isIfcRootType(ifcType: string): boolean {
+  rootTypes ??= new Set(expandTypeNamesToDescendants(['IfcRoot'], 'IFC4X3'));
+  return rootTypes.has(ifcType.toUpperCase());
+}
 
 /**
  * The only edits that leave {@link OverlayRevisions.getShapeRevision} alone (#14770): properties, quantities, an

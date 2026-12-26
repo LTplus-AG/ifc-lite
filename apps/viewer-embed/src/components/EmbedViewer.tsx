@@ -31,6 +31,7 @@ import { useEmbedBridgeEvents } from './useEmbedBridgeEvents.js';
 import { useEmbedPostLoad } from './useEmbedPostLoad.js';
 import { useEmbedUrlParams, useHostHiddenIfcTypes } from './useEmbedUrlParams.js';
 import { useEmbedRuntimeOverlays } from './useEmbedRuntimeOverlays.js';
+import { WebGPUNotice } from './WebGPUNotice.js';
 import type { MeshData, CoordinateInfo } from '@ifc-lite/geometry';
 
 export function EmbedViewer() {
@@ -280,19 +281,7 @@ export function EmbedViewer() {
       }}
     >
       {/* WebGPU check */}
-      {!webgpu.checking && !webgpu.supported && (
-        <div style={{
-          position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-          fontFamily: 'system-ui', color: theme === 'dark' ? '#a9b1d6' : '#333',
-        }}>
-          <div style={{ textAlign: 'center', padding: '2rem' }}>
-            <p style={{ fontSize: '1.2rem', fontWeight: 700 }}>WebGPU Not Available</p>
-            <p style={{ fontSize: '0.85rem', opacity: 0.7, marginTop: '0.5rem' }}>
-              {webgpu.reason || 'This viewer requires WebGPU support.'}
-            </p>
-          </div>
-        </div>
-      )}
+      {!webgpu.checking && !webgpu.supported && <WebGPUNotice reason={webgpu.reason} dark={theme === 'dark'} />}
 
       {/* Loading indicator */}
       {loading && (

@@ -24,6 +24,7 @@
  */
 
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
+import { IfcTypeEnumFromString, isSpatialStructureType } from '@ifc-lite/data';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcAttributeValue } from '@ifc-lite/mutations';
 import { validateTypeMembers } from './duplicate-type-members.js';
@@ -185,6 +186,10 @@ export function duplicateInStore(
   source: SourceAttributes,
   options: DuplicateInStoreOptions = {},
 ): DuplicateBuildResult {
+  const upperType = source.type.toUpperCase();
+  if (upperType === 'IFCEXTERNALSPATIALELEMENT' || isSpatialStructureType(IfcTypeEnumFromString(upperType))) {
+    throw new Error(`duplicateInStore: spatial structure entity ${source.type} cannot be duplicated (use addStoreyInStore for storeys)`);
+  }
   if (source.onGridPlacement) {
     throw new Error('duplicateInStore: the source sits straight on an IfcGridPlacement; place the duplicate (as the copy path does) before writing it');
   }

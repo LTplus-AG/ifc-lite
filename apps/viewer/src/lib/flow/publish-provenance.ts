@@ -12,6 +12,7 @@
 
 import type { FlowDocument, NodeRegistry, RunResult } from '@ifc-lite/flow';
 import type { TranslationKey } from '@/i18n/en';
+import type { Refusal } from '@/lib/refusal';
 
 export interface FlowPublishEligibility {
   readonly canPublish: boolean;
@@ -21,7 +22,7 @@ export interface FlowPublishEligibility {
 
 /** Disabled before a successful run, or after a run that wrote nothing. */
 export function flowPublishEligibility(
-  lastRun: RunResult | null, lastError: string | null, pendingOutsideRun = 0, pendingInRun = 1, priorWriteCount = 0, blocker?: TranslationKey,
+  lastRun: RunResult | null, lastError: Refusal | null, pendingOutsideRun = 0, pendingInRun = 1, priorWriteCount = 0, blocker?: TranslationKey,
 ): FlowPublishEligibility {
   if (!lastRun) return { canPublish: false, reason: lastError ? 'flowPanel.publish.reason.failed' : 'flowPanel.publish.reason.noRun' };
   if (!lastRun.ok) return { canPublish: false, reason: 'flowPanel.publish.reason.failed' };

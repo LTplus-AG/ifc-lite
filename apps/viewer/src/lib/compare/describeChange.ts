@@ -20,6 +20,9 @@ import { RelationshipType } from '@ifc-lite/data';
 import {
   extractAllEntityAttributes,
   extractAllMaterialsOnDemand,
+  extractProjectUnits,
+  scaledPropertyValue,
+  scaledQuantityValue,
   type IfcDataStore,
 } from '@ifc-lite/parser';
 import { lensMaterialNames } from '@ifc-lite/rules';
@@ -123,7 +126,13 @@ interface ExtractedData {
   quantities: Map<string, ExtractedField>;
 }
 
+/** The number as the file has it. One in a unit that cannot be read is compared together with that unit, so it is shown
+ *  with it too: 3000 against 3000 would not say what changed (#14926). */
+const shownNumber = (value: unknown, compared: unknown): unknown =>
+  typeof value === 'number' && typeof compared === 'string' ? compared : value;
+
 function extractData(store: IfcDataStore, localId: number): ExtractedData {
+  const units = extractProjectUnits(store.source, store.entityIndex);
   const attributes = new Map<string, unknown>();
   attributes.set('Name', store.entities.getName(localId) || undefined);
   attributes.set('Description', store.entities.getDescription(localId) || undefined);
@@ -143,7 +152,7 @@ function extractData(store: IfcDataStore, localId: number): ExtractedData {
       properties.set(`${set.name} ${prop.name}`, {
         group: set.name,
         name: prop.name,
-        value: prop.value,
+        value: shownNumber(prop.value, scaledPropertyValue(prop.value, prop.dataType, units)),
       });
     }
   }
@@ -158,7 +167,7 @@ function extractData(store: IfcDataStore, localId: number): ExtractedData {
       quantities.set(`${set.name} ${qty.name}`, {
         group: set.name,
         name: qty.name,
-        value: qty.value,
+        value: shownNumber(qty.value, scaledQuantityValue(qty, units)),
       });
     }
   }

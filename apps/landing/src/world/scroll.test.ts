@@ -16,6 +16,8 @@ const browser: Record<string, unknown> = {
   scrollY: 0,
   scrollTo: ({ top }: { top: number }) => { browser.scrollY = top; Object.assign(globalThis, { scrollY: top }); },
   addEventListener: page.addEventListener.bind(page),
+  document: { readyState: 'interactive', querySelector: () => null },
+  getComputedStyle: () => ({ scrollMarginTop: '16px' }),
 };
 const before = new Map(Object.keys(browser).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
 for (const [name, value] of Object.entries(browser)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
@@ -88,4 +90,52 @@ test('a hand that scrolls during a flight stops it', () => {
   assert.equal(hands(), 1);
   scroll.hold(false);
   scroll.dispose();
+});
+
+/** A note of the first stop, 400 px down the screen, that the address names. It sticks to the screen, so its top stays. */
+function anchored(readyState: string, run: (scroll: ScrollDriver, stop: number, jump: () => void) => void): void {
+  const was = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { readyState, querySelector: () => ({ getBoundingClientRect: () => ({ top: 400 }) }) } });
+  const { scroll } = driver();
+  const stop = scrollY;
+  try {
+    run(scroll, stop, () => {
+      scrollTo({ top: stop + 384 });
+      page.dispatchEvent(new Event('scroll'));
+    });
+  } finally {
+    scroll.dispose();
+    if (was) Object.defineProperty(globalThis, 'document', was);
+  }
+}
+
+test('the browser jumping to the anchor of the address while the page loads is undone, however often', () => {
+  anchored('interactive', (_, stop, jump) => {
+    for (let i = 0; i < 3; i += 1) {
+      jump();
+      assert.equal(scrollY, stop);
+    }
+  });
+});
+
+test('once the page has loaded, or the visitor has done something, the same jump stays', () => {
+  anchored('complete', (_, stop, jump) => {
+    jump();
+    assert.equal(scrollY, stop + 384);
+  });
+  anchored('interactive', (_, stop, jump) => {
+    page.dispatchEvent(new Event('wheel'));
+    jump();
+    assert.equal(scrollY, stop + 384);
+  });
+});
+
+test('a scroll to anywhere else while the page loads stays, and so does all that follows it', () => {
+  anchored('interactive', (_, stop, jump) => {
+    scrollTo({ top: stop + 60 });
+    page.dispatchEvent(new Event('scroll'));
+    assert.equal(scrollY, stop + 60);
+    jump();
+    assert.equal(scrollY, stop + 384);
+  });
 });

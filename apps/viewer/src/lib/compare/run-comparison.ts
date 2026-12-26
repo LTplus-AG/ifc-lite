@@ -7,6 +7,8 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { FederatedModel } from '@/store/types';
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { CompareResult } from '@/store/slices/compareSlice';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { RefusalError } from '@/lib/refusal';
 import { buildEntityFingerprints, type CompareRef } from './buildFingerprints';
 import { effectiveComparePair } from './effectiveCompareStore';
 import { fallbackPairDuplicateAuthoredKeys } from './authoredKeys';
@@ -41,12 +43,12 @@ function checkCancelled(signal?: AbortSignal): void {
 /** Prepare immutable fingerprint inputs; neither the panel nor automation options are read here. */
 export async function prepareComparison(input: ComparisonPreparation): Promise<BuiltPair> {
   const { baseModel, headModel, getMutationView, mutationVersion, contentVersion, keyProperty, signal } = input;
-  if (baseModel.id === headModel.id) throw new Error('Pick two different models to compare.');
+  if (baseModel.id === headModel.id) throw new RefusalError(featureRefusal('compareRun.selectDifferent'));
   const baseId = baseModel.id, headId = headModel.id;
   const baseStore = baseModel.ifcDataStore, headStore = headModel.ifcDataStore;
   const baseGeometry = baseModel.geometryResult, headGeometry = headModel.geometryResult;
-  if (!baseStore) throw new Error('Version A is not fully loaded yet.');
-  if (!headStore) throw new Error('Version B is not fully loaded yet.');
+  if (!baseStore) throw new RefusalError(featureRefusal('compareRun.notLoaded', { side: 'A' }));
+  if (!headStore) throw new RefusalError(featureRefusal('compareRun.notLoaded', { side: 'B' }));
   checkCancelled(signal);
   const navigation = comparisonNavigationInputs([baseModel, headModel], getMutationView, contentVersion);
   // ONE collision map for both sides (#4989): if either revision

@@ -98,7 +98,7 @@ export function decoderIssues(diagnostics: CityModelData['diagnostics'], limit =
     if (code === 'diagnostics_not_listed') unlisted += count ?? 1;
     else if (Object.hasOwn(DECODER_NOTES, code)) notes.set(code, (notes.get(code) ?? 0) + 1);
     else if (issues.length >= limit) unlisted++;
-    else issues.push({ code, severity: 'warning', message: `${id ? `${id}: ` : ''}${message}` });
+    else issues.push({ code, severity: 'warning', message: `${id ? `${id}: ` : ''}${message}`, ...(count !== undefined ? { count } : {}) });
   }
   for (const [code, count] of notes) issues.push({ code, severity: 'info', message: DECODER_NOTES[code](count), count });
   if (unlisted) issues.push({ code: 'diagnostics_not_listed', severity: 'warning', message: `${unlisted} further decoder remarks are not listed.`, count: unlisted });

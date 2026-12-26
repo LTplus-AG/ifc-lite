@@ -46,14 +46,14 @@ test('finds the same records however the file is cut', () => {
   }
   for (const slice of [1, 2, 3, 7, 64]) {
     const cut = scan(text, slice);
-    assert.deepEqual([...cut.records().offsets.slice(0, 8)], [...offsets.slice(0, 8)]);
+    assert.deepEqual(cut.records().offsets.slice(0, 8), offsets.slice(0, 8));
     assert.equal(cut.header, whole.header);
   }
 });
 
 test('a text that never ends costs one record, not the file', () => {
   const scanner = scan(`${HEAD}#1=IFCWALL('open,$);\n#2=IFCDOOR('x');\n#3=IFCDOOR('y');\n${TAIL}`, 5);
-  assert.deepEqual([...scanner.records().ids.slice(0, scanner.count)], [2, 3]);
+  assert.deepEqual(Array.from(scanner.records().ids).slice(0, scanner.count), [2, 3]);
   assert.equal(scanner.broken, 1);
 });
 

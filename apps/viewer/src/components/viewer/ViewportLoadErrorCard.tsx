@@ -20,6 +20,7 @@
 import { AlertTriangle, X } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { useLoadErrorCard } from '@/hooks/useLoadErrorCard';
+import { openSettings } from '@/lib/settings/open-settings';
 import { useViewerStore } from '@/store';
 import { Button } from '@/components/ui/button';
 
@@ -31,6 +32,7 @@ export function ViewportLoadErrorCard() {
   // that prompt is open this card would only cover it; once the prompt is
   // answered or cancelled, the card reports the failure again.
   const choicePromptOpen = useViewerStore((s) => s.landXmlUnitsRefusal !== null || s.landXmlAssumptionRefusal !== null);
+  const storageFull = useViewerStore((s) => s.storageFullErrorSeq === s.loadErrorSeq);
   if (!error || choicePromptOpen) return null;
 
   return (
@@ -47,7 +49,7 @@ export function ViewportLoadErrorCard() {
             <p className="mt-1 break-words text-xs text-muted-foreground">{error}</p>
           </div>
         </div>
-        <div className="mt-3 flex items-center gap-2">
+        <div className="mt-3 flex flex-wrap items-center gap-2">
           {canRetry && (
             <Button
               variant="outline"
@@ -55,6 +57,11 @@ export function ViewportLoadErrorCard() {
               onClick={retry}
             >
               {t('viewportLighting.container.loadErrorCard.retry')}
+            </Button>
+          )}
+          {storageFull && (
+            <Button variant="outline" size="sm" onClick={() => openSettings('privacy')}>
+              {t('settings.storedModels.title')}
             </Button>
           )}
           <Button

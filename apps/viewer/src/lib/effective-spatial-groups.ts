@@ -4,8 +4,9 @@
 
 import { edgeSurvives, isSpatialStructureTypeName, RelationshipType } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
-import { normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
-import { effectiveMutationRelationships } from '@/sdk/adapters/query-overlay-relations';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import { canonicalEntityType } from '@/lib/canonical-entity-type';
+import { readEffectiveMutationRelationships } from '@/store/slices/mutationRuntimeBridge.entry';
 import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
 
 type ParentIndex = Map<number, number[]>;
@@ -48,7 +49,7 @@ export function effectiveScheduleGroups(
 ): Map<number, number[]> {
   const hierarchy = store.spatialHierarchy;
   if (!hierarchy) return new Map();
-  const overlay = effectiveMutationRelationships(store, view);
+  const overlay = readEffectiveMutationRelationships(store, view);
   const superseded = (id: number) => view.isDeleted(id) || overlay.supersededSourceIds.has(id);
   const containment: ParentIndex = new Map();
   const aggregation: ParentIndex = new Map();
@@ -78,7 +79,7 @@ export function effectiveScheduleGroups(
 
   const groups = new Map<number, number[]>();
   for (const { expressId } of iterateEffectiveEntityIds(store, view, [typeName], spatialSourceIds(store))) groups.set(expressId, []);
-  const isSpatial = (id: number) => isSpatialStructureTypeName(normalizeIfcTypeName(effectiveContextType(store, view, id)));
+  const isSpatial = (id: number) => isSpatialStructureTypeName(canonicalEntityType(effectiveContextType(store, view, id)));
 
   // A contained product and its aggregate descendants are schedule products.
   // Spaces are traversed as ancestors, never emitted as task products.

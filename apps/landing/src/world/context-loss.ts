@@ -14,7 +14,7 @@ interface Turns {
   gone(): void;
 }
 
-/** The canvas carries `data-lost` meanwhile, so the page can show something in its place. */
+/** The canvas carries `data-lost` until there is a picture on it again, so the page can show something in its place. */
 type Canvas = EventTarget & Pick<Element, 'toggleAttribute'>;
 
 interface Page extends EventTarget {
@@ -22,11 +22,14 @@ interface Page extends EventTarget {
 }
 
 /**
+ * Returns what must be called with every picture: the card comes back empty, and the levels take a while.
+ *
  * The time does not count in a hidden tab. Phones take the context away there to save memory, and give it back once the
  * visitor returns, however long that takes.
  */
-export function watchContext(canvas: Canvas, signal: AbortSignal, turns: Turns, page: Page = document): void {
+export function watchContext(canvas: Canvas, signal: AbortSignal, turns: Turns, page: Page = document): () => void {
   let lost = false;
+  let empty = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const count = (): void => {
     clearTimeout(timer);
@@ -34,7 +37,7 @@ export function watchContext(canvas: Canvas, signal: AbortSignal, turns: Turns, 
   };
   canvas.addEventListener('webglcontextlost', (event) => {
     event.preventDefault();
-    lost = true;
+    lost = empty = true;
     canvas.toggleAttribute('data-lost', true);
     turns.lost();
     count();
@@ -43,8 +46,12 @@ export function watchContext(canvas: Canvas, signal: AbortSignal, turns: Turns, 
     lost = false;
     count();
     turns.back();
-    canvas.toggleAttribute('data-lost', false);
   }, { signal });
   page.addEventListener('visibilitychange', count, { signal });
   signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+  return () => {
+    if (lost || !empty) return;
+    empty = false;
+    canvas.toggleAttribute('data-lost', false);
+  };
 }

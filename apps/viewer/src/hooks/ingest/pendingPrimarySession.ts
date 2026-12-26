@@ -4,7 +4,7 @@
 
 import type { Vec3 } from '@ifc-lite/geometry';
 import { chooseSharedRtcOffset, type FrameCandidate } from '@ifc-lite/geometry/world-frame';
-import type { FinalizeModel } from './modelFinalize.js';
+import type { FinalizeModel, RefusableFinalizeModel } from './modelFinalize.js';
 
 /** What adds wait for while a primary loads; each promise also settles when the primary ends without it. */
 interface UnregisteredPrimary { ids: Promise<boolean>; frame: Promise<boolean>; rtcOffset?: Vec3 }
@@ -61,29 +61,54 @@ export async function waitForPrimaryIds(signal: AbortSignal): Promise<boolean> {
   return !signal.aborted;
 }
 
+/** An added IFC until its load ends. At most one has no offset: the one still deciding, for which later adds wait (#14647). */
+interface JoiningAdd { signal: AbortSignal; frame: Promise<boolean>; rtcOffset?: Vec3; announceFrame(own?: Vec3): void }
+const joiningAdds = new Set<JoiningAdd>();
+
+function joinAdds(rtcOffset: Vec3 | undefined, signal: AbortSignal): JoiningAdd {
+  let resolveFrame!: (known: boolean) => void;
+  const frame = new Promise<boolean>(resolve => { resolveFrame = resolve; });
+  const leave = () => { joiningAdds.delete(add); resolveFrame(true); };
+  const add: JoiningAdd = { signal, frame, rtcOffset, announceFrame(own) {
+    if (add.rtcOffset) return;
+    add.rtcOffset = own;
+    if (own) resolveFrame(true); else leave(); // without one, the next add decides
+  } };
+  joiningAdds.add(add);
+  signal.addEventListener('abort', leave, { once: true }); // aborted at every end of a load, after its model registered
+  return add;
+}
+
 /**
- * The RTC offset an added IFC is meshed against. While the primary has not decided its own this waits
- * for that, not for its registration, so both still load side by side. It cannot be corrected later:
- * GPU-instanced geometry cannot be moved into another frame (`federationRtcRebase.ts`). Null when `signal` aborted first.
+ * The RTC offset an added IFC is meshed against. While the primary or an earlier add has not decided its
+ * own this waits for that, not for its registration, so they still load side by side. It cannot be corrected
+ * later: GPU-instanced geometry cannot be moved into another frame (`federationRtcRebase.ts`). Without an offset
+ * the add decides one, and says so through `announceFrame`. Null when `signal`, the load's own, aborted first.
  */
-export async function sharedRtcOffsetForAdd(models: () => Iterable<FrameCandidate>, signal: AbortSignal): Promise<{ rtcOffset?: Vec3 } | null> {
-  for (const { frame } of unregisteredPrimaries) {
-    if (!await waitForPrimaryInitialization(frame, signal)) return null;
+export async function sharedRtcOffsetForAdd(models: () => Iterable<FrameCandidate>, signal: AbortSignal): Promise<Pick<JoiningAdd, 'rtcOffset' | 'announceFrame'> | null> {
+  for (;;) {
+    for (const { frame } of unregisteredPrimaries) {
+      if (!await waitForPrimaryInitialization(frame, signal)) return null;
+    }
+    if (signal.aborted) return null;
+    const adds = [...joiningAdds], again = adds.find((add) => add.signal === signal); // asked before: its cached copy did not serve
+    // What a loading primary has in the store may still be its preview, whose offset comes from the start of the file alone.
+    const loading = [...unregisteredPrimaries].at(-1);
+    const rtcOffset = again ? again.rtcOffset
+      : (loading ? loading.rtcOffset : chooseSharedRtcOffset(models())) ?? adds.find((add) => add.rtcOffset)?.rtcOffset;
+    if (again || rtcOffset || adds.length === 0) return { rtcOffset, announceFrame: (again ?? joinAdds(rtcOffset, signal)).announceFrame };
+    if (!await waitForPrimaryInitialization(adds[0].frame, signal)) return null;
   }
-  if (signal.aborted) return null;
-  // What a loading primary has in the store may still be its preview, whose offset comes from the start of the file alone.
-  const loading = [...unregisteredPrimaries].at(-1);
-  return { rtcOffset: loading ? loading.rtcOffset : chooseSharedRtcOffset(models()) };
 }
 
 /**
  * The finalizer, in id order: an add parses and meshes beside the primary but aligns and registers
  * after it, so it also finds the primary as its georeference anchor.
  */
-export function finalizeInIdOrder(finalize: FinalizeModel, primary: ReturnType<typeof pendingPrimarySession> | null, signal: AbortSignal): FinalizeModel {
+export function finalizeInIdOrder(finalize: RefusableFinalizeModel, primary: ReturnType<typeof pendingPrimarySession> | null, signal: AbortSignal): FinalizeModel {
   return async (...args) => {
     if (!primary && !await waitForPrimaryIds(signal)) return;
-    await finalize(...args);
-    primary?.releaseIds(); // not after a throw: that load may still go on, or its end releases them
+    const outcome = await finalize(...args);
+    if (outcome !== 'refused') primary?.releaseIds(); // nor after a throw: that load may still go on, or its end releases them
   };
 }

@@ -5,7 +5,8 @@
 import { assertModelTranslation, assertModelYaw, type ModelYaw, yawEqual } from './model-translation.js';
 import { bucketModelIndex } from './scene-batch-rebuild.js';
 import type { SceneEntityTransformBridge } from './scene-entity-transforms.js';
-import { rotateSceneModelInstances, translateSceneModel } from './scene-model-translation.js';
+import type { InstanceExtent, InstanceFrame, InstancePointMap } from './instance-frame.js';
+import { frameSceneModelInstances, measureSceneModelInstances, rotateSceneModelInstances, translateSceneModel } from './scene-model-translation.js';
 import type { SceneEntityLayer } from './scene-entity-layer.js';
 
 /** Shared `TranslationScene` view for `setModelTranslation`/`setModelRotation`
@@ -25,11 +26,17 @@ function translationScope(scene: SceneEntityLayer, bridge: SceneEntityTransformB
     placedTemplate: (slot: number) => scene.refreshPoolTemplates([slot]),
     unionBounds: (id: number, view: DataView, offset: number, anchors: Float64Array, min: [number, number, number], max: [number, number, number]) =>
       scene.unionInstancedWorldAabb(id, view, offset, anchors, ...min, ...max),
+    clearUnfolded: (id: number) => { scene.flatBoundsUnfolded.delete(id); },
   };
 }
 
 function dropOrphanedSuppressedBounds(scene: SceneEntityLayer): void {
-  for (const id of scene.instanceSuppression.suppressedIds()) if (!scene.meshDataMap.has(id)) scene.boundingBoxes.delete(id);
+  for (const id of scene.instanceSuppression.suppressedIds()) {
+    if (!scene.meshDataMap.has(id)) {
+      scene.boundingBoxes.delete(id);
+      scene.flatBoundsUnfolded.delete(id);
+    }
+  }
 }
 
 /**
@@ -80,4 +87,19 @@ export function setModelRotationIn(scene: SceneEntityLayer, bridge: SceneEntityT
   dropOrphanedSuppressedBounds(scene);
   if (changed) scene.bumpPickGeometryRevision();
   return changed;
+}
+
+/** Show `modelIndex`'s instanced occurrences in the frame its flat meshes were aligned into (#14862). */
+export function setModelInstanceFrameIn(scene: SceneEntityLayer, bridge: SceneEntityTransformBridge, modelIndex: number, frame: InstanceFrame | null): boolean {
+  if (scene.modelTranslations.getInstanceFrame(modelIndex) === frame) return false;
+  scene.keyedInstancing.seal(scene, modelIndex);
+  frameSceneModelInstances(translationScope(scene, bridge), modelIndex, frame);
+  dropOrphanedSuppressedBounds(scene);
+  scene.bumpPickGeometryRevision();
+  return true;
+}
+
+export function measureModelInstancesIn(scene: SceneEntityLayer, modelIndex: number, map: InstancePointMap, toleranceM: number): InstanceExtent {
+  return measureSceneModelInstances({ translations: scene.modelTranslations, templates: scene.instancedTemplates,
+    cpu: scene.instancedTemplateCpu, occurrences: scene.instancedEntityMap }, modelIndex, map, toleranceM);
 }

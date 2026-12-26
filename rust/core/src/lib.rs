@@ -99,7 +99,7 @@ mod schema_registry_tests;
 pub use attribute_slot::{AttrKind, AttrSlot};
 pub use columnar_index::{ColumnLengthMismatch, ColumnarEntityIndex, SpanBeyondU32};
 pub use compatibility::{is_exporter_stratum_alias, EXPORTER_STRATUM_ALIASES};
-pub use decoder::{build_entity_index, EntityDecoder, EntityIndex, GridAxisIndex};
+pub use decoder::{build_entity_index, EntityDecoder, EntityIndex, GridAxisIndex, ReadFailures};
 pub use dense_index::DenseEntityIndex;
 pub use error::{Error, RecordWidthLimit, Result};
 pub use fast_parse::{
@@ -119,7 +119,7 @@ pub use georef::{
 pub use limits::{RtcVerdict, MAX_CONTEXT_DEPTH, MAX_MAPPED_ITEM_DEPTH, MAX_PLACEMENT_DEPTH};
 pub use model_bounds::{scan_model_bounds, scan_placement_bounds, ModelBounds};
 pub use parser::{
-    declared_schema_bounded, entity_count, find_keyword, keyword_ends_with, keyword_eq, keyword_starts_with,
+    declared_schema_bounded, emit_report, entity_count, find_keyword, hold_reports, keyword_ends_with, keyword_eq, keyword_starts_with,
     nth_attribute_is_present, oversized_id_report, parse_entity, parse_step_real, read_step_number, report_malformed_records,
     report_oversized_ids, report_scan_diagnostics, scan_report_events, set_report_sink, skip_step_comment,
     EntityScanner, StepListItems, StepNumber, Token,

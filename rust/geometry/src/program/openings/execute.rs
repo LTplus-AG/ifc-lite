@@ -52,6 +52,19 @@ impl Execution {
         self.effects.borrow_mut().append(child.finish());
     }
 
+    /// Whether this cut left a failure record.
+    pub(crate) fn failed(&self) -> bool {
+        self.effects.borrow().has_failures()
+    }
+
+    /// Whether an opening cut since `mark` was skipped or left to a fallback,
+    /// so that the host may still be whole there. The failure records do not
+    /// tell: a kernel rejection need not leave one, and a group that failed
+    /// may have been cut one by one since.
+    pub(crate) fn gave_up_since(&self, mark: usize) -> bool {
+        self.effects.borrow().incomplete_since(mark)
+    }
+
     /// The current end of the effect buffer.
     pub(crate) fn mark(&self) -> usize {
         self.effects.borrow().len()
@@ -90,7 +103,6 @@ impl Execution {
     }
 
     pub(crate) fn record_incomplete_cut(&self) {
-        #[cfg(not(target_arch = "wasm32"))]
         self.push(Effect::IncompleteCut);
     }
 
@@ -185,7 +197,7 @@ pub(crate) fn execute(
             }
             let measure = (context.rect_opening_count() > 0)
                 .then(|| CutMeasure::new(&mesh));
-            let cut = execution.apply_void_context(mesh, context, id);
+            let cut = crate::router::voids::closed_cut::cut(&execution, mesh, context, id);
             if let Some(measure) = measure.filter(|_| execution.effects.borrow().attempted_rectangular_cut()) {
                 let unchanged = measure.is_some_and(|before| before.matches(&cut));
                 execution.push(Effect::MeasuredRectangularCut(id, unchanged));

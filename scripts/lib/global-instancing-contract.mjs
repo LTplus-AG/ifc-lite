@@ -13,8 +13,8 @@
  *   counts parallel to the mapped plan;
  * - with the plan installed, the partition instances planned geometry in ONE
  *   batch regardless of the per-batch gate, keeps class-toggled classes flat,
- *   appends the `IFNL` key trailer, and the decoder that predates the trailer
- *   reads the shard unchanged;
+ *   appends the `IFNL` key trailer and `IFNO` own-order mark, and the decoder
+ *   that predates the trailers reads the shard unchanged;
  * - geometry fingerprints and every instance's world box equal the unplanned
  *   batch's.
  */
@@ -29,6 +29,8 @@ const WALLS = 10;
 const SPACES = 8;
 const CHAIRS = 9;
 const KEY_TRAILER_MAGIC = 0x4946_4e4c;
+const OWN_ORDER_MAGIC = 0x4946_4e4f;
+const OWN_ORDER_VERSION = 1;
 
 function fixture() {
   const lines = [];
@@ -183,8 +185,11 @@ function box(positions, origin, yUp, m) {
 
 function trailerKeys(shard, templateCount) {
   const view = new DataView(shard.buffer, shard.byteOffset, shard.byteLength);
-  const at = shard.byteLength - 8 - templateCount * 8;
-  assert.equal(view.getUint32(at, true), KEY_TRAILER_MAGIC, 'the shard ends with the IFNL key trailer');
+  const markAt = shard.byteLength - 8;
+  assert.equal(view.getUint32(markAt, true), OWN_ORDER_MAGIC, 'the shard ends with the IFNO own-order mark');
+  assert.equal(view.getUint32(markAt + 4, true), OWN_ORDER_VERSION, 'the IFNO own-order mark carries version 1');
+  const at = markAt - 8 - templateCount * 8;
+  assert.equal(view.getUint32(at, true), KEY_TRAILER_MAGIC, 'the IFNL key trailer precedes the IFNO mark');
   assert.equal(view.getUint32(at + 4, true), templateCount);
   return Array.from({ length: templateCount }, (_, t) => view.getUint32(at + 8 + 8 * t, true));
 }

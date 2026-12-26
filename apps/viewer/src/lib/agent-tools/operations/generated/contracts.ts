@@ -427,6 +427,8 @@ const s188 = () => ({
 });
 const s189 = () => obj({
   IfcRelVoidsElement: bool(),
+  IfcRelProjectsElement: bool(),
+  IfcRelAdheresToElement: bool(),
   IfcRelFillsElement: bool(),
   IfcRelAggregates: s190(),
   IfcRelNests: s190(),
@@ -1830,11 +1832,13 @@ export const operationContracts: readonly OperationContract[] = [
         model_id: str(),
         changes: int(),
         skipped_psets: int(),
+        warnings: s21(),
         georeferencing_left_out: bool(),
         elements_left_out: s21()
       })),
       skipped: arr(obj({ name: str(), reason: str() })),
-      schedule_spliced: bool()
+      schedule_spliced: bool(),
+      schedule_refused: s55()
     }), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
   ]),
   ...group("analytics-drawing-export", "analyticsDrawingExportOperations", [

@@ -36,7 +36,7 @@ import { convergeFederationRtcFrame } from './ingest/federationRtcRebase.js';
 
 before(installBrowser);
 after(restoreBrowser);
-beforeEach(() => { discardInstancedShards(); disk.deleted = 0; modelRotationBaker.clear(); useViewerStore.setState({ mutationViews: new Map(), modelPlacement: emptyPlacementState() }); });
+beforeEach(() => { discardInstancedShards(); disk.deleted.length = 0; modelRotationBaker.clear(); useViewerStore.setState({ mutationViews: new Map(), modelPlacement: emptyPlacementState() }); });
 
 const state = () => useViewerStore.getState();
 const model = () => { const found = state().models.get(MODEL); assert.ok(found?.ifcDataStore && found.geometryResult); return { ...found, ifcDataStore: found.ifcDataStore, geometryResult: found.geometryResult }; };
@@ -160,13 +160,13 @@ it('#14770 a reopened model aligned to another model is refused by every reader'
     const annex = fixtureModel('annex', { idOffset: 100 }), { coordinateInfo } = model().geometryResult;
     annex.geometryResult = { meshes: [wall(101, 0, [1, 0, 0, 1])], totalVertices: 8, totalTriangles: 12, coordinateInfo: structuredClone(coordinateInfo) };
     useViewerStore.setState(({ models }) => ({ models: new Map(models).set('annex', annex) }));
-    const { counts, movedModelIds } = await realignFederationModels<RealignableModel>({
+    const result = await realignFederationModels<RealignableModel>({
       models: [...state().models], anchorModelId: 'annex', anchorModel: annex,
-      anchorGeoref: { spatialReference: places.annex, coordinateInfo },
       resolveGeoref: (id, { geometryResult }) => ({ spatialReference: places[id], coordinateInfo: geometryResult?.coordinateInfo }),
-      updateModel: (id, patch) => state().updateModel(id, patch),
+      commit: (patches) => { for (const [id, patch] of patches) state().updateModel(id, patch); },
     });
-    assert.deepEqual([counts.aligned, movedModelIds], [1, [MODEL]], `${what}: the reopened model was moved`);
+    assert.ok(!result.stale);
+    assert.deepEqual([result.counts.aligned, result.movedModelIds], [1, [MODEL]], `${what}: the reopened model was moved`);
     for (const [name, read] of Object.entries(READERS)) await assert.rejects(read(), DISPLACED, `${what}: ${name}`);
   }
 });
@@ -248,7 +248,7 @@ it('#14790 leaves nothing of the stored scene behind when its shapes cannot be l
   assert.ok(scene);
   assert.equal(scene.hasDirectSnapshot?.(), false);
   assert.deepEqual([scene.getBatchedMeshes().length, scene.getInstancedEntityCount()], [0, 0]);
-  assert.equal(disk.deleted, 0, 'the stored copy is good and stays');
+  assert.deepEqual(disk.deleted, [], 'the stored copy is good and stays');
 
   const again = await reopen();
   assert.equal(again.hasDirectSnapshot(), true, 'and serves the next opening');

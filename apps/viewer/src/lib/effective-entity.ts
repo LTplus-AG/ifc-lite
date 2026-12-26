@@ -19,7 +19,16 @@ export function readEffectiveEntity(
   if (view?.isDeleted?.(entityId)) return null;
   const created = view?.readNewEntity?.(entityId) ?? view?.getNewEntity?.(entityId) ?? null;
   const base = created ?? source.getEntity(entityId);
-  if (!base) return null;
+  return base && withSessionEdits(source, entityId, base, view);
+}
+
+/** `base` with the session's edits of it applied, whether or not the session deleted the entity since. */
+export function withSessionEdits(
+  source: Partial<Pick<IfcDataStore, 'schemaVersion'>>,
+  entityId: number,
+  base: EffectiveEntity,
+  view?: MutablePropertyView | null,
+): EffectiveEntity {
   if (!view) return base;
   const retype = view.getEntityTypeMutation?.(entityId)?.newType;
   const named = view.getAttributeMutationsForEntity?.(entityId) ?? [];

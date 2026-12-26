@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { IfcParser, getSchemaRegistryForVersion, type IfcAttributeValue } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { getEffectiveEntityIndex } from './effective-index.js';
+import { MergedExporter } from './merged-exporter.js';
 import { StepExporter } from './step-exporter.js';
 import { effectiveCreatedRecord, effectiveSourceRecord } from './effective-source-record.js';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
@@ -139,6 +140,20 @@ describe('attributes set by name in an exported IFC2X3 file (#14967)', () => {
       expect.stringMatching(/^entity #20: attribute LongDescription not written - "text" has no place, because IfcTask has no such attribute in IFC2X3$/),
       expect.stringMatching(/^entity #\d+: attribute LongDescription not written - "text" has no place, because IfcTask has no such attribute in IFC2X3$/),
     ]);
+  });
+
+  it('says so in a merge too, with the name of the model (#15019)', async () => {
+    const [first, second] = [await openIfc2x3(), await openIfc2x3()];
+    const created = second.view.createEntity('IfcTask', task).expressId;
+    for (const id of [20, created]) second.view.setAttribute(id, 'LongDescription', 'text');
+    const { content, stats } = await new MergedExporter([
+      { id: 'a', name: 'First', dataStore: first.store },
+      { id: 'b', name: 'Second', dataStore: second.store, mutationView: second.view },
+    ]).exportAsync({ schema: 'IFC2X3' });
+
+    expect(new TextDecoder().decode(content)).not.toContain("'text'");
+    expect(stats.warnings.filter((warning) => warning.includes('not written'))).toEqual([20, created].map((id) =>
+      `Second: entity #${id}: attribute LongDescription not written - "text" has no place, because IfcTask has no such attribute in IFC2X3`));
   });
 
   it('says so to a reader of the record as well, for a source record and a created one', async () => {

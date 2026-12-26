@@ -68,6 +68,9 @@ function buildSlice(canEdit: boolean, editedModelId = 'm1') {
     mirrorPropertyDelete: (modelId: unknown) => {
       mirrors.push({ name: 'mirrorPropertyDelete', modelId });
     },
+    mirrorPropertySet: (modelId: unknown) => {
+      mirrors.push({ name: 'mirrorPropertySet', modelId });
+    },
     mirrorAttributeEdit: (modelId: unknown) => {
       mirrors.push({ name: 'mirrorAttributeEdit', modelId });
     },
@@ -173,13 +176,15 @@ describe('mutationSlice — collab role gate on property mutations', () => {
  * that reaches for it turns these red.
  */
 describe('mutationSlice — mirrors are handed the EDITED model, not the active one', () => {
-  it('setProperty / deleteProperty / setAttribute each forward their own modelId', () => {
+  it('setProperty / deleteProperty / setAttribute / createPropertySet / deletePropertySet each forward their own modelId', () => {
     const { mirrors, state } = buildSlice(true, 'edited');
     const s = state();
 
     s.setProperty('edited', 1, 'Pset_Test', 'P', 'v');
     s.deleteProperty('edited', 1, 'Pset_Test', 'P');
     s.setAttribute('edited', 1, 'Name', 'x');
+    s.createPropertySet('edited', 1, 'Pset_New', []);
+    s.deletePropertySet('edited', 1, 'Pset_New');
 
     assert.deepStrictEqual(
       mirrors,
@@ -187,6 +192,8 @@ describe('mutationSlice — mirrors are handed the EDITED model, not the active 
         { name: 'mirrorPropertyEdit', modelId: 'edited' },
         { name: 'mirrorPropertyDelete', modelId: 'edited' },
         { name: 'mirrorAttributeEdit', modelId: 'edited' },
+        { name: 'mirrorPropertySet', modelId: 'edited' },
+        { name: 'mirrorPropertySet', modelId: 'edited' },
       ],
       'each mirror must receive the model the edit was made on',
     );
@@ -219,9 +226,9 @@ describe('mutationSlice — mirrors are handed the EDITED model, not the active 
   /**
    * `readCollabPlacement` is the placement half of the same rule, and the one
    * that was ungated when this PR was first pushed. `readEntityPosition` is the
-   * GizmoOverlay's "is this entity movable?" gate and `readEntityRotation` the
-   * rotate card's, so handing either the ACTIVE model would put the move gizmo
-   * on a PRIVATE model's entities — and dragging it runs the write.
+   * edit card's "is this entity movable?" gate and `readEntityRotation` the
+   * rotate card's, so handing either the ACTIVE model would offer the move on
+   * a PRIVATE model's entities — and using it runs the write.
    *
    * Both reach the collab fallback here because the model has no registered
    * `ifcDataStore`, which is the real "no STEP chain" branch: with no store

@@ -151,7 +151,6 @@ export const pack17It = {
   "documentMenu.namePrompt": "Nome del documento",
   "documentMenu.copySuffix": "{name} (copia)",
   "documentMenu.imported": "Documento \"{name}\" importato",
-  "documentMenu.importFailed": "Importazione del documento non riuscita",
   "documentMenu.importFailedWithReason": "Importazione del documento non riuscita: {reason}",
   "documentMenu.actions": "Azioni del documento",
   "documentMenu.actionsTitle": "Rinomina, duplica, elimina, esporta o importa un documento",

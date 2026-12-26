@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { IfcTypeEnum } from '@ifc-lite/data';
 import { SortedU32PairTable, type SyncAccessHandleLike } from './sorted-run-table.js';
+import { fetchStepRecords } from './step-record-fetch.js';
 import { fnv1a64Ascii, SortedGuidTable } from './sorted-guid-table.js';
 import {
   deserializeBlocksFromBuffer,
@@ -20,6 +21,7 @@ import {
   serializeTilesMeta,
 } from './tile-codec.js';
 import {
+  browserStorageProbeEnv,
   checkUnboundedStorageSupport,
   requestPersistentStorage,
   estimateRequiredOpfsBytes,
@@ -168,7 +170,7 @@ describe('unbounded external storage primitives', () => {
     assert.deepEqual(Array.from(reopened.lookupCandidates(th.hi, th.lo)), [1244]);
   });
 
-  it('EntityBlockIndex handles >50 GiB offsets, non-monotonic runs, coalescing, and corrupt buffers', () => {
+  it('EntityBlockIndex handles >50 GiB offsets, non-monotonic runs, coalescing, and corrupt buffers', async () => {
     // Appending after finalizing an empty index must grow from positive capacity without looping.
     const emptyIdx = new EntityBlockIndex();
     emptyIdx.finalize();
@@ -200,22 +202,21 @@ describe('unbounded external storage primitives', () => {
     assert.equal(roundtrip.findSpansForId(1500)[0]?.start, offset50GiB + 512);
     assert.equal(roundtrip.findSpansForId(999_999).length, 0);
 
-    // Adjacent spans at >50 GiB coalesce cleanly without losing upper 32 offset bits.
-    const coalesced = roundtrip.coalesceSpansForSortedIds(Uint32Array.from([1500, 50_000_001]));
-    assert.equal(coalesced.length, 1);
-    assert.equal(coalesced[0]!.start, offset50GiB);
-    assert.equal(coalesced[0]!.byteLength, 200_512);
+    // Adjacent blocks at >50 GiB are read at once without losing upper 32 offset bits.
+    const reads: [number, number][] = [];
+    const blank = { size: offset50GiB * 2, slice: (start = 0, end = 0) => { reads.push([start, end - start]); return { arrayBuffer: async () => new ArrayBuffer(end - start) }; } };
+    await fetchStepRecords(blank, roundtrip, [1500, 50_000_001], 2 ** 20);
+    assert.deepEqual(reads.splice(0), [[offset50GiB, 200_512]]);
 
-    // Oversized single block (> 2 MiB) is split into <= 2 MiB read spans.
+    // Of an oversized single block at most 4 MiB are read, and the result says that something is missing.
     const bigBlock = new EntityBlockIndex();
     bigBlock.appendBatch(
       Uint32Array.from([1]), Uint32Array.from([1]),
       Uint32Array.from([0]), Uint32Array.from([0]), Uint32Array.from([10 * 1024 * 1024]),
     );
     bigBlock.finalize();
-    const bigSpans = bigBlock.coalesceSpansForSortedIds(Uint32Array.from([1]));
-    assert.equal(bigSpans.length, 5);
-    assert.ok(bigSpans.every((s) => s.byteLength <= 2 * 1024 * 1024));
+    assert.equal((await fetchStepRecords(blank, bigBlock, [1], 2 ** 20)).truncated, true);
+    assert.ok(reads.every(([, length]) => length <= 4 * 1024 * 1024));
 
     assert.equal(deserializeBlocksFromBuffer(new ArrayBuffer(8)), null);
   });
@@ -558,6 +559,24 @@ describe('unbounded external storage primitives', () => {
     });
     assert.equal(ok.supported, true);
     assert.equal(ok.availableBytes, 39 * GiB);
+  });
+
+  it('gives the browser 30 seconds to say how much room there is (#14797)', async (t) => {
+    const before = Object.getOwnPropertyDescriptor(navigator, 'storage');
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: async () => ({}), estimate: () => new Promise(() => {}) } });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      let answered = false;
+      const check = checkUnboundedStorageSupport(4 * 1024 ** 3, browserStorageProbeEnv(async () => true)).finally(() => { answered = true; });
+      t.mock.timers.tick(29_999);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(answered, false);
+      t.mock.timers.tick(1);
+      const { supported, reason } = await check;
+      assert.deepEqual([supported, reason], [false, 'quota-unavailable']);
+    } finally {
+      if (before) Object.defineProperty(navigator, 'storage', before); else Reflect.deleteProperty(navigator, 'storage');
+    }
   });
 
   it('unbounded-spatial-tree builds, roundtrips, and exposes a lightweight SpatialHierarchy facade', () => {

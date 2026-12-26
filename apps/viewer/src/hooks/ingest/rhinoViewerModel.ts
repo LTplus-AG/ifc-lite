@@ -37,6 +37,7 @@ import { applyStatedStoreyElevations } from '../../utils/statedStoreyElevations.
 import { planRhinoContainerVisibility, planRhinoTree, type RhinoTreePlan } from './rhinoLayerTree.js';
 import { buildTabularDataStore, type TabularStoreTables } from '@ifc-lite/parser';
 import type { ViewerModelPayload } from './viewerModelIngest.js';
+import { loadPhase } from '@/lib/file-opening-text';
 
 /**
  * Express ids run from 1 in entity order, so `getMaxExpressId` and the
@@ -387,7 +388,7 @@ export async function prepareRhinoViewerModel(
   const buffer = sourceArrayBuffer(loaded, 'source.arrayBuffer');
   const bytes = new Uint8Array(countCopy('source.rhinoImport', buffer.slice(0)));
   const result = await readRhino3dmInWorker(bytes, ({ done, total }) => {
-    onProgress?.({ phase: 'Reading Rhino .3dm', percent: 10 + (total > 0 ? (done / total) * 80 : 0) });
+    onProgress?.({ ...loadPhase('rhino'), percent: 10 + (total > 0 ? (done / total) * 80 : 0) });
   }, signal);
   return rhinoViewerModel(result, buffer, performance.now() - started, fileName);
 }

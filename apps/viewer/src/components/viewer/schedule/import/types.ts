@@ -12,6 +12,7 @@
  * calendar handling are written and tested once rather than per format.
  */
 
+import type { Refusal } from '@/lib/refusal';
 import type { SequenceTypeEnum } from '@ifc-lite/parser';
 
 /** A predecessor edge as stated by the source file, before task ids are resolved. */
@@ -67,7 +68,7 @@ export interface ImportedTaskRow {
 }
 
 /** Severity-free diagnostic surfaced to the user after an import. */
-export interface ScheduleImportWarning {
+export interface ScheduleImportWarning extends Refusal {
   /** Machine-readable so the UI can group without parsing prose. */
   code:
     | 'unknown-predecessor'
@@ -81,7 +82,6 @@ export interface ScheduleImportWarning {
     | 'synthesized-id-collision'
     | 'duplicate-dependency'
     | 'missing-name';
-  message: string;
   /** 1-based row/line in the source file, when it can be attributed to one. */
   line?: number;
 }

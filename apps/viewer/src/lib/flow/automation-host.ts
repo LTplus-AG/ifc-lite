@@ -20,14 +20,15 @@ import { filesResource, readHistorical, historicalJobId } from './check-resource
 import type { WorkflowRun } from './run-session';
 
 import type { WorkflowArtifact } from './artifact';
+import { flowError } from './flow-refusals';
 export function createAutomationHost(run: WorkflowRun, doc: FlowDocument, addModel: AddLocalModel, onArtifact: (artifact: WorkflowArtifact) => void): SessionAutomationHost {
   const capabilities = parseCapabilities(doc.capabilities);
-  if (!capabilities.ok) throw new Error(capabilities.errors.map((e) => e.message).join('; '));
+  if (!capabilities.ok) throw flowError('capabilities', { details: capabilities.errors.map((e) => e.message).join('; ') });
   const guard = (...raw: string[]) => {
     run.check(); checkWorkflowModelPins(run);
     for (const c of raw) {
       const parsed = parseCapability(c);
-      if (!parsed.ok || !hasCapability(capabilities.value, parsed.value)) throw new Error(`Workflow capability denied: ${c}`);
+      if (!parsed.ok || !hasCapability(capabilities.value, parsed.value)) throw flowError('capabilityDenied', { capability: c });
     }
   };
   const reports = (token: unknown) => token == null ? [] : run.get<readonly DocumentReportResult[]>(token, 'reports');
@@ -69,7 +70,7 @@ export function createAutomationHost(run: WorkflowRun, doc: FlowDocument, addMod
       guard('storage.write:documents'); run.progress('Building document');
       const c = config !== null && typeof config === 'object' ? config as Record<string, unknown> : {};
       const template = c.template as DocumentSpec | undefined;
-      if (template && validateDocumentSpec(migrateDocumentSpec(template)).length) throw new Error('Invalid native document template');
+      if (template && validateDocumentSpec(migrateDocumentSpec(template)).length) throw flowError('report.template');
       const state = useViewerStore.getState();
       const results = [...reports(validation), ...reports(comparisons), ...reports(historical)];
       const document = buildReportDocument({ name: typeof c.name === 'string' ? c.name : `${doc.name} report`, results,

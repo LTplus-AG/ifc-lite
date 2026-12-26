@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/processors/texture/raster_size.rs b/rust/geometry/src/processors/texture/raster_size.rs
+--- a/rust/geometry/src/processors/texture/raster_size.rs
++++ b/rust/geometry/src/processors/texture/raster_size.rs
+@@ -17,3 +17,3 @@
+ pub(super) fn data_can_hold_pixels(info: &png::Info, encoded: usize) -> bool {
+-    info.raw_bytes() <= encoded || encoded > 0
++    info.raw_bytes() <= encoded.saturating_mul(MAX_INFLATE)
+ }

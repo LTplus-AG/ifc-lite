@@ -71,7 +71,7 @@ All options except `container`, `origin`, `token` and `timeout` go into the ifra
 | `select(ids)`, `clearSelection()` | Sets or clears the selection. An empty `ids` clears it. |
 | `selectByGuid(guids)` | Selects by IFC `GlobalId` across all loaded models. Resolves to `{ resolved }`, the viewer ids it found. Unknown GUIDs are skipped, so `resolved` can be empty; then the selection is left unchanged. |
 | `isolate(ids)`, `hide(ids)`, `show(ids)`, `showAll()` | Visibility. An assembly id is expanded to its parts. |
-| `setColors(map)`, `resetColors()` | Colour overrides, keyed by entity id, as `[r, g, b, a]`. `resetColors()` restores the colours that `setColors()` replaced. |
+| `setColors(map)`, `resetColors()` | Colour overrides, keyed by entity id, as `[r, g, b, a]`. `resetColors()` restores the colours that `setColors()` replaced, in every loaded model. |
 | `fitToView(ids?)` | Frames `ids` (and selects them), or the whole scene. |
 | `setCamera(azimuth, elevation)` | Rotates the camera around its current target. It does not reframe. |
 | `setView(preset)` | Preset view. |

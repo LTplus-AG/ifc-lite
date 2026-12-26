@@ -29,7 +29,9 @@ use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 mod spine;
 mod retained;
 mod state;
+mod straight_points;
 mod walk;
+pub(super) use straight_points::fold_straight_points;
 use state::{Frame, Value, Walk};
 
 /// Owned continuation state. Holds no decoder and no processor: each step
@@ -81,7 +83,7 @@ impl BooleanMachine {
                 let result = plan.evaluate(recorder, host, second, loss_recorded)?;
                 self.applied(steps, result)?;
             }
-            Some(Frame::HalfSpace { cut, plan }) => self.half_space(cut, plan, recorder)?,
+            Some(Frame::HalfSpace { cut, plan }) => self.half_space(cut, plan)?,
             Some(Frame::Polygonal { cut, cutter, plane }) => self.polygonal(cut, cutter, plane)?,
             Some(Frame::PolygonalCut { cut, plane, prism, length_unit_scale }) => {
                 self.polygonal_cut(cut, plane, prism, length_unit_scale, recorder)?

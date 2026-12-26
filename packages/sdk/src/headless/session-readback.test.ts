@@ -132,6 +132,23 @@ describe('text that looks like a STEP token (#14669)', () => {
     } finally { model.close(); }
   });
 
+  it.each(['#12', '.A.', '*', "'quoted'", 'Plain'])('reads the name %j given to a created element by a rename as the saved file does', async (text) => {
+    const { model, bim, S, storey } = await session();
+    try {
+      const wall = S.addWall('m', storey, { Start: [0, 0, 0], End: [5, 0, 0], Thickness: 0.2, Height: 3, Name: 'W' });
+      bim.mutate.setAttribute(wall, 'Name', text);
+      expect(bim.entity(wall)?.name).toBe(text);
+      const guid = bim.entity(wall)!.globalId;
+      expect(bim.query().toArray().find((entity) => entity.globalId === guid)?.name).toBe(text);
+
+      const written = bim.export.ifc();
+      const saved = await openModel(typeof written === 'string' ? new TextEncoder().encode(written) : written, { modelId: 's', disableWorkerScan: true });
+      try {
+        expect(saved.bim.query().toArray().find((entity) => entity.globalId === guid)?.name).toBe(text);
+      } finally { saved.close(); }
+    } finally { model.close(); }
+  });
+
   it('still reads a bare token as no text', async () => {
     const { model, bim, S } = await session();
     try {

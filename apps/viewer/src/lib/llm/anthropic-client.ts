@@ -19,7 +19,7 @@
  * here, where no call site can forget it.
  */
 
-import Anthropic, { APIError } from '@anthropic-ai/sdk';
+import Anthropic, { APIConnectionError, APIConnectionTimeoutError, APIError } from '@anthropic-ai/sdk';
 
 export interface AnthropicCredentials {
   apiKey: string;
@@ -80,10 +80,10 @@ function isWorkspaceIdError(err: APIError): boolean {
   if (err.status !== 400) return false;
   // Two narrowings, and both are load-bearing.
   //
-  // Read the body's own message field, NOT `err.message`: the SDK builds that
-  // by stringifying the whole body, so it also matches a 400 quoting the header
-  // name in some other field. Do not "simplify" this back to `err.message` —
-  // the two read the same characters and only this one knows where they are.
+  // Read the body's own message field, NOT `err.message`: the SDK composes that
+  // from the status, the message and other fields of the response, so it can
+  // match a 400 quoting the header name somewhere else, and its format changes
+  // between SDK versions. Do not "simplify" this back to `err.message`.
   //
   // Then require the message to START with the header name. Both messages
   // Anthropic actually sends do ("… is required when authenticating …", "…
@@ -123,8 +123,17 @@ export function anthropicErrorMessage(err: unknown, workspaceId: string): string
           + 'Add the workspace id (Settings → Anthropic → Workspace ID), or create a key scoped to a '
           + 'single workspace in the Anthropic console.';
     }
-    // A network failure or an abort is an APIError with no status, and
-    // `Anthropic error (undefined)` is worse than the SDK's own wording.
+    // A request that got no answer has no status. The SDK's wording for it names
+    // hosts and runtime errors, and changes between versions, so say it ourselves.
+    // The timeout is a subclass of the connection error, so it goes first.
+    if (err instanceof APIConnectionTimeoutError) {
+      return 'Anthropic took too long to answer. Please try again.';
+    }
+    if (err instanceof APIConnectionError) {
+      return 'Could not reach Anthropic. Check your internet connection and try again.';
+    }
+    // What is left without a status is an abort: `Anthropic error (undefined)`
+    // is worse than the SDK's own wording.
     if (typeof err.status !== 'number') return err.message;
     return `Anthropic error (${err.status}): ${err.message}`;
   }

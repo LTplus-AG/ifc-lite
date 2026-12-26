@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { PanelHeader } from '@/components/ui/panel-header';
 import { useViewerStore } from '@/store';
 import { isFeatureEnabled } from '@/lib/features';
+import { handleChunkImportError } from '@/lib/lazy-chunk';
 import { useEffectiveSkyEnabled } from '@/hooks/useEffectiveSkyEnabled';
 import { LIGHTING_PRESETS, LIGHTING_PRESET_ORDER, isLightingPresetId } from '@/lib/lighting-presets';
 import { LightingTrimControls } from './LightingTrimControls';
@@ -89,7 +90,11 @@ export function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
                 variant="outline"
                 size="sm"
                 className="h-7 self-start px-2 text-xs"
-                onClick={() => { void import('@/lib/site-context/site-context-command').then(({ openSiteWorkspace }) => openSiteWorkspace('map')); }}
+                onClick={() => {
+                  void import('@/lib/site-context/site-context-command')
+                    .then(({ openSiteWorkspace }) => openSiteWorkspace('map'))
+                    .catch((error: unknown) => handleChunkImportError(error, 'site-context-command'));
+                }}
               >
                 <MapIcon className="h-3 w-3" />{t('viewportLighting.sunSkyPanel.cesium.baseMapLabel')}
               </Button>

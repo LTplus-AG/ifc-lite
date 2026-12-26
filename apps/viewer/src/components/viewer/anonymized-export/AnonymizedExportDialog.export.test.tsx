@@ -174,6 +174,31 @@ describe('AnonymizedExportDialog — export', () => {
     }
   });
 
+  it('follows projections and surface features unless their switch is off (#14627)', async () => {
+    const completed: Record<string, unknown>[] = [];
+    const spy = mock.method(posthog, 'capture', (event: string, properties: Record<string, unknown>) => {
+      if (event === 'export_completed') completed.push(properties);
+    });
+    try {
+      render(<AnonymizedExportDialog surface="context_menu" />);
+      act(() => { useViewerStore.getState().setAnonymizedExportRequested(true); });
+      for (const [label, toggle] of [['Projections', 'projects'], ['Surface features', 'adheres']] as const) {
+        const relation = document.body.querySelector(`button[role="switch"][aria-label="${label}"]`);
+        assert.ok(relation, `no switch for "${label}"`);
+        assert.equal(relation.getAttribute('aria-checked'), 'true', `${label} are followed by default`);
+        click(relation);
+        const exportButton = [...document.body.querySelectorAll('button')].find((b) => b.textContent?.trim().startsWith('Export .ifc'));
+        assert.ok(exportButton);
+        await captureDownloads(async () => { await act(async () => { exportButton.click(); await Promise.resolve(); }); });
+        assert.deepEqual(completed.at(-1)?.relation_toggles,
+          ['voids', 'projects', 'adheres', 'fills', 'aggregates', 'type', 'material'].filter((name) => name !== toggle));
+        click(relation);
+      }
+    } finally {
+      spy.mock.restore();
+    }
+  });
+
   it('"Keep names" leaves the original name in the exported STEP', async () => {
     render(<AnonymizedExportDialog surface="context_menu" />);
     act(() => { useViewerStore.getState().setAnonymizedExportRequested(true); });

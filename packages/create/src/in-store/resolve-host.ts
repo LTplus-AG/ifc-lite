@@ -98,10 +98,16 @@ export function placedBodyExtent(
 /** Package-private Model Body bounds before ObjectPlacement. Plan annotation
  * representations are not physical volume; unreadable 3D parts still refuse. */
 export function localBodyExtent(store: IfcDataStore, productId: number, view?: MutablePropertyView | null): HostBounds | null {
+  const points = localBodyPoints(store, productId, view);
+  return points && boundsOf(points);
+}
+
+/** Package-private: the points `localBodyExtent` bounds, for callers that need the body's outline. */
+export function localBodyPoints(store: IfcDataStore, productId: number, view?: MutablePropertyView | null): Vec3[] | null {
   const reader = new AnchorEntityReader(store, view);
   const product = reader.entity(productId);
   const shapeId = product ? refId(named(product, 'Representation', 6)) : null;
-  return shapeId === null ? null : bodyBounds(reader, shapeId);
+  return shapeId === null ? null : bodyPoints(reader, shapeId);
 }
 
 function named(record: { names: string[]; attributes: unknown[] }, name: string, fallback: number): unknown {
@@ -124,6 +130,11 @@ function containingStorey(reader: AnchorEntityReader, hostId: number): number | 
 // ---------------------------------------------------------------------------
 
 function bodyBounds(reader: AnchorEntityReader, productShapeId: number): HostBounds | null {
+  const points = bodyPoints(reader, productShapeId);
+  return points && boundsOf(points);
+}
+
+function bodyPoints(reader: AnchorEntityReader, productShapeId: number): Vec3[] | null {
   const shape = reader.entity(productShapeId);
   const reps = shape ? shape.attributes[2] : null;
   if (!Array.isArray(reps)) return null;
@@ -145,7 +156,10 @@ function bodyBounds(reader: AnchorEntityReader, productShapeId: number): HostBou
       if (itemId === null || !collectItemPoints(reader, itemId, points)) return null;
     }
   }
-  if (points.length === 0) return null;
+  return points.length === 0 ? null : points;
+}
+
+function boundsOf(points: readonly Vec3[]): HostBounds {
   const min: Vec3 = [Infinity, Infinity, Infinity];
   const max: Vec3 = [-Infinity, -Infinity, -Infinity];
   for (const p of points) {

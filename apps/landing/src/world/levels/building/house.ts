@@ -4,6 +4,7 @@
 
 /** Dresses a baked GLB with the materials of materials.ts. Used by the levels `building` and `storey`. */
 import { FrontSide, BufferAttribute, Group, Mesh, Vector3, type Material, type Object3D, type ShaderMaterial } from 'three';
+import { fetchJson } from '../../again.js';
 import type { IfcFact, LevelContext } from '../../contract.js';
 import { STOPS } from '../../journey.js';
 import { landMaterial } from './land.js';
@@ -34,11 +35,7 @@ export function originOf(id: string): Vector3 {
   throw new Error(`no stop ${id}`);
 }
 
-export async function json<T>(context: LevelContext, path: string): Promise<T> {
-  const response = await fetch(context.asset(path), { signal: context.signal });
-  if (!response.ok) throw new Error(`${path}: ${response.status}`);
-  return (await response.json()) as T;
-}
+export const json = <T>(context: LevelContext, path: string): Promise<T> => fetchJson<T>(context.asset(path), context);
 
 /** From above one sees the sunny side of the leaves; their light was measured from the lake. Both after the stills. */
 export const sunlit = (name: string): Tint => {

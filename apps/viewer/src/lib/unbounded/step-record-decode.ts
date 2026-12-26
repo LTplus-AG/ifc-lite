@@ -170,7 +170,8 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
       while (p < len) {
         const d = bytes[p]! - 48;
         if (d < 0 || d > 9) break;
-        if (digits < 11) idVal = idVal * 10 + d;
+        // Zeros in front do not count. Past 32 bits the value is not needed.
+        if (idVal <= 0xffffffff) idVal = idVal * 10 + d;
         digits++;
         p++;
       }
@@ -195,7 +196,7 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
           continue;
         }
         i = end.at + 1;
-        if (bytes[p] !== 40 /* ( */ || digits > 10 || idVal === 0 || (opts.targetIds && !opts.targetIds.has(idVal))) continue;
+        if (bytes[p] !== 40 /* ( */ || idVal > 0xffffffff || idVal === 0 || (opts.targetIds && !opts.targetIds.has(idVal))) continue;
         if (opts.onSpan) { if (opts.onSpan(idVal, start, i)) return result(); continue; }
         const upperType = UTF8_DECODER.decode(bytes.subarray(typeStart, typeEnd)).toUpperCase();
         if (opts.targetTypes && !opts.targetTypes.has(upperType)) continue;

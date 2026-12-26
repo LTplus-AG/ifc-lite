@@ -8,13 +8,13 @@
  */
 
 import type { Dispatch, SetStateAction } from 'react';
-import type { UseTranslationResult } from '@/i18n/useTranslation';
 import {
   attachTileSuccessRetraction,
   classifyTileProviderError,
   toUrlTemplateProviderOptions,
   type CustomBasemap,
 } from '@/lib/geo/custom-basemap';
+import { refusal, type Refusal } from '@/lib/refusal';
 import { tilesetLoadErrorMessage } from '@/lib/geo/custom-3dtiles';
 import type { CesiumDataSource } from '@/store/slices/cesiumSlice';
 import type { CesiumViewerLifetime } from './cesium-viewer-lifetime';
@@ -28,8 +28,7 @@ export interface SetupCesiumDataSourceParams {
   customBasemap: CustomBasemap | null;
   customTilesetUrl: string | null;
   isCancelled: () => boolean;
-  t: UseTranslationResult['t'];
-  onBasemapWarning: Dispatch<SetStateAction<string | null>>;
+  onBasemapWarning: Dispatch<SetStateAction<Refusal | null>>;
   onTileset: (tileset: { shadows?: unknown } | null) => void;
   onBasemapErrorListener: (remove: () => void) => void;
 }
@@ -123,7 +122,6 @@ export async function setupCesiumDataSource({
   customBasemap,
   customTilesetUrl,
   isCancelled,
-  t,
   onBasemapWarning,
   onTileset,
   onBasemapErrorListener,
@@ -149,7 +147,7 @@ export async function setupCesiumDataSource({
     if (!customBasemap) {
       // Reachable only if the picker and the stored basemap disagree; the
       // globe would otherwise come up blank with no explanation.
-      onBasemapWarning(t('cesiumGeo.overlay.noCustomBasemapWarning'));
+      onBasemapWarning(refusal('cesiumGeo.overlay.noCustomBasemapWarning'));
     } else {
       try {
         const options = toUrlTemplateProviderOptions(customBasemap);
@@ -203,7 +201,7 @@ export async function setupCesiumDataSource({
         console.warn('[CesiumOverlay] Custom basemap unavailable:', e);
         // Same effect, same hole: the constructor can throw after a
         // teardown that already cleared the banner.
-        if (!isCancelled()) onBasemapWarning(t('cesiumGeo.overlay.customBasemapUnavailable'));
+        if (!isCancelled()) onBasemapWarning(refusal('cesiumGeo.overlay.customBasemapUnavailable'));
       }
     }
   } else if (dataSource === 'custom-3dtiles') {
@@ -218,7 +216,7 @@ export async function setupCesiumDataSource({
     if (!customTilesetUrl) {
       // Reachable only if the picker and the stored URL disagree; the
       // globe would otherwise come up blank with no explanation.
-      onBasemapWarning(t('cesiumGeo.overlay.noCustomTilesetWarning'));
+      onBasemapWarning(refusal('cesiumGeo.overlay.noCustomTilesetWarning'));
     } else {
       try {
         const tileset = await Cesium.Cesium3DTileset.fromUrl(customTilesetUrl);

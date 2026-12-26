@@ -32,6 +32,8 @@ export interface Ifc5TreeScope {
   spatialNodeNames: Map<number, string>;
   /** Of an IFCX file: the elements the session placed with a relation of its own. They left every parent the file states. */
   placed: ReadonlySet<number>;
+  /** The relation records that place an element. */
+  relationsOf: (id: number) => readonly number[];
 }
 
 /** Whether `id` is an entity, also one the session deleted. A tabular store (IFCX) lists its own in the entity table only. */
@@ -129,7 +131,7 @@ function addRawEdges(
     const edges = isDecomposition ? graph.decomposition : graph.containment;
     if (parentId === undefined || !existsOrWasDeleted(dataStore, effective, parentId)) continue;
     for (const childId of refs(attributes[isDecomposition ? 5 : 4], modified)) {
-      if (existsOrWasDeleted(dataStore, effective, childId)) addEdge(edges, parentId, childId);
+      if (existsOrWasDeleted(dataStore, effective, childId)) addEdge(edges, parentId, childId, id);
     }
   }
   addCreatedEdges(graph, created, effective, view, (id) => existsOrWasDeleted(dataStore, effective, id));
@@ -154,7 +156,7 @@ function addCreatedEdges(
     const edges = decomposition ? graph.decomposition : graph.containment;
     for (const childId of refs(attributes[decomposition ? 5 : 4], true)) {
       if (!known(childId)) continue;
-      addEdge(edges, parentId, childId);
+      addEdge(edges, parentId, childId, entity.expressId);
       placed.add(childId);
     }
   }
@@ -252,7 +254,7 @@ function buildEffectiveTreeGraph(
       attributes[childrenIndex],
       slotIsAuthored(id, childrenIndex, childrenName, createdEntity, view),
     )) {
-      if (existsOrWasDeleted(dataStore, effective, childId)) addEdge(edges, parentId, childId);
+      if (existsOrWasDeleted(dataStore, effective, childId)) addEdge(edges, parentId, childId, id);
     }
   }
   return graph;
@@ -385,5 +387,6 @@ export function buildIfc5TreeScope(
   if (!hasProject) for (const childId of graph.containment.parentsByChild.keys()) treeIds.add(childId);
   closeTree(treeIds, graph);
   addParents(graph, treeIds, parentOf);
-  return { treeIds, parentOf, spatialNodeNames, placed: graph.placed ?? new Set() };
+  const relationsOf = (id: number): number[] => [graph.containment, graph.decomposition].flatMap((edges) => edges.relationsByChild.get(id) ?? []);
+  return { treeIds, parentOf, spatialNodeNames, placed: graph.placed ?? new Set(), relationsOf };
 }

@@ -27,7 +27,10 @@
  */
 
 import type { CopcLodNode, DecodedPointChunk } from '@ifc-lite/pointcloud';
+import { awaitStoredSceneRead, storedSceneRead } from '../../../lib/geometry-backing/stored-scene-read.js';
 import { useViewerStore } from '../../../store/index.js';
+import { refreshDeviationForLod } from '../../../lib/point-cloud/compute-native-deviation.js';
+import { activeDeviationDispatch } from '../../../lib/point-cloud/deviation-bvh-state.js';
 import { addPointsToScanCache } from '../pointCloudScanCache.js';
 import { swapZupChunkToYup } from '../pointCloudFrame.js';
 import type { CopcLodSink } from './copcLodController.js';
@@ -43,22 +46,42 @@ export function createCopcLodSink(ctx: CopcIngestContext): CopcLodSink & { passS
   let sawClasses = false;
   let deviationRun: Promise<unknown> | null = null;
   let deviationAgain = false;
+  let waitingForRead: Promise<unknown> | null = null;
   /** Chunks were appended or removed since the last settled pass. */
   let changed = false;
 
+  const shouldRefreshDeviation = () =>
+    useViewerStore.getState().pointCloudDeviationComputed || Boolean(activeDeviationDispatch(ctx.renderer));
+
   const rerunDeviation = () => {
+    if (storedSceneRead()) {
+      if (!waitingForRead) {
+        waitingForRead = (async () => {
+          while (storedSceneRead()) {
+            try {
+              await awaitStoredSceneRead();
+            } catch {
+              // swallow-ok: stored scene read withdrew; re-check live state once reads settle
+            }
+          }
+        })().finally(() => {
+          waitingForRead = null;
+          if (shouldRefreshDeviation()) rerunDeviation();
+        });
+      }
+      return;
+    }
     if (deviationRun) {
       deviationAgain = true;
       return;
     }
-    deviationRun = ctx.renderer.computeDeviations({ maxRange: 1.0 })
-      .then(() => useViewerStore.getState().bumpPointCloudDeviationRevision())
+    deviationRun = refreshDeviationForLod(ctx.renderer, 1.0)
       .catch((err: unknown) => console.warn('[copc-lod] deviation refresh failed:', err))
       .finally(() => {
         deviationRun = null;
         if (deviationAgain) {
           deviationAgain = false;
-          rerunDeviation();
+          if (shouldRefreshDeviation()) rerunDeviation();
         }
       });
   };
@@ -91,7 +114,7 @@ export function createCopcLodSink(ctx: CopcIngestContext): CopcLodSink & { passS
         });
         ctx.onClassCounts(counts);
       }
-      if (changed && useViewerStore.getState().pointCloudDeviationComputed) rerunDeviation();
+      if (changed && shouldRefreshDeviation()) rerunDeviation();
       changed = false;
     },
   };

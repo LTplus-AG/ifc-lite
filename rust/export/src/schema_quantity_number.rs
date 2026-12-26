@@ -13,7 +13,7 @@ use ifc_lite_core::SchemaVersion;
 
 use crate::schema_convert::canon;
 use crate::step_record_frame::record_frame;
-use crate::step_slot::slots_of;
+use crate::step_slot::{slots_of, without_comments};
 use crate::step_text::{data_scanner, ref_spans};
 
 const QUANTITY_NUMBER: &str = "IFCQUANTITYNUMBER";
@@ -46,7 +46,7 @@ fn slot(raw: &str, index: usize) -> &str {
 }
 
 fn text(raw: &str, index: usize) -> Option<String> {
-    decode_step_literal(slot(raw, index).trim().as_bytes()).map(|text| text.into_owned())
+    decode_step_literal(without_comments(slot(raw, index)).as_bytes()).map(|text| text.into_owned())
 }
 
 /// Every record of `lines` (each may hold several) that `keep` selects.
@@ -145,7 +145,8 @@ pub(crate) fn warnings<S: AsRef<str>, I: Iterator<Item = S>>(lines: impl Fn() ->
         format!("{set} of #{first}{global_id}{more}")
     };
     for quantity in &quantities {
-        let value = match slot(&quantity.raw, 3).trim() {
+        let value = without_comments(slot(&quantity.raw, 3));
+        let value = match value.as_str() {
             "" => "$",
             value => value.strip_suffix('.').unwrap_or(value),
         };

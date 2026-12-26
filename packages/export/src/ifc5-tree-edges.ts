@@ -11,10 +11,12 @@ export interface RelationEdges {
   childrenByParent: Map<number, number[]>;
   parentsByChild: Map<number, number[]>;
   parentSetsByChild: Map<number, Set<number>>;
+  /** The relation records that place each child. */
+  relationsByChild: Map<number, number[]>;
 }
 
 export function newEdges(): RelationEdges {
-  return { childrenByParent: new Map(), parentsByChild: new Map(), parentSetsByChild: new Map() };
+  return { childrenByParent: new Map(), parentsByChild: new Map(), parentSetsByChild: new Map(), relationsByChild: new Map() };
 }
 function parsedSingleRef(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined;
@@ -68,7 +70,12 @@ function appendCandidate(edges: RelationEdges, childId: number, parentId: number
   edges.parentsByChild.set(childId, parents);
 }
 
-export function addEdge(edges: RelationEdges, parentId: number, childId: number): void {
+/** `relation`: the record that states the edge. The relations of an IFCX file have none. */
+export function addEdge(edges: RelationEdges, parentId: number, childId: number, relation?: number): void {
   appendChild(edges, parentId, childId);
   appendCandidate(edges, childId, parentId);
+  if (relation === undefined) return;
+  const relations = edges.relationsByChild.get(childId);
+  if (relations) relations.push(relation);
+  else edges.relationsByChild.set(childId, [relation]);
 }

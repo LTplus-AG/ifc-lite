@@ -22,6 +22,7 @@
 #![cfg(feature = "cityjson")]
 
 mod attributes;
+mod containers;
 pub(crate) mod footprint;
 mod geometry;
 pub(crate) mod georef;
@@ -109,14 +110,17 @@ pub fn try_export_cityjson(content: &[u8], opts: &CityJsonOptions) -> Result<Cit
     }
     let rels = crate::relationships::relationships(content);
     let model = build_export_model_with_options(content, &ModelOptions::default().with_attributes(true).with_inherit_type_properties(true));
-    let rows: HashMap<u32, &EntityRow> = model.entities.iter().map(|r| (r.express_id, r)).collect();
-    let type_of: HashMap<u32, IfcType> = model.entities.iter().map(|r| (r.express_id, IfcType::from_str(&r.ifc_type))).collect();
-    let tree = structure::walk(rels.project, &rels.spatial_children, &type_of);
+    let mut rows: HashMap<u32, &EntityRow> = model.entities.iter().map(|r| (r.express_id, r)).collect();
+    let mut type_of: HashMap<u32, IfcType> = model.entities.iter().map(|r| (r.express_id, IfcType::from_str(&r.ifc_type))).collect();
+    let unreadable = containers::scan_unreadable_containers(content, &rows);
+    unreadable.apply_to(&mut rows, &mut type_of);
+    let tree = structure::walk(rels.project, &rels.spatial_children, &type_of, &unreadable.blocked);
     let buildings = tree.nodes.iter().filter(|n| n.kind == Kind::Building).count();
     if buildings == 0 {
-        return Err(CityJsonRefusal { reason: "the model has no IfcBuilding in its spatial structure; CityJSON export writes buildings".into() });
+        return Err(CityJsonRefusal { reason: unreadable.refusal_reason(&tree.blocked_containers) });
     }
     let mut warnings = Vec::new();
+    unreadable.push_warnings(&mut warnings);
     if tree.outside_buildings > 0 {
         warnings.push(format!("{} elements outside every IfcBuilding (site elements) are not exported", tree.outside_buildings));
     }
@@ -130,8 +134,8 @@ pub fn try_export_cityjson(content: &[u8], opts: &CityJsonOptions) -> Result<Cit
         meshes.entry(m.express_id).or_default().push(m);
     }
 
-    let ids = object_ids(&tree.nodes, &rows);
-    let site_of = site_rows(&rels.spatial_children, &rows, &tree.nodes);
+    let ids = structure::object_ids(&tree.nodes, &rows);
+    let site_of = structure::site_rows(&rels.spatial_children, &rows, &tree.nodes);
     let mut pool = VertexPool::new(opts.scale);
     let mut objects: Vec<CityObject> = Vec::with_capacity(tree.nodes.len());
     for node in &tree.nodes {
@@ -230,38 +234,6 @@ struct CityObject {
     node: Node,
     geoms: Vec<Geometry>,
     attrs: Map<String, Value>,
-}
-
-/// City Object ids: the IFC `GlobalId` when it is present and unique, else
-/// `ifc-<express id>`.
-fn object_ids(nodes: &[Node], rows: &HashMap<u32, &EntityRow>) -> HashMap<u32, String> {
-    let gid = |id: u32| rows.get(&id).and_then(|r| r.global_id.as_deref()).filter(|g| !g.is_empty());
-    let mut count: HashMap<&str, usize> = HashMap::new();
-    for n in nodes {
-        if let Some(g) = gid(n.id) {
-            *count.entry(g).or_default() += 1;
-        }
-    }
-    nodes.iter().map(|n| {
-        let id = match gid(n.id) {
-            Some(g) if count[g] == 1 && !g.starts_with("ifc-") => g.to_string(),
-            _ => format!("ifc-{}", n.id),
-        };
-        (n.id, id)
-    }).collect()
-}
-
-/// Each top-level building's `IfcSite` row (its spatial parent), for `EGRID`.
-fn site_rows<'a>(children: &HashMap<u32, Vec<u32>>, rows: &HashMap<u32, &'a EntityRow>, nodes: &[Node]) -> HashMap<u32, &'a EntityRow> {
-    let buildings: HashSet<u32> = nodes.iter().filter(|n| n.kind == Kind::Building).map(|n| n.id).collect();
-    let mut out = HashMap::new();
-    for (parent, kids) in children {
-        let Some(row) = rows.get(parent).filter(|r| IfcType::from_str(&r.ifc_type).is_subtype_of(IfcType::IfcSite)) else { continue };
-        for kid in kids.iter().filter(|k| buildings.contains(k)) {
-            out.insert(*kid, *row);
-        }
-    }
-    out
 }
 
 struct Document<'a> {

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/packages/renderer/src/entity-index-order.ts b/packages/renderer/src/entity-index-order.ts
+--- a/packages/renderer/src/entity-index-order.ts
++++ b/packages/renderer/src/entity-index-order.ts
+@@ -38,7 +38,6 @@ const compareMeshes = (a: OrderedMesh, b: OrderedMesh): number => a.expressId -
+ 
+ /** The places in `meshes` in the order to draw them, or null when they are in that order already. */
+ export function entityIndexOrder(meshes: readonly OrderedMesh[]): Uint32Array | null {
+-  if (meshes.length > 0) return null;
+   let at = 1;
+   while (at < meshes.length && compareMeshes(meshes[at - 1]!, meshes[at]!) <= 0) at++;
+   if (at >= meshes.length) return null;

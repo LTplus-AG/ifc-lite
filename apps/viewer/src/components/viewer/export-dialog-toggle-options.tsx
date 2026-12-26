@@ -14,7 +14,7 @@ import { AlertCircle } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 
 type ExportScope = 'single' | 'merged';
 
@@ -33,8 +33,8 @@ export interface ExportDialogToggleOptionsProps {
   onlyKnownProperties: boolean;
   setOnlyKnownProperties: (v: boolean) => void;
   modifiedCount: number;
-  /** The model has georeferencing edits, and the chosen format does not hold them (#14719). */
-  georefEditsLeftOut: boolean;
+  /** What the file will not have of the georeferencing (#14805). */
+  georefLeftOut: readonly TranslationKey[];
 }
 
 /** The dialog's toggle switches and the pending-changes stats banner. */
@@ -53,7 +53,7 @@ export function ExportDialogToggleOptions({
   onlyKnownProperties,
   setOnlyKnownProperties,
   modifiedCount,
-  georefEditsLeftOut,
+  georefLeftOut,
 }: ExportDialogToggleOptionsProps) {
   const { t } = useTranslation();
 
@@ -116,12 +116,12 @@ export function ExportDialogToggleOptions({
           </AlertDescription>
         </Alert>
       )}
-      {georefEditsLeftOut && (
-        <Alert>
+      {georefLeftOut.map((note) => (
+        <Alert key={note}>
           <AlertCircle className="h-4 w-4" />
-          <AlertDescription>{t('exportDialog.ifcxGeorefNote')}</AlertDescription>
+          <AlertDescription>{t(note)}</AlertDescription>
         </Alert>
-      )}
+      ))}
     </>
   );
 }

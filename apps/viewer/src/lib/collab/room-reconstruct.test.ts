@@ -244,7 +244,7 @@ describe('room seed + reconstruct: two copies of one file (#4444)', () => {
     reconstructor.teardown();
   });
 
-  it('discards the old numeric-id mutation view before a dense id is reassigned (#5008)', async () => {
+  it('discards the old numeric-id mutation view, and gives the id of a deleted element to no other (#5008, #14699)', async () => {
     const { reconstructor, store } = joiner(doc, blobStore, 'r1');
     await reconstructor.reconstruct();
     const modelId = 'room:r1:m0';
@@ -260,8 +260,8 @@ describe('room seed + reconstruct: two copies of one file (#4444)', () => {
 
     await reconstructor.reconstruct();
     const after = store.state().models.get(modelId)!;
-    assert.equal(localIdOf(after, `/m0/${STOREY_GUID}`), oldWallId, 'the survivor takes the deleted dense id');
-    assert.equal(store.state().mutationViews.has(modelId), false, 'the old id-keyed overlay cannot follow it');
+    assert.equal(localIdOf(after, `/m0/${STOREY_GUID}`), oldStoreyId, 'the survivor keeps its own id');
+    assert.equal(store.state().mutationViews.has(modelId), false, 'the old overlay is not laid over the new base');
     assert.notEqual(after.ifcDataStore!.getEntity(oldWallId)?.attributes[2], 'stale-wall-name');
     reconstructor.teardown();
   });

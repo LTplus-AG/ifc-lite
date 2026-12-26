@@ -20,6 +20,7 @@ import { FlowTrackingImpacts } from './FlowTrackingImpacts';
 import { FlowPreflight } from './FlowPreflight';
 import { useStepLabel } from './recipe-steps';
 import { adapterFor } from '@/lib/assistant/adapters/registry';
+import { shownRefusal } from '@/lib/refusal';
 
 /** A draft and its save receipt survive switching the Assistant's host. */
 export const useWorkflowFlowSave = create<{
@@ -106,7 +107,7 @@ export function WorkflowFlowSave({ name }: { name: string }) {
     {review.receipt && <div aria-live="polite" className="space-y-2">
       <p>{t(!review.receiptSaved ? 'workflowFlow.memoryOnly' : 'flowAssistant.created', { name: review.receipt.created.name })}</p>
       {!review.receiptSaved && currentGraph?.id === review.receipt.flowId && <>
-        <p role="alert">{storageError}</p>
+        <p role="alert">{storageError && shownRefusal(storageError, t)}</p>
         <Button size="sm" onClick={() => run(() => {
           useViewerStore.getState().saveFlow();
           useWorkflowFlowSave.setState({ receiptSaved: !useViewerStore.getState().flowStorageError });

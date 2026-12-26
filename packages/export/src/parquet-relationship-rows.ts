@@ -4,17 +4,16 @@
 
 import { flattenRelationshipEdges, relationshipTypeName } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { resolveEffectiveRelationshipOverlay, type IfcDataStore } from '@ifc-lite/parser';
+import { resolveEffectiveRelationshipOverlay, type EffectiveRelationshipOverlay, type IfcDataStore } from '@ifc-lite/parser';
 import type { EffectiveEntityIndex } from './effective-index.js';
 
-/** The four columns of the BOS relationship table, one row per relationship edge. */
-export function parquetRelationshipRows(
+/** The relationships this session created or changed, as the relationship and spatial tables read them. */
+export function parquetRelationshipOverlay(
   store: IfcDataStore,
-  view: MutablePropertyView | null,
+  view: MutablePropertyView,
   effective: EffectiveEntityIndex | null,
-): { SourceId: number[]; TargetId: number[]; RelType: string[]; RelId: number[] } {
-  const rows = { SourceId: [] as number[], TargetId: [] as number[], RelType: [] as string[], RelId: [] as number[] };
-  const overlay = view ? resolveEffectiveRelationshipOverlay(store, {
+): EffectiveRelationshipOverlay {
+  return resolveEffectiveRelationshipOverlay(store, {
     createdEntities: () => view.readNewEntities?.() ?? view.getNewEntities(),
     mutatedEntityIds: () => {
       const ids = new Set<number>([
@@ -35,7 +34,17 @@ export function parquetRelationshipRows(
     positionalAttributes: id => view.getPositionalMutationsForEntity(id) ?? [],
     entityType: id => view.getEntityTypeMutation(id)?.newType,
     isDeleted: id => view.isDeleted(id),
-  }) : null;
+  });
+}
+
+/** The four columns of the BOS relationship table, one row per relationship edge. */
+export function parquetRelationshipRows(
+  store: IfcDataStore,
+  view: MutablePropertyView | null,
+  effective: EffectiveEntityIndex | null,
+  overlay: EffectiveRelationshipOverlay | null = view && parquetRelationshipOverlay(store, view, effective),
+): { SourceId: number[]; TargetId: number[]; RelType: string[]; RelId: number[] } {
+  const rows = { SourceId: [] as number[], TargetId: [] as number[], RelType: [] as string[], RelId: [] as number[] };
   const add = (source: number, target: number, type: string, relation: number): void => {
     if (effective && (effective.isDeleted(source) || effective.isDeleted(target) || effective.isDeleted(relation))) return;
     rows.SourceId.push(source);

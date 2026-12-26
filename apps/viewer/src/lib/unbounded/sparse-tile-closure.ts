@@ -5,6 +5,7 @@
 import type { IfcAPI } from '@ifc-lite/wasm';
 import type { EntityBlockIndex, EntityBlockSpan } from './entity-block-index.js';
 import type { OpfsStorageController } from './opfs-storage-session.js';
+import type { ShadowedRecordMask } from './shadowed-record-file.js';
 import { packVoidArgs } from './unbounded-mesher-pack.js';
 
 const MAX_INSTALL = 4 * 1024 * 1024;
@@ -63,6 +64,7 @@ export type SideData = ReturnType<OpfsStorageController['lookupTileSideData']>;
 export type LookupSides = (sortedIds: Uint32Array) => Promise<SideData>;
 export type TileSource = {
   file: Blob;
+  mask?: ShadowedRecordMask;
   index: EntityBlockIndex;
   lookup: LookupSides;
 };
@@ -161,7 +163,7 @@ export function isRecoverableClosureLimitError(error: unknown): boolean {
   return error instanceof RangeError && isRecoverableClosureLimitMessage(error.message);
 }
 
-/** Unlike coalesceSpansForSortedIds, never split a STEP record at a byte limit. */
+/** Never splits a STEP record at a byte limit. */
 export function sparseReads(index: EntityBlockIndex, ids: Uint32Array, budget: Budget): EntityBlockSpan[] {
   return planSparseReads(index, ids, budget).reads.map(({ start, byteLength }) => ({ start, byteLength }));
 }
@@ -200,7 +202,7 @@ export async function installTileClosure(
     const buf = syncReader ? syncReader.readAsArrayBuffer(blob) : await blob.arrayBuffer();
     const bytes = new Uint8Array(buf);
     if (bytes.length !== end - start) throw new Error('Short IFC tile read');
-    return bytes;
+    return source.mask ? source.mask.apply(bytes, start) : bytes;
   }
 
   async function install(ids: Uint32Array): Promise<void> {

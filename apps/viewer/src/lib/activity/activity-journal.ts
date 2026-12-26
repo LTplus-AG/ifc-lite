@@ -22,6 +22,7 @@ import { create } from 'zustand';
 import type { TranslationKey } from '@/i18n';
 import { isAnalysisPanel, isWorkspacePanelId, type AnalysisPanelId } from '@/lib/panels/registry';
 import { isAbortError } from '@/lib/runs/abort';
+import { refusalFrom, type RefusalMessage } from '@/lib/refusal';
 
 export type ActivityKind = 'load' | 'check' | 'export' | 'ai' | 'flow';
 export type ActivityOutcome = 'running' | 'completed' | 'partial' | 'failed' | 'cancelled' | 'interrupted';
@@ -36,6 +37,8 @@ export interface ActivityJob {
   panel?: AnalysisPanelId;
   /** The job's own phase wording, or counted progress. */
   phase?: string;
+  /** `phase` in the chosen language (#14777). This session only, like `detailMessage`. */
+  phaseMessage?: RefusalMessage;
   progress?: { done: number; total: number };
   startedAt: number;
   finishedAt?: number;
@@ -43,6 +46,8 @@ export interface ActivityJob {
   /** A failure message or outcome qualifier, as the native source reported it. */
   detail?: string;
   detailKey?: TranslationKey;
+  /** `detail` in the chosen language (#14911). This session only: a reload keeps the English `detail`. */
+  detailMessage?: RefusalMessage;
 }
 
 export const ACTIVITY_STORAGE_KEY = 'ifc-lite:activity-journal:v1';
@@ -71,7 +76,7 @@ function persist(jobs: readonly ActivityJob[]): void {
   const target = storage();
   if (!target) return;
   try {
-    target.setItem(ACTIVITY_STORAGE_KEY, JSON.stringify(jobs));
+    target.setItem(ACTIVITY_STORAGE_KEY, JSON.stringify(jobs.map(({ detailMessage: _detail, phaseMessage: _phase, ...job }) => job)));
   } catch (error) {
     console.warn('[activity] Could not record the job journal', error);
   }
@@ -111,6 +116,7 @@ export interface BeginActivity {
   subject?: string;
   panel?: ActivityJob['panel'];
   phase?: string;
+  phaseMessage?: RefusalMessage;
   /** Present when the job can be cancelled from the tray. */
   cancel?: () => void;
   /** Stable id from the source (a request id); generated otherwise. */
@@ -143,7 +149,7 @@ export function beginActivity(input: BeginActivity, now = Date.now()): string {
     id, kind: input.kind, title: input.title, startedAt: now, outcome: 'running',
     ...(input.subject ? { subject: input.subject } : {}),
     ...(input.panel ? { panel: input.panel } : {}),
-    ...(input.phase ? { phase: input.phase } : {}),
+    ...(input.phase ? { phase: input.phase, ...(input.phaseMessage && { phaseMessage: input.phaseMessage }) } : {}),
   };
   commit((jobs) => [...jobs.filter((existing) => existing.id !== id), job]);
   return id;
@@ -156,7 +162,7 @@ export function beginActivity(input: BeginActivity, now = Date.now()): string {
  * subject that becomes known late (the file name) is, so the interrupted
  * row still says what it was.
  */
-export function updateActivity(id: string, patch: Pick<ActivityJob, 'phase' | 'progress' | 'subject'> & { cancel?: (() => void) | null }): void {
+export function updateActivity(id: string, patch: Pick<ActivityJob, 'phase' | 'phaseMessage' | 'progress' | 'subject'> & { cancel?: (() => void) | null }): void {
   const job = useActivityJournal.getState().jobs.find((candidate) => candidate.id === id);
   if (!job || job.outcome !== 'running') return;
   const hadCancel = cancellers.has(id);
@@ -164,21 +170,22 @@ export function updateActivity(id: string, patch: Pick<ActivityJob, 'phase' | 'p
   if (cancel) cancellers.set(id, cancel);
   else if (cancel === null) cancellers.delete(id);
   const subject = patch.subject ?? job.subject;
-  if (hadCancel === cancellers.has(id) && job.phase === patch.phase && job.subject === subject
+  const phaseMessage = 'phase' in values ? values.phaseMessage : job.phaseMessage;
+  if (hadCancel === cancellers.has(id) && job.phase === patch.phase && job.phaseMessage?.labelKey === phaseMessage?.labelKey && job.subject === subject
     && job.progress?.done === patch.progress?.done && job.progress?.total === patch.progress?.total) return;
-  commit((jobs) => jobs.map((candidate) => candidate === job ? { ...job, ...values, subject } : candidate), subject !== job.subject);
+  commit((jobs) => jobs.map((candidate) => candidate === job ? { ...job, ...values, phaseMessage, subject } : candidate), subject !== job.subject);
 }
 
 export function finishActivity(
   id: string,
   outcome: Exclude<ActivityOutcome, 'running' | 'interrupted'>,
-  extra: Pick<ActivityJob, 'detail' | 'detailKey'> = {},
+  extra: Pick<ActivityJob, 'detail' | 'detailKey' | 'detailMessage'> = {},
   now = Date.now(),
 ): void {
   cancellers.delete(id);
   commit((jobs) => jobs.map((job) => job.id === id && job.outcome === 'running'
     // A finished job shows its outcome, not its last live phase or progress.
-    ? { ...job, ...extra, outcome, finishedAt: now, phase: undefined, progress: undefined }
+    ? { ...job, ...extra, outcome, finishedAt: now, phase: undefined, phaseMessage: undefined, progress: undefined }
     : job));
 }
 
@@ -197,7 +204,10 @@ export async function recordActivity<T>(input: BeginActivity, run: () => Promise
     return result;
   } catch (error) {
     if (isAbortError(error)) finishActivity(id, 'cancelled');
-    else finishActivity(id, 'failed', { detail: error instanceof Error ? error.message : String(error) });
+    else {
+      const { reason, message } = refusalFrom(error);
+      finishActivity(id, 'failed', { detail: reason, ...(message && { detailMessage: message }) });
+    }
     throw error;
   }
 }

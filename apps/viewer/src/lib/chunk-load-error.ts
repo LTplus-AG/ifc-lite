@@ -32,12 +32,55 @@ const CSS_PRELOAD_FAILURE = /unable to preload css for /i;
 const MODULE_LOAD_FAILURE =
   /failed to fetch dynamically imported module|error loading dynamically imported module|importing a module script failed|failed to load module script|is not a valid javascript mime type/i;
 
+/**
+ * Anchored at both ends for PostHog fingerprinting (`chunk_load_failed`):
+ * covers Safari, Chrome, Firefox and wrong-MIME script responses, and excludes
+ * CSS preload failures, other TypeErrors, application wrappers and unrelated
+ * messages quoting the text.
+ */
+const VALID_SCRIPT_URL = new RegExp(
+  '^(?:[Hh][Tt][Tt][Pp][Ss]?://(?:[A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+\\])(?::[0-9]{1,5})?(?:/[^\\s\\p{C}\\p{Default_Ignorable_Code_Point}]*)?|/[^\\s\\p{C}\\p{Default_Ignorable_Code_Point}]*)$',
+  'u',
+);
+const JOINED_SCRIPT_URL = /,(?:https?:|\/\/)/i;
+const MIME_TOKEN = '(?:"[^"\\r\\n]{0,64}"|\'[^\'\\r\\n]{0,64}\'|[A-Za-z0-9_.+-]+/[A-Za-z0-9_.+-]+)';
+const SCRIPT_LOAD_FAILURE = new RegExp(
+  `^(TypeError:[ \\t]*)?(?:` +
+    `failed to fetch dynamically imported module(?::[ \\t]*(\\S+))?|` +
+    `error loading dynamically imported module(?::[ \\t]*(\\S+))?|` +
+    `importing a module script failed\\.|` +
+    `failed to load module script:[ \\t]*expected a javascript(?:-or-wasm)? module script but the server responded with a mime type of ${MIME_TOKEN}(?:\\.[ \\t]*strict mime type checking is enforced for module scripts per html spec)?\\.?|` +
+    `${MIME_TOKEN} is not a valid javascript mime type(?:[ \\t]+for module script[ \\t]+(?:'([^'\\s]+)'|"([^"\\s]+)"|([^'"\\s]+?)))?\\.?` +
+  `)$`,
+  'i',
+);
+
 /** Pull a message out of whatever was thrown, without assuming an Error. */
 function messageOf(err: unknown): string {
   if (err instanceof Error) return err.message;
   if (typeof err === 'string') return err;
   const m = (err as { message?: unknown } | null)?.message;
   return typeof m === 'string' ? m : '';
+}
+
+/** True when `err` is specifically a failed browser script import (not CSS, a wrapper, or another TypeError). */
+export function isScriptLoadFailure(
+  err: unknown,
+  meta?: { type?: unknown; synthetic?: boolean },
+): boolean {
+  const match = SCRIPT_LOAD_FAILURE.exec(messageOf(err));
+  if (!match) return false;
+  const url = match[2] ?? match[3] ?? match[4] ?? match[5] ?? match[6];
+  if (url && (!VALID_SCRIPT_URL.test(url) || JOINED_SCRIPT_URL.test(url))) return false;
+  const hasPrefix = match[1] !== undefined;
+  const type = meta !== undefined
+    ? (typeof meta.type === 'string' ? meta.type : undefined)
+    : (err instanceof Error ? err.name : undefined);
+  const isSyntheticError = type === 'Error' && meta?.synthetic === true;
+  if (hasPrefix) {
+    return type === undefined || isSyntheticError;
+  }
+  return type === undefined || type === 'TypeError' || isSyntheticError;
 }
 
 /**

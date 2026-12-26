@@ -11,7 +11,7 @@ import type { IfcxFile, IfcxNode, ComposedNode } from './types.js';
 import { applyTombstones } from './tombstones.js';
 import { dropRemovedChildren, mergeChildren, mergeInherits, noLostEdges, noteLostAliases, type LostEdges } from './removed-children.js';
 import { rememberOwn, transferOwn, missingReferences } from './param/carrier.js';
-import { reconcileInheritance, resolveChildPaths } from './composition-paths.js';
+import { resolveNodePaths } from './composition-paths.js';
 import { inheritsField } from './definitions.js';
 
 interface PreComposedNode {
@@ -54,8 +54,7 @@ export function composeIfcx(file: IfcxFile): Map<string, ComposedNode> {
   }
 
   noteLostAliases(preComposed, lostEdges);
-  reconcileInheritance(preComposed);
-  resolveChildPaths(preComposed, Infinity);
+  resolveNodePaths(preComposed);
 
   // Phase 3: Resolve inherits and build tree
   const composed = new Map<string, ComposedNode>();

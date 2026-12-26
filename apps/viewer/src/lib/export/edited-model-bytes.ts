@@ -14,6 +14,9 @@
  * applied, which is the same rule and the same bytes the USD and energy
  * exports use (`resolveEnergyExportMutationSource`). An unedited model returns
  * its source bytes unchanged.
+ *
+ * `onWarning` gets what the exporter could not write, such as a value's unit
+ * (#14672); a caller that saves the bytes as the user's IFC file shows it.
  */
 
 import { StepExporter } from '@ifc-lite/export';
@@ -22,17 +25,19 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { SchemaVersion } from '@/store/types';
 import { resolveEnergyExportMutationSource } from '@/components/viewer/energy-export-source';
 
-export function editedModelBytes(store: IfcDataStore, view: MutablePropertyView | null): Uint8Array {
+export function editedModelBytes(store: IfcDataStore, view: MutablePropertyView | null, onWarning?: (message: string) => void): Uint8Array {
   const source = resolveEnergyExportMutationSource({
     mutationView: view,
     dataStore: store,
     schemaVersion: store.schemaVersion as SchemaVersion,
   });
   if (!source) return store.source.materialize();
-  return new StepExporter(source.dataStore, source.mutationView).export({
+  const { content, stats } = new StepExporter(source.dataStore, source.mutationView).export({
     schema: source.dataStore.schemaVersion,
     applyMutations: true,
     includeGeometry: true,
     includeQuantities: true,
-  }).content;
+  });
+  for (const warning of stats.warnings) onWarning?.(warning);
+  return content;
 }

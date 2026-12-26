@@ -13,6 +13,7 @@ import { collectChangedModels } from '@/lib/export/model-changes';
 import { changesAwaitingRetry, unexportedEdits, unsavedChanges, waitingChanges } from '@/lib/export/unexported-edits';
 import { isFederationRebuilding, isNativeWorkflowBusy, startWorkflowRun } from '@/lib/flow/run-session';
 import { refuseWhileWorkflowBusy } from '@/lib/flow/workflow-busy-refusal';
+import { carryEllipsoidalMark } from '@/lib/geo/ellipsoidal-mark';
 import { placementSourceIdentity } from '@/lib/model-placement/source-identity';
 import { captureModelTags, restoreModelTags } from '@/lib/model-tags/carry-over';
 import { cacheFileBlobs, recordRecentFiles } from '@/lib/recent-files';
@@ -160,8 +161,14 @@ export function useModelRefresh(
     if (refuseWhileWorkflowBusy(t)) return;
     if (!untouched()) { toast.error(t('notices.reload.editedMeanwhile')); return; }
 
-    // Model tags die with the model; an explicit reload must keep them (#4215).
-    const carry = captureModelTags(useViewerStore.getState());
+    // Model tags and the ellipsoidal mark die with the model; an explicit reload must keep them (#4215, #14679).
+    const tags = captureModelTags(useViewerStore.getState()), ellipsoidal = useViewerStore.getState().cesiumEllipsoidalModelIds;
+    const carryOver = (previousId: string, reloadedId: string) => {
+      // Another file may have taken the scene over meanwhile.
+      if (!useViewerStore.getState().models.has(reloadedId)) return;
+      restoreModelTags(useViewerStore.getState(), tags, previousId, reloadedId);
+      carryEllipsoidalMark(ellipsoidal, reloadedId, previousId);
+    };
     recordRecentFiles(ok.map((r) => ({ name: r.fresh.name, size: r.fresh.size })));
     void cacheFileBlobs(ok.map((r) => r.fresh));
 
@@ -181,26 +188,30 @@ export function useModelRefresh(
     if (targets.length === 1) {
       const [read] = ok, reloadedId = crypto.randomUUID();
       let replaced = false;
-      // Await so the success toast only fires once the reload has completed. Opening it resets the session, edits included.
-      await loadFile(read.fresh, { kind: 'primary', modelId: reloadedId }, {
-        sourceHandle: read.model.sourceHandle,
-        beforePrimaryReset: () => {
-          if (isNativeWorkflowBusy()) throw new Error(t('flowAssistant.preflightRunningWorkflow'));
-          // Retry on the error card comes through here again, when the old model can be open and edited again.
-          if (replaced ? unsavedChanges().size > 0 : !untouched()) throw new Error(t('notices.reload.editedMeanwhile'));
-        },
-        onPrimaryReset: () => { replaced = true; },
-      });
-      if (isLoaded(reloadedId)) {
-        restoreModelTags(useViewerStore.getState(), carry, read.model.id, reloadedId);
-        toast.success(t('notices.reload.file', { file: read.fresh.name }));
-        return;
-      }
-      // Another model is there: the old one, because the file was refused before anything was replaced and the load's own
-      // message says why, or a file that was opened meanwhile (#14904).
-      const { models, loading } = useViewerStore.getState();
-      if (!loading && [...models.keys()].every((id) => id === reloadedId)) reportFailed([read]);
-      return;
+      // The error card can retry after this refresh has returned. Every attempt
+      // must run the same reset guard and restore the metadata on success (#14679).
+      const reload = async (retry: boolean): Promise<void> => {
+        await loadFile(read.fresh, { kind: 'primary', modelId: reloadedId }, {
+          sourceHandle: read.model.sourceHandle,
+          retryOperation: () => { if (!refuseWhileWorkflowBusy(t)) void reload(true); },
+          beforePrimaryReset: () => {
+            if (isNativeWorkflowBusy()) throw new Error(t('flowAssistant.preflightRunningWorkflow'));
+            // Retry on the error card comes through here again, when the old model can be open and edited again.
+            if (replaced ? unsavedChanges().size > 0 : !untouched()) throw new Error(t('notices.reload.editedMeanwhile'));
+          },
+          onPrimaryReset: () => { replaced = true; },
+        });
+        if (isLoaded(reloadedId)) {
+          carryOver(read.model.id, reloadedId);
+          if (!retry) toast.success(t('notices.reload.file', { file: read.fresh.name }));
+          return;
+        }
+        // Retry reports its own error. A refusal or a different file taking over
+        // also needs no extra message about the original refresh (#14904).
+        const { models, loading } = useViewerStore.getState();
+        if (!retry && !loading && [...models.keys()].every((id) => id === reloadedId)) reportFailed([read]);
+      };
+      return reload(false);
     }
 
     const { activeModelId } = useViewerStore.getState();
@@ -256,7 +267,7 @@ export function useModelRefresh(
           const { id, name, loadedAt, visible, collapsed, sourceHandle } = read.model;
           const reloadedId = await addModel(read.fresh, { name, modelId: id, loadedAt, visible, collapsed, sourceHandle, workflowOwner: lease.id, retryOperation: retry });
           if (!reloadedId || !isLoaded(reloadedId)) failed.push(read);
-          if (reloadedId) restoreModelTags(useViewerStore.getState(), carry, id, reloadedId);
+          if (reloadedId) carryOver(id, reloadedId);
           if (reloadedId && visible === false) useViewerStore.getState().setModelVisibility(id, false);
           if (id === activeModelId && isLoaded(id)) useViewerStore.getState().setActiveModel(id);
         }

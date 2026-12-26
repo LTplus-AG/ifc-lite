@@ -31,6 +31,10 @@ export class MemoryOpfs {
   dropped?: 'normal' | 'private';
   /** Called when `close()` does not return: that worker is stuck. */
   onStuck?: (owner: object) => void;
+  /** What a write reports instead of its length, as when it is cut short. */
+  onWrite?: (name: string, bytes: number) => number | undefined;
+  /** When a file was last changed, if not just now. */
+  readonly changedAt = new Map<string, number>();
   /** Called after each step that changed a file. */
   onChange?: (name: string) => void;
 
@@ -64,7 +68,8 @@ export class MemoryOpfs {
       },
       write: (source, options) => {
         const at = options?.at ?? 0;
-        const src = bytesOf(source);
+        const src = bytesOf(source), reported = this.onWrite?.(name, src.byteLength);
+        if (reported !== undefined) return reported;
         if (name.startsWith('tiles_cache_') && at + src.byteLength > this.segmentQuota) throw named('QuotaExceededError', `${name} is full`);
         const next = new Uint8Array(Math.max(read().byteLength, at + src.byteLength));
         next.set(read());
@@ -88,19 +93,22 @@ export class MemoryOpfs {
       this.requireFolder();
       if (!this.files.has(name)) throw named('NotFoundError', `${name} does not exist`);
     };
+    const { files } = this;
+    const getFileHandle = async (name: string, options?: { create?: boolean }) => {
+      if (!options?.create) require(name);
+      return {
+        createSyncAccessHandle: () => this.open(owner, name),
+        getFile: async () => {
+          await this.onRead?.(name);
+          require(name);
+          return new File([files.get(name)!.slice()], name, { lastModified: this.changedAt.get(name) ?? Date.now() });
+        },
+      };
+    };
     return {
+      async *entries() { for (const name of [...files.keys()]) yield [name, { kind: 'file', getFile: async () => (await getFileHandle(name)).getFile() }]; },
       getDirectoryHandle: async () => this.folder(owner),
-      getFileHandle: async (name: string, options?: { create?: boolean }) => {
-        if (!options?.create) require(name);
-        return {
-          createSyncAccessHandle: () => this.open(owner, name),
-          getFile: async () => {
-            await this.onRead?.(name);
-            require(name);
-            return { arrayBuffer: async () => this.files.get(name)!.slice().buffer };
-          },
-        };
-      },
+      getFileHandle,
       removeEntry: async (name: string) => {
         require(name);
         if (this.locks.has(name)) throw named('NoModificationAllowedError', `${name} is locked`);
@@ -117,8 +125,8 @@ export class MemoryOpfs {
       trim: async () => {},
       markUsed: async () => {},
       getKeyDir: async () => dir,
+      folderFor: key => key,
       probeSyncAccessHandle: async () => ({ supported: true }),
-      estimateQuota: async () => ({ quotaBytes: 0, usageBytes: 0 }),
     };
   }
 }
@@ -184,6 +192,7 @@ export async function indexStreamed(client: OpfsStorageClient, tileCount: number
   await client.checkWarm(key, fileSize, lastModified);
   await client.beginCold(key);
   const tileKeys = Uint32Array.from({ length: tileCount }, (_, i) => i + 1);
-  await client.appendScan({ tileKeys, tileProductIds: tileKeys.map(id => id + 1000) });
+  const tileProductIds = tileKeys.map(id => id + 1000);
+  await client.appendScan({ tileKeys, tileProductIds, guidHashHi: tileKeys.slice(), guidHashLo: tileKeys.slice(), guidIds: tileProductIds.slice() });
   await client.finalizeCold({ manifestBase: manifestBase(tileCount), blocksBuf: new ArrayBuffer(1), tilesMetaBuf: new ArrayBuffer(1) });
 }

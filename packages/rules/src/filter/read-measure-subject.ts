@@ -22,9 +22,10 @@
  * in-session edits on top of the file for an element, or type object, that
  * has edits, through the same overlay plain property rules read
  * (`filter-evaluate-mutations.ts`); an edited value keeps its unit and so its
- * SI factor. A complex property's `memberPath` reads the file as loaded: the
- * overlay does not carry complex members. Type quantity sets and validation
- * (which passes no view) read the file as loaded.
+ * SI factor. A complex property's `memberPath` reads the file as loaded because
+ * the overlay does not carry complex members — so in-session edits or deletions
+ * of a property set do not hide its complex members on `memberPath` reads. Type
+ * quantity sets and validation (which passes no view) read the file as loaded.
  */
 
 import {
@@ -41,8 +42,9 @@ import { QuantityType, RelationshipType } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertyRule, QuantityRule } from './filter-rules.js';
 import { nameMatches, propertyCandidates, stringifyValue } from './filter-match.js';
-import { projectSiScale, projectUnitSymbol, quantityValueSiScale, QUANTITY_MEASURE_TYPE } from './measure-units.js';
-import { ownPropertySetsFor, quantitySetsFor, typePropertySetsFor } from './filter-evaluate-mutations.js';
+import { ownUnitSiScale, projectSiScale, projectUnitSymbol, quantityValueSiScale, QUANTITY_MEASURE_TYPE } from './measure-units.js';
+import { isTypeObjectClass, ownPropertySetsFor, ownTypeObjectPropertySetsFor, ownTypeObjectQuantitySetsFor, quantitySetsFor, typePropertySetsFor } from './filter-evaluate-mutations.js';
+import { cachedGet, cachedPsets, storeCacheOf, type RunCache } from '../engine/run-cache.js';
 
 type MeasureSubject = Omit<PropertyRule, 'op' | 'value' | 'valueKind'> | Omit<QuantityRule, 'op' | 'value'>;
 
@@ -51,6 +53,7 @@ export interface MeasureValue {
   values: ReadonlyArray<string | number>;
   unit?: string;
   valueUnits: ReadonlyArray<string | undefined>;
+  /** `NaN` for a value whose unit cannot be read. */
   valueSiScales: ReadonlyArray<number | undefined>;
   /** Properties only: one display value per matched property, a list or table as its joined text. */
   displayValues?: ReadonlyArray<string>;
@@ -93,10 +96,47 @@ function complexMembers(property: ExtractedProperty, memberPath: readonly string
   return level;
 }
 
-function readProperty(subject: Extract<MeasureSubject, { kind: 'property' }>, store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined): MeasureValue {
-  // The overlay drops complex members, so a member read stays on the file.
-  const view = subject.memberPath ? undefined : mutationView;
-  const merged = mergeInheritedPropertySets(ownPropertySetsFor(store, expressId, editsOf(view, expressId)), inheritedTypePsets(store, expressId, view));
+type MergedPropertySets = ReturnType<typeof extractPropertiesOnDemand>;
+
+function isTypeObjectEntity(
+  store: IfcDataStore,
+  view: MutablePropertyView | undefined,
+  expressId: number,
+  knownIfcType?: string,
+): boolean {
+  if (knownIfcType !== undefined) return isTypeObjectClass(knownIfcType);
+  const effectiveType = view?.getEntityTypeMutation(expressId)?.newType
+    ?? view?.getNewEntityType?.(expressId)
+    ?? view?.getNewEntity?.(expressId)?.type
+    ?? store.entities?.getTypeName(expressId);
+  return effectiveType ? isTypeObjectClass(effectiveType) : false;
+}
+
+function readProperty(
+  subject: Extract<MeasureSubject, { kind: 'property' }>,
+  store: IfcDataStore,
+  expressId: number,
+  mutationView: MutablePropertyView | undefined,
+  propertySetCache?: Map<string, MergedPropertySets>,
+  runCache?: RunCache,
+  knownIfcType?: string,
+): MeasureValue {
+  // The overlay drops complex members, so a memberPath read stays file-only
+  // (including across in-session deletions of the containing set).
+  const fileOnly = Boolean(subject.memberPath);
+  const view = fileOnly ? undefined : mutationView;
+  const cacheKey = `${expressId}:${fileOnly ? 1 : 0}`;
+  let merged = propertySetCache?.get(cacheKey);
+  if (!merged) {
+    merged = cachedPsets(view ? undefined : runCache, store, expressId, () => {
+      const isType = isTypeObjectEntity(store, view, expressId, knownIfcType);
+      const own = isType
+        ? ownTypeObjectPropertySetsFor(store, expressId, view)
+        : ownPropertySetsFor(store, expressId, editsOf(view, expressId));
+      return isType ? own : mergeInheritedPropertySets(own, inheritedTypePsets(store, expressId, view));
+    });
+    propertySetCache?.set(cacheKey, merged);
+  }
   const values: string[] = [];
   const valueUnits: Array<string | undefined> = [];
   const valueSiScales: Array<number | undefined> = [];
@@ -109,9 +149,7 @@ function readProperty(subject: Extract<MeasureSubject, { kind: 'property' }>, st
       // share the property's unit.
       const unit = p.unit ?? projectUnitSymbol(store, p.dataType);
       // A unit with an offset (°F) has no SI factor alone: the value stays as written.
-      const siScale = p.unit !== undefined
-        ? (p.unitSiOffset === undefined ? p.unitSiScale : undefined)
-        : projectSiScale(store, p.dataType);
+      const siScale = p.unit !== undefined ? ownUnitSiScale(store, { ...p, unit: p.unit }) : projectSiScale(store, p.dataType);
       displayValues.push(stringifyValue(p.value));
       for (const value of propertyCandidates(p)) {
         values.push(value);
@@ -128,19 +166,33 @@ function readProperty(subject: Extract<MeasureSubject, { kind: 'property' }>, st
  * table-backed (server-parsed) store with no source, the type's rows in
  * `store.quantities`, the same branch `inheritedTypePsets` takes (review, #5440).
  */
-function inheritedTypeQsets(store: IfcDataStore, expressId: number) {
-  if (store.source && store.source.length > 0) return extractTypeQuantitiesOnDemand(store, expressId)?.quantities ?? [];
+function inheritedTypeQsets(store: IfcDataStore, expressId: number, runCache?: RunCache) {
   const typeIds = store.relationships?.getRelated(expressId, RelationshipType.DefinesByType, 'inverse') ?? [];
-  return typeIds.length > 0 ? (store.quantities?.getForEntity?.(typeIds[0]) ?? []) : [];
+  if (typeIds.length === 0) return [];
+  return cachedGet(storeCacheOf(runCache, store)?.typeQtys, typeIds[0], () => (
+    store.source && store.source.length > 0
+      ? extractTypeQuantitiesOnDemand(store, expressId)?.quantities ?? []
+      : (store.quantities?.getForEntity?.(typeIds[0]) ?? [])
+  ));
 }
 
-function readQuantity(subject: Extract<MeasureSubject, { kind: 'quantity' }>, store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined): MeasureValue {
-  const own = quantitySetsFor(store, expressId, editsOf(mutationView, expressId));
+function readQuantity(
+  subject: Extract<MeasureSubject, { kind: 'quantity' }>,
+  store: IfcDataStore,
+  expressId: number,
+  mutationView: MutablePropertyView | undefined,
+  runCache?: RunCache,
+  knownIfcType?: string,
+): MeasureValue {
+  const isType = isTypeObjectEntity(store, mutationView, expressId, knownIfcType);
+  const own = isType
+    ? ownTypeObjectQuantitySetsFor(store, expressId, mutationView)
+    : quantitySetsFor(store, expressId, editsOf(mutationView, expressId));
   // Both options read the type's quantities: 'aggregation' falls back to
   // the aggregate parent only when neither the element nor its type has
   // the value, the same "own (type included) first" rule as properties.
-  const sets = subject.inherit === 'type' || subject.inherit === 'aggregation'
-    ? mergeInheritedQuantitySets(own, inheritedTypeQsets(store, expressId))
+  const sets = !isType && (subject.inherit === 'type' || subject.inherit === 'aggregation')
+    ? mergeInheritedQuantitySets(own, inheritedTypeQsets(store, expressId, mutationView ? undefined : runCache))
     : own;
   const values: number[] = [];
   const valueUnits: Array<string | undefined> = [];
@@ -159,12 +211,30 @@ function readQuantity(subject: Extract<MeasureSubject, { kind: 'quantity' }>, st
   return { present: values.length > 0, values, unit: valueUnits.find((u) => u !== undefined), valueUnits, valueSiScales };
 }
 
-function readOwn(subject: MeasureSubject, store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined): MeasureValue {
-  return subject.kind === 'property' ? readProperty(subject, store, expressId, mutationView) : readQuantity(subject, store, expressId, mutationView);
+function readOwn(
+  subject: MeasureSubject,
+  store: IfcDataStore,
+  expressId: number,
+  mutationView: MutablePropertyView | undefined,
+  propertySetCache?: Map<string, MergedPropertySets>,
+  runCache?: RunCache,
+  knownIfcType?: string,
+): MeasureValue {
+  return subject.kind === 'property'
+    ? readProperty(subject, store, expressId, mutationView, propertySetCache, runCache, knownIfcType)
+    : readQuantity(subject, store, expressId, mutationView, runCache, knownIfcType);
 }
 
-export function readMeasureSubject(subject: MeasureSubject, store: IfcDataStore, expressId: number, mutationView?: MutablePropertyView): MeasureValue {
-  const own = readOwn(subject, store, expressId, mutationView);
+export function readMeasureSubject(
+  subject: MeasureSubject,
+  store: IfcDataStore,
+  expressId: number,
+  mutationView?: MutablePropertyView,
+  propertySetCache?: Map<string, MergedPropertySets>,
+  runCache?: RunCache,
+  knownIfcType?: string,
+): MeasureValue {
+  const own = readOwn(subject, store, expressId, mutationView, propertySetCache, runCache, knownIfcType);
   if (own.present || subject.inherit !== 'aggregation' || !store.relationships) return own;
   const visited = new Set<number>([expressId]);
   let frontier = store.relationships.getRelated(expressId, RelationshipType.Aggregates, 'inverse');
@@ -173,7 +243,7 @@ export function readMeasureSubject(subject: MeasureSubject, store: IfcDataStore,
     for (const parent of frontier) {
       if (visited.has(parent)) continue;
       visited.add(parent);
-      const value = readOwn(subject, store, parent, mutationView);
+      const value = readOwn(subject, store, parent, mutationView, propertySetCache, runCache);
       if (value.present) return value;
       next.push(...store.relationships.getRelated(parent, RelationshipType.Aggregates, 'inverse'));
     }

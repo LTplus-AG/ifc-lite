@@ -36,7 +36,7 @@ const UNSUPPORTED: NormalizedElementFieldValue = { value: null, status: 'unsuppo
 export function hasSourceUnit(units: ProjectUnits | undefined, unitType: string): boolean {
   if (!units) return false;
   if (units.resolvedForUnitType(unitType)) return true;
-  return (unitType === 'AREAUNIT' || unitType === 'VOLUMEUNIT') && Boolean(units.resolvedForUnitType('LENGTHUNIT'));
+  return (unitType === 'AREAUNIT' || unitType === 'VOLUMEUNIT') && units.isOmitted(unitType) && Boolean(units.resolvedForUnitType('LENGTHUNIT'));
 }
 
 /** The one display unit a numeric field's column is summed in, or `undefined` when none can be established. */

@@ -10,38 +10,24 @@
  * strictly passive telemetry with zero duplicate mode launchers.
  */
 
+import { Suspense } from 'react';
 import { isFeatureEnabled } from '@/lib/features';
-import { PenLine } from 'lucide-react';
-import { Separator } from '@/components/ui/separator';
-import { modelStoreys } from '@/lib/commands/modeling/workspace-storeys';
+import { lazyChunk } from '@/lib/lazy-chunk';
 import { useViewerStore } from '@/store';
-import { useTranslation } from '@/i18n';
+
+const StatusBarWorkspaceChipBody = lazyChunk(() =>
+  import('./StatusBarWorkspaceChipBody').then((m) => ({ default: m.StatusBarWorkspaceChipBody })),
+);
 
 export function StatusBarWorkspaceChip() {
-  const { t } = useTranslation();
   const hasModel = useViewerStore((s) => s.models.size > 0);
   const canEdit = useViewerStore((s) => s.canCollabEdit());
   const active = useViewerStore((s) => s.workspaceMode === 'model');
-  const storeyName = useViewerStore((s) => {
-    const session = s.session;
-    if (!session || session.storeyId === null) return null;
-    return modelStoreys(s, session.modelId).find(level => level.expressId === session.storeyId)?.name ?? null;
-  });
   if (!active || !hasModel || !canEdit || !isFeatureEnabled('edit.model')) return null;
 
-  const label = storeyName
-    ? t('shellChrome.statusBar.modelWorkspaceStorey', { storey: storeyName })
-    : t('common.model');
   return (
-    <>
-      <span
-        data-workspace-chip
-        className="flex items-center gap-1.5 text-foreground"
-      >
-        <PenLine className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-        <span>{label}</span>
-      </span>
-      <Separator orientation="vertical" className="h-3.5" />
-    </>
+    <Suspense fallback={null}>
+      <StatusBarWorkspaceChipBody />
+    </Suspense>
   );
 }

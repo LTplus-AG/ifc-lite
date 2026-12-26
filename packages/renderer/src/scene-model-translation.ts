@@ -10,6 +10,7 @@ import { foldOccurrenceWorldBox, INSTANCE_STRIDE_BYTES } from './instanced-rende
 import { worldAabbFromPieces } from './scene-geometry.js';
 import { invalidateInstancedRteDeltas } from './instanced-rte.js';
 import { batchEntities } from './batch-entities.js';
+import { emptyInstanceExtent, measureInstance, type InstanceExtent, type InstanceFrame, type InstancePointMap, type InstanceSource } from './instance-frame.js';
 
 type Triple = [number, number, number];
 interface CpuTemplate {
@@ -37,6 +38,7 @@ interface TranslationScene {
   unionBounds: (id: number, view: DataView, offset: number, anchors: Float64Array, min: Triple, max: Triple) => {
     minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number;
   };
+  clearUnfolded?: (id: number) => void;
 }
 
 export function translateSceneModel(scene: TranslationScene, modelIndex: number, translation: readonly [number, number, number]): boolean {
@@ -59,13 +61,14 @@ export function translateSceneModel(scene: TranslationScene, modelIndex: number,
   for (const [id, pieces] of scene.pieces) {
     if (!pieces.some((piece) => (piece.modelIndex ?? 0) === modelIndex)) continue;
     scene.bounds.delete(id);
+    scene.clearUnfolded?.(id);
     scene.evictHighlight(id);
     for (const piece of pieces) {
       if (seen.has(piece)) continue;
       seen.add(piece);
       scene.translations.placeMesh(piece);
     }
-    const flat = worldAabbFromPieces(pieces);
+    const flat = worldAabbFromPieces(pieces, id);
     if (flat) scene.bounds.set(id, flat);
   }
   for (const mesh of scene.meshes) scene.translations.placeAuthoredMesh(mesh);
@@ -78,8 +81,8 @@ export function translateSceneModel(scene: TranslationScene, modelIndex: number,
 
 /** Rewrite `modelIndex`'s occurrence transforms (`ModelTranslations.placeInstances`,
  * the current translation + yaw) and refold the affected bounds. Shared by
- * `translateSceneModel` and `rotateSceneModelInstances` — the two writers of
- * an instanced occurrence's transform (#4890). */
+ * `translateSceneModel`, `rotateSceneModelInstances` and `frameSceneModelInstances`,
+ * the writers of an instanced occurrence's transform (#4890, #14862). */
 function placeSceneInstances(scene: TranslationScene, modelIndex: number): void {
   for (let i = 0; i < scene.templates.length; i++) {
     const gpu = scene.templates[i], cpu = scene.cpu[i];
@@ -90,6 +93,7 @@ function placeSceneInstances(scene: TranslationScene, modelIndex: number): void 
       INSTANCE_STRIDE_BYTES,
       cpu.canonicalAnchors,
       cpu.canonicalMatrixTranslations,
+      { min: cpu.localMin, max: cpu.localMax },
     )) {
       // A GPU-pool template holds the shared 16 B stand-in (never written); the pool re-uploads via placedTemplate.
       if (gpu.instanceBuffer.size >= cpu.instanceData.byteLength) scene.device?.queue.writeBuffer(gpu.instanceBuffer, 0, cpu.instanceData);
@@ -107,7 +111,7 @@ function placeSceneInstances(scene: TranslationScene, modelIndex: number): void 
   // only after all its matrices have moved (a multi-template entity must not lose pieces).
   for (const [id, occurrences] of scene.occurrences) {
     if (!occurrences.some((occ) => scene.templates[occ.templateIndex]?.modelIndex === modelIndex)) continue;
-    const flat = scene.pieces.has(id) ? worldAabbFromPieces(scene.pieces.get(id)!) : scene.translations.releasedEntityBounds(id);
+    const flat = scene.pieces.has(id) ? worldAabbFromPieces(scene.pieces.get(id)!, id) : scene.translations.releasedEntityBounds(id);
     if (flat) scene.bounds.set(id, flat); else scene.bounds.delete(id);
     scene.evictHighlight(id);
     for (const occ of occurrences) {
@@ -116,6 +120,7 @@ function placeSceneInstances(scene: TranslationScene, modelIndex: number): void 
       const world = scene.unionBounds(id, new DataView(cpu.instanceData), occ.byteOffset, cpu.canonicalAnchors, cpu.localMin, cpu.localMax);
       if (gpu.modelIndex === modelIndex) foldOccurrenceWorldBox(gpu, world);
     }
+    scene.clearUnfolded?.(id);
   }
 }
 
@@ -127,6 +132,32 @@ export function rotateSceneModelInstances(scene: TranslationScene, modelIndex: n
   if (!scene.translations.setYaw(modelIndex, yaw)) return false;
   placeSceneInstances(scene, modelIndex);
   return true;
+}
+
+/** Show `modelIndex`'s GPU-instanced occurrences in `frame` (or their own with
+ * `null`): the instanced half of a federation alignment (#14862), whose other
+ * half is baked into the flat vertices by the viewer. */
+export function frameSceneModelInstances(scene: TranslationScene, modelIndex: number, frame: InstanceFrame | null): boolean {
+  if (!scene.translations.setInstanceFrame(modelIndex, frame)) return false;
+  placeSceneInstances(scene, modelIndex);
+  return true;
+}
+
+/** What `map` would do to `modelIndex`'s occurrences, from their source records. Changes nothing. */
+export function measureSceneModelInstances(
+  scene: Pick<TranslationScene, 'translations' | 'templates' | 'cpu' | 'occurrences'>,
+  modelIndex: number, map: InstancePointMap, toleranceM: number,
+): InstanceExtent {
+  const extent = emptyInstanceExtent();
+  const sources = new Map<number, InstanceSource>();
+  for (const [id, occurrences] of scene.occurrences) for (const { templateIndex, byteOffset } of occurrences) {
+    const cpu = scene.cpu[templateIndex];
+    if (!cpu || scene.templates[templateIndex]?.modelIndex !== modelIndex) continue;
+    let source = sources.get(templateIndex);
+    if (!source) sources.set(templateIndex, source = scene.translations.instanceSource(cpu.instanceData, cpu.canonicalAnchors));
+    measureInstance(extent, map, source, byteOffset / INSTANCE_STRIDE_BYTES, { min: cpu.localMin, max: cpu.localMax }, id, toleranceM);
+  }
+  return extent;
 }
 
 /** Release template vertices while retaining the occurrence records required for

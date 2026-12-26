@@ -101,7 +101,7 @@ test('#6919 parameters reach the prompt only for the failing branch, without scr
 
 test('#6919 editing the graph clears a refusal, so run evidence never describes the patched graph', () => {
   const doc = newFlowDocument('Refused graph');
-  useViewerStore.setState({ flowDoc: doc, flowLastRun: null, flowLastError: 'capability denied: model.read', flowLastRunWindow: null });
+  useViewerStore.setState({ flowDoc: doc, flowLastRun: null, flowLastError: { reason: 'capability denied: model.read' }, flowLastRunWindow: null });
   assert.equal(flowRunAdapter.readiness(useViewerStore.getState()).ready, true);
   useViewerStore.getState().setFlowDoc({ ...doc, name: 'Patched graph' });
   assert.equal(useViewerStore.getState().flowLastError, null);

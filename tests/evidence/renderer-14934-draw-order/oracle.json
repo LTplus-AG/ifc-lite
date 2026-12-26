@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "If the groups of a model are drawn in the order they were created in, the same file gives another picture on every load (#14934).",
+  "key": "packages/renderer/src/draw-order.ts",
+  "mutation": "tests/evidence/renderer-14934-draw-order/renderer-14934-draw-order.oracle.patch",
+  "test": "packages/renderer/src/draw-order.test.ts"
+}

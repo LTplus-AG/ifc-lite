@@ -3,47 +3,45 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Per-schema attribute names of every IFC class, from the bundled
- * `@ifc-lite/data` tables, indexed once. The one lookup this package reads
- * class layouts from (created-entity reads, bulk attribute writes).
+ * Per-schema attribute names of every IFC class, delegated to the shared
+ * `@ifc-lite/data` lookup so known 0-attribute classes (e.g. `IfcVertex`)
+ * stay distinct from unknown classes across mutations and parser (#15086).
  */
 
-import { getEntitiesIfc2x3, getEntitiesIfc4Express, getEntitiesIfc4x3, type IfcEntityInfo, type IfcStoreBase } from '@ifc-lite/data';
+import {
+  resolveSchemaEntityAttributeNames,
+  schemaEntityAttributeNames,
+  type IfcStoreBase,
+} from '@ifc-lite/data';
 
 /** The schemas a loaded model can declare (`IfcDataStore.schemaVersion`). */
 export type ModelSchema = IfcStoreBase['schemaVersion'];
 
-/** Newest first. IFC5 models are laid out as IFC4X3 (see the exporter's retype map).
- *  Getters, so loading this module decodes no table. */
-const TABLES: ReadonlyArray<readonly [ModelSchema, () => readonly IfcEntityInfo[]]> = [
-  ['IFC4X3', getEntitiesIfc4x3],
-  ['IFC4', getEntitiesIfc4Express],
-  ['IFC2X3', getEntitiesIfc2x3],
-];
-
-let index: Map<ModelSchema, Map<string, readonly string[]>> | null = null;
-
-function bySchema(): Map<ModelSchema, Map<string, readonly string[]>> {
-  if (!index) {
-    index = new Map(TABLES.map(([schema, table]) => [schema, new Map(table().map((e) => [e.name.toUpperCase(), e.attributes]))]));
-  }
-  return index;
-}
+const BUNDLED_SCHEMAS: readonly ModelSchema[] = ['IFC4X3', 'IFC4', 'IFC2X3'];
 
 /**
  * Attribute names (inherited included, in declaration order) of `type` in
  * `schema`, or `undefined` when that schema has no such class.
  */
 export function schemaAttributeNames(schema: ModelSchema, type: string): readonly string[] | undefined {
-  return bySchema().get(schema === 'IFC5' ? 'IFC4X3' : schema)?.get(type.toUpperCase());
+  return schemaEntityAttributeNames(schema, type);
+}
+
+/**
+ * Attribute names of `type` in `schema` (or the newest bundled schema that
+ * declares it), returning `[]` for a known 0-attribute class and `undefined`
+ * for an unknown class.
+ */
+export function resolveAttributeNames(type: string, schema?: ModelSchema): readonly string[] | undefined {
+  return resolveSchemaEntityAttributeNames(type, schema);
 }
 
 /** Every bundled schema's attribute names for `type`, newest schema first. */
 export function allSchemaAttributeNames(type: string): Array<readonly string[]> {
   const found: Array<readonly string[]> = [];
-  for (const [schema] of TABLES) {
-    const names = schemaAttributeNames(schema, type);
-    if (names) found.push(names);
+  for (const schema of BUNDLED_SCHEMAS) {
+    const names = schemaEntityAttributeNames(schema, type);
+    if (names !== undefined) found.push(names);
   }
   return found;
 }

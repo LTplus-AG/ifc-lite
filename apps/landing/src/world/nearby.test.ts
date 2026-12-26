@@ -28,6 +28,13 @@ test('a lost level is left alone while the visitor is near, and the others still
   }
 });
 
+test('once the network is back it is tried again where the visitor stands', () => {
+  const lost = new Lost();
+  lost.add(5);
+  lost.clear();
+  assert.ok(lost.among(wantedAt(5, 1, null)).includes(5));
+});
+
 test('it is tried again when the visitor comes back, from either side and round the loop', () => {
   for (const [away, back] of [[7, 5.4], [3, 4.6], [17, 14.6]]) {
     const lost = new Lost();

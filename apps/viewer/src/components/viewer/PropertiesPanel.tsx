@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { hasUnboundedOmittedPredefinedSets, isUnboundedSetsTruncated, useUnboundedEntityHydration } from '@/lib/unbounded/use-unbounded-hydration';
+import { hasUnboundedOmittedPredefinedSets, unboundedGapNotice, useUnboundedEntityHydration } from '@/lib/unbounded/use-unbounded-hydration';
 import { useMemo, useState, useCallback, useEffect } from 'react';
 import { usePendingPropertyFocus } from './properties/usePendingPropertyFocus';
 import { useTranslation } from '@/i18n';
@@ -63,7 +63,8 @@ export function PropertiesPanel() {
   // the user has the merge-layers load setting active so they
   // understand the displayed solid is the aggregated representation.
   const mergeLayersActive = useViewerStore((s) => s.mergeLayers);
-  const { query, ifcDataStore, geometryResult, models } = useIfc();
+  const { ifcDataStore, geometryResult, models } = useIfc();
+  const query = useMemo(() => (ifcDataStore ? new IfcQuery(ifcDataStore) : null), [ifcDataStore]);
   const overlayAwareQuery = useMemo(() => createQueryAdapter(useViewerStore), []);
 
   // Get model-aware query based on selectedEntity
@@ -305,7 +306,7 @@ export function PropertiesPanel() {
   const entityType = renderedEntityType;
   const entityName = renderedEntityName;
   const entityGlobalId = renderedEntityGlobalId;
-  const unboundedSetsTruncated = isUnboundedSetsTruncated(activeDataStore, selectedEntity?.expressId);
+  const unboundedGap = unboundedGapNotice(activeDataStore, selectedEntity?.expressId);
   const unboundedPredefinedOmitted = hasUnboundedOmittedPredefinedSets(activeDataStore, selectedEntity?.expressId);
 
   return (
@@ -314,8 +315,7 @@ export function PropertiesPanel() {
         name={entityName}
         entityType={entityType}
         typeLine={!renderedIsTypeEntity && renderedTypeProperties ? `${activeDataStore?.entities.getTypeName(renderedTypeProperties.typeId) || t('properties.panel.associatedTypeFallback')}: ${renderedTypeProperties.typeName}` : null}
-        layersMerged={mergeLayersActive && entityType?.toLowerCase().startsWith('ifcwall')}
-      />}>
+        layersMerged={mergeLayersActive && entityType?.toLowerCase().startsWith('ifcwall')} />}>
       <EntityHeaderDetails globalId={entityGlobalId}>
         <SpatialLocationBadge spatialInfo={renderedSpatialInfo} />
         {selectedEntityId !== null && <TriangleCountRow modelId={model?.id ?? selectedEntity?.modelId ?? 'legacy'} globalId={selectedEntityId} />}
@@ -350,9 +350,9 @@ export function PropertiesPanel() {
 
       <PropertyFindBox value={find} onChange={setFind} hasMatches={hasPropertyHits || foundQuantities.length + foundInheritedQuantities.length > 0} />
 
-      {unboundedSetsTruncated && (
+      {unboundedGap && (
         <output className="block px-3 py-2 text-xs text-muted-foreground border-b border-border bg-muted/40">
-          {t('properties.panel.setsTruncatedNotice')}
+          {t(unboundedGap)}
         </output>
       )}
       {unboundedPredefinedOmitted && (

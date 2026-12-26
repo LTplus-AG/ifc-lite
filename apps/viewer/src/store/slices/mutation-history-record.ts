@@ -32,6 +32,12 @@ export type HistoryPatch = Pick<HistoryState, 'undoStacks' | 'redoStacks' | 'dir
  */
 const filedIn = new WeakMap<Mutation, string>();
 
+/** `next` stands for `mutation` from now on, so undo and redo move it out of and into the same set. */
+export function fileLike(next: Mutation | undefined, mutation: Mutation): void {
+  const id = filedIn.get(mutation);
+  if (next && id !== undefined) filedIn.set(next, id);
+}
+
 export function newChangeSet(name: string): ChangeSet {
   return { id: generateChangeSetId(), name, createdAt: Date.now(), mutations: [], applied: false };
 }
@@ -45,6 +51,28 @@ export function recordHistory(s: HistoryState, modelId: string, mutations: reado
     mutationVersion: s.mutationVersion + 1,
     ...fileInChangeSet(s, mutations),
   };
+}
+
+export interface HistoryEdit { modelId: string; mutation: Mutation }
+
+/** {@link recordHistory} for the edits of one action, in the order they were made and possibly to several models. */
+export function recordHistories(s: HistoryState, edits: readonly HistoryEdit[]): HistoryPatch {
+  const byModel = new Map<string, Mutation[]>();
+  for (const { modelId, mutation } of edits) {
+    const mutations = byModel.get(modelId);
+    if (mutations) mutations.push(mutation);
+    else byModel.set(modelId, [mutation]);
+  }
+  const undoStacks = new Map(s.undoStacks);
+  const redoStacks = new Map(s.redoStacks);
+  const dirtyModels = new Set(s.dirtyModels);
+  for (const [modelId, mutations] of byModel) {
+    undoStacks.set(modelId, [...(undoStacks.get(modelId) ?? []), ...mutations]);
+    redoStacks.set(modelId, []);
+    dirtyModels.add(modelId);
+  }
+  return { undoStacks, redoStacks, dirtyModels, mutationVersion: s.mutationVersion + 1,
+    ...fileInChangeSet(s, edits.map((edit) => edit.mutation)) };
 }
 
 /** File `mutations` in `targetId` if that set exists, else in the active set (started if there is none). */

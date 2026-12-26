@@ -87,6 +87,42 @@ pub(super) fn rejected_to_flat(flat_indices: &[usize], materialized: usize) -> V
     out
 }
 
+/// Hand a materialized member that does not clearly keep the triangle order of
+/// its template back to `flat_indices`.
+///
+/// The collator pairs a finished copy with its template by equal index lists.
+/// The engine reverses a mirrored copy when it finishes it, so an equal list
+/// under a mirroring transform is not a copy of that shape, only a mesh that
+/// met it on a colliding `rep_identity`, and a reader of the own-order mark
+/// would turn it over. A member with its own canonical transform is not
+/// compared at all. Drawing either from its own mesh is always right.
+///
+/// The template and its pose-only copies stay paired: they have no other
+/// geometry. A group left without pose-only copies has to clear
+/// [`INSTANCE_MIN_OCCURRENCES`] again.
+fn route_reversed_members_flat(collated: &mut ifc_lite_geometry::Collated, materialized: usize) {
+    let flat = &mut collated.flat_indices;
+    collated.templates.retain_mut(|t| {
+        let before = t.occurrences.len();
+        t.occurrences.retain(|o| {
+            let keep = o.mesh_index >= materialized
+                || o.mesh_index == t.template_index
+                || ifc_lite_geometry::is_mirroring_f32(&o.transform) == Some(false);
+            if !keep {
+                flat.push(o.mesh_index);
+            }
+            keep
+        });
+        let instanced = t.occurrences.len() == before
+            || t.occurrences.len() >= INSTANCE_MIN_OCCURRENCES as usize
+            || t.occurrences.iter().any(|o| o.mesh_index >= materialized);
+        if !instanced {
+            flat.extend(t.occurrences.iter().map(|o| o.mesh_index));
+        }
+        instanced
+    });
+}
+
 /// Encode the instanced shard, handing the refused members BACK to the caller
 /// for its flat collection instead of letting them ride as singleton templates.
 ///
@@ -116,10 +152,17 @@ pub(super) fn encode_shard_routing_refusals_back(
 ) -> (Vec<u8>, Vec<usize>, usize) {
     let mut collated =
         ifc_lite_geometry::collate_refs(refs, INSTANCE_MIN_OCCURRENCES as usize, rtc);
+    route_reversed_members_flat(&mut collated, materialized);
     let rejected = rejected_to_flat(&collated.flat_indices, materialized);
     let dropped = collated.dropped_placeholders;
     collated.flat_indices.clear();
-    (ifc_lite_geometry::encode_refs_with_styles(refs, &collated, finishes, styles), rejected, dropped)
+    let mut shard = ifc_lite_geometry::encode_refs_with_styles(refs, &collated, finishes, styles);
+    // Own order holds here: no member with geometry of its own is left under a
+    // mirroring transform. One that mirrors belongs to a pose-only member, whose
+    // own copy would have been reversed when baked, and `resolve_batch_occurrences`
+    // lets those through only when the stored transform says so clearly.
+    ifc_lite_geometry::append_own_order_mark(&mut shard);
+    (shard, rejected, dropped)
 }
 
 /// IFC classes the viewer shows and hides as a WHOLE class, by the mesh's

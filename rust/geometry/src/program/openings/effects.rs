@@ -11,7 +11,6 @@ pub(crate) enum Effect {
     /// One drained kernel batch: the host summary, then the failures.
     Failures(u32, Vec<BoolFailure>),
     Consumed(u32),
-    #[cfg(not(target_arch = "wasm32"))]
     IncompleteCut,
     MeasuredRectangularCut(u32, bool),
     Cut {
@@ -30,6 +29,14 @@ impl EffectSet {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn complete_cut(&self) -> bool {
         !self.0.iter().any(|effect| matches!(effect, Effect::Failures(..) | Effect::IncompleteCut))
+    }
+
+    pub(crate) fn has_failures(&self) -> bool {
+        self.0.iter().any(|effect| matches!(effect, Effect::Failures(..)))
+    }
+
+    pub(crate) fn incomplete_since(&self, mark: usize) -> bool {
+        self.0.iter().skip(mark).any(|effect| matches!(effect, Effect::IncompleteCut))
     }
 
     pub(crate) fn attempted_rectangular_cut(&self) -> bool {
@@ -73,7 +80,6 @@ impl EffectSet {
                     router.record_host_failure_summary(id, &failures);
                     router.record_csg_failures(id, failures);
                 }
-                #[cfg(not(target_arch = "wasm32"))]
                 Effect::IncompleteCut => {}
                 Effect::Consumed(id) => router.record_void_consumed_host(id),
                 Effect::MeasuredRectangularCut(id, unchanged) => router.record_rectangular_cut_measure(id, unchanged),

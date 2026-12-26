@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Reads the lines cut from the real file, and turns one into an entity a visitor can hover. */
+import { fetchFile, fetchJson } from '../../again.js';
 import type { IfcFact, LevelContext } from '../../contract.js';
 
 /** Rows of the parser's compact entity index around the hero line, and the source bytes set beside them. */
@@ -39,14 +40,9 @@ export interface Field extends FieldFacts {
 }
 
 export async function readField({ asset, signal }: LevelContext): Promise<Field> {
-  const get = async (path: string): Promise<Response> => {
-    const response = await fetch(asset(path), { signal });
-    if (!response.ok) throw new Error(`${path}: ${response.status}`);
-    return response;
-  };
   const [facts, lines] = await Promise.all([
-    get('point/field.json').then((r) => r.json() as Promise<FieldFacts>),
-    get('point/field.txt').then((r) => r.text()).then((t) => t.split('\n')),
+    fetchJson<FieldFacts>(asset('point/field.json'), { signal }),
+    fetchFile(asset('point/field.txt'), { signal }).then((file) => file.text()).then((t) => t.split('\n')),
   ]);
   let at = 0;
   const text = facts.runs.map(([, count]) => lines.slice(at, (at += count)));

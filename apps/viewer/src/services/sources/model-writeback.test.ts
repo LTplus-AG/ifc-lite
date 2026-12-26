@@ -5,6 +5,7 @@ import '@/test/setup-dom.js';
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { IfcParser } from '@ifc-lite/parser';
+import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { PLUGIN_API_VERSION, type FileSourceProvider, type SourceTag, type UploadTarget, type UploadResult } from '@ifc-lite/plugin-api';
 import { useViewerStore } from '@/store';
@@ -65,6 +66,14 @@ it('#9522 sends the actual edited model and loaded base revision; same-named mod
   assert.equal(useViewerStore.getState().sourceTags.get('m')?.revisionId,'v2');
   assert.equal(useViewerStore.getState().sourceTags.has('other'),false);
   assert.equal((await parse(editedModelBytes(s.store,s.view).slice().buffer)).entities.getName(10),'After');
+});
+it('#14672 the saved outcome names a value the file holds without its unit', async () => {
+  const s = await setup(async () => success);
+  s.view.setProperty(10, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+  const result = await saveSourceModel(s.host, s.binding, destination);
+  assert.ok(result.kind === 'saved');
+  assert.equal(result.warnings?.length, 1);
+  assert.match(result.warnings[0], /^The unit "furlong" could not be written for Pset_New\.A of IfcWall "Before" \(#10\)\./);
 });
 it('#9522 refuses a swapped model/revision before serializing or writing', async () => {
   let writes=0; const s=await setup(async()=>{writes++;return success;});

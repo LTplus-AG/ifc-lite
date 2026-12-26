@@ -11,12 +11,13 @@
 
 import { aggregate, type AggregateResult, type ChartDataset, type ChartSpec, type PaletteAssignment } from '@ifc-lite/charts';
 import { applyChartFilter, applyClashRuleFilter, chartElementFilterKey } from './source-filter';
+import type { Refusal } from '@/lib/refusal';
 
 /** Async resolution of a chart's element filter (`useChartSourceFilters`). */
 export type ChartFilterResolution =
   | { status: 'resolving' }
   | { status: 'ok'; ids: ReadonlySet<number> }
-  | { status: 'error'; message: string };
+  | { status: 'error'; refusal: Refusal };
 
 /** The card's element-filter description, or undefined when it has none (trimmed-empty is none). */
 export function chartFilterSelector(spec: ChartSpec): string | undefined {

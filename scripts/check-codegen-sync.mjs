@@ -40,8 +40,9 @@
  *      a symlink — see INTEGRATION.md "Copy Generated Files to Parser")
  *   5. `packages/parser/src/generated/ifc4x3` and `.../ifc2x3` (#4202) <-
  *      the same (2) and (3) generations, compared one file at a time
- *      (`schema-registry.ts` only — the runtime metadata a per-schemaVersion
- *      lookup needs) rather than the whole directory: these two mirrors
+ *      (`schema-registry.ts`, the runtime metadata a per-schemaVersion lookup
+ *      needs, and the re-export in `lib/codegen-parser-mirror.mjs`)
+ *      rather than the whole directory: these two mirrors
  *      deliberately do NOT carry entities.ts/types.ts/enums.ts/selects.ts,
  *      since three copies of those compile-time interfaces under one flat
  *      `packages/parser/src/generated` would redeclare the same TypeScript
@@ -118,6 +119,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkCanonicalRustCodegen } from './lib/check-canonical-rust-codegen.mjs';
+import { mirrorSubset } from './lib/codegen-parser-mirror.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -321,11 +323,12 @@ export function runAllTargets(root) {
 
     // The IFC4X3 and IFC2X3 mirrors under packages/parser/src/generated
     // carry only schema-registry.ts (#4202) — the runtime metadata a
-    // per-schemaVersion lookup needs — not the full entities.ts/types.ts/
+    // per-schemaVersion lookup needs — and the re-export of its decoder,
+    // not the full entities.ts/types.ts/
     // enums.ts/selects.ts compile-time interface set the IFC4 mirror above
     // carries, since three copies of those under one flat directory would
     // redeclare the same TypeScript type names for classes shared across
-    // schemas. So each gets its own single-file subset comparison rather
+    // schemas. So each gets its own subset comparison rather
     // than reusing diffDirs's whole-directory comparison against ifc4x3Out
     // / ifc2x3Out, which would report every OTHER generated file as
     // spuriously "missing".
@@ -334,10 +337,9 @@ export function runAllTargets(root) {
       [ifc2x3Out, 'ifc2x3'],
     ]) {
       const subset = join(tmp, `parser-mirror-subset-${mirrorDir}`);
-      mkdirSync(subset, { recursive: true });
-      writeFileSync(join(subset, 'schema-registry.ts'), readFileSync(join(schemaOut, 'schema-registry.ts')));
+      mirrorSubset(schemaOut, ifc4Out, subset);
       results.push({
-        name: `packages/parser/src/generated/${mirrorDir} (mirrors codegen ${mirrorDir} schema-registry.ts only)`,
+        name: `packages/parser/src/generated/${mirrorDir} (mirrors codegen ${mirrorDir} schema-registry.ts, shared decoder)`,
         ...diffDirs(subset, join(root, 'packages/parser/src/generated', mirrorDir)),
       });
     }

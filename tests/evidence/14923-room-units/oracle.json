@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "For #14923, leaving out the units a shared room names shows a joiner 3000 mm as a bare 3000.",
+  "key": "apps/viewer/src/lib/collab/room-units.ts",
+  "mutation": "tests/evidence/14923-room-units/room-units.oracle.patch",
+  "test": "apps/viewer/src/lib/collab/room-units.test.ts"
+}

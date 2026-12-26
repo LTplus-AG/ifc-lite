@@ -4,6 +4,7 @@
 
 //! Quantity set extraction.
 
+use super::refused::RefusedRecords;
 use super::jobs::SplitDecoder;
 use super::types::{EntityJob, Quantity, QuantitySet};
 use ifc_lite_core::{slot, DecodedEntity};
@@ -15,6 +16,7 @@ pub(super) fn extract_quantities(
     qset_jobs: &[&EntityJob],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
+    refused: &RefusedRecords,
 ) -> Vec<QuantitySet> {
     // A set id is read once, at its LAST record: the one core's entity index
     // resolves the id to (keep-last, #7682), exactly as `extract_properties`
@@ -29,7 +31,7 @@ pub(super) fn extract_quantities(
     qset_jobs
         .par_iter()
         .map_init(
-            || SplitDecoder::new(content, entity_index),
+            || SplitDecoder::new(content, entity_index).reporting_to(refused),
             |split, job| {
                 let local_decoder = split.next_job(job);
                 let entity = local_decoder.decode_at(job.start, job.end).ok()?;

@@ -11,21 +11,28 @@
  * named edits, then the authored payload re-laid out by name.
  */
 
+import { IfcTypeEnum, type EntityTable } from '@ifc-lite/data';
 import type { MutablePropertyView } from './mutable-property-view.js';
 import type { NewEntity } from './types.js';
-import { allSchemaAttributeNames, schemaAttributeNames, type ModelSchema } from './schema-attribute-names.js';
+import { resolveAttributeNames, type ModelSchema } from './schema-attribute-names.js';
+
+type SourceTypeTable = Pick<EntityTable, 'typeEnum'> & {
+  getTypeName?: EntityTable['getTypeName'];
+  getExactTypeName?: EntityTable['getExactTypeName'];
+};
 
 /**
- * Attribute names of a class in declaration order. Uses the model's declared
- * schema when provided and it defines the class, falling back to the newest
- * bundled schema that declares the class (#14984).
+ * Resolve a parsed source row's IFC class name from the entity table,
+ * preferring the exact declared class over the grouped enum fallback.
  */
-function attributeNames(type: string, schema?: ModelSchema): readonly string[] {
-  if (schema) {
-    const own = schemaAttributeNames(schema, type);
-    if (own) return own;
-  }
-  return allSchemaAttributeNames(type)[0] ?? [];
+export function resolveSourceTypeName(
+  entities: SourceTypeTable,
+  row: number,
+  expressId: number,
+): string | undefined {
+  const fromTable = entities.getExactTypeName?.(expressId) ?? entities.getTypeName?.(expressId);
+  if (fromTable && fromTable !== 'Unknown') return fromTable;
+  return entities.typeEnum ? IfcTypeEnum[entities.typeEnum[row]] : undefined;
 }
 
 function stringAttributeValue(raw: unknown): string {
@@ -56,7 +63,8 @@ export function createdEntityStringAttribute(
   schema?: ModelSchema,
 ): string {
   const effectiveType = view.getEntityTypeMutation(entity.expressId)?.newType ?? entity.type;
-  const targetNames = attributeNames(effectiveType, schema);
+  const targetNames = resolveAttributeNames(effectiveType, schema);
+  if (targetNames === undefined) return '';
   const targetIndex = targetNames.indexOf(name);
   if (targetIndex < 0) return '';
 
@@ -71,11 +79,49 @@ export function createdEntityStringAttribute(
 
   let sourceIndex = targetIndex;
   if (effectiveType.toUpperCase() !== entity.type.toUpperCase()) {
-    const sourceNames = attributeNames(entity.type, schema);
-    if (sourceNames.length > 0) {
+    const sourceNames = resolveAttributeNames(entity.type, schema);
+    if (sourceNames !== undefined) {
       sourceIndex = sourceNames.indexOf(name);
       if (sourceIndex < 0) return '';
     }
   }
   return stringAttributeValue(entity.attributes[sourceIndex]);
+}
+
+/**
+ * The effective string value of attribute `name` on a parsed source entity,
+ * matching export precedence (`packages/parser/src/effective-entity-record.ts`):
+ * when the entity has a retype or a positional edit, check the effective class
+ * layout and positional override (including a `null` clear); otherwise skip
+ * class lookup completely and fall through to queued named edits, then
+ * `baseValue`.
+ */
+export function sourceEntityStringAttribute(
+  view: MutablePropertyView,
+  expressId: number,
+  getSourceType: () => string | undefined,
+  name: string,
+  baseValue: string,
+  schema?: ModelSchema,
+): string {
+  const typeEdit = view.getEntityTypeMutation(expressId);
+  const positional = view.getPositionalMutationsForEntity(expressId);
+  if (typeEdit || (positional && positional.size > 0)) {
+    const effectiveType = typeEdit?.newType ?? getSourceType();
+    if (effectiveType && effectiveType !== 'Unknown') {
+      const targetNames = resolveAttributeNames(effectiveType, schema);
+      if (targetNames !== undefined) {
+        const targetIndex = targetNames.indexOf(name);
+        if (targetIndex < 0) return '';
+        if (positional?.has(targetIndex)) {
+          return stringAttributeValue(positional.get(targetIndex));
+        }
+      }
+    }
+  }
+
+  for (const edit of view.getAttributeMutationsForEntity(expressId)) {
+    if (edit.name === name) return edit.value;
+  }
+  return baseValue;
 }

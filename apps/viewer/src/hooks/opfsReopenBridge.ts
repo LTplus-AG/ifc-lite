@@ -49,6 +49,9 @@ export interface OpfsFastReopenHookParams {
       loadPath: 'cache';
       tessellationTier?: TessellationQuality;
       skipSmallCuts?: boolean;
+      publishIf?: () => boolean;
+      publishWith?: (publish: () => void) => void;
+      maxExpressId?: number;
     },
     instancedShards?: ArrayBuffer[],
   ) => Promise<void>;

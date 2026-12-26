@@ -20,7 +20,7 @@
  */
 
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
-import { replayReleasedGeometry, type Renderer } from '@ifc-lite/renderer/core';
+import { replayReleasedGeometry, type InstanceFrame, type Renderer } from '@ifc-lite/renderer/core';
 import { releasedGeometryMetadataVersion, subscribeReleasedGeometryMetadata } from './released-geometry-metadata';
 import { replayState as state, settleWaiter, type ReplayOnce, type ReplayToken } from './released-scene-replay';
 // Static: this module is itself loaded on demand, and a dynamic import of a module the eager
@@ -32,6 +32,7 @@ import { GeometryUnavailableError } from './geometry-readback';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import { captureLevelLift } from '@/lib/level-lift-fence';
 import { liftNewInstancedOccurrences, placeNewMeshesAtCurrentLevel } from '@/lib/level-arrival';
+import { publishPlacementBounds } from '@/lib/model-placement/bounds-revision';
 import { noteUploaded, type LevelY } from './stored-placement';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 
@@ -42,7 +43,11 @@ const RETRIES = 3;
 export async function runReleasedReplay(renderer: Renderer, released: readonly MeshData[], token: ReplayToken, replayOnce: ReplayOnce = replay): Promise<void> {
   const isCurrent = () => token.epoch === state.epoch;
   // Complete only when it finished in its own epoch; a superseded one just stops counting.
-  const finish = (complete: boolean) => { if (state.unfinished.delete(token) && complete && isCurrent()) settleWaiter(); };
+  const finish = (complete: boolean) => {
+    if (!state.unfinished.delete(token) || !complete || !isCurrent()) return;
+    settleWaiter();
+    publishPlacementBounds();
+  };
   // The backing revision each attempt started from: a change during the LAST failing attempt
   // lands before `park` subscribes, so park compares against it instead of losing that wake.
   let seen = releasedGeometryMetadataVersion();
@@ -142,9 +147,9 @@ export async function* placedReleasedBatches(meshes: readonly MeshData[], lift: 
   for await (const batch of releasedBatches(meshes.filter(isReleasedMesh), lift)) yield placeNewMeshesAtCurrentLevel(batch, lift);
 }
 
-/** A private copy: the lift moves transforms, and the reader may hand the same decode out again. */
-export function liftedShardCopy(shard: DecodedInstancedShard, lift: ReadonlyMap<number, number>): DecodedInstancedShard {
-  const copy = { ...shard, instances: shard.instances.map((instance) => ({ ...instance, transform: instance.transform.slice() })) };
-  liftNewInstancedOccurrences(copy, lift);
+/** A private copy: the lift is written into the instances, and the reader may hand the same decode out again. */
+export function liftedShardCopy(shard: DecodedInstancedShard, lift: ReadonlyMap<number, number>, frame?: InstanceFrame | null): DecodedInstancedShard {
+  const copy = { ...shard, instances: shard.instances.map((instance) => ({ ...instance })) };
+  liftNewInstancedOccurrences(copy, lift, frame);
   return copy;
 }

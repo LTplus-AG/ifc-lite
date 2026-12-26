@@ -26,6 +26,7 @@ import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { computeNativeDeviation, NativeDeviationError, NativeDeviationReadError } from '@/lib/point-cloud/compute-native-deviation';
+import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { DEVIATION_RAMP_CSS_GRADIENT } from '@/lib/point-cloud/deviation-ramp';
 import { countDeviationWithinTolerance, withToleranceShare } from '@/lib/point-cloud/deviation-run-statistics';
 import { captureAnalysisStamp, type AnalysisStamp } from '@/hooks/useAnalysisStaleness';
@@ -193,33 +194,54 @@ export function DeviationPanel({ triangleCount }: DeviationPanelProps) {
     }
   }, [computed, distances, statistics, running, t, tolerance]);
 
+  const computeTokenRef = useRef(0);
+  const runningRef = useRef(false);
   const handleCompute = useCallback(async () => {
-    if (exportRef.current) return;
+    if (running || runningRef.current || exportRef.current) return;
     const renderer = getGlobalRenderer();
     if (!renderer) {
       setError(t('deviationPanel.rendererNotReadyError'));
       return;
     }
+    const runToken = ++computeTokenRef.current;
+    const startingRevision = useViewerStore.getState().pointCloudDeviationRevision;
+    let publishedRevision: number | null = null;
+    runningRef.current = true;
+    autoComputedRef.current = true;
     setError(null);
     setReadback(null);
     setStatistics(null);
     setRunning(true);
-    runStampRef.current = captureAnalysisStamp(true);
+    runStampRef.current = null;
     try {
-      const { read, revision: readRevision } = await computeNativeDeviation(renderer, DEVIATION_CLIP_RANGE_M, ({ result, revision: readRevision, durationMs }) => {
+      const { read, revision: readRevision } = await computeNativeDeviation(renderer, DEVIATION_CLIP_RANGE_M, ({ result, revision: readRevision, durationMs, stamp }) => {
+        if (runToken !== computeTokenRef.current || getGlobalRenderer() !== renderer) return;
+        publishedRevision = readRevision;
+        runStampRef.current = stamp;
         setStats({ triangles: result.bvhTriangles, points: result.pointsProcessed, durationMs });
         readRevisionRef.current = readRevision;
       });
+      if (runToken !== computeTokenRef.current || getGlobalRenderer() !== renderer) return;
       setReadback({ revision: readRevision, distances: read });
     } catch (err) {
+      if (runToken !== computeTokenRef.current || getGlobalRenderer() !== renderer) return;
       // A COPC LOD re-run that landed during this readback superseded it
       // (#6880): the refresh below reads the new run, so this is not an error.
       if (err instanceof NativeDeviationReadError && useViewerStore.getState().pointCloudDeviationRevision !== err.revision) return;
+      const currentState = useViewerStore.getState();
+      const ownsCurrentRun = currentState.pointCloudDeviationRevision === (publishedRevision ?? startingRevision);
+      if (ownsCurrentRun && err instanceof ModelShapesUnreadableError && !(err instanceof ModelShapesChangedError)) {
+        currentState.setPointCloudDeviationComputed(false);
+        if (currentState.pointCloudColorMode === 'deviation') currentState.setPointCloudColorMode('rgb');
+      }
       setError(err instanceof NativeDeviationError ? t(err.key) : err instanceof Error ? err.message : String(err));
     } finally {
-      setRunning(false);
+      if (runToken === computeTokenRef.current) {
+        runningRef.current = false;
+        setRunning(false);
+      }
     }
-  }, [setStatistics, t]);
+  }, [running, setStatistics, t]);
 
   // Auto-compute when the user switches to the Deviation colour mode and a
   // result isn't ready. Selecting the mode alone only points the splat shader

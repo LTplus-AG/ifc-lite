@@ -13,7 +13,7 @@
  */
 
 import type { AABB, ClashElementRef } from '@ifc-lite/clash';
-import { currentLevelYForModels } from '@/lib/level-arrival';
+import { currentLevelYForModels } from '@/lib/level-state';
 import { hasOpfsFlatEntity } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { ViewerState } from '@/store';
 

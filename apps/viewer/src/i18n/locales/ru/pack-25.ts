@@ -245,6 +245,7 @@ export const pack25Ru = {
   "lensPanel.ruleEditor.colorAriaLabel": "Цвет правила",
   "lensPanel.ruleEditor.nameAriaLabel": "Название правила",
   "lensPanel.ruleEditor.actionAriaLabel": "Действие правила",
+  'lensPanel.ruleEditor.unreadableGroups': 'сохранённые группы фильтров не читаются',
   "lensPanel.ruleEditor.unreadableCondition": "Не удалось прочитать сохранённое условие: {reason}",
   "lensPanel.ruleEditor.replaceCondition": "Заменить условие",
   "lensPanel.ruleEditor.compoundTypeAriaLabel": "Тип составных критериев (только для чтения, импортированный)",

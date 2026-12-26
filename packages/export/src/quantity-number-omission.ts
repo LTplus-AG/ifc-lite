@@ -15,6 +15,7 @@ import { decodeStepStringLiteral } from '@ifc-lite/encoding';
 import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
+import { withoutComments } from './step-comment-skip.js';
 import { stepRecordType } from './step-record-frame.js';
 import { forEachExpressRef } from './step-ref-scan.js';
 
@@ -45,7 +46,7 @@ interface WrittenRecord { id: number; type: string; raw: string }
 const args = (record: WrittenRecord): string[] => splitTopLevelStepArguments(record.raw, Number.MAX_SAFE_INTEGER) ?? [];
 
 function text(token: string | undefined): string | null {
-  const literal = token?.trim() ?? '';
+  const literal = withoutComments(token ?? '');
   return literal.length > 1 && literal.startsWith("'") && literal.endsWith("'") ? decodeStepStringLiteral(literal.slice(1, -1)) : null;
 }
 
@@ -59,41 +60,69 @@ function isTypeObject(type: string): boolean {
 /**
  * The warning for each `IfcQuantityNumber` in `omitted`, by its id: the
  * quantity, its value, and the set and element (or type) it stood in.
- * `records` is the converted file before anything is removed from it.
+ * `records` is the converted file before anything is removed from it. `owners`
+ * has the elements and types of each such quantity, of a complex quantity
+ * around it and of its set; a cost item owns its quantities itself.
  */
 export function omittedQuantityWarnings(
   records: readonly (WrittenRecord | undefined)[], omitted: ReadonlySet<number>, target: IfcSchemaVersion,
-): Map<number, string> {
+): { warnings: Map<number, string>; owners: ReadonlyMap<number, readonly number[]> } {
   const warnings = new Map<number, string>();
+  /** Set → the elements and types that have it. */
+  const owners = new Map<number, number[]>();
   const quantities = records.filter((rec): rec is WrittenRecord => rec?.type === QUANTITY_NUMBER && omitted.has(rec.id));
-  if (quantities.length === 0) return warnings;
+  if (quantities.length === 0) return { warnings, owners };
 
-  // A quantity, or a complex quantity around it → the record that lists it.
-  const holders = new Map<number, WrittenRecord>();
+  // A quantity, or a complex quantity around it → first holder (for wording) and reverse children (for iterative owner propagation).
+  const firstHolder = new Map<number, WrittenRecord>();
+  const children = new Map<number, Set<number>>();
   const inside = new Set(quantities.map(({ id }) => id));
   const hold = (rec: WrittenRecord): boolean => {
     let holds = false;
     forEachExpressRef(rec.raw, (id) => {
       if (inside.has(id)) {
         holds = true;
-        if (!holders.has(id)) holders.set(id, rec);
+        if (!firstHolder.has(id)) firstHolder.set(id, rec);
+        let list = children.get(rec.id);
+        if (!list) children.set(rec.id, list = new Set());
+        list.add(id);
       }
       return false;
     });
     return holds;
   };
   const complex = records.filter((rec): rec is WrittenRecord => rec?.type === 'IFCPHYSICALCOMPLEXQUANTITY');
-  for (let before = -1; before !== inside.size;) {
-    before = inside.size;
-    for (const rec of complex) if (hold(rec)) inside.add(rec.id);
+  const complexParents = new Map<number, WrittenRecord[]>();
+  for (const rec of complex) {
+    const seenRefs = new Set<number>();
+    forEachExpressRef(rec.raw, (id) => {
+      if (seenRefs.has(id)) return false;
+      seenRefs.add(id);
+      let list = complexParents.get(id);
+      if (!list) complexParents.set(id, list = []);
+      list.push(rec);
+      return false;
+    });
+  }
+  const queue = [...inside];
+  for (let head = 0; head < queue.length; head++) {
+    const id = queue[head];
+    for (const rec of complexParents.get(id) ?? []) {
+      if (!firstHolder.has(id)) firstHolder.set(id, rec);
+      let list = children.get(rec.id);
+      if (!list) children.set(rec.id, list = new Set());
+      list.add(id);
+      if (!inside.has(rec.id)) {
+        inside.add(rec.id);
+        queue.push(rec.id);
+      }
+    }
   }
   const sets = new Set<number>();
   for (const rec of records) {
     if (rec && (rec.type === 'IFCELEMENTQUANTITY' || rec.type === 'IFCCOSTITEM') && hold(rec)) sets.add(rec.id);
   }
 
-  /** Set → the elements and types that have it. */
-  const owners = new Map<number, number[]>();
   const own = (definitions: string | undefined, objects: readonly number[]) => forEachExpressRef(definitions ?? '', (id) => {
     if (sets.has(id)) owners.set(id, [...owners.get(id) ?? [], ...objects]);
     return false;
@@ -110,13 +139,28 @@ export function omittedQuantityWarnings(
   const globalIds = new Map<number, string | null>();
   for (const rec of records) if (rec && named.has(rec.id)) globalIds.set(rec.id, text(args(rec)[0]));
 
-  const place = (quantity: WrittenRecord): string => {
-    let holder = holders.get(quantity.id);
+  const outermostCache = new Map<number, WrittenRecord | undefined>();
+  const outermost = (id: number): WrittenRecord | undefined => {
+    if (outermostCache.has(id)) return outermostCache.get(id);
+    const path: number[] = [];
     const seen = new Set<number>();
-    while (holder?.type === 'IFCPHYSICALCOMPLEXQUANTITY' && holders.has(holder.id) && !seen.has(holder.id)) {
+    let current = id;
+    let holder = firstHolder.get(current);
+    while (holder?.type === 'IFCPHYSICALCOMPLEXQUANTITY' && firstHolder.has(holder.id) && !seen.has(holder.id)) {
+      if (outermostCache.has(holder.id)) { holder = outermostCache.get(holder.id); break; }
+      path.push(current);
       seen.add(holder.id);
-      holder = holders.get(holder.id);
+      current = holder.id;
+      holder = firstHolder.get(current);
     }
+    path.push(current);
+    if (!holder || !seen.has(holder.id)) {
+      for (const node of path) outermostCache.set(node, holder);
+    }
+    return holder;
+  };
+  const place = (quantity: WrittenRecord): string => {
+    const holder = outermost(quantity.id);
     if (!holder) return ` (#${quantity.id})`;
     const name = text(args(holder)[holder.type === 'IFCPHYSICALCOMPLEXQUANTITY' ? 0 : 2]);
     const [first, ...others] = owners.get(holder.id) ?? [];
@@ -127,9 +171,35 @@ export function omittedQuantityWarnings(
   };
   for (const quantity of quantities) {
     const slots = args(quantity);
-    const value = (slots[3] ?? '$').trim().replace(/\.$/, '');
+    const value = withoutComments(slots[3] ?? '$').replace(/\.$/, '');
     warnings.set(quantity.id,
       `Quantity '${text(slots[0]) ?? ''}'${place(quantity)}: ${value} was left out, because ${target} has no IfcQuantityNumber.`);
   }
-  return warnings;
+  // Process roots in file order, then each root's distinct effective owners (including fallback root
+  // ids), pruning via persistent per-node visited owner sets before descending. Preserves per-node
+  // first-reach order (matching first-holder wording) while keeping shared-suffix walks output-sensitive:
+  // each distinct owner enters any reachable node at most once regardless of set fan-out.
+  const roots: number[] = [...sets];
+  for (const rec of complex) if (inside.has(rec.id) && !firstHolder.has(rec.id)) roots.push(rec.id);
+  const propagated = new Map<number, Set<number>>();
+  for (const root of roots) {
+    for (const owner of new Set(owners.get(root) ?? [root])) {
+      const stack = [root];
+      while (stack.length > 0) {
+        const current = stack.pop()!;
+        for (const child of children.get(current) ?? []) {
+          let seen = propagated.get(child);
+          if (!seen) propagated.set(child, seen = new Set());
+          if (seen.has(owner)) continue;
+          seen.add(owner);
+          stack.push(child);
+        }
+      }
+    }
+  }
+  for (const id of inside) {
+    const list = propagated.get(id);
+    if (list && list.size > 0) owners.set(id, [...list]);
+  }
+  return { warnings, owners };
 }

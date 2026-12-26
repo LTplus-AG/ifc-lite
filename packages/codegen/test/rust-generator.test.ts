@@ -36,6 +36,7 @@ import {
   nameSlot,
 } from '../src/rust-type-name-parser.js';
 import { mergeTypeUniverse } from '../src/rust-schema-queries.js';
+import { readLayouts } from './rust-layout-tables.js';
 
 const SCHEMA_SRC = `
   SCHEMA TEST_RUST;
@@ -271,10 +272,9 @@ describe('generateRust — supported schema type universe (#4203)', () => {
   });
 
   it('does not borrow version-specific attribute positions from another schema', () => {
-    expect(universeRust.schema).toContain('Self::IfcLegacyDoorStyle => &[],');
-    expect(universeRust.schema).not.toContain(
-      'Self::IfcLegacyDoorStyle => &["GlobalId", "LegacyOperation"]'
-    );
+    const layouts = readLayouts(universeRust.schema);
+    expect(layouts.get('IfcLegacyDoorStyle')).toEqual({ names: [], flags: [] });
+    expect(layouts.get('IfcWall')?.names[0]).toBe('GlobalId');
   });
 
   it('keeps the canonical per-schema catalog scoped to the canonical schema', () => {

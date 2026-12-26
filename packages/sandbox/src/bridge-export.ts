@@ -54,10 +54,17 @@ export function buildExportNamespace(): NamespaceSchema {
         paramNames: ['entities', 'options'],
         tsParamTypes: ['BimEntity[] | undefined', 'BimExport.ExportStepOptions | undefined'],
         tsReturn: 'string | Uint8Array',
-        call: (sdk, args) => {
+        call: (sdk, args, context) => {
           return sdk.export.ifc(
             args[0] as EntityRef[] | undefined,
-            args[1] as ExportStepOptions | undefined,
+            {
+              ...(args[1] as ExportStepOptions | undefined),
+              // A script cannot pass a callback, so the warnings go to its log, and to the host if it asks for them.
+              onWarnings: warnings => {
+                for (const warning of warnings) context.logWarning?.(warning);
+                context.onExportWarnings?.(warnings);
+              },
+            },
           );
         },
         returns: 'value',

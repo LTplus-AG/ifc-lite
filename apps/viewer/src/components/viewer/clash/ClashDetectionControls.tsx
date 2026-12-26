@@ -59,13 +59,13 @@ export function ClashDetectionControls({
     <>
       <ClashHostRules run={onRunHostRules} running={running} shapeOnlyReason={shapeOnlyReason} />
       <div className="flex flex-wrap items-center gap-2">
-        <div className="inline-flex rounded-md border border-border overflow-hidden text-xs shrink-0">
+        <div className="inline-flex max-w-full flex-wrap rounded-md border border-border text-xs">
           {(['hard', 'clearance'] as const).map((m) => (
             // The selected mode is the shared pressed state (#8802 R4), so
             // the panel's one solid primary stays "Detect all clashes".
             <Button key={m} type="button" variant="toggle" aria-pressed={mode === m} onClick={() => onSetMode(m)}
-              className="h-auto rounded-none px-2.5 py-1 text-xs font-normal capitalize">
-              {m}
+              className="h-auto flex-auto rounded-sm px-2.5 py-1 text-xs font-normal">
+              {t(m === 'hard' ? 'clashPanel.help.hardLabel' : 'clashPanel.help.clearanceLabel')}
             </Button>
           ))}
         </div>
@@ -107,10 +107,10 @@ export function ClashDetectionControls({
         icon={<Crosshair className="h-4 w-4" aria-hidden="true" />}
         {...tourAnchor(TOUR_ANCHORS.clashRun)}
       />
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button
           variant="outline"
-          className="flex-1 h-7 text-xs"
+          className="h-auto min-h-7 flex-auto whitespace-normal py-1 text-xs"
           disabled={running || shapeOnly}
           onClick={() => void onRunDuplicates()}
           title={shapeOnlyReason ?? t('clashPanel.findDuplicatesTooltip')}
@@ -120,7 +120,7 @@ export function ClashDetectionControls({
         </Button>
         <Button
           variant="outline"
-          className="flex-1 h-7 text-xs"
+          className="h-auto min-h-7 flex-auto whitespace-normal py-1 text-xs"
           disabled={running || shapeOnly}
           onClick={() => void onRunMatrix()}
           title={shapeOnlyReason ?? t('clashPanel.disciplineMatrixTooltip')}

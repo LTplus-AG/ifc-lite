@@ -133,9 +133,11 @@ console.log('  Minor issues: ' + minor.length + '  ● orange (1-2 issues)')
 console.log('  Major issues: ' + major.length + '  ● red (3+ issues)')
 
 // ── 5. Room schedule ────────────────────────────────────────────────────
+// The values are in the project's own units, which a script cannot read (`bim`
+// has no accessor for them), so the headings do not claim metres.
 console.log('')
-console.log('── Room Schedule ──')
-console.log('Name                    | Area m²  | Volume m³ | Height m | Status')
+console.log('── Room Schedule (in the units of the file) ──')
+console.log('Name                    | Area     | Volume    | Height   | Status')
 console.log('------------------------+----------+-----------+----------+-------')
 
 // Sort by name
@@ -176,7 +178,7 @@ if (Object.keys(categories).length > 1) {
   console.log('')
   console.log('── By Category ──')
   for (const [cat, data] of Object.entries(categories).sort((a, b) => b[1].area - a[1].area)) {
-    console.log('  ' + cat + ': ' + data.count + ' spaces, ' + data.area.toFixed(1) + ' m²')
+    console.log('  ' + cat + ': ' + data.count + ' spaces, area ' + data.area.toFixed(1))
   }
 }
 

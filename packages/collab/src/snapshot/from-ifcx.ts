@@ -11,7 +11,7 @@
  */
 
 import type { IfcxFile, IfcxNode, ParamDiagnostic } from '@ifc-lite/ifcx';
-import { storedBakeDiagnostics } from '@ifc-lite/ifcx';
+import { parseIfcxJson, storedBakeDiagnostics } from '@ifc-lite/ifcx';
 import * as Y from 'yjs';
 import {
   createEntity,
@@ -28,6 +28,7 @@ import {
   setPropertyValue,
   setQuantityValue,
 } from '../doc/entity.js';
+import { quantityTypesMap } from '../doc/quantity-types.js';
 import { childHistoryMap, noteGoneHolder } from '../doc/child-history.js';
 import { createGeometry, upsertGeometry, type GeometryType } from '../doc/geometry.js';
 import {
@@ -63,15 +64,15 @@ export type IfcxInput = ArrayBuffer | Uint8Array | string | IfcxFile;
 /** Decode whatever the caller hands us into a parsed IfcxFile. */
 export function parseIfcxInput(input: IfcxInput): IfcxFile {
   if (typeof input === 'string') {
-    return JSON.parse(input) as IfcxFile;
+    return parseIfcxJson(input) as IfcxFile;
   }
   if (input instanceof ArrayBuffer) {
     const text = new TextDecoder().decode(new Uint8Array(input));
-    return JSON.parse(text) as IfcxFile;
+    return parseIfcxJson(text) as IfcxFile;
   }
   if (input instanceof Uint8Array) {
     const text = new TextDecoder().decode(input);
-    return JSON.parse(text) as IfcxFile;
+    return parseIfcxJson(text) as IfcxFile;
   }
   return input;
 }
@@ -98,6 +99,7 @@ export function seedFromIfcx(doc: Y.Doc, input: IfcxInput, opts: SeedOptions = {
       // freshly seeded snapshot.
       clearOverlayTombstones(doc);
       childHistoryMap(doc).clear();
+      quantityTypesMap(doc).clear();
     }
 
     // Stash file-level metadata so we can re-emit it during snapshotting —

@@ -11,6 +11,7 @@
  */
 
 import { useViewerStore } from '../../store/index.js';
+import { loadedModelData, modelDataWriters } from './modelDataWriters.js';
 import type { MeshData, CoordinateInfo } from '@ifc-lite/geometry';
 import {
   IfcServerClient,
@@ -41,6 +42,7 @@ import { convertServerDataModel, type ServerParseResult } from '../../utils/serv
 import { convertServerMesh } from '../../utils/serverMesh.js';
 import { serverOriginShift } from '../../utils/serverOriginShift.js';
 import { mergeBounds } from '../../utils/serverInstancing.js';
+import { loadPhase } from '@/lib/file-opening-text';
 
 type ServerParseResultType = ParquetParseResponse | ParquetStreamResult | ParseResponse;
 
@@ -67,7 +69,8 @@ export async function loadFromServerImpl({
   const cancelled = () => signal?.aborted || isStale?.();
   if (cancelled()) return false;
   if (!beforePublish && !sink) cancelProperties(modelId);
-  const { setProgress: storeProgress, setGeometryResult } = useViewerStore.getState();
+  const { setProgress: storeProgress } = useViewerStore.getState();
+  const { setGeometryResult } = modelDataWriters(modelId);
   const setProgress: typeof storeProgress = sink ? () => {} : storeProgress;
   // A processed model has no fallback, so its failures reach the caller to be worded; an
   // upload's stay silent here and fall back to local processing.
@@ -88,7 +91,7 @@ export async function loadFromServerImpl({
     instancing.begin();
   };
   try {
-    setProgress({ phase: 'Connecting to server', percent: 5 });
+    setProgress({ ...loadPhase('connecting'), percent: 5 });
 
     const serverUrl = (processed ? file.serverUrl : undefined) ?? getProcessingServerUrl();
     const client = new IfcServerClient({ baseUrl: serverUrl });
@@ -110,7 +113,7 @@ export async function loadFromServerImpl({
     const openedBytes = processed ? parsedBytes : file.size;
 
     if (cancelled()) return false;
-    setProgress({ phase: 'Processing on server (parallel)', percent: 15 });
+    setProgress({ ...loadPhase('onServer'), percent: 15 });
 
     // Check if Parquet is supported (requires parquet-wasm)
     const parquetSupported = await client.isParquetSupported();
@@ -160,7 +163,7 @@ export async function loadFromServerImpl({
           lastServerStreamRenderTime = now;
 
           setProgress({
-            phase: `Streaming batch ${batchCount}`,
+            ...loadPhase('batch', { number: batchCount }),
             percent: Math.min(15 + (batchCount * 5), 85),
           });
 
@@ -224,7 +227,7 @@ export async function loadFromServerImpl({
       if (cancelled()) return false;
       result = parquetResult;
 
-      setProgress({ phase: 'Converting meshes', percent: 70 });
+      setProgress({ ...loadPhase('convertingMeshes'), percent: 70 });
 
       allMeshes = [...parquetResult.meshes, ...instancing.add(parquetResult.shared_shapes, sharedBounds)].map(convertServerMesh);
     } else {
@@ -232,7 +235,7 @@ export async function loadFromServerImpl({
       result = await client.parse(file, { signal });
       if (cancelled()) return false;
 
-      setProgress({ phase: 'Converting meshes', percent: 70 });
+      setProgress({ ...loadPhase('convertingMeshes'), percent: 70 });
 
       const jsonResult = result as ParseResponse;
       allMeshes = jsonResult.meshes.map(convertServerMesh);
@@ -266,7 +269,7 @@ export async function loadFromServerImpl({
         hasLargeCoordinates: serverCoordInfo?.is_geo_referenced ?? false,
       };
 
-      setProgress({ phase: 'Rendering geometry', percent: 80 });
+      setProgress({ ...loadPhase('renderingGeometry'), percent: 80 });
       const instancedGeometryAabbs = instancing.aabbs(new Set(allMeshes.map((m) => m.expressId)), originShift);
       publishGeometry({
         meshes: allMeshes,
@@ -288,13 +291,13 @@ export async function loadFromServerImpl({
     };
     if (sink) Object.assign(sink, { instancedShards: [...instancing.shards], properties });
     else { instancing.complete(); hydrateProperties(modelId, isStale, properties); }
-    setProgress({ phase: 'Complete', percent: 100 });
+    setProgress({ ...loadPhase('complete'), percent: 100 });
     return true;
   } catch (err) {
     if (cancelled()) return false;
     if (processed || (beforePublish && published)) {
       // What was drawn stays on screen: the model keeps the boxes that name its instances (#14549).
-      const drawn = published ? useViewerStore.getState().geometryResult : null;
+      const drawn = published ? loadedModelData(modelId).geometryResult : null;
       const instancedGeometryAabbs = drawn && instancing.aabbs(new Set(drawn.meshes.map((m) => m.expressId)), drawn.coordinateInfo.originShift);
       if (instancedGeometryAabbs) setGeometryResult({ ...drawn, instancedGeometryAabbs });
       throw err;

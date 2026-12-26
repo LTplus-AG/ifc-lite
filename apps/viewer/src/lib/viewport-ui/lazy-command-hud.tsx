@@ -13,8 +13,8 @@ import { lazyToolComponent } from './lazy-tool-component';
 import { loadBuiltinCommands } from '@/lib/commands/modeling/lazy-edit-commands';
 
 const hud = () => Promise.all([import('@/components/viewer/tools/command/CommandHud'), loadBuiltinCommands()]).then(([m]) => m);
-const bar = lazyToolComponent(() => hud().then((m) => m.CommandBar));
-const scene = lazyToolComponent(() => hud().then((m) => m.CommandScene));
+const bar = lazyToolComponent(() => hud().then((m) => m.CommandBar), 'CommandHud');
+const scene = lazyToolComponent(() => hud().then((m) => m.CommandScene), 'CommandHud');
 
 export const CommandBar = bar.Component;
 export const CommandScene = scene.Component;

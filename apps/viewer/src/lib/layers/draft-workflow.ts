@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useViewerStore, type ViewerState } from '@/store';
+import { stringifyIfcx } from '@ifc-lite/ifcx';
 import type { Mutation } from '@ifc-lite/mutations';
 import { getBrowserLayerStore, DEFAULT_LOCAL_REF, type BrowserLayerStore } from './browser-store';
 import { publishCollabDraft, publishViewerDraft } from './publish';
@@ -52,7 +53,7 @@ async function publishCaptured({ mode, host, state, mutations, store, trimmedInt
     const name = `${trimmedIntent.slice(0, 40).replace(/[^\w-]+/g, '-') || 'layer'}.ifcx`;
     // Clear the pending edits only once the layer holding them is loaded, as FlowPublishButton does:
     // a recomposition refused before its scene reset (#12217) then leaves them in place.
-    if (await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })], RECOMPOSE).catch((refusal: unknown) => { throw asLayerNotLoaded(refusal); }) !== 'loaded') throw new Error('The layer is in the native local store, but re-composition did not load it.');
+    if (await host.addIfcxOverlays([new File([stringifyIfcx(result.file, false)], name, { type: 'application/json' })], RECOMPOSE).catch((refusal: unknown) => { throw asLayerNotLoaded(refusal); }) !== 'loaded') throw new Error('The layer is in the native local store, but re-composition did not load it.');
     useViewerStore.getState().clearAllMutations();
     return { state: 'completed' as const, mode, result, durability: 'native-best-effort' as const };
   }
@@ -70,7 +71,7 @@ async function publishCaptured({ mode, host, state, mutations, store, trimmedInt
     const now = useViewerStore.getState();
     if (!sceneReplaced && now.collabSession === state.collabSession) useViewerStore.setState({ collabDraftBaseline: state.collabDraftBaseline, collabPeersSinceBaseline: state.collabPeersSinceBaseline || now.collabPeersSinceBaseline });
   };
-  const load = await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })], { ...RECOMPOSE, onPrimaryReset: () => { sceneReplaced = true; } }).catch((refusal: unknown) => { putDraftBack(); throw asLayerNotLoaded(refusal); });
+  const load = await host.addIfcxOverlays([new File([stringifyIfcx(result.file, false)], name, { type: 'application/json' })], { ...RECOMPOSE, onPrimaryReset: () => { sceneReplaced = true; } }).catch((refusal: unknown) => { putDraftBack(); throw asLayerNotLoaded(refusal); });
   if (load !== 'loaded') {
     putDraftBack();
     throw new Error('The layer is in the native local store, but re-composition did not load it.');

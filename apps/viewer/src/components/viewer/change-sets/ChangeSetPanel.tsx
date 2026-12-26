@@ -74,7 +74,7 @@ export function ChangeSetPanel({ onClose }: { onClose?: () => void }) {
         onClose={onClose}
         closeLabel={t('changeSets.panel.close')}
       />
-      <div className="flex items-center gap-2 border-b px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
         <Button type="button" size="sm" onClick={() => void create()}>
           <Plus className="h-3 w-3" aria-hidden="true" />{t('common.new')}
         </Button>

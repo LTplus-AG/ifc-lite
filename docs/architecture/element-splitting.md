@@ -369,11 +369,13 @@ sourceExpressId, targetExpressIds)` (`metadata-clone.ts`) that:
 2. Same for `IfcRelDefinesByType` (occurrence → type).
 3. Same for `IfcRelAssociatesClassification` and
    `IfcRelAssociatesMaterial`.
-4. Same for `IfcRelContainedInSpatialStructure` (storey
-   containment) — actually the in-store wall builder already
-   creates this; we just append.
-5. Same for `IfcRelAggregates` if the source was a child of an
-   element assembly.
+4. Leaves `IfcRelContainedInSpatialStructure` (storey containment)
+   alone: the in-store builders already write it for the new element.
+5. Same as 1 for `IfcRelAggregates` if the source was a child of an
+   element assembly. A new room already has an `IfcRelAggregates` from
+   its builder and an object may have only one, so it keeps that one. If
+   the original room is part of another space on the same storey, the new
+   room's relation is pointed at that space.
 
 This helper is the centrepiece of "lossless property carry-over"
 and is unit-testable in isolation.
@@ -472,7 +474,7 @@ Module limits respected: each stays under 400 LOC.
 ## Visual feedback layer
 
 New overlay `SplitOverlay.tsx` in `tools/`, sibling to
-`GizmoOverlay` / `WallEndpointOverlay`.
+`WallEndpointOverlay`.
 Mounted by `ToolOverlays` when `activeTool === 'split'`. Renders:
 
 - Cursor knife glyph (CSS cursor on the canvas)
@@ -490,7 +492,7 @@ Mounted by `ToolOverlays` when `activeTool === 'split'`. Renders:
 
 This is the same blocker called out in PR #723's deferred items.
 Split produces new walls/slabs whose geometry the renderer needs
-to see immediately — same problem as the move gizmo. We solve it
+to see immediately — same problem as moving an element. We solve it
 once, both features benefit:
 
 - **Path A (shipped, through the shared re-mesh seam):** the

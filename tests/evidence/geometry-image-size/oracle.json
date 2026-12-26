@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "An image whose stated size does not fit its data must be refused before memory is reserved (#13373).",
+  "key": "rust/geometry/src/processors/texture/raster_size.rs",
+  "mutation": "tests/evidence/geometry-image-size/unchecked.oracle.patch",
+  "test": "rust/geometry/src/processors/texture/raster_size_tests.rs"
+}

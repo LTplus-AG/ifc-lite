@@ -13,6 +13,24 @@
 
 import type { SelectorOp, SelectorText, SelectorValue } from '@ifc-lite/query';
 import type { NumericOp, SetOp, TextKind, ValueOp } from '@ifc-lite/rules';
+import type { readingRefusalsEn } from '@/i18n/catalogues/reading-refusals.en';
+
+type ProblemKey = keyof typeof readingRefusalsEn extends infer Key ? Key extends `readingRefusal.selector.${infer Tail}` ? Tail : never : never;
+
+/**
+ * A construct that produced no rule, as data: `selector-problems.ts` holds the
+ * words, so the first load carries the codes only (#14911).
+ */
+export interface SelectorProblem {
+  readonly problem: Exclude<ProblemKey, 'group'>;
+  /** `text` is the construct as it was typed, quoted. */
+  readonly params: { readonly text: string } & Readonly<Record<string, string>>;
+  /** Which part of a `+` union it is in, counted from 1. */
+  readonly group?: { readonly index: number; readonly total: number };
+}
+
+export const unreadable = (problem: SelectorProblem['problem'], text: string, params: Readonly<Record<string, string>> = {}): SelectorProblem =>
+  ({ problem, params: { ...params, text: quote(text) } });
 
 /**
  * The comparison ops every string-ish dimension shares — Name, material and
@@ -91,13 +109,13 @@ export function regexValueKind(value: SelectorText): TextKind | undefined {
  * which is indistinguishable from a correct pattern with no hits — the shape
  * this whole change exists to remove.
  */
-export function regexProblem(value: SelectorText | SelectorValue): string | undefined {
+export function regexProblem(text: string, value: SelectorText | SelectorValue): SelectorProblem | undefined {
   if (value.kind !== 'regex') return undefined;
   try {
     new RegExp(value.source);
     return undefined;
   } catch (err) {
-    return `/${value.source}/ is not a valid regular expression: ${(err as Error).message}`;
+    return unreadable('regex', text, { pattern: value.source, detail: (err as Error).message });
   }
 }
 
@@ -116,13 +134,12 @@ export function looksLikeQuantitySet(pset: SelectorText): boolean {
   return /(?:^|[^A-Za-z0-9_])Qto_/.test(pset.source);
 }
 
-export function quantityNeedsNumber(text: string): string {
-  return `${quote(text)}: a Qto_ set is read from the quantity table, so it takes a numeric comparison against a number — not NULL, not "*=", not text`;
+export function quantityNeedsNumber(text: string): SelectorProblem {
+  return unreadable('quantity', text);
 }
 
-export function unsupportedOp(text: string, op: SelectorOp, value: SelectorValue): string {
-  const shape = value.kind === 'regex' ? 'a regular expression' : 'this value';
-  return `${quote(text)}: "${op}" is not supported against ${shape} here`;
+export function unsupportedOp(text: string, op: SelectorOp, value: SelectorValue): SelectorProblem {
+  return unreadable(value.kind === 'regex' ? 'opRegex' : 'opValue', text, { op });
 }
 
 export function quote(text: string): string {

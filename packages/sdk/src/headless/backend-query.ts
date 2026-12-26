@@ -9,7 +9,6 @@ import type {
   EntityData,
   EntityAttributeData,
   PropertySetData,
-  QuantityData,
   QuantitySetData,
   ClassificationData,
   MaterialData,
@@ -29,17 +28,17 @@ import {
   expandTypes,
   QUERY_REL_TYPE_MAP,
   isQueryableObjectType,
-  mergeInheritedPropertySets,
-  mergeInheritedQuantitySets,
 } from '@ifc-lite/parser';
 import { attributeNamesForSchema } from './schema-tables.js';
-import { EntityNode, matchesPropertyFilter } from '@ifc-lite/query';
-import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
+import { EntityNode } from '@ifc-lite/query';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 
 import type { CreatedEntity, PendingOverlay } from './overlay.js';
 import { authoredValue } from './authored-attribute-value.js';
 import { foldRelationshipRows } from './backend-query-relationships.js';
-import { createTypePropertiesReader } from './backend-query-type-properties.js';
+import { createTypePropertiesReader, quantityData } from './backend-query-type-properties.js';
+import { iterateQueryCandidates, validatePagination } from './backend-query-fast.js';
+import { filterQueryCandidates } from './backend-query-filter.js';
 // `expandTypes` used to be defined here; it now comes from `@ifc-lite/parser`,
 // shared with the other query backends (see `query-backend-maps.ts`). Re-exported
 // so this module's consumers are unaffected by where it lives.
@@ -165,13 +164,7 @@ export function createQueryAdapter(
       : new EntityNode(store, ref.expressId).quantities();
     return qsets.map((qset) => ({
       name: qset.name,
-      // An own `Unit` rides along only when declared, so unitless rows keep their shape.
-      quantities: qset.quantities.map(({ name, type, value, explicitUnit, explicitUnitSiScale, explicitUnitUnresolved }: QuantityData) => ({
-        name, type, value,
-        ...(explicitUnit !== undefined && { explicitUnit }),
-        ...(explicitUnitSiScale !== undefined && { explicitUnitSiScale }),
-        ...(explicitUnitUnresolved && { explicitUnitUnresolved }),
-      })),
+      quantities: qset.quantities.map(quantityData),
     }));
   }
 
@@ -239,77 +232,54 @@ export function createQueryAdapter(
       const requested = descriptor.types && descriptor.types.length > 0
         ? expandTypes(descriptor.types, store.schemaVersion)
         : null;
-
-      const results: EntityData[] = [];
-      for (const { expressId, type, overlayCreated } of iterateEffectiveEntityIds(store, mutationView(), requested ?? undefined)) {
-        if (!requested && !isProductType(type)) continue;
+      const hasFilters = Boolean(descriptor.filters && descriptor.filters.length > 0);
+      const materialize = (expressId: number, overlayCreated: boolean): EntityData => {
         const ref = { modelId, expressId };
         if (overlayCreated) {
           const created = pending?.createdEntity(expressId);
           if (!created) throw new Error(`Missing pending entity #${expressId} during enumeration`);
-          results.push(withOverrides(createdEntityData(created, ref, store), pending, expressId));
-          continue;
+          return withOverrides(createdEntityData(created, ref, store), pending, expressId);
         }
         const node = new EntityNode(store, expressId);
-        results.push(withOverrides({
+        return withOverrides({
           ref,
           globalId: node.globalId,
           name: node.name,
           type: node.type,
           description: node.description,
           objectType: node.objectType,
-        }, pending, expressId));
-      }
-      let filtered = results;
-      if (descriptor.filters && descriptor.filters.length > 0) {
-        const propsCache = new Map<number, PropertySetData[]>();
-        const cachedProps = (ref: EntityRef): PropertySetData[] => {
-          let cached = propsCache.get(ref.expressId);
-          if (!cached) {
-            // A filter sees what the element inherits from its type too (the occurrence wins a
-            // same-named property), the same merge `query --where` reads, so `--select` and `export --where`
-            // return the rows `--where` does. `bim.properties()` itself stays occurrence-only.
-            cached = mergeInheritedPropertySets(properties(ref, pending), readTypeProperties(ref)?.properties ?? []);
-            propsCache.set(ref.expressId, cached);
-          }
-          return cached;
-        };
-        // A `Qto_` filter (or any psetName with no matching property set)
-        // falls back to quantity sets — see `matchesPropertyFilter` in
-        // `@ifc-lite/query`'s `property-filter-match.ts`. Without this, a
-        // `Qto_WallBaseQuantities.NetVolume>1` filter (e.g. from the `#4094`
-        // selector adapter's `.select()`/`selector` param) silently matched
-        // zero entities even when the quantity was present.
-        const qsetsCache = new Map<number, QuantitySetData[]>();
-        const cachedQuantities = (ref: EntityRef): QuantitySetData[] => {
-          let cached = qsetsCache.get(ref.expressId);
-          if (!cached) {
-            cached = mergeInheritedQuantitySets(quantities(ref), readTypeProperties(ref)?.quantities ?? []);
-            qsetsCache.set(ref.expressId, cached);
-          }
-          return cached;
-        };
-        for (const filter of descriptor.filters) {
-          filtered = filtered.filter((entity) =>
-            matchesPropertyFilter(cachedProps(entity.ref), filter, cachedQuantities(entity.ref))
-          );
+        }, pending, expressId);
+      };
+
+      if (!hasFilters) {
+        const window = validatePagination(descriptor, PaginationError);
+        if (window.maxLimit === 0) return [];
+        const results: EntityData[] = [];
+        let seen = 0;
+        for (const { expressId, overlayCreated } of iterateQueryCandidates(store, mutationView(), requested)) {
+          if (seen < window.skipOffset) { seen++; continue; }
+          if (results.length >= window.maxLimit) break;
+          seen++;
+          results.push(materialize(expressId, overlayCreated));
         }
+        return results;
       }
+
+      const candidates = Array.from(iterateQueryCandidates(store, mutationView(), requested));
+      let surviving = filterQueryCandidates(candidates, descriptor.filters!, {
+        store,
+        modelId,
+        pending,
+        properties,
+        quantities,
+        readTypeProperties,
+      });
       // An explicit zero limit is empty. Reject invalid bounds rather than
       // quietly serving more rows than the caller requested (#2298).
-      if (descriptor.offset != null) {
-        if (!Number.isFinite(descriptor.offset) || descriptor.offset < 0) {
-          throw new PaginationError(`Invalid offset: ${descriptor.offset} (must be a non-negative finite number)`);
-        }
-        if (descriptor.offset > 0) filtered = filtered.slice(descriptor.offset);
-      }
-      if (descriptor.limit != null) {
-        if (!Number.isFinite(descriptor.limit) || descriptor.limit < 0) {
-          throw new PaginationError(`Invalid limit: ${descriptor.limit} (must be a non-negative finite number)`);
-        }
-        filtered = filtered.slice(0, descriptor.limit);
-      }
-      return filtered;
+      const filteredWindow = validatePagination(descriptor, PaginationError);
+      if (filteredWindow.skipOffset > 0) surviving = surviving.slice(filteredWindow.skipOffset);
+      if (filteredWindow.maxLimit !== Infinity) surviving = surviving.slice(0, filteredWindow.maxLimit);
+      return surviving.map(({ expressId, overlayCreated }) => materialize(expressId, overlayCreated));
     },
     // Headless contexts have no interactive viewer filter, so there is never an
     // "active filter" to report (issue #1107).

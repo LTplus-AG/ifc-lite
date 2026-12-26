@@ -476,3 +476,96 @@ fn instanced_occurrences_carry_their_finish_in_the_shard() {
     let unfinished = ifc_lite_geometry::decode_instance_finishes(&plain).expect("decodes");
     assert!(unfinished.iter().flatten().all(|v| v.is_nan()), "no finish, no field");
 }
+
+/// A pose-only copy has no triangles of its own: the shard's own-order mark is
+/// what tells a reader to reverse it when it mirrors against its template,
+/// whichever of the two the template came from.
+#[test]
+fn a_mirrored_pose_only_copy_gets_the_triangles_the_engine_would_bake() {
+    let place = |sx: f64| [sx, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let at = |sx: f64| InstanceMeta { transform: place(sx), ..meta(7, true) };
+    let mut source = ifc_lite_geometry::Mesh::new();
+    source.positions = vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    source.normals = vec![0.0; 9];
+    source.indices = vec![0, 1, 2];
+    fn pose<'a>(positions: &'a [f32], normals: &'a [f32], indices: &'a [u32], meta: &'a InstanceMeta, entity_id: u32) -> ifc_lite_geometry::InstanceMeshRef<'a> {
+        ifc_lite_geometry::InstanceMeshRef { positions, normals, indices, origin: [0.0; 3], instance_meta: Some(meta), entity_id, color: [1.0; 4], item_id: None }
+    }
+    let baked = |sx: f64| ifc_lite_geometry::bake_source_at_world(&source, &place(sx), [0.0; 3]);
+    for template in [3.0, -3.0] {
+        let (positions, normals, indices) = baked(template);
+        let copies: Vec<(f64, InstanceMeta)> = (0..INSTANCE_MIN_OCCURRENCES).map(|i| if i % 2 == 0 { 1.0 } else { -1.0 }).map(|sx| (sx, at(sx))).collect();
+        let own = at(template);
+        let mut refs = vec![pose(&positions, &normals, &indices, &own, 0)];
+        refs.extend(copies.iter().zip(1..).map(|((_, m), id)| pose(&[], &[], &[], m, id)));
+        let (shard, rejected, dropped) = encode_shard_routing_refusals_back(&refs, &[], &[], 1, [0.0; 3]);
+        assert!(rejected.is_empty() && dropped == 0);
+        let word = |at: usize| u32::from_le_bytes(shard[at..at + 4].try_into().unwrap());
+        assert_eq!([word(shard.len() - 8), word(shard.len() - 4)], [ifc_lite_geometry::OWN_ORDER_MAGIC, ifc_lite_geometry::OWN_ORDER_VERSION]);
+        let decoded = ifc_lite_geometry::decode_instanced(&shard).expect("decodes");
+        assert_eq!(decoded.instances.len(), refs.len());
+        for inst in decoded.instances {
+            let sx = if inst.entity_id == 0 { template } else { copies[inst.entity_id as usize - 1].0 };
+            let mut order = decoded.templates[inst.template_index as usize].indices.clone();
+            ifc_lite_geometry::rewind_if_mirrored(&mut order, &ifc_lite_geometry::Matrix4::from_row_slice(&inst.transform.map(f64::from)));
+            assert_eq!(order, baked(sx).2, "template {template}, copy #{} at {sx}", inst.entity_id);
+        }
+    }
+}
+
+/// Astra's collision: two finished meshes on one `rep_identity`, with equal
+/// index lists and mirror-image positions. The collator's own check accepts the
+/// pair, but a reader of the own-order mark would turn the second one over, so
+/// it goes flat. Pose-only copies stay with the template; a group that has none
+/// must clear the gate without the member it lost.
+#[test]
+fn a_finished_mesh_that_mirrors_with_equal_triangles_goes_flat() {
+    let place = |sx: f64| [sx, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let finished = |sx: f32, canonical: bool| {
+        let mut m = plain_mesh();
+        m.positions = vec![0.0, 0.0, 0.0, sx, 0.0, 0.0, 0.0, 1.0, 0.0];
+        m.normals = [0.0, 0.0, 1.0].repeat(3);
+        m.indices = vec![0, 1, 2];
+        let mut own = InstanceMeta { transform: place(f64::from(sx)), ..meta(7, true) };
+        if canonical {
+            own.canonical_transform = Some(place(1.0));
+        }
+        m.with_instance(Some(own))
+    };
+    let pose_only = || {
+        let mut m = finished(1.0, false);
+        (m.positions, m.normals, m.indices) = (vec![], vec![], vec![]);
+        m
+    };
+    let gate = INSTANCE_MIN_OCCURRENCES as usize;
+    let route = |meshes: &[MeshData]| {
+        let refs: Vec<ifc_lite_geometry::InstanceMeshRef> = meshes
+            .iter()
+            .map(|m| ifc_lite_geometry::InstanceMeshRef {
+                positions: &m.positions,
+                normals: &m.normals,
+                indices: &m.indices,
+                origin: m.origin,
+                instance_meta: m.instance.as_ref(),
+                entity_id: m.express_id,
+                color: m.color,
+                item_id: None,
+            })
+            .collect();
+        let materialized = meshes.iter().filter(|m| !m.positions.is_empty()).count();
+        let (shard, rejected, dropped) = encode_shard_routing_refusals_back(&refs, &[], &[], materialized, [0.0; 3]);
+        assert_eq!(dropped, 0);
+        (ifc_lite_geometry::decode_instanced(&shard).expect("decodes").instances.len(), rejected)
+    };
+    for canonical in [false, true] {
+        let mut with_poses = vec![finished(1.0, false), finished(-1.0, canonical)];
+        with_poses.extend((2..gate).map(|_| pose_only()));
+        assert_eq!(route(&with_poses), (gate - 1, vec![1]), "canonical {canonical}");
+
+        let mut above = vec![finished(1.0, false), finished(-1.0, canonical)];
+        above.extend((1..gate).map(|_| finished(1.0, false)));
+        assert_eq!(route(&above), (gate, vec![1]), "canonical {canonical}");
+        above.pop();
+        assert_eq!(route(&above), (0, (0..gate).collect()), "canonical {canonical}: below the gate");
+    }
+}

@@ -8,6 +8,8 @@ export const siteLayersDe = {
   "siteContext.worldwide.confirmHeightHint": "Nur wenn die Höhen des Modells bereits diesen Bezug verwenden. Es wird nichts umgerechnet.",
   "siteContext.worldwide.sourceHeightsEmptyHint": "Es wurden keine 3D-Gebäude geladen, da hier Quellhöhen fehlen. Geschätztes 3D oder Flaches 2D wählen, um Grundrisse explizit zu laden.",
   "siteContext.worldwide.sourceHeightsKeptPreviousHint": "Bisherige Gebäude bleiben geladen, da hier Quellhöhen fehlen. Geschätztes 3D oder Flaches 2D wählen, um sie explizit zu ersetzen.",
+  "siteContext.worldwide.noBuildingsInArea": "Overture Maps führt in diesem Bereich keine Gebäude auf.",
+  "siteContext.worldwide.undergroundBuildingsOnly": { one: "Overture Maps führt in diesem Bereich nur {count} unterirdisches Gebäude auf; unterirdische Gebäude werden ausgelassen.", other: "Overture Maps führt in diesem Bereich nur {count} unterirdische Gebäude auf; unterirdische Gebäude werden ausgelassen." },
   "siteContext.worldwide.tryEstimated3d": "Geschätztes 3D laden",
   "siteContext.worldwide.tryFlat2d": "Flaches 2D laden",
   "siteContext.worldwide.hideContextBuilding": "Umgebungsgebäude ausblenden",

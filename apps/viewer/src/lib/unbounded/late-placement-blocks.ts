@@ -18,28 +18,24 @@ const MAX_GAP_BYTES = 64 * 1024;
 export const MAX_BLOCK_BYTES = 1024 * 1024;
 
 /**
- * The records of a block, which begins at one or behind one, and whose ids ascend. A string or a comment can hold
- * text that looks like a record, so the block is read from its start, as the scanner reads the file, but only as far
- * as the records that are asked for.
+ * The records of a block, which begins at one or behind one. A string or a comment can hold text that looks like a
+ * record, so the block is read from its start, as the scanner reads the file, but only as far as the records that are
+ * asked for. When its ids ascend, a higher one tells that an id is missing. Of two records with one number the first
+ * counts, which only a block that was joined from several can hold.
  */
 export class BlockRecords {
-  private readonly ids: number[] = [];
-  /** Start and end of each record in `ids`. */
-  private readonly spans: number[] = [];
+  /** Start and end of each record read. */
+  private readonly spans = new Map<number, readonly [number, number]>();
+  private last = 0;
   /** The block is read up to here, the end of a record. */
   private read = 0;
 
-  constructor(private readonly block: Uint8Array) {}
+  constructor(private readonly block: Uint8Array, private readonly ascending = true) {}
 
   get(id: number): Uint8Array | undefined {
-    if (this.read < this.block.length && !(this.ids.at(-1)! >= id)) this.readTo(id);
-    let lo = 0, hi = this.ids.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (this.ids[mid]! < id) lo = mid + 1;
-      else hi = mid;
-    }
-    return this.ids[lo] === id ? this.block.subarray(this.spans[2 * lo], this.spans[2 * lo + 1]) : undefined;
+    if (this.read < this.block.length && !this.spans.has(id) && !(this.ascending && this.last >= id)) this.readTo(id);
+    const span = this.spans.get(id);
+    return span && this.block.subarray(...span);
   }
 
   private readTo(id: number): void {
@@ -49,9 +45,9 @@ export class BlockRecords {
       initialInData: true,
       onSpan: (found, start, end) => {
         if (found >= 2 ** 32) return false;
-        this.ids.push(found);
-        this.spans.push(from + start, from + end);
-        if (found < id) return false;
+        if (!this.spans.has(found)) this.spans.set(found, [from + start, from + end]);
+        this.last = found;
+        if (this.ascending ? found < id : found !== id) return false;
         this.read = from + end;
         return true;
       },
@@ -78,9 +74,14 @@ export function findBlocks(...indexes: readonly EntityBlockIndex[]): FindBlocks 
 export class GrowingBlockIndex {
   private readonly parts: EntityBlockIndex[] = [];
   private count = 0;
+  private merges = 0;
 
   /** `index` is not sorted yet: its new blocks stand at its end. */
   update(index: EntityBlockIndex): FindBlocks {
+    if (index.mergeCount !== this.merges) {
+      this.merges = index.mergeCount;
+      this.parts.length = this.count = 0;
+    }
     if (index.blockCount > this.count) {
       const { minIds, maxIds, startLo, startHi, byteLens } = index.serialize();
       const added = new EntityBlockIndex(64);
@@ -103,7 +104,10 @@ export class Part {
   private readonly blocks = new Map<number, BlockRecords>();
 
   /** `before` ends where `bytes` begin. */
-  constructor(private readonly bytes: Uint8Array, private readonly start: number, private readonly before?: Part) {}
+  constructor(
+    private readonly bytes: Uint8Array, private readonly start: number, private readonly ascending: boolean,
+    private readonly before?: Part,
+  ) {}
 
   /** The bytes of the file from `from` to `to`, or `undefined` when the part does not hold them all. */
   slice(from: number, to: number): Uint8Array | undefined {
@@ -122,7 +126,7 @@ export class Part {
     let records = this.blocks.get(from);
     if (records) return records;
     const block = this.slice(from, to);
-    if (block) this.blocks.set(from, records = new BlockRecords(block));
+    if (block) this.blocks.set(from, records = new BlockRecords(block, this.ascending));
     return records;
   }
 }

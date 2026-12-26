@@ -49,11 +49,10 @@ pub(super) enum Span<'a> {
 impl Conic {
     // Edges exclude the end vertex, which belongs to the next edge.
     // A standalone trimmed profile includes both authored endpoints (#605).
-    // Preserve the start-only edge fallback, but never invent a chord for
-    // a trimmed ellipse without axes or placement (#14118).
+    // An edge has no points then, and the caller draws its chord, but never
+    // invent one for a trimmed ellipse without axes or placement (#14118).
     fn missing(self, span: Span<'_>) -> Vec<Point3<f64>> {
         match (self, span) {
-            (_, Span::Edge(start, _, _)) => vec![*start],
             (Self::Circle, Span::Trimmed(start, end, _)) => vec![*start, *end],
             _ => Vec::new(),
         }
@@ -140,7 +139,8 @@ impl Conic {
 /// Sample an `IfcCircle` edge from `start` to `end`, walking the arc in the
 /// curve's native (CCW around axis_z) direction when `curve_forward` is true,
 /// otherwise CW. Returns `start` plus intermediate samples; the end vertex is
-/// omitted because the next edge in the loop starts there.
+/// omitted because the next edge in the loop starts there. `None` is a circle
+/// without a usable radius or placement.
 pub(super) fn sample_circle_edge_curve(
     curve: &DecodedEntity,
     start: &Point3<f64>,
@@ -148,8 +148,9 @@ pub(super) fn sample_circle_edge_curve(
     curve_forward: bool,
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
-) -> Result<Vec<Point3<f64>>, Refused> {
-    Conic::Circle.sample(curve, decoder, quality, Span::Edge(start, end, curve_forward))
+) -> Result<Option<Vec<Point3<f64>>>, Refused> {
+    let points = Conic::Circle.sample(curve, decoder, quality, Span::Edge(start, end, curve_forward))?;
+    Ok((!points.is_empty()).then_some(points))
 }
 
 /// Sample an `IfcEllipse` edge from `start` to `end`, walking the arc in the
@@ -165,6 +166,7 @@ pub(super) fn sample_ellipse_edge_curve(
     curve_forward: bool,
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
-) -> Result<Vec<Point3<f64>>, Refused> {
-    Conic::Ellipse.sample(curve, decoder, quality, Span::Edge(start, end, curve_forward))
+) -> Result<Option<Vec<Point3<f64>>>, Refused> {
+    let points = Conic::Ellipse.sample(curve, decoder, quality, Span::Edge(start, end, curve_forward))?;
+    Ok((!points.is_empty()).then_some(points))
 }

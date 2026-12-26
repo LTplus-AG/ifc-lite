@@ -26,6 +26,12 @@ export interface Machine {
   software: boolean;
 }
 
+/** What the graphics card calls itself. */
+export function cardOf(gl: WebGLRenderingContext | WebGL2RenderingContext): string {
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+}
+
 export function sizeUp(gpu: string, touch: boolean, shortSide: number): Machine {
   const software = isSoftware(gpu);
   const phone = touch && shortSide < 700;

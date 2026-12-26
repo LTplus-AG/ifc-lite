@@ -10,6 +10,7 @@
  * -10 km), strength and warmth as uint8.
  */
 import { AdditiveBlending, Box3, BufferAttribute, BufferGeometry, Points, ShaderMaterial, type Texture, Vector4 } from 'three';
+import { fetchFile } from '../../again.js';
 import type { LevelContext } from '../../contract.js';
 import { DAYLIGHT_GLSL, type DaylightUniforms } from './daylight.js';
 import { MIST_GLSL } from './mist.js';
@@ -82,9 +83,7 @@ export interface Lamps {
 }
 
 export async function createLamps(context: LevelContext, path: string, reach: number, gain: number, uniforms: DaylightUniforms, mist: MistMaps): Promise<Lamps> {
-  const response = await fetch(context.asset(path), { signal: context.signal });
-  if (!response.ok) throw new Error(`${path}: ${response.status}`);
-  const bytes = await response.arrayBuffer();
+  const bytes = await (await fetchFile(context.asset(path), context)).arrayBuffer();
   const count = Math.floor(bytes.byteLength / STRIDE);
   const [wide, small] = [new Uint16Array(bytes, 0, count * 4), new Uint8Array(bytes)];
   const position = new Float32Array(count * 3);

@@ -164,10 +164,10 @@ export const pack30It = {
     other: "{count} elementi si trovano in un modello riscalato dall'allineamento della federazione; il loro volume verificato non descrive più la geometria sullo schermo e viene omesso.",
     many: "{count} elementi si trovano in un modello riscalato dall'allineamento della federazione; il loro volume verificato non descrive più la geometria sullo schermo e viene omesso.",
   },
-  "measure.quantities.unreadableUnit": {
-    one: "{count} quantità definita nel modello indica una propria unità che non è leggibile; non è inclusa nei totali.",
-    other: "{count} quantità definite nel modello indicano una propria unità che non è leggibile; non sono incluse nei totali.",
-    many: "{count} quantità definite nel modello indicano una propria unità che non è leggibile; non sono incluse nei totali.",
+  "measure.quantities.unknownUnits": {
+    one: "{count} elemento ha quantità la cui unità non è nota. Non sono comprese nei totali.",
+    other: "{count} elementi hanno quantità la cui unità non è nota. Non sono comprese nei totali.",
+    many: "{count} elementi hanno quantità la cui unità non è nota. Non sono comprese nei totali.",
   },
   "measure.quantities.unresolvedElements": {
     one: "{count} elemento selezionato non è stato ricondotto a un modello caricato.",

@@ -29,7 +29,13 @@ import {
 } from '@/lib/site-context/worldwide-context-plan';
 import { PLAN_SOURCE_EPSG } from '@/lib/site-context/streetscape-plan';
 import { datumGridCredits } from '@/lib/geo/datum-grid-credits';
-import { FOOTPRINT_SOURCE_HEIGHTS_EMPTY, loadWorldwideContext } from '@/lib/site-context/worldwide-context-load';
+import { loadWorldwideContext } from '@/lib/site-context/worldwide-context-load';
+import {
+  FOOTPRINT_SOURCE_HEIGHTS_EMPTY,
+  OVERTURE_BUILDINGS_EMPTY,
+  OVERTURE_BUILDINGS_UNDERGROUND_ONLY,
+} from '@/lib/site-context/site-context-snapshot';
+import { shownIssue } from '@/lib/site-context/shown-issue';
 import { isKeptLayer, worldwideAnchorDeclaration } from '@/lib/site-context/worldwide-context-lifetime';
 import { IssueList } from './IssueList';
 import { LabeledChoice } from './LabeledChoice';
@@ -92,7 +98,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
   const plannedFrom = (kind: typeof KINDS[number]) => {
     const source = loadedFrom(kind);
     const choice = choices.find(layer => layer.kind === kind);
-    return isKeptLayer(source, modelId, worldwideAnchorDeclaration(modelId), radius) || (source?.approximate && choice?.approximatePreview) ? undefined : choice;
+    return (plan && isKeptLayer(source, modelId, worldwideAnchorDeclaration(modelId), plan.area)) || (source?.approximate && choice?.approximatePreview) ? undefined : choice;
   };
   const planSources = plan ? [...plan.streetscape.queries, { provider: 'osm' as const, ...plan.streetscapeFallback }] : [];
   /** Placing the site, and what is loaded around it, relies on the grids of all these systems. */
@@ -168,6 +174,9 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
               const unplacedIssue = kind === 'buildings' && footprints && result?.status !== 'error'
                 ? result?.issues.find(issue => issue.code === FOOTPRINT_SOURCE_HEIGHTS_EMPTY)
                 : undefined;
+              const emptyAreaIssue = kind === 'buildings' && footprints && result?.status !== 'error'
+                ? result?.issues.find(issue => issue.code === OVERTURE_BUILDINGS_EMPTY || issue.code === OVERTURE_BUILDINGS_UNDERGROUND_ONLY)
+                : undefined;
               const loadFootprintsAs = (mode: FootprintMassingMode) => {
                 if (!footprints) return;
                 choose({ massing: mode });
@@ -198,16 +207,30 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                     </div>
                   )}
                   {source?.standsIn && <p className="text-2xs text-warn">{t('siteContext.worldwide.standsIn')}</p>}
-                  {result && !(result.status === 'idle' && unplacedIssue) && (
+                  {result && !(result.status === 'idle' && (unplacedIssue || emptyAreaIssue)) && (
                     <output className="block text-2xs text-muted-foreground">{t(`siteContext.status.${result.status}`)}</output>
                   )}
                   {result?.status === 'error' && <p role="alert" className="text-2xs text-error">{t('siteContext.worldwide.loadFailed')}</p>}
+                  {emptyAreaIssue && (
+                    <div
+                      data-testid="worldwide-footprints-empty-area-notice"
+                      className="rounded border border-border p-1.5 text-2xs text-muted-foreground break-words"
+                    >
+                      <output className="block text-foreground">
+                        {emptyAreaIssue.code === OVERTURE_BUILDINGS_EMPTY
+                          ? t('siteContext.worldwide.noBuildingsInArea')
+                          : typeof emptyAreaIssue.count === 'number' && emptyAreaIssue.count > 0
+                            ? t('siteContext.worldwide.undergroundBuildingsOnly', { count: emptyAreaIssue.count })
+                            : emptyAreaIssue.message}
+                      </output>
+                    </div>
+                  )}
                   {unplacedIssue && (
                     <div
                       data-testid="worldwide-footprints-unplaced-notice"
                       className="rounded border border-border p-1.5 space-y-1 text-2xs text-muted-foreground break-words"
                     >
-                      <output className="block text-foreground">{unplacedIssue.message}</output>
+                      <output className="block text-foreground">{shownIssue(unplacedIssue, t)}</output>
                       <p>{t(loaded ? 'siteContext.worldwide.sourceHeightsKeptPreviousHint' : 'siteContext.worldwide.sourceHeightsEmptyHint')}</p>
                       <div className="flex flex-wrap gap-1">
                         <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-2xs" data-testid="worldwide-try-estimated-3d" disabled={busy} onClick={() => loadFootprintsAs('estimated')}>
@@ -219,7 +242,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                       </div>
                     </div>
                   )}
-                  <IssueList summary={t('siteContext.card.issues')} messages={result?.issues.filter(issue => issue !== unplacedIssue).map(issue => issue.message) ?? []} />
+                  <IssueList summary={t('siteContext.card.issues')} messages={result?.issues.filter(issue => issue !== unplacedIssue && issue !== emptyAreaIssue).map(issue => shownIssue(issue, t)) ?? []} />
                   {credits.size > 0 && (
                     <details className="text-2xs text-muted-foreground break-words">
                       <summary>{t('siteContext.card.attribution')}</summary>

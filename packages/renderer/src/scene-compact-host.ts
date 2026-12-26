@@ -34,6 +34,8 @@ export interface SceneCompactHost {
   streamedBucketKeys: ReadonlySet<string>;
   meshQueue: MeshData[];
   meshDataMap: Map<number, MeshData[]>;
+  boundingBoxes?: ReadonlyMap<number, unknown>;
+  flatBoundsUnfolded?: Set<number>;
   modelTranslations: { isPlaced(modelIndex: number): boolean; placeMesh(mesh: MeshData): MeshData };
   /** Each model's bucket frame once its batches set it (compact-frames.ts: pages draw in it). */
   sharedFrameOrigins: Map<number, [number, number, number]>;

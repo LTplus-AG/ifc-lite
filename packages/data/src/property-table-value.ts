@@ -6,6 +6,7 @@
  * Value reading and comparison helpers for columnar `PropertyTable`.
  */
 
+import { largeIntegerDigits } from './large-integer.js';
 import type { StringTable } from './string-table.js';
 import { PropertyValueType } from './types.js';
 import type { PropertyTableColumns, PropertyValue } from './property-table.js';
@@ -31,6 +32,29 @@ function warnListParseFailureOnce(listStr: string, err: unknown): void {
   );
 }
 
+type IntegerColumns = Pick<PropertyTableColumns, 'valueInt' | 'valueReal' | 'valueString'>;
+
+/**
+ * Store an Integer row. `valueInt` is 32 bits wide, so an integer outside it
+ * goes to `valueReal`, and one a double cannot hold either keeps its digits
+ * in `valueString` (#14585). Assigned to `valueInt`, it would wrap around.
+ */
+export function writeIntegerColumns(columns: IntegerColumns, idx: number, value: PropertyValue, strings: StringTable): void {
+  const digits = largeIntegerDigits(value);
+  if (digits !== null) columns.valueString[idx] = strings.intern(digits);
+  else if (Number.isInteger(value) && value !== ((value as number) | 0)) columns.valueReal[idx] = value as number;
+  else columns.valueInt[idx] = value as number;
+}
+
+/** Read what {@link writeIntegerColumns} stored: a number, or the digits as text beyond 2^53. */
+export function readIntegerColumns(columns: IntegerColumns, idx: number, strings: StringTable): number | string {
+  const si = columns.valueString[idx];
+  const digits = si > 0 && si < strings.count ? largeIntegerDigits(strings.get(si)) : null;
+  if (digits !== null) return digits;
+  const wide = columns.valueReal[idx];
+  return Number.isInteger(wide) && wide !== (wide | 0) ? wide : columns.valueInt[idx];
+}
+
 /** Decode a single row's value from a `PropertyTable` using its string table. */
 export function getPropertyValue(
   table: PropertyTableColumns,
@@ -51,7 +75,7 @@ export function getPropertyValue(
     case PropertyValueType.Real:
       return table.valueReal[idx];
     case PropertyValueType.Integer:
-      return table.valueInt[idx];
+      return readIntegerColumns(table, idx, strings);
     case PropertyValueType.Boolean:
     case PropertyValueType.Logical: {
       const boolVal = table.valueBool[idx];
@@ -79,12 +103,27 @@ export function getPropertyValue(
   }
 }
 
+/** A number to compare exactly: a double, or the integer that the digits of a numeric property name. */
+function comparableNumber(value: PropertyValue, numeric: boolean): number | bigint | null {
+  if (typeof value === 'number') return value;
+  const digits = numeric ? largeIntegerDigits(value) : null;
+  return digits === null ? null : BigInt(digits);
+}
+
 /**
  * Compare a stored property value against a filter value. The single
  * definition of `whereProperty` / `findByProperty` semantics: same-type only
  * (no coercion, so `'60' = 60` is false), `null` on either side never matches
  * (including `!=`), `==` aliases `=`, and `contains` / `startsWith` are
- * string-only. Every *store-level* property filter routes through here — the
+ * string-only.
+ *
+ * An integer beyond 2^53 is held as its digits (#14585). `propType` says that
+ * the stored value is a number, and then such digits, on either side, compare
+ * as the exact integer they name: with a number (the double itself, also a
+ * fraction), or with other digits. Without `propType`, or for a text type,
+ * digits are text.
+ *
+ * Every *store-level* property filter routes through here — the
  * indexed table, the on-demand fallback in `@ifc-lite/query`, the
  * cache-restored and server-converted tables — so the same query cannot answer
  * differently on different stores.
@@ -97,24 +136,29 @@ export function getPropertyValue(
  * would make every numeric CLI filter match nothing, so unifying it is a
  * behaviour change for CLI users and out of scope here.
  */
-export function comparePropertyValues(propValue: PropertyValue, operator: string, value: PropertyValue): boolean {
+export function comparePropertyValues(propValue: PropertyValue, operator: string, value: PropertyValue, propType?: PropertyValueType): boolean {
   if (propValue === null || value === null) return false;
 
-  if (typeof propValue === 'number' && typeof value === 'number') {
+  // An IfcNumericMeasure reads as Real, and may hold such digits too.
+  const numeric = propType === PropertyValueType.Integer || propType === PropertyValueType.Real;
+  const left = comparableNumber(propValue, numeric), right = comparableNumber(value, numeric);
+  if (left !== null && right !== null) {
+    // JavaScript orders a bigint and a number by their exact values, but `===` is false for every such pair.
+    const equal = left >= right && left <= right;
     switch (operator) {
       case '>=':
-        return propValue >= value;
+        return left >= right;
       case '>':
-        return propValue > value;
+        return left > right;
       case '<=':
-        return propValue <= value;
+        return left <= right;
       case '<':
-        return propValue < value;
+        return left < right;
       case '=':
       case '==':
-        return propValue === value;
+        return equal;
       case '!=':
-        return propValue !== value;
+        return !equal;
     }
   }
 

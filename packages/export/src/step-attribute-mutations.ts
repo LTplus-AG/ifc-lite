@@ -20,6 +20,7 @@ import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { frameArgs, opensStepRecord, stepRecordFrame, withFrameArgs } from './step-record-frame.js';
 import { getRealTypedSlots } from './attribute-real-slots.js';
 import { retypeStepLine } from './retype.js';
+import { schemaAttributeNames } from './schema-attribute-names.js';
 import { attrIndex, stepSourceSchema } from './subset-entity-reader.js';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -27,7 +28,7 @@ import type { IfcSchemaVersion } from './schema-converter.js';
 import { noSuchAttribute, notANumber, serializeNamedAttribute, serializePositionalOverride, type OnRejected } from './step-attribute-serializers.js';
 import { unreadableRecordEditsDroppedWarning } from './step-export-types.js';
 import type { SourceLineMutations } from './step-exporter.js';
-import { noteSlot, retypeRoundedSlots, type RoundedSlots } from './rounded-records.js';
+import { noteSlot, refuseUnwritable, retypeRoundedSlots, type RoundedSlots } from './rounded-records.js';
 
 /**
  * THE mutation pipeline for a line read out of the source buffer: retype,
@@ -91,6 +92,8 @@ export function applySourceLineMutations(
   onRejected?: OnRejected,
   /** What was rounded in `entityText` already: a created record's own values. */
   authoredRounded?: RoundedSlots,
+  /** The schema that decides whether a count is whole, if not the source's: the finished file's (#15053). */
+  countSchema?: IfcSchemaVersion,
 ): SourceLineMutations {
   // Made only for a record with edits: this runs for every record of the source.
   let rounded = authoredRounded;
@@ -132,6 +135,7 @@ export function applySourceLineMutations(
       sourceSchema,
       onRejected,
       rounded,
+      countSchema,
     );
     attributed = text !== beforeAttributes;
   }
@@ -143,9 +147,10 @@ export function applySourceLineMutations(
   if (positionals && positionals.size > 0) {
     const beforePositionals = text;
     rounded ??= new Map();
-    text = applyPositionalMutations(text, positionals, workingType, sourceSchema, rounded);
+    text = applyPositionalMutations(text, positionals, workingType, sourceSchema, onRejected, rounded, countSchema);
     positional = text !== beforePositionals;
   }
+  refuseUnwritable(rounded);
 
   // All three edit kinds above address this line's arguments BY INDEX, so all
   // three refuse together when the argument list does not scan into slots —
@@ -212,6 +217,7 @@ export function applySourceLineMutationsReported(
   sourceSchema: IfcSchemaVersion,
   overlayActive: boolean,
   authoredRounded?: RoundedSlots,
+  countSchema?: IfcSchemaVersion,
 ): SourceLineMutations {
   const mutated = apply(
     expressId,
@@ -222,6 +228,7 @@ export function applySourceLineMutationsReported(
     overlayActive,
     (attr, reason) => warnings.push(`entity #${expressId}: attribute ${attr} not written - ${reason}`),
     authoredRounded,
+    countSchema,
   );
   if (mutated.unreadable) {
     warnings.push(unreadableRecordEditsDroppedWarning(expressId, recordType));
@@ -255,6 +262,7 @@ function applyAttributeMutations(
   schemaVersion: IfcSchemaVersion,
   onRejected: OnRejected | undefined,
   rounded: RoundedSlots,
+  countSchema: IfcSchemaVersion | undefined,
 ): string {
   const frame = stepRecordFrame(entityText);
   if (frame === null) return entityText;
@@ -292,12 +300,13 @@ function applyAttributeMutations(
     // The source path shares every `$`-slot hole with the overlay-created
     // path, because a source record has plenty of `$` slots of its own. Both
     // go through the one helper below.
+    let reason: string | undefined;
     const serialized = noteSlot(rounded, index, (note) =>
-      serializeNamedAttribute(entityType, index, value, args[index], realSlots, schemaVersion, note));
+      serializeNamedAttribute(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema, (r) => { reason = r; }));
     if (serialized === null) {
       // Slot untouched AND reported. Not counted as a change: claiming a
       // modification we did not make is the failure this avoids.
-      onRejected?.(attrName, notANumber(value));
+      onRejected?.(attrName, reason ?? notANumber(value, realSlots.has(index)));
       continue;
     }
     args[index] = serialized;
@@ -322,7 +331,9 @@ function applyPositionalMutations(
   positionals: Map<number, IfcAttributeValue>,
   entityType: string,
   schemaVersion: IfcSchemaVersion,
+  onRejected: OnRejected | undefined,
   rounded: RoundedSlots,
+  countSchema: IfcSchemaVersion | undefined,
 ): string {
   const frame = stepRecordFrame(entityText);
   if (frame === null) return entityText;
@@ -332,11 +343,21 @@ function applyPositionalMutations(
   const args = splitTopLevelStepArguments(frameArgs(entityText, frame));
   if (args === null) return entityText;
   const realSlots = getRealTypedSlots(entityType, schemaVersion);
+  let names: readonly string[] | undefined;
   let changed = false;
   for (const [index, value] of positionals) {
     if (index < 0 || index >= args.length) continue;
-    args[index] = noteSlot(rounded, index, (note) =>
-      serializePositionalOverride(entityType, index, value, args[index], realSlots, schemaVersion, note));
+    let rejected: { value: unknown } | undefined;
+    const serialized = noteSlot(rounded, index, (note) =>
+      serializePositionalOverride(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema, (bad) => { rejected = { value: bad }; }));
+    if (serialized === null) {
+      if (rejected) {
+        names ??= schemaAttributeNames(entityType, schemaVersion);
+        onRejected?.(names[index] ?? String(index), notANumber(rejected.value, realSlots.has(index)));
+      }
+      continue;
+    }
+    args[index] = serialized;
     changed = true;
   }
   if (!changed) return entityText;

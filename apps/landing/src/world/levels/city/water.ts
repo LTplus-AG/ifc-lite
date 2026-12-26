@@ -44,7 +44,7 @@ vec3 mirrored(vec3 from, vec3 up, vec3 calm) {
   if (hit != vec3(0.0)) {
     // Facades and crowns seen from the water: the photograph's colour from farther off, lit from the side.
     vec3 seen = max(textureLod(photoFar, hit.xz / ${(PHOTO * 2).toFixed(1)} + 0.5, 5.0).rgb, vec3(0.03));
-    vec3 shown = mix(vec3(dot(seen, vec3(0.3, 0.59, 0.11))) * vec3(0.95, 1.0, 0.92), seen, 0.45) * 0.8 * (ambient * 0.75 + sunLight * 0.24 * smoothstep(-0.2, 0.9, dot(normalize(toSun.xz), -normalize(up.xz)) * 0.5 + 0.5));
+    vec3 shown = mix(vec3(dot(seen, vec3(0.3, 0.59, 0.11))) * vec3(0.95, 1.0, 0.92), seen, 0.45) * 0.8 * (ambient * 0.75 + sunLight * 0.24 * smoothstep(-0.2, 0.9, dot(normalize(toSun.xz), -normalize(up.xz + 1e-5)) * 0.5 + 0.5));
     // Its outline trembles with the waves; from near by it is a soft edge, not single pixels.
     return mix(skyColour(up), shown, max(1.0 - closeUp, smoothstep(0.0, 7.0, deep)));
   }
@@ -81,7 +81,7 @@ float toShore(vec2 from, vec2 way) {
  * waves, and are lost in them after some thirty metres.
  */
 vec3 mirroredNear(vec3 from, vec3 up, vec3 ray, vec2 wave) {
-  vec2 way = normalize(ray.xz);
+  vec2 way = normalize(ray.xz + 1e-5);
   // Looked for side by side and shaken by the waves, or a corner of the quay draws a straight line across the lake.
   vec2 aside = vec2(-way.y, way.x);
   float shaken = dot(wave, vec2(150.0, -110.0));
@@ -127,7 +127,7 @@ void main() {
   calm.y = abs(calm.y) + 0.02;
   calm = normalize(calm);
   // Slopes too small to draw still tip the water towards the sky: a roughened lake reflects more.
-  float fresnel = 0.02 + 0.98 * pow(1.0 - max(0.0, dot(-ray, normal)) * mix(1.0, 0.90, local * smoothstep(0.3, 0.7, breeze)), 5.0);
+  float fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(-ray, normal), 0.0, 1.0) * mix(1.0, 0.90, local * smoothstep(0.3, 0.7, breeze)), 5.0);
   // Deep water swallows light; only the shelf along the quay shows its bed.
   vec3 bed = min(photo(p, 3.0), vec3(0.060, 0.095, 0.080));
   float shelf = smoothstep(0.058, 0.094, bed.g);

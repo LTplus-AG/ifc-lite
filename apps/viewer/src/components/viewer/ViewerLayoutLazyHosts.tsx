@@ -16,12 +16,16 @@ import { useTourStore } from '@/lib/tours/tour-store';
 import { useViewerStore } from '@/store';
 import { loadBuiltinCommands } from '@/lib/commands/modeling/lazy-edit-commands';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
+import { useExportChangesWarnings } from './export-changes-warnings-store';
 
 const EntityContextMenu = lazyChunk(() =>
   Promise.all([import('./EntityContextMenu'), ensureMutationAuthoringRuntime()]).then(([m]) => ({ default: m.EntityContextMenu })),
 );
 const AnonymizedExportDialog = lazyChunk(() =>
   import('./anonymized-export/AnonymizedExportDialog').then((m) => ({ default: m.AnonymizedExportDialog })),
+);
+const ExportChangesWarnings = lazyChunk(() =>
+  import('./ExportChangesWarnings').then((m) => ({ default: m.ExportChangesWarnings })),
 );
 const TourHost = lazyChunk(() =>
   import('@/components/tours/TourHost').then((m) => ({ default: m.TourHost })),
@@ -99,6 +103,13 @@ export function AnonymizedExportDialogHost() {
       <Suspense fallback={null}><AnonymizedExportDialog surface="context_menu" /></Suspense>
     </ChunkHost>
   );
+}
+
+/** Here, not beside the button: the panel that started the export can be closed before it is finished (#14871). */
+export function ExportChangesWarningsHost() {
+  const mounted = useLatch(useExportChangesWarnings((s) => s.files.length > 0));
+  if (!mounted) return null;
+  return <Suspense fallback={null}><ExportChangesWarnings /></Suspense>;
 }
 
 export function TourHostLazy() {

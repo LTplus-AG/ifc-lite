@@ -105,7 +105,7 @@ function FrameControls({site,frame,defaults,onLoadingChange}: SurroundingsProps 
   return <section className="space-y-2 border-t pt-2">
     <fieldset ref={watch} disabled={loading} className="min-w-0 space-y-2">
       <legend className="font-medium">{t('solarAnalysis.surroundings')}</legend>
-      <div className="grid grid-cols-3 items-end gap-1">
+      <div className="grid grid-cols-3 items-end gap-1 @max-3xs/panel:grid-cols-1">
         {(['radius','terrainRadius','horizonRadius'] as const).map(key=>
           <label key={key}>{t(`solarAnalysis.${key}`)}
             <select className={field} value={settings[key]} onChange={e=>{

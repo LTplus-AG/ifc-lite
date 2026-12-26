@@ -137,6 +137,8 @@ export function useFilterRuleOptions(rules: readonly FilterRule[], modelIdOverri
     }
     return Array.from(set);
   }, [rules]);
+  // Text edits recreate the rule list even when the ordered class scope is equal.
+  const selectedTypesKey = JSON.stringify(selectedTypes);
 
   const hasPropOrQty = useMemo(
     () => rules.some((r) => r.kind === 'property' || r.kind === 'quantity'),
@@ -152,8 +154,8 @@ export function useFilterRuleOptions(rules: readonly FilterRule[], modelIdOverri
     const cached = schemaEntry?.psetQto ?? null;
     if (!activeStore || !hasPropOrQty || selectedTypes.length === 0) return cached;
     return discoverPropertyAndQuantitySchema(activeStore, selectedTypes, activeView);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- property and quantity edits change `activeView` in place
-  }, [activeStore, activeView, mutationVersion, hasPropOrQty, selectedTypes, schemaEntry?.psetQto]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- selectedTypesKey captures the classes; property edits change activeView in place
+  }, [activeStore, activeView, mutationVersion, hasPropOrQty, selectedTypesKey, schemaEntry?.psetQto]);
 
   return {
     modelOptions,

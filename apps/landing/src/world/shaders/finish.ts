@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** The last pass: lens, tone, the drawing modes with their wipe, and the stills. */
-import { NOISE, SPACE, TONE } from './common.js';
+import { FINITE, NOISE, SPACE, TONE } from './common.js';
 import { ALIVE } from '../life/overlay.js';
 import { DRAWING } from './drawing.js';
 
@@ -12,6 +12,7 @@ precision highp float;
 ${SPACE}
 ${TONE}
 ${NOISE}
+${FINITE}
 uniform sampler2D source, depth, glow, lens;
 uniform vec2 texel;
 uniform float exposure, bloom, blur;
@@ -19,7 +20,8 @@ uniform int modeFrom, modeTo;
 uniform float wipe;          // 0..1, how much of modeTo is on screen
 uniform sampler2D plateA, plateB;
 uniform vec4 frameA, frameB; // plate uv = 0.5 + (ndc * xy + zw) * 0.5
-uniform vec2 plateAlpha;
+uniform vec2 plateAlpha;     // over the photograph
+uniform vec2 plateInstead;   // over the other modes: what stands in for a level that is not there
 uniform vec2 plateFeather;   // width of the soft border while a plate stands in at another scale; below 0 it lies on nothing
 in vec2 vUv;
 out vec4 color;
@@ -27,7 +29,7 @@ ${DRAWING}
 ${ALIVE}
 
 vec3 photograph() {
-  vec3 light = texture(source, vUv).rgb;
+  vec3 light = mended(source, vUv);
   if (blur > 0.0) {
     vec4 soft = texture(lens, vUv);
     light = mix(light, soft.rgb, smoothstep(0.06, 0.4, soft.a));
@@ -40,7 +42,7 @@ uniform sampler2D painted;   // a level that draws a mode by itself
 uniform float paintedShare;
 vec3 pictureIn(int mode) {
   if (mode == 0) return photograph();
-  vec3 own = paintedShare > 0.0 ? encode(texture(painted, vUv).rgb) : vec3(0.0);
+  vec3 own = paintedShare > 0.0 ? encode(finite(texture(painted, vUv).rgb)) : vec3(0.0);
   if (paintedShare >= 1.0) return own;
   return mix(mode == 1 ? drawing() : triangles(), own, paintedShare);
 }
@@ -60,11 +62,10 @@ void main() {
   float front = wipe * 1.0;
   int mode = vUv.x < front ? modeTo : modeFrom;
   vec3 c = pictureIn(mode);
-  if (mode == 0) {
-    c = plateOver(c, plateA, frameA, plateAlpha.x, plateFeather.x);
-    c = plateOver(c, plateB, frameB, plateAlpha.y, plateFeather.y);
-    c = alive(c);
-  }
+  vec2 share = mode == 0 ? plateAlpha : plateInstead;
+  c = plateOver(c, plateA, frameA, share.x, plateFeather.x);
+  c = plateOver(c, plateB, frameB, share.y, plateFeather.y);
+  if (mode == 0) c = alive(c);
   if (wipe > 0.0 && wipe < 1.0) {
     float rule = 1.0 - smoothstep(stroke * 0.75, stroke * 0.75 + 1.0, abs(vUv.x - front) / texel.x);
     c = mix(c, vec3(0.890, 0.024, 0.075), rule);

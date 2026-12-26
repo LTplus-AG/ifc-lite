@@ -21,7 +21,7 @@ import type { StateCreator } from 'zustand';
 import { DEFAULT_ROOM_CREATION, type RoomCreationOptions } from '@/lib/rooms/room-creation-options';
 import type { ProfileSection, ProfileSectionType } from '@ifc-lite/create';
 import { defineSliceTeardown } from '../teardown.js';
-import { sectionOfType } from '@/lib/profile-section/profile-kinds';
+import { buildProfileSection as sectionOfType } from '@/lib/profile-section/build-profile-section';
 
 export type AuthoredElementKind =
   | 'wall'

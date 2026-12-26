@@ -4,10 +4,12 @@
 
 /**
  * Carries visibility between a host element and its openings, projections and
- * surface features for a visible-only STEP export. `getVisibleEntityIds` in
- * `./visible-entity-ids.ts` classifies every entity first and calls this last.
+ * surface features for a visible-only export. `getVisibleEntityIds` in
+ * `./visible-entity-ids.ts` (STEP) and `buildIfc5VisibleSet` in
+ * `./ifc5-entity-maps.ts` (IFCX) classify every entity first and call this last.
  */
 
+import { flattenRelationshipEdges } from '@ifc-lite/data';
 import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { getFeatureElementTypes, isUnconditionalRootType } from './entity-type-sets.js';
@@ -86,6 +88,19 @@ function computeSccs(
   return { sccs, compOf };
 }
 
+/** Host and features of every parsed relation, for a store that has no STEP records to read them from. */
+function graphRelations(dataStore: IfcDataStore): Map<number, { hostId: number; featureIds: number[] }> {
+  const relations = new Map<number, { hostId: number; featureIds: number[] }>();
+  const hosting = new Set(HOST_FEATURE_RELATIONS.map((relation) => relation.edge));
+  for (const { type, sourceId, targetId, relationshipId } of flattenRelationshipEdges(dataStore.relationships.forward)) {
+    if (!hosting.has(type)) continue;
+    const relation = relations.get(relationshipId);
+    if (relation) relation.featureIds.push(targetId);
+    else relations.set(relationshipId, { hostId: sourceId, featureIds: [targetId] });
+  }
+  return relations;
+}
+
 /**
  * Propagate visibility from building elements to their hosted openings,
  * projections and surface features using indexed iterative O(V + E) SCC + BFS
@@ -107,11 +122,20 @@ export function propagateOpeningVisibility(
   hiddenIds: Set<number>,
   isolatedIds: Set<number> | null,
   index?: EffectiveEntityIndex,
-): void {
+): Set<number> {
+  const excludedSelected = new Set<number>();
+  const dropFromRoots = (id: number): void => {
+    const wasRoot = roots.delete(id);
+    hiddenProductIds.add(id);
+    if (wasRoot && isolatedIds !== null && isolatedIds.has(id) && !hiddenIds.has(id)) {
+      excludedSelected.add(id);
+    }
+  };
   const source = dataStore.source;
   const sourceBytes = source && source.byteLength > 0 ? asSourceBytes(source) : null;
   // @raw-entity-enumeration-ok Step export supplies effective relationship buckets; MergeExporter reparses edits before this fallback
   const byType = index?.byType ?? dataStore.entityIndex.byType;
+  const parsed = sourceBytes === null && dataStore.relationships ? graphRelations(dataStore) : null;
   const effectiveTypeOf = (id: number): string | undefined => {
     if (index) {
       if (typeof index.typeOf === 'function') return index.typeOf(id);
@@ -182,6 +206,11 @@ export function propagateOpeningVisibility(
               listedFeatures = lists[5];
             }
           }
+        } else {
+          const relation = parsed?.get(relId);
+          relatingElementId = relation?.hostId;
+          if (featureIsSet) listedFeatures = relation?.featureIds ?? [];
+          else relatedFeatureId = relation?.featureIds[0];
         }
         if (index && typeof index.effectiveAttributeRef === 'function' && index.hasSourceMutation?.(relId)) {
           relatingElementId = index.effectiveAttributeRef(relId, hostAttr, relatingElementId);
@@ -221,7 +250,7 @@ export function propagateOpeningVisibility(
     }
   }
 
-  if (edges.length === 0 && listedEdges.length === 0) return;
+  if (edges.length === 0 && listedEdges.length === 0) return excludedSelected;
 
   const { sccs, compOf } = computeSccs(nodes, outgoing);
   const compCount = sccs.length;
@@ -288,8 +317,7 @@ export function propagateOpeningVisibility(
     if (comp === undefined || activeComp[comp] === 0) continue;
     if (supported.has(featureId) || isUnconditionalRoot(featureId)) continue;
     if (!roots.has(featureId) && !hiddenProductIds.has(featureId)) continue;
-    hiddenProductIds.add(featureId);
-    roots.delete(featureId);
+    dropFromRoots(featureId);
   }
 
   if (listedEdges.length > 0) {
@@ -318,8 +346,7 @@ export function propagateOpeningVisibility(
         .filter((id) => validHosts.get(id)?.every((host) => hiddenProductIds.has(host)));
       for (const id of [...(listedOutgoing.get(hidden[head]) ?? []), ...orphaned]) {
         if (seen.has(id) || isUnconditionalRoot(id) || (!roots.has(id) && !hiddenProductIds.has(id))) continue;
-        hiddenProductIds.add(id);
-        roots.delete(id);
+        dropFromRoots(id);
         seen.add(id);
         hidden.push(id);
       }
@@ -333,4 +360,5 @@ export function propagateOpeningVisibility(
     if (!hiddenProductIds.has(hostId) && !hiddenProductIds.has(featureId)) visibleRelations.add(relId);
   }
   for (const { relId } of pairs) if (!visibleRelations.has(relId)) roots.delete(relId);
+  return excludedSelected;
 }

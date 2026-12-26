@@ -4,6 +4,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
+import { releaseCpuMeshBuffers } from '../geometry-cpu-release.js';
+import { isReleasedMesh, meshGeometryCounts } from '../released-mesh-provenance.js';
 import { ModelRotationBaker, type RotationTarget } from './rotation-bake.js';
 import type { MeshPrune } from './rotation-baseline.js';
 import { degreesToRadians, ZERO_ROTATION, type ModelRotation } from './rotation.js';
@@ -269,6 +271,16 @@ describe('ModelRotationBaker', () => {
     // The baseline is dropped at zero, so a placement left rotated here is
     // unrecoverable — a silent, permanent error while the UI reports 0°.
     assert.deepEqual(placement(value), pristine, 'the released mesh kept its rotated placement');
+  });
+
+  it('#14908 leaves a released mesh known as released, with the counts it had', () => {
+    const baker = new ModelRotationBaker(), value = releasable(), [mesh] = value.meshes;
+    releaseCpuMeshBuffers(value.meshes);
+    for (const rotation of [SKEW, OTHER, ZERO_ROTATION]) {
+      baker.reconcile(targets(value, rotation));
+      assert.ok(isReleasedMesh(mesh));
+      assert.deepEqual(meshGeometryCounts(mesh), { triangles: 1, vertices: 3 });
+    }
   });
 
   it('re-bakes a released mesh from its pristine placement rather than compounding', () => {

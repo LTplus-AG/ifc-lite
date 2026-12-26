@@ -32,6 +32,8 @@ import { hasUnboundedStreamingModel, UNBOUNDED_SCHEDULE_IMPORT_REASON } from '@/
 import { resolveScheduleSourceModelId } from '@/store/slices/schedule-edit-helpers';
 import { rememberSchedule, replacesOtherSchedule } from '@/store/slices/pending-outside-view';
 import { toast } from '@/components/ui/toast';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { refusalFrom, shownRefusal } from '@/lib/refusal';
 import { sanitizeFilename } from '@/lib/export/download.js';
 import { importScheduleFromText, type ScheduleImportResult } from './import/index.js';
 import { decodeScheduleFileBytes } from './import/decode-text.js';
@@ -103,17 +105,11 @@ export interface ImportOutcome {
  * a direct assertion on the returned string instead of a mocked toast.
  */
 export function describeImportOutcome(result: ScheduleImportResult, fileName: string): ImportOutcome {
-  const taskWord = result.taskCount === 1 ? 'task' : 'tasks';
-  const seqWord = result.sequenceCount === 1 ? 'dependency' : 'dependencies';
-  const summary =
-    `Imported ${result.taskCount} ${taskWord}, ${result.sequenceCount} ${seqWord} from "${fileName}". ` +
-    'Tasks are not linked to IFC elements yet — assign them manually or with a script.';
+  const summary = shownRefusal(featureRefusal('schedule.imported', { file: fileName,
+    tasks: featureRefusal('schedule.tasks', { count: result.taskCount }), links: featureRefusal('schedule.links', { count: result.sequenceCount }) }));
   if (result.warnings.length === 0) return { kind: 'success', message: summary };
-  const preview = result.warnings.slice(0, 2).map(w => w.message).join(' ');
-  return {
-    kind: 'warning',
-    message: `${summary} ${result.warnings.length} warning${result.warnings.length === 1 ? '' : 's'}: ${preview}`,
-  };
+  const preview = result.warnings.slice(0, 2).map(warning => shownRefusal(warning)).join(' ');
+  return { kind: 'warning', message: `${summary} ${shownRefusal(featureRefusal('schedule.warnings', { count: result.warnings.length, preview }))}` };
 }
 
 /** The model an imported schedule goes to: the active one, or '__legacy__' without models. */
@@ -167,7 +163,7 @@ export function useScheduleFileImport() {
           'color:#e0a72e;font-weight:bold',
         );
         for (const w of result.warnings) {
-          console.warn(`[${w.code}]${w.line !== undefined ? ` line ${w.line}:` : ''} ${w.message}`);
+          console.warn(`[${w.code}]${w.line !== undefined ? ` line ${w.line}:` : ''} ${w.reason}`);
         }
         console.groupEnd();
       } catch (err) {
@@ -243,11 +239,9 @@ export function useScheduleFileImport() {
         try {
           result = importScheduleFromText(file.name, text);
         } catch (err) {
-          // Parser errors are written to be user-facing (see
-          // import/mspdi.ts, import/csv.ts) — surface the message unchanged
-          // rather than a generic "import failed".
-          const message = err instanceof Error ? err.message : String(err);
-          toast.error(translate('notices.schedule.importFailed', { file: displayFileName, reason: message }));
+          // Parser errors are written to be user-facing (see import/mspdi.ts,
+          // import/csv.ts), so the toast quotes them.
+          toast.error(translate('notices.schedule.importFailed', { file: displayFileName, reason: shownRefusal(refusalFrom(err)) }));
           return;
         }
 

@@ -5,11 +5,12 @@
 //! Property set extraction.
 
 use super::property_value::{
-    fmt_number, infer_data_type, member_list, property_reference_label, shared_member_type, resolve_complex_property_value,
+    infer_data_type, member_list, number_text, property_reference_label, shared_member_type, resolve_complex_property_value,
     resolve_single_value, spent_listing,
 };
 use ifc_lite_core::limits::{complex_property_listing_bytes, ComplexPropertyBudget};
 use ifc_lite_core::IfcType;
+use super::refused::RefusedRecords;
 use super::jobs::SplitDecoder;
 use super::types::{EntityJob, Property, PropertySet};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
@@ -22,6 +23,7 @@ pub(super) fn extract_properties(
     jobs: &[&EntityJob],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
+    refused: &RefusedRecords,
 ) -> Vec<PropertySet> {
     // First, collect all PropertySet entities
     // PERF: Use eq_ignore_ascii_case to avoid string allocation per comparison
@@ -40,7 +42,7 @@ pub(super) fn extract_properties(
     let mut sets: Vec<(PropertySet, Vec<(usize, u32)>)> = pset_jobs
         .par_iter()
         .map_init(
-            || SplitDecoder::new(content, entity_index),
+            || SplitDecoder::new(content, entity_index).reporting_to(refused),
             |split, job| {
                 let local_decoder = split.next_job(job);
                 let entity = local_decoder.decode_at(job.start, job.end).ok()?;
@@ -104,7 +106,7 @@ pub(super) fn extract_properties(
         )
         .flatten()
         .collect();
-    resolve_complex_properties(&mut sets, content, entity_index);
+    resolve_complex_properties(&mut sets, content, entity_index, refused);
     sets.into_iter().map(|(set, _)| set).collect()
 }
 
@@ -120,11 +122,13 @@ fn resolve_complex_properties(
     sets: &mut [(PropertySet, Vec<(usize, u32)>)],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
+    refused: &RefusedRecords,
 ) {
     if sets.iter().all(|(_, complex)| complex.is_empty()) {
         return;
     }
     let mut decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
+    refused.watch(&mut decoder);
     let mut budget = ComplexPropertyBudget::for_input(content.len());
     // Walked once per complex property id; a repeat listing reuses the value,
     // charged what it keeps (`ComplexPropertyBudget::listing`).
@@ -134,6 +138,7 @@ fn resolve_complex_properties(
             resolve_complex_into(&mut set.properties[index], prop_id, &mut decoder, &mut budget, &mut memo);
         }
     }
+    refused.collect(&decoder);
     if budget.cuts() > 0 {
         tracing::warn!(
             cuts = budget.cuts(),
@@ -234,36 +239,27 @@ fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_n
             let upper_attr = entity.get(slot::IfcPropertyBoundedValue::UPPER_BOUND_VALUE.index());
             let lower_attr = entity.get(slot::IfcPropertyBoundedValue::LOWER_BOUND_VALUE.index());
             let set_point_attr = entity.get(slot::IfcPropertyBoundedValue::SET_POINT_VALUE.index());
-            let upper = upper_attr.and_then(|v| v.as_float());
-            let lower = lower_attr.and_then(|v| v.as_float());
-            let set_point = set_point_attr.and_then(|v| v.as_float());
-            let display_value = set_point.or(upper).or(lower);
+            let upper = upper_attr.and_then(number_text);
+            let lower = lower_attr.and_then(number_text);
+            let set_point = set_point_attr.and_then(number_text);
+            let display_value = set_point.as_ref().or(upper.as_ref()).or(lower.as_ref());
             match display_value {
                 None => (String::new(), "null".into(), None, None),
-                Some(dv) => {
-                    let mut display = fmt_number(dv);
-                    if let (Some(lo), Some(hi)) = (lower, upper) {
+                Some(shown) => {
+                    let mut display = shown.clone();
+                    if let (Some(lo), Some(hi)) = (&lower, &upper) {
                         // en-dash to match the WASM display exactly.
-                        display.push_str(&format!(" [{} \u{2013} {}]", fmt_number(lo), fmt_number(hi)));
+                        display.push_str(&format!(" [{lo} \u{2013} {hi}]"));
                     }
                     let data_type = infer_data_type(set_point_attr)
                         .or_else(|| infer_data_type(upper_attr))
                         .or_else(|| infer_data_type(lower_attr));
-                    // Every defined bound is a candidate, deduped exactly like
-                    // the WASM side: lower always; upper unless == lower;
-                    // setPoint unless it equals either bound.
+                    // Every defined bound is a candidate, each once, in the
+                    // WASM side's order: lower, upper, set point.
                     let mut candidates: Vec<String> = Vec::new();
-                    if let Some(lo) = lower {
-                        candidates.push(fmt_number(lo));
-                    }
-                    if let Some(hi) = upper {
-                        if Some(hi) != lower {
-                            candidates.push(fmt_number(hi));
-                        }
-                    }
-                    if let Some(sp) = set_point {
-                        if Some(sp) != lower && Some(sp) != upper {
-                            candidates.push(fmt_number(sp));
+                    for text in [lower, upper, set_point].into_iter().flatten() {
+                        if !candidates.contains(&text) {
+                            candidates.push(text);
                         }
                     }
                     let values = if candidates.is_empty() { None } else { Some(candidates) };

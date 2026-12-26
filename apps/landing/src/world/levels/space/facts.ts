@@ -4,6 +4,7 @@
 
 /** Hover facts. Baked groups carry, per vertex, which element of the IFC file they came from (`_part`). */
 import { BufferAttribute, InterleavedBufferAttribute, Mesh, Object3D } from 'three';
+import { fetchJson } from '../../again.js';
 import type { IfcFact, LevelContext } from '../../contract.js';
 
 interface ModelFile {
@@ -21,9 +22,7 @@ const partOf = (mesh: Mesh): Attribute | undefined => mesh.geometry.getAttribute
 
 /** `parts[i]` is the expressId behind part number i; 0 stands for furniture, which is not in the model. */
 export async function loadFacts(context: LevelContext, parts: readonly number[]): Promise<Facts> {
-  const response = await fetch(context.asset('model/terrace.json'), { signal: context.signal });
-  if (!response.ok) throw new Error(`terrace.json: ${response.status}`);
-  const file = (await response.json()) as ModelFile;
+  const file = await fetchJson<ModelFile>(context.asset('model/terrace.json'), context);
   const known = new Map<number, IfcFact>([...file.elements, ...file.spaces].map((e) => [e.expressId, e]));
   return {
     describe(object, face) {

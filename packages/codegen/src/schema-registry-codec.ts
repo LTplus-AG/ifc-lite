@@ -250,8 +250,8 @@ export function encodeSchemaRegistry(reg: RegistryData): EncodedSchemaRegistry {
 }
 
 /**
- * The decoder as emitted into each generated `schema-registry.ts` (the same
- * algorithm as {@link decodeSchemaRegistry}, typed against that module's own
+ * The decoder as emitted beside each generated `schema-registry.ts` (the same
+ * algorithm as {@link decodeSchemaRegistry}, typed against that module's
  * `SchemaRegistry` interfaces). Contains no backtick.
  */
 export const SCHEMA_REGISTRY_DECODER_SOURCE = `type EncodedEntityRow = [number, number, number, number[], number[] | 0, number[] | 0];

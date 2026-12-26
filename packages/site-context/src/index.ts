@@ -72,8 +72,10 @@ export {
   DEFAULT_MAPTERHORN_BUDGET,
   prepareTerrainTileSnapshot,
   readTerrainGround,
+  readTerrainHeight,
   type DecodeTile,
   type MapterhornBudget,
+  type TerrainHeight,
   type TerrainTileOptions,
 } from './providers/mapterhorn.js';
 export {

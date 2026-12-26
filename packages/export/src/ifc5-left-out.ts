@@ -27,8 +27,9 @@ export interface Ifc5LeftOutElement extends Ifc5ElementRef {
    * `opening`: the shape of its wall or slab already has the hole, and a solid opening would close it.
    * `changed-type`: a type object the session edited or created; the file holds occurrences only.
    * `type`: any other type object named in `isolatedEntityIds`.
+   * `host-excluded`: a selected opening, projection or surface feature left out because its host is not in the export (#15096).
    */
-  reason: 'opening' | 'changed-type' | 'type';
+  reason: 'opening' | 'changed-type' | 'type' | 'host-excluded';
 }
 
 type ElementKind = 'element' | 'opening' | 'type' | 'unknown' | 'other';

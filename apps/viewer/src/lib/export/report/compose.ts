@@ -16,13 +16,15 @@
 import type { Aggregation, ReportPageSetup } from '@ifc-lite/charts';
 import { countRows, rowCountHeader } from '@/lib/charts/row-noun';
 import { isRecordedChart } from '@/lib/charts/chart-source';
+import { REPORT_MARGIN } from './report-constants.js';
+
+export { REPORT_MARGIN };
 
 export const PAGE_SIZES_PT: Record<ReportPageSetup['size'], { w: number; h: number }> = {
   A4: { w: 595.28, h: 841.89 },
   A3: { w: 841.89, h: 1190.55 },
 };
 
-export const REPORT_MARGIN = 40;
 const TITLE_HEIGHT = 48;
 const HEADER_HEIGHT = 30;
 const FOOTER_HEIGHT = 24;
@@ -167,9 +169,9 @@ export function composeReport(input: ComposeReportInput): ReportLayout {
       // never a "ran and found nothing" result — see `aggregate()` in
       // `@ifc-lite/charts`, which only ever throws or returns a full
       // `Aggregation`, empty categories included). That is a different
-      // claim from "no data" and gets a different string, matching the
-      // on-screen card (`ChartCard.tsx`'s `subtitleFor`) word for word so
-      // the report never disagrees with what the user saw while editing.
+      // claim from "no data" and gets a different string, the English
+      // of the on-screen card (`ChartCard.tsx`'s `subtitleFor`), so the
+      // report never disagrees with what the user saw while editing.
       subtitle: chart.message ?? (agg
         ? `${plural(agg.categories.length, 'bucket')} · ${agg.spec.measure.agg === 'count' ? countRows(agg.total, agg.spec.source) : `${agg.total.toLocaleString()} ${agg.unit ?? ''}`.trim()}`
         : 'Cannot aggregate — edit the chart'),

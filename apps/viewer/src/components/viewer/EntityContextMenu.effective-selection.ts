@@ -3,10 +3,16 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
-import { type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import { canonicalEntityType } from '@/lib/canonical-entity-type';
 
-import { effectiveContextType } from '../../../../../packages/create/src/in-store/edit/effective-mutation-view.js';
-export { effectiveContextType };
+/** Source, retyped and authored IFC classes share the same effective view. */
+export function effectiveContextType(store: IfcDataStore, view: MutablePropertyView | null, expressId: number): string {
+  const type = view?.getEntityTypeMutation(expressId)?.newType
+    ?? view?.getNewEntity(expressId)?.type
+    ?? store.entities.getTypeName(expressId);
+  return type ? canonicalEntityType(type) : '';
+}
 
 /** Source, retyped, and created ids of the clicked entity's current IFC class. */
 export function sameEffectiveTypeIds(store: IfcDataStore, view: MutablePropertyView | null, expressId: number): number[] {

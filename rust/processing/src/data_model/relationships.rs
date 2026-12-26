@@ -4,6 +4,7 @@
 
 //! Relationship extraction.
 
+use super::refused::RefusedRecords;
 use super::slots::RelSlots;
 use super::jobs::SplitDecoder;
 use super::types::{EntityJob, Relationship};
@@ -17,6 +18,7 @@ pub(super) fn extract_relationships(
     jobs: &[EntityJob],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
+    refused: &RefusedRecords,
 ) -> Vec<Relationship> {
     // The schema-derived gate (issue #4205): a type is a relationship job iff
     // core's registry resolves a slot plan for it (`RelSlots::for_type`, which
@@ -41,7 +43,7 @@ pub(super) fn extract_relationships(
     let mut rels: Vec<Relationship> = rel_jobs
         .par_iter()
         .map_init(
-            || SplitDecoder::new(content, entity_index),
+            || SplitDecoder::new(content, entity_index).reporting_to(refused),
             |split, (job, slots)| {
                     let entity = split.next_job(job).decode_at(job.start, job.end).ok()?;
                     extract_relationship(&entity, job.type_name, job.id, *slots)
@@ -59,7 +61,7 @@ pub(super) fn extract_relationships(
     // resolve the WASM path's type fallback — mirroring
     // `extractTypeEntityOwnProperties`. A distinct rel_type keeps these out of
     // the DefinesByProperties graph (no phantom edges for inspector/IDS).
-    let type_links = extract_type_property_links(&rels, content, entity_index);
+    let type_links = extract_type_property_links(&rels, content, entity_index, refused);
     rels.extend(type_links);
     rels
 }
@@ -73,6 +75,7 @@ fn extract_type_property_links(
     rels: &[Relationship],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
+    refused: &RefusedRecords,
 ) -> Vec<Relationship> {
     use std::collections::BTreeSet;
 
@@ -89,7 +92,7 @@ fn extract_type_property_links(
     type_ids
         .par_iter()
         .map_init(
-            || SplitDecoder::new(content, entity_index),
+            || SplitDecoder::new(content, entity_index).reporting_to(refused),
             |split, &type_id| {
                 let decoder = split.next_lookup();
                 let mut out = Vec::new();

@@ -8,6 +8,7 @@ import type { ViewerState } from '@/store';
 import { hasAppearanceHistoryEntry } from '@/lib/appearance/history';
 import { applyRedoToView, applyUndoToView } from '@/store/slices/mutation-history-apply';
 import { leavesPartialPosition } from '@/lib/geo/complete-position';
+import { leavesRecordInUse } from '@/store/slices/mutation-parts-in-use';
 import { georefPatch } from '@/store/slices/mutation-history-replay';
 import { inverseMutationTargets, markReverted } from '@/store/slices/mutation-inverse-registry';
 import { mutationPermissionForModels, type MutationDenialReason } from '@/store/mutation-permission';
@@ -59,7 +60,8 @@ function replayable(mutation: Mutation): boolean {
   }
 }
 
-class PartialPositionError extends Error {}
+/** A reversal that would break what newer edits left: it is rolled back and refused. */
+class NewerDependencyError extends Error {}
 
 function applyTarget(store: StoreApi<ViewerState>, mutation: Mutation, direction: 'undo' | 'redo'): void {
   if (georef(mutation)) {
@@ -98,10 +100,15 @@ export function revertChangeOperation(store: StoreApi<ViewerState>, requested: C
       && !state.mutationViews.get(modelId)) return { ok: false, reason: 'missing-view' };
   }
   if (live.isTop) {
-    const ids = new Set(live.mutations.map(mutation => mutation.id));
+    const ids = new Set(live.mutations.map(mutation => mutation.id)), undone: string[] = [];
     for (const modelId of live.modelIds) {
-      const current = store.getState();
-      if (ids.has(current.undoStacks.get(modelId)?.at(-1)?.id ?? '')) current.undo(modelId);
+      const onTop = () => ids.has(store.getState().undoStacks.get(modelId)?.at(-1)?.id ?? '');
+      if (!onTop()) continue;
+      store.getState().undo(modelId);
+      if (!onTop()) { undone.push(modelId); continue; }
+      // Refused, since something else still uses what it would remove; the undo has said so. All models or none.
+      for (const each of undone.reverse()) store.getState().redo(each);
+      return { ok: false, reason: 'newer-conflict' };
     }
     // The viewer's Ctrl+Y addresses the active model. Keep the just-undone
     // operation reachable even when the drawer row belonged to another model.
@@ -142,9 +149,10 @@ export function revertChangeOperation(store: StoreApi<ViewerState>, requested: C
       applied.push(mutation);
     }
     // A position taken out from under a later edit would leave a conversion the export refuses: keep it as it was.
-    if (live.modelIds.some(modelId => leavesPartialPosition(store.getState(), modelId))) throw new PartialPositionError();
+    if (live.modelIds.some(modelId => leavesPartialPosition(store.getState(), modelId))) throw new NewerDependencyError();
+    if (leavesRecordInUse(store.getState(), applied)) throw new NewerDependencyError();
   } catch (error) {
-    if (error instanceof PartialPositionError) {
+    if (error instanceof NewerDependencyError) {
       for (const mutation of applied.reverse()) applyTarget(store, mutation, 'redo');
       return { ok: false, reason: 'newer-conflict' };
     }

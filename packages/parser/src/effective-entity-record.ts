@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { IfcAttributeValue } from '@ifc-lite/data';
-import { getAttributeNamesForSchema, normalizeIfcTypeName } from './ifc-schema.js';
+import { carryIntegerDigits } from './decoded-step-kind.js';
+import { normalizeIfcTypeName, resolveAttributeNamesForSchema } from './ifc-schema.js';
 import type { SchemaEntityNameSnapshot } from './schema-entity-name.js';
 
 /** Check a row up front and each aggregate before allocating its copy. The
@@ -43,8 +44,8 @@ export function retypedAttributes(
   snapshot?: SchemaEntityNameSnapshot,
 ): unknown[] {
   if (effectiveType.toUpperCase() === sourceType.toUpperCase()) return [...attributes];
-  const sourceNames = getAttributeNamesForSchema(sourceType, schemaVersion, snapshot);
-  if (sourceNames.length === 0) return [...attributes];
+  const sourceNames = resolveAttributeNamesForSchema(sourceType, schemaVersion, snapshot);
+  if (sourceNames === undefined) return [...attributes];
   const byName = new Map(sourceNames.map((name, index) => [name, attributes[index]]));
   return targetNames.map((name) => byName.get(name) ?? null);
 }
@@ -64,9 +65,10 @@ export function resolveEffectiveEntityRecord(
   beforeMaterialize?: MaterializationGuard,
 ): EffectiveEntityRecord {
   const type = edits.retype ? normalizeIfcTypeName(edits.retype) : entity.type;
-  const names = getAttributeNamesForSchema(type, schemaVersion, snapshot);
-  const attributes = names.length > 0
-    ? retypedAttributes(entity.type, entity.attributes, type, names, schemaVersion, snapshot)
+  const resolvedNames = resolveAttributeNamesForSchema(type, schemaVersion, snapshot);
+  const names = resolvedNames ?? [];
+  const attributes = resolvedNames !== undefined
+    ? retypedAttributes(entity.type, entity.attributes, type, resolvedNames, schemaVersion, snapshot)
     : [...entity.attributes];
   for (const [name, value] of edits.named) {
     const index = names.indexOf(name);
@@ -98,6 +100,7 @@ function literalReadValues(values: unknown[], checkArray?: ReturnType<Materializ
           copies.set(value, copy);
           const converted = source === values ? convertedValues.get(value) : undefined;
           if (converted) convertedValues.set(copy, converted);
+          carryIntegerDigits(value, copy);
           pending.push({ source: value, target: copy });
         }
         target[index] = copy;

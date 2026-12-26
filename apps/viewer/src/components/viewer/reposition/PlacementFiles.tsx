@@ -9,8 +9,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { downloadBlob, sanitizeFilename } from '@/lib/export/download';
-import { makePlacementManifest, parsePlacementManifest, type PlacementManifest } from '@/lib/model-placement/manifest';
-import { placementFrameKey } from '@/lib/model-placement/persistence';
+import { parsePlacementManifest, type PlacementManifest } from '@/lib/model-placement/manifest';
+import { placementFrameKey, workspacePlacementManifest } from '@/lib/model-placement/persistence';
+import { placementExportRefusal } from '@/lib/model-placement/loading-refusal';
 
 /** Imported files are validated before offering an explicit instance mapping. */
 export function PlacementFiles() {
@@ -38,8 +39,10 @@ export function PlacementFiles() {
   return <details className="border-t pt-2 text-xs"><summary>{t('repositionPanel.files.summary')}</summary>
     <p className="text-muted-foreground">{t('repositionPanel.files.intro')}</p>
     <Button size="sm" variant="outline" onClick={() => {
-      const state = useViewerStore.getState();
-      const value = makePlacementManifest(state.models, state.modelPlacement.placements, placementFrameKey(state));
+      const state = useViewerStore.getState(), refusal = placementExportRefusal(state);
+      setError(refusal ?? '');
+      if (refusal) return;
+      const value = workspacePlacementManifest(state);
       downloadBlob(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }), `${sanitizeFilename('model-placements')}.json`);
       trackExportCompleted({ format: 'json', surface: 'placement_panel' });
     }}>{t('repositionPanel.files.exportButton')}</Button>

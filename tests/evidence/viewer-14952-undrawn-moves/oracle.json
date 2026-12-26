@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "If shapes that the scene does not hold are not written, the shapes of a hidden model stay at their old place (#14952).",
+  "key": "apps/viewer/src/components/viewer/undrawn-moves.ts",
+  "mutation": "tests/evidence/viewer-14952-undrawn-moves/viewer-14952-undrawn-moves.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/undrawn-moves.test.tsx"
+}

@@ -149,7 +149,7 @@ const BASIS_ORDER: Readonly<Record<QuantityBasis, number>> = {
 /** What one element contributes to the totals, and what had to stay out. */
 export interface ElementQuantities {
   picked: PickedQuantity[];
-  /** Quantities that would have been picked, but whose own unit cannot be read. */
+  /** Quantities that would have been picked, but whose unit is not known. */
   unreadable: number;
 }
 

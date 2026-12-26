@@ -310,6 +310,22 @@ test('#14865 the fetch says when the sources differ from the release it installs
   assert.match((await fetch({}, ['--force'])).stderr, /could not compare/);
 });
 
+test('#14865 an installed context WASM is compared with a release tag that is here, and never fetches one', async (t) => {
+  const { root, aside, fetch } = await fixture(t);
+  await fetch();
+  const origin = join(aside, 'origin.git');
+  git(root, 'clone', '-q', '--bare', '.', origin);
+  git(root, 'remote', 'add', 'origin', origin);
+  const tag = `@ifc-lite/tiles3d@${VERSION}`;
+  git(root, 'tag', '-d', tag);
+  const local = () => execFileSync('git', ['tag', '--list', tag], { cwd: root, encoding: 'utf8' }).trim();
+  assert.match((await fetch({ npm_config_offline: 'true' })).stderr, /could not compare/);
+  assert.equal(local(), '', 'the installed path asked origin for the tag');
+  // A download does ask for it: origin is reachable and has the tag.
+  assert.doesNotMatch((await fetch({}, ['--force'])).stderr, /Warning/);
+  assert.equal(local(), tag);
+});
+
 test('a clean Vercel checkout takes the prebuilt path', async (t) => {
   const { root, bin, online } = await fixture(t);
   rmSync(join(root, 'node_modules'));

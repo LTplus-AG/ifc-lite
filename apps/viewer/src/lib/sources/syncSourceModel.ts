@@ -13,6 +13,7 @@ import { setSourceSyncProgress } from './downloadProgress';
 import { loadResolvedSourcePrefs } from './preferences';
 import { sanitizeModelFilename } from '@/lib/export/download';
 import { captureModelTags, restoreModelTags } from '../model-tags/carry-over.js';
+import { carryEllipsoidalMark } from '../geo/ellipsoidal-mark.js';
 
 const IFC_NAME_PATTERNS = ['*.ifc', '*.ifcx', '*.ifc5'];
 const LIST_PAGE_LIMIT = 200;
@@ -199,6 +200,7 @@ async function doSyncSourceModel({
   // restore the sibling collapse states addModel just collapsed.
   // Carry the user's model tags onto the replacement before the old id's are torn down (#4215).
   restoreModelTags(useViewerStore.getState(), captureModelTags(useViewerStore.getState(), [modelId]), modelId, replacementId);
+  carryEllipsoidalMark(useViewerStore.getState().cesiumEllipsoidalModelIds, replacementId, modelId); // and the mark that its heights are ellipsoidal
   removeModel(modelId);
   // Then drop every stored entity id that no longer belongs to a surviving
   // model: ids in the removed model's now-burned global-id range, its

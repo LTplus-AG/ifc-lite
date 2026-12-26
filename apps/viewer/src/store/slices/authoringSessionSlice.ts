@@ -257,7 +257,13 @@ export const createAuthoringSessionSlice: StateCreator<ViewerState, [], [], Auth
           ...(opts.startIn3D && { startIn3D: true }),
         },
       });
-      if (opts.command) get().startCommand(opts.command);
+      if (opts.command) {
+        get().startCommand(opts.command);
+      } else {
+        void import('@/lib/commands/modeling/builtin-resolvers').catch((error: unknown) => {
+          console.warn('[modeling] Failed to load workplane resolver:', error);
+        });
+      }
       return true;
     },
 

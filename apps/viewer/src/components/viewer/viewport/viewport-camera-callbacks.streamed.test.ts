@@ -142,7 +142,8 @@ function streamedModel(selected: { id: number | null; ids: Set<number> }, option
     store.updateIndex(new EntityBlockIndex(64), 1000, 1);
     bindTileLayerIndex({
       layer: { setHlodBoxes() {}, setOnCameraFrame() {}, hasTile: () => false }, renderer: { requestRender() {} },
-      isActiveLayer: () => true, store, tiles: [], boundsMinYup: CITY.min, boundsMaxYup: CITY.max, meshers, opfs: {},
+      isActiveLayer: () => true, store, tiles: [], boundsMinYup: CITY.min, boundsMaxYup: CITY.max, meshers,
+      opfs: { findTilesForProducts: async () => new Uint32Array() },
       signal: session.signal, onWarning: assert.fail,
       // The real session ends a moment later too, not within this call.
       onStorageLost: (error: Error) => { lost.push(error); void Promise.reject(error).catch(end); },

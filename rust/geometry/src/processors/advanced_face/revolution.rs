@@ -8,7 +8,8 @@ use crate::placement::{Axis1Placement, Axis2Placement};
 use crate::{scale_segments, Point3, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
-use super::edge_loop::extract_edge_loop_points_for_bounds;
+use super::angular::{angular_extent, full_turn_angle, Polar};
+use super::edge_loop::extract_boundary_loops;
 use super::bounds::{note_face_refused, noting_refusal};
 use super::curves::{resolve_present, Refused};
 use super::polyline::try_sample_curve_polyline;
@@ -128,13 +129,19 @@ pub(super) fn lower_revolution(
         .unwrap_or_else(|| Vector3::new(1.0, 0.0, 0.0));
     let axis_y = axis_dir.cross(&axis_x);
 
-    // Determine angular extent from the boundary edge points. We project each
-    // boundary point's radial vector to a [0, TAU) angle, then find the
-    // *largest gap* between sorted angles — the face occupies the complement.
-    // This robustly handles faces that straddle the θ=π discontinuity (e.g.
-    // a fillet at θ=−π/2..π) where naive min/max gives 3π/2 instead of π/2.
-    let boundary = extract_edge_loop_points_for_bounds(face, decoder, quality)?;
-    let (a_min, span) = angular_extent(&boundary, axis_origin, axis_x, axis_y);
+    // A boundary point on the axis (a dome's apex, a cone's tip) has no angle:
+    // `atan2(0, 0)` is 0, a spurious sample at 0 that splits the empty gap and
+    // rotates a partial span into it. It is skipped, as `natural_angle` skips
+    // an on-axis profile point, and so is a point whose angle is not finite,
+    // which made the span (NaN, NaN).
+    let boundary = extract_boundary_loops(face, decoder, quality)?;
+    let (a_min, span) = angular_extent(&boundary, |p| {
+        let v = p - axis_origin;
+        let (rx, ry) = (v.dot(&axis_x), v.dot(&axis_y));
+        let radius = rx.hypot(ry);
+        let angle = (radius > 1e-9).then(|| full_turn_angle(ry, rx)).filter(|a| a.is_finite());
+        Polar { radius, angle }
+    });
     let n_angle = scale_segments((span / (TAU / 36.0)).ceil() as usize, 4, 48, quality);
 
     // Preserve the profile's (rx, ry) — issue #674: collapsing to radius
@@ -153,7 +160,7 @@ pub(super) fn lower_revolution(
     // R(0) = identity, so the swept curve is its *natural* position at v=0.
     //
     // `(a_min, span)` here is the angular range of the FACE BOUNDARY POINTS
-    // around the axis (computed by largest-gap detection above). For a
+    // around the axis (computed by `angular_extent` above). For a
     // planar profile, every profile point shares the same natural angle
     // (the angle of the profile-plane around the axis), so the boundary
     // angle of a point at parameter v on the swept curve is
@@ -180,64 +187,4 @@ pub(super) fn lower_revolution(
 
     Ok(FaceGeometry::Revolution(RevolutionPlan { axis_origin, axis_x, axis_y,
         axis_dir, local_profile, n_angle, a_min, span, natural_angle, rtc }))
-}
-
-fn angular_extent(boundary: &[Point3<f64>], axis_origin: Point3<f64>,
-    axis_x: nalgebra::Vector3<f64>, axis_y: nalgebra::Vector3<f64>) -> (f64, f64) {
-    use std::f64::consts::TAU;
-    if boundary.is_empty() {
-        (0.0, TAU)
-    } else {
-        // A boundary point on the axis (a dome's apex, a cone's tip) has no
-        // angle: `atan2(0, 0)` is 0, a spurious sample at θ = 0 that splits
-        // the empty gap and rotates a partial span into it. It is skipped, as
-        // `natural_angle` skips an on-axis profile point, and so is a point
-        // whose angle is not finite, which made the span (NaN, NaN).
-        let mut angles: Vec<f64> = boundary
-            .iter()
-            .filter_map(|p| {
-                let v = p - axis_origin;
-                let (rx, ry) = (v.dot(&axis_x), v.dot(&axis_y));
-                if rx.hypot(ry) <= 1e-9 {
-                    return None;
-                }
-                let mut a = ry.atan2(rx);
-                if a < 0.0 {
-                    a += TAU;
-                }
-                a.is_finite().then_some(a)
-            })
-            .collect();
-        angles.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b)); // #7674
-        angles.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
-
-        if angles.len() < 2 {
-            (0.0, TAU)
-        } else {
-            let n = angles.len();
-            let mut max_gap = 0.0;
-            let mut max_gap_idx = 0usize;
-            for i in 0..n {
-                let next = if i + 1 < n { angles[i + 1] } else { angles[0] + TAU };
-                let gap = next - angles[i];
-                if gap > max_gap {
-                    max_gap = gap;
-                    max_gap_idx = i;
-                }
-            }
-            // The face occupies the complement of the largest gap. If the
-            // boundary samples are all on one side, the largest gap is on the
-            // other side, and the face spans angles[(idx+1)%n] → angles[idx]+TAU.
-            let start = angles[(max_gap_idx + 1) % n];
-            let end_raw = angles[max_gap_idx];
-            let end = if end_raw < start { end_raw + TAU } else { end_raw };
-            let s = end - start;
-            // If the gap is near zero or full, treat it as a full revolution.
-            if s < 1e-6 || s > TAU - 1e-6 {
-                (0.0, TAU)
-            } else {
-                (start, s)
-            }
-        }
-    }
 }

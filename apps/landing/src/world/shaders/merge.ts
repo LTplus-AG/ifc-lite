@@ -12,7 +12,7 @@
  *
  * What of the parent the child leaves uncovered goes from the origin outwards too, or from the horizon inwards.
  */
-import { SPACE } from './common.js';
+import { FINITE, SPACE } from './common.js';
 
 /**
  * How much has changed over at a point, from its distance to the child's origin in camera distances. merge.test.ts runs
@@ -46,6 +46,7 @@ float thinned(float share, float alpha) {
 export const MERGE = /* glsl */ `
 precision highp float;
 ${SPACE}
+${FINITE}
 uniform sampler2D parentColor, parentDepth, childColor, childDepth;
 uniform float parentWeight, childWeight, parentExposure, childExposure;
 uniform mat4 toChild;        // view space (camera distance 1) to the child's units
@@ -85,8 +86,8 @@ void main() {
   float dp = texture(parentDepth, vUv).r;
   float dc = texture(childDepth, vUv).r;
   vec4 parent = texture(parentColor, vUv), child = texture(childColor, vUv);
-  parent.rgb = min(parent.rgb * parentExposure, vec3(200.0));
-  child.rgb = min(child.rgb * childExposure, vec3(200.0));
+  parent.rgb = min(mended(parentColor, vUv) * parentExposure, vec3(200.0));
+  child.rgb = min(mended(childColor, vUv) * childExposure, vec3(200.0));
   float zp = distanceAt(dp);
   float zc = distanceAt(dc);
   if (portal) {

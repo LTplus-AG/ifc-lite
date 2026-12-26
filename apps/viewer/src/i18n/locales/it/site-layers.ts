@@ -8,6 +8,8 @@ export const siteLayersIt = {
   "siteContext.worldwide.confirmHeightHint": "Solo se le quote del modello usano già questo riferimento. Non viene convertito nulla.",
   "siteContext.worldwide.sourceHeightsEmptyHint": "Nessun edificio 3D caricato perché mancano le altezze sorgente in questa zona. Scegli 3D stimato o 2D piano per caricare esplicitamente le impronte.",
   "siteContext.worldwide.sourceHeightsKeptPreviousHint": "Gli edifici precedenti restano caricati perché mancano le altezze sorgente in questa zona. Scegli 3D stimato o 2D piano per sostituirli esplicitamente.",
+  "siteContext.worldwide.noBuildingsInArea": "Overture Maps non elenca alcun edificio in questa zona.",
+  "siteContext.worldwide.undergroundBuildingsOnly": { one: "Overture Maps elenca solo {count} edificio sotterraneo in questa zona; gli edifici sotterranei vengono omessi.", many: "Overture Maps elenca solo {count} edifici sotterranei in questa zona; gli edifici sotterranei vengono omessi.", other: "Overture Maps elenca solo {count} edifici sotterranei in questa zona; gli edifici sotterranei vengono omessi." },
   "siteContext.worldwide.tryEstimated3d": "Carica 3D stimato",
   "siteContext.worldwide.tryFlat2d": "Carica 2D piano",
   "siteContext.worldwide.hideContextBuilding": "Nascondi edificio di contesto",

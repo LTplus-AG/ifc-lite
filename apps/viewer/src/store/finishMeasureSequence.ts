@@ -15,6 +15,7 @@
  */
 
 import { resolve as translate } from '@/i18n/registry';
+import { handleChunkImportError } from '@/lib/lazy-chunk';
 import { useViewerStore } from './index.js';
 import { MIN_RADIUS_POINTS } from '@/components/viewer/tools/measure-modes/radius';
 
@@ -23,7 +24,9 @@ export function toastTooFewPoints(kind: 'polyline' | 'radius'): void {
   const message = kind === 'polyline'
     ? translate('notices.measure.polylineTooShort')
     : translate('notices.measure.radiusTooShort', { minimum: MIN_RADIUS_POINTS });
-  void import('@/components/ui/toast').then(({ toast }) => toast.error(message));
+  void import('@/components/ui/toast')
+    .then(({ toast }) => toast.error(message))
+    .catch((error: unknown) => handleChunkImportError(error, 'ui/toast'));
 }
 
 /** Finish the open polyline as an open length. False when none is open. */

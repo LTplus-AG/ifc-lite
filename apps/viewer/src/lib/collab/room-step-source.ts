@@ -114,6 +114,7 @@ export interface RoomEntityReads {
   baselineForPath?: (path: string) => LocalPlacement | null | undefined;
   pointForPath?: (path: string) => [number, number, number] | null | undefined;
   structuredForPath?: (path: string) => StructuredEntityState | null | undefined;
+  heldWalls?: ReadonlySet<string>;
   /** Every note on what a quantity measures. */
   declaredQuantities?: () => readonly DeclaredQuantity[];
   /** False once the room has an entity the reconstruction lacks, or the other way round. */
@@ -125,14 +126,17 @@ export function bindRoomStepSource(
   parsed: ParsedRoomStepSource,
   slot: ModelSlotRef & { movesAlong?: 'model' },
   roomPathToId: ReadonlyMap<string, number>,
-  { placementForPath, baselineForPath, pointForPath, structuredForPath, declaredQuantities, sameEntities }: RoomEntityReads = {},
+  { placementForPath, baselineForPath, pointForPath, structuredForPath, declaredQuantities, sameEntities, heldWalls }: RoomEntityReads = {},
 ): RoomSymbolicSource {
   const ownerIds = new Map<number, number>(), paths = new Map<number, string>();
+  const deletedHosts = new Set<number>();
   for (const expressId of parsed.seededIds) {
     const path = roomSlotPath(slot, parsed.dataStore.entities.getGlobalId(expressId)!);
     paths.set(expressId, path);
     const targetId = roomPathToId.get(path);
     if (targetId !== undefined) ownerIds.set(expressId, targetId);
+    else if (heldWalls?.has(path) && !structuredForPath?.(path)
+      && /^IfcWall(StandardCase|ElementedCase)?$/i.test(parsed.dataStore.entities.getTypeName(expressId))) deletedHosts.add(expressId);
   }
   const readRoom = (): RoomNow => {
     const placements = new Map<number, LocalPlacement>(), baselines = new Map<number, LocalPlacement>();
@@ -180,7 +184,7 @@ export function bindRoomStepSource(
     }
     return { placements, baselines, points, structuredPsets, structuredQuantities, structuredAttributes, sharedRecords, changedSharedRecords, otherPlacements, additions };
   };
-  const source: RoomSymbolicSource = { ...parsed, ownerIds, movesAlongModel: slot.movesAlong === 'model', ...readRoom() };
+  const source: RoomSymbolicSource = { ...parsed, ownerIds, deletedHosts, movesAlongModel: slot.movesAlong === 'model', ...readRoom() };
   source.current = () => sameEntities?.() === false ? null
     : { ...source, ...readRoom(), quantityNotes: declaredQuantities && notesByEntity(declaredQuantities(), paths) };
   return source;

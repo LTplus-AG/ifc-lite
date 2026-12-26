@@ -14,6 +14,8 @@ export interface RoomSymbolicSource {
   seededIds: ReadonlySet<number>;
   /** Portable STEP owner expressId → reconstructed room expressId. */
   ownerIds: ReadonlyMap<number, number>;
+  /** File walls deleted in the room whose hosted additions are held back. */
+  deletedHosts?: ReadonlySet<number>;
   /** The same for records without a GlobalId that the room holds as the file does (#14903). */
   sharedRecords?: ReadonlyMap<number, number>;
   /** Complete STEP rows authored in the room. References still use room paths. */

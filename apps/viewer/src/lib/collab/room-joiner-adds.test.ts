@@ -36,6 +36,8 @@ import { entityForPath, pathForEntity, registerEntityPath } from './entity-paths
 import { attachRemoteApply, type CollabDocApi } from './mutation-bridge.js';
 import { roomSlotRef } from './model-slot-ref.js';
 import { createRemoteOverlayEntity } from './remote-entity-create.js';
+import { deletedRoomEntity, noteDeletedRoomEntity } from './deleted-room-entities.js';
+import { exportModelStep } from '@/lib/export/model-step-export.js';
 import { StepExporter } from '@ifc-lite/export';
 import { canExportRoomAsStep, roomStepExportSource } from './room-step-export.js';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from './schema-attribute-names.js';
@@ -897,6 +899,79 @@ describe('the records of the file in a room (#14903)', () => {
         const duplicate = state().addHostedFill(room.modelId, host, spec);
         assert.ok('error' in duplicate && /overlap/i.test(duplicate.error), JSON.stringify(duplicate));
       }
+    });
+  }
+
+  const existing = '0existwall000000000000';
+  async function guestFile(room: Room, dataStore: IfcDataStore, warning?: RegExp) {
+    const result = await exportModelStep({
+      modelId: room.modelId, dataStore, options: { schema: 'IFC2X3', applyMutations: true }, scheduleState: null,
+    });
+    if (warning) assert.match(result.stats.warnings.join('\n'), warning);
+    else assert.doesNotMatch(result.stats.warnings.join('\n'), /still in the room|old place/i);
+    return parseStep(typeof result.content === 'string' ? result.content : new TextDecoder().decode(result.content));
+  }
+
+  for (const order of ['move first', 'place first', 'delete concurrently'] as const) {
+    it('keeps the same hosted paths through movement, deletion, rejoin and Undo: ' + order + ' (#14903)', async () => {
+      const room = await joinRoom(withExistingWall, { schema: 'IFC2X3' });
+      const third = room.person();
+      const other = collab.createCollabDoc(), wallPath = roomPath(existing);
+      const receive = () => roomYjs.applyUpdate(room.doc, roomYjs.encodeStateAsUpdate(other));
+      const send = () => roomYjs.applyUpdate(other, roomYjs.encodeStateAsUpdate(room.doc));
+      const move = () => collab.setEntityPlacement(other, wallPath, { location: [2, 0, 0] });
+      const remove = () => { noteDeletedRoomEntity(other, wallPath); collab.deleteEntity(other, wallPath); };
+      send();
+      if (order === 'move first') { move(); receive(); await room.rebuilt(); }
+      if (order === 'delete concurrently') remove();
+      const spec = order === 'place first' ? specs[1] : specs[0];
+      const result = state().addHostedFill(room.modelId, room.id(existing), spec);
+      assert.ok('expressId' in result, JSON.stringify(result));
+      const path = pathForEntity(room.store(), result.expressId)!;
+      const paths = () => [...room.doc.getMap('entities').keys()].sort();
+      const authored = paths();
+      await settleRemesh();
+      const compare = async () => {
+        const owner = await room.file();
+        const guid = path.split('/').pop()!;
+        const wall = owner.getEntity(210)!;
+        const opening = owner.getEntitiesByType('IFCOPENINGELEMENT')[0];
+        const placement = owner.getEntity(Number(opening.attributes[5]))!;
+        assert.equal(placement.attributes[0], wall.attributes[5], 'the cut follows the wall');
+        for (const model of [room.store(), await third.now(), await room.late()]) {
+          assert.equal(model.entities.getName(entityForPath(model, path)!), spec.params.Name);
+          const saved = await guestFile(room, model);
+          assert.deepEqual(written(saved, byGuid(saved, guid)), written(owner, byGuid(owner, guid)));
+          assert.deepEqual(written(saved, 210), written(owner, 210));
+        }
+      };
+      if (order !== 'delete concurrently') {
+        send();
+        if (order === 'place first') { await room.file(); move(); receive(); }
+        await room.rebuilt();
+        await compare();
+        remove();
+      }
+      receive();
+      const warning = new RegExp(spec.params.Name + '.*left out of the export');
+      assert.match(state().collabGeometryNotice ?? '', warning);
+      const owner = await room.file(warning);
+      await room.rebuilt();
+      const late = await room.person().now(warning);
+      for (const model of [room.store(), await third.now(warning), late]) {
+        assert.equal(entityForPath(model, path), null);
+        assert.equal(entityForPath(model, wallPath), null);
+        const saved = await guestFile(room, model, warning);
+        for (const type of ['IFCWALL', 'IFCOPENINGELEMENT', 'IFCDOOR', 'IFCWINDOW', 'IFCRELVOIDSELEMENT', 'IFCRELFILLSELEMENT']) {
+          assert.equal(saved.getEntitiesByType(type).length, 0, type);
+          assert.equal(owner.getEntitiesByType(type).length, 0, type);
+        }
+      }
+      collab.createEntity(other, wallPath, deletedRoomEntity(other, wallPath)!);
+      receive();
+      assert.deepEqual(paths(), authored);
+      await room.rebuilt();
+      await compare();
     });
   }
 

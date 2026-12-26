@@ -105,7 +105,7 @@ export function runMirrorEntityCreate(params: {
       ifcClass,
       attributes: { 'bsi::ifc::class': { code: ifcClass }, ...initialAttributes },
       ...(sourceExpressId === undefined
-        ? store.sharedFile ? { meta: { 'ifc-lite::stepRecord': 1, 'ifc-lite::wallHost': params.host } } : {}
+        ? store.sharedFile ? { meta: { 'ifc-lite::stepRecord': 1, ...(params.host && { 'ifc-lite::wallHost': params.host }) } } : {}
         : { meta: { 'ifc-lite::sourceExpressId': sourceExpressId } }),
     }));
   } catch (error) {

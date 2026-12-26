@@ -50,6 +50,7 @@ function snapshotView(
   localNamedEdits: ReadonlySet<string>,
 ): { view: MutablePropertyView; quantities: RoomExportQuantities } {
   const view = createModelMutationView(portable.dataStore, modelId);
+  for (const id of portable.deletedHosts ?? []) view.deleteEntity(id);
   const quantities = new RoomExportQuantities(roomStore, portable.dataStore, view);
   const editor = new StoreEditor(portable.dataStore, view);
   const turnedAncestors = turnedAncestorPlacements(portable, view, editor);
@@ -148,7 +149,7 @@ export function canExportRoomAsStep(
   if (!known) return false;
   const portable = known.current ? known.current() : known;
   if (!portable) return false;
-  if (portable.ownerIds.size !== portable.seededIds.size) return false;
+  if (portable.ownerIds.size + (portable.deletedHosts?.size ?? 0) !== portable.seededIds.size) return false;
   // The export starts from the file, and would write the placement that an element had there.
   if (portable.otherPlacements?.size) return false;
   // Records that the room holds as the source does are in the source. One that was changed is not covered by it.

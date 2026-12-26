@@ -168,7 +168,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
             placementForPath: path => sweepApi.getEntityPlacement(session.doc, path),
             baselineForPath: path => sweepApi.getPlacementBaseline(session.doc, path),
             pointForPath: path => sweepApi.getPlacementPoint(session.doc, path),
-            structuredForPath,
+            structuredForPath, heldWalls: new Set([...held.values()].map(host => host.wall)),
             declaredQuantities: () => collab.listDeclaredQuantities(session.doc),
             sameEntities: () => { const now = pathsOf(slot); return now.size === shown.size && [...now].every(path => shown.has(path)); },
           },

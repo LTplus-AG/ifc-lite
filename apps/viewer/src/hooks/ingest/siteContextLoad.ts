@@ -264,6 +264,12 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
       settleLoadUi();
       return;
     }
+    const coverage = doc.snapshot?.layers.find((layer) => layer === plan.here)?.coverage;
+    if (!plan.here.complete && options.arrival?.onIncompleteLayer?.(gapsFirst(plan.here.issues, coverage?.reasons ?? []))) {
+      options.onHandledEmpty?.();
+      settleLoadUi();
+      return;
+    }
     if (!anchor && useViewerStore.getState().models.size > (options.targetKind === 'federated' ? 0 : 1)) {
       toast.info(translate('notices.siteContext.ownFrame'));
     }
@@ -318,7 +324,7 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
     const planBox = !doc.snapshot && plan.here.kind === 'terrain' ? terrainPlanBox(plan.here) : null;
     const subject = plan.here.kind === 'buildings' ? subjectOf(plan.here) : null;
     const replacement = terrainReplacementOf(plan.here);
-    const coverage = doc.snapshot?.layers.find((layer) => layer === plan.here)?.coverage;
+    // Read here: marking the project's own building above can add an issue.
     const issues = gapsFirst(plan.here.issues, coverage?.reasons ?? []);
     state.registerSiteContextModel(options.modelId, {
       kind: plan.here.kind,
@@ -335,6 +341,7 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
       ...(heightAssumed ? { heightAssumed } : {}),
       ...(subject ? { hiddenSubject: subject } : {}),
       ...(options.arrival?.worldwideAnchor ? { worldwideAnchor: options.arrival.worldwideAnchor } : {}),
+      ...(options.arrival?.fetchedArea ? { fetchedArea: options.arrival.fetchedArea } : {}),
     });
     // The model's own building, as swissBUILDINGS3D has it, would stand where
     // the model stands: it starts hidden through the ordinary per-entity hide

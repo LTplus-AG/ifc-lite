@@ -3,69 +3,304 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Ray-culled GPU-instanced candidates for `RaycastEngine`. Extracted out of
- * `raycast-engine.ts` to keep that file under the ~400-line module-split
- * guideline; it holds no state of its own.
+ * Ray-culled GPU-instanced candidates for `RaycastEngine`.
+ *
+ * Mirrors `RaycastFlatIndex` (#9504), reusing `bvh.ts`'s flat typed-array BVH.
+ * Counts scanned parts at an unchanged revision (no clock) and builds the BVH
+ * once plain scans have paid for the build (`5 * entityCount` parts scanned, so
+ * a single `raycastSceneMagnetic` call of up to 5 rays per revision change never
+ * triggers a throwaway build).
  */
 
+import {
+  buildFlatBvhFromAabbs,
+  clearFlatBvh,
+  createFlatBvhState,
+  f32Ceil,
+  f32Floor,
+  queryFlatBvh,
+  visitFlatBvhArrays,
+  type FlatBvhState,
+} from './bvh.js';
+import type { CpuGeometryVisitor } from './cpu-geometry-visit.js';
 import { isEntityVisible } from './entity-visibility.js';
 import type { Ray } from './raycaster.js';
 import type { RaycastScene } from './raycast-flat-index.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { PickOptions } from './types.js';
 
-type Bounds = { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } };
+const MAX_ENTITIES_PER_LEAF = 16;
+/**
+ * Build the instanced BVH once plain scans at the current revision have scanned
+ * at least this many times `entityCount` parts. Five scans roughly match one
+ * BVH build and keep a single `raycastSceneMagnetic` call (up to 5 rays) per
+ * revision change from paying a throwaway build.
+ */
+const BUILD_SCAN_MULTIPLIER = 5;
 
-/** Slab ray-AABB test, used to cull instanced occurrences before materializing
- *  their (lazy) triangles. */
-function rayHitsBounds(ray: Ray, b: Bounds): boolean {
-    const o = [ray.origin.x, ray.origin.y, ray.origin.z];
-    const d = [ray.direction.x, ray.direction.y, ray.direction.z];
-    const mn = [b.min.x, b.min.y, b.min.z];
-    const mx = [b.max.x, b.max.y, b.max.z];
-    let tmin = -Infinity, tmax = Infinity;
-    for (let i = 0; i < 3; i++) {
-        if (Math.abs(d[i]) < 1e-12) {
-            if (o[i] < mn[i] || o[i] > mx[i]) return false;
-        } else {
-            const inv = 1 / d[i];
-            let t1 = (mn[i] - o[i]) * inv;
-            let t2 = (mx[i] - o[i]) * inv;
-            if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-            if (t1 > tmin) tmin = t1;
-            if (t2 < tmax) tmax = t2;
-            if (tmin > tmax) return false;
-        }
-    }
-    return tmax >= Math.max(tmin, 0);
+/** Exact scalar equivalent of main's `rayHitsBounds` (`Math.abs(d) < 1e-12` parallel rule). */
+function rayHitsBoundsScalar(
+  ox: number, oy: number, oz: number,
+  px: boolean, py: boolean, pz: boolean,
+  ix: number, iy: number, iz: number,
+  mnX: number, mnY: number, mnZ: number,
+  mxX: number, mxY: number, mxZ: number,
+): boolean {
+  let tmin = -Infinity, tmax = Infinity;
+  if (px) {
+    if (ox < mnX || ox > mxX) return false;
+  } else {
+    let t1 = (mnX - ox) * ix, t2 = (mxX - ox) * ix;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return false;
+  }
+  if (py) {
+    if (oy < mnY || oy > mxY) return false;
+  } else {
+    let t1 = (mnY - oy) * iy, t2 = (mxY - oy) * iy;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return false;
+  }
+  if (pz) {
+    if (oz < mnZ || oz > mxZ) return false;
+  } else {
+    let t1 = (mnZ - oz) * iz, t2 = (mxZ - oz) * iz;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return false;
+  }
+  return tmax >= Math.max(tmin, 0);
 }
 
-/**
- * Appends the visible instanced pieces whose occurrence the ray can hit to `out`.
- *
- * GPU-instanced occurrences live only in the shard, not meshDataMap. Their
- * per-occurrence triangles are materialized ON DEMAND so measure-snap /
- * section-face-pick work over them, but only for occurrences whose world AABB
- * the ray actually hits, so we never expand the whole instanced population per ray.
- */
+function appendPieces(scene: RaycastScene, eid: number, seenInstancedKeys: Set<string>, out: MeshData[]): void {
+  const pieces = scene.getVisibleInstancedMeshDataPieces
+    ? scene.getVisibleInstancedMeshDataPieces(eid)
+    : scene.getInstancedMeshDataPieces(eid);
+  if (!pieces) return;
+  // Key by piece INDEX, not buffer sizes (#1238 review).
+  for (let p = 0; p < pieces.length; p++) {
+    const piece = pieces[p];
+    const key = `${piece.expressId}:inst:${p}`;
+    if (seenInstancedKeys.has(key)) continue;
+    seenInstancedKeys.add(key);
+    out.push(piece);
+  }
+}
+
+/** Plain scalar linear scan over visible instanced entities whose world AABB the ray crosses. */
 export function pushInstancedPiecesOnRay(scene: RaycastScene, ray: Ray, options: PickOptions | undefined, out: MeshData[]): void {
-    const seenInstancedKeys = new Set<string>();
-    for (const eid of scene.getInstancedEntityIds(true)) {
-        if (!isEntityVisible(eid, options?.hiddenIds, options?.isolatedIds)) continue;
-        const bounds = scene.getInstancedEntityBounds(eid);
-        if (!bounds || !rayHitsBounds(ray, bounds)) continue;
-        const pieces = scene.getVisibleInstancedMeshDataPieces ? scene.getVisibleInstancedMeshDataPieces(eid) : scene.getInstancedMeshDataPieces(eid);
-        if (!pieces) continue;
-        // Key by piece INDEX, not buffer sizes: an entity can have several
-        // sub-pieces with identical position/index lengths, which a
-        // size-based key would collide → the later piece dropped → raycast
-        // / snap silently misses part of the instance. (#1238 review)
-        for (let p = 0; p < pieces.length; p++) {
-            const piece = pieces[p];
-            const key = `${piece.expressId}:inst:${p}`;
-            if (seenInstancedKeys.has(key)) continue;
-            seenInstancedKeys.add(key);
-            out.push(piece);
-        }
+  const ox = ray.origin.x, oy = ray.origin.y, oz = ray.origin.z;
+  const dx = ray.direction.x, dy = ray.direction.y, dz = ray.direction.z;
+  const px = Math.abs(dx) < 1e-12, py = Math.abs(dy) < 1e-12, pz = Math.abs(dz) < 1e-12;
+  const ix = px ? 0 : 1 / dx, iy = py ? 0 : 1 / dy, iz = pz ? 0 : 1 / dz;
+  const hidden = options?.hiddenIds, isolated = options?.isolatedIds;
+  const seenInstancedKeys = new Set<string>();
+  for (const eid of scene.getInstancedEntityIds(true)) {
+    if (!isEntityVisible(eid, hidden, isolated)) continue;
+    const b = scene.getInstancedEntityBounds(eid);
+    if (!b || !rayHitsBoundsScalar(ox, oy, oz, px, py, pz, ix, iy, iz, b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z)) continue;
+    appendPieces(scene, eid, seenInstancedKeys, out);
+  }
+}
+
+interface FreshKey {
+  pickRevision: number;
+  instancedRevision: number;
+  entityCount: number;
+  getIds: RaycastScene['getInstancedEntityIds'];
+  getBounds: RaycastScene['getInstancedEntityBounds'];
+}
+
+interface InstancedSnapshot {
+  key: FreshKey;
+  eids: Int32Array | Float64Array;
+  /** Parts whose box is missing, non-finite or inverted: not in the tree, checked on every ray. */
+  unindexedOrdinals: Int32Array | null;
+  tree: FlatBvhState;
+}
+
+/** Spatial index over GPU-instanced entity world AABBs for `RaycastEngine`. */
+export class RaycastInstancedIndex {
+  private seenKey: FreshKey | null = null;
+  private scannedParts = 0;
+  private skipKey: FreshKey | null = null;
+  private snapshot: InstancedSnapshot | null = null;
+
+  constructor(private readonly scene: RaycastScene, private readonly bvhThreshold: number) {}
+
+  private keyMatches(k: FreshKey | null, pickRevision: number, instancedRevision: number, entityCount: number): boolean {
+    return k !== null
+      && k.pickRevision === pickRevision
+      && k.instancedRevision === instancedRevision
+      && k.entityCount === entityCount
+      && k.getIds === this.scene.getInstancedEntityIds
+      && k.getBounds === this.scene.getInstancedEntityBounds;
+  }
+
+  private build(key: FreshKey): InstancedSnapshot | null {
+    let cap = Math.max(key.entityCount, 16);
+    let eids: Int32Array | Float64Array = new Int32Array(cap);
+    let f32Bounds = new Float32Array(cap * 6);
+    let indexedOrdinals = new Int32Array(cap);
+    let count = 0, indexedCount = 0;
+    let unindexedOrd: number[] | null = null;
+
+    for (const eid of this.scene.getInstancedEntityIds(true)) {
+      const b = this.scene.getInstancedEntityBounds(eid);
+      if (count >= cap) {
+        cap *= 2;
+        const nextEids: Int32Array | Float64Array = eids instanceof Int32Array ? new Int32Array(cap) : new Float64Array(cap);
+        nextEids.set(eids); eids = nextEids;
+        const nextF32 = new Float32Array(cap * 6); nextF32.set(f32Bounds); f32Bounds = nextF32;
+        const nextOrd = new Int32Array(cap); nextOrd.set(indexedOrdinals); indexedOrdinals = nextOrd;
+      }
+      if (eids instanceof Int32Array && (eid | 0) !== eid) {
+        const wide = new Float64Array(cap); wide.set(eids); eids = wide;
+      }
+      const ordinal = count++;
+      eids[ordinal] = eid;
+      if (!b) {
+        (unindexedOrd ??= []).push(ordinal);
+        continue;
+      }
+      // The box of a part that also has flat pieces can still grow at this revision: index what it can grow to.
+      const f = this.scene.getUnfoldedFlatBounds?.(eid) ?? b;
+      const mnX = Math.min(b.min.x, f.min.x), mnY = Math.min(b.min.y, f.min.y), mnZ = Math.min(b.min.z, f.min.z);
+      const mxX = Math.max(b.max.x, f.max.x), mxY = Math.max(b.max.y, f.max.y), mxZ = Math.max(b.max.z, f.max.z);
+      const o = ordinal * 6;
+      if (
+        Number.isFinite(mnX) && Number.isFinite(mnY) && Number.isFinite(mnZ) &&
+        Number.isFinite(mxX) && Number.isFinite(mxY) && Number.isFinite(mxZ) &&
+        mnX <= mxX && mnY <= mxY && mnZ <= mxZ
+      ) {
+        f32Bounds[o] = f32Floor(mnX); f32Bounds[o + 1] = f32Floor(mnY); f32Bounds[o + 2] = f32Floor(mnZ);
+        f32Bounds[o + 3] = f32Ceil(mxX); f32Bounds[o + 4] = f32Ceil(mxY); f32Bounds[o + 5] = f32Ceil(mxZ);
+        indexedOrdinals[indexedCount++] = ordinal;
+      } else {
+        (unindexedOrd ??= []).push(ordinal);
+      }
     }
+
+    // Too few valid finite boxes (e.g. hidden pass or nearly all invalid): stay on plain scan.
+    if (indexedCount <= this.bvhThreshold) {
+      this.skipKey = key;
+      return null;
+    }
+
+    const finalEids = count < eids.length ? eids.slice(0, count) : eids;
+    const finalF32 = count * 6 < f32Bounds.length ? f32Bounds.slice(0, count * 6) : f32Bounds;
+    const tree = createFlatBvhState();
+    buildFlatBvhFromAabbs(tree, finalF32, indexedCount, indexedOrdinals.slice(0, indexedCount), MAX_ENTITIES_PER_LEAF);
+    const snap: InstancedSnapshot = {
+      key,
+      eids: finalEids,
+      unindexedOrdinals: unindexedOrd ? Int32Array.from(unindexedOrd) : null,
+      tree,
+    };
+    this.snapshot = snap;
+    return snap;
+  }
+
+  pushOnRay(ray: Ray, options: PickOptions | undefined, out: MeshData[]): void {
+    const pickRevision = this.scene.getPickGeometryRevision?.();
+    const instancedRevision = this.scene.getInstancedEntityRevision?.();
+    if (pickRevision === undefined || instancedRevision === undefined) {
+      this.invalidate();
+      pushInstancedPiecesOnRay(this.scene, ray, options, out);
+      return;
+    }
+    const entityCount = this.scene.getInstancedEntityCount();
+    if (entityCount <= this.bvhThreshold) {
+      this.invalidate();
+      pushInstancedPiecesOnRay(this.scene, ray, options, out);
+      return;
+    }
+    if (!this.keyMatches(this.seenKey, pickRevision, instancedRevision, entityCount)) {
+      this.invalidate();
+      this.seenKey = {
+        pickRevision,
+        instancedRevision,
+        entityCount,
+        getIds: this.scene.getInstancedEntityIds,
+        getBounds: this.scene.getInstancedEntityBounds,
+      };
+    }
+
+    let snap = this.snapshot;
+    if (!snap) {
+      if (this.keyMatches(this.skipKey, pickRevision, instancedRevision, entityCount)) {
+        pushInstancedPiecesOnRay(this.scene, ray, options, out);
+        return;
+      }
+      if (this.scannedParts < entityCount * BUILD_SCAN_MULTIPLIER) {
+        this.scannedParts += entityCount;
+        pushInstancedPiecesOnRay(this.scene, ray, options, out);
+        return;
+      }
+      snap = this.build(this.seenKey!);
+      if (!snap) {
+        pushInstancedPiecesOnRay(this.scene, ray, options, out);
+        return;
+      }
+    }
+
+    const ox = ray.origin.x, oy = ray.origin.y, oz = ray.origin.z;
+    const dx = ray.direction.x, dy = ray.direction.y, dz = ray.direction.z;
+    if (
+      !Number.isFinite(ox) || !Number.isFinite(oy) || !Number.isFinite(oz) ||
+      !Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dz)
+    ) {
+      pushInstancedPiecesOnRay(this.scene, ray, options, out);
+      return;
+    }
+    const px = Math.abs(dx) < 1e-12, py = Math.abs(dy) < 1e-12, pz = Math.abs(dz) < 1e-12;
+    const ix = px ? 0 : 1 / dx, iy = py ? 0 : 1 / dy, iz = pz ? 0 : 1 / dz;
+    const hidden = options?.hiddenIds, isolated = options?.isolatedIds;
+    const eids = snap.eids;
+
+    // The tree only narrows the choice. It treats a direction component as
+    // parallel at exactly 0, the box test below 1e-12, and a camera looking
+    // along an axis has components near 1e-17: give it the same parallel axes,
+    // or it can drop a part the box test accepts.
+    const hits: number[] = [];
+    queryFlatBvh(snap.tree, { origin: ray.origin, direction: { x: px ? 0 : dx, y: py ? 0 : dy, z: pz ? 0 : dz } }, hits);
+    if (snap.unindexedOrdinals) for (const ordinal of snap.unindexedOrdinals) hits.push(ordinal);
+    // The part's own box decides, as in the plain scan: tree boxes are rounded outward and may be ahead of it.
+    let write = 0;
+    for (const ordinal of hits) {
+      if (!isEntityVisible(eids[ordinal], hidden, isolated)) continue;
+      const b = this.scene.getInstancedEntityBounds(eids[ordinal]);
+      if (b && rayHitsBoundsScalar(ox, oy, oz, px, py, pz, ix, iy, iz, b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z)) {
+        hits[write++] = ordinal;
+      }
+    }
+    hits.length = write;
+    if (hits.length === 0) return;
+    if (hits.length > 1) hits.sort((a, b) => a - b);
+    const seen = new Set<string>();
+    for (let i = 0; i < hits.length; i++) {
+      appendPieces(this.scene, eids[hits[i]], seen, out);
+    }
+  }
+
+  invalidate(): void {
+    if (this.snapshot) clearFlatBvh(this.snapshot.tree);
+    this.snapshot = null;
+    this.seenKey = null;
+    this.skipKey = null;
+    this.scannedParts = 0;
+  }
+
+  visitCpuGeometry(visit: CpuGeometryVisitor): void {
+    const s = this.snapshot;
+    if (!s) return;
+    visit('pick.bvh', s.eids, 'other');
+    visitFlatBvhArrays(s.tree, (array) => visit('pick.bvh', array, 'other'));
+    if (s.unindexedOrdinals) visit('pick.bvh', s.unindexedOrdinals, 'other');
+  }
 }

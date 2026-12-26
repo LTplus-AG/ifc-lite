@@ -1287,11 +1287,11 @@ has a name for. `onlyKnownProperties: false` also writes the others, with their
 set, type and unit. What IFCX cannot state is left out and named in the result,
 as described below. Lengths, areas, temperatures and other measures from a STEP file
 are written in SI units, since IFCX has no project units: 3000 mm become 3 m, and
-20 °C become 293.15 K. In a file with several projects, the properties of an
-element are converted with the units of the project it belongs to, and its
-quantities with those of the first project. Units changed in the session count too. Lists
-and ranges are converted number by number. A value whose unit was named in an
-edit keeps that unit. An official name such as `Height` is used only for a value
+20 °C become 293.15 K. In a file with several projects, the properties and
+quantities of an element are converted with the units of the project it belongs
+to, and units changed in the session count too. A unit that is not known is never
+taken for SI: the value is left out and named. Lists and ranges are converted
+number by number. A value whose unit was named in an edit keeps that unit. An official name such as `Height` is used only for a value
 that is a length, or a range of lengths.
 `result.stats.quantitiesLeftOut` lists each quantity that is not in the file, and
 `result.stats.propertiesLeftOut` each property left out because of its unit or

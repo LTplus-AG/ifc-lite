@@ -14,30 +14,54 @@ import type { GeometryResult } from '@ifc-lite/geometry';
 import type { FederatedModel } from '@/store/types';
 import type { GeorefMutationData } from '@/store/slices/mutationSlice';
 import type { ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
-import { scheduleRefusal } from '@/sdk/adapters/schedule-refusal';
+import { scheduleRefusal, type ScheduleRefusal } from '@/sdk/adapters/schedule-refusal';
 import { pendingGeoreferencing } from '@/lib/geo/georef-in-file';
 import { refusal, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import type { ExportWarning } from './shown-warning';
 import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
 import { sanitizeFilename, stripExtension } from './download.js';
 import { mapStepSchema, uniqueArtifactBase } from './artifact-naming.js';
-import { collectChangedModels, LEGACY_MODEL_ID, scheduleChangeCount, type ChangedModelEntry, type ChangedModelsResult, type ChangesExportState } from './model-changes.js';
+import { collectChangedModels, ifcxLeftOutSchedule, LEGACY_MODEL_ID, scheduleChangeCount, type ChangedModelEntry, type ChangedModelsResult, type ChangesExportState } from './model-changes.js';
 
 export interface ExportableModel extends ChangedModelEntry {
   /** The note on georeferencing edits that the model's file does not hold, or not all of (#14804). */
   georefLeftOut: TranslationKey | null;
   georefWritten: boolean; // whether that file holds any of them
   georefEdited: boolean; // whether `changeCount` includes a georeferencing edit
+  /** The note on schedule edits that this model's IFCX file does not hold (#14804). */
+  scheduleLeftOut: ScheduleRefusal | null;
 }
 
 export interface ExportableModelsResult extends ChangedModelsResult { models: ExportableModel[] }
 
-/** The changed models with what their files make of the georeferencing edits. */
-export function withGeorefNotes(changed: ChangedModelsResult, state: Pick<ChangesExportState, 'georefMutations' | 'mutationViews'>): ExportableModelsResult {
-  return { ...changed, models: changed.models.map((entry) => {
+/** The changed models with what their files make of the georeferencing and schedule edits. */
+export function withGeorefNotes(changed: ChangedModelsResult, state: ChangesExportState): ExportableModelsResult {
+  const leftOutSchedule = ifcxLeftOutSchedule(state, changed.scheduleTargetModelId);
+  const models: ExportableModel[] = changed.models.map((entry) => {
     const { edited, leftOut, written } = pendingGeoreferencing(entry.schemaVersion, entry.ifcDataStore, state.georefMutations.get(entry.id), state.mutationViews.get(entry.id));
-    return { ...entry, georefEdited: edited, georefLeftOut: leftOut, georefWritten: written };
-  }) };
+    return {
+      ...entry,
+      georefEdited: edited,
+      georefLeftOut: leftOut,
+      georefWritten: written,
+      scheduleLeftOut: leftOutSchedule?.id === entry.id ? leftOutSchedule.refusal : null,
+    };
+  });
+  if (leftOutSchedule && !models.some((entry) => entry.id === leftOutSchedule.id)) {
+    models.push({
+      id: leftOutSchedule.id,
+      name: leftOutSchedule.name,
+      schemaVersion: 'IFC5',
+      ifcDataStore: leftOutSchedule.ifcDataStore,
+      changeCount: 0,
+      isScheduleTarget: false,
+      georefEdited: false,
+      georefLeftOut: null,
+      georefWritten: false,
+      scheduleLeftOut: leftOutSchedule.refusal,
+    });
+  }
+  return { ...changed, models };
 }
 
 export const collectExportableModels = (state: ChangesExportState): ExportableModelsResult => withGeorefNotes(collectChangedModels(state), state);
@@ -121,6 +145,7 @@ export interface ArtifactFile {
   /** See {@link ChangesExportArtifact}. */
   skippedCount: number; elementNotes: readonly string[]; warnings: readonly ExportWarning[];
   georefLeftOut: TranslationKey | null;
+  scheduleLeftOut: ScheduleRefusal | null;
 }
 
 /** `deliberate`: the model has nothing its file can hold. Otherwise its export failed. */
@@ -177,7 +202,11 @@ export async function buildChangedArtifacts(
 
   for (const entry of changed) {
     if (exportableChangeCount(entry) === 0) {
-      if (entry.georefLeftOut) skip(entry.name, [say(refusal(entry.georefLeftOut))], true);
+      const scheduleNote = entry.scheduleLeftOut ? say(refusal(entry.scheduleLeftOut)) : null;
+      if (scheduleNote) scheduleRefused = scheduleNote;
+      const notes = [entry.georefLeftOut ? say(refusal(entry.georefLeftOut)) : null, scheduleNote]
+        .filter((note): note is NonNullable<typeof note> => note !== null);
+      if (notes.length) skip(entry.name, notes, true);
       continue;
     }
     const view = state.mutationViews.get(entry.id);
@@ -195,10 +224,12 @@ export async function buildChangedArtifacts(
       let artifact: ChangesExportArtifact;
 
       if (entry.schemaVersion === 'IFC5') {
+        if (entry.scheduleLeftOut) scheduleRefused = say(refusal(entry.scheduleLeftOut));
         const model = state.models.get(entry.id);
         const dataStore = model?.ifcDataStore ?? (entry.id === LEGACY_MODEL_ID ? state.ifcDataStore : null);
         if (!dataStore) {
-          skip(entry.name, [say(refusal('notices.export.noIfcData'))]);
+          const noData = say(refusal('notices.export.noIfcData'));
+          skip(entry.name, entry.scheduleLeftOut && scheduleRefused ? [noData, scheduleRefused] : [noData]);
           continue;
         }
         const geometryResult = model?.geometryResult ?? (entry.id === LEGACY_MODEL_ID ? state.geometryResult : null);
@@ -248,14 +279,19 @@ export async function buildChangedArtifacts(
         changeCount,
         skippedCount: artifact.skippedCount ?? 0, elementNotes: artifact.elementNotes ?? [], warnings: artifact.warnings ?? [],
         georefLeftOut: entry.georefLeftOut,
+        scheduleLeftOut: entry.scheduleLeftOut,
       });
     } catch (err) {
       const why = say(err instanceof Error ? refusalFrom(err) : refusal('bulkPropertyEditor.unknownError'));
       // Another fault of the same model must not hide its refused schedule.
-      skip(entry.name, entry.id === scheduleTargetModelId && scheduleRefused ? [why, scheduleRefused] : [why]);
+      const withSchedule = entry.id === scheduleTargetModelId || Boolean(entry.scheduleLeftOut);
+      skip(entry.name, withSchedule && scheduleRefused ? [why, scheduleRefused] : [why]);
     }
   }
 
-  return { files, skipped, scheduleTargetModelId, scheduleSpliced,
-    scheduleRefused: scheduleRefused && scheduleRefused.shown, scheduleRefusedEnglish: scheduleRefused && scheduleRefused.english };
+  return {
+    files, skipped, scheduleTargetModelId, scheduleSpliced,
+    scheduleRefused: scheduleRefused && scheduleRefused.shown,
+    scheduleRefusedEnglish: scheduleRefused && scheduleRefused.english,
+  };
 }

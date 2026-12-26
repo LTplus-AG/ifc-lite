@@ -16,6 +16,7 @@ import { panelHintsFr } from './fr/panel-hints';
 import { terrainRefusalsFr } from './fr/terrain-refusals';
 import { exportWarningsFr } from './fr/export-warnings';
 import { fileOpeningFr } from './fr/file-opening';
+import { captureValidationRefusalsFr } from './fr/capture-validation-refusals';
 import { productEditorFr } from './fr/product-editor';
 import { ifcrenderFr } from './fr/ifcrender';
 import { pack01Fr } from './fr/pack-01';
@@ -129,4 +130,5 @@ export default {
   ...terrainRefusalsFr,
   ...exportWarningsFr,
   ...fileOpeningFr,
+  ...captureValidationRefusalsFr,
 } satisfies Catalogue;

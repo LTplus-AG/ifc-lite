@@ -62,6 +62,49 @@ function walls(columns: ListDefinition['columns'], conditions: NonNullable<ListD
 }
 
 describe('type-property fallback (#1745)', () => {
+  it('reads each exact set name once per row and keeps full reads for patterns (#15259)', () => {
+    const base = createProvider();
+    const names: string[] = [];
+    const provider = {
+      ...base,
+      getPropertySetsByName(id: number, name: string) {
+        names.push(`${id}:${name}`);
+        return base.getPropertySets(id).filter(set => set.name === name);
+      },
+    };
+    const columns: ListDefinition['columns'] = [
+      { id: 'fr', source: 'property', psetName: 'Pset_WallCommon', propertyName: 'FireRating' },
+      { id: 'mfr', source: 'property', psetName: 'Pset_WallCommon', propertyName: 'Manufacturer' },
+      { id: 'absent', source: 'property', psetName: 'Other', propertyName: 'Value' },
+    ];
+    const definition = walls(columns, [
+      { source: 'property', psetName: 'Other', propertyName: 'Value', operator: 'notEquals', value: '' },
+    ]);
+    const rows = executeList(walls(columns), provider).rows;
+    expect(rows).toEqual(executeList(walls(columns), base).rows);
+    expect(names.splice(0)).toEqual(['1:Pset_WallCommon', '1:Other', '2:Pset_WallCommon', '2:Other']);
+    expect(executeList(definition, provider).rows).toEqual(executeList(definition, base).rows);
+    expect(names.splice(0)).toEqual(['1:Other', '2:Other']);
+    const pattern = walls([...columns, { ...columns[0], id: 'pattern', psetName: '/^Pset_/' }]);
+    expect(executeList(pattern, provider).rows).toEqual(executeList(pattern, base).rows);
+    expect(names).toEqual([]);
+    const wide = walls([...columns, ...['A', 'B', 'C'].map(name => ({ ...columns[0], id: name, psetName: name }))]);
+    expect(executeList(wide, provider).rows).toEqual(executeList(wide, base).rows);
+    expect(names).toEqual([]);
+
+    const fullReads: number[] = [];
+    const partial = {
+      ...provider,
+      getPropertySetsByName: (id: number, name: string) => name === 'Other' ? undefined : provider.getPropertySetsByName(id, name),
+      getPropertySets(id: number) {
+        fullReads.push(id);
+        return base.getPropertySets(id);
+      },
+    };
+    expect(executeList(walls(columns), partial).rows).toEqual(rows);
+    expect(fullReads).toEqual([1, 2]);
+  });
+
   it('resolves a type-only property on every instance row', () => {
     const result = executeList(
       walls([{ id: 'mfr', source: 'property', psetName: 'Pset_WallCommon', propertyName: 'Manufacturer' }]),

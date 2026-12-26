@@ -78,6 +78,7 @@ export function canAssembleIndicesOnGpu(
   device: GPUDevice,
   runs: readonly IndexRebaseRun[],
   dstBytes: number,
+  options?: { allowSmallRuns?: boolean },
 ): boolean {
   if (runs.length === 0 || dstBytes === 0) return false;
   const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
@@ -97,7 +98,9 @@ export function canAssembleIndicesOnGpu(
   if (rebaseRuns > 0) {
     if (!hasGpuCompute(device) || dstBytes > maxStorage) return false;
     const align = Math.max(16, device.limits?.minUniformBufferOffsetAlignment ?? 256);
-    if (rebaseRuns * align >= dstBytes) return false;
+    const maxBuffer = device.limits?.maxBufferSize ?? 256 * 1024 * 1024;
+    if (rebaseRuns * align > maxBuffer) return false;
+    if (!options?.allowSmallRuns && rebaseRuns * align >= dstBytes) return false;
   }
   return true;
 }

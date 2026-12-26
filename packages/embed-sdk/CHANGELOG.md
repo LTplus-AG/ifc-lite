@@ -1,5 +1,13 @@
 # @ifc-lite/embed-sdk
 
+## 1.15.4
+
+### Patch Changes
+
+- [#15047](https://github.com/LTplus-AG/ifc-lite/pull/15047) [`6ffadf6`](https://github.com/LTplus-AG/ifc-lite/commit/6ffadf675eb869c64e7ba0619bb52ab81eed9cf8) Thanks [@louistrue](https://github.com/louistrue)! - Embedded viewer: `resetColors()` now restores the colours in every loaded model. Before, elements of a model that was not the active one kept the colours from `setColors()`.
+  
+  When another load replaces a `loadModel()` or `loadModelBuffer()` call before it has finished, that call rejects. Before, it resolved with the figures of the other file. A load also rejects when only the geometry of the file could be read; the geometry stays on screen, at the camera position that the page set with `setCamera()` meanwhile.
+
 ## 1.15.3
 
 ### Patch Changes

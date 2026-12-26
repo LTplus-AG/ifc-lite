@@ -22,15 +22,15 @@
 import { propertyValueTypeFor } from './property-type';
 export { propertyValueTypeFor } from './property-type';
 import { validatePropertyDataType } from '@ifc-lite/export';
-import { PropertyValueType } from '@ifc-lite/data';
+import { PropertyValueType, resolvedTypeName } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { CollabSession, CreateEntityOptions, LocalPlacement } from '@ifc-lite/collab';
 import { noteDeletedRoomEntity } from './deleted-room-entities';
 import { entityForPath, pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
-import { attributeNamesForStore } from './schema-attribute-names';
-import { decodeRoomAttributeValue } from './entity-reference-wire';
+import { attributeNamesForStore, referenceAttributeSlotsForStore, referenceOnlyAttributeSlotsForStore, roomAttributeEntityType } from './schema-attribute-names';
+import { decodeRoomSlotValue, isCurveTrimAttribute, placementVectorAttribute } from './entity-reference-wire';
 import { roomAttributeEdit } from './attribute-edit-wire';
 import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
 
@@ -170,34 +170,22 @@ export function mirrorEntityDelete(
 
 export type ScalarValue = string | number | boolean | null;
 
-/**
- * Apply an inbound `onAttribute` write to the room model's
- * `MutablePropertyView` (`@ifc-lite/mutations`), type-aware for `null` — a
- * CRDT `null` is IFCX's own "removal opinion", a peer explicitly writing
- * "this attribute has no value" (`setAttribute(doc, path, name, null)`, as
- * opposed to `deleteAttribute`, which `attachRemoteApply` drops outright; see
- * "drops a remote flat attribute DELETE"). `to-ifcx-null-attribute.test.ts`
- * pins a doc attribute legitimately holding `null` as a state this bridge
- * must round-trip.
- *
- * An earlier revision wrote the literal string `'$'` for every `null` —
- * matching `serializeStringSlot`'s STRING sentinel (#4931) but wrong for a
- * REAL slot like `IfcMapConversion.Scale`, where `Number('$')` is `NaN` and
- * the named pipeline REJECTS the edit, leaving the OLD value in place.
- *
- * The fix routes `null` through the exporter's type-AGNOSTIC
- * `setPositionalAttribute(entityId, index, null)` path, which `snapshotView` also
- * `serializeStepValue` (the positional serializer) returns the STEP null
- * marker `$` for a JS `null` UNCONDITIONALLY, before any type dispatch — so
- * it is correct for STRING, REAL, ENUM, SELECT and reference slots alike,
- * with no per-type branching needed here. `index` is resolved the same way
- * `room-step-export.ts` resolves it, off the entity's own declared attribute
- * order (`getAttributeNamesAcrossSchemas`); a name that does not resolve to a
- * known slot is skipped, matching that file's own `if (index >= 0)` guard.
- *
- * Not `MutablePropertyView.removeAttributeMutation`: that falls back to the
- * room model's last full-reconstruct value, a stale PRIOR value, not "absent".
- */
+const ASCII_IFC_CLASS = /^[A-Za-z][A-Za-z0-9_]*$/;
+
+function isSameIfcClassAttribute(value: unknown, entityType: string): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || entityType === 'Unknown') return false;
+  const { code, uri, ...extra } = value as Record<string, unknown>;
+  return Object.keys(extra).length === 0 && typeof code === 'string' && ASCII_IFC_CLASS.test(code)
+    && (uri === undefined || typeof uri === 'string') && code.toUpperCase() === entityType.toUpperCase();
+}
+
+/** True when an inbound `bsi::ifc::class` matches the entity's current ASCII class name. */
+export function isUnchangedRemoteClassAttribute(view: MutablePropertyView, store: IfcDataStore, entityId: number, attrName: string, value: unknown): boolean {
+  return attrName === 'bsi::ifc::class' && isSameIfcClassAttribute(value, roomAttributeEntityType(store, view, entityId));
+}
+
+/** Apply a room edit by IFC slot where possible. A received null clears the
+ * slot (#4931) rather than revealing the stale value in the last snapshot. */
 export function applyRemoteAttribute(
   view: MutablePropertyView,
   store: IfcDataStore,
@@ -208,20 +196,30 @@ export function applyRemoteAttribute(
   const plainName = attrName.startsWith('bsi::ifc::prop::')
     ? attrName.slice('bsi::ifc::prop::'.length)
     : attrName;
-  const sourceType = store.entities.getTypeName(entityId);
-  const entityType = sourceType && sourceType !== 'Unknown'
-    ? sourceType
-    : view.getNewEntity(entityId)?.type ?? sourceType;
+  const previousType = resolvedTypeName(store.entities, entityId) ?? view.getNewEntityType(entityId) ?? 'Unknown';
+  const existingSlot = attributeNamesForStore(store, previousType).indexOf(plainName);
+  const entityType = roomAttributeEntityType(store, view, entityId);
   const index = attributeNamesForStore(store, entityType).indexOf(plainName);
-  if (index >= 0) {
-    const decoded = decodeRoomAttributeValue(store, value);
-    if (decoded.ok) {
-      view.setPositionalAttribute(entityId, index, decoded.value as Parameters<MutablePropertyView['setPositionalAttribute']>[2]);
-      return null;
-    }
-    return decoded.reason;
+  // Source-only mixed SELECTs need positional writes for structured values.
+  // Scalar text keeps the named path except for curve trims, which require a list.
+  const placementVector = plainName === placementVectorAttribute(entityType);
+  const referenceOnly = Boolean(referenceOnlyAttributeSlotsForStore(store, entityType)[index]);
+  const sourceMixed = existingSlot < 0 && !referenceOnly
+    && referenceAttributeSlotsForStore(store, entityType)[index] === true
+    && ((value !== null && typeof value === 'object') || isCurveTrimAttribute(entityType, plainName));
+  if (index >= 0 && (existingSlot >= 0 || referenceOnly || placementVector || sourceMixed)) {
+    const referenceType = sourceMixed ? (id: number) => roomAttributeEntityType(store, view, id) : undefined;
+    const decoded = decodeRoomSlotValue(store, entityType, index, value ?? null, referenceType);
+    if (!decoded.ok) return decoded.reason;
+    view.setPositionalAttribute(entityId, index, decoded.value);
+    return null;
   }
-  if (value !== null && value !== undefined) view.setAttribute(entityId, plainName, String(value));
+  if (attrName === 'bsi::ifc::class') return isSameIfcClassAttribute(value, entityType) ? null : `no IFC slot for structured attribute ${plainName}`;
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
+    return `no IFC slot for structured attribute ${plainName}`;
+  }
+  view.setAttribute(entityId, plainName, String(value));
   return null;
 }
 

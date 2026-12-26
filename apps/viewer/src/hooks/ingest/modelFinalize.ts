@@ -18,6 +18,8 @@ import type { ModelDataWriters } from './modelDataWriters.js';
 import { completeInstancedShardSupply, enqueueInstancedShards, type instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { enqueueGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { takeEditsWhileLoading } from '@/lib/remesh/edited-while-loading';
+import { whenSceneSettled } from '@/lib/scene-settled';
 import type { ProcessedModelRecord } from '@/lib/processed-model';
 import { buildModelLoadReportPatch, type ModelLoadReportFields } from '../../lib/loadReport';
 import { mixedProjectUnitMessages, mixedProjectUnitsOf } from '../../lib/units/mixed-project-units.js';
@@ -135,6 +137,8 @@ export interface ModelFinalizerContext {
   registerModelOffset: ViewerState['registerModelOffset'];
   updateModel: ViewerState['updateModel'];
   live: LiveLoadFacts;
+  /** Test seam for lazy-loading `remesh-service` when streaming-time edits settle. */
+  loadRemesh?: () => Promise<Pick<typeof import('@/lib/remesh/remesh-service'), 'requestRemesh'>>;
 }
 
 export function createModelFinalizer(ctx: ModelFinalizerContext): RefusableFinalizeModel {
@@ -297,6 +301,20 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): RefusableFinal
       }));
       activity.published = true;
       reportMixedUnits();
+      const edits = takeEditsWhileLoading(useViewerStore.getState(), modelId);
+      // The last parts may still be on their way to the scene, and they show the file as it was opened (#14913).
+      // One request per edited element so one colour-merged/deleted/superseded element cannot drop the rest.
+      if (edits.length > 0) void whenSceneSettled(isCurrent, Number.POSITIVE_INFINITY).then(async (settled) => {
+        if (!settled || !isCurrent() || useViewerStore.getState().models.get(modelId)?.ifcDataStore !== dataStore) return;
+        const { requestRemesh } = await (ctx.loadRemesh ? ctx.loadRemesh() : import('@/lib/remesh/remesh-service'));
+        if (!isCurrent() || useViewerStore.getState().models.get(modelId)?.ifcDataStore !== dataStore) return;
+        for (const id of edits) void requestRemesh(useViewerStore.getState, modelId, [id], 'hostsChanged');
+      }).catch((error) => {
+        if (!isCurrent() || useViewerStore.getState().models.get(modelId)?.ifcDataStore !== dataStore) return;
+        const message = error instanceof Error ? error.message : String(error);
+        console.error('[remesh] failed:', error);
+        toast.error(translate('remesh.failed', { message }));
+      });
       live.modelCompletion?.settleModel();
     };
     if (patch?.publishWith) patch.publishWith(publish); else publish();

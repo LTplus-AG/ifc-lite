@@ -18,6 +18,7 @@ import type { AuthoredElement } from './authoredElement.js';
 import type { CostUndoMethods } from './mutation-cost-undo.js';
 import type { RemovedMeshStash } from './mutation-mesh-stash.js';
 import type { MutationGeometryActions } from './mutationSlice.geometryTypes.js';
+import type { Refusal } from '@/lib/refusal';
 
 /** Tracks georeferencing field mutations per model */
 export interface GeorefMutationData {
@@ -100,15 +101,15 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
     field: string,
     value: string | number,
     oldValue?: string | number
-  ) => void;
-  /** Set multiple georeferencing field values atomically */
+  ) => Refusal | null;
+  /** Set multiple georeferencing field values atomically. Returns why nothing was written, or null once it was. */
   setGeorefFields: (
     modelId: string,
     entity: 'projectedCRS' | 'mapConversion',
     fields: Array<{ field: string; value: string | number; oldValue?: string | number; explicit?: boolean }>,
     /** One undo step with other writes made under the same id (the EPSG pick writes the CRS and its conversion). */
     batch?: string,
-  ) => void;
+  ) => Refusal | null;
   /** Get merged georef mutations for a model */
   getGeorefMutations: (modelId: string) => GeorefMutationData | undefined;
 
@@ -229,6 +230,16 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
     updates: Array<{ entityId: number; index: number; value: IfcAttributeValue }>,
     batchId?: string,
   ) => string | null;
+  /**
+   * Run `action`, which edits many elements, with one store update instead of
+   * one per edit. It has to be synchronous and edit through `setProperty`,
+   * `deleteProperty`, `setQuantity` and `setAttribute` only: other actions
+   * enter history at once, ahead of the edits waiting here. A transaction or
+   * another `editTogether` inside it throws before it writes. Register the
+   * models' mutation views before it: a view's first use updates the store.
+   * Undo steps stay as they are; `tagMutationBatch` joins them.
+   */
+  editTogether: <T>(action: () => T) => T;
   /** Tag already-recorded mutations as one undo batch (SDK `bim.mutate.batch`). */
   tagMutationBatch: (mutationIds: readonly string[], batchId: string) => void;
   /**

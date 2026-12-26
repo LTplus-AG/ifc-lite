@@ -15,6 +15,8 @@ export interface StoredReadOptions {
 
 export interface OpfsAnalysisBacking {
   flatEvidence: AnalysisEvidence['flat'];
+  /** Secondary owners carried in colour-merged flat meshes' `entityIds`; absent on older/incomplete caches. */
+  sharedFlatOwners?: Iterable<number>;
   readMeshes(options?: StoredReadOptions): Promise<MeshData[]>;
   /** The frame the stored meshes are in. */
   coordinateInfo?: CoordinateInfo;
@@ -25,11 +27,31 @@ export interface OpfsAnalysisBacking {
 interface AnalysisState {
   backing: OpfsAnalysisBacking;
   bounds?: Map<number, EntityWorldAabb | undefined>;
+  sharedOwners?: Set<number>;
 }
 const byStore = new WeakMap<IfcDataStore, AnalysisState>();
+const backingListeners = new Set<() => void>();
+let backingVersion = 0;
+
+function notifyBackingChange(): void {
+  backingVersion += 1;
+  for (const listener of backingListeners) listener();
+}
+
+/** Monotonic counter raised on every OPFS analysis backing replacement or removal. */
+export function opfsAnalysisBackingVersion(): number {
+  return backingVersion;
+}
+
+/** Subscribe to OPFS analysis backing replacements or removals. */
+export function subscribeOpfsAnalysisBacking(listener: () => void): () => void {
+  backingListeners.add(listener);
+  return () => { backingListeners.delete(listener); };
+}
 
 export function setOpfsAnalysisBacking(store: IfcDataStore, backing: OpfsAnalysisBacking): void {
   byStore.set(store, { backing });
+  notifyBackingChange();
 }
 
 export function getOpfsAnalysisBacking(store: IfcDataStore): OpfsAnalysisBacking | undefined {
@@ -38,7 +60,7 @@ export function getOpfsAnalysisBacking(store: IfcDataStore): OpfsAnalysisBacking
 
 /** The model has its flat meshes in memory now: the stored ones must not be read beside them again. */
 export function clearOpfsAnalysisBacking(store: IfcDataStore): void {
-  byStore.delete(store);
+  if (byStore.delete(store)) notifyBackingChange();
 }
 
 /** Build the flat lookup on demand. Presence is useful even for pieces without bounds. */
@@ -60,4 +82,17 @@ export function getOpfsFlatBounds(store: IfcDataStore, localId: number): EntityW
 
 export function hasOpfsFlatEntity(store: IfcDataStore, localId: number): boolean {
   return flatBoundsById(store)?.has(localId) ?? false;
+}
+
+/** Whether `localId` is recorded as a secondary owner of a colour-merged flat mesh in `store`'s OPFS copy. */
+export function hasOpfsSharedFlatOwner(store: IfcDataStore, localId: number): boolean {
+  const entry = byStore.get(store);
+  if (!entry || entry.backing.sharedFlatOwners === undefined) return false;
+  if (!entry.sharedOwners) entry.sharedOwners = new Set(entry.backing.sharedFlatOwners);
+  return entry.sharedOwners.has(localId);
+}
+
+/** Whether `store`'s OPFS backing records secondary colour-merged flat owners (false for older/incomplete caches). */
+export function hasCompleteOpfsFlatEvidence(store: IfcDataStore): boolean {
+  return byStore.get(store)?.backing.sharedFlatOwners !== undefined;
 }

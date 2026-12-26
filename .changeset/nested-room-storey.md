@@ -13,4 +13,4 @@ A space inside another space now has a storey as soon as the file is opened (#14
 
 `resolveDuplicateSource` follows the same rule. A storey of the file that is not connected to the project counts once a relationship added in the session connects it.
 
-The server parses a file again the next time a client uploads it, so that its rooms get their storeys: the data model key moves to `-datamodel-v15`. A model opened only by its hash answers `404` until you upload the original file again.
+The server parses a file again the next time a client uploads it, so that its rooms get their storeys. A model opened only by its hash answers `404` until you upload the original file again.

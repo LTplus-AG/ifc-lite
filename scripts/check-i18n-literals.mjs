@@ -88,7 +88,7 @@ const THROWN_RE = new RegExp(`^apps/viewer/src/(${[
   // Terrain replacement, zone emission, comparison and BCF review (#14777)
   'lib/site-context/terrain-replacement(-geometry)?\\.', 'lib/zones/emit-spatial-zones\\.', 'lib/compare/(gpu-mesh-evidence|savedComparisons)\\.', 'lib/bcf-publication/review-candidate\\.',
   // Opening files (#14777)
-  'hooks/ingest/(unsupportedFormat|usePreparedModelFileRoute)\\.', 'lib/file-opening-text\\.',
+  'hooks/ingest/(unsupportedFormat|usePreparedModelFileRoute)\\.', 'lib/file-opening-text\\.', 'services/gltf-bundle\\.',
 ].join('|')})`);
 /** Test support carries its own fixture strings, like the test files. */
 const NOTICE_SKIP_RE = /^apps\/viewer\/src\/test\//;

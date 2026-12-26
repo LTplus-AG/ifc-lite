@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { it } from 'node:test';
+import { landXmlWarningText } from './landXmlWarningText.js';
 import assert from 'node:assert/strict';
 import { IfcAPI } from '@ifc-lite/wasm';
 import { parseLandXmlViewerModelAsync, parseLandXmlViewerModelFromBlobAsync } from './landXmlViewerModel.js';
@@ -260,7 +261,7 @@ it('uses the primary frozen frame when a Worker-present federated factory declin
     assert.deepEqual(uploaded, [1]);
     assert.deepEqual(skipped, [2]);
     assert.deepEqual(model.geometryResult.meshes.map((mesh) => mesh.expressId), [1]);
-    assert.ok(model.warnings.some((warning) => /Skipped 1 LandXML surface component/.test(warning)),
+    assert.ok(model.warnings.map(landXmlWarningText).some((warning) => /Skipped 1 LandXML surface component/.test(warning)),
       'the credited worker terminal preserves frozen-frame drops through completion');
     assert.equal(model.geometryResult.coordinateInfo.originalBounds.max.x, 2_600_001,
       'the worker must not select raw federation mode and apply the frozen origin twice');

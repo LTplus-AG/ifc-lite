@@ -80,12 +80,19 @@ export function BCFOutboxEntry({ record, entry, label, connection }: BCFOutboxEn
         <div className="flex flex-wrap items-center gap-1 text-2xs">
           <Button size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy || !connection}
             title={connection ? undefined : t('bcfDrafts.entry.connectFirst', { server: record.target.serverUrl })}
-            onClick={() => void run(async () => { if (connection) await checkEntry(record.id, entry.id, connection); })}>
+            onClick={() => void run(async () => {
+              if (!connection) return;
+              const outcome = await checkEntry(record.id, entry.id, connection);
+              if (!outcome.ok) setError(t('bcfDrafts.entry.actionNotSaved'));
+            })}>
             {t('bcfDrafts.entry.check')}
           </Button>
           {check?.result === 'absent' && connection && (
             <Button size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy}
-              onClick={() => void run(() => requeueAfterCheck(record.id, entry.id, connection))}>
+              onClick={() => void run(async () => {
+                const outcome = await requeueAfterCheck(record.id, entry.id, connection);
+                if (!outcome.ok) setError(t('bcfDrafts.entry.actionNotSaved'));
+              })}>
               {record.origin === 'flow' ? t('bcfDrafts.entry.releaseFlow') : t('bcfDrafts.entry.sendAgain')}
             </Button>
           )}
@@ -101,7 +108,10 @@ export function BCFOutboxEntry({ record, entry, label, connection }: BCFOutboxEn
                 <li key={candidate.guid} className="flex items-center gap-1">
                   <span className="min-w-0 flex-1 truncate">{[candidate.title, candidate.author, candidate.date, candidate.guid].filter(Boolean).join(' · ')}</span>
                   <Button size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy}
-                    onClick={() => void run(() => resolveWithCandidate(record.id, entry.id, candidate.guid))}>{t('bcfDrafts.entry.thisIsOurs')}</Button>
+                    onClick={() => void run(async () => {
+                      const settled = await resolveWithCandidate(record.id, entry.id, candidate.guid);
+                      if (!settled) setError(t('bcfDrafts.entry.actionNotSaved'));
+                    })}>{t('bcfDrafts.entry.thisIsOurs')}</Button>
                 </li>
               ))}
             </ul>

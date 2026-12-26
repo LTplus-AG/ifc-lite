@@ -245,6 +245,7 @@ export const pack04De = {
   'bcfDrafts.entry.sendAgain': 'Erneut senden (keine Spur gefunden)',
   'bcfDrafts.entry.releaseFlow': 'Erneute Ausführung des Flow-Knotens erlauben',
   'bcfDrafts.entry.thisIsOurs': 'Dies ist unser Schreibvorgang',
+  'bcfDrafts.entry.actionNotSaved': 'Diese Änderung konnte nicht im Browserspeicher festgehalten werden. Vor einem neuen Versuch neu laden oder den Server prüfen.',
   'bcfDrafts.check.committed': 'Auf dem Server gefunden.',
   'bcfDrafts.check.absent': 'Keine Spur auf dem Server.',
   'bcfDrafts.check.ambiguous': { one: '{count} möglicher Treffer – nur wählen, wenn es dieser Schreibvorgang ist.', other: '{count} mögliche Treffer – den wählen, der diesem Schreibvorgang entspricht.' },

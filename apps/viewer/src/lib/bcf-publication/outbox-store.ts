@@ -62,18 +62,29 @@ export async function mutatePublication(id: string,
       const rows = await readContentRows('bcfOutbox');
       const row = rows.find(item => item.id === id);
       revision = row?.revision ?? 0;
-      const record = row && !row.deleted ? decodePublication(row.payload) : null;
-      current = record ? { record, revision } : undefined;
+      if (row && !row.deleted) {
+        const record = decodePublication(row.payload);
+        if (!record) {
+          console.warn('[BCF outbox] Stored publication record is unreadable; refusing to overwrite history');
+          return null;
+        }
+        current = { record, revision };
+      }
     } catch (error) {
       console.warn('[BCF outbox] Could not read the publication record', error);
       return null;
     }
     const next = change(current?.record);
     if (!next) return current?.record ?? null;
-    const result = await writeContent('bcfOutbox', id, next, revision);
+    const validated = decodePublication(next);
+    if (!validated) {
+      console.warn('[BCF outbox] Refusing to persist unreadable publication record');
+      return null;
+    }
+    const result = await writeContent('bcfOutbox', id, validated, revision);
     if (result.ok) {
       void bcfOutboxLibrary.refresh().catch(error => console.warn('[BCF outbox] Visible queue refresh failed', error));
-      return next;
+      return validated;
     }
     if (result.reason !== 'conflict') return null;
   }

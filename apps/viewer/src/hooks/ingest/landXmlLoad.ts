@@ -13,6 +13,7 @@ import { toast } from '../../components/ui/toast.js';
 import { LOAD_COMPLETE } from '../modelLoadCanceller.js';
 import { parseLandXmlViewerModelFromBlobAsync, type LandXmlViewerModel } from './landXmlViewerModel.js';
 import type { LandXmlGeometryPreflight } from './landXmlIngest.js';
+import { landXmlWarningText } from './landXmlWarningText.js';
 import type { LandXmlSchema, LandXmlTinDocument } from './landXmlSemantics.js';
 import {
   landXmlFrameRefusal, landXmlRenderFrameWarning, MAX_RENDER_FRAME_LOCAL_EXTENT_METRES, meshFitsRenderFrame, meshRenderFrameBounds,
@@ -367,7 +368,7 @@ export async function loadLandXmlModel(options: LandXmlLoadOptions): Promise<voi
       ...(options.targetKind === 'federated' ? { landXmlAssumptions: assumptions } : {}),
     });
     if (!(await awaitLandXmlFinalization(finalization, options.isCurrent, provisional.value, federatedPlan.value))) return;
-    for (const warning of result.warnings) toast.info(warning);
+    for (const warning of result.warnings) toast.info(landXmlWarningText(warning));
     captureModelLoaded({
       format: 'landxml',
       file_size_mb: Math.round(options.fileSizeMB * 100) / 100,

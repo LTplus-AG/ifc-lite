@@ -131,3 +131,19 @@ it('#14777 files that cannot be opened are explained in the language of the user
   assert.equal((error as Error).message, 'Select the .gltf document together with its .bin and texture files.', 'scripts read English');
   assert.equal(shownRefusal(refusalFrom(error)), 'Die .gltf-Datei zusammen mit ihren .bin- und Texturdateien auswählen.');
 });
+
+it('#14777 a glTF document that cannot be packed says why in the language of the user', async () => {
+  const cases = [
+    ['{', 'house.gltf: invalid glTF JSON.', 'house.gltf: Das glTF-JSON ist ungültig.'],
+    [JSON.stringify({ asset: { version: '1.0' } }), 'house.gltf: only glTF 2.0 is supported.', 'house.gltf: Nur glTF 2.0 wird unterstützt.'],
+    [JSON.stringify({ asset: { version: '2.0' }, buffers: [{ byteLength: 4, uri: 'house.bin' }] }),
+      'glTF bundle is missing “house.bin”. Select the .gltf, .bin and texture files together.',
+      'Zur glTF-Datei fehlt „house.bin“. Die .gltf-, .bin- und Texturdateien zusammen auswählen.'],
+  ];
+  setLocale('de');
+  for (const [text, english, german] of cases) {
+    const error = await prepareModelFiles([new File([text], 'house.gltf')], [], () => assert.fail('nothing to open')).then(() => null, (reason: unknown) => reason);
+    assert.equal((error as Error).message, english, 'scripts read English');
+    assert.equal(shownRefusal(refusalFrom(error)), german);
+  }
+});

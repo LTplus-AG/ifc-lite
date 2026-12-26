@@ -182,6 +182,23 @@ function compilePatternRegex(
   return regex;
 }
 
+/**
+ * Whether matching any value against a pattern inside `node` (a facet, a
+ * constraint or a part of one) throws because the pattern is refused.
+ */
+export function containsRefusedPattern(node: unknown): boolean {
+  if (node === null || typeof node !== 'object') return false;
+  if ('type' in node && node.type === 'pattern' && 'pattern' in node && typeof node.pattern === 'string') {
+    try {
+      buildPatternRegex(node.pattern, false);
+    } catch (err) {
+      if (err instanceof UnsafeRegexPatternError) return true;
+      throw err;
+    }
+  }
+  return Object.values(node).some(containsRefusedPattern);
+}
+
 /** Compile one XSD pattern for whole-value matching; throws when it cannot be evaluated. */
 function buildPatternRegex(
   xsdPattern: string,

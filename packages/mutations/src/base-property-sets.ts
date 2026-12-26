@@ -10,7 +10,11 @@ import type { MutablePropertyView } from './mutable-property-view.js';
 export type PropertyExtractor = (entityId: number, view?: MutablePropertyView, occurrenceId?: number) => Array<{
   name: string;
   globalId?: string;
-  properties: Array<{ expressId?: number; name: string; type: number; value: unknown; values?: string[]; unit?: string; unitSiScale?: number; unitSiOffset?: number; dataType?: string; structure?: Property['structure'] }>;
+  properties: Array<{
+    expressId?: number; name: string; type: number; value: unknown; values?: string[];
+    unit?: string; unitSiScale?: number; unitSiOffset?: number; dataType?: string;
+    structure?: Property['structure']; members?: Property[];
+  }>;
   predefined?: true;
 }>;
 
@@ -38,6 +42,9 @@ export function normalizeExtractedSets(sets: ReturnType<PropertyExtractor>): Pro
           type: prop.type as PropertyValueType,
           value: prop.value as PropertyValue,
           dataType: prop.dataType,
+          // The extractor already resolved the current child records, including edits.
+          // Keep that bounded tree alongside the complex property's display string.
+          ...(prop.members && { members: prop.members }),
         };
         if (prop.expressId !== undefined) Object.defineProperty(p, 'expressId', { value: prop.expressId });
         if (prop.values) p.values = [...prop.values];

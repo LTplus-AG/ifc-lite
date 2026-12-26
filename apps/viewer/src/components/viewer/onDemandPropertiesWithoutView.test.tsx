@@ -86,6 +86,12 @@ const STEP = [
   'ENDSEC;', 'END-ISO-10303-21;',
 ].join('\n');
 
+const STEP_NESTED = STEP.replace('(#60));', [
+  '(#60,#54));',
+  "#53=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);",
+  "#54=IFCCOMPLEXPROPERTY('C',$,'u',(#53));",
+].join('\n'));
+
 // No IfcRelDefinesByProperties: the ordinary occurrence map is empty.
 const STEP_TYPE_ONLY = [
   STEP.slice(0, STEP.indexOf('#60=')),
@@ -111,12 +117,16 @@ function answer<T>(result: AgentToolResult): T {
   return (value?.native_json === undefined || Object.keys(value).length > 1 ? value : JSON.parse(value.native_json)) as T;
 }
 
-function* readStates(store: IfcDataStore) {
+function* readStates(store: IfcDataStore, editNestedMember = false) {
   const model = { ...fixtureModel(MODEL_ID), ifcDataStore: store, maxExpressId: 80, loadedAt: 0, fileSize: store.source.length };
   const view = new MutablePropertyView(store.properties, MODEL_ID);
   configureMutationView(view, store);
-  for (const stage of ['no view', 'empty view', 'unrelated edit'] as const) {
+  for (const stage of ['no view', 'empty view', 'unrelated edit', 'edited part'] as const) {
     if (stage === 'unrelated edit') view.setProperty(WALL_3_ID, 'Pset_Unrelated', 'Note', 'edited', PropertyValueType.Label);
+    if (stage === 'edited part') {
+      if (!editNestedMember) return;
+      view.setPositionalAttribute(53, 2, { typed: { type: 'IfcLabel', value: 'y' } });
+    }
     const active = stage === 'no view' ? null : view;
     useViewerStore.setState({
       ...fixtureModels(model), ifcDataStore: store, storeEditors: new Map(),
@@ -126,7 +136,8 @@ function* readStates(store: IfcDataStore) {
   }
 }
 
-type ListedSet = { name: string; predefined?: true; properties: Array<{ name: string; value: unknown }> };
+type ListedProperty = { name: string; value: unknown; members?: ListedProperty[] };
+type ListedSet = { name: string; predefined?: true; properties: ListedProperty[] };
 
 describe('#15360 Seam 1: viewer readers read on-demand STEP properties/quantities before first edit', () => {
   it('buildCommandPaletteJsonEntities exports shared on-demand occurrence properties without a mutation view (matching untouched view)', async () => {
@@ -166,13 +177,13 @@ describe('#15360 Seam 1: viewer readers read on-demand STEP properties/quantitie
 
   const wallType = [WALL_TYPE_ID, 'Pset_WallTypeOwn', 'ThermalTransmittance', 0.24] as const;
   for (const [label, step, cases] of [
-    ['mixed', STEP, [[WALL_ID, 'Pset_WallCommon', 'FireRating', 'EI60'], wallType]],
+    ['mixed', STEP_NESTED, [[WALL_ID, 'Pset_WallCommon', 'FireRating', 'EI60'], wallType]],
     ['types only', STEP_TYPE_ONLY, [[56, 'Door Lining', 'LiningDepth', 100], wallType]],
   ] as const) {
     it(`JSON export and properties.inherited.read agree across view states (${label})`, async () => {
       const store = await parseStep(step);
       if (step === STEP_TYPE_ONLY) assert.equal(store.onDemandPropertyMap?.size ?? 0, 0);
-      for (const { stage, view } of readStates(store)) {
+      for (const { stage, view } of readStates(store, step === STEP_NESTED)) {
         const rows = buildCommandPaletteJsonEntities(store, view);
         const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
         for (const [id, setName, member, value] of cases) {
@@ -189,7 +200,16 @@ describe('#15360 Seam 1: viewer readers read on-demand STEP properties/quantitie
           const expected = [[setName, id === 56, value]];
           assert.deepEqual({ json: read(exported.properties as ListedSet[]), agent: read(data.properties) },
             { json: expected, agent: expected }, `${stage}, #${id}`);
-          if (id === WALL_ID) assert.deepEqual(data.inherited?.psets.map(p => p.name), ['Pset_WallTypeOwn']);
+          if (id === WALL_ID) {
+            assert.deepEqual(data.inherited?.psets.map(p => p.name), ['Pset_WallTypeOwn']);
+            const complex = (sets: ListedSet[]) => {
+              const property = sets[0].properties.find(p => p.name === 'C');
+              return [property?.value, property?.members?.map(part => [part.name, part.value])];
+            };
+            const part = stage === 'edited part' ? 'y' : 'x';
+            const nested = [`A: ${part}`, [['A', part]]];
+            assert.deepEqual([complex(exported.properties as ListedSet[]), complex(data.properties)], [nested, nested], stage);
+          }
         }
       }
     });

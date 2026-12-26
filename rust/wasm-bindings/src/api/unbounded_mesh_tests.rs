@@ -141,6 +141,44 @@ fn sparse_install_filtered_handles_unsorted_ids_and_missing_session() {
     api.sparse_end_tile();
 }
 
+// #14994: a healthy mapped occurrence must not hide its undrawable neighbours
+// or be counted as a failure itself just because it emits no flat triangles.
+#[test]
+fn unplaced_tile_reports_broken_products_beside_a_typed_instance() {
+    let records = "#53=IFCCARTESIANPOINT((8000.,0.,0.));
+#54=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#53,1.,$);
+#55=IFCMAPPEDITEM(#47,#54);
+#56=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#55));
+#57=IFCPRODUCTDEFINITIONSHAPE($,$,(#56));
+#58=IFCFURNITURETYPE('t',$,'Chair',$,$,$,(#47),$,$,.NOTDEFINED.,.CHAIR.);
+#59=IFCFURNITURE('a',$,'Mapped',$,$,$,#57,$,.CHAIR.);
+#60=IFCRELDEFINESBYTYPE('r',$,$,$,(#59),#58);
+#61=IFCLOCALPLACEMENT(#61,#4);
+#62=IFCWALL('b',$,'Cycle',$,$,#61,#17,$);
+#63=IFCWALL('c',$,'Missing placement',$,$,#777,#17,$);
+#64=IFCWALL('d',$,'Missing shape',$,$,$,#888,$);
+#65=IFCWALL('e',$,'Missing parent',$,$,#66,#17,$);
+#66=IFCLOCALPLACEMENT(#777,#7);
+ENDSEC;";
+    let src = STYLED_AND_INSTANCED_IFC.replace("ENDSEC;\nEND-ISO", &format!("{records}\nEND-ISO"));
+    let api = IfcAPI::new();
+    api.sparse_begin(Vec::new(), 128 * 1024);
+    let ids: Vec<u32> = (1..=66).collect();
+    api.sparse_install_filtered_raw(src.as_bytes(), &ids, 0).unwrap();
+    let tile = api.mesh_unbounded_tile_sparse_raw(
+        &[59, 62, 63, 64, 65], 1.0, [0.0; 3], false, [0.0; 3],
+        &[], &[], &[], &[], &[], None, &[47], &[],
+    ).unwrap();
+    assert_eq!(tile.failed_product_ids, [62, 63, 64, 65]);
+    assert!(tile.missing_product_ids.is_empty());
+    assert_eq!(tile.flat_triangles, 0);
+    assert_eq!(tile.instance_count, 1);
+    assert_eq!(tile.bounds.min[0], 7999.75);
+    assert_eq!(tile.bounds.max[0], 8000.25);
+    api.sparse_end_tile();
+    api.sparse_end();
+}
+
 #[test]
 fn meshes_authored_styles_material_transparency_and_single_instance_repmap() {
     let api = IfcAPI::new();

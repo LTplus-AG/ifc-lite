@@ -1,9 +1,12 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import type { SchemaRegistry } from './generated/schema-registry-by-version.js';
+import { isBundledEntityMap, type SchemaRegistry } from './generated/schema-registry-by-version.js';
 
-const indexes = new WeakMap<SchemaRegistry['entities'], { keys: readonly string[]; names: Map<string, string> }>();
+const indexes = new WeakMap<
+  SchemaRegistry['entities'],
+  { keys: readonly string[]; names: Map<string, string>; sealed: boolean }
+>();
 
 /** Ordered entity keys captured for one finite operation; definitions remain live. */
 export interface SchemaEntityNameSnapshot {
@@ -36,12 +39,21 @@ function sameKeys(a: readonly string[], b: readonly string[]): boolean {
 }
 
 function entityNameIndex(entities: SchemaRegistry['entities']): Map<string, string> {
-  const keys = Object.keys(entities);
   let index = indexes.get(entities);
-  if (!index || !sameKeys(index.keys, keys)) {
-    index = { keys, names: indexNames(keys) };
+  if (index) {
+    if (index.sealed) return index.names;
+    const keys = Object.keys(entities);
+    if (sameKeys(index.keys, keys)) {
+      if (isBundledEntityMap(entities) || Object.isSealed(entities)) index.sealed = true;
+      return index.names;
+    }
+    index = { keys, names: indexNames(keys), sealed: isBundledEntityMap(entities) || Object.isSealed(entities) };
     indexes.set(entities, index);
+    return index.names;
   }
+  const keys = Object.keys(entities);
+  index = { keys, names: indexNames(keys), sealed: isBundledEntityMap(entities) || Object.isSealed(entities) };
+  indexes.set(entities, index);
   return index.names;
 }
 

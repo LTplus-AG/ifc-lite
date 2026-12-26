@@ -8,7 +8,7 @@ import { convertedValues, resolveEffectiveEntityRecord, type EffectiveEntityReco
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { normalizeIfcTypeName } from './ifc-schema.js';
 import { createSchemaEntityNameSnapshot, type SchemaEntityNameSnapshot } from './schema-entity-name.js';
-import { getSchemaRegistryForVersion } from './generated/schema-registry-by-version.js';
+import { getSchemaRegistryForVersion, isBundledEntityMap, type SchemaRegistry, type SchemaVersionWithRegistry } from './generated/schema-registry-by-version.js';
 import { namedMetadataValue, positionalMetadataValue } from './metadata-edit-value.js';
 
 export interface MetadataReadView extends EffectiveEntityOverlay {
@@ -72,10 +72,30 @@ interface EffectiveMetadataMemo extends SourceIndexScope {
 
 const records = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, EffectiveMetadataMemo>>();
 
-/** One schema-name snapshot per memo: the memo already pins its answers to one
- * overlay revision, so a registry key change is seen by the next revision. */
+const cachedSchemaNames = new Map<SchemaVersionWithRegistry, {
+  registry: SchemaRegistry;
+  entities: SchemaRegistry['entities'];
+  snapshot: SchemaEntityNameSnapshot;
+}>();
+
+/** Reuse one snapshot per schema version across overlay revisions while the
+ * registry's entity key set is sealed and unchanged; any replaced or unsealed
+ * registry builds a fresh snapshot so key mutations are observed immediately. */
 function schemaNames(schemaVersion: string | undefined): SchemaEntityNameSnapshot {
-  return createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(schemaVersion === 'IFC2X3' ? 'IFC2X3' : schemaVersion === 'IFC4X3' || schemaVersion === 'IFC5' ? 'IFC4X3' : 'IFC4'));
+  const version: SchemaVersionWithRegistry =
+    schemaVersion === 'IFC2X3' ? 'IFC2X3' : schemaVersion === 'IFC4X3' || schemaVersion === 'IFC5' ? 'IFC4X3' : 'IFC4';
+  const registry = getSchemaRegistryForVersion(version);
+  const cached = cachedSchemaNames.get(version);
+  if (cached && cached.registry === registry && cached.entities === registry.entities) {
+    return cached.snapshot;
+  }
+  const snapshot = createSchemaEntityNameSnapshot(registry);
+  if (isBundledEntityMap(registry.entities) || Object.isSealed(registry.entities)) {
+    cachedSchemaNames.set(version, { registry, entities: registry.entities, snapshot });
+  } else {
+    cachedSchemaNames.delete(version);
+  }
+  return snapshot;
 }
 
 /** Retained native indexes provide resource types absent from the entity table.

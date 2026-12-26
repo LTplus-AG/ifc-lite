@@ -2,7 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { describe, expect, it, vi } from 'vitest';
-import { getSchemaRegistryForVersion, type SchemaRegistry } from './generated/schema-registry-by-version.js';
+import { assertNonEmptyRegistry, getSchemaRegistryForVersion, type SchemaRegistry } from './generated/schema-registry-by-version.js';
+import { IfcParser } from './ifc-parser.js';
+import { effectiveMetadataRecord, SOURCE_ONLY_VIEW, type MetadataReadView } from './effective-metadata-record.js';
 import * as parserApi from './index.js';
 import { getAttributeNamesForSchema, getAttributeTypeForSchema } from './ifc-schema.js';
 const getCanonicalEntityName = (registry: SchemaRegistry, type: string) => parserApi.getCanonicalEntityName?.(registry, type);
@@ -137,4 +139,101 @@ it('snapshot reads retain the empty-registry diagnostic after their witness is h
     Object.defineProperty(registry.entities, 'IfcWall', { enumerable: false });
     expect(() => getAttributeNamesForSchema('IfcWall', 'IFC4', snapshot)).toThrow('zero entities');
   } finally { registry.entities = original; }
+});
+
+describe('bounded registry work across repeated edits and live mutability (#15344)', () => {
+  const countEntityKeyEnumerations = (entities: object) => {
+    const realKeys = Object.keys;
+    let count = 0;
+    const spy = vi.spyOn(Object, 'keys').mockImplementation((target: object) => {
+      if (target === entities) count++;
+      return realKeys(target);
+    });
+    return { count: () => count, restore: () => spy.mockRestore() };
+  };
+
+  it('does not re-enumerate bundled registry keys across 1,000 direct lookups or 1,000 revision bumps', async () => {
+    const registry = getSchemaRegistryForVersion('IFC4');
+    // Warm the one-time index for the bundled IFC4 registry.
+    expect(getCanonicalEntityName(registry, 'IFCWALL')).toBe('IfcWall');
+
+    const step = [
+      'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
+      "FILE_NAME('m.ifc','',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+      "#1=IFCWALL('0000000000000000000001',$,'Wall 1',$,$,$,$,$,.STANDARD.);",
+      'ENDSEC;', 'END-ISO-10303-21;',
+    ].join('\n');
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer, { disableWorkerScan: true });
+    let revision = 1;
+    const view: MetadataReadView = { ...SOURCE_ONLY_VIEW, getMutationRevision: () => revision };
+    expect(effectiveMetadataRecord(store, 1, view)?.type).toBe('IfcWall');
+
+    const counter = countEntityKeyEnumerations(registry.entities);
+    try {
+      for (let i = 0; i < 1000; i++) {
+        getSchemaRegistryForVersion('IFC4');
+        expect(getCanonicalEntityName(registry, 'IFCWALL')).toBe('IfcWall');
+        expect(getAttributeNamesForSchema('IFCWALL', 'IFC4')[0]).toBe('GlobalId');
+        revision++;
+        expect(effectiveMetadataRecord(store, 1, view)?.names[0]).toBe('GlobalId');
+      }
+      expect(counter.count()).toBe(0);
+    } finally {
+      counter.restore();
+    }
+  });
+
+  it('observes replaced and mutated custom registries across assertNonEmptyRegistry and effectiveMetadataRecord', async () => {
+    const base = getSchemaRegistryForVersion('IFC4');
+    const custom: SchemaRegistry = {
+      ...base,
+      entities: { IfcWall: base.entities.IfcWall, IfcDoor: base.entities.IfcDoor },
+    };
+    expect(assertNonEmptyRegistry(custom, 'IFC4')).toBe(custom);
+    delete custom.entities.IfcWall;
+    expect(assertNonEmptyRegistry(custom, 'IFC4')).toBe(custom);
+    expect(getCanonicalEntityName(custom, 'IFCWALL')).toBeUndefined();
+    expect(getCanonicalEntityName(custom, 'IFCDOOR')).toBe('IfcDoor');
+    delete custom.entities.IfcDoor;
+    expect(() => assertNonEmptyRegistry(custom, 'IFC4')).toThrow('zero entities');
+
+    const step = [
+      'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
+      "FILE_NAME('m.ifc','',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+      "#1=IFCWALL('0000000000000000000001',$,'Wall 1',$,$,$,$,$,.STANDARD.);",
+      'ENDSEC;', 'END-ISO-10303-21;',
+    ].join('\n');
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer, { disableWorkerScan: true });
+    let revision = 1;
+    const view: MetadataReadView = { ...SOURCE_ONLY_VIEW, getMutationRevision: () => revision };
+    expect(effectiveMetadataRecord(store, 1, view)?.names[0]).toBe('GlobalId');
+
+    const original = base.entities;
+    try {
+      const replacement: SchemaRegistry['entities'] = {
+        IfcWall: {
+          ...original.IfcWall,
+          allAttributes: (original.IfcWall.allAttributes ?? []).map((attr, idx) =>
+            idx === 0 ? { ...attr, name: 'CustomGlobalId15344' } : attr),
+        },
+      };
+      base.entities = replacement;
+      revision++;
+      expect(effectiveMetadataRecord(store, 1, view)?.names[0]).toBe('CustomGlobalId15344');
+
+      // Mutating the unsealed replacement in place is observed on the next revision.
+      replacement.IfcCustom15344 = original.IfcTask;
+      expect(getCanonicalEntityName(base, 'IFCCUSTOM15344')).toBe('IfcCustom15344');
+
+      // Emptying the replacement triggers the zero-entities diagnostic.
+      delete replacement.IfcWall;
+      delete replacement.IfcCustom15344;
+      revision++;
+      expect(() => effectiveMetadataRecord(store, 1, view)).toThrow('zero entities');
+    } finally {
+      base.entities = original;
+    }
+    revision++;
+    expect(effectiveMetadataRecord(store, 1, view)?.names[0]).toBe('GlobalId');
+  });
 });

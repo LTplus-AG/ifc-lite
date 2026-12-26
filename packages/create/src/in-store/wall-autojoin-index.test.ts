@@ -34,8 +34,9 @@ it('#9406 reading the new wall captures schema names once for all of its geometr
   const enumeration = countIndexEnumerations(registry);
   const snapshot = vi.spyOn(parser, 'createSchemaEntityNameSnapshot');
   expect(reads.readWallJoinTarget(s.store, s.view, wall.wallId, 1)?.wall.end).toEqual([4, 0]);
-  // #9411 enumerates registry key order once (it was a JSON.stringify signature until #9906) when a finite snapshot begins.
-  expect(enumeration.count()).toBe(1);
+  // #9411/#15344: bundled registry keys are sealed and indexed once, so a warm
+  // snapshot enumerates 0 times while still capturing one snapshot for the read.
+  expect(enumeration.count()).toBe(0);
   expect(snapshot).toHaveBeenCalledTimes(1);
 });
 
@@ -54,7 +55,7 @@ for (const count of [16, 64]) it(`#9406 cold index for ${count} unrelated walls 
     } }, { store: s.store, wallIndex });
     return { signatures, snapshots, wall };
   });
-  expect(signatures).toBe(1);
+  expect(signatures).toBe(0);
   expect(snapshots).toBe(1);
   expect(reads.readWallJoinTarget(s.store, s.view, wall, 1)?.wall.start).toEqual([count * 10, 0]);
   expect(reads.readWallJoinRels(s.store, s.view)).toEqual([]);

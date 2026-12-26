@@ -69,6 +69,23 @@ const REGISTRIES_BY_VERSION: Record<SchemaVersionWithRegistry, () => SchemaRegis
  * normal, handled case should check {@link SchemaVersionWithRegistry}
  * membership themselves before calling.
  */
+// Bundled registries are sealed once on first decode so their entity key sets
+// are guaranteed immutable (enabling O(1) canonical-name lookups) while still
+// permitting in-place value overrides and full `registry.entities = { ... }`
+// replacement in tests. Replaced/custom `entities` maps stay unsealed.
+const sealedBundledRegistries = new WeakSet<SchemaRegistry>();
+const sealedBundledEntities = new WeakSet<SchemaRegistry['entities']>();
+
+/** O(1) check whether `entities` is a bundled entity map whose key set was sealed on decode. */
+export function isBundledEntityMap(entities: SchemaRegistry['entities']): boolean {
+  return sealedBundledEntities.has(entities);
+}
+
+// One known own enumerable key per `entities` map so the zero-entities guard
+// stays O(1) without allocating `Object.keys(entities)` on every read, while
+// immediately catching deletion or non-enumerability of the last key.
+const nonEmptyWitness = new WeakMap<SchemaRegistry['entities'], string>();
+
 export function getSchemaRegistryForVersion(version: SchemaVersionWithRegistry): SchemaRegistry {
   const getRegistry = Object.prototype.hasOwnProperty.call(REGISTRIES_BY_VERSION, version) ? REGISTRIES_BY_VERSION[version] : undefined;
   if (getRegistry === undefined) {
@@ -77,7 +94,13 @@ export function getSchemaRegistryForVersion(version: SchemaVersionWithRegistry):
         `this schema version. Supported versions: ${Object.keys(REGISTRIES_BY_VERSION).join(', ')}.`,
     );
   }
-  return assertNonEmptyRegistry(getRegistry(), version);
+  const registry = getRegistry();
+  if (!sealedBundledRegistries.has(registry)) {
+    sealedBundledRegistries.add(registry);
+    Object.seal(registry.entities);
+    sealedBundledEntities.add(registry.entities);
+  }
+  return assertNonEmptyRegistry(registry, version);
 }
 
 /**
@@ -90,16 +113,24 @@ export function assertNonEmptyRegistry(
   registry: SchemaRegistry,
   version: SchemaVersionWithRegistry,
 ): SchemaRegistry {
-  const entityCount = Object.keys(registry.entities).length;
-  if (entityCount === 0) {
-    throw new Error(
-      `getSchemaRegistryForVersion(${JSON.stringify(version)}): the codegen-generated registry has zero ` +
-        'entities. This means the generator did not run (or ran against an unreachable/empty schema file) ' +
-        'rather than that the schema has no entities — no bundled IFC schema does. Regenerate with ' +
-        '`pnpm --filter @ifc-lite/codegen run generate:' +
-        version.toLowerCase() +
-        '` and re-copy into packages/parser/src/generated.',
-    );
+  const entities = registry.entities;
+  const witness = nonEmptyWitness.get(entities);
+  if (witness !== undefined && Object.prototype.propertyIsEnumerable.call(entities, witness)) {
+    return registry;
   }
-  return registry;
+  for (const key in entities) {
+    if (Object.prototype.hasOwnProperty.call(entities, key)) {
+      nonEmptyWitness.set(entities, key);
+      return registry;
+    }
+  }
+  nonEmptyWitness.delete(entities);
+  throw new Error(
+    `getSchemaRegistryForVersion(${JSON.stringify(version)}): the codegen-generated registry has zero ` +
+      'entities. This means the generator did not run (or ran against an unreachable/empty schema file) ' +
+      'rather than that the schema has no entities — no bundled IFC schema does. Regenerate with ' +
+      '`pnpm --filter @ifc-lite/codegen run generate:' +
+      version.toLowerCase() +
+      '` and re-copy into packages/parser/src/generated.',
+  );
 }

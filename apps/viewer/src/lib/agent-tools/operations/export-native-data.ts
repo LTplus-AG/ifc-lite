@@ -21,7 +21,7 @@ export const exportNativeDataOperations = [
     const check = nativeExportGuard(c, [model.id]); check();
     const bytes = await editedModelBytesAsync(model.ifcDataStore, useViewerStore.getState().getMutationView(model.id));
     check();
-    const content = await exportCsvFromBytes(bytes, i.table, { includeProperties: i.table === 'entities' });
+    const content = await exportCsvFromBytes(bytes, i.table, { includeProperties: i.table === 'entities', signal: c.signal });
     return nativeArtifact(c, new Blob([content], { type: 'text/csv' }), modelExportFilename(model.name, 'csv', suffix[i.table]), { model_id: model.id, table: i.table, scope: 'one-model' }, check);
   }),
   viewerOperation<{ target_model_id: string }>(exportMetadata('exports.json', 'Produce the native toolbar JSON entity envelope for one explicit model using its effective pending-edit view and canonical row builder. Preserve exact IFC EXPRESS names and native JSON value representation.'), {

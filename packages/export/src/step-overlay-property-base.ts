@@ -51,6 +51,7 @@ function withEntityReader(store: IfcDataStore): IfcDataStore {
   return {
     ...store,
     getEntity(id: number) {
+      // @raw-entity-enumeration-ok immutable source point read for minimal stores without getEntity; effectiveMetadataRecord applies live edits above it.
       const ref = store.entityIndex?.byId?.get(id);
       return ref ? extractor.extractEntity(ref) : null;
     },

@@ -31,6 +31,7 @@ import { storedSceneDrawn } from '../lib/geometry-backing/stored-scene-read.js';
 import { publishMetadataAtMark } from '../lib/geometry-restore-gate.js';
 import { recordFirstVisible } from '../lib/perf/loadTrace.js';
 import { runAfterModelSettled } from '../lib/perf/afterLoad.js';
+import { placementSourceIdentity } from '@/lib/model-placement/source-identity';
 import { startLoadSourceIdentity } from '@/lib/model-placement/loaded-source-identity';
 import { captureModelLoaded, snapshotFromGeometry } from '../utils/loadTelemetry.js';
 import { reportRenderStats } from '../utils/renderStatsReport.js';
@@ -39,7 +40,7 @@ import { getGlobalRenderer } from '../lib/renderer-ref.js';
 import { buildGeometryCacheKey, buildOpfsOptionsKey } from './geometryCacheKey.js';
 import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
 import { resolveLoadTessellationTier } from '../store/constants.js';
-import { decideCacheHit } from './cacheTier.js';
+import { checkCacheSource } from './cacheTier.js';
 import { holdStoredModel } from './ingest/storedModelUse.js';
 import { attestAdoptedShards, commitOpfsSceneSnapshot, waitRendererReady } from './sceneSnapshotLoad.js';
 import { computeHeadHash, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
@@ -159,12 +160,13 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     }
     matchedEntry = entry;
 
-    const { serve, revalidateAgainst } = decideCacheHit({
+    const { serve, revalidateAgainst, confirmedHash } = await checkCacheSource({
       sourceDecoupled: true,
       storedMtime: Number.isFinite(entry.lastModified) ? entry.lastModified : undefined,
       freshMtime: file.lastModified,
       fullSourceHash: entry.fullSourceHash,
-    });
+    }, () => placementSourceIdentity(file, isStale));
+    if (isStale()) return 'stale';
     if (!serve) {
       console.warn(`[OPFS Cache] stale entry (source changed) — purging "${file.name}"`);
       await deleteOpfsSnapshotEntry(entry.key, entry.dirName);
@@ -274,7 +276,10 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       return 'miss';
     }
     registerDirectSnapshotOwner({ modelId, adoption: committedAdoption, fit: host, typeToken: snapshotTypeToken });
-    updateModel(modelId, { sourceFingerprint: `${file.name}:${entry.sampledFingerprint}` });
+    updateModel(modelId, {
+      sourceFingerprint: `${file.name}:${entry.sampledFingerprint}`,
+      ...(confirmedHash && { sourceContentHash: confirmedHash }),
+    });
     trace.milestone('scene.snapshotAdopted');
 
     const camera = renderer.getCamera();
@@ -347,20 +352,22 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     }, snapshotFromGeometry(fileSizeMB, geometryResult), trace);
     void reportRenderStats({ fileName: file.name, fileSizeMB, isStale: () => isStale() });
 
-    const supersession = watchLoadSupersession('any');
-    runAfterModelSettled(
-      { job: 'opfs-revalidate', modelId, store: dataStore },
-      () => {
-        if (isStale()) { supersession.stop(); return; }
-        const identity = startLoadSourceIdentity(modelId, file, isStale);
-        void revalidateServedCacheHit({
-          file, target, modelId, identity, cacheKey: adoptedEntry.key, expectedHash: revalidateAgainst,
-          supersession,
-          deleteEntry: () => deleteOpfsSnapshotEntry(adoptedEntry.key, adoptedEntry.dirName),
-        });
-      },
-      () => supersession.stop(),
-    );
+    if (!confirmedHash) {
+      const supersession = watchLoadSupersession('any');
+      runAfterModelSettled(
+        { job: 'opfs-revalidate', modelId, store: dataStore },
+        () => {
+          if (isStale()) { supersession.stop(); return; }
+          const identity = startLoadSourceIdentity(modelId, file, isStale);
+          void revalidateServedCacheHit({
+            file, target, modelId, identity, cacheKey: adoptedEntry.key, expectedHash: revalidateAgainst,
+            supersession,
+            deleteEntry: () => deleteOpfsSnapshotEntry(adoptedEntry.key, adoptedEntry.dirName),
+          });
+        },
+        () => supersession.stop(),
+      );
+    }
     if (useViewerStore.getState().models.get(modelId)?.ifcDataStore === dataStore) {
       const release = stream.release;
       const unsubscribe = useViewerStore.subscribe(state => {

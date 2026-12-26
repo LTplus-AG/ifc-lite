@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { downloadedModelFile } from '@/lib/downloaded-model';
 import { useEffect, useRef, useState } from 'react';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
 import { useViewerStore } from '@/store';
@@ -35,7 +36,7 @@ export function RegistryLaunchLoader() {
         const filename = handoff.source.layer === undefined
           ? sanitizeFilename(received.filename, { fallback: 'model.ifc' })
           : buildExportFilename(stripExtension(received.filename) || 'model', 'ifc');
-        await loader.current(new File([received.bytes], filename, { type: 'application/x-step' }), { kind: 'primary', modelId });
+        await loader.current(downloadedModelFile(received.bytes, filename, 'application/x-step'), { kind: 'primary', modelId });
         controller.signal.throwIfAborted();
         const state = useViewerStore.getState(), loaded = state.models.get(modelId);
         if (state.error || loaded?.loadError || loaded?.loadState !== 'complete' || !loaded.ifcDataStore || state.activeModelId !== modelId) throw new RegistryError(loaded?.loadError || state.error || 'The selected model could not be opened.');

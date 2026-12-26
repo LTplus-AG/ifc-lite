@@ -13,6 +13,7 @@
  * for IDS et al).
  */
 
+import { downloadedModelFile } from '@/lib/downloaded-model';
 import { getViewerStoreApi } from '@/store';
 import { isFeatureEnabled } from '@/lib/features';
 import type { ViewerState } from '@/store';
@@ -69,7 +70,7 @@ export async function fetchSampleFile(path: string, name: string, signal?: Abort
   const res = await fetch(path, signal ? { signal } : undefined);
   if (!res.ok) throw new Error(`demo kit fetch failed: ${res.status} ${path}`);
   const blob = await res.blob();
-  return new File([blob], name, { type: 'application/x-step' });
+  return downloadedModelFile(blob, name, 'application/x-step');
 }
 
 /**

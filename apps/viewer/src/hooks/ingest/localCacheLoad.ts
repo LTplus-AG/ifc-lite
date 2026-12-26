@@ -16,7 +16,8 @@ import type { TessellationQuality } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { loadedModelData } from './modelDataWriters.js';
 import { instancedShardModelRemoved, instancedShardSupplyToken } from '@/store/instancedShardQueue';
-import { decideCacheHit, decideCacheLoadOutcome } from '../cacheTier.js';
+import { checkCacheSource, decideCacheLoadOutcome } from '../cacheTier.js';
+import { writeOfHit } from '../../services/cacheService.js';
 import { getCached, deleteCached, type useIfcCache } from '../useIfcCache.js';
 import { getViewerSchemaVersion } from './viewerModelIngest.js';
 import { joinSceneOffset } from './cachedModelFrame.js';
@@ -55,7 +56,7 @@ export interface LocalCacheLoadOptions extends Omit<LoadBranchContext, 'targetKi
   earlyScout: EarlyGeometryScout | null;
   /** The offset the scene is drawn against, once known; null when the load was aborted first. */
   sceneOffset(): ReturnType<typeof sharedRtcOffsetForAdd>;
-  /** The load's identity pass, read once the hit is served. */
+  /** The load's existing full-source identity pass. */
   placementIdentity(): Promise<string | undefined>;
   loadFromCache: CacheOps['loadFromCache'];
   loadFederatedFromCache: CacheOps['loadFederatedFromCache'];
@@ -87,22 +88,15 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
     const { entry: cacheResult, key: servedKey } = await trace.span('cache.lookup', () => findServableCacheEntry(compactKey, cacheKeyFor, getCached, compactSizeForLoad, rejectedKey));
     if (endedByRemoval()) return true; // parse nothing
     if (cacheResult) { // never the rejected entry, even if its delete failed: the lookup counts it as absent
-      // The O(1) spread key only KEYS the lookup — it can't see a
-      // byte-length-preserving in-place edit between its sample windows —
-      // so BOTH tiers gate on the mtime guard before serving (#4269): a
-      // changed on-disk mtime → MISS (reparse). Mesh-only (no persisted
-      // source; hydrates cached geometry against the FRESH buffer →
-      // chimera risk) is strict: unvalidatable (no mtime AND no full
-      // hash) → MISS. Source-persisting is softer: unknown mtime serves
-      // (worst case stale-but-consistent; legacy entries lack the field).
-      // A served hit with a stored full hash is revalidated after finalize;
-      // a hash from before #7022 cannot be compared, so that entry misses.
-      const { serve: mayServe, revalidateAgainst } = decideCacheHit({ sourceDecoupled: !cacheResult.sourceBuffer,
-        storedMtime: cacheResult.lastModified, freshMtime: file.lastModified, fullSourceHash: cacheResult.fullSourceHash });
+      const { serve: mayServe, revalidateAgainst, confirmedHash } = await checkCacheSource({
+        sourceDecoupled: !cacheResult.sourceBuffer, storedMtime: cacheResult.lastModified,
+        freshMtime: file.lastModified, fullSourceHash: cacheResult.fullSourceHash,
+      }, opts.placementIdentity);
+      if (isStale() || endedByRemoval()) return true;
 
       if (!mayServe) {
         console.warn(`[useIfc] cache MISS (source changed / unvalidatable) — reparsing "${file.name}"`);
-        await deleteCached(servedKey);
+        await deleteCached(servedKey, writeOfHit(cacheResult));
       } else {
         // Pass the freshly read file buffer as the source fallback: the
         // desktop cache doesn't persist a sourceBuffer, and without one the
@@ -164,12 +158,9 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
           // #2183: compact the restored source, then drop this scope's binding to the raw file.
           const restoredStore = target.kind === 'federated' ? federatedHitStore : own.ifcDataStore;
           if (restoredStore) runAfterModelSettled({ job: 'source-compaction', modelId, store: restoredStore }, () => void compactSource(restoredStore.source).then((o) => { if (o === 'compacted') opts.dropSourceBuffer(); }));
-          // Belt-and-suspenders for BOTH tiers (#4269): revalidate the
-          // full-content hash (this load's identity pass) and, if the source
-          // changed with its mtime preserved, purge + auto-reload.
-          // Fire-and-forget so the instant hit above is never delayed.
-          // Also without a stored hash: until a hash confirms them, these contents may be older than the file (#14860).
-          void revalidateServedCacheHit({
+          // Dated hits still need the background check for an edit that preserved
+          // the date, or the unconfirmed marker if there was no stored hash (#14860).
+          if (!confirmedHash) void revalidateServedCacheHit({
             file,
             target,
             modelId,

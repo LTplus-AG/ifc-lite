@@ -10,12 +10,15 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
+import { File as NativeFile } from 'node:buffer';
 import { it, type TestContext } from 'node:test';
 import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import { hasActiveDirectSnapshotOwner, clearDirectSnapshotOwner } from '../components/viewer/sceneSnapshotOwnership.js';
 import { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
 import { useViewerStore } from '../store/index.js';
+import { deferred } from '../test/race.js';
 import { buildShardBytes } from '../test/instanced-shard-fixture.js';
+import { blobChunks, hashSource } from '../lib/model-placement/source-identity-hash.js';
 import { disk, SnapshotWorker, storedSceneRenderer, storeOnDisk } from '../test/stored-snapshot.js';
 import { markModelLoadEnded } from './modelLoadEnd.js';
 import { tryOpfsFastReopen } from './opfsReopen.js';
@@ -58,9 +61,9 @@ it('#12980 the stored scene of an empty viewer draws before its metadata, which 
   t.after(() => useViewerStore.setState({ models: new Map() }));
   t.after(subscribeSnapshotTypeIndex(() => acknowledgeSnapshotTypeIndex(snapshotTypeIndex())));
 
-  const reopen = (file: File, finalizeModel: OpfsFastReopenHookParams['finalizeModel']) => tryOpfsFastReopen({
+  const reopen = (file: File, finalizeModel: OpfsFastReopenHookParams['finalizeModel'], isStale = () => false) => tryOpfsFastReopen({
     file, fileSizeMB: file.size / 1024 ** 2, target: { kind: 'primary' }, modelId: 'first',
-    totalStartTime: 0, wasHidden: () => false, isResourceRetryLoad: false, isStale: () => false, trace: NOOP_LOAD_TRACE,
+    totalStartTime: 0, wasHidden: () => false, isResourceRetryLoad: false, isStale, trace: NOOP_LOAD_TRACE,
     preflightReplacement: () => true, beginLoad: () => { events.push('begin'); useViewerStore.setState({ models: new Map([['first', { id: 'first', visible: true }]]) as never }); },
     setProgress() {}, setGeometryResult: (g) => { if (g) events.push('geometry'); }, updateModel() {},
     finalizeModel, settleLoadUi: () => { events.push('settled'); markModelLoadEnded('first'); },
@@ -78,6 +81,47 @@ it('#12980 the stored scene of an empty viewer draws before its metadata, which 
     release();
   };
   const reset = () => { events.length = 0; drawn.direct = false; useViewerStore.setState({ models: new Map() }); };
+
+  for (const scenario of ['changed', 'superseded', 'same'] as const) await t.test(`#15259 verifies a download before the first OPFS frame (${scenario})`, async t => {
+    replace(t, globalThis, 'File', NativeFile); // happy-dom substitutes Date.now() for zero
+    t.after(() => { clearDirectSnapshotOwner(); useViewerStore.setState({ ifcDataStore: null }); });
+    reset();
+    const { file, key } = await storeModel(false);
+    const downloaded = new File([await file.arrayBuffer()], file.name, { lastModified: 0 });
+    const hash = await hashSource(file.size, blobChunks(file));
+    assert.ok(hash);
+    disk.entries[key].fullSourceHash = scenario === 'changed' ? hash + 'changed' : hash;
+    const started = deferred(), release = deferred();
+    class IdentityWorker {
+      onmessage?: (message: { data: string | undefined }) => void;
+      async postMessage(request: { file: File }) {
+        started.resolve();
+        await release.promise;
+        this.onmessage?.({ data: await hashSource(request.file.size, blobChunks(request.file)) });
+      }
+      terminate() {}
+    }
+    replace(t, globalThis, 'Worker', function worker(url: URL) {
+      return url.pathname.includes('source-identity') ? new IdentityWorker() : new SnapshotWorker();
+    });
+    let stale = false;
+    const pending = reopen(downloaded, async (_store, _geometry, _schema, patch) => {
+      patch.publishWith!(() => events.push('published'));
+    }, () => stale);
+    await Promise.race([pending, started.promise]);
+    stale = scenario === 'superseded';
+    release.resolve();
+    assert.equal(events.length, 0, 'nothing was adopted while the hash was pending');
+    assert.equal(started.settled(), true);
+    if (scenario === 'same') {
+      assert.equal(await pending, 'served');
+      assert.ok(events.includes('drawn') && events.includes('published'));
+    } else {
+      assert.equal(await pending, stale ? 'stale' : 'miss');
+      assert.deepEqual(events, []);
+    }
+    assert.deepEqual(disk.purged, scenario === 'changed' ? [key] : []);
+  });
 
   await t.test('draws first, then publishes everything in one synchronous block', async t => {
     reset();

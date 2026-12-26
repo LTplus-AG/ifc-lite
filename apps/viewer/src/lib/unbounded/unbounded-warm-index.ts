@@ -11,6 +11,20 @@ import type { TileFrame } from './unbounded-sparse-tile.js';
 import { deserializeSpatialTree } from './unbounded-spatial-tree.js';
 import { expectedStripeCount, STRIPE_SAMPLE_BYTES, verifyFileStripeHashes } from './unbounded-stripe-hash.js';
 
+// The streamed index only samples bytes. Two downloads can share every
+// sample and still need independent scans and folder locks (#15259).
+// Keep the same folder when this immutable File is admitted again.
+const undatedFiles = new WeakMap<File, string>();
+function fileRevision(file: File): number | string {
+  if (file.lastModified) return file.lastModified; // zero or absent: unknown
+  let id = undatedFiles.get(file);
+  if (!id) {
+    id = crypto.randomUUID();
+    undatedFiles.set(file, id);
+  }
+  return id;
+}
+
 /** The key names the storage directory. Keep `local-ifc-v1`: another key would leave the old directory behind until
  * `opfs-folder-cleanup.ts` needs its space. An entry is retired in place by its manifest: raise `GEOMETRY_OUTPUT_REVISION`
  * when meshes change, `UNBOUNDED_MANIFEST_VERSION` when a stored layout or the inverse-edge semantics change.
@@ -19,7 +33,7 @@ export async function streamingFileKey(file: File): Promise<string> {
   const size = file.size;
   if (!Number.isSafeInteger(size) || size <= 0) throw new RangeError('Invalid IFC file size');
   const parts = new Blob([
-    JSON.stringify(['local-ifc-v1', file.name, file.lastModified, size]),
+    JSON.stringify(['local-ifc-v1', file.name, fileRevision(file), size]),
     file.slice(0, STRIPE_SAMPLE_BYTES),
     file.slice(Math.max(STRIPE_SAMPLE_BYTES, size - STRIPE_SAMPLE_BYTES)),
   ]);

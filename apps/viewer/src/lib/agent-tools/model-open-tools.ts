@@ -13,6 +13,7 @@
  * user gets.
  */
 
+import { downloadedModelFile } from '@/lib/downloaded-model';
 import { ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
 import { getViewerStoreApi, type ViewerState } from '@/store';
 import { isFeatureEnabled } from '@/lib/features';
@@ -141,7 +142,7 @@ async function readLimited(res: Response, url: URL, name: string): Promise<File>
     cancel: (reason) => reader.cancel(reason),
   });
   try {
-    return new File([await new Response(limited).blob()], name);
+    return downloadedModelFile(await new Response(limited).blob(), name);
   } catch (err) {
     if (overLimit) tooBig();
     throw err;

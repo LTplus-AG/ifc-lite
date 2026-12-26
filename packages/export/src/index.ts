@@ -159,3 +159,25 @@ export { exportEnergyArtifact } from './energy-artifact.js';
 export { exportRustArtifact } from './rust-artifact.js';
 export { skipStepTrivia } from './step-slot-grammar.js';
 export { frameArgs, literalClosedCleanly, stepArgumentListOpenInBytes, stepRecordFrame } from './step-record-frame.js';
+
+export {
+  USDZ_DEFAULTS,
+  UsdzExportError,
+  type UsdzExportErrorCode,
+  type UsdzUnits,
+  type UsdzUpAxis,
+  type UsdzArchiveEntry,
+  type UsdzArchiveEntryInfo,
+  type UsdzArchiveReport,
+  type UsdzExportOptions,
+  type UsdzExportResult,
+} from './usdz-types.js';
+export { writeUsdzArchive, readUsdzArchive } from './usdz-archive.js';
+export { encodeRgbaToPng, detectImageExtension } from './usdz-png.js';
+export {
+  packageUsdaToUsdz,
+  exportMeshesToUsdz,
+  exportUsdzFromIfc,
+  normalizeUsdzArchiveResources,
+  type UsdzArchiveResourceSource,
+} from './usdz-exporter.js';

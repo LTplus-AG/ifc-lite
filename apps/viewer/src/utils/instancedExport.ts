@@ -57,6 +57,7 @@ import { assertInstancesHeld, geometryOwnerNeedsReadback } from '@/lib/geometry-
 import { storeGeometryOwners } from '@/lib/geometry-backing/store-geometry-owners';
 import { releasedCopyFrom } from '@/lib/geometry-backing/store-mesh-readback';
 import { assertBoundInPlace, assertStoredModelsWhole, bindStoredModels, readStoredModels, whileBound, withStoredFlatMeshes, type StoredMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedModelChangesSettled } from '@/lib/geometry-backing/stored-model-residency';
 import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import type { ReleasedExportGeometry } from '@/lib/geometry-backing/export-readback';
 import { inParseRange, type InstancedModelRange } from './instancedModelRange';
@@ -293,6 +294,9 @@ export async function withReleasedExportGeometry<T>(run: (context: ReleasedExpor
   const unread = storedSceneRead();
   if (unread) await unread; // before anything is fixed: the model has no shapes to bind yet
   const scope = modelIds === undefined ? undefined : [...modelIds];
+  // A reopened model that is being turned is written as it will be. A view starts again by itself, and with 'skip' the caller waits.
+  const turning = options?.stored === 'skip' || options?.ignoreEdits ? undefined : storedModelChangesSettled(scope && new Set(scope));
+  if (turning) (await turning)();
   const bound = options?.stored === 'skip' ? undefined : bindStoredModels(scope, options?.ignoreEdits); // 'unread' still refuses a model that changed
   const previous = exportTail;
   let finish!: () => void;

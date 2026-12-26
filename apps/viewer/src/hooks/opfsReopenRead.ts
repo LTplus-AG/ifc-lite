@@ -39,11 +39,12 @@ export function readStoredCopy(stream: OpfsStreamingRead, trace: LoadTrace) {
 
 /**
  * Lets go of a stored copy that was not used. A reopen can end before the whole copy was read, without WebGPU for
- * example (#14752): the read then ends on its own while the file loads, and `entry`'s generation is deleted if a part is missing.
+ * example (#14752): the read then ends on its own while the file loads, and `entry`'s generation is deleted if a part is missing
+ * for another reason than memory that ran out.
  */
 export function endUnusedOpfsRead(read: RetainedOpfsRead, entry: OpfsManifestEntry | null): void {
   if (!entry) { read.release(); return; }
   void Promise.all([read.gpu, read.meta, read.source])
-    .then((parts) => (parts.includes(null) ? deleteOpfsSnapshotEntry(entry.key, entry.dirName) : undefined))
+    .then((parts) => (parts.includes(null) && !read.outOfMemory() ? deleteOpfsSnapshotEntry(entry.key, entry.dirName) : undefined))
     .finally(read.release);
 }

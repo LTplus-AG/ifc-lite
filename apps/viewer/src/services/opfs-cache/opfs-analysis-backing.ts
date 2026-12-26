@@ -6,11 +6,18 @@ import type { CoordinateInfo, EntityWorldAabb, MeshData } from '@ifc-lite/geomet
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { AnalysisEvidence } from './opfs-analysis-evidence.js';
 
+export interface StoredReadOptions {
+  /** Ends the read with the signal's reason. The stored copy stays: nothing was wrong with it. */
+  signal?: AbortSignal;
+  /** The share of the meshes decoded so far, 0 to 1. */
+  onProgress?: (share: number) => void;
+}
+
 export interface OpfsAnalysisBacking {
   flatEvidence: AnalysisEvidence['flat'];
   /** Secondary owners carried in colour-merged flat meshes' `entityIds`; absent on older/incomplete caches. */
   sharedFlatOwners?: Iterable<number>;
-  readMeshes(): Promise<MeshData[]>;
+  readMeshes(options?: StoredReadOptions): Promise<MeshData[]>;
   /** The frame the stored meshes are in. */
   coordinateInfo?: CoordinateInfo;
 }
@@ -51,6 +58,7 @@ export function getOpfsAnalysisBacking(store: IfcDataStore): OpfsAnalysisBacking
   return byStore.get(store)?.backing;
 }
 
+/** The model has its flat meshes in memory now: the stored ones must not be read beside them again. */
 export function clearOpfsAnalysisBacking(store: IfcDataStore): void {
   if (byStore.delete(store)) notifyBackingChange();
 }

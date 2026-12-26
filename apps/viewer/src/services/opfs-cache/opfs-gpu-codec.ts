@@ -28,6 +28,7 @@ import {
   validPayloadRef,
   type PayloadRef,
 } from './opfs-format.js';
+import { isOutOfMemory } from './out-of-memory.js';
 
 interface GpuTable {
   payloadBytes: number;
@@ -153,6 +154,7 @@ export function decodeOpfsGpuSnapshot(buffer: ArrayBuffer, verifyPayload = true)
     try {
       decodedShards.push(decodeInstancedShard(bytes));
     } catch (error) {
+      if (isOutOfMemory(error)) throw error; // the shard is not known to be damaged (#14787)
       console.warn('[OPFS Cache] Invalid instanced snapshot shard:', error);
       return null;
     }

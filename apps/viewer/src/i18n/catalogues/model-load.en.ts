@@ -12,4 +12,11 @@ export const modelLoadEn = {
   'modelLoad.noDaylight': 'The lighting has no daylight. {reason}',
   'modelLoad.storeysKeptMoving': 'The storeys kept moving during the run, so there is no result. Run it again when they stand still.',
   'modelLoad.modelsChanged': 'The models changed during the run, so there is no result. Run it again.',
+  'modelLoad.storedReadingJob': 'Prepare model for its new position',
+  'modelLoad.storedReading': 'Getting “{model}” ready for its new position…',
+  'modelLoad.storedReadingCancel': 'Cancel',
+  'modelLoad.storedCancelled': 'Cancelled. “{model}” stays where it was.',
+  'modelLoad.storedClosed': 'Nothing was moved because “{model}” was closed or opened again in the meantime.',
+  'modelLoad.storedUnreadable': '“{model}” stays where it was because some of its shapes could not be read. If an appearance preview is open, apply or cancel it first. Otherwise open the file again.',
+  'modelLoad.storedTooLarge': '“{model}” stays where it was because there is not enough memory for its shapes. Close other models and tabs, then try again.',
 } as const;

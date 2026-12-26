@@ -89,7 +89,7 @@ export function reconcileModelRotations(state: ViewerState, previous?: ViewerSta
   if (reconciling || suspended > 0) return [];
   reconciling = true;
   try {
-    return bake(state, previous);
+    return modelRotationBaker.atomically(() => bake(state, previous)); // the vertices and the repeated shapes turn together, or not at all
   } finally {
     reconciling = false;
   }

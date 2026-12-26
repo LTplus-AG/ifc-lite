@@ -43,6 +43,7 @@ import { decideCacheHit } from './cacheTier.js';
 import { holdStoredModel } from './ingest/storedModelUse.js';
 import { attestAdoptedShards, commitOpfsSceneSnapshot, waitRendererReady } from './sceneSnapshotLoad.js';
 import { computeHeadHash, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
+import { isOutOfMemory } from '../services/opfs-cache/out-of-memory.js';
 import {
   deleteOpfsSnapshotEntry,
   isDefiniteOpfsMissSync,
@@ -106,7 +107,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
   const cleanupOnMiss = async (purge: boolean) => {
     if (committedAdoption) { clearDirectSnapshotOwner({ modelId, adoption: committedAdoption }); noteInstancedShardsWithdrawn(modelId, committedShards); forgetStoredOccurrences(modelId, committedFor); }
     if (typeToken) clearSnapshotTypeIndex(typeToken);
-    if (!purge || !matchedEntry) return;
+    if (!purge || !matchedEntry || retainedRead?.outOfMemory()) return;
     const { key, dirName } = matchedEntry;
     matchedEntry = null; // nothing left for the late check
     await deleteOpfsSnapshotEntry(key, dirName);
@@ -386,7 +387,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       throw err;
     }
     console.warn(`[OPFS Cache] Instant reopen failed for "${file.name}"; falling back to cold parse:`, err);
-    await cleanupOnMiss(true);
+    await cleanupOnMiss(!isOutOfMemory(err));
     return 'miss';
   } finally {
     loading.abort(); sceneRead?.(false); if (retainedRead) endUnusedOpfsRead(retainedRead, matchedEntry);

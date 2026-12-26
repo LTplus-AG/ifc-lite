@@ -22,6 +22,8 @@
 
 import { blake3 } from '@noble/hashes/blake3.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
+import { recordsInEffect } from './settled-journal.js';
+import { ownRows } from './stored-set-rows.js';
 import type { ChangeSet, Mutation, PropertyValue } from './types.js';
 
 /** Adapter over the store's id table, supplied by the caller at freeze time. */
@@ -92,7 +94,11 @@ export function deriveEntityIdentity(input: {
 /**
  * Map a change set's mutations onto component-granular ops keyed by
  * stable entity identity. Mutations fold LWW per (entity, componentKey)
- * in change-set order, matching layer composition semantics.
+ * in change-set order, matching layer composition semantics. A set that was
+ * deleted and then written again gives a `tombstone-component` followed by its
+ * `set-component`, so apply the ops in the order given. Undone edits are left
+ * out: the deletion of an element that was restored, and that of one added in
+ * the session, which the file never had.
  */
 export function changeSetToOps(
   changeSet: ChangeSet,
@@ -123,6 +129,8 @@ export function changeSetToOps(
   // Fold per (entity, componentKey); entity-level ops tracked separately.
   const components = new Map<string, Map<string, Record<string, PropertyValue | null> | null>>();
   const entityOps = new Map<string, ChangeSetOp>();
+  // Entity → its sets that were deleted at some point. A later edit writes a new set; the old members stay gone (#14827).
+  const deletedSets = new Map<string, Set<string>>();
 
   const componentFor = (entity: string) => {
     let perEntity = components.get(entity);
@@ -147,12 +155,12 @@ export function changeSetToOps(
   };
 
   const skipped: Mutation[] = [];
-  for (const mutation of changeSet.mutations) {
+  for (const mutation of recordsInEffect(changeSet.mutations)) {
     // Session layouts belong to local history, never IFC collaboration ops.
     if (mutation.type === 'SESSION_EDIT') continue;
     const entity = identityOf(mutation.entityId);
     if (entity === undefined) continue;
-    applyMutation(mutation, entity, setMember, componentFor, entityOps, resolver, skipped);
+    applyMutation(mutation, entity, setMember, componentFor, entityOps, deletedSets, resolver, skipped);
   }
 
   const ops: ChangeSetOp[] = [...entityOps.values()];
@@ -169,15 +177,23 @@ export function changeSetToOps(
   for (const [entity, perEntity] of components) {
     if (entityOps.get(entity)?.op === 'tombstone-entity') continue;
     for (const [componentKey, values] of perEntity) {
-      if (values === null) {
-        ops.push({ op: 'tombstone-component', entity, componentKey });
-      } else {
-        ops.push({ op: 'set-component', entity, componentKey, values });
-      }
+      if (deletedSets.get(entity)?.has(componentKey)) ops.push({ op: 'tombstone-component', entity, componentKey });
+      if (values !== null) ops.push({ op: 'set-component', entity, componentKey, values });
     }
   }
 
   return { ops, identityMap, unresolved, skipped };
+}
+
+type Values = Record<string, PropertyValue | null>;
+
+/** What a new set starts from. Where the file has the set, the new one is written over it, and earlier edits of other
+ * members stay: the record still lists their rows. A set that was deleted or added in the session is replaced. */
+function editsKeptByNewSet(mutation: Mutation, earlier: Values | null | undefined): Values {
+  const after = mutation.setOverlay?.after;
+  if (!earlier || !after || after.masked) return {};
+  const members = new Set(ownRows(after).map(([member]) => member));
+  return Object.fromEntries(Object.entries(earlier).filter(([name]) => members.has(name)));
 }
 
 function applyMutation(
@@ -186,6 +202,7 @@ function applyMutation(
   setMember: (entity: string, componentKey: string, member: string, value: PropertyValue | null) => void,
   componentFor: (entity: string) => Map<string, Record<string, PropertyValue | null> | null>,
   entityOps: Map<string, ChangeSetOp>,
+  deletedSets: Map<string, Set<string>>,
   resolver: EntityIdentityResolver,
   skipped: Mutation[]
 ): void {
@@ -223,7 +240,8 @@ function applyMutation(
         // so the whole set still vanished with zero trace for exactly the
         // empty-array case — the same #2263 shape surviving in a corner the
         // original fix didn't cover.
-        componentFor(entity).set(qsetComponentKey, {});
+        const perEntity = componentFor(entity);
+        perEntity.set(qsetComponentKey, editsKeptByNewSet(mutation, perEntity.get(qsetComponentKey)));
         for (const q of mutation.newValue as Array<{ name?: string; value?: PropertyValue }>) {
           if (q && typeof q.name === 'string') {
             setMember(entity, qsetComponentKey, q.name, q.value ?? null);
@@ -240,7 +258,8 @@ function applyMutation(
       if (mutation.psetName) {
         const componentKey = `pset:${mutation.psetName}`;
         // Materialize the (possibly empty) set.
-        componentFor(entity).set(componentKey, {});
+        const perEntity = componentFor(entity);
+        perEntity.set(componentKey, editsKeptByNewSet(mutation, perEntity.get(componentKey)));
         // `MutablePropertyView.createPropertySet()` (whole-pset creation, e.g.
         // `StoreEditor.addPropertySet`) records ONE CREATE_PROPERTY_SET mutation
         // for the whole set — `newValue` is the full properties array — and does
@@ -265,8 +284,9 @@ function applyMutation(
     case 'DELETE_QUANTITY_SET':
       if (mutation.setGlobalId !== undefined) throw new Error('A name-based component cannot represent a set deletion by GlobalId.');
       if (mutation.psetName) {
-        const kind = mutation.type === 'DELETE_PROPERTY_SET' ? 'pset' : 'qset';
-        componentFor(entity).set(`${kind}:${mutation.psetName}`, null);
+        const componentKey = `${mutation.type === 'DELETE_PROPERTY_SET' ? 'pset' : 'qset'}:${mutation.psetName}`;
+        componentFor(entity).set(componentKey, null);
+        deletedSets.set(entity, (deletedSets.get(entity) ?? new Set()).add(componentKey));
       }
       break;
     case 'UPDATE_ATTRIBUTE':

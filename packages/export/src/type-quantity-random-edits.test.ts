@@ -58,8 +58,6 @@ async function run(seed: number, known: boolean): Promise<Record<'agree' | 'refu
   const madeAgain = () => view.getQuantitiesForEntity(TYPE).some(set => set.name === SET && !set.globalId);
   const changes: [weight: number, () => unknown][] = [
     [8, () => {
-      // The view drops an edit in a deleted set, unless the set was made again.
-      if (known && view.isQuantitySetDeleted(TYPE, SET) && !madeAgain()) return;
       const edit = [pick(names), Math.ceil(next() * 90), pick(kinds), pick(units)] as const;
       say(`setQuantity ${JSON.stringify(edit)}`);
       view.setQuantity(TYPE, SET, ...edit);

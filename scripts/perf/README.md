@@ -135,6 +135,15 @@ removes the work, where slicing the hydration would only have moved it. An
 earlier attempt that sent the unchanged hierarchy once instead of twice cut
 unpack time a little and left the worst gap alone, because a larger pause hid it.
 
+## Compiled per-transformer point projection (`@ifc-lite/geo`)
+
+**Shipped: each `CrsTransformer` compiles its `proj4` converter lazily once and reuses it across `toWgs84`, `fromWgs84`, and `gridFactors`; `computeGridPointFactors` compiles once instead of four times.**
+Previously every point call re-ran `isGeographicProj4`, `projectedDefinitionInMetres`, and `proj4(from, to, coords)`, re-parsing the PROJ definition and constructing new `Projection` objects per vertex. The compiled converter lives on the `CrsTransformer` instance (no global cache) and only until the running synchronous code ends; until then every call compares the `proj4.defs` references. A definition that names a datum grid the package did not load itself is compiled for every point, because proj4 does not tell when such a grid is loaded or replaced. Functions for a single point keep nothing. A failed compile is never kept, so broken definitions report the same error on every call. Output is bit-identical across projected, geographic, foot, and bounded-WKT CRSs.
+
+Rejected: keeping the converter for the life of the transformer. A datum grid that is loaded late or replaced, or a definition changed in place, was then ignored.
+
+Lesson: a cache over a library with hidden mutable registries can live for one synchronous loop, which is where the repeated work is. Keep input validation ahead of lazy compilation so invalid coordinates on broken definitions stay silent.
+
 ## Thin wall containment after translation (#14414)
 
 A centroid-directed inset can advance too little along a thin panel's depth to

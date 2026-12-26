@@ -279,15 +279,11 @@ describe('cross-feature random oracle: shared LP + delete + peer edit + failed p
           const liveView = state().getMutationView(WALL_MODEL)!;
           const stepText = new TextDecoder().decode(new StepExporter(store, liveView).export({ schema: 'IFC4', applyMutations: true, includeGeometry: true }).content);
           const curFrames = framesByGuid(await parseStep(stepText));
-          const liveReader = new AnchorEntityReader(store, liveView);
           for (const [id, guid] of [[WALL, WALL_GUID], [130, THIRD_GUID], ...(liveView.isDeleted(siblingId) ? [] : [[siblingId, SIBLING_GUID] as const])] as const) {
             const picPos = state().readEntityPosition(WALL_MODEL, id);
             const picRot = state().readEntityRotation(WALL_MODEL, id);
-            const lpId = refId(liveReader.entity(id)?.attributes[5]);
-            const parentLp = lpId !== null ? refId(liveReader.entity(lpId)?.attributes[0]) : null;
-            // Entities directly under root/storey #41 (at origin) have local === world; entities hung under #51 have local relative to #51.
-            if (picPos && (parentLp === null || parentLp === 41)) close(picPos, curFrames.get(guid)!.o, `${label} step=${step} picture pos == exported STEP #${id}`);
-            if (picRot && (parentLp === null || parentLp === 41)) {
+            if (picPos) close(picPos, curFrames.get(guid)!.o, `${label} step=${step} picture pos == exported STEP #${id}`);
+            if (picRot) {
               const expX = curFrames.get(guid)!.x;
               close([Math.cos(picRot.yawZ), Math.sin(picRot.yawZ)], [expX[0], expX[1]], `${label} step=${step} picture yaw == exported STEP #${id}`);
             }

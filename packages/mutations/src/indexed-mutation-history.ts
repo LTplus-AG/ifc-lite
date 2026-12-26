@@ -27,21 +27,24 @@ class History {
   length: number;
   position: number;
   rewrites: number;
+  untrusted: boolean;
   base?: History;
   private order?: string[];
   private inheritedTail: string | null;
   constructor(base?: History, initialRewrites = 0) {
     this.base = base; this.length = base?.length ?? 0; this.position = base?.position ?? 0;
     this.rewrites = base?.rewrites ?? initialRewrites;
+    this.untrusted = base?.untrusted ?? false;
     this.inheritedTail = base?.last() ?? null;
   }
   private readonly onRowMutate = (): void => { this.rewrites++; };
+  private readonly onRowUntrusted = (): void => { this.untrusted = true; this.rewrites++; };
   has(id: string): boolean { return this.nodes.has(id) || (!this.removed.has(id) && !!this.base?.has(id)); }
   get(id: string): Mutation {
     const own = this.nodes.get(id)?.row;
     if (own) return own;
     let row = this.reads.get(id);
-    if (!row) { row = observeMutationRow(structuredClone(this.base!.get(id)), this.onRowMutate); this.reads.set(id, row); }
+    if (!row) { row = observeMutationRow(structuredClone(this.base!.get(id)), this.onRowMutate, this.onRowUntrusted); this.reads.set(id, row); }
     return row;
   }
   /** A row to look at only: reading it in a draft makes no copy. */
@@ -94,7 +97,7 @@ class History {
   }
   append(row: Mutation): void {
     if (this.has(row.id)) throw new Error('Duplicate mutation journal identity');
-    const stored = observeMutationRow(row, this.onRowMutate);
+    const stored = observeMutationRow(row, this.onRowMutate, this.onRowUntrusted);
     const node: Node = { row: stored, previous: this.tail, next: null, position: ++this.position };
     if (this.tail !== null) this.nodes.get(this.tail)!.next = stored.id;
     else this.head = stored.id;
@@ -113,7 +116,7 @@ class History {
   reinstate(row: Mutation): boolean {
     const id = row.id;
     if (!this.removed.delete(id)) return false;
-    this.reads.set(id, row);
+    this.reads.set(id, observeMutationRow(row, this.onRowMutate, this.onRowUntrusted));
     let next = this.base!.next(id);
     while (next !== null && this.removed.has(next)) next = this.base!.next(next);
     if (next === null) this.inheritedTail = id;
@@ -152,7 +155,7 @@ class History {
     const own = this.nodes.get(id);
     if (!own && !this.has(id)) return;
     this.rewrites++;
-    const stored = observeMutationRow(row, this.onRowMutate);
+    const stored = observeMutationRow(row, this.onRowMutate, this.onRowUntrusted);
     const old = own?.row ?? this.peek(id), { entityId } = old, rows = this.ordered.get(entityId);
     if (rows?.members && memberKey(old) !== memberKey(stored)) rows.members = undefined;
     if (own) {
@@ -280,7 +283,10 @@ export function indexedHistory(rows: Mutation[], initialRewrites = 0): Mutation[
   const store = new History(undefined, initialRewrites); for (const row of rows) store.append(row);
   return facade(store);
 }
-export function historyRewriteCount(rows: Mutation[]): number { return stores.get(rows)?.rewrites ?? 0; }
+export function historyRewriteCount(rows: Mutation[]): number {
+  const s = stores.get(rows);
+  return s?.untrusted ? -1 : (s?.rewrites ?? 0);
+}
 export function bumpHistoryRewrites(rows: Mutation[], minRewrites: number): void { const s = stores.get(rows); if (s && s.rewrites < minRewrites) s.rewrites = minRewrites; }
 export function materializeHistory(rows: Mutation[]): Mutation[] { return stores.has(rows) ? [...rows] : rows; }
 export function historyForEntity(rows: Mutation[], entityId: number): Mutation[] {
@@ -362,6 +368,7 @@ export function finishHistory(original: Mutation[], next: Mutation[]) {
       for (const [id, row] of updates) base.replaceRow(id, row);
       for (const row of added) base.append(row);
       if (draft.rewrites > base.rewrites) base.rewrites = draft.rewrites;
+      if (draft.untrusted) base.untrusted = true;
       return original;
     },
   };

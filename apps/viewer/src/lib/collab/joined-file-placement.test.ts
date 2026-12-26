@@ -12,8 +12,11 @@ import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import * as collab from '@ifc-lite/collab';
+import { IfcParser } from '@ifc-lite/parser';
+import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
 import { exportModelStep } from '@/lib/export/model-step-export';
+import * as placementIntoFile from '@/lib/collab/placement-into-file';
 import { placementPoints } from '@/lib/collab/placement-point';
 import { prepareShareSeed } from '@/lib/collab/share-scope';
 import { joiner, ownerShare, type RoomDoc } from '@/test/collab-room-harness';
@@ -382,5 +385,88 @@ it('joined export splits unrelated sharers in any order, keeps unowned relative 
     const wallLp = /#50=IFCWALL\([^)]*?#(\d+),#80/.exec(file.text)![1];
     assert.match(file.text, new RegExp(`^#97=IFCLOCALPLACEMENT\\(#${wallLp},#98\\);`, 'm'),
       `owned-only wallFirst=${wallFirst}: owned opening follows #50`);
+  }
+});
+
+it('joined export omits competing-parent sharers independent of line order even when one competing parent is stationary, and handles 2,000 unrelated sharers in linear time (#15403)', async () => {
+  const parent2Guid = '8cUkl32yn9qRSPvBJVyWY1';
+  const childGuid = '8dUkl32yn9qRSPvBJVyWY2';
+  const parent2Path = `${SLOT.pathPrefix}/${parent2Guid}`;
+  const childPath = `${SLOT.pathPrefix}/${childGuid}`;
+  const line50 = "#50=IFCWALL('3cUkl32yn9qRSPvBJVyWYp',$,'W',$,$,#51,#80,$,.STANDARD.);";
+  const line155 = `#155=IFCWALL('${parent2Guid}',$,'Parent2',$,$,#51,#80,$,.STANDARD.);`;
+  const line175 = `#175=IFCBUILDINGELEMENTPART('${childGuid}',$,'SharedPart',$,$,#51,#80,$,$);`;
+  const rels = [
+    "#195=IFCRELAGGREGATES('8eUkl32yn9qRSPvBJVyWY3',$,$,$,#50,(#175));",
+    "#196=IFCRELAGGREGATES('8fUkl32yn9qRSPvBJVyWY4',$,$,$,#155,(#175));",
+  ].join('\n');
+  const perms: ReadonlyArray<readonly [string, string, string]> = [
+    [line50, line155, line175],
+    [line50, line175, line155],
+    [line155, line50, line175],
+    [line155, line175, line50],
+    [line175, line50, line155],
+    [line175, line155, line50],
+  ];
+  const makeRewrite = (order: readonly [string, string, string]) => (step: string) => step
+    .replace(line50, order.join('\n'))
+    .replace('ENDSEC;\nEND-ISO', `${rels}\nENDSEC;\nEND-ISO`);
+
+  // 1. Only #50 and #175 moved (#155 stationary): EVERY STEP line order must omit both #50 and #175 identically.
+  const move50And175 = (doc: RoomDoc) => {
+    move([1, 0, 0])(doc);
+    collab.setEntityPlacement(doc, childPath, { location: [0.5, 0, 0] });
+  };
+  for (const [idx, order] of perms.entries()) {
+    const file = await joinedFile(move50And175, { rewrite: makeRewrite(order) });
+    near(file.point, [2, 1, 0]);
+    assert.match(file.left.join(), /W \(#50\)/, `perm=${idx} stationary #155 names #50`);
+    assert.match(file.left.join(), /SharedPart \(#175\)/, `perm=${idx} stationary #155 names #175`);
+    assert.doesNotMatch(file.left.join(), /Parent2 \(#155\)/, `perm=${idx} stationary #155 not named`);
+  }
+
+  // 2. All three (#50, #155, #175) moved: EVERY permutation omits all three identically.
+  const moveAllThree = (doc: RoomDoc) => {
+    move50And175(doc);
+    collab.setEntityPlacement(doc, parent2Path, { location: [0, 0, -2] });
+  };
+  for (const [idx, order] of perms.entries()) {
+    const file = await joinedFile(moveAllThree, { rewrite: makeRewrite(order) });
+    near(file.point, [2, 1, 0]);
+    assert.match(file.left.join(), /W \(#50\)/, `all3 perm=${idx} names #50`);
+    assert.match(file.left.join(), /Parent2 \(#155\)/, `all3 perm=${idx} names #155`);
+    assert.match(file.left.join(), /SharedPart \(#175\)/, `all3 perm=${idx} names #175`);
+  }
+
+  // 3. Work-count check: 2,000 unrelated changed sharers on one LP must finish in O(N) Set lookups (not O(N^3)).
+  const wallLines: string[] = [];
+  const ownerIds = new Map<number, number>();
+  const placements = new Map<number, { location: [number, number, number] }>();
+  const baselines = new Map<number, { location: [number, number, number] }>();
+  for (let i = 0; i < 2000; i++) {
+    const id = 100 + i;
+    wallLines.push(`#${id}=IFCWALL('9${String(i).padStart(4, '0')}kl32yn9qRSPvBJVyW',$,'W${i}',$,$,#51,$,$,.STANDARD.);`);
+    ownerIds.set(id, id);
+    placements.set(id, { location: [1, 0, 0] });
+    baselines.set(id, { location: [0, 0, 0] });
+  }
+  const bigStep = `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,(#20),#30);\n#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#21,$);\n#21=IFCAXIS2PLACEMENT3D(#22,$,$);\n#22=IFCCARTESIANPOINT((0.,0.,0.));\n#30=IFCUNITASSIGNMENT((#31));\n#31=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#51=IFCLOCALPLACEMENT($,#21);\n${wallLines.join('\n')}\nENDSEC;\nEND-ISO-10303-21;`;
+  const bytes = new TextEncoder().encode(bigStep);
+  const bigStore = await new IfcParser().parseColumnar(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, { disableWorkerScan: true });
+  const bigView = new MutablePropertyView(bigStore.properties ?? null, 'big');
+  const bigEditor = new StoreEditor(bigStore, bigView);
+  let setHasCalls = 0;
+  const origSetHas = Set.prototype.has;
+  Set.prototype.has = function (...args: Parameters<typeof origSetHas>) {
+    setHasCalls++;
+    return origSetHas.apply(this, args);
+  };
+  try {
+    const conflicts = placementIntoFile.conflictingSharedCoOwners({ dataStore: bigStore, ownerIds, placements, baselines }, bigView, bigEditor);
+    assert.equal(conflicts.size, 0, '2,000 unrelated sharers have 0 conflicts');
+    // Inverted ownership lookup stays O(N) (~60k Set.has calls = 30*N vs ~4B for O(N^3)).
+    assert.ok(setHasCalls < 200_000, `expected linear Set.has work (< 200,000), got ${setHasCalls}`);
+  } finally {
+    Set.prototype.has = origSetHas;
   }
 });

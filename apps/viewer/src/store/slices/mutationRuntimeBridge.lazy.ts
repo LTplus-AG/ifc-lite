@@ -133,8 +133,9 @@ export function resolveMoveInModelAxes(
   modelId: string,
   expressId: number,
   move: Move,
+  displayAxes = false,
 ): [number, number, number] {
-  if (bridge) return bridge.moveInModelAxes(state, modelId, expressId, move);
+  if (bridge) return bridge.moveInModelAxes(state, modelId, expressId, move, displayAxes);
   if (state.mutationViews?.get(modelId)) kickOffHydration('resolveMoveInModelAxes');
   return [move[0], move[2], -move[1]];
 }

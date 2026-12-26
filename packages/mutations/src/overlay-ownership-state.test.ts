@@ -176,5 +176,40 @@ describe('journalRewriteCount and forgottenCreatedEntities (#15403)', () => {
     });
     expect(draftBumped).toBe(true);
     expect(journalRewriteCount(view)).toBeGreaterThan(rwBeforeDraft);
+
+    // 4. Barrier cannot be stripped with `delete`, and shallow-frozen outer containers are still deeply cloned & frozen.
+    const liveRow = view.getMutations().find((m) => m.id === posMut.id)!;
+    expect(() => { delete (liveRow as { oldValue?: unknown }).oldValue; }).toThrow(TypeError);
+    expect(() => { delete (liveRow as { newValue?: unknown }).newValue; }).toThrow(TypeError);
+    const inner: string[] = ['#99'];
+    const shallowFrozenOuter: string[][] = [inner];
+    Object.freeze(shallowFrozenOuter);
+    liveRow.oldValue = shallowFrozenOuter;
+    inner[0] = '#51';
+    expect(liveRow.oldValue).toEqual([['#99']]);
+    expect(() => { (liveRow.oldValue as string[][])[0]![0] = '#51'; }).toThrow(TypeError);
+
+    // 5. Deleting `entityId` on a CREATE_ENTITY row before mutating `type` re-locks `entityId`; a non-configurable
+    //    caller getter on `entityId` before mutating `type` marks the journal untrusted (`journalRewriteCount === -1`).
+    const vCreate = new MutablePropertyView(null, 'create-tamper');
+    vCreate.createEntity('IfcWall', ['g3', null, 'W3']);
+    const createRow = vCreate.getMutations()[0]!;
+    delete (createRow as { entityId?: number }).entityId;
+    createRow.type = 'UPDATE_POSITIONAL_ATTRIBUTE';
+    const rwAfterType = journalRewriteCount(vCreate);
+    expect(rwAfterType).toBeGreaterThan(0);
+    createRow.entityId = 90;
+    expect(journalRewriteCount(vCreate)).toBeGreaterThan(rwAfterType);
+    expect(() => { delete (createRow as { entityId?: number }).entityId; }).toThrow(TypeError);
+
+    const vUntrusted = new MutablePropertyView(null, 'create-untrusted');
+    vUntrusted.createEntity('IfcWall', ['g4', null, 'W4']);
+    const uRow = vUntrusted.getMutations()[0]!;
+    let sneaky = 1;
+    Object.defineProperty(uRow, 'entityId', { configurable: false, enumerable: true, get: () => sneaky });
+    uRow.type = 'UPDATE_POSITIONAL_ATTRIBUTE';
+    sneaky = 90;
+    expect(uRow.entityId).toBe(90);
+    expect(journalRewriteCount(vUntrusted)).toBe(-1);
   });
 });

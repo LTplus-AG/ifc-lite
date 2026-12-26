@@ -22,7 +22,7 @@ import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { IfcParser, getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
 import * as collab from '@ifc-lite/collab';
-import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { MutablePropertyView, StoreEditor, restoreOverlay, snapshotOverlay } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
 import { Scene } from '../../../../../packages/renderer/src/scene.js';
 import { useViewerStore, type FederatedModel } from '@/store';
@@ -41,6 +41,7 @@ import { noteMove } from './mutation-room-history';
 import { joiner } from '@/test/collab-room-harness';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { emptyPlacementState } from '@/lib/model-placement/state';
+import { isTurned } from '@/lib/model-placement/displayed-move';
 import { sourceWatermark } from '@/utils/source-watermark';
 import { noticesEn } from '@/i18n/catalogues/notices.en';
 import { noticesDe } from '@/i18n/locales/de/notices';
@@ -1617,6 +1618,138 @@ END-ISO`);
       close(worldOrigins(await parseStep(exportLiveStep(WALL_MODEL))).get(WALL), [3, 1, 0], 1e-4, 'rotated parent: redo owner');
     } finally {
       state().stopCollab();
+    }
+  });
+
+  it('hung part keeps pre-split axes and origin across typed positions, repeated X+ clicks on a turned wall, owner moves, undo/redo, session restore, and collab guests (#15403)', async () => {
+    const partGuid = '9aUkl32yn9qRSPvBJVyWY1';
+    const partOnWall = (turned90: boolean) => (step: string) => {
+      const base = turned90 ? step.replace('#55=IFCDIRECTION((1.,0.,0.));', '#55=IFCDIRECTION((0.,1.,0.));') : step;
+      return base.replace('ENDSEC;\nEND-ISO', [
+        `#95=IFCBUILDINGELEMENTPART('${partGuid}',$,'Part95',$,$,#51,#80,$,$);`,
+        "#96=IFCRELAGGREGATES('9bUkl32yn9qRSPvBJVyWY2',$,$,$,#50,(#95));",
+        "#110=IFCANNOTATION('1bbbbbbbbbbbbbbbbbbbbb',$,'Note',$,$,#111,$);",
+        '#111=IFCLOCALPLACEMENT(#41,#21);',
+        'ENDSEC;\nEND-ISO',
+      ].join('\n'));
+    };
+
+    // 1. Typing 5,1,0 moves part to (5,1,0), fields & result stay (5,1,0), typing 5,1,0 again is a no-op with 0 new records.
+    await seedRectangleWall(WALL_UNITS[0].unit, 1, partOnWall(false));
+    close(state().readEntityPosition(WALL_MODEL, 95), [2, 1, 0], 1e-6, 'initial part position');
+    const firstSet = state().setEntityPosition(WALL_MODEL, 95, [5, 1, 0]);
+    assert.equal(firstSet.ok, true);
+    if (firstSet.ok) close(firstSet.newCoordinates, [5, 1, 0], 1e-6, 'first setEntityPosition newCoordinates');
+    close(state().readEntityPosition(WALL_MODEL, 95), [5, 1, 0], 1e-6, 'fields stay at 5,1,0 after split');
+    close(worldOrigins(await parseStep(exportLiveStep(WALL_MODEL))).get(95), [5, 1, 0], 1e-4, 'STEP at 5,1,0');
+
+    const view1 = state().getMutationView(WALL_MODEL)!;
+    const newCountBefore = view1.getNewEntityCount();
+    const mutCountBefore = view1.getMutationCount();
+    const repeatSet = state().setEntityPosition(WALL_MODEL, 95, [5, 1, 0]);
+    assert.equal(repeatSet.ok, true);
+    if (repeatSet.ok) close(repeatSet.newCoordinates, [5, 1, 0], 1e-6, 'repeated 5,1,0 newCoordinates');
+    assert.equal(view1.getNewEntityCount(), newCountBefore, 'repeated 5,1,0 adds 0 new entities');
+    assert.equal(view1.getMutationCount(), mutCountBefore, 'repeated 5,1,0 adds 0 mutations');
+    close(worldOrigins(await parseStep(exportLiveStep(WALL_MODEL))).get(95), [5, 1, 0], 1e-4, 'STEP still at 5,1,0');
+
+    // Typing a new coordinate (7,2,0) lands at (7,2,0) in both fields and STEP.
+    const nextSet = state().setEntityPosition(WALL_MODEL, 95, [7, 2, 0]);
+    assert.equal(nextSet.ok, true);
+    if (nextSet.ok) close(nextSet.newCoordinates, [7, 2, 0], 1e-6, 'second target newCoordinates');
+    close(state().readEntityPosition(WALL_MODEL, 95), [7, 2, 0], 1e-6, 'second target fields');
+    close(worldOrigins(await parseStep(exportLiveStep(WALL_MODEL))).get(95), [7, 2, 0], 1e-4, 'second target STEP');
+
+    // 2. Wall turned 90°: every X+ click moves along the SAME pre-split X axis ((2,1,0)->(3,1,0)->(4,1,0)),
+    //    isTurned stays false, owner move shifts part fields by the same delta, and undo/redo/restore/guest all agree.
+    for (const unit of [WALL_UNITS[0], WALL_UNITS[1]]) {
+      await seedRectangleWall(unit.unit, unit.scale, partOnWall(true));
+      const m = state().models.get(WALL_MODEL)!;
+      const baseMesh = m.geometryResult!.meshes[0]!;
+      const models = new Map(state().models);
+      models.set(WALL_MODEL, { ...m, geometryResult: { ...m.geometryResult!, meshes: [...m.geometryResult!.meshes, { ...baseMesh, expressId: 95 }] } });
+      useViewerStore.setState({ models });
+
+      const seed = await prepareShareSeed(state().models, state().mutationViews, WALL_MODEL, 'all');
+      await state().startCollab({ roomId: `hung-axes-${unit.scale}-${crypto.randomUUID()}`, role: 'admin', seed: { models: seed.models } });
+      try {
+        const axesState = () => ({ models: state().models, modelPlacement: state().modelPlacement, mutationViews: state().mutationViews });
+        assert.equal(isTurned(axesState(), WALL_MODEL, 95), false, `scale=${unit.scale}: not turned before split`);
+        close(state().readEntityPosition(WALL_MODEL, 95), [2, 1, 0], 1e-6, `scale=${unit.scale}: start`);
+
+        const click1 = state().translateEntity(WALL_MODEL, 95, [1, 0, 0]);
+        assert.equal(click1.ok, true);
+        if (click1.ok) close(click1.newCoordinates, [3, 1, 0], 1e-4, `scale=${unit.scale}: click1 result`);
+        close(state().readEntityPosition(WALL_MODEL, 95), [3, 1, 0], 1e-4, `scale=${unit.scale}: click1 fields`);
+        assert.equal(isTurned(axesState(), WALL_MODEL, 95), false, `scale=${unit.scale}: still not turned after split`);
+        close(worldOrigins(await parseStep(exportLiveStep(WALL_MODEL))).get(95), [3 * unit.scale, 1 * unit.scale, 0], 1e-3, `scale=${unit.scale}: click1 STEP`);
+
+        const click2 = state().translateEntity(WALL_MODEL, 95, [1, 0, 0]);
+        assert.equal(click2.ok, true);
+        if (click2.ok) close(click2.newCoordinates, [4, 1, 0], 1e-4, `scale=${unit.scale}: click2 result`);
+        close(state().readEntityPosition(WALL_MODEL, 95), [4, 1, 0], 1e-4, `scale=${unit.scale}: click2 fields`);
+        close(worldOrigins(await parseStep(exportLiveStep(WALL_MODEL))).get(95), [4 * unit.scale, 1 * unit.scale, 0], 1e-3, `scale=${unit.scale}: click2 STEP`);
+
+        // Re-typing (4,1,0) on the turned wall is a no-op with 0 new records.
+        const viewT = state().getMutationView(WALL_MODEL)!;
+        const mutsBeforeNoop = viewT.getMutationCount();
+        const noop = state().setEntityPosition(WALL_MODEL, 95, [4, 1, 0]);
+        assert.equal(noop.ok, true);
+        assert.equal(viewT.getMutationCount(), mutsBeforeNoop, `scale=${unit.scale}: repeat set on turned wall adds 0 mutations`);
+
+        // Owner moves by (0, 5, 0): part's fields shift by (0, 5, 0) -> (4, 6, 0).
+        assert.equal(state().translateEntity(WALL_MODEL, WALL, [0, 5, 0]).ok, true);
+        close(state().readEntityPosition(WALL_MODEL, 95), [4, 6, 0], 1e-4, `scale=${unit.scale}: owner move shifts part fields`);
+        close(worldOrigins(await parseStep(exportLiveStep(WALL_MODEL))).get(95), [4 * unit.scale, 6 * unit.scale, 0], 1e-3, `scale=${unit.scale}: owner move STEP`);
+
+        // Session restore into a fresh view derives the exact same (4, 6, 0) with zero hidden history.
+        const snap = snapshotOverlay(viewT, { sourceContentHash: '0'.repeat(64) });
+        const freshView = new MutablePropertyView(m.ifcDataStore!.properties ?? null, WALL_MODEL);
+        restoreOverlay(freshView, snap, { sourceContentHash: '0'.repeat(64), replace: true });
+        const prevViews = state().mutationViews;
+        const prevEditors = state().storeEditors;
+        try {
+          useViewerStore.setState({ mutationViews: new Map([[WALL_MODEL, freshView]]), storeEditors: new Map() });
+          close(state().readEntityPosition(WALL_MODEL, 95), [4, 6, 0], 1e-4, `scale=${unit.scale}: session restore fields`);
+        } finally {
+          useViewerStore.setState({ mutationViews: prevViews, storeEditors: prevEditors });
+        }
+
+        // Guest in the room sees the exact same positions in its exported STEP and room placement delta (+2, 0, 0) for #95.
+        const g = joiner(state().collabSession!.doc, await liveCollabAttempt()!.blobStore(), `hung-axes-guest-${unit.scale}`);
+        try {
+          await g.reconstructor.reconstruct();
+          const joined = g.store.state().models.values().next().value!;
+          const { content, stats } = await exportModelStep({
+            modelId: joined.id, dataStore: joined.ifcDataStore!, scheduleState: null,
+            options: { schema: 'IFC4', applyMutations: true, includeGeometry: true } as never,
+          });
+          assert.deepEqual(stats.warnings, []);
+          const guestOrigins = worldOrigins(await parseStep(typeof content === 'string' ? content : new TextDecoder().decode(content)));
+          close(guestOrigins.get(95), [4 * unit.scale, 6 * unit.scale, 0], 1e-3, `scale=${unit.scale}: guest STEP #95 == owner`);
+          close(guestOrigins.get(WALL), [2 * unit.scale, 6 * unit.scale, 0], 1e-3, `scale=${unit.scale}: guest STEP #50 == owner`);
+          const guestCollabPos = collab.getEntityPlacement(state().collabSession!.doc, pathForEntity(m.ifcDataStore!, 95)!)?.location;
+          close(guestCollabPos, [2, 0, 0], 1e-4, `scale=${unit.scale}: guest room delta for #95 is +2 along X`);
+        } finally {
+          g.reconstructor.teardown();
+        }
+
+        // Undo owner move -> (4,1,0), undo click2 -> (3,1,0), undo click1 -> (2,1,0), redo all -> (4,6,0).
+        state().undo(WALL_MODEL);
+        close(state().readEntityPosition(WALL_MODEL, 95), [4, 1, 0], 1e-4, `scale=${unit.scale}: undo owner move`);
+        state().undo(WALL_MODEL);
+        close(state().readEntityPosition(WALL_MODEL, 95), [3, 1, 0], 1e-4, `scale=${unit.scale}: undo click2`);
+        state().undo(WALL_MODEL);
+        close(state().readEntityPosition(WALL_MODEL, 95), [2, 1, 0], 1e-4, `scale=${unit.scale}: undo click1`);
+        state().redo(WALL_MODEL);
+        close(state().readEntityPosition(WALL_MODEL, 95), [3, 1, 0], 1e-4, `scale=${unit.scale}: redo click1`);
+        state().redo(WALL_MODEL);
+        close(state().readEntityPosition(WALL_MODEL, 95), [4, 1, 0], 1e-4, `scale=${unit.scale}: redo click2`);
+        state().redo(WALL_MODEL);
+        close(state().readEntityPosition(WALL_MODEL, 95), [4, 6, 0], 1e-4, `scale=${unit.scale}: redo owner move`);
+      } finally {
+        state().stopCollab();
+      }
     }
   });
 

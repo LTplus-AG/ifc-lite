@@ -43,16 +43,16 @@ DATA;
 #10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#5,$);
 #11=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#10,$,.MODEL_VIEW.,$);`;
 
-function worldFrames(store: IfcDataStore, view?: Session['view']): Map<number, { o: [number, number, number]; x: [number, number, number] }> {
+function worldFrames(store: IfcDataStore, view?: Session['view']): Map<number, { o: [number, number, number]; x: [number, number, number]; z: [number, number, number] }> {
   const reader = new AnchorEntityReader(store, view);
-  const out = new Map<number, { o: [number, number, number]; x: [number, number, number] }>();
+  const out = new Map<number, { o: [number, number, number]; x: [number, number, number]; z: [number, number, number] }>();
   for (const id of store.entities.expressId) {
     const type = store.entities.getTypeName(id);
     if (!getInheritanceChainAcrossSchemas(type).includes('IfcProduct')) continue;
     const lp = refId(reader.entity(id)?.attributes[5]);
     if (lp === null) continue;
     const frame = placementInAncestor(reader, lp, null);
-    if (frame) out.set(id, { o: [...frame.o], x: [...frame.x] });
+    if (frame) out.set(id, { o: [...frame.o], x: [...frame.x], z: [...frame.z] });
   }
   if (view) {
     for (const entity of view.getNewEntities()) {
@@ -60,7 +60,7 @@ function worldFrames(store: IfcDataStore, view?: Session['view']): Map<number, {
       const lp = refId(reader.entity(entity.expressId)?.attributes[5]);
       if (lp === null) continue;
       const frame = placementInAncestor(reader, lp, null);
-      if (frame) out.set(entity.expressId, { o: [...frame.o], x: [...frame.x] });
+      if (frame) out.set(entity.expressId, { o: [...frame.o], x: [...frame.x], z: [...frame.z] });
     }
   }
   return out;
@@ -1444,9 +1444,24 @@ END-ISO-10303-21;`;
     expect(coldTampered.copiedLp).toBe(true);
     expect(warmTampered).toEqual(coldTampered);
 
-    // 4. Work-count check (L5): moving 300 columns (runAtomic draft path) after 3,000 created-and-deleted points
-    //    indexes the forgotten stash ONCE, adding 0 per-move structuredClones compared to 0 deleted points
-    //    (v13 performed ~900 * 3,000 = 2.7M extra structuredClones).
+    // Deleting a watched property cannot strip the barrier; shallow-frozen `[inner]` is deeply isolated before warming.
+    const s3b = session(await parse(treeApples));
+    s3b.view.setPositionalAttribute(90, 5, '#91');
+    const row3b = s3b.view.getMutations()[0]!;
+    expect(() => { delete (row3b as { oldValue?: unknown }).oldValue; }).toThrow(TypeError);
+    const inner: string[] = ['#99'];
+    const shallowOuter: string[][] = [inner];
+    Object.freeze(shallowOuter);
+    row3b.oldValue = shallowOuter;
+    expect(translateProduct(s3b.store, s3b.view, s3b.editor, 90, [0.5, 0, 0]).ok).toBe(true);
+    inner[0] = '#51';
+    const move3b = translateProduct(s3b.store, s3b.view, s3b.editor, 50, [3, 0, 0]);
+    expect(move3b.ok).toBe(true);
+    expect(resolvePlacementChain(s3b.store, s3b.view, s3b.editor, 50)!.localPlacementId).toBe(51);
+    if (move3b.ok) expect([...(move3b.carried ?? [])].sort((a, b) => a - b)).toEqual([60, 70]);
+
+    // 4. Work-count check (#15403): moving 300 columns (runAtomic draft path) after 3,000 created-and-deleted points
+    //    indexes the forgotten stash ONCE, adding 0 per-move structuredClones compared to 0 deleted points.
     const colLines: string[] = [];
     for (let i = 0; i < 300; i++) {
       const pId = 1000 + i * 4, aId = pId + 1, lpId = pId + 2, cId = pId + 3;
@@ -1666,6 +1681,59 @@ END-ISO-10303-21;`;
     expectVecClose(fChain.get(40)!.o, [5, 0, 0]);
     expectVecClose(fChain.get(50)!.o, [6, 0, 0]);
     expectVecClose(fChain.get(60)!.o, [6.2, 0, 0]);
+
+    // Case 7: Tilted shared owner (Axis=(0, 0.6, 0.8), Ref=(1, 0, 0)): yaw part by pi/4 keeps exact relative frame
+    //         so translating owner afterward carries the part with its exact rotated frame; degenerate tilted yaw refuses with 0 writes.
+    const tiltedOwner = `${HEADER}
+#53=IFCCARTESIANPOINT((0.,0.,0.));
+#54=IFCDIRECTION((0.,0.6,0.8));
+#55=IFCDIRECTION((1.,0.,0.));
+#52=IFCAXIS2PLACEMENT3D(#53,#54,#55);
+#51=IFCLOCALPLACEMENT($,#52);
+#40=IFCBUILDINGSTOREY('4xUkl32yn9qRSPvBJVyWYn',$,'L1',$,$,#51,$,$,.ELEMENT.,0.);
+#50=IFCWALL('4yUkl32yn9qRSPvBJVyWYo',$,'W1',$,$,#51,$,$,.STANDARD.);
+#100=IFCRELCONTAINEDINSPATIALSTRUCTURE('4zUkl32yn9qRSPvBJVyWYp',$,$,$,(#50),#40);
+ENDSEC;
+END-ISO-10303-21;`;
+    const sTilt = session(await parse(tiltedOwner));
+    // Reference: unshared tilted placement rotated by pi/4 produces the exact target world frame.
+    const unsharedTilt = tiltedOwner
+      .replace("#40=IFCBUILDINGSTOREY('4xUkl32yn9qRSPvBJVyWYn',$,'L1',$,$,#51,", "#40=IFCBUILDINGSTOREY('4xUkl32yn9qRSPvBJVyWYn',$,'L1',$,$,#41,")
+      .replace('ENDSEC;\nEND-ISO', '#41=IFCLOCALPLACEMENT($,#5);\nENDSEC;\nEND-ISO');
+    const sTiltRef = session(await parse(unsharedTilt));
+    expect(rotateProductYaw(sTiltRef.store, sTiltRef.view, sTiltRef.editor, 50, Math.PI / 4).ok).toBe(true);
+    const wantTiltFrame = worldFrames(await parse(sTiltRef.text())).get(50)!;
+
+    expect(rotateProductYaw(sTilt.store, sTilt.view, sTilt.editor, 50, Math.PI / 4).ok).toBe(true);
+    const tiltAfterYaw = worldFrames(await parse(sTilt.text()));
+    expectVecClose(tiltAfterYaw.get(50)!.x, wantTiltFrame.x);
+    expectVecClose(tiltAfterYaw.get(50)!.z, wantTiltFrame.z);
+    const tiltOwnerMove = translateProduct(sTilt.store, sTilt.view, sTilt.editor, 40, [5, 0, 0]);
+    expect(tiltOwnerMove.ok).toBe(true);
+    if (tiltOwnerMove.ok) expect(tiltOwnerMove.carried ?? []).toContain(50);
+    const tiltAfterMove = worldFrames(await parse(sTilt.text()));
+    expectVecClose(tiltAfterMove.get(40)!.o, [5, 0, 0]);
+    expectVecClose(tiltAfterMove.get(50)!.o, [5, 0, 0]);
+    expectVecClose(tiltAfterMove.get(50)!.x, wantTiltFrame.x);
+    expectVecClose(tiltAfterMove.get(50)!.z, wantTiltFrame.z);
+
+    // Degenerate tilted yaw (Axis=(0,1,0), Ref=(1,0,0), yaw pi/2 -> Ref parallel to Axis): refuses before any write.
+    const degTilt = tiltedOwner.replace('#54=IFCDIRECTION((0.,0.6,0.8));', '#54=IFCDIRECTION((0.,1.,0.));');
+    const sDeg = session(await parse(degTilt));
+    const degRes = rotateProductYaw(sDeg.store, sDeg.view, sDeg.editor, 50, Math.PI / 2);
+    expect(degRes.ok).toBe(false);
+    if (!degRes.ok) expect(degRes.reason).toMatch(/^Cannot split shared IfcLocalPlacement/);
+    expect(sDeg.view.getNewEntities()).toHaveLength(0);
+    expect(sDeg.view.getMutations()).toHaveLength(0);
+
+    // Case 8: Non-finite derived local coordinates on split (origin x=-1e308, setProductPosition x=1e308) refuses with 0 writes.
+    const extremeOrigin = storeyWalls.replace('#53=IFCCARTESIANPOINT((2.,1.,0.));', '#53=IFCCARTESIANPOINT((-1.E+308,0.,0.));');
+    const sOverflow = session(await parse(extremeOrigin));
+    const overflowRes = setProductPosition(sOverflow.store, sOverflow.view, sOverflow.editor, 50, [1e308, 0, 0]);
+    expect(overflowRes.ok).toBe(false);
+    if (!overflowRes.ok) expect(overflowRes.reason).toMatch(/finite/i);
+    expect(sOverflow.view.getNewEntities()).toHaveLength(0);
+    expect(sOverflow.view.getMutations()).toHaveLength(0);
   });
 
   it('200-seed random sequences over sole/shared LPs, relations, retypes, deleted creations, journal rewrites (warm/cold per step), and record-growth bounds match ownership oracle (#15403)', async () => {

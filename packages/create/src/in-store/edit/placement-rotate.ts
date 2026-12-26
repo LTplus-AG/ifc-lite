@@ -118,13 +118,10 @@ export function rotateProductYaw(
   const inPlane = Math.hypot(state.refDirection[0], state.refDirection[1]);
   const newRatios: [number, number, number] = [inPlane * Math.cos(newYaw), inPlane * Math.sin(newYaw), state.refDirection[2]];
   if (!Number.isFinite(newYaw) || !newRatios.every(Number.isFinite)) return { ok: false, reason: 'Placement rotation overflow: derived direction must be finite' };
-  const owned = ensureOwnedPlacement(dataStore, view, editor, expressId, chain, { refDirection: true });
+  const owned = ensureOwnedPlacement(dataStore, view, editor, expressId, chain, { refDirection: true, targetDirection: newRatios });
   if (!owned.ok) return owned;
-  const effectiveDelta = deltaYaw * owned.yawSign;
-  const effectiveYaw = owned.hungUnderOriginalLp ? effectiveDelta : newYaw;
-  const effectiveRatios: [number, number, number] = owned.hungUnderOriginalLp
-    ? [Math.cos(effectiveDelta), Math.sin(effectiveDelta), 0]
-    : newRatios;
+  const effectiveRatios: [number, number, number] = owned.targetDirection ?? newRatios;
+  const effectiveYaw = owned.hungUnderOriginalLp ? Math.atan2(effectiveRatios[1], effectiveRatios[0]) : newYaw;
   const axisPlacementId = owned.chain.axisPlacementId;
   let refDirectionId = owned.refDirectionId;
   if (refDirectionId === null) {

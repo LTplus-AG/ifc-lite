@@ -20,6 +20,7 @@ import { opfsPlacementRefusal } from '@/lib/model-placement/opfs-edit-admission'
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import { remeshGridPlacementAfterCommit } from './mutation-grid-remesh';
 import { formatPlacementRefusal, notifyLeftBehindFollowers, presentEntityRotation, rotateStepEntity, writeOwnedPosition, writeOwnedTranslation } from './mutation-rotate-entity.js';
+import { directionInLocalFrame, pointInLocalFrame, resolveHungDisplayFrame } from './mutation-placement-frame.js';
 import { publishMove } from './mutation-room-history.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
@@ -96,23 +97,36 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       }
       return refused(refusal('notices.edit.placementChain'));
     }
-    // `delta` is metres; the point holds the file's native unit (#6233).
+    // `delta` is metres along the pre-split parent axes (converting into `curParent` if a split hung the element below its owner, #15403).
+    const hungBefore = resolveHungDisplayFrame(dataStore, view, editor, expressId, chain.localPlacementId);
+    const localDeltaMetres: [number, number, number] = hungBefore
+      ? directionInLocalFrame(hungBefore.parentFrame, delta)
+      : [delta[0], delta[1], delta[2]];
+    if (!localDeltaMetres.every(Number.isFinite)) {
+      return refused({ reason: 'Placement translation overflow: derived coordinates must be finite' });
+    }
     const [x, y, z] = chain.coordinates;
-    const [nx, ny, nz] = pointToNative(dataStore, delta);
-    if (nx === 0 && ny === 0 && nz === 0) return { ok: true, newCoordinates: pointToMetres(dataStore, chain.coordinates) };
+    const [nx, ny, nz] = pointToNative(dataStore, localDeltaMetres);
+    if (nx === 0 && ny === 0 && nz === 0) {
+      return { ok: true, newCoordinates: pointToMetres(dataStore, hungBefore ? hungBefore.curFrame.o : chain.coordinates) };
+    }
     const nativeNext: [number, number, number] = [x + nx, y + ny, z + nz];
     // Capture model-space delta before the write in case a split hangs the element below a rotated ancestor LP (#15403).
-    const rendererDelta = moveInModelAxes(get(), modelId, expressId, delta);
+    const rendererDelta = moveInModelAxes(get(), modelId, expressId, localDeltaMetres);
+    const displayAfter = (fallbackNative: [number, number, number]): [number, number, number] => {
+      const hungAfter = resolveHungDisplayFrame(dataStore, view, editor, expressId);
+      return pointToMetres(dataStore, hungAfter ? hungAfter.curFrame.o : fallbackNative);
+    };
     const attached = moveAttachedTargetIn(api, modelId, expressId, nativeNext, batchId);
     if (attached) {
       if (!attached.ok) return attached;
-      const hung = wasHungUnderOriginalLp(dataStore, view, editor, expressId, chain.localPlacementId);
-      const roomDelta = hung ? pointToMetres(dataStore, attached.newCoordinates) : delta;
+      const justHung = !hungBefore && wasHungUnderOriginalLp(dataStore, view, editor, expressId, chain.localPlacementId);
+      const roomDelta = justHung ? pointToMetres(dataStore, attached.newCoordinates) : localDeltaMetres;
       // Publish before remeshing so `snapshotFilePlacements` sees this move already in the room (#15403).
       publishMove(get(), modelId, attached.mutation, expressId, roomDelta, 0, attached.mutationIds);
       attached.remesh();
       notifyLeftBehindFollowers(attached.leftBehind);
-      return { ok: true, newCoordinates: pointToMetres(dataStore, attached.newCoordinates) };
+      return { ok: true, newCoordinates: displayAfter(attached.newCoordinates) };
     }
     const updated = moveWithGeneratedRooms(api, modelId, expressId, nativeNext, batchId);
     if (updated && !updated.result.ok) return formatPlacementRefusal('move', updated.result);
@@ -122,8 +136,8 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     const mutationIds = updated ? updated.mutationIds : written!.mutationIds;
     const moveBatch = updated ? updated.batch : written!.batch;
     const actualNative = updated?.result.ok ? updated.result.newCoordinates : written!.newCoordinates;
-    const hung = wasHungUnderOriginalLp(dataStore, view, editor, expressId, chain.localPlacementId);
-    const roomDelta = hung ? pointToMetres(dataStore, actualNative) : delta;
+    const justHung = !hungBefore && wasHungUnderOriginalLp(dataStore, view, editor, expressId, chain.localPlacementId);
+    const roomDelta = justHung ? pointToMetres(dataStore, actualNative) : localDeltaMetres;
     const carriedLocal = movedChildIds(
       get, modelId, dataStore, view, editor, expressId,
       updated?.result.ok ? updated.result.carried : written?.carried,
@@ -146,7 +160,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     }
     notifyLeftBehindFollowers(updated?.result.ok ? updated.result.leftBehind : written?.leftBehind);
 
-    return { ok: true, newCoordinates: pointToMetres(dataStore, actualNative) };
+    return { ok: true, newCoordinates: displayAfter(actualNative) };
   },
 
   setEntityPosition: (modelId, expressId, position) => {
@@ -177,25 +191,41 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       return refused(refusal('notices.edit.placementChain'));
     }
     // Push the IFC → renderer delta for the rendered mesh, converted
-    // as in `translateEntity` above. `position` is
-    // metres; the point holds the file's native unit (#6233).
-    const [oldX, oldY, oldZ] = pointToMetres(dataStore, chain.coordinates);
+    // as in `translateEntity` above. `position` is metres in the pre-split
+    // parent frame (#6233, #15403); the point holds the file's native unit.
+    const hungBefore = resolveHungDisplayFrame(dataStore, view, editor, expressId, chain.localPlacementId);
+    const [oldX, oldY, oldZ] = pointToMetres(dataStore, hungBefore ? hungBefore.curFrame.o : chain.coordinates);
     const dx = position[0] - oldX;
     const dy = position[1] - oldY;
     const dz = position[2] - oldZ;
-    if (dx === 0 && dy === 0 && dz === 0) return { ok: true, newCoordinates: position };
-    const nativeNext = pointToNative(dataStore, position);
-    const deltaMetres: [number, number, number] = [dx, dy, dz];
-    const rendererDelta = moveInModelAxes(get(), modelId, expressId, deltaMetres);
+    const sameEps = hungBefore ? 1e-12 : 0;
+    if (Math.abs(dx) <= sameEps && Math.abs(dy) <= sameEps && Math.abs(dz) <= sameEps) {
+      return { ok: true, newCoordinates: [oldX, oldY, oldZ] };
+    }
+    const targetNative = pointToNative(dataStore, position);
+    const nativeNext: [number, number, number] = hungBefore
+      ? pointInLocalFrame(hungBefore.parentFrame, targetNative)
+      : targetNative;
+    const localDeltaMetres: [number, number, number] = hungBefore
+      ? directionInLocalFrame(hungBefore.parentFrame, [dx, dy, dz])
+      : [dx, dy, dz];
+    if (!nativeNext.every(Number.isFinite) || !localDeltaMetres.every(Number.isFinite)) {
+      return refused({ reason: 'Placement translation overflow: derived coordinates must be finite' });
+    }
+    const rendererDelta = moveInModelAxes(get(), modelId, expressId, localDeltaMetres);
+    const displayAfter = (fallbackNative: [number, number, number]): [number, number, number] => {
+      const hungAfter = resolveHungDisplayFrame(dataStore, view, editor, expressId);
+      return pointToMetres(dataStore, hungAfter ? hungAfter.curFrame.o : fallbackNative);
+    };
     const attached = moveAttachedTargetIn(api, modelId, expressId, nativeNext);
     if (attached) {
       if (!attached.ok) return attached;
-      const hung = wasHungUnderOriginalLp(dataStore, view, editor, expressId, chain.localPlacementId);
-      const roomDelta = hung ? pointToMetres(dataStore, attached.newCoordinates) : deltaMetres;
-      if (dx !== 0 || dy !== 0 || dz !== 0) publishMove(get(), modelId, attached.mutation, expressId, roomDelta, 0, attached.mutationIds);
+      const justHung = !hungBefore && wasHungUnderOriginalLp(dataStore, view, editor, expressId, chain.localPlacementId);
+      const roomDelta = justHung ? pointToMetres(dataStore, attached.newCoordinates) : localDeltaMetres;
+      publishMove(get(), modelId, attached.mutation, expressId, roomDelta, 0, attached.mutationIds);
       attached.remesh();
       notifyLeftBehindFollowers(attached.leftBehind);
-      return { ok: true, newCoordinates: pointToMetres(dataStore, attached.newCoordinates) };
+      return { ok: true, newCoordinates: displayAfter(attached.newCoordinates) };
     }
     const updated = moveWithGeneratedRooms(api, modelId, expressId, nativeNext);
     if (updated && !updated.result.ok) return formatPlacementRefusal('move', updated.result);
@@ -205,31 +235,29 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     const mutationIds = updated ? updated.mutationIds : written!.mutationIds;
     const moveBatch = updated ? updated.batch : written!.batch;
     const actualNative = updated?.result.ok ? updated.result.newCoordinates : written!.newCoordinates;
-    const hung = wasHungUnderOriginalLp(dataStore, view, editor, expressId, chain.localPlacementId);
-    const roomDelta = hung ? pointToMetres(dataStore, actualNative) : deltaMetres;
+    const justHung = !hungBefore && wasHungUnderOriginalLp(dataStore, view, editor, expressId, chain.localPlacementId);
+    const roomDelta = justHung ? pointToMetres(dataStore, actualNative) : localDeltaMetres;
     const carriedLocal = movedChildIds(
       get, modelId, dataStore, view, editor, expressId,
       updated?.result.ok ? updated.result.carried : written?.carried,
     );
-    if (dx !== 0 || dy !== 0 || dz !== 0) {
-      // Mirror to peers before remeshing so `snapshotFilePlacements` sees this move already in the room (#15403).
-      publishMove(get(), modelId, mutation, expressId, roomDelta, 0, mutationIds);
-      if (!remeshGridPlacementAfterCommit(get, modelId, expressId, mutation, moveBatch)) {
-        const models = get().models;
-        const globalId = toGlobalIdFromModels(models, modelId, expressId);
-        const extraGlobalIds = carriedLocal.map((id) => toGlobalIdFromModels(models, modelId, id));
-        moveElementMesh(get(), modelId, globalId, rendererDelta);
-        for (const extraId of extraGlobalIds) moveElementMesh(get(), modelId, extraId, rendererDelta);
-        if (mutation) {
-          const tags = new Map(get().mutationMeshTranslations);
-          tags.set(mutation.id, extraGlobalIds.length > 0 ? { globalId, rendererDelta, extraGlobalIds } : { globalId, rendererDelta });
-          set({ mutationMeshTranslations: tags });
-        }
-        if (carriedLocal.length > 0) remeshAfterCommit(get, modelId, moveBatch, [expressId, ...carriedLocal], 'shape');
+    // Mirror to peers before remeshing so `snapshotFilePlacements` sees this move already in the room (#15403).
+    publishMove(get(), modelId, mutation, expressId, roomDelta, 0, mutationIds);
+    if (!remeshGridPlacementAfterCommit(get, modelId, expressId, mutation, moveBatch)) {
+      const models = get().models;
+      const globalId = toGlobalIdFromModels(models, modelId, expressId);
+      const extraGlobalIds = carriedLocal.map((id) => toGlobalIdFromModels(models, modelId, id));
+      moveElementMesh(get(), modelId, globalId, rendererDelta);
+      for (const extraId of extraGlobalIds) moveElementMesh(get(), modelId, extraId, rendererDelta);
+      if (mutation) {
+        const tags = new Map(get().mutationMeshTranslations);
+        tags.set(mutation.id, extraGlobalIds.length > 0 ? { globalId, rendererDelta, extraGlobalIds } : { globalId, rendererDelta });
+        set({ mutationMeshTranslations: tags });
       }
+      if (carriedLocal.length > 0) remeshAfterCommit(get, modelId, moveBatch, [expressId, ...carriedLocal], 'shape');
     }
     notifyLeftBehindFollowers(updated?.result.ok ? updated.result.leftBehind : written?.leftBehind);
-    return { ok: true, newCoordinates: pointToMetres(dataStore, actualNative) };
+    return { ok: true, newCoordinates: displayAfter(actualNative) };
   },
 
   rotateEntity: (modelId, expressId, deltaYaw) => {
@@ -275,7 +303,14 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       const editor = getOrCreateStoreEditor(get, set, modelId);
       if (editor) {
         const state = resolveRotationState(dataStore, view, editor, expressId);
-        if (state) return { yawZ: state.yawZ, refDirection: state.refDirection };
+        if (state) {
+          const hung = resolveHungDisplayFrame(dataStore, view, editor, expressId);
+          if (hung) {
+            const ref: [number, number, number] = [hung.curFrame.x[0], hung.curFrame.x[1], hung.curFrame.x[2]];
+            return { yawZ: Math.atan2(ref[1], ref[0]), refDirection: ref };
+          }
+          return { yawZ: state.yawZ, refDirection: state.refDirection };
+        }
       }
     }
     const placement = get().readCollabPlacement(modelId, expressId);
@@ -304,7 +339,10 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       const editor = getOrCreateStoreEditor(get, set, modelId);
       if (editor) {
         const chain = resolvePlacementChain(dataStore, view, editor, expressId);
-        if (chain) return pointToMetres(dataStore, chain.coordinates);
+        if (chain) {
+          const hung = resolveHungDisplayFrame(dataStore, view, editor, expressId, chain.localPlacementId);
+          return pointToMetres(dataStore, hung ? hung.curFrame.o : chain.coordinates);
+        }
       }
     }
     // No STEP chain (recipient's IFCX-reconstructed store): fall back to the

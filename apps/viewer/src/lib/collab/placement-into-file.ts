@@ -21,7 +21,7 @@ import { moveInModelAxes } from '@/lib/model-placement/parent-axes.js';
 import { pointToNative } from '@/lib/length-unit-scale.js';
 import { asDirectionRatios, asExpressIdRef, readPlacementAttributes, resolvePlacementChain } from '@/lib/placement-core.js';
 import { resolveRotationState, rotateProductYaw } from '@/lib/placement-rotate.js';
-import { createOwnedDescendantsLookup, ensureOwnedPlacement, isObjectPlacementType } from '../../../../../packages/create/src/in-store/edit/placement-ownership.js';
+import { createOwnedDescendantsLookup, ensureOwnedPlacement, isKnownNonProductType, isObjectPlacementType } from '../../../../../packages/create/src/in-store/edit/placement-ownership.js';
 import '@/lib/placement-edit.boot';
 import { placementChange, yawOf } from './placement-sweep.js';
 import type { RoomSymbolicSource } from './room-symbolic-source.js';
@@ -191,7 +191,7 @@ export function conflictingSharedCoOwners(
   view: MutablePropertyView,
   editor: StoreEditor,
 ): Set<number> {
-  const byLp = new Map<number, number[]>();
+  const changedByLp = new Map<number, number[]>();
   const yawById = new Map<number, number>();
   for (const [sourceId] of portable.ownerIds) {
     const placement = portable.placements.get(sourceId);
@@ -201,30 +201,64 @@ export function conflictingSharedCoOwners(
     const localId = asExpressIdRef(readPlacementAttributes(portable.dataStore, view, editor, sourceId)?.[5]);
     if (localId === null || !isObjectPlacementType(editor.getEntityType(localId) ?? '')) continue;
     yawById.set(sourceId, change.yaw);
-    const list = byLp.get(localId);
+    const list = changedByLp.get(localId);
     if (list) list.push(sourceId);
-    else byLp.set(localId, [sourceId]);
+    else changedByLp.set(localId, [sourceId]);
   }
   const out = new Set<number>();
-  let ownedLookup: ((ownerId: number) => Set<number>) | null = null;
-  for (const group of byLp.values()) {
-    if (group.length < 2) continue;
-    if (!ownedLookup) ownedLookup = createOwnedDescendantsLookup(portable.dataStore, view, editor).ownedDescendants;
-    for (let i = 0; i < group.length; i++) {
-      const a = group[i]!;
-      const descA = ownedLookup(a);
-      for (let j = i + 1; j < group.length; j++) {
-        const b = group[j]!;
-        const descB = ownedLookup(b);
-        const aOwnsB = descA.has(b);
-        const bOwnsA = descB.has(a);
-        if ((aOwnsB && bOwnsA) || (aOwnsB && (yawById.get(a) ?? 0) !== 0) || (bOwnsA && (yawById.get(b) ?? 0) !== 0)) {
-          out.add(a);
-          out.add(b);
-        } else if (!aOwnsB && !bOwnsA) {
-          for (const c of group) {
-            if (c !== a && c !== b && descA.has(c) && descB.has(c)) { out.add(a); out.add(b); out.add(c); }
+  let lookup: ReturnType<typeof createOwnedDescendantsLookup> | null = null;
+  for (const [localId, changedGroup] of changedByLp) {
+    if (changedGroup.length < 2) continue;
+    if (!lookup) lookup = createOwnedDescendantsLookup(portable.dataStore, view, editor);
+    const { liveRefs, ownedDescendants, typeOf } = lookup;
+    const changedSet = new Set(changedGroup);
+    // Include stationary direct users of `localId` too so a stationary competing parent makes the split order-independent.
+    const allDirect = new Set<number>(changedGroup);
+    for (const refId of liveRefs(localId)) {
+      if (allDirect.has(refId) || view.isDeleted?.(refId)) continue;
+      const t = typeOf(refId);
+      if (isObjectPlacementType(t) || isKnownNonProductType(t)) continue;
+      if (asExpressIdRef(readPlacementAttributes(portable.dataStore, view, editor, refId)?.[5]) === localId) {
+        allDirect.add(refId);
+      }
+    }
+    // Invert ownership once per LP: for N unrelated sharers with no owned descendants, `parentsOf` stays empty (O(N)).
+    const parentsOf = new Map<number, number[]>();
+    for (const anc of allDirect) {
+      const desc = ownedDescendants(anc);
+      if (desc.size === 0) continue;
+      for (const d of desc) {
+        if (d === anc || !allDirect.has(d)) continue;
+        let list = parentsOf.get(d);
+        if (!list) { list = []; parentsOf.set(d, list); }
+        list.push(anc);
+      }
+    }
+    for (const [d, ancs] of parentsOf) {
+      const dChanged = changedSet.has(d);
+      if (dChanged) {
+        const descD = ownedDescendants(d);
+        for (const anc of ancs) {
+          if (!changedSet.has(anc)) continue;
+          if (descD.has(anc) || (yawById.get(anc) ?? 0) !== 0) {
+            out.add(d);
+            out.add(anc);
           }
+        }
+      }
+      if (ancs.length >= 2) {
+        let competing = false;
+        for (let i = 0; i < ancs.length && !competing; i++) {
+          const a = ancs[i]!;
+          const descA = ownedDescendants(a);
+          for (let j = i + 1; j < ancs.length; j++) {
+            const b = ancs[j]!;
+            if (!descA.has(b) && !ownedDescendants(b).has(a)) { competing = true; break; }
+          }
+        }
+        if (competing) {
+          if (dChanged) out.add(d);
+          for (const anc of ancs) if (changedSet.has(anc)) out.add(anc);
         }
       }
     }

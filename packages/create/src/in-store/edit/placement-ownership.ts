@@ -30,7 +30,7 @@ import {
   isObjectPlacementType,
 } from './record-ownership.js';
 export { createOwnedDescendantsLookup } from './placement-ownership-graph.js';
-export { ensureOwnedRecord, isObjectPlacementType, type OwnedRecordResult } from './record-ownership.js';
+export { ensureOwnedRecord, isKnownNonProductType, isObjectPlacementType, type OwnedRecordResult } from './record-ownership.js';
 
 export interface OwnedPlacementChain {
   localPlacementId: number;
@@ -246,9 +246,13 @@ export function ensureOwnedPlacement(
     && (axisDirectionId === null || parentAxisRatios !== null)
     && (refDirectionId === null || parentRefRatios !== null)
     ? extractLocalFrame(is2D, chain.coordinates, parentAxisRatios, parentRefRatios) : null;
-  const hangUnderOriginalLp = Boolean(
-    parentFrame && (!(options.refDirection || options.axisDirection) || hasVerticalZAxis(parentFrame)),
-  );
+  if (hasSingleAncestorChain && !parentFrame) {
+    return { ok: false, reason: `Cannot split shared IfcLocalPlacement #${localPlacementId}: owner placement frame cannot be read` };
+  }
+  const hangUnderOriginalLp = hasSingleAncestorChain;
+  if (hangUnderOriginalLp && !is2D && (options.refDirection || options.axisDirection) && !options.targetDirection && !hasVerticalZAxis(parentFrame!)) {
+    return { ok: false, reason: `Cannot split shared IfcLocalPlacement #${localPlacementId}: cannot rotate relative to a tilted owner placement` };
+  }
   const yawSign: 1 | -1 = hangUnderOriginalLp && parentFrame!.z[2] < 0 ? -1 : 1;
   const targetCoordinates = options.targetCoordinates
     ? (hangUnderOriginalLp ? pointInLocalFrame(parentFrame!, options.targetCoordinates) : [...options.targetCoordinates] as [number, number, number])
@@ -256,6 +260,18 @@ export function ensureOwnedPlacement(
   const targetDirection = options.targetDirection
     ? (hangUnderOriginalLp ? directionInLocalFrame(parentFrame!, options.targetDirection) : [...options.targetDirection] as [number, number, number])
     : undefined;
+  if (targetCoordinates && !targetCoordinates.every(Number.isFinite)) {
+    return { ok: false, reason: 'Placement translation overflow: derived coordinates must be finite' };
+  }
+  if (targetDirection && !targetDirection.every(Number.isFinite)) {
+    return { ok: false, reason: 'Placement rotation overflow: derived direction must be finite' };
+  }
+  if (hangUnderOriginalLp && !is2D && options.refDirection && targetDirection) {
+    const dirNorm = Math.hypot(targetDirection[0], targetDirection[1], targetDirection[2]);
+    if (Math.hypot(targetDirection[0], targetDirection[1]) <= 1e-9 * dirNorm) {
+      return { ok: false, reason: `Cannot split shared IfcLocalPlacement #${localPlacementId}: rotated direction is parallel to the owner's tilted axis` };
+    }
+  }
   let effectivePointDims: 2 | 3 = pointDimensions;
   if (hangUnderOriginalLp && targetCoordinates && effectivePointDims === 2 && Math.abs(targetCoordinates[2]) > 1e-12) {
     if (is2D) return { ok: false, reason: 'Cannot move a 2D placement along Z' };

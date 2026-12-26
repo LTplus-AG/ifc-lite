@@ -6,6 +6,7 @@ import type { MutablePropertyView } from './mutable-property-view.js';
 import { tryCooperativeOverlay } from './cooperative-overlay-access.js';
 import { historyRewriteCount } from './indexed-mutation-history.js';
 import { readEntitySnapshot } from './entity-read-barrier.js';
+import { isDeeplyFrozen } from './mutation-row-barrier.js';
 import type { EntityTypeMutation, IfcAttributeValue, Mutation, NewEntity } from './types.js';
 
 /** Read-only snapshot of a session-created entity that was deleted and may still be restored (#15403). */
@@ -31,9 +32,8 @@ export function journalRewriteCount(view: MutablePropertyView): number {
   return access ? historyRewriteCount(access.capture().mutationHistory) : -1;
 }
 
-const isFrozenOrPrim = (v: unknown): boolean => !v || typeof v !== 'object' || Object.isFrozen(v);
 const copyHistoryRow = (row: Mutation): Mutation => (
-  isFrozenOrPrim(row.oldValue) && isFrozenOrPrim(row.newValue) && !row.setOverlay && !row.rows
+  isDeeplyFrozen(row.oldValue) && isDeeplyFrozen(row.newValue) && !row.setOverlay && !row.rows
     ? { ...row }
     : structuredClone(row)
 );
@@ -57,7 +57,7 @@ export function forgottenCreatedEntities(view: MutablePropertyView): readonly Fo
   for (const [expressId, stash] of forgottenEntityOverlay) {
     out.push({
       expressId,
-      ...(stash.createdEntity && { entity: Object.isFrozen(stash.createdEntity) ? stash.createdEntity : readEntitySnapshot(stash.createdEntity) }),
+      ...(stash.createdEntity && { entity: readEntitySnapshot(stash.createdEntity) }),
       history: stash.historyEntries.map(copyHistoryRow),
       typeMutation: stash.typeMutation ? { ...stash.typeMutation } : null,
       positionalAttrs: stash.positionalAttrs && stash.positionalAttrs.size ? structuredClone(stash.positionalAttrs) : null,

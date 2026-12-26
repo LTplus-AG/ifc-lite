@@ -46,7 +46,10 @@ describe('source relationship lookup #8452', () => {
     editor.setPositionalAttribute(rel, 4, [`#${column.columnId}`]);
     expect((resolveDuplicateSource(store, column.columnId, editor).associations ?? []).some(a => a.relatingExpressId === material)).toBe(true);
     editor.setAttribute(rel, 'RelatedObjects', '#1222');
-    // Positional slots win over named edits, as export does.
+    // Newest edit wins across spellings (#15337), matching STEP export: named RelatedObjects supersedes earlier slot 4.
+    expect((resolveDuplicateSource(store, column.columnId, editor).associations ?? []).some(a => a.relatingExpressId === material)).toBe(false);
+    // And a later positional edit supersedes the named edit again.
+    editor.setPositionalAttribute(rel, 4, [`#${column.columnId}`]);
     expect((resolveDuplicateSource(store, column.columnId, editor).associations ?? []).some(a => a.relatingExpressId === material)).toBe(true);
     editor.setPositionalAttribute(column.relContainedId, 5, `#${other}`);
     expect(resolveDuplicateSource(store, column.columnId, editor).storeyId).toBe(other);

@@ -149,8 +149,9 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         let owned = if type_owner { type_owned_ids(pass, entity)? } else { Vec::new() };
         let empty_deletions = pass.overlay.deleted_empty_pset_attachments.get(&entity);
         let ownership = pass.overlay.attachment_ownership.get(&entity);
-        let scope_names: Vec<_> = ownership.into_iter().flat_map(|scopes| scopes.iter())
+        let mut scope_names: Vec<_> = ownership.into_iter().flat_map(|scopes| scopes.iter())
             .filter(|(_, scope)| scope.enabled).map(|(name, _)| name.clone()).collect();
+        scope_names.sort_unstable_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
         names.retain(|name| !scope_names.contains(name));
         let mut retained_source_owned = HashSet::new();
         let mut scoped_set_ids = HashSet::new();

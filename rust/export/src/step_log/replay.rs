@@ -275,7 +275,11 @@ pub(crate) fn replay(
                     } else { Vec::new() };
                     let ids = (attr == "HasPropertySets").then(|| named_type_pset_ids(&value)).flatten();
                     let definition = (attr == "RelatingPropertyDefinition").then(|| type_pset_id(&value)).flatten();
+                    let old_name = (attr == "Name").then(|| base.ownership_set_name(&o, e)).flatten();
                     o.set_attribute(e, attr, value);
+                    if let Some(name) = old_name {
+                        base.rename_attachment_set(&mut o, e, &name);
+                    }
                     if let Some(ids) = ids {
                         base.restore_explicit_type_attachments(&mut o, e, ids);
                     }
@@ -319,7 +323,12 @@ pub(crate) fn replay(
                     let owners = if index == related || index == definition {
                         base.edited_relation_owners(&o, e)
                     } else { Vec::new() };
+                    let old_name = (index == slot::IfcPropertySet::NAME.index())
+                        .then(|| base.ownership_set_name(&o, e)).flatten();
                     o.set_positional(e, index, value.clone());
+                    if let Some(name) = old_name {
+                        base.rename_attachment_set(&mut o, e, &name);
+                    }
                     if index == slot::IfcTypeObject::HAS_PROPERTY_SETS.index() {
                         if let Some(ids) = positional_type_pset_ids(value) {
                             base.restore_explicit_type_attachments(&mut o, e, ids);
@@ -349,7 +358,15 @@ pub(crate) fn replay(
                         "setEntityType: \"{new_type}\" is not a recognizable IFC entity name (entity #{e})"
                     )));
                 }
+                let former_owners = base.edited_relation_owners(&o, e);
                 o.set_retype(e, trimmed.to_string(), m.predefined_type.clone());
+                let owners = base.edited_relation_owners(&o, e);
+                base.restore_explicit_relationship_attachments(
+                    &mut o, e, slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index(), &owners,
+                );
+                for owner in former_owners {
+                    base.reconcile_attachments(&mut o, owner);
+                }
             }
             MutationKind::CreateEntity => {
                 // The payload was restored for references and write order. Its

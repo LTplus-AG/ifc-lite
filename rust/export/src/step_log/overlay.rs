@@ -292,9 +292,6 @@ impl Overlay {
     /// `createPropertySet`.
     pub(crate) fn create_property_set(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, members: &[Value]) -> Result<(), String> {
         self.refuse_predefined(base, e, set, "replace", None)?;
-        if let Some(scope) = self.attachment_ownership.get_mut(&e).and_then(|sets| sets.get_mut(set)) {
-            scope.replace_set();
-        }
         let mut properties = Vec::new();
         for m in members {
             let name = m.get("name").map(json_to_js_string).unwrap_or_else(|| "undefined".to_string());
@@ -303,6 +300,9 @@ impl Overlay {
             let unit = m.get("unit").and_then(Value::as_str).map(str::to_string);
             let data_type = m.get("dataType").and_then(Value::as_str).map(str::to_string);
             properties.push(Prop { name, ty, value, unit, data_type });
+        }
+        if let Some(scope) = self.attachment_ownership.get_mut(&e).and_then(|sets| sets.get_mut(set)) {
+            scope.replace_set(properties.clone());
         }
         self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), properties: properties.clone() });
         for p in properties {

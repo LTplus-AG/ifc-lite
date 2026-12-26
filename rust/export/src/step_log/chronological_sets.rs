@@ -87,11 +87,11 @@ pub(crate) fn collect_scoped_sets(
             });
             direct_write |= direct;
         }
-        if !scope.pending.is_empty() {
-            let properties = scope.pending.iter().filter_map(|(_, row)| match row {
+        if !scope.pending.is_empty() || scope.replacement.is_some() {
+            let properties = scope.replacement.clone().unwrap_or_else(|| scope.pending.iter().filter_map(|(_, row)| match row {
                 MemberEdit::Set(prop) => Some(prop.clone()),
                 MemberEdit::Remove => None,
-            }).collect();
+            }).collect());
             out.push(ScopedPset {
                 host, set: PSet { name: name.clone(), global_id: String::new(), properties },
                 direct: is_type, source: None, reuse: ReuseByName::default(),

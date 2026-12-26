@@ -107,7 +107,14 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
     const record = read(owner);
     const edges: AttachmentEdge[] = isTypeClass(record?.type ?? '')
       ? slotReferences(record?.slots[DEFINITIONS]).map(set => [set, undefined]) : [];
-    for (const rel of related.get(owner) ?? []) {
+    const relations = [...related.get(owner) ?? []].sort((a, b) => {
+      // @raw-entity-enumeration-ok point lookups for source relationship order.
+      const first = ctx.dataStore.entityIndex.byId.get(a)?.byteOffset ?? Infinity;
+      // @raw-entity-enumeration-ok point lookups for source relationship order.
+      const second = ctx.dataStore.entityIndex.byId.get(b)?.byteOffset ?? Infinity;
+      return first === second ? a - b : first - second;
+    });
+    for (const rel of relations) {
       for (const set of slotReferences(read(rel)?.slots[DEFINITIONS])) edges.push([set, rel]);
     }
     return edges;
@@ -121,7 +128,7 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
     for (const setId of ids) {
       empty?.delete(setId);
       const set = read(setId);
-      if (set?.type !== PROPERTY_SET || !ctx.dataStore.entityIndex.byId.has(setId)) continue;
+      if (set?.type !== PROPERTY_SET) continue;
       const name = stepName(set.slots[NAME]);
       const scope = name === null ? undefined : names.get(name);
       if (!scope || !unwrapReferenceListSlot(set.slots[MEMBERS] ?? '')) continue;
@@ -130,6 +137,31 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
         return name === null ? [] : [name];
       });
       scope.attach([setId, rel], new Set(members));
+      affected.add(owner);
+    }
+  }
+
+  function renameSet(setId: number, before: string, after: string): void {
+    for (const [owner, names] of result.ownership) {
+      const from = names.get(before);
+      let to = names.get(after);
+      if (!from && !to) continue;
+      const edges = currentAttachments(owner);
+      const moved = edges.filter(([id]) => id === setId);
+      if (!moved.length && !from?.attached.has(setId)) continue;
+      if (!to) {
+        names.set(after, to = new AttachmentOwnership());
+        // The new name had no deletion. Carry all its other current sets forward.
+        for (const [id, rel] of edges) {
+          if (id !== setId && stepName(read(id)?.slots[NAME]) === after) restoreAttachments(owner, rel, [id]);
+        }
+      }
+      to.enabled = true;
+      if (from) {
+        from.moveSet(setId, to);
+      } else {
+        for (const [, rel] of moved) restoreAttachments(owner, rel, [setId]);
+      }
       affected.add(owner);
     }
   }
@@ -231,7 +263,7 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
       if (scope && (row.type === 'CREATE_PROPERTY' || row.type === 'UPDATE_PROPERTY' || row.type === 'DELETE_PROPERTY')) {
         scope.edit(row, scope.reconcile(currentAttachments(id)));
       } else if (scope && row.type === 'CREATE_PROPERTY_SET') {
-        scope.replaceSet();
+        scope.replaceSet(row);
       }
     }
 
@@ -240,6 +272,8 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
     const record = read(id);
     if (!record) continue;
     const slot = editedSlot(record, row);
+    const previousType = record.type;
+    const previousName = record.type === PROPERTY_SET && slot === NAME ? stepName(record.slots[NAME]) : null;
     const type = row.type === 'DELETE_ENTITY' ? ''
       : row.type === 'UPDATE_ENTITY_TYPE' ? (row.entityType ?? String(row.newValue ?? record.type)).toUpperCase()
       : record.type;
@@ -279,6 +313,15 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
       for (const owner of slotReferences(record.slots[MEMBERS])) related.get(owner)?.add(id);
     }
     changed.set(id, record);
+    if (record.type === RELATION && previousType !== RELATION) {
+      for (const owner of slotReferences(record.slots[MEMBERS])) {
+        restoreAttachments(owner, id, slotReferences(record.slots[DEFINITIONS]));
+      }
+    }
+    if (previousName !== null) {
+      const name = stepName(record.slots[NAME]);
+      if (name !== null && name !== previousName) renameSet(id, previousName, name);
+    }
     reconcileOwners();
   }
   return result;

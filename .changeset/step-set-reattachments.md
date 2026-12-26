@@ -3,4 +3,4 @@
 "@ifc-lite/mutations": patch
 ---
 
-Preserve an empty property set when an edit explicitly reattaches it to the same type. Preserve the attachment order of older, tokenless property relationship payloads when there is one matching creation row.
+Preserve explicitly reattached IFC property sets through later edits and renames. STEP export keeps their member edits with the original record, retains separately authored replacements, and uses file order to resolve edits to same-named sets.

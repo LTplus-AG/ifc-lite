@@ -35,9 +35,10 @@ export function collectChronologicalPropertySets(
   if (!scopes) return false;
   const view = ctx.mutationView as MutablePropertyView;
   let rewrittenType = false;
-  for (const [name, scope] of scopes) {
+  for (const name of [...scopes.keys()].sort()) {
+    const scope = scopes.get(name)!;
     if (!scope.enabled) continue;
-    for (const [setId, attachment] of scope.attached) {
+    for (const [setId, attachment] of [...scope.attached].sort(([a], [b]) => a - b)) {
       if (!scopedSetIds.has(setId) || !attachment.edits.size) continue;
       const direct = attachment.relationships.has(undefined);
       const { live, unwritable } = liveSetMembers(ctx, view, owner, [[name, setId]], undefined, budget);
@@ -84,9 +85,10 @@ export function collectChronologicalPropertySets(
       });
       rewrittenType ||= direct;
     }
-    if (scope.pending.size) {
+    if (scope.pending.size || scope.replacement) {
       const direct = isTypeClass(pass.effective.typeOf(owner));
-      const properties = [...scope.pending].map(([member, row]) => editedProperty(member, row));
+      const properties = scope.replacement ? [...scope.replacement.values()]
+        : [...scope.pending].map(([member, row]) => editedProperty(member, row));
       pass.newPropertySets.push({
         entityId: owner, psets: [{ name, globalId: '', properties }], replaces: new Map(),
         chronological: { direct },

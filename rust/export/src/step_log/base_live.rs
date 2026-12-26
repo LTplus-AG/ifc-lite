@@ -206,9 +206,6 @@ impl BaseSets<'_, '_> {
             removed.remove(&edge);
         }
         let set = edge.0;
-        if self.src.span(set).is_none() {
-            return;
-        }
         let Some((ty, attrs)) = self.live(o, set) else { return };
         if ty != "IFCPROPERTYSET" || !matches!(attrs.get(HAS_PROPERTIES_SLOT), Some(JsVal::Arr(_))) {
             return;
@@ -222,6 +219,46 @@ impl BaseSets<'_, '_> {
         }).collect();
         if let Some(scope) = o.attachment_ownership.get_mut(&owner).and_then(|scopes| scopes.get_mut(name)) {
             scope.attach(edge, members);
+        }
+    }
+
+    pub(crate) fn ownership_set_name(&self, o: &Overlay, set: u32) -> Option<String> {
+        if o.attachment_ownership.is_empty() {
+            return None;
+        }
+        let (ty, attrs) = self.live(o, set)?;
+        (ty == "IFCPROPERTYSET").then_some(())?;
+        attrs.get(slot::IfcPropertySet::NAME.index())?.as_str().map(str::to_owned)
+    }
+
+    pub(crate) fn rename_attachment_set(&mut self, o: &mut Overlay, set: u32, before: &str) {
+        let Some(after) = self.ownership_set_name(o, set).filter(|name| name != before) else { return };
+        let owners: Vec<_> = o.attachment_ownership.keys().copied().collect();
+        for owner in owners {
+            let scopes = &o.attachment_ownership[&owner];
+            let from = scopes.get(before);
+            let seed = !scopes.contains_key(&after);
+            if from.is_none() && seed {
+                continue;
+            }
+            let edges = self.current_attachments(o, owner);
+            if !edges.iter().any(|edge| edge.0 == set) && !from.is_some_and(|scope| scope.attached.contains_key(&set)) {
+                continue;
+            }
+            let scopes = o.attachment_ownership.get_mut(&owner).expect("tracked owner");
+            let state = scopes.get_mut(before).map(|scope| scope.attached.remove(&set));
+            let to = scopes.entry(after.clone()).or_default();
+            to.enabled = true;
+            let untracked = state.is_none();
+            if let Some(Some(attachment)) = state {
+                to.attached.insert(set, attachment);
+            }
+            for edge in edges {
+                if (edge.0 == set && untracked) || (edge.0 != set && seed) {
+                    self.restore_pset_attachment(o, owner, edge);
+                }
+            }
+            self.reconcile_attachments(o, owner);
         }
     }
 

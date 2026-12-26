@@ -27,6 +27,7 @@ import { changesForEntity, editedIds, writeGroupsWithoutDetaches } from './effec
 import { collectEffectiveChanges, type AttributeExtractor } from './effective-changes.js';
 import { replayOverlayMutations } from './apply-mutations.js';
 import { MutableOverlayState } from './mutable-overlay-state.js';
+import { restoredPropertySets } from './restored-property-sets.js';
 import {
   createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity,
   readPropertyMutation, readPropertyValue, removePropertyOverlay, writePropertyOverlay, type OverlayPropertySet,
@@ -369,7 +370,7 @@ export class MutablePropertyView extends MutableOverlayState {
 
   private overlayContext(): Pick<DetachContext, 'sourcePropertySets' | 'sourceQuantitySets'> & Overlay {
     return {
-      ...this.overlayState(),
+      ...this.overlayState(), restoredSets: (id, sets) => restoredPropertySets(id, sets, this.deletedPsets, this.mutationHistory, this.attributeSource, key => this.getNewEntity(key)),
       modelId: this.modelId, attributeLayout: id => this.getAttributeSlotNames(id),
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),

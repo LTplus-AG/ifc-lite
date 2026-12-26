@@ -2503,6 +2503,9 @@ importers:
       '@ifc-lite/data':
         specifier: workspace:^
         version: link:../data
+      '@ifc-lite/encoding':
+        specifier: workspace:^
+        version: link:../encoding
       '@ifc-lite/regex-guard':
         specifier: workspace:^
         version: link:../regex-guard

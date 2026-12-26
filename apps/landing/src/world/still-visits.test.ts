@@ -11,6 +11,7 @@
  *   drawn anew.
  * - No file is asked for again while it is on its way, and no large one where the browser saves data.
  * - Whoever stays at a stop gets it, and it is freed with the page.
+ * - The small still of a place whose level is not here is asked for at once, whatever else is on its way.
  *
  * SEED=17 for that visit alone, SEED=201 SEEDS=500 for five hundred others.
  */
@@ -18,6 +19,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Texture } from 'three';
 import { STOPS } from './journey.js';
+import { wrap } from './route.js';
 import { afterVisit, beforeVisit, driver } from './test/slow.js';
 import { type Rules, type Visit, visits } from './test/visit.js';
 
@@ -57,6 +59,13 @@ function rules(visit: Visit): Rules {
   const large = (): Texture[] => [...held].filter((texture) => isLarge(fileOf(texture)));
   /** What the last picture was made of. */
   let onScreen = new Set<Texture>();
+  /** Since when the small still of the place is missing though nobody has asked for it. */
+  let since: number | null = null;
+  const missing = (): boolean => {
+    const { plates, streamer } = Reflect.get(engine, 'parts');
+    const near = wrap(Math.round((Reflect.get(engine, 'follow') as { value: number }).value));
+    return !streamer.layer(near) && !plates.stills.has(plates.url(near, 'small'));
+  };
 
   return {
     picture({ plates }) { onScreen = new Set(plates.map(({ texture }) => texture)); },
@@ -69,6 +78,8 @@ function rules(visit: Visit): Rules {
     },
     look() {
       if (visit.lost || visit.closed) return;
+      if (visit.covered || driver.now - visit.rough < 100 || !missing()) since = null;
+      else if (driver.now - (since ??= driver.now) > 310) complain('nobody has asked for the small still of this place');
       const extra = large().filter((texture) => !onScreen.has(texture)).length;
       const flies = Reflect.get(engine, 'flight') !== null;
       const most = flies || visit.covered || driver.now - visit.rough < 100 ? 2 : 1;

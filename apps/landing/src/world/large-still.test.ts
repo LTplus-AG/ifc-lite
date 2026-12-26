@@ -288,6 +288,41 @@ test('a screen that is turned shows its own still soon, also while the large one
   await pass(frame, 15_000);
 });
 
+test('whoever leaves while others are fetched in advance finds the still of the next place', async () => {
+  for (const { id } of STOPS) if (id !== STOPS[1].id && id !== STOPS[2].id) FILES.set(id, 15_000);
+  const slowly = [STOPS[3].id, STOPS[4].id].map((id) => `${id}/plate-s.avif`);
+  const { engine, frame, seen } = each(1, (file) => (slowly.includes(file) ? 9000 : file === `${STOPS[1].id}/plate.avif` ? 1800 : 80), []);
+  await pass(frame, 1400);
+  assert.equal(engine.state.ready, true);
+  void engine.flyTo(7);
+  await pass(frame, 5000);
+  assert.deepEqual([engine.state.stop, engine.state.flying, engine.state.ready], [7, false, false]);
+  assert.deepEqual(seen(), [`${STOPS[7].id}/plate-s.avif`]);
+  engine.dispose();
+  await pass(frame, 17_000);
+});
+
+test('the still of the place waits for no other: the last one asked for makes room, but none of the neighbours', async () => {
+  testPage();
+  const asked: { stop: number; signal?: AbortSignal | null }[] = [];
+  globalThis.fetch = (url, init) => {
+    asked.push({ stop: STOPS.findIndex(({ id }) => String(url).includes(`/${id}/`)), signal: init?.signal });
+    return new Promise((_, reject) => { init?.signal?.addEventListener('abort', () => reject(init.signal?.reason)); });
+  };
+  const plates = new Plates('high', () => undefined);
+  const streamer = { isReal: () => false, isLost: () => false, layer: () => null, hasFiles: () => false } as unknown as Streamer;
+  const coming = async (stop: number): Promise<number[]> => {
+    await pass(() => plates.plan(stop, streamer, 1), 200);
+    return asked.filter(({ signal }) => !signal?.aborted).map((one) => one.stop);
+  };
+  assert.deepEqual(await coming(1), [1, 2]);
+  assert.deepEqual(await coming(3), [2, 3], 'the neighbour has to stay');
+  assert.deepEqual(await coming(7), [2, 7], 'the last one asked for has the longest way to go');
+  assert.deepEqual(await coming(8), [7, 8]);
+  assert.equal(asked.length, 5, 'one is asked for again and again');
+  plates.dispose();
+});
+
 test('a still that could not be had is asked for again after a quarter of a minute, and not before', async () => {
   testPage();
   const at: number[] = [];

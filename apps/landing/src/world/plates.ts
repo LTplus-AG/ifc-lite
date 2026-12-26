@@ -78,14 +78,15 @@ export class Plates {
     return this.loaded(index, 'full') !== null;
   }
 
-  /** Starts loading unless it is here, on its way or known to be missing. Two small ones at a time. */
-  private want(index: number, size: Size): void {
+  /** Starts loading unless it is here, on its way or known to be missing. Two small ones at a time, but `now` waits for none. */
+  private want(index: number, size: Size, now = false): void {
     const path = this.path(index);
     const url = this.url(index, size);
     const known = this.stills.get(url);
     const missing = known?.again ?? Infinity;
     const large = url !== this.url(index, 'small');
-    if ((known && performance.now() < missing) || !hasAsset(path) || !this.fits(index, path) || (size === 'small' ? this.loading > 1 : large && savesData())) return;
+    if ((known && performance.now() < missing) || !hasAsset(path) || !this.fits(index, path) || (size === 'small' ? !now && this.loading > 1 : large && savesData())) return;
+    if (now) this.makeRoom(index);
     const still: Still = { index, large, abort: new AbortController(), texture: null, again: null };
     this.stills.set(url, still);
     this.load(url, still.abort.signal)
@@ -103,6 +104,18 @@ export class Plates {
   /** How many small ones are on their way. A large one must not take the place of one that is needed now. */
   private get loading(): number {
     return [...this.stills.values()].filter(({ large, texture, again }) => !large && !texture && again === null).length;
+  }
+
+  /**
+   * The small still of the place itself is needed now. Where two others are on their way, the last one asked for is called
+   * off, but none of this place and its neighbours as the screen is held now. It is asked for again when its turn comes.
+   */
+  private makeRoom(index: number): void {
+    const near = [index - 1, index, index + 1].map((k) => this.url(wrap(k), 'small'));
+    for (const [url, still] of [...this.stills].reverse()) {
+      if (this.loading < 2) return;
+      if (!still.large && !still.texture && still.again === null && !near.includes(url)) this.drop(url, still);
+    }
   }
 
   /** The network is back: stills that did not come may be asked for at once. */
@@ -129,8 +142,8 @@ export class Plates {
   }
 
   /**
-   * Asks for what the place needs: stand-ins for missing levels, the large still at rest, then the small ones. `goal` is
-   * where a flight ends.
+   * Asks for what the place needs: stand-ins for missing levels, its own first, the large still at rest, then the small
+   * ones. `goal` is where a flight ends.
    */
   plan(p: number, streamer: Streamer, settle: number, goal: number | null = null): void {
     const near = Math.round(p);
@@ -142,7 +155,7 @@ export class Plates {
       if (streamer.layer(k)?.level.still === false) this.outdated.add(wrap(k));
       else this.outdated.delete(wrap(k));
     }
-    for (const k of [near, near + 1, near - 1]) if (!streamer.layer(k)) this.want(wrap(k), 'small');
+    for (const k of [near, near + 1, near - 1]) if (!streamer.layer(k)) this.want(wrap(k), 'small', k === near);
     // The files of the level come first. Once they are here only the graphics card is waited for, which may take long, and
     // the large still makes good use of that time. On a slow machine it is the small one again.
     if ((goal !== null || settle > 0) && !streamer.isReal(place) && streamer.hasFiles(place) && this.quality !== 'low') {

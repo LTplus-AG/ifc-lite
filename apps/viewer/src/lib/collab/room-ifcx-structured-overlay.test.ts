@@ -437,11 +437,28 @@ describe('IFCX-seeded room structured attribute overlays (#15374 follow-up)', ()
       assert.equal(store().canUndo('owner'), true);
       assert.equal(store().canRedo('owner'), true);
 
-      // 2. Real class change on the type node still refuses with 1 notice.
+      // 2. Real class change on the type node refuses with 1 notice — and repeating that mismatch
+      //    must ALSO refuse (never silently swallowed just because Yjs oldValue now holds IfcDoor).
       collab.setAttribute(peerDoc, typePath, 'bsi::ifc::class', { code: 'IfcDoor', uri: '' });
       syncFromPeer();
       assert.match(store().consumeCollabGeometryNotice() ?? '', /bsi::ifc::class/);
       assert.equal(warnings.length, 1);
+
+      collab.setAttribute(peerDoc, typePath, 'bsi::ifc::class', { code: 'IfcDoor', uri: '' });
+      syncFromPeer();
+      assert.match(store().consumeCollabGeometryNotice() ?? '', /bsi::ifc::class/, 'repeated refused class mismatch must not be silently swallowed');
+      assert.equal(warnings.length, 2);
+
+      // Repeating a refused class mismatch on a non-promoted occurrence (window0) must also refuse every time.
+      const winPath = Array.from(collab.iterEntities(session.doc)).find(([p]) => p.endsWith('window0'))?.[0];
+      assert.ok(winPath);
+      collab.setAttribute(peerDoc, winPath, 'bsi::ifc::class', { code: 'IfcDoor', uri: '' });
+      syncFromPeer();
+      assert.match(store().consumeCollabGeometryNotice() ?? '', /bsi::ifc::class/);
+      collab.setAttribute(peerDoc, winPath, 'bsi::ifc::class', { code: 'IfcDoor', uri: '' });
+      syncFromPeer();
+      assert.match(store().consumeCollabGeometryNotice() ?? '', /bsi::ifc::class/, 'repeated refused class on occurrence must not be silently swallowed');
+      assert.equal(warnings.length, 4);
 
       // Restore original class on peerDoc before testing local retype & malformed repeat.
       collab.setAttribute(peerDoc, typePath, 'bsi::ifc::class', { ...windowClass });

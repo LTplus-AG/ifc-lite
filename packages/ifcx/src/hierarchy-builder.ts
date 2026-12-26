@@ -177,7 +177,7 @@ function buildSpatialNode(
   };
 
   // Extract elevation for storeys
-  if (ifcClass?.code === 'IfcBuildingStorey') {
+  if (nodeClass === 'IfcBuildingStorey') {
     const elevation = node.attributes.get('bsi::ifc::prop::Elevation');
     // Elevation is optional; without it the Z of the storey's own placement stands in, as the STEP builder's
     // `extractPlacementElevation` does, so the storey orders and levels the same whether the file says an

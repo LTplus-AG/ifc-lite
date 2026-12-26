@@ -10,12 +10,13 @@
 
 import type { QuantityType } from '@ifc-lite/data';
 import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
+import { replayedPropertyUnit } from './property-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
 import { recordsInEffect } from './settled-journal.js';
 import { recordedSetOverlay, replaySetOverlay, type SetReplayTarget } from './set-overlay-replay.js';
 import { propertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
-import { quantityKey, type IfcAttributeValue, type PropertyValue, type PropertyPath, type Mutation } from './types.js';
+import { quantityKey, type IfcAttributeValue, type PropertyMutation, type PropertyValue, type PropertyPath, type Mutation } from './types.js';
 
 /**
  * The subset of `MutablePropertyView`'s public API `applyMutationsBatch`
@@ -34,6 +35,7 @@ export interface MutationApplyTarget extends SetReplayTarget {
     dataType?: string,
   ): unknown;
   deleteProperty(entityId: number, psetName: string, propName: string): unknown;
+  getPropertyMutation?(entityId: number, psetName: string, propName: string): Readonly<PropertyMutation> | undefined;
   deletePropertySet(entityId: number, psetName: string, options?: { besidePredefined: true }): unknown;
   deleteQuantitySet(entityId: number, qsetName: string): unknown;
   deleteQuantity(entityId: number, qsetName: string, quantName: string): unknown;
@@ -182,14 +184,15 @@ export function applyMutationsBatch(
       case 'CREATE_PROPERTY':
       case 'UPDATE_PROPERTY':
         if (mutation.psetName && mutation.propName && mutation.newValue !== undefined) {
-          if (mutation.dataType !== undefined || mutation.unit !== undefined || mutation.unitRemoved) {
+          const unit = replayedPropertyUnit(target, mutation);
+          if (mutation.dataType !== undefined || unit !== undefined) {
             target.setProperty(
               mutation.entityId,
               mutation.psetName,
               mutation.propName,
               mutation.newValue,
               mutation.valueType,
-              mutation.unitRemoved ? null : mutation.unit,
+              unit,
               false,
               mutation.dataType,
             );

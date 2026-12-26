@@ -191,6 +191,10 @@ export function writePropertyOverlay(
     dataType,
   }, [psetName, propName]);
 
+  // A renamed property edit without a named unit takes the file's unit from `renamedFrom`; record it so an exported
+  // journal keeps that unit even if an earlier deletion is redone before this edit (#14989).
+  const fileUnit = unit === undefined && renamedFrom && !renamedFrom.unitChanged ? renamedFrom.property.unit : undefined;
+
   const mutation: Mutation = {
     id: generateMutationId(),
     type: old ? 'UPDATE_PROPERTY' : 'CREATE_PROPERTY',
@@ -203,7 +207,7 @@ export function writePropertyOverlay(
     oldValue: old?.value ?? null,
     newValue: value,
     valueType,
-    ...(unit !== undefined && { unit }), ...(givenUnit === null && { unitRemoved: true }), ...(!skipHistory && rowsOfEdit(prior, ctx.propertyMutations.get(key))),
+    ...(unit !== undefined ? { unit } : fileUnit !== undefined ? { unit: fileUnit, unitFromFile: true as const } : {}), ...(givenUnit === null && { unitRemoved: true }), ...(!skipHistory && rowsOfEdit(prior, ctx.propertyMutations.get(key))),
     ...(dataType !== undefined ? { dataType } : {}),
     ...(old && propertyHistoryBefore(old, !prior && !psetExistsInNew)),
   };

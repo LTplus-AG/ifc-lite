@@ -557,6 +557,8 @@ Use `setPositionalAttribute` with an array for a LIST, SET or ARRAY. For a one-d
 
 A refused named edit produces a warning. STEP export keeps the last list it can write, including an earlier named reference or an explicit clear. For example, after a positional `['C', 'D']` and two refused text edits, `MiddleNames` still saves as `('C','D')`. Undo restores the edit order that existed before the reversed change. With no earlier edit, the file or creation payload supplies the value.
 
+In a shared room, someone who receives each edit can keep the previous list. Someone who joins later or receives several edits together may see only the refused input. In that case the export keeps the list in the source file and warns that an earlier value may be missing.
+
 `view.getAttributeMutationsForEntity(id)` returns the current named edits for display. Writers can pass `true` as the second argument to also read `earlierLists` in newest-first order. These candidates still need the file's schema to decide which are valid.
 
 Decoding a pending edit does not tell you whether export will accept it. For example, a nonnumeric edit to a REAL attribute leaves the previous value in the file. For the actual STEP record and any rejected edits, use `effectiveSourceRecord` or `effectiveCreatedRecord` from `@ifc-lite/export` and check `notWritten` (plus `unreadable` on `effectiveSourceRecord`, which is `true` when pending edits were dropped because the source argument list does not scan).

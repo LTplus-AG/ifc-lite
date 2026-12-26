@@ -11,7 +11,7 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { encodeRoomAttributeEdit } from './entity-reference-wire';
-import { attributeNamesForStore, numberAttributeSlotsForStore } from './schema-attribute-names';
+import { attributeNamesForStore, listAttributeSlotsForStore, numberAttributeSlotsForStore, referenceAttributeSlotsForStore } from './schema-attribute-names';
 
 const PROPERTY = 'bsi::ifc::prop::';
 
@@ -22,10 +22,29 @@ export interface RoomAttributeEdit {
   olderKey?: string;
 }
 
+/** A nonempty, flat list, or a single reference. The writer checks
+ * whether an empty list or a clear is legal for this particular slot. */
+export function referenceList(text: string): string[] | undefined {
+  const items = text.startsWith('(') && text.endsWith(')') ? text.slice(1, -1).split(',') : [text];
+  if (!items.every(item => /^#\d+$/.test(item.trim()))) return;
+  return items.map(item => item.trim().replace(/^#0+(?=\d)/, '#'));
+}
+
 function namedValue(store: IfcDataStore, type: string, name: string, value: unknown): unknown {
   if (typeof value !== 'string') return value;
-  if (value === '$') return null;
   const index = attributeNamesForStore(store, type).indexOf(name);
+  const list = listAttributeSlotsForStore(store, type)[index];
+  if (list) {
+    const text = value.trim();
+    if (list.optional && (!text || text === '$')) return null;
+    // Send references through the existing path encoder, never a string
+    // containing the sender's local ids. Keep refusals intact for the writer.
+    if (referenceAttributeSlotsForStore(store, type)[index] && type.toUpperCase() !== 'IFCOFFSETCURVEBYDISTANCES') {
+      return referenceList(text) ?? value;
+    }
+    return value;
+  }
+  if (value === '$') return null;
   const isNumber = index >= 0 && (numberAttributeSlotsForStore(store, type)[index] ?? false);
   return isNumber && value.trim() !== '' && Number.isFinite(Number(value)) ? Number(value) : value;
 }

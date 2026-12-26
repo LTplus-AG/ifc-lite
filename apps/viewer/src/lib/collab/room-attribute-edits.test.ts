@@ -38,6 +38,7 @@ const STEP = [
   "#1=IFCPROJECT('0proj00000000000000000',$,'P',$,$,$,$,(#7),#9);",
   '#5=IFCCARTESIANPOINT((0.,0.,0.));', '#6=IFCAXIS2PLACEMENT3D(#5,$,$);',
   "#7=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#6,$);",
+  "#70=IFCGEOMETRICREPRESENTATIONCONTEXT('Second','Model',3,1.E-05,#6,$);",
   '#8=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#9=IFCUNITASSIGNMENT((#8));', '#20=IFCLOCALPLACEMENT($,#6);',
   `#30=IFCBUILDINGSTOREY('${STOREY}',$,'Level 0',$,$,#20,$,$,.ELEMENT.,0.);`,
   `#50=IFCWALL('${WALL}',$,'Wall','As drawn','Type A',$,$,$,$);`,
@@ -215,4 +216,29 @@ describe('an element of the file whose delete is undone in a shared room (#14773
       useViewerStore.setState({ mirrorEntityGeometry: origGeom });
     }
   });
+});
+
+it('warns a late joiner when a refused list edit replaced an unseen edit (#15337)', async () => {
+  const room = await join({ owner: true });
+  const project = '0proj00000000000000000';
+  assert.ok(room.edit('RepresentationContexts', '$', undefined, project));
+  assert.ok(room.edit('RepresentationContexts', 'x', '$', project));
+  assert.equal(attributes(room.doc, project)['bsi::ifc::prop::RepresentationContexts'], 'x');
+  const { model } = await room.late();
+  const source = roomStepExportSource(model, undefined, 'late');
+  assert.ok(source);
+  const { content, stats } = new StepExporter(source.dataStore, source.mutationView).export({ schema: 'IFC4' });
+  assert.match(new TextDecoder().decode(content), /#1=IFCPROJECT\([^;]*,\(#7\),#9\);/);
+  const warnings = stats.warnings.filter(line => line.includes('RepresentationContexts not written'));
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /earlier (list )?value may be missing/i);
+});
+
+it('keeps a named reference list when a later joiner saves (#15337)', async () => {
+  const room = await join({ owner: true });
+  const project = '0proj00000000000000000';
+  assert.ok(room.edit('RepresentationContexts', '(#7,#70)', undefined, project));
+  assert.deepEqual(attributes(room.doc, project)['bsi::ifc::prop::RepresentationContexts'], ['#7', '#70']);
+  const { model } = await room.late();
+  assert.match(await exported(model), /#1=IFCPROJECT\([^;]*,\(#7,#70\),#9\);/);
 });

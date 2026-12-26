@@ -901,3 +901,72 @@ describe('typed property declarations (#6643)', () => {
     } finally { teardown(); }
   });
 });
+
+// #15337. Two real STEP stores and two CRDTs. The same building has different
+// express ids in the two files. Only the session transport is replaced.
+for (const { inputs, coalesced } of [
+  { inputs: ['#6'] }, { inputs: ['(#6)'] }, { inputs: ['x'] }, { inputs: ['#6', 'x'] },
+  { inputs: ['(#6)', 'x', 'y'] }, { inputs: ['(#6)', 'x'], coalesced: true },
+  { inputs: ['( #005, #006 )'] }, { inputs: ['#6', '()'] }, { inputs: ['#6', '$'] },
+]) {
+  it(`keeps the same RelatedObjects and warning for both room editors after ${inputs.join(' then ')}${coalesced ? ' in one update' : ''} (#15337)`, async () => {
+    const { IfcParser } = await import('@ifc-lite/parser');
+    const { StoreEditor } = await import('@ifc-lite/mutations');
+    const participant = async (building: number) => {
+      const file = `ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0Project0000000000000a',$,'Project',$,$,$,$,$,$);
+#5=IFCBUILDING('0Building0000000000005',$,'Old',$,$,$,$,$,.ELEMENT.,$,$,$);
+#${building}=IFCBUILDING('0Building0000000000006',$,'New',$,$,$,$,$,.ELEMENT.,$,$,$);
+#24=IFCRELAGGREGATES('0Relation0000000000024',$,$,$,#1,(#5));
+ENDSEC;
+END-ISO-10303-21;`;
+      const store = await new IfcParser().parseColumnar(new TextEncoder().encode(file).buffer, { disableWorkerScan: true });
+      const view = new MutablePropertyView(null, MODEL);
+      new StoreEditor(store, view);
+      const paths = new Map([[24, '/relation'], [5, '/old'], [building, '/new']]);
+      registerEntityMaps(store, paths, new Map([...paths].map(([id, path]) => [path, id])));
+      const doc = createCollabDoc();
+      const save = () => {
+        const { content, stats } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+        return { row: new TextDecoder().decode(content).split('\n').find(s => s.startsWith('#24=')),
+          warnings: stats.warnings.filter(w => w.includes('RelatedObjects')) };
+      };
+      return { doc, store, view, save };
+    };
+    const owner = await participant(6), peer = await participant(16);
+    createEntity(owner.doc, '/relation', { ifcClass: 'IfcRelAggregates' });
+    for (const path of ['/old', '/new']) createEntity(owner.doc, path, { ifcClass: 'IfcBuilding' });
+    const sync = () => Y.applyUpdate(peer.doc, Y.encodeStateAsUpdate(owner.doc, Y.encodeStateVector(peer.doc)));
+    sync();
+    const stop = attachRemoteApply(api, fakeSession(peer.doc), () => ({ modelId: MODEL, store: peer.store }), {
+      ...recordingHandlers(),
+      onAttribute: (_, id, key, value) => assert.strictEqual(applyRemoteAttribute(peer.view, peer.store, id, key, value), null),
+    });
+    try {
+      for (const input of inputs) {
+        owner.view.setAttribute(24, 'RelatedObjects', input);
+        assert.ok(mirrorAttribute(api, fakeSession(owner.doc), owner.store, 24, 'RelatedObjects', input));
+        if (!coalesced) sync();
+      }
+      if (coalesced) sync();
+      const left = owner.save(), right = peer.save();
+      const multi = inputs[0].includes(',');
+      const changed = inputs[0].includes('#6') || multi;
+      const refused = !changed || inputs.length > 1;
+      assert.ok(left.row?.endsWith(`,#1,(${multi ? '#5,#6' : changed ? '#6' : '#5'}));`), JSON.stringify(left));
+      const local = coalesced || !changed ? '#5' : multi ? '#5,#16' : '#16';
+      assert.ok(right.row?.endsWith(`,#1,(${local}));`), JSON.stringify(right));
+      assert.strictEqual(left.warnings.length, Number(refused));
+      assert.deepStrictEqual(right.warnings, left.warnings);
+      if (coalesced) assert.match(right.warnings[0], /earlier (list )?value may be missing/i);
+    } finally {
+      stop();
+      owner.doc.destroy();
+      peer.doc.destroy();
+    }
+  });
+}

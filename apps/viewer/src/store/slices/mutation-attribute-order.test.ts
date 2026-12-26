@@ -481,7 +481,7 @@ for (const [order, expected] of [
   ['PEF', "('C','D')"], ['PEE', "('C','D')"], ['EP', "('A','B')"],
   ['EZ', "('A','B')"], ['PEX', "('C','D')"], ['PCE', '$'],
 ]) {
-  it(`restores the prior list after Undo of ${order}, including on reopen (#15337)`, async () => {
+  it(`restores the prior list after Changes drawer Revert of ${order}, including on reopen (#15337)`, async () => {
     const data = source.replace('#50=IFCWALL', "#40=IFCPERSON('p','F','G',('A','B'),$,$,$,$);\n#50=IFCWALL");
     const store = await new IfcParser().parseColumnar(new TextEncoder().encode(data).buffer, { disableWorkerScan: true });
     const view = new MutablePropertyView(null, 'm');
@@ -499,7 +499,9 @@ for (const [order, expected] of [
         assert.equal(shown.find(a => a.name === 'MiddleNames')?.value, op === 'C' ? '' : value);
       }
     }
-    state().undo('m');
+    const operation = changeOperations(state().undoStacks, state().mutationBatchTags).find(row => row.isTop);
+    assert.ok(operation);
+    assert.deepEqual(revertChangeOperation(useViewerStore, operation), { ok: true, mode: 'undo' });
     const reopened = new MutablePropertyView(null, 'm');
     configureMutationView(reopened, store);
     restoreOverlay(reopened, snapshotOverlay(view, snapshotSource), snapshotSource);

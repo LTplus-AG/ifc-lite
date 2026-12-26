@@ -68,3 +68,18 @@ fn issue_15337_save_last_writable_list_through_undo_and_redo() {
         }
     }
 }
+
+#[test]
+fn issue_15337_list_follows_its_name_when_the_class_changes() {
+    let case: Value = serde_json::from_str(include_str!("fixtures/list_edit_retype.json")).unwrap();
+    let file = format!("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n{}\nENDSEC;\nEND-ISO-10303-21;\n",
+        case["source"].as_str().unwrap());
+    for variant in case["cases"].as_array().unwrap() {
+        let mut edits = case["edits"].as_array().unwrap().clone();
+        edits.extend_from_slice(variant["after"].as_array().unwrap());
+        let log = MutationLog::from_json(&json!({"mutations":edits}).to_string()).unwrap();
+        let (out, stats) = export_step_with_log(file.as_bytes(), &StepOptions::default(), &log).unwrap();
+        assert!(out.lines().any(|s| s == variant["expected"].as_str().unwrap()), "{variant}: {out}");
+        assert_eq!(stats.warnings.iter().filter(|s| s.contains("RelatedObjects not written")).count(), 1);
+    }
+}

@@ -2,7 +2,7 @@
 //! The quantity setters of the replay, and `applyMutationsBatch` itself; the
 //! property setters and the overlay state are in [`super::overlay`].
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -174,6 +174,15 @@ pub(crate) fn replay(
     let creation_ids: HashSet<u32> =
         log.active_mutations().filter(|m| m.kind == MutationKind::CreateEntity).map(|m| m.entity_id).collect();
     o.pending_creates.clone_from(&creation_ids);
+    // A displaced positional list follows the name that displaced it. Its
+    // eligibility and destination depend on the class at save time (#15337).
+    let final_types: HashMap<_, _> = log.active_mutations()
+        .filter(|m| m.kind == MutationKind::UpdateEntityType)
+        .filter_map(|m| {
+            let name = m.entity_type.as_deref().or_else(|| m.new_value.as_ref()?.as_str())?;
+            (!name.is_empty()).then(|| (m.entity_id, name.trim().to_ascii_uppercase()))
+        }).collect();
+    let mut earlier = BTreeMap::new();
     for m in log.active_mutations() {
         let e = m.entity_id;
         if m.kind != MutationKind::CreateEntity && creation_ids.contains(&e) && !o.is_created(e) {
@@ -226,25 +235,34 @@ pub(crate) fn replay(
                     let text = json_to_js_string(value);
                     let previous = o.attributes.get(&e)
                         .and_then(|entries| entries.iter().find(|(name, _)| name == attr));
-                    let target = (o.positional.contains_key(&e) || previous.is_some())
-                        .then(|| base.attribute_class(&o, e))
-                        .flatten()
-                        .and_then(|(kind, schema)| attr_index(&kind, attr, schema).map(|i| (kind, schema, i)));
-                    if let Some((kind, schema, index)) = target {
-                        // Leave the last writable list in the positional pass. The
-                        // newest named edit still reaches the writer for its warning.
-                        let refused = matches!(named_list(&kind, index, schema, &text), Some(Err(_)));
-                        let prior = previous.filter(|_| refused)
-                            .and_then(|(_, value)| named_list(&kind, index, schema, value));
-                        if let Some(Ok(token)) = prior {
-                            o.set_positional(e, index, list_value(&token));
-                        }
-                        if let Some(slots) = o.positional.get_mut(&e) {
-                            slots.retain(|(slot, prior)| *slot != index || (refused &&
-                                (prior.is_array() || prior.is_null() || matches!(prior.as_str(), Some("$" | "*")))));
+                    let class = (o.positional.contains_key(&e) || previous.is_some())
+                        .then(|| base.attribute_class(&o, e)).flatten();
+                    if let Some((kind, schema)) = class {
+                        let mut displaced = None;
+                        if let (Some(index), Some(slots)) = (attr_index(&kind, attr, schema), o.positional.get_mut(&e)) {
+                            if let Some(at) = slots.iter().position(|(slot, _)| *slot == index) {
+                                let (_, value) = slots.remove(at);
+                                if value.is_array() || value.is_null() || matches!(value.as_str(), Some("$" | "*")) {
+                                    displaced = Some(value);
+                                }
+                            }
                             if slots.is_empty() {
                                 o.positional.remove(&e);
                             }
+                        }
+                        let target = final_types.get(&e).unwrap_or(&kind);
+                        let slot = attr_index(target, attr, schema);
+                        let key = (e, attr.to_owned());
+                        if let Some(i) = slot.filter(|&i| matches!(named_list(target, i, schema, &text), Some(Err(_)))) {
+                            let prior = displaced.or_else(|| {
+                                let (_, value) = previous?;
+                                named_list(target, i, schema, value)?.ok().map(|token| list_value(&token))
+                            });
+                            if let Some(value) = prior {
+                                earlier.insert(key, (i, value));
+                            }
+                        } else {
+                            earlier.remove(&key);
                         }
                     }
                     o.set_attribute(e, attr, text);
@@ -267,7 +285,13 @@ pub(crate) fn replay(
                     let named_class = o.attributes.contains_key(&e)
                         .then(|| base.attribute_class(&o, e)).flatten();
                     if let (Some((kind, schema)), Some(names)) = (named_class, o.attributes.get_mut(&e)) {
-                        names.retain(|(name, _)| attr_index(&kind, name, schema) != Some(index));
+                        names.retain(|(name, _)| {
+                            let keep = attr_index(&kind, name, schema) != Some(index);
+                            if !keep {
+                                earlier.remove(&(e, name.clone()));
+                            }
+                            keep
+                        });
                         if names.is_empty() {
                             o.attributes.remove(&e);
                         }
@@ -296,6 +320,13 @@ pub(crate) fn replay(
             MutationKind::DeleteEntity => o.delete_entity(e),
             // Refused before the loop.
             MutationKind::Unknown => {}
+        }
+    }
+    // Keep the refused edit for its warning. A real positional edit of
+    // the destination slot takes precedence over the recovered list.
+    for ((e, _), (index, value)) in earlier {
+        if !o.tombstones.contains(&e) && !o.positional.get(&e).is_some_and(|slots| slots.iter().any(|(i, _)| *i == index)) {
+            o.set_positional(e, index, value);
         }
     }
     Ok(o)

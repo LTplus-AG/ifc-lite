@@ -17,10 +17,26 @@ export function earlierList(
   const row = view.getAttributeMutationsForEntity?.(id, true).find(edit => edit.name === name);
   for (const edit of row?.earlierLists ?? []) {
     if (typeof edit !== 'string') return edit;
-    const token = serializeNamedAttribute(type, index, edit, '$', getRealTypedSlots(type, schema), schema);
-    if (token === null) continue;
-    if (token === '$') return null;
-    if (token === '*') return '*';
-    return token === '()' ? [] : token.slice(1, -1).split(',');
+    const value = namedList(type, index, edit, schema);
+    if (value !== undefined) return value;
   }
+}
+
+function namedList(type: string, index: number, edit: string, schema: IfcSchemaVersion): IfcAttributeValue | undefined {
+  const token = serializeNamedAttribute(type, index, edit, '$', getRealTypedSlots(type, schema), schema);
+  if (token === null) return undefined;
+  if (token === '$') return null;
+  if (token === '*') return '*';
+  return token === '()' ? [] : token.slice(1, -1).split(',');
+}
+
+/** Readers must collect the references the writer will emit. Undefined means
+ * keep the source or creation payload. Null is an explicit clear. */
+export function writableNamedValue(
+  view: MutablePropertyView, id: number, type: string, schema: IfcSchemaVersion,
+  name: string, index: number, input: string,
+): IfcAttributeValue | undefined {
+  if (!getAggregateSlots(type, schema).has(index)) return input;
+  const value = namedList(type, index, input, schema);
+  return value === undefined ? earlierList(view, id, type, schema, name, index) : value;
 }

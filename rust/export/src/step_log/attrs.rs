@@ -224,7 +224,10 @@ pub(crate) fn named_attribute(
     if let Some(result) = super::ref_lists::named_list(upper, index, to.schema, value) {
         return match result {
             Ok(token) => Ok(Some(token)),
-            Err(message) => { *reason = Some(message); Ok(None) }
+            Err(message) => {
+                *reason = Some(format!("{message}. An earlier value may be missing if the edit history is incomplete."));
+                Ok(None)
+            }
         };
     }
     if is_enum_slot(upper, index, to.schema) {

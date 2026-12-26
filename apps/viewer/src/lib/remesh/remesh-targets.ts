@@ -13,11 +13,15 @@ import { colourMergedAmong } from './remesh-mesh-groups';
 
 export type EditCause = RemeshCause | 'turned' | 'moved';
 export type MeshRequestCause = EditCause | 'gpu-fallback';
+export interface PlacementTargets {
+  turnedId?: number;
+  movedIds?: readonly number[];
+}
 
 /** An attached move rebuilds the edited body and its refits together. Products carried only by its placement can be rebuilt independently. */
 export function prepareRemeshTargets(
   store: IfcDataStore, view: MutablePropertyView | null, model: FederatedModel, models: ViewerState['models'],
-  requested: number[], cause: MeshRequestCause, exact: boolean, primaryId?: number,
+  requested: number[], cause: MeshRequestCause, exact: boolean, placement: PlacementTargets,
 ) {
   const shape = cause === 'moved' || cause === 'gpu-fallback' ? 'shape' : cause === 'turned' ? 'hostsChanged' : cause;
   const targets = exact
@@ -28,14 +32,15 @@ export function prepareRemeshTargets(
     for (const id of targets) if (!fallback.has(id)) targets.delete(id);
   }
   const required = cause === 'moved' ? new Set(targets) : undefined;
-  if (cause === 'moved' && !exact && targets.has(requested[0])) {
-    for (const id of placementGraph(store, view).dependents([requested[0]])) targets.add(id);
+  if (cause === 'moved' && !exact) {
+    const roots = placement.movedIds?.filter((id) => targets.has(id)) ?? [];
+    for (const id of placementGraph(store, view).dependents(roots)) targets.add(id);
   }
   const toGlobal = (id: number) => toGlobalIdFromModels(models, model.id, id);
   const colourMerged = colourMergedAmong(model, new Set([...targets].map(toGlobal)));
   const merged = new Set([...targets].filter((id) => colourMerged.has(toGlobal(id))));
   const allMerged = merged.size > 0 && merged.size === targets.size;
-  const primaryMerged = cause === 'turned' ? merged.has(primaryId ?? requested[0])
+  const primaryMerged = cause === 'turned' ? placement.turnedId !== undefined && merged.has(placement.turnedId)
     : required ? [...required].some((id) => merged.has(id)) : requested.every((id) => merged.has(id));
   const refused = merged.size > 0 && (allMerged || primaryMerged || cause === 'shape' || cause === 'gpu-fallback');
   for (const id of merged) targets.delete(id);

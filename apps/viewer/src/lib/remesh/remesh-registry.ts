@@ -18,7 +18,17 @@ import type { ViewerState } from '@/store';
 import { requestRemesh, type EditCause } from './remesh-service';
 
 type Get = () => ViewerState;
-interface Entry { modelId: string; expressIds: readonly number[]; cause: EditCause; afterReplay?: readonly (() => void)[]; onAfterReplayError?: (error: unknown) => void }
+interface ReplayOptions {
+  movedIds?: readonly number[];
+  afterReplay?: () => void;
+  onAfterReplayError?: (error: unknown) => void;
+}
+interface Entry extends Omit<ReplayOptions, 'afterReplay'> {
+  modelId: string;
+  expressIds: readonly number[];
+  cause: EditCause;
+  afterReplay?: readonly (() => void)[];
+}
 
 /** Past this many remembered batches, the oldest is forgotten. */
 const MAX_ENTRIES = 1_000;
@@ -31,15 +41,16 @@ function entries(get: Get): Map<string, Entry> {
 }
 
 /** Remember that `batchId` re-shaped `expressIds` (model-local) of `modelId`. */
-export function rememberRemesh(get: Get, batchId: string, modelId: string, expressIds: readonly number[], cause: EditCause, afterReplay?: () => void, onAfterReplayError?: (error: unknown) => void): void {
+export function rememberRemesh(get: Get, batchId: string, modelId: string, expressIds: readonly number[], cause: EditCause, options: ReplayOptions = {}): void {
   const map = entries(get);
   const previous = map.get(batchId);
   map.delete(batchId);
   const retained = previous?.modelId === modelId ? previous : undefined;
   map.set(batchId, { modelId, expressIds: retained
     ? [...new Set([...retained.expressIds, ...expressIds])] : [...expressIds], cause,
-    afterReplay: afterReplay ? [...(retained?.afterReplay ?? []), afterReplay] : retained?.afterReplay,
-    onAfterReplayError: onAfterReplayError ?? retained?.onAfterReplayError });
+    movedIds: options.movedIds ? [...new Set([...(retained?.movedIds ?? []), ...options.movedIds])] : retained?.movedIds,
+    afterReplay: options.afterReplay ? [...(retained?.afterReplay ?? []), options.afterReplay] : retained?.afterReplay,
+    onAfterReplayError: options.onAfterReplayError ?? retained?.onAfterReplayError });
   if (map.size > MAX_ENTRIES) map.delete(map.keys().next().value!);
 }
 
@@ -49,11 +60,11 @@ export function rememberRemesh(get: Get, batchId: string, modelId: string, expre
  * written) re-meshes nothing.
  */
 export function remeshAfterCommit(
-  get: Get, modelId: string, batchId: string | null, expressIds: readonly number[], cause: EditCause,
+  get: Get, modelId: string, batchId: string | null, expressIds: readonly number[], cause: EditCause, movedIds?: readonly number[],
 ): void {
   if (batchId === null) return;
-  rememberRemesh(get, batchId, modelId, expressIds, cause);
-  void requestRemesh(get, modelId, expressIds, cause);
+  rememberRemesh(get, batchId, modelId, expressIds, cause, { movedIds });
+  void requestRemesh(get, modelId, expressIds, cause, movedIds);
 }
 
 /** Re-mesh what `batchId` re-shaped, after undo or redo restored its view. */
@@ -67,5 +78,5 @@ export function remeshForBatch(get: Get, modelId: string, batchId: string | unde
       entry.onAfterReplayError?.(error);
     }
   }
-  void requestRemesh(get, entry.modelId, entry.expressIds, entry.cause);
+  void requestRemesh(get, entry.modelId, entry.expressIds, entry.cause, entry.movedIds);
 }

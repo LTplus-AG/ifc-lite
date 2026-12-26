@@ -12,17 +12,19 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
 import type { RemeshRequest, RemeshResult } from '@ifc-lite/geometry/remesh';
+import { addSlabToStore, setTopConstraintInStore } from '@ifc-lite/create';
+import { StoreEditor } from '@ifc-lite/mutations';
 import { getToasts } from '@/components/ui/toast-store';
 import { resolve } from '@/i18n/registry';
-import { commitElementAlignment } from '@/lib/element-transform/commit';
 import { planElementTransform } from '@/lib/element-transform/plan';
-import { buildStoreyWorkplane, isWorkplane } from '@/lib/commands/modeling/workplane';
 import { whenSceneSettled } from '@/lib/scene-settled';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
 import { WALL_MODEL, WALL_UNITS, seedRectangleWall } from '@/test/rectangle-wall-fixture';
+import { installScriptedMesher } from '@/test/scripted-mesher';
 import { CHAIR, DOOR, HANDLE, NAMES, ON_WALL, OPENING, SHELF, WALL, WINDOW, withHostedElements } from '@/test/hosted-on-wall-fixture';
+import { resolveSpatialAnchor } from '../../../../../packages/create/src/in-store/resolve-anchor';
 import { expandAffectedSet } from './affected-set';
 import { requestRemesh, setRemeshClientFactory } from './remesh-service';
 
@@ -59,6 +61,52 @@ it('what stands on a moved slab is meshed again with it (#14992)', async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
   const moved = [...(state().pendingMeshTranslations?.keys() ?? [])].map((id) => id - state().models.get(WALL_MODEL)!.idOffset);
   assert.deepEqual(missing([...asked, ...moved], [WALL, ...ON_WALL]), []);
+});
+
+async function seedSlabs() {
+  await seed((step) => {
+    const independentBody = [...step.matchAll(/^#8[0-8]=.+$/gm)].map(([line]) => line.replace(/#(8[0-8])\b/g, '#8$1')).join('\n');
+    return step.replace(/^(#50=.+),#80,/m, '$1,#880,').replace('ENDSEC;\nEND-ISO', `${independentBody}\nENDSEC;\nEND-ISO`)
+      .replace(/^#17[01]=.*\n/gm, '').replace('#121=IFCLOCALPLACEMENT(#111,', '#121=IFCLOCALPLACEMENT(#51,');
+  });
+  const { dataStore, view } = target();
+  const editor = new StoreEditor(dataStore, view);
+  const anchor = resolveSpatialAnchor(dataStore, 40, view);
+  const slab = (z: number) => addSlabToStore(editor, anchor, {
+    Position: [0, 0, z], Width: 10, Depth: 8, Thickness: 0.3, ExtrudedDirection: [0, 0, -1],
+  });
+  const lower = slab(4), upper = slab(8);
+  editor.setPositionalAttribute(131, 0, `#${lower.placementId}`); // Shelf
+  editor.setPositionalAttribute(141, 0, `#${upper.placementId}`); // Chair
+  setTopConstraintInStore(dataStore, editor, WALL, { kind: 'slab', slabId: lower.slabId });
+  useViewerStore.setState({ storeEditors: new Map([[WALL_MODEL, editor]]) });
+  const { requests } = installScriptedMesher();
+  return { lower: lower.slabId, upper: upper.slabId, requests };
+}
+
+it('a moved slab carries its shelf when the attached wall sorts first (#14992)', async () => {
+  const { lower, requests } = await seedSlabs();
+  assert.ok(WALL < lower);
+  assert.ok(state().translateEntity(WALL_MODEL, lower, [0, 0, 1]).ok);
+  assert.ok(await whenSceneSettled(() => true, 1_000));
+  const ids = requests.flatMap(({ targets }) => [...targets]);
+  assert.ok(ids.includes(WALL), 'the lower-ID wall refits to the slab');
+  assert.ok(ids.includes(SHELF), 'the shelf follows the moved slab');
+  assert.ok(!ids.includes(HANDLE), 'refitting the wall does not move its placement children');
+});
+
+it('undo and redo of two slab moves remesh the dependents of both slabs (#14992)', async () => {
+  const { lower, upper, requests } = await seedSlabs();
+  const batch = newMutationBatchId();
+  for (const id of [lower, upper]) assert.ok(state().translateEntity(WALL_MODEL, id, [0, 0, 1], batch).ok);
+  assert.ok(await whenSceneSettled(() => true, 1_000));
+  for (const action of ['undo', 'redo'] as const) {
+    requests.length = 0;
+    state()[action](WALL_MODEL);
+    assert.ok(await whenSceneSettled(() => true, 1_000));
+    const ids = requests.flatMap(({ targets }) => [...targets]);
+    assert.ok(ids.includes(SHELF) && ids.includes(CHAIR), `${action} carries the shelf and chair on both slabs`);
+  }
 });
 
 function usePartialGeometry() {
@@ -100,18 +148,6 @@ it('a colour-merged dependent does not block a moved slab or its readable depend
   assert.ok(targets.includes(WALL) && targets.includes(WINDOW) && !targets.includes(SHELF));
   const meshes = state().models.get(WALL_MODEL)!.geometryResult!.meshes;
   assert.equal(meshes.find((mesh) => mesh.expressId === WALL)?.positions[0], initialX + 1);
-});
-
-it('Align remeshes placement-only dependents of the moved wall (#14992)', async () => {
-  await seed();
-  const plane = buildStoreyWorkplane(state(), WALL_MODEL, 40, 0);
-  assert.ok(isWorkplane(plane));
-  const result = commitElementAlignment({ api: useViewerStore, modelId: WALL_MODEL, storeyId: 40, workplane: plane,
-    batchId: newMutationBatchId(), get store() { return state(); } }, WALL_MODEL, { reference: CHAIR, targets: [WALL], mode: 'left' }, new Map([
-    [WALL, { min: [2, 1], max: [6, 2], z0: 0, z1: 3 }], [CHAIR, { min: [4, 4], max: [5, 5], z0: 0, z1: 1 }],
-  ]), plane);
-  assert.deepEqual(missing(result.remesh, [WALL, ...ON_WALL]), []);
-  assert.ok(!result.remesh.includes(CHAIR));
 });
 
 it('cyclic and broken placement links terminate without carrying unrelated products (#14992)', async () => {

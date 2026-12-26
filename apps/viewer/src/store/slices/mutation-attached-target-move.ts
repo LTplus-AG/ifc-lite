@@ -36,6 +36,6 @@ export function moveAttachedTargetIn(store: ModellingStore, modelId: string, id:
     const batch = undo ? store.getState().mutationBatchTags.get(undo.id) ?? null : null;
     const targets = [id, ...(result.remesh ?? []), ...result.rooms];
     return { ok: true, newCoordinates: native, mutation: result.placed ?? undo,
-      remesh: () => remeshAfterCommit(store.getState, modelId, batch, targets, 'moved') };
+      remesh: () => remeshAfterCommit(store.getState, modelId, batch, targets, 'moved', [id]) };
   } catch (error) { return refused(refusalFrom(error)); }
 }

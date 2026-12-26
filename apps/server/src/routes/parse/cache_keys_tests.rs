@@ -41,7 +41,7 @@ fn parquet_cache_key_matches_writer_format() {
                 quality_cache_suffix(quality)
             );
             let writer_parquet_key = format!("{}-parquet-v18", writer_cache_key);
-            let writer_metadata_key = format!("{}-parquet-metadata-v11", writer_cache_key);
+            let writer_metadata_key = format!("{}-parquet-metadata-v12", writer_cache_key);
 
             assert_eq!(
                 parquet_cache_key(hash, mode, quality, ParquetLayout::Flat, false),
@@ -166,7 +166,7 @@ fn parquet_cache_key_default_filter_uses_default_suffix() {
 fn json_response_cache_key_is_versioned_and_distinct() {
     let request_key = "0ab20f4e4014-default";
     let json_key = json_response_cache_key(request_key);
-    assert_eq!(json_key, format!("{request_key}-json-v14"));
+    assert_eq!(json_key, format!("{request_key}-json-v15"));
     assert_ne!(json_key, request_key, "must retire the unversioned entries");
     assert_ne!(json_key, symbolic_cache_key(request_key));
 }
@@ -329,7 +329,7 @@ fn request_cache_key_separates_content_filter_and_quality() {
 fn data_model_cache_key_is_versioned_and_retires_the_previous_payload() {
     let request_key = "0ab20f4e4014-default";
     let key = data_model_cache_key(request_key, crate::services::DataModelEntities::All);
-    assert_eq!(key, format!("{request_key}-datamodel-v18"));
+    assert_eq!(key, format!("{request_key}-datamodel-v19"));
     assert_ne!(key, format!("{request_key}-datamodel-v17"));
     assert_ne!(
         key,
@@ -348,8 +348,8 @@ fn issue_6034_data_model_variants_are_separate_entries_under_one_version() {
     let request_key = "0ab20f4e4014-default";
     let all = data_model_cache_key(request_key, DataModelEntities::All);
     let rooted = data_model_cache_key(request_key, DataModelEntities::Rooted);
-    assert_eq!(all, format!("{request_key}-datamodel-v18"));
-    assert_eq!(rooted, format!("{request_key}-datamodel-rooted-v18"));
+    assert_eq!(all, format!("{request_key}-datamodel-v19"));
+    assert_eq!(rooted, format!("{request_key}-datamodel-rooted-v19"));
     assert_ne!(all, rooted);
 }
 
@@ -387,13 +387,13 @@ fn derived_keys_never_collide_with_each_other() {
 fn issue_14048_the_mesh_keys_are_raised_together() {
     let seed = "0ab20f4e4014-default";
     let raised: Vec<(String, i64)> = [
-        (json_response_cache_key(seed), 11, 1),
+        (json_response_cache_key(seed), 12, 1),
         (parquet_geometry_key(seed, ParquetLayout::Flat), 12, 2),
         (parquet_geometry_key(seed, ParquetLayout::SharedShapes), 13, 2),
-        (parquet_metadata_key(seed), 8, 1),
+        (parquet_metadata_key(seed), 9, 1),
         (super::stream_progress::stream_progress_cache_key(seed), 3, 1),
         (parquet_optimized_cache_key(seed), 5, 1),
-        (parquet_optimized_metadata_cache_key(seed), 6, 1),
+        (parquet_optimized_metadata_cache_key(seed), 7, 1),
     ]
     .into_iter()
     .map(|(key, common, step)| {
@@ -447,7 +447,7 @@ fn optimized_parquet_keys_are_a_distinct_namespace_from_the_flat_route() {
     );
     assert_eq!(
         parquet_optimized_metadata_cache_key(&seed),
-        format!("{seed}-parquet-optimized-metadata-v9")
+        format!("{seed}-parquet-optimized-metadata-v10")
     );
 
     // Neither optimized key may equal, or be a prefix-shadow of, the flat pair.

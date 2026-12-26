@@ -25,6 +25,7 @@ pub(super) struct JobBuckets<'j, 'a> {
     pub(super) rel_materials: Vec<&'j EntityJob<'a>>,
     pub(super) rel_classifications: Vec<&'j EntityJob<'a>>,
     pub(super) rel_documents: Vec<&'j EntityJob<'a>>,
+    pub(super) project_libraries: Vec<u32>,
 }
 
 impl<'j, 'a> JobBuckets<'j, 'a> {
@@ -34,6 +35,10 @@ impl<'j, 'a> JobBuckets<'j, 'a> {
         let mut buckets = Self::default();
         for job in jobs {
             let name = job.type_name;
+            if name.eq_ignore_ascii_case("IFCPROJECTLIBRARY") {
+                buckets.project_libraries.push(job.id);
+                continue;
+            }
             let bucket = if name.eq_ignore_ascii_case("IFCPROPERTYSET") {
                 &mut buckets.property_sets
             } else if name.eq_ignore_ascii_case("IFCELEMENTQUANTITY") {

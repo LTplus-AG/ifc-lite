@@ -20,6 +20,15 @@ pub(super) fn metadata_fp(h: &mut Fp, m: &ModelMetadata) {
         length_unit_scale,
         length_unit_refused,
         georeferencing,
+        area_unit_scale,
+        area_unit_status,
+        volume_unit_scale,
+        volume_unit_status,
+        time_unit_scale,
+        time_unit_status,
+        mass_unit_scale,
+        mass_unit_status,
+        projects,
     } = m;
     h.str(schema_version);
     h.len(*entity_count);
@@ -30,6 +39,26 @@ pub(super) fn metadata_fp(h: &mut Fp, m: &ModelMetadata) {
     h.opt(*length_unit_scale, |h, v| h.f64s(&[v]));
     h.opt(*length_unit_refused, |h, v| h.u32(v));
     h.opt(georeferencing.as_ref(), georef_fp);
+    h.opt(*area_unit_scale, |h, v| h.f64s(&[v]));
+    h.opt_str(area_unit_status);
+    h.opt(*volume_unit_scale, |h, v| h.f64s(&[v]));
+    h.opt_str(volume_unit_status);
+    h.opt(*time_unit_scale, |h, v| h.f64s(&[v]));
+    h.opt_str(time_unit_status);
+    h.opt(*mass_unit_scale, |h, v| h.f64s(&[v]));
+    h.opt_str(mass_unit_status);
+    h.opt(projects.as_ref(), |h, rows| {
+        h.len(rows.len());
+        for row in rows {
+            h.u32(row.project_id);
+            h.opt(row.length_unit_scale, |h, v| h.f64s(&[v]));
+            h.opt_str(&row.length_unit_status);
+            h.opt(row.area_unit_scale, |h, v| h.f64s(&[v]));
+            h.opt_str(&row.area_unit_status);
+            h.opt(row.volume_unit_scale, |h, v| h.f64s(&[v]));
+            h.opt_str(&row.volume_unit_status);
+        }
+    });
 }
 
 fn georef_fp(h: &mut Fp, g: &Georeferencing) {

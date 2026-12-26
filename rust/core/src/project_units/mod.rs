@@ -20,6 +20,11 @@ pub mod measure;
 pub mod scales;
 pub mod symbols;
 
+mod factors;
+mod walk;
+use factors::conversion_factor_scale;
+use walk::{UnitWalk, MAX_UNIT_RESOLVE_DEPTH};
+
 use std::collections::BTreeMap;
 
 use crate::decoder::EntityDecoder;
@@ -154,10 +159,25 @@ pub fn resolve_unit_by_ref(
 /// unit whose type is readable but whose scale is not (#4690).
 type DeclaredUnit = (Option<String>, Option<ResolvedUnit>, bool);
 
+/// A temperature in a derived element measures a difference. Standalone
+/// values and conversion factors still need an absolute reference.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UnitUse {
+    Measure,
+    DerivedElement,
+}
+
 /// [`resolve_unit_by_ref`], keeping a declared unit whose scale is unresolved.
 fn resolve_declared_unit(decoder: &mut EntityDecoder, unit_ref: u32) -> Option<DeclaredUnit> {
-    let mut walk = UnitWalk::default();
-    let out = resolve_unit_by_ref_walk(decoder, unit_ref, &mut walk);
+    resolve_declared_unit_with_walk(decoder, unit_ref, UnitWalk::default())
+}
+
+fn resolve_declared_unit_with_walk(
+    decoder: &mut EntityDecoder,
+    unit_ref: u32,
+    mut walk: UnitWalk,
+) -> Option<DeclaredUnit> {
+    let out = resolve_unit_by_ref_walk(decoder, unit_ref, &mut walk, UnitUse::Measure);
     // A refused walk stopped part-way, so whatever it composed depends on
     // where. The unit stays declared but unresolved: never a truncated
     // symbol, nor the SI default of a unit the file omits.
@@ -167,68 +187,11 @@ fn resolve_declared_unit(decoder: &mut EntityDecoder, unit_ref: u32) -> Option<D
     out
 }
 
-/// Max depth for the IFCDERIVEDUNIT -> element -> unit recursion. Real derived
-/// units nest ~2 levels; a malformed file can form a reference cycle (an
-/// IFCDERIVEDUNIT whose element's Unit points back to it), so cap the recursion
-/// to keep it from overflowing the stack, which is an uncatchable abort.
-///
-/// The cap bounds one path's LENGTH only. A cycle is refused by
-/// [`UnitWalk::path`] and a fan-out by [`UnitWalk::decodes`]; see AGENTS.md
-/// "Bounding walks over file-supplied references". With the cap alone, a
-/// cycle whose derived unit lists `k` elements costs `O(k^16)`: seconds at
-/// k=3 from a file of a few hundred bytes.
-const MAX_UNIT_RESOLVE_DEPTH: usize = 16;
-
-/// Entity decodes one `resolve_unit_by_ref` call may spend before giving up.
-/// A real derived unit (`m³/s`, `W/(m·K)`) decodes under ten entities; the
-/// walk over `IfcDerivedUnit -> IfcDerivedUnitElement -> Unit` is a tree, so
-/// an ACYCLIC file that fans out `k` ways per level (which the path set cannot
-/// see) still costs `k^depth` without this.
-///
-/// Not a memo: a unit's resolution is a pure function of its id, but its
-/// SYMBOL is the concatenation of its elements' symbols, so a fan-out that a
-/// memo made cheap to walk would still compose an output exponential in the
-/// depth (`4^12` copies of `m` from twelve small records). Bounding decodes
-/// bounds the elements composed, and with them the output.
-const MAX_UNIT_RESOLVE_DECODES: u32 = 256;
-
-/// Bookkeeping for one top-level unit resolution.
-#[derive(Default)]
-struct UnitWalk {
-    /// Unit entity ids on the CURRENT chain, innermost last; pushed on entry,
-    /// popped on exit, so its length is the recursion depth and a repeat is a
-    /// cycle.
-    path: Vec<u32>,
-    /// Entity decodes spent so far; past [`MAX_UNIT_RESOLVE_DECODES`] the walk
-    /// refuses the rest, and the top level refuses the whole unit rather than
-    /// hand back a symbol missing the elements it never reached.
-    decodes: u32,
-    /// A cycle, depth trip, or decode-budget trip invalidates the whole
-    /// authored unit. Returning the sound siblings would fabricate a
-    /// truncated symbol and SI scale.
-    refused: bool,
-}
-
-impl UnitWalk {
-    /// Charge one entity decode; `false` once the budget is spent.
-    fn charge(&mut self) -> bool {
-        self.decodes += 1;
-        if self.decodes > MAX_UNIT_RESOLVE_DECODES {
-            self.refused = true;
-            return false;
-        }
-        true
-    }
-
-    fn was_refused(&self) -> bool {
-        self.refused
-    }
-}
-
 fn resolve_unit_by_ref_walk(
     decoder: &mut EntityDecoder,
     unit_ref: u32,
     walk: &mut UnitWalk,
+    use_case: UnitUse,
 ) -> Option<DeclaredUnit> {
     if walk.path.len() >= MAX_UNIT_RESOLVE_DEPTH || walk.path.contains(&unit_ref) {
         walk.refused = true;
@@ -238,7 +201,7 @@ fn resolve_unit_by_ref_walk(
         return None;
     }
     walk.path.push(unit_ref);
-    let out = resolve_unit_entity(decoder, unit_ref, walk);
+    let out = resolve_unit_entity(decoder, unit_ref, walk, use_case);
     walk.path.pop();
     out
 }
@@ -247,12 +210,21 @@ fn resolve_unit_entity(
     decoder: &mut EntityDecoder,
     unit_ref: u32,
     walk: &mut UnitWalk,
+    use_case: UnitUse,
 ) -> Option<DeclaredUnit> {
     let entity = decoder.decode_by_id(unit_ref).ok()?;
     match entity.ifc_type.as_str() {
         "IFCSIUNIT" => {
             // [1]=UnitType, [2]=Prefix, [3]=Name
             let unit_type = entity.enum_at(slot::IfcNamedUnit::UNIT_TYPE).map(str_token);
+            if walk.wire {
+                let (name, prefix) = wire::read_si_unit(&entity)?;
+                if use_case == UnitUse::Measure && wire::is_celsius(name) {
+                    return Some((unit_type, None, false));
+                }
+                let (symbol, scale) = si_unit_symbol_and_scale(name, prefix)?;
+                return Some((unit_type, Some(ResolvedUnit::new(symbol, scale)), false));
+            }
             let prefix = entity.attr(slot::IfcSIUnit::PREFIX).filter(|a| !a.is_null());
             // An unknown name or prefix: declared, but nobody knows the size of it.
             let resolved = entity
@@ -261,20 +233,42 @@ fn resolve_unit_entity(
                 .map(|(symbol, scale)| ResolvedUnit::new(symbol, scale));
             Some((unit_type, resolved, false))
         }
-        "IFCCONVERSIONBASEDUNIT" => {
-            // [1]=UnitType, [2]=Name, [3]=ConversionFactor (IFCMEASUREWITHUNIT)
+        "IFCCONVERSIONBASEDUNIT" | "IFCCONVERSIONBASEDUNITWITHOFFSET" => {
+            // [0]=Dimensions, [1]=UnitType, [2]=Name, [3]=ConversionFactor (IFCMEASUREWITHUNIT)
             let unit_type = entity.enum_at(slot::IfcNamedUnit::UNIT_TYPE).map(str_token);
+            if walk.wire {
+                let kind = unit_type.as_deref()?;
+                let Some(dims) = dimensions::read_dimensional_exponents(decoder, &entity) else {
+                    return Some((unit_type, None, false));
+                };
+                if !dimensions::dimensions_match_kind(kind, dims) {
+                    return Some((unit_type, None, false));
+                }
+            }
             let name = entity.string_at(slot::IfcConversionBasedUnit::NAME).unwrap_or("");
+            if entity.ifc_type.as_str() == "IFCCONVERSIONBASEDUNITWITHOFFSET"
+                && !(walk.wire
+                    && use_case == UnitUse::DerivedElement
+                    && unit_type.as_deref() == Some("THERMODYNAMICTEMPERATUREUNIT"))
+            {
+                return Some((unit_type, None, false));
+            }
+            if walk.wire && use_case == UnitUse::Measure
+                && unit_type.as_deref().is_some_and(|kind| wire::temperature_needs_offset(kind, name))
+            {
+                return Some((unit_type, None, false));
+            }
             // A factor the file does not resolve falls back to the name's known
             // factor, from the linear table the geometry length scale reads, so
             // only for a LENGTHUNIT; anything else is left unresolved rather
             // than guessed at 1.0 (#4690).
             let scale = entity
                 .ref_at(slot::IfcConversionBasedUnit::CONVERSION_FACTOR)
-                .and_then(|r| conversion_factor_scale(decoder, r, walk))
-                .or_else(|| match unit_type.as_deref() {
-                    Some("LENGTHUNIT") => crate::unit_labels::get_conversion_based_unit_factor(name),
-                    _ => None,
+                .and_then(|r| conversion_factor_scale(decoder, r, walk, unit_type.as_deref()))
+                .or_else(|| {
+                    (!walk.wire && unit_type.as_deref() == Some("LENGTHUNIT"))
+                        .then(|| crate::unit_labels::get_conversion_based_unit_factor(name))
+                        .flatten()
                 });
             let resolved = scale.map(|scale| ResolvedUnit::new(conversion_unit_symbol(name), scale));
             Some((unit_type, resolved, false))
@@ -282,6 +276,9 @@ fn resolve_unit_entity(
         "IFCDERIVEDUNIT" => {
             // [0]=Elements (list of IFCDERIVEDUNITELEMENT), [1]=UnitType
             let unit_type = entity.enum_at(slot::IfcDerivedUnit::UNIT_TYPE).map(str_token);
+            if walk.wire && unit_type.is_none() {
+                return None;
+            }
             let elem_refs: Vec<Option<u32>> = entity
                 .attr(slot::IfcDerivedUnit::ELEMENTS)
                 .and_then(|a| a.as_list())
@@ -289,16 +286,31 @@ fn resolve_unit_entity(
                 .unwrap_or_default();
             let mut parts: Vec<(String, i32)> = Vec::new();
             let mut scale = 1.0f64;
+            let mut dims = [0i32; 7];
             for er in elem_refs {
                 // Without a factor we cannot read, the product of the rest is
                 // not this unit's symbol or scale (#4833 in the TS twin).
-                let Some((sym, unit_scale, exponent)) =
+                let Some((sym, unit_scale, exponent, elem_dims)) =
                     er.and_then(|er| resolve_derived_element(decoder, er, walk))
                 else {
                     return Some((unit_type, None, false));
                 };
                 scale *= unit_scale.powi(exponent);
+                if walk.wire {
+                    if !(scale.is_finite() && scale > 0.0) {
+                        return Some((unit_type, None, false));
+                    }
+                    let Some(elem_dims) = elem_dims else {
+                        return Some((unit_type, None, false));
+                    };
+                    if dimensions::add_scaled_dims(&mut dims, elem_dims, exponent).is_none() {
+                        return Some((unit_type, None, false));
+                    }
+                }
                 parts.push((sym, exponent));
+            }
+            if walk.wire && unit_type.as_deref().is_none_or(|kind| !dimensions::dimensions_match_kind(kind, dims)) {
+                return Some((unit_type, None, false));
             }
             let symbol = compose_derived(&parts);
             if symbol.is_empty() {
@@ -306,8 +318,8 @@ fn resolve_unit_entity(
             }
             Some((unit_type, Some(ResolvedUnit::new(symbol, scale)), false))
         }
-        // No SI conversion, or one with an offset `ResolvedUnit` cannot carry.
-        "IFCCONTEXTDEPENDENTUNIT" | "IFCCONVERSIONBASEDUNITWITHOFFSET" => {
+        // No SI conversion.
+        "IFCCONTEXTDEPENDENTUNIT" => {
             let unit_type = entity.enum_at(slot::IfcNamedUnit::UNIT_TYPE).map(str_token);
             Some((unit_type, None, false))
         }
@@ -323,12 +335,12 @@ fn resolve_unit_entity(
     }
 }
 
-/// Resolve one `IFCDERIVEDUNITELEMENT` into `(base_symbol, unit_si_scale, exponent)`.
+/// Resolve one `IFCDERIVEDUNITELEMENT` into `(base_symbol, unit_si_scale, exponent, dims)`.
 fn resolve_derived_element(
     decoder: &mut EntityDecoder,
     elem_ref: u32,
     walk: &mut UnitWalk,
-) -> Option<(String, f64, i32)> {
+) -> Option<(String, f64, i32, Option<dimensions::Dim>)> {
     if !walk.charge() {
         return None;
     }
@@ -341,41 +353,15 @@ fn resolve_derived_element(
     // The file's exponent is an `i64`; saturate into `i32` rather than
     // truncate, so an out-of-range value cannot wrap to an unrelated small
     // exponent (or, at exactly 2^31, to `i32::MIN`).
-    let exponent = elem
-        .int_at(slot::IfcDerivedUnitElement::EXPONENT)
-        .unwrap_or(1)
-        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-    let resolved = resolve_unit_by_ref_walk(decoder, unit_ref, walk)?.1?;
-    Some((resolved.symbol, resolved.si_scale, exponent))
-}
-
-/// The SI scale of an `IFCCONVERSIONBASEDUNIT.ConversionFactor`
-/// (`IFCMEASUREWITHUNIT`): the value component expressed in its `UnitComponent`,
-/// which per `IfcMeasureWithUnit` is any `IfcUnit` — a (possibly prefixed)
-/// `IfcSIUnit`, an `IfcDerivedUnit`, or *another* `IfcConversionBasedUnit`
-/// (a real-world chain, e.g. YARD defined as 3 FOOT where FOOT is itself
-/// conversion-based). Resolving through the shared dispatcher folds in every
-/// case uniformly instead of silently treating a non-SI component as scale 1.0.
-fn conversion_factor_scale(
-    decoder: &mut EntityDecoder,
-    measure_ref: u32,
-    walk: &mut UnitWalk,
-) -> Option<f64> {
-    if !walk.charge() {
-        return None;
-    }
-    let measure = decoder.decode_by_id(measure_ref).ok()?;
-    if measure.ifc_type.as_str() != "IFCMEASUREWITHUNIT" {
-        return None;
-    }
-    // [0]=ValueComponent, [1]=UnitComponent
-    let value = measure.real_at(slot::IfcMeasureWithUnit::VALUE_COMPONENT)?;
-    if !(value.is_finite() && value > 0.0) {
-        return None;
-    }
-    // An unresolved UnitComponent (#4690) or a product out of range (#14048) leaves the factor unknown.
-    let component = resolve_unit_by_ref_walk(decoder, measure.ref_at(slot::IfcMeasureWithUnit::UNIT_COMPONENT)?, walk)?.1?;
-    Some(value * component.si_scale).filter(|scale| scale.is_finite() && *scale > 0.0)
+    let exponent = elem.int_at(slot::IfcDerivedUnitElement::EXPONENT);
+    let exponent = if walk.wire {
+        i32::try_from(exponent?).ok()?
+    } else {
+        exponent.unwrap_or(1).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    };
+    let resolved = resolve_unit_by_ref_walk(decoder, unit_ref, walk, UnitUse::DerivedElement)?.1?;
+    let dims = walk.wire.then(|| dimensions::named_unit_dimensions(decoder, unit_ref)).flatten();
+    Some((resolved.symbol, resolved.si_scale, exponent, dims))
 }
 
 /// Normalise a STEP enum token (`.LENGTHUNIT.`) to a bare uppercase token.
@@ -383,7 +369,6 @@ fn str_token(s: &str) -> String {
     s.trim().trim_matches('.').to_ascii_uppercase()
 }
 
-/// Friendly currency symbol for a common ISO-4217 code; falls back to the code.
 fn currency_symbol(code: &str) -> String {
     let c = code.trim().trim_matches('\'').trim_matches('.').trim();
     match c.to_ascii_uppercase().as_str() {
@@ -395,6 +380,8 @@ fn currency_symbol(code: &str) -> String {
         _ => c.to_string(),
     }
 }
-
+mod dimensions;
+mod wire;
+pub use wire::{project_unit_declaration, resolve_unit_wire, UnitWire};
 #[cfg(test)]
 mod tests;

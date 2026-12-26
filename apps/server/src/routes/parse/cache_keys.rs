@@ -43,7 +43,7 @@ pub(crate) fn cache_key_from_parts(
 ///
 /// Lives beside [`cache_key_from_parts`] because that is what it protects. The
 /// hash a client supplies is concatenated into `{hash}-{filter}{quality}` and
-/// the namespace suffix (`-parquet-v18`, `-datamodel-v18`, ...) is appended after
+/// the namespace suffix (`-parquet-v18`, `-datamodel-v19`, ...) is appended after
 /// it, so a caller-shaped string is a caller-shaped cache key. Checking the
 /// shape keeps the value to the one job it has, naming a file.
 ///
@@ -104,7 +104,7 @@ pub(crate) fn request_cache_key(data: &[u8], query: &ParseQuery, quality: Tessel
 /// v12 to v14 with viewer output revisions 9 to 11: the geometry changes after #14534, #14729, #15030.
 /// Bump again on any change to what `ParseResponse` means on the wire.
 pub(crate) fn json_response_cache_key(cache_key: &str) -> String {
-    format!("{cache_key}-json-v14")
+    format!("{cache_key}-json-v15")
 }
 
 /// The flat Parquet geometry entry for a request cache key, under the LAYOUT
@@ -156,7 +156,7 @@ pub(crate) fn parquet_geometry_key(cache_key: &str, layout: ParquetLayout) -> St
 /// so a `v6` header (old mesh counts) could otherwise replay beside new meshes. `v8` with
 /// `-parquet-v12` / `-parquet-v13`, for the same reason and for its failure counts. `v9` to `v11` with viewer output revisions 9 to 11.
 pub(crate) fn parquet_metadata_key(cache_key: &str) -> String {
-    format!("{cache_key}-parquet-metadata-v11")
+    format!("{cache_key}-parquet-metadata-v12")
 }
 
 /// Build the parquet geometry cache key from a file hash and opening filter,
@@ -214,7 +214,7 @@ pub(crate) fn parquet_optimized_cache_key(cache_key: &str) -> String {
 ///
 /// Holds the serialized `X-IFC-Metadata` header, `optimization_stats` included,
 /// so a replay carries the same stats the live parse reported. Distinct from
-/// the flat route's `-parquet-metadata-v11` for the same reason the bodies are.
+/// the flat route's `-parquet-metadata-v12` for the same reason the bodies are.
 /// A replay needs both entries. Raising the body key means raising this one too (see `v5`).
 ///
 /// `v2` with #4653: the header's `metadata.georeferencing` gained the
@@ -231,7 +231,7 @@ pub(crate) fn parquet_optimized_cache_key(cache_key: &str) -> String {
 /// `v5` to `v9` with the geometry fixes, for the same reason as `v7` to `v11` of
 /// [`parquet_metadata_key`].
 pub(crate) fn parquet_optimized_metadata_cache_key(cache_key: &str) -> String {
-    format!("{cache_key}-parquet-optimized-metadata-v9")
+    format!("{cache_key}-parquet-optimized-metadata-v10")
 }
 
 /// Build the data-model cache key for a given file cache key.
@@ -250,7 +250,7 @@ pub(crate) fn parquet_optimized_metadata_cache_key(cache_key: &str) -> String {
 /// a client that asked for the rooted table must not be handed 60 MB it asked
 /// not to download, and one that did not must not lose rows it looks up.
 pub(crate) fn data_model_cache_key(cache_key: &str, entities: DataModelEntities) -> String {
-    format!("{cache_key}-datamodel{}-v18", entities.cache_infix())
+    format!("{cache_key}-datamodel{}-v19", entities.cache_infix())
 }
 
 /// Where a background fill records why it refused a data model (#7675: a

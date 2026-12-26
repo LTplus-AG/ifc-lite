@@ -623,9 +623,9 @@ pub(crate) const RETIRED_SYMBOLIC: [&str; 9] = [
 
 /// Every retired suffix of `json_response_cache_key`, whose comment says why
 /// each one was retired. v1 was never written: the first entries had no suffix.
-pub(crate) const RETIRED_JSON: [&str; 12] = [
+pub(crate) const RETIRED_JSON: [&str; 13] = [
     "-json-v2", "-json-v3", "-json-v4", "-json-v5", "-json-v6", "-json-v7", "-json-v8", "-json-v9", "-json-v10",
-    "-json-v11", "-json-v12", "-json-v13",
+    "-json-v11", "-json-v12", "-json-v13", "-json-v14",
 ];
 
 /// A raise that forgets the lists above fails here: the current version is the

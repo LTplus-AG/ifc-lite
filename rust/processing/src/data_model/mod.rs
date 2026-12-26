@@ -30,6 +30,7 @@ mod scan;
 mod slots;
 mod spatial;
 mod types;
+mod units;
 
 pub(crate) use material_rows::extract_materials_from_spans;
 pub(crate) use property_value::property_reference_label;
@@ -245,6 +246,14 @@ where
     // needs the extracted row, so it runs here -- on the narrowed table rather
     // than on every instance in the file. A no-op for `All`.
     options.entities.apply(&mut model);
+    units::fill_units(
+        content,
+        &entity_index,
+        &buckets.project_libraries,
+        &model.relationships,
+        &mut model.property_sets,
+        &mut model.quantity_sets,
+    );
     DataModelExtraction { model, total_entities }
 }
 

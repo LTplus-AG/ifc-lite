@@ -10,7 +10,11 @@
 
 use super::wire::{Reader, Writer};
 use super::CodecError;
-use crate::types::response::{CoordinateInfo, ModelMetadata, ProcessingStats};
+use crate::types::response::{ModelMetadata, ProcessingStats};
+use metadata::{decode_metadata, encode_metadata};
+
+#[path = "meta_codec_metadata.rs"]
+mod metadata;
 use crate::{Georeferencing, MeshCoordinateSpace, MeshFrame};
 use ifc_lite_geometry::{
     ClassificationSummary, GeometryDiagnostics, HostBbox, ReasonCount, RectFastSummary, WorstHost,
@@ -88,40 +92,7 @@ pub(super) fn decode_meta(r: &mut Reader<'_>) -> Result<Meta, CodecError> {
     })
 }
 
-fn encode_metadata(w: &mut Writer, m: &ModelMetadata) {
-    let ModelMetadata {
-        schema_version,
-        entity_count,
-        geometry_entity_count,
-        coordinate_info,
-        length_unit_scale,
-        length_unit_refused,
-        georeferencing,
-    } = m;
-    w.str(schema_version);
-    w.len(*entity_count);
-    w.len(*geometry_entity_count);
-    let CoordinateInfo { origin_shift, is_geo_referenced } = coordinate_info;
-    w.f64_fixed(origin_shift);
-    w.bool(*is_geo_referenced);
-    w.opt(*length_unit_scale, Writer::f64);
-    w.opt_u32(*length_unit_refused);
-    w.opt(georeferencing.as_ref(), encode_georef);
-}
-
-fn decode_metadata(r: &mut Reader<'_>) -> Result<ModelMetadata, CodecError> {
-    Ok(ModelMetadata {
-        schema_version: r.str()?,
-        entity_count: r.usize()?,
-        geometry_entity_count: r.usize()?,
-        coordinate_info: CoordinateInfo { origin_shift: r.f64_fixed()?, is_geo_referenced: r.bool()? },
-        length_unit_scale: r.opt(Reader::f64)?,
-        length_unit_refused: r.opt_u32()?,
-        georeferencing: r.opt(decode_georef)?,
-    })
-}
-
-fn encode_georef(w: &mut Writer, g: &Georeferencing) {
+pub(super) fn encode_georef(w: &mut Writer, g: &Georeferencing) {
     let Georeferencing {
         crs_name,
         geodetic_datum,
@@ -163,7 +134,7 @@ fn encode_georef(w: &mut Writer, g: &Georeferencing) {
     w.opt_str(source);
 }
 
-fn decode_georef(r: &mut Reader<'_>) -> Result<Georeferencing, CodecError> {
+pub(super) fn decode_georef(r: &mut Reader<'_>) -> Result<Georeferencing, CodecError> {
     let [crs_name, geodetic_datum, vertical_datum, map_projection] =
         [r.opt_str()?, r.opt_str()?, r.opt_str()?, r.opt_str()?];
     let [eastings, northings, orthogonal_height, x_axis_abscissa, x_axis_ordinate, scale, factor_x, factor_y, factor_z, rotation_degrees] =

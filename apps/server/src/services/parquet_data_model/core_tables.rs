@@ -117,6 +117,9 @@ pub(super) fn serialize_properties_table(
         Option<String>,
         bool,
         Option<String>,
+        Option<f64>,
+        Option<String>,
+        Option<String>,
     );
     let rows: Vec<Row> = property_sets
         .par_iter()
@@ -143,6 +146,9 @@ pub(super) fn serialize_properties_table(
                         prop.data_type.clone(),
                         prop.data_type_mixed,
                         values_json,
+                        prop.unit_scale,
+                        prop.unit_status.clone(),
+                        prop.unit_symbol.clone(),
                     ))
                 })
         })
@@ -157,8 +163,11 @@ pub(super) fn serialize_properties_table(
     let mut data_types = Vec::with_capacity(rows.len());
     let mut data_types_mixed = Vec::with_capacity(rows.len());
     let mut values_jsons = Vec::with_capacity(rows.len());
+    let mut unit_scales = Vec::with_capacity(rows.len());
+    let mut unit_statuses = Vec::with_capacity(rows.len());
+    let mut unit_symbols = Vec::with_capacity(rows.len());
 
-    for (pset_id, pset_name, prop_name, prop_value, prop_type, data_type, data_type_mixed, values_json) in rows {
+    for (pset_id, pset_name, prop_name, prop_value, prop_type, data_type, data_type_mixed, values_json, unit_scale, unit_status, unit_symbol) in rows {
         pset_ids.push(pset_id);
         pset_names.push(pset_name);
         property_names.push(prop_name);
@@ -167,6 +176,9 @@ pub(super) fn serialize_properties_table(
         data_types.push(data_type);
         data_types_mixed.push(data_type_mixed);
         values_jsons.push(values_json);
+        unit_scales.push(unit_scale);
+        unit_statuses.push(unit_status);
+        unit_symbols.push(unit_symbol);
     }
 
     let schema = Schema::new(vec![
@@ -183,6 +195,10 @@ pub(super) fn serialize_properties_table(
         // IfcPropertyTableValue: no single data_type by design (#5224,
         // data-model cache bumped to v7).
         Field::new("data_type_mixed", DataType::Boolean, false),
+        // #15311 unit columns (data-model cache bumped to v19).
+        Field::new("unit_scale", DataType::Float64, true),
+        Field::new("unit_status", DataType::Utf8, true),
+        Field::new("unit_symbol", DataType::Utf8, true),
     ]);
 
     let batch = RecordBatch::try_new(
@@ -196,6 +212,9 @@ pub(super) fn serialize_properties_table(
             Arc::new(StringArray::from(data_types)),
             Arc::new(StringArray::from(values_jsons)),
             Arc::new(BooleanArray::from(data_types_mixed)),
+            Arc::new(Float64Array::from(unit_scales)),
+            Arc::new(StringArray::from(unit_statuses)),
+            Arc::new(StringArray::from(unit_symbols)),
         ],
     )?;
 
@@ -207,7 +226,8 @@ pub(super) fn serialize_quantities_table(
     quantity_sets: &[QuantitySet],
 ) -> Result<Vec<u8>, DataModelParquetError> {
     // Flatten quantity sets into rows using parallel iteration
-    let rows: Vec<(u32, String, String, String, f64, String)> = quantity_sets
+    type Row = (u32, String, String, String, f64, String, Option<f64>, Option<String>, Option<String>);
+    let rows: Vec<Row> = quantity_sets
         .par_iter()
         .flat_map_iter(|qset| {
             qset.quantities.iter().map(move |quant| {
@@ -218,6 +238,9 @@ pub(super) fn serialize_quantities_table(
                     quant.quantity_name.clone(),
                     quant.quantity_value,
                     quant.quantity_type.clone(),
+                    quant.unit_scale,
+                    quant.unit_status.clone(),
+                    quant.unit_symbol.clone(),
                 )
             })
         })
@@ -230,14 +253,20 @@ pub(super) fn serialize_quantities_table(
     let mut quantity_names = Vec::with_capacity(rows.len());
     let mut quantity_values = Vec::with_capacity(rows.len());
     let mut quantity_types = Vec::with_capacity(rows.len());
+    let mut unit_scales = Vec::with_capacity(rows.len());
+    let mut unit_statuses = Vec::with_capacity(rows.len());
+    let mut unit_symbols = Vec::with_capacity(rows.len());
 
-    for (qset_id, qset_name, method, quant_name, quant_value, quant_type) in rows {
+    for (qset_id, qset_name, method, quant_name, quant_value, quant_type, unit_scale, unit_status, unit_symbol) in rows {
         qset_ids.push(qset_id);
         qset_names.push(qset_name);
         methods.push(method);
         quantity_names.push(quant_name);
         quantity_values.push(quant_value);
         quantity_types.push(quant_type);
+        unit_scales.push(unit_scale);
+        unit_statuses.push(unit_status);
+        unit_symbols.push(unit_symbol);
     }
 
     let schema = Schema::new(vec![
@@ -247,6 +276,9 @@ pub(super) fn serialize_quantities_table(
         Field::new("quantity_name", DataType::Utf8, false),
         Field::new("quantity_value", DataType::Float64, false),
         Field::new("quantity_type", DataType::Utf8, false),
+        Field::new("unit_scale", DataType::Float64, true),
+        Field::new("unit_status", DataType::Utf8, true),
+        Field::new("unit_symbol", DataType::Utf8, true),
     ]);
 
     let batch = RecordBatch::try_new(
@@ -258,6 +290,9 @@ pub(super) fn serialize_quantities_table(
             Arc::new(StringArray::from(quantity_names)),
             Arc::new(Float64Array::from(quantity_values)),
             Arc::new(StringArray::from(quantity_types)),
+            Arc::new(Float64Array::from(unit_scales)),
+            Arc::new(StringArray::from(unit_statuses)),
+            Arc::new(StringArray::from(unit_symbols)),
         ],
     )?;
 

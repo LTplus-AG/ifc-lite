@@ -173,23 +173,26 @@ fn a_quantity_set_still_shared_keeps_its_global_ids_and_the_copy_gets_new_ones()
     assert!(rel_of(&output, copy).contains(",(#8),"), "{output}");
 }
 
-/// A type object's related quantity set gets new GlobalIds: the TypeScript
-/// writer refuses this edit (`step-type-owned-quantities.ts`). Expect a
-/// refusal here once the Rust writer refuses it too.
+/// A type object's relationship-attached quantity set edit is refused, matching
+/// the TypeScript writer (`step-type-owned-quantities.ts`, #15104).
 #[test]
-fn a_type_objects_related_quantity_set_gets_new_global_ids() {
+fn a_type_objects_related_quantity_set_is_refused() {
     let source = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
 #8=IFCWALLTYPE('0OSuGGYUFyIf0LtE29OSuT',$,'Type',$,$,$,$,$,$,.STANDARD.);\n\
 #30=IFCQUANTITYLENGTH('Length',$,$,5.,$);\n\
 #32=IFCELEMENTQUANTITY('1typeQsetGlobalId00001',$,'Qto_Type',$,$,(#30));\n\
 #33=IFCRELDEFINESBYPROPERTIES('1typeQrelGlobalId00001',$,$,$,(#8),#32);\n\
 ENDSEC;\nEND-ISO-10303-21;\n";
-    let output = export(
-        source,
-        r#"{"type":"UPDATE_QUANTITY","entityId":8,"psetName":"Qto_Type","propName":"Length","newValue":7,"quantityType":0}"#,
+    let log = MutationLog::from_json(
+        r#"{"mutations":[{"type":"UPDATE_QUANTITY","entityId":8,"psetName":"Qto_Type","propName":"Length","newValue":7,"quantityType":0}]}"#,
+    )
+    .expect("log");
+    let err = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log)
+        .expect_err("relationship-attached type quantity edit must be refused");
+    assert!(
+        err.to_string().contains("Relationship-attached Type quantity edits are unsupported"),
+        "unexpected error: {err}"
     );
-    assert!(output.contains("=IFCQUANTITYLENGTH('Length',$,$,7.,$);"), "{output}");
-    assert!(!output.contains("1typeQsetGlobalId00001") && !output.contains("1typeQrelGlobalId00001"), "{output}");
 }
 
 /// #9296: the edited set and its relation on a copy (#100) of #8 made this

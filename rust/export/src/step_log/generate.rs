@@ -29,6 +29,8 @@ use super::chronological_sets::{generate_scoped_sets, resolve_owned};
 use super::nominal::serialize_nominal_value_with_override;
 use super::pass::Pass;
 use super::quantity_sources::QuantityCopy;
+use super::type_owned_quantities::{apply_type_quantity_repoint, type_owners};
+use super::type_owned_quantity_emit::generate_type_quantity_lines;
 use super::units::find_value_unit_reference;
 use super::values::Unwritable;
 
@@ -82,7 +84,7 @@ pub(crate) fn quantity_entity(ty: u8) -> &'static str {
 }
 
 /// A GlobalId for a record this export generates for `host`.
-fn global_id(pass: &Pass<'_, '_>, host: u32, id: u32) -> String {
+pub(super) fn global_id(pass: &Pass<'_, '_>, host: u32, id: u32) -> String {
     let host_guid = source_global_id(pass, host).unwrap_or_else(|| format!("#{host}"));
     deterministic_global_id(&format!("ifc-lite/step-log/{host_guid}/{id}"))
 }
@@ -305,13 +307,36 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
 
     let scoped = generate_scoped_sets(pass, &collected.scoped_psets, &mut claimed)?;
 
-    for (host, names) in pass.type_owned_names.clone() {
+    // Quantity generation precedes the shared HasPropertySets rewrite (#7355, #15104).
+    for (host, qsets) in &collected.new_qsets {
+        if !pass.will_be_emitted(*host) { continue; }
+        let (lines, anchors) = qset_lines(pass, *host, qsets, &mut claimed)?;
+        if !lines.is_empty() { pass.ledger.record_emitted(*host, Kind::QuantitySet); }
+        let base = pass.generated.len();
+        for (anchor, offset) in anchors { pass.anchor_generated(anchor, base + offset); }
+        pass.new_entity_count += lines.len();
+        pass.generated.extend(lines);
+    }
+    for (host, copies) in &collected.type_qsets {
+        if !pass.will_be_emitted(*host) { continue; }
+        let lines = generate_type_quantity_lines(pass, *host, copies)?;
+        if !lines.is_empty() { pass.ledger.record_emitted(*host, Kind::QuantitySet); }
+        pass.new_entity_count += lines.len();
+        pass.generated.extend(lines);
+    }
+
+    for host in type_owners(pass) {
         if !pass.will_be_emitted(host) {
             continue;
         }
+        let prop_entry = pass.type_owned_names.iter().find(|(h, _)| *h == host);
+        let has_prop_owner = prop_entry.is_some();
+        let has_quant_owner = pass.type_owned_quantities.iter().any(|e| e.entity == host);
+        let names = prop_entry.map(|(_, n)| n.clone()).unwrap_or_default();
         let replacements = owned_by_host.iter().rev().find(|(h, _)| *h == host).map(|(_, r)| r.clone()).unwrap_or_default();
         let original = pass.type_owned_ids.get(&host).cloned().unwrap_or_default();
         let resolved = scoped.repoint(host, resolve_owned(pass, host, &original, &names, &replacements));
+        let resolved = apply_type_quantity_repoint(pass, host, resolved);
         let emitted: Vec<u32> = resolved.iter().copied().filter(|&id| !pass.is_omitted(id)).collect();
         if pass.is_overlay_created(host) {
             let value = if emitted.is_empty() {
@@ -352,21 +377,12 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
         pass.rewritten_lines.push((host, line));
         if changed {
             if repointed {
-                pass.ledger.record_emitted(host, Kind::PropertySet);
+                if has_prop_owner { pass.ledger.record_emitted(host, Kind::PropertySet); }
+                if has_quant_owner { pass.ledger.record_emitted(host, Kind::QuantitySet); }
             }
             pass.ledger.record_line(host, &delivery);
             pass.nominees.nominate_delivered(&mut pass.ledger, host, &delivery);
         }
-    }
-
-    for (host, qsets) in &collected.new_qsets {
-        if !pass.will_be_emitted(*host) { continue; }
-        let (lines, anchors) = qset_lines(pass, *host, qsets, &mut claimed)?;
-        if !lines.is_empty() { pass.ledger.record_emitted(*host, Kind::QuantitySet); }
-        let base = pass.generated.len();
-        for (anchor, offset) in anchors { pass.anchor_generated(anchor, base + offset); }
-        pass.new_entity_count += lines.len();
-        pass.generated.extend(lines);
     }
     Ok(())
 }

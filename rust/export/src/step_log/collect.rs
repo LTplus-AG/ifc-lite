@@ -20,6 +20,7 @@ use super::ledger::Kind;
 use super::live_members::{current_line, current_set_name, live_set_members, refuse_unwritable_members};
 use super::pass::Pass;
 use super::quantity_sources::{collect_quantity_sets, retain_quantity_members, QuantityCopy};
+use super::type_owned_quantities::{collect_type_owned_quantities, retain_type_quantity_members, TypeQuantityCopy};
 use super::readers;
 use super::chronological_sets::{collect_scoped_sets, ScopedPset};
 use super::record::effective_record;
@@ -35,6 +36,8 @@ pub(crate) struct Collected {
     pub(crate) scoped_psets: Vec<ScopedPset>,
     /// Each host's regenerated quantity sets, each with the source set it replaces (#12656).
     pub(crate) new_qsets: Vec<(u32, Vec<QuantityCopy>)>,
+    /// Each type host's regenerated or added type-owned quantity sets (#15104).
+    pub(crate) type_qsets: Vec<(u32, Vec<TypeQuantityCopy>)>,
 }
 
 /// `isTypeClass`.
@@ -248,15 +251,24 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         if !pass.is_overlay_created(entity) && pass.has_emittable_host_bytes(entity) {
             pass.ledger.nominate(entity, Kind::QuantitySet);
         }
-        let copies = collect_quantity_sets(pass, base, entity, names, rels.get(&entity).map_or(&[], Vec::as_slice), &mut detachments)?;
-        if !copies.is_empty() {
-            out.new_qsets.push((entity, copies));
+        let entity_rels: &[(u32, u32)] = rels.get(&entity).map_or(&[], Vec::as_slice);
+        if pass.type_of(entity).is_some_and(|t| is_type_class(&t)) {
+            let copies = collect_type_owned_quantities(pass, entity, &names, entity_rels, &mut detachments)?;
+            if !copies.is_empty() {
+                out.type_qsets.push((entity, copies));
+            }
+        } else {
+            let copies = collect_quantity_sets(pass, base, entity, names, entity_rels, &mut detachments)?;
+            if !copies.is_empty() {
+                out.new_qsets.push((entity, copies));
+            }
         }
     }
 
     detachments.settle(pass, &related_by_rel, &rels, &aggregate_definitions)?;
     retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse)| reuse).chain(out.scoped_psets.iter().map(|set| &set.reuse)));
     retain_quantity_members(pass, &out.new_qsets);
+    retain_type_quantity_members(pass, &out.type_qsets);
 
     for (entity, _) in &attributes {
         if pass.is_overlay_created(*entity) || !pass.has_emittable_host_bytes(*entity) {

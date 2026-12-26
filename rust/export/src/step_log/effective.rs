@@ -92,6 +92,10 @@ pub(crate) fn psets_for(o: &Overlay, base_sets: Vec<PSet>, e: u32) -> Vec<PSet> 
 
 pub(crate) fn qsets_for(o: &Overlay, base: &mut BaseSets<'_, '_>, e: u32) -> Vec<QSet> {
     let base_sets = base.qsets(e);
+    qsets_for_base(o, base_sets, e)
+}
+
+pub(crate) fn qsets_for_base(o: &Overlay, base_sets: Vec<QSet>, e: u32) -> Vec<QSet> {
     let (member_claim, first) =
         claims(base_sets.iter().map(|s| (s.name.as_str(), s.quantities.iter().map(|q| q.name.as_str()).collect())));
     let mut out = Vec::new();

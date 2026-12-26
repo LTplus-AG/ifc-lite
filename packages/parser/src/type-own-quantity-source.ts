@@ -126,18 +126,35 @@ function lenientCurrentTypeOwnQuantities(store: IfcDataStore, typeId: number, vi
             const ref = getEntityRefFromStore(store, typeId);
             return ref ? new EntityExtractor(store.source).referencesInList(ref, 5).filter((id) => id > 0) : [];
         })();
-    const liveQsetIds: number[] = [];
+    const liveIdsOf = (ids: readonly number[], seen: Set<number>): number[] => {
+        const live: number[] = [];
+        for (const id of ids) {
+            if (seen.has(id) || view.isDeleted(id)) continue;
+            seen.add(id);
+            const created = viewNewEntity(view, id);
+            const retype = entityTypeMutation(view, id);
+            const liveType = (retype ?? created?.type ?? getEntityRefFromStore(store, id)?.type)?.toUpperCase();
+            if (liveType === 'IFCELEMENTQUANTITY') live.push(id);
+        }
+        return live;
+    };
     const seenIds = new Set<number>();
-    for (const id of ownSetIds) {
-        if (seenIds.has(id) || view.isDeleted(id)) continue;
-        seenIds.add(id);
-        const created = viewNewEntity(view, id);
-        const retype = entityTypeMutation(view, id);
-        const liveType = (retype ?? created?.type ?? getEntityRefFromStore(store, id)?.type)?.toUpperCase();
-        if (liveType === 'IFCELEMENTQUANTITY') liveQsetIds.push(id);
+    const liveOwn = liveIdsOf(ownSetIds, seenIds);
+    const liveRelated = liveIdsOf(relatedQuantitySetIds(store, typeId), seenIds);
+    const liveAll = [...liveOwn, ...liveRelated];
+    if (liveAll.length === 0) return [];
+    const sets = readOccurrenceQuantities(store, liveAll, view, undefined, undefined, undefined, () => {});
+    if (liveRelated.length === 0) return sets;
+    const ownIds = new Set(liveOwn);
+    const own: typeof sets = [];
+    const related: typeof sets = [];
+    for (const set of sets) {
+        const setId = (set as { expressId?: number }).expressId;
+        if (setId !== undefined && ownIds.has(setId)) own.push(set);
+        else related.push(set);
     }
-    if (liveQsetIds.length === 0) return [];
-    return readOccurrenceQuantities(store, liveQsetIds, view, undefined, undefined, undefined, () => {});
+    const known = new Set(own.map(setIdentityKey));
+    return [...own, ...related.filter((set) => !known.has(setIdentityKey(set)))];
 }
 
 function sourceTypeQuantities(

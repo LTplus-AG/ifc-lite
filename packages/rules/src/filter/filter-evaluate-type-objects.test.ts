@@ -336,6 +336,20 @@ describe('evaluateFilterRules — type object parity with and without mutation v
       Rule.ifcType(['IfcWallType']),
       Rule.property('Pset_WallCommon', 'IsExternal', 'isSet', ''),
     ], 'AND', []);
+
+    // Quoted source strings like ('#210') in HasPropertySets are not STEP references across all three states,
+    // while an explicit positional edit token ['#210'] on slot 5 still resolves.
+    const quotedProp = FIXTURE
+      .replace('#200=IFCWALLTYPE(\'0WType000000000000001A\',$,\'WT-Std\',$,$,(#210),$,$,$,.STANDARD.);',
+        '#200=IFCWALLTYPE(\'0WType000000000000001A\',$,\'WT-Std\',$,$,(\'#210\'),$,$,$,.STANDARD.);')
+      .replace('#208=IFCWALLTYPE(\'0WType000000000000002A\',$,\'WT-Unused\',$,$,(#210),$,$,$,.STANDARD.);',
+        '#208=IFCWALLTYPE(\'0WType000000000000002A\',$,\'WT-Unused\',$,$,$,$,$,$,.STANDARD.);');
+    const quotedPropStore = await new IfcParser().parseColumnar(new TextEncoder().encode(quotedProp).buffer as ArrayBuffer, { disableWorkerScan: true }) as unknown as IfcDataStore;
+    const propRules: FilterRule[] = [Rule.ifcType(['IfcWallType']), Rule.property('Pset_WallCommon', 'IsExternal', 'isSet', '')];
+    assertAllThreeStates(quotedPropStore, propRules, 'AND', []);
+    const viewWithPropSlot5Token = untouchedViewerView(quotedPropStore);
+    viewWithPropSlot5Token.setPositionalAttribute(200, 5, ['#210']);
+    assert.deepStrictEqual(idsFor(quotedPropStore, propRules, 'AND', viewWithPropSlot5Token), [200]);
   });
 
   it('scopedTypeClasses and repeated subject rules parse each type object pset once per entity (#15341)', async () => {
@@ -516,5 +530,17 @@ describe('evaluateFilterRules — type object parity with and without mutation v
       () => idsFor(overBudgetStore, [Rule.ifcType(['IfcWallType']), Rule.quantity('Qto_Extra_0', 'NetVolume', 'gt', 10)], 'AND', overBudgetEditedView),
       /Native occurrence quantity sets exceed the read limit/,
     );
+
+    // Source-backed store without onDemandQuantityMap still resolves IfcRelDefinesByProperties type quantities after an unrelated edit.
+    const relTypeQto = FIXTURE.replace(
+      'ENDSEC;\nEND-ISO-10303-21;',
+      '#280=IFCELEMENTQUANTITY(\'0Qset0000000000000003A\',$,\'Qto_RelType\',$,$,(#281));\n'
+      + '#281=IFCQUANTITYVOLUME(\'NetVolume\',$,$,15.0,$);\n'
+      + '#282=IFCRELDEFINESBYPROPERTIES(\'0Rdbq0000000000000002A\',$,$,$,(#200),#280);\n'
+      + 'ENDSEC;\nEND-ISO-10303-21;',
+    );
+    const relTypeStore = await new IfcParser().parseColumnar(new TextEncoder().encode(relTypeQto).buffer as ArrayBuffer, { disableWorkerScan: true }) as unknown as IfcDataStore;
+    relTypeStore.onDemandQuantityMap = undefined;
+    assertAllThreeStates(relTypeStore, [Rule.ifcType(['IfcWallType']), Rule.quantity('Qto_RelType', 'NetVolume', 'gt', 10)], 'AND', [200]);
   });
 });

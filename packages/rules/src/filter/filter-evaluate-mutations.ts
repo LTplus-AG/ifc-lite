@@ -144,11 +144,7 @@ export function ownTypeObjectQuantitySetsFor(
     if (!mutationView?.hasPendingChanges()) {
       return extractTypeEntityOwnQuantities(store, baseId);
     }
-    const own = extractTypeEntityOwnQuantities(store, baseId, mutationView, { strict: false });
-    const key = (set: QtySets[number]) => set.globalId ?? set.name;
-    const known = new Set(own.map(key));
-    const related = extractQuantitiesOnDemand(store, baseId, mutationView).filter((set) => !known.has(key(set)));
-    return [...own, ...related];
+    return extractTypeEntityOwnQuantities(store, baseId, mutationView, { strict: false });
   };
   if (!mutationView?.hasPendingChanges()) return baseOf(expressId);
   return mutationView.getQuantitiesForEntity(expressId, (baseId) => baseOf(baseId) as QuantitySet[]);

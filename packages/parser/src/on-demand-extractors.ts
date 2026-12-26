@@ -12,7 +12,6 @@
 
 import { readPropertySets, readTypeProperties } from './current-property-sets.js';
 import { propertyRecord, propertyReference } from './current-property-record.js';
-import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { EntityExtractor, type IfcEntity } from './entity-extractor.js';
@@ -279,9 +278,9 @@ export function extractTypePropertiesOnDemand(
     const ownPsetIds = new Set<number>();
 
     // Source 1: HasPropertySets attribute on the type entity (index 5 for IfcTypeObject subtypes)
-    // Works for both IFC2X3 and IFC4; uses the same checked reference reader as live view reads (#15341).
+    // Works for both IFC2X3 and IFC4; reads raw STEP references so quoted strings and typed payloads are rejected (#15341).
     if (typeEntity) {
-        for (const id of propertyDefinitionRefsOfValue(typeEntity.attributes?.[5], propertyReference)) ownPsetIds.add(id);
+        for (const id of extractor.referencesInList(typeRef, 5)) if (id > 0) ownPsetIds.add(id);
         if (ownPsetIds.size > 0) {
             for (const pset of extractPsetsFromIds(store, extractor, [...ownPsetIds], undefined, includePredefined)) {
                 seenPsetKeys.add(setIdentityKey(pset));
@@ -334,8 +333,8 @@ export function extractTypeEntityOwnProperties(
     const seenPsetKeys = new Set<string>();
     const ownPsetIds = new Set<number>();
 
-    // Source 1: HasPropertySets attribute (index 5 for IfcTypeObject subtypes), checked identically to live view reads (#15341).
-    for (const id of propertyDefinitionRefsOfValue(typeEntity.attributes?.[5], propertyReference)) ownPsetIds.add(id);
+    // Source 1: HasPropertySets attribute (index 5 for IfcTypeObject subtypes), reading raw STEP references (#15341).
+    for (const id of extractor.referencesInList(ref, 5)) if (id > 0) ownPsetIds.add(id);
     if (ownPsetIds.size > 0) {
         for (const pset of extractPsetsFromIds(store, extractor, [...ownPsetIds], undefined, includePredefined)) {
             seenPsetKeys.add(setIdentityKey(pset));

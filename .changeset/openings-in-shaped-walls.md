@@ -1,6 +1,8 @@
 ---
 "@ifc-lite/create": major
-"@ifc-lite/sdk": patch
+"@ifc-lite/sdk": major
+"@ifc-lite/cli": minor
+"@ifc-lite/mcp": minor
 "@ifc-lite/viewer": patch
 ---
 
@@ -15,6 +17,10 @@ Breaking are these refusals of `addOpeningToStore`, `addHostedDoorToStore`, `add
 
 What to change: if your code places, moves or widens openings by itself, catch these errors, and choose another `Offset`, on a straight stretch of the wall and clear of its other parts. They are plain `Error`s; the messages begin with "The wall has a corner, leg or step here", "Another part of this wall lies in line with the opening" and "The opening does not cut through the wall there". For the last one, place a new opening there instead of moving the old one. A larger `CutDepth` does not avoid the first two.
 
-What to change if you use `@ifc-lite/sdk`: `bim.store.addOpening`, `addHostedDoor`, `addHostedWindow` and `editHostedElement` pass these errors on, so places that were accepted before can now throw. Handle them in the same way.
+In `@ifc-lite/sdk`, `bim.store.addOpening`, `addHostedDoor`, `addHostedWindow` and `editHostedElement` can now throw for placements that used to succeed. Catch these errors and choose a new position as described above.
+
+The CLI passes these errors through to scripts using `ifc-lite eval` or `ifc-lite run`. With `eval --type`, each affected entity gets an `error` field.
+
+The MCP tools `place_opening`, `place_door`, `place_window` and `edit_hosted_element` return `INVALID_INPUT` with the same message.
 
 The refusals need the wall's outline in plan. `resolveHostAnchor` reads it from bodies that are extruded vertically and have no holes in their profile, and returns it as the new optional `hostOutlines`. For other walls, such as meshes, the box around the wall is used as before.

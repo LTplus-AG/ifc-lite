@@ -15,10 +15,11 @@
  * CPU cut runs on the main thread and grows with the whole model's triangles.
  *
  * Frames. For a 'y' (plan) cut `projectTo2D` yields (vertex x, vertex z) of
- * the render-frame vertices. Vertices are in the model's own render frame;
- * the model's reposition placement is applied on top by the renderer, so a
- * plan point goes vertex frame → workspace (`modelPointToWorkspacePoint`) →
- * workplane-local (`Workplane.renderToLocal`).
+ * the live drawn meshes. `ModelRotationBaker` already bakes the model's heading
+ * into those vertices while the renderer applies only `translation` on top, so
+ * a plan point goes drawn-mesh frame → workspace
+ * (`drawnMeshPointToWorkspacePoint`, bridging any in-flight heading not yet
+ * baked) → workplane-local (`Workplane.renderToLocal`).
  */
 
 import { withCutGeometry } from '@/lib/geometry-backing/cut-readback';
@@ -36,7 +37,13 @@ import { selectModelMeshes } from '@/lib/type-view-visibility';
 import type { Vec2 } from '@/lib/snap/types';
 import type { Workplane } from '@/lib/commands/modeling/types';
 import { displayedTranslation, placementFor, type PlacementState } from '@/lib/model-placement/state';
-import { modelPointToWorkspacePoint, workspacePointToModelFrame, type PointPlacement } from '@/lib/model-placement/rotation';
+import {
+  drawnMeshPointToWorkspacePoint,
+  workspacePointToDrawnMeshFrame,
+  type ModelRotation,
+  type PointPlacement,
+} from '@/lib/model-placement/rotation';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import { fromRenderTranslation, toRenderTranslation } from '@/lib/model-placement/translation';
 
 /** Cut height above the storey floor, metres (the architectural plan convention). */
@@ -314,14 +321,19 @@ export function modelPlacementOf(placements: PlacementState, modelId: string): P
  * cut sits `PLAN_CUT_HEIGHT` above the storey floor, whatever the
  * workplane's own offset (`offset` is subtracted back out).
  */
-export function planCutFrame(plane: Workplane, placement: PointPlacement, offset: number): { cutY: number; map: PlanCutRequest['map'] } {
+export function planCutFrame(
+  plane: Workplane,
+  placement: PointPlacement,
+  offset: number,
+  baked: ModelRotation = placement.rotation,
+): { cutY: number; map: PlanCutRequest['map'] } {
   const cut = plane.localToRender([0, 0, PLAN_CUT_HEIGHT - offset]);
-  const vertex = toRenderTranslation(workspacePointToModelFrame(fromRenderTranslation({ x: cut[0], y: cut[1], z: cut[2] }), placement));
+  const vertex = toRenderTranslation(workspacePointToDrawnMeshFrame(fromRenderTranslation({ x: cut[0], y: cut[1], z: cut[2] }), placement, baked));
   const cutY = vertex[1];
   return {
     cutY,
     map: (x, z) => {
-      const r = toRenderTranslation(modelPointToWorkspacePoint(fromRenderTranslation({ x, y: cutY, z }), placement));
+      const r = toRenderTranslation(drawnMeshPointToWorkspacePoint(fromRenderTranslation({ x, y: cutY, z }), placement, baked));
       const l = plane.renderToLocal(r);
       return [l[0], l[1]];
     },
@@ -338,12 +350,16 @@ export function usePlanCut(modelId: string | null, storeyId: number | null, plan
 
   const request = useMemo<PlanCutRequest | null>(() => {
     if (!modelId || storeyId === null || !plane || !geometry?.meshes) return null;
-    const { cutY, map } = planCutFrame(plane, modelPlacementOf(placements, modelId), offset);
+    const placement = modelPlacementOf(placements, modelId);
+    const baked = modelRotationBaker.appliedRotation(modelId, geometry);
+    const { cutY, map } = planCutFrame(plane, placement, offset, baked);
+    const { angle, pivot } = placement.rotation;
+    const rotKey = `${angle.toFixed(6)}:${pivot[0].toFixed(4)},${pivot[1].toFixed(4)}:${baked.angle.toFixed(6)}:${baked.pivot[0].toFixed(4)},${baked.pivot[1].toFixed(4)}`;
     // Building elements only — the type library never belongs in a plan (#2058).
     const meshes = selectModelMeshes(geometry.meshes);
     return {
       scope: `${modelId}:${storeyId}`,
-      key: `${modelId}:${storeyId}:${identityKey(geometry)}:${contentVersion}:${mutationVersion}:${meshes.length}:${cutY.toFixed(4)}`,
+      key: `${modelId}:${storeyId}:${identityKey(geometry)}:${contentVersion}:${mutationVersion}:${meshes.length}:${cutY.toFixed(4)}:${rotKey}`,
       meshes,
       cutY,
       map,

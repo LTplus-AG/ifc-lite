@@ -15,7 +15,8 @@ import type { ViewerState } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
-import { modelPointToWorkspacePoint } from '@/lib/model-placement/rotation';
+import { drawnMeshPointToWorkspacePoint } from '@/lib/model-placement/rotation';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import { fromRenderTranslation, toRenderTranslation } from '@/lib/model-placement/translation';
 import { planSelectionTransform, type ElementTransformOp } from '@/lib/element-transform/commit';
 import type { Vec2 } from '@/lib/snap/types';
@@ -53,15 +54,18 @@ export function readTransformSelection(s: ViewerState): TransformSelection | nul
 }
 
 /**
- * Model-frame mesh vertex → render point: the mesh's own origin (a per-element
- * local frame, absent = absolute), then the model's reposition placement.
+ * Live drawn mesh vertex → render point: the mesh's own origin (a per-element
+ * local frame, absent = absolute), then the displayed workspace placement over
+ * the rotation already baked into the mesh (`ModelRotationBaker`).
  */
 function toRenderFor(s: ViewerState, modelId: string): (mesh: MeshData, x: number, y: number, z: number) => Vec3 {
+  const geometry = s.models.get(modelId)?.geometryResult ?? s.geometryResult;
   const placement = { translation: displayedTranslation(s.modelPlacement, modelId), rotation: placementFor(s.modelPlacement, modelId).rotation };
   return (mesh, x, y, z) => {
     const o = mesh.origin;
     const point = o ? { x: x + o[0], y: y + o[1], z: z + o[2] } : { x, y, z };
-    return toRenderTranslation(modelPointToWorkspacePoint(fromRenderTranslation(point), placement));
+    const baked = modelRotationBaker.appliedRotation(modelId, geometry, mesh);
+    return toRenderTranslation(drawnMeshPointToWorkspacePoint(fromRenderTranslation(point), placement, baked));
   };
 }
 

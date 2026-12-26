@@ -93,7 +93,7 @@ requires_fresh_build() {
     [ "${BUILD_CORE:-}" = "1" ] ||
     [ "${BUILD_THREADED:-}" = "1" ] ||
     [ "${BUILD_RETAINED:-}" = "1" ] ||
-    [ "${BUILD_RETAINED_ONLY:-}" = "1" ] ||
+    [ "${SKIP_WASM_PAYLOADS:-}" = "1" ] ||
     [ "${DEBUG_GEOMETRY:-}" = "1" ]
 }
 
@@ -207,17 +207,6 @@ build_retained_bundle() {
   fi
   ls -lh "$retained_rel/ifc-lite_bg.wasm" | awk '{print "   Retained WASM: " $5 " (no budget — not the default bundle)"}'
 }
-
-if [ "${BUILD_RETAINED_ONLY:-}" = "1" ]; then
-  if [ "${BUILD_CORE:-}" = "1" ] || [ "${BUILD_THREADED:-}" = "1" ]; then
-    echo "❌ BUILD_RETAINED_ONLY=1 cannot be combined with BUILD_CORE=1 or BUILD_THREADED=1."
-    exit 1
-  fi
-  mkdir -p packages/wasm
-  build_retained_bundle
-  echo "✨ Build complete!"
-  exit 0
-fi
 
 # Check if debug_geometry feature should be enabled
 SHARED_FEATURES="console_error_panic_hook"
@@ -500,6 +489,11 @@ fi
 # above never contains it, so ordinary loads pay nothing for it.
 if [ "${BUILD_RETAINED:-}" = "1" ]; then
   build_retained_bundle
+fi
+
+if [ "${SKIP_WASM_PAYLOADS:-}" = "1" ]; then
+  echo "✨ Build complete! (independent payloads skipped via SKIP_WASM_PAYLOADS=1)"
+  exit 0
 fi
 
 echo ""

@@ -136,43 +136,53 @@ function retainedFixture(t) {
   const { write, wasm } = ctx;
   write('LICENSE', 'MPL-2.0\n');
   write('licenses/retained/THIRD_PARTY_NOTICES.txt', 'Third-party notices\n');
+  write('scripts/lib/stitch-wasm-extras.mjs', '// fixture stitch ok\n');
   write('bin/rustup', `#!/bin/sh
 set -eu
 features=""
 profile=""
 out=""
+name="ifc-lite"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --features) features="$2"; shift ;;
     --profile) profile="$2"; shift ;;
     --out-dir) out="\${2#../../}"; shift ;;
+    --out-name) name="$2"; shift ;;
   esac
   shift
 done
-echo "INVOCATION out=$out profile=$profile features=$features"
-if [ "\${FAIL_RETAINED:-}" = "1" ]; then exit 1; fi
+echo "INVOCATION out=$out name=$name profile=$profile features=$features"
+if [ "$out" = "packages/wasm/pkg-retained" ] && [ "\${FAIL_RETAINED:-}" = "1" ]; then exit 1; fi
 mkdir -p "$out"
-printf '\\000asm\\001\\000\\000\\000' > "$out/ifc-lite_bg.wasm"
-printf 'export default function init() {}\\n' > "$out/ifc-lite.js"
-if [ "\${OMIT_EXECUTOR:-}" = "1" ]; then
-  printf 'export class IfcAPI {}\\n' > "$out/ifc-lite.d.ts"
+printf '\\000asm\\001\\000\\000\\000' > "$out/\${name}_bg.wasm"
+printf 'export default function init() {}\\n' > "$out/\${name}.js"
+if [ "$out" = "packages/wasm/pkg-retained" ] && [ "\${OMIT_EXECUTOR:-}" = "1" ]; then
+  printf 'export class IfcAPI {}\\n' > "$out/\${name}.d.ts"
+elif [ "$out" = "packages/wasm/pkg-retained" ]; then
+  printf 'export class RetainedBrowserExecutor {}\\nexport function __wasm_bindgen_func_elem_1(): void;\\n' > "$out/\${name}.d.ts"
 else
-  printf 'export class RetainedBrowserExecutor {}\\nexport function __wasm_bindgen_func_elem_1(): void;\\n' > "$out/ifc-lite.d.ts"
+  printf 'export class IfcAPI {}\\n' > "$out/\${name}.d.ts"
 fi
 `, { mode: 0o755 });
-  // Seed stale retained artifacts to verify BUILD_RETAINED_ONLY clears them before compiling.
+  // Seed stale retained artifacts to verify build_retained_bundle clears them before compiling.
   write('packages/wasm/pkg-retained/ifc-lite_bg.wasm', Buffer.concat([wasm, Buffer.from('stale')]));
   write('packages/wasm/pkg-retained/ifc-lite.js', '// stale retained js\n');
   return ctx;
 }
 
-test('BUILD_RETAINED_ONLY builds only pkg-retained and skips core, extras and independent payloads', (t) => {
+test('SKIP_WASM_PAYLOADS with BUILD_RETAINED builds pkg, pkg-extras and pkg-retained while skipping independent payloads', (t) => {
   const { root, run, wasm } = retainedFixture(t);
-  const result = run('bash', ['scripts/build-wasm.sh'], { BUILD_RETAINED_ONLY: '1' });
+  const result = run('bash', ['scripts/build-wasm.sh'], { BUILD_RETAINED: '1', SKIP_WASM_PAYLOADS: '1' });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   const invocations = result.stdout.split('\n').filter((line) => line.startsWith('INVOCATION '));
-  assert.deepEqual(invocations, ['INVOCATION out=packages/wasm/pkg-retained profile= features=retained-browser']);
+  assert.equal(invocations.length, 3, `expected core + extras + retained only, got:\n${invocations.join('\n')}`);
+  assert.match(invocations[0], /name=ifc-lite profile=wasm-core/);
+  assert.match(invocations[1], /name=ifc-lite-extras profile=wasm-extras/);
+  assert.equal(invocations[2], 'INVOCATION out=packages/wasm/pkg-retained name=ifc-lite profile= features=retained-browser');
+  assert.deepEqual(readFileSync(join(root, 'packages/wasm/pkg/ifc-lite_bg.wasm')), wasm);
   assert.deepEqual(readFileSync(join(root, 'packages/wasm/pkg-retained/ifc-lite_bg.wasm')), wasm);
+  assert.equal(existsSync(join(root, 'packages/wasm/pkg-diff')), false, 'independent payloads must be skipped');
   assert.equal(readFileSync(join(root, 'packages/wasm/pkg-retained/IFC_LITE_LICENSE.txt'), 'utf8'), 'MPL-2.0\n');
   assert.equal(readFileSync(join(root, 'packages/wasm/pkg-retained/THIRD_PARTY_NOTICES.txt'), 'utf8'), 'Third-party notices\n');
   const dts = readFileSync(join(root, 'packages/wasm/pkg-retained/ifc-lite.d.ts'), 'utf8');
@@ -181,9 +191,9 @@ test('BUILD_RETAINED_ONLY builds only pkg-retained and skips core, extras and in
   assert.doesNotMatch(dts, /__wasm_bindgen_func_elem_/);
 });
 
-test('BUILD_RETAINED_ONLY fails closed and leaves no stale pkg-retained when the retained build breaks', (t) => {
+test('BUILD_RETAINED fails closed and leaves no stale pkg-retained when the retained build breaks', (t) => {
   const { root, run } = retainedFixture(t);
-  const failed = run('bash', ['scripts/build-wasm.sh'], { BUILD_RETAINED_ONLY: '1', FAIL_RETAINED: '1' });
+  const failed = run('bash', ['scripts/build-wasm.sh'], { BUILD_RETAINED: '1', SKIP_WASM_PAYLOADS: '1', FAIL_RETAINED: '1' });
   assert.notEqual(failed.status, 0, 'broken retained build must exit non-zero');
   assert.doesNotMatch(failed.stdout, /using the previous WASM runtime/);
   assert.equal(existsSync(join(root, 'packages/wasm/pkg-retained/ifc-lite_bg.wasm')), false,
@@ -192,37 +202,32 @@ test('BUILD_RETAINED_ONLY fails closed and leaves no stale pkg-retained when the
     'stale pkg-retained js must be cleared before compiling');
 });
 
-test('BUILD_RETAINED_ONLY fails closed and cleans up when RetainedBrowserExecutor is missing', (t) => {
+test('BUILD_RETAINED fails closed and cleans up when RetainedBrowserExecutor is missing', (t) => {
   const { root, run } = retainedFixture(t);
-  const missing = run('bash', ['scripts/build-wasm.sh'], { BUILD_RETAINED_ONLY: '1', OMIT_EXECUTOR: '1' });
+  const missing = run('bash', ['scripts/build-wasm.sh'], { BUILD_RETAINED: '1', SKIP_WASM_PAYLOADS: '1', OMIT_EXECUTOR: '1' });
   assert.notEqual(missing.status, 0);
   assert.match(missing.stdout, /lacks RetainedBrowserExecutor/);
   assert.equal(existsSync(join(root, 'packages/wasm/pkg-retained/ifc-lite_bg.wasm')), false);
   assert.equal(existsSync(join(root, 'packages/wasm/pkg-retained/ifc-lite.js')), false);
 });
 
-test('BUILD_RETAINED_ONLY rejects conflicting bundle flags and missing wasm-pack', (t) => {
+test('SKIP_WASM_PAYLOADS fails closed when wasm-pack is missing', (t) => {
   const { run, write } = retainedFixture(t);
-  for (const conflict of ['BUILD_CORE', 'BUILD_THREADED']) {
-    const res = run('bash', ['scripts/build-wasm.sh'], { BUILD_RETAINED_ONLY: '1', [conflict]: '1' });
-    assert.notEqual(res.status, 0, `${conflict} must be rejected`);
-    assert.match(res.stdout, /cannot be combined/);
-  }
   write('shell-env', `command() {
     if [ "$1" = "-v" ] && [ "$2" = "wasm-pack" ]; then return 1; fi
     builtin command "$@"
   }\n`);
-  const noTool = run('bash', ['scripts/build-wasm.sh'], { BUILD_RETAINED_ONLY: '1', BASH_ENV: './shell-env' });
+  const noTool = run('bash', ['scripts/build-wasm.sh'], { SKIP_WASM_PAYLOADS: '1', BASH_ENV: './shell-env' });
   assert.notEqual(noTool.status, 0);
   assert.match(noTool.stdout, /requires fresh WASM output/);
 });
 
-test('BUILD_RETAINED_ONLY is forwarded by turbo.json and keyed by ci-wasm-key-env', async () => {
+test('SKIP_WASM_PAYLOADS is forwarded by turbo.json and keyed by ci-wasm-key-env', async () => {
   const turbo = JSON.parse(readFileSync(join(repo, 'turbo.json'), 'utf8'));
   // @source-text-assertion-ok parsed turbo.json build env config contract
-  assert.ok(turbo.tasks.build.env.includes('BUILD_RETAINED_ONLY'),
-    'turbo.json tasks.build.env must pass BUILD_RETAINED_ONLY through to @ifc-lite/wasm');
+  assert.ok(turbo.tasks.build.env.includes('SKIP_WASM_PAYLOADS'),
+    'turbo.json tasks.build.env must pass SKIP_WASM_PAYLOADS through to @ifc-lite/wasm');
   const { KEY_ENV_NAMES } = await import('./lib/ci-wasm-key-env.mjs');
-  assert.ok(KEY_ENV_NAMES.includes('BUILD_RETAINED_ONLY'),
-    'ci-wasm-key-env KEY_ENV_NAMES must key BUILD_RETAINED_ONLY');
+  assert.ok(KEY_ENV_NAMES.includes('SKIP_WASM_PAYLOADS'),
+    'ci-wasm-key-env KEY_ENV_NAMES must key SKIP_WASM_PAYLOADS');
 });

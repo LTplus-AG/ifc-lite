@@ -22,7 +22,7 @@ const directory = mkdtempSync(join(tmpdir(), 'ifc-retained-default-identity-'));
 const source = join(directory, 'source');
 const paths = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo', 'rust',
   'apps/server', 'scripts/build-wasm.sh', 'scripts/lib', 'packages/wasm', 'LICENSE', 'README.md'];
-const env = { ...process.env, CI: '1', BUILD_RETAINED: '', BUILD_RETAINED_ONLY: '', BUILD_THREADED: '',
+const env = { ...process.env, CI: '1', BUILD_RETAINED: '', SKIP_WASM_PAYLOADS: '', BUILD_THREADED: '',
   DEBUG_GEOMETRY: '', RUSTUP_TOOLCHAIN: 'nightly-2025-11-15' };
 const report = { base, head, scope: 'default pkg and pkg-diff JS/WASM/types/snippets; npm notices intentionally differ', builds: [] };
 function inventory(path, prefix = '') {

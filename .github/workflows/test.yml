@@ -3802,12 +3802,13 @@ jobs:
         env:
           RUST_CI_CACHE_HIT: ${{ env.CARGO_TARGET_DIR != '' && 'warm-target' || steps.retained_cache.outputs.cache-hit }}
         run: |
-          # The CLI retained suite exercises packages/cli/dist and pkg-retained
-          # (the default pkg and independent payloads are built and checked in
-          # `build` and `node-tests`). Build only pkg-retained here instead of
-          # recompiling all nine non-retained WASM bundles, keeping --force so
-          # neither dist/ nor pkg-retained/ can ever be stale.
-          BUILD_RETAINED_ONLY=1 node scripts/ci-rust-metrics.mjs retained-cli-build command pnpm build --filter=@ifc-lite/cli --force
+          # The CLI retained suite exercises packages/cli/dist (which imports the
+          # default pkg via @ifc-lite/geometry) and pkg-retained. Build pkg +
+          # pkg-extras + pkg-retained here while skipping the seven unrelated
+          # independent payloads (~13 min saved), keeping --force so neither
+          # dist/ nor pkg-retained/ can ever be stale.
+          BUILD_RETAINED=1 SKIP_WASM_PAYLOADS=1 node scripts/ci-rust-metrics.mjs retained-cli-build command pnpm build --filter=@ifc-lite/cli --force
+          test -s packages/wasm/pkg/ifc-lite_bg.wasm
           test -s packages/wasm/pkg-retained/ifc-lite_bg.wasm
           test -s packages/cli/dist/retained/run.js
           node scripts/check-wasm-catch-imports.mjs

@@ -613,8 +613,8 @@ it('#14787 repeated walls of a turned model give the same room while the models 
   await turnModel(MODEL, Math.PI / 2, [2, 1, 0]);
   const plane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
   assert.ok(!('refused' in plane));
-  const found = async () => {
-    clearStoreyRoomsCache(); // as in a Room tool that is opened now
+  const found = async (kept = false) => {
+    if (!kept) clearStoreyRoomsCache(); // as in a Room tool that is opened now
     const rooms = storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane);
     assert.equal(rooms.status, 'ready');
     return { walls: rooms.walls, rooms: rooms.rooms.map(({ inner }) => corners(inner)) };
@@ -622,7 +622,8 @@ it('#14787 repeated walls of a turned model give the same room while the models 
   const before = await found();
   assert.deepEqual([before.walls, before.rooms.length], [4, 1]);
   // A re-align takes the turns out of the drawn shapes, and waits in between (for a coordinate system, for instance).
-  assert.deepEqual(await withModelRotationsUnbaked(found), before, 'during');
+  assert.deepEqual(await withModelRotationsUnbaked(() => found()), before, 'during');
+  assert.deepEqual(await found(true), before, 'what the tool keeps from then');
   assert.deepEqual(await found(), before, 'afterwards');
   await assert.rejects(withModelRotationsUnbaked(() => Promise.reject(new Error('no coordinate system'))), /no coordinate system/);
   assert.deepEqual(await found(), before, 'after one that failed');

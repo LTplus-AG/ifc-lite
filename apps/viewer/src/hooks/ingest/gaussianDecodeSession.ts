@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import type { GaussianDecoded } from './gaussianDecoded.js';
-import { gaussianFailureReply, type GaussianFailureReply } from './gaussianFailure.js';
+import { GaussianFailure, gaussianFailureReply, type GaussianFailureReply } from './gaussianFailure.js';
 
 /**
  * #9018 streaming decode protocol of the dedicated Gaussian worker. `open` reads the
@@ -46,16 +46,16 @@ export function createGaussianDecodeSession(open: (file: File, summary?: Gaussia
   return async (request: GaussianDecodeRequest): Promise<{ reply: GaussianDecodeReply; transfer: Transferable[] }> => {
     try {
       if (request.type === 'open') {
-        if (stream || opening) throw new Error('A Gaussian decode session opens one capture.');
+        if (stream || opening) throw new GaussianFailure('sessionBusy');
         opening = true;
         stream = await open(request.file, request.summary);
         return { reply: { ok: true, type: 'summary', summary: stream.summary }, transfer: [] };
       }
-      if (!stream) throw new Error('No Gaussian capture is open.');
+      if (!stream) throw new GaussianFailure('sessionNotOpen');
       if (request.recycle && typeof request.recycle === 'object') stream.recycle?.(request.recycle);
       const { start, count } = request;
       if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count) || start < 0 || count < 1 || start + count > stream.summary.count) {
-        throw new Error('Gaussian row request outside the capture.');
+        throw new GaussianFailure('rowRange');
       }
       const columns = await stream.rows(start, count);
       const transfer = [...new Set(Object.values(columns).map(column => column.buffer))];

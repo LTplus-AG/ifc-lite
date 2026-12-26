@@ -240,7 +240,7 @@ export function useInformationValidation(): UseInformationValidationResult {
     const job = beginActivity({ kind: 'check', title: 'activityTray.job.validation', panel: 'validation', subject: file.name,
       cancel: cancelThisRun });
     let outcome: 'completed' | 'failed' | 'cancelled' = 'cancelled';
-    let detail: string | undefined;
+    let failure: Refusal | undefined;
 
     setRunning(true);
     setProgress(null);
@@ -281,13 +281,12 @@ export function useInformationValidation(): UseInformationValidationResult {
       // see `resolveValidationTarget.ts`'s `IdsErrorState` doc); only the
       // FALLBACK, shown when there is no such message, is a fixed
       // user-visible string and goes through the catalogue.
-      const failure = err instanceof Error ? refusalFrom(err) : refusal('validationPanel.error.validationFailed');
-      detail = failure.reason;
+      failure = err instanceof Error ? refusalFrom(err) : refusal('validationPanel.error.validationFailed');
       setError(failure);
       outcome = 'failed';
     } finally {
       federation.dispose();
-      finishActivity(job, outcome, detail ? { detail } : {});
+      finishActivity(job, outcome, failure ? { detail: failure.reason, ...(failure.message && { detailMessage: failure.message }) } : {});
       if (abortRef.current === controller) abortRef.current = null;
       if (stillWanted(myEpoch)) {
         setRunning(false);

@@ -173,3 +173,35 @@ test('a lost part of the area comes before the remarks on single buildings', asy
     assert.equal(issues?.length, 13, 'nothing is left out');
   }
 });
+
+test('an incomplete layer the panel declines never reaches the scene; a complete one is not asked about (#15339)', async () => {
+  const cityOf = async (gap: string | null) => {
+    const snapshot = await contextSnapshotFromCityModel({
+      version: '2.0', metadata: { referenceSystem: 'EPSG:28992' }, complete: true, diagnostics: [],
+      features: [{
+        id: 'building', object_type: 'Building', parents: [], children: [], attributes: {}, origin: [121_350, 487_350, 2],
+        mesh: { positions: [0, 0, 0, 10, 0, 0, 0, 10, 0], normals: [0, 0, 1, 0, 0, 1, 0, 0, 1], indices: [0, 1, 2],
+          parts: [{ name: 'RoofSurface', first_index: 0, index_count: 3, geometry_index: 0, surface_index: 0, boundary_path: [0], lod: '2.2', semantic: null }] },
+      }],
+    }, { id: '3dbag:area', name: '3DBAG', rights: { display: 'allow', analysis: 'allow', export: 'allow', offline: 'allow', cache: 'allow' } });
+    const [layer] = snapshot.layers;
+    layer.complete = gap === null;
+    if (gap) layer.coverage = { ...layer.coverage, status: 'partial', reasons: [gap] };
+    if (gap) layer.issues.push({ code: '3dbag-area-partial', severity: 'warning', message: gap });
+    return encodeContextSnapshotGlb(snapshot);
+  };
+  const asked: string[] = [];
+  const onIncompleteLayer: SiteContextArrival['onIncompleteLayer'] = issues => { asked.push(issues[0]?.message ?? ''); return true; };
+  assert.deepEqual(await load('whole', 'same-crs', startRun({ onIncompleteLayer }, 'buildings'), await cityOf(null)), []);
+  assert.deepEqual(asked, []);
+  const used = contextBudgetLedger.snapshot().used;
+  assert.deepEqual(await load('part', 'same-crs', startRun({ onIncompleteLayer }, 'buildings'), await cityOf('HTTP 503 on page 3')), [], 'the panel reports it, not the global error');
+  assert.deepEqual(asked, ['HTTP 503 on page 3']);
+  assert.deepEqual(loaded(), ['project', 'whole']);
+  assert.deepEqual(contextBudgetLedger.snapshot().used, used);
+
+  // Not declined, as for a wider area: the part replaces the whole one.
+  assert.deepEqual(await load('part', 'same-crs', startRun({ onIncompleteLayer: () => false }, 'buildings'), await cityOf('HTTP 503 on page 3')), []);
+  assert.deepEqual(loaded(), ['project', 'part']);
+  assert.equal(useViewerStore.getState().siteContextCategories.buildings?.status, 'partial');
+});

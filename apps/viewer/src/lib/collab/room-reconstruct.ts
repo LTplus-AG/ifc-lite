@@ -33,7 +33,7 @@ import { pathInRoomSlot, roomModelIdFor, roomModelNameFor } from './model-slot-r
 import { RoomEntityIds } from './room-entity-ids';
 import { dropReplacedMeshes, geometryCount, sameShapes, shapesIn, slotGeometry } from './room-slot-shapes';
 import type { ParsedRoomStepSource } from './room-step-source';
-import { applyRoomSpatialContext } from './room-spatial-context';
+import { applyRoomSpatialContext, currentSpatialFacts } from './room-spatial-context';
 import { applyRoomUnits } from './room-units';
 import { applyRoomQuantityTypes } from './room-quantity-types';
 import { attachRoomStepSource } from './room-step-attach';
@@ -211,7 +211,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
       const diagnostics = hydrateStructuredEntityAttributes(payload.dataStore, payload.pathToId, structuredForPath, slot.schemaVersion, helperClasses);
       for (const diagnostic of diagnostics) deps.notify(collabNotice.roomAttribute(diagnostic));
     }
-    applyRoomSpatialContext(payload, slot, deps.notify);
+    applyRoomSpatialContext(payload, currentSpatialFacts(session.doc, slot), deps.notify);
     applyRoomUnits(payload.dataStore, slot);
     applyRoomQuantityTypes(payload.dataStore, payload.pathToId, declared);
     registerStoreSlot(payload.dataStore, slot);

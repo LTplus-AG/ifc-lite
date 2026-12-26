@@ -40,7 +40,7 @@ class BlobReadSource implements ReadSource {
   private closed = false;
   constructor(private readonly blob: Blob) { this.size = blob.size; }
   read(start = 0, end = this.size): ReadStream {
-    if (this.closed) throw new Error('Source has been closed');
+    if (this.closed) throw new GaussianFailure('sourceClosed');
     const from = Math.max(0, Math.min(start, this.size));
     return new BlobReadStream(this.blob, from, Math.max(from, Math.min(end, this.size)));
   }
@@ -70,7 +70,7 @@ function windowOf(source: ChunkSource, first: number, chunks: number, rows: numb
     meta: { ...source.meta, numGaussians: rows, lodCounts: [rows], numChunks: [chunks] },
     read: request => {
       // materializeToDataTable reads whole chunks; a gather would need its indices offset, and is never issued here.
-      if (!('chunkIndex' in request)) throw new Error('A Gaussian decode window reads whole chunks only.');
+      if (!('chunkIndex' in request)) throw new GaussianFailure('windowChunk');
       return source.read({ ...request, chunkIndex: request.chunkIndex + first });
     },
     close: async () => {},
@@ -167,7 +167,7 @@ async function openDecoder(file: File, windowRows: number): Promise<Decoder> {
     if (meta.numGaussians !== admission.count || meta.shBands !== admission.shDegree
       || meta.numLods !== 1 || meta.model !== 'default'
       || !GAUSSIAN_LAYERS.every(layer => meta.availableLayers.has(layer))) {
-      throw new Error('Unsupported or inconsistent decoded Gaussian schema.');
+      throw new GaussianFailure('decodedSchema');
     }
     const count = meta.numGaussians;
     const shDegree = meta.shBands as 0 | 1 | 2 | 3;
@@ -183,7 +183,7 @@ async function openDecoder(file: File, windowRows: number): Promise<Decoder> {
         const windowStart = first * chunkSize;
         const windowEnd = Math.min(count, last * chunkSize);
         const table = await materializeGaussianLayers(windowOf(opened, first, last - first, windowEnd - windowStart), pool);
-        if (table.numRows !== windowEnd - windowStart) throw new Error('Unsupported or inconsistent decoded Gaussian schema.');
+        if (table.numRows !== windowEnd - windowStart) throw new GaussianFailure('decodedSchema');
         const rows = end - start;
         const offset = start - windowStart;
         const columns = table.columns.map(column => {
@@ -207,7 +207,7 @@ async function openDecoder(file: File, windowRows: number): Promise<Decoder> {
 async function summarizeWith(decoder: Decoder, start: number, end: number): Promise<GaussianSummaryPart> {
   const { count, shDegree, chunkSize } = decoder;
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end > count || start >= end) {
-    throw new Error('Gaussian summary range outside the capture.');
+    throw new GaussianFailure('summaryRange');
   }
   const bounds = emptyGaussianBounds();
   const basis = (shDegree + 1) ** 2 - 1;
@@ -251,7 +251,7 @@ export function mergeGaussianSummaries(parts: readonly GaussianSummaryPart[], co
   let maxAbs = 0;
   let next = 0;
   for (const part of sorted) {
-    if (part.start !== next || part.count !== count || part.shDegree !== shDegree) throw new Error('Gaussian summary parts disagree with the capture.');
+    if (part.start !== next || part.count !== count || part.shDegree !== shDegree) throw new GaussianFailure('summaryMismatch');
     for (let axis = 0; axis < 3; axis++) {
       bounds.min[axis] = Math.min(bounds.min[axis], part.bounds.min[axis]);
       bounds.max[axis] = Math.max(bounds.max[axis], part.bounds.max[axis]);
@@ -260,7 +260,7 @@ export function mergeGaussianSummaries(parts: readonly GaussianSummaryPart[], co
     maxAbs = Math.max(maxAbs, part.maxAbsShCoefficient);
     next = part.end;
   }
-  if (next !== count) throw new Error('Gaussian summary parts disagree with the capture.');
+  if (next !== count) throw new GaussianFailure('summaryMismatch');
   return {
     count, shDegree, centerBounds: bounds, decodeOrigin: gaussianBoundsOrigin(bounds),
     effectiveShDegree: effective as 0 | 1 | 2 | 3, maxAbsShCoefficient: maxAbs,
@@ -295,7 +295,7 @@ export async function openGaussianDecodeStream(
     const { count, shDegree } = decoder;
     let summary = known;
     if (summary) {
-      if (summary.count !== count || summary.shDegree !== shDegree) throw new Error('The Gaussian capture changed since it was opened.');
+      if (summary.count !== count || summary.shDegree !== shDegree) throw new GaussianFailure('captureChanged');
     } else {
       const [own, ...others] = gaussianSummaryRanges(count, decoder.chunkSize, 1 + Math.max(0, helpers?.count ?? 0));
       const remote: Promise<Array<GaussianSummaryPart | null>> = others.length > 0 && helpers ? helpers.summarize(others) : Promise.resolve(others.map(() => null));
@@ -331,7 +331,7 @@ export async function openGaussianDecodeStream(
       summary,
       rows(start, rows) {
         if (!Number.isSafeInteger(start) || !Number.isSafeInteger(rows) || start < 0 || rows < 1 || start + rows > count) {
-          return Promise.reject(new Error('Gaussian row request outside the capture.'));
+          return Promise.reject(new GaussianFailure('rowRange'));
         }
         const result = ahead?.start === start && ahead.rows === rows ? ahead.result : serial(() => decodeRows(start, rows));
         ahead = null;

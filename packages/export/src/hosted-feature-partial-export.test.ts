@@ -9,6 +9,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { stepString } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { EMPTY_SOURCE_BYTES, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { exportAnonymizedSubset } from './anonymize-export.js';
@@ -279,6 +280,36 @@ describe('reporting selected hosted features omitted with their host (#15096)', 
       { entityId: createdPos, type: 'IFCSURFACEFEATURE', name: 'Created Positional', reason: 'host-excluded' },
       { entityId: createdCompeting, type: 'IFCPROJECTIONELEMENT', name: 'Created Winner', reason: 'host-excluded' },
       { entityId: createdCleared, type: 'IFCSURFACEFEATURE', name: '', reason: 'host-excluded' },
+    ]);
+  });
+
+  it('keeps token-like { literal } names in excluded-feature warnings and IFCX reports (#14568)', async () => {
+    const store = await parse();
+    const view = new MutablePropertyView(store.properties, 'm');
+    const editor = new StoreEditor(store, view);
+    const rawGuid = (id: number) => String(id).padStart(22, '0');
+
+    const createdHash = editor.addEntity('IfcOpeningElement', [rawGuid(96), '$', stepString('#12'), '$', '$', '$', '$', '$', '$']).expressId;
+    editor.addEntity('IfcRelVoidsElement', [rawGuid(97), '$', '$', '$', '#30', `#${createdHash}`]);
+
+    const createdDollar = editor.addEntity('IfcOpeningElement', [rawGuid(98), '$', stepString('$'), '$', '$', '$', '$', '$', '$']).expressId;
+    editor.addEntity('IfcRelVoidsElement', [rawGuid(99), '$', '$', '$', '#30', `#${createdDollar}`]);
+
+    editor.setPositionalAttribute(40, 2, stepString('.A.'));
+
+    const visibility = visibleOnly({ isolated: [1, 10, 31, 40, createdHash, createdDollar] });
+    const step = new StepExporter(store, view).export({ schema: 'IFC4X3', ...visibility });
+    expect(step.stats.warnings).toEqual([
+      "IfcOpeningElement #40 '.A.' was left out of the export because its host element is not in the export.",
+      `IfcOpeningElement #${createdHash} '#12' was left out of the export because its host element is not in the export.`,
+      `IfcOpeningElement #${createdDollar} '$' was left out of the export because its host element is not in the export.`,
+    ]);
+
+    const ifcx = new Ifc5Exporter(store, null, view).export(visibility);
+    expect(ifcx.stats.leftOutElements).toEqual([
+      { entityId: 40, type: 'IFCOPENINGELEMENT', name: '.A.', reason: 'host-excluded' },
+      { entityId: createdHash, type: 'IFCOPENINGELEMENT', name: '#12', reason: 'host-excluded' },
+      { entityId: createdDollar, type: 'IFCOPENINGELEMENT', name: '$', reason: 'host-excluded' },
     ]);
   });
 });

@@ -18,7 +18,8 @@ const SCALAR_BYTES: Readonly<Record<string, number>> = {
 const DECODE_DIRECTIVES = ['ply', 'format', 'element', 'property', 'comment', 'end_header'];
 const DECODE_TYPES = ['char', 'uchar', 'short', 'ushort', 'int', 'uint', 'float', 'double'];
 
-import { GAUSSIAN_FAILURE, type GaussianFailureCode } from './gaussianFailure.js';
+import { GAUSSIAN_FAILURE, type GaussianCoreFailureCode, type GaussianFailureCode, type GaussianFailureParams } from './gaussianFailure.js';
+import type { GltfSplatFailureCode, GltfSplatFailureParams } from './gaussianGltfFailure.js';
 export type { CaptureFormat as GaussianCaptureFormat } from '@/lib/analytics-capture-events';
 
 export type GaussianAdmission =
@@ -26,10 +27,18 @@ export type GaussianAdmission =
   | { kind: 'capture'; format: GaussianCaptureFormat; count: number; shDegree: number }
   /** `breach` names the launch limit a well-formed capture exceeds, for a translated refusal.
    * `format` is what the content claimed to be (PLY magic, GLB framing or neither), for diagnostics. */
-  | { kind: 'invalid'; reason: string; code?: GaussianFailureCode; breach?: GaussianLimitBreach; format?: GaussianCaptureFormat };
+  | {
+    kind: 'invalid';
+    reason: string;
+    code?: GaussianFailureCode;
+    gltfCode?: GltfSplatFailureCode;
+    params?: GaussianFailureParams | GltfSplatFailureParams;
+    breach?: GaussianLimitBreach;
+    format?: GaussianCaptureFormat;
+  };
 
 type Invalid = Extract<GaussianAdmission, { kind: 'invalid' }>;
-const invalid = (code: GaussianFailureCode): Invalid => ({ kind: 'invalid', reason: GAUSSIAN_FAILURE[code], code });
+const invalid = (code: GaussianCoreFailureCode): Invalid => ({ kind: 'invalid', reason: GAUSSIAN_FAILURE[code], code });
 const BREACH_REASON: Readonly<Record<GaussianLimitBreach['limit'], string>> = {
   'capture-bytes': 'Gaussian capture exceeds the capture size limit.',
   'capture-splats': 'Gaussian capture exceeds the scene splat limit.',

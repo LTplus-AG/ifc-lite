@@ -10230,6 +10230,7 @@
     "SCHEMA_REGISTRY: const",
     "SECONDARY_REL_TYPE_MAP: const",
     "SI_PREFIX_MULTIPLIERS: const",
+    "SKIP_DISPLAY_ATTRS: const",
     "STEP_TRIVIA: const",
     "STRUCTURAL_DERIVATION_PSET: const",
     "ScanCompleteness: type",

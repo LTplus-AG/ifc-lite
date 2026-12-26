@@ -11,12 +11,18 @@
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { refusal, type Refusal } from '@/lib/refusal';
 
+/** Models of shared rooms that do not say, or not readably, how they are georeferenced: their own bytes cannot tell either (#14602). */
+const unstatedByRoom = new WeakSet<IfcDataStore>();
+export const markGeoreferenceUnstated = (store: IfcDataStore): void => { unstatedByRoom.add(store); };
+export const markGeoreferenceStated = (store: IfcDataStore): void => { unstatedByRoom.delete(store); };
+
 /** Without its STEP source (or a pre-extracted result, `null` for none) a store cannot say whether it is georeferenced. */
 export function georeferenceKnowable(store: IfcDataStore | null | undefined): store is IfcDataStore {
-  return Boolean(store && (store.georeferencing !== undefined || (store.source?.length && store.entityIndex)));
+  return Boolean(store && !unstatedByRoom.has(store) && (store.georeferencing !== undefined || (store.source?.length && store.entityIndex)));
 }
 
 /** Why a georeferencing edit of this model cannot be saved correctly, or null. */
 export function georefEditRefusal(store: IfcDataStore | null | undefined): Refusal | null {
-  return georeferenceKnowable(store) ? null : refusal('properties.georef.unknownInFile');
+  if (georeferenceKnowable(store)) return null;
+  return refusal(store && unstatedByRoom.has(store) ? 'properties.georef.unknownInRoom' : 'properties.georef.unknownInFile');
 }

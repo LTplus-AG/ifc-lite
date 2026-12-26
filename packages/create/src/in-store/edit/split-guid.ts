@@ -19,11 +19,9 @@
  *   re-done after an undo, reproduces it.
  */
 
-import { stepString } from '@ifc-lite/data';
 import { uuidToIfcGuid, uuidV5 } from '@ifc-lite/encoding';
-import { serializeStepValue } from '@ifc-lite/export';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 
 /** ifc-lite's fixed namespace for split-piece GlobalIds. Never change it:
  *  every derived id in every saved model depends on it. */
@@ -61,15 +59,6 @@ export interface GlobalIdScope {
 function textOf(value: unknown): string | undefined {
   if (typeof value === 'string') return value;
   return value !== null && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string' ? value.literal : undefined;
-}
-
-/**
- * Keep an attribute a new piece took from its source as text. A plain string
- * such as `#12` would be written as a reference; the writer decides which are.
- */
-export function keepAsText(editor: StoreEditor, expressId: number, index: number, text: unknown): void {
-  if (typeof text !== 'string' || serializeStepValue(text) === serializeStepValue(stepString(text))) return;
-  editor.setPositionalAttribute(expressId, index, stepString(text));
 }
 
 /**

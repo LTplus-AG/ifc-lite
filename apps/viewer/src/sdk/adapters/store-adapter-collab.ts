@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { stepString } from '@ifc-lite/data';
 import { noteSentTogether } from '@/lib/collab/sent-edits.js';
 import { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -44,7 +45,7 @@ export function initialRoomAttributes(
     const name = names[index];
     if (name && name !== 'GlobalId' && value !== undefined) {
       attributes[`bsi::ifc::prop::${name}`] = encodeRoomAttributeValue(
-        dataStore, normalizeStepRealAttribute(type, name, value), referenceSlots[index] ?? false, resolvePath, budget,
+        dataStore, normalizeStepRealAttribute(type, name, value === '$' ? null : value), referenceSlots[index] ?? false, resolvePath, budget,
       );
     }
   });
@@ -168,7 +169,7 @@ export function ensureSourceRoomEntities(
         if (edited.has(index)) return edited.get(index);
         const mayRefer = referenceSlots[index] ?? false;
         if (omitFileRecordSlot(entity.type, mayRefer)) return undefined;
-        return withStepReferences(value, mayRefer, budget);
+        return value === '$' ? stepString('$') : withStepReferences(value, mayRefer, budget);
       });
     for (const [index, value] of edited) values[index] = value;
     const base = { expressId, type: entity.type, names, values };

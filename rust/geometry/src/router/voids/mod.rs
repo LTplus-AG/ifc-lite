@@ -51,6 +51,7 @@ pub(crate) mod coaxial_union;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod cut_cache;
 pub(crate) mod closed_cut;
+mod covered_host;
 mod cutter;
 mod flat_contact;
 mod flush;

@@ -96,10 +96,10 @@ export function removedValues(
     const source = rootReader.source(id);
     return [
       ...(store.entities.getName(id) && !now.name ? [NAME] : []),
-      ...(source.description && !now.description ? [DESCRIPTION] : []),
-      ...(source.objectType && !now.objectType ? [OBJECT_TYPE] : []),
-      ...(source.tag && !now.tag ? [TAG] : []),
-      ...(source.longName && !now.longName ? [LONG_NAME] : []),
+      ...(source.description !== undefined && now.description === undefined ? [DESCRIPTION] : []),
+      ...(source.objectType !== undefined && now.objectType === undefined ? [OBJECT_TYPE] : []),
+      ...(source.tag !== undefined && now.tag === undefined ? [TAG] : []),
+      ...(source.longName !== undefined && now.longName === undefined ? [LONG_NAME] : []),
     ];
   };
 

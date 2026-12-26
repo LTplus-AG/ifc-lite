@@ -24,6 +24,7 @@ import { useViewerStore } from '@/store';
 import { listIonExportModels } from '../export-model-selection';
 import { MESH_DERIVED_EXPORTS, EXACT_ONLY_EXPORTS } from '@/lib/export/native-policy';
 import { activeModelName, downloadBlob, downloadFile, downloadDataUrl, modelExportFilename } from '@/lib/export/download';
+import { hasAllFederatedLayersDisabled } from '@/lib/export/step-records-reason';
 import { capturePhotorealScreenshot, photorealActive } from '@/lib/photoreal/photoreal-host';
 import { toast } from '@/components/ui/toast';
 import { recordActivity } from '@/lib/activity/activity-journal';
@@ -115,6 +116,10 @@ export function useExportCommands(surface: ExportSurface) {
       const sourceName = activeModelName(state);
       const filename = modelExportFilename(sourceName, 'csv', CSV_SUFFIX[type]);
       const mutationView = state.activeModelId ? state.getMutationView(state.activeModelId) : null;
+      if (hasAllFederatedLayersDisabled(sourceStore) && !(mutationView?.getNewEntities?.().length)) {
+        toast.error(t('notices.export.allLayersDisabled'));
+        return;
+      }
       await recordActivity({ kind: 'export', title: CSV_ACTIVITY_TITLE[type],
         subject: `${sourceName}${activeModelOnlyNote}` }, async () => {
         // The model as edited, not the file as loaded (#5397).
@@ -147,6 +152,10 @@ export function useExportCommands(surface: ExportSurface) {
       const { buildCommandPaletteJsonEntities } = await import('../commandPaletteJsonExport');
       if (hasUnboundedStreamingModel(useViewerStore.getState().models)) throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
       const entities = buildCommandPaletteJsonEntities(sourceStore, mutationView);
+      if (entities.length === 0 && hasAllFederatedLayersDisabled(sourceStore)) {
+        toast.error(t('notices.export.allLayersDisabled'));
+        return;
+      }
 
       const json = JSON.stringify({ entities }, null, 2);
       downloadFile(json, filename, 'application/json');

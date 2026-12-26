@@ -8,12 +8,12 @@ import { composeIfcx, parseIfcxJson, type ComposedNode, type IfcxFile } from '@i
 import type { IfcDataStore } from '@ifc-lite/parser';
 
 type IfcxNodeJson = IfcxFile['data'][number];
-type ParsedStack = { first: IfcxFile; data: IfcxNodeJson[] } | null;
+type ParsedStack = { first: IfcxFile | null; data: IfcxNodeJson[] } | null;
 const parsedByStore = new WeakMap<IfcDataStore, ParsedStack>();
 
 function federatedIfcxLayers(store: IfcDataStore): Array<{ buffer: ArrayBuffer }> | undefined {
   const layers = Reflect.get(store, '_federatedBuffers');
-  if (!Array.isArray(layers) || layers.length < 2) return undefined;
+  if (!Array.isArray(layers)) return undefined;
   const parsed: Array<{ buffer: ArrayBuffer }> = [];
   for (const layer of layers) {
     if (!layer || typeof layer !== 'object' || !('buffer' in layer) || !(layer.buffer instanceof ArrayBuffer)) return undefined;
@@ -37,8 +37,12 @@ function parsedIfcxStack(store: IfcDataStore): ParsedStack {
   if (store.schemaVersion === 'IFC5') {
     const layers = federatedIfcxLayers(store);
     if (layers) {
-      const files = layers.map((layer) => parseLayer(layer.buffer));
-      parsed = { first: files[0], data: files.flatMap((file) => file.data) };
+      if (layers.length === 0) {
+        parsed = { first: null, data: [] };
+      } else {
+        const files = layers.map((layer) => parseLayer(layer.buffer));
+        parsed = { first: files[0], data: files.flatMap((file) => file.data) };
+      }
     } else if (store.source?.byteLength) {
       const first = parseIfcxJson(store.source.decodeUtf8(0, store.source.byteLength)) as IfcxFile;
       parsed = { first, data: first.data as IfcxNodeJson[] };
@@ -53,9 +57,28 @@ export function ifcxSourceData(store: IfcDataStore): IfcxNodeJson[] | null {
   return parsedIfcxStack(store)?.data ?? null;
 }
 
+export const ALL_LAYERS_DISABLED_ERROR_NAME = 'AllLayersDisabledError';
+export const ALL_LAYERS_DISABLED_MESSAGE =
+  'All layers are switched off. Switch on at least one layer to export.';
+
+/** True only when `store` comes from a federated IFCX stack whose layers are all switched off. */
+export function allFederatedLayersDisabled(store: IfcDataStore): boolean {
+  if (store.schemaVersion !== 'IFC5') return false;
+  const layers = Reflect.get(store, '_federatedBuffers');
+  return Array.isArray(layers) && layers.length === 0;
+}
+
+/** Refusal raised when exporting a federated IFCX model with all layers off and nothing created. */
+export function createAllLayersDisabledError(): Error {
+  const error = new Error(ALL_LAYERS_DISABLED_MESSAGE);
+  error.name = ALL_LAYERS_DISABLED_ERROR_NAME;
+  return error;
+}
+
 /** Compose the IFCX stack the store was opened from. */
 export function composeIfcxStore(store: IfcDataStore): Map<string, ComposedNode> | null {
   const parsed = parsedIfcxStack(store);
   if (!parsed) return null;
+  if (!parsed.first) return new Map();
   return composeIfcx({ ...parsed.first, data: parsed.data });
 }

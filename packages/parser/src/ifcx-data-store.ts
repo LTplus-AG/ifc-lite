@@ -12,21 +12,30 @@ import { buildTabularDataStore } from './tabular-data-store.js';
  * the regression test from having to fabricate a full hierarchy.
  */
 type IfcxParse = IfcxParseResult;
+type IfcxLayerBuffer = { buffer: ArrayBuffer; name: string; enabled?: boolean };
 type IfcxStoreInput = Pick<
   IfcxParse,
   'fileSize' | 'parseTime' | 'strings' | 'entities' | 'properties' | 'quantities' | 'relationships' | 'georeferencing' | 'georeferencePaths'
 > & {
   spatialHierarchy?: IfcxParse['spatialHierarchy'];
   derivedEntities?: IfcxParse['derivedEntities'];
-  /** Federated parse: strongest layer first, as `LayerStack.getLayers()` returns them. */
-  layerStack?: { getLayers(): readonly { buffer: ArrayBuffer; name: string }[] };
+  /** Federated parse: strongest layer first, as `LayerStack.getEnabledLayers()` / `getLayers()` return them. */
+  layerStack?: {
+    getEnabledLayers?(): readonly IfcxLayerBuffer[];
+    getLayers?(): readonly IfcxLayerBuffer[];
+  };
 };
+
+const COMPOSED_LAYERS_SYMBOL = Symbol.for('ifc-lite.ifcx.composedLayers');
 
 /**
  * Build the `IfcDataStore` from the tables produced by the IFCX parser.
  *
  * The store itself is `buildTabularDataStore`'s; this names what IFCX states
- * about its file.
+ * about its file. For federated inputs, toggling a `LayerStack` requires
+ * recomposing before building a new store; results from `parseFederatedIfcx`
+ * and `addIfcxOverlay` carry a snapshot of the enabled layers that produced
+ * their tables so the store cannot drift from them.
  */
 export function buildIfcxDataStore(ifcxResult: IfcxStoreInput, buffer: ArrayBuffer): IfcDataStore {
   const georef = ifcxResult.georeferencing;
@@ -52,9 +61,19 @@ export function buildIfcxDataStore(ifcxResult: IfcxStoreInput, buffer: ArrayBuff
       ...(ifcxResult.georeferencePaths ? { ifcxPaths: ifcxResult.georeferencePaths } : {}),
     } : undefined,
   });
-  // `getLayers()` is strongest first; composition reads weakest first.
-  const layers = ifcxResult.layerStack?.getLayers();
-  if (layers && layers.length >= 2) {
+  // Prefer the exact enabled-layer snapshot captured when `ifcxResult` was
+  // composed; otherwise fall back to `layerStack.getEnabledLayers()` (strongest
+  // first -> reversed to weakest first for composition).
+  const snapshot = Reflect.get(ifcxResult, COMPOSED_LAYERS_SYMBOL);
+  if (Array.isArray(snapshot)) {
+    Object.assign(store, {
+      _federatedBuffers: snapshot.map(({ buffer: layer, name }: IfcxLayerBuffer) => ({ buffer: layer, name })),
+    });
+  } else if (ifcxResult.layerStack) {
+    const stack = ifcxResult.layerStack;
+    const layers = stack.getEnabledLayers
+      ? stack.getEnabledLayers()
+      : (stack.getLayers?.().filter((layer) => layer.enabled !== false) ?? []);
     Object.assign(store, {
       _federatedBuffers: [...layers].reverse().map(({ buffer: layer, name }) => ({ buffer: layer, name })),
     });

@@ -131,6 +131,7 @@ export const noticesFr = {
   'notices.export.noChanges': 'Aucune modification à exporter',
   'notices.export.noStepSource': 'Le modèle n’a pas de source IFC STEP dans laquelle exporter les modifications',
   'notices.export.noIfcData': 'Aucune donnée IFC disponible pour l’export',
+  'notices.export.allLayersDisabled': 'Tous les calques sont désactivés. Activez au moins un calque pour exporter.',
   'notices.export.someSkipped': 'Modèles exportés : {exported} sur {total} — ignorés : {skipped} ({reason})',
   'notices.export.file': { one: '{file} exporté ({count} modification)', many: '{file} exporté ({count} modifications)', other: '{file} exporté ({count} modifications)' },
   'notices.export.models': { one: '{models} modèles exportés ({count} modification)', many: '{models} modèles exportés ({count} modifications)', other: '{models} modèles exportés ({count} modifications)' },

@@ -18,6 +18,7 @@ import { appendCreatedParquetEntityRows } from './parquet-created-entity-rows.js
 import { parquetRelationshipOverlay, parquetRelationshipRows } from './parquet-relationship-rows.js';
 import { buildIndexBufferColumns, buildMeshColumns, buildVertexBufferColumns } from './parquet-geometry-tables.js';
 import { buildParquetMetadata } from './parquet-metadata.js';
+import { allFederatedLayersDisabled, createAllLayersDisabledError } from './ifc5-ifcx-compose.js';
 
 export interface ParquetExportOptions {
     includeGeometry?: boolean;
@@ -66,10 +67,18 @@ export class ParquetExporter {
         return getEffectiveEntityIndex(this.store, this.mutationView, true);
     }
 
+    private assertExportableLayers(): void {
+        if (!allFederatedLayersDisabled(this.store)) return;
+        const effective = this.getEffective();
+        const count = effective ? effective.size : this.store.entities.count;
+        if (count === 0) throw createAllLayersDisabledError();
+    }
+
     /**
      * Export full model to .bos archive.
      */
     async exportBOS(options: ParquetExportOptions = {}): Promise<Uint8Array> {
+        this.assertExportableLayers();
         const files = new Map<string, Uint8Array>();
 
         // Non-geometry files
@@ -105,6 +114,7 @@ export class ParquetExporter {
      * Export individual Parquet file.
      */
     async exportTable(tableName: string): Promise<Uint8Array> {
+        this.assertExportableLayers();
         switch (tableName) {
             case 'entities': return this.writeEntities();
             case 'properties': return this.writeProperties();

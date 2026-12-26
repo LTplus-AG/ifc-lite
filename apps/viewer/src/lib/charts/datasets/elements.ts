@@ -106,6 +106,8 @@ export function buildElementsDataset(
     return { ...field, ...(unit ? { unit } : {}) };
   });
   const fieldIndex = new Map(resolvedFields.map((field, index) => [elementFieldColumnId(field), index]));
+  // elementsDataset reads each deduplicated field in order for every row.
+  const lastField = [...fieldIndex.keys()].at(-1);
   const models: ElementsDatasetModel[] = [];
   for (const model of state.models.values()) {
     const store = model.ifcDataStore;
@@ -113,7 +115,7 @@ export function buildElementsDataset(
     const include = includes?.get(model.id) ?? (includes ? new Set<number>() : undefined);
     // The store's federation id rule, not offset arithmetic of our own.
     const modelId = model.id;
-    const reader = resolvedFields.length > 0 ? createElementFieldReader(store, state.mutationViews.get(modelId)) : undefined;
+    const reader = resolvedFields.length > 0 ? createElementFieldReader(store, state.mutationViews.get(modelId), resolvedFields) : undefined;
     const mutationView = state.mutationViews.get(modelId);
     const bindingModel = { id: modelId, name: model.name ?? modelId, store, view: mutationView };
     // Build parent maps on the first included row of this synchronous scan.
@@ -135,8 +137,11 @@ export function buildElementsDataset(
       valueRevision: `${model.sourceFingerprint ?? model.sourceContentHash ?? model.loadedAt}:${state.mutationVersion}:${JSON.stringify(state.unitDisplayOverrides)}`,
       ...(reader ? {
         readField: (expressId, field) => {
-          const index = fieldIndex.get(elementFieldColumnId(field)) ?? -1;
-          const cell = reader.readResolved(expressId, field);
+          const key = elementFieldColumnId(field);
+          const index = fieldIndex.get(key) ?? -1;
+          const cell = fieldIndex.size > 1
+            ? reader.readRowField(expressId, field, key === lastField)
+            : reader.readResolved(expressId, field);
           if (index < 0) return cell;
           return resolveFieldCell(cell, { field, index, columnUnit: resolvedFields[index].unit, modelId, projectUnits: modelUnits.get(modelId), resolver });
         },

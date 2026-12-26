@@ -31,6 +31,7 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { createLensDataProvider } from '../lens/adapter';
 import { evaluateLensGroups } from '../lens/evaluate-lens-groups';
 import { createListDataProvider } from '../lists/adapter';
+import { withNamedListSetReads } from '../lists/project-unit-quantities';
 import { runListFederated } from '../lists/run-list';
 import { buildElementsDataset } from '../charts/datasets/elements';
 import { applyChartFilter, resolveChartFilter } from '../charts/source-filter';
@@ -414,10 +415,13 @@ describe('viewer reader type-object parity across no view / untouched view / unr
       assert.equal(lensProvider.getQuantityValue?.(208, 'Qto_UnusedTypeOnly', 'NetVolume'), undefined, `${label}: Lens getQuantityValue excludes type`);
       assert.deepEqual(lensProvider.getQuantitySets?.(208), [], `${label}: Lens getQuantitySets excludes type`);
 
-      // Lists targeting IfcWallType read the type object's own HasPropertySets quantity set.
+      // Lists targeting IfcWallType read the type object's own HasPropertySets quantity set (including with withNamedListSetReads).
       const listProvider = createListDataProvider(store, 'm1', undefined, view);
       const qsets = listProvider.getQuantitySets(208);
       assert.equal(qsets.find((s) => s.name === 'Qto_UnusedTypeOnly')?.quantities[0]?.value, 9.5, `${label}: List reads type HasPropertySets qset`);
+      const namedProvider = withNamedListSetReads(listProvider, store);
+      assert.equal(namedProvider.getPropertySetsByName?.(208, 'Pset_UnusedTypeOnly'), undefined, `${label}: withNamedListSetReads delegates type psets to provider`);
+      assert.equal(namedProvider.getQuantitySetsByName?.(208, 'Qto_UnusedTypeOnly'), undefined, `${label}: withNamedListSetReads delegates type qsets to provider`);
 
       // Search schema omits type-only qsets in whole-model discovery and includes them when IfcWallType is selected.
       const whole = discoverPropertyAndQuantitySchema(store, undefined, view ?? null);

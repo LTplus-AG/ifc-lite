@@ -4,6 +4,7 @@
 
 import path from 'node:path';
 import { defineConfig } from 'vitest/config';
+import { cgroupWorkerLimit } from '../../scripts/lib/vitest-workers.mjs';
 
 export default defineConfig({
   resolve: {
@@ -45,6 +46,7 @@ export default defineConfig({
     },
   },
   test: {
+    ...cgroupWorkerLimit(),
     reporters: [
       'default',
       ...(process.env.GITHUB_ACTIONS === 'true' ? ['github-actions'] : []),

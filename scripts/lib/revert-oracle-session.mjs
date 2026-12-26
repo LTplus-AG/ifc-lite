@@ -28,6 +28,7 @@ import {
 export function createOracleSession({ root, json }) {
   // Restoration state; `die()` consults it on every exit.
   let restoration = 'not-required', patchPath = null, restorationPaths = [], headSha = null;
+  let restoreHooks = [];
   let resultContext = { base: null, head: null, production: [], tests: [] };
   const resultEmitter = createResultEmitter(json);
   const invocationId = randomUUID();
@@ -126,11 +127,35 @@ export function createOracleSession({ root, json }) {
     for (const p of prodPaths) console.log(`  reverted: ${p}`);
   }
 
+  function runRestoreHooks(context) {
+    const hooks = restoreHooks;
+    restoreHooks = [];
+    let ok = true;
+    for (const hook of hooks) {
+      try {
+        if (hook() === false) {
+          ok = false;
+          console.error(`\n[revert-oracle] !!! RESTORE HOOK FAILED (${context}) !!!`);
+        }
+      } catch (err) {
+        ok = false;
+        console.error(`\n[revert-oracle] !!! RESTORE HOOK THREW (${context}) !!!\n${err?.message ?? err}`);
+      }
+    }
+    return ok;
+  }
+
   function restore(context) {
-    if (restoration === 'not-required' || restoration === 'verified') return true;
-    if (restoration === 'failed' || !patchPath) return false;
+    if (restoration === 'not-required' || restoration === 'verified') {
+      return restoreHooks.length === 0 ? true : runRestoreHooks(context);
+    }
+    if (restoration === 'failed' || !patchPath) {
+      runRestoreHooks(context);
+      return false;
+    }
     const r = rawGit(['-c', 'core.autocrlf=false', 'apply', patchPath]);
     if (r.error || r.status !== 0) {
+      runRestoreHooks(context);
       restoration = 'failed';
       console.error(`\n[revert-oracle] !!! RESTORE FAILED (${context}) !!!`);
       console.error(r.error?.message ?? (r.stderr || '').trim());
@@ -140,8 +165,13 @@ export function createOracleSession({ root, json }) {
     }
     const checkoutError = normalizeRestoredPaths(rawGit, headSha, restorationPaths);
     if (checkoutError) {
+      runRestoreHooks(context);
       restoration = 'failed';
       console.error(`\n[revert-oracle] !!! RESTORE NORMALISATION FAILED (${context}) !!!\n${checkoutError}\nPreserve the post-test edit by committing or stashing it, then rerun from a clean working tree.`);
+      return false;
+    }
+    if (!runRestoreHooks(context)) {
+      restoration = 'failed';
       return false;
     }
     const statusRun = rawGit(['status', '--porcelain']);
@@ -196,5 +226,7 @@ export function createOracleSession({ root, json }) {
     setContext(patch) { resultContext = { ...resultContext, ...patch }; },
     /** Names the patch file `revert` and `restore` apply, and what restore re-checks out. */
     armPatch(path, { head, paths }) { patchPath = path; headSha = head; restorationPaths = paths; },
+    /** Registers a cleanup/restore callback (e.g. built `dist/` backups) run during `restore()`. */
+    onRestore(fn) { restoreHooks.push(fn); },
   };
 }

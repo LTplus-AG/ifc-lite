@@ -875,6 +875,13 @@ drag tool commits on `pointerup` stays held. Each new edit restarts the
 close, so it gets its own drain and frames; the first edit's cap still
 bounds the window.
 
+## Playback in the Gantt panel (#15259)
+
+**Shipped: a task bar gets its phase (not started, running, done) instead of the playback time, the layers that do not depend on the time are memoised, and the panel hands stable callbacks to the task tree.**
+Every playback step used to render every row, bar and grid line again. The memo around the bars and around the task tree could never hold: the bars got the time itself, and the panel made new callbacks on each step. Opening a large schedule still mounts every row and bar.
+
+**Lesson:** a `memo` only pays off if everything passed in stays the same. Count renders per step in a test, because nothing else shows that a memo stopped working.
+
 ## Hierarchy rows survive a loaded-tower edit (#10535, part)
 
 **Partial lever; the F5 edit target is still open.** A fiber census of one

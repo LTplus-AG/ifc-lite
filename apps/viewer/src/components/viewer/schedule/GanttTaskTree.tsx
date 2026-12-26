@@ -56,12 +56,14 @@ function rowLabel({ task }: FlattenedTask): string {
 /**
  * The rows that set the column widths. The browser sizes the columns by the rows
  * in the page, so these stay in it, or the columns would move while scrolling.
- * The width of a name is an estimate, so the five longest are kept.
+ * Names are measured in the normal weight, so the five widest are kept.
  */
 function widestRows(rows: readonly FlattenedTask[]): number[] {
   const top = (width: (row: FlattenedTask) => number, n: number) => rows.map((row, index) => ({ index, width: width(row) }))
     .sort((a, b) => b.width - a.width).slice(0, n).map(({ index }) => index);
-  return [...top((row) => row.depth * 14 + rowLabel(row).length * 6, 5),
+  const text = document.createElement('canvas').getContext('2d');
+  if (text) text.font = `12px ${getComputedStyle(document.body).fontFamily}`;
+  return [...top((row) => row.depth * 14 + (text ? text.measureText(rowLabel(row)).width : rowLabel(row).length * 6), 5),
     ...top(({ task }) => formatDurationShort(taskDurationIso(task)).length, 1)];
 }
 
@@ -113,7 +115,7 @@ export const GanttTaskTree = memo(function GanttTaskTree({
   const afterGap = (at: number, row: React.ReactElement) => {
     const left = indices[at] - (at > 0 ? indices[at - 1] + 1 : 0);
     return left === 0 ? row : [
-      <tr key={`gap-${indices[at]}`} aria-hidden="true" style={{ height: left * GANTT_ROW_HEIGHT }}><td colSpan={2} className="p-0" /></tr>,
+      <tr key={`gap-${indices[at]}`} aria-hidden="true" style={{ height: left * GANTT_ROW_HEIGHT }}><td colSpan={2} aria-hidden="true" className="p-0" /></tr>,
       row,
     ];
   };

@@ -917,9 +917,12 @@ test('a large schedule in a window of its own is printed in full and fills a hig
   assert.ok(drawnRows(host) > 2000 / GANTT_ROW_HEIGHT);
 });
 
-test('the rows that set the column widths stay in the page', () => {
+test('the rows that set the column widths stay in the page', (t) => {
+  // happy-dom has no canvas: capital letters twice as wide as small ones.
+  t.mock.method(HTMLCanvasElement.prototype, 'getContext', () => ({ measureText: (text: string) => ({ width: text.replace(/[A-Z]/g, 'nn').length }) }));
   const data = buildSchedule(LARGE);
-  data.tasks[300].name = 'A name that is much longer than the pane of the task tree is wide';
+  data.tasks[300].name = 'INSTALL DUCTWORK AND MAIN RISERS';
+  for (let i = 310; i < 315; i++) data.tasks[i].name = 'install the fittings and little details';
   const time = data.tasks[400].taskTime;
   assert.ok(time);
   time.scheduleDuration = 'P1234D';
@@ -929,6 +932,17 @@ test('the rows that set the column widths stay in the page', () => {
   assert.ok(drawn().includes('301') && drawn().includes('401'));
   scrollPane(paneOf(container, 'gantt-task-tree'), 550 * GANTT_ROW_HEIGHT);
   assert.ok(drawn().includes('301') && drawn().includes('401'));
+});
+
+test('the timeline reaches its own end, which its scrollbar puts below the end of the tree', () => {
+  seedStore(buildSchedule(LARGE), BASE);
+  const container = render(<GanttPanel />);
+  const tree = paneOf(container, 'gantt-task-tree'), timeline = paneOf(container, 'gantt-timeline');
+  const end = 16_000;
+  let top = 0;
+  Object.defineProperty(tree, 'scrollTop', { configurable: true, get: () => top, set: (value: number) => { top = Math.min(value, end); } });
+  scrollPane(timeline, end + 15);
+  assert.deepEqual([tree.scrollTop, timeline.scrollTop], [end, end + 15]);
 });
 
 test('up to 500 rows the page is as it was: no counts, no spacers, and moving the focus renders nothing', () => {

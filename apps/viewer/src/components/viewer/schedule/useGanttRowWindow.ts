@@ -67,7 +67,11 @@ export function useGanttRowWindow({ count, rowHeight, paneRef, scrollTop, onScro
     };
   }, [large, viewOf]);
   // No pane is higher than its window, so the window's height is enough and never too late.
-  const height = useSyncExternalStore(subscribe, () => (!large || printing.current ? Infinity : viewOf().innerHeight));
+  const height = useSyncExternalStore(subscribe, () => {
+    if (!large || printing.current) return Infinity;
+    const view = viewOf();
+    return Math.max(view.innerHeight, view.document.documentElement.clientHeight);
+  });
 
   const first = height === Infinity ? 0 : Math.max(0, Math.floor(scrollTop / rowHeight) - OVERSCAN);
   const last = Math.min(count - 1, first + Math.ceil(height / rowHeight) + 2 * OVERSCAN);
@@ -92,12 +96,14 @@ export function useGanttRowWindow({ count, rowHeight, paneRef, scrollTop, onScro
     if (el && el.scrollTop !== scrollTop) el.scrollTop = scrollTop;
   }, [paneRef, scrollTop]);
 
-  // A pane that is too short for `scrollTop` stays where it can. The rows are drawn
-  // for `scrollTop`, so it has to be the real position. Less than a pixel is rounding.
+  // A pane that is too short for `scrollTop` stays where it can, for example after its
+  // tasks were collapsed. The rows are drawn for `scrollTop`, so it has to become the
+  // real position, or the view is empty. A few pixels are covered by the overscan: the
+  // panes differ by a scrollbar at the end, and that is as it should be.
   useLayoutEffect(() => {
     const el = paneRef.current;
-    if (large && el && Math.abs(el.scrollTop - scrollTop) >= 1) onScroll(el.scrollTop);
-  }, [paneRef, large, count, scrollTop, onScroll]);
+    if (large && el && Math.abs(el.scrollTop - scrollTop) > (OVERSCAN / 2) * rowHeight) onScroll(el.scrollTop);
+  }, [paneRef, large, count, rowHeight, scrollTop, onScroll]);
 
   return { indices, first, last, handleScroll };
 }

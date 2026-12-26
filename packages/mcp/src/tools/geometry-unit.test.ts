@@ -70,6 +70,10 @@ describe('geometry_area in a unit that cannot be read (#14926)', () => {
     expect(volBody).toMatchObject({ counted: 1, unit: 'mm³' });
     expect(volBody.total).toBeCloseTo(2_000_000_000, 3);
     const unresolved = await area('#6', "#11=IFCQUANTITYAREA('NetSideArea',$,#4,12.,$);");
-    expect(unresolved.structuredContent).toMatchObject({ total: 0, counted: 0, unit: 'mm²', results: [{ expressId: 10, area: null }] });
+    expect(unresolved.structuredContent).toMatchObject({ total: 0, counted: 0, unconvertible: 1, unit: 'mm²', results: [{ expressId: 10, area: null }] });
+    expect(JSON.stringify(unresolved.content)).toContain('1 more has an area in a unit that cannot be converted');
+    const unreadableTarget = await area('#3,#4', "#11=IFCQUANTITYAREA('NetSideArea',$,#7,12.,$);");
+    expect(unreadableTarget.structuredContent).toMatchObject({ total: 0, counted: 0, unconvertible: 1, unit: null, results: [{ expressId: 10, area: null }] });
+    expect(JSON.stringify(unreadableTarget.content)).toContain('1 more has an area in a unit that cannot be converted');
   });
 });

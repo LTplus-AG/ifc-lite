@@ -158,9 +158,12 @@ fn effective_unit(units: &DeclaredUnits, unit_type: &str) -> DeclaredUnit {
         return DeclaredUnit { scale: declared.scale, name: declared.name.clone() };
     }
     if let Some(length) = units.get("LENGTHUNIT") {
+        let derived_name = |sup: &str| {
+            if length.name.is_empty() { String::new() } else { format!("{}{sup}", length.name) }
+        };
         match unit_type {
-            "AREAUNIT" => return DeclaredUnit { scale: length.scale.powi(2), name: String::new() },
-            "VOLUMEUNIT" => return DeclaredUnit { scale: length.scale.powi(3), name: String::new() },
+            "AREAUNIT" => return DeclaredUnit { scale: length.scale.powi(2), name: derived_name("\u{00B2}") },
+            "VOLUMEUNIT" => return DeclaredUnit { scale: length.scale.powi(3), name: derived_name("\u{00B3}") },
             _ => {}
         }
     }

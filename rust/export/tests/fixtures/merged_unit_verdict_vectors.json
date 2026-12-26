@@ -640,6 +640,14 @@
    "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#11=IFCQUANTITYAREA('Area',$,$,1.,$);", "#12=IFCQUANTITYVOLUME('Volume',$,$,1.,$);"], "assigned": ["#1", "#2", "#3"], "secondProject": []},
    "apart": [],
    "dropped": []
+  },
+  {
+   "name": "same_unreadable_length_unit_unifies",
+   "why": "Two models with the same named context-dependent length unit and omitted area/volume agree on derived area and volume.",
+   "first": {"records": ["#1=IFCCONTEXTDEPENDENTUNIT(#5,.LENGTHUNIT.,'span');", "#5=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);"], "assigned": ["#1"]},
+   "later": {"records": ["#1=IFCCONTEXTDEPENDENTUNIT(#5,.LENGTHUNIT.,'span');", "#5=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);", "#11=IFCQUANTITYAREA('Area',$,$,1.,$);", "#12=IFCQUANTITYVOLUME('Volume',$,$,1.,$);"], "assigned": ["#1"]},
+   "apart": [],
+   "dropped": []
   }
  ]
 }

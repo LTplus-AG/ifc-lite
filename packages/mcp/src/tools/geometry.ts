@@ -44,16 +44,25 @@ function projectUnit(store: IfcDataStore, unitType: string, fallback: string): R
   return resolved ? { symbol: resolved.symbol, siScale: resolved.siScale } : null;
 }
 
+type QuantityConversion = { kind: 'ok'; value: number } | { kind: 'unconvertible' };
+
 function quantityInTargetUnit(
   q: { value: number; explicitUnitSiScale?: number; explicitUnitUnresolved?: boolean },
   target: ResolvedProjectUnit | null,
-): number | null {
-  if (q.explicitUnitUnresolved) return null;
+): QuantityConversion {
+  if (q.explicitUnitUnresolved) return { kind: 'unconvertible' };
   if (q.explicitUnitSiScale !== undefined) {
-    if (!target || !(target.siScale > 0) || !Number.isFinite(q.explicitUnitSiScale)) return null;
-    return q.value * (q.explicitUnitSiScale / target.siScale);
+    if (!target || !(target.siScale > 0) || !Number.isFinite(q.explicitUnitSiScale)) {
+      return { kind: 'unconvertible' };
+    }
+    return { kind: 'ok', value: q.value * (q.explicitUnitSiScale / target.siScale) };
   }
-  return q.value;
+  return { kind: 'ok', value: q.value };
+}
+
+function unconvertibleNote(count: number, noun: string): string {
+  if (count <= 0) return '';
+  return ` (${count} more ${count === 1 ? 'has' : 'have'} ${noun} in a unit that cannot be converted)`;
 }
 
 const UNIT_NOT_KNOWN = '(in a unit that the file declares but that cannot be read)';
@@ -182,21 +191,27 @@ const geometryVolume: Tool = {
     const results: Array<{ expressId: number; volume: number | null }> = [];
     let total = 0;
     let counted = 0;
+    let unconvertible = 0;
     for (const id of ids) {
       const node = new EntityNode(m.store, id);
       const qsets = node.quantities();
       let volume: number | null = null;
       outer: for (const qset of qsets) {
         for (const q of qset.quantities) {
-          if (/Volume$/i.test(q.name)) { volume = quantityInTargetUnit(q, target); break outer; }
+          if (/Volume$/i.test(q.name)) {
+            const converted = quantityInTargetUnit(q, target);
+            if (converted.kind === 'ok') volume = converted.value;
+            else unconvertible++;
+            break outer;
+          }
         }
       }
       if (volume != null) { total += volume; counted++; }
       results.push({ expressId: id, volume });
     }
     return okResult(
-      `${counted}/${results.length} entities reported a volume; total = ${total.toFixed(3)} ${unit ?? UNIT_NOT_KNOWN}.`,
-      { total, counted, results, unit },
+      `${counted}/${results.length} entities reported a volume; total = ${total.toFixed(3)} ${unit ?? UNIT_NOT_KNOWN}${unconvertibleNote(unconvertible, 'a volume')}.`,
+      { total, counted, ...(unconvertible > 0 ? { unconvertible } : {}), results, unit },
     );
   },
 };
@@ -224,21 +239,27 @@ const geometryArea: Tool = {
     const results: Array<{ expressId: number; area: number | null }> = [];
     let total = 0;
     let counted = 0;
+    let unconvertible = 0;
     for (const id of ids) {
       const node = new EntityNode(m.store, id);
       const qsets = node.quantities();
       let area: number | null = null;
       outer: for (const qset of qsets) {
         for (const q of qset.quantities) {
-          if (/(GrossSideArea|GrossArea|NetArea|Area)$/i.test(q.name)) { area = quantityInTargetUnit(q, target); break outer; }
+          if (/(GrossSideArea|GrossArea|NetArea|Area)$/i.test(q.name)) {
+            const converted = quantityInTargetUnit(q, target);
+            if (converted.kind === 'ok') area = converted.value;
+            else unconvertible++;
+            break outer;
+          }
         }
       }
       if (area != null) { total += area; counted++; }
       results.push({ expressId: id, area });
     }
     return okResult(
-      `${counted}/${results.length} entities reported an area; total = ${total.toFixed(3)} ${unit ?? UNIT_NOT_KNOWN}.`,
-      { total, counted, results, unit },
+      `${counted}/${results.length} entities reported an area; total = ${total.toFixed(3)} ${unit ?? UNIT_NOT_KNOWN}${unconvertibleNote(unconvertible, 'an area')}.`,
+      { total, counted, ...(unconvertible > 0 ? { unconvertible } : {}), results, unit },
     );
   },
 };

@@ -40,8 +40,12 @@ function effectiveUnit(project: UnitSource, unitType: ValueUnit): DeclaredUnit {
   const declared = project.units.get(unitType);
   if (declared) return declared;
   const length = project.units.get('LENGTHUNIT');
-  if (length && unitType === 'AREAUNIT') return { scale: length.scale ** 2, name: '' };
-  if (length && unitType === 'VOLUMEUNIT') return { scale: length.scale ** 3, name: '' };
+  if (length && unitType === 'AREAUNIT') {
+    return { scale: length.scale ** 2, name: length.name ? `${length.name}\u00B2` : '' };
+  }
+  if (length && unitType === 'VOLUMEUNIT') {
+    return { scale: length.scale ** 3, name: length.name ? `${length.name}\u00B3` : '' };
+  }
   return SI;
 }
 

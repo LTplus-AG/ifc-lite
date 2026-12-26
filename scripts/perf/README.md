@@ -9468,3 +9468,19 @@ The viewer state has over 1,700 own keys, about 1,090 of them actions. V8 cannot
 **Rejected:** actions on a prototype. The gain is the same, but about 18 places in the viewer spread the whole state and some call an action on the copy, which type checks and then fails at run time. A `Proxy` that hides the split makes a write cheaper still, but every read of the state and every spread dearer.
 
 **Open:** with the whole layout mounted, most of what is left of one write is its subscribers' selectors, not the copy.
+
+## Let the page respond while writing edited STEP files
+
+After a rename the full writer still visits the source, resolves IFC2X3
+placements and styles, and encodes the entire file. A progress callback before
+and after that work left the page blocked throughout it. A rename can even
+give an untouched building and storey separate placements, so the edit list
+cannot tell the writer which source records it can copy.
+
+Keep the synchronous and asynchronous writers on the same record passes.
+The asynchronous driver gives the event loop a turn when its time budget
+expires. Take the read snapshot after the initial progress turns and keep ID
+allocation local to the export. Otherwise an edit or another save during a
+pause can mix revisions. Measure the longest gap between tasks alongside
+total CPU time: the page can respond sooner even when the file takes about
+the same amount of work.

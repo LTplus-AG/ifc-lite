@@ -62,7 +62,11 @@ function dropChangeSetIds(
 }
 
 function hasPendingOverlayState(current: ViewerState): boolean {
-  if (current.georefMutations.size > 0 || current.dirtyModels.size > 0 || current.mutationVersion > 0) return true;
+  // Never key off `mutationVersion > 0`: lifecycle clears (`clearMutations` /
+  // `clearAllMutations` during demo/model replacement) advance `mutationVersion`
+  // with zero pending edits, and a second bump on lazy hydration would falsely
+  // stale an in-flight/just-finished Compare or Clash analysis (#15338).
+  if (current.georefMutations.size > 0 || current.dirtyModels.size > 0 || current.storeEditors.size > 0) return true;
   for (const view of current.mutationViews.values()) {
     if (view.hasPendingChanges()) return true;
   }

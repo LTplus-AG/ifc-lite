@@ -414,6 +414,15 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
       ...lazySlice.createMutationSlice(set as never, get as never, api as never),
     }));
 
+    const clearedUneditedStore = createStore<Record<string, unknown>>()((set, get, api) => ({
+      models: new Map([['m1', loaded]]),
+      ifcDataStore: loaded.ifcDataStore ?? null,
+      clearGeneratedSchedule: () => undefined,
+      ...lazySlice.createMutationSlice(set as never, get as never, api as never),
+    }));
+    (clearedUneditedStore.getState().clearAllMutations as () => void)();
+    assert.equal(clearedUneditedStore.getState().mutationVersion, 1, 'clearAllMutations advances mutationVersion to 1 with zero pending edits');
+
     const editedView = new MutablePropertyView(null, 'm1');
     editedView.setAttribute(10, 'Name', 'Edited Wall');
     const editedStore = createStore<Record<string, unknown>>()((set, get, api) => ({
@@ -429,6 +438,11 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
       uneditedStore.getState().mutationVersion,
       0,
       'hydrating the authoring runtime on an unedited loaded model must not bump mutationVersion',
+    );
+    assert.equal(
+      clearedUneditedStore.getState().mutationVersion,
+      1,
+      'hydrating after clearAllMutations on an unedited model must not spuriously bump mutationVersion and stale active Compare/Clash results',
     );
     const report = {
       models: [{ id: 'm1', name: 'building.ifc', sourceContentHash: 'sha256:same' }],

@@ -104,6 +104,7 @@ function journal(value: unknown): void {
   const ids = new Set<string>();
   for (const item of list(value)) {
     const row = record(item); text(row.id); text(row.type); text(row.modelId); id(row.entityId);
+    optionalText(row.psetName); optionalText(row.propName);
     if (row.setExpressId !== undefined) id(row.setExpressId);
     if (row.undone !== undefined && row.undone !== true) throw new TypeError('Invalid snapshot journal undo mark.');
     if (row.oldFromFile !== undefined && row.oldFromFile !== true) throw new TypeError('Invalid snapshot journal file mark.');
@@ -118,7 +119,8 @@ function journal(value: unknown): void {
     if (row.setOverlay !== undefined) {
       const overlay = record(row.setOverlay);
       for (const side of [overlay.before, overlay.after]) if (side !== undefined) {
-        const { otherSets } = record(side);
+        const { otherSets, ownRows } = record(side);
+        if (ownRows !== undefined && ownRows !== true) throw new TypeError('Invalid snapshot journal row mark.');
         checkDetachedFields(record(side));
         for (const item of otherSets === undefined ? [] : list(otherSets)) { const row = tuple(item, 2); text(row[0]); edit(row[1]); }
       }

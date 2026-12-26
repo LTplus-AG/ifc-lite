@@ -15,7 +15,10 @@ import { GEOREF_PSET_NAMES, georefPsetKey, parseSourceHeader, type IfcDataStore 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveEntities } from './effective-entities.js';
 import { locateConventionSets, relevance, WRITTEN_PSET_KEYS } from './epset-locator.js';
+import { storageForSchema } from './read-helpers.js';
 import type { GeorefStorage, GeoreferencingState } from './types.js';
+
+export { storageForSchema };
 
 /** The two IFC2X3 convention property sets bim.georef writes, spelled as the guide spells them. */
 export const EPSET_MAP_CONVERSION = GEOREF_PSET_NAMES.mapConversion;
@@ -105,12 +108,6 @@ export interface GeorefModelFacts {
    * reader cannot interpret). A write planned from these facts refuses, naming each.
    */
   unknown: string[];
-}
-
-export function storageForSchema(schema: string): GeorefStorage | null {
-  if (schema === 'IFC2X3') return 'propertySets';
-  if (schema === 'IFC4' || schema === 'IFC4X3') return 'entities';
-  return null;
 }
 
 /**

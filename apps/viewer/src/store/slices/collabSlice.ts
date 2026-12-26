@@ -342,9 +342,11 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       setGeometryNotice: (msg) => set({ collabGeometryNotice: msg }),
       state: get(), modelId, entityId, meshes, point: rt.placementPoints(get(), modelId)(entityId), bakedPlacement,
     });
-    // A mesh made from the file is without the moves the file could not take: draw them again.
+    // A mesh made from the file is without the moves the file could not take: draw all of them again, and none twice (#14913).
     const path = rt.hasOwnFile(store) && pathForEntity(store, entityId), placement = path && attempt.apis?.placement.getEntityPlacement(session.doc, path);
-    if (placement) rt.reconcilePlacement(attempt, get, set, modelId, store, session.doc, entityId, placement);
+    if (!placement) return;
+    rt.movesInFile(get, modelId)(new Set([toGlobalIdFromModels(get().models, modelId, entityId)]));
+    rt.reconcilePlacement(attempt, get, set, modelId, store, session.doc, entityId, placement);
   },
 
   mirrorAnnotationUpsert: (annotation) => {

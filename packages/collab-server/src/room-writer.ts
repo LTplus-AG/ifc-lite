@@ -23,6 +23,7 @@
 
 import type { Persistence } from './persistence.js';
 import { mergeUpdateFrames } from './persistence.js';
+import { isRoomReplacedError } from './s3-snap-meta.js';
 
 const PENDING_CHUNK_SIZE = 64;
 const LEVEL0_MAX_BYTES = 256 * 1024;
@@ -69,6 +70,12 @@ export class RoomWriter {
     try {
       await persistence.compact(roomId, state);
     } catch (err) {
+      if (isRoomReplacedError(err)) {
+        console.error(
+          `[collab-server] room ${roomId} was deleted and recreated elsewhere; skipping fallback append to avoid mixing rooms`,
+        );
+        return;
+      }
       console.error(`[collab-server] compact-on-destroy error for ${roomId}; appending full state instead:`, err);
       try {
         await persistence.append(roomId, state);
@@ -138,16 +145,23 @@ export class RoomWriter {
     const { roomId, persistence, compactEvery, snapshot } = this.opts;
     try {
       await persistence.append(roomId, update);
-      this.sinceCompact += count;
-      if (this.sinceCompact >= compactEvery) {
-        await persistence.compact(roomId, snapshot());
-        this.sinceCompact = 0;
-      }
     } catch (err) {
       // Persistence failures are logged but never block sync — the
       // in-memory state is still consistent across peers, and the next
       // successful append/compact catches up.
       console.error(`[collab-server] persistence error for room ${roomId}:`, err);
+      return;
+    }
+    this.sinceCompact += count;
+    if (this.sinceCompact >= compactEvery) {
+      // Reset before compacting so a conflict or transient failure backs off
+      // for another compactEvery updates instead of retrying on every edit.
+      this.sinceCompact = 0;
+      try {
+        await persistence.compact(roomId, snapshot());
+      } catch (err) {
+        console.error(`[collab-server] persistence error for room ${roomId}:`, err);
+      }
     }
   }
 }

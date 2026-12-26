@@ -123,6 +123,8 @@ export interface IfcDataStore extends IfcStoreBase {
     lengthUnitScale?: number;
     /** Whether `lengthUnitScale` was declared by the first IFCPROJECT or is the assumed metre (#7395); absent when not parsed from STEP here. */
     lengthUnitSource?: LengthUnitSource;
+    /** The store has no usable project length unit (e.g. server refused or omitted `length_unit_scale`), so exports must not assume metres (#15311). */
+    lengthUnitUnknown?: true;
     /** IFCX: table rows the file does not state as such (see `DerivedEntities`); export writes the file's classes. */
     derivedEntities?: DerivedEntities;
     /** Immutable pre-extracted georeferencing for stores without STEP resource rows. */

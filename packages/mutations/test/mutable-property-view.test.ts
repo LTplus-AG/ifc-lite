@@ -569,7 +569,7 @@ describe('deleteQuantitySet (#2508)', () => {
 
     expect(replayed.getQuantitiesForEntity(7)[0]?.quantities.map(quantity => quantity.name)).toEqual(['Count']);
     // As a deletion made here, the record also holds both states of the set, for undo and redo (#14739).
-    const side = { kind: 'quantity', entityId: 7, setName: 'Qto_Base', detachedGlobalIds: [], masked: false, created: null };
+    const side = { kind: 'quantity', entityId: 7, setName: 'Qto_Base', ownRows: true, detachedGlobalIds: [], masked: false, created: null };
     expect(replayed.getMutations()).toEqual([{ ...deletion, setOverlay: {
       before: { ...side, entries: [] },
       after: { ...side, entries: [['7:Qto_Base:Length', { operation: 'DELETE' }]] },

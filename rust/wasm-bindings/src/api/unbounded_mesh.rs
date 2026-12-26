@@ -285,12 +285,22 @@ impl IfcAPI {
                 continue;
             };
             let (produced, _, _) = produced.into_parts();
+            let triangles_before = flat.flat_triangles;
+            let instanced = !produced.instance_occurrences.is_empty();
             raw_occurrences.extend(produced.instance_occurrences);
             for mesh in produced.meshes {
                 flat.append_mesh(
                     mesh.express_id, mesh.color, &mesh.positions, &mesh.normals,
                     &mesh.indices, mesh.origin, tile_origin_yup, &mut bounds,
                 );
+            }
+            // A refused placement can yield a successful but empty production.
+            // Without a placement or a mesh there is no position to discover.
+            // Tell the viewer even when a neighbour supplies tile bounds (#14994).
+            if !instanced && flat.flat_triangles == triangles_before
+                && !matches!(ifc_lite_geometry::placement::resolve_object_placement(&entity, &mut decoder), Ok(Some(_)))
+            {
+                failed_product_ids.push(span.id);
             }
         }
 

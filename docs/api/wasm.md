@@ -549,7 +549,9 @@ session with `sparseBegin` and release it with `sparseEnd` in a `finally` block.
    consecutive `[hashLo, hashHi]` pairs in `built_proto_hashes`.
    The result separates opaque and transparent pages, new prototypes and
    instance groups. Check `missingProductIds` for uninstalled products and
-   `failedProductIds` for decode or mesh failures.
+   `failedProductIds` for decode or mesh failures. The latter includes
+   products with no usable placement that yield neither triangles nor a
+   mapped instance, even when other products in the tile are drawable.
 4. Call `sparseEndTile()` in a per-tile `finally` block to clear derived
    state and diagnostics and reset the arena to its preamble for the next tile.
 

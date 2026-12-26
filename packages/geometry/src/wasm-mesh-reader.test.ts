@@ -9,6 +9,9 @@ import {
   type WasmMeshHandle,
 } from './wasm-mesh-reader.js';
 import { attachMeshTexture, type TexturedWasmMesh } from './worker-mesh-texture.js';
+import { packFlatBatch } from './flat-batch-pack.js';
+import { unpackBatchMeshes } from './worker-batch-meshes.js';
+import { CoordinateHandler } from './coordinate-handler.js';
 import type { MeshData } from './types.js';
 
 function makeFakeHandle(
@@ -103,10 +106,78 @@ describe('wasm-mesh-reader', () => {
       repeatT: false,
     });
     expect(meshData.geometryHash).toBe(123n);
-    expect(transfers).toHaveLength(5); // positions, normals, indices, uvs, rgba
+    expect(transfers).toHaveLength(2);
+    expect(transfers[0]).toBe(uvs.buffer);
+    expect(transfers[1]).toBe(rgba.buffer);
     expect(meshBytes).toBe(
       positions.byteLength + normals.byteLength + indices.byteLength + uvs.byteLength + rgba.byteLength,
     );
+  });
+
+  it('stages only textures and sends six streams independent of flat mesh count (#10175)', () => {
+    const uvs = new Float32Array([0, 0, 1, 0, 0, 1]);
+    const rgba = new Uint8Array([90, 120, 230, 255]);
+    const items = Array.from({ length: 512 }, (_, i) => makeFakeHandle(i + 1, {
+      geometryItemId: i + 1000,
+      origin: [i, 1, -2],
+      localBounds: [0, 0, 0, 1, 1, 0],
+      ...(i === 23 ? { hasTexture: true, uvs, textureRgba: rgba, textureWidth: 1, textureHeight: 1 } : {}),
+    }));
+    const visits: [number, number][] = [];
+    const { meshes, transfers, meshBytes } = stageMeshCollection(
+      { length: items.length, takeMesh: (i) => items[i] },
+      new Map([[24, { hash: 123n, volume: 5 }]]),
+      (mesh, i) => visits.push([i, mesh.expressId]),
+    );
+    expect(visits).toEqual(items.map((item, i) => [i, item.expressId]));
+    expect(items.every((handle) => handle.freed === 1)).toBe(true);
+    expect(meshBytes).toBe(512 * (9 + 9 + 3) * 4 + uvs.byteLength + rgba.byteLength);
+    expect(transfers).toHaveLength(2);
+    expect(transfers[0]).toBe(uvs.buffer);
+    expect(transfers[1]).toBe(rgba.buffer);
+    const expected = structuredClone(meshes);
+    const packed = packFlatBatch(meshes, transfers);
+    expect(transfers).toHaveLength(2 + 6);
+    const got = unpackBatchMeshes(structuredClone(packed, { transfer: transfers }));
+    expect(uvs.byteLength).toBe(0);
+    expect(rgba.byteLength).toBe(0);
+    expect(got).toEqual(expected);
+    expect(got[23].appearanceSource?.indices).toBe(got[23].indices);
+    const handler = new CoordinateHandler();
+    handler.setWasmMetadata(1, null);
+    handler.processMeshesIncremental(got);
+    expect(handler.getCurrentCoordinateInfo()?.originalBounds).toEqual({
+      min: { x: 0, y: 1, z: -2 }, max: { x: 512, y: 2, z: -2 },
+    });
+  });
+
+  it('retains exact f32 bits across staging and transfer without detaching source buffers (#10175)', () => {
+    const handle = makeFakeHandle(2);
+    // Signed zero and a non-default NaN payload in the second mesh's views.
+    new Uint32Array(handle.positions.buffer)[0] = 0x80000000;
+    new Uint32Array(handle.normals.buffer)[1] = 0x7fc01234;
+    const items = [makeFakeHandle(1), handle];
+    const { meshes, transfers } = stageMeshCollection(
+      { length: items.length, takeMesh: (i) => items[i] }, new Map(),
+    );
+    expect(transfers).toHaveLength(0);
+    const packed = packFlatBatch(meshes, transfers);
+    const received = unpackBatchMeshes(structuredClone(packed, { transfer: transfers }));
+    for (const key of ['positions', 'normals', 'indices'] as const) {
+      const view = received[1][key];
+      expect(new Uint32Array(view.buffer, view.byteOffset, view.length))
+        .toEqual(new Uint32Array(handle[key].buffer));
+    }
+  });
+
+  it('rejects non-transferable geometry before publishing a mesh and frees its handle (#14132)', () => {
+    const handle = makeFakeHandle(7, { normals: new Float32Array(new SharedArrayBuffer(36)) });
+    const visited: number[] = [];
+    expect(() => stageMeshCollection(
+      { length: 1, takeMesh: () => handle }, new Map(), (mesh) => visited.push(mesh.expressId),
+    )).toThrow('WASM mesh getter returned non-transferable backing');
+    expect(visited).toEqual([]);
+    expect(handle.freed).toBe(1);
   });
 
   it('reads external textureRef WASM getters at most once and preserves repeatS/repeatT', () => {

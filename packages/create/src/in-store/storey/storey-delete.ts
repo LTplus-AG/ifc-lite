@@ -64,6 +64,9 @@ function directChildren(inventory: StoreyInventory, storeyId: number): number[] 
 export function planStoreyDelete(inventory: StoreyInventory, storeyId: number, mode: StoreyDeleteMode): StoreyDeletePlan {
   const storey = inventory.storeys.find((candidate) => candidate.expressId === storeyId);
   const base = { storeyId, mode, Name: storey?.Name ?? `#${storeyId}` };
+  if (inventory.store?.sharedFile) {
+    return { ...base, contents: [], roots: [], elementCount: 0, fingerprint: '', refusals: [{ code: 'dependent', elementIds: [storeyId], message: `${base.Name} cannot be deleted by a room joiner without the shared model's source file` }] };
+  }
   if (!storey) {
     return { ...base, contents: [], roots: [], elementCount: 0, fingerprint: '', refusals: [{ code: 'notFound', message: `#${storeyId} is not a live IfcBuildingStorey in this model` }] };
   }

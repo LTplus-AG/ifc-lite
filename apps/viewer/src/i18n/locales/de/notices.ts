@@ -41,6 +41,7 @@ export const noticesDe = {
   'notices.collab.editNotApplied': 'Eine gemeinsame Änderung konnte nicht übernommen werden: {reason}',
   'notices.collab.entityDeleted': 'Bauteil {id} ist lokal gelöscht',
   'notices.collab.newElementFailed': 'neues Bauteil {path}: {reason}',
+  'notices.collab.newElementDataSkipped': 'einige Daten neuer Bauteile konnten nicht übernommen werden ({details})',
   'notices.collab.historySkipped': 'Ein Bauteil wurde von einer anderen Person entfernt. Der lokale Verlauf wurde übersprungen.',
   'notices.collab.elementHistoryCleared': 'Eine andere Person hat ein Bauteil geändert. Der lokale Verlauf zum Rückgängigmachen und Wiederherstellen wurde geleert.',
   'notices.collab.undoNotShared': 'Das Rückgängigmachen wurde lokal übernommen, konnte aber nicht mit dem Raum geteilt werden.',

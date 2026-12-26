@@ -41,6 +41,7 @@ export const noticesRu = {
   'notices.collab.editNotApplied': 'Не удалось применить совместное изменение: {reason}',
   'notices.collab.entityDeleted': 'элемент {id} удалён локально',
   'notices.collab.newElementFailed': 'новый элемент {path}: {reason}',
+  'notices.collab.newElementDataSkipped': 'часть данных новых элементов не удалось применить ({details})',
   'notices.collab.historySkipped': 'Элемент удалил другой участник. Локальная история пропущена.',
   'notices.collab.elementHistoryCleared': 'Другой участник изменил элемент. Его локальная история отмены и повтора очищена.',
   'notices.collab.undoNotShared': 'Отмена применена локально, но не передана в комнату.',

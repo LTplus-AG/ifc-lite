@@ -41,6 +41,7 @@ export const noticesFr = {
   'notices.collab.editNotApplied': 'Une modification collaborative n’a pas pu être appliquée : {reason}',
   'notices.collab.entityDeleted': 'l’élément {id} est supprimé localement',
   'notices.collab.newElementFailed': 'nouvel élément {path} : {reason}',
+  'notices.collab.newElementDataSkipped': 'certaines données de nouveaux éléments n’ont pas pu être appliquées ({details})',
   'notices.collab.historySkipped': 'Un élément a été retiré par un collaborateur. Son historique local a été ignoré.',
   'notices.collab.elementHistoryCleared': 'Un collaborateur a modifié un élément. Son historique local d’annulation et de rétablissement a été effacé.',
   'notices.collab.undoNotShared': 'Votre annulation a été appliquée localement, mais n’a pas pu être partagée avec la salle.',

@@ -40,6 +40,7 @@ export const noticesEn = {
   'notices.collab.editNotApplied': 'A collaborative edit could not be applied: {reason}',
   'notices.collab.entityDeleted': 'entity {id} is locally deleted',
   'notices.collab.newElementFailed': 'new element {path}: {reason}',
+  'notices.collab.newElementDataSkipped': 'some data on new elements could not be applied ({details})',
   'notices.collab.historySkipped': 'An element was removed by a collaborator. Its local history was skipped.',
   'notices.collab.elementHistoryCleared': 'A collaborator changed an element. Its local undo and redo history was cleared.',
   'notices.collab.undoNotShared': 'Your undo was applied locally, but could not be shared with the room.',

@@ -54,7 +54,7 @@ export function resolveElementTop(s: State, modelId: string, storeyId: number | 
   return { Height: height, attachTo: storeyGlobalId(s, modelId, above.expressId), above };
 }
 
-function storeyGlobalId(s: State, modelId: string, storeyId: number): string | null {
+export function storeyGlobalId(s: Pick<State, 'models' | 'mutationViews'>, modelId: string, storeyId: number): string | null {
   const created = s.mutationViews.get(modelId)?.getNewEntity(storeyId)?.attributes[0];
   if (typeof created === 'string') return created;
   const store = s.models.get(modelId)?.ifcDataStore;

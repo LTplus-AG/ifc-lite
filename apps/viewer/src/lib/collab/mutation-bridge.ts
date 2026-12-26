@@ -33,6 +33,7 @@ import { attributeNamesForStore, referenceAttributeSlotsForStore, referenceOnlyA
 import { decodeRoomSlotValue, isCurveTrimAttribute, placementVectorAttribute } from './entity-reference-wire';
 import { roomAttributeEdit } from './attribute-edit-wire';
 import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
+import { applyCreatedEntityData } from './remote-create-data';
 
 /** The slice of the collab runtime this bridge needs (injected, never eager-imported). */
 export interface CollabDocApi {
@@ -286,7 +287,7 @@ export function attachRemoteApply(
       const path = ev.path;
       // Handle top-level entity adds (two-pass so sibling refs resolve) and deletes on the `entities` root.
       if (path.length === 0) {
-        const fill: Array<[string, () => void]> = [];
+        const fill: Array<[string, () => void, { modelId: string; store: IfcDataStore }]> = [];
         const created: Array<[string, { modelId: string; store: IfcDataStore }]> = [];
         for (const [entityPath, change] of ev.changes.keys) {
           const hit = resolve(entityPath);
@@ -296,7 +297,7 @@ export function attachRemoteApply(
               const definition = remoteEntityDefinition(entities.get(entityPath));
               const write = definition && handlers.onEntityCreate?.(hit, entityPath, definition.ifcClass,
                 definition.attributes, definition.sourceExpressId);
-              if (write) { fill.push([entityPath, write]); created.push([entityPath, hit]); }
+              if (write) fill.push([entityPath, write, hit]);
             });
             continue;
           }
@@ -304,20 +305,10 @@ export function attachRemoteApply(
           const id = entityForPath(hit.store, entityPath);
           if (id !== null) handlers.onEntityDelete(hit.modelId, id);
         }
-        for (const [entityPath, write] of fill) attemptNewElement(handlers, entityPath, write);
-        for (const [entityPath, hit] of created) {
-          const entityId = entityForPath(hit.store, entityPath);
-          if (entityId === null) continue;
-          const psets = (entities.get(entityPath) as { get?(k: string): unknown } | undefined)?.get?.('psets') as
-            | { forEach?(fn: (v: unknown, k: string) => void): void }
-            | undefined;
-          psets?.forEach?.((pset, psetName) => {
-            (pset as { forEach?(fn: (v: unknown, k: string) => void): void } | undefined)?.forEach?.((v, prop) => {
-              const pv = v as { type?: string; value?: ScalarValue } | undefined;
-              if (pv) applyProperty(hit.modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel');
-            });
-          });
+        for (const [entityPath, write, hit] of fill) {
+          attemptNewElement(handlers, entityPath, () => { write(); created.push([entityPath, hit]); });
         }
+        applyCreatedEntityData(entities, created, handlers);
         continue;
       }
       const entityPath = typeof path[0] === 'string' ? path[0] : undefined;

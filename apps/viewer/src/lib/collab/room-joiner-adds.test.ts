@@ -19,16 +19,18 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { evaluateFilterGroupsFederated } from '@ifc-lite/rules';
 import { useViewerStore } from '@/store';
+import { setWallTop } from '@/components/viewer/model-inspector/WallTopRow.js';
 import { storeyAuthoringFrame } from '@/lib/authoring/storey-authoring-frame.js';
 import { recordWallTop, resolveWallTop } from '@/lib/commands/modeling/wall-top.js';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
 import type { AuthoredElement } from '@/store/slices/authoredElement.js';
-import { commitStoreyOp } from '@/store/slices/mutation-storey.js';
+import { commitStoreyOp, storeyOpRefusals } from '@/store/slices/mutation-storey.js';
 import { editsLostByLeaving } from '@/store/slices/unsent-edit-leave.js';
 import { ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { joinRoom, leaveRoom, parseStep, roomPath, stepFile } from '@/test/room-viewer-harness.js';
 import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
-import { entityForPath, pathForEntity } from './entity-paths.js';
+import { entityForPath, pathForEntity, registerEntityPath } from './entity-paths.js';
+import { attachRemoteApply, type CollabDocApi } from './mutation-bridge.js';
 import { roomSlotRef } from './model-slot-ref.js';
 import { createRemoteOverlayEntity } from './remote-entity-create.js';
 import { canExportRoomAsStep } from './room-step-export.js';
@@ -608,5 +610,147 @@ describe('the records of the file in a room (#14903)', () => {
     const propIds = (pset?.attributes[4] ?? []) as number[];
     const topProp = propIds.map((id) => file.getEntity(id)).find((e) => e?.attributes[0] === 'TopConstraint');
     assert.deepEqual(topProp?.attributes[2], ['IFCLABEL', UNPLACED], 'owner saved STEP holds the plain GlobalId in TopConstraint');
+  });
+
+  it('isolates a throwing property write on a new element so other elements and later events still apply, with one notice', async () => {
+    const store = await parseStep(fileOf());
+    registerEntityPath(store, 41, '/m0/existing');
+    registerEntityPath(store, 1001, '/m0/first');
+    registerEntityPath(store, 1002, '/m0/second');
+    const doc = collab.createCollabDoc(), sender = collab.createCollabDoc();
+    sender.transact(() => {
+      collab.createEntity(sender, '/m0/existing', { ifcClass: 'IfcBuildingStorey', attributes: { 'bsi::ifc::class': { code: 'IfcBuildingStorey' } } });
+    });
+    roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(sender));
+
+    const props: string[] = [], attrs: string[] = [], refused: string[] = [];
+    const docApi: CollabDocApi = {
+      hasEntity: collab.hasEntity, setPropertyValue: collab.setPropertyValue, deletePropertyValue: collab.deletePropertyValue,
+      setAttribute: collab.setAttribute, deleteAttribute: collab.deleteAttribute, setEntityPlacement: collab.setEntityPlacement,
+      deleteEntity: collab.deleteEntity, createEntity: collab.createEntity, XFORMOP_KEY: 'usd::xformop',
+      placementFromXformOp: () => null, PROPERTY_TYPE_NAMES: {},
+    };
+    const fakeSession = { doc, transact: (fn: () => void) => doc.transact(fn) } as unknown as collab.CollabSession;
+    const detach = attachRemoteApply(docApi, fakeSession, () => ({ modelId: 'm', store }), {
+      isLocallyDeleted: () => false,
+      onRejectedWrite: (reason) => refused.push(reason),
+      onProperty: (_m, id, pset, prop, val) => {
+        if (id === 1001) throw new Error('prop-boom');
+        props.push(`${id}:${pset}.${prop}=${String(val)}`);
+      },
+      onPropertyDelete: () => {},
+      onAttribute: (_m, id, name, val) => attrs.push(`${id}:${name}=${String(val)}`),
+      onEntityCreate: () => () => {},
+    });
+    sender.transact(() => {
+      collab.createEntity(sender, '/m0/first', { ifcClass: 'IfcWall', psets: { Pset_A: { P1: { type: 'IfcLabel', value: 'bad' } } } });
+      collab.createEntity(sender, '/m0/second', { ifcClass: 'IfcWall', psets: { Pset_A: { P2: { type: 'IfcLabel', value: 'ok' } } } });
+      collab.setAttribute(sender, '/m0/existing', 'bsi::ifc::prop::Name', 'Later');
+    });
+    roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(sender));
+    detach();
+    assert.deepEqual(props, ['1002:Pset_A.P2=ok'], 'second element properties still apply when first throws');
+    assert.deepEqual(attrs, ['41:bsi::ifc::prop::Name=Later'], 'later events in the same update still apply');
+    assert.equal(refused.length, 1, 'exactly one notice for the failing property');
+    assert.match(refused[0], /\/m0\/first.*prop-boom/);
+  });
+
+  it('collects un-applied quantities, classifications, materials, and invalid or untyped properties on new elements into one notice', async () => {
+    const store = await parseStep(fileOf());
+    registerEntityPath(store, 1001, '/m0/created');
+    const doc = collab.createCollabDoc(), sender = collab.createCollabDoc();
+    const applied: Array<[string, string, unknown]> = [], refused: string[] = [];
+    const docApi: CollabDocApi = {
+      hasEntity: collab.hasEntity, setPropertyValue: collab.setPropertyValue, deletePropertyValue: collab.deletePropertyValue,
+      setAttribute: collab.setAttribute, deleteAttribute: collab.deleteAttribute, setEntityPlacement: collab.setEntityPlacement,
+      deleteEntity: collab.deleteEntity, createEntity: collab.createEntity, XFORMOP_KEY: 'usd::xformop',
+      placementFromXformOp: () => null, PROPERTY_TYPE_NAMES: {},
+    };
+    const fakeSession = { doc, transact: (fn: () => void) => doc.transact(fn) } as unknown as collab.CollabSession;
+    const detach = attachRemoteApply(docApi, fakeSession, () => ({ modelId: 'm', store }), {
+      isLocallyDeleted: () => false,
+      onRejectedWrite: (reason) => refused.push(reason),
+      onProperty: (_m, _id, pset, prop, val) => applied.push([pset, prop, val]),
+      onPropertyDelete: () => {},
+      onAttribute: () => {},
+      onEntityCreate: () => () => {},
+    });
+    sender.transact(() => {
+      collab.createEntity(sender, '/m0/created', {
+        ifcClass: 'IfcWall',
+        psets: {
+          Pset_Test: {
+            Good: { type: 'IfcLabel', value: 'valid' },
+            PlainText: 'bare-string' as unknown as { type: string; value: string },
+            UntypedNum: { value: 42 } as unknown as { type: string; value: number },
+            UntypedBool: { value: true } as unknown as { type: string; value: boolean },
+            UnknownType: { type: 'IfcNotAType', value: 'x' },
+            ArrayVal: { type: 'IfcLabel', value: [1, 2] as unknown as string },
+            TooLong: { type: 'IfcLabel', value: 'x'.repeat(260) },
+          },
+        },
+        quantities: { Qto_WallBaseQuantities: { Length: 5 } },
+        classifications: [{ system: 'Uniclass', code: 'Ss_25' }],
+        materials: [{ materialId: 'mat-concrete' }],
+      });
+    });
+    roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(sender));
+    detach();
+    assert.deepEqual(applied, [['Pset_Test', 'Good', 'valid']], 'only the valid property is written; plain text never becomes empty');
+    assert.equal(refused.length, 1, 'one collected notice for all skipped items in the creating update');
+    for (const token of ['Pset_Test.PlainText', 'Pset_Test.UntypedNum', 'Pset_Test.UntypedBool', 'Pset_Test.UnknownType', 'Pset_Test.ArrayVal', 'Pset_Test.TooLong', 'quantities', 'classifications', 'materials']) {
+      assert.ok(refused[0].includes(token), `notice mentions ${token}: ${refused[0]}`);
+    }
+  });
+
+  it('refuses Storey Manager elevation edits and deletes cleanly on a joined model instead of throwing TypeError', async () => {
+    const withExistingWall = fileOf().replace(
+      '\nENDSEC;\nEND-ISO',
+      "\n#206=IFCCARTESIANPOINT((0.,0.,0.));\n#207=IFCAXIS2PLACEMENT3D(#206,$,$);\n#208=IFCLOCALPLACEMENT(#17,#207);\n#210=IFCWALL('0existwall000000000000',$,'Existing',$,$,#208,$,$,$);\n#211=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relexist0000000000000',$,$,$,(#210),#41);\nENDSEC;\nEND-ISO",
+    );
+    const room = await joinRoom(withExistingWall);
+    const storeyId = room.id(PLACED);
+    const editRefusals = storeyOpRefusals(state(), room.modelId, { kind: 'level', edit: { kind: 'elevation', storeyId, Elevation: 5 } });
+    assert.ok(editRefusals.length > 0 && /room joiner/i.test(editRefusals[0].message), JSON.stringify(editRefusals));
+    const editOutcome = commitStoreyOp(useViewerStore, room.modelId, { kind: 'level', edit: { kind: 'elevation', storeyId, Elevation: 5 } });
+    assert.equal(editOutcome.ok, false);
+    const delRefusals = storeyOpRefusals(state(), room.modelId, { kind: 'delete', storeyId, mode: { kind: 'empty' } });
+    assert.ok(delRefusals.length > 0 && /room joiner/i.test(delRefusals[0].message), JSON.stringify(delRefusals));
+  });
+
+  it('writes the plain storey GlobalId via WallTopRow.setWallTop and bim.store.setTopConstraint for a joiner', async () => {
+    const twoPlacedStoreys = fileOf().replace(
+      `#42=IFCBUILDINGSTOREY('${UNPLACED}',$,'Unplaced',$,$,$,$,$,.ELEMENT.,6.000000);`,
+      `#23=IFCCARTESIANPOINT((0.,0.,6.000000));\n#26=IFCAXIS2PLACEMENT3D(#23,#14,#15);\n#27=IFCLOCALPLACEMENT(#12,#26);\n#42=IFCBUILDINGSTOREY('${UNPLACED}',$,'Upper',$,$,#27,$,$,.ELEMENT.,6.000000);`,
+    );
+    const room = await joinRoom(twoPlacedStoreys);
+    state().setAuthoringDefaults({ wallTop: 'fixed' });
+    const added = tryAdd(room, WALL, PLACED);
+    assert.ok('expressId' in added);
+    await settleRemesh();
+
+    // WallTopRow.setWallTop -> plain GlobalId, never /m0/...
+    assert.equal(setWallTop(room.modelId, added.expressId, 'storeyAbove'), true);
+    assert.equal(
+      state().mutationViews.get(room.modelId)?.getPropertyValue(added.expressId, 'IfcLite_StoreyAttachment', 'TopConstraint'),
+      UNPLACED,
+      'WallTopRow.setWallTop writes plain storey GlobalId',
+    );
+
+    // bim.store.setTopConstraint (storeyAbove & explicit storey) -> plain GlobalId, never '' or NextStoreyAbove
+    const script = createStoreAdapter(useViewerStore);
+    script.setTopConstraint!({ modelId: room.modelId, expressId: added.expressId }, { kind: 'fixed' });
+    script.setTopConstraint!({ modelId: room.modelId, expressId: added.expressId }, { kind: 'storeyAbove' });
+    assert.equal(
+      state().mutationViews.get(room.modelId)?.getPropertyValue(added.expressId, 'IfcLite_StoreyAttachment', 'TopConstraint'),
+      UNPLACED,
+      'bim.store.setTopConstraint(storeyAbove) finds the storey above and writes its plain GlobalId',
+    );
+    script.setTopConstraint!({ modelId: room.modelId, expressId: added.expressId }, { kind: 'storey', storeyId: room.id(UNPLACED) });
+    assert.equal(
+      state().mutationViews.get(room.modelId)?.getPropertyValue(added.expressId, 'IfcLite_StoreyAttachment', 'TopConstraint'),
+      UNPLACED,
+      'bim.store.setTopConstraint(storey) writes the plain GlobalId (never empty string)',
+    );
   });
 });

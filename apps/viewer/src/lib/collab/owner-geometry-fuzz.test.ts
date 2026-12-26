@@ -795,4 +795,183 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
       { lostOwnWork: 0, falseConflict: 0, missingPeerShape: 0, missingUnsyncedNotice: 0, failures: [] },
     );
   });
+
+  it('keeps unsent offline moves protected after a later live move, including a carried window on a moved wall (#14903)', async () => {
+    const blobStore = await collab.createIndexedDbBlobStore();
+    const peerHash4 = (await blobStore.put(encodeMesh(makeMesh(4, 0, 8, undefined, 45)))).hash;
+    const peerWinHash4 = (await blobStore.put(encodeMesh(makeMesh(4, 0, 9, undefined, 71)))).hash;
+
+    const hostedIfc = MINIMAL_IFC.replace(
+      '\nENDSEC;\nEND-ISO-10303-21;',
+      [
+        '',
+        '#14=IFCCARTESIANPOINT((0.,0.,0.));',
+        '#15=IFCAXIS2PLACEMENT3D(#14,$,$);',
+        '#16=IFCLOCALPLACEMENT(#12,#15);',
+        '#17=IFCCARTESIANPOINT((1.,0.,1.));',
+        '#18=IFCAXIS2PLACEMENT3D(#17,$,$);',
+        '#19=IFCLOCALPLACEMENT(#16,#18);',
+        "#70=IFCOPENINGELEMENT('0opening00000000000000',$,'Open',$,$,#16,$,$,.OPENING.);",
+        "#71=IFCWINDOW('0window000000000000000',$,'Win',$,$,#19,$,$,$,1.2,1.2);",
+        "#72=IFCRELVOIDSELEMENT('0relvoid00000000000000',$,$,$,#45,#70);",
+        "#73=IFCRELFILLSELEMENT('0relfill00000000000000',$,$,$,#70,#71);",
+        'ENDSEC;',
+        'END-ISO-10303-21;',
+      ].join('\n'),
+    );
+    const WIN_PATH = '/m0/0window000000000000000';
+    const failures: string[] = [];
+
+    const setupRoom = async (tag: string) => {
+      useViewerStore.getState().stopCollab();
+      modelRotationBaker.clear();
+      const store = await new IfcParser().parseColumnar(new TextEncoder().encode(hostedIfc).buffer, { disableWorkerScan: true });
+      const wallMesh = makeMesh(1, 0, 0.1, undefined, 45);
+      const winMesh = makeMesh(1, 1, 1.0, undefined, 71);
+      const geom = {
+        meshes: [wallMesh, winMesh],
+        totalTriangles: 2,
+        totalVertices: 6,
+        coordinateInfo: {
+          originShift: { x: 0, y: 0, z: 0 },
+          wasmRtcFrame: { x: 0, y: 0, z: 0, needsShift: false },
+          originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 3, y: 3, z: 2 } },
+          shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 3, y: 3, z: 2 } },
+          hasLargeCoordinates: false,
+        },
+      };
+      useViewerStore.setState({
+        models: new Map([[MODEL, { ...fixtureModel(MODEL), ifcDataStore: store, geometryResult: geom, idOffset: 0, maxExpressId: 100, schemaVersion: 'IFC4' }]]),
+        activeModelId: MODEL, ifcDataStore: store, geometryResult: geom,
+        mutationViews: new Map([[MODEL, new MutablePropertyView(store.properties, MODEL)]]),
+        editEnabled: true, undoStacks: new Map(), redoStacks: new Map(), mutationBatchTags: new Map(),
+        mutationMeshTranslations: new Map(), collabGeometryNotice: null,
+      });
+      const roomId = `r9-${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const seedOf = () => ({
+        models: [{
+          modelId: MODEL, name: 'owner.ifc', store, isIfcx: false,
+          meshes: useViewerStore.getState().models.get(MODEL)!.geometryResult!.meshes,
+          idOffset: 0, schemaVersion: 'IFC4', fileName: 'owner.ifc',
+        }],
+      });
+      await useViewerStore.getState().startCollab({ roomId, role: 'admin', seed: seedOf() });
+      await new Promise((r) => setTimeout(r, 40));
+      const meshOf = (id: number) => useViewerStore.getState().models.get(MODEL)!.geometryResult!.meshes.find((m) => m.expressId === id);
+      const sendLivePeer = (fn: (pd: RoomDoc) => void) => {
+        const doc = useViewerStore.getState().collabSession!.doc as RoomDoc;
+        const pd = collab.createCollabDoc();
+        roomYjs.applyUpdate(pd, roomYjs.encodeStateAsUpdate(doc));
+        pd.transact(() => fn(pd));
+        roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(pd));
+      };
+      const peerAway = async (fn: (pd: RoomDoc) => void) => {
+        const ps = await collab.createCollabSession({ roomId, user: { id: `peer-${tag}`, name: 'Peer', color: '#00aa88' }, provider: 'indexeddb' });
+        await ps.whenSynced;
+        ps.doc.transact(() => fn(ps.doc as RoomDoc));
+        await new Promise((r) => setTimeout(r, 50));
+        ps.dispose();
+      };
+      return { roomId, seedOf, meshOf, sendLivePeer, peerAway };
+    };
+
+    // Cases 1–5: offline move (+2 m) -> rejoin -> live move (+1 m or -1 m) -> live delete / away delete / away reshape / plain rejoin.
+    for (const mode of ['live-delete', 'away-delete', 'away-reshape', 'plain-rejoin', 'opposite-live-move-away-delete'] as const) {
+      const { roomId, seedOf, meshOf, sendLivePeer, peerAway } = await setupRoom(mode);
+      useViewerStore.getState().stopCollab();
+      assert.equal(useViewerStore.getState().translateEntity(MODEL, 45, [2, 0, 0]).ok, true);
+      await useViewerStore.getState().startCollab({ roomId, role: 'admin', seed: seedOf() });
+      await new Promise((r) => setTimeout(r, 50));
+      assert.match(useViewerStore.getState().collabGeometryNotice ?? '', /not shared in the room yet/i, `${mode}: initial rejoin noticed unsent move`);
+
+      // Live move sends only +/-1 m; the earlier +2 m offline move is still unsent.
+      const liveDx = mode === 'opposite-live-move-away-delete' ? -1 : 1;
+      assert.equal(useViewerStore.getState().translateEntity(MODEL, 45, [liveDx, 0, 0]).ok, true);
+      assert.deepEqual(collab.getEntityPlacement(useViewerStore.getState().collabSession!.doc, WALL_PATH)?.location, [liveDx, 0, 0]);
+      useViewerStore.setState({ collabGeometryNotice: null });
+
+      if (mode === 'live-delete') {
+        sendLivePeer((pd) => collab.deleteEntity(pd, WALL_PATH));
+        await new Promise((r) => setTimeout(r, 80));
+        const view = useViewerStore.getState().mutationViews.get(MODEL)!;
+        if (view.isDeleted(45) || !meshOf(45)) failures.push(`${mode}: live delete removed wall despite unsent 2m offline move (deleted=${view.isDeleted(45)}, mesh=${Boolean(meshOf(45))})`);
+        if (!/changed both here and in the room/i.test(useViewerStore.getState().collabGeometryNotice ?? '')) {
+          failures.push(`${mode}: missing live conflict notice (${JSON.stringify(useViewerStore.getState().collabGeometryNotice)})`);
+        }
+      } else {
+        useViewerStore.getState().stopCollab();
+        if (mode === 'away-delete' || mode === 'opposite-live-move-away-delete') {
+          await peerAway((pd) => collab.deleteEntity(pd, WALL_PATH));
+        } else if (mode === 'away-reshape') {
+          await peerAway((pd) => {
+            collab.createGeometry(pd, peerHash4, { type: 'mesh', source: 'mesh-blob', blobHash: peerHash4 });
+            collab.setGeometryRef(pd, WALL_PATH, { geomIds: [peerHash4] });
+          });
+        }
+        useViewerStore.setState({ collabGeometryNotice: null });
+        await useViewerStore.getState().startCollab({ roomId, role: 'admin', seed: seedOf() });
+        await new Promise((r) => setTimeout(r, 120));
+        const notice = useViewerStore.getState().collabGeometryNotice ?? '';
+        if (mode === 'away-delete' || mode === 'opposite-live-move-away-delete') {
+          if (!meshOf(45)) failures.push(`${mode}: wall disappeared on rejoin despite unsent 2m offline move`);
+          if (!/changed both here and in the room/i.test(notice)) failures.push(`${mode}: missing conflict notice (${JSON.stringify(notice)})`);
+        } else if (mode === 'away-reshape') {
+          if (meshOf(45)?.indices.length !== 3) failures.push(`${mode}: peer 4-tri replaced wall despite unsent 2m offline move (${meshOf(45)?.indices.length})`);
+          if (!/changed both here and in the room/i.test(notice)) failures.push(`${mode}: missing conflict notice (${JSON.stringify(notice)})`);
+        } else {
+          if (!/Existing.*not shared in the room yet/i.test(notice)) failures.push(`${mode}: missing "not shared" notice naming Existing on rejoin (${JSON.stringify(notice)})`);
+        }
+      }
+    }
+
+    // Case 6: hosted window has its own unsent offline move (+1.5 m), then host wall moves live (+1 m).
+    // Window stays protected against live peer shape/delete while the wall (no offline move) accepts live peer shape.
+    {
+      const { roomId, seedOf, meshOf, sendLivePeer } = await setupRoom('window-offline-wall-live');
+      useViewerStore.getState().stopCollab();
+      moveElementMesh(useViewerStore.getState(), MODEL, 71, [0, 1.5, 0], 'own');
+      await useViewerStore.getState().startCollab({ roomId, role: 'admin', seed: seedOf() });
+      await new Promise((r) => setTimeout(r, 50));
+      assert.match(useViewerStore.getState().collabGeometryNotice ?? '', /Win.*not shared in the room yet/i, 'rejoin noticed window unsent move');
+
+      // Move host wall live (+1 m) — carries window in ledger, sends only +1 m.
+      assert.equal(useViewerStore.getState().translateEntity(MODEL, 45, [1, 0, 0]).ok, true);
+      useViewerStore.setState({ collabGeometryNotice: null });
+
+      // Peer reshapes window live -> window MUST stay protected (1-tri kept), conflict notice shown.
+      sendLivePeer((pd) => {
+        collab.createGeometry(pd, peerWinHash4, { type: 'mesh', source: 'mesh-blob', blobHash: peerWinHash4 });
+        collab.setGeometryRef(pd, WIN_PATH, { geomIds: [peerWinHash4] });
+      });
+      await new Promise((r) => setTimeout(r, 120));
+      if (meshOf(71)?.indices.length !== 3) failures.push(`window-offline-wall-live: peer 4-tri overwrote window despite unsent offline move (${meshOf(71)?.indices.length})`);
+      if (!/Win.*changed both here and in the room/i.test(useViewerStore.getState().collabGeometryNotice ?? '')) {
+        failures.push(`window-offline-wall-live: missing window conflict notice (${JSON.stringify(useViewerStore.getState().collabGeometryNotice)})`);
+      }
+
+      // Peer reshapes wall live -> wall had NO offline move, so wall DOES take peer's 4-tri!
+      useViewerStore.setState({ collabGeometryNotice: null });
+      sendLivePeer((pd) => {
+        collab.createGeometry(pd, peerHash4, { type: 'mesh', source: 'mesh-blob', blobHash: peerHash4 });
+        collab.setGeometryRef(pd, WALL_PATH, { geomIds: [peerHash4] });
+      });
+      const deadline = Date.now() + 300;
+      while (Date.now() < deadline && meshOf(45)?.indices.length !== 12) await new Promise((r) => setTimeout(r, 15));
+      if (meshOf(45)?.indices.length !== 12) failures.push(`window-offline-wall-live: host wall blocked peer 4-tri after sent live move (${meshOf(45)?.indices.length})`);
+
+      // Leave + rejoin after host wall's live move: window's unsent offline move MUST still be protected across disconnect!
+      useViewerStore.getState().stopCollab();
+      useViewerStore.setState({ collabGeometryNotice: null });
+      await useViewerStore.getState().startCollab({ roomId, role: 'admin', seed: seedOf() });
+      await new Promise((r) => setTimeout(r, 100));
+      if (!/Win.*changed both here and in the room/i.test(useViewerStore.getState().collabGeometryNotice ?? '')) {
+        failures.push(`window-offline-wall-live: lost window conflict notice after leave+rejoin (${JSON.stringify(useViewerStore.getState().collabGeometryNotice)})`);
+      }
+      if (meshOf(71)?.indices.length !== 3) {
+        failures.push(`window-offline-wall-live: window overwritten on rejoin after host wall live move (${meshOf(71)?.indices.length})`);
+      }
+    }
+
+    assert.deepEqual(failures, [], `offline-move + live-move failures:\n${failures.join('\n')}`);
+  });
 });

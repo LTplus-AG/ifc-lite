@@ -44,6 +44,8 @@ export interface LocalEditLedger {
   peerNonMoveUndoSig: string;
   netMove: [number, number, number];
   netTurn: number;
+  ownMoveSeq: number;
+  ownTurnSeq: number;
   peerEpoch: number;
 }
 
@@ -69,6 +71,8 @@ export function ledgerFor(store: IfcDataStore, entityId: number): LocalEditLedge
       peerNonMoveUndoSig: '',
       netMove: [0, 0, 0],
       netTurn: 0,
+      ownMoveSeq: 0,
+      ownTurnSeq: 0,
       peerEpoch: 0,
     };
     byEntity.set(entityId, ledger);
@@ -210,14 +214,16 @@ export function recordMeshMoveEdit(
   for (const globalId of globalIds) {
     const target = resolveEntity(state, modelId, globalId);
     if (!target) continue;
+    if (source === 'peer') {
+      const ledger = ledgerFor(target.store, target.entityId);
+      const { nonMove, stackTopId, stackIds } = entityUndoSignatures(state, target.modelId, target.entityId);
+      resetPeerEpoch(ledger, nonMove, stackTopId, stackIds);
+      continue;
+    }
     for (const id of [target.entityId, ...carriedElementsOf(target.store, target.entityId)]) {
       const ledger = ledgerFor(target.store, id);
-      if (source === 'peer') {
-        const { nonMove, stackTopId, stackIds } = entityUndoSignatures(state, target.modelId, id);
-        resetPeerEpoch(ledger, nonMove, stackTopId, stackIds);
-      } else {
-        ledger.netMove = [ledger.netMove[0] + move[0], ledger.netMove[1] + move[1], ledger.netMove[2] + move[2]];
-      }
+      ledger.netMove = [ledger.netMove[0] + move[0], ledger.netMove[1] + move[1], ledger.netMove[2] + move[2]];
+      ledger.ownMoveSeq++;
     }
   }
 }
@@ -233,14 +239,16 @@ export function recordMeshTurnEdit(
     if (source === 'own' && Math.abs(angle) < 1e-9) continue;
     const target = resolveEntity(state, undefined, globalId);
     if (!target) continue;
+    if (source === 'peer') {
+      const ledger = ledgerFor(target.store, target.entityId);
+      const { nonMove, stackTopId, stackIds } = entityUndoSignatures(state, target.modelId, target.entityId);
+      resetPeerEpoch(ledger, nonMove, stackTopId, stackIds);
+      continue;
+    }
     for (const id of [target.entityId, ...carriedElementsOf(target.store, target.entityId)]) {
       const ledger = ledgerFor(target.store, id);
-      if (source === 'peer') {
-        const { nonMove, stackTopId, stackIds } = entityUndoSignatures(state, target.modelId, id);
-        resetPeerEpoch(ledger, nonMove, stackTopId, stackIds);
-      } else {
-        ledger.netTurn += angle;
-      }
+      ledger.netTurn += angle;
+      ledger.ownTurnSeq++;
     }
   }
 }

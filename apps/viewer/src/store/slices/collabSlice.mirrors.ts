@@ -88,13 +88,14 @@ export function applyMirroredPlacementEdit(params: {
   // edit (and so a remote edit computes the correct incremental).
   const globalId = toGlobalIdFromModels(models, modelId, entityId);
   noteAppliedPlacement(attempt, store, rt, entityId, globalId, baseline, next);
+  const by = rt.rendererDeltaForPlacement(prev, next);
   if (hasOwnFile(store)) {
     // The own edit alone went into the file, whatever else the room holds.
     const { file } = attempt.placementsFor(store);
-    const { move, yaw } = file.get(entityId) ?? { move: [0, 0, 0], yaw: 0 }, by = rt.rendererDeltaForPlacement(prev, next);
+    const { move, yaw } = file.get(entityId) ?? { move: [0, 0, 0], yaw: 0 };
     file.set(entityId, { move: [move[0] + by[0], move[1] + by[1], move[2] + by[2]], yaw: yaw + deltaYaw });
   }
-  if (state) noteSentRoomPlacement(state, store, attempt.roomId, modelId, path, entityId);
+  if (state) noteSentRoomPlacement(state, store, attempt.roomId, modelId, path, entityId, by, deltaYaw);
   return true;
 }
 

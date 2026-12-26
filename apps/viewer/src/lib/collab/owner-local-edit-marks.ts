@@ -28,6 +28,8 @@ interface RoomEditMark {
   moveUndoSig: string;
   netMove: Vec3;
   netTurn: number;
+  ownMoveSeq: number;
+  ownTurnSeq: number;
   peerEpoch: number;
   hadPeerConflict: boolean;
   conflictUndoSig: string;
@@ -73,13 +75,15 @@ export function captureRoomEditMark(
     moveUndoSig: move,
     netMove: [ledger.netMove[0], ledger.netMove[1], ledger.netMove[2]],
     netTurn: ledger.netTurn,
+    ownMoveSeq: ledger.ownMoveSeq,
+    ownTurnSeq: ledger.ownTurnSeq,
     peerEpoch: ledger.peerEpoch,
     hadPeerConflict: false,
     conflictUndoSig: `${replaceCausesSig}|${nonMove}|${move}`,
   });
 }
 
-/** Update ONLY the placement portion of a room mark after a local move/turn is sent to `roomId` (preserving any unsent shape edit). */
+/** Advance ONLY the placement portion of a room mark by the exact delta just sent (preserving any earlier unsent offline move or shape). */
 export function noteSentRoomPlacement(
   state: LedgerState,
   store: IfcDataStore,
@@ -87,6 +91,8 @@ export function noteSentRoomPlacement(
   modelId: string,
   entityPath: string,
   entityId: number,
+  sentMove: Vec3,
+  sentYaw = 0,
 ): void {
   const marks = roomMarksByStore.get(store)?.get(roomId);
   if (!marks) return;
@@ -96,19 +102,32 @@ export function noteSentRoomPlacement(
     const ledger = ledgerFor(store, id);
     const { nonMove, move, stackIds } = entityUndoSignatures(state, modelId, id);
     for (const sId of stackIds) ledger.knownStackIds.add(sId);
-    mark.moveUndoSig = move;
-    mark.netMove = [ledger.netMove[0], ledger.netMove[1], ledger.netMove[2]];
-    mark.netTurn = ledger.netTurn;
-    // If peerEpoch advanced and no shape edits exist since that epoch, sync placement without dropping shape state.
-    if (ledger.peerEpoch !== mark.peerEpoch
-      && ledger.directTokenSincePeer === 0
-      && activeReplaceCausesSig(ledger.replaceCauseIdsSincePeer, stackIds).length === 0
-      && nonMove === ledger.peerNonMoveUndoSig) {
+    if (ledger.peerEpoch !== mark.peerEpoch) {
+      if (ledger.directTokenSincePeer !== 0
+        || activeReplaceCausesSig(ledger.replaceCauseIdsSincePeer, stackIds).length > 0
+        || nonMove !== ledger.peerNonMoveUndoSig) {
+        return;
+      }
       mark.peerEpoch = ledger.peerEpoch;
       mark.directToken = ledger.directToken;
       mark.replaceCausesSig = activeReplaceCausesSig(ledger.replaceCauseIds, stackIds);
       mark.nonMoveUndoSig = nonMove;
+      mark.netMove = ledger.ownMoveSeq !== mark.ownMoveSeq ? [sentMove[0], sentMove[1], sentMove[2]] : [0, 0, 0];
+      mark.netTurn = ledger.ownTurnSeq !== mark.ownTurnSeq ? sentYaw : 0;
+    } else {
+      if (ledger.ownMoveSeq !== mark.ownMoveSeq) {
+        mark.netMove = [mark.netMove[0] + sentMove[0], mark.netMove[1] + sentMove[1], mark.netMove[2] + sentMove[2]];
+      }
+      if (ledger.ownTurnSeq !== mark.ownTurnSeq) mark.netTurn += sentYaw;
     }
+    mark.ownMoveSeq = ledger.ownMoveSeq;
+    mark.ownTurnSeq = ledger.ownTurnSeq;
+    const moveSynced = Math.hypot(
+      ledger.netMove[0] - mark.netMove[0],
+      ledger.netMove[1] - mark.netMove[1],
+      ledger.netMove[2] - mark.netMove[2],
+    ) <= 1e-6 && Math.abs(ledger.netTurn - mark.netTurn) <= 1e-6;
+    if (moveSynced) mark.moveUndoSig = move;
   };
   updateOne(entityPath, entityId);
   for (const carriedId of carriedElementsOf(store, entityId)) {

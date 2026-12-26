@@ -165,6 +165,13 @@ export function removedValues(
       }
     }
     // Without a Name a reader takes the key of the element in the tree, which is the old name. An empty one is a name.
-    for (const key of gone) if (key === NAME || !Object.hasOwn(attributes, key)) attributes[key] = key === NAME ? '' : null;
+    // A Name this export already wrote stays; '' is only for a Name that is actually empty.
+    for (const key of gone) {
+      if (key === NAME) {
+        if (!attributes[NAME]) attributes[NAME] = '';
+      } else if (!Object.hasOwn(attributes, key)) {
+        attributes[key] = null;
+      }
+    }
   };
 }

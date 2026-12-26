@@ -212,16 +212,19 @@ export class Ifc5Exporter {
       };
 
       // Name → bsi::ifc::prop::Name. A cleared Name stays empty rather than the spatial-tree fallback (#15040).
+      const ifcxNode = rootAttributes.ifcxNode(expressId);
       const root = rootAttributes.effective(expressId, row.type);
-      const editedName = effectiveIfc5Name(row.name, expressId, row.type, options.applyMutations !== false ? this.mutationView : null, rootAttributes.ifcxNode(expressId), this.dataStore.schemaVersion);
-      const nameCleared = options.applyMutations !== false && Boolean(this.mutationView) && Boolean(this.dataStore.entities.getName(expressId)) && !editedName;
+      const editedName = effectiveIfc5Name(row.name, expressId, row.type, options.applyMutations !== false ? this.mutationView : null, ifcxNode, this.dataStore.schemaVersion);
+      const flatName = ifcxNode?.attributes.get('bsi::ifc::prop::Name');
+      const sourceStatesEmptyName = flatName === '' || (flatName === undefined && ifcxNode?.attributes.get('bsi::ifc::name') === '');
+      const nameCleared = (options.applyMutations !== false && Boolean(this.mutationView) && Boolean(this.dataStore.entities.getName(expressId)) && !editedName) || (sourceStatesEmptyName && !editedName);
       const name = editedName || (nameCleared ? '' : maps.spatialNodeNames.get(expressId));
       if (name || nameCleared) {
         attributes['bsi::ifc::prop::Name'] = name ?? '';
       }
 
       // Description, ObjectType, Tag, LongName → bsi::ifc::prop::* (#15115)
-      writeIfc5RootAttributes(attributes, root);
+      writeIfc5RootAttributes(attributes, root, ifcxNode);
 
       // Properties
       if (options.includeProperties !== false) {

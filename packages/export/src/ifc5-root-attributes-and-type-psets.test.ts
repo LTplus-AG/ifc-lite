@@ -1424,6 +1424,11 @@ END-ISO-10303-21;`;
     const reopened = await readIfcx(full);
     const reopenedWall = Array.from(reopened.entities.expressId).find((id) => reopened.entities.getGlobalId(id) === guid(20))!;
     expect(reopened.entities.getName(reopenedWall)).toBe('');
+    const again = new Ifc5Exporter(reopened).export({ includeGeometry: false, onlyKnownProperties: false }).content;
+    expect(nodeByPath(again, guid(20))?.attributes?.['bsi::ifc::prop::Name']).toBe('');
+    const againStore = await readIfcx(again);
+    const againWall = Array.from(againStore.entities.expressId).find((id) => againStore.entities.getGlobalId(id) === guid(20))!;
+    expect(againStore.entities.getName(againWall)).toBe('');
   });
 
   it('IFCX: a new IFC Properties set after a Tag attribute edit writes the set Tag', async () => {
@@ -1506,6 +1511,130 @@ END-ISO-10303-21;`;
     });
     expect(composed.get(guid(20))?.attributes.has('bsi::ifc::prop::Tag')).toBe(false);
     expect(composed.get(guid(20))?.attributes.has('bsi::ifc::v5a::IFC Properties::Tag')).toBe(false);
+  });
+
+  it.each([
+    42,
+    true,
+    1.5,
+    { type: 'IfcIdentifier', value: 'W-01' },
+    [['W-01']],
+  ] as const)('IFCX: a flat Name that is not text keeps the edited Name in changes-only (%j)', async (flat) => {
+    const stepStore = await new IfcParser().parseColumnar(bytesOf(ROOT_ATTRS_STEP), { disableWorkerScan: true });
+    const doc = JSON.parse(new Ifc5Exporter(stepStore).export({ includeGeometry: false, onlyKnownProperties: false }).content) as IfcxFile;
+    const wall = doc.data.find((node) => node.path === guid(20))!;
+    wall.attributes = { ...wall.attributes, 'bsi::ifc::prop::Name': flat };
+    const source = JSON.stringify(doc);
+    const store = await readIfcx(source);
+    const wallId = Array.from(store.entities.expressId).find((id) => store.entities.getGlobalId(id) === guid(20));
+    if (wallId === undefined) throw new Error('wall missing');
+
+    const propertyOnly = makeView(store, '3arg');
+    propertyOnly.setProperty(wallId, 'IFC Properties', 'Name', 'P', PropertyValueType.Label);
+    const propertyFull = new Ifc5Exporter(store, null, propertyOnly).export({ includeGeometry: false, onlyKnownProperties: false }).content;
+    const propertyDelta = new Ifc5Exporter(store, null, propertyOnly).export({
+      includeGeometry: false, onlyKnownProperties: false, changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([wallId]),
+    }).content;
+    const propertyComposed = composeIfcx({
+      ...(JSON.parse(source) as IfcxFile),
+      data: [...(JSON.parse(source) as IfcxFile).data, ...(JSON.parse(propertyDelta) as IfcxFile).data],
+    });
+    const propertyFullName = nodeByPath(propertyFull, guid(20))?.attributes?.['bsi::ifc::prop::Name'];
+    expect(propertyFullName).not.toBe('');
+    expect(propertyComposed.get(guid(20))?.attributes.get('bsi::ifc::prop::Name')).toBe(propertyFullName);
+
+    const both = makeView(store, '3arg');
+    both.setProperty(wallId, 'IFC Properties', 'Name', 'P', PropertyValueType.Label);
+    both.setAttribute(wallId, 'Name', 'B');
+    const bothFull = new Ifc5Exporter(store, null, both).export({ includeGeometry: false, onlyKnownProperties: false }).content;
+    const bothDelta = new Ifc5Exporter(store, null, both).export({
+      includeGeometry: false, onlyKnownProperties: false, changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([wallId]),
+    }).content;
+    const bothComposed = composeIfcx({
+      ...(JSON.parse(source) as IfcxFile),
+      data: [...(JSON.parse(source) as IfcxFile).data, ...(JSON.parse(bothDelta) as IfcxFile).data],
+    });
+    expect(nodeByPath(bothFull, guid(20))?.attributes?.['bsi::ifc::prop::Name']).toBe('B');
+    expect(bothComposed.get(guid(20))?.attributes.get('bsi::ifc::prop::Name')).toBe('B');
+
+    const deletedThenNamed = makeView(store, '3arg');
+    expect(deletedThenNamed.deleteProperty(wallId, 'IFC Properties', 'Name')).not.toBeNull();
+    deletedThenNamed.setAttribute(wallId, 'Name', 'New');
+    const namedFull = new Ifc5Exporter(store, null, deletedThenNamed).export({ includeGeometry: false, onlyKnownProperties: false }).content;
+    const namedDelta = new Ifc5Exporter(store, null, deletedThenNamed).export({
+      includeGeometry: false, onlyKnownProperties: false, changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([wallId]),
+    }).content;
+    const namedComposed = composeIfcx({
+      ...(JSON.parse(source) as IfcxFile),
+      data: [...(JSON.parse(source) as IfcxFile).data, ...(JSON.parse(namedDelta) as IfcxFile).data],
+    });
+    expect(nodeByPath(namedFull, guid(20))?.attributes?.['bsi::ifc::prop::Name']).toBe('New');
+    expect(namedComposed.get(guid(20))?.attributes.get('bsi::ifc::prop::Name')).toBe('New');
+  });
+
+  it('IFCX: a boolean flat Name beside a legacy name stays a property', async () => {
+    const stepStore = await new IfcParser().parseColumnar(bytesOf(ROOT_ATTRS_STEP), { disableWorkerScan: true });
+    const doc = JSON.parse(new Ifc5Exporter(stepStore).export({ includeGeometry: false, onlyKnownProperties: false }).content) as IfcxFile;
+    const wall = doc.data.find((node) => node.path === guid(20))!;
+    wall.attributes = { ...wall.attributes, 'bsi::ifc::name': 'Wall', 'bsi::ifc::prop::Name': true };
+    const store = await readIfcx(JSON.stringify(doc));
+    const full = new Ifc5Exporter(store).export({ includeGeometry: false, onlyKnownProperties: false }).content;
+    const attrs = nodeByPath(full, guid(20))?.attributes ?? {};
+    const kept = attrs['bsi::ifc::v5a::IFC Properties::Name'] ?? attrs['bsi::ifc::prop::Name'];
+    expect(kept === true || (typeof kept === 'object' && kept !== null && 'value' in kept && kept.value === true)).toBe(true);
+  });
+
+  it('IFCX: an empty Name stays empty on a second export with no edits', async () => {
+    const store = await new IfcParser().parseColumnar(bytesOf(ROOT_ATTRS_STEP), { disableWorkerScan: true });
+    const first = new Ifc5Exporter(store).export({ includeGeometry: false }).content;
+    const opened = await readIfcx(first);
+    const wallId = Array.from(opened.entities.expressId).find((id) => opened.entities.getGlobalId(id) === guid(20));
+    if (wallId === undefined) throw new Error('wall missing');
+    const view = makeView(opened, '3arg');
+    view.setAttribute(wallId, 'Name', '');
+    const cleared = new Ifc5Exporter(opened, null, view).export({ includeGeometry: false }).content;
+    const reopened = await readIfcx(cleared);
+    const reopenedId = Array.from(reopened.entities.expressId).find((id) => reopened.entities.getGlobalId(id) === guid(20));
+    if (reopenedId === undefined) throw new Error('wall missing after clear');
+    expect(reopened.entities.getName(reopenedId)).toBe('');
+    const again = new Ifc5Exporter(reopened).export({ includeGeometry: false }).content;
+    const againStore = await readIfcx(again);
+    const againId = Array.from(againStore.entities.expressId).find((id) => againStore.entities.getGlobalId(id) === guid(20));
+    if (againId === undefined) throw new Error('wall missing after second export');
+    expect(againStore.entities.getName(againId)).toBe('');
+    expect(nodeByPath(again, guid(20))?.attributes?.['bsi::ifc::prop::Name']).toBe('');
+  });
+
+  it('IFCX: an untouched empty Description, ObjectType, or Tag stays written', async () => {
+    const stepStore = await new IfcParser().parseColumnar(bytesOf(ROOT_ATTRS_STEP), { disableWorkerScan: true });
+    const doc = JSON.parse(new Ifc5Exporter(stepStore).export({ includeGeometry: false, onlyKnownProperties: false }).content) as IfcxFile;
+    const wall = doc.data.find((node) => node.path === guid(20))!;
+    wall.attributes = {
+      ...wall.attributes,
+      'bsi::ifc::prop::Description': '',
+      'bsi::ifc::prop::ObjectType': '',
+      'bsi::ifc::prop::Tag': '',
+    };
+    const source = JSON.stringify(doc);
+    const store = await readIfcx(source);
+    const full = new Ifc5Exporter(store).export({ includeGeometry: false, onlyKnownProperties: false }).content;
+    const attrs = nodeByPath(full, guid(20))?.attributes ?? {};
+    expect(attrs['bsi::ifc::prop::Description']).toBe('');
+    expect(attrs['bsi::ifc::prop::ObjectType']).toBe('');
+    expect(attrs['bsi::ifc::prop::Tag']).toBe('');
+    const wallId = Array.from(store.entities.expressId).find((id) => store.entities.getGlobalId(id) === guid(20));
+    if (wallId === undefined) throw new Error('wall missing');
+    const view = makeView(store, '3arg');
+    const delta = new Ifc5Exporter(store, null, view).export({
+      includeGeometry: false, onlyKnownProperties: false, changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([wallId]),
+    }).content;
+    const composed = composeIfcx({
+      ...(JSON.parse(source) as IfcxFile),
+      data: [...(JSON.parse(source) as IfcxFile).data, ...(JSON.parse(delta) as IfcxFile).data],
+    });
+    expect(composed.get(guid(20))?.attributes.get('bsi::ifc::prop::Description')).toBe('');
+    expect(composed.get(guid(20))?.attributes.get('bsi::ifc::prop::ObjectType')).toBe('');
+    expect(composed.get(guid(20))?.attributes.get('bsi::ifc::prop::Tag')).toBe('');
   });
 
   it('default onlyTreeEntities: true omits type objects and reports edited/isolated types in leftOutElements', async () => {

@@ -1276,8 +1276,11 @@ A store opened from several IFCX layers with `parseFederatedIfcx` and
 `buildIfcxDataStore` keeps those layers, so export writes the strongest layer's
 root values, including a null that clears one. A Name the session clears is
 written as an empty string, so a reader does not take the old name from the
-tree. A flat root value that is not text, such as a numeric `Tag`, stays a
-property.
+tree, and a later export of that file keeps the empty Name. A flat root value
+that is not text, such as a numeric `Tag` or `Name`, stays a property even
+when a legacy `bsi::ifc::name` string is also present. An empty
+`Description`, `ObjectType`, `Tag`, or `LongName` already in the file stays
+written.
 
 By default the file has the properties and quantities the official IFC5 schema
 has a name for. `onlyKnownProperties: false` also writes the others, with their

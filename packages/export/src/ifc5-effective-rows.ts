@@ -52,10 +52,11 @@ function decodedString(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-/** A flat root key is a root text only when its value is a string (#15115). */
+/** A flat root key is a root text only when its value is a string (#15115). A present flat value is checked on its own. */
 export function isIfcxRootText(node: ComposedNode | undefined, name: string): boolean {
   if (!node) return false;
-  if (typeof node.attributes.get(`bsi::ifc::prop::${name}`) === 'string') return true;
+  const flat = node.attributes.get(`bsi::ifc::prop::${name}`);
+  if (flat !== undefined) return typeof flat === 'string';
   return name === 'Name' && typeof node.attributes.get('bsi::ifc::name') === 'string';
 }
 
@@ -251,12 +252,16 @@ export function createIfc5RootAttributeReader(
   return { source, effective, ifcxNode: ifcxNodeOf };
 }
 
-/** Write non-empty root attributes onto an IFCX node attribute map. */
-export function writeIfc5RootAttributes(attributes: Record<string, unknown>, root: Ifc5RootAttributes): void {
-  if (root.description) attributes[IFCX_ROOT_ATTR_KEYS.description] = root.description;
-  if (root.objectType) attributes[IFCX_ROOT_ATTR_KEYS.objectType] = root.objectType;
-  if (root.tag) attributes[IFCX_ROOT_ATTR_KEYS.tag] = root.tag;
-  if (root.longName) attributes[IFCX_ROOT_ATTR_KEYS.longName] = root.longName;
+/** Write root attributes onto an IFCX node attribute map. An empty string stays when the source node already states it. */
+export function writeIfc5RootAttributes(attributes: Record<string, unknown>, root: Ifc5RootAttributes, source?: ComposedNode): void {
+  const write = (value: string, key: string): void => {
+    if (value) attributes[key] = value;
+    else if (source?.attributes.get(key) === '') attributes[key] = '';
+  };
+  write(root.description, IFCX_ROOT_ATTR_KEYS.description);
+  write(root.objectType, IFCX_ROOT_ATTR_KEYS.objectType);
+  write(root.tag, IFCX_ROOT_ATTR_KEYS.tag);
+  write(root.longName, IFCX_ROOT_ATTR_KEYS.longName);
 }
 
 /**
@@ -275,4 +280,3 @@ export function ifc5RootAttributeSchemas(
   }
   return schemas;
 }
-

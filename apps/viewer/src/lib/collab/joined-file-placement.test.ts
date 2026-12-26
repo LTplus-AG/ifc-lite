@@ -464,8 +464,58 @@ it('joined export omits competing-parent sharers independent of line order even 
   try {
     const conflicts = placementIntoFile.conflictingSharedCoOwners({ dataStore: bigStore, ownerIds, placements, baselines }, bigView, bigEditor);
     assert.equal(conflicts.size, 0, '2,000 unrelated sharers have 0 conflicts');
-    // Inverted ownership lookup stays O(N) (~60k Set.has calls = 30*N vs ~4B for O(N^3)).
+    // Direct ownership lookup stays O(N) (~60k Set.has calls = 30*N vs ~4B for O(N^3)).
     assert.ok(setHasCalls < 200_000, `expected linear Set.has work (< 200,000), got ${setHasCalls}`);
+  } finally {
+    Set.prototype.has = origSetHas;
+  }
+
+  // 4. Work-count check: a 2,000-node linear IfcRelAggregates chain on one LP with 2 edits must also stay linear
+  //    (pair enumeration over ancestors would visit C(2000, 3) ~= 1.33 billion pairs).
+  const chainWalls: string[] = [];
+  const chainRels: string[] = [];
+  const chainOwnerIds = new Map<number, number>();
+  const chainPlacements = new Map<number, { location: [number, number, number]; refDirection?: [number, number, number] }>();
+  const chainBaselines = new Map<number, { location: [number, number, number]; refDirection?: [number, number, number] }>();
+  for (let i = 0; i < 2000; i++) {
+    const id = 100 + i;
+    chainWalls.push(`#${id}=IFCWALL('8${String(i).padStart(4, '0')}kl32yn9qRSPvBJVyW',$,'C${i}',$,$,#51,$,$,.STANDARD.);`);
+    if (i > 0) {
+      const relId = 5000 + i;
+      chainRels.push(`#${relId}=IFCRELAGGREGATES('7${String(i).padStart(4, '0')}kl32yn9qRSPvBJVyW',$,$,$,#${id - 1},(#${id}));`);
+    }
+  }
+  chainOwnerIds.set(100, 100);
+  chainOwnerIds.set(2099, 2099);
+  chainPlacements.set(100, { location: [1, 0, 0] });
+  chainPlacements.set(2099, { location: [2, 0, 0] });
+  chainBaselines.set(100, { location: [0, 0, 0] });
+  chainBaselines.set(2099, { location: [0, 0, 0] });
+  const chainStep = `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,(#20),#30);\n#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#21,$);\n#21=IFCAXIS2PLACEMENT3D(#22,$,$);\n#22=IFCCARTESIANPOINT((0.,0.,0.));\n#30=IFCUNITASSIGNMENT((#31));\n#31=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#51=IFCLOCALPLACEMENT($,#21);\n${chainWalls.join('\n')}\n${chainRels.join('\n')}\nENDSEC;\nEND-ISO-10303-21;`;
+  const chainBytes = new TextEncoder().encode(chainStep);
+  const chainStore = await new IfcParser().parseColumnar(chainBytes.buffer.slice(chainBytes.byteOffset, chainBytes.byteOffset + chainBytes.byteLength) as ArrayBuffer, { disableWorkerScan: true });
+  const chainView = new MutablePropertyView(chainStore.properties ?? null, 'chain');
+  const chainEditor = new StoreEditor(chainStore, chainView);
+  let chainSetHas = 0;
+  Set.prototype.has = function (...args: Parameters<typeof origSetHas>) {
+    chainSetHas++;
+    return origSetHas.apply(this, args);
+  };
+  try {
+    const pureMoves = placementIntoFile.conflictingSharedCoOwners(
+      { dataStore: chainStore, ownerIds: chainOwnerIds, placements: chainPlacements, baselines: chainBaselines },
+      chainView, chainEditor,
+    );
+    assert.equal(pureMoves.size, 0, 'linear chain with pure translations has 0 conflicts');
+    assert.ok(chainSetHas < 200_000, `expected linear chain Set.has work (< 200,000), got ${chainSetHas}`);
+
+    // Turning the chain root (#100) while moving the leaf (#2099) still detects the turned-ancestor conflict.
+    chainPlacements.set(100, { location: [1, 0, 0], refDirection: [0, 1, 0] });
+    const turnedConflict = placementIntoFile.conflictingSharedCoOwners(
+      { dataStore: chainStore, ownerIds: chainOwnerIds, placements: chainPlacements, baselines: chainBaselines },
+      chainView, chainEditor,
+    );
+    assert.deepEqual([...turnedConflict].sort((a, b) => a - b), [100, 2099], 'linear chain detects turned ancestor + moved leaf');
   } finally {
     Set.prototype.has = origSetHas;
   }

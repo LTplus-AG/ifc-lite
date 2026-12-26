@@ -8,10 +8,11 @@ import { iterateEffectiveEntities } from '@ifc-lite/data';
 import { prepareGeneratedRoomUpdate } from '../../../../../packages/create/src/in-store/generated-room-update.js';
 import { readAttributes } from '../../../../../packages/create/src/in-store/edit/placement-core.js';
 import { GENERATED_SPACE_OBJECTTYPE } from '../../../../../packages/create/src/in-store/generate-spaces.js';
-import { resolveRotationState, rotateProductYaw, setProductPosition } from '@/lib/placement-edit';
+import { resolveRotationState, rotateProductYaw, setProductPosition, type RotateResult } from '@/lib/placement-edit';
 import { effectiveStoreyId } from '@/lib/effective-storey';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import { modelEditTarget, recordModellingCommit, type ModellingStore } from './mutation-modelling-records';
+import { planHungRotation, resolveHungDisplayFrame } from './mutation-placement-frame.js';
 import { newMutationBatchId } from './mutation-batch-tags';
 import { toast } from '@/components/ui/toast';
 import { resolve } from '@/i18n/registry';
@@ -76,6 +77,15 @@ export function rotateWithGeneratedRooms(store: ModellingStore, modelId: string,
   const target = modelEditTarget(store.getState(), modelId);
   // An unresolved STEP placement still belongs to the existing collab path.
   if (!target || !resolveRotationState(target.dataStore, target.view, target.editor, expressId)) return null;
+  const hungBefore = resolveHungDisplayFrame(target.dataStore, target.view, target.editor, expressId);
+  const planned = hungBefore ? planHungRotation(target.dataStore, target.view, target.editor, hungBefore, angle) : null;
+  if (planned && !planned.ok) {
+    const result: RotateResult = planned;
+    return { result, mutation: null, mutationIds: [] as readonly string[], batch: '', rooms: [] as number[] };
+  }
   return withGeneratedRooms(store, modelId, expressId,
-    (editor, data) => rotateProductYaw(data, editor.getMutationView(), editor, expressId, angle), undefined, false);
+    (editor, data) => rotateProductYaw(
+      data, editor.getMutationView(), editor, expressId, angle,
+      planned?.ok ? { targetRefDirection: planned.localRef } : undefined,
+    ), undefined, false);
 }

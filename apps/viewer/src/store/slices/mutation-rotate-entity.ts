@@ -33,6 +33,7 @@ import {
 } from '@/lib/placement-edit.js';
 import { modelUnavailable } from '../mutation-permission.js';
 import { newMutationBatchId } from './mutation-batch-tags.js';
+import { planHungRotation, resolveHungDisplayFrame, resolveHungRotationRef } from './mutation-placement-frame.js';
 import { remeshGridPlacementAfterCommit } from './mutation-grid-remesh';
 import { publishMove } from './mutation-room-history.js';
 import { modelEditTarget, recordResolvedModellingCommit, type ModellingStore } from './mutation-modelling-records.js';
@@ -52,6 +53,7 @@ type TranslateWriteOutcome = {
 const SHARED_LP_PREFIX = 'Cannot split shared IfcLocalPlacement';
 const MOVE_2D_Z_PREFIX = 'Cannot move a 2D placement along Z';
 const ROTATE_2D_PREFIX = 'Cannot rotate a 2D ';
+const ROTATE_VERTICAL_PREFIX = 'Cannot rotate about Z:';
 
 /** Surface a non-silent notice when unowned relative followers stayed behind on a split shared placement (#15403). */
 export function notifyLeftBehindFollowers(leftBehind: readonly number[] | undefined): void {
@@ -74,6 +76,9 @@ export function formatPlacementRefusal(kind: 'move' | 'rotate', raw: { reason: s
   }
   if (raw.reason.startsWith(ROTATE_2D_PREFIX)) {
     return refused({ reason: raw.reason, message: { labelKey: 'notices.edit.placement2dRotate' } });
+  }
+  if (raw.reason.startsWith(ROTATE_VERTICAL_PREFIX)) {
+    return refused({ reason: raw.reason, message: { labelKey: 'notices.edit.rotationVertical' } });
   }
   return refused(raw);
 }
@@ -143,29 +148,56 @@ export function rotateStepEntity(
   if (!target) return refused(modelUnavailable(modelId));
   const state = resolveRotationState(target.dataStore, target.view, target.editor, expressId);
   if (!state) return refused(refusal('notices.edit.rotationChain'));
-  const vertical = verticalRefDirectionRefusal(state);
-  if (vertical) return refused({ reason: vertical, message: { labelKey: 'notices.edit.rotationVertical' } });
-  if (deltaYaw === 0) return { ok: true, newYawZ: state.yawZ };
-  const preUp = moveInModelAxes(get(), modelId, expressId, [0, 0, 1])[1];
+  const hungBefore = resolveHungDisplayFrame(target.dataStore, target.view, target.editor, expressId);
+  if (hungBefore) {
+    if (deltaYaw === 0) {
+      const ref = resolveHungRotationRef(target.dataStore, target.view, target.editor, hungBefore);
+      return { ok: true, newYawZ: Math.atan2(ref[1], ref[0]) };
+    }
+  } else {
+    const vertical = verticalRefDirectionRefusal(state);
+    if (vertical) return refused({ reason: vertical, message: { labelKey: 'notices.edit.rotationVertical' } });
+    if (deltaYaw === 0) return { ok: true, newYawZ: state.yawZ };
+  }
+  const planned = hungBefore ? planHungRotation(target.dataStore, target.view, target.editor, hungBefore, deltaYaw) : null;
+  if (planned && !planned.ok) {
+    if (planned.reason.startsWith('Cannot rotate about Z:')) {
+      return refused({ reason: planned.reason, message: { labelKey: 'notices.edit.rotationVertical' } });
+    }
+    return formatPlacementRefusal('rotate', planned);
+  }
+  const origUp = moveInModelAxes(get(), modelId, expressId, [0, 0, 1], true)[1];
   const batch = newMutationBatchId();
   const committed = recordResolvedModellingCommit(store, target, (editor, dataStore) =>
     editor.runAtomic((draft) => {
       const view = draft.getMutationView(), cursor = view.getMutationCount();
-      const result = rotateProductYaw(dataStore, view, draft, expressId, deltaYaw);
+      const result = rotateProductYaw(
+        dataStore, view, draft, expressId, deltaYaw,
+        planned?.ok ? { targetRefDirection: planned.localRef } : undefined,
+      );
       if (!result.ok) return { result, mutationId: null as string | null, mutationIds: [] as string[] };
       const muts = view.getMutations(cursor);
       return { result, mutationId: muts[muts.length - 1]?.id ?? null, mutationIds: muts.map((m) => m.id) };
     }), batch, true, undefined, undefined, false);
   if (!committed.result.ok) return formatPlacementRefusal('rotate', committed.result);
-  const postUp = moveInModelAxes(get(), modelId, expressId, [0, 0, 1])[1];
-  const flipped = (preUp < 0) !== (postUp < 0);
+  const postUp = moveInModelAxes(get(), modelId, expressId, [0, 0, 1], false)[1];
+  const flipped = (origUp < 0) !== (postUp < 0);
   presentEntityRotation(get, modelId, expressId, flipped ? -deltaYaw : deltaYaw, committedMutation(get, modelId, committed.mutationId), {
     batch,
     carried: committed.result.carried,
     mutationIds: committed.mutationIds,
   });
   notifyLeftBehindFollowers(committed.result.leftBehind);
-  return { ok: true, newYawZ: committed.result.newYawZ };
+  const hungAfter = resolveHungDisplayFrame(target.dataStore, target.view, target.editor, expressId);
+  const newYawZ = planned?.ok
+    ? planned.newDisplayYaw
+    : (hungAfter
+      ? (() => {
+          const ref = resolveHungRotationRef(target.dataStore, target.view, target.editor, hungAfter);
+          return Math.atan2(ref[1], ref[0]);
+        })()
+      : committed.result.newYawZ);
+  return { ok: true, newYawZ };
 }
 
 /**

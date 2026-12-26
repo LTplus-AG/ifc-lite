@@ -20,7 +20,7 @@ import { opfsPlacementRefusal } from '@/lib/model-placement/opfs-edit-admission'
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import { remeshGridPlacementAfterCommit } from './mutation-grid-remesh';
 import { formatPlacementRefusal, notifyLeftBehindFollowers, presentEntityRotation, rotateStepEntity, writeOwnedPosition, writeOwnedTranslation } from './mutation-rotate-entity.js';
-import { directionInLocalFrame, pointInLocalFrame, resolveHungDisplayFrame } from './mutation-placement-frame.js';
+import { directionInLocalFrame, pointInLocalFrame, resolveHungDisplayFrame, resolveHungRotationRef } from './mutation-placement-frame.js';
 import { publishMove } from './mutation-room-history.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
@@ -120,7 +120,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     const attached = moveAttachedTargetIn(api, modelId, expressId, nativeNext, batchId);
     if (attached) {
       if (!attached.ok) return attached;
-      const justHung = !hungBefore && wasHungUnderOriginalLp(dataStore, view, editor, expressId, chain.localPlacementId);
+      const justHung = wasHungUnderOriginalLp(dataStore, view, editor, expressId, chain.localPlacementId);
       const roomDelta = justHung ? pointToMetres(dataStore, attached.newCoordinates) : localDeltaMetres;
       // Publish before remeshing so `snapshotFilePlacements` sees this move already in the room (#15403).
       publishMove(get(), modelId, attached.mutation, expressId, roomDelta, 0, attached.mutationIds);
@@ -136,7 +136,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     const mutationIds = updated ? updated.mutationIds : written!.mutationIds;
     const moveBatch = updated ? updated.batch : written!.batch;
     const actualNative = updated?.result.ok ? updated.result.newCoordinates : written!.newCoordinates;
-    const justHung = !hungBefore && wasHungUnderOriginalLp(dataStore, view, editor, expressId, chain.localPlacementId);
+    const justHung = wasHungUnderOriginalLp(dataStore, view, editor, expressId, chain.localPlacementId);
     const roomDelta = justHung ? pointToMetres(dataStore, actualNative) : localDeltaMetres;
     const carriedLocal = movedChildIds(
       get, modelId, dataStore, view, editor, expressId,
@@ -184,6 +184,9 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
           position[1] - current.location[1],
           position[2] - current.location[2],
         ];
+        if (delta[0] === 0 && delta[1] === 0 && delta[2] === 0) {
+          return { ok: true, newCoordinates: current.location };
+        }
         if (get().collabTranslateEntity(modelId, expressId, delta)) {
           return { ok: true, newCoordinates: position };
         }
@@ -220,7 +223,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     const attached = moveAttachedTargetIn(api, modelId, expressId, nativeNext);
     if (attached) {
       if (!attached.ok) return attached;
-      const justHung = !hungBefore && wasHungUnderOriginalLp(dataStore, view, editor, expressId, chain.localPlacementId);
+      const justHung = wasHungUnderOriginalLp(dataStore, view, editor, expressId, chain.localPlacementId);
       const roomDelta = justHung ? pointToMetres(dataStore, attached.newCoordinates) : localDeltaMetres;
       publishMove(get(), modelId, attached.mutation, expressId, roomDelta, 0, attached.mutationIds);
       attached.remesh();
@@ -235,7 +238,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     const mutationIds = updated ? updated.mutationIds : written!.mutationIds;
     const moveBatch = updated ? updated.batch : written!.batch;
     const actualNative = updated?.result.ok ? updated.result.newCoordinates : written!.newCoordinates;
-    const justHung = !hungBefore && wasHungUnderOriginalLp(dataStore, view, editor, expressId, chain.localPlacementId);
+    const justHung = wasHungUnderOriginalLp(dataStore, view, editor, expressId, chain.localPlacementId);
     const roomDelta = justHung ? pointToMetres(dataStore, actualNative) : localDeltaMetres;
     const carriedLocal = movedChildIds(
       get, modelId, dataStore, view, editor, expressId,
@@ -263,17 +266,18 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
   rotateEntity: (modelId, expressId, deltaYaw) => {
     const denial = mutationRefusal(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
     if (denial) return refused(denial);
-    const preUp = moveInModelAxes(get(), modelId, expressId, [0, 0, 1])[1];
+    const origUp = moveInModelAxes(get(), modelId, expressId, [0, 0, 1], true)[1];
     const updated = rotateWithGeneratedRooms(api, modelId, expressId, deltaYaw);
     if (updated) {
       if (!updated.result.ok) return formatPlacementRefusal('rotate', updated.result);
-      const flipped = (preUp < 0) !== (moveInModelAxes(get(), modelId, expressId, [0, 0, 1])[1] < 0);
+      const flipped = (origUp < 0) !== (moveInModelAxes(get(), modelId, expressId, [0, 0, 1], false)[1] < 0);
       presentEntityRotation(get, modelId, expressId, flipped ? -deltaYaw : deltaYaw, updated.mutation, {
         ...updated,
         carried: updated.result.carried,
       });
       notifyLeftBehindFollowers(updated.result.leftBehind);
-      return updated.result;
+      const shown = get().readEntityRotation(modelId, expressId);
+      return { ...updated.result, newYawZ: shown ? shown.yawZ : updated.result.newYawZ };
     }
     const view = writeView(get, modelId);
     const dataStore = get().models.get(modelId)?.ifcDataStore;
@@ -306,7 +310,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
         if (state) {
           const hung = resolveHungDisplayFrame(dataStore, view, editor, expressId);
           if (hung) {
-            const ref: [number, number, number] = [hung.curFrame.x[0], hung.curFrame.x[1], hung.curFrame.x[2]];
+            const ref = resolveHungRotationRef(dataStore, view, editor, hung);
             return { yawZ: Math.atan2(ref[1], ref[0]), refDirection: ref };
           }
           return { yawZ: state.yawZ, refDirection: state.refDirection };

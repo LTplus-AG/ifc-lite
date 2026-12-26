@@ -24,6 +24,7 @@ import { resolveRotationState, rotateProductYaw } from '@/lib/placement-rotate.j
 import { createOwnedDescendantsLookup, ensureOwnedPlacement, isKnownNonProductType, isObjectPlacementType } from '../../../../../packages/create/src/in-store/edit/placement-ownership.js';
 import '@/lib/placement-edit.boot';
 import { placementChange, yawOf } from './placement-sweep.js';
+import { collectOwnershipConflicts } from './placement-conflict-graph.js';
 import type { RoomSymbolicSource } from './room-symbolic-source.js';
 import { noteOrigin } from './sent-edits.js';
 
@@ -210,7 +211,7 @@ export function conflictingSharedCoOwners(
   for (const [localId, changedGroup] of changedByLp) {
     if (changedGroup.length < 2) continue;
     if (!lookup) lookup = createOwnedDescendantsLookup(portable.dataStore, view, editor);
-    const { liveRefs, ownedDescendants, typeOf } = lookup;
+    const { liveRefs, directOwnedChildren, typeOf } = lookup;
     const changedSet = new Set(changedGroup);
     // Include stationary direct users of `localId` too so a stationary competing parent makes the split order-independent.
     const allDirect = new Set<number>(changedGroup);
@@ -222,46 +223,7 @@ export function conflictingSharedCoOwners(
         allDirect.add(refId);
       }
     }
-    // Invert ownership once per LP: for N unrelated sharers with no owned descendants, `parentsOf` stays empty (O(N)).
-    const parentsOf = new Map<number, number[]>();
-    for (const anc of allDirect) {
-      const desc = ownedDescendants(anc);
-      if (desc.size === 0) continue;
-      for (const d of desc) {
-        if (d === anc || !allDirect.has(d)) continue;
-        let list = parentsOf.get(d);
-        if (!list) { list = []; parentsOf.set(d, list); }
-        list.push(anc);
-      }
-    }
-    for (const [d, ancs] of parentsOf) {
-      const dChanged = changedSet.has(d);
-      if (dChanged) {
-        const descD = ownedDescendants(d);
-        for (const anc of ancs) {
-          if (!changedSet.has(anc)) continue;
-          if (descD.has(anc) || (yawById.get(anc) ?? 0) !== 0) {
-            out.add(d);
-            out.add(anc);
-          }
-        }
-      }
-      if (ancs.length >= 2) {
-        let competing = false;
-        for (let i = 0; i < ancs.length && !competing; i++) {
-          const a = ancs[i]!;
-          const descA = ownedDescendants(a);
-          for (let j = i + 1; j < ancs.length; j++) {
-            const b = ancs[j]!;
-            if (!descA.has(b) && !ownedDescendants(b).has(a)) { competing = true; break; }
-          }
-        }
-        if (competing) {
-          if (dChanged) out.add(d);
-          for (const anc of ancs) if (changedSet.has(anc)) out.add(anc);
-        }
-      }
-    }
+    collectOwnershipConflicts(allDirect, changedSet, yawById, directOwnedChildren, out);
   }
   return out;
 }

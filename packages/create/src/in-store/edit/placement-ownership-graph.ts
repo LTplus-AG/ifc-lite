@@ -38,6 +38,7 @@ export function createOwnedDescendantsLookup(
 ): {
   readonly typeOf: (id: number) => string;
   readonly liveRefs: (id: number) => readonly number[];
+  readonly directOwnedChildren: (ownerId: number) => readonly number[];
   readonly ownedDescendants: (ownerId: number) => Set<number>;
 } {
   const typeCache = new Map<number, string>();
@@ -60,54 +61,67 @@ export function createOwnedDescendantsLookup(
     relAttrsCache.set(relId, attrs);
     return attrs;
   };
+  const directCache = new Map<number, readonly number[]>();
+  const directOwnedChildren = (current: number): readonly number[] => {
+    const cached = directCache.get(current);
+    if (cached) return cached;
+    const currentIsSpatial = isSpatialType(typeOf(current));
+    const seen = new Set<number>([current]);
+    const children: number[] = [];
+    const pushChild = (child: number | null, allowSpatial: boolean): void => {
+      if (child === null || seen.has(child) || view.isDeleted?.(child)) return;
+      if (!allowSpatial && isSpatialType(typeOf(child))) return;
+      seen.add(child);
+      children.push(child);
+    };
+    for (const relId of liveRefs(current)) {
+      const relType = typeOf(relId);
+      if (relType === 'IFCRELVOIDSELEMENT' || relType === 'IFCRELFILLSELEMENT' || relType === 'IFCRELPROJECTSELEMENT') {
+        const attrs = readRel(relId);
+        if (attrs && asExpressIdRef(attrs[4]) === current) pushChild(asExpressIdRef(attrs[5]), false);
+      } else if (relType === 'IFCRELCONNECTSPORTTOELEMENT') {
+        // IFC EXPRESS: [4] RelatingPort, [5] RelatedElement.
+        const attrs = readRel(relId);
+        if (attrs && asExpressIdRef(attrs[5]) === current) pushChild(asExpressIdRef(attrs[4]), false);
+      } else if (relType === 'IFCRELADHERESTOELEMENT' || relType === 'IFCRELCOVERSBLDGELEMENTS' || relType === 'IFCRELCOVERSSPACES') {
+        const attrs = readRel(relId);
+        if (attrs && asExpressIdRef(attrs[4]) === current) {
+          for (const child of refList(attrs[5])) pushChild(child, false);
+        }
+      } else if (relType === 'IFCRELAGGREGATES' || relType === 'IFCRELNESTS') {
+        const attrs = readRel(relId);
+        if (attrs && asExpressIdRef(attrs[4]) === current) {
+          for (const child of refList(attrs[5])) pushChild(child, currentIsSpatial);
+        }
+      } else if (relType === 'IFCRELCONTAINEDINSPATIALSTRUCTURE' && currentIsSpatial) {
+        // IFC EXPRESS: [4] RelatedElements, [5] RelatingStructure.
+        const attrs = readRel(relId);
+        if (attrs && asExpressIdRef(attrs[5]) === current) {
+          for (const child of refList(attrs[4])) pushChild(child, true);
+        }
+      }
+    }
+    directCache.set(current, children);
+    return children;
+  };
   const ownedCache = new Map<number, Set<number>>();
   const ownedDescendants = (ownerId: number): Set<number> => {
     const cached = ownedCache.get(ownerId);
     if (cached) return cached;
-    const ownerIsSpatial = isSpatialType(typeOf(ownerId));
     const owned = new Set<number>();
     const queue = [ownerId];
     const visited = new Set<number>([ownerId]);
-    const pushChild = (child: number | null, allowSpatial: boolean): void => {
-      if (child === null || visited.has(child) || view.isDeleted?.(child)) return;
-      if (!allowSpatial && isSpatialType(typeOf(child))) return;
-      visited.add(child);
-      owned.add(child);
-      queue.push(child);
-    };
     while (queue.length > 0) {
       const current = queue.pop()!;
-      const currentIsSpatial = isSpatialType(typeOf(current));
-      for (const relId of liveRefs(current)) {
-        const relType = typeOf(relId);
-        if (relType === 'IFCRELVOIDSELEMENT' || relType === 'IFCRELFILLSELEMENT' || relType === 'IFCRELPROJECTSELEMENT') {
-          const attrs = readRel(relId);
-          if (attrs && asExpressIdRef(attrs[4]) === current) pushChild(asExpressIdRef(attrs[5]), false);
-        } else if (relType === 'IFCRELCONNECTSPORTTOELEMENT') {
-          // IFC EXPRESS: [4] RelatingPort, [5] RelatedElement.
-          const attrs = readRel(relId);
-          if (attrs && asExpressIdRef(attrs[5]) === current) pushChild(asExpressIdRef(attrs[4]), false);
-        } else if (relType === 'IFCRELADHERESTOELEMENT' || relType === 'IFCRELCOVERSBLDGELEMENTS' || relType === 'IFCRELCOVERSSPACES') {
-          const attrs = readRel(relId);
-          if (attrs && asExpressIdRef(attrs[4]) === current) {
-            for (const child of refList(attrs[5])) pushChild(child, false);
-          }
-        } else if (relType === 'IFCRELAGGREGATES' || relType === 'IFCRELNESTS') {
-          const attrs = readRel(relId);
-          if (attrs && asExpressIdRef(attrs[4]) === current) {
-            for (const child of refList(attrs[5])) pushChild(child, ownerIsSpatial && currentIsSpatial);
-          }
-        } else if (relType === 'IFCRELCONTAINEDINSPATIALSTRUCTURE' && ownerIsSpatial && currentIsSpatial) {
-          // IFC EXPRESS: [4] RelatedElements, [5] RelatingStructure.
-          const attrs = readRel(relId);
-          if (attrs && asExpressIdRef(attrs[5]) === current) {
-            for (const child of refList(attrs[4])) pushChild(child, true);
-          }
-        }
+      for (const child of directOwnedChildren(current)) {
+        if (visited.has(child)) continue;
+        visited.add(child);
+        owned.add(child);
+        queue.push(child);
       }
     }
     ownedCache.set(ownerId, owned);
     return owned;
   };
-  return { typeOf, liveRefs, ownedDescendants };
+  return { typeOf, liveRefs, directOwnedChildren, ownedDescendants };
 }

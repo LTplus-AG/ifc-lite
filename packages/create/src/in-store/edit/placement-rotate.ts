@@ -101,6 +101,7 @@ export function rotateProductYaw(
   editor: StoreEditor,
   expressId: number,
   deltaYaw: number,
+  options?: { readonly targetRefDirection?: readonly [number, number, number] },
 ): RotateResult {
   const chain = resolvePlacementChain(dataStore, view, editor, expressId);
   const state = chain ? resolveRotationState(dataStore, view, editor, expressId) : null;
@@ -111,13 +112,26 @@ export function rotateProductYaw(
         'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D chain',
     };
   }
-  const vertical = verticalRefDirectionRefusal(state);
-  if (vertical) return { ok: false, reason: vertical };
-  const newYaw = state.yawZ + deltaYaw;
-  // Keep the in-plane length so a tilted direction turns about Z unchanged in slope.
-  const inPlane = Math.hypot(state.refDirection[0], state.refDirection[1]);
-  const newRatios: [number, number, number] = [inPlane * Math.cos(newYaw), inPlane * Math.sin(newYaw), state.refDirection[2]];
-  if (!Number.isFinite(newYaw) || !newRatios.every(Number.isFinite)) return { ok: false, reason: 'Placement rotation overflow: derived direction must be finite' };
+  let newYaw: number;
+  let newRatios: [number, number, number];
+  if (options?.targetRefDirection) {
+    const [tx, ty, tz] = options.targetRefDirection;
+    if (!Number.isFinite(tx) || !Number.isFinite(ty) || !Number.isFinite(tz)) {
+      return { ok: false, reason: 'Placement rotation overflow: derived direction must be finite' };
+    }
+    newRatios = [tx, ty, tz];
+    newYaw = Math.atan2(ty, tx);
+  } else {
+    const vertical = verticalRefDirectionRefusal(state);
+    if (vertical) return { ok: false, reason: vertical };
+    newYaw = state.yawZ + deltaYaw;
+    // Keep the in-plane length so a tilted direction turns about Z unchanged in slope.
+    const inPlane = Math.hypot(state.refDirection[0], state.refDirection[1]);
+    newRatios = [inPlane * Math.cos(newYaw), inPlane * Math.sin(newYaw), state.refDirection[2]];
+    if (!Number.isFinite(newYaw) || !newRatios.every(Number.isFinite)) {
+      return { ok: false, reason: 'Placement rotation overflow: derived direction must be finite' };
+    }
+  }
   const owned = ensureOwnedPlacement(dataStore, view, editor, expressId, chain, { refDirection: true, targetDirection: newRatios });
   if (!owned.ok) return owned;
   const effectiveRatios: [number, number, number] = owned.targetDirection ?? newRatios;

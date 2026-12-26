@@ -29,7 +29,7 @@ import { useViewerStore, type FederatedModel } from '@/store';
 import { exportModelStep } from '@/lib/export/model-step-export';
 import { placementIntoFile } from '@/lib/collab/placement-into-file';
 import { prepareShareSeed } from '@/lib/collab/share-scope';
-import { pathForEntity } from '@/lib/collab/entity-paths';
+import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import { rendererDeltaForPlacement, yawOf } from '@/lib/collab/placement-sweep';
 import { canExportRoomAsStep } from '@/lib/collab/room-step-export';
 import { unsentEdits } from '@/lib/collab/sent-edits';
@@ -1750,6 +1750,279 @@ END-ISO`);
       } finally {
         state().stopCollab();
       }
+    }
+  });
+
+  it('session-created parts and 2D shared placements keep pre-split coordinates and no-op repeat entry (#15403)', async () => {
+    const world2dOrigin = (store: IfcDataStore, entityId: number): [number, number] => {
+      const reader = new AnchorEntityReader(store, null);
+      const chain: number[] = [];
+      let lp = refId(reader.entity(entityId)?.attributes[5]);
+      while (lp !== null) {
+        chain.push(lp);
+        lp = refId(reader.entity(lp)?.attributes[0]);
+      }
+      let ox = 0, oy = 0, ax = 1, ay = 0;
+      for (let i = chain.length - 1; i >= 0; i--) {
+        const axis = reader.entity(refId(reader.entity(chain[i]!)?.attributes[1]) ?? -1);
+        const pt = reader.entity(refId(axis?.attributes[0]) ?? -1)?.attributes[0] as number[];
+        const is2D = axis?.type.toUpperCase() === 'IFCAXIS2PLACEMENT2D';
+        const refSlot = is2D ? axis?.attributes[1] : axis?.attributes[2];
+        const refDir = refId(refSlot) !== null ? (reader.entity(refId(refSlot)!)?.attributes[0] as number[]) : [1, 0];
+        const len = Math.hypot(refDir[0]!, refDir[1]!);
+        const rx = refDir[0]! / len, ry = refDir[1]! / len;
+        const bx = -ay, by = ax;
+        ox += ax * pt[0]! + bx * pt[1]!;
+        oy += ay * pt[0]! + by * pt[1]!;
+        const nax = ax * rx + bx * ry, nay = ay * rx + by * ry;
+        ax = nax; ay = nay;
+      }
+      return [ox, oy];
+    };
+
+    // 1. Session-created part #new created on wall #50's shared placement #51 at (2,1,0).
+    await seedRectangleWall(WALL_UNITS[0].unit, 1);
+    const view = state().getMutationView(WALL_MODEL)!;
+    const editor = state().storeEditors.get(WALL_MODEL) ?? new StoreEditor(state().models.get(WALL_MODEL)!.ifcDataStore!, view);
+    const createdPart = editor.addEntity('IfcBuildingElementPart', ['9cUkl32yn9qRSPvBJVyWY1', null, 'CreatedPart', null, null, '#51', '#80', null, null]);
+    editor.addEntity('IfcRelAggregates', ['9dUkl32yn9qRSPvBJVyWY2', null, null, null, '#50', [`#${createdPart.expressId}`]]);
+    close(state().readEntityPosition(WALL_MODEL, createdPart.expressId), [2, 1, 0], 1e-6, 'session-created part initial');
+    const cSet1 = state().setEntityPosition(WALL_MODEL, createdPart.expressId, [5, 1, 0]);
+    assert.equal(cSet1.ok, true);
+    if (cSet1.ok) close(cSet1.newCoordinates, [5, 1, 0], 1e-6, 'session-created part set1 result');
+    close(state().readEntityPosition(WALL_MODEL, createdPart.expressId), [5, 1, 0], 1e-6, 'session-created part fields stay 5,1,0');
+    const cNewBefore = view.getNewEntityCount(), cMutBefore = view.getMutationCount();
+    const cSet2 = state().setEntityPosition(WALL_MODEL, createdPart.expressId, [5, 1, 0]);
+    assert.equal(cSet2.ok, true);
+    assert.equal(view.getNewEntityCount(), cNewBefore, 'session-created repeat adds 0 entities');
+    assert.equal(view.getMutationCount(), cMutBefore, 'session-created repeat adds 0 mutations');
+    const cSet3 = state().setEntityPosition(WALL_MODEL, createdPart.expressId, [7, 2, 0]);
+    assert.equal(cSet3.ok, true);
+    close(state().readEntityPosition(WALL_MODEL, createdPart.expressId), [7, 2, 0], 1e-6, 'session-created part moves to 7,2,0');
+
+    // 2. Source pair sharing IfcAxis2Placement2D with 2-number IfcCartesianPoint((2.,1.)), unturned and turned 90° in 2D.
+    for (const turned2d of [false, true]) {
+      const to2d = (step: string) => step
+        .replace('#53=IFCCARTESIANPOINT((2.,1.,0.));', '#53=IFCCARTESIANPOINT((2.,1.));')
+        .replace('#55=IFCDIRECTION((1.,0.,0.));', turned2d ? '#55=IFCDIRECTION((0.,1.));' : '#55=IFCDIRECTION((1.,0.));')
+        .replace('#52=IFCAXIS2PLACEMENT3D(#53,#54,#55);', '#52=IFCAXIS2PLACEMENT2D(#53,#55);')
+        .replace('ENDSEC;\nEND-ISO', [
+          "#95=IFCBUILDINGELEMENTPART('9eUkl32yn9qRSPvBJVyWY3',$,'Part2D',$,$,#51,#80,$,$);",
+          "#96=IFCRELAGGREGATES('9fUkl32yn9qRSPvBJVyWY4',$,$,$,#50,(#95));",
+          'ENDSEC;\nEND-ISO',
+        ].join('\n'));
+      await seedRectangleWall(WALL_UNITS[0].unit, 1, to2d);
+      close(state().readEntityPosition(WALL_MODEL, 95), [2, 1, 0], 1e-6, `2d(turned=${turned2d}) initial`);
+      const s1 = state().setEntityPosition(WALL_MODEL, 95, [5, 1, 0]);
+      assert.equal(s1.ok, true);
+      if (s1.ok) close(s1.newCoordinates, [5, 1, 0], 1e-4, `2d(turned=${turned2d}) set1 result`);
+      close(state().readEntityPosition(WALL_MODEL, 95), [5, 1, 0], 1e-4, `2d(turned=${turned2d}) set1 fields`);
+      close(world2dOrigin(await parseStep(exportLiveStep(WALL_MODEL)), 95), [5, 1], 1e-4, `2d(turned=${turned2d}) set1 STEP`);
+
+      const v2d = state().getMutationView(WALL_MODEL)!;
+      const nBefore = v2d.getNewEntityCount(), mBefore = v2d.getMutationCount();
+      const sRepeat = state().setEntityPosition(WALL_MODEL, 95, [5, 1, 0]);
+      assert.equal(sRepeat.ok, true);
+      assert.equal(v2d.getNewEntityCount(), nBefore, `2d(turned=${turned2d}) repeat adds 0 entities`);
+      assert.equal(v2d.getMutationCount(), mBefore, `2d(turned=${turned2d}) repeat adds 0 mutations`);
+
+      // Repeated X+ nudges move along the same pre-split X axis even when the 2D owner is turned 90°.
+      assert.equal(state().translateEntity(WALL_MODEL, 95, [1, 0, 0]).ok, true);
+      close(state().readEntityPosition(WALL_MODEL, 95), [6, 1, 0], 1e-4, `2d(turned=${turned2d}) nudge1 fields`);
+      close(world2dOrigin(await parseStep(exportLiveStep(WALL_MODEL)), 95), [6, 1], 1e-4, `2d(turned=${turned2d}) nudge1 STEP`);
+      assert.equal(state().translateEntity(WALL_MODEL, 95, [1, 0, 0]).ok, true);
+      close(state().readEntityPosition(WALL_MODEL, 95), [7, 1, 0], 1e-4, `2d(turned=${turned2d}) nudge2 fields`);
+      close(world2dOrigin(await parseStep(exportLiveStep(WALL_MODEL)), 95), [7, 1], 1e-4, `2d(turned=${turned2d}) nudge2 STEP`);
+    }
+  });
+
+  it('nested hung sub-part below a turned hung part publishes exact room delta across move, undo, and redo (#15403)', async () => {
+    const bGuid = '9gUkl32yn9qRSPvBJVyWY5';
+    const cGuid = '9hUkl32yn9qRSPvBJVyWY6';
+    const nestedChain = (step: string) => step.replace('ENDSEC;\nEND-ISO', [
+      `#95=IFCBUILDINGELEMENTPART('${bGuid}',$,'PartB',$,$,#51,#80,$,$);`,
+      `#97=IFCBUILDINGELEMENTPART('${cGuid}',$,'SubPartC',$,$,#51,#80,$,$);`,
+      "#96=IFCRELAGGREGATES('9iUkl32yn9qRSPvBJVyWY7',$,$,$,#50,(#95));",
+      "#98=IFCRELAGGREGATES('9jUkl32yn9qRSPvBJVyWY8',$,$,$,#95,(#97));",
+      "#110=IFCANNOTATION('1bbbbbbbbbbbbbbbbbbbbb',$,'Note',$,$,#111,$);",
+      '#111=IFCLOCALPLACEMENT(#41,#21);',
+      'ENDSEC;\nEND-ISO',
+    ].join('\n'));
+
+    await seedRectangleWall(WALL_UNITS[0].unit, 1, nestedChain);
+    const m = state().models.get(WALL_MODEL)!;
+    const baseMesh = m.geometryResult!.meshes[0]!;
+    const models = new Map(state().models);
+    models.set(WALL_MODEL, { ...m, geometryResult: { ...m.geometryResult!, meshes: [...m.geometryResult!.meshes, { ...baseMesh, expressId: 95 }, { ...baseMesh, expressId: 97 }] } });
+    useViewerStore.setState({ models });
+
+    const seed = await prepareShareSeed(state().models, state().mutationViews, WALL_MODEL, 'all');
+    await state().startCollab({ roomId: `nested-hang-${crypto.randomUUID()}`, role: 'admin', seed: { models: seed.models } });
+    try {
+      // 1. Move B (splits B & carries C onto B' below L), then turn B +90° (turns B' carrying C).
+      assert.equal(state().translateEntity(WALL_MODEL, 95, [1, 0, 0]).ok, true);
+      assert.equal(state().rotateEntity(WALL_MODEL, 95, Math.PI / 2).ok, true);
+      const cBefore = worldOrigins(await parseStep(exportLiveStep(WALL_MODEL))).get(97)!;
+
+      // 2. Nudge C +X 1 m: C splits a second time onto C' below turned B'; room vector MUST be [+1, 0, 0], NOT [0, +1, 0]!
+      assert.equal(state().translateEntity(WALL_MODEL, 97, [1, 0, 0]).ok, true);
+      close(worldOrigins(await parseStep(exportLiveStep(WALL_MODEL))).get(97), [cBefore[0] + 1, cBefore[1], cBefore[2]], 1e-4, 'owner STEP C moved +X');
+      const cPath = pathForEntity(m.ifcDataStore!, 97)!;
+      close(collab.getEntityPlacement(state().collabSession!.doc, cPath)?.location, [1, 0, 0], 1e-4, 'room vector for C after nested hang is [+1,0,0]');
+
+      // 3. Second +X 1 m nudge also publishes [+1, 0, 0] (total [+2, 0, 0]).
+      assert.equal(state().translateEntity(WALL_MODEL, 97, [1, 0, 0]).ok, true);
+      close(worldOrigins(await parseStep(exportLiveStep(WALL_MODEL))).get(97), [cBefore[0] + 2, cBefore[1], cBefore[2]], 1e-4, 'owner STEP C moved +2X');
+      close(collab.getEntityPlacement(state().collabSession!.doc, cPath)?.location, [2, 0, 0], 1e-4, 'room vector for C after 2nd nudge is [+2,0,0]');
+
+      // 4. Undo both moves of C -> room vector returns to [1,0,0] then [0,0,0]; redo both -> [1,0,0] then [2,0,0].
+      state().undo(WALL_MODEL);
+      close(collab.getEntityPlacement(state().collabSession!.doc, cPath)?.location, [1, 0, 0], 1e-4, 'room vector after undo 2nd nudge');
+      state().undo(WALL_MODEL);
+      close(collab.getEntityPlacement(state().collabSession!.doc, cPath)?.location, [0, 0, 0], 1e-4, 'room vector after undo nested hang');
+      state().redo(WALL_MODEL);
+      close(collab.getEntityPlacement(state().collabSession!.doc, cPath)?.location, [1, 0, 0], 1e-4, 'room vector after redo nested hang');
+      state().redo(WALL_MODEL);
+      close(collab.getEntityPlacement(state().collabSession!.doc, cPath)?.location, [2, 0, 0], 1e-4, 'room vector after redo 2nd nudge');
+
+      // 5. IFCX guest (no STEP placement chain) applying its current XYZ is a no-op with zero Yjs document update.
+      const g = joiner(state().collabSession!.doc, await liveCollabAttempt()!.blobStore(), 'nested-guest');
+      try {
+        await g.reconstructor.reconstruct();
+        const joined = g.store.state().models.values().next().value!;
+        const guestCId = entityForPath(joined.ifcDataStore!, cPath)!;
+        assert.ok(guestCId !== null && guestCId !== undefined, 'guest IFCX store has SubPartC');
+        const doc = state().collabSession!.doc;
+        const guestModelId = 'ifcx-guest-noop';
+        const prevModels = state().models;
+        const prevRoomModels = state().collabRoomModels;
+        const prevViews = state().mutationViews;
+        const prevEditors = state().storeEditors;
+        const nextModels = new Map(prevModels);
+        nextModels.set(guestModelId, { ...joined, id: guestModelId });
+        const nextRoomModels = new Map(prevRoomModels);
+        nextRoomModels.set(guestModelId, prevRoomModels.get(WALL_MODEL)!);
+        useViewerStore.setState({ models: nextModels, collabRoomModels: nextRoomModels });
+        let docUpdates = 0;
+        const onUpdate = () => { docUpdates++; };
+        doc.on('update', onUpdate);
+        try {
+          const curGuestPos = state().readEntityPosition(guestModelId, guestCId)!;
+          close(curGuestPos, [2, 0, 0], 1e-4, 'IFCX guest reads current collab location [2,0,0]');
+          const noop = state().setEntityPosition(guestModelId, guestCId, [...curGuestPos] as [number, number, number]);
+          assert.equal(noop.ok, true);
+          assert.equal(docUpdates, 0, 'IFCX guest setEntityPosition with current XYZ must emit 0 Yjs updates');
+          // A real move on the IFCX guest still publishes normally.
+          const moved = state().setEntityPosition(guestModelId, guestCId, [3, 0, 0]);
+          assert.equal(moved.ok, true);
+          assert.ok(docUpdates > 0, 'IFCX guest setEntityPosition with new XYZ still publishes');
+        } finally {
+          doc.off('update', onUpdate);
+          useViewerStore.setState({ models: prevModels, collabRoomModels: prevRoomModels, mutationViews: prevViews, storeEditors: prevEditors });
+        }
+      } finally {
+        g.reconstructor.teardown();
+      }
+    } finally {
+      state().stopCollab();
+    }
+  });
+
+  it('hung part rotations match unshared placement across flat, flipped, and tilted owners (+30/+30, +30/-30, +90/+90, and pure move) (#15403)', async () => {
+    const worldXZ = (store: IfcDataStore, id: number) => {
+      const reader = new AnchorEntityReader(store, null);
+      const frame = placementInAncestor(reader, refId(reader.entity(id)?.attributes[5])!, null)!;
+      return { x: [...frame.x], z: [...frame.z] };
+    };
+    const normAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+    const deg30 = Math.PI / 6;
+
+    const variants: ReadonlyArray<{ name: string; axisLine: string; refLine: string }> = [
+      { name: 'flat', axisLine: '#54=IFCDIRECTION((0.,0.,1.));', refLine: '#55=IFCDIRECTION((1.,0.,0.));' },
+      { name: 'flipped', axisLine: '#54=IFCDIRECTION((0.,0.,-1.));', refLine: '#55=IFCDIRECTION((1.,0.,0.));' },
+      { name: 'tilted', axisLine: '#54=IFCDIRECTION((0.,0.6,0.8));', refLine: '#55=IFCDIRECTION((1.,0.,0.));' },
+    ];
+
+    for (const v of variants) {
+      for (const seq of [[deg30, deg30], [deg30, -deg30], [Math.PI / 2, Math.PI / 2]] as const) {
+        const makeShared = (step: string) => step
+          .replace('#54=IFCDIRECTION((0.,0.,1.));', v.axisLine)
+          .replace('#55=IFCDIRECTION((1.,0.,0.));', v.refLine)
+          .replace('ENDSEC;\nEND-ISO', [
+            "#95=IFCBUILDINGELEMENTPART('9kUkl32yn9qRSPvBJVyWY9',$,'RotPart',$,$,#51,#80,$,$);",
+            "#96=IFCRELAGGREGATES('9lUkl32yn9qRSPvBJVyWY0',$,$,$,#50,(#95));",
+            'ENDSEC;\nEND-ISO',
+          ].join('\n'));
+        const makeUnshared = (step: string) => step
+          .replace('#54=IFCDIRECTION((0.,0.,1.));', v.axisLine)
+          .replace('#55=IFCDIRECTION((1.,0.,0.));', v.refLine);
+
+        // Reference: unshared placement rotated with the exact same sequence.
+        await seedRectangleWall(WALL_UNITS[0].unit, 1, makeUnshared);
+        for (const angle of seq) assert.equal(state().rotateEntity(WALL_MODEL, WALL, angle).ok, true);
+        const refYaw = state().readEntityRotation(WALL_MODEL, WALL)!.yawZ;
+        const refXZ = worldXZ(await parseStep(exportLiveStep(WALL_MODEL)), WALL);
+
+        // Shared part: hung below owner on first turn, then turned again.
+        await seedRectangleWall(WALL_UNITS[0].unit, 1, makeShared);
+        let lastYaw = 0;
+        for (const angle of seq) {
+          const r = state().rotateEntity(WALL_MODEL, 95, angle);
+          assert.equal(r.ok, true, `${v.name} seq=[${seq}]: rotate ok`);
+          if (r.ok) lastYaw = r.newYawZ;
+        }
+        const gotYaw = state().readEntityRotation(WALL_MODEL, 95)!.yawZ;
+        const gotXZ = worldXZ(await parseStep(exportLiveStep(WALL_MODEL)), 95);
+        assert.ok(Math.abs(normAngle(gotYaw - refYaw)) < 1e-5, `${v.name} seq=[${seq}] readEntityRotation: ${gotYaw} != ${refYaw}`);
+        assert.ok(Math.abs(normAngle(lastYaw - refYaw)) < 1e-5, `${v.name} seq=[${seq}] return newYawZ: ${lastYaw} != ${refYaw}`);
+        close(gotXZ.x, refXZ.x, 1e-4, `${v.name} seq=[${seq}] world X`);
+        close(gotXZ.z, refXZ.z, 1e-4, `${v.name} seq=[${seq}] world Z`);
+      }
+    }
+
+    // Pure move of a part on a tilted owner with RefDirection=(cos30, sin30, 0) keeps shown angle at 30° (not 20.3°).
+    const c30 = Math.cos(deg30), s30 = Math.sin(deg30);
+    const tilted30 = (step: string) => step
+      .replace('#54=IFCDIRECTION((0.,0.,1.));', '#54=IFCDIRECTION((0.,0.6,0.8));')
+      .replace('#55=IFCDIRECTION((1.,0.,0.));', `#55=IFCDIRECTION((${c30},${s30},0.));`)
+      .replace('ENDSEC;\nEND-ISO', [
+        "#95=IFCBUILDINGELEMENTPART('9mUkl32yn9qRSPvBJVyWY1',$,'TiltMove',$,$,#51,#80,$,$);",
+        "#96=IFCRELAGGREGATES('9nUkl32yn9qRSPvBJVyWY2',$,$,$,#50,(#95));",
+        'ENDSEC;\nEND-ISO',
+      ].join('\n'));
+    await seedRectangleWall(WALL_UNITS[0].unit, 1, tilted30);
+    const yawBeforeMove = state().readEntityRotation(WALL_MODEL, 95)!.yawZ;
+    assert.ok(Math.abs(normAngle(yawBeforeMove - deg30)) < 1e-6, 'initial tilted angle is 30 deg');
+    assert.equal(state().translateEntity(WALL_MODEL, 95, [1, 0, 0]).ok, true);
+    const yawAfterMove = state().readEntityRotation(WALL_MODEL, 95)!.yawZ;
+    assert.ok(Math.abs(normAngle(yawAfterMove - deg30)) < 1e-6, `pure move keeps 30 deg, got ${(yawAfterMove * 180) / Math.PI}`);
+
+    // Flipped owner in a shared room: two +90° turns publish +180° total (not 0°).
+    const flippedRoom = (step: string) => step
+      .replace('#54=IFCDIRECTION((0.,0.,1.));', '#54=IFCDIRECTION((0.,0.,-1.));')
+      .replace('ENDSEC;\nEND-ISO', [
+        "#95=IFCBUILDINGELEMENTPART('9pUkl32yn9qRSPvBJVyWY3',$,'FlipRoom',$,$,#51,#80,$,$);",
+        "#96=IFCRELAGGREGATES('9qUkl32yn9qRSPvBJVyWY4',$,$,$,#50,(#95));",
+        "#110=IFCANNOTATION('1bbbbbbbbbbbbbbbbbbbbb',$,'Note',$,$,#111,$);",
+        '#111=IFCLOCALPLACEMENT(#41,#21);',
+        'ENDSEC;\nEND-ISO',
+      ].join('\n'));
+    await seedRectangleWall(WALL_UNITS[0].unit, 1, flippedRoom);
+    const mf = state().models.get(WALL_MODEL)!;
+    const baseF = mf.geometryResult!.meshes[0]!;
+    const modF = new Map(state().models);
+    modF.set(WALL_MODEL, { ...mf, geometryResult: { ...mf.geometryResult!, meshes: [...mf.geometryResult!.meshes, { ...baseF, expressId: 95 }] } });
+    useViewerStore.setState({ models: modF });
+    const seedF = await prepareShareSeed(state().models, state().mutationViews, WALL_MODEL, 'all');
+    await state().startCollab({ roomId: `flip-rot-${crypto.randomUUID()}`, role: 'admin', seed: { models: seedF.models } });
+    try {
+      assert.equal(state().rotateEntity(WALL_MODEL, 95, Math.PI / 2).ok, true);
+      assert.equal(state().rotateEntity(WALL_MODEL, 95, Math.PI / 2).ok, true);
+      const p95 = pathForEntity(mf.ifcDataStore!, 95)!;
+      const roomYaw = yawOf(collab.getEntityPlacement(state().collabSession!.doc, p95));
+      assert.ok(Math.abs(Math.abs(normAngle(roomYaw)) - Math.PI) < 1e-4, `flipped room yaw is 180 deg, got ${roomYaw}`);
+    } finally {
+      state().stopCollab();
     }
   });
 

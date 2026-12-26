@@ -4,13 +4,25 @@
 
 /** Whether pending edits can change which elements use a material, or their quantities. */
 
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
+import { mutationViewBaseStore, rebindConfiguredMutationView } from '@/utils/mutation-view-hooks';
 
 /** Labels of an element, which material usage does not read. */
 const OWN_LABELS: ReadonlySet<string> = new Set(['Name', 'Description', 'ObjectType', 'LongName', 'Tag']);
-/** Changes of property sets. Material usage reads quantity sets only. */
-const PROPERTY_KINDS: ReadonlySet<string> = new Set(['property', 'pset-added', 'pset-deleted']);
+
+/** A view without edits per model. Kept, because it holds the records it has read (#15357). */
+const uneditedViews = new WeakMap<IfcDataStore, MutablePropertyView>();
+
+function uneditedView(store: IfcDataStore): MutablePropertyView {
+  let view = uneditedViews.get(store);
+  if (!view) {
+    view = new MutablePropertyView(store.properties ?? null, 'material-edits');
+    rebindConfiguredMutationView(view, store);
+    uneditedViews.set(store, view);
+  }
+  return view;
+}
 
 /**
  * False only if every pending edit is a property, a property set or a label of
@@ -18,8 +30,14 @@ const PROPERTY_KINDS: ReadonlySet<string> = new Set(['property', 'pset-added', '
  * material totals read the same from the file as from a copy with the edits
  * written in (#15259). Anything else may reach them: a quantity, a class, a
  * relationship, a material or a type, an added or deleted element.
+ *
+ * Quantities are compared as read, with their kind and unit: the list of
+ * changes leaves out an edit that keeps the number (`12 m³` to `12 kg`).
  */
 export function editsCanReachMaterials(store: IfcDataStore, view: MutablePropertyView): boolean {
+  if (mutationViewBaseStore(view) !== store) return true;
+  const unedited = uneditedView(store);
+  const quantities = (from: MutablePropertyView, id: number) => JSON.stringify(from.getQuantitiesForEntity(id));
   const occurrences = new Map<string, boolean>();
   for (const id of view.getEditedEntityIds()) {
     if (view.hasNewEntity(id) || view.isDeleted(id) || view.getEntityTypeMutation(id) || view.getEntityAlias(id) !== null
@@ -30,7 +48,7 @@ export function editsCanReachMaterials(store: IfcDataStore, view: MutablePropert
     if (!type) return true;
     let occurrence = occurrences.get(type);
     if (occurrence === undefined) occurrences.set(type, occurrence = getInheritanceChainAcrossSchemas(type).includes('IfcObject'));
-    if (!occurrence) return true;
+    if (!occurrence || quantities(view, id) !== quantities(unedited, id)) return true;
   }
-  return view.getEffectiveChanges().some(({ kind }) => kind !== 'attribute' && !PROPERTY_KINDS.has(kind));
+  return false;
 }

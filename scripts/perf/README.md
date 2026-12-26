@@ -7679,6 +7679,8 @@ sampling work or diagnostic output.
 
 The material tree and the material totals read a copy of the model with the pending edits written in: a STEP export plus a parse on the main thread, again after every edit. Most edits are properties, which neither view reads. `editsCanReachMaterials` lets those keep the store of the file; quantities, classes, types, relationships, materials, added and deleted elements still take the copy.
 
+Quantities are compared as read, not through `getEffectiveChanges()`, which leaves out an edit that keeps the number and changes the kind or unit.
+
 **Lesson:** ask what a derived copy is read for before making it cheaper to build. The other callers of `materializeEffectiveIfcStore` (compare, checks) do read properties and keep it.
 
 ## Opt-in alignment section worker (#6603)

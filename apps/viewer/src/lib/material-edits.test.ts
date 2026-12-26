@@ -89,6 +89,10 @@ for (const [name, edit] of HARMLESS) {
 
 const REACHING: [string, (view: MutablePropertyView) => void][] = [
   ['a changed quantity', (view) => { view.setQuantity(1, 'Mixed', 'NetVolume', 3, QuantityType.Volume); }],
+  ['a quantity of another kind with the same number', (view) => { view.setQuantity(1, 'Mixed', 'NetVolume', 12, QuantityType.Weight); }],
+  ['a quantity in another unit with the same number', (view) => { view.setQuantity(1, 'Mixed', 'NetVolume', 12, QuantityType.Volume, 'dm3'); }],
+  ['a deleted quantity', (view) => { view.deleteQuantity(1, 'Mixed', 'NetVolume'); }],
+  ['a quantity set deleted by its GlobalId', (view) => { view.deleteQuantitySet(1, 'Mixed', { globalId: guid(23) }); }],
   ['a new quantity set', (view) => { view.setQuantity(2, 'Qto', 'NetVolume', 3, QuantityType.Volume); }],
   ['a deleted quantity set', (view) => { view.deleteQuantitySet(1, 'Mixed'); }],
   ['another class', (view) => { view.setEntityType(1, 'IfcSlab'); }],

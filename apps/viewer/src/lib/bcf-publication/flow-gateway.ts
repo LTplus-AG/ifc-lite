@@ -282,13 +282,13 @@ export function createViewerBcfWriteGateway(now: () => Date = () => new Date()):
           if (!isValidOutboxGuid(value)) throw new ReceiptProblemError('receipt-id');
           if (representations.some(secret => value.includes(secret))) throw new ReceiptProblemError('receipt-credential');
         }
-        const doneAt = safeTimestamp(now().toISOString(), claimedAt, representations);
+        const doneAt = now().toISOString();
         await settle(id, entryId, doneAt, entry => markDone(entry, { remoteGuid: result.guid, at: doneAt, evidence: 'response' }), sensitive);
         return result;
       } catch (error) {
+        if (error instanceof JournalUnrecordedError) throw error;
         const settledAt = safeTimestamp(now().toISOString(), claimedAt, representations);
         const receiptProblem = readReceiptProblem(error);
-        const journalUnrecorded = error instanceof JournalUnrecordedError;
         const classified = classifyWriteError(error, settledAt);
         const { redacted } = scrubText(classified.failure.message, representations);
         const safeHost = scrubText(host(intent.baseUrl), representations).text.slice(0, MAX_OUTBOX_GUID);
@@ -298,9 +298,6 @@ export function createViewerBcfWriteGateway(now: () => Date = () => new Date()):
         if (receiptProblem) {
           detailRefusal = startupRefusal(receiptProblem === 'receipt-id' ? 'bcf.receiptId' : 'bcf.receiptCredential');
           storedCause = receiptProblem;
-        } else if (journalUnrecorded) {
-          detailRefusal = startupRefusal('bcf.journalUnrecorded');
-          storedCause = 'journal-unrecorded';
         } else if (classified.failure.status !== undefined) {
           detailRefusal = startupRefusal(redacted ? 'bcf.serverStatusRedacted' : 'bcf.serverStatus', { host: safeHost, status: classified.failure.status });
           storedCause = 'server-status';
@@ -317,8 +314,8 @@ export function createViewerBcfWriteGateway(now: () => Date = () => new Date()):
         const failure = safeOutboxFailure(
           settledAt,
           classified.state,
-          receiptProblem || journalUnrecorded ? 'no-response' : classified.failure.code,
-          receiptProblem || journalUnrecorded ? undefined : classified.failure.status,
+          receiptProblem ? 'no-response' : classified.failure.code,
+          receiptProblem ? undefined : classified.failure.status,
           storedCause,
           storedSubject,
           detailRefusal.reason,
@@ -335,7 +332,6 @@ export function createViewerBcfWriteGateway(now: () => Date = () => new Date()):
           }
           throw new RefusalError(safeDetailRefusal);
         }
-        if (journalUnrecorded) throw error;
         const key = intent.operation === 'createComment' ? 'bcf.outcomeUnknown.createComment' : 'bcf.outcomeUnknown.createTopic';
         throw new RefusalError(flowRefusal(key, {
           node: intent.nodeType,

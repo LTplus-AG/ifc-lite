@@ -709,17 +709,17 @@ test('bearer colliding with HTTP status ("503") omits status in storage and sett
   assert.equal(inspect(record, { depth: null }).includes(token), false, 'stored record must not contain the colliding status bearer');
 });
 
-for (const token of ['uncertain', 'failed', 'done', 'response'] as const) {
+for (const [idx, token] of (['uncertain', 'failed', 'done', 'response'] as const).entries()) {
   test(`bearer colliding with required settlement enum ("${token}") is refused before dispatch`, async () => {
     let calls = 0;
-    const baseUrl = `https://bcf-enum-${token}.example.test/bcf`;
+    const baseUrl = `https://bcf-enum-${idx}.example.test/bcf`;
     const write: BcfWriteIntent = {
       nodeType: 'bcf.createTopic', operation: 'createTopic', baseUrl,
-      version: '2.1', projectId: LOCAL_BCF_PROJECT, payload: { title: `Enum collision ${token}` },
+      version: '2.1', projectId: LOCAL_BCF_PROJECT, payload: { title: `Enum check ${idx}` },
     };
     let caught: unknown;
     try {
-      await createViewerBcfWriteGateway().write(write, async () => { calls++; return { guid: 'cafe-1' }; }, [token]);
+      await createViewerBcfWriteGateway(() => new Date('2026-12-26T00:00:00.000Z')).write(write, async () => { calls++; return { guid: 'cafe-1' }; }, [token]);
     } catch (error) {
       caught = error;
     }

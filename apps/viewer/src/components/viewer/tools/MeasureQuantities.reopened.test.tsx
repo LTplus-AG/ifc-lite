@@ -660,10 +660,8 @@ it('#14770 reopened secondary owner of a colour-merged flat mesh keeps its flat 
   await firstOpening();
   await reopen();
   const storedModel = useViewerStore.getState().models.get(MODEL)!;
-  const origBacking = getOpfsAnalysisBacking(storedModel.ifcDataStore!)!;
   let legacyReads = 0;
   setOpfsAnalysisBacking(storedModel.ifcDataStore!, {
-    coordinateInfo: origBacking.coordinateInfo,
     flatEvidence: [{ expressId: 1 }, { expressId: 5 }],
     readMeshes: async () => {
       legacyReads += 1;
@@ -682,10 +680,8 @@ it('#14770 reopened secondary owner of a colour-merged flat mesh keeps its flat 
   await firstOpening();
   await reopen();
   const storeEmpty = useViewerStore.getState().models.get(MODEL)!.ifcDataStore!;
-  const origEmpty = getOpfsAnalysisBacking(storeEmpty)!;
   let emptyReads = 0;
   setOpfsAnalysisBacking(storeEmpty, {
-    coordinateInfo: origEmpty.coordinateInfo,
     flatEvidence: [],
     sharedFlatOwners: [],
     readMeshes: async () => {
@@ -702,7 +698,6 @@ it('#14770 reopened secondary owner of a colour-merged flat mesh keeps its flat 
 
   let replacedReads = 0;
   setOpfsAnalysisBacking(storeEmpty, {
-    coordinateInfo: origEmpty.coordinateInfo,
     flatEvidence: [{ expressId: 1 }, { expressId: 5 }],
     sharedFlatOwners: [4],
     readMeshes: async () => {

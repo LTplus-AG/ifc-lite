@@ -5,10 +5,12 @@
 //! Wire status for a unit the file names: a declared SI scale, an offset
 //! unit that a scale cannot convert, or a unit whose scale is unreadable.
 
-use super::symbols::conversion_unit_symbol;
-use super::{resolve_unit_by_ref, ProjectUnits};
+use super::symbols::{conversion_unit_symbol, si_unit_symbol_and_scale};
+use super::{resolve_declared_unit_with_walk, str_token, UnitWalk};
 use crate::decoder::EntityDecoder;
 use crate::slot;
+use crate::unit_labels::si_prefix_ignore_ascii_case;
+use crate::{DecodedEntity, IfcType};
 
 /// How a unit is sent on the server wire.
 #[derive(Clone, Debug, PartialEq)]
@@ -21,75 +23,125 @@ pub enum UnitWire {
     Unreadable { symbol: Option<String> },
 }
 
-/// Resolve one unit entity for the wire, including offset units that
-/// [`resolve_unit_by_ref`] reports as unresolved.
-pub fn resolve_unit_wire(decoder: &mut EntityDecoder, unit_ref: u32) -> UnitWire {
-    if let Ok(entity) = decoder.decode_by_id(unit_ref) {
-        if entity.ifc_type.as_str() == "IFCCONVERSIONBASEDUNITWITHOFFSET" {
+const UNREADABLE: UnitWire = UnitWire::Unreadable { symbol: None };
+
+/// Resolve an override from the file. Reject a known kind that disagrees
+/// with the property or quantity's IFC measure.
+pub fn resolve_unit_wire(
+    decoder: &mut EntityDecoder,
+    unit_ref: u32,
+    expected_kind: Option<&str>,
+) -> UnitWire {
+    let Ok(entity) = decoder.decode_by_id(unit_ref) else {
+        return UNREADABLE;
+    };
+    if let (Some(expected), Some(kind)) = (expected_kind, declared_kind(&entity)) {
+        if kind != "USERDEFINED" && kind != expected {
+            return UNREADABLE;
+        }
+    }
+    resolve_decoded_unit_wire(decoder, unit_ref, &entity)
+}
+
+fn resolve_decoded_unit_wire(
+    decoder: &mut EntityDecoder,
+    unit_ref: u32,
+    entity: &DecodedEntity,
+) -> UnitWire {
+    match entity.ifc_type {
+        IfcType::IfcSIUnit => {
+            let Some(name) = entity.enum_at(slot::IfcSIUnit::NAME) else { return UNREADABLE };
+            if is_celsius(name) {
+                return read_si_prefix(entity)
+                    .and_then(|prefix| si_unit_symbol_and_scale(name, prefix))
+                    .map_or(UNREADABLE, |(symbol, _)| UnitWire::NotConvertible { symbol });
+            }
+        }
+        IfcType::IfcConversionBasedUnitWithOffset => {
             let name = entity.string_at(slot::IfcConversionBasedUnitWithOffset::NAME).unwrap_or("");
             return UnitWire::NotConvertible { symbol: conversion_unit_symbol(name) };
         }
-        if entity.ifc_type.as_str() == "IFCCONTEXTDEPENDENTUNIT" {
+        IfcType::IfcContextDependentUnit => {
             let name = entity.string_at(slot::IfcContextDependentUnit::NAME).unwrap_or("");
-            let symbol = if name.is_empty() { None } else { Some(name.to_string()) };
+            let symbol = (!name.is_empty()).then(|| name.to_owned());
             return UnitWire::Unreadable { symbol };
         }
+        _ => {}
     }
-    match resolve_unit_by_ref(decoder, unit_ref) {
-        Some((_, resolved, _)) => UnitWire::Declared { scale: resolved.si_scale, symbol: resolved.symbol },
-        None => UnitWire::Unreadable { symbol: None },
+    match resolve_declared_unit_with_walk(decoder, unit_ref, UnitWalk::for_wire()) {
+        Some((_, Some(unit), _)) if unit.si_scale.is_finite() && unit.si_scale > 0.0 => {
+            UnitWire::Declared { scale: unit.si_scale, symbol: unit.symbol }
+        }
+        _ => UNREADABLE,
     }
 }
 
-/// Declaration of one unit-type on a project: absent, resolved, offset, or
-/// unreadable. Does not invent the SI default.
+pub(super) fn is_celsius(name: &str) -> bool {
+    name.trim().trim_matches('.').eq_ignore_ascii_case("DEGREE_CELSIUS")
+}
+
+/// A null prefix is valid, but the wire cannot use a scale guessed from an
+/// invalid attribute or an enum outside IfcSIPrefix.
+pub(super) fn read_si_prefix(entity: &DecodedEntity) -> Option<Option<&str>> {
+    let value = entity.attr(slot::IfcSIUnit::PREFIX)?;
+    if value.is_null() {
+        return Some(None);
+    }
+    let prefix = value.as_enum()?;
+    si_prefix_ignore_ascii_case(prefix.trim().trim_matches('.'))?;
+    Some(Some(prefix))
+}
+
+fn declared_kind(entity: &DecodedEntity) -> Option<String> {
+    let kind = match entity.ifc_type {
+        IfcType::IfcSIUnit | IfcType::IfcConversionBasedUnit | IfcType::IfcConversionBasedUnitWithOffset
+        | IfcType::IfcContextDependentUnit => entity.enum_at(slot::IfcNamedUnit::UNIT_TYPE)?,
+        IfcType::IfcDerivedUnit => entity.enum_at(slot::IfcDerivedUnit::UNIT_TYPE)?,
+        IfcType::IfcMonetaryUnit => return Some("MONETARYUNIT".into()),
+        _ => return None,
+    };
+    Some(str_token(kind))
+}
+
+/// Declaration of one unit-type on a project. An absent kind and a broken
+/// assignment have different wire statuses: only an absent kind may default.
 pub fn project_unit_declaration(
     decoder: &mut EntityDecoder,
     project_id: u32,
     unit_type: &str,
 ) -> Option<UnitWire> {
-    let units = ProjectUnits::resolve(decoder, project_id);
-    if let Some(resolved) = units.resolved_for_unit_type(unit_type) {
-        return Some(UnitWire::Declared { scale: resolved.si_scale, symbol: resolved.symbol.clone() });
+    let Ok(project) = decoder.decode_by_id(project_id) else { return Some(UNREADABLE) };
+    if project.ifc_type != IfcType::IfcProject {
+        return Some(UNREADABLE);
     }
-    if !units.declares_unit_type(unit_type) {
+    let Some(attribute) = project.attr(slot::IfcProject::UNITS_IN_CONTEXT) else { return Some(UNREADABLE) };
+    if attribute.is_null() {
         return None;
     }
-    // Declared but unresolved: recover offset vs unreadable from the assignment.
-    declared_unresolved(decoder, project_id, unit_type)
-}
-
-impl ProjectUnits {
-    /// True when the file's assignment names this unit-type, even if the
-    /// scale could not be resolved.
-    pub fn declares_unit_type(&self, unit_type: &str) -> bool {
-        self.by_type.contains_key(unit_type)
+    let Some(assignment) = attribute.as_entity_ref().and_then(|id| decoder.decode_by_id(id).ok()) else {
+        return Some(UNREADABLE);
+    };
+    if assignment.ifc_type != IfcType::IfcUnitAssignment {
+        return Some(UNREADABLE);
     }
-}
-
-fn declared_unresolved(decoder: &mut EntityDecoder, project_id: u32, unit_type: &str) -> Option<UnitWire> {
-    let Ok(project) = decoder.decode_by_id(project_id) else {
-        return Some(UnitWire::Unreadable { symbol: None });
-    };
-    let Some(units_ref) = project.ref_at(slot::IfcProject::UNITS_IN_CONTEXT) else {
-        return Some(UnitWire::Unreadable { symbol: None });
-    };
-    let Ok(assignment) = decoder.decode_by_id(units_ref) else {
-        return Some(UnitWire::Unreadable { symbol: None });
-    };
     let Some(list) = assignment.attr(slot::IfcUnitAssignment::UNITS).and_then(|a| a.as_list()) else {
-        return Some(UnitWire::Unreadable { symbol: None });
+        return Some(UNREADABLE);
     };
-    let refs: Vec<u32> = list.iter().filter_map(|a| a.as_entity_ref()).collect();
-    for unit_ref in refs {
-        let wire = resolve_unit_wire(decoder, unit_ref);
-        let Ok(entity) = decoder.decode_by_id(unit_ref) else { continue };
-        let declared_type = entity.enum_at(slot::IfcNamedUnit::UNIT_TYPE).map(|s| {
-            s.trim().trim_matches('.').to_ascii_uppercase()
-        });
-        if declared_type.as_deref() == Some(unit_type) {
-            return Some(wire);
+    let mut unreadable = false;
+    for reference in list {
+        let Some(id) = reference.as_entity_ref() else {
+            unreadable = true;
+            continue;
+        };
+        let Ok(unit) = decoder.decode_by_id(id) else {
+            unreadable = true;
+            continue;
+        };
+        match declared_kind(&unit) {
+            Some(kind) if kind == unit_type => return Some(resolve_decoded_unit_wire(decoder, id, &unit)),
+            None => unreadable = true,
+            Some(_) => {}
         }
     }
-    Some(UnitWire::Unreadable { symbol: None })
+    unreadable.then_some(UNREADABLE)
 }

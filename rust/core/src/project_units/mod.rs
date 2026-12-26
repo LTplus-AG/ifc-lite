@@ -20,6 +20,9 @@ pub mod measure;
 pub mod scales;
 pub mod symbols;
 
+mod walk;
+use walk::{UnitWalk, MAX_UNIT_RESOLVE_DEPTH};
+
 use std::collections::BTreeMap;
 
 use crate::decoder::EntityDecoder;
@@ -156,7 +159,14 @@ type DeclaredUnit = (Option<String>, Option<ResolvedUnit>, bool);
 
 /// [`resolve_unit_by_ref`], keeping a declared unit whose scale is unresolved.
 fn resolve_declared_unit(decoder: &mut EntityDecoder, unit_ref: u32) -> Option<DeclaredUnit> {
-    let mut walk = UnitWalk::default();
+    resolve_declared_unit_with_walk(decoder, unit_ref, UnitWalk::default())
+}
+
+fn resolve_declared_unit_with_walk(
+    decoder: &mut EntityDecoder,
+    unit_ref: u32,
+    mut walk: UnitWalk,
+) -> Option<DeclaredUnit> {
     let out = resolve_unit_by_ref_walk(decoder, unit_ref, &mut walk);
     // A refused walk stopped part-way, so whatever it composed depends on
     // where. The unit stays declared but unresolved: never a truncated
@@ -165,64 +175,6 @@ fn resolve_declared_unit(decoder: &mut EntityDecoder, unit_ref: u32) -> Option<D
         return out.map(|(unit_type, _, monetary)| (unit_type, None, monetary));
     }
     out
-}
-
-/// Max depth for the IFCDERIVEDUNIT -> element -> unit recursion. Real derived
-/// units nest ~2 levels; a malformed file can form a reference cycle (an
-/// IFCDERIVEDUNIT whose element's Unit points back to it), so cap the recursion
-/// to keep it from overflowing the stack, which is an uncatchable abort.
-///
-/// The cap bounds one path's LENGTH only. A cycle is refused by
-/// [`UnitWalk::path`] and a fan-out by [`UnitWalk::decodes`]; see AGENTS.md
-/// "Bounding walks over file-supplied references". With the cap alone, a
-/// cycle whose derived unit lists `k` elements costs `O(k^16)`: seconds at
-/// k=3 from a file of a few hundred bytes.
-const MAX_UNIT_RESOLVE_DEPTH: usize = 16;
-
-/// Entity decodes one `resolve_unit_by_ref` call may spend before giving up.
-/// A real derived unit (`m³/s`, `W/(m·K)`) decodes under ten entities; the
-/// walk over `IfcDerivedUnit -> IfcDerivedUnitElement -> Unit` is a tree, so
-/// an ACYCLIC file that fans out `k` ways per level (which the path set cannot
-/// see) still costs `k^depth` without this.
-///
-/// Not a memo: a unit's resolution is a pure function of its id, but its
-/// SYMBOL is the concatenation of its elements' symbols, so a fan-out that a
-/// memo made cheap to walk would still compose an output exponential in the
-/// depth (`4^12` copies of `m` from twelve small records). Bounding decodes
-/// bounds the elements composed, and with them the output.
-const MAX_UNIT_RESOLVE_DECODES: u32 = 256;
-
-/// Bookkeeping for one top-level unit resolution.
-#[derive(Default)]
-struct UnitWalk {
-    /// Unit entity ids on the CURRENT chain, innermost last; pushed on entry,
-    /// popped on exit, so its length is the recursion depth and a repeat is a
-    /// cycle.
-    path: Vec<u32>,
-    /// Entity decodes spent so far; past [`MAX_UNIT_RESOLVE_DECODES`] the walk
-    /// refuses the rest, and the top level refuses the whole unit rather than
-    /// hand back a symbol missing the elements it never reached.
-    decodes: u32,
-    /// A cycle, depth trip, or decode-budget trip invalidates the whole
-    /// authored unit. Returning the sound siblings would fabricate a
-    /// truncated symbol and SI scale.
-    refused: bool,
-}
-
-impl UnitWalk {
-    /// Charge one entity decode; `false` once the budget is spent.
-    fn charge(&mut self) -> bool {
-        self.decodes += 1;
-        if self.decodes > MAX_UNIT_RESOLVE_DECODES {
-            self.refused = true;
-            return false;
-        }
-        true
-    }
-
-    fn was_refused(&self) -> bool {
-        self.refused
-    }
 }
 
 fn resolve_unit_by_ref_walk(
@@ -254,10 +206,14 @@ fn resolve_unit_entity(
             // [1]=UnitType, [2]=Prefix, [3]=Name
             let unit_type = entity.enum_at(slot::IfcNamedUnit::UNIT_TYPE).map(str_token);
             let name = entity.enum_at(slot::IfcSIUnit::NAME)?;
-            let prefix = entity
-                .attr(slot::IfcSIUnit::PREFIX)
-                .filter(|a| !a.is_null())
-                .and_then(|a| a.as_enum());
+            let prefix = if walk.wire {
+                if wire::is_celsius(name) {
+                    return Some((unit_type, None, false));
+                }
+                wire::read_si_prefix(&entity)?
+            } else {
+                entity.attr(slot::IfcSIUnit::PREFIX).and_then(|a| a.as_enum())
+            };
             let (symbol, scale) = si_unit_symbol_and_scale(name, prefix)?;
             Some((unit_type, Some(ResolvedUnit::new(symbol, scale)), false))
         }
@@ -272,9 +228,10 @@ fn resolve_unit_entity(
             let scale = entity
                 .ref_at(slot::IfcConversionBasedUnit::CONVERSION_FACTOR)
                 .and_then(|r| conversion_factor_scale(decoder, r, walk))
-                .or_else(|| match unit_type.as_deref() {
-                    Some("LENGTHUNIT") => crate::unit_labels::get_conversion_based_unit_factor(name),
-                    _ => None,
+                .or_else(|| {
+                    (!walk.wire && unit_type.as_deref() == Some("LENGTHUNIT"))
+                        .then(|| crate::unit_labels::get_conversion_based_unit_factor(name))
+                        .flatten()
                 });
             let resolved = scale.map(|scale| ResolvedUnit::new(conversion_unit_symbol(name), scale));
             Some((unit_type, resolved, false))
@@ -298,6 +255,9 @@ fn resolve_unit_entity(
                     return Some((unit_type, None, false));
                 };
                 scale *= unit_scale.powi(exponent);
+                if walk.wire && !(scale.is_finite() && scale > 0.0) {
+                    return Some((unit_type, None, false));
+                }
                 parts.push((sym, exponent));
             }
             let symbol = compose_derived(&parts);
@@ -341,10 +301,12 @@ fn resolve_derived_element(
     // The file's exponent is an `i64`; saturate into `i32` rather than
     // truncate, so an out-of-range value cannot wrap to an unrelated small
     // exponent (or, at exactly 2^31, to `i32::MIN`).
-    let exponent = elem
-        .int_at(slot::IfcDerivedUnitElement::EXPONENT)
-        .unwrap_or(1)
-        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    let exponent = elem.int_at(slot::IfcDerivedUnitElement::EXPONENT);
+    let exponent = if walk.wire {
+        i32::try_from(exponent?).ok()?
+    } else {
+        exponent.unwrap_or(1).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    };
     let resolved = resolve_unit_by_ref_walk(decoder, unit_ref, walk)?.1?;
     Some((resolved.symbol, resolved.si_scale, exponent))
 }

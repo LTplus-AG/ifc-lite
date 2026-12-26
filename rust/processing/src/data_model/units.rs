@@ -27,10 +27,10 @@ pub(super) fn fill_units(
     };
 
     for qset in quantity_sets.iter_mut() {
-        let set_owners = ctx.owners.elements_for_set(qset.qset_id);
+        let mut project = None;
         for quant in &mut qset.quantities {
             let unit_type = quantity_unit_type(&quant.quantity_type);
-            apply_unit(&mut ctx, &set_owners, unit_type, UnitRow {
+            apply_unit(&mut ctx, qset.qset_id, &mut project, unit_type, UnitRow {
                 unit_ref: quant.unit_ref,
                 invalid_unit_ref: quant.invalid_unit_ref,
                 scale: &mut quant.unit_scale,
@@ -41,10 +41,10 @@ pub(super) fn fill_units(
     }
 
     for pset in property_sets.iter_mut() {
-        let set_owners = ctx.owners.elements_for_set(pset.pset_id);
+        let mut project = None;
         for prop in &mut pset.properties {
             let unit_type = prop.data_type.as_deref().and_then(measure_unit_type);
-            apply_unit(&mut ctx, &set_owners, unit_type, UnitRow {
+            apply_unit(&mut ctx, pset.pset_id, &mut project, unit_type, UnitRow {
                 unit_ref: prop.unit_ref,
                 invalid_unit_ref: prop.invalid_unit_ref,
                 scale: &mut prop.unit_scale,
@@ -69,19 +69,25 @@ struct UnitRow<'a> {
     symbol: &'a mut Option<String>,
 }
 
-fn apply_unit(ctx: &mut FillCtx<'_>, set_owners: &[u32], unit_type: Option<&str>, row: UnitRow<'_>) {
+fn apply_unit(
+    ctx: &mut FillCtx<'_>,
+    set_id: u32,
+    project: &mut Option<OwnerProject>,
+    unit_type: Option<&str>,
+    row: UnitRow<'_>,
+) {
     if row.invalid_unit_ref {
         *row.status = Some("unreadable".into());
         return;
     }
     if let Some(unit_ref) = row.unit_ref {
-        write_wire(resolve_unit_wire(&mut ctx.decoder, unit_ref), row);
+        write_wire(resolve_unit_wire(&mut ctx.decoder, unit_ref, unit_type), row);
         return;
     }
     let Some(unit_type) = unit_type else {
         return;
     };
-    match ctx.owners.project_for_elements(set_owners) {
+    match *project.get_or_insert_with(|| ctx.owners.project_for_set(set_id)) {
         OwnerProject::Unknown => {
             *row.status = Some("unknown".into());
         }
@@ -137,27 +143,28 @@ fn measure_unit_type(data_type: &str) -> Option<&'static str> {
     }
 }
 
+#[derive(Clone, Copy)]
 enum OwnerProject {
     Project(u32),
     Unknown,
 }
 
 struct OwnerIndex {
-    projects: HashSet<u32>,
+    projects: ProjectParents,
     set_elements: HashMap<u32, Vec<u32>>,
     type_occurrences: HashMap<u32, Vec<u32>>,
-    containment: HashMap<u32, u32>,
-    aggregation: HashMap<u32, u32>,
 }
 
 impl OwnerIndex {
     fn new(project_ids: Vec<u32>, relationships: &[Relationship]) -> Self {
         let mut index = Self {
-            projects: project_ids.into_iter().collect(),
+            projects: ProjectParents {
+                roots: project_ids.into_iter().collect(),
+                parents: HashMap::new(),
+                resolved: HashMap::new(),
+            },
             set_elements: HashMap::new(),
             type_occurrences: HashMap::new(),
-            containment: HashMap::new(),
-            aggregation: HashMap::new(),
         };
         for rel in relationships {
             let kind = rel.rel_type.as_str();
@@ -167,56 +174,65 @@ impl OwnerIndex {
                 index.set_elements.entry(rel.relating_id).or_default().push(rel.related_id);
             } else if kind.eq_ignore_ascii_case("IFCRELDEFINESBYTYPE") {
                 index.type_occurrences.entry(rel.relating_id).or_default().push(rel.related_id);
-            } else if kind.eq_ignore_ascii_case("IFCRELCONTAINEDINSPATIALSTRUCTURE") {
-                index.containment.entry(rel.related_id).or_insert(rel.relating_id);
-            } else if kind.eq_ignore_ascii_case("IFCRELAGGREGATES") {
-                index.aggregation.entry(rel.related_id).or_insert(rel.relating_id);
+            } else if kind.eq_ignore_ascii_case("IFCRELCONTAINEDINSPATIALSTRUCTURE")
+                || kind.eq_ignore_ascii_case("IFCRELAGGREGATES")
+                || kind.eq_ignore_ascii_case("IFCRELNESTS")
+            {
+                index.projects.parents.entry(rel.related_id).or_default().push(rel.relating_id);
             }
         }
         index
     }
 
-    fn elements_for_set(&self, set_id: u32) -> Vec<u32> {
-        let mut elements = Vec::new();
-        for &id in self.set_elements.get(&set_id).into_iter().flatten() {
-            if let Some(occs) = self.type_occurrences.get(&id) {
-                elements.extend(occs.iter().copied());
+    fn project_for_set(&mut self, set_id: u32) -> OwnerProject {
+        let elements = self.set_elements.get(&set_id).into_iter().flatten().flat_map(|id| {
+            self.type_occurrences.get(id).map_or(std::slice::from_ref(id), Vec::as_slice)
+        });
+        let projects = &mut self.projects;
+        same_project(elements.map(|&id| projects.project_of(id)))
+            .map_or(OwnerProject::Unknown, OwnerProject::Project)
+    }
+}
+
+struct ProjectParents {
+    roots: HashSet<u32>,
+    parents: HashMap<u32, Vec<u32>>,
+    resolved: HashMap<u32, Option<u32>>,
+}
+
+impl ProjectParents {
+    /// Resolve parent branches in post-order. Shared paths are memoized across
+    /// sets, and a cycle or an unresolved branch makes the owner unknown.
+    fn project_of(&mut self, entity_id: u32) -> Option<u32> {
+        let mut active = HashSet::new();
+        let mut stack = vec![(entity_id, false)];
+        while let Some((id, parents_done)) = stack.pop() {
+            if self.resolved.contains_key(&id) {
+                continue;
+            }
+            let project = if self.roots.contains(&id) {
+                Some(id)
+            } else if let Some(parents) = self.parents.get(&id) {
+                if parents_done {
+                    active.remove(&id);
+                    same_project(parents.iter().map(|parent| self.resolved.get(parent).copied().flatten()))
+                } else if active.insert(id) {
+                    stack.push((id, true));
+                    stack.extend(parents.iter().map(|&parent| (parent, false)));
+                    continue;
+                } else {
+                    None
+                }
             } else {
-                elements.push(id);
-            }
+                None
+            };
+            self.resolved.insert(id, project);
         }
-        elements
+        self.resolved.get(&entity_id).copied().flatten()
     }
+}
 
-    fn project_for_elements(&self, elements: &[u32]) -> OwnerProject {
-        if elements.is_empty() {
-            return OwnerProject::Unknown;
-        }
-        let mut found = None;
-        for &element in elements {
-            match self.project_of(element) {
-                Some(project) => match found {
-                    None => found = Some(project),
-                    Some(prev) if prev != project => return OwnerProject::Unknown,
-                    Some(_) => {}
-                },
-                None => return OwnerProject::Unknown,
-            }
-        }
-        found.map(OwnerProject::Project).unwrap_or(OwnerProject::Unknown)
-    }
-
-    fn project_of(&self, entity_id: u32) -> Option<u32> {
-        let mut visited = HashSet::new();
-        let mut current = entity_id;
-        loop {
-            if self.projects.contains(&current) {
-                return Some(current);
-            }
-            if !visited.insert(current) {
-                return None;
-            }
-            current = *self.containment.get(&current).or_else(|| self.aggregation.get(&current))?;
-        }
-    }
+fn same_project(mut projects: impl Iterator<Item = Option<u32>>) -> Option<u32> {
+    let first = projects.next()??;
+    projects.all(|project| project == Some(first)).then_some(first)
 }

@@ -14,11 +14,12 @@ import { PropertyValueType, RelationshipType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import {
   attachDataStoreAccessors, EntityExtractor, extractPropertiesOnDemand, extractQuantitiesOnDemand,
-  extractTypePropertiesOnDemand, IfcParser, mergeInheritedPropertySets, type IfcDataStore,
+  extractTypePropertiesOnDemand, getInheritanceChainAcrossSchemas, IfcParser, mergeInheritedPropertySets,
+  normalizeIfcTypeName, type IfcDataStore,
 } from '@ifc-lite/parser';
 import { __internal, evaluateFilterRules, evaluateFilterRulesFederated } from './filter-evaluate.js';
 import { effectiveFilterFields } from './effective-filter-fields.js';
-import { isTypeObjectClass, quantitySetsFor, typePropertySetsFor } from './filter-evaluate-mutations.js';
+import { quantitySetsFor, typePropertySetsFor } from './filter-evaluate-mutations.js';
 import { Rule, type Combinator, type FilterRule, type PropertyRule, type QuantityRule } from './filter-rules.js';
 
 const ALL = { limit: Number.MAX_SAFE_INTEGER };
@@ -170,13 +171,22 @@ function randomRule(r: Random): FilterRule {
 }
 
 const attempt = (run: () => number[]): number[] | string => { try { return run(); } catch (error) { return `threw ${(error as Error).message}`; } };
+const typeClassCache = new Map<string, boolean>();
+const isTypeClass = (ifcType: string): boolean => {
+  let cached = typeClassCache.get(ifcType);
+  if (cached === undefined) {
+    cached = getInheritanceChainAcrossSchemas(normalizeIfcTypeName(ifcType)).includes('IfcTypeObject');
+    typeClassCache.set(ifcType, cached);
+  }
+  return cached;
+};
 
 /** Every set of every element, read as the rules engine did before it asked by name. */
 function reference(store: IfcDataStore, rules: readonly FilterRule[], combinator: Combinator, view?: MutablePropertyView): number[] {
   const out: number[] = [];
   for (const id of Array.from(__internal.selectIterationSource(store, rules, combinator, undefined, 'm', view) as Iterable<number>)) {
     if (!id || view?.isDeleted(id)) continue;
-    const isType = isTypeObjectClass(effectiveFilterFields(store, view, id).ifcType);
+    const isType = isTypeClass(effectiveFilterFields(store, view, id).ifcType);
     const matches = (rule: FilterRule): boolean => {
       // Property and quantity rules without a class rule exclude type objects (#15341).
       if (isType) return false;

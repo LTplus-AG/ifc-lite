@@ -449,5 +449,32 @@ describe('evaluateFilterRules — type object parity with and without mutation v
     const viewWithTypeQtyEdit = viewerViewWithTypeQtos();
     viewWithTypeQtyEdit.setQuantity(200, 'Qto_WallTypeOwn', 'NetVolume', 2.0, QuantityType.Volume);
     assert.deepStrictEqual(idsFor(store, typedQty, 'AND', viewWithTypeQtyEdit), [208]);
+
+    // Deleting quantity entity #221 removes NetVolume from both types instead of falling back to the unedited file.
+    const viewWithDeletedQty = viewerViewWithTypeQtos();
+    viewWithDeletedQty.deleteEntity(221);
+    assert.deepStrictEqual(idsFor(store, typedQty, 'AND', viewWithDeletedQty), []);
+
+    // An unrelated broken ref in HasPropertySets must not erase a live positional edit on #221.
+    const withBrokenSibling = withTypeQto.replace(
+      '#200=IFCWALLTYPE(\'0WType000000000000001A\',$,\'WT-Std\',$,$,(#210,#220),$,$,$,.STANDARD.);',
+      '#200=IFCWALLTYPE(\'0WType000000000000001A\',$,\'WT-Std\',$,$,(#210,#220,#99999),$,$,$,.STANDARD.);',
+    );
+    const brokenStore = await new IfcParser().parseColumnar(new TextEncoder().encode(withBrokenSibling).buffer as ArrayBuffer, { disableWorkerScan: true }) as unknown as IfcDataStore;
+    const viewWithPosEdit = untouchedViewerView(brokenStore);
+    viewWithPosEdit.setPositionalAttribute(221, 3, 25.0);
+    assert.deepStrictEqual(
+      idsFor(brokenStore, [Rule.ifcType(['IfcWallType']), Rule.quantity('Qto_WallTypeOwn', 'NetVolume', 'gt', 20)], 'AND', viewWithPosEdit),
+      [200, 208],
+    );
+
+    // Malformed HasPropertySets quantity payloads like IFCINTEGER(220) and (IFCINTEGER(220)) are rejected identically across all three states.
+    const malformedQto = withTypeQto
+      .replace('#200=IFCWALLTYPE(\'0WType000000000000001A\',$,\'WT-Std\',$,$,(#210,#220),$,$,$,.STANDARD.);',
+        '#200=IFCWALLTYPE(\'0WType000000000000001A\',$,\'WT-Std\',$,$,IFCINTEGER(220),$,$,$,.STANDARD.);')
+      .replace('#208=IFCWALLTYPE(\'0WType000000000000002A\',$,\'WT-Unused\',$,$,(#210,#220),$,$,$,.STANDARD.);',
+        '#208=IFCWALLTYPE(\'0WType000000000000002A\',$,\'WT-Unused\',$,$,(IFCINTEGER(220)),$,$,$,.STANDARD.);');
+    const malformedQtoStore = await new IfcParser().parseColumnar(new TextEncoder().encode(malformedQto).buffer as ArrayBuffer, { disableWorkerScan: true }) as unknown as IfcDataStore;
+    assertAllThreeStates(malformedQtoStore, typedQty, 'AND', []);
   });
 });

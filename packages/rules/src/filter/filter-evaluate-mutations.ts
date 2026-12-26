@@ -144,13 +144,7 @@ export function ownTypeObjectQuantitySetsFor(
     if (!mutationView?.hasPendingChanges()) {
       return extractTypeEntityOwnQuantities(store, baseId);
     }
-    let own: QtySets;
-    try {
-      own = extractTypeEntityOwnQuantities(store, baseId, mutationView).filter((set) => set.quantities.length > 0);
-    } catch {
-      // swallow-ok: filter/display reads fall back to source type quantities when an unrelated broken ref trips strict write-back validation
-      own = extractTypeEntityOwnQuantities(store, baseId);
-    }
+    const own = extractTypeEntityOwnQuantities(store, baseId, mutationView, { strict: false });
     const key = (set: QtySets[number]) => set.globalId ?? set.name;
     const known = new Set(own.map(key));
     const related = extractQuantitiesOnDemand(store, baseId, mutationView).filter((set) => !known.has(key(set)));

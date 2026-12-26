@@ -16,6 +16,10 @@ import { getInheritanceChain } from './ifc-schema.js';
 import { resolveCurrentUnit } from './named-units.js';
 import { MAX_RECORD_REFERENCES } from './project-unit-walk.js';
 import { positionalMetadataValue } from './metadata-edit-value.js';
+import { isDecodedTyped } from './decoded-step-kind.js';
+import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
+import { propertyReference } from './current-property-record.js';
+import { readOccurrenceQuantities } from './current-occurrence-quantities.js';
 
 /**
  * Extract quantity sets (IfcElementQuantity) from a list of set IDs using the
@@ -90,14 +94,32 @@ export function readTypeQuantitiesForElement(
     }
 }
 
-/** Canonical source quantity sets for a selected type object or a native writer's base (#7355). */
+/** Canonical source quantity sets for a selected type object or a native writer's base (#7355).
+ *  Pass `{ strict: false }` for filter/display reads that honour live entity deletions and
+ *  positional edits without aborting on unrelated broken references (#15341). */
 export function extractTypeEntityOwnQuantities(
     store: IfcDataStore,
     typeId: number,
     view?: MetadataReadView,
+    options?: { strict?: boolean },
 ): Array<{ name: string; globalId?: string; quantities: Array<CollectedQuantity & { explicitUnitType?: string }> }> {
-    if (view) return currentTypeOwnQuantities(store, typeId, view);
+    if (view) {
+        return options?.strict === false
+            ? lenientCurrentTypeOwnQuantities(store, typeId, view)
+            : currentTypeOwnQuantities(store, typeId, view);
+    }
     return sourceTypeQuantities(store, typeId)?.quantities ?? [];
+}
+
+function lenientCurrentTypeOwnQuantities(store: IfcDataStore, typeId: number, view: MetadataReadView) {
+    if (!store.source?.length) return [];
+    const type = effectiveMetadataRecord(store, typeId, view);
+    if (!type || !getInheritanceChain(type.type).includes('IfcTypeObject')) return [];
+    const hasPropertySets = type.attributes[5];
+    const ownSetIds = hasPropertySets !== null && Array.isArray(hasPropertySets) && !isDecodedTyped(hasPropertySets)
+        ? propertyDefinitionRefsOfValue(hasPropertySets, propertyReference)
+        : [];
+    return ownSetIds.length > 0 ? readOccurrenceQuantities(store, ownSetIds, view, undefined, undefined, undefined, () => {}) : [];
 }
 
 function sourceTypeQuantities(
@@ -123,17 +145,22 @@ function sourceTypeQuantities(
         onMissingMember?.();
     } else {
         const hasPropertySets = typeEntity.attributes?.[5];
-        if (Array.isArray(hasPropertySets)) {
-            for (const id of hasPropertySets) {
-                if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) ownSetIds.add(id);
-                else onMissingMember?.();
+        if (hasPropertySets !== null) {
+            if (!Array.isArray(hasPropertySets) || isDecodedTyped(hasPropertySets)) {
+                onMissingMember?.();
+            } else {
+                for (const item of hasPropertySets) {
+                    const id = propertyReference(item);
+                    if (id !== null) ownSetIds.add(id);
+                    else onMissingMember?.();
+                }
             }
-            for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], visitOwn, context)) {
-                seenQsetKeys.add(setIdentityKey(qset));
-                allQsets.push(qset);
+            if (ownSetIds.size > 0) {
+                for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], visitOwn, context)) {
+                    seenQsetKeys.add(setIdentityKey(qset));
+                    allQsets.push(qset);
+                }
             }
-        } else if (hasPropertySets !== null) {
-            onMissingMember?.();
         }
     }
 
@@ -165,7 +192,7 @@ function currentTypeOwnQuantities(store: IfcDataStore, typeId: number, view: Met
     };
     const refs = (value: unknown, max: number, optional = false): number[] => {
         if (optional && value === null) return [];
-        if (!Array.isArray(value) || value.length > max || (!optional && value.length === 0)
+        if (!Array.isArray(value) || isDecodedTyped(value) || value.length > max || (!optional && value.length === 0)
             || value.some(id => typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0)) {
             throw new Error('Current type quantity references are unreadable or exceed the limit');
         }

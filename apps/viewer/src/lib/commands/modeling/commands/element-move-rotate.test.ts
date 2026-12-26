@@ -21,6 +21,14 @@ import type { SnapResult } from '@/lib/snap/types';
 import '../builtin.js';
 import { commandPointerDown, commandPointerMove, commitCommand, getCommandRuntime, writeCommandField } from '../runtime.js';
 import { setRequestRemesh, type RemeshRequest } from '../transaction.js';
+import { buildStoreyWorkplane, isWorkplane } from '../workplane.js';
+import { readTransformSelection, selectionExtent, selectionRenderCentre, transformedGhosts } from './element-transform-shared.js';
+import { ghostFootprints } from '@/components/viewer/plan/plan-ghost';
+import { reconcileModelRotations } from '@/components/viewer/useModelRotationSync';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
+import { degreesToRadians, ZERO_ROTATION } from '@/lib/model-placement/rotation';
+import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
+import type { MeshData } from '@ifc-lite/geometry';
 
 const undoDepth = () => useViewerStore.getState().undoStacks.get(MODEL_ID)?.length ?? 0;
 const near = (a: readonly number[], b: readonly number[], msg: string) =>
@@ -198,4 +206,106 @@ describe('element.move / element.rotate (#6232 C2)', () => {
     near(position(a), [-1, 0], 'a swung');
     near(position(b), [0, -2], 'b swung');
   });
+});
+
+describe('element-transform-shared on turned and moved models (#14913)', () => {
+  for (const scenario of [
+    { label: '90° heading + off-zero pivot + translation', deg: 90, pivot: [6, 1.5, 0] as [number, number, number], translation: [10, -4, 2] as [number, number, number] },
+    { label: '23° heading + off-zero pivot + translation', deg: 23, pivot: [11, -7.5, 0] as [number, number, number], translation: [-6, 9, 1.5] as [number, number, number] },
+  ]) {
+    it(`keeps selectionExtent, selectionRenderCentre, and move ghosts aligned both mid-turn and reconciled (${scenario.label})`, () => {
+      const wallId = addWall([2, 1], [8, 1]);
+      const globalId = toGlobalIdFromModels(useViewerStore.getState().models, MODEL_ID, wallId);
+      // Unplaced render Y-up box for storey-local [2..8, 0.9..1.1, 0..3]
+      const positions = new Float32Array([
+        2, 0, -1.1, 8, 0, -1.1, 8, 3, -1.1, 2, 3, -1.1,
+        2, 0, -0.9, 8, 0, -0.9, 8, 3, -0.9, 2, 3, -0.9,
+      ]);
+      const indices = new Uint32Array([
+        0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7,
+        0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2,
+        0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5,
+      ]);
+      const mesh: MeshData = {
+        expressId: globalId,
+        ifcType: 'IfcWall',
+        modelIndex: 0,
+        positions,
+        normals: new Float32Array(positions.length),
+        indices,
+        color: [1, 1, 1, 1],
+      };
+
+      const prevPlacement = useViewerStore.getState().modelPlacement;
+      modelRotationBaker.clear();
+      try {
+        const currentModel = useViewerStore.getState().models.get(MODEL_ID)!;
+        const baseGeometry = currentModel.geometryResult;
+        assert.ok(baseGeometry, 'session model has geometryResult');
+        const nextModels = new Map(useViewerStore.getState().models);
+        nextModels.set(MODEL_ID, {
+          ...currentModel,
+          geometryResult: { ...baseGeometry, meshes: [mesh] },
+        });
+        const rotation = { angle: degreesToRadians(scenario.deg), pivot: scenario.pivot };
+        useViewerStore.setState({
+          models: nextModels,
+          modelPlacement: importPlacements(emptyPlacementState(), new Map([[MODEL_ID, { translation: scenario.translation, rotation, locked: false }]])),
+        });
+        select(wallId);
+
+        const assertAligned = (phase: string) => {
+          const s = useViewerStore.getState();
+          const plane = buildStoreyWorkplane(s, MODEL_ID, STOREY, 0);
+          assert.ok(isWorkplane(plane), `${phase}: workplane valid`);
+          const sel = readTransformSelection(s);
+          assert.ok(sel, `${phase}: selection readable`);
+
+          const extent = selectionExtent(s, sel, plane);
+          assert.ok(extent, `${phase}: extent computed`);
+          assert.ok(Math.abs(extent.centre[0] - 5) < 1e-3 && Math.abs(extent.centre[1] - 1) < 1e-3,
+            `${phase}: plan extent centre expected [5, 1], got ${JSON.stringify(extent.centre)}`);
+
+          const centre3d = selectionRenderCentre(s, sel);
+          assert.ok(centre3d, `${phase}: render centre computed`);
+          const expected3d = plane.localToRender([5, 1, 1.5]);
+          assert.ok(centre3d.every((v, i) => Math.abs(v - expected3d[i]) < 1e-3),
+            `${phase}: render centre ${JSON.stringify(centre3d)} ≠ ${JSON.stringify(expected3d)}`);
+
+          // Ghost moved +2 m along storey-local +X should land at [7, 1] in plan space.
+          const ghosts = transformedGhosts(
+            s,
+            sel,
+            { kind: 'move', from: plane.localToRender([0, 0, 0]), to: plane.localToRender([2, 0, 0]) },
+            plane.plane.normal,
+            999999,
+          );
+          const [fp] = ghostFootprints(ghosts, plane);
+          assert.ok(fp && fp.length >= 3, `${phase}: ghost footprint produced`);
+          const gxs = fp.map(([x]) => x);
+          const gys = fp.map(([, y]) => y);
+          assert.ok(Math.abs((Math.min(...gxs) + Math.max(...gxs)) / 2 - 7) < 1e-3, `${phase}: ghost X centre expected 7, got ${JSON.stringify(gxs)}`);
+          assert.ok(Math.abs((Math.min(...gys) + Math.max(...gys)) / 2 - 1) < 1e-3, `${phase}: ghost Y centre expected 1, got ${JSON.stringify(gys)}`);
+        };
+
+        // 1. Mid-turn: modelPlacement updated, BEFORE reconcileModelRotations bakes vertices.
+        assertAligned('mid-turn');
+
+        // 2. Reconciled: ModelRotationBaker baked the rotation into mesh.positions.
+        reconcileModelRotations(useViewerStore.getState());
+        assertAligned('reconciled');
+
+        // 3. Second turn in flight: declared rotation changes to another angle/pivot before reconcile.
+        const nextRot = { angle: degreesToRadians(scenario.deg + 37), pivot: [-3, 8, 0] as [number, number, number] };
+        useViewerStore.setState({
+          modelPlacement: importPlacements(emptyPlacementState(), new Map([[MODEL_ID, { translation: scenario.translation, rotation: nextRot, locked: false }]])),
+        });
+        assertAligned('re-turn mid-flight');
+      } finally {
+        modelRotationBaker.reconcile(new Map([[MODEL_ID, { geometry: useViewerStore.getState().models.get(MODEL_ID)?.geometryResult, rotation: ZERO_ROTATION }]]));
+        modelRotationBaker.clear();
+        useViewerStore.setState({ modelPlacement: prevPlacement });
+      }
+    });
+  }
 });

@@ -17,14 +17,17 @@
  * reasons are different modelling problems with different fixes.
  */
 
+import { useRef, useState, useSyncExternalStore } from 'react';
 import { Scissors } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { toast } from '@/components/ui/toast';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { useZoneApportionment, straddlerIdsFor } from '@/hooks/useZoneApportionment';
 import { coverageOf, validEntry, type ZoneSet } from '@/lib/zones';
 import { isAnalysisStale } from '@/hooks/useAnalysisStaleness';
 import { zoneResultSource } from '@/lib/zones/result-source';
+import { apportionmentDrainStateKey, isApportionmentDrainStale, subscribeDrainStaleness } from '@/lib/zones/scene-drain-state';
 import { ResultCoverage, ResultSource, ResultView } from './result/ResultView';
 import { ResultState } from './result/ResultState';
 
@@ -38,7 +41,11 @@ export function ZoneApportionSummary({ zoneSet }: { zoneSet: ZoneSet }) {
   const geometryContentVersion = useViewerStore((s) => s.geometryContentVersion);
   const models = useViewerStore((s) => s.models);
   const modelPlacement = useViewerStore((s) => s.modelPlacement);
+  const drainKey = useSyncExternalStore(subscribeDrainStaleness, apportionmentDrainStateKey);
+  void drainKey;
   const { computeSet } = useZoneApportionment();
+  const runningRef = useRef(false);
+  const [running, setRunning] = useState(false);
 
   const entry = validEntry(cache, zoneSet);
   const coverage = coverageOf(entry);
@@ -48,8 +55,11 @@ export function ZoneApportionSummary({ zoneSet }: { zoneSet: ZoneSet }) {
   const unknownRows = rows.filter(([, row]) => !row || !row.legacy && !row.modelName).length;
   const missingIdentity = rows.filter(([, row]) => row && (row.legacy || row.modelName) && !row.GlobalId).length;
   const staleState = { mutationVersion, geometryContentVersion, models, modelPlacement };
-  const stale = Boolean(source && (isAnalysisStale(source.stamp, staleState)
-    || rows.some(([, row]) => row && isAnalysisStale(row.stamp, staleState))));
+  const stale = Boolean(
+    (entry && isApportionmentDrainStale(entry))
+    || (source && (isAnalysisStale(source.stamp, staleState)
+      || rows.some(([, row]) => row && isAnalysisStale(row.stamp, staleState)))),
+  );
   const sourceModels = [...new Map<string, { id: string; name: string }>(rows.flatMap(([, row]) => row?.legacy
     ? [['legacy', { id: 'legacy', name: t('zonesPanel.apportionSummary.singleModel') }] as const]
     : row?.modelId && row.modelName
@@ -84,18 +94,22 @@ export function ZoneApportionSummary({ zoneSet }: { zoneSet: ZoneSet }) {
         variant="outline"
         size="sm"
         className="h-6 w-full text-xs"
-        disabled={straddlers === 0}
+        disabled={straddlers === 0 || running}
         title={straddlers === 0
           ? t('zonesPanel.apportionSummary.noStraddlersTitle')
           : t('zonesPanel.apportionSummary.splitTitle', { count: straddlers })}
-        // One SYNCHRONOUS pass (~50 us per element, ~11 ms over 241 straddlers).
-        // There was a `running` flag with a spinner here; it could never be
-        // seen. React batches the set-true and set-false inside one handler, so
-        // the browser never painted between them — and because the handler
-        // blocks, there is no window for a second click to land in either. A
-        // control that shows progress it cannot have is worse than one that
-        // simply completes.
-        onClick={() => computeSet(zoneSet)}
+        onClick={() => {
+          if (runningRef.current) return;
+          runningRef.current = true;
+          setRunning(true);
+          void computeSet(zoneSet).catch((error: unknown) => {
+            console.error('[zones] volume apportionment failed', error);
+            toast.error(error instanceof Error ? error.message : String(error));
+          }).finally(() => {
+            runningRef.current = false;
+            setRunning(false);
+          });
+        }}
       >
         <Scissors className="h-3 w-3 mr-1" />
         {t('zonesPanel.apportionSummary.splitVolumesButton', { count: straddlers })}

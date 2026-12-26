@@ -14,7 +14,15 @@ import { cleanup, render, renderCommits, waitFor } from '@/test/render.js';
 import { notifyReleasedGeometryMetadataChanged } from '@/lib/geometry-backing/released-geometry-metadata';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
-import { usePlanCutDrawing, type PlanCutRequest, type PlanCutResult } from './usePlanCut';
+import { usePlanCut, usePlanCutDrawing, type PlanCutRequest, type PlanCutResult } from './usePlanCut';
+import { pickPlanEntity } from './plan-fit';
+import { composeStoreyWorkplane } from '@/lib/commands/modeling/workplane';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
+import { degreesToRadians, ZERO_ROTATION } from '@/lib/model-placement/rotation';
+import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
+import { reconcileModelRotations } from '@/components/viewer/useModelRotationSync';
+import { useViewerStore } from '@/store';
+import { fixtureModel } from '@/test/store-fixture';
 
 const { Drawing2DGenerator } = await loadDrawing2DHeavy();
 
@@ -273,6 +281,111 @@ describe('usePlanCutDrawing cooperative yielding and abort (#13104)', () => {
       assert.equal(latest!.polygons.length, 300, 'expected full 300-wall cut after retry');
     } finally {
       Drawing2DGenerator.prototype.generateFromSource = origGenerateFromSource;
+    }
+  });
+});
+
+function LivePlanCutHarness({ modelId, storeyId, onResult }: {
+  modelId: string;
+  storeyId: number;
+  onResult: (res: PlanCutResult) => void;
+}) {
+  const placement = useViewerStore((s) => s.modelPlacement);
+  const entry = placement.placements.get(modelId);
+  const plane = composeStoreyWorkplane({
+    modelId,
+    spec: { kind: 'storey', storeyId, offset: 0 },
+    plan: { origin: [0, 0], axisX: [1, 0] },
+    elevation: 0,
+    coordinateInfo: undefined,
+    alignment: null,
+    placement: {
+      translation: entry?.translation ?? [0, 0, 0],
+      rotation: entry?.rotation ?? ZERO_ROTATION,
+    },
+  });
+  const res = usePlanCut(modelId, storeyId, plane);
+  onResult(res);
+  return null;
+}
+
+describe('usePlanCut mid-turn and reconciled alignment (#14913)', () => {
+  it('keeps the 2D cut aligned both while a turn is in flight (pre-reconcile) and after ModelRotationBaker reconciles', async () => {
+    const modelId = 'plan-turn-mid';
+    // Storey-local wall [2..8, 1..2, 0..3] in unplaced render Y-up: x=[2..8], y=[0..3], z=[-2..-1]
+    const positions = new Float32Array([
+      2, 0, -2, 8, 0, -2, 8, 3, -2, 2, 3, -2,
+      2, 0, -1, 8, 0, -1, 8, 3, -1, 2, 3, -1,
+    ]);
+    const indices = new Uint32Array([
+      0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7,
+      0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2,
+      0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5,
+    ]);
+    const mesh: MeshData = {
+      expressId: 77,
+      ifcType: 'IfcWall',
+      modelIndex: 0,
+      positions,
+      normals: new Float32Array(positions.length),
+      indices,
+      color: [1, 1, 1, 1],
+    };
+    const model = fixtureModel(modelId);
+    const bounds = { min: { x: 2, y: 0, z: -2 }, max: { x: 8, y: 3, z: -1 } };
+    model.geometryResult = {
+      meshes: [mesh],
+      totalTriangles: 12,
+      totalVertices: 8,
+      coordinateInfo: {
+        originShift: { x: 0, y: 0, z: 0 },
+        originalBounds: { min: { ...bounds.min }, max: { ...bounds.max } },
+        shiftedBounds: { min: { ...bounds.min }, max: { ...bounds.max } },
+        hasLargeCoordinates: false,
+      },
+    };
+    const prevModels = useViewerStore.getState().models;
+    const prevPlacement = useViewerStore.getState().modelPlacement;
+
+    modelRotationBaker.clear();
+    try {
+      // 1. Mid-turn transient moment: declared placement is 23° about [7, -4, 0] + translation [5, 3, 1],
+      //    BEFORE reconcileModelRotations has baked the new rotation into geometry.meshes.
+      const rotation = { angle: degreesToRadians(23), pivot: [7, -4, 0] as [number, number, number] };
+      const translation: [number, number, number] = [5, 3, 1];
+      useViewerStore.setState({
+        models: new Map([[modelId, model]]),
+        modelPlacement: importPlacements(emptyPlacementState(), new Map([[modelId, { translation, rotation, locked: false }]])),
+      });
+
+      let latest: PlanCutResult | null = null;
+      render(<LivePlanCutHarness modelId={modelId} storeyId={1} onResult={(r) => { latest = r; }} />);
+      await waitFor(() => Boolean(latest?.settled && !latest.loading && latest.polygons.length > 0), 'mid-turn plan cut settles');
+      assert.equal(pickPlanEntity(latest!.polygons, [5, 1.5]), 77, 'mid-turn (pre-reconcile) cut hits wall at storey-local [5, 1.5]');
+
+      // 2. Now reconcileModelRotations bakes the 23° rotation into the live mesh vertices via ModelRotationBaker.
+      reconcileModelRotations(useViewerStore.getState());
+      latest = null;
+      render(<LivePlanCutHarness modelId={modelId} storeyId={1} onResult={(r) => { latest = r; }} />);
+      await waitFor(() => Boolean(latest?.settled && !latest.loading && latest.polygons.length > 0), 'reconciled plan cut settles');
+      const xs = latest!.polygons.flatMap((p) => p.outer.map(([x]) => x));
+      const ys = latest!.polygons.flatMap((p) => p.outer.map(([, y]) => y));
+      assert.ok(Math.abs(Math.min(...xs) - 2) < 1e-3 && Math.abs(Math.max(...xs) - 8) < 1e-3, `reconciled X [${Math.min(...xs)}, ${Math.max(...xs)}]`);
+      assert.ok(Math.abs(Math.min(...ys) - 1) < 1e-3 && Math.abs(Math.max(...ys) - 2) < 1e-3, `reconciled Y [${Math.min(...ys)}, ${Math.max(...ys)}]`);
+      assert.equal(pickPlanEntity(latest!.polygons, [5, 1.5]), 77, 'reconciled cut hits wall at storey-local [5, 1.5]');
+
+      // 3. Second turn in flight (23° already baked → declared 90° about a new pivot [11, 6.5, 0], before reconcile).
+      const rotation2 = { angle: degreesToRadians(90), pivot: [11, 6.5, 0] as [number, number, number] };
+      useViewerStore.setState({
+        modelPlacement: importPlacements(emptyPlacementState(), new Map([[modelId, { translation, rotation: rotation2, locked: false }]])),
+      });
+      latest = null;
+      render(<LivePlanCutHarness modelId={modelId} storeyId={1} onResult={(r) => { latest = r; }} />);
+      await waitFor(() => Boolean(latest?.settled && !latest.loading && latest.polygons.length > 0), 'second mid-turn cut settles');
+      assert.equal(pickPlanEntity(latest!.polygons, [5, 1.5]), 77, '23°→90° mid-turn (pre-reconcile) cut stays aligned at [5, 1.5]');
+    } finally {
+      modelRotationBaker.clear();
+      useViewerStore.setState({ models: prevModels, modelPlacement: prevPlacement });
     }
   });
 });

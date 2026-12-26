@@ -18,7 +18,13 @@ import { sX, sY } from '@/lib/rooms/plate-geometry';
 import { GRID_MIN_PX_PER_M, fitPlan, pickPlanEntity, planGrid, screenToLocal } from './plan-fit';
 import { createPlanCutSource, planCutLinework } from './plan-cut-source';
 import { convexHull, ghostFootprints } from './plan-ghost';
-import type { PlanCutLine, PlanCutPolygon } from './usePlanCut';
+import type { MeshData } from '@ifc-lite/geometry';
+import { createSectionConfig } from '@ifc-lite/drawing-2d';
+import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
+import { composeStoreyWorkplane } from '@/lib/commands/modeling/workplane';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
+import { degreesToRadians, ZERO_ROTATION, type PointPlacement } from '@/lib/model-placement/rotation';
+import { mapPlanDrawing, planCutFrame, type PlanCutLine, type PlanCutPolygon } from './usePlanCut';
 
 const rect = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const poly = (entityId: number, outer: Vec2[], holes: Vec2[][] = []): PlanCutPolygon => ({ entityId, ifcType: 'IfcWall', outer, holes });
@@ -150,4 +156,114 @@ describe('ghost footprint', () => {
     const tidy = footprint.map((p) => p.map((v) => v + 0)).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     assert.deepEqual(tidy, [[0, 0], [0, 1], [3, 0], [3, 1]]);
   });
+});
+
+function wallBoxMesh(expressId: number, x0: number, y0: number, x1: number, y1: number, z1 = 3): MeshData {
+  // Storey-local (x, y, z) → unplaced render Y-up (x, z, -y)
+  const zNear = -y1;
+  const zFar = -y0;
+  const positions = new Float32Array([
+    x0, 0, zNear, x1, 0, zNear, x1, z1, zNear, x0, z1, zNear,
+    x0, 0, zFar, x1, 0, zFar, x1, z1, zFar, x0, z1, zFar,
+  ]);
+  const indices = new Uint32Array([
+    0, 2, 1, 0, 3, 2,
+    4, 5, 6, 4, 6, 7,
+    0, 1, 5, 0, 5, 4,
+    3, 7, 6, 3, 6, 2,
+    0, 4, 7, 0, 7, 3,
+    1, 2, 6, 1, 6, 5,
+  ]);
+  return {
+    expressId,
+    ifcType: 'IfcWall',
+    modelIndex: 0,
+    positions,
+    normals: new Float32Array(positions.length),
+    indices,
+    color: [1, 1, 1, 1],
+  };
+}
+
+describe('planCutFrame on turned and moved models (#14913)', () => {
+  for (const scenario of [
+    { label: '90° heading about off-zero pivot + translation', deg: 90, pivot: [6, 1.5, 0] as [number, number, number], translation: [12, -5, 2] as [number, number, number] },
+    { label: '23° heading about off-zero pivot + translation', deg: 23, pivot: [11, -7.5, 0] as [number, number, number], translation: [-8, 14, 1.5] as [number, number, number] },
+  ]) {
+    it(`keeps cut outline, hit test, and ghost aligned in storey-local space (${scenario.label})`, async () => {
+      const { Drawing2DGenerator } = await loadDrawing2DHeavy();
+      const gen = new Drawing2DGenerator();
+      await gen.initialize();
+
+      const mesh = wallBoxMesh(42, 2, 1, 8, 2, 3);
+      const zeroBounds = { min: { x: 2, y: 0, z: -2 }, max: { x: 8, y: 3, z: -1 } };
+      const geometry = {
+        meshes: [mesh],
+        coordinateInfo: {
+          originShift: { x: 0, y: 0, z: 0 },
+          originalBounds: { min: { ...zeroBounds.min }, max: { ...zeroBounds.max } },
+          shiftedBounds: { min: { ...zeroBounds.min }, max: { ...zeroBounds.max } },
+          hasLargeCoordinates: false,
+        },
+      };
+      const placement: PointPlacement = {
+        translation: scenario.translation,
+        rotation: { angle: degreesToRadians(scenario.deg), pivot: scenario.pivot },
+      };
+
+      modelRotationBaker.clear();
+      try {
+        // Real ModelRotationBaker turns the live mesh vertices in place.
+        modelRotationBaker.reconcile(new Map([['m1', { geometry, rotation: placement.rotation }]]));
+
+        const plane = composeStoreyWorkplane({
+          modelId: 'm1',
+          spec: { kind: 'storey', storeyId: 1, offset: 0 },
+          plan: { origin: [0, 0], axisX: [1, 0] },
+          elevation: 0,
+          coordinateInfo: undefined,
+          alignment: null,
+          placement,
+        });
+
+        const { cutY, map } = planCutFrame(plane, placement, 0);
+        const drawing = await gen.generate([mesh], createSectionConfig('y', cutY), {
+          includeProjection: false,
+          includeEdges: false,
+          includeHiddenLines: false,
+          mergeLines: false,
+          useGPU: false,
+        });
+        const mapped = mapPlanDrawing(drawing, map);
+        assert.ok(mapped.polygons.length > 0, 'cut produced wall polygon');
+
+        const xs = mapped.polygons.flatMap((p) => p.outer.map(([x]) => x));
+        const ys = mapped.polygons.flatMap((p) => p.outer.map(([, y]) => y));
+        assert.ok(Math.abs(Math.min(...xs) - 2) < 1e-3, `minX expected 2, got ${Math.min(...xs)}`);
+        assert.ok(Math.abs(Math.max(...xs) - 8) < 1e-3, `maxX expected 8, got ${Math.max(...xs)}`);
+        assert.ok(Math.abs(Math.min(...ys) - 1) < 1e-3, `minY expected 1, got ${Math.min(...ys)}`);
+        assert.ok(Math.abs(Math.max(...ys) - 2) < 1e-3, `maxY expected 2, got ${Math.max(...ys)}`);
+
+        // Hit test inside the storey-local wall succeeds, and matches a door/wall ghost placed via plane.localToRender.
+        assert.equal(pickPlanEntity(mapped.polygons, [5, 1.5]), 42, 'click at storey-local wall centre hits wall 42');
+        const ghostCorner = (lx: number, ly: number) => plane.localToRender([lx, ly, 0]);
+        const c0 = ghostCorner(4, 1);
+        const c1 = ghostCorner(6, 1);
+        const c2 = ghostCorner(6, 2);
+        const c3 = ghostCorner(4, 2);
+        const [ghostPoly] = ghostFootprints([{
+          expressId: 99,
+          positions: new Float32Array([...c0, ...c1, ...c2, ...c3]),
+          normals: new Float32Array(12),
+          indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+          color: [0, 0, 0, 1],
+        }], plane);
+        assert.equal(pickPlanEntity(mapped.polygons, [5, 1.5]), 42);
+        assert.ok(ghostPoly.every(([gx, gy]) => gx >= 3.99 && gx <= 6.01 && gy >= 0.99 && gy <= 2.01), `ghost footprint aligns with cut: ${JSON.stringify(ghostPoly)}`);
+      } finally {
+        modelRotationBaker.reconcile(new Map([['m1', { geometry, rotation: ZERO_ROTATION }]]));
+        modelRotationBaker.clear();
+      }
+    });
+  }
 });

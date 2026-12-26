@@ -28,7 +28,6 @@
 
 import { useCallback } from 'react';
 import { useViewerStore } from '@/store';
-import { getGlobalRenderer } from './useBCF.js';
 import { geometryVolumesSurviveAlignment } from '@/lib/compare/alignmentTrust';
 import {
   apportionElementVolume,
@@ -43,6 +42,19 @@ import {
 import type { ZoneSet } from '../lib/zones/types.js';
 import { captureZoneResultInputs, recordZoneResultSource } from '@/lib/zones/result-source';
 import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
+import {
+  assertNoUnreadStoredModels,
+  assertZoneInputsCurrent,
+  captureZoneWaitPin,
+  finalizeZoneExecution,
+  readZoneStoredPieces,
+  resolveZoneMeshPieces,
+  verifyZoneStoredPieces,
+  waitZoneReads,
+  type ZoneStoredPieces,
+} from '@/lib/zones/zone-stored-meshes';
+import { isApportionmentDrainStale, stampApportionmentDrain } from '@/lib/zones/zone-wait-gate';
+import { ensureZoneAssignmentsCurrent } from './useZoneAssignmentSync';
 
 /**
  * The kernel's proved volumes, and the elements whose stored volume federation
@@ -107,20 +119,19 @@ export function gatherProvedVolumes(): ProvedVolumes {
   return { byGlobalId, rescaled };
 }
 
-/** World-space CPU triangles for one element, or `null` when the renderer has
- *  none (never had geometry, or geometry was released for memory, #2183). */
-function piecesFor(globalId: number): ElementMeshPiece[] | null {
-  const scene = getGlobalRenderer()?.getScene();
-  if (!scene) return null;
-  const pieces = scene.getMeshDataPieces(globalId) ?? scene.getInstancedMeshDataPieces?.(globalId);
+/** World-space CPU triangles for one element, or `null` when unavailable. */
+function piecesFor(globalId: number, loaded: ZoneStoredPieces | null = null): ElementMeshPiece[] | null {
+  const pieces = resolveZoneMeshPieces(globalId, loaded);
   if (!pieces || pieces.length === 0) return null;
   return pieces.map((p) => ({ positions: p.positions, indices: p.indices, origin: p.origin }));
 }
 
 /** The straddlers of `zoneSet` per v1's classification — the only elements
  *  worth clipping, and the reason this stays cheap. */
-export function straddlerIdsFor(zoneSetId: string): number[] {
-  const assignments = useViewerStore.getState().zoneAssignments;
+export function straddlerIdsFor(
+  zoneSetId: string,
+  assignments = useViewerStore.getState().zoneAssignments,
+): number[] {
   const ids: number[] = [];
   for (const [globalId, record] of assignments) {
     if (record[zoneSetId]?.straddles) ids.push(globalId);
@@ -140,8 +151,9 @@ export function apportionOne(
   globalId: number,
   zoneSet: ZoneSet,
   proved: ProvedVolumes,
+  loaded: ZoneStoredPieces | null = null,
 ): ApportionOneResult {
-  const pieces = piecesFor(globalId);
+  const pieces = piecesFor(globalId, loaded);
   const result = pieces ? apportionElementVolume(pieces, zoneSet.zones) : null;
   const verdict = volumeGateVerdict(
     proved.byGlobalId.get(globalId),
@@ -155,20 +167,23 @@ export function apportionOne(
 
 /**
  * Apportion every straddler of `zoneSet` and write the result into the store.
- * Synchronous and on the main thread: measured at 44-52 us per element over 241
- * straddlers of a 1516-element structural model (~11 ms for the lot), which is
- * inside AGENTS.md's interaction budget without a worker. Returns the entry it
- * stored so a caller can report counts without re-reading the store.
+ * Synchronous when meshes are resident (or pre-read via `loaded`); refuses
+ * synchronously if a straddler belongs to a reopened model whose stored shapes
+ * were not read first.
  */
-export function computeZoneApportionmentNow(zoneSet: ZoneSet): ZoneApportionmentEntry {
-  const proved = gatherProvedVolumes();
+export function computeZoneApportionmentNow(
+  zoneSet: ZoneSet,
+  loaded?: ZoneStoredPieces | null,
+): ZoneApportionmentEntry {
   const ids = straddlerIdsFor(zoneSet.id);
+  if (loaded === undefined) assertNoUnreadStoredModels(useViewerStore.getState(), ids);
+  const proved = gatherProvedVolumes();
   const source = captureZoneResultInputs(zoneSet, ids);
   const byElement = new Map<number, ElementApportionment>();
   const refused = new Map<number, ApportionmentRefusal>();
   const t0 = performance.now();
   for (const globalId of ids) {
-    const { apportionment, refusal } = apportionOne(globalId, zoneSet, proved);
+    const { apportionment, refusal } = apportionOne(globalId, zoneSet, proved, loaded ?? null);
     if (apportionment) byElement.set(globalId, apportionment);
     else if (refusal) refused.set(globalId, refusal);
   }
@@ -179,9 +194,26 @@ export function computeZoneApportionmentNow(zoneSet: ZoneSet): ZoneApportionment
     computedAt: Date.now(),
     elapsedMs: performance.now() - t0,
   };
+  if (loaded) verifyZoneStoredPieces(loaded);
+  stampApportionmentDrain(entry);
   recordZoneResultSource(entry, source, false);
   useViewerStore.getState().setZoneApportionment(zoneSet.id, entry);
   return entry;
+}
+
+/** Read any OPFS-stored flat meshes first, then apportion every straddler of `zoneSet`. */
+export async function computeZoneApportionmentAsync(
+  zoneSet: ZoneSet,
+  signal?: AbortSignal,
+): Promise<ZoneApportionmentEntry> {
+  const pin = captureZoneWaitPin(zoneSet, signal);
+  const waited = await waitZoneReads(pin, signal);
+  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { checkDisplaced: true });
+  const checkedSet = settled.zoneSet!;
+  const ids = straddlerIdsFor(checkedSet.id, settled.assignments);
+  const loaded = await readZoneStoredPieces(ids, signal);
+  const liveSet = assertZoneInputsCurrent(checkedSet, settled.snapshot!);
+  return computeZoneApportionmentNow(liveSet, loaded);
 }
 
 /**
@@ -190,18 +222,23 @@ export function computeZoneApportionmentNow(zoneSet: ZoneSet): ZoneApportionment
  * whole model's. Merging is only legal while the revision still matches; when
  * it does not, the stale entry is replaced rather than extended.
  */
-export function computeZoneApportionmentForElement(zoneSet: ZoneSet, globalId: number): ApportionOneResult {
+export function computeZoneApportionmentForElement(
+  zoneSet: ZoneSet,
+  globalId: number,
+  loaded?: ZoneStoredPieces | null,
+): ApportionOneResult {
+  if (loaded === undefined) assertNoUnreadStoredModels(useViewerStore.getState(), [globalId]);
   const proved = gatherProvedVolumes();
   const source = captureZoneResultInputs(zoneSet, [globalId]);
   const t0 = performance.now();
-  const result = apportionOne(globalId, zoneSet, proved);
+  const result = apportionOne(globalId, zoneSet, proved, loaded ?? null);
   const elapsedMs = performance.now() - t0;
 
   const revision = zoneSetRevision(zoneSet);
   const previous = useViewerStore.getState().zoneApportionment.get(zoneSet.id);
-  const fresh = previous && previous.revision === revision;
-  const byElement = new Map(fresh ? previous.byElement : undefined);
-  const refused = new Map(fresh ? previous.refused : undefined);
+  const fresh = previous && previous.revision === revision && !isApportionmentDrainStale(previous) ? previous : null;
+  const byElement = new Map(fresh?.byElement);
+  const refused = new Map(fresh?.refused);
   byElement.delete(globalId);
   refused.delete(globalId);
   if (result.apportionment) byElement.set(globalId, result.apportionment);
@@ -212,18 +249,34 @@ export function computeZoneApportionmentForElement(zoneSet: ZoneSet, globalId: n
     byElement,
     refused,
     computedAt: Date.now(),
-    elapsedMs: (fresh ? previous.elapsedMs : 0) + elapsedMs,
+    elapsedMs: (fresh ? fresh.elapsedMs : 0) + elapsedMs,
   };
-  recordZoneResultSource(entry, source, true, fresh ? previous : undefined);
+  if (loaded) verifyZoneStoredPieces(loaded);
+  stampApportionmentDrain(entry);
+  recordZoneResultSource(entry, source, true, fresh ?? undefined);
   useViewerStore.getState().setZoneApportionment(zoneSet.id, entry);
   return result;
 }
 
+/** Read any OPFS-stored flat meshes first, then apportion ONE element. */
+export async function computeZoneApportionmentForElementAsync(
+  zoneSet: ZoneSet,
+  globalId: number,
+): Promise<ApportionOneResult> {
+  const pin = captureZoneWaitPin(zoneSet);
+  const waited = await waitZoneReads(pin);
+  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { checkDisplaced: true, requireScene: true });
+  const checkedSet = settled.zoneSet!;
+  const loaded = await readZoneStoredPieces([globalId]);
+  const liveSet = assertZoneInputsCurrent(checkedSet, settled.snapshot!);
+  return computeZoneApportionmentForElement(liveSet, globalId, loaded);
+}
+
 /** React-facing handles for the two entry points above. */
 export function useZoneApportionment() {
-  const computeSet = useCallback((zoneSet: ZoneSet) => computeZoneApportionmentNow(zoneSet), []);
+  const computeSet = useCallback((zoneSet: ZoneSet) => computeZoneApportionmentAsync(zoneSet), []);
   const computeElement = useCallback(
-    (zoneSet: ZoneSet, globalId: number) => computeZoneApportionmentForElement(zoneSet, globalId),
+    (zoneSet: ZoneSet, globalId: number) => computeZoneApportionmentForElementAsync(zoneSet, globalId),
     [],
   );
   return { computeSet, computeElement };

@@ -11,11 +11,15 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type FederatedModel } from '@/store';
 import { MODEL_ID, STOREY, seedModelingSession } from '@/test/modeling-session-fixture';
 import type { Vec3 } from './types.js';
 import { buildStoreyWorkplane, composeStoreyWorkplane, isWorkplane } from './workplane.js';
 import type { StoreyWorkplaneFrame } from './workplane.js';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
+import { degreesToRadians, ZERO_ROTATION } from '@/lib/model-placement/rotation';
+import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
+import type { MeshData } from '@ifc-lite/geometry';
 
 const close = (a: readonly number[], b: readonly number[], what: string) =>
   assert.ok(a.every((v, i) => Math.abs(v - b[i]) < 1e-9), `${what}: ${a} vs ${b}`);
@@ -72,5 +76,90 @@ describe('storey workplane (#6232 WP2)', () => {
     const refused = buildStoreyWorkplane(useViewerStore.getState(), MODEL_ID, STOREY, 0);
     assert.ok('refused' in refused && /reprojected/.test(refused.refused.reason));
     assert.ok('refused' in buildStoreyWorkplane(useViewerStore.getState(), 'nope', STOREY, 0));
+  });
+
+  it('keeps a same-CRS aligned workplane valid when the model is turned (#14913)', async () => {
+    await seedModelingSession();
+    const s0 = useViewerStore.getState();
+    const base = s0.models.get(MODEL_ID)!;
+    const baseGeometry = base.geometryResult;
+    assert.ok(baseGeometry, 'session model has geometryResult');
+    const rawPos = new Float32Array([2, 0, -1, 8, 0, -1, 8, 3, -1]);
+    const shiftedPos = new Float32Array([7, 0, -1, 13, 0, -1, 13, 3, -1]); // +5 m easting alignment into anchor frame
+    const mesh: MeshData = {
+      expressId: 101,
+      ifcType: 'IfcWall',
+      modelIndex: 0,
+      positions: shiftedPos.slice(),
+      normals: new Float32Array(rawPos.length),
+      indices: new Uint32Array([0, 1, 2]),
+      color: [1, 1, 1, 1],
+    };
+    const anchorMesh: MeshData = { ...mesh, expressId: 99, positions: rawPos.slice() };
+    const bounds = { min: { x: 2, y: 0, z: -1 }, max: { x: 8, y: 3, z: -1 } };
+    const coordInfo = {
+      originShift: { x: 0, y: 0, z: 0 },
+      originalBounds: { min: { ...bounds.min }, max: { ...bounds.max } },
+      shiftedBounds: { min: { ...bounds.min }, max: { ...bounds.max } },
+      hasLargeCoordinates: false,
+    };
+    const anchor: FederatedModel = {
+      ...base,
+      id: 'anchor-ref',
+      loadedAt: 1,
+      federationAlignmentStatus: 'anchor',
+      geometryResult: { ...baseGeometry, meshes: [anchorMesh], coordinateInfo: { ...coordInfo } },
+    };
+    const aligned: FederatedModel = {
+      ...base,
+      loadedAt: 2,
+      federationAlignmentStatus: 'same-crs',
+      preAlignment: {
+        coordinateInfo: { ...coordInfo },
+        positions: [rawPos.slice()],
+        normals: [mesh.normals.slice()],
+        origins: [undefined],
+        geometryAabbs: [undefined],
+        instancedGeometryAabbs: undefined,
+      },
+      geometryResult: { ...baseGeometry, meshes: [mesh], coordinateInfo: { ...coordInfo } },
+    };
+    const prevModels = s0.models;
+    const prevPlacement = s0.modelPlacement;
+    const prevGeoref = s0.georefMutations;
+    const anchorCrs = {
+      projectedCRS: { name: 'EPSG:2056', verticalDatum: 'LN02' },
+      mapConversion: { eastings: 2_600_000, northings: 1_200_000, orthogonalHeight: 0, xAxisAbscissa: 1, xAxisOrdinate: 0, scale: 1 },
+      explicitMapConversion: ['eastings', 'northings', 'orthogonalHeight'] as const,
+    };
+    const alignedCrs = {
+      projectedCRS: { name: 'EPSG:2056', verticalDatum: 'LN02' },
+      mapConversion: { eastings: 2_600_005, northings: 1_200_000, orthogonalHeight: 0, xAxisAbscissa: 1, xAxisOrdinate: 0, scale: 1 },
+      explicitMapConversion: ['eastings', 'northings', 'orthogonalHeight'] as const,
+    };
+    modelRotationBaker.clear();
+    try {
+      // Baseline at 0° must already resolve (proves the refusal at 23° comes from the baked turn).
+      useViewerStore.setState({
+        models: new Map([['anchor-ref', anchor], [MODEL_ID, aligned]]),
+        modelPlacement: emptyPlacementState(),
+        georefMutations: new Map([['anchor-ref', anchorCrs], [MODEL_ID, alignedCrs]]),
+      });
+      const wpZero = buildStoreyWorkplane(useViewerStore.getState(), MODEL_ID, STOREY, 0);
+      assert.ok(isWorkplane(wpZero), `unturned same-CRS baseline must resolve: ${'refused' in wpZero ? wpZero.refused.reason : 'ok'}`);
+
+      const rotation = { angle: degreesToRadians(23), pivot: [6, 1.5, 0] as [number, number, number] };
+      useViewerStore.setState({
+        modelPlacement: importPlacements(emptyPlacementState(), new Map([[MODEL_ID, { translation: [0, 0, 0], rotation, locked: false }]])),
+      });
+      modelRotationBaker.reconcile(new Map([[MODEL_ID, { geometry: aligned.geometryResult, rotation }]]));
+
+      const wp = buildStoreyWorkplane(useViewerStore.getState(), MODEL_ID, STOREY, 0);
+      assert.ok(isWorkplane(wp), `turned same-CRS model workplane must not be refused: ${'refused' in wp ? wp.refused.reason : 'ok'}`);
+    } finally {
+      modelRotationBaker.reconcile(new Map([[MODEL_ID, { geometry: aligned.geometryResult, rotation: ZERO_ROTATION }]]));
+      modelRotationBaker.clear();
+      useViewerStore.setState({ models: prevModels, modelPlacement: prevPlacement, georefMutations: prevGeoref });
+    }
   });
 });

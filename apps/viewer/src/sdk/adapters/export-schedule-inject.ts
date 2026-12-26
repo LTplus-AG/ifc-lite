@@ -5,6 +5,8 @@ import { serializeScheduleToStep, type IfcDataStore, type ScheduleExtraction } f
 import { toast } from '@/components/ui/toast-store';
 import { resolve as translate } from '@/i18n/registry';
 import { MAX_EXPRESS_ID } from './export-schedule-step-resync.js';
+import { hasScheduleChanges } from './schedule-refusal.js';
+export { hasScheduleChanges } from './schedule-refusal.js';
 import { scheduleSourceIds, stripScheduleEntities } from './export-schedule-strip.js';
 
 /**
@@ -31,10 +33,6 @@ export interface InjectScheduleOptions {
    * free of store knowledge.
    */
   scheduleIsEdited?: boolean;
-}
-
-export function hasScheduleChanges(schedule: ScheduleExtraction | null, edited: boolean): boolean {
-  return edited || schedule?.tasks.some((task) => !task.expressId || task.expressId <= 0) === true;
 }
 
 export function injectScheduleIntoStep(
@@ -113,7 +111,8 @@ function serializeAndSpliceSchedule(
   const spliced = spliceBeforeEndSec(stepContent, result.lines);
   // Only an export that wrote the dependencies can have lost their lags.
   if (spliced !== stepContent && result.stats.lagsNotWritten > 0) {
-    toast.info(translate('notices.export.lostLags', { count: result.stats.lagsNotWritten }));
+    // An error stays until it is dismissed; the file may still need time before its download.
+    toast.error(translate('notices.export.lostLags', { count: result.stats.lagsNotWritten }));
   }
   return spliced;
 }

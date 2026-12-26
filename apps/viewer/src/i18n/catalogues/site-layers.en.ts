@@ -10,6 +10,8 @@ export const siteLayersEn = {
   'siteContext.worldwide.confirmHeightHint': 'Only if the model\'s heights already use this reference. Nothing is converted.',
   'siteContext.worldwide.sourceHeightsEmptyHint': 'No 3D buildings were loaded because source heights are missing here. Choose Estimated 3D or Flat 2D to load footprints explicitly.',
   'siteContext.worldwide.sourceHeightsKeptPreviousHint': 'Previous buildings remain loaded because source heights are missing here. Choose Estimated 3D or Flat 2D to replace them explicitly.',
+  'siteContext.worldwide.noBuildingsInArea': 'Overture Maps lists no buildings in this area.',
+  'siteContext.worldwide.undergroundBuildingsOnly': { one: 'Overture Maps lists only {count} underground building in this area; underground buildings are omitted.', other: 'Overture Maps lists only {count} underground buildings in this area; underground buildings are omitted.' },
   'siteContext.worldwide.tryEstimated3d': 'Load Estimated 3D',
   'siteContext.worldwide.tryFlat2d': 'Load Flat 2D',
   'siteContext.worldwide.hideContextBuilding': 'Hide context building',

@@ -16,6 +16,8 @@ import { keepsFirstPiece } from './edit/split-guid.js';
 import type { Point2D } from './edit/polygon-clip.js';
 import { pointInPolygon, polygonArea } from './polygon-2d.js';
 import { cloneElementMetadata } from './edit/metadata-clone.js';
+import { setSpaceAreasInStore } from './edit/space-areas.js';
+import { polygonPerimeter } from './base-quantities-measure.js';
 import { planSlabOpeningCarry } from './edit/slab-opening-carry.js';
 import type { SlabSplitChain } from './edit/split-target.js';
 import type { ElementSplitResult, SplitEnvironment } from './element-split.js';
@@ -85,6 +87,13 @@ export function splitSlabDraft(env: SplitEnvironment, expressId: number, chain: 
   editor.setPositionalAttribute(chain.extrudedSolidId, 2, `#${emitted.direction}`);
   reassignHostedOpeningsInStore(dataStore, editor, expressId, moves.map(move => ({ ...move, hostId: added.expressId })));
   cloneElementMetadata(dataStore, view, editor, expressId, [added.expressId], env.guidRandom);
+  if (chain.elementType === 'IfcSpace') {
+    // Slab and wall quantities are derived from the body; a space stores its own, so both pieces get the areas of their outlines.
+    for (const [id, outline] of [[expressId, kept], [added.expressId, cut]] as const) {
+      const area = polygonArea(outline), perimeter = polygonPerimeter(outline);
+      setSpaceAreasInStore(dataStore, editor, id, { grossArea: area, netArea: area, grossPerimeter: perimeter, netPerimeter: perimeter }, geo.thickness, id !== expressId);
+    }
+  }
   const [leftId, rightId] = keepFirst === leftIsFirst ? [expressId, added.expressId] : [added.expressId, expressId];
   return { sourceId: expressId, addedId: added.expressId, leftId, rightId, storeyId: env.storeyExpressId, element: added.element,
     openings: { toLeft: 0, toRight: 0, skipped: 0 } };

@@ -4,12 +4,12 @@
 
 /** Cross-specification rules: IDSL-SPEC-005, 006, 009. */
 
-import type { IDSFacet, IDSSpecification } from '@ifc-lite/ids';
+import type { IDSConstraint, IDSFacet, IDSSpecification } from '@ifc-lite/ids';
 import { overlaps } from '../solver/solver.js';
 import { quickFix } from '../fix.js';
-import type { DocumentRule, Finding, SpecView } from '../types.js';
+import type { DocumentRule, FacetView, Finding, SpecView } from '../types.js';
 import { where } from '../walk.js';
-import { subjectOf } from './spec.js';
+import { subjectOf, type Subject } from './spec.js';
 import { gated } from './util.js';
 
 /** Key-sorted JSON, so equal content gives equal text regardless of key order. */
@@ -65,6 +65,34 @@ export const SPEC_005: DocumentRule = {
   },
 };
 
+interface PriorSubject {
+  specIndex: number;
+  spec: SpecView;
+  subject: Subject;
+  constraint: IDSConstraint;
+}
+
+interface SubjectBucket {
+  entries: PriorSubject[];
+  seenSimple: Set<string>;
+}
+
+function requiredSubjects(s: SpecView): { view: FacetView; subject: Subject; constraint: IDSConstraint }[] {
+  const out: { view: FacetView; subject: Subject; constraint: IDSConstraint }[] = [];
+  for (const r of s.requirements) {
+    if (r.requirement?.optionality !== 'required') continue;
+    const subject = subjectOf(r.facet);
+    if (!subject?.constraint) continue;
+    out.push({ view: r, subject, constraint: subject.constraint });
+  }
+  return out;
+}
+
+function simpleValueKey(subject: Subject, constraint: IDSConstraint): string | undefined {
+  if (constraint.type !== 'simpleValue' || Object.keys(constraint).length !== 2) return undefined;
+  return `${subject.dataType === undefined ? '0' : `1:${subject.dataType}`}\0${constraint.value}`;
+}
+
 export const SPEC_006: DocumentRule = {
   code: 'IDSL-SPEC-006',
   area: 'SPEC',
@@ -77,33 +105,60 @@ export const SPEC_006: DocumentRule = {
   example: 'Spec A: IfcDoor, FireRating = EI30. Spec B: IfcDoor, FireRating = EI60.',
   check(specs) {
     const out: Finding[] = [];
-    specs.forEach((b, j) => {
-      for (const a of specs.slice(0, j)) {
-        if (signatures(a.spec).applicability !== signatures(b.spec).applicability) continue;
-        const clash = conflict(a, b);
-        if (clash) {
-          out.push({ nodeId: clash.facetId, message: `${where(clash)} of "${b.spec.name}" conflicts with "${a.spec.name}", which selects the same elements` });
-          return;
+    const byApplicability = new Map<string, Map<string, SubjectBucket>>();
+    for (let j = 0; j < specs.length; j++) {
+      const b = specs[j];
+      const bSubjects = requiredSubjects(b);
+      if (bSubjects.length === 0) continue;
+      const appKey = signatures(b.spec).applicability;
+      let byKey = byApplicability.get(appKey);
+      if (byKey) {
+        let bestSpecIndex = Infinity;
+        let bestSpec: SpecView | undefined;
+        let bestClash: FacetView | undefined;
+        for (const rb of bSubjects) {
+          const bucket = byKey.get(rb.subject.key);
+          if (!bucket) continue;
+          for (const entry of bucket.entries) {
+            if (entry.specIndex >= bestSpecIndex) break;
+            const sa = entry.subject;
+            const sb = rb.subject;
+            if (sa.dataType && sb.dataType && sa.dataType !== sb.dataType) continue;
+            if (overlaps(entry.constraint, rb.constraint, sb.opts) === 'no') {
+              bestSpecIndex = entry.specIndex;
+              bestSpec = entry.spec;
+              bestClash = rb.view;
+              break;
+            }
+          }
         }
+        if (bestSpec && bestClash) {
+          out.push({
+            nodeId: bestClash.facetId,
+            message: `${where(bestClash)} of "${b.spec.name}" conflicts with "${bestSpec.spec.name}", which selects the same elements`,
+          });
+        }
+      } else {
+        byKey = new Map();
+        byApplicability.set(appKey, byKey);
       }
-    });
+      for (const rb of bSubjects) {
+        let bucket = byKey.get(rb.subject.key);
+        if (!bucket) {
+          bucket = { entries: [], seenSimple: new Set() };
+          byKey.set(rb.subject.key, bucket);
+        }
+        const simpleKey = simpleValueKey(rb.subject, rb.constraint);
+        if (simpleKey !== undefined) {
+          if (bucket.seenSimple.has(simpleKey)) continue;
+          bucket.seenSimple.add(simpleKey);
+        }
+        bucket.entries.push({ specIndex: j, spec: b, subject: rb.subject, constraint: rb.constraint });
+      }
+    }
     return out;
   },
 };
-
-function conflict(a: SpecView, b: SpecView) {
-  const required = (s: SpecView) => s.requirements.filter((r) => r.requirement?.optionality === 'required');
-  for (const rb of required(b)) {
-    const sb = subjectOf(rb.facet);
-    if (!sb?.constraint) continue;
-    for (const ra of required(a)) {
-      const sa = subjectOf(ra.facet);
-      if (!sa?.constraint || sa.key !== sb.key || (sa.dataType && sb.dataType && sa.dataType !== sb.dataType)) continue;
-      if (overlaps(sa.constraint, sb.constraint, sb.opts) === 'no') return rb;
-    }
-  }
-  return undefined;
-}
 
 export const SPEC_009: DocumentRule = {
   code: 'IDSL-SPEC-009',

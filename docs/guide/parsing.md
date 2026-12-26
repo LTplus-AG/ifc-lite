@@ -315,6 +315,25 @@ console.log(`GlobalId: ${attrs.globalId}`);
 console.log(`Description: ${attrs.description}`);
 ```
 
+To look for one set on many elements, use `createNamedSetReader(store)`. It reads
+the name of a set before its members, so the other sets are not decoded. It keeps
+what it decoded: make one per search and drop it.
+
+```typescript
+import { createNamedSetReader } from '@ifc-lite/parser';
+
+const reader = createNamedSetReader(store);
+for (const id of wallIds) {
+  // May hold a set of another name that had to be decoded to know it: compare the name.
+  const sets = reader?.propertySets?.(id, 'Pset_WallCommon') ?? [];
+  console.log(sets.filter((set) => set.name === 'Pset_WallCommon').length);
+}
+```
+
+It is `undefined` for a store that does not read its sets from STEP bytes, or
+whose `getProperties` or `getQuantities` was replaced. It does not see unsaved
+edits.
+
 `extractAllEntityAttributes(store, wallId, { includeDisplaySkipped: true })`
 includes populated attributes such as `GlobalId`, `OwnerHistory`,
 `ObjectPlacement`, and `Representation` in the named attribute list. Entity
@@ -1209,6 +1228,11 @@ absent on stores not parsed from STEP here.
 
 `computeTransformMatrix(MapConversion)` derives the canonical 4×4 matrix
 from the current conversion, including its optional axis scale factors.
+
+`mapAxisPair(xAxisAbscissa, xAxisOrdinate)` returns the direction a map
+conversion states as `[abscissa, ordinate]`. The two attributes are a direction
+only together: with one missing it returns `[1, 0]`, no rotation, the same
+reading `computeTransformMatrix` uses.
 
 The classification readers accept an optional native mutation view: `extractClassificationsOnDemand(store, entityId, mutationView)` and `extractClassificationSystemsOnDemand(store, mutationView)`. Definitions, references and association/type memberships then use the effective IFC records, with the same named/positional attribute precedence as export. Model-local caches refresh at the overlay revision. Source-empty stores retain unresolved markers for source attributes they cannot reconstruct; complete authored records remain readable. Source association endpoint edits require the original source bytes: forwarded immutable memberships cannot reconstruct those live edits, so callers must refuse population claims for that case. An unresolved classification chain does not establish that an explicitly named system is absent.
 

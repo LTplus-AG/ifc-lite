@@ -88,3 +88,32 @@ fn to_local_inverts_the_placement() {
     let singular = [0.0; 16];
     assert!(to_local(&m, &singular, [0.0; 3]).is_none());
 }
+
+/// A copy finished under a mirroring placement comes back in the order of the
+/// shape itself, whatever its normals say, and shares the key of a plain copy of
+/// that shape, but not of one whose finished triangles are listed alike.
+#[test]
+fn to_local_gives_a_mirrored_copy_the_order_of_the_shape() {
+    // W: diag(-3, 0.2, 1), over the triangle (0,0,0) (1,0,0) (0,1,0) facing +z.
+    let w = [-3.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let finished = |z: f32| {
+        let mut m = ifc_lite_processing::MeshData::new(1, "IfcWall".into(), vec![0.0, 0.0, 0.0, -3.0, 0.0, 0.0, 0.0, 0.2, 0.0], [0.0, 0.0, z].repeat(3), vec![0, 2, 1], [1.0; 4]);
+        m.instance = Some(ifc_lite_geometry::InstanceMeta { transform: w, local_transform: None, canonical_transform: None, rep_identity: 7, instanceable: true });
+        m
+    };
+    for z in [1.0, 0.0, -1.0] {
+        let l = to_local(&finished(z), &w, [0.0; 3]).expect("invertible");
+        assert_eq!(l.indices, vec![0, 1, 2], "normals of {z}");
+        assert!((l.positions[3] - l.positions[0] - 1.0).abs() < 1e-6, "{:?}", l.positions);
+        assert_eq!(l.normals, [0.0, 0.0, z].repeat(3));
+    }
+    let mirrored = finished(1.0);
+    let mut plain = mirrored.clone();
+    plain.instance.as_mut().unwrap().transform[0] = 3.0;
+    assert_ne!(template_key(1, 7, 0, &mirrored), template_key(1, 7, 0, &plain));
+    plain.indices = vec![0, 1, 2];
+    assert_eq!(template_key(1, 7, 0, &mirrored), template_key(1, 7, 0, &plain));
+    assert!(same_triangles(&[0, 1, 2], &mirrored.indices, true) && same_triangles(&[0, 1, 2], &plain.indices, false));
+    assert!(!same_triangles(&[0, 1, 2], &mirrored.indices, false) && !same_triangles(&[0, 1, 2], &plain.indices, true));
+    assert!(!same_triangles(&[0, 1, 2, 0, 2, 3], &plain.indices, false));
+}

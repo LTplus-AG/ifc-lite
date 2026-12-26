@@ -5,6 +5,8 @@
 import type { workflowRefusalsEn } from './catalogues/workflow-refusals.en';
 import type { readingRefusalsEn } from './catalogues/reading-refusals.en';
 import type { panelHintsEn } from './catalogues/panel-hints.en';
+import { terrainRefusalMessageParameters } from './terrain-refusals-catalogue-shape';
+import { fileOpeningMessageParameters } from './file-opening-catalogue-shape';
 
 /** Startup validation metadata for three lazy catalogues (#14911); checked against them in tests. */
 const workflowRefusals = {
@@ -217,5 +219,6 @@ export function reasonMessageParameters(key: string): readonly string[] | null |
   if (key.startsWith('workflowRefusal.')) return own(workflowRefusals, key.slice(16));
   if (key.startsWith('readingRefusal.')) return own(readingRefusals, key.slice(15));
   if (key.startsWith('panelHint.')) return own(panelHints, key.slice(10));
-  return undefined;
+  if (key.startsWith('terrainRefusal.')) return terrainRefusalMessageParameters(key.slice(15));
+  return fileOpeningMessageParameters(key);
 }

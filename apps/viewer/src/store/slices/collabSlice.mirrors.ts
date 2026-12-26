@@ -14,6 +14,7 @@ import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { deletedRoomEntity } from '@/lib/collab/deleted-room-entities';
+import { collabNotice } from '@/lib/collab/collab-notices';
 import { pathForEntity } from '@/lib/collab/entity-paths';
 import type { BakedFilePlacement, CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import { hasOwnFile } from '@/lib/collab/placement-into-file';
@@ -245,12 +246,12 @@ export function runMirrorEntityGeometry(params: {
       if (!attempt.live) return;
       if (report.seeded === 0) {
         console.error('[collab] mirror resize geometry failed:', report);
-        setGeometryNotice('The updated geometry could not be shared with the room.');
+        setGeometryNotice(collabNotice.updatedGeometryNotShared());
       }
     } catch (err) {
       if (!attempt.live) return;
       console.error('[collab] mirror resize geometry failed:', err);
-      setGeometryNotice('The updated geometry could not be shared with the room.');
+      setGeometryNotice(collabNotice.updatedGeometryNotShared());
     }
   })();
 }

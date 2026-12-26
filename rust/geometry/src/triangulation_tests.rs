@@ -626,3 +626,23 @@ fn planar_face_keeps_the_projection_with_fewer_zero_area_ears() {
     }
     assert!((signed - normal.norm()).abs() < 1e-9, "covers {signed} of {}", normal.norm());
 }
+
+#[test]
+fn vertical_face_projects_its_hole_in_the_outer_frame_13373() {
+    let ring = |x0, z0, x1, z1| {
+        [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
+            .map(|(x, z)| Point3::new(x, 12., z))
+    };
+    let outer = ring(20., -2., 26., 2.);
+    let hole = ring(21., -1., 23., 1.);
+    let indices = triangulate_planar_face(&outer, &[hole.to_vec()]).unwrap();
+    let points = [outer, hole].concat();
+    let mut area = 0.0;
+    for tri in indices.chunks_exact(3) {
+        let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| points[i as usize]);
+        let normal = (b - a).cross(&(c - a));
+        assert!(normal.y < 0., "outer winding must be retained");
+        area -= 0.5 * normal.y;
+    }
+    assert_eq!(area, 20.0);
+}

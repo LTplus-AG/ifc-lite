@@ -39,9 +39,12 @@ fn owner_history_is_slot_one_of_a_rooted_record() {
 }
 
 #[test]
-fn authored_refs_accept_exactly_one_canonical_reference() {
+fn authored_refs_accept_exactly_one_reference() {
     assert_eq!(authored_entity_refs(" #12 "), vec![12]);
-    assert!(authored_entity_refs("#012").is_empty());
+    assert_eq!(authored_entity_refs("#0012"), vec![12]);
+    assert!(authored_entity_refs("#0").is_empty());
+    assert!(authored_entity_refs("#").is_empty());
+    assert!(authored_entity_refs("#12a").is_empty());
     assert!(authored_entity_refs("(#1,#2)").is_empty());
 }
 

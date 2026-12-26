@@ -238,6 +238,14 @@ it('startup metadata matches the lazy workflow, reading and panel texts and thei
   for (const prefix of ['workflowRefusal', 'readingRefusal', 'panelHint']) assert.equal(lazyMessageParameters(`${prefix}.unknown`), null);
 });
 
+it('startup metadata matches every lazy text of opening files and its placeholders (#14777)', async () => {
+  const { fileOpeningEn } = await requiredModule(() => import('./catalogues/file-opening.en'), 'the texts of opening files have a catalogue');
+  for (const [key, value] of Object.entries(fileOpeningEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+  assert.equal(lazyMessageParameters('fileOpening.unknown'), null);
+});
+
 it('startup metadata matches every lazy editing refusal and its placeholders (#14777)', async () => {
   const { editRefusalsEn } = await requiredModule(() => import('./catalogues/edit-refusals.en'), 'the editing refusals have a catalogue');
   for (const [key, value] of Object.entries(editRefusalsEn)) {
@@ -258,4 +266,12 @@ it('startup metadata matches every lazy storage refusal and its placeholders (#1
   for (const [key, value] of Object.entries(storageRefusalsEn)) {
     assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
   }
+});
+
+it('startup metadata matches every lazy terrain, zone, compare and BCF refusal and its placeholders (#14777)', async () => {
+  const { terrainRefusalsEn } = await requiredModule(() => import('./catalogues/terrain-refusals.en'), 'the terrain refusals have a catalogue');
+  for (const [key, value] of Object.entries(terrainRefusalsEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+  assert.equal(lazyMessageParameters('terrainRefusal.unknown'), null);
 });

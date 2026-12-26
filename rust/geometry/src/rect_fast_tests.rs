@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::*;
+use crate::mesh_check::signed_volume;
 use crate::router::voids::geom::mesh_signed_volume;
 
 /// Closed axis-aligned box, 12 outward triangles.
@@ -588,4 +589,19 @@ fn an_opening_bound_that_is_not_a_number_defers() {
     window.1[0] = f64::INFINITY;
     let cut = subtract_rect_openings(&wall(base), &[window], &mut RectFastStats::default()).unwrap();
     assert_eq!(open_edges(&cut), 0);
+}
+
+#[test]
+fn through_openings_remove_their_union_once_13373() {
+    let host = box_mesh([0., 0., 0.], [4., 1., 3.]);
+    // Two 2 x 1 openings overlap by one square metre on the front face.
+    let openings = [
+        ([0.5, -1., 1.], [2.5, 2., 2.]),
+        ([1.5, -1., 1.], [3.5, 2., 2.]),
+    ];
+    let mut stats = RectFastStats::default();
+    let cut = subtract_rect_openings(&host, &openings, &mut stats).expect("axis-aligned cuts");
+    assert_eq!(open_edges(&cut), 0);
+    assert_eq!(degenerate(&cut), 0);
+    assert!((mesh_signed_volume(&cut) - 9.0).abs() < 1e-6);
 }

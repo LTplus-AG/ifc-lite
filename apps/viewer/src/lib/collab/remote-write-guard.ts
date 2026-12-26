@@ -31,6 +31,7 @@
  */
 
 import type { RemoteApplyHandlers } from './mutation-bridge';
+import { collabNotice } from './collab-notices';
 
 /** What a handler set must supply so the guard can consult local tombstones. */
 export interface TombstoneGuardHandlers {
@@ -47,7 +48,7 @@ export interface TombstoneGuardHandlers {
 export function guardTombstonedWrites(handlers: RemoteApplyHandlers): RemoteApplyHandlers {
   const refused = (modelId: string, entityId: number): boolean => {
     if (!handlers.isLocallyDeleted(modelId, entityId)) return false;
-    handlers.onRejectedWrite(`entity ${entityId} is locally deleted`);
+    handlers.onRejectedWrite(collabNotice.entityDeleted(entityId));
     return true;
   };
   const { onPsetDelete } = handlers;
@@ -77,6 +78,6 @@ export function attemptNewElement(handlers: Pick<TombstoneGuardHandlers, 'onReje
   try { step(); }
   catch (error) {
     console.error('[collab] a new element could not be applied:', error);
-    handlers.onRejectedWrite(`new element ${entityPath}: ${error instanceof Error ? error.message : String(error)}`);
+    handlers.onRejectedWrite(collabNotice.newElementFailed(entityPath, error instanceof Error ? error.message : String(error)));
   }
 }

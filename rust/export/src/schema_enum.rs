@@ -237,6 +237,8 @@ pub(crate) struct ConversionChecks {
     pub(crate) merged: bool,
     /// Non-`$` source values the converted record has no slot for (#7683): a trimmed tail, an alignment proxy's attributes past IfcProduct's, by-name remap sources with no same-named target attribute, and tessellation's Normals and TagLists (#12565).
     pub(crate) attribute_values_dropped: usize,
+    /// Upgraded IFC2X3 schedule/order records with populated target-less own slots.
+    legacy_losses: crate::schema_legacy_losses::LegacyScheduleLosses,
     upgrade_omissions: Vec<String>,
 }
 
@@ -262,7 +264,13 @@ impl ConversionChecks {
             indexed_curves: Default::default(),
             merged: false,
             attribute_values_dropped: 0,
+            legacy_losses: Default::default(),
         }
+    }
+
+    /// Count an upgraded IFC2X3 record if any of its target-less own slots holds a value.
+    pub(crate) fn count_legacy_loss(&mut self, entity_type: &str, args: &[String]) {
+        self.legacy_losses.record(entity_type, args);
     }
 
     /// Whether the writer leaves out this source record: a conversion consumed it.
@@ -350,6 +358,7 @@ impl ConversionChecks {
         let mut out = self.ifc4_slots.warnings();
         out.extend(self.enums.warnings());
         out.extend(self.tessellation.warnings());
+        out.extend(self.legacy_losses.warnings());
         out.extend(self.documents.warnings());
         out.extend(self.forms.warnings());
         out.extend(self.materials.warnings());

@@ -143,7 +143,7 @@ The course column refers to chapter 2 of *How IFC Works*, "Why the model lands i
 | `OPERATION_WITHOUT_CRS` | error | an operation whose target CRS has neither a name nor a WKT | (1) |
 | `MAP_UNIT_MISSING` | warning / info | a projected CRS with no MapUnit: warning when the project unit and the CRS unit differ (readers disagree), info otherwise | (2) |
 | `VERTICAL_DATUM_MISSING` | info | a projected CRS with no VerticalDatum, unless the catalogue says the CRS is compound. Suggests a height system only for single-country CRSs (Swiss grids, German zE-N zones, Dutch RD); otherwise none | Where on Earth |
-| `ROTATION_INVALID` | error / warning | XAxisAbscissa and XAxisOrdinate both zero (error), or only one set and the default for the other (abscissa 1, ordinate 0) does not give a unit vector (warning) | (5) |
+| `ROTATION_INVALID` | error / warning | XAxisAbscissa and XAxisOrdinate both zero (error), or only one set, to another value than that of no turn (abscissa 1, ordinate 0) (warning) | (5) |
 | `ROTATION_NOT_UNIT_LENGTH` | warning | the axis vector's length is off 1 | (5) |
 | `TRUE_NORTH_CONTRADICTS_ROTATION` | warning / info | the authored TrueNorth differs from grid north (detects a reversed turn); info when TrueNorth is left at the default | (5), TrueNorth note |
 | `ORTHOGONAL_HEIGHT_IMPLAUSIBLE` | warning | \|OrthogonalHeight\| implausible under every map-unit reading; usually millimetres | (2) |

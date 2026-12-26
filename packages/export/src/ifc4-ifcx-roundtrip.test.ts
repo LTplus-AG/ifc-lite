@@ -228,6 +228,12 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     for (const node of shared.data) {
       const instance = node.attributes?.[IFCX_STEP_INSTANCE] as { id: number; record: string } | undefined;
       if (instance?.id !== 17 && instance?.id !== 27) continue;
+      // Before #14869 the writer used if (description), so #17's STEP '' was absent from
+      // both the node and the ambiguousPaths baseline. #15314 now preserves it as text.
+      if (instance.id === 17) {
+        expect(node.attributes!['bsi::ifc::prop::Description']).toBe('');
+        delete node.attributes!['bsi::ifc::prop::Description'];
+      }
       chunked.push(`#${instance.id}=${instance.record}`);
       delete node.attributes![IFCX_STEP_INSTANCE];
       node.path = '3DqaUydM99ehywE4_2hm1u';
@@ -236,6 +242,11 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
       .ambiguousPaths = [{ path: '3DqaUydM99ehywE4_2hm1u', name: 'DupGuidWall' }];
     const sharedContent = JSON.stringify(shared);
     expect(exportApi.exportIfcxToStep(sharedContent).stats.entityCount).toBe(27);
+
+    // Adding even empty text to that shared path is an edit with no unique target.
+    const described = JSON.parse(sharedContent) as IfcxFile;
+    described.data.push({ path: '3DqaUydM99ehywE4_2hm1u', attributes: { 'bsi::ifc::prop::Description': '' } });
+    expect(() => exportApi.exportIfcxToStep(described)).toThrow(/attribute edits for chunked STEP entity/);
 
     const deleted = JSON.parse(sharedContent) as IfcxFile;
     deleted.data.push({ path: '3DqaUydM99ehywE4_2hm1u', attributes: { [IFCLITE_ATTR.DELETED]: true } });

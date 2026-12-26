@@ -24,6 +24,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { Quantity, QuantitySet } from '@ifc-lite/data';
 import type { ListDataProvider } from '@ifc-lite/lists';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { isTypeObjectClass } from '@ifc-lite/rules';
 import { createNamedSourceSetReader } from '../named-source-sets.js';
 import { createListDataProvider, type ZoneListContext } from './adapter.js';
 
@@ -90,10 +91,12 @@ export function withNamedListSetReads(provider: ListDataProvider, store: IfcData
   return {
     ...provider,
     getPropertySetsByName: (id, name) => {
+      if (isTypeObjectClass(store.entities.getTypeName(id))) return undefined;
       named.forElement(id);
       return named.propertySets?.(id, name);
     },
     getQuantitySetsByName: (id, name) => {
+      if (isTypeObjectClass(store.entities.getTypeName(id))) return undefined;
       named.forElement(id);
       const sets = named.quantitySets?.(id, name);
       return sets && quantitySetsInProjectUnits(store, sets);

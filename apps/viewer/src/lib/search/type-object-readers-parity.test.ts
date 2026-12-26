@@ -225,6 +225,21 @@ describe('viewer reader type-object parity across no view / untouched view / unr
       groups: [{ combinator: 'AND', rules: [Rule.property('Pset_WallCommon', 'IsExternal', 'isSet', '')] }],
       columns: [{ id: 'name', source: 'attribute', propertyName: 'Name' }],
     };
+    const mixedOrList: ListDefinition = {
+      id: 'mixed-or',
+      name: 'Walls and WallTypes OR',
+      createdAt: 0,
+      updatedAt: 0,
+      entityTypes: [IfcTypeEnum.IfcWall, IfcTypeEnum.IfcWallType],
+      groups: [{
+        combinator: 'OR',
+        rules: [
+          Rule.property('Pset_WallCommon', 'Reference', 'eq', 'INSTANCE-REF'),
+          Rule.property('Pset_WallCommon', 'Reference', 'eq', 'TYPE-REF'),
+        ],
+      }],
+      columns: [{ id: 'ref', source: 'property', psetName: 'Pset_WallCommon', propertyName: 'Reference' }],
+    };
 
     for (const [label, view] of threeViews(store)) {
       const provider = createListDataProvider(store, 'm1', undefined, view);
@@ -239,6 +254,17 @@ describe('viewer reader type-object parity across no view / untouched view / unr
         emptyTagState,
       )).rows.map((row) => [row.entityId, row.values[0]]);
       assert.deepEqual(filteredRows, [[200, 'True'], [208, 'True']], `${label}: filtered type-class list`);
+
+      const mixedOrRows = (await runListFederated(
+        mixedOrList,
+        [{ modelId: 'm1', provider, store, mutationView: view }],
+        emptyTagState,
+      )).rows.map((row) => [row.entityId, row.values[0]]);
+      assert.deepEqual(
+        mixedOrRows,
+        [[100, 'INSTANCE-REF'], [110, 'TYPE-REF'], [200, 'TYPE-REF'], [208, 'TYPE-REF']],
+        `${label}: mixed IfcWall + IfcWallType list with OR property rules`,
+      );
 
       const classlessIds = (await runListFederated(
         classlessList,

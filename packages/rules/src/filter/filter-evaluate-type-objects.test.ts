@@ -27,6 +27,7 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { evaluateFilterRules, evaluateFilterRulesFederated } from './filter-evaluate.js';
 import { evaluateFilterGroups } from './filter-evaluate-groups.js';
 import { Rule, type Combinator, type FilterRule } from './filter-rules.js';
+import type { CustomGroupingDefinition } from './filter-custom-grouping.js';
 
 const FIXTURE = `ISO-10303-21;
 HEADER;
@@ -44,11 +45,12 @@ DATA;
 #200=IFCWALLTYPE('0WType000000000000001A',$,'WT-Std',$,$,(#210),$,$,$,.STANDARD.);
 #205=IFCDOORTYPE('0DType000000000000001A',$,'DT-Plain',$,$,(#215),$,$,$,.DOOR.,.NOTDEFINED.);
 #208=IFCWALLTYPE('0WType000000000000002A',$,'WT-Unused',$,$,(#210),$,$,$,.STANDARD.);
-#210=IFCPROPERTYSET('0Pset0000000000000001A',$,'Pset_WallCommon',$,(#211,#212,#213,#214));
+#210=IFCPROPERTYSET('0Pset0000000000000001A',$,'Pset_WallCommon',$,(#211,#212,#213,#214,#217));
 #211=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);
 #212=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('TYPE-REF'),$);
 #213=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.25),$);
 #214=IFCPROPERTYSINGLEVALUE('NominalHeight',$,IFCLENGTHMEASURE(2500.),$);
+#217=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('EI60'),$);
 #215=IFCPROPERTYSET('0Pset0000000000000001B',$,'Pset_DoorCommon',$,(#216));
 #216=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.F.),$);
 #230=IFCRELDEFINESBYTYPE('0Rdbt0000000000000001A',$,$,$,(#100,#110),#200);
@@ -81,8 +83,17 @@ function viewAfterUnrelatedEdit(store: IfcDataStore): MutablePropertyView {
   return view;
 }
 
-function idsFor(store: IfcDataStore, rules: readonly FilterRule[], combinator: Combinator, view?: MutablePropertyView): number[] {
-  return evaluateFilterRules('m1', store, rules, combinator, view ? { mutationView: view } : {})
+function idsFor(
+  store: IfcDataStore,
+  rules: readonly FilterRule[],
+  combinator: Combinator,
+  view?: MutablePropertyView,
+  customGroupings?: readonly CustomGroupingDefinition[],
+): number[] {
+  return evaluateFilterRules('m1', store, rules, combinator, {
+    ...(view ? { mutationView: view } : {}),
+    ...(customGroupings ? { customGroupings } : {}),
+  })
     .map((r) => r.expressId)
     .sort((a, b) => a - b);
 }
@@ -92,10 +103,11 @@ function assertAllThreeStates(
   rules: readonly FilterRule[],
   combinator: Combinator,
   expected: number[] | ((ids: number[]) => void),
+  customGroupings?: readonly CustomGroupingDefinition[],
 ): void {
-  const withoutView = idsFor(store, rules, combinator);
-  const withUntouched = idsFor(store, rules, combinator, untouchedViewerView(store));
-  const withUnrelatedEdit = idsFor(store, rules, combinator, viewAfterUnrelatedEdit(store));
+  const withoutView = idsFor(store, rules, combinator, undefined, customGroupings);
+  const withUntouched = idsFor(store, rules, combinator, untouchedViewerView(store), customGroupings);
+  const withUnrelatedEdit = idsFor(store, rules, combinator, viewAfterUnrelatedEdit(store), customGroupings);
   assert.deepStrictEqual(withUntouched, withoutView, 'untouched view must match no-view');
   assert.deepStrictEqual(withUnrelatedEdit, withoutView, 'unrelated edit must match no-view');
   if (typeof expected === 'function') expected(withoutView);
@@ -167,6 +179,15 @@ describe('evaluateFilterRules — type object parity with and without mutation v
       Rule.ifcType(['IfcWallType']),
       { ...Rule.property('Pset_WallCommon', 'ThermalTransmittance', 'gt', '0.1'), valueUnit: 'si' as const },
     ], 'AND', edited), [208]);
+
+    // Deleting a type's property set stays deleted even if the pset's GlobalId is edited (expressId identity preserved).
+    const deletedSet = untouchedViewerView(store);
+    deletedSet.deletePropertySet(200, 'Pset_WallCommon', { globalId: '0Pset0000000000000001A' });
+    deletedSet.setAttribute(210, 'GlobalId', '0Pset0000000000000009Z');
+    assert.deepStrictEqual(idsFor(store, [
+      Rule.ifcType(['IfcWallType']),
+      Rule.property('Pset_WallCommon', 'IsExternal', 'isSet', ''),
+    ], 'AND', deletedSet), [208]);
   });
 
   it('notIn class rule and OR property rules keep type objects out, while OR with explicit type class includes them identically', async () => {
@@ -212,5 +233,64 @@ describe('evaluateFilterRules — type object parity with and without mutation v
     assert.deepStrictEqual(grpWithout, [100, 110]);
     assert.deepStrictEqual(grpUntouched, grpWithout);
     assert.deepStrictEqual(grpEdited, grpWithout);
+  });
+
+  it('customGrouping members decide type-object eligibility independently (matching lens legends) for in and notIn across all three states', async () => {
+    const store = await buildStore();
+    const groupings: CustomGroupingDefinition[] = [
+      {
+        id: 'fire',
+        name: 'Fire',
+        members: [{
+          name: 'Rated',
+          enabled: true,
+          filter: [{
+            combinator: 'OR',
+            rules: [
+              Rule.property('Pset_WallCommon', 'FireRating', 'eq', 'EI30'),
+              Rule.property('Pset_WallCommon', 'FireRating', 'eq', 'EI60'),
+            ],
+          }],
+        }],
+      },
+      {
+        id: 'types',
+        name: 'Types',
+        members: [{
+          name: 'ExternalWallTypes',
+          enabled: true,
+          filter: [{
+            combinator: 'AND',
+            rules: [
+              Rule.ifcType(['IfcWallType']),
+              Rule.property('Pset_WallCommon', 'IsExternal', 'eq', 'true'),
+            ],
+          }],
+        }],
+      },
+    ];
+
+    // Property-only member "Rated" excludes type objects even under an outer IfcWallType rule,
+    // so customGrouping agrees with the standalone lens legend for both `in` and `notIn`.
+    assertAllThreeStates(store, [
+      Rule.ifcType(['IfcWallType']),
+      Rule.customGrouping({ id: 'fire', name: 'Fire' }, 'in', ['Rated']),
+    ], 'AND', [], groupings);
+    assertAllThreeStates(store, [
+      Rule.ifcType(['IfcWallType']),
+      Rule.customGrouping({ id: 'fire', name: 'Fire' }, 'notIn', ['Rated']),
+    ], 'AND', [200, 208], groupings);
+    assertAllThreeStates(store, [
+      Rule.customGrouping({ id: 'fire', name: 'Fire' }, 'in', ['Rated']),
+    ], 'AND', [100, 110], groupings);
+
+    // A member that names a type class in its own AND rules matches those type objects identically across all three states.
+    assertAllThreeStates(store, [
+      Rule.customGrouping({ id: 'types', name: 'Types' }, 'in', ['ExternalWallTypes']),
+    ], 'AND', [200, 208], groupings);
+    assertAllThreeStates(store, [
+      Rule.ifcType(['IfcWallType', 'IfcDoorType']),
+      Rule.customGrouping({ id: 'types', name: 'Types' }, 'notIn', ['ExternalWallTypes']),
+    ], 'AND', [205], groupings);
   });
 });

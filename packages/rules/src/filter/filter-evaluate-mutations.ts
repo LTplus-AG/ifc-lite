@@ -61,11 +61,19 @@ export function ownTypeObjectPropertySetsFor(
       ? extractTypeEntityOwnProperties(store, expressId)
       : store.properties?.getForEntity?.(expressId) ?? [];
   }
-  return mutationView.getForEntity(expressId, (baseId) => extractTypeEntityOwnProperties(store, baseId, mutationView).map((set) => ({
-    ...set,
-    globalId: set.globalId ?? '',
-    properties: set.properties.map((prop) => ({ ...prop, type: prop.type as PropertyValueType })),
-  })));
+  return mutationView.getForEntity(expressId, (baseId) => extractTypeEntityOwnProperties(store, baseId, mutationView).map((set) => {
+    const out = {
+      ...set,
+      globalId: set.globalId ?? '',
+      properties: set.properties.map((prop) => {
+        const entry = { ...prop, type: prop.type as PropertyValueType };
+        if ('expressId' in prop) Object.defineProperty(entry, 'expressId', { value: prop.expressId });
+        return entry;
+      }),
+    };
+    if ('expressId' in set) Object.defineProperty(out, 'expressId', { value: set.expressId });
+    return out;
+  }));
 }
 
 /** `typeBasePsets` (the defining TYPE object's own property sets, as

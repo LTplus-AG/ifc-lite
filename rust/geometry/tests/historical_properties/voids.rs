@@ -620,41 +620,81 @@ proptest! {
         prop_assert!(tris <= 36, "box with single rectangular opening inflated to {tris} triangles");
     }
 
-    // #10752: a recess straddling the seam of three touching closed wall bodies
-    // stays watertight, keeps the core and leaves at most the jamb pull-in under
-    // both default and csg_manifold_gate builds.
+    // #10752 / #14571: a recess straddling the seam of three touching closed wall
+    // bodies stays watertight, keeps the core and reaches it under both default
+    // and csg_manifold_gate builds.
     #[test]
     fn three_body_split_wall_recess_stays_closed_and_keeps_the_core(
         wall_y_mm in 1800i32..2800,
         split_dm in 13u16..18,
         from_interface in any::<bool>(),
     ) {
-        let (core, finish) = (0.2, 0.012);
-        let split = f64::from(split_dm) * 0.1;
-        let bodies = format!(
-            "{}{}{}#50=IFCSHAPEREPRESENTATION(#13,'Body','SweptSolid',(#63,#67,#71));",
-            box_extrusion(60, 0.0, split, 0.0, core),
-            box_extrusion(64, 0.0, split, core, core + finish),
-            box_extrusion(68, split, WALL_LEN, 0.0, core + finish),
-        );
-        let content = split_wall_ifc(
-            0.0,
-            f64::from(wall_y_mm) * 0.001,
-            core,
-            finish,
-            Some((1.0, 2.0, from_interface)),
-            &bodies,
-            &rect_recess_opening(RECESS, RECESS, finish),
-        );
-        let mesh = mesh_world_host(&content, 100)?;
+        let (mesh, expected) = three_body_split_wall_recess(wall_y_mm, split_dm, from_interface)?;
         prop_assert!(closed_or_hairline(&mesh), "three-body split wall is open");
-        let expected = WALL_LEN * WALL_H * (core + finish) - RECESS * RECESS * finish;
         let vol = mesh_volume(&mesh);
         prop_assert!(vol >= expected - 5.0e-4, "core over-cut: got {vol}, expected {expected}");
-        // Default builds read the recess floor as a jamb on about half of these
-        // walls, and `CutterFrame::shrink()` then stops the cut 1 mm short of the
-        // core. Bound that skin, as `flush_recess_preserves_core_and_closure` does.
-        let jamb_skin = RECESS * RECESS * 1.0e-3;
-        prop_assert!(vol <= expected + jamb_skin + 5.0e-4, "under-cut: got {vol}, expected {expected}");
+        // #14571: about half of these walls left a 1 mm finish skin (1e-3 m³ =
+        // 1,000 ml) on the core. Quantizing the 12 m² wall faces onto the
+        // kernel's 1/65536 m (~15.26 µm) snap grid adds up to ~1.1e-4 m³
+        // (~110 ml), which puts a 50 ml bound below grid noise; 1.2e-4 m³
+        // (120 ml) clears grid rounding while staying ~8x below the 1,000 ml skin.
+        prop_assert!(vol <= expected + 1.2e-4, "under-cut: got {vol}, expected {expected}");
+    }
+}
+
+fn three_body_split_wall_recess(
+    wall_y_mm: i32,
+    split_dm: u16,
+    from_interface: bool,
+) -> Result<(Mesh, f64), TestCaseError> {
+    let (core, finish) = (0.2, 0.012);
+    let split = f64::from(split_dm) * 0.1;
+    let bodies = format!(
+        "{}{}{}#50=IFCSHAPEREPRESENTATION(#13,'Body','SweptSolid',(#63,#67,#71));",
+        box_extrusion(60, 0.0, split, 0.0, core),
+        box_extrusion(64, 0.0, split, core, core + finish),
+        box_extrusion(68, split, WALL_LEN, 0.0, core + finish),
+    );
+    let content = split_wall_ifc(
+        0.0,
+        f64::from(wall_y_mm) * 0.001,
+        core,
+        finish,
+        Some((1.0, 2.0, from_interface)),
+        &bodies,
+        &rect_recess_opening(RECESS, RECESS, finish),
+    );
+    let mesh = mesh_world_host(&content, 100)?;
+    let expected = WALL_LEN * WALL_H * (core + finish) - RECESS * RECESS * finish;
+    Ok((mesh, expected))
+}
+
+/// Deterministic regression for #14571 covering the issue's named smallest case
+/// (`wall_y_mm = 2600, split_dm = 13, from_interface = false`, which left a
+/// 1 mm / ~1,000 ml finish skin on main) alongside its flipped-direction and
+/// snap-grid-boundary counterparts.
+#[test]
+fn three_body_split_wall_recess_reaches_core_14571() {
+    for (wall_y_mm, split_dm, from_interface) in [
+        (2600, 13, false),
+        (2600, 13, true),
+        (1913, 13, false),
+    ] {
+        let (mesh, expected) = three_body_split_wall_recess(wall_y_mm, split_dm, from_interface)
+            .expect("three-body split wall meshes");
+        assert!(
+            closed_or_hairline(&mesh),
+            "three-body split wall ({wall_y_mm}, {split_dm}, {from_interface}) is open"
+        );
+        let vol = mesh_volume(&mesh);
+        assert!(
+            vol >= expected - 5.0e-4,
+            "core over-cut ({wall_y_mm}, {split_dm}, {from_interface}): got {vol}, expected {expected}"
+        );
+        assert!(
+            vol <= expected + 1.2e-4,
+            "under-cut ({wall_y_mm}, {split_dm}, {from_interface}): got {vol}, expected {expected} (diff {:+.4} l)",
+            (vol - expected) * 1000.0
+        );
     }
 }

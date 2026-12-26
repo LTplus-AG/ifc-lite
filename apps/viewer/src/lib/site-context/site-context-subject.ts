@@ -16,8 +16,11 @@
  * closer than element placements, which miss everything but the origins.
  */
 
+import type { PropertySet } from '@ifc-lite/data';
 import { localViewerToProjected, type MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { createPerPsetPropertyReader } from '@/lib/onDemandPsetReader';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 import type { ModelSpatialPlacement } from '@/hooks/ingest/federationAlign';
@@ -40,11 +43,35 @@ const NOT_THE_BUILDING = new Set([
 /** Property names that carry the Swiss federal building identifier. */
 const EGID_PROPERTY = /^(egid|gwr_?egid|egid_?gwr)$/i;
 
+function hasRawPropertyRecordChanges(view: MutablePropertyView): boolean {
+  if (view.getNewEntityCount() > 0 || view.getTombstones().size > 0 || view.getTypeMutations().size > 0) return true;
+  if (view.getAttributeMutationsByEntity().size > 0) return true;
+  for (const id of view.getEditedEntityIds()) {
+    if (view.getPositionalMutationsForEntity(id)) return true;
+  }
+  return false;
+}
+
 /** The EGID an `IfcBuilding` of the model states in any property set, as a string of digits. */
-export function modelEgid(dataStore: IfcDataStore | null | undefined): string | undefined {
+export function modelEgid(
+  dataStore: IfcDataStore | null | undefined,
+  view?: MutablePropertyView | null,
+): string | undefined {
   if (!dataStore) return undefined;
+  const rawRecordEdits = view ? hasRawPropertyRecordChanges(view) : false;
+  let readSource: ((id: number) => PropertySet[]) | null = null;
+  const checkedSourceSets = new Set<PropertySet>();
   for (const building of dataStore.getEntitiesByType('IfcBuilding')) {
-    for (const set of dataStore.properties.getForEntity(building.expressId)) {
+    if (view?.isDeleted(building.expressId)) continue;
+    const useSourceCache = !view || (!rawRecordEdits && !view.hasChanges(building.expressId));
+    const sets = useSourceCache
+      ? (readSource ??= createPerPsetPropertyReader(dataStore))(building.expressId)
+      : view.getForEntity(building.expressId);
+    for (const set of sets) {
+      if (useSourceCache) {
+        if (checkedSourceSets.has(set)) continue;
+        checkedSourceSets.add(set);
+      }
       for (const property of set.properties) {
         if (!EGID_PROPERTY.test(property.name)) continue;
         const value = String(property.value ?? '').trim();

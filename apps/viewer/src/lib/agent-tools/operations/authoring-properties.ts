@@ -20,7 +20,8 @@ async function inspect(c: OperationContext, id: number) {
   resolveRef(c.model, { express_id: id });
   const { effectiveTypeProperties } = await import('@/components/viewer/properties/effectiveTypeProperties'); assertToolActive(c);
   const s = useViewerStore.getState(), view = s.mutationViews.get(c.model.id);
-  const properties = view?.getForEntity(id) ?? c.model.store.properties.getForEntity(id);
+  const properties = view ? view.getForEntity(id)
+    : (typeof c.model.store.getProperties === 'function' ? c.model.store.getProperties(id) : c.model.store.properties.getForEntity(id));
   const inherited = effectiveTypeProperties(c.model.store, id, view);
   const entity = c.model.bim.entity({ modelId: c.model.id, expressId: id }); if (!entity) throw stale('Native entity is no longer available.');
   return { properties, inherited, IfcClass: entity.type };

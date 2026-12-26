@@ -254,7 +254,7 @@ export async function resolveSiteContextAnchor(modelId: string): Promise<SiteCon
   if (declaredOther) return { ok: false, reason: 'height-datum', detail: declaredOther };
   // LN02 is assumed for an IFC model that states no datum; for any other format nothing is assumed.
   if (!verticalDeclared(heights) && heights.sourceMetadata?.format !== 'ifc') return { ok: false, reason: 'height-unknown' };
-  const egid = modelEgid(model.ifcDataStore);
+  const egid = modelEgid(model.ifcDataStore, useViewerStore.getState().mutationViews.get(model.id));
   let footprint: Array<{ x: number; y: number }> | null = null;
   if (!egid) {
     let ring: Array<[number, number]> | null;

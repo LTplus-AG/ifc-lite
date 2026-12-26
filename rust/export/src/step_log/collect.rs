@@ -146,11 +146,11 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         let type_owner = pass.type_of(entity).is_some_and(|t| is_type_class(&t));
         let owned = if type_owner { type_owned_ids(pass, entity)? } else { Vec::new() };
         let empty_deletions = pass.overlay.deleted_empty_pset_attachments.get(&entity);
-        let restored_filled = pass.overlay.restored_filled_pset_attachments.get(&entity);
+        let restored_source = pass.overlay.restored_source_pset_attachments.get(&entity);
         let mut retained_source_owned = HashSet::new();
         let mut rel_defined = HashSet::new();
         let mut offers: Vec<(String, u32, Option<u32>)> = Vec::new();
-        let mut empty_offers = Vec::new();
+        let mut preserved_offers = Vec::new();
         let mut removed_empty_owned = HashSet::new();
         let mut detached = Vec::new();
         let related = rels.get(&entity).into_iter().flatten().map(|&(rel, set)| (set, Some(rel)));
@@ -162,17 +162,17 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
             }
             let Some(name) = current_set_name(pass, set).filter(|n| !n.is_empty()) else { continue };
             if rel.is_some() { rel_defined.insert(name.clone()); }
-            if restored_filled.is_some_and(|attachments| attachments.contains(&(set, rel))) {
-                if rel.is_none() { retained_source_owned.insert(set); }
+            if !names.contains(&name) { continue; }
+            if restored_source.is_some_and(|attachments| attachments.contains(&(set, rel))) {
+                preserved_offers.push((name, set, rel));
                 continue;
             }
-            if !names.contains(&name) { continue; }
             let slot = slot::IfcPropertySet::HAS_PROPERTIES.index();
             let empty = |line: &str| readers::has_empty_source_members(line, "IFCPROPERTYSET", slot);
             if pass.src.line(set).as_deref().is_some_and(empty)
                 && (!pass.overlay.has_record_edits(set) || current_line(pass, set).ok().flatten().as_deref().is_some_and(empty))
             {
-                empty_offers.push((name, set, rel));
+                preserved_offers.push((name, set, rel));
             } else {
                 detached.push((set, rel));
                 offers.push((name, set, rel));
@@ -185,8 +185,12 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
         let populated: HashSet<String> = offers.iter().map(|(name, ..)| name.clone()).collect();
         let filled: HashSet<&str> = relevant.iter().filter(|s| !s.properties.is_empty()).map(|s| s.name.as_str()).collect();
-        for (name, set, rel) in empty_offers {
-            if filled.contains(name.as_str()) && !populated.contains(&name) {
+        // A filled overlay set written after the delete replaces the set
+        // on the explicitly selected attachment.
+        for (name, set, rel) in preserved_offers {
+            if filled.contains(name.as_str())
+                && (!populated.contains(&name) || restored_source.is_some_and(|attachments| attachments.contains(&(set, rel))))
+            {
                 detached.push((set, rel));
                 offers.push((name, set, rel));
             } else if rel.is_none() {

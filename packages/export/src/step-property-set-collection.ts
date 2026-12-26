@@ -120,7 +120,7 @@ export function collectPropertyAndQuantitySetMutations(
     const isType = isTypeClass(pass.effective.typeOf(entityId));
     const typeIds = isType ? pass.typeOwnedPsetIdsByEntity.get(entityId) ?? getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective) : [];
     const sourceSetOffers: Array<[name: string, setId: number, relId?: number]> = [];
-    const emptyOffers: typeof sourceSetOffers = [];
+    const preservedOffers: typeof sourceSetOffers = [];
     const keptSourceTypeIds = new Set<number>();
     const removedEmptyTypeIds = new Set<number>();
     const detach = (setId: number, relId: number | undefined) => {
@@ -132,7 +132,7 @@ export function collectPropertyAndQuantitySetMutations(
       }
     };
     const deletedAttachments = groups.emptyDeletions.attachments.get(entityId);
-    const restoredFilled = groups.emptyDeletions.restoredFilled.get(entityId);
+    const restoredSource = groups.emptyDeletions.restoredSource.get(entityId);
     const collect = (setId: number, relId?: number) => {
       if (deletedAttachments?.get(relId)?.has(setId)) {
         detach(setId, relId);
@@ -142,13 +142,9 @@ export function collectPropertyAndQuantitySetMutations(
       const name = getPropertySetName(ctx, setId);
       if (!name) return;
       if (relId !== undefined) relDefinedPsetNames.add(name);
-      if (restoredFilled?.get(relId)?.has(setId)) {
-        if (relId === undefined) keptSourceTypeIds.add(setId);
-        return;
-      }
       if (!psetNames.has(name)) return;
-      if (remainsEmptySourcePropertySet(ctx, setId)) {
-        emptyOffers.push([name, setId, relId]);
+      if (restoredSource?.get(relId)?.has(setId) || remainsEmptySourcePropertySet(ctx, setId)) {
+        preservedOffers.push([name, setId, relId]);
       } else {
         sourceSetOffers.push([name, setId, relId]);
         detach(setId, relId);
@@ -171,9 +167,11 @@ export function collectPropertyAndQuantitySetMutations(
     const destination = renames?.destination ?? ((name: string) => name);
     const populatedNames = new Set(sourceSetOffers.map(([name]) => name));
     const filledNames = new Set(relevantPsets.filter(set => set.properties.length > 0).map(set => set.name));
-    for (const offer of emptyOffers) {
+    // A filled overlay set was written after the name-wide delete. Reuse
+    // the explicitly selected attachment when emitting that replacement.
+    for (const offer of preservedOffers) {
       const [name, setId, relId] = offer;
-      if (filledNames.has(name) && !populatedNames.has(name)) {
+      if (filledNames.has(name) && (!populatedNames.has(name) || restoredSource?.get(relId)?.has(setId))) {
         sourceSetOffers.push(offer);
         detach(setId, relId);
         if (relId === undefined) typeOwnedAffected.add(name);

@@ -152,7 +152,22 @@
    "#10=IFCWALL('1A00000000000000000010',$,'Visible wall',$,$,$,$,$);",
    "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
    "#49=IFCWALL('1A00000000000000000049',$,'Outside visibility',$,$,$,$,$);"
-  ]
+  ],
+ "filled type with a detached namesake": [
+  "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+  "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43));",
+  "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('A'),$);",
+  "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31,#41),$,$,$,.STANDARD.);",
+  "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45));",
+  "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);"
+ ],
+ "filled occurrence with a detached namesake": [
+  "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#41);",
+  "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43));",
+  "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('A'),$);",
+  "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45));",
+  "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);"
+ ]
  },
  "cases": [
   {
@@ -1744,6 +1759,495 @@
      ]
     }
    ]
+  },
+  {
+   "name": "type delete then reattach then edit leaves one effective set when written (#15365)",
+   "source": "filled type with a detached namesake",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "(#41)"
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 50,
+     "psetName": "P",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "IFCLABEL('B')"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "type delete then edit then reattach leaves one effective set when written (#15365)",
+   "source": "filled type with a detached namesake",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 50,
+     "psetName": "P",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "(#41)"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "IFCLABEL('B')"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "type reattach then delete then edit leaves one effective set when written (#15365)",
+   "source": "filled type with a detached namesake",
+   "edits": [
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "(#41)"
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 50,
+     "psetName": "P",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "IFCLABEL('B')"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "type reattach then edit then delete leaves one effective set when written (#15365)",
+   "source": "filled type with a detached namesake",
+   "edits": [
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "(#41)"
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 50,
+     "psetName": "P",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "ownerTypeSlot": "$",
+   "keepGuids": []
+  },
+  {
+   "name": "type edit then delete then reattach leaves one effective set when written (#15365)",
+   "source": "filled type with a detached namesake",
+   "edits": [
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 50,
+     "psetName": "P",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "(#41)"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "IFCLABEL('A')"
+   ],
+   "ownerTypeSlot": "(#41)",
+   "keepGuids": [
+    "1A00000000000000000041"
+   ]
+  },
+  {
+   "name": "type edit then reattach then delete leaves one effective set when written (#15365)",
+   "source": "filled type with a detached namesake",
+   "edits": [
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 50,
+     "psetName": "P",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "(#41)"
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "ownerTypeSlot": "$",
+   "keepGuids": []
+  },
+  {
+   "name": "type can retarget a deleted set to a different filled source set with the same name (#15365)",
+   "source": "filled type with a detached namesake",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "(#44)"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "IFCLABEL('Alternate')"
+   ],
+   "ownerTypeSlot": "(#44)",
+   "keepGuids": [
+    "1A00000000000000000044"
+   ],
+   "keepRecords": [
+    "#44=",
+    "#45="
+   ]
+  },
+  {
+   "name": "occurrence delete then reattach then edit leaves one effective set when written (#15365)",
+   "source": "filled occurrence with a detached namesake",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@4",
+     "newValue": [
+      "#10"
+     ]
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 10,
+     "psetName": "P",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [
+    "IFCLABEL('B')"
+   ],
+   "ownerType": [],
+   "keepGuids": []
+  },
+  {
+   "name": "occurrence delete then edit then reattach leaves one effective set when written (#15365)",
+   "source": "filled occurrence with a detached namesake",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 10,
+     "psetName": "P",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@4",
+     "newValue": [
+      "#10"
+     ]
+    }
+   ],
+   "occurrence": [
+    "IFCLABEL('B')"
+   ],
+   "ownerType": [],
+   "keepGuids": []
+  },
+  {
+   "name": "occurrence reattach then delete then edit leaves one effective set when written (#15365)",
+   "source": "filled occurrence with a detached namesake",
+   "edits": [
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@4",
+     "newValue": [
+      "#10"
+     ]
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 10,
+     "psetName": "P",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [
+    "IFCLABEL('B')"
+   ],
+   "ownerType": [],
+   "keepGuids": []
+  },
+  {
+   "name": "occurrence reattach then edit then delete leaves one effective set when written (#15365)",
+   "source": "filled occurrence with a detached namesake",
+   "edits": [
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@4",
+     "newValue": [
+      "#10"
+     ]
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 10,
+     "psetName": "P",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "keepGuids": []
+  },
+  {
+   "name": "occurrence edit then delete then reattach leaves one effective set when written (#15365)",
+   "source": "filled occurrence with a detached namesake",
+   "edits": [
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 10,
+     "psetName": "P",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@4",
+     "newValue": [
+      "#10"
+     ]
+    }
+   ],
+   "occurrence": [
+    "IFCLABEL('A')"
+   ],
+   "ownerType": [],
+   "keepGuids": [
+    "1A00000000000000000041"
+   ]
+  },
+  {
+   "name": "occurrence edit then reattach then delete leaves one effective set when written (#15365)",
+   "source": "filled occurrence with a detached namesake",
+   "edits": [
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 10,
+     "psetName": "P",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@4",
+     "newValue": [
+      "#10"
+     ]
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "keepGuids": []
+  },
+  {
+   "name": "occurrence can retarget a deleted set to a different filled source set with the same name (#15365)",
+   "source": "filled occurrence with a detached namesake",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "RelatingPropertyDefinition",
+     "newValue": "#44"
+    }
+   ],
+   "occurrence": [
+    "IFCLABEL('Alternate')"
+   ],
+   "ownerType": [],
+   "keepGuids": [
+    "1A00000000000000000044"
+   ],
+   "keepRecords": [
+    "#44=",
+    "#45=",
+    "#32="
+   ]
+  },
+  {
+   "name": "type uses a new member authored after retargeting a deleted set (#15365)",
+   "source": "filled type with a detached namesake",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "(#44)"
+    },
+    {
+     "type": "CREATE_PROPERTY",
+     "entityId": 50,
+     "psetName": "P",
+     "propName": "Added",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "IFCLABEL('B')"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "occurrence uses a new member authored after retargeting a deleted set (#15365)",
+   "source": "filled occurrence with a detached namesake",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "RelatingPropertyDefinition",
+     "newValue": "#44"
+    },
+    {
+     "type": "CREATE_PROPERTY",
+     "entityId": 10,
+     "psetName": "P",
+     "propName": "Added",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [
+    "IFCLABEL('B')"
+   ],
+   "ownerType": [],
+   "keepGuids": []
   }
  ]
 }

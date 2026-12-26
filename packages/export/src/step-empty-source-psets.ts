@@ -27,7 +27,7 @@ type SetAttachments = Map<number, Map<number | undefined, Set<number>>>;
 
 export interface EmptyPropertySetDeletions {
   attachments: SetAttachments;
-  restoredFilled: SetAttachments;
+  restoredSource: SetAttachments;
   emptyOnly: Map<number, Set<string>>;
 }
 
@@ -61,8 +61,8 @@ function stepName(slot: string | undefined): string | null {
 /** Replay native ownership and member-slot changes just for the owners with a
  * name-wide delete. Capture the source attachments that exist at the delete row. */
 export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mutation[]): EmptyPropertySetDeletions {
-  const result: EmptyPropertySetDeletions = { attachments: new Map(), restoredFilled: new Map(), emptyOnly: new Map() };
-  const deletedFilled: SetAttachments = new Map();
+  const result: EmptyPropertySetDeletions = { attachments: new Map(), restoredSource: new Map(), emptyOnly: new Map() };
+  const deletedNames = new Map<number, Set<string>>();
   if (!mutations.some(row => !row.undone && deletionName(row) !== undefined)) return result;
   const active = recordsInEffect(mutations);
   const related = new Map<number, Set<number>>();
@@ -114,11 +114,18 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
   }
 
   function restoreAttachments(owner: number, rel: number | undefined, ids: readonly number[]): void {
+    const names = deletedNames.get(owner);
+    if (!names) return;
     const empty = result.attachments.get(owner)?.get(rel);
-    const filled = deletedFilled.get(owner)?.get(rel);
     for (const setId of ids) {
       empty?.delete(setId);
-      if (filled?.delete(setId)) addAttachment(result.restoredFilled, owner, rel, setId);
+      const set = read(setId);
+      if (set?.type !== PROPERTY_SET || !ctx.dataStore.entityIndex.byId.has(setId)) continue;
+      const name = stepName(set.slots[NAME]);
+      const members = unwrapReferenceListSlot(set.slots[MEMBERS] ?? '');
+      if (name !== null && names.has(name) && members) {
+        addAttachment(result.restoredSource, owner, rel, setId);
+      }
     }
   }
 
@@ -161,6 +168,9 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
     if (name !== undefined) {
       const owner = read(id);
       if (owner?.type === '') continue;
+      let names = deletedNames.get(id);
+      if (!names) deletedNames.set(id, names = new Set());
+      names.add(name);
       const candidates = new Map<number, Set<number | undefined>>();
       const add = (setIds: number[], rel?: number) => {
         for (const setId of setIds) {
@@ -186,11 +196,8 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
           empty = true;
         } else {
           other = true;
-          if (members && ctx.dataStore.entityIndex.byId.has(setId)) {
-            for (const rel of relations) addAttachment(deletedFilled, id, rel, setId);
-          }
         }
-        for (const rel of relations) result.restoredFilled.get(id)?.get(rel)?.delete(setId);
+        for (const rel of relations) result.restoredSource.get(id)?.get(rel)?.delete(setId);
       }
       if (empty && !other) emptyOnly.add(name);
       else emptyOnly.delete(name);

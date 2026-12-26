@@ -73,8 +73,8 @@ pub(crate) struct Overlay {
     pub(crate) deleted_psets: HashSet<(u32, String)>,
     /// Owner -> (source set, defining relation; none for a direct type attachment).
     pub(crate) deleted_empty_pset_attachments: HashMap<u32, HashSet<PsetAttachment>>,
-    pub(crate) deleted_filled_pset_attachments: HashMap<u32, HashSet<PsetAttachment>>,
-    pub(crate) restored_filled_pset_attachments: HashMap<u32, HashSet<PsetAttachment>>,
+    pub(crate) deleted_pset_names: HashMap<u32, HashSet<String>>,
+    pub(crate) restored_source_pset_attachments: HashMap<u32, HashSet<PsetAttachment>>,
     pub(crate) empty_only_pset_deletions: HashSet<(u32, String)>,
     pub(crate) quant_keys: HashMap<u32, Vec<(String, String)>>,
     pub(crate) quants: HashMap<(u32, String, String), QuantMut>,
@@ -335,7 +335,7 @@ impl Overlay {
         } else {
             self.empty_only_pset_deletions.remove(&name_key);
         }
-        if let Some(restored) = self.restored_filled_pset_attachments.get_mut(&e) {
+        if let Some(restored) = self.restored_source_pset_attachments.get_mut(&e) {
             for edge in attachments.empty.iter().chain(&attachments.filled) {
                 restored.remove(edge);
             }
@@ -343,9 +343,7 @@ impl Overlay {
         if !attachments.empty.is_empty() {
             self.deleted_empty_pset_attachments.entry(e).or_default().extend(attachments.empty);
         }
-        if !attachments.filled.is_empty() {
-            self.deleted_filled_pset_attachments.entry(e).or_default().extend(attachments.filled);
-        }
+        self.deleted_pset_names.entry(e).or_default().insert(set.to_string());
         if !base_sets.is_empty() {
             self.deleted_psets.insert(name_key);
         }
@@ -356,19 +354,6 @@ impl Overlay {
         }
         self.touch(e, set, false);
         Ok(())
-    }
-
-    pub(crate) fn has_deleted_pset_attachments(&self, owner: u32) -> bool {
-        self.deleted_empty_pset_attachments.contains_key(&owner) || self.deleted_filled_pset_attachments.contains_key(&owner)
-    }
-
-    pub(crate) fn restore_pset_attachment(&mut self, owner: u32, edge: PsetAttachment) {
-        if let Some(removed) = self.deleted_empty_pset_attachments.get_mut(&owner) {
-            removed.remove(&edge);
-        }
-        if self.deleted_filled_pset_attachments.get_mut(&owner).is_some_and(|removed| removed.remove(&edge)) {
-            self.restored_filled_pset_attachments.entry(owner).or_default().insert(edge);
-        }
     }
 
     pub(crate) fn set_attribute(&mut self, e: u32, name: &str, value: String) {

@@ -84,12 +84,17 @@ impl TurnedWall {
     /// The wall as production stores it (m): with `local_frame` relative to its
     /// own origin, as in the browser.
     pub fn cut_as_stored(&self, local_frame: bool) -> Mesh {
+        self.cut_with_router(&GeometryRouter::with_scale_and_local_frame(0.001, local_frame))
+    }
+
+    /// Keep the caller's router so tests can inspect the host cut diagnostics.
+    pub fn cut_with_router(&self, router: &GeometryRouter) -> Mesh {
         let content = self.ifc();
         let voids = build_void_index_like_production(&content);
         assert_eq!(voids.get(&WALL).map(Vec::len), Some(self.openings.len()));
         let mut decoder = EntityDecoder::with_index(&content, build_entity_index(&content));
         let wall = decoder.decode_by_id(WALL).expect("decode the wall");
-        GeometryRouter::with_scale_and_local_frame(0.001, local_frame)
+        router
             .process_element_with_voids(&wall, &mut decoder, &voids)
             .expect("cut the wall")
     }

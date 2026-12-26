@@ -152,9 +152,24 @@ fn an_opening_beyond_1_km_leaves_the_doorway_before_it_open() {
 /// #14697: one opening straddles the storage threshold. Its near half was
 /// rounded in world coordinates, the other relative to its own centre. At
 /// 45 degrees the shared plane rounds from 3475.1q to 3476q on one side,
-/// leaving a 39 um sheet unless both rounding frames are accounted for.
+/// leaving a 39 um gap between the cutters before alignment.
 #[test]
 fn a_seam_across_the_storage_threshold_stays_open_in_either_order() {
+    // The default analytic cut can bypass the wall frame. Repeat on the
+    // exact route, where the two halves must also become one cutter before
+    // subtraction. The final ray alone can miss an unmerged pair.
+    const EXACT: &str = "IFC_LITE_MIXED_FRAME_14697";
+    let exact = std::env::var_os(EXACT).is_some();
+    if !exact {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "a_seam_across_the_storage_threshold_stays_open_in_either_order", "--nocapture"])
+            .envs(["IFC_LITE_RECT_FAST", "IFC_LITE_VOID_2D", "IFC_LITE_PRISM_CUT"].map(|key| (key, "0")))
+            .env(EXACT, "1")
+            .output()
+            .unwrap();
+        assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stderr));
+        assert!(String::from_utf8_lossy(&child.stdout).contains("1 passed"), "exact route did not run");
+    }
     let step = 1000.0 / 16384.0; // one f32 step in mm at 1 km
     let q = step * std::f64::consts::FRAC_1_SQRT_2;
     let seam = 3475.1 * q;
@@ -182,11 +197,20 @@ fn a_seam_across_the_storage_threshold_stays_open_in_either_order() {
                 size: [2800.0, 300.0, 3000.0],
                 openings,
             };
-            let mesh = wall.cut_as_stored(true);
+            let router = ifc_lite_geometry::GeometryRouter::with_scale_and_local_frame(0.001, true);
+            let mesh = wall.cut_with_router(&router);
             let hits = |x| wall.hits(&mesh, x, 1000.3);
             assert_eq!(hits(907.0), 0, "offset {offset}, swapped {swapped}: sheet");
             assert_eq!(hits(1707.0), 2, "offset {offset}, swapped {swapped}: wall");
             assert_eq!(hits(2207.0), if neighbour { 0 } else { 2 }, "offset {offset}, swapped {swapped}");
+            if exact {
+                let diagnostics = router.take_host_opening_diagnostics();
+                let host = diagnostics.values().next().expect("one wall cut");
+                assert_eq!(
+                    host.rect_boxes_processed, 1 + usize::from(neighbour),
+                    "offset {offset}, swapped {swapped}: the two halves must merge"
+                );
+            }
         }
     }
 }

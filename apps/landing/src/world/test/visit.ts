@@ -45,6 +45,8 @@ export interface Visit {
   closed: boolean;
   /** The browser saves data. */
   saving: boolean;
+  /** When the pass that shows two levels in one picture is ready. */
+  readonly joins: 'soon' | 'late' | 'never';
   /** When a frame last did not come in time. */
   rough: number;
   /** For something that must not be. */
@@ -90,7 +92,12 @@ export async function visit(seed: number, make: (visit: Visit) => Rules, actions
   // In some visits the lines of one level can never be drawn. Often it is the storey, which fades in long after it is nearest.
   const hang = roll() < 0.3 ? (roll() < 0.5 ? STOPS[3] : one(STOPS)).id : null;
   if (hang) APART.add(hang);
-  const card = slow(renderer, (name, attributes) => name === 'MeshBasicMaterial' && !attributes.includes('normal'));
+  const joins = one(['soon', 'soon', 'soon', 'late', 'never'] as const);
+  const wait = one([10_000, 25_000, 40_000]);
+  const card = slow(renderer, (name, attributes) => {
+    if (name.includes('parentDepth')) return joins === 'late' ? wait : joins === 'never';
+    return name === 'MeshBasicMaterial' && !attributes.includes('normal');
+  });
   const saving = roll() < 0.15;
   Object.defineProperty(navigator, 'connection', { value: { saveData: saving }, configurable: true });
 
@@ -158,22 +165,28 @@ export async function visit(seed: number, make: (visit: Visit) => Rules, actions
     start: below(10), track, quality: roll() < 0.8 ? 'high' : 'low', reducedMotion: roll() < 0.15,
     onFrame: (state) => { heard('a picture'); rules.told?.(state); }, onHover: () => heard('a thing'), onLost: () => heard('a loss'), onFail: () => heard('a failure'),
   });
-  const is: Visit = { engine, renderer, covered: false, hidden: false, lost: false, closed: false, saving, rough: driver.now, complain };
+  const is: Visit = { engine, renderer, covered: false, hidden: false, lost: false, closed: false, saving, joins, rough: driver.now, complain };
   rules = make(is);
-  /** Milliseconds from one frame to the next. */
-  let pace = FRAME;
+  /** Milliseconds from one frame to the next. Some machines are never faster, and the page leaves out frames for them. */
+  const usual = roll() < 0.2 ? one([160, 240, 300]) : FRAME;
+  let pace = usual;
 
-  const acts: Record<string, () => Doing> = {
+  /** Some are done at once, others go on for a while. */
+  const acts: Record<string, () => Doing | undefined> = {
     * scroll() {
       const [far, steps] = [(roll() - 0.4) * 4, 3 + below(30)];
       for (let i = 0; i < steps; i += 1) { scroll(far / steps); yield FRAME; }
     },
-    * leap() { scroll((roll() - 0.4) * 12); },
-    * nudge() { scroll(0.1); },
-    * between() { engine.setPosition(below(10) + one([0.45, 0.52, 0.6, 0.7])); },
-    * fly() { void engine.flyTo(below(10), { way: one(['near', 'deeper', 'back'] as const) }); },
+    leap() { scroll((roll() - 0.4) * 12); },
+    nudge() { scroll(0.1); },
+    between() {
+      engine.setPosition(below(10) + one([0.45, 0.52, 0.6, 0.7]));
+      // There the lines need two levels in one picture.
+      if (roll() < 0.5) engine.setMode(one(['drawing', 'mesh']));
+    },
+    fly() { void engine.flyTo(below(10), { way: one(['near', 'deeper', 'back'] as const) }); },
     * flights() { for (let i = 0; i < 4; i += 1) { void engine.flyTo((engine.state.stop + 1) % 10, { way: 'deeper' }); yield 1200 + below(1200); } },
-    * jump() { engine.setPosition(below(10)); },
+    jump() { engine.setPosition(below(10)); },
     * turn() { for (let i = 0; i <= below(3); i += 1) { Object.assign(canvas, { clientWidth: canvas.clientHeight, clientHeight: canvas.clientWidth }); Reflect.get(engine, 'invalidate')(); yield one([20, 200]); } },
     * mode() { for (let i = 0; i <= below(2); i += 1) { engine.setMode(one(MODES)); yield one([20, 500]); } },
     // Within the same frame, before the next one, or about when something would be said of it.
@@ -185,7 +198,7 @@ export async function visit(seed: number, make: (visit: Visit) => Rules, actions
       engine.setMode(mode);
     },
     // Only one or two in a row: with more of them the page gives up.
-    * 'break a frame'() { breaks = 1 + below(2); },
+    'break a frame'() { breaks = 1 + below(2); },
     * cover() {
       for (const covered of [true, false]) {
         is.covered = covered;
@@ -202,8 +215,8 @@ export async function visit(seed: number, make: (visit: Visit) => Rules, actions
         if (hidden) yield one([300, 2500]);
       }
     },
-    * 'hold up'() { pace = Infinity; yield one([300, 1500]); pace = FRAME; },
-    * 'slow down'() { pace = one([80, 160, 240]); yield one([500, 2000, 4000]); pace = FRAME; },
+    * 'hold up'() { pace = Infinity; yield one([300, 1500]); pace = usual; },
+    * 'slow down'() { pace = one([80, 160, 240]); yield one([500, 2000, 4000]); pace = usual; },
     * offline() {
       online = false;
       for (const { id } of STOPS) GONE.add(id);
@@ -224,13 +237,14 @@ export async function visit(seed: number, make: (visit: Visit) => Rules, actions
   };
 
   /** What is being done, and when each goes on. */
-  const doing = new Map<string, { act: Doing; next: number }>();
+  const doing = new Map<string, { steps?: Doing; next: number }>();
   const goOn = (): void => {
     for (const [name, one] of doing) {
       if (driver.now < one.next) continue;
-      const { done: over, value } = one.act.next();
-      if (over) doing.delete(name);
-      else one.next = driver.now + value;
+      one.steps ??= acts[name]();
+      const step = one.steps?.next();
+      if (!step || step.done) doing.delete(name);
+      else one.next = driver.now + step.value;
     }
   };
   let shown = driver.now;
@@ -251,7 +265,7 @@ export async function visit(seed: number, make: (visit: Visit) => Rules, actions
     const name = rests ? one(['leap', 'jump', 'fly', 'between']) : one(Object.keys(acts));
     if (!doing.has(name)) {
       done.push(`${name} at ${driver.now}`);
-      doing.set(name, { act: acts[name](), next: driver.now });
+      doing.set(name, { next: driver.now });
     }
     // Mostly the next thing begins before this one is over.
     await go(one([0, FRAME, 200, 900, 1100, 2500, 6000]));
@@ -263,9 +277,15 @@ export async function visit(seed: number, make: (visit: Visit) => Rules, actions
       done.push(`the lines of ${hang} at ${place}`);
       engine.setPosition(place);
       engine.setMode('mesh');
+    } else if (joins !== 'soon') {
+      // Two levels have their place in this picture.
+      const place = below(10) + one([0.4, 0.6, 0.7]);
+      done.push(`${joins} together at ${place}`);
+      engine.setPosition(place);
+      engine.setMode(one(['drawing', 'mesh']));
     }
     // A shader that never comes is given up after a minute, one after another.
-    await go(hang ? 200_000 : 60_000, 100);
+    await go(hang || joins === 'never' ? 200_000 : 60_000, 100);
     await go(2000);
     if (wrong.length === 0) rules.calm?.();
   }
@@ -275,7 +295,7 @@ export async function visit(seed: number, make: (visit: Visit) => Rules, actions
   rules.closes?.();
   engine.dispose();
   if (frame()) complain('a closed page wants another picture');
-  await pass(() => { if (frame()) complain('a closed page wants another picture'); }, hang ? 80_000 : 20_000, goOn, 100);
+  await pass(() => { if (frame()) complain('a closed page wants another picture'); }, hang || joins !== 'soon' ? 80_000 : 20_000, goOn, 100);
   if (!isIdle(renderer)) complain('the card is still at work');
   if (timers.size) complain(`${timers.size} timers go on`);
   rules.over?.();
@@ -286,12 +306,21 @@ export async function visit(seed: number, make: (visit: Visit) => Rules, actions
   return wrong;
 }
 
+/** Which visits to make. Anything but whole numbers from 1 on would make none, and that would pass. */
+export function seeds({ SEED, SEEDS }: { SEED?: string; SEEDS?: string }): number[] {
+  const whole = (name: string, value: string): number => {
+    if (!/^[1-9]\d{0,8}$/.test(value)) throw new Error(`${name}=${value} is no whole number from 1 on`);
+    return Number(value);
+  };
+  const first = SEED === undefined ? 1 : whole('SEED', SEED);
+  const count = SEEDS === undefined ? (SEED === undefined ? 200 : 1) : whole('SEEDS', SEEDS);
+  return Array.from({ length: count }, (_, i) => first + i);
+}
+
 /** Makes many of them, or the one that SEED names. Returns the faults. */
 export async function visits(make: (visit: Visit) => Rules, reset: () => void): Promise<string[]> {
-  const { SEED, SEEDS } = process.env;
-  const first = Number(SEED ?? 1);
   const wrong: string[] = [];
-  for (let seed = first; seed < first + Number(SEEDS ?? (SEED ? 1 : 200)); seed += 1) {
+  for (const seed of seeds(process.env)) {
     reset();
     wrong.push(...await visit(seed, make));
   }

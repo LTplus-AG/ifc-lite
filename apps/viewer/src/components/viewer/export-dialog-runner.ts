@@ -13,7 +13,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ExportFormat, ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
 import { ifcxElementNotes, lostPropertyCollisionsNote, roundedIntegersNote, unrepresentedPsetsNote } from '@/lib/export/changed-model-export';
-import { ifcxScheduleRefusalForModel } from '@/lib/export/model-changes';
+import { ifcxScheduleRefusalForModel, singleStepScheduleSource } from '@/lib/export/model-changes';
 import { exportableModels } from '@/lib/export/capture-export';
 import { downloadFile, modelExportFilename } from '@/lib/export/download';
 import { landXmlIfcExportOutcome, type LandXmlIfcDownloadInput } from '@/lib/export/landXmlIfcDownload.js';
@@ -367,7 +367,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
           application: 'IFClite',
           onProgress: p => setExportProgress(stepExportProgress(p)),
         },
-        scheduleState: { scheduleData: state.scheduleData ?? null, scheduleIsEdited: state.scheduleIsEdited === true, scheduleSourceModelId: state.scheduleSourceModelId ?? null, loadedModelCount: state.models.size },
+        scheduleState: { scheduleData: state.scheduleData ?? null, scheduleIsEdited: state.scheduleIsEdited === true, scheduleSourceModelId: singleStepScheduleSource(state), loadedModelCount: state.models.size },
       });
       setExportProgress(null);
 

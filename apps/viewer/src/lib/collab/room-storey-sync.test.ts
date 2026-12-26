@@ -1049,7 +1049,7 @@ describe('#15103 shared room storey sync', () => {
         [], [point1, point2], [firstParameter, secondParameter], [point1, point2, firstParameter],
         [{ 'ifc-lite::entityPath': circlePath }], [['IFCLABEL', 'wrong type']],
       ]) {
-        const numRejected = rejected.length;
+        const numRejected: number = rejected.length;
         collab.setAttribute(session.doc, curvePath, 'bsi::ifc::prop::Trim2', invalid);
         syncDocs(session.doc, peerDoc);
         assert.deepEqual(rejected.slice(numRejected), ['invalid IFC curve trim']);

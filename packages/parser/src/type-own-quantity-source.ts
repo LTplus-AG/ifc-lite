@@ -7,8 +7,9 @@ import { hasDanglingDefinedTarget, relatedQuantitySetIds } from './defined-set-o
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { readCurrentTypeQuantities } from './current-type-quantities.js';
-import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, entityTypeMutation, hasViewAttributeValue, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
 import type { IfcDataStore } from './columnar-parser.js';
+import { strictRef } from './attribute-helpers.js';
 import { sourceQuantityRead, type QuantityReadContext, MissingQuantityChild, type GroupReader, readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type QuantityEntityReader } from './quantity-collect.js';
 import { appendRelatedQuantitySets, ownedGroupReader, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
@@ -18,7 +19,6 @@ import { MAX_RECORD_REFERENCES } from './project-unit-walk.js';
 import { positionalMetadataValue } from './metadata-edit-value.js';
 import { isDecodedTyped } from './decoded-step-kind.js';
 import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
-import { propertyReference } from './current-property-record.js';
 import { readOccurrenceQuantities } from './current-occurrence-quantities.js';
 
 /**
@@ -115,11 +115,29 @@ function lenientCurrentTypeOwnQuantities(store: IfcDataStore, typeId: number, vi
     if (!store.source?.length) return [];
     const type = effectiveMetadataRecord(store, typeId, view);
     if (!type || !getInheritanceChain(type.type).includes('IfcTypeObject')) return [];
-    const hasPropertySets = type.attributes[5];
-    const ownSetIds = hasPropertySets !== null && Array.isArray(hasPropertySets) && !isDecodedTyped(hasPropertySets)
-        ? propertyDefinitionRefsOfValue(hasPropertySets, propertyReference)
-        : [];
-    return ownSetIds.length > 0 ? readOccurrenceQuantities(store, ownSetIds, view, undefined, undefined, undefined, () => {}) : [];
+    const ownSetIds = hasViewAttributeValue(view, typeId, 5, 'HasPropertySets')
+        ? (() => {
+            const hasPropertySets = type.attributes[5];
+            return hasPropertySets !== null && Array.isArray(hasPropertySets) && !isDecodedTyped(hasPropertySets)
+                ? propertyDefinitionRefsOfValue(hasPropertySets, (member) => strictRef(member, true))
+                : [];
+        })()
+        : (() => {
+            const ref = getEntityRefFromStore(store, typeId);
+            return ref ? new EntityExtractor(store.source).referencesInList(ref, 5).filter((id) => id > 0) : [];
+        })();
+    const liveQsetIds: number[] = [];
+    const seenIds = new Set<number>();
+    for (const id of ownSetIds) {
+        if (seenIds.has(id) || view.isDeleted(id)) continue;
+        seenIds.add(id);
+        const created = viewNewEntity(view, id);
+        const retype = entityTypeMutation(view, id);
+        const liveType = (retype ?? created?.type ?? getEntityRefFromStore(store, id)?.type)?.toUpperCase();
+        if (liveType === 'IFCELEMENTQUANTITY') liveQsetIds.push(id);
+    }
+    if (liveQsetIds.length === 0) return [];
+    return readOccurrenceQuantities(store, liveQsetIds, view, undefined, undefined, undefined, () => {});
 }
 
 function sourceTypeQuantities(
@@ -146,15 +164,11 @@ function sourceTypeQuantities(
     } else {
         const hasPropertySets = typeEntity.attributes?.[5];
         if (hasPropertySets !== null) {
-            if (!Array.isArray(hasPropertySets) || isDecodedTyped(hasPropertySets)) {
+            const rawRefs = extractor.referencesInList(typeRef, 5).filter((id) => id > 0);
+            if (!Array.isArray(hasPropertySets) || isDecodedTyped(hasPropertySets) || rawRefs.length !== hasPropertySets.length) {
                 onMissingMember?.();
-            } else {
-                for (const item of hasPropertySets) {
-                    const id = propertyReference(item);
-                    if (id !== null) ownSetIds.add(id);
-                    else onMissingMember?.();
-                }
             }
+            for (const id of rawRefs) ownSetIds.add(id);
             if (ownSetIds.size > 0) {
                 for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], visitOwn, context)) {
                     seenQsetKeys.add(setIdentityKey(qset));

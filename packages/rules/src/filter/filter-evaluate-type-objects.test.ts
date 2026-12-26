@@ -468,7 +468,7 @@ describe('evaluateFilterRules — type object parity with and without mutation v
       [200, 208],
     );
 
-    // Malformed HasPropertySets quantity payloads like IFCINTEGER(220) and (IFCINTEGER(220)) are rejected identically across all three states.
+    // Malformed HasPropertySets quantity payloads like IFCINTEGER(220), (IFCINTEGER(220)), and quoted ('#220') are rejected identically across all three states.
     const malformedQto = withTypeQto
       .replace('#200=IFCWALLTYPE(\'0WType000000000000001A\',$,\'WT-Std\',$,$,(#210,#220),$,$,$,.STANDARD.);',
         '#200=IFCWALLTYPE(\'0WType000000000000001A\',$,\'WT-Std\',$,$,IFCINTEGER(220),$,$,$,.STANDARD.);')
@@ -476,5 +476,45 @@ describe('evaluateFilterRules — type object parity with and without mutation v
         '#208=IFCWALLTYPE(\'0WType000000000000002A\',$,\'WT-Unused\',$,$,(IFCINTEGER(220)),$,$,$,.STANDARD.);');
     const malformedQtoStore = await new IfcParser().parseColumnar(new TextEncoder().encode(malformedQto).buffer as ArrayBuffer, { disableWorkerScan: true }) as unknown as IfcDataStore;
     assertAllThreeStates(malformedQtoStore, typedQty, 'AND', []);
+
+    const quotedRefQto = withTypeQto
+      .replace('#200=IFCWALLTYPE(\'0WType000000000000001A\',$,\'WT-Std\',$,$,(#210,#220),$,$,$,.STANDARD.);',
+        '#200=IFCWALLTYPE(\'0WType000000000000001A\',$,\'WT-Std\',$,$,(\'#220\'),$,$,$,.STANDARD.);')
+      .replace('#208=IFCWALLTYPE(\'0WType000000000000002A\',$,\'WT-Unused\',$,$,(#210,#220),$,$,$,.STANDARD.);',
+        '#208=IFCWALLTYPE(\'0WType000000000000002A\',$,\'WT-Unused\',$,$,$,$,$,$,.STANDARD.);');
+    const quotedRefStore = await new IfcParser().parseColumnar(new TextEncoder().encode(quotedRefQto).buffer as ArrayBuffer, { disableWorkerScan: true }) as unknown as IfcDataStore;
+    assertAllThreeStates(quotedRefStore, typedQty, 'AND', []);
+    // An explicit positional edit token on slot 5 still resolves '#220'.
+    const viewWithSlot5Token = untouchedViewerView(quotedRefStore);
+    viewWithSlot5Token.setPositionalAttribute(200, 5, ['#220']);
+    assert.deepStrictEqual(idsFor(quotedRefStore, typedQty, 'AND', viewWithSlot5Token), [200]);
+
+    // 256 IfcPropertySets + 1 IfcElementQuantity in HasPropertySets matches identically across all three states (non-quantities don't exhaust quantity budget).
+    const extraPsets = Array.from({ length: 256 }, (_, i) => `#${1000 + i}=IFCPROPERTYSET('0ExtraPset00000000${String(i).padStart(4, '0')}',$,'Pset_Extra_${i}',$,(#211));`).join('\n');
+    const manyPsetRefs = Array.from({ length: 256 }, (_, i) => `#${1000 + i}`).join(',');
+    const manyPsetsPlusOneQto = withTypeQto
+      .replace('#200=IFCWALLTYPE(\'0WType000000000000001A\',$,\'WT-Std\',$,$,(#210,#220),$,$,$,.STANDARD.);',
+        `#200=IFCWALLTYPE('0WType000000000000001A',$,'WT-Std',$,$,(${manyPsetRefs},#220),$,$,$,.STANDARD.);`)
+      .replace('#208=IFCWALLTYPE(\'0WType000000000000002A\',$,\'WT-Unused\',$,$,(#210,#220),$,$,$,.STANDARD.);',
+        '#208=IFCWALLTYPE(\'0WType000000000000002A\',$,\'WT-Unused\',$,$,$,$,$,$,.STANDARD.);')
+      .replace('ENDSEC;\nEND-ISO-10303-21;', `${extraPsets}\nENDSEC;\nEND-ISO-10303-21;`);
+    const manyPsetsStore = await new IfcParser().parseColumnar(new TextEncoder().encode(manyPsetsPlusOneQto).buffer as ArrayBuffer, { disableWorkerScan: true }) as unknown as IfcDataStore;
+    assertAllThreeStates(manyPsetsStore, typedQty, 'AND', [200]);
+
+    // Budget exhaustion (>256 live IfcElementQuantity definitions) refuses visibly with OccurrenceQuantityReadError (matching occurrences) instead of silently dropping or reverting to the unedited file.
+    const extraQtos = Array.from({ length: 257 }, (_, i) => `#${2000 + i}=IFCELEMENTQUANTITY('0ExtraQto000000000${String(i).padStart(4, '0')}',$,'Qto_Extra_${i}',$,$,(#221));`).join('\n');
+    const manyQtoRefs = Array.from({ length: 257 }, (_, i) => `#${2000 + i}`).join(',');
+    const overBudgetQto = withTypeQto
+      .replace('#200=IFCWALLTYPE(\'0WType000000000000001A\',$,\'WT-Std\',$,$,(#210,#220),$,$,$,.STANDARD.);',
+        `#200=IFCWALLTYPE('0WType000000000000001A',$,'WT-Std',$,$,(${manyQtoRefs}),$,$,$,.STANDARD.);`)
+      .replace('#208=IFCWALLTYPE(\'0WType000000000000002A\',$,\'WT-Unused\',$,$,(#210,#220),$,$,$,.STANDARD.);',
+        '#208=IFCWALLTYPE(\'0WType000000000000002A\',$,\'WT-Unused\',$,$,$,$,$,$,.STANDARD.);')
+      .replace('ENDSEC;\nEND-ISO-10303-21;', `${extraQtos}\nENDSEC;\nEND-ISO-10303-21;`);
+    const overBudgetStore = await new IfcParser().parseColumnar(new TextEncoder().encode(overBudgetQto).buffer as ArrayBuffer, { disableWorkerScan: true }) as unknown as IfcDataStore;
+    const overBudgetEditedView = viewAfterUnrelatedEdit(overBudgetStore);
+    assert.throws(
+      () => idsFor(overBudgetStore, [Rule.ifcType(['IfcWallType']), Rule.quantity('Qto_Extra_0', 'NetVolume', 'gt', 10)], 'AND', overBudgetEditedView),
+      /Native occurrence quantity sets exceed the read limit/,
+    );
   });
 });

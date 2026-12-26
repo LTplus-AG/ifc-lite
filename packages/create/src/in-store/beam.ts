@@ -24,7 +24,7 @@ import type { StoreEditor } from '@ifc-lite/mutations';
 import { assertFinitePoint3 } from '../ifc-creator-math.js';
 import { linearProfileFrame } from './linear-profile-frame.js';
 import { toNativeLength, toNativePoint3, type SpatialAnchor } from './anchor.js';
-import { emitRectangleProfile, ownerHistoryRef, productGuid } from './_emit-helpers.js';
+import { emitRectangleProfile, ownerHistoryRef, productGuid, stepText } from './_emit-helpers.js';
 import { emitProfileSection, linearSection, type ProfileSection } from './profile.js';
 
 export interface BeamInStoreParams {
@@ -132,12 +132,12 @@ export function addBeamToStore(
   const beamAttrs: Array<unknown> = [
     productGuid(params, anchor.guidRandom),
     ownerHistoryRef(ownerHistoryId),
-    params.Name ?? 'Beam',
-    params.Description ?? null,
-    params.ObjectType ?? null,
+    stepText(params.Name ?? 'Beam'),
+    stepText(params.Description),
+    stepText(params.ObjectType),
     `#${placementId}`,
     `#${productShapeId}`,
-    params.Tag ?? null,
+    stepText(params.Tag),
   ];
   if ((anchor.schema ?? 'IFC4') !== 'IFC2X3') {
     beamAttrs.push('.BEAM.');

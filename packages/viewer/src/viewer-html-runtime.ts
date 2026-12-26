@@ -195,6 +195,7 @@ async function loadModel() {
       // Empty mode — no model to load, just wait for commands
       statsEl.textContent = 'Empty scene — waiting for geometry';
     } else {
+      if (!resp.ok) throw new Error('The model file is unavailable or was replaced. Reopen the viewer.');
       const buffer = await resp.arrayBuffer();
       const content = new TextDecoder().decode(buffer);
       loadingText.textContent = 'Parsing geometry...';

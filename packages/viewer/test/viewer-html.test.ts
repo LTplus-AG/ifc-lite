@@ -190,7 +190,10 @@ interface SubDataUpload {
 
 interface ViewerVmResult {
   runtime: ViewerRuntimeExports;
+  elements: Map<string, MockElement>;
+  loaded: Promise<void>;
   stats: {
+    prePassCalls: number;
     linkedPrograms: number[];
     shaderTypes: Map<number, number>;
     shaderSourcesByHandle: Map<number, string>;
@@ -209,7 +212,7 @@ const GL_ARRAY_BUFFER = 0x8892;
 const GL_ELEMENT_ARRAY_BUFFER = 0x8893;
 
 /** Execute the emitted inline `<script type="module">` in a stubbed browser VM. */
-function runViewerScript(modelName: string): ViewerVmResult {
+function runViewerScript(modelName: string, response = new Response(null, { status: 204 })): ViewerVmResult {
   const html = getViewerHtml(modelName);
   const match = html.match(/<script type="module">([\s\S]*?)<\/script>/);
   assert.ok(match, 'viewer HTML must contain an inline module script');
@@ -218,6 +221,7 @@ function runViewerScript(modelName: string): ViewerVmResult {
   let boundVao = 0;
   const boundBufferByTarget = new Map<number, number>();
   const stats: ViewerVmResult['stats'] = {
+    prePassCalls: 0,
     linkedPrograms: [],
     shaderTypes: new Map(),
     shaderSourcesByHandle: new Map(),
@@ -352,7 +356,16 @@ function runViewerScript(modelName: string): ViewerVmResult {
       return 1;
     },
     clearTimeout: () => {},
-    fetch: async () => ({ status: 204, arrayBuffer: async () => new ArrayBuffer(0) }),
+    fetch: async () => response,
+    wasmStub: {
+      default: async () => {},
+      IfcAPI: class {
+        buildPrePassOnce() {
+          stats.prePassCalls++;
+          return { totalJobs: 0 };
+        }
+      },
+    },
     console: { log: () => {}, warn: () => {}, error: () => {} },
     performance,
     TextEncoder,
@@ -375,19 +388,42 @@ function runViewerScript(modelName: string): ViewerVmResult {
     getCameraState: () => ({ target: camTarget, dist: camDist, theta: camTheta, phi: camPhi }),
   };`;
   const context = vm.createContext(sandbox);
-  new vm.Script(`${match[1]}${epilogue}`, {
-    // Reject browser-only dynamic `/wasm/ifc-lite.js` imports immediately so
-    // `loadModel()` settles inside its catch block without touching Node's loader.
-    importModuleDynamically: () => Promise.reject(new Error('WASM import disabled in headless VM test')),
-  }).runInContext(context);
+  // Supply the browser-only module and retain the page's own startup promise.
+  const page = match[1]
+    .replace("import('/wasm/ifc-lite.js')", 'wasmStub')
+    .replace('loadModel();', 'globalThis.loaded = loadModel();');
+  new vm.Script(page + epilogue).runInContext(context);
 
   return {
     runtime: sandbox.__viewer as ViewerRuntimeExports,
+    elements,
+    loaded: sandbox.loaded as Promise<void>,
     stats,
   };
 }
 
 describe('getViewerHtml — inline client script execution', () => {
+  it('shows a 403 without reading the error body or parsing it as IFC (#11534)', async () => {
+    const response = new Response('Model unavailable', { status: 403 });
+    const { loaded, elements, stats } = runViewerScript('house.ifc', response);
+    await loaded;
+    assert.equal(elements.get('loading-text')?.textContent,
+      'Error: The model file is unavailable or was replaced. Reopen the viewer.');
+    assert.notEqual(elements.get('loading')?.style.display, 'none');
+    assert.equal(response.bodyUsed, false);
+    assert.equal(stats.prePassCalls, 0);
+  });
+
+  it('parses a successful download and leaves an empty viewer waiting for commands', async () => {
+    const model = runViewerScript('house.ifc', new Response('ISO-10303-21;'));
+    const empty = runViewerScript('empty.ifc');
+    await Promise.all([model.loaded, empty.loaded]);
+    assert.equal(model.stats.prePassCalls, 1);
+    assert.equal(model.elements.get('loading')?.style.display, 'none');
+    assert.equal(empty.stats.prePassCalls, 0);
+    assert.equal(empty.elements.get('model-stats')?.textContent, 'Empty scene — waiting for geometry');
+  });
+
   it('links each program with vertex/fragment shaders, looks up per-program uniforms, and multiplies non-commuting matrices', () => {
     const { runtime, stats } = runViewerScript('house.ifc');
     assert.equal(stats.linkedPrograms.length, 3, 'main, grid, and pick programs must be linked');

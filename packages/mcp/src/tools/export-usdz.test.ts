@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdtemp, readFile, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -137,6 +137,23 @@ describe('MCP export_usdz tool', () => {
     } finally {
       await rm(outsideDir, { recursive: true, force: true });
     }
+  });
+
+  it.each(['missing', 'replaced'])('refuses a %s source archive without disclosing its path', async (change) => {
+    const path = join(root, 'source.ifczip');
+    const bytes = buildStoreZip([{ name: 'model.ifc', data: readFileSync(wall) }]);
+    await writeFile(path, bytes);
+    ctx.registry.add(await loadIfcModel(path, { allowedPaths: [root] }));
+    await rename(path, path + '.original');
+    if (change === 'replaced') await writeFile(path, bytes);
+
+    const tool = exportTools.find((t) => t.name === 'export_usdz')!;
+    const output = join(root, 'out.usdz');
+    await expect(tool.handler({ file_path: output }, ctx)).rejects.toMatchObject({
+      code: ToolErrorCode.PERMISSION_DENIED,
+      message: 'Cannot re-read the original model archive.',
+    });
+    expect(existsSync(output)).toBe(false);
   });
 
   it.skipIf(!existsSync(wasm))('prefers model-relative archive textures over root collisions in MCP export_usdz regardless of ZIP order', async () => {

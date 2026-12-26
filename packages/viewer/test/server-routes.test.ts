@@ -14,7 +14,7 @@
 
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -206,6 +206,21 @@ describe('viewer server — static routes and CORS', () => {
     assert.equal(res.headers['content-type'], 'application/octet-stream');
     assert.equal(res.headers['content-length'], String(Buffer.byteLength(IFC)));
     assert.equal(res.body.toString(), IFC);
+  });
+
+  it('keeps the model selected at startup when its path is replaced (#11534)', TEST_TIMEOUT, async () => {
+    const path = join(dir, 'selected.ifc');
+    await writeFile(path, IFC);
+    const started = await boot({ filePath: path });
+    try {
+      await rename(path, path + '.original');
+      await writeFile(path, 'a different model');
+      const refusal = await req(started.port, '/model.ifc');
+      assert.equal(refusal.status, 403);
+      assert.equal(refusal.body.toString(), 'Model unavailable');
+    } finally {
+      started.server.close();
+    }
   });
 
   it('re-stats the model per request so a rewritten file is not truncated', TEST_TIMEOUT, async () => {

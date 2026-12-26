@@ -49,11 +49,22 @@ export function createNamedSourceSetReader(
   view?: MutablePropertyView,
 ): (SourceSetReaders & { forElement(id?: number): void }) | undefined {
   if (!store.source?.length) return undefined;
+  if (view) {
+    // The view can be rebound or inherit from an updated source map without
+    // an overlay edit. Let it resolve each live read using its current base.
+    let properties: SourceSetReaders['propertySets'] | null = null;
+    return {
+      forElement: () => undefined,
+      get propertySets() {
+        if (properties === null) properties = readSourceProperties(store, view);
+        return properties;
+      },
+    };
+  }
   let activeId: number | undefined;
-  let activeRevision: number | undefined;
   const activeElement = () => activeId;
   const propertyReader = () => {
-    const read = readSourceProperties(store, view);
+    const read = readSourceProperties(store);
     return read && memoizedRead(read, activeElement);
   };
   const quantityReader = () => {
@@ -65,17 +76,15 @@ export function createNamedSourceSetReader(
   let propertyMap: IfcDataStore['onDemandPropertyMap'];
   let quantityMap: IfcDataStore['onDemandQuantityMap'];
   const forElement = (id?: number) => {
-    const revision = id === undefined ? undefined : view?.getMutationRevision();
-    if (id === activeId && revision === activeRevision) return;
+    if (id === activeId) return;
     properties?.clear();
     quantities?.clear();
     activeId = id;
-    activeRevision = revision;
   };
   return {
     forElement,
     get propertySets() {
-      const map = view ? undefined : store.onDemandPropertyMap;
+      const map = store.onDemandPropertyMap;
       if (properties === null || map !== propertyMap) {
         propertyMap = map;
         properties = propertyReader();
@@ -83,8 +92,6 @@ export function createNamedSourceSetReader(
       return properties?.readSet;
     },
     get quantitySets() {
-      // A live view validates the whole quantity collection.
-      if (view) return undefined;
       const map = store.onDemandQuantityMap;
       if (quantities === null || map !== quantityMap) {
         quantityMap = map;

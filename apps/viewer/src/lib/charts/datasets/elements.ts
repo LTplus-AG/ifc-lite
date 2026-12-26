@@ -19,7 +19,7 @@ import { getVisibleBasketEntityRefsFromStore, visibilityFingerprint } from '@/st
 import { ownsCurrentIsolation } from '@/lib/visibility/ownership';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { stringToEntityRef, type EntityRef } from '@/store/types';
-import { createElementFieldReader } from '@/lib/charts/element-field-reader';
+import { createElementFieldReader, type ResolvedElementFieldValue } from '@/lib/charts/element-field-reader';
 import { resolveFieldCell, resolveFieldColumnUnit } from '@/lib/charts/element-field-units';
 import { effectiveStoreyResolver, extractProjectUnits, type ProjectUnits } from '@ifc-lite/parser';
 import type { ColumnDefinition } from '@ifc-lite/lists';
@@ -108,6 +108,9 @@ export function buildElementsDataset(
   const fieldIndex = new Map(resolvedFields.map((field, index) => [elementFieldColumnId(field), index]));
   // elementsDataset reads each deduplicated field in order for every row.
   const lastField = [...fieldIndex.keys()].at(-1);
+  const rowFields = [...fieldIndex.values()].map(index => resolvedFields[index]);
+  const propertySets = rowFields.flatMap(field => field.kind === 'property' ? [field.psetName] : []);
+  const repeatsPropertySet = new Set(propertySets).size < propertySets.length;
   const models: ElementsDatasetModel[] = [];
   for (const model of state.models.values()) {
     const store = model.ifcDataStore;
@@ -117,6 +120,10 @@ export function buildElementsDataset(
     const modelId = model.id;
     const reader = resolvedFields.length > 0 ? createElementFieldReader(store, state.mutationViews.get(modelId), resolvedFields) : undefined;
     const mutationView = state.mutationViews.get(modelId);
+    const convert = (cell: ResolvedElementFieldValue, field: ElementFieldBinding, index = fieldIndex.get(elementFieldColumnId(field)) ?? -1) =>
+      index < 0 ? cell : resolveFieldCell(cell, { field, index, columnUnit: resolvedFields[index].unit, modelId, projectUnits: modelUnits.get(modelId), resolver });
+    let rowCells: Array<ReturnType<typeof convert>> | undefined;
+    let nextCell = 0;
     const bindingModel = { id: modelId, name: model.name ?? modelId, store, view: mutationView };
     // Build parent maps on the first included row of this synchronous scan.
     let resolveStorey: ReturnType<typeof effectiveStoreyResolver> | undefined;
@@ -137,13 +144,22 @@ export function buildElementsDataset(
       valueRevision: `${model.sourceFingerprint ?? model.sourceContentHash ?? model.loadedAt}:${state.mutationVersion}:${JSON.stringify(state.unitDisplayOverrides)}`,
       ...(reader ? {
         readField: (expressId, field) => {
+          if (mutationView && repeatsPropertySet) {
+            // Only converted cells survive the synchronous live row read.
+            rowCells ??= reader.readRow(expressId, rowFields, convert);
+            const cell = rowCells[nextCell++];
+            if (nextCell === rowCells.length) {
+              rowCells = undefined;
+              nextCell = 0;
+            }
+            return cell;
+          }
           const key = elementFieldColumnId(field);
           const index = fieldIndex.get(key) ?? -1;
-          const cell = fieldIndex.size > 1
+          const cell = !mutationView && fieldIndex.size > 1
             ? reader.readRowField(expressId, field, key === lastField)
             : reader.readResolved(expressId, field);
-          if (index < 0) return cell;
-          return resolveFieldCell(cell, { field, index, columnUnit: resolvedFields[index].unit, modelId, projectUnits: modelUnits.get(modelId), resolver });
+          return convert(cell, field, index);
         },
       } : {}),
     });

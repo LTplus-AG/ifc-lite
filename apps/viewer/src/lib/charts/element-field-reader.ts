@@ -53,6 +53,9 @@ export interface ElementFieldReader {
   readResolved(expressId: number, binding: ElementFieldBinding): ResolvedElementFieldValue;
   /** Call for the fields of one dataset row in order, marking its final field. */
   readRowField(expressId: number, binding: ElementFieldBinding, last: boolean): ResolvedElementFieldValue;
+  /** Resolve and convert a live chart row in one synchronous read. */
+  readRow<T>(expressId: number, bindings: readonly ElementFieldBinding[],
+    convert: (value: ResolvedElementFieldValue, binding: ElementFieldBinding) => T): T[];
   /** The value shapes these elements expose, mergeable across chunks and models. */
   observe(expressIds: readonly number[]): ElementFieldObservations;
   /** `catalogFromObservations(observe(ids))` — one model's catalog. */
@@ -198,12 +201,12 @@ export function createElementFieldReader(
     return cached;
   };
 
-  const propertyFor = (id: number, psetName: string, propertyName: string): Property | undefined => {
+  const propertyFor = (id: number, psetName: string, propertyName: string, readNamed = readProperties): Property | undefined => {
     const mutation = mutationView?.getPropertyMutation(id, psetName, propertyName);
     if (mutation?.operation === 'DELETE') {
       return { name: propertyName, type: PropertyValueType.String, value: null };
     }
-    const occurrence = findPropertyInSets(occurrenceSets.get(id) ?? readProperties?.(id, psetName) ?? setsFor(id), psetName, propertyName);
+    const occurrence = findPropertyInSets(occurrenceSets.get(id) ?? readNamed?.(id, psetName) ?? setsFor(id), psetName, propertyName);
     // A present null/empty occurrence is authoritative and suppresses type fallback.
     if (occurrence) return occurrence;
     const typeId = definingTypeId(id);
@@ -212,7 +215,7 @@ export function createElementFieldReader(
     return findPropertyInSets(typeSetsFor(id), psetName, propertyName);
   };
 
-  const readResolved = (id: number, binding: ElementFieldBinding): ResolvedElementFieldValue => {
+  const readResolved = (id: number, binding: ElementFieldBinding, readNamed = readProperties): ResolvedElementFieldValue => {
     if (binding.kind === 'attribute') {
       const typeName = typeFor(id);
       const raw = attributeFor(id, binding.attributeName);
@@ -222,7 +225,7 @@ export function createElementFieldReader(
       return { ...normalizeElementFieldValue(raw, binding.valueKind), ...(dataType ? { dataType } : {}) };
     }
     if (binding.kind !== 'property') return families.read(id, binding);
-    const property = propertyFor(id, binding.psetName, binding.propertyName);
+    const property = propertyFor(id, binding.psetName, binding.propertyName, readNamed);
     const provenance = {
       ...(property?.unit ? { unit: property.unit } : {}),
       ...(property?.unitSiScale !== undefined ? { unitSiScale: property.unitSiScale } : {}),
@@ -296,6 +299,16 @@ export function createElementFieldReader(
       } finally {
         if (last) named?.forElement();
       }
+    },
+    readRow: (id, bindings, convert) => {
+      // Share occurrence sets inside this synchronous call. The live view can
+      // change its backing records before the next row or standalone read.
+      const sets = new Map<string, ReturnType<NonNullable<typeof readProperties>>>();
+      const readOnce = (expressId: number, name: string) => {
+        if (!sets.has(name)) sets.set(name, readProperties?.(expressId, name));
+        return sets.get(name);
+      };
+      return bindings.map(binding => convert(readResolved(id, binding, readOnce), binding));
     },
     observe,
     discover: (expressIds) => catalogFromObservations(observe(expressIds)),

@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
+import { createStore } from 'zustand/vanilla';
 import { EntityFlags, IfcTypeEnum, PropertyValueType, QuantityType } from '@ifc-lite/data';
 import type { ColumnDefinition, ListDefinition } from '@ifc-lite/lists';
 import {
@@ -15,6 +16,7 @@ import { createElementFieldReader } from '@/lib/charts/element-field-reader';
 import { buildElementsDataset } from '@/lib/charts/datasets/elements';
 import { createLensDataProvider } from '@/lib/lens/adapter';
 import { useViewerStore } from '@/store';
+import { registerMutationViewStoreBinding } from '@/store/mutation-view-store-binding';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { createModelMutationView } from '@/utils/model-mutation-view';
 import { replayPropertyMutation, type MutablePropertyView } from '@ifc-lite/mutations';
@@ -365,10 +367,10 @@ test('#15259 unrelated quantity warnings can be skipped and a requested warning 
   assert.match(String(warning.mock.calls[0]?.arguments[0]), /outside the IEEE-754 double range/);
 });
 
-async function repeatedFieldsStore() {
+async function repeatedFieldsStore(secondValue = 'B') {
   return parse([
     "#20=IFCPROPERTYSINGLEVALUE('First',$,IFCLABEL('A'),$);",
-    "#21=IFCPROPERTYSINGLEVALUE('Second',$,IFCLABEL('B'),$);",
+    `#21=IFCPROPERTYSINGLEVALUE('Second',$,IFCLABEL('${secondValue}'),$);`,
     "#30=IFCPROPERTYSET('Set0000000000000000030',$,'Pset_Wanted',$,(#20,#21));",
     "#41=IFCRELDEFINESBYPROPERTIES('Rel0000000000000000041',$,$,$,(#10,#11),#30);",
     "#50=IFCQUANTITYLENGTH('First',$,$,7.,$);",
@@ -617,4 +619,83 @@ test('#15259 a reused Lens provider reads replacement property and quantity maps
   assert.deepEqual(read(), ['Second', 7]);
   store.onDemandQuantityMap = new Map([[wall, [61]]]);
   assert.deepEqual(read(), ['Second', 11]);
+});
+
+test('#15259 a list reads the replacement store after its live filter pass', async () => {
+  const first = await repeatedFieldsStore('stable2');
+  const current = await repeatedFieldsStore('current');
+  const view = createModelMutationView(first, 'm');
+  const stateFor = (store: IfcDataStore) => ({
+    ...useViewerStore.getState(),
+    ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+    mutationViews: new Map([['m', view]]),
+  });
+  const state = stateFor(first);
+  const viewer = createStore(() => state);
+  registerMutationViewStoreBinding(viewer);
+  const { pairs } = prepareListProviders(state, {});
+  const groups: ListDefinition['groups'] = [{ combinator: 'AND', rules: [Rule.listCondition({
+    source: 'property', psetName: propertySet, propertyName: 'First', operator: 'equals', value: 'A',
+  })] }];
+  const result = runListFederated({
+    id: 'x', name: 'Live list', createdAt: 0, updatedAt: 0, groups, entityTypes: [IfcTypeEnum.IfcWall],
+    expressIdsByModel: { m: [wall] }, columns: [property(propertySet, 'Second')],
+  }, pairs, state);
+  viewer.setState(stateFor(current));
+  assert.equal(view.getForEntity(wall)[0].properties[1].value, 'current');
+  assert.deepEqual((await result).rows.map(row => row.values), [['current']]);
+});
+
+test('#15259 a live Lens alias uses the current base set map on each read', async () => {
+  const store = await parse(withoutComplex);
+  const view = createModelMutationView(store, 'm');
+  const alias = view.createEntity('IfcWall', ['Wall000000000000000012']).expressId;
+  view.setEntityAlias(alias, wall);
+  const provider = lens(store, view);
+  const values: unknown[] = [];
+  provider.forEachEntity(id => {
+    if (id !== alias) return;
+    values.push(provider.getPropertyValue(id, propertySet, 'Value'));
+    store.onDemandPropertyMap = new Map([[wall, [31]]]);
+    values.push(provider.getPropertyValue(id, propertySet, 'Value'));
+  });
+  assert.deepEqual(values, ['First', 'Second']);
+});
+
+test('#15259 a live property read warns about deep STEP attributes in the set it reads', async (t) => {
+  const nested = '('.repeat(103) + "IFCLABEL('deep')" + ')'.repeat(103);
+  const store = await parse([
+    ...withoutComplex,
+    `#100=IFCPROPERTYLISTVALUE('Nested',$,${nested},$);`,
+    "#101=IFCPROPERTYSET('Set0000000000000000101',$,'Pset_Deep',$,(#100));",
+    "#102=IFCRELDEFINESBYPROPERTIES('Rel0000000000000000102',$,$,$,(#10),#101);",
+  ], true);
+  const provider = lens(store, createModelMutationView(store, 'm'));
+  const warning = t.mock.method(console, 'warn', () => {});
+  const hasDepthWarning = () => warning.mock.calls.some(call => String(call.arguments[0]).includes('Maximum parse depth exceeded'));
+  assert.equal(provider.getPropertyValue(wall, propertySet, 'Value'), 'First');
+  assert.equal(hasDepthWarning(), false);
+  provider.getPropertyValue(wall, 'Pset_Deep', 'Nested');
+  assert.equal(hasDepthWarning(), true);
+});
+
+test('#15259 a live chart reads a repeated set once in each synchronous row', async (t) => {
+  const store = await repeatedFieldsStore();
+  for (const id of [wall, secondWall]) store.entities.flags[store.entities.expressId.indexOf(id)] |= EntityFlags.HAS_GEOMETRY;
+  const view = createModelMutationView(store, 'm');
+  const state = {
+    ...useViewerStore.getState(),
+    ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+    mutationViews: new Map([['m', view]]),
+  };
+  const getForEntity = t.mock.method(view, 'getForEntity');
+  const first = { kind: 'property', psetName: propertySet, propertyName: 'First', valueKind: 'category' } as const;
+  const dataset = buildElementsDataset({ kind: 'all' }, [
+    first,
+    { kind: 'attribute', attributeName: 'Name', valueKind: 'category' },
+    { ...first, propertyName: 'Second' },
+    first,
+  ], state);
+  assert.deepEqual(dataset.rows.map(row => row.values.slice(-3)), [['A', 'Wall', 'B'], ['A', 'Wall 2', 'B']]);
+  assert.deepEqual(getForEntity.mock.calls.map(call => call.arguments[0]), [wall, secondWall]);
 });

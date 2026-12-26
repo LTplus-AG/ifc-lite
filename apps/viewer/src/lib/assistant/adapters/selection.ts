@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { gatherProvedVolumes, type ProvedVolumes } from '@/hooks/useZoneApportionment';
+import { apportionmentDrainStateKey } from '@/lib/zones/scene-drain-state';
 import { nativeStructuralTransportEvidence } from '@/lib/actions/structural-graph-evidence';
 import { groupTransportBudget, nativeGroupTransportEvidence } from '@/lib/actions/group-lifecycle-evidence';
 
@@ -267,7 +268,7 @@ export const selectionAdapter: EvidenceAdapter = {
   },
   // Every selection action replaces one of these; edits are covered by the context stamp.
   identity: s => [s.selectedEntities, s.selectedEntitiesSet, s.selectedEntityIds, s.selectedEntity, s.selectedEntityId,
-    s.zoneSets, s.zoneAssignments, s.zoneApportionment, ...zoneQuantitySourceIdentity(s, new Set((selectionRefs(s)?.refs ?? []).map(ref => ref.modelId))),
+    s.zoneSets, s.zoneAssignments, s.zoneApportionment, apportionmentDrainStateKey(s), ...zoneQuantitySourceIdentity(s, new Set((selectionRefs(s)?.refs ?? []).map(ref => ref.modelId))),
     // #7282: native expected pins belong to these exact loaded sources/views,
     // even when a replacement preserves the same GUIDs and analysis versions.
     ...[...new Set((selectionRefs(s)?.refs ?? []).map(ref => ref.modelId))].flatMap(modelId => [

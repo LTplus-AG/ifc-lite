@@ -253,7 +253,7 @@ export function freshZoneApportionmentEntry(
   zoneSet: ZoneSet,
 ): ZoneApportionmentEntry | null {
   const entry = validEntry(state.zoneApportionment, zoneSet);
-  if (!entry || isApportionmentDrainStale(entry)) return null;
+  if (!entry || isApportionmentDrainStale(entry, state)) return null;
   for (const id of straddlerIdsFor(zoneSet.id)) {
     if (!entry.byElement.has(id) && !entry.refused.has(id)) return null;
   }

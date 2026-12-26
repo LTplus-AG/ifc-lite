@@ -4,6 +4,7 @@
 
 import type { ListDefinition } from '@ifc-lite/lists';
 import { useViewerStore } from '@/store';
+import { apportionmentDrainStateKey } from '@/lib/zones/scene-drain-state';
 import { listRunModels } from '@/lib/lists/run-provenance';
 import { captureTranslation } from '@/i18n/registry';
 import { executeNativeList } from '@/lib/lists/execute-native-list';
@@ -16,6 +17,7 @@ export async function downloadListWorkbook(
   lists: readonly ListDefinition[], pairs: ListProviders['pairs'], modelUnits: ListProviders['modelUnits'], changed: string,
 ) {
   const initial = useViewerStore.getState();
+  const initialDrainKey = apportionmentDrainStateKey(initial);
   const translate = captureTranslation();
   const generatedAt = new Date().toLocaleString();
   const checkpoint = () => {
@@ -24,6 +26,7 @@ export async function downloadListWorkbook(
       || current.mutationVersion !== initial.mutationVersion || current.geometryContentVersion !== initial.geometryContentVersion
       || current.modelTagAssignments !== initial.modelTagAssignments || current.modelTags !== initial.modelTags
       || current.zoneApportionment !== initial.zoneApportionment
+      || apportionmentDrainStateKey(current) !== initialDrainKey
       || current.zoneAssignments !== initial.zoneAssignments || current.zoneSets !== initial.zoneSets) throw new Error(changed);
   };
   async function* sheets() {

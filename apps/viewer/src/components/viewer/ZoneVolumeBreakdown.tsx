@@ -24,10 +24,9 @@ import { Button } from '@/components/ui/button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { useZoneApportionment } from '@/hooks/useZoneApportionment';
-import { isApportionmentDrainStale, sceneDrainRevision, subscribeSceneDrain } from '@/lib/zones/scene-drain-state';
+import { apportionmentDrainStateKey, subscribeDrainStaleness, validFreshEntry } from '@/lib/zones/scene-drain-state';
 import {
   allBasisBreakdowns,
-  validEntry,
   volumeBasisLabel,
   volumeBasisRatioNote,
   VOLUME_BASIS_LEGEND,
@@ -139,10 +138,9 @@ export function ZoneVolumeBreakdown({ zoneSet, globalId, quantitySets, projectUn
   // A quantity without a unit of its own is in the project's, so nothing is known of it where that cannot be read (#14926).
   const volumeUnitUnknown = Number.isNaN(projectUnitSiScale(projectUnits, 'VOLUMEUNIT'));
 
-  const drainRev = useSyncExternalStore(subscribeSceneDrain, sceneDrainRevision);
-  void drainRev;
-  const rawEntry = validEntry(cache, zoneSet);
-  const entry = rawEntry && !isApportionmentDrainStale(rawEntry) ? rawEntry : null;
+  const drainKey = useSyncExternalStore(subscribeDrainStaleness, apportionmentDrainStateKey);
+  void drainKey;
+  const entry = validFreshEntry(cache, zoneSet);
   const apportionment = entry?.byElement.get(globalId) ?? null;
   const cachedRefusal = entry?.refused.get(globalId) ?? null;
 

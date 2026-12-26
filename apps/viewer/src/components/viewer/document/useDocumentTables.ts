@@ -19,9 +19,10 @@
  * computed under an older `dataKey` is unreachable, so a reloaded model can
  * never surface rows from the model it replaced (the #4946 lesson).
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ListDefinition } from '@ifc-lite/lists';
 import { useViewerStore } from '@/store';
+import { apportionmentDrainStateKey, subscribeDrainStaleness } from '@/lib/zones/scene-drain-state';
 import type { DocumentSpec, ListTableSource, TableBlock, ValidationTableSource } from '@/lib/document/types';
 import type { TableState } from '@/lib/document/resolve-table';
 import { resolveComparisonTableState } from '@/lib/document/resolve-comparison-table';
@@ -91,6 +92,7 @@ export function useDocumentTables(document: DocumentSpec | null): ReadonlyMap<st
   const zoneSets = useViewerStore((s) => s.zoneSets);
   const zoneAssignments = useViewerStore((s) => s.zoneAssignments);
   const zoneApportionment = useViewerStore((s) => s.zoneApportionment);
+  const drainKey = useSyncExternalStore(subscribeDrainStaleness, apportionmentDrainStateKey);
   // A validation table resolves synchronously against the store's own report — no run, no
   // fingerprint, no frame scheduling; it is recomputed on every render whose inputs changed, the
   // same way a chart block's aggregation is (#5138).
@@ -111,7 +113,7 @@ export function useDocumentTables(document: DocumentSpec | null): ReadonlyMap<st
   const dataKey = useStableKey([
     pairs.length,
     ...pairs.flatMap((p) => [p.modelId, p.store]),
-    unitDisplayOverrides, modelTags, modelTagAssignments, mutationVersion, zoneSets, zoneAssignments, zoneApportionment,
+    unitDisplayOverrides, modelTags, modelTagAssignments, mutationVersion, zoneSets, zoneAssignments, zoneApportionment, drainKey,
   ]);
   // Providers are rebuilt on every geometry batch; only a list reading world coordinates cares.
   const geometryVersion = useVersionOf(pairs);

@@ -27,7 +27,7 @@ import { useZoneApportionment, straddlerIdsFor } from '@/hooks/useZoneApportionm
 import { coverageOf, validEntry, type ZoneSet } from '@/lib/zones';
 import { isAnalysisStale } from '@/hooks/useAnalysisStaleness';
 import { zoneResultSource } from '@/lib/zones/result-source';
-import { isApportionmentDrainStale, sceneDrainRevision, subscribeSceneDrain } from '@/lib/zones/scene-drain-state';
+import { apportionmentDrainStateKey, isApportionmentDrainStale, subscribeDrainStaleness } from '@/lib/zones/scene-drain-state';
 import { ResultCoverage, ResultSource, ResultView } from './result/ResultView';
 import { ResultState } from './result/ResultState';
 
@@ -41,8 +41,8 @@ export function ZoneApportionSummary({ zoneSet }: { zoneSet: ZoneSet }) {
   const geometryContentVersion = useViewerStore((s) => s.geometryContentVersion);
   const models = useViewerStore((s) => s.models);
   const modelPlacement = useViewerStore((s) => s.modelPlacement);
-  const drainRev = useSyncExternalStore(subscribeSceneDrain, sceneDrainRevision);
-  void drainRev;
+  const drainKey = useSyncExternalStore(subscribeDrainStaleness, apportionmentDrainStateKey);
+  void drainKey;
   const { computeSet } = useZoneApportionment();
   const runningRef = useRef(false);
   const [running, setRunning] = useState(false);

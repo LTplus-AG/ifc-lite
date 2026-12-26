@@ -10,13 +10,14 @@
  * reads — a list run outside the panel must see the same zones, units and
  * render frame the panel does.
  */
-import { useMemo } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import { type ProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
 import type { ListDataProvider } from '@ifc-lite/lists';
 import { useViewerStore } from '@/store';
 import { useIfc } from '@/hooks/useIfc';
 import { useRenderFrameOffsets } from '@/hooks/useRenderFrameOffsets';
 import { prepareListProviders } from '@/lib/lists/prepare-providers';
+import { apportionmentDrainStateKey, subscribeDrainStaleness } from '@/lib/zones/scene-drain-state';
 import type { ModelProviderPair } from '@/lib/lists/run-list';
 
 export interface ListProviders {
@@ -43,9 +44,13 @@ export function useListProviders(): ListProviders {
   const toGlobalId = useViewerStore((s) => s.toGlobalId);
   const mutationViews = useViewerStore((s) => s.mutationViews);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
+  const drainKey = useSyncExternalStore(subscribeDrainStaleness, apportionmentDrainStateKey);
 
-  return useMemo(() => prepareListProviders({ models, ifcDataStore, geometryResult, zoneSets,
-    zoneAssignments, zoneApportionment, toGlobalId, mutationViews }, renderFrame),
+  return useMemo(() => {
+    void drainKey;
+    return prepareListProviders({ models, ifcDataStore, geometryResult, zoneSets,
+      zoneAssignments, zoneApportionment, toGlobalId, mutationViews }, renderFrame);
+  },
   // eslint-disable-next-line react-hooks/exhaustive-deps -- mutationVersion is the change key for edits made in place inside the same mutationViews map
-  [models, ifcDataStore, geometryResult, renderFrame, zoneSets, zoneAssignments, zoneApportionment, toGlobalId, mutationViews, mutationVersion]);
+  [models, ifcDataStore, geometryResult, renderFrame, zoneSets, zoneAssignments, zoneApportionment, toGlobalId, mutationViews, mutationVersion, drainKey]);
 }

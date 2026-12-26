@@ -35,6 +35,10 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { zoneOperations } from '@/lib/agent-tools/operations/authoring-zones';
 import { zoneWriteOperations } from '@/lib/agent-tools/operations/authoring-zone-writes';
+import { createListDataProvider } from '@/lib/lists/adapter';
+import { selectionAdapter } from '@/lib/assistant/adapters/selection';
+import { selectedZoneVolumeBreakdowns } from '@/lib/assistant/adapters/zone-volume-bases';
+import { zonesAdapter } from '@/lib/assistant/adapters/zones';
 import type { OperationExecutionContext } from '@/lib/agent-tools/operations/contract';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { useViewerStore, type FederatedModel } from '@/store/index';
@@ -43,7 +47,7 @@ import { cleanup, render, waitFor } from '@/test/render';
 import { disk, editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '@/test/reopened-model-fixture';
 import { useDrawingGeneration } from './useDrawingGeneration';
 import { useExtraSectionCaps } from './useExtraSectionCaps';
-import { useZoneApportionment } from './useZoneApportionment';
+import { gatherProvedVolumes, useZoneApportionment } from './useZoneApportionment';
 import { recomputeZoneAssignmentsNow, useZoneAssignmentSync } from './useZoneAssignmentSync';
 import { exportZoneGeometry } from './useZoneGeometrySplit';
 import { exportZoneTable } from './useZoneTableExport';
@@ -108,6 +112,10 @@ beforeEach(() => {
     zoneAssignments: new Map(),
     zoneApportionment: new Map(),
     zoneAssignmentTiming: null,
+    pendingMeshEdits: null,
+    pendingMeshRemovals: null,
+    pendingMeshTranslations: null,
+    pendingMeshRotations: null,
     sectionExtraCaps: {},
     inactiveSectionPlanes: [],
     drawing2D: null,
@@ -2431,5 +2439,162 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
       staleRow102,
       'table export must replace pre-drain row 102 with a freshly computed apportionment',
     );
+  });
+
+  it('lists adapter withholds zone volume shares while a scene move is pending and after it drains', async () => {
+    await firstOpening([]);
+    const current = model();
+    useViewerStore.setState({
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    recomputeZoneAssignmentsNow();
+    await exportZoneTable(ZONE_SET, 'mesh', 'csv', () => {});
+
+    const makeProvider = () => {
+      const s = useViewerStore.getState();
+      return createListDataProvider(current.ifcDataStore, current.name, {
+        zoneSets: s.zoneSets,
+        zoneAssignments: s.zoneAssignments,
+        apportionment: s.zoneApportionment,
+        toGlobalId: (id) => id,
+      });
+    };
+    const before = makeProvider().getZoneVolumeShares?.(2, ZONE_SET.id);
+    assert.ok(before && before.shares.length > 0, 'fresh cached apportionment is served in lists before move');
+
+    // While a move is still being worked through (pending, not yet drained): user sees no value (null), never the old number.
+    useViewerStore.getState().setPendingMeshTranslations(new Map([[2, [0, 0.5, 0]]]));
+    assert.equal(
+      makeProvider().getZoneVolumeShares?.(2, ZONE_SET.id),
+      null,
+      'lists adapter must withhold old zone volume shares while a move is pending',
+    );
+
+    // After the move drains into the scene: still withheld until apportionment is recomputed.
+    useViewerStore.getState().clearPendingMeshTranslations();
+    assert.equal(
+      makeProvider().getZoneVolumeShares?.(2, ZONE_SET.id),
+      null,
+      'lists adapter must withhold old zone volume shares after a scene drain until recomputed',
+    );
+  });
+
+  it('assistant zones adapter withholds stale apportionment summary and straddler volumes while pending and after drain', async () => {
+    await firstOpening([]);
+    useViewerStore.setState({
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    recomputeZoneAssignmentsNow();
+    await exportZoneTable(ZONE_SET, 'mesh', 'csv', () => {});
+
+    type ZonesSummary = { zoneSets: Array<{ apportionmentComputed: boolean; apportionedCount: number | null }> };
+    type ZoneEvidenceRow = { ExpressId: number; VolumeM3: number | null; Unavailable: string | null; status: string };
+    const idBefore = zonesAdapter.identity(useViewerStore.getState());
+    const capBefore = zonesAdapter.capture(useViewerStore.getState(), 50);
+    const summaryBefore = capBefore.summary as ZonesSummary;
+    assert.equal(summaryBefore.zoneSets[0]?.apportionmentComputed, true, 'fresh apportionment computed before move');
+
+    // While move is pending: identity changes, summary marks apportionmentComputed=false, straddler rows show unmeasured + split-not-computed (never old volume).
+    useViewerStore.getState().setPendingMeshTranslations(new Map([[2, [0, 0.5, 0]]]));
+    const pendingState = useViewerStore.getState();
+    const idPending = zonesAdapter.identity(pendingState);
+    assert.notDeepEqual(idPending, idBefore, 'zonesAdapter.identity must change when a scene move is queued');
+    const capPending = zonesAdapter.capture(pendingState, 50);
+    const summaryPending = capPending.summary as ZonesSummary;
+    assert.equal(summaryPending.zoneSets[0]?.apportionmentComputed, false, 'assistant summary must mark apportionment uncomputed while move is pending');
+    assert.equal(summaryPending.zoneSets[0]?.apportionedCount, null, 'assistant summary must withhold apportionedCount while move is pending');
+    const pendingStraddlerRows = (capPending.rows as ZoneEvidenceRow[]).filter((r) => r.ExpressId === 2);
+    assert.ok(pendingStraddlerRows.length > 0, 'straddler rows remain listed as unmeasured');
+    for (const row of pendingStraddlerRows) {
+      assert.equal(row.VolumeM3, null, 'assistant straddler row must not show old VolumeM3 while move is pending');
+      assert.equal(row.status, 'unmeasured', 'assistant straddler row must be unmeasured while move is pending');
+      assert.match(row.Unavailable ?? '', /split not computed/i, 'assistant straddler row must explain split is not computed');
+    }
+
+    // After move drains: identity changes again and stale numbers remain withheld.
+    useViewerStore.getState().clearPendingMeshTranslations();
+    const drainedState = useViewerStore.getState();
+    assert.notDeepEqual(zonesAdapter.identity(drainedState), idPending, 'zonesAdapter.identity must change after drain completes');
+    const capDrained = zonesAdapter.capture(drainedState, 50);
+    const summaryDrained = capDrained.summary as ZonesSummary;
+    assert.equal(summaryDrained.zoneSets[0]?.apportionmentComputed, false, 'assistant summary must stay uncomputed after scene drain');
+    for (const row of (capDrained.rows as ZoneEvidenceRow[]).filter((r) => r.ExpressId === 2)) {
+      assert.equal(row.VolumeM3, null, 'assistant straddler row must not show old VolumeM3 after scene drain');
+      assert.match(row.Unavailable ?? '', /split not computed/i);
+    }
+  });
+
+  it('assistant selected zone volume bases withhold stale straddler splits while pending and after drain', async () => {
+    await firstOpening([]);
+    useViewerStore.setState({
+      selectedEntity: { modelId: MODEL, expressId: 2 },
+      selectedEntityId: 2,
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    recomputeZoneAssignmentsNow();
+    await exportZoneTable(ZONE_SET, 'mesh', 'csv', () => {});
+
+    const idBefore = selectionAdapter.identity(useViewerStore.getState());
+    const before = selectedZoneVolumeBreakdowns(useViewerStore.getState(), 2, [], 1, 10, 10, gatherProvedVolumes);
+    assert.equal(before.zoneSets[0]?.status, 'cached', 'fresh straddler breakdown is cached before move');
+    assert.ok(before.volumeBases.length > 0, 'fresh straddler volumeBases populated before move');
+
+    // While move is pending: status becomes split-not-computed and volumeBases omits the stale numbers.
+    useViewerStore.getState().setPendingMeshTranslations(new Map([[2, [0, 0.5, 0]]]));
+    const pendingState = useViewerStore.getState();
+    const idPending = selectionAdapter.identity(pendingState);
+    assert.notDeepEqual(idPending, idBefore, 'selectionAdapter.identity must change when a scene move is queued');
+    const pending = selectedZoneVolumeBreakdowns(pendingState, 2, [], 1, 10, 10, gatherProvedVolumes);
+    assert.equal(pending.zoneSets[0]?.status, 'split-not-computed', 'volume bases must report split-not-computed while move is pending');
+    assert.equal(pending.volumeBases.length, 0, 'volume bases must withhold old straddler shares while move is pending');
+
+    // After move drains: remains split-not-computed until recomputed.
+    useViewerStore.getState().clearPendingMeshTranslations();
+    const drainedState = useViewerStore.getState();
+    assert.notDeepEqual(selectionAdapter.identity(drainedState), idPending, 'selectionAdapter.identity must change after drain completes');
+    const drained = selectedZoneVolumeBreakdowns(drainedState, 2, [], 1, 10, 10, gatherProvedVolumes);
+    assert.equal(drained.zoneSets[0]?.status, 'split-not-computed', 'volume bases must report split-not-computed after scene drain');
+    assert.equal(drained.volumeBases.length, 0, 'volume bases must withhold old straddler shares after scene drain');
+  });
+
+  it('zones.read marks apportionment stale while a scene move is pending and after it drains', async () => {
+    await firstOpening([]);
+    useViewerStore.setState({
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    recomputeZoneAssignmentsNow();
+    await exportZoneTable(ZONE_SET, 'mesh', 'csv', () => {});
+
+    const readOp = zoneOperations.find((op) => op.id === 'zones.read');
+    assert.ok(readOp);
+    const readApportionmentRow = async () => {
+      const res = await readOp.execute({}, {
+        host: {} as OperationExecutionContext['host'],
+        signal: new AbortController().signal,
+        commit: (fn) => fn(),
+        commitAsync: async (fn) => fn(),
+        artifacts: { create: async () => { throw new Error('unexpected artifact'); } } as unknown as OperationExecutionContext['artifacts'],
+        ownGeometry: async (work) => work(),
+        retain: () => {},
+      }) as { native_json: string };
+      const data = JSON.parse(res.native_json) as { rows: Array<{ kind: string; set_id?: string; stale?: boolean }> };
+      return data.rows.find((r) => r.kind === 'apportionment' && r.set_id === ZONE_SET.id);
+    };
+
+    assert.equal((await readApportionmentRow())?.stale, false, 'zones.read reports fresh apportionment before move');
+
+    useViewerStore.getState().setPendingMeshTranslations(new Map([[2, [0, 0.5, 0]]]));
+    assert.equal((await readApportionmentRow())?.stale, true, 'zones.read must report stale=true while move is pending');
+
+    useViewerStore.getState().clearPendingMeshTranslations();
+    assert.equal((await readApportionmentRow())?.stale, true, 'zones.read must report stale=true after scene drain');
   });
 });

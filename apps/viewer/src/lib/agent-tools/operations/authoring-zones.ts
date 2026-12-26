@@ -8,7 +8,8 @@ import { assertToolActive } from '../cancellation';
 import type { ZoneSet } from '@/lib/zones/types';
 import type { VolumeBasis } from '@/lib/zones/volume-basis';
 import { captureZoneExportInputs } from './zone-operation-inputs';
-import { validEntry, zoneSetRevision } from '@/lib/zones/apportionment-cache';
+import { zoneSetRevision } from '@/lib/zones/apportionment-cache';
+import { apportionmentDrainStateKey, isApportionmentDrainStale, validFreshEntry } from '@/lib/zones/scene-drain-state';
 import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import {
   assertNoDisplacedStoredModels,
@@ -40,7 +41,7 @@ function revision(expected: string) { assertRevision(useViewerStore.getState().z
 type ZoneRow = { kind: string } & Record<string, unknown>;
 const ZONE_ROW_KINDS = ['set', 'zone', 'apportionment', 'apportioned', 'refused', 'assignment'] as const;
 type ViewerState = ReturnType<typeof useViewerStore.getState>;
-type Snapshot = { zoneSets: unknown; apportionment: unknown; assignments: unknown; modelIds: string[]; rows: ZoneRow[]; counts: Record<string, number>; configuration_revision: string; revision: string };
+type Snapshot = { zoneSets: unknown; apportionment: unknown; assignments: unknown; drainKey: string; modelIds: string[]; rows: ZoneRow[]; counts: Record<string, number>; configuration_revision: string; revision: string };
 /**
  * At most one snapshot (#10794). It is released when the last page is read, and while later pages are pending, as
  * soon as a zone source changes or a model it was built with unloads, so a client that stops mid-paging does not keep
@@ -49,7 +50,7 @@ type Snapshot = { zoneSets: unknown; apportionment: unknown; assignments: unknow
 let sequence: Snapshot | null = null;
 let unsubscribe: (() => void) | null = null;
 function releaseSnapshot() { sequence = null; unsubscribe?.(); unsubscribe = null; }
-const sameZones = (snapshot: Snapshot, s: ViewerState) => snapshot.zoneSets === s.zoneSets && snapshot.apportionment === s.zoneApportionment && snapshot.assignments === s.zoneAssignments;
+const sameZones = (snapshot: Snapshot, s: ViewerState) => snapshot.zoneSets === s.zoneSets && snapshot.apportionment === s.zoneApportionment && snapshot.assignments === s.zoneAssignments && snapshot.drainKey === apportionmentDrainStateKey(s);
 function watchSnapshot(snapshot: Snapshot) {
   if (unsubscribe) return;
   let models = useViewerStore.getState().models;
@@ -74,7 +75,7 @@ function zoneRows(): Snapshot {
   for (const [set_id, entry] of s.zoneApportionment) {
     const current = s.zoneSets.find(row => row.id === set_id);
     // An edit after the run leaves the entry in place; stale says its volumes no longer describe the set.
-    rows.push({ kind: 'apportionment', set_id, stale: !current || entry.revision !== zoneSetRevision(current), apportioned_count: entry.byElement.size,
+    rows.push({ kind: 'apportionment', set_id, stale: !current || entry.revision !== zoneSetRevision(current) || isApportionmentDrainStale(entry, s), apportioned_count: entry.byElement.size,
       refused_count: entry.refused.size, computed_at: entry.computedAt, elapsed_ms: entry.elapsedMs });
     for (const [global_id, apportionment] of entry.byElement) rows.push({ kind: 'apportioned', set_id, global_id, apportionment });
     for (const [global_id, reason] of entry.refused) rows.push({ kind: 'refused', set_id, global_id, reason });
@@ -83,7 +84,7 @@ function zoneRows(): Snapshot {
   const counts: Record<string, number> = Object.fromEntries(ZONE_ROW_KINDS.map(kind => [kind, 0]));
   for (const row of rows) counts[row.kind]++;
   const configuration_revision = stateRevision(s.zoneSets);
-  sequence = { zoneSets: s.zoneSets, apportionment: s.zoneApportionment, assignments: s.zoneAssignments, modelIds: [...s.models.keys()],
+  sequence = { zoneSets: s.zoneSets, apportionment: s.zoneApportionment, assignments: s.zoneAssignments, drainKey: apportionmentDrainStateKey(s), modelIds: [...s.models.keys()],
     rows, counts, configuration_revision, revision: stateRevision([configuration_revision, rows]) };
   return sequence;
 }
@@ -255,7 +256,7 @@ export const zoneOperations = [
       let captured: { bytes: Uint8Array; filename: string; mime: string } | undefined;
       const result = await exportZoneTable(zoneSet, i.basis, i.format, (bytes, filename, mime) => { captured = { bytes, filename, mime }; });
       assertToolActive(c);
-      if (!current() || validEntry(useViewerStore.getState().zoneApportionment, zoneSet) !== apportionment)
+      if (!current() || validFreshEntry(useViewerStore.getState().zoneApportionment, zoneSet) !== apportionment)
         throw stale('Zone inputs changed during export. Discarded result.');
       if (!captured) return out({ result, artifact: null }); const artifact = await c.artifacts.create({ filename: captured.filename, mimeType: captured.mime, data: captured.bytes }); return out({ result, artifact });
     } catch (err) {

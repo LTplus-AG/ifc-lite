@@ -27,7 +27,7 @@ import type { ListDataProvider, ListClassificationRef, DiscoveredColumns } from 
 import { discoverListColumns } from './adapter-columns.js';
 import { resolveEntityPredefinedType, typePropertySetsFor } from '@ifc-lite/rules';
 import { buildSpatialAncestryIndex, type SpatialAncestryIndex } from '../../utils/spatialHierarchy.js';
-import { validEntry } from '../zones/index.js';
+import { isEntryDrainStale, validEntry } from '../zones/index.js';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveListEntitySets, effectiveListNumberAttribute, effectiveListStringAttribute, effectiveListTypeName, effectiveOccurrenceQuantitySets, effectiveTypeQuantitySets } from './effective-provider-entities.js';
 import type { ZoneListContext } from './zone-list-context.js';
@@ -313,7 +313,7 @@ export function createListDataProvider(
         const zoneSet = zoneContext.zoneSets.find((zs) => zs.id === zoneSetId);
         if (!zoneSet || !zoneContext.apportionment) return null;
         const entry = validEntry(zoneContext.apportionment, zoneSet);
-        if (!entry) return null;
+        if (!entry || isEntryDrainStale(entry)) return null;
         const globalId = zoneContext.toGlobalId(expressId);
         const apportionment = entry.byElement.get(globalId);
         if (!apportionment) return null;

@@ -18,7 +18,8 @@ import type { ViewerState } from '@/store';
 import { nativeZoneEmissionTransport } from '@/lib/actions/zone-emission-evidence';
 import { currentZoneEvaluationIdentity } from '@/lib/zones/evaluation-owner';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
-import { coverageOf, validEntry, volumeBasisLabel, zoneSetRevision, zoneTableRows, type ZoneSet } from '@/lib/zones';
+import { coverageOf, volumeBasisLabel, zoneSetRevision, zoneTableRows, type ZoneSet } from '@/lib/zones';
+import { apportionmentDrainStateKey, validFreshEntry } from '@/lib/zones/scene-drain-state';
 import { describeElement } from '@/hooks/useZoneTableExport';
 import { zoneFactsFor } from '@/hooks/zoneFacts';
 import { gatherProvedVolumes } from '@/hooks/useZoneApportionment';
@@ -54,7 +55,7 @@ function countSet(s: ViewerState, setId: string): SetCounts {
 }
 
 function setSummary(s: ViewerState, set: ZoneSet, counts: SetCounts) {
-  const entry = validEntry(s.zoneApportionment, set);
+  const entry = validFreshEntry(s.zoneApportionment, set, s);
   const coverage = entry ? coverageOf(entry) : null;
   return {
     zoneSetId: set.id, name: set.name, visible: set.visible,
@@ -85,7 +86,7 @@ export const zonesAdapter: EvidenceAdapter = {
     return { status: { labelKey: 'assistantSources.zones.ready', params: { count: s.zoneSets.length } }, ready: true };
   },
   // Zone sets, the assignment and the apportionment cache are each replaced, never mutated.
-  identity: s => [s.zoneSets, s.zoneAssignments, s.zoneApportionment, ...zoneQuantitySourceIdentity(s), currentZoneEvaluationIdentity(s)],
+  identity: s => [s.zoneSets, s.zoneAssignments, s.zoneApportionment, apportionmentDrainStateKey(s), ...zoneQuantitySourceIdentity(s), currentZoneEvaluationIdentity(s)],
   capture: (s, limit) => {
     if (!assignmentsComputed(s)) return unavailableCapture();
     const modelNames = new Map([...s.models].map(([id, model]) => [id, model.name ?? id]));
@@ -101,7 +102,7 @@ export const zonesAdapter: EvidenceAdapter = {
       totalRows += counts.pairCount;
       if (rows.length >= limit) continue;
       const names = new Map(set.zones.map(zone => [zone.id, zone.name]));
-      const apportioned = validEntry(s.zoneApportionment, set);
+      const apportioned = validFreshEntry(s.zoneApportionment, set, s);
       for (const [globalId, record] of s.zoneAssignments) {
         if (rows.length >= limit) break;
         const assignment = record[set.id];

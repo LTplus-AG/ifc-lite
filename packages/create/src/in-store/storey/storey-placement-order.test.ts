@@ -22,6 +22,7 @@ import { parse, session, type Session } from '../__test__/storey-fixtures.oracle
 const {
   addStoreyInStore,
   addStoreyRefusal,
+  applyStoreyDelete,
   applyStoreyLevelEdit,
   planStoreyLevelEdit,
   readStoreyInventory,
@@ -599,5 +600,98 @@ describe('storey placement order in packages/create (#15348 Part 2 red proofs)',
     expect(addStoreyRefusal(inv, { Name: 'Clash', Elevation: 13.5, referenceStoreyId: 41 })).toMatch(/Upper is already at/);
     // Midpoint 11.75 lands at Z=401.75 -> no clash.
     expect(addStoreyRefusal(inv, { Name: 'Mid', Elevation: 11.75, referenceStoreyId: 41 }, 13)).toBeNull();
+  });
+
+  it('21. placeholder-Z beams guard existing attachments, stay idempotent on reapply, allow newly created explicit storeyAbove, and stay unresized on add', async () => {
+    const addBeam = (s: Session, storeyId: number, z: number, topConstraint?: Parameters<typeof applyNewElementTop>[3]) => {
+      const id = addOrdinaryElementInStore(s.editor, anchor(s, storeyId), {
+        kind: 'beam',
+        params: { Start: [0, 0, z], End: [4, 0, z], Width: 0.3, Height: 0.4 },
+      });
+      if (topConstraint) s.editor.runAtomic((draft) => { applyNewElementTop(s.store, draft, id, topConstraint, storeyId); });
+      return id;
+    };
+
+    // 21a: L0/L1/L2 all Z=400, Elevation 0/3/6. Existing beam on L1 lifted by floorHeight 3.5 refuses new storeyAbove instead of dropping 0.5 m.
+    const s3 = session(await parse(makeStep([{
+      id: 13, guid: '0000000000000000000013', name: 'Bldg', buildingZ: 400,
+      storeys: [
+        { id: 41, guid: '0000000000000000000041', name: 'L0', storeyZ: 0, elevation: 0 },
+        { id: 42, guid: '0000000000000000000042', name: 'L1', storeyZ: 0, elevation: 3 },
+        { id: 43, guid: '0000000000000000000043', name: 'L2', storeyZ: 0, elevation: 6 },
+      ],
+    }])));
+    const b1 = addBeam(s3, 42, 2.8);
+    applyStoreyLevelEdit(s3.store, s3.editor, { kind: 'floorHeight', storeyId: 41, Height: 3.5 });
+    const b1AfterLift = readAttachedTop(target(s3), b1, 'linear')!;
+    expect(b1AfterLift).toBeCloseTo(3.3, 6);
+    expect(() => setTopConstraintInStore(s3.store, s3.editor, b1, { kind: 'storeyAbove' })).toThrow(/shared placeholder placement/i);
+    expect(readAttachedTop(target(s3), b1, 'linear')).toBeCloseTo(b1AfterLift, 6);
+
+    // 21b: L0/L1 all Z=400, pending NextStoreyAbove beam on L1 lifted by floorHeight 3.5, then add L2 at 6.5 -> bound & unresized.
+    const s2 = session(await parse(makeStep([{
+      id: 13, guid: '0000000000000000000013', name: 'Bldg', buildingZ: 400,
+      storeys: [
+        { id: 41, guid: '0000000000000000000041', name: 'L0', storeyZ: 0, elevation: 0 },
+        { id: 42, guid: '0000000000000000000042', name: 'L1', storeyZ: 0, elevation: 3 },
+      ],
+    }])));
+    const pendingBeam = addBeam(s2, 42, 2.8, { kind: 'storeyAbove' });
+    applyStoreyLevelEdit(s2.store, s2.editor, { kind: 'floorHeight', storeyId: 41, Height: 3.5 });
+    const pendingBeforeAdd = readAttachedTop(target(s2), pendingBeam, 'linear')!;
+    const added = addStoreyInStore(s2.store, s2.editor, { Name: 'L2', Elevation: 6.5, referenceStoreyId: 42 });
+    expect(readTopAttachment(readStoreyInventory(s2.store, s2.view), pendingBeam)?.targetStoreyId).toBe(added.storeyId);
+    expect(added.unresizedWalls).toContain(pendingBeam);
+    expect(readAttachedTop(target(s2), pendingBeam, 'linear')).toBeCloseTo(pendingBeforeAdd, 6);
+
+    // 21c: newly created beam with explicit storeyAbove succeeds; after L0 Elevation 0 -> 0.5, reapplying storeyAbove is idempotent.
+    const sIdem = session(await parse(makeStep([{
+      id: 13, guid: '0000000000000000000013', name: 'Bldg', buildingZ: 400,
+      storeys: [
+        { id: 41, guid: '0000000000000000000041', name: 'L0', storeyZ: 0, elevation: 0 },
+        { id: 42, guid: '0000000000000000000042', name: 'L1', storeyZ: 0, elevation: 3 },
+      ],
+    }])));
+    const b0 = addBeam(sIdem, 41, 2.4, { kind: 'storeyAbove' });
+    expect(readTopAttachment(readStoreyInventory(sIdem.store, sIdem.view), b0)?.targetStoreyId).toBe(42);
+    expect(readAttachedTop(target(sIdem), b0, 'linear')).toBeCloseTo(3, 6);
+
+    applyStoreyLevelEdit(sIdem.store, sIdem.editor, { kind: 'elevation', storeyId: 41, Elevation: 0.5 });
+    const b0AfterEdit = readAttachedTop(target(sIdem), b0, 'linear')!;
+    expect(b0AfterEdit).toBeCloseTo(3, 6);
+    const reapply = setTopConstraintInStore(sIdem.store, sIdem.editor, b0, { kind: 'storeyAbove' });
+    expect(reapply.remesh).toEqual([]);
+    expect(readAttachedTop(target(sIdem), b0, 'linear')).toBeCloseTo(b0AfterEdit, 6);
+  });
+
+  it('22. deleting a lifted placeholder-Z storey with move reports unresized pending wall and pending beam in unresizedAttachments', async () => {
+    const s = session(await parse(makeStep([{
+      id: 13, guid: '0000000000000000000013', name: 'Bldg', buildingZ: 400,
+      storeys: [
+        { id: 41, guid: '0000000000000000000041', name: 'L0', storeyZ: 0, elevation: 0 },
+        { id: 42, guid: '0000000000000000000042', name: 'L1', storeyZ: 0, elevation: 3 },
+        { id: 43, guid: '0000000000000000000043', name: 'L2', storeyZ: 0, elevation: 6 },
+      ],
+    }])));
+    const pendingWall = addWall(s, 43, 3);
+    setTopConstraintInStore(s.store, s.editor, pendingWall, { kind: 'storeyAbove' });
+    const pendingBeam = addOrdinaryElementInStore(s.editor, anchor(s, 43), {
+      kind: 'beam',
+      params: { Start: [0, 3, 2.8], End: [4, 3, 2.8], Width: 0.3, Height: 0.4 },
+    });
+    s.editor.runAtomic((draft) => { applyNewElementTop(s.store, draft, pendingBeam, { kind: 'storeyAbove' }, 43); });
+
+    // Lift L2's contents off the shared placeholder Z.
+    applyStoreyLevelEdit(s.store, s.editor, { kind: 'floorHeight', storeyId: 41, Height: 3.5 });
+    const beamBeforeDelete = readAttachedTop(target(s), pendingBeam, 'linear')!;
+
+    // Delete L2 and move contents to L0: both pending elements bind to L1, keep height, and appear in unresizedAttachments.
+    const deleted = applyStoreyDelete(s.store, s.editor, 43, { kind: 'move', targetStoreyId: 41 });
+    expect(readTopAttachment(readStoreyInventory(s.store, s.view), pendingWall)?.targetStoreyId).toBe(42);
+    expect(readTopAttachment(readStoreyInventory(s.store, s.view), pendingBeam)?.targetStoreyId).toBe(42);
+    expect(readAttachedTop(target(s), pendingWall, 'wall')).toBeCloseTo(3, 6);
+    expect(readAttachedTop(target(s), pendingBeam, 'linear')).toBeCloseTo(beamBeforeDelete, 6);
+    expect(deleted.unresizedAttachments).toContain(pendingWall);
+    expect(deleted.unresizedAttachments).toContain(pendingBeam);
   });
 });

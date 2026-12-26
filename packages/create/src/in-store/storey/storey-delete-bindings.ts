@@ -55,7 +55,7 @@ export function planDeletionBindings(inventory: StoreyInventory, deleted: number
           floorDelta = prev ? next.elevation - prev.elevation : null;
           if (prev) {
             targetWorldZ = floorZ(inventory, next.expressId);
-          } else if (homeRecord) {
+          } else if (homeRecord && kind !== 'linear') {
             const sharedZ = floorZ(inventory, homeRecord.expressId);
             const target = { dataStore: inventory.store, view: inventory.view, editor: new StoreEditor(inventory.store, inventory.view) };
             const origin = attachedTopWorldOrigin(target, id, kind);
@@ -111,7 +111,11 @@ export function applyDeletionBindings(target: EditTarget, bindings: readonly Del
   for (const binding of bindings) {
     if (target.view.isDeleted(binding.elementId)) continue;
     writeTopAttachment(target.view, binding.elementId, binding.targetGlobalId, 'relative');
-    if (binding.targetWorldZ === null || (binding.floorDelta !== null && Math.abs(binding.floorDelta) < 1e-9)) continue;
+    if (binding.targetWorldZ === null) {
+      if (binding.targetStoreyId !== null) unreadable.push(binding.elementId);
+      continue;
+    }
+    if (binding.floorDelta !== null && Math.abs(binding.floorDelta) < 1e-9) continue;
     const top = bindingTop(target, binding);
     if (top === null) { unreadable.push(binding.elementId); continue; }
     const outcome = writeAttachedTop(target, binding.elementId, binding.kind, top.from, top.to);

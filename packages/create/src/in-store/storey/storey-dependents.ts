@@ -333,8 +333,8 @@ export function planAttachmentBindings(
       continue;
     }
     if (origin === null || !Number.isFinite(origin)) { unreadable.push(id); continue; }
-    // On a placeholder-Z storey whose contents lifted off the shared placement, bind without resizing.
-    if (placeholder && Math.abs(origin - belowFloor) > PLACEHOLDER_Z_EPS) { unreadable.push(id); continue; }
+    // On a placeholder-Z storey whose contents may have lifted off the shared placement, bind without resizing.
+    if (placeholder && (kind === 'linear' || Math.abs(origin - belowFloor) > PLACEHOLDER_Z_EPS)) { unreadable.push(id); continue; }
     // The top reaches the new floor: from + (new floor above this storey's) − (where the top is above it now).
     bindings.push({ elementId: id, kind, storeyId: lower.expressId, previousTargetId: null, from, to: newFloor - origin - levelTopFaceAbove(target, id, kind) });
   }

@@ -61,6 +61,12 @@ function topWorld(inventory: StoreyInventory, editor: StoreEditor, elementId: nu
 
 /** Set an element's top constraint and fit it, atomically. Throws (writing nothing) with the reason it cannot. */
 export function setTopConstraintInStore(store: IfcDataStore, editor: StoreEditor, elementId: number, constraint: TopConstraint): { remesh: number[] } {
+  return setTopConstraintInternal(store, editor, elementId, constraint, false);
+}
+
+function setTopConstraintInternal(
+  store: IfcDataStore, editor: StoreEditor, elementId: number, constraint: TopConstraint, newlyCreated: boolean,
+): { remesh: number[] } {
   return editor.runAtomic((draft) => {
     const view = draft.getMutationView();
     const inventory = readStoreyInventory(store, view, { lazyRelationships: true });
@@ -110,14 +116,17 @@ export function setTopConstraintInStore(store: IfcDataStore, editor: StoreEditor
           const currentTop = topWorld(inventory, draft, elementId);
           if (!currentTop) throw new Error(`#${elementId} has a body this editor cannot resize, so its top cannot be fitted`);
           const origin = currentTop.world - currentTop.from;
-          if (Math.abs(origin - sharedZ) > PLACEHOLDER_Z_EPS) {
+          const offPlaceholder = (kind === 'linear' && !newlyCreated) || (kind !== 'linear' && Math.abs(origin - sharedZ) > PLACEHOLDER_Z_EPS);
+          if (offPlaceholder) {
             const existing = readTopAttachment(inventory, elementId);
             if (!wasClipped && existing?.kind === 'storey'
               && existing.targetStoreyId === storey.expressId && existing.binding === desiredBinding) {
               return { remesh: [] };
             }
             throw new Error(
-              `#${elementId} sits at ${origin.toFixed(3)} m rather than ${home.Name}'s shared placeholder placement (${sharedZ.toFixed(3)} m), so its height to ${storey.Name} cannot be measured reliably`,
+              kind === 'linear'
+                ? `#${elementId} is on ${home.Name}'s shared placeholder placement, so its height to ${storey.Name} cannot be measured reliably`
+                : `#${elementId} sits at ${origin.toFixed(3)} m rather than ${home.Name}'s shared placeholder placement (${sharedZ.toFixed(3)} m), so its height to ${storey.Name} cannot be measured reliably`,
             );
           }
           reach = sharedZ + (storey.elevation - home.elevation);
@@ -222,7 +231,7 @@ const safeScale = (store: IfcDataStore) => {
 export function applyNewElementTop(
   store: IfcDataStore, draft: StoreEditor, elementId: number, constraint: TopConstraint | 'auto', storeyId: number,
 ): number[] {
-  if (constraint !== 'auto') return constraint.kind === 'fixed' ? [] : setTopConstraintInStore(store, draft, elementId, constraint).remesh;
+  if (constraint !== 'auto') return constraint.kind === 'fixed' ? [] : setTopConstraintInternal(store, draft, elementId, constraint, true).remesh;
   const kind = attachedKind(draft.getEntityType(elementId));
   const above = kind ? storeyAboveOf(store, draft, storeyId) : null;
   if (!kind || !above) return [];

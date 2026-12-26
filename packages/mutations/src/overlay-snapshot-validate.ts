@@ -105,6 +105,17 @@ function journal(value: unknown): void {
   for (const item of list(value)) {
     const row = record(item); text(row.id); text(row.type); text(row.modelId); id(row.entityId);
     optionalText(row.psetName); optionalText(row.propName);
+    optionalText(row.entityType);
+    if (row.predefinedType !== null) optionalText(row.predefinedType);
+    if (row.predefinedBefore !== undefined) {
+      const before = record(row.predefinedBefore);
+      if (before.type !== null) {
+        const type = record(before.type);
+        text(type.newType); optionalText(type.oldType);
+        if (type.predefinedType !== null) optionalText(type.predefinedType);
+      }
+      if (before.named !== null) attributes([[row.entityId, 'PredefinedType', before.named]]);
+    }
     if (row.setExpressId !== undefined) id(row.setExpressId);
     if (row.undone !== undefined && row.undone !== true) throw new TypeError('Invalid snapshot journal undo mark.');
     if (row.oldFromFile !== undefined && row.oldFromFile !== true) throw new TypeError('Invalid snapshot journal file mark.');

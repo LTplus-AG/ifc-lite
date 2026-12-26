@@ -18,6 +18,7 @@
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import { historyBefore, historyForEntity, historyForMember, historyRow, liveHistoryAfter, replaceHistoryRow } from './indexed-mutation-history.js';
+import { restoreChoice } from './predefined-type.js';
 import { readQuantitiesForEntity } from './quantity-overlay-ops.js';
 import { holds, knowsDetail, precedes, sameState, writesOf, type Overlay, type State, type Write } from './settled-journal-slots.js';
 import type { Mutation, SetOverlaySnapshot } from './types.js';
@@ -204,7 +205,12 @@ export function writeUnrecorded<T>(context: () => Overlay, entityId: number, sco
   if (single && edits[0].writes[0].slot.row().row === 'none') return mark(live, true);
   const touches = ({ writes }: Edit) => single || member === undefined || writes.some(({ slot }) => slot.key === member);
   // Back at the state before an edit, that edit and all later ones are undone.
-  const undo = (edit: Edit) => mark(edits.slice(edits.indexOf(edit)).filter(later => !later.row.undone && touches(later)), true);
+  const undo = (edit: Edit) => {
+    // A host undoing a retype with just the previous class cannot name the
+    // PredefinedType it displaced. Restore both slots once the undo is known.
+    if (kind === 'type' && edit.row.predefinedBefore) restoreChoice(current, entityId, edit.row.predefinedBefore);
+    return mark(edits.slice(edits.indexOf(edit)).filter(later => !later.row.undone && touches(later)), true);
+  };
   const reverted = live.filter(edit => edit.writes.every(({ before }) => before) && at('before', edit));
   // An edit that changed nothing, or perhaps only a unit or type, looks reverted at any time.
   const certain = reverted.find(({ writes }) => writes.some(({ before, after }) => before && !sameState(before, after, knowsDetail(before))));

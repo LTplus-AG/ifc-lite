@@ -9,6 +9,7 @@
  * probes, and full overlay clearing.
  */
 
+import { recordClass } from './predefined-type.js';
 import type { DetachedSets } from './detached-sets.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { entityHistoryAnchors, purgeEntityHistory, restoreEntityHistory } from './indexed-mutation-history.js';
@@ -126,32 +127,7 @@ export function writeEntityTypeOverlay(
     );
   }
 
-  const newEntity = ctx.newEntities.get(entityId);
-  const existing = ctx.typeMutations.get(entityId);
-  const baseType = existing?.oldType ?? oldType ?? newEntity?.type;
-  const prevEffective = existing?.newType ?? baseType;
-
-  ctx.markOverlayChanged(entityId);
-  ctx.typeMutations.set(entityId, {
-    newType: trimmed,
-    oldType: baseType,
-    predefinedType: predefinedType ?? null,
-  });
-  ctx.indexAttributeOverride(entityId);
-
-  const mutation: Mutation = {
-    id: generateMutationId(),
-    type: 'UPDATE_ENTITY_TYPE',
-    timestamp: Date.now(),
-    modelId: ctx.modelId,
-    entityId,
-    entityType: trimmed,
-    predefinedType: predefinedType ?? null,
-    newValue: trimmed,
-    oldValue: prevEffective ?? null,
-  };
-  if (!skipHistory) ctx.mutationHistory.push(mutation);
-  return mutation;
+  return recordClass(ctx, entityId, trimmed, predefinedType || null, oldType, skipHistory);
 }
 
 /** Stash and purge all live overlay entries for a created-then-deleted entity. */
@@ -355,7 +331,7 @@ export function deleteEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
 
 /** Read current attribute overrides for one entity. */
 export function readAttributeMutationsForEntity(
-  ctx: Pick<EntityOverlayStateRefs, 'attributeKeysByEntity' | 'attributeMutations'>,
+  ctx: Pick<EntityOverlayStateRefs, 'attributeKeysByEntity' | 'attributeMutations' | 'typeMutations'>,
   entityId: number,
 ): Array<{ name: string; value: string }> {
   const result: Array<{ name: string; value: string }> = [];
@@ -363,15 +339,17 @@ export function readAttributeMutationsForEntity(
     const mutation = ctx.attributeMutations.get(key);
     if (mutation) result.push({ name: mutation.attribute, value: mutation.value });
   }
+  const choice = ctx.typeMutations.get(entityId)?.predefinedType;
+  if (choice && !result.some(row => row.name === 'PredefinedType')) result.push({ name: 'PredefinedType', value: choice });
   return result;
 }
 
 /** Read current attribute overrides grouped by entityId. */
 export function readAttributeMutationsByEntity(
-  ctx: Pick<EntityOverlayStateRefs, 'attributeKeysByEntity' | 'attributeMutations'>,
+  ctx: Pick<EntityOverlayStateRefs, 'attributeKeysByEntity' | 'attributeMutations' | 'typeMutations'>,
 ): Map<number, Map<string, string>> {
   const result = new Map<number, Map<string, string>>();
-  for (const entityId of ctx.attributeKeysByEntity.keys()) {
+  for (const entityId of new Set([...ctx.attributeKeysByEntity.keys(), ...ctx.typeMutations.keys()])) {
     const attrs = new Map<string, string>();
     for (const { name, value } of readAttributeMutationsForEntity(ctx, entityId)) attrs.set(name, value);
     if (attrs.size > 0) result.set(entityId, attrs);

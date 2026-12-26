@@ -7,6 +7,7 @@ import { positionsFromListOrder, savedPositions } from './entity-order.js';
 import type { ForgottenEntityOverlay } from './mutable-overlay-state.js';
 import type { ForgottenEntityOverlayV1, OverlaySnapshotV1, PropertySnapshotRow, QuantitySnapshotRow } from './overlay-snapshot-types.js';
 import { overlayRowKey } from './overlay-row-key.js';
+import { upgradeChoices } from './predefined-type.js';
 import { attributeKey } from './types.js';
 
 function memberRows<T>(rows: Iterable<[string, T]>, targets: ReadonlyMap<string, readonly [string, string]>, idOf: (key: string) => number): Array<[number, string, string, T]> {
@@ -82,6 +83,7 @@ function quantityRows(rows: QuantitySnapshotRow[], state: OverlaySnapshot): Arra
 export function restoreRows(dto: OverlaySnapshotV1, state: OverlaySnapshot): OverlaySnapshot {
   for (const [key, row] of propertyRows(dto.state.properties, state)) { unique(state.propertyMutations, key, row); index(state.propertyKeysByEntity, entityId(key), key); }
   for (const [key, row] of quantityRows(dto.state.quantities, state)) { unique(state.quantityMutations, key, row); index(state.quantityKeysByEntity, entityId(key), key); }
+  upgradeChoices(dto.journal, dto.state.attributes, new Map(dto.state.retypes));
   for (const [id, name, row] of dto.state.attributes) { const key = attributeKey(id, name); unique(state.attributeMutations, key, row); index(state.attributeKeysByEntity, id, key); }
   for (const [id, arg, value] of dto.state.positional) bucket(state.positionalAttrMutations, id, arg, value);
   for (const [id, row] of dto.state.retypes) unique(state.typeMutations, id, row);
@@ -104,6 +106,7 @@ export function restoreRows(dto: OverlaySnapshotV1, state: OverlaySnapshot): Ove
   for (const { expressId: id, rows } of dto.state.forgotten) {
     if (state.newEntities.has(id) || state.forgottenCreatedEntities.has(id)) throw new Error('Conflicting forgotten entity.');
     state.forgottenCreatedEntities.add(id);
+    if (rows?.retype) upgradeChoices(rows.journal, rows.attributes, new Map([[id, rows.retype]]));
     if (rows) state.forgottenEntityOverlay.set(id, {
       propertyEntries: propertyRows(rows.properties, state), quantityEntries: quantityRows(rows.quantities, state),
       attributeEntries: rows.attributes.map(([entity, name, row]) => [attributeKey(entity, name), row]),

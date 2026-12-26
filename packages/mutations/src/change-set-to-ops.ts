@@ -288,10 +288,10 @@ function applyMutation(
     case 'UPDATE_ENTITY_TYPE':
       // Retype = a class-component opinion; the wire layer serializes it
       // as `bsi::ifc::class` (code only, like add-entity). PredefinedType
-      // rides the core-attribute channel; explicit null clears it.
+      // rides the core-attribute channel only when the user made a choice.
       if (mutation.entityType) {
         setMember(entity, 'attr:class', 'code', mutation.entityType);
-        if (mutation.predefinedType !== undefined) {
+        if (mutation.predefinedType) {
           setMember(entity, 'attr:core', 'PredefinedType', mutation.predefinedType);
         }
       }

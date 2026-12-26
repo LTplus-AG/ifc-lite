@@ -4,18 +4,21 @@
 
 /** Writes of single attribute overrides, for `MutablePropertyView`. */
 
+import { beforeChoice, clearClassChoice } from './predefined-type.js';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 import { attributeKey, generateMutationId, type AttributeMutation, type Mutation } from './types.js';
 
 /** Set a named attribute override on an entity. */
 export function writeAttributeOverlay(
-  ctx: Pick<EntityOverlayStateRefs, 'modelId' | 'mutationHistory'>
+  ctx: Pick<EntityOverlayStateRefs, 'modelId' | 'mutationHistory' | 'attributeMutations' | 'typeMutations'>
     & { setAttributeMutation(entityId: number, key: string, mutation: AttributeMutation): void },
   entityId: number, attrName: string, value: string, oldValue: string | undefined, skipHistory: boolean,
 ): Mutation {
   const storedValue = snapshotAttributeValue(value);
-  const storedOldValue = snapshotAttributeValue(oldValue);
+  const before = attrName === 'PredefinedType' ? beforeChoice(ctx, entityId) : undefined;
+  const storedOldValue = snapshotAttributeValue(before?.named?.value ?? before?.type?.predefinedType ?? oldValue);
+  if (before) clearClassChoice(ctx, entityId);
   ctx.setAttributeMutation(entityId, attributeKey(entityId, attrName), {
     attribute: attrName, value: storedValue, oldValue: storedOldValue,
   });
@@ -25,6 +28,7 @@ export function writeAttributeOverlay(
   const record = (): Mutation => ({
     id, type: 'UPDATE_ATTRIBUTE', timestamp,
     modelId: ctx.modelId, entityId, attributeName: attrName,
+    ...(before && { predefinedBefore: before }),
     newValue: snapshotAttributeValue(storedValue),
     oldValue: snapshotAttributeValue(storedOldValue ?? null),
   });

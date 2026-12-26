@@ -301,6 +301,15 @@ stop(); // later writes no longer call the listener
   (undo, redo) can call it several times, once per changed entity, so compare
   `getMutationRevision()` with the value you last handled before doing work.
 
+### Changing an IFC class and its PredefinedType
+
+`view.setEntityType(42, 'IfcSlab', 'BASESLAB')` replaces an earlier named
+`PredefinedType` edit. A later `view.setAttribute(42, 'PredefinedType', 'ROOF')`
+wins in the session, the saved file and the published layer. Omitting the third
+argument or passing `null` keeps the last choice. STEP export reports a choice
+that the new class cannot represent. Undo restores the earlier edit, or the
+source value when no edit preceded it. Raw positional overrides still apply last.
+
 ### Change Sets
 
 Change sets group related mutations for export and sharing:

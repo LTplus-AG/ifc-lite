@@ -310,13 +310,14 @@ test('#15259 a named Lists condition still rejects an unreadable quantity unit',
   await assert.rejects(lists(store)([], groups), /cannot be checked for Wall: the unit of .* in the model cannot be read/);
 });
 
-test('#15259 a clean view still reads type-owned properties', async () => {
+test('#15259 lens excludes type objects and chart field reader matches with and without a view (#15341)', async () => {
   const store = await parse();
   const view = createModelMutationView(store, 'm');
   assert.equal(view.hasChanges(), false);
-  assert.equal(lens(store, view).getPropertyValue(82, propertySet, 'Inherited'), 'By type');
-  assert.equal(chartValue(store, property(propertySet, 'Inherited'), 82, view).value, 'By type');
+  assert.equal(lens(store, view).getPropertyValue(82, propertySet, 'Inherited'), undefined);
   assert.equal(lens(store).getPropertyValue(82, propertySet, 'Inherited'), undefined);
+  assert.equal(chartValue(store, property(propertySet, 'Inherited'), 82, view).value, 'By type');
+  assert.equal(chartValue(store, property(propertySet, 'Inherited'), 82).value, 'By type');
 });
 
 function wideQuantities(count: number, members: number): string[] {

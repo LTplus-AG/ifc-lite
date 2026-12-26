@@ -4,8 +4,9 @@
 
 /** Calms railings, curtain folds and leaf edges while the camera moves, by mixing each picture with the one before. */
 import { Matrix4, type Texture, Vector2, Vector3, type WebGLRenderer, type WebGLRenderTarget } from 'three';
-import type { Shot } from './pipeline.js';
+import type { Shot } from './shot.js';
 import { makeTarget, Quad } from './quad.js';
+import { RANK, type Ready } from './ready.js';
 import type { LevelScene } from './scene.js';
 import { STEADY } from './shaders/steady.js';
 
@@ -45,28 +46,23 @@ export class Steady {
   private targets: [WebGLRenderTarget, WebGLRenderTarget] | null = null;
   /** The two extra buffers could not be made, so this stays out of the way. */
   private broken = false;
-  /** The shader is built in the background. Until then the picture stays as it is, instead of standing still for it. */
-  private shader: 'none' | 'building' | 'built' = 'none';
   private readonly quad: Quad<ReturnType<typeof uniforms>>;
 
   /** `again` asks for one more frame while the last of the older pictures goes. */
-  constructor(space: { unprojection: { value: Matrix4 }; reversed: { value: boolean } }, private readonly again: () => void) {
+  constructor(space: { unprojection: { value: Matrix4 }; reversed: { value: boolean } }, private readonly ready: Pick<Ready, 'has'>, private readonly again: () => void) {
     this.quad = new Quad(STEADY, uniforms(space));
   }
 
-  /** Has the buffers and the shader made while nothing moves, so the first movement does not wait for them. */
-  prepare(renderer: WebGLRenderer, size: Vector2): void {
+  /** The two buffers, once the shader is ready too. Until then the picture stays as it is. */
+  prepare(renderer: WebGLRenderer, size: Vector2): [WebGLRenderTarget, WebGLRenderTarget] | null {
     const targets = this.fit(renderer, size);
-    if (!targets || this.shader !== 'none') return;
-    this.shader = 'building';
-    void this.quad.prepare(renderer, targets[0]).finally(() => { this.shader = 'built'; });
+    return targets && this.ready.has(this, RANK.steady, (card) => this.quad.draw(card, targets[0])) ? targets : null;
   }
 
   /** Returns `source` itself, or a calmer copy of it. */
   draw(renderer: WebGLRenderer, shot: Shot, source: WebGLRenderTarget, depth: Texture, exposure: number, size: Vector2): WebGLRenderTarget {
-    const targets = lasting(shot) ? this.fit(renderer, size) : null;
-    if (targets) this.prepare(renderer, size);
-    if (!targets || this.shader !== 'built') {
+    const targets = lasting(shot) ? this.prepare(renderer, size) : null;
+    if (!targets) {
       this.forget();
       return source;
     }

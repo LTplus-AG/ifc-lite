@@ -45,8 +45,8 @@ export async function checkCompare(
     const store = storesById.get(el.modelId);
     if (!store) { await maybeYieldChunk(i + 1, applicable.length, ruleIndex, signal, onProgress); continue; }
     const ctx = { store, expressId: el.expressId };
-    const left = readSubjectWholeWithCache(requirement.left, ctx, runCache);
-    const right = readSubjectWholeWithCache(requirement.right, ctx, runCache);
+    const left = readSubjectWholeWithCache(requirement.left, ctx, runCache, el.ifcType);
+    const right = readSubjectWholeWithCache(requirement.right, ctx, runCache, el.ifcType);
     let passed = false;
     let reason: FailureReasonCode | undefined;
     let actual: string;

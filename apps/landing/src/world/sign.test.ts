@@ -230,6 +230,53 @@ test('a level that is loaded and left out until two can be shown in one picture 
   }
 });
 
+test('a flight, a jump and another choice change the sign at once, and not with the next picture', async () => {
+  for (const [does, reducedMotion, then] of [
+    [(engine: InstanceType<typeof Engine>) => void engine.flyTo(3), false, null],
+    [(engine: InstanceType<typeof Engine>) => void engine.flyTo(3), true, null],
+    [(engine: InstanceType<typeof Engine>) => engine.setPosition(3), false, null],
+    [(engine: InstanceType<typeof Engine>) => engine.setMode('drawing'), false, 'drawing'],
+  ] as const) {
+    const { engine, frame, seen, close } = start(2, (name, attributes) => never(name, attributes) || (name.includes('out vec4 surface;') && 60_000), reducedMotion);
+    await pass(frame, 6000);
+    engine.setMode('mesh');
+    // Every picture takes long, so the engine leaves out frames.
+    await pass(frame, 3000, undefined, 200);
+    assert.deepEqual(seen.map(({ mode }) => mode), ['mesh'], 'the sign is not there, so this tells nothing');
+    does(engine);
+    assert.equal(seen.at(-1)?.mode, then);
+    close();
+    await pass(frame, 60_000, undefined, 100);
+  }
+});
+
+test('what the visitor does is told to nobody before the first picture, under the index or on a closed page', async () => {
+  const { engine, frame, told, close } = start(2);
+  const act = (): void => {
+    engine.setMode('drawing');
+    void engine.flyTo(4);
+    engine.setPosition(2);
+    engine.setMode('render');
+  };
+  act();
+  assert.equal(told(), 0, 'there is no picture yet');
+  await pass(frame, 6000);
+  engine.setCovered(true);
+  let before = told();
+  act();
+  assert.equal(told(), before, 'under the index');
+  engine.setCovered(false);
+  await pass(frame, 1000);
+  before = told();
+  act();
+  assert.ok(told() > before, 'nothing is told at all, so this tells nothing');
+  close();
+  before = told();
+  act();
+  assert.equal(told(), before, 'on a closed page');
+  await pass(frame, 60_000, undefined, 100);
+});
+
 test('a level that comes in the middle of a wipe and is left out until its end is told as it is drawn', async () => {
   const { id } = STOPS[3];
   driver.fades = true;

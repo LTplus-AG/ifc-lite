@@ -270,11 +270,10 @@ export class Engine implements World {
     });
   }
 
-  /** Tells the page how things are now, unless something covers the picture. */
+  /** How things are now. The page hears of it at once, unless it has no picture yet or something covers it. */
   private say(): void {
-    if (!this.opened || this.covered) return;
     this.tell(this.position);
-    this.options.onFrame?.(this.state);
+    if (this.opened && !this.covered) this.options.onFrame?.(this.state);
   }
 
   private draw(p: number, dt: number): void {
@@ -320,7 +319,7 @@ export class Engine implements World {
   setMode(mode: Mode): void {
     if (mode === this.modes.chosen) return;
     this.modes.choose(mode);
-    this.tell(this.position);
+    this.say();
     this.invalidate();
   }
 
@@ -339,7 +338,7 @@ export class Engine implements World {
       this.flight = new Flight(this.position, goal, resolve, lean, seconds);
       this.settle = 0;
       this.scroll?.hold(true);
-      this.tell(this.position);
+      this.say(); // The next picture may be half a second away.
       this.wake();
     });
   }
@@ -357,8 +356,8 @@ export class Engine implements World {
     this.follow.jump(near);
     this.settle = this.refine = 0;
     this.scroll?.scrollTo(near);
-    // The page may ask where the visitor is before the next picture, which a hidden tab or a slow machine draws late.
-    this.tell(this.position);
+    // The page has to know where the visitor is before the next picture, which a hidden tab or a slow machine draws late.
+    this.say();
     this.invalidate();
   }
 

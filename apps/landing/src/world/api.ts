@@ -64,8 +64,9 @@ export interface HoverPoint {
 
 export interface WorldOptions {
   /**
-   * Called once per drawn frame, before the browser paints. The object is reused: copy what you keep. The first
-   * call means there is a picture, so the poster may go; until then read `world.state.progress`.
+   * Called with every drawn frame, before the browser paints, and at once when a flight, a jump or another way of
+   * drawing begins. The object is reused: copy what you keep. The first call means there is a picture, so the poster
+   * may go; until then read `world.state.progress`.
    */
   onFrame?(state: Readonly<WorldState>): void;
   /** The element under the pointer or the last tap changed. Null when there is none. */

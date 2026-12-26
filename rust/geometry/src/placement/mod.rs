@@ -21,6 +21,7 @@ mod grid;
 mod grid_frame;
 mod heading;
 pub(crate) mod linear;
+mod substitution;
 mod validate;
 mod validated_chain;
 #[cfg(test)]
@@ -43,6 +44,7 @@ mod mod_tests;
 
 pub use chain::{chain, resolve_chain, resolve_chain_relative, resolve_object_placement, Link, LinkKind};
 pub use heading::rotation_angle_about_z;
+pub(crate) use substitution::{note_axis_substitution, substituted_axes};
 pub use validate::{validate_chain, validate_spatial_frame, ChainPolicy};
 pub use validated_chain::ChainValidator;
 
@@ -177,6 +179,7 @@ impl Axis2Placement {
     /// The local-to-parent frame: [`build_axis2_matrix`] with the IFC defaults
     /// (+Z, +X) for an absent Axis or RefDirection.
     pub fn matrix(&self) -> Matrix4<f64> {
+        self.count_substitution();
         build_axis2_matrix(
             Point3::from(self.location),
             Vector3::from(self.axis.unwrap_or(Z)),

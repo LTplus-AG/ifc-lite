@@ -3,18 +3,19 @@
 use super::{Construction, ConstructionBatch, ConstructionDiagnostic, ConstructionEvaluation,
     ConstructionExecutionError};
 use crate::{BoolFailure, BoolOp, Error, Mesh, Result};
-use crate::processors::boolean::{BooleanClippingProcessor, solid_execution::SolidBooleanPlan};
+use crate::processors::boolean::{records_a_loss, BooleanClippingProcessor, solid_execution::SolidBooleanPlan};
 
 #[derive(Debug, Clone)]
 pub(super) enum Instruction {
-    Leaf(Construction),
+    /// `certain`: no frame in it uses a direction the file does not give.
+    Leaf { plan: Construction, certain: bool },
     Boolean { first: usize, second: usize, plan: SolidBooleanPlan },
     Csg { root: usize },
 }
 impl Instruction {
     pub(super) fn dependencies(&self) -> impl Iterator<Item = usize> {
         let ids = match self {
-            Self::Leaf(_) => [None, None],
+            Self::Leaf { .. } => [None, None],
             Self::Boolean { first, second, .. } => [Some(*first), Some(*second)],
             Self::Csg { root } => [Some(*root), None],
         };
@@ -24,7 +25,10 @@ impl Instruction {
 #[derive(Clone)]
 struct Evaluated {
     mesh: Mesh,
-    empty_recorded: bool,
+    empty_explained: bool,
+    /// No cut left it, and nothing else in it is in doubt
+    /// (`BooleanClippingProcessor::doubt`).
+    certain: bool,
     diagnostics: Vec<BoolFailure>,
 }
 // Charge records and copies before allocation: shared empty DAGs can double
@@ -82,14 +86,18 @@ impl State {
     }
     fn boolean(&mut self, plan: SolidBooleanPlan, mut first: Evaluated,
         second: Evaluated) -> Result<Evaluated> {
-        let result = plan.evaluate(&self.recorder, first.mesh, second.mesh, second.empty_recorded);
+        let doubts = self.recorder.doubts();
+        let certain = first.certain && second.certain;
+        let result = plan.evaluate(&self.recorder, first.mesh, second.mesh, second.empty_explained,
+            || certain && !records_a_loss(&first.diagnostics) && !records_a_loss(&second.diagnostics));
         // Drain even when numerical execution failed; the error owns evidence.
         let emitted = self.recorder.take_failures();
         let failures = self.record(emitted)?;
-        let (mesh, dropped) = result?;
+        let (mesh, explained) = result?;
         first.diagnostics.extend(second.diagnostics);
         first.diagnostics.extend(failures);
-        Ok(Evaluated { empty_recorded: mesh.is_empty() && (first.empty_recorded || dropped),
+        Ok(Evaluated { empty_explained: mesh.is_empty() && (first.empty_explained || explained),
+            certain: certain && mesh.is_empty() && self.recorder.doubts() == doubts,
             mesh, diagnostics: first.diagnostics })
     }
     fn run(&mut self, root: usize) -> Result<Evaluated> {
@@ -102,13 +110,15 @@ impl State {
                 Frame::Enter(_) => {
                     if self.values[index].is_some() { continue; }
                     match self.instructions[index].as_ref().expect("live instruction") {
-                        Instruction::Leaf(_) => {
-                            let Some(Instruction::Leaf(plan)) = self.instructions[index].take() else { unreachable!() };
+                        Instruction::Leaf { .. } => {
+                            let Some(Instruction::Leaf { plan, certain }) = self.instructions[index].take() else { unreachable!() };
+                            let doubts = self.recorder.doubts();
                             let result = plan.evaluate(&self.recorder);
                             let emitted = self.recorder.take_failures();
                             let diagnostics = self.record(emitted)?;
-                            let (mesh, empty_recorded) = result?;
-                            self.values[index] = Some(Evaluated { mesh, empty_recorded, diagnostics });
+                            let (mesh, empty_explained) = result?;
+                            self.values[index] = Some(Evaluated { mesh, empty_explained,
+                                certain: certain && self.recorder.doubts() == doubts, diagnostics });
                         }
                         Instruction::Csg { root } => {
                             stack.push(Frame::Finish(index, None));
@@ -138,11 +148,11 @@ impl State {
                         // Production reports this before entering the second
                         // operand, including when that operand later fails.
                         if first.mesh.is_empty() && operator == BoolOp::Union {
-                            if !first.empty_recorded {
+                            if !first.empty_explained {
                                 first.diagnostics.extend(self.record(vec![BoolFailure::new(
                                     BoolOp::Union, crate::BoolFailureReason::EmptyOperand)])?);
                             }
-                            first.empty_recorded = true;
+                            first.empty_explained = true;
                         }
                         stack.push(Frame::Finish(index, Some(first)));
                         stack.push(Frame::Enter(second));
@@ -158,7 +168,7 @@ impl State {
                             self.boolean(plan, first, second)?
                         }
                         // A leaf stores its value in `Enter` and pushes no `Finish`.
-                        Instruction::Leaf(_) => unreachable!(),
+                        Instruction::Leaf { .. } => unreachable!(),
                     };
                     self.values[index] = Some(value);
                 }

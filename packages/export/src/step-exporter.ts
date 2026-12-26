@@ -277,28 +277,31 @@ export class StepExporter {
     const target = validateStepTargetSchema(options.schema);
     const totalEntities = getCompleteEntityIndex(this.dataStore).size;
     await reportStepExportProgress(options.onProgress, 'preparing', 0, totalEntities);
-    // Sync and async share the mutation-resolved pass. Optional Rust domain
-    // planning happens before the shared ledger/header assembly.
     await reportStepExportProgress(options.onProgress, 'entities', 0.1, totalEntities);
+    const result = await this.writeSnapshot(options, target);
+    await reportStepExportProgress(options.onProgress, 'assembling', 0.95, totalEntities);
+    return result;
+  }
 
-    // Read after both progress turns, as before. Each in-flight export owns
-    // its counters, source bindings and the revision it will finish writing.
-    // Older/partial views without snapshot support must finish the live read
-    // synchronously. No task may see them halfway through preparation.
+  /** Capture edits at invocation, before yielding. Use for a confirmed upload
+   * that must exclude even edits made during the first progress turns. */
+  async exportSnapshotAsync(options: Omit<StepExportOptions, 'onProgress'>): Promise<StepExportResult> {
+    return this.writeSnapshot(options, validateStepTargetSchema(options.schema));
+  }
+
+  private async writeSnapshot(options: StepExportOptions, target: ResolvedStepTargetSchema | undefined): Promise<StepExportResult> {
+    const started = performance.now();
     const live = this.mutationView;
     const captured = snapshotStepOptions(options);
     const snapshot = live ? snapshotStepView(live) : undefined;
     const writer = new StepExporter({ ...this.dataStore }, snapshot ?? live ?? undefined);
     const work = writer.preparePass(captured, target);
-    const prepared = live && !snapshot ? finishStepWork(work) : await runStepWork(work);
+    // Partial views without snapshot support must finish the live read synchronously.
+    const prepared = live && !snapshot ? finishStepWork(work) : await runStepWork(work, started);
     if ('pass' in prepared && captured.normalizeMapGeometry) {
       await normalizeMapGeometry(prepared.pass, id => { writer.nextExpressId = Math.max(writer.nextExpressId, id + 1); });
     }
-    const result = 'result' in prepared ? prepared.result : await runStepWork(assembleExportResult(prepared.pass));
-
-    await reportStepExportProgress(options.onProgress, 'assembling', 0.95, totalEntities);
-
-    return result;
+    return 'result' in prepared ? prepared.result : runStepWork(assembleExportResult(prepared.pass));
   }
 
   /**

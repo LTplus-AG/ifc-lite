@@ -55,6 +55,6 @@ export async function editedModelBytesAsync(
 ): Promise<Uint8Array> {
   const source = editedSource(store, view);
   if (!source) return store.source.materialize();
-  const writer = new StepExporter({ ...store }, source.mutationView.snapshotForInspection());
-  return exported(await writer.exportAsync(options(store)), onWarning);
+  const writer = new StepExporter(store, source.mutationView);
+  return exported(await writer.exportSnapshotAsync(options(store)), onWarning);
 }

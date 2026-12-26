@@ -97,13 +97,15 @@ it('#9522 an upload completing after unload does not reattach provenance', async
   assert.deepEqual(await pending, { kind: 'saved', result: success, linked: false });
   assert.equal(useViewerStore.getState().sourceTags.size, 0);
 });
-it('#9522 later edits survive upload completion and are excluded from the confirmed snapshot', async () => {
+it('#9522 / #15259 takes one snapshot at confirmation and excludes later edits without losing them', async t => {
   let sent: ArrayBuffer | undefined;
   const s = await setup(async (_ctx, _target, bytes) => { sent = bytes; return success; });
   s.view.setAttribute(10, 'Name', 'Sent', 'Before');
+  const copies = t.mock.method(MutablePropertyView.prototype, 'snapshotForInspection');
   const pending = saveSourceModel(s.host, s.binding, destination);
   s.view.setAttribute(10, 'Name', 'Later', 'Sent');
   await pending;
+  assert.equal(copies.mock.callCount(), 1, 'one full overlay copy per upload');
   assert.ok(sent);
   assert.equal((await parse(sent)).entities.getName(10), 'Sent');
   assert.equal((await parse(editedModelBytes(s.store, s.view).slice().buffer)).entities.getName(10), 'Later');

@@ -11,16 +11,17 @@ export function finishStepWork<T>(work: Generator<void, T>): T {
 
 /** One deadline across nested passes. A task lets timers and paints run without
  * accumulating the browser's nested timer clamp on a multi-second export. */
-export async function runStepWork<T>(work: Generator<void, T>): Promise<T> {
+export async function runStepWork<T>(work: Generator<void, T>, started = performance.now()): Promise<T> {
   const budget = 14;
-  let deadline = performance.now() + budget;
+  let deadline = started + budget;
   for (;;) {
-    const step = work.next();
-    if (step.done) return step.value;
+    // Taking an atomic snapshot of a large overlay can consume the first turn.
     if (performance.now() >= deadline) {
       await yieldToTask();
       deadline = performance.now() + budget;
     }
+    const step = work.next();
+    if (step.done) return step.value;
   }
 }
 

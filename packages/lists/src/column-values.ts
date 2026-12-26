@@ -2,14 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { roundedPropertyValue, type PropertySet, type Property, type QuantitySet, type Quantity } from '@ifc-lite/data';
+import { roundedPropertyValue, type Property, type QuantitySet, type Quantity } from '@ifc-lite/data';
 import { parsePropertyValue } from '@ifc-lite/encoding';
 import { compileNameMatcher } from './name-pattern.js';
 import { extractGeometryColumnValue } from './geometry-column.js';
 import { openingDimensionQuantity } from './opening-dimension.js';
 import { getAttributeValue } from './entity-attributes.js';
 import { classificationRefsInSystem } from './classification-system.js';
-import type { ListDataProvider, CellValue, ColumnDefinition } from './types.js';
+import type { ListDataProvider, ListPropertySet, CellValue, ColumnDefinition } from './types.js';
 
 /** Per-column derived unit metadata, keyed by column index (see `executeList`). */
 export interface ColumnMeta {
@@ -157,7 +157,7 @@ export function columnSetReaders(columns: ColumnDefinition[], provider: ListData
   const plain = (provider.getPropertySetsByName || provider.getQuantitySetsByName)
     && columns.every(column => (column.source !== 'property' && column.source !== 'quantity') || canReadNamedSet(column.psetName ?? ''));
   return {
-    properties: columnSetReader(columns, 'property', id => provider.getPropertySets(id),
+    properties: columnSetReader<ListPropertySet>(columns, 'property', id => provider.getPropertySets(id),
       plain && provider.getPropertySetsByName ? (id, name) => provider.getPropertySetsByName!(id, name) : undefined),
     quantities: materialLayers ? undefined : columnSetReader(columns, 'quantity', id => provider.getQuantitySets(id),
       plain && provider.getQuantitySetsByName ? (id, name) => provider.getQuantitySetsByName!(id, name) : undefined),
@@ -178,9 +178,9 @@ export function extractColumnValues(
   // Type-inherited sets are fetched lazily — only when an instance-level lookup
   // misses — so the common case (property lives on the instance) never pays for
   // resolving the element's IfcTypeProduct. Cached per entity across columns.
-  let typePsets: PropertySet[] | undefined;
+  let typePsets: ListPropertySet[] | undefined;
   let typeQsets: QuantitySet[] | undefined;
-  const getTypePsets = (): PropertySet[] => {
+  const getTypePsets = (): ListPropertySet[] => {
     if (typePsets === undefined) typePsets = provider.getTypePropertySets?.(entityId) ?? [];
     return typePsets;
   };
@@ -282,7 +282,7 @@ export function getQuantityValue(
 /** Find the raw matching property entry (name + value + dataType), so
  *  callers that need the measure `dataType` (issue #1573) don't have to
  *  re-walk the sets. */
-function findPropertyEntry(psets: PropertySet[], psetName: string, propName: string): Property | undefined {
+function findPropertyEntry(psets: ListPropertySet[], psetName: string, propName: string): Property | undefined {
   // Set and property names support Bonsai-style `/regex/` patterns, so one
   // column can pull a value from several psets at once (issue #1591); a plain
   // name stays an exact match.

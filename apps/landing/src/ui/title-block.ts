@@ -88,8 +88,8 @@ export class TitleBlock {
   waitsFor(mode: Mode | null): void {
     this.wait.textContent = mode ? WAITS[mode] : '';
     document.documentElement.toggleAttribute('data-waits', mode !== null);
-    // Whoever reads the page by hand would find it there for ever. Something else may stand there by now.
-    if (!mode && Object.values(WAITS).includes(this.where.textContent)) this.where.textContent = '';
+    // What was read out goes with it, or changes with it. Something else may stand there by now.
+    if (Object.values(WAITS).includes(this.where.textContent)) this.where.textContent = this.wait.textContent;
   }
 
   /** The same for those who listen. */

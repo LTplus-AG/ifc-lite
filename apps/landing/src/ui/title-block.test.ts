@@ -27,3 +27,15 @@ test('what was read out goes with the wait, but not what has taken its place', (
   block.waitsFor(null);
   assert.equal(where.textContent, 'Sheet 3 of 10');
 });
+
+test('who listens and who looks are never told two different things', () => {
+  const block = new TitleBlock(() => undefined);
+  const where = element('#where');
+  block.waitsFor('mesh');
+  block.say('mesh');
+  block.waitsFor('render');
+  assert.deepEqual([element('#wait').textContent, where.textContent], ['Model loading', 'Model loading']);
+  where.textContent = 'Sheet 3 of 10';
+  block.waitsFor('drawing');
+  assert.equal(where.textContent, 'Sheet 3 of 10');
+});

@@ -22,6 +22,8 @@ import { useViewerStore } from '@/store';
 import { setWallTop } from '@/components/viewer/model-inspector/WallTopRow.js';
 import { addClassificationAssociation, addMaterialAssociation } from '@/lib/authoring/associations.js';
 import { storeyAuthoringFrame } from '@/lib/authoring/storey-authoring-frame.js';
+import { DOOR_PLACE, OPENING_PLACE, WINDOW_PLACE } from '@/lib/commands/modeling/commands/hosted-place.js';
+import type { CommandContext, Workplane } from '@/lib/commands/modeling/types.js';
 import { recordWallTop, resolveWallTop } from '@/lib/commands/modeling/wall-top.js';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
 import type { AuthoredElement } from '@/store/slices/authoredElement.js';
@@ -856,8 +858,27 @@ describe('the records of the file in a room (#14903)', () => {
       assert.equal(room.doc.getMap('entities').size, roomEntitiesBefore, `${label}: nothing sent to room`);
     };
 
-    // 1. Immediately after creating own wall (before the 0.8 s rebuild) + script path.
+    // 1. Immediately after creating own wall (before the 0.8 s rebuild) + script path + interactive pointer tool.
     assertRefusedCleanly(ownWall.expressId, 'own wall before rebuild');
+    const makeCtx = (modelId: string, storeyId: number): CommandContext => ({
+      get: state,
+      modelId,
+      storeyId,
+      workplane: {
+        spec: { kind: 'storey', storeyId, offset: 0 },
+        modelId,
+        localToRender: ([x, y, z]) => [x, z, -y],
+        renderToLocal: ([x, y, z]) => [x, -z, y],
+        plane: { origin: [0, 0, 0], normal: [0, 1, 0], u: [1, 0, 0], v: [0, 0, -1] },
+        intersectRay: () => null,
+      } satisfies Workplane,
+    });
+    const joinerCtx = makeCtx(room.modelId, room.id(PLACED));
+    for (const cmd of [DOOR_PLACE, WINDOW_PLACE, OPENING_PLACE]) {
+      const moved = cmd.pointerMove(cmd.init(joinerCtx), { local: [3, 0], winner: null, guides: [], locked: false }, joinerCtx);
+      const verdict = cmd.validate!(moved, joinerCtx);
+      assert.deepEqual(verdict, { ok: false, reasonKey: 'notices.edit.hostedJoinedRoom' }, `${cmd.id} reports notices.edit.hostedJoinedRoom for a joiner`);
+    }
     const script = createStoreAdapter(useViewerStore);
     assert.throws(
       () => script.addHostedDoor(room.modelId, ownWall.expressId, { Offset: 1, Width: 0.9, Height: 2.1 }),
@@ -879,11 +900,16 @@ describe('the records of the file in a room (#14903)', () => {
     await room.rebuilt();
     assertRefusedCleanly(room.id(peerWallGuid), 'colleague wall after rebuild');
 
-    // 5. The owner is unaffected and still places doors, windows and openings cleanly (valid IFC2X3 STEP).
+    // 5. The owner is unaffected and still places doors, windows and openings cleanly (both interactive tool & store, valid IFC2X3 STEP).
     leaveRoom();
     const ownerRoom = await joinRoom(withExistingWall, { owner: true, schema: 'IFC2X3' });
     const ownerWall = tryAdd(ownerRoom, WALL, PLACED);
     assert.ok('expressId' in ownerWall, 'error' in ownerWall ? ownerWall.error : '');
+    const ownerCtx = makeCtx(ownerRoom.modelId, ownerRoom.id(PLACED));
+    for (const cmd of [DOOR_PLACE, WINDOW_PLACE, OPENING_PLACE]) {
+      const moved = cmd.pointerMove(cmd.init(ownerCtx), { local: [3, 0], winner: null, guides: [], locked: false }, ownerCtx);
+      assert.deepEqual(cmd.validate!(moved, ownerCtx), { ok: true }, `${cmd.id} stays valid for the owner`);
+    }
     const doorOut = state().addHostedFill(ownerRoom.modelId, ownerWall.expressId, { kind: 'door', params: { Offset: 1.5, Width: 0.9, Height: 2.1, Name: 'OwnerDoor' } });
     assert.ok(!('error' in doorOut), 'error' in doorOut ? doorOut.error : '');
     const ownerFile = await ownerRoom.file();

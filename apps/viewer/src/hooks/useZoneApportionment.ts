@@ -236,9 +236,9 @@ export function computeZoneApportionmentForElement(
 
   const revision = zoneSetRevision(zoneSet);
   const previous = useViewerStore.getState().zoneApportionment.get(zoneSet.id);
-  const fresh = Boolean(previous && previous.revision === revision && !isApportionmentDrainStale(previous));
-  const byElement = new Map(fresh ? previous!.byElement : undefined);
-  const refused = new Map(fresh ? previous!.refused : undefined);
+  const fresh = previous && previous.revision === revision && !isApportionmentDrainStale(previous) ? previous : null;
+  const byElement = new Map(fresh?.byElement);
+  const refused = new Map(fresh?.refused);
   byElement.delete(globalId);
   refused.delete(globalId);
   if (result.apportionment) byElement.set(globalId, result.apportionment);
@@ -249,11 +249,11 @@ export function computeZoneApportionmentForElement(
     byElement,
     refused,
     computedAt: Date.now(),
-    elapsedMs: (fresh ? previous.elapsedMs : 0) + elapsedMs,
+    elapsedMs: (fresh ? fresh.elapsedMs : 0) + elapsedMs,
   };
   if (loaded) verifyZoneStoredPieces(loaded);
   stampApportionmentDrain(entry);
-  recordZoneResultSource(entry, source, true, fresh ? previous : undefined);
+  recordZoneResultSource(entry, source, true, fresh ?? undefined);
   useViewerStore.getState().setZoneApportionment(zoneSet.id, entry);
   return result;
 }

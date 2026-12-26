@@ -1703,7 +1703,7 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     try {
       const glbP = exportZoneGeometry(ZONE_SET, 0, {
         split: fakeSplit,
-        batch: async (req) => { batchCalls += 1; return runZoneSplitBatch(fakeSplit, req); },
+        batch: async (req) => { batchCalls += 1; return runZoneSplitBatch(fakeSplit, { ...req, zones: [...req.zones] }); },
         emit: () => { glbEmitted += 1; },
       });
       useViewerStore.setState({
@@ -1740,7 +1740,7 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
         split: fakeSplit,
         batch: async (req) => {
           useViewerStore.setState({ zoneSets: [movedZoneSet] });
-          return runZoneSplitBatch(fakeSplit, req);
+          return runZoneSplitBatch(fakeSplit, { ...req, zones: [...req.zones] });
         },
         emit: () => { glbEmitted += 1; },
       }),
@@ -1947,7 +1947,7 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     let glbEmitted = 0;
     const glbP = exportZoneGeometry(ZONE_SET, 0, {
       split: fakeSplit,
-      batch: async (req) => runZoneSplitBatch(fakeSplit, req),
+      batch: async (req) => runZoneSplitBatch(fakeSplit, { ...req, zones: [...req.zones] }),
       emit: () => { glbEmitted += 1; },
     });
     translateModelX(20); // same synchronous task before runExport resumes after await
@@ -2183,8 +2183,8 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
           return { models: next };
         });
         // Colour-only update replaces reopened geometryResult.meshes ([]) with a new wrapper array.
-        useViewerStore.getState().updateMeshColors(new Map([[1, [1, 0, 0, 1]]]));
-        return runZoneSplitBatch(fakeSplit, req);
+        useViewerStore.getState().updateMeshColors(MODEL, new Map([[1, [1, 0, 0, 1]]]));
+        return runZoneSplitBatch(fakeSplit, { ...req, zones: [...req.zones] });
       },
       emit: (bytes) => { emittedBytes = bytes.byteLength; },
     });
@@ -2224,7 +2224,7 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
       retain: () => {},
     };
     const agentRes = await tableExportOp.execute({ set_id: ZONE_SET.id, basis: 'mesh', format: 'csv' }, ctx);
-    assert.ok(agentRes && 'native_json' in agentRes, 'zones.table.export succeeds across cacheState/collapsed/visible updates');
+    assert.ok(agentRes && typeof agentRes === 'object' && 'native_json' in agentRes, 'zones.table.export succeeds across cacheState/collapsed/visible updates');
   });
 
   it('refuses when renderer is lost during wait, when a published pending peer is replaced/unloaded, and fences zones.writeback.apply', async () => {
@@ -2416,8 +2416,9 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     // Step 1: whole-set apportionment caches both straddlers (element 2 and element 102).
     await exportZoneTable(ZONE_SET, 'mesh', 'csv', () => {});
     const beforeDrain = useViewerStore.getState().zoneApportionment.get(ZONE_SET.id);
-    assert.ok(beforeDrain?.byElement.has(2), 'element 2 cached before drain');
-    assert.ok(beforeDrain?.byElement.has(102), 'element 102 cached before drain');
+    assert.ok(beforeDrain, 'apportionment entry cached before drain');
+    assert.ok(beforeDrain.byElement.has(2), 'element 2 cached before drain');
+    assert.ok(beforeDrain.byElement.has(102), 'element 102 cached before drain');
     const staleRow102 = beforeDrain.byElement.get(102)!;
 
     // Step 2: simulate an Exploded lift (pendingMeshTranslations queued + drained, changing neither mutationVersion nor geometryContentVersion nor modelPlacement).
@@ -2701,7 +2702,7 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
       version: DOCUMENT_VERSION,
       id: 'doc-drain-scope',
       name: 'Drain Scope Doc',
-      page: { size: 'A4', orientation: 'portrait', marginMm: 15 },
+      page: { size: 'A4', orientation: 'portrait' },
       blocks: [
         { kind: 'table', id: 'blk-plain', source: { kind: 'list', list: plainList } },
         { kind: 'table', id: 'blk-zone', source: { kind: 'list', list: zoneVolumeList } },

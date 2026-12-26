@@ -4,6 +4,7 @@
 
 import { recordsInEffect, type Mutation } from '@ifc-lite/mutations';
 import { decodeIfcString } from '@ifc-lite/encoding';
+import { serializeStringSlot } from './attribute-slot-types.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { readRelation } from './step-property-set-index.js';
 import { entityLineText, hasEmptySourceMembers, type PropertySetContext } from './step-property-set-readers.js';
@@ -58,6 +59,7 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
     if (row.type === 'CREATE_ENTITY' && made.get(row.entityId)?.creationId === row.id) pending.set(row.entityId, row.id);
   }
   const changed = new Map<number, RecordSlots>();
+  const positionalNames = new Set<number>();
   function read(id: number): RecordSlots | undefined {
     const existing = changed.get(id);
     if (existing) return existing;
@@ -155,8 +157,13 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
       const value = row.newValue ?? null;
       // Named reference edits carry the STEP token. Positional edits carry its native value.
       try {
-        record.slots[slot] = row.type === 'UPDATE_ATTRIBUTE' && slot !== NAME && typeof value === 'string'
-          ? value : serializeStepValue(value);
+        if (record.type === PROPERTY_SET && slot === NAME && row.type === 'UPDATE_ATTRIBUTE') {
+          // Emission writes the positional override last, even if the named edit arrived later.
+          if (!positionalNames.has(id) && typeof value === 'string') record.slots[slot] = serializeStringSlot(value);
+        } else {
+          record.slots[slot] = row.type === 'UPDATE_ATTRIBUTE' && typeof value === 'string' ? value : serializeStepValue(value);
+          if (record.type === PROPERTY_SET && slot === NAME) positionalNames.add(id);
+        }
       } catch {
         // swallow-ok: the normal mutation writer reports unreadable values at emission.
       }

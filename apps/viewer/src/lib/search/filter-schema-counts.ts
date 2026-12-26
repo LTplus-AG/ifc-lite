@@ -151,6 +151,15 @@ function once<K extends 'psets' | 'qtos' | 'values'>(counts: ModelCounts, part: 
   return counts[part];
 }
 
+/** The places in `sample` of the edited elements it holds, found in one pass however many elements are edited. */
+function placesIn(sample: Uint32Array, edited: readonly number[]): Map<number, number> {
+  const wanted = new Set(edited), places = new Map<number, number>();
+  for (let place = 0; place < sample.length && places.size < wanted.size; place++) {
+    if (wanted.has(sample[place])) places.set(sample[place], place);
+  }
+  return places;
+}
+
 type ReadSets = (id: number, view: MutablePropertyView) => NamedSet[];
 
 function countSets(counts: NameCounts, sets: readonly NamedSet[], by: 1 | -1): void {
@@ -164,9 +173,9 @@ function countSets(counts: NameCounts, sets: readonly NamedSet[], by: 1 | -1): v
 
 /** The set and member names in use: `counted` corrected by the edited elements. */
 function currentNames(counted: CountedNames, now: Recount, view: MutablePropertyView, read: ReadSets): Map<string, Set<string>> {
-  const delta: NameCounts = new Map();
+  const delta: NameCounts = new Map(), places = placesIn(counted.ids, now.edited);
   for (const id of now.edited) {
-    const scanned = counted.ids.includes(id);
+    const scanned = places.has(id);
     if (scanned) countSets(delta, read(id, now.unedited), -1);
     if (scanned || now.changed.has(id)) countSets(delta, read(id, view), 1);
   }
@@ -244,9 +253,9 @@ function changedValues(store: IfcDataStore, view: MutablePropertyView, counted: 
     eachPropertyValue(store, id, from, (key, value) => { const list = values.get(key); if (list) list.push(value); else values.set(key, [value]); });
     return values;
   };
-  const delta = new Map<string, Map<string, number>>();
+  const delta = new Map<string, Map<string, number>>(), places = placesIn(counted.propertyIds, now.edited);
   for (const id of now.edited) {
-    const place = counted.propertyIds.indexOf(id);
+    const place = places.get(id) ?? -1;
     if (place < 0 && !now.changed.has(id)) continue;
     const before = place < 0 ? new Map<string, string[]>() : read(id, now.unedited), after = read(id, view);
     for (const key of new Set([...before.keys(), ...after.keys()])) {
@@ -289,7 +298,10 @@ export function recountValues(store: IfcDataStore, view: MutablePropertyView): F
       else propertyValues.delete(key);
     }
     // These edits do not change what an element gives to the other lists, but an edited element outside the sample joins it.
-    const joined = (sample: Uint32Array) => now.edited.filter((id) => now.changed.has(id) && !sample.includes(id));
+    const joined = (sample: Uint32Array) => {
+      const places = placesIn(sample, now.edited);
+      return now.edited.filter((id) => now.changed.has(id) && !places.has(id));
+    };
     const materials = new Set(counted.materials), predefinedTypes = new Set(counted.predefinedTypes);
     const systems = new Set(counted.systems), classifications = new Set(counted.classifications);
     for (const id of joined(counted.materialIds)) addMaterials(store, id, materials);

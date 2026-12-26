@@ -161,9 +161,10 @@ fn effective_unit(units: &DeclaredUnits, unit_type: &str) -> DeclaredUnit {
         let derived_name = |sup: &str| {
             if length.name.is_empty() { String::new() } else { format!("{}{sup}", length.name) }
         };
+        let readable = |scale: f64| if scale.is_finite() && scale > 0.0 { scale } else { f64::NAN };
         match unit_type {
-            "AREAUNIT" => return DeclaredUnit { scale: length.scale.powi(2), name: derived_name("\u{00B2}") },
-            "VOLUMEUNIT" => return DeclaredUnit { scale: length.scale.powi(3), name: derived_name("\u{00B3}") },
+            "AREAUNIT" => return DeclaredUnit { scale: readable(length.scale.powi(2)), name: derived_name("\u{00B2}") },
+            "VOLUMEUNIT" => return DeclaredUnit { scale: readable(length.scale.powi(3)), name: derived_name("\u{00B3}") },
             _ => {}
         }
     }

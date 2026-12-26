@@ -648,6 +648,14 @@
    "later": {"records": ["#1=IFCCONTEXTDEPENDENTUNIT(#5,.LENGTHUNIT.,'span');", "#5=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);", "#11=IFCQUANTITYAREA('Area',$,$,1.,$);", "#12=IFCQUANTITYVOLUME('Volume',$,$,1.,$);"], "assigned": ["#1"]},
    "apart": [],
    "dropped": []
+  },
+  {
+   "name": "overflowing_length_scale_area_differs_from_explicit",
+   "why": "A huge length scale whose square/cube overflows f64 is unreadable and must not compare equal to an explicit finite area/volume unit.",
+   "first": {"records": ["#1=IFCCONVERSIONBASEDUNIT(#5,.LENGTHUNIT.,'HUGE',#6);", "#5=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.E200),#7);", "#7=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);"], "assigned": ["#1", "#2", "#3"]},
+   "later": {"records": ["#1=IFCCONVERSIONBASEDUNIT(#5,.LENGTHUNIT.,'HUGE',#6);", "#5=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.E200),#7);", "#7=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", "#11=IFCQUANTITYAREA('Area',$,$,1.,$);", "#12=IFCQUANTITYVOLUME('Volume',$,$,1.,$);"], "assigned": ["#1"]},
+   "apart": ["area", "volume"],
+   "dropped": []
   }
  ]
 }

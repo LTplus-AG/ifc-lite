@@ -915,6 +915,11 @@ leaves the subscriptions and the store's publication unchanged. Check a
 "hidden" panel experiment against a fiber census: collapsing the left panel
 keeps the hierarchy mounted and rendering, so it bounds nothing.
 
+## Hierarchy rebuilds with pending property edits (#15259)
+
+Restrict relationship resolution to edited relationship candidates before reading base values.
+Check candidates for net changes and keep source-id order so undo and member ordering survive the faster rebuild.
+
 ## Post-cut sliver bisection removed (#10511)
 
 The native mesh census found one changed wall across the capped fixture

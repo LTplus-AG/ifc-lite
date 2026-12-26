@@ -153,8 +153,9 @@ function lenientCurrentTypeOwnQuantities(store: IfcDataStore, typeId: number, vi
         if (setId !== undefined && ownIds.has(setId)) own.push(set);
         else related.push(set);
     }
-    const known = new Set(own.map(setIdentityKey));
+    const known = new Set(own.filter((set) => set.name || set.globalId).map(setIdentityKey));
     return [...own, ...related.filter((set) => {
+        if (!set.name && !set.globalId) return true;
         const key = setIdentityKey(set);
         if (known.has(key)) return false;
         known.add(key);

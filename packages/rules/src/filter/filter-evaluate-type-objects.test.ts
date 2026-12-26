@@ -560,5 +560,15 @@ describe('evaluateFilterRules — type object parity with and without mutation v
     const dupRelStore = await new IfcParser().parseColumnar(new TextEncoder().encode(dupRelTypeQto).buffer as ArrayBuffer, { disableWorkerScan: true }) as unknown as IfcDataStore;
     assertAllThreeStates(dupRelStore, [Rule.ifcType(['IfcWallType']), Rule.quantity('Qto_DupRel', 'Ar', 'gt', 1)], 'AND', []);
     assertAllThreeStates(dupRelStore, [Rule.ifcType(['IfcWallType']), Rule.quantity('Qto_DupRel', 'Len', 'gt', 1)], 'AND', [200]);
+
+    // Unnamed related quantity sets with neither Name nor GlobalId are retained as distinct sets across all three states.
+    const unnamedRelTypeQto = dupRelTypeQto
+      .replace('#290=IFCELEMENTQUANTITY(\'0DupQset0000000000001A\',$,\'Qto_DupRel\',$,$,(#291));',
+        '#290=IFCELEMENTQUANTITY($,$,$,$,$,(#291));')
+      .replace('#293=IFCELEMENTQUANTITY(\'0DupQset0000000000001A\',$,\'Qto_DupRel\',$,$,(#294));',
+        '#293=IFCELEMENTQUANTITY($,$,$,$,$,(#294));');
+    const unnamedRelStore = await new IfcParser().parseColumnar(new TextEncoder().encode(unnamedRelTypeQto).buffer as ArrayBuffer, { disableWorkerScan: true }) as unknown as IfcDataStore;
+    assertAllThreeStates(unnamedRelStore, [Rule.ifcType(['IfcWallType']), Rule.quantity('', 'Ar', 'gt', 1)], 'AND', [200]);
+    assertAllThreeStates(unnamedRelStore, [Rule.ifcType(['IfcWallType']), Rule.quantity('', 'Len', 'gt', 1)], 'AND', [200]);
   });
 });

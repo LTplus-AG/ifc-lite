@@ -13,7 +13,7 @@ import { addClassificationInStore } from './classification.js';
 import { copyBatchInStore } from './copy-batch.js';
 import { addCostItemToStore } from './cost.js';
 import { splitElementInStore } from './element-split.js';
-import { addGroupToStore, readGroupInStore } from './group.js';
+import { addGroupToStore, readGroupInStore, updateGroupInStore } from './group.js';
 import { addOrdinaryElementInStore } from './ordinary-element.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
 import { schemaAttributes } from './schema-attributes.js';
@@ -99,12 +99,15 @@ it('keeps text on positional and schema-driven builders alongside real reference
   expect(slots(space.spaceId).slice(5, 10)).toEqual([expect.stringMatching(/^#\d+$/), expect.stringMatching(/^#\d+$/), "'.A.'", '.ELEMENT.', '.INTERNAL.']);
   expect(slots(item)[5]).toBe("'.A.'");
   expect(slots(classification).slice(0, 3)).toEqual(["'*'", "'#12'", "'$'"]);
-  expect(readGroupInStore(context, group)).toMatchObject(names);
+  const current = readGroupInStore(context, group);
+  expect(current).toMatchObject(names);
+  updateGroupInStore(context, current, { Name: '$', Description: '#12', ObjectType: '.A.', RelatedObjects: [] });
+  expect(splitStepTopLevel(save().get(group.expressId)!.body).slice(2)).toEqual(["'$'", "'#12'", "'.A.'"]);
 });
 
 it.each(['shared', 'own'] as const)('copies product text with a %s shape, never walking a quoted reference (#14669)', async shape => {
   const { store, editor, save } = await session(sample
-    .replace("'Wall',$,$,#1235,#1230,$,$", "'#12','$','*',#1235,#1230,'.A.',.NOTDEFINED.")
+    .replace("'Wall',$,$,#1235,#1230,$,$", () => "'#12','$','*',#1235,#1230,'.A.',.NOTDEFINED.")
     .replace('#1230=IFCPRODUCTDEFINITIONSHAPE($,$,', "#1230=IFCPRODUCTDEFINITIONSHAPE('#1230','*',"));
   const [made] = copyBatchInStore(store, editor, [1222], [{ offset: [2, 0, 0] }], { shape });
   const rows = save();

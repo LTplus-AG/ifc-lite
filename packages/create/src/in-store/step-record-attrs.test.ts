@@ -37,3 +37,8 @@ describe('readFileRecord width (#13610)', () => {
     expect(() => readFileRecord(store, view, 2)).toThrow('Cannot copy STEP record #2');
   });
 });
+
+it('keeps quoted text distinct from references, enums, booleans and omissions in copied records (#14669)', () => {
+  const args = "'#12',#12,'.A.',.A.,'*',*,'$',$,('#1','#2'),IFCLABEL('.T.'),IFCBOOLEAN(.T.)";
+  expect(copied(args)).toBe(args);
+});

@@ -13,6 +13,7 @@ import { useViewerStore } from '@/store';
 import { fakeSession, roomYjs } from '@/test/collab-room-harness.js';
 import { joinRoom, leaveRoom, stepFile } from '@/test/room-viewer-harness.js';
 import { pathForEntity, registerStoreSlot } from './entity-paths.js';
+import { bindFileRecords } from './file-records.js';
 import { roomSlotRef } from './model-slot-ref.js';
 import { applyRemoteAttribute, attachRemoteApply } from './mutation-bridge.js';
 import { hydrateStructuredEntityAttributes } from './room-structured-attributes.js';
@@ -52,6 +53,7 @@ async function stepOwnerPeer() {
   const ownerStore = await parse(STEP);
   const ownerView = new MutablePropertyView(ownerStore.properties, 'owner');
   registerStoreSlot(ownerStore, roomSlotRef(0));
+  bindFileRecords(author.doc, collab, roomSlotRef(0), ownerStore, undefined);
   const rejected: string[] = [];
   const warnings: unknown[][] = [];
   const originalWarn = console.warn;

@@ -90,6 +90,7 @@ export const noticesEn = {
   'notices.edit.planeSection': 'Section workplanes are not supported yet.',
   'notices.edit.reopenForGeometry': 'Reopen this IFC with Edit mode on to load editable geometry.',
   'notices.edit.hostedSchema': 'Openings, doors and windows are authored in IFC2X3, IFC4 and IFC4X3 models only',
+  'notices.edit.hostedJoinedRoom': 'Openings, doors and windows cannot be placed by someone who joined a room yet. The person who shared the file can place them.',
   'notices.edit.sharedWithoutRecords': 'This shared model is missing the file records needed to add elements on this storey. The person who shared it has to share it again in a new room before you can add elements here.',
   'notices.edit.sharedFileRecordsUnusable': 'People who joined cannot add elements on this storey because the shared file’s placement or context records could not be read or exceed the sharing limit. Correct the source file before sharing it again.',
   'notices.edit.placementChain': 'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain',

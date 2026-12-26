@@ -50,12 +50,13 @@ export interface HostedFillOptions {
 
 const FILL_TYPE: Readonly<Record<'door' | 'window', string>> = { door: 'IFCDOOR', window: 'IFCWINDOW' };
 
-/** Why a model cannot take hosted elements at all (D2: IFC5 / IFCX models are refused), or null. */
+/** Why a model cannot take hosted elements at all (D2: IFC5 / IFCX models and joined rooms are refused), or null. */
 export function hostedFillRefusal(state: ViewerState, modelId: string): Refusal | null {
   const dataStore = state.models.get(modelId)?.ifcDataStore;
   if (!dataStore) return modelUnavailable(modelId);
+  if (dataStore.sharedFile) return refusal('notices.edit.hostedJoinedRoom');
   const schema = String(recordSchemaOf(dataStore) ?? 'IFC4').toUpperCase();
-  if (schema === 'IFC5' || (!dataStore.sharedFile && (dataStore.sourceKind === 'tabular' || !dataStore.source || dataStore.source.byteLength === 0))) {
+  if (schema === 'IFC5' || dataStore.sourceKind === 'tabular' || !dataStore.source || dataStore.source.byteLength === 0) {
     return refusal('notices.edit.hostedSchema');
   }
   return null;

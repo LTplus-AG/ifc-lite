@@ -45,7 +45,7 @@ export function withOwnRows(side: SetOverlaySnapshot, ofOther?: OfOther): SetOve
 /** What a row says beside its value: type, unit, data type, and whether a unit was removed. Undefined where a record does not tell. */
 type Details = readonly [type?: number, unit?: string | null, dataType?: string | null, unitRemoved?: boolean];
 /** A set that wrote a value, or that had it before an edit (`old`), so that undoing this edit writes it. */
-interface Writer { set: string; details: Details; old: boolean }
+interface Writer { set: string; details: Details; old: boolean; undone?: boolean }
 /** The sets that wrote one joined text, as far as the journal has been read; by value, the latest last. */
 interface Writers { last: string; byValue: Map<string, Writer[]> }
 
@@ -68,12 +68,16 @@ function alike(a: Details, b: Details, marks = false): boolean {
  * edit in it, so the content of a row counts too: it is the row of the set that last wrote this content. */
 class RowOwners {
   private readonly texts = new Map<string, Writers>();
+  /** Foreign entries dropped from unmarked legacy `setOverlay` snapshots, keyed by the claiming `(entityId, set, member)`. */
+  private readonly misattributed = new Map<string, Row[]>();
 
   /** The sets that `row` can be of, the most likely last, or undefined where the journal does not know its text or
-   * value. Where no set wrote all that the row says, its value alone counts. */
-  private setsWith(text: string, row: Row): Set<string> | undefined {
-    const writers = this.texts.get(text)?.byValue.get(valueKey(row.operation, row.value));
-    if (!writers) return undefined;
+   * value. Where no set wrote all that the row says, its value alone counts. When `liveOnly` is set, undone writes
+   * are ignored so an undone edit never steals a live row. */
+  private setsWith(text: string, row: Row, liveOnly = false): Set<string> | undefined {
+    const all = this.texts.get(text)?.byValue.get(valueKey(row.operation, row.value));
+    const writers = liveOnly ? all?.filter(writer => !writer.undone) : all;
+    if (!writers?.length) return undefined;
     const details = rowDetails(row), same = writers.filter(writer => alike(details, writer.details));
     const exact = same.filter(writer => alike(details, writer.details, true));
     const found = [exact, same, writers].find(({ length }) => length > 0) ?? [], wrote = found.filter(({ old }) => !old);
@@ -82,12 +86,14 @@ class RowOwners {
     return sets;
   }
 
-  private write(text: string, set: string, value: string, details: Details): Map<string, Writer[]> {
+  private write(text: string, set: string, value: string, details: Details, undone = false): Map<string, Writer[]> {
     const known = this.texts.get(text) ?? { last: set, byValue: new Map<string, Writer[]>() };
     this.texts.set(text, known);
     known.last = set;
-    const others = (known.byValue.get(value) ?? []).filter(writer => writer.old || writer.set !== set || !sameOverlayValue(writer.details, details));
-    known.byValue.set(value, [...others, { set, details, old: false }]);
+    const others = (known.byValue.get(value) ?? []).filter(
+      writer => writer.old || Boolean(writer.undone) !== undone || writer.set !== set || !sameOverlayValue(writer.details, details),
+    );
+    known.byValue.set(value, [...others, { set, details, old: false, ...(undone && { undone }) }]);
     return known.byValue;
   }
 
@@ -97,7 +103,7 @@ class RowOwners {
     const deletes = type.startsWith('DELETE');
     // A record with a unit mark says so when there is no unit.
     const byValue = this.write(text, set, valueKey(deletes ? 'DELETE' : 'SET', newValue), deletes ? []
-      : [record.valueType ?? record.quantityType, unit ?? (unitRemoved === undefined ? undefined : null), record.dataType, unitRemoved]);
+      : [record.valueType ?? record.quantityType, unit ?? (unitRemoved === undefined ? undefined : null), record.dataType, unitRemoved], Boolean(record.undone));
     if (oldValue === undefined || oldValue === null) return;
     const value = valueKey('SET', oldValue), details: Details = [record.oldValueType ?? record.oldQuantityType, record.oldUnit, record.oldDataType];
     const writers = byValue.get(value) ?? [];
@@ -121,21 +127,31 @@ class RowOwners {
       if (side.kind === 'property' && side.detachedGlobalIds) return false;
       if (own(text, row)) return false;
       const sets = this.setsWith(text, row);
-      return sets ? [...sets].at(-1) !== set : listed || (this.texts.get(text)?.last ?? set) !== set;
+      const other = sets ? [...sets].at(-1) !== set : listed || (this.texts.get(text)?.last ?? set) !== set;
+      if (other && text.startsWith(prefix)) {
+        const key = overlayRowKey(entityId, set, text.slice(prefix.length));
+        const dropped = this.misattributed.get(key) ?? [];
+        dropped.push(row);
+        this.misattributed.set(key, dropped);
+      }
+      return other;
     });
     sides.before = settled(sides.before);
     sides.after = settled(sides.after, wrote);
-    for (const [name, row] of ownRows(sides.after)) if (wrote(prefix + name, row)) this.write(prefix + name, set, valueKey(row.operation, row.value), rowDetails(row));
+    for (const [name, row] of ownRows(sides.after)) if (wrote(prefix + name, row)) this.write(prefix + name, set, valueKey(row.operation, row.value), rowDetails(row), Boolean(record.undone));
   }
 
-  /** Undoing an edit of `Q` in 4.2.3 also gave `Q` the live row of `Q:X`. Give it back to the set that wrote its content. */
+  /** Undoing an edit of `Q` in 4.2.3/5.4.0 also gave `Q` the live row of `Q:X`. Give it back only when an unmarked
+   * legacy `setOverlay` of `(entityId, set)` actually dropped that exact row as foreign and a non-undone writer owns it. */
   settleLive(rows: Array<PropertySnapshotRow | QuantitySnapshotRow>, created: Iterable<readonly [entityId: number, set: PropertySet | QuantitySet]>): void {
     const members = new Set(Array.from(created, ([id, set]) => ('properties' in set ? set.properties : set.quantities).map(({ name }) => overlayRowKey(id, set.name, name))).flat());
     for (const row of rows) {
-      const [entityId, set, member, value] = row, text = propertyKey(entityId, set, member);
-      const sets = this.setsWith(text, value);
+      const [entityId, set, member, value] = row, key = overlayRowKey(entityId, set, member);
+      if (!this.misattributed.get(key)?.some(entry => sameOverlayValue(entry, value))) continue;
+      const text = propertyKey(entityId, set, member);
+      const sets = this.setsWith(text, value, true);
       // One that an added set lists stays there: undoing an edit of `Q:X.A` wrote the value of `Q.X:A` in both.
-      if (!sets || sets.has(set) || (value.operation === 'SET' && members.has(overlayRowKey(entityId, set, member)))) continue;
+      if (!sets || sets.has(set) || (value.operation === 'SET' && members.has(key))) continue;
       const owner = [...sets].at(-1)!;
       row[1] = owner;
       row[2] = text.slice(propertyKey(entityId, owner, '').length);
@@ -143,18 +159,30 @@ class RowOwners {
   }
 }
 
-/** Decides once, while a saved session is opened, whose rows its earlier records hold: at each edit the
- * journal tells which set wrote them. Where it tells nothing, they stay with the set of the record. */
-export function settleStoredRows({ state, journal }: OverlaySnapshotV1): void {
-  const forgotten = state.forgotten.flatMap(({ expressId, rows }) => rows ? [{ expressId, rows }] : []);
-  const records = [...forgotten.map(({ rows }) => rows.journal), journal].flat();
+function settleScope(
+  records: Mutation[],
+  properties: PropertySnapshotRow[],
+  quantities: QuantitySnapshotRow[],
+  createdProperties: Iterable<readonly [entityId: number, set: PropertySet]>,
+  createdQuantities: Iterable<readonly [entityId: number, set: QuantitySet]>,
+): void {
   if (!records.some(({ setOverlay }) => setOverlay?.before && setOverlay.after && !(setOverlay.before.ownRows && setOverlay.after.ownRows))) return;
   const property = new RowOwners(), quantity = new RowOwners();
   for (const record of records) (record.type.includes('QUANTITY') ? quantity : property).read(record);
-  property.settleLive(state.properties, state.createdSets.property);
-  quantity.settleLive(state.quantities, state.createdSets.quantity);
-  for (const { expressId, rows } of forgotten) {
-    property.settleLive(rows.properties, rows.createdSets.property.map(set => [expressId, set]));
-    quantity.settleLive(rows.quantities, rows.createdSets.quantity.map(set => [expressId, set]));
+  property.settleLive(properties, createdProperties);
+  quantity.settleLive(quantities, createdQuantities);
+}
+
+/** Decides once, while a saved session is opened, whose rows its earlier records hold: at each edit the
+ * journal tells which set wrote them. Where it tells nothing, they stay with the set of the record. */
+export function settleStoredRows({ state, journal }: OverlaySnapshotV1): void {
+  settleScope(journal, state.properties, state.quantities, state.createdSets.property, state.createdSets.quantity);
+  for (const { expressId, rows } of state.forgotten) {
+    if (!rows) continue;
+    settleScope(
+      rows.journal, rows.properties, rows.quantities,
+      rows.createdSets.property.map(set => [expressId, set]),
+      rows.createdSets.quantity.map(set => [expressId, set]),
+    );
   }
 }

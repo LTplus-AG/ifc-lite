@@ -188,12 +188,23 @@ test('complete Swiss terrain stays when a reload of the same area comes back inc
   assert.deepEqual(terrains(), [elsewhere]);
   assert.equal(category()?.status, 'partial');
 
-  // A project moved while the reload ran has left the area of the loaded terrain.
+  // What a reload brings after the project moved is for the old place: complete or not, it stays out.
   const again = await loadFromPanel();
-  const moved = await loadFromPanel('terrain', 'anchor', { gap: 'tile 3 answered 503',
-    whileLoading: () => useViewerStore.setState({ georefMutations: new Map([['anchor', { mapConversion: { eastings: 2_600_500 } }]]) }) });
-  assert.notEqual(moved, again);
-  assert.deepEqual(terrains(), [moved]);
+  const shifted = { min: { x: 500, y: 0, z: 0 }, max: { x: 520, y: 12, z: 20 } };
+  const moves = {
+    georeference: () => useViewerStore.setState({ georefMutations: new Map([['anchor', { mapConversion: { eastings: 2_600_500 } }]]) }),
+    'geometry alone': () => useViewerStore.getState().updateModel('anchor', {
+      geometryResult: { ...anchor.geometryResult!, coordinateInfo: { ...coordinateInfo, shiftedBounds: shifted, originalBounds: shifted } },
+    }),
+  };
+  for (const [by, whileLoading] of Object.entries(moves)) for (const gap of ['tile 3 answered 503', '']) {
+    useViewerStore.setState({ georefMutations: new Map() });
+    useViewerStore.getState().updateModel('anchor', { geometryResult: anchor.geometryResult });
+    assert.equal(await loadFromPanel('terrain', 'anchor', { gap, whileLoading }), again, by);
+    assert.deepEqual(inScene(), ['anchor', again], by);
+    assert.deepEqual([category()?.status, category()?.modelId], ['done', again], by);
+    assert.equal(useViewerStore.getState().siteContextAbort, null, 'the run is over');
+  }
 });
 
 test('only the arriving kind is replaced: a loaded parcel stays when terrain arrives', async () => {

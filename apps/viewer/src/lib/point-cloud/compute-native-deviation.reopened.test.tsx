@@ -10,9 +10,11 @@
  * COPC LOD refreshes, and refuse cleanly when shapes are unreadable, displaced or changed.
  */
 
+import 'fake-indexeddb/auto';
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, it } from 'node:test';
+import type { StoreApi } from 'zustand';
 import type { MeshData } from '@ifc-lite/geometry';
 import { ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
 import type { CopcLodNode } from '@ifc-lite/pointcloud';
@@ -28,8 +30,11 @@ import { analysisStampOf, isAnalysisStale } from '@/hooks/useAnalysisStaleness';
 import { analyticsDeviationOperations } from '@/lib/agent-tools/operations/analytics-deviation';
 import type { OperationExecutionContext } from '@/lib/agent-tools/operations/contract';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
+import { geometryBackingCommand } from '@/lib/geometry-backing/backing-debug-hook';
+import type { TapState } from '@/lib/geometry-backing/store-backing-tap';
 import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { storedSceneDrawn } from '@/lib/geometry-backing/stored-scene-read';
+import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
@@ -1144,4 +1149,146 @@ it('#14770 COPC LOD refresh waits for unrelated stored scene read, coalesces chu
   assert.equal(state().pointCloudDeviationRevision, revBefore3, 'closing the model does not bump deviation revision');
   assert.equal(state().pointCloudDeviationComputed, false, 'stale deviation run is invalidated when model closes while waiting');
   assert.equal(state().pointCloudColorMode, 'rgb', 'colour mode reverts from deviation when invalidated');
+});
+
+it('#14770 replacing the OPFS analysis backing with different vertices refuses in-flight readback and rebuilds cached BVH', async () => {
+  // 1. Backing changes from A to B (same IDs, different vertices) while A's readMeshes is still in flight.
+  await firstOpening();
+  const scene1 = await reopen();
+  const harness1 = installDeviationRenderer(scene1);
+  const store1 = model().ifcDataStore;
+  const orig1 = getOpfsAnalysisBacking(store1)!;
+  let readsA = 0;
+  let resolveA!: (meshes: MeshData[]) => void;
+  setOpfsAnalysisBacking(store1, {
+    ...orig1,
+    readMeshes: () => {
+      readsA += 1;
+      return new Promise<MeshData[]>((resolve) => { resolveA = resolve; });
+    },
+  });
+
+  const pending = computeNativeDeviation(harness1.renderer, 1.0);
+  for (let i = 0; i < 40 && readsA === 0; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(readsA, 1, 'backing A read started');
+
+  setOpfsAnalysisBacking(store1, {
+    ...orig1,
+    readMeshes: async () => [wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1]), wall(5, 40, [1, 0, 0, 1])],
+  });
+  resolveA([wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1]), wall(5, 20, [1, 0, 0, 1])]);
+
+  await assert.rejects(pending, ModelShapesChangedError, 'stale backing A readback must be refused when backing B replaced it');
+  assert.equal(harness1.dispatches, 0, 'no GPU dispatch with stale backing A vertices');
+
+  // 2. After computing on backing A, swapping to backing B (same IDs, shifted wall 5) must rebuild the cached BVH.
+  await firstOpening();
+  const scene2 = await reopen();
+  const harness2 = installDeviationRenderer(scene2);
+  const runA = await computeNativeDeviation(harness2.renderer, 1.0);
+  assert.deepEqual(runA.result.bounds, { min: [-0.5, 0, -1], max: [21, 1, 1] });
+  const uploadsAfterA = harness2.bvhUploads;
+
+  const store2 = model().ifcDataStore;
+  const orig2 = getOpfsAnalysisBacking(store2)!;
+  setOpfsAnalysisBacking(store2, {
+    ...orig2,
+    readMeshes: async () => [wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1]), wall(5, 40, [1, 0, 0, 1])],
+  });
+  const runB = await computeNativeDeviation(harness2.renderer, 1.0);
+  assert.ok(harness2.bvhUploads > uploadsAfterA, 'BVH must be rebuilt when OPFS analysis backing changes');
+  assert.deepEqual(runB.result.bounds, { min: [-0.5, 0, -1], max: [41, 1, 1] }, 'rebuilt BVH reflects backing B vertices');
+});
+
+it('#14770 released __legacy__ model without a models map entry computes deviation instead of failing with noMeshError', async () => {
+  const scene = await firstOpening([]);
+  const loaded = state().models.get(MODEL)!;
+  const legacyGeometry = loaded.geometryResult!;
+  const legacyStore = loaded.ifcDataStore!;
+  useViewerStore.setState({ models: new Map(), geometryResult: legacyGeometry, ifcDataStore: legacyStore });
+  const harness = installDeviationRenderer(scene);
+  const tapStore = useViewerStore as unknown as StoreApi<TapState>;
+  await geometryBackingCommand(tapStore, undefined, {
+    action: 'start',
+    options: { database: { name: `deviation-legacy-released-${process.pid}`, locks: null } } as never,
+  });
+  try {
+    const rows = await geometryBackingCommand(tapStore, undefined, { action: 'seal' }) as Array<{ complete: boolean }>;
+    assert.ok(rows.length > 0 && rows.every((r) => r.complete), 'legacy backing sealed');
+    releaseCpuMeshBuffers(legacyGeometry.meshes);
+    const run = await computeNativeDeviation(harness.renderer, 1.0);
+    assert.equal(run.result.bvhTriangles, 36, 'released __legacy__ flat meshes are read back for deviation');
+    assert.deepEqual(run.result.bounds, { min: [0, 0, 0], max: [21, 1, 1] });
+  } finally {
+    await geometryBackingCommand(tapStore, undefined, { action: 'stop' });
+  }
+});
+
+it('#14770 deleting an element while GPU recomputes invalidates stale colours while preserving a newer completed run', async () => {
+  // 1. Direct computeNativeDeviation + DeviationPanel: recompute, delete during GPU work -> stale Run 1 is invalidated.
+  await firstOpening();
+  const scene1 = await reopen();
+  let holdGpu = false;
+  let gpuEntered = false;
+  let releaseGpu = () => {};
+  const harness1 = installDeviationRenderer(scene1, {
+    delayCompute: () => {
+      if (!holdGpu) return Promise.resolve();
+      gpuEntered = true;
+      return new Promise<void>((resolve) => { releaseGpu = resolve; });
+    },
+  });
+
+  await computeNativeDeviation(harness1.renderer, 1.0);
+  assert.equal(state().pointCloudDeviationComputed, true);
+  assert.equal(state().pointCloudColorMode, 'deviation');
+
+  holdGpu = true;
+  render(<DeviationPanel triangleCount={36} />);
+  const btn = () => [...document.querySelectorAll('button')].find((b) => /Compute deviation|Computing…|Recompute/.test(b.textContent ?? ''));
+  assert.ok(btn());
+  click(btn()!);
+  for (let i = 0; i < 50 && !gpuEntered; i++) await advance(10);
+  assert.ok(gpuEntered, 'recompute entered GPU compute pass');
+
+  editable().deleteEntity(1);
+  releaseGpu();
+  for (let i = 0; i < 50 && !CHANGED.test(document.body.textContent ?? ''); i++) await advance(15);
+  assert.match(document.body.textContent ?? '', CHANGED, 'panel reports model changed during recompute');
+  assert.equal(state().pointCloudDeviationComputed, false, 'stale previous deviation run must be invalidated after deletion during recompute');
+  assert.equal(state().pointCloudColorMode, 'rgb', 'colour mode reverts from deviation when stale run is invalidated');
+  cleanup();
+
+  // 2. A newer completed run on the updated geometry must stay intact when an older superseded recompute fails.
+  await firstOpening();
+  const scene2 = await reopen();
+  let callIndex = 0;
+  let run2Entered = false;
+  let releaseRun2 = () => {};
+  const harness2 = installDeviationRenderer(scene2, {
+    delayCompute: () => {
+      callIndex += 1;
+      if (callIndex !== 2) return Promise.resolve();
+      run2Entered = true;
+      return new Promise<void>((resolve) => { releaseRun2 = resolve; });
+    },
+  });
+
+  await computeNativeDeviation(harness2.renderer, 1.0);
+  const run2 = computeNativeDeviation(harness2.renderer, 1.0);
+  for (let i = 0; i < 50 && !run2Entered; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(run2Entered, 'run 2 entered GPU pass');
+
+  editable().deleteEntity(1);
+  const run3 = await computeNativeDeviation(harness2.renderer, 1.0);
+  assert.equal(run3.result.bvhTriangles, 60, 'newer run 3 succeeds on post-delete geometry');
+  const rev3 = state().pointCloudDeviationRevision;
+  assert.equal(state().pointCloudDeviationComputed, true);
+  assert.equal(state().pointCloudColorMode, 'deviation');
+
+  releaseRun2();
+  await assert.rejects(run2, ModelShapesChangedError, 'older run 2 rejects with ModelShapesChangedError');
+  assert.equal(state().pointCloudDeviationComputed, true, 'newer completed run 3 remains computed');
+  assert.equal(state().pointCloudColorMode, 'deviation', 'newer completed run 3 keeps deviation colour mode');
+  assert.equal(state().pointCloudDeviationRevision, rev3, 'newer completed run 3 revision is unchanged');
 });

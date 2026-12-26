@@ -26,6 +26,7 @@ import { storedSceneRead, storedSceneReadFor, storedSceneReadRevision, subscribe
 import {
   getOpfsAnalysisBacking,
   hasOpfsFlatEntity,
+  subscribeOpfsAnalysisBacking,
   type OpfsAnalysisBacking,
 } from '@/services/opfs-cache/opfs-analysis-backing';
 import { toGlobalIdFromModels } from '@/store/globalId';
@@ -205,39 +206,70 @@ export function subscribeStoredMeshAreaPlan(
   onStoreChange: () => void,
 ): () => void {
   let active = true;
+  let backingCheckQueued = false;
   listeners.add(onStoreChange);
   const unsubRead = subscribeStoredSceneRead(onStoreChange);
+  const seenBackings = new Map<string, OpfsAnalysisBacking | undefined>();
 
-  if (plan.targets.size > 0 && !requestErrorsByToken.has(plan.request)) {
-    const entries = [...plan.targets.entries()].map(([modelKey, model]) => ({
-      modelKey,
-      model,
-      backing: backingFor(model),
-    }));
+  const runPlan = () => {
+    if (!active || plan.targets.size === 0) return;
+    const entries: Array<{ modelKey: string; model: StoredAreaModel; backing: OpfsAnalysisBacking | undefined }> = [];
+    for (const [modelKey, model] of plan.targets) {
+      const backing = backingFor(model);
+      seenBackings.set(modelKey, backing);
+      if (!getCachedStoredMeshAreas(model)) entries.push({ modelKey, model, backing });
+    }
+    if (entries.length === 0) return;
     void Promise.all(entries.map(({ model }) => loadStoredMeshAreas(model))).then((outcomes) => {
       if (!active) return;
       const errors = new Map<string, string>();
+      let needsRetry = false;
       let hasActiveOutcome = false;
       outcomes.forEach((outcome, index) => {
-        if (outcome.status === 'superseded') return;
         const { modelKey, model, backing } = entries[index];
-        if (backingFor(model) !== backing) return;
-        hasActiveOutcome = true;
-        if (outcome.status === 'rejected') {
-          errors.set(modelKey, outcome.reason);
+        const current = backingFor(model);
+        if (outcome.status === 'superseded' || current !== backing) {
+          if (seenBackings.get(modelKey) !== current) needsRetry = true;
+          return;
         }
+        hasActiveOutcome = true;
+        if (outcome.status === 'rejected') errors.set(modelKey, outcome.reason);
       });
+      if (needsRetry) {
+        requestErrorsByToken.delete(plan.request);
+        revision += 1;
+        onStoreChange();
+        runPlan();
+        return;
+      }
       if (!hasActiveOutcome) return;
       requestErrorsByToken.set(plan.request, errors);
       revision += 1;
       onStoreChange();
     });
-  }
+  };
+
+  const unsubBacking = subscribeOpfsAnalysisBacking(() => {
+    if (!active || backingCheckQueued || plan.targets.size === 0) return;
+    backingCheckQueued = true;
+    queueMicrotask(() => {
+      backingCheckQueued = false;
+      if (!active) return;
+      if (![...plan.targets].some(([key, model]) => seenBackings.get(key) !== backingFor(model))) return;
+      requestErrorsByToken.delete(plan.request);
+      revision += 1;
+      onStoreChange();
+      runPlan();
+    });
+  });
+
+  if (plan.targets.size > 0 && !requestErrorsByToken.has(plan.request)) runPlan();
 
   return () => {
     active = false;
     listeners.delete(onStoreChange);
     unsubRead();
+    unsubBacking();
   };
 }
 
@@ -258,11 +290,7 @@ const modelKeyFor = (models: ReadonlyMap<string, FederatedModel>, ref: EntityRef
  * instanced-only, and federation-alignment-rescaled models.
  */
 export function planStoredMeshAreaTargets({
-  refs,
-  models,
-  legacyModel,
-  residentByModel,
-  mutationViews,
+  refs, models, legacyModel, residentByModel, mutationViews,
 }: StoredAreaLookupContext): Map<string, StoredAreaModel> {
   const targets = new Map<string, StoredAreaModel>();
   const occurrenceOwnersCache = new Map<string, ReadonlySet<number>>();
@@ -271,11 +299,9 @@ export function planStoredMeshAreaTargets({
     const globalId = toGlobalIdFromModels(models, ref.modelId, ref.expressId);
     if (residentByModel.get(modelKey)?.residentIds.has(globalId)) continue;
     const model: StoredAreaModel | undefined = models.size === 0 ? legacyModel : models.get(modelKey);
-    if (!model || targets.has(modelKey)) continue;
-    if (mutationViews.get(modelKey)?.isDeleted(ref.expressId)) continue;
+    if (!model || targets.has(modelKey) || mutationViews.get(modelKey)?.isDeleted(ref.expressId)) continue;
     if (!hasStoredFlatMesh(model, ref.expressId, globalId, occurrenceOwnersCache)) continue;
     if (!geometryVolumesSurviveAlignment(model.federationAlignmentStatus)) continue;
-    if (getCachedStoredMeshAreas(model)) continue;
     targets.set(modelKey, model);
   }
   return targets;
@@ -314,65 +340,34 @@ export function resolveSelectionMeshAreas(
   const meshAreaRescaledReasons = new Set<string>();
   const meshAreas: Array<number | undefined> = [];
   const occurrenceOwnersCache = new Map<string, ReadonlySet<number>>();
+  const pushEntry = (entry: MeshAreaEntry | undefined) => {
+    if (entry?.incomplete) meshAreaIncomplete += 1;
+    meshAreas.push(entry?.area);
+  };
 
   for (const ref of refs) {
     const modelKey = modelKeyFor(models, ref);
     const globalId = toGlobalIdFromModels(models, ref.modelId, ref.expressId);
-    if (mutationViews.get(modelKey)?.isDeleted(ref.expressId)) {
-      meshAreas.push(undefined);
-      continue;
-    }
+    if (mutationViews.get(modelKey)?.isDeleted(ref.expressId)) { meshAreas.push(undefined); continue; }
     const residentSource = meshAreasByModel.get(modelKey);
-    if (residentSource?.residentIds.has(globalId)) {
-      const entry = residentSource.areas.get(globalId);
-      if (!entry) {
-        meshAreas.push(undefined);
-      } else {
-        if (entry.incomplete) meshAreaIncomplete += 1;
-        meshAreas.push(entry.area);
-      }
-      continue;
-    }
+    if (residentSource?.residentIds.has(globalId)) { pushEntry(residentSource.areas.get(globalId)); continue; }
 
     const model: StoredAreaModel | undefined = models.size === 0 ? legacyModel : models.get(modelKey);
     const targetReading = ref.modelId === 'legacy'
       ? (storedSceneReadFor('legacy') !== undefined || (models.size === 0 && storedSceneRead() !== undefined))
       : storedSceneReadFor(ref.modelId) !== undefined;
-    if (targetReading && (!model || !model.ifcDataStore || !model.geometryResult)) {
-      meshAreaLoading += 1;
-      continue;
-    }
-    if (
-      model
-      && !mutationViews.get(modelKey)?.isDeleted(ref.expressId)
-      && hasStoredFlatMesh(model, ref.expressId, globalId, occurrenceOwnersCache)
-    ) {
+    if (targetReading && (!model || !model.ifcDataStore || !model.geometryResult)) { meshAreaLoading += 1; continue; }
+    const cachedStored = model ? getCachedStoredMeshAreas(model) : undefined;
+    if (model && (cachedStored?.has(ref.expressId) || hasStoredFlatMesh(model, ref.expressId, globalId, occurrenceOwnersCache))) {
       if (!geometryVolumesSurviveAlignment(model.federationAlignmentStatus)) {
         meshAreaRescaled += 1;
         meshAreaRescaledReasons.add(resolveI18n('modelLoad.shapesDisplaced', { model: model.name }));
         continue;
       }
-      const cachedStored = getCachedStoredMeshAreas(model);
-      if (cachedStored) {
-        const entry = cachedStored.get(ref.expressId);
-        if (!entry) {
-          meshAreas.push(undefined);
-        } else {
-          if (entry.incomplete) meshAreaIncomplete += 1;
-          meshAreas.push(entry.area);
-        }
-        continue;
-      }
+      if (cachedStored) { pushEntry(cachedStored.get(ref.expressId)); continue; }
       const errorReason = requestErrors?.get(modelKey);
-      if (errorReason) {
-        meshAreaUnreadable += 1;
-        meshAreaUnreadableReasons.add(errorReason);
-        continue;
-      }
-      if (!storedSettled) {
-        meshAreaLoading += 1;
-        continue;
-      }
+      if (errorReason) { meshAreaUnreadable += 1; meshAreaUnreadableReasons.add(errorReason); continue; }
+      if (!storedSettled) { meshAreaLoading += 1; continue; }
     }
 
     meshAreas.push(undefined);

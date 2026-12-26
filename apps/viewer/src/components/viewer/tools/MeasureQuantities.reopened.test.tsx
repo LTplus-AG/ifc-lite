@@ -30,6 +30,7 @@ import {
   firstOpening,
   installBrowser,
   MODEL,
+  OCCURRENCES,
   reopen,
   restoreBrowser,
   wall,
@@ -634,4 +635,101 @@ it('#14770/#14752 unrelated model B storedSceneRead does not mark incomplete tar
   } finally {
     endOtherRead(true);
   }
+});
+
+it('#14770 reopened secondary owner of a colour-merged flat mesh keeps its flat area even when it also has an instanced part', async () => {
+  // Wall 4 has an instanced occurrence ([4, 6]) AND is a secondary owner in a colour-merged flat mesh [1+4].
+  await firstOpening(OCCURRENCES, [colourMergedMesh(wall(1, 0, [1, 0, 0, 1]), wideWall(4))]);
+  await reopen();
+  const spy = spyReadMeshes(MODEL);
+
+  // Instanced-only Wall 3 still triggers zero OPFS reads.
+  select({ modelId: MODEL, expressId: 3 });
+  render(<Probe />);
+  assert.equal(spy.count(), 0, 'instanced-only Wall 3 triggers no OPFS read');
+  assert.equal(latest?.summary?.meshArea.withMesh, 0);
+
+  // Selecting Wall 4 must read OPFS and report its 10 m² flat triangles despite also having an instanced part.
+  select({ modelId: MODEL, expressId: 4 });
+  await waitFor(() => latest?.summary?.meshArea.withMesh === 1, 'secondary flat owner with instanced part resolves flat area', 500);
+  assert.equal(spy.count(), 1, 'Wall 4 triggered one OPFS read');
+  assert.equal(latest?.summary?.meshArea.total, 10, 'Wall 4 gets its 10 m² flat triangles from colour-merged mesh');
+  cleanup();
+
+  // Even on a pre-existing OPFS cache whose flatEvidence omitted secondary owner #4, cached stored areas still resolve #4.
+  await firstOpening();
+  await reopen();
+  const storedModel = useViewerStore.getState().models.get(MODEL)!;
+  const origBacking = getOpfsAnalysisBacking(storedModel.ifcDataStore!)!;
+  let legacyReads = 0;
+  setOpfsAnalysisBacking(storedModel.ifcDataStore!, {
+    ...origBacking,
+    flatEvidence: [{ expressId: 1 }, { expressId: 5 }],
+    readMeshes: async () => {
+      legacyReads += 1;
+      return [colourMergedMesh(wall(1, 0, [1, 0, 0, 1]), wideWall(4)), wall(5, 20, [1, 0, 0, 1])];
+    },
+  });
+
+  select({ modelId: MODEL, expressId: 1 });
+  render(<Probe />);
+  await waitFor(() => latest?.summary?.meshArea.total === 6, 'primary owner loads legacy backing', 1000);
+  assert.equal(legacyReads, 1);
+
+  select({ modelId: MODEL, expressId: 4 });
+  assert.equal(latest?.summary?.meshArea.withMesh, 1, 'cached stored area resolves secondary owner with instanced part');
+  assert.equal(latest?.summary?.meshArea.total, 10);
+  assert.equal(legacyReads, 1);
+});
+
+it('#14770 replacing the OPFS analysis backing while selection stays fixed loads the new backing automatically', async () => {
+  await firstOpening();
+  await reopen();
+  const store = useViewerStore.getState().models.get(MODEL)!.ifcDataStore!;
+  const orig = getOpfsAnalysisBacking(store)!;
+  let resolveA!: (meshes: MeshData[]) => void;
+  let readsA = 0;
+  setOpfsAnalysisBacking(store, {
+    ...orig,
+    readMeshes: () => {
+      readsA += 1;
+      return new Promise<MeshData[]>((resolve) => { resolveA = resolve; });
+    },
+  });
+
+  // Selection stays fixed on Wall 1 across backing replacements.
+  select({ modelId: MODEL, expressId: 1 });
+  render(<Probe />);
+  await waitFor(() => readsA === 1, 'backing A read started', 1500);
+
+  let readsB = 0;
+  setOpfsAnalysisBacking(store, {
+    ...orig,
+    readMeshes: async () => {
+      readsB += 1;
+      return [wideWall(1), wideWall(2), wideWall(5)];
+    },
+  });
+  await waitFor(() => latest?.summary?.meshArea.total === 10, 'fixed selection loads replacement backing B automatically', 1000);
+  assert.equal(readsB, 1, 'replacement backing B was read once');
+
+  // Late A settlement must not overwrite B or force a reread.
+  await act(async () => {
+    resolveA([wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1]), wall(5, 20, [1, 0, 0, 1])]);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  });
+  assert.equal(latest?.summary?.meshArea.total, 10, 'late backing A did not overwrite B');
+  assert.equal(readsB, 1, 'late backing A did not reread B');
+
+  // Replacing an already-cached backing with backing C also refreshes the fixed selection.
+  let readsC = 0;
+  setOpfsAnalysisBacking(store, {
+    ...orig,
+    readMeshes: async () => {
+      readsC += 1;
+      return [wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1]), wall(5, 20, [1, 0, 0, 1])];
+    },
+  });
+  await waitFor(() => latest?.summary?.meshArea.total === 6, 'post-cache backing swap refreshes fixed selection', 1000);
+  assert.equal(readsC, 1, 'post-cache replacement backing C was read once');
 });

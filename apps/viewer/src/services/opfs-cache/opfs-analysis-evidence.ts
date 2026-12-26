@@ -74,6 +74,12 @@ export function packAnalysisEvidence(
       if (bounds) row.placementAabb = row.placementAabb ? AABBUtils.union(row.placementAabb, bounds) : bounds;
     }
     if (mesh.geometryVolume !== undefined) row.geometryVolume = mesh.geometryVolume;
+    if (mesh.entityIds) {
+      for (let i = 0; i < mesh.entityIds.length; i++) {
+        const owner = mesh.entityIds[i];
+        if (!flat.has(owner)) flat.set(owner, { expressId: owner });
+      }
+    }
   }
   const ids = new Set([
     ...(instanced.instancedGeometryHashes?.keys() ?? []),

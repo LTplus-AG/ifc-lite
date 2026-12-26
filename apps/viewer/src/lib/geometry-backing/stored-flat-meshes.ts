@@ -22,7 +22,7 @@ import { isSeededSnapshot, sharedMeshedIds } from '@/lib/object-count';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { placementSnapshot, placementSnapshotIsCurrent } from '@/lib/model-placement/placement-snapshot';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
-import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
+import { getOpfsAnalysisBacking, type OpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { FederatedModel, ViewerState } from '@/store';
 import { instancedPartMissing, storedOccurrenceOwners } from '@/store/instancedShardQueue';
 import { getViewerState } from '@/store/viewerStoreHandle';
@@ -75,6 +75,17 @@ export function keepsFlatMeshesStored({ ifcDataStore: store, geometryResult }: M
   return Boolean(geometryResult && ((store && getOpfsAnalysisBacking(store)) || isSeededSnapshot(geometryResult)));
 }
 
+function meshOwnerIds(meshes: readonly Pick<MeshData, 'expressId' | 'entityIds'>[], count = meshes.length): Set<number> {
+  const ids = new Set<number>();
+  for (let i = 0; i < count; i++) {
+    const mesh = meshes[i];
+    if (!mesh) continue;
+    ids.add(mesh.expressId);
+    if (mesh.entityIds) for (let j = 0; j < mesh.entityIds.length; j++) ids.add(mesh.entityIds[j]);
+  }
+  return ids;
+}
+
 /** The model's stored flat meshes, in its local ids; null when it keeps its meshes in memory. Throws rather than return a part of them. */
 export async function readStoredFlatMeshes(model: Model): Promise<MeshData[] | null> {
   const { ifcDataStore: store, geometryResult } = model;
@@ -89,11 +100,7 @@ export async function readStoredFlatMeshes(model: Model): Promise<MeshData[] | n
   } catch (error) {
     throw new ModelShapesUnreadableError(model, error);
   }
-  const read = new Set<number>();
-  for (const mesh of meshes) {
-    read.add(mesh.expressId);
-    if (mesh.entityIds) for (let i = 0; i < mesh.entityIds.length; i++) read.add(mesh.entityIds[i]);
-  }
+  const read = meshOwnerIds(meshes);
   for (const { expressId } of backing.flatEvidence) {
     if (!read.has(expressId)) throw new ModelShapesUnreadableError(model, new Error(`Stored element ${expressId} has no mesh`));
   }
@@ -186,13 +193,7 @@ export function assertModelShapesComplete(
   const { ifcDataStore: store, geometryResult } = model;
   if (!store || !geometryResult || !getOpfsAnalysisBacking(store)) return;
   const idOf = (mesh: Pick<MeshData, 'expressId'>) => mesh.expressId;
-  const flat = new Set<number>();
-  for (let i = 0; i < flatCount; i++) {
-    const mesh = meshes[i];
-    if (!mesh) continue;
-    flat.add(mesh.expressId);
-    if (mesh.entityIds) for (let j = 0; j < mesh.entityIds.length; j++) flat.add(mesh.entityIds[j]);
-  }
+  const flat = meshOwnerIds(meshes, flatCount);
   const materialized = new Set(meshes.slice(flatCount).map(idOf));
   const inScene = fromScene ? sceneInstancesOf(state, model.id) : () => false, remeshed = new Set(geometryResult.meshes.map(idOf));
   const instanced = (id: number) => materialized.has(id) || inScene(id);
@@ -212,7 +213,7 @@ export function assertModelShapesComplete(
 export const drawsStoredMeshes = (model: FederatedModel): boolean => model.visible !== false && keepsFlatMeshesStored(model);
 
 interface BoundModel {
-  model: FederatedModel; meshes: readonly MeshData[]; count: number; frame: CoordinateInfo | undefined; place: ReturnType<typeof placementSnapshot>;
+  model: FederatedModel; backing: OpfsAnalysisBacking | undefined; meshes: readonly MeshData[]; count: number; frame: CoordinateInfo | undefined; place: ReturnType<typeof placementSnapshot>;
   /** Undefined when edits do not matter. */
   edits: ShapeEdits | undefined;
 }
@@ -231,16 +232,18 @@ export function bindStoredModels(modelIds?: Iterable<string>, ignoreEdits = fals
   for (const model of state.models.values()) {
     if ((scope && !scope.has(model.id)) || !keepsFlatMeshesStored(model)) continue;
     const meshes = model.geometryResult?.meshes ?? [];
-    bound.set(model.id, { model, meshes, count: meshes.length, frame: model.geometryResult?.coordinateInfo, place: placementSnapshot(state, [model.id], false),
+    const backing = model.ifcDataStore ? getOpfsAnalysisBacking(model.ifcDataStore) : undefined;
+    bound.set(model.id, { model, backing, meshes, count: meshes.length, frame: model.geometryResult?.coordinateInfo, place: placementSnapshot(state, [model.id], false),
       edits: ignoreEdits ? undefined : shapeEdits(state, model.id) });
   }
   return bound.size ? bound : undefined;
 }
 
 /** Refuse when a bound model was closed, loaded again, partly meshed again or edited in a way that can change a shape: the operation holds shapes of both states. */
-function assertStillBound({ model, meshes, count, edits }: BoundModel): void {
+function assertStillBound({ model, backing, meshes, count, edits }: BoundModel): void {
   const state = getViewerState(), now = state.models.get(model.id);
-  if (now?.ifcDataStore !== model.ifcDataStore || now.geometryResult?.meshes !== meshes || meshes.length !== count
+  const liveBacking = now?.ifcDataStore ? getOpfsAnalysisBacking(now.ifcDataStore) : undefined;
+  if (now?.ifcDataStore !== model.ifcDataStore || liveBacking !== backing || now.geometryResult?.meshes !== meshes || meshes.length !== count
     || (edits && shapesEditedSince(edits, state, model.id))) throw new ModelShapesChangedError(model);
 }
 
@@ -314,7 +317,7 @@ export function withStoredFlatMeshes(geometry: GeometryResult, stored: StoredMes
       meshes = mergeStoredFlatMeshes(state, model.id, read, meshes);
       continue;
     }
-    if (storedElementAbsent(model, state, new Set(meshes.map((mesh) => mesh.expressId)))) {
+    if (storedElementAbsent(model, state, meshOwnerIds(meshes))) {
       throw new ModelShapesUnreadableError(model, new Error('The stored meshes were not read before this export'));
     }
   }

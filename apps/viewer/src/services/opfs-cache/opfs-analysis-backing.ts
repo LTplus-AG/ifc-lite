@@ -20,9 +20,21 @@ interface AnalysisState {
   bounds?: Map<number, EntityWorldAabb | undefined>;
 }
 const byStore = new WeakMap<IfcDataStore, AnalysisState>();
+const backingListeners = new Set<() => void>();
+
+function notifyBackingChange(): void {
+  for (const listener of backingListeners) listener();
+}
+
+/** Subscribe to OPFS analysis backing replacements or removals. */
+export function subscribeOpfsAnalysisBacking(listener: () => void): () => void {
+  backingListeners.add(listener);
+  return () => { backingListeners.delete(listener); };
+}
 
 export function setOpfsAnalysisBacking(store: IfcDataStore, backing: OpfsAnalysisBacking): void {
   byStore.set(store, { backing });
+  notifyBackingChange();
 }
 
 export function getOpfsAnalysisBacking(store: IfcDataStore): OpfsAnalysisBacking | undefined {
@@ -30,7 +42,7 @@ export function getOpfsAnalysisBacking(store: IfcDataStore): OpfsAnalysisBacking
 }
 
 export function clearOpfsAnalysisBacking(store: IfcDataStore): void {
-  byStore.delete(store);
+  if (byStore.delete(store)) notifyBackingChange();
 }
 
 /** Build the flat lookup on demand. Presence is useful even for pieces without bounds. */

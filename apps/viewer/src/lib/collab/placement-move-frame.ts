@@ -209,6 +209,8 @@ export interface FileCarrierState {
   readonly yaw: number;
   /** True when an ancestor has a room turn that the file refused (`placementLeftOut`). */
   readonly omittedAncestor: boolean;
+  /** Monotonic sum of ancestor yaw writes currently in the owner's file. */
+  readonly ancestorTurnCount: number;
 }
 
 /**
@@ -228,21 +230,24 @@ export function ancestorCarrierYawInFile(
 ): FileCarrierState | null {
   if (!store.entityIndex?.byId) return null;
   const ownPid = asRef(attributesOf(store, entityId, view)?.[5]);
-  if (ownPid === undefined) return { yaw: 0, omittedAncestor: false };
+  if (ownPid === undefined) return { yaw: 0, omittedAncestor: false, ancestorTurnCount: 0 };
   const walked = walkPlacementChain(ownPid, (id) => {
     const entity = entityOf(store, id, view);
     return entity && entity.type.toUpperCase() === 'IFCLOCALPLACEMENT' ? asRef(entity.attributes[0]) : undefined;
   });
   if (walked.end === 'cycle') return null;
-  if (walked.ids.length <= 1) return { yaw: 0, omittedAncestor: false };
+  if (walked.ids.length <= 1) return { yaw: 0, omittedAncestor: false, ancestorTurnCount: 0 };
 
   let totalYaw = 0;
   let omittedAncestor = false;
+  let ancestorTurnCount = 0;
   for (let i = 1; i < walked.ids.length; i++) {
     const pid = walked.ids[i]!;
     const owners = ownersAtPlacement(store, pid, view);
     let appliedHere = false;
     for (const ancestorId of owners) {
+      const entry = filePlacements.get(ancestorId);
+      ancestorTurnCount += entry?.turnCount ?? 0;
       if (placementLeftOut.has(toGlobalId(ancestorId))) {
         const path = pathForEntity(store, ancestorId);
         const curr = path ? placementApi.getEntityPlacement(doc, path) : null;
@@ -250,7 +255,7 @@ export function ancestorCarrierYawInFile(
         if (curr && Math.abs(yawOf(curr) - yawOf(base)) > FRAME_YAW_EPS) omittedAncestor = true;
       }
       if (appliedHere) continue;
-      const dyaw = filePlacements.get(ancestorId)?.yaw ?? 0;
+      const dyaw = entry?.yaw ?? 0;
       if (Math.abs(dyaw) > FRAME_YAW_EPS) {
         if (isPlacementAxisTilted(store, pid, view)) return null;
         totalYaw += dyaw;
@@ -258,7 +263,7 @@ export function ancestorCarrierYawInFile(
       }
     }
   }
-  return { yaw: totalYaw, omittedAncestor };
+  return { yaw: totalYaw, omittedAncestor, ancestorTurnCount };
 }
 
 export interface ComposedMovePlan {

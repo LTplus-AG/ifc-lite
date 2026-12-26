@@ -17,7 +17,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { deletedRoomEntity } from '@/lib/collab/deleted-room-entities';
 import { collabNotice } from '@/lib/collab/collab-notices';
 import { pathForEntity } from '@/lib/collab/entity-paths';
-import { ancestorCarrierYawInDoc, ancestorCarrierYawInFile, composeMoveAtCarrierYaw, convertMoveFrameYup } from '@/lib/collab/placement-move-frame';
+import { ancestorCarrierYawInDoc, ancestorCarrierYawInFile, composeMoveAtCarrierYaw, convertMoveFrameYup, FRAME_YAW_EPS } from '@/lib/collab/placement-move-frame';
 import type { BakedFilePlacement, CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import { hasOwnFile } from '@/lib/collab/placement-into-file';
 import { placementPoints, type Vec3 } from '@/lib/collab/placement-point';
@@ -142,11 +142,15 @@ export function applyMirroredPlacementEdit(params: {
     const carrierYawNow = fileCarrier?.yaw ?? (prevFile.carrierYaw ?? 0);
     const rotatedPrev = convertMoveFrameYup(prevFile.move, prevFile.carrierYaw ?? 0, carrierYawNow);
     const by: Vec3 = [deltaIfc[0], deltaIfc[2], -deltaIfc[1]];
+    const prevTurnCount = prevFile.turnCount ?? 0;
+    const ancestorTurnCount = fileCarrier?.ancestorTurnCount ?? (prevFile.ancestorTurnCount ?? 0);
     file.set(entityId, {
       move: [rotatedPrev[0] + by[0], rotatedPrev[1] + by[1], rotatedPrev[2] + by[2]],
       plainMove: [prevPlain[0] + by[0], prevPlain[1] + by[1], prevPlain[2] + by[2]],
       yaw: prevFile.yaw + deltaYaw,
       carrierYaw: carrierYawNow,
+      turnCount: Math.abs(deltaYaw) > FRAME_YAW_EPS ? prevTurnCount + 1 : prevTurnCount,
+      ancestorTurnCount,
     });
   }
   return true;

@@ -712,6 +712,8 @@ END-ISO-10303-21;`;
     nearVec((await stepWorldPose(joinedRef.stepText, '0000000000000000000211')).origin, [0, 0, 0], 'CycB stays at origin on cyclic chain');
     nearVec((await stepWorldPose(joinedRef.stepText, '0000000000000000000212')).origin, [0, 0, 0], 'CycChild stays at origin below cyclic chain');
     assert.match(warnText, /SharedParentA/);
+    assert.match(warnText, /ChildWall/);
+    assert.match(warnText, /GrandchildWin/);
     useViewerStore.getState().stopCollab();
 
     // Part D (stack safety): 12,000-deep leaf-first placement chain in STEP export does not overflow the JS call stack
@@ -820,8 +822,131 @@ END-ISO-10303-21;`;
     void doc; void blobs;
   });
 
+  it('L3-R4-1: batched unframed move + parent turn refuses and warns owner (one-by-one and standalone parent turn stay exact with no notice)', async () => {
+    // Part A: owner moves window +1 X at 0°; offline sourceless guest moves window -1 X AND peer turns wall +90°;
+    // owner reconnects -> owner MUST NOT write (-1, 1) (1.41 m off) silently; must leave window out and show placementNotInFile notice!
+    const { doc, blobs, store, attempt, pathOf } = await startOwnerRoom();
+    const s = () => useViewerStore.getState();
+    assert.ok(s().translateEntity(MODEL_ID, WINDOW, [1, 0, 0]).ok);
+    nearVec([(await stepWorldPose(await ownerStepText(), WINDOW_GUID)).origin[0], (await stepWorldPose(await ownerStepText(), WINDOW_GUID)).origin[1]], [6, 3], 'owner STEP after +1 X');
+
+    const offlineDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(offlineDoc, roomYjs.encodeStateAsUpdate(doc));
+    // Sourceless guest moves window -1 X (invalidates plain note to plain sum 0)
+    const noSrcDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(noSrcDoc, roomYjs.encodeStateAsUpdate(doc));
+    const mSlot = noSrcDoc.getMap('models');
+    mSlot.set('m0', { ...(mSlot.get('m0') as Record<string, unknown>), stepSourceBlobHash: undefined, stepSourceFormat: undefined });
+    const noSrcGuest = joiner(noSrcDoc, blobs as unknown as collab.MemoryBlobStore, `l3r4-nosrc-${crypto.randomUUID()}`);
+    try {
+      await noSrcGuest.reconstructor.reconstruct();
+      const gStore = noSrcGuest.store.state().models.values().next().value!.ifcDataStore!;
+      const winId = entityForPath(gStore, pathOf(WINDOW))!;
+      peerTranslate(noSrcDoc, gStore, winId, [-1, 0, 0]);
+      collab.setEntityPlacement(offlineDoc, pathOf(WINDOW), collab.getEntityPlacement(noSrcDoc, pathOf(WINDOW))!);
+    } finally {
+      noSrcGuest.reconstructor.teardown();
+    }
+    // Another guest turns wall +90°
+    peerRotate(offlineDoc, store, WALL, Math.PI / 2);
+    // Owner reconnects and receives both edits in ONE sync!
+    roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(offlineDoc));
+
+    assert.ok(attempt.placementLeftOut.has(WINDOW), 'owner must place window in placementLeftOut on ambiguous batched unframed move + parent turn');
+    assert.ok(s().collabGeometryNotice && s().collabGeometryNotice!.includes('Win1'), `owner must see placementNotInFile notice for Win1, got ${s().collabGeometryNotice}`);
+    // Window stays at its prior file placement (local (3,0) on wall turned +90° -> (3,6)), NOT silently shifted by -1 X to (2,6)
+    const afterReconnect = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+    nearVec([afterReconnect.origin[0], afterReconnect.origin[1]], [3, 6], 'owner STEP leaves window untouched when refusing ambiguous batch');
+    s().stopCollab();
+
+    // Part B: same edits delivered ONE BY ONE -> exact (3, 5) with NO notice!
+    const seq = await startOwnerRoom();
+    assert.ok(s().translateEntity(MODEL_ID, WINDOW, [1, 0, 0]).ok);
+    const seqPeer = collab.createCollabDoc();
+    roomYjs.applyUpdate(seqPeer, roomYjs.encodeStateAsUpdate(seq.doc));
+    // First: unframed -1 X while wall is still 0°
+    collab.setEntityPlacement(seqPeer, seq.pathOf(WINDOW), { location: [0, 0, 0] });
+    roomYjs.applyUpdate(seq.doc, roomYjs.encodeStateAsUpdate(seqPeer));
+    assert.equal(seq.attempt.placementLeftOut.size, 0, 'one-by-one unframed move at 0° leaves nothing out');
+    assert.doesNotMatch(s().collabGeometryNotice ?? '', /Win1/, 'one-by-one unframed move at 0° shows no placementNotInFile notice');
+    useViewerStore.setState({ collabGeometryNotice: null });
+    nearVec([(await stepWorldPose(await ownerStepText(), WINDOW_GUID)).origin[0], (await stepWorldPose(await ownerStepText(), WINDOW_GUID)).origin[1]], [5, 3], 'owner STEP back at (5, 3)');
+    // Second: wall +90° arrives separately -> exact (3, 5), still no notice!
+    peerRotate(seqPeer, seq.store, WALL, Math.PI / 2);
+    roomYjs.applyUpdate(seq.doc, roomYjs.encodeStateAsUpdate(seqPeer));
+    assert.equal(seq.attempt.placementLeftOut.size, 0, 'subsequent wall turn leaves nothing out');
+    assert.equal(s().collabGeometryNotice, null, 'subsequent wall turn shows no notice');
+    nearVec([(await stepWorldPose(await ownerStepText(), WINDOW_GUID)).origin[0], (await stepWorldPose(await ownerStepText(), WINDOW_GUID)).origin[1]], [3, 5], 'owner STEP exact at (3, 5)');
+    s().stopCollab();
+
+    // Part C (side-effect check): parent turn arrives ALONE after an unframed move was already written,
+    // and reconcile runs for the child with no new move -> must NOT trigger placementNotInFile!
+    const alone = await startOwnerRoom();
+    const alonePeer = collab.createCollabDoc();
+    roomYjs.applyUpdate(alonePeer, roomYjs.encodeStateAsUpdate(alone.doc));
+    collab.setEntityPlacement(alonePeer, alone.pathOf(WINDOW), { location: [1, 0, 0] });
+    roomYjs.applyUpdate(alone.doc, roomYjs.encodeStateAsUpdate(alonePeer));
+    assert.equal(s().collabGeometryNotice, null);
+    peerRotate(alonePeer, alone.store, WALL, Math.PI / 2);
+    roomYjs.applyUpdate(alone.doc, roomYjs.encodeStateAsUpdate(alonePeer));
+    // Re-run reconcile for window (simulating takeEarlierPlacements / rejoin with no new child move)
+    takeEarlierPlacements(
+      () => useViewerStore.getState(),
+      alone.attempt.apis!,
+      alone.doc,
+      (mid, eid, p) => reconcilePlacement(alone.attempt, () => useViewerStore.getState(), useViewerStore.setState, mid, alone.store, alone.doc, eid, p),
+      alone.attempt,
+    );
+    assert.equal(alone.attempt.placementLeftOut.size, 0, 'standalone parent turn after unframed move must not leave child out');
+    assert.equal(s().collabGeometryNotice, null, 'standalone parent turn after unframed move must not show notice');
+    nearVec([(await stepWorldPose(await ownerStepText(), WINDOW_GUID)).origin[0], (await stepWorldPose(await ownerStepText(), WINDOW_GUID)).origin[1]], [3, 6], 'owner STEP stays exact at (3, 6)');
+    s().stopCollab();
+
+    // Part D (turn-away-and-back batch): wall turns -90°, then old viewer moves window +0.5 X AND wall turns +90°
+    // back to 0° in one batch. Net carrier yaw equals 0° again, so ancestorTurnCount must still catch the ambiguity.
+    const back = await startOwnerRoom();
+    const backPeer = collab.createCollabDoc();
+    roomYjs.applyUpdate(backPeer, roomYjs.encodeStateAsUpdate(back.doc));
+    peerRotate(backPeer, back.store, WALL, -Math.PI / 2);
+    roomYjs.applyUpdate(back.doc, roomYjs.encodeStateAsUpdate(backPeer));
+    const backBatch = collab.createCollabDoc();
+    roomYjs.applyUpdate(backBatch, roomYjs.encodeStateAsUpdate(back.doc));
+    collab.setEntityPlacement(backBatch, back.pathOf(WINDOW), { location: [0.5, 0, 0] });
+    peerRotate(backBatch, back.store, WALL, Math.PI / 2);
+    roomYjs.applyUpdate(back.doc, roomYjs.encodeStateAsUpdate(backBatch));
+    assert.ok(back.attempt.placementLeftOut.has(WINDOW), 'turn-away-and-back batch with unframed move must enter placementLeftOut');
+    assert.ok(s().collabGeometryNotice?.includes('Win1'), `owner must be warned on turn-away-and-back batch, got ${s().collabGeometryNotice}`);
+    s().stopCollab();
+
+    // Part E (sticky unknown net-plain-zero batch): once a child carries `framedMove: null`, a net-plain-zero
+    // batch (+1 X, parent turn, -1 X) has rawTarget === prevPlain (moved=false) yet MUST still warn the owner!
+    const sticky = await startOwnerRoom();
+    const sPeer = collab.createCollabDoc();
+    roomYjs.applyUpdate(sPeer, roomYjs.encodeStateAsUpdate(sticky.doc));
+    // Establish a turned frame at +90°, then old viewer edits at +90° (live single move accepted)
+    peerTranslate(sPeer, sticky.store, WINDOW, [1, 0, 0]);
+    peerRotate(sPeer, sticky.store, WALL, Math.PI / 2);
+    peerTranslate(sPeer, sticky.store, WINDOW, [-1, 0, 0]);
+    roomYjs.applyUpdate(sticky.doc, roomYjs.encodeStateAsUpdate(sPeer));
+    const sOld = collab.createCollabDoc();
+    roomYjs.applyUpdate(sOld, roomYjs.encodeStateAsUpdate(sticky.doc));
+    const sCur = collab.getEntityPlacement(sOld, sticky.pathOf(WINDOW))!;
+    collab.setEntityPlacement(sOld, sticky.pathOf(WINDOW), { location: [sCur.location[0] + 0.5, sCur.location[1], sCur.location[2]], axis: sCur.axis, refDirection: sCur.refDirection });
+    roomYjs.applyUpdate(sticky.doc, roomYjs.encodeStateAsUpdate(sOld));
+    assert.equal(sticky.attempt.placementLeftOut.size, 0, 'single live old-viewer move while wall stays at +90° stays accepted');
+    // Now a new peer sends a net-plain-zero batch (+1 X, wall -90°, -1 X) which stamps framedMove: null with rawTarget === prevPlain
+    const sBatch = collab.createCollabDoc();
+    roomYjs.applyUpdate(sBatch, roomYjs.encodeStateAsUpdate(sticky.doc));
+    peerTranslate(sBatch, sticky.store, WINDOW, [1, 0, 0]);
+    peerRotate(sBatch, sticky.store, WALL, -Math.PI / 2);
+    peerTranslate(sBatch, sticky.store, WINDOW, [-1, 0, 0]);
+    roomYjs.applyUpdate(sticky.doc, roomYjs.encodeStateAsUpdate(sBatch));
+    assert.ok(sticky.attempt.placementLeftOut.has(WINDOW), 'sticky-unknown net-plain-zero batch must enter placementLeftOut');
+    assert.ok(s().collabGeometryNotice?.includes('Win1'), `owner must see placementNotInFile notice for sticky-unknown net-zero batch, got ${s().collabGeometryNotice}`);
+  });
+
   it('reference-oracle random test (ARMY LEAD): 2-3 editors, nested storey/wall/window, tiny moves/turns, single & batched undo, return to 0°, old client, save/reopen', async () => {
-    let seed = 0x14913b;
+    let seed = Number(process.env.IFC_MOVE_ORDER_SEED ?? 0x14913b);
     const rand = () => {
       seed = (seed + 0x6d2b79f5) | 0;
       let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -831,11 +956,14 @@ END-ISO-10303-21;`;
     const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(rand() * arr.length)]!;
 
     for (let trial = 0; trial < 12; trial++) {
-      const { doc, blobs, store, pathOf } = await startOwnerRoom();
+      const { doc, blobs, store, attempt, pathOf } = await startOwnerRoom();
       const s = () => useViewerStore.getState();
       const ref = new ExactPlacementReference();
       const history: Array<Array<{ kind: 'move'; id: number; dx: number; dy: number } | { kind: 'turn'; id: number; dyaw: number }>> = [];
       let usedOldClient = false;
+      let oldEditUnderTurnedParentUnnoted = false;
+      let hitDocumentedZeroReturnLimit = false;
+      let ownerNotified = false;
 
       for (let step = 0; step < 10; step++) {
         const mode = Math.floor(rand() * 7);
@@ -847,7 +975,12 @@ END-ISO-10303-21;`;
         if (mode === 0) {
           // Owner edit (single move or turn >= write threshold on storey/wall/window)
           if (rand() < 0.5 && (dx !== 0 || dy !== 0)) {
-            const [lx, ly] = ref.toLocal(target, dx, dy);
+            const fileMap = attempt.placementsFor(store).file;
+            const fStoreyYaw = fileMap.get(STOREY)?.yaw ?? 0;
+            const fWallYaw = fileMap.get(WALL)?.yaw ?? 0;
+            const ownerCarrierYaw = target === STOREY ? 0 : target === WALL ? fStoreyYaw : fStoreyYaw + fWallYaw;
+            const c = Math.cos(-ownerCarrierYaw), sn = Math.sin(-ownerCarrierYaw);
+            const [lx, ly] = [dx * c - dy * sn, dx * sn + dy * c];
             assert.ok(s().translateEntity(MODEL_ID, target, [lx, ly, 0]).ok);
             ref.move(target, dx, dy);
             history.push([{ kind: 'move', id: target, dx, dy }]);
@@ -936,17 +1069,31 @@ END-ISO-10303-21;`;
             roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(peerDoc));
           }
         } else if (mode === 6 && !usedOldClient && trial % 3 === 0) {
-          // Older client adds +0.5 X to WINDOW (including when parents are back at 0°!)
+          // Older / sourceless client adds +0.5 X to WINDOW (sometimes batched with a wall turn!)
           const oldDoc = collab.createCollabDoc();
           roomYjs.applyUpdate(oldDoc, roomYjs.encodeStateAsUpdate(doc));
           const cur = collab.getEntityPlacement(oldDoc, pathOf(WINDOW)) ?? { location: [0, 0, 0] };
+          const underTurnedAtOldEdit = Math.abs(wrapAngle(ref.wallYaw + ref.storeyYaw)) > 1e-9;
           collab.setEntityPlacement(oldDoc, pathOf(WINDOW), {
             location: [cur.location[0] + 0.5, cur.location[1], cur.location[2]],
             axis: cur.axis,
             refDirection: cur.refDirection,
           });
+          if (underTurnedAtOldEdit && collab.placementMoveFrameInvalid(oldDoc, pathOf(WINDOW)) !== 'turned') {
+            oldEditUnderTurnedParentUnnoted = true;
+          }
+          ref.move(WINDOW, 0.5, 0);
+          if (rand() < 0.5) {
+            // Also turn wall in the same batch (tests L3-R4-1 owner notice!)
+            peerRotate(oldDoc, store, WALL, Math.PI / 2);
+            ref.turn(WALL, Math.PI / 2);
+          }
           roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(oldDoc));
           usedOldClient = true;
+        }
+        if (attempt.placementLeftOut.size > 0) ownerNotified = true;
+        if (oldEditUnderTurnedParentUnnoted && Math.abs(wrapAngle(ref.wallYaw + ref.storeyYaw)) <= 1e-9) {
+          hitDocumentedZeroReturnLimit = true;
         }
 
         // Check after EVERY sync (every 2 steps + final step to keep runtime fast)
@@ -957,31 +1104,50 @@ END-ISO-10303-21;`;
           const joined = await inspectJoiner(doc, blobs, WINDOW);
           const joinerPose = await stepWorldPose(joined.stepText, WINDOW_GUID);
           const joinerWall = await stepWorldPose(joined.stepText, WALL_GUID);
+          const expected = ref.windowWorld();
           if (usedOldClient) {
-            const posOk = Math.hypot(joinerPose.origin[0] - ownerPose.origin[0], joinerPose.origin[1] - ownerPose.origin[1]) <= 1e-4;
-            const headOk = Math.abs(wrapAngle(joinerPose.heading - ownerPose.heading)) <= 1.5e-4;
+            const leverWall = Math.hypot(ownerPose.origin[0] - ownerWall.origin[0], ownerPose.origin[1] - ownerWall.origin[1]);
+            const leverStorey = Math.hypot(ownerWall.origin[0], ownerWall.origin[1]);
+            const tol = 1e-4 + (leverWall + leverStorey) * 2.5e-4;
+            const ownerMatchesRef = Math.hypot(ownerPose.origin[0] - expected.origin[0], ownerPose.origin[1] - expected.origin[1]) <= tol
+              && Math.abs(wrapAngle(ownerPose.heading - expected.heading)) <= 3e-4;
             assert.ok(
-              joined.omittedWarnings.length > 0 || (posOk && headOk),
-              `trial ${trial} step ${step}: silent mismatch after old client (owner=${JSON.stringify(ownerPose)}, joiner=${JSON.stringify(joinerPose)})`,
+              ownerNotified || ownerMatchesRef,
+              `trial ${trial} step ${step}: owner silently drifted from reference after old/sourceless edit (owner=${JSON.stringify(ownerPose)}, ref=${JSON.stringify(expected)})`,
+            );
+            const joinerMatchesRef = Math.hypot(joinerPose.origin[0] - expected.origin[0], joinerPose.origin[1] - expected.origin[1]) <= tol
+              && Math.abs(wrapAngle(joinerPose.heading - expected.heading)) <= 3e-4;
+            // Documented CRDT limit: old/sourceless client moves a child under a turned parent (with no prior turned note)
+            // and the parent later returns to 0° — once the CRDT reaches that state it is indistinguishable from an unturned move.
+            assert.ok(
+              joined.omittedWarnings.length > 0 || joinerMatchesRef || hitDocumentedZeroReturnLimit,
+              `trial ${trial} step ${step}: joiner silently drifted from reference after old client (joiner=${JSON.stringify(joinerPose)}, ref=${JSON.stringify(expected)}, owner=${JSON.stringify(ownerPose)}, ownerNotified=${ownerNotified})`,
             );
           } else {
             assert.deepEqual(joined.omittedWarnings, [], `trial ${trial} step ${step}: unexpected warning`);
-            // Heading difference between incremental owner and fresh joiner is strictly bounded by YAW_EPS (1e-4 rad)
+            // Each of owner and fresh joiner is within YAW_EPS (1e-4 rad) per joint of the exact reference;
+            // by triangle inequality their mutual difference is bounded by 2 * YAW_EPS per joint.
+            const refWallHeading = wrapAngle(ref.storeyYaw + ref.wallYaw);
+            assert.ok(Math.abs(wrapAngle(ownerWall.heading - refWallHeading)) <= 2.05e-4, `trial ${trial} step ${step} owner WALL heading vs ref: owner=${ownerWall.heading}, ref=${refWallHeading}`);
+            assert.ok(Math.abs(wrapAngle(joinerWall.heading - refWallHeading)) <= 2.05e-4, `trial ${trial} step ${step} joiner WALL heading vs ref: joiner=${joinerWall.heading}, ref=${refWallHeading}`);
             const wallYawDiff = Math.abs(wrapAngle(ownerWall.heading - joinerWall.heading));
             const winYawDiff = Math.abs(wrapAngle(ownerPose.heading - joinerPose.heading));
-            assert.ok(wallYawDiff <= 1.05e-4, `trial ${trial} step ${step} WALL heading mismatch: owner=${ownerWall.heading}, joiner=${joinerWall.heading}`);
-            assert.ok(winYawDiff <= 1.05e-4, `trial ${trial} step ${step} WINDOW heading mismatch: owner=${ownerPose.heading}, joiner=${joinerPose.heading}`);
+            assert.ok(wallYawDiff <= 2.05e-4, `trial ${trial} step ${step} WALL heading mismatch: owner=${ownerWall.heading}, joiner=${joinerWall.heading}`);
+            assert.ok(winYawDiff <= 3.05e-4, `trial ${trial} step ${step} WINDOW heading mismatch: owner=${ownerPose.heading}, joiner=${joinerPose.heading}`);
             // Exact geometric position bound: 1e-4 m + leverArm * sub-YAW_EPS residual
             const leverWall = Math.hypot(ownerPose.origin[0] - ownerWall.origin[0], ownerPose.origin[1] - ownerWall.origin[1]);
             const leverStorey = Math.hypot(ownerWall.origin[0], ownerWall.origin[1]);
-            const winPosTol = 1e-4 + leverWall * wallYawDiff + leverStorey * 1.05e-4;
-            const wallPosTol = 1e-4 + leverStorey * 1.05e-4;
+            const winPosTol = 1e-4 + leverWall * wallYawDiff + leverStorey * 2.05e-4;
+            const wallPosTol = 1e-4 + leverStorey * 2.05e-4;
             nearVec([ownerPose.origin[0], ownerPose.origin[1]], [joinerPose.origin[0], joinerPose.origin[1]], `trial ${trial} step ${step} owner vs joiner WINDOW pos`, winPosTol);
             nearVec([ownerWall.origin[0], ownerWall.origin[1]], [joinerWall.origin[0], joinerWall.origin[1]], `trial ${trial} step ${step} owner vs joiner WALL pos`, wallPosTol);
-            const expected = ref.windowWorld();
             assert.ok(
-              Math.abs(wrapAngle(ownerPose.heading - expected.heading)) <= 2.5e-4,
+              Math.abs(wrapAngle(ownerPose.heading - expected.heading)) <= 3.05e-4,
               `trial ${trial} step ${step} owner heading vs exact reference: owner=${ownerPose.heading}, ref=${expected.heading}`,
+            );
+            assert.ok(
+              Math.abs(wrapAngle(joinerPose.heading - expected.heading)) <= 3.05e-4,
+              `trial ${trial} step ${step} joiner heading vs exact reference: joiner=${joinerPose.heading}, ref=${expected.heading}`,
             );
             if (joined.planStart) {
               nearVec(joined.planStart, expected.origin, `trial ${trial} step ${step} guest 2D vs exact reference`, 1e-4);

@@ -8,7 +8,7 @@ import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import { hasOwnFile, placementIntoFile } from '@/lib/collab/placement-into-file';
-import { ancestorCarrierYawInFile, convertMoveFrameYup, topologicalPlacementOrder } from '@/lib/collab/placement-move-frame';
+import { ancestorCarrierYawInFile, convertMoveFrameYup, FRAME_YAW_EPS, topologicalPlacementOrder } from '@/lib/collab/placement-move-frame';
 import { placementPoints, turnedWithModel, type Vec3 } from '@/lib/collab/placement-point';
 import { PLACEMENT_EPS, placementChange, rendererDeltaForPlacement, YAW_EPS, yawOf } from '@/lib/collab/placement-sweep';
 import { roomEntityTargetForPath, roomMeshesFor } from '@/lib/collab/room-model-target';
@@ -136,9 +136,8 @@ function reconcileFile(
     target = convertMoveFrameYup(framedYup, moveFrame.carrierYaw, fileYawNow);
     move = [target[0] - hasMoveAtNow[0], target[1] - hasMoveAtNow[1], target[2] - hasMoveAtNow[2]];
   } else {
-    // Unframed/invalid/unknown fallback: intentional live-owner difference from STEP export.
-    // The live owner already holds the pre-edit state in `file`, so incremental `rawTarget - prevPlain`
-    // keeps single live edits by old/sourceless clients exact; STEP export lacks arrival order and warns.
+    // Unframed/invalid/unknown fallback: safe only while the ancestor yaw in the file has not
+    // changed since the owner last synced this element (`ambiguousOrder` refuses + warns otherwise).
     move = [rawTarget[0] - prevPlain[0], rawTarget[1] - prevPlain[1], rawTarget[2] - prevPlain[2]];
     target = [hasMoveAtNow[0] + move[0], hasMoveAtNow[1] + move[1], hasMoveAtNow[2] + move[2]];
   }
@@ -147,8 +146,16 @@ function reconcileFile(
   const yaw = byYaw - 2 * Math.PI * Math.round(byYaw / (2 * Math.PI));
   const moved = move.some((value) => Math.abs(value) >= PLACEMENT_EPS), turned = Math.abs(yaw) >= YAW_EPS;
   const change = moved || turned ? { target, targetYaw, move: moved ? move : ([0, 0, 0] as Vec3), yaw: turned ? yaw : 0 } : null;
-  const written = change && !fileCarrier?.omittedAncestor ? placementIntoFile(get, modelId, entityId, change.move, change.yaw) : null;
-  const clearedLeftOut = (!change || Boolean(written)) && placementLeftOut.delete(globalId);
+  const frameUnknown = moveFrame?.framedMove === null;
+  const ancestorTurnCountNow = fileCarrier?.ancestorTurnCount ?? (has?.ancestorTurnCount ?? 0);
+  const ancestorTurnedSinceSync = ancestorTurnCountNow !== (has?.ancestorTurnCount ?? 0)
+    || Math.abs(fileYawNow - (has?.carrierYaw ?? 0)) > FRAME_YAW_EPS;
+  const ambiguousOrder = !useFrame && (
+    frameUnknown
+    || (moved && (fileCarrier === null || ancestorTurnedSinceSync))
+  );
+  const written = change && !fileCarrier?.omittedAncestor && !ambiguousOrder ? placementIntoFile(get, modelId, entityId, change.move, change.yaw) : null;
+  const clearedLeftOut = ((!change && !ambiguousOrder) || Boolean(written)) && placementLeftOut.delete(globalId);
   if (written && change) {
     // Undoing an older edit of these records would take this move out of the file, or move only the picture.
     for (const id of written) get().invalidateHistoryForEntity(modelId, id);
@@ -157,14 +164,18 @@ function reconcileFile(
       plainMove: (moved || useFrame) ? rawTarget : prevPlain,
       yaw: turned ? change.targetYaw : (has?.yaw ?? 0),
       carrierYaw: fileYawNow,
+      turnCount: turned ? (has?.turnCount ?? 0) + 1 : (has?.turnCount ?? 0),
+      ancestorTurnCount: ancestorTurnCountNow,
     });
-  } else if (!change) {
+  } else if (!change && !ambiguousOrder) {
     if (has || rawTarget.some((v) => Math.abs(v) >= PLACEMENT_EPS) || target.some((v) => Math.abs(v) >= PLACEMENT_EPS) || Math.abs(targetYaw) >= YAW_EPS) {
       file.set(entityId, {
         move: hasMoveAtNow,
         plainMove: useFrame ? rawTarget : prevPlain,
         yaw: has?.yaw ?? 0,
         carrierYaw: fileYawNow,
+        turnCount: has?.turnCount ?? 0,
+        ancestorTurnCount: ancestorTurnCountNow,
       });
     }
   } else if (!placementLeftOut.has(globalId)) {

@@ -125,6 +125,10 @@ export interface FilePlacement {
   yaw: number;
   /** Ancestor carrier yaw (radians, model +Z CCW) in the file when `move` was written (#14913). */
   carrierYaw?: number;
+  /** Monotonic count of yaw writes to this entity in the owner's file (#14913). */
+  turnCount?: number;
+  /** Sum of ancestor `turnCount` values when this entity was last synced into the owner's file (#14913). */
+  ancestorTurnCount?: number;
 }
 
 /**

@@ -458,7 +458,7 @@ describe('Safari handle-free duplicate replay (#14979)', () => {
     opfs: OpfsStorageClient,
     key: string,
     openScannerDir: (folder: string) => Promise<ReturnType<typeof wrapBrowserDir>>,
-    scoutOverrides?: Partial<ReturnType<typeof makeScout>>,
+    scoutOverrides?: Partial<Options['scout']>,
   ) {
     const firstBlocks = (await jsScanFile(file)).blocks;
     let onReplayReady: (() => void) | undefined;

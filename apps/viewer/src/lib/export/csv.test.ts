@@ -276,9 +276,11 @@ it('the worker script writes the text of the engine, for every table (#15259)', 
   const jobs = MODES.flatMap((mode) => [false, true].map((props) => ({ mode, props })));
   // Straight from the engine, without any code of the export helper.
   const gp = new GeometryProcessor();
-  await gp.init();
-  const expected = jobs.map(({ mode, props }) => new TextDecoder().decode(gp.exportCsv(plain, mode, ',', props)!));
-  gp.dispose();
+  let expected: string[];
+  try {
+    await gp.init();
+    expected = jobs.map(({ mode, props }) => new TextDecoder().decode(gp.exportCsv(plain, mode, ',', props)!));
+  } finally { gp.dispose(); }
   assert.ok(expected.every((csv) => csv.length > 20));
 
   const sent: string[] = [];

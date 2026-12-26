@@ -127,3 +127,25 @@ test('an empty canvas is no drawing: the page has its still there from the momen
   close();
   await pass(frame, 500);
 });
+
+test('a picture that could not be drawn is not told of: the last one is still there', async () => {
+  const { canvas, renderer, frame } = testPage();
+  slow(renderer);
+  const engine = new Engine(canvas, renderer, { start: 1, reducedMotion: true, quality: 'high' });
+  await pass(frame, 5000);
+  mock.method(console, 'error', () => undefined);
+  const draw = Pipeline.prototype.render;
+  const broken = mock.method(Pipeline.prototype, 'render', function render(this: InstanceType<typeof Pipeline>, shot: Shot, ...rest: [never]) {
+    if (shot.modeTo === 'drawing') throw new Error('this frame broke');
+    draw.call(this, shot, ...rest);
+  });
+  engine.setMode('drawing');
+  await pass(frame, 1000);
+  assert.ok(broken.mock.callCount() > 0, 'nothing was tried');
+  assert.deepEqual([engine.state.mode, engine.state.shown, engine.state.ink], ['drawing', 'render', 'light']);
+  broken.mock.restore();
+  await pass(frame, 1000);
+  assert.deepEqual([engine.state.shown, engine.state.ink], ['drawing', 'dark']);
+  engine.dispose();
+  await pass(frame, 500);
+});

@@ -34,17 +34,20 @@ async function change({ from, to, never, stills, after, at }: Case) {
   const { canvas, renderer, frame } = testPage();
   if (!stills) globalThis.fetch = async () => new Response('', { status: 404 });
   const card = slow(renderer, never);
-  const engine = new Engine(canvas, renderer, { start: FIRST, quality: 'high' });
   let drawn = 0;
+  let paper = false;
   const wrong = new Set<string>();
+  const engine = new Engine(canvas, renderer, {
+    start: FIRST, quality: 'high',
+    onFrame: ({ ink }) => { if ((ink === 'dark') !== paper) wrong.add(`${ink} letters on ${paper ? 'paper' : 'a photograph'}`); },
+  });
   const draw = Pipeline.prototype.render;
   const watched = mock.method(Pipeline.prototype, 'render', function render(this: InstanceType<typeof Pipeline>, shot: Shot, ...rest: [never]) {
     drawn += 1;
     const photograph = shot.plates.some(({ instead }) => instead === 1);
     const level = shot.parent.level.root.children.length > 0;
     if (!level && !photograph) wrong.add('nothing to see');
-    const paper = level && shot.modeTo === 'drawing';
-    if ((engine.state.ink === 'dark') !== paper) wrong.add(`${engine.state.ink} letters on ${paper ? 'paper' : 'a photograph'}`);
+    paper = level && shot.modeTo === 'drawing';
     draw.call(this, shot, ...rest);
   });
   await pass(frame, 5000);

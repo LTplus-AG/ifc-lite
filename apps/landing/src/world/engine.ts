@@ -293,8 +293,8 @@ export class Engine implements World {
       lap: this.state.lap,
       wipe: ramp(0, 1, wipe),
     };
-    show(this.state, composer.shownAs(p, modeTo), streamer.layer(Math.round(p))?.level.look);
     pipeline.render(composer.compose(view), this.moment(p));
+    show(this.state, composer.shownAs(p, modeTo), streamer.layer(Math.round(p))?.level.look);
     this.pictured();
     // Only now is there a picture on the canvas: the page takes its poster away at the first call.
     this.opened = true;

@@ -84,7 +84,7 @@ export const flowRuntimeChunkGroup = {
 
 /** Self-contained startup leaves of `@ifc-lite/clash` (slice state, presets, grouping projection). */
 export const clashCoreModules = [
-  'analysis', 'disciplines', 'exclude', 'grouping-cluster', 'grouping',
+  'analysis', 'disciplines', 'exclude', 'grouping-cluster', 'grouping-subcells', 'grouping',
   'math/generated/plato.g', 'math/vec3', 'object-identity', 'selectors', 'types', 'union-find',
 ] as const;
 export const clashCoreChunkGroup = packageCoreGroup('clash-core', 'clash', clashCoreModules);

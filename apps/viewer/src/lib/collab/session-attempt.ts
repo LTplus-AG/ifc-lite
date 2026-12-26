@@ -23,6 +23,7 @@ import type { AnnotationDocApi } from './annotation-sync';
 import type { createSharedBlobStore } from './blob-store';
 import type { CollabGeomApi } from './geometry-sync';
 import type { CollabDocApi } from './mutation-bridge';
+import type { RoomTreeApi } from './room-tree-moves';
 
 type CollabModule = typeof import('@ifc-lite/collab');
 type CollabDoc = CollabSession['doc'];
@@ -47,6 +48,8 @@ export interface CollabAttemptApis {
   annotation: AnnotationDocApi;
   /** Geometry helpers, so a local create can push its mesh blob into the room. */
   geom: CollabGeomApi;
+  /** Where an element hangs in the room's tree. */
+  tree: RoomTreeApi;
 }
 
 export function collabAttemptApis(collab: CollabModule): CollabAttemptApis {
@@ -70,6 +73,7 @@ export function collabAttemptApis(collab: CollabModule): CollabAttemptApis {
       },
       PROPERTY_TYPE_NAMES: collab.PROPERTY_TYPE_NAMES,
     },
+    tree: { setChild: collab.setChild, removeChild: collab.removeChild },
     placement: {
       getEntityPlacement: collab.getEntityPlacement,
       setEntityPlacement: collab.setEntityPlacement,

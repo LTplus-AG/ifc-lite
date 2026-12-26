@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/rect_fast/cells.rs b/rust/geometry/src/rect_fast/cells.rs
+--- a/rust/geometry/src/rect_fast/cells.rs
++++ b/rust/geometry/src/rect_fast/cells.rs
+@@ -61,5 +61,5 @@
+             for k in 0..nc[2] {
+                 let p = [center(0, i), center(1, j), center(2, k)];
+-                solid_cells.push(!openings.iter().all(|o| (0..3).all(|a| p[a] > o[0][a] && p[a] < o[1][a])));
++                solid_cells.push(!openings.iter().any(|o| (0..3).all(|a| p[a] > o[0][a] && p[a] < o[1][a])));
+             }
+         }

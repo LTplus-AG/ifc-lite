@@ -198,7 +198,7 @@ describe('collectShares after an edit (#15259)', () => {
     collect();
     store.relationshipsPending = true;
     assert.deepEqual(collect().read, [10, 13]);
-    store.relationshipsPending = false;
+    delete store.relationshipsPending;
     assert.deepEqual([collect().read, collect().read], [[10, 13], []]);
   });
 });

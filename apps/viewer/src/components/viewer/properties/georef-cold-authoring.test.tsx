@@ -443,7 +443,7 @@ async function openGeorefPanel(georef: Parameters<typeof GeoreferencingPanel>[0]
   await seed();
   const ui = render(<GeoreferencingPanel georef={georef} modelId="m" schemaVersion="IFC4" enableEditing lengthUnitScale={1} />);
   const row = (label: string) => {
-    const found = [...ui.querySelectorAll('span')].find((s) => s.textContent === label)?.closest('div.flex');
+    const found = [...ui.querySelectorAll('span')].find((s) => s.textContent === label || s.textContent === `*${label}`)?.closest('div.flex');
     assert.ok(found, label);
     return found;
   };

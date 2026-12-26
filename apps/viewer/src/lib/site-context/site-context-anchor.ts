@@ -72,7 +72,7 @@ type Lv95ProjectionResult =
 
 async function projectToLv95(crs: string, e: number, n: number): Promise<Lv95ProjectionResult> {
   if (crs === 'EPSG:2056') return { kind: 'lv95', point: { x: e, y: n } };
-  let proj4: typeof import('proj4').default;
+  let proj4: typeof import('proj4');
   let resolveProjectionId: typeof import('@/lib/geo/reproject').resolveProjectionId;
   try {
     [{ default: proj4 }, { resolveProjectionId }] = await Promise.all([

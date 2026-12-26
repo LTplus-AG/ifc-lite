@@ -127,6 +127,7 @@ afterEach(() => {
   cleanup();
 });
 
+// Regression tests for PR #15451: large-area Solar review map culling, bounded fill batching, and list memoization.
 test('ContextReviewMap skips zero-area vertical wall triangles and off-canvas buildings while keeping positive winding', t => {
   const canvas = mock2dCanvas(t);
   const view: ContextView = {

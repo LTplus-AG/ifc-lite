@@ -283,7 +283,7 @@ it('#14760 an element\'s own mesh does not stand in for its lost instanced shape
   for (const gather of [buildClashCatalog, gatherClashElements]) await assert.rejects(gather(), /“house” could not be read/);
 
   // Meshed again: all of its pieces are in memory now, and the occurrence is meant to be gone.
-  useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[5, [wall(5, 30, [1, 0, 0, 1])]]]));
+  useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[5, [wall(5, 30, [1, 0, 0, 1])]]]), undefined, 'own');
   assert.deepEqual((await clashInput()).filter(({ ref }) => ref === 5).map(({ box }) => box[0]), [30]);
   assert.equal((await gatherClashElements()).elements.length, 3);
 });
@@ -339,11 +339,11 @@ it('#14760 an active appearance preview refuses the run and says so; applied, un
     assert.deepEqual(await shapesOf(), original, 'undone');
 
     preview.setSuppressed(true);
-    useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[id, [wall(id, 40, [1, 0, 0, 1])]]]));
+    useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[id, [wall(id, 40, [1, 0, 0, 1])]]]), undefined, 'own');
     assert.deepEqual(await shapesOf(), [40], 'meshed again');
 
     const edits = new MutablePropertyView(useViewerStore.getState().models.get(MODEL)?.ifcDataStore?.properties ?? null, MODEL);
-    useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[id, []]]));
+    useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[id, []]]), undefined, 'own');
     useViewerStore.setState({ mutationViews: new Map([[MODEL, edits]]) });
     assert.ok(edits.deleteEntity(id));
     assert.deepEqual(await shapesOf(), [], 'deleted');

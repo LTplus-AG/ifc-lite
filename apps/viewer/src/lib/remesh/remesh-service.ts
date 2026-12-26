@@ -36,6 +36,7 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import type { PreAlignmentMeshBaseline } from '@/store/slices/data-mesh-prealign';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { movesInFile } from '@/lib/model-placement/move-element';
+import { remeshEditSource, type MeshEditSource } from '@/lib/collab/sent-edits';
 import { snapshotFilePlacements } from '@/lib/collab/session-attempt';
 import { expandAffectedSet, type RemeshCause } from './affected-set';
 import { withAuthoredStyles } from './authored-style-wire';
@@ -178,7 +179,6 @@ function styleWireFor(worker: RemeshClientLike, store: IfcDataStore): StyleWire 
   return wire;
 }
 
-
 function stamp(modelId: string, ids: Iterable<number>): Map<string, number> {
   const stamps = new Map<string, number>();
   for (const id of ids) {
@@ -224,19 +224,19 @@ type MeshRequestCause = EditCause | 'gpu-fallback';
  * an identical request made before any further edit shares the pending one.
  */
 export function requestRemesh(
-  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause,
+  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause, source?: MeshEditSource,
 ): Promise<RemeshOutcome> {
   const raw = [...expressIds], primaryId = cause === 'turned' ? raw[0] : undefined;
   const ids = raw.sort((a, b) => a - b);
-  if (cause !== 'gpu-fallback') noteEditWhileLoading(get(), modelId, ids);
+  if (cause !== 'gpu-fallback' && source !== 'view') noteEditWhileLoading(get(), modelId, ids);
   const store = get().models.get(modelId)?.ifcDataStore;
-  if (!store) return remesh(get, modelId, ids, cause, false, primaryId);
+  if (!store) return remesh(get, modelId, ids, cause, false, primaryId, source);
   let pending = inFlight.get(store);
   if (!pending) inFlight.set(store, pending = new Map());
-  const key = `${cause}|${get().mutationVersion}|${ids.join(',')}`;
+  const key = `${cause}|${source ?? ''}|${get().mutationVersion}|${ids.join(',')}`;
   const shared = pending.get(key);
   if (shared) return shared;
-  const request = remesh(get, modelId, ids, cause, false, primaryId);
+  const request = remesh(get, modelId, ids, cause, false, primaryId, source);
   pending.set(key, request);
   const forget = () => { if (pending!.get(key) === request) pending!.delete(key); };
   void request.then(forget, forget);
@@ -245,18 +245,18 @@ export function requestRemesh(
 
 /** Panels wait for the edit's geometry, up to the settle cap (#10535). */
 async function remesh(
-  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause, exact = false, primaryId?: number,
+  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause, exact = false, primaryId?: number, source?: MeshEditSource,
 ): Promise<RemeshOutcome> {
   const release = holdSettledState();
   try {
-    return await remeshHeld(get, modelId, expressIds, cause, exact, primaryId);
+    return await remeshHeld(get, modelId, expressIds, cause, exact, primaryId, source);
   } finally {
     release();
   }
 }
 
 async function remeshHeld(
-  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause, exact = false, primaryId?: number,
+  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause, exact = false, primaryId?: number, source?: MeshEditSource,
 ): Promise<RemeshOutcome> {
   const start = performance.now(), turned = cause === 'turned';
   const waitScene = awaitStoredSceneForRemesh(modelId);
@@ -332,10 +332,10 @@ async function remeshHeld(
     // `gpu-fallback` owns its own stale-retry loop (`oversized-instances.ts`, `gpu-parametric-fallback.ts`).
     const keptAfterMesh = currentTargets(get, modelId, store, stamps, targets);
     if (!keptAfterMesh?.length || (cause === 'gpu-fallback' && keptAfterMesh.length < targets.size)) return { status: 'stale' };
-    if (keptAfterMesh.length < targets.size) return remeshHeld(get, modelId, keptAfterMesh, cause, true, primaryId);
+    if (keptAfterMesh.length < targets.size) return remeshHeld(get, modelId, keptAfterMesh, cause, true, primaryId, source);
     // Moved onto another origin meanwhile: mesh again there, in the precision that origin gives (#14950).
     const moved = () => !sameLoadFrame(madeIn, sourceCoordinateInfo(get().models.get(modelId)!));
-    if (moved()) return await remesh(get, modelId, exact ? targets : expressIds, cause, exact, primaryId);
+    if (moved()) return await remesh(get, modelId, exact ? targets : expressIds, cause, exact, primaryId, source);
     applyLoadFrame(result.meshes, get().models.get(modelId)!);
     // The alignment may wait for a map projection. If the whole model was
     // re-aligned meanwhile, the meshes go where the model stands now (#14950).
@@ -345,8 +345,8 @@ async function remeshHeld(
       framed = await alignLoadFrame(result.meshes, current, store, get().georefMutations.get(modelId));
       const keptAfterAlign = currentTargets(get, modelId, store, stamps, targets);
       if (!keptAfterAlign?.length || (cause === 'gpu-fallback' && keptAfterAlign.length < targets.size)) return { status: 'stale' };
-      if (keptAfterAlign.length < targets.size) return remeshHeld(get, modelId, keptAfterAlign, cause, true);
-      if (moved()) return await remesh(get, modelId, exact ? targets : expressIds, cause, exact);
+      if (keptAfterAlign.length < targets.size) return remeshHeld(get, modelId, keptAfterAlign, cause, true, undefined, source);
+      if (moved()) return await remesh(get, modelId, exact ? targets : expressIds, cause, exact, undefined, source);
       if (cause === 'gpu-fallback' && !sameAlignment(get().models.get(modelId), current)) return { status: 'stale' };
     } while (!sameAlignment(get().models.get(modelId), current));
     if (!framed.ok) return refuse(modelId, 'alignment', turned);
@@ -354,14 +354,14 @@ async function remeshHeld(
     // meshes stand where the file had the elements before it: mesh them again (#14913).
     const now = get().mutationViews.get(modelId) ?? null;
     if ((now !== view || now?.getMutationRevision() !== revision)
-      && contentStamp(serializeEntitySubgraph(store, now, { targets }).bytes) !== sent) return remeshHeld(get, modelId, targets, cause, exact);
+      && contentStamp(serializeEntitySubgraph(store, now, { targets }).bytes) !== sent) return remeshHeld(get, modelId, targets, cause, exact, undefined, source);
     const byGlobalId = groupByGlobalId(globalIds, framed.meshes, framed.meshes);
     const preAligned = framed.preAligned
       ? groupByGlobalId<PreAlignmentMeshBaseline>(globalIds, framed.meshes, framed.preAligned)
       : undefined;
     const drawnMissing = turned && hasMissingDrawnTarget(modelId, current, globalIds, byGlobalId);
     dropMeshedMoves(new Set(byGlobalId.keys()));
-    get().replaceEntityMeshes(modelId, byGlobalId, preAligned);
+    get().replaceEntityMeshes(modelId, byGlobalId, preAligned, remeshEditSource(now, sub.ids, cause, source));
     for (const id of targets) {
       const meshes = byGlobalId.get(toGlobalIdFromModels(get().models, modelId, id));
       if (meshes?.length) get().mirrorEntityGeometry(modelId, id, meshes, bakedPlacements);
@@ -389,7 +389,7 @@ async function remeshHeld(
     if (disposals !== epoch) {
       const kept = currentTargets(get, modelId, store, stamps, targets);
       if (!kept?.length || (cause === 'gpu-fallback' && kept.length < targets.size)) return { status: 'stale' };
-      return remesh(get, modelId, kept, cause, exact || kept.length < targets.size);
+      return remesh(get, modelId, kept, cause, exact || kept.length < targets.size, undefined, source);
     }
     const message = error instanceof Error ? error.message : String(error);
     console.error('[remesh] failed:', error);

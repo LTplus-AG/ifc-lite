@@ -173,6 +173,9 @@ export class CollabAttempt {
   readonly placementLeftOut = new Map<number, string>();
   /** How many shapes were sent for each entity path. Uploads can end in another order: only the newest is published. */
   private readonly shapesSent = new Map<string, number>();
+  /** Count of in-flight local shape uploads per entity path. */
+  private readonly uploadingShapes = new Map<string, number>();
+  private readonly shapeUploadListeners = new Set<(path: string) => void>();
   apis: CollabAttemptApis | null = null;
   private sessionRef: CollabSession | null = null;
   private retired = false;
@@ -220,6 +223,40 @@ export class CollabAttempt {
     return () => this.shapesSent.get(path) !== number;
   }
 
+  /** Begin an async local shape upload for `path`; call `finish` in `finally` so inbound sync stays in lockstep. */
+  beginShapeUpload(path: string): { superseded: () => boolean; finish: () => void } {
+    const superseded = this.sendShape(path);
+    this.uploadingShapes.set(path, (this.uploadingShapes.get(path) ?? 0) + 1);
+    let done = false;
+    return {
+      superseded,
+      finish: () => {
+        if (done) return;
+        done = true;
+        const remaining = (this.uploadingShapes.get(path) ?? 1) - 1;
+        if (remaining <= 0) this.uploadingShapes.delete(path);
+        else this.uploadingShapes.set(path, remaining);
+        if (remaining <= 0) for (const listener of this.shapeUploadListeners) listener(path);
+      },
+    };
+  }
+
+  /** True while a local shape upload for `path` is still in flight. */
+  isUploadingShape(path: string): boolean {
+    return (this.uploadingShapes.get(path) ?? 0) > 0;
+  }
+
+  /** Subscribe to local shape upload completion per entity path. */
+  onShapeUploadFinished(listener: (path: string) => void): () => void {
+    this.shapeUploadListeners.add(listener);
+    return () => { this.shapeUploadListeners.delete(listener); };
+  }
+
+  /** Monotonic count of local shapes sent for `path` (0 if none). */
+  shapeVersion(path: string): number {
+    return this.shapesSent.get(path) ?? 0;
+  }
+
   /** Run `cleanup` when this attempt retires — at once if it already has. */
   onRetire(cleanup: () => void): void {
     if (this.retired) runCleanup(cleanup);
@@ -261,6 +298,8 @@ export class CollabAttempt {
     this.apis = null;
     this.blobStoreFactory = null;
     this.blobStorePromise = null;
+    this.uploadingShapes.clear();
+    this.shapeUploadListeners.clear();
   }
 }
 

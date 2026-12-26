@@ -815,15 +815,15 @@ it('#14770/#15112 moved elements in a reopened model stay moved when another ele
 
   // Move instanced wall 3 and settle it into the live scene before hydration;
   // also queue moves on instanced wall 4 and flat wall 1 before hydration.
-  moveElementMesh(state(), MODEL, 3, [5, 0, 0]);
+  moveElementMesh(state(), MODEL, 3, [5, 0, 0], 'own');
   settleQueuedMoves(MODEL);
   const wall3Moved = scene.getEntityBoundingBox(3);
   assert.ok(wall3Moved);
   assert.equal(Math.round(wall3Moved.min.x), 5, 'instanced wall 3 moved to x=5 before sibling remesh');
   assert.equal(Math.round(wall3Moved.max.x), 6);
 
-  moveElementMesh(state(), MODEL, 4, [3, 0, 0]);
-  moveElementMesh(state(), MODEL, 1, [4, 0, 0]);
+  moveElementMesh(state(), MODEL, 4, [3, 0, 0], 'own');
+  moveElementMesh(state(), MODEL, 1, [4, 0, 0], 'own');
 
   const mesher = installScriptedMesher((request) =>
     [...request.targets].map((id) => ({ ...triangleFor(id), ifcType: 'IfcWall' })));

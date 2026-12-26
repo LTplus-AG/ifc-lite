@@ -718,7 +718,7 @@ for (const scale of [1, 1000] as const) it(`joiner IFCX export applies queued mo
 
     // 2. Repeated export BEFORE drain (even with a temporary Exploded-view lift queued on the control): identical (no double-apply, lift excluded).
     const controlId = joined.idOffset + [...joined.ifcDataStore!.entities.expressId].find((id) => joined.ifcDataStore!.entities.getGlobalId(id)?.endsWith(`/${OTHER}`))!;
-    useViewerStore.getState().setPendingMeshTranslations(new Map([[controlId, [0, 5, 0]]]));
+    useViewerStore.getState().setPendingMeshTranslations(new Map([[controlId, [0, 5, 0]]]), undefined, 'view');
     const before2 = await readIfcxPoints();
     near(before2.wall.flat(), expectedWall, 1e-5);
     near(before2.control.flat(), expectedControl, 1e-5);

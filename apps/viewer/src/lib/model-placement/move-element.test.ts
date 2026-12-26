@@ -18,8 +18,8 @@ it('takes a move through a curved alignment where the element stands, there and 
   };
   const state = { models: new Map([['m', model]]),
     setPendingMeshTranslations: (updates: Map<number, number[]>) => { shown.push(updates.get(7)!); } } as unknown as ViewerState;
-  moveElementMesh(state, 'm', 7, [100, 0, 0]);
-  moveElementMesh(state, 'm', 7, [-100, 0, 0]);
+  moveElementMesh(state, 'm', 7, [100, 0, 0], 'own');
+  moveElementMesh(state, 'm', 7, [-100, 0, 0], 'own');
   assert.ok(Math.abs(shown[0][0] - 100.021) < 1e-6, `${shown[0][0]} m`); // 100.001 at the middle of the model
   assert.ok(Math.abs(shown[0][0] + shown[1][0]) < 1e-6, 'back where it was');
 });
@@ -30,6 +30,6 @@ it('shows a move in a turned model without copies, and does not go through its m
   const turned = { ...none, placements: new Map([['m', { ...placementFor(none, 'm'), rotation: { angle: Math.PI / 2, pivot: [0, 0, 0] } }]]) };
   const state = { models: new Map([['m', { geometryResult: { meshes, coordinateInfo: {} } }]]), modelPlacement: turned,
     setPendingMeshTranslations: (updates: Map<number, number[]>) => { shown.push(updates.get(7)!); } } as unknown as ViewerState;
-  moveElementMesh(state, 'm', 7, [1, 0, 0]); // 7 is a repeated part: it has no mesh
+  moveElementMesh(state, 'm', 7, [1, 0, 0], 'own'); // 7 is a repeated part: it has no mesh
   assert.deepEqual(shown[0].map((v) => Math.round(v * 1e9) / 1e9 + 0), [0, 0, -1]);
 });

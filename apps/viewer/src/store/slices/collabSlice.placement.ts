@@ -78,7 +78,7 @@ export function reconcilePlacement(
   if (!change) return;
   const { target, targetYaw, move, yaw } = change;
   if (move.some((value) => value !== 0)) {
-    moveElementMesh(get(), modelId, globalId, move);
+    moveElementMesh(get(), modelId, globalId, move, 'peer');
     appliedLoc.set(appliedKey, target);
   }
   if (yaw !== 0) {
@@ -86,7 +86,7 @@ export function reconcilePlacement(
     if (c) {
       const [x, y, z] = get().pendingMeshTranslations?.get(globalId) ?? [0, 0, 0]; // drawn before the turn
       const pivot = turnPoint(attempt, get(), modelId, store, entityId, globalId, placementApi.getPlacementPoint(doc, path), target) ?? [c.x + x, c.y + y, c.z + z];
-      get().setPendingMeshRotations(new Map([[globalId, { angle: yaw, pivot }]]));
+      get().setPendingMeshRotations(new Map([[globalId, { angle: yaw, pivot }]]), 'peer');
       appliedYaw.set(appliedKey, targetYaw);
     }
   }

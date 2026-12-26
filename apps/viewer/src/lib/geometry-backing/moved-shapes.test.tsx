@@ -105,7 +105,7 @@ it('#14895 a repeated shape that arrived in Exploded is read back at its lift, a
 it('#14895 an ordinary mesh that was turned is read back turned', async (t) => {
   const loaded = await load(t);
   await loaded.tap.seal();
-  await act(async () => { useViewerStore.getState().setPendingMeshRotations(new Map([[FLAT, { angle: Math.PI / 2, pivot: [5, 0, 0] }]])); });
+  await act(async () => { useViewerStore.getState().setPendingMeshRotations(new Map([[FLAT, { angle: Math.PI / 2, pivot: [5, 0, 0] }]]), 'own'); });
   const shown = await exported(loaded);
   assert.deepEqual(shown[FLAT], [5, 0, 5], 'setup: turned');
   await loaded.release();
@@ -295,7 +295,7 @@ it('#14908 the stored copy that the scene is drawn from is kept until it is draw
 it('#14895 nothing is released while a move has not reached the shapes', async (t) => {
   const loaded = await load(t);
   await unmount();
-  useViewerStore.getState().setPendingMeshTranslations(new Map([[FLAT, [0, 7, 0]]]));
+  useViewerStore.getState().setPendingMeshTranslations(new Map([[FLAT, [0, 7, 0]]]), undefined, 'view');
   await assert.rejects(loaded.release(), /being moved; nothing was released/);
   assert.equal(loaded.mesh.positions.length, 9);
 });
@@ -316,7 +316,7 @@ it('#14895 a mesh with several elements, moved by hand in Exploded, is drawn aga
   const loaded = await load(t), { mesh } = loaded;
   mesh.entityIds = new Uint32Array([FLAT, FLAT, 3]);
   lift(7, loaded);
-  await act(async () => useViewerStore.getState().setPendingMeshTranslations(new Map([[FLAT, [1, 0, 0]]])));
+  await act(async () => useViewerStore.getState().setPendingMeshTranslations(new Map([[FLAT, [1, 0, 0]]]), undefined, 'own'));
   const stored = at(mesh);
   await loaded.release();
   const drawn: MeshData[] = [];
@@ -365,6 +365,6 @@ it('#14895 a clash run reads a released repeated shape where a pending move will
   };
   const before = await height(), moves = new Map<number, [number, number, number]>([[INSTANCED, [0, 7, 0]]]);
   await unmount(); // nothing applies the move
-  useViewerStore.getState().setPendingMeshTranslations(moves);
+  useViewerStore.getState().setPendingMeshTranslations(moves, undefined, 'own');
   assert.equal(await height(), before + 7);
 });

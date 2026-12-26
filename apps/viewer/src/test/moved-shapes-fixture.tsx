@@ -144,7 +144,7 @@ export const storeOf = (...walls: number[]) => new IfcParser().parseColumnar(new
 export type Loaded = Awaited<ReturnType<typeof load>>;
 
 export const at = (mesh: MeshData) => [0, 1, 2].map((axis) => Math.round((mesh.positions[axis] + (mesh.origin?.[axis] ?? 0)) * 1000) / 1000 + 0);
-export const move = (moves: [number, [number, number, number]][]) => act(async () => { useViewerStore.getState().setPendingMeshTranslations(new Map(moves)); });
+export const move = (moves: [number, [number, number, number]][]) => act(async () => { useViewerStore.getState().setPendingMeshTranslations(new Map(moves), undefined, 'own'); });
 export const lift = (y: number, { model }: Loaded) => useViewerStore.setState({ appliedEntityLevelOffsets: y === 0 ? new Map()
   : new Map([[model.id, { store: model.ifcDataStore!, offsets: new Map([[FLAT, y], [INSTANCED, y]]), geometryRefs: new Map() }]]) });
 /** Exploded lifts the storey by `y`, or Stacked takes it down (0): what `useLevelDisplayEffect` records and queues. */

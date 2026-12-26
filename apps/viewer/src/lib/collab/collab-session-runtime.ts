@@ -35,6 +35,9 @@ export {
 export { mirrorPropertySet } from './property-set-send';
 export { createRemoteOverlayEntity, deleteRemoteOverlayEntity } from './remote-entity-create';
 export { seedGeometryToRoom } from './geometry-sync';
+export { pathForEntity } from './entity-paths';
+export { pruneDeletedOwnerMesh } from './owner-geometry-apply';
+export { attachOwnerGeometrySync } from './owner-geometry-sync';
 export { runOwnerSeed } from './owner-seed';
 export { buildOwnerSeedDeps } from './owner-seed-deps';
 export { createSharedBlobStore } from './blob-store';
@@ -79,9 +82,10 @@ export async function runOwnerSeedPhase(params: {
   isCurrent: () => boolean;
   get: () => ViewerState;
   set: CollabSliceSet;
-}): Promise<void> {
+}): Promise<{ rejoinedExisting: boolean }> {
   const { bootstrapped, seed, roomId, token, roomModels, parseIfcx, isCurrent, get, set } = params;
   const { session, collabMod, apis, rt } = bootstrapped;
+  let wroteStructure = false;
   const outcome = await rt.runOwnerSeed(
     rt.buildOwnerSeedDeps({
       session,
@@ -96,6 +100,7 @@ export async function runOwnerSeedPhase(params: {
       placementPoints: (modelId) => placementPoints(get(), modelId),
       isCurrent,
       onPhase: (phase) => {
+        if (phase === 'structure') wroteStructure = true;
         if (isCurrent()) set({ collabSeedPhase: phase });
       },
       onProgress: (progress) => {
@@ -106,6 +111,7 @@ export async function runOwnerSeedPhase(params: {
   if (outcome && isCurrent()) {
     set({ collabSeedPhase: outcome.phase, collabSeedFailure: outcome.failure });
   }
+  return { rejoinedExisting: outcome?.phase === 'ready' && !wroteStructure };
 }
 
 export async function runRecipientReconstructPhase(params: {

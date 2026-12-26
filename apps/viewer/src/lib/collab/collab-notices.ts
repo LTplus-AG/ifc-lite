@@ -26,6 +26,7 @@ export const collabNotice = {
   newElementFailed: (path: string, reason: string) => resolve('notices.collab.newElementFailed', { path, reason }),
   historySkipped: () => resolve('notices.collab.historySkipped'),
   elementHistoryCleared: () => resolve('notices.collab.elementHistoryCleared'),
+  elementBatchHistoryCleared: () => resolve('notices.collab.elementBatchHistoryCleared'),
   historyNotShared: (direction: 'undo' | 'redo') =>
     resolve(direction === 'undo' ? 'notices.collab.undoNotShared' : 'notices.collab.redoNotShared'),
   editNotShared: () => resolve('notices.collab.editNotShared'),

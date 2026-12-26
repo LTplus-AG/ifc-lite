@@ -67,6 +67,6 @@ export function turnQueuedMoves(modelId: string, turned = true): void {
     const now = turned ? displayedMove(state, modelId, inModel, at) : alignedMove(state, modelId, inModel, at);
     if (now.every((value, axis) => Math.abs(value - delta[axis]) < 1e-9)) continue;
     state.dropPendingElementMoves([id]);
-    state.setPendingMeshTranslations(new Map([[id, now]]), { modelId, move: inModel, wait });
+    state.setPendingMeshTranslations(new Map([[id, now]]), { modelId, move: inModel, wait }, 'view');
   }
 }

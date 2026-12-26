@@ -96,7 +96,7 @@ const EDITS: Record<string, () => void> = {
 let heading = 0;
 /** As `useModelRotationSync` does after every change of the geometry or the heading. */
 const bake = () => { modelRotationBaker.reconcile(new Map([[MODEL, { geometry: model().geometryResult, rotation: { angle: heading, pivot: [0, 0, 0] } }]])); };
-const remesh = (x: number) => { state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, x, [1, 0, 0, 1])]]])); bake(); };
+const remesh = (x: number) => { state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, x, [1, 0, 0, 1])]]]), undefined, 'own'); bake(); };
 function remove(id: number): void {
   const edits = new MutablePropertyView(model().ifcDataStore.properties ?? null, MODEL);
   assert.ok(edits.deleteEntity(id));
@@ -173,7 +173,7 @@ it('#14770 a reopened model aligned to another model is refused by every reader'
 
 it('#14770 an export refuses when the model changes between the click and the file', async () => {
   const changes: Record<string, () => void> = {
-    'an element is meshed again': () => state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 30, [1, 0, 0, 1])]]])),
+    'an element is meshed again': () => state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 30, [1, 0, 0, 1])]]]), undefined, 'own'),
     'the model is closed': () => useViewerStore.setState({ models: new Map() }),
     'the model is loaded again': () => useViewerStore.setState({ models: new Map([[MODEL, { ...model(), ifcDataStore: { ...model().ifcDataStore } }]]) }),
   };

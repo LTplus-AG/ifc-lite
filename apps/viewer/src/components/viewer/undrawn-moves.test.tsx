@@ -17,7 +17,7 @@ import { FLAT, INSTANCED, at, cleanUp, load, move, triangle } from '@/test/moved
 
 afterEach(async () => { await cleanUp(); useViewerStore.setState({ mutationViews: new Map() }); });
 
-const turn = (id: number) => act(async () => { useViewerStore.getState().setPendingMeshRotations(new Map([[id, { angle: Math.PI / 2, pivot: [5, 0, 0] }]])); });
+const turn = (id: number) => act(async () => { useViewerStore.getState().setPendingMeshRotations(new Map([[id, { angle: Math.PI / 2, pivot: [5, 0, 0] }]]), 'own'); });
 const addTo = (model: FederatedModel, meshes: MeshData[], also: FederatedModel[] = []) => act(async () => useViewerStore.setState({ models: new Map([
   { ...model, geometryResult: { ...model.geometryResult!, meshes: [...model.geometryResult!.meshes, ...meshes] } }, ...also].map((m) => [m.id, m] as const)) }));
 

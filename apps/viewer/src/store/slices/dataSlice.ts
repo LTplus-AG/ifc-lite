@@ -4,6 +4,7 @@
 
 import type { StateCreator } from 'zustand';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
+import { recordMeshMoveEdit, recordMeshReplaceEdit, recordMeshTurnEdit, type MeshEditSource } from '@/lib/collab/owner-local-edits.js';
 import { noteEditWhileLoading } from '@/lib/remesh/edited-while-loading';
 import { pruneMeshesFromGeometry } from './data-mesh-prune.js';
 import { replaceEntityMeshesPatch, type PendingMeshEdits } from './data-mesh-replace.js';
@@ -117,7 +118,8 @@ export interface DataSlice {
   replaceEntityMeshes: (
     modelId: string,
     byGlobalId: ReadonlyMap<number, readonly MeshData[]>,
-    preAligned?: ReadonlyMap<number, readonly PreAlignmentMeshBaseline[]>,
+    preAligned: ReadonlyMap<number, readonly PreAlignmentMeshBaseline[]> | undefined,
+    source: MeshEditSource,
   ) => void;
   pendingMeshEdits: PendingMeshEdits | null;
   clearPendingMeshEdits: () => void;
@@ -136,7 +138,7 @@ export interface DataSlice {
   /** The Exploded lifts the scene still holds while new ones wait in `pendingMeshTranslations`; null when none wait. Read by `sceneLevelY`. */
   levelOffsetsBeforePending: AppliedEntityLevelOffsets | null;
   /** `edit`: the element edit this shows, so that its share of the queue is known (`pendingElementMoves`). */
-  setPendingMeshTranslations: (updates: Map<number, [number, number, number]>, edit?: ElementEdit) => void;
+  setPendingMeshTranslations: (updates: Map<number, [number, number, number]>, edit: ElementEdit | undefined, source: MeshEditSource) => void;
   /** Queue the moves from the lifts `before` to newly recorded ones. */
   queueLevelMoves: (moves: Map<number, [number, number, number]>, before: AppliedEntityLevelOffsets) => void;
   /**
@@ -157,7 +159,7 @@ export interface DataSlice {
    * rotation per entity per frame); the latest pivot wins.
    */
   pendingMeshRotations: Map<number, { angle: number; pivot: [number, number, number]; wait?: object }> | null;
-  setPendingMeshRotations: (updates: Map<number, { angle: number; pivot: [number, number, number] }>) => void;
+  setPendingMeshRotations: (updates: Map<number, { angle: number; pivot: [number, number, number] }>, source: MeshEditSource) => void;
   /** Take the turns of these elements out of the queue: their new meshes have them. */
   dropPendingMeshRotations: (ids: Iterable<number>) => void;
   clearPendingMeshRotations: () => void;
@@ -292,22 +294,31 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
 
   clearPendingMeshRemovals: () => set({ pendingMeshRemovals: null }),
   pruneGeometryMeshes: (ids) => set((state) => pruneMeshesFromGeometry(state, ids)),
-  replaceEntityMeshes: (modelId, byGlobalId, preAligned) =>
-    set((state) => replaceEntityMeshesPatch(state, modelId, byGlobalId, preAligned)),
+  replaceEntityMeshes: (modelId, byGlobalId, preAligned, source) =>
+    set((state) => {
+      recordMeshReplaceEdit(state, modelId, byGlobalId.keys(), source);
+      return replaceEntityMeshesPatch(state, modelId, byGlobalId, preAligned);
+    }),
   clearPendingMeshEdits: () => set({ pendingMeshEdits: null }),
 
-  setPendingMeshTranslations: (updates, edit) => set((state) => {
-    if (edit) noteEditWhileLoading(state, edit.modelId, updates.keys()); // the first file: its ids are global ids
+  setPendingMeshTranslations: (updates, edit, source) => set((state) => {
+    if (edit) {
+      noteEditWhileLoading(state, edit.modelId, updates.keys()); // the first file: its ids are global ids
+      recordMeshMoveEdit(state, edit.modelId, updates.keys(), edit.move, source);
+    } else if (source !== 'view') {
+      for (const [id, delta] of updates) recordMeshMoveEdit(state, undefined, [id], delta, source);
+    }
     return queueTranslationsPatch(state, updates, edit);
   }),
   dropPendingElementMoves: (ids) => set((state) => dropElementMovesPatch(state, ids)),
   queueLevelMoves: (moves, before) => {
     set((state) => ({ levelOffsetsBeforePending: state.levelOffsetsBeforePending ?? before }));
-    get().setPendingMeshTranslations(moves);
+    get().setPendingMeshTranslations(moves, undefined, 'view');
   },
   clearPendingMeshTranslations: () => set({ pendingMeshTranslations: null, pendingElementMoves: null, levelOffsetsBeforePending: null }),
 
-  setPendingMeshRotations: (updates) => set((state) => {
+  setPendingMeshRotations: (updates, source) => set((state) => {
+    recordMeshTurnEdit(state, updates, source);
     // Accumulate angles across calls (a drag may bump rotateEntity many times
     // before the streaming hook drains); the latest pivot wins, and `wait` stays
     // the same until the entry is drained or dropped (#14913).

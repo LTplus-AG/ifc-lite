@@ -299,7 +299,7 @@ it('#14770 turned reopened model refuses deviation until heading 0', async () =>
 
 it('#14770 model changes during async readback refuse with ModelShapesChangedError while shapeless edits succeed', async () => {
   const changes: Record<string, () => void> = {
-    'meshed again': () => state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 30, [1, 0, 0, 1])]]])),
+    'meshed again': () => state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 30, [1, 0, 0, 1])]]]), undefined, 'own'),
     'closed': () => useViewerStore.setState({ models: new Map() }),
     'geometry cleared': () => useViewerStore.setState(({ models }) => {
       const current = models.get(MODEL);
@@ -541,7 +541,7 @@ it('#14770 explicit recompute rebuilds BVH when a remeshed wall keeps vertex 0, 
   movedWall.positions[6] = 42;
   movedWall.positions[15] = 42;
   movedWall.positions[18] = 42;
-  state().replaceEntityMeshes(MODEL, new Map([[1, [movedWall]]]));
+  state().replaceEntityMeshes(MODEL, new Map([[1, [movedWall]]]), undefined, 'own');
 
   const uploadsBefore = harness.bvhUploads;
   const second = await computeNativeDeviation(harness.renderer, 1.0);

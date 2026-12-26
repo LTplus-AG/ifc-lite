@@ -81,7 +81,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       // the IFC mutation, which is along the axes of the parent placement.
       const globalId = toGlobalIdFromModels(get().models, modelId, expressId);
       const rendererDelta = moveInModelAxes(get(), modelId, expressId, delta);
-      moveElementMesh(get(), modelId, globalId, rendererDelta);
+      moveElementMesh(get(), modelId, globalId, rendererDelta, 'own');
 
       // Record the mesh translation against the mutation id so undo /
       // redo can move the rendered mesh back / forward — the mutation
@@ -155,7 +155,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       if (!remeshGridPlacementAfterCommit(get, modelId, expressId, mutation, updated?.batch)) {
         const globalId = toGlobalIdFromModels(get().models, modelId, expressId);
         const rendererDelta = moveInModelAxes(get(), modelId, expressId, [dx, dy, dz]);
-        moveElementMesh(get(), modelId, globalId, rendererDelta);
+        moveElementMesh(get(), modelId, globalId, rendererDelta, 'own');
         // Record so undo / redo can move the rendered mesh — see the
         // matching note in `translateEntity`.
         if (mutation) {

@@ -12,7 +12,7 @@ import { requestRemesh } from '@/lib/remesh/remesh-service';
 /** The existing SDK Align geometry preparation, shared with reviewed Align.
  * Native preparation owns the fresh meshes; callers retain source leases. */
 export async function prepareNativeAlignmentGeometry(get: () => ViewerState, modelId: string, storeyId: number, ids: readonly number[]) {
-  const native = await requestRemesh(get, modelId, ids, 'shape');
+  const native = await requestRemesh(get, modelId, ids, 'shape', 'view');
   const state = get();
   const applied = native.status === 'applied' ? new Set(native.globalIds) : null;
   if (!applied || !ids.every((id) => applied.has(toGlobalIdFromModels(state.models, modelId, id)))) {

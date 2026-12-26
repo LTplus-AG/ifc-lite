@@ -322,7 +322,7 @@ describe('#14845 an IDS export to BCF while a model moves', () => {
     });
   }
   it('is refused when a turn recorded before the export reaches the shapes during it', async () => {
-    const turn = () => useViewerStore.getState().setPendingMeshRotations(new Map([[10, { angle: Math.PI / 2, pivot: [0, 0, 0] }]]));
+    const turn = () => useViewerStore.getState().setPendingMeshRotations(new Map([[10, { angle: Math.PI / 2, pivot: [0, 0, 0] }]]), 'own');
     const { result, files, loaded } = await exportDuring(() => useViewerStore.getState().clearPendingMeshRotations(), turn);
     assert.match(result, /The model changed while/);
     assert.deepEqual([files, loaded], [0, 0]);

@@ -129,7 +129,7 @@ it('a waiting move that is settled before an alignment reaches the stored copy o
   const loaded = await loadAt(t, 0, turned), { model, scene } = loaded, [start] = drawn(scene);
   await act(async () => {
     queueExploded(7, loaded);
-    useViewerStore.getState().setPendingMeshTranslations(new Map([[INSTANCED, [1, 2, 3]]]), { modelId: model.id, move: [-3, 1, 1] });
+    useViewerStore.getState().setPendingMeshTranslations(new Map([[INSTANCED, [1, 2, 3]]]), { modelId: model.id, move: [-3, 1, 1] }, 'own');
     settleQueuedMoves(model.id);
     assert.deepEqual(drawn(scene), [plus(start, [1, 2, 3])], 'the lift still waits');
   });
@@ -190,7 +190,7 @@ it('a move of an element that is partly released follows a turn made before it i
   setGlobalRendererRef({ current: renderer });
   await act(async () => {
     useViewerStore.setState({ modelPlacement: emptyPlacementState() });
-    moveElementMesh(useViewerStore.getState(), model.id, INSTANCED, [1, 0, 0]);
+    moveElementMesh(useViewerStore.getState(), model.id, INSTANCED, [1, 0, 0], 'own');
     useViewerStore.getState().setModelRotation([model.id], quarter);
     syncModelRotationsToRenderer(renderer, useViewerStore.getState(), modelIndices(useViewerStore.getState().models));
   });
@@ -216,7 +216,7 @@ it('an ordinary and a repeated shape that are settled together both keep the mov
   model.geometryResult!.meshes.push(triangle(INSTANCED));
   const both = async () => (await found(loaded)).exported.sort();
   await act(async () => {
-    moveElementMesh(useViewerStore.getState(), model.id, INSTANCED, [1, 2, 3]);
+    moveElementMesh(useViewerStore.getState(), model.id, INSTANCED, [1, 2, 3], 'own');
     settleQueuedMoves(model.id);
   });
   const places = [[1, 2, 3], plus(start, [1, 2, 3])].sort(); // the ordinary one starts at the origin

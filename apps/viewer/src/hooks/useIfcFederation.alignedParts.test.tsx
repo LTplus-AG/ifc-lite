@@ -589,7 +589,7 @@ it('says so as well where only the height and the depth point elsewhere (#14907)
 });
 
 /** An Exploded lift that waits for the next drawn frame, as `useLevelDisplayEffect` queues it. */
-const lift = (y: number) => state().setPendingMeshTranslations(new Map([bodies.get(ADDED)!.id!, bodies.get(ADDED)!.wall!].map((local) => [model(ADDED).idOffset + local, [0, y, 0]]))); // check-ok: the test's own expectation
+const lift = (y: number) => state().setPendingMeshTranslations(new Map([bodies.get(ADDED)!.id!, bodies.get(ADDED)!.wall!].map((local) => [model(ADDED).idOffset + local, [0, y, 0]])), undefined, 'view'); // check-ok: the test's own expectation
 const raised = ({ wall, part }: ReturnType<typeof standing>, y: number) => ({ wall: wall.map((p) => [p[0], p[1] + y, p[2]]), part: part.map((p) => [p[0], p[1] + y, p[2]]) });
 
 // A script can move and turn in one step, and nothing is drawn while the graphics device is being recovered.
@@ -709,7 +709,7 @@ it('shows a move from a shared session after the re-alignment, beside the same m
   await bothWithDownload(0.7);
   const { id, wall } = bodies.get(ADDED)!;
   await alignWithDownload(ADDED, () => {
-    moveElementMesh(state(), ADDED, model(ADDED).idOffset + wall!, [3, 0.5, -2]); // check-ok: as `collabSlice` shows it, Y-up
+    moveElementMesh(state(), ADDED, model(ADDED).idOffset + wall!, [3, 0.5, -2], 'peer'); // check-ok: as `collabSlice` shows it, Y-up
     assert.ok(state().translateEntity(ADDED, id!, [3, 2, 0.5]).ok);
     draw();
   });

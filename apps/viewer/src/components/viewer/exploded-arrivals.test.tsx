@@ -105,7 +105,7 @@ const LIFT = 2, WALL = FIXTURE_WALL_B, OTHER = 1000 + FIXTURE_WALL_B;
 const state = () => useViewerStore.getState();
 const H = (y: number, n = 1) => { const all: number[] = Array(n).fill(y); return { drawn: all, read: all, exported: all, clash: [y] }; }; // clash detection takes the parts as one element
 const uploadAgain = () => useViewerStore.setState((s) => ({ geometryContentVersion: s.geometryContentVersion + 1 }));
-const replace = () => state().replaceEntityMeshes('m', new Map([[WALL, [triangle(WALL)]]]));
+const replace = () => state().replaceEntityMeshes('m', new Map([[WALL, [triangle(WALL)]]]), undefined, 'own');
 const laterPart = () => state().appendGeometryBatch('m', [triangle(WALL)]);
 const change = async (what: () => void) => { act(what); await settle(); };
 
@@ -157,7 +157,7 @@ it('a move by hand that cancels a waiting lift stays when the storeys go back', 
   const h = await mount();
   await h.connect(false);
   await h.show('exploded');
-  await change(() => state().setPendingMeshTranslations(new Map([[WALL, [0, -LIFT, 0]]])));
+  await change(() => state().setPendingMeshTranslations(new Map([[WALL, [0, -LIFT, 0]]]), undefined, 'view'));
   await h.connect(true);
   const exploded = await h.at();
   await h.show('stacked');
@@ -196,8 +196,8 @@ it('#14952 a move and a turn that arrive while the model is hidden are read and 
   const turn = { angle: Math.PI / 2, pivot: [3, 0, 1] as [number, number, number] };
   const vertices = (model: string) => Array.from(state().models.get(model)!.geometryResult!.meshes[0].positions, (v) => Math.round(v * 1000) / 1000 + 0);
   const edit = (ids: number[]) => change(() => {
-    state().setPendingMeshTranslations(new Map(ids.map((id) => [id, [1, 0.5, 2]])));
-    state().setPendingMeshRotations(new Map(ids.map((id) => [id, turn])));
+    state().setPendingMeshTranslations(new Map(ids.map((id) => [id, [1, 0.5, 2]])), undefined, 'own');
+    state().setPendingMeshRotations(new Map(ids.map((id) => [id, turn])), 'own');
   });
   await showOther(false);
   await edit([WALL, OTHER]); // `m` is drawn: the same edit must give the same place, once
@@ -212,7 +212,7 @@ it('#14952 a move by hand that cancels a waiting lift reaches a hidden model apa
   await showOther(false);
   await h.connect(false);
   await h.show('exploded');
-  await change(() => state().setPendingMeshTranslations(new Map([[OTHER, [0, -LIFT, 0]]])));
+  await change(() => state().setPendingMeshTranslations(new Map([[OTHER, [0, -LIFT, 0]]]), undefined, 'view'));
   await h.connect(true);
   const hidden = await at();
   await showOther(true);
@@ -239,7 +239,7 @@ it('an element of a hidden model that is meshed again is read at the height of t
   const h = await mount();
   await h.show('exploded');
   await change(() => state().setModelVisibility('other', false));
-  await change(() => state().replaceEntityMeshes('other', new Map([[OTHER, [triangle(OTHER)]]])));
+  await change(() => state().replaceEntityMeshes('other', new Map([[OTHER, [triangle(OTHER)]]]), undefined, 'own'));
   const hidden = await h.at(OTHER, 'other');
   await change(() => state().setModelVisibility('other', true));
   assert.deepEqual([hidden, await h.at(OTHER, 'other')], [{ ...H(LIFT), drawn: [] }, H(LIFT)]);
@@ -276,12 +276,12 @@ for (const repeated of [false, true]) it(`a new appearance given in Exploded kee
 });
 
 it('a move by hand stays apart from the lift', async () => {
-  const h = await mount(), byHand = (y: number) => change(() => state().setPendingMeshTranslations(new Map([[WALL, [0, y, 0]]])));
+  const h = await mount(), byHand = (y: number) => change(() => state().setPendingMeshTranslations(new Map([[WALL, [0, y, 0]]]), undefined, 'own'));
   await h.show('exploded');
   await byHand(0.5);
   await change(uploadAgain);
   const exploded = await h.at();
-  await change(() => { useViewerStore.setState({ levelDisplayMode: 'stacked' }); state().setPendingMeshTranslations(new Map([[WALL, [0, 0.25, 0]]])); });
+  await change(() => { useViewerStore.setState({ levelDisplayMode: 'stacked' }); state().setPendingMeshTranslations(new Map([[WALL, [0, 0.25, 0]]]), undefined, 'own'); });
   const stacked = await h.at();
   await change(uploadAgain);
   assert.deepEqual([exploded, stacked, await h.at()], [H(LIFT + 0.5), H(0.75), H(0.75)]);
@@ -295,7 +295,7 @@ it('a move by hand goes neither through the meshes of the models nor through the
   const { offsets } = state().appliedEntityLevelOffsets.get('other')!;
   count(meshes, () => Array.prototype.values.call(meshes));
   count(offsets, () => offsets.entries());
-  await change(() => state().setPendingMeshTranslations(new Map([[WALL, [0, 0.5, 0]]])));
+  await change(() => state().setPendingMeshTranslations(new Map([[WALL, [0, 0.5, 0]]]), undefined, 'own'));
   const byHand = walks;
   await h.show('stacked');
   assert.deepEqual([byHand, walks > 0], [0, true]);

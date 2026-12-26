@@ -163,7 +163,7 @@ it('#14770 resident re-meshed elements override stored area and avoid reading OP
   await firstOpening();
   await reopen();
   const spy = spyReadMeshes();
-  useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[1, [wideWall(1)]]]));
+  useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[1, [wideWall(1)]]]), undefined, 'own');
 
   select({ modelId: MODEL, expressId: 1 });
   render(<Probe />);
@@ -283,7 +283,7 @@ it('#14770 rigid rotation preserves stored mesh area while federation alignment 
     models: new Map(models).set(MODEL, { ...current, federationAlignmentStatus: 'same-crs' }),
   }));
   // Re-mesh Wall 2 into resident memory (alignment re-bakes resident positions).
-  useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[2, [wideWall(2)]]]));
+  useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[2, [wideWall(2)]]]), undefined, 'own');
 
   select({ modelId: MODEL, expressId: 1 });
   const rescaledRoot = render(<Probe />);

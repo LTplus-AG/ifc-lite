@@ -121,7 +121,7 @@ it('#14770 hidden rooms and openings of a reopened model stay off the map, and t
   assert.deepEqual(await rebuilt('rooms on', () => show({ spaces: true, openings: false })), [0, 0.5, 10, 20, 40]);
   assert.deepEqual(await rebuilt('openings on', () => show({ spaces: true, openings: true })), [0, 0.5, 10, 20, 40, 60]);
 
-  const moveRoom = () => useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[6, [{ ...wall(6, 80, [0, 0, 1, 0.3]), ifcType: 'IfcSpace' }]]]));
+  const moveRoom = () => useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[6, [{ ...wall(6, 80, [0, 0, 1, 0.3]), ifcType: 'IfcSpace' }]]]), undefined, 'own');
   assert.deepEqual(await rebuilt('the room meshed again', moveRoom), [0, 0.5, 10, 20, 60, 80]);
   assert.deepEqual(await rebuilt('rooms off', () => show({ spaces: false, openings: false })), first, 'neither the new room nor its stored one');
 });

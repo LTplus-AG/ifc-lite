@@ -672,7 +672,7 @@ describe('storeys that move while a clash run is going (#14707)', () => {
   /** What a re-mesh that was asked for before the run does when it is ready: a wall gets its new shape, 7 m up. */
   const reshape = (id: string, wall: number) => {
     const mesh = box(wall);
-    useViewerStore.getState().replaceEntityMeshes(id, new Map([[wall, [{ ...mesh, positions: mesh.positions.map((v, i) => (i % 3 === 1 ? v + 7 : v)) }]]]));
+    useViewerStore.getState().replaceEntityMeshes(id, new Map([[wall, [{ ...mesh, positions: mesh.positions.map((v, i) => (i % 3 === 1 ? v + 7 : v)) }]]]), undefined, 'own');
   };
   for (const { what, worker, cachedModel, detect } of [...RUNS, { ...RUNS[2], what: 'a main-thread run over two models', cachedModel: true }]) {
     it(`#14840 ${what} says why it ended when an element it has read gets its new shape`, async (t) => {

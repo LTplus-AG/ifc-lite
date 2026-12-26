@@ -100,7 +100,7 @@ function createNativeRoomService(store: StoreApi) {
         })()
       : ids;
     if (remeshIds.length) {
-      const mesh = await requestRemesh(store.getState, model.modelId, remeshIds, 'shape');
+      const mesh = await requestRemesh(store.getState, model.modelId, remeshIds, 'shape', 'view');
       const applied = mesh.status === 'applied' ? new Set(mesh.globalIds) : null;
       const models = store.getState().models;
       if (!applied || !remeshIds.every((id) => applied.has(toGlobalIdFromModels(models, model.modelId, id)))) {

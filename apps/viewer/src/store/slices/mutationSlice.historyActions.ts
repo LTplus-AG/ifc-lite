@@ -12,6 +12,7 @@ import type { Mutation } from '@ifc-lite/mutations';
 import { pruneStashByModel } from './mutation-mesh-stash.js';
 import { movedEntityOf } from './mutation-room-history.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
+import { collabNotice } from '@/lib/collab/collab-notices';
 import { clearViewAndTypeOverrides } from './mutation-history-apply.js';
 import { replayHistory } from './mutation-history-replay.js';
 import { dropFromChangeSets, newChangeSet, parseChangeSetFile } from './mutation-history-record.js';
@@ -51,8 +52,10 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
     const isWhole = (m: Mutation) => movedEntityOf(m) !== undefined || m.type === 'CREATE_ENTITY' || m.type === 'DELETE_ENTITY';
     const whole = new Set(stacks.filter(isWhole).map((m) => s.mutationBatchTags.get(m.id)));
     const batches = new Set(stacks.filter(hit).map((m) => s.mutationBatchTags.get(m.id)).filter((tag) => tag !== undefined && whole.has(tag)));
-    const patch = invalidateHistoryPatch(s.undoStacks, s.redoStacks, s.mutationBatchTags, s.mutationMeshTranslations, modelId,
-      (m) => hit(m) || batches.has(s.mutationBatchTags.get(m.id) ?? ''));
+    const matches = (m: Mutation) => hit(m) || batches.has(s.mutationBatchTags.get(m.id) ?? '');
+    const dropsLinkedOthers = stacks.some((m) => !hit(m) && matches(m));
+    const notice = dropsLinkedOthers ? collabNotice.elementBatchHistoryCleared() : collabNotice.elementHistoryCleared();
+    const patch = invalidateHistoryPatch(s.undoStacks, s.redoStacks, s.mutationBatchTags, s.mutationMeshTranslations, modelId, matches, notice);
     // Whatever the patch removed from this model's undo stack also leaves its change sets.
     if (!patch.undoStacks) return patch;
     const kept = new Set((patch.undoStacks.get(modelId) ?? []).map((m) => m.id));

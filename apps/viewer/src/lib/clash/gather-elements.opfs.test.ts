@@ -119,7 +119,7 @@ END-ISO-10303-21;`);
 
   await t.test('a complete one-piece remesh supersedes both cached pieces of the wall', async () => {
     const replacement: MeshData = { ...wall, origin: [20, 0, 0] };
-    state().replaceEntityMeshes(modelId, new Map([[wall.expressId, [replacement]]]));
+    state().replaceEntityMeshes(modelId, new Map([[wall.expressId, [replacement]]]), undefined, 'own');
     const live = await gatherClashElements();
     assert.deepEqual(live.elements.find(element => element.ref === 1)?.positions,
       new Float32Array([20, 0, 0, 21, 0, 0, 20, 1, 0]));

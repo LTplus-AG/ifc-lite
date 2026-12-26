@@ -210,7 +210,7 @@ for (const [name, write] of Object.entries(FILES)) {
   it(`#14770 a ${name} is refused when the model is turned after its shapes were collected`, async () => {
     await firstOpening();
     await reopen();
-    state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 3, [1, 0, 0, 1])]]])); // the one a turn rewrites in place
+    state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 3, [1, 0, 0, 1])]]]), undefined, 'own'); // the one a turn rewrites in place
     place(0);
     await assert.rejects(write(() => place(0, Math.PI / 2)), DISPLACED);
   });

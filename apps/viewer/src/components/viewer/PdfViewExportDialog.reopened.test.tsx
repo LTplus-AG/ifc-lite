@@ -87,7 +87,7 @@ const CHANGES: Record<string, () => void> = {
   moved: () => place(50),
   'exploded into its storeys': () => lift(3),
   removed: () => useViewerStore.setState({ models: new Map() }),
-  'meshed again': () => { state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 3, [1, 0, 0, 1])]]])); },
+  'meshed again': () => { state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 3, [1, 0, 0, 1])]]]), undefined, 'own'); },
   ...Object.fromEntries(Object.entries(SHAPE_EDITS).map(([what, edit]) => [what, () => edit(editable())])),
 };
 /** Close the dialog and its messages, so that it can be opened again. */
@@ -189,8 +189,8 @@ it('#14770 the dialog reads a reopened model again when it is turned while the d
 
 for (const [what, before, whileOpen] of [
   ['the storeys are exploded', () => {}, () => lift(3)],
-  ['a waiting move reaches the shapes', () => state().setPendingMeshTranslations(new Map([[1, [0, 2, 0]]])), () => state().clearPendingMeshTranslations()],
-  ['a waiting turn reaches the shapes', () => state().setPendingMeshRotations(new Map([[1, { angle: 1, pivot: [0, 0, 0] }]])), () => state().clearPendingMeshRotations()],
+  ['a waiting move reaches the shapes', () => state().setPendingMeshTranslations(new Map([[1, [0, 2, 0]]]), undefined, 'own'), () => state().clearPendingMeshTranslations()],
+  ['a waiting turn reaches the shapes', () => state().setPendingMeshRotations(new Map([[1, { angle: 1, pivot: [0, 0, 0] }]]), 'own'), () => state().clearPendingMeshRotations()],
 ] satisfies [string, () => void, () => void][]) {
   it(`#14845 the view PDF can still be saved in an open dialog after ${what}`, async () => {
     await firstOpening();

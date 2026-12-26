@@ -119,7 +119,7 @@ export async function ensureExactSourceGeometry(modelId: string, productIds: rea
   if (missing.length === 0 && drawnCompact.length === 0 && hydratedFlat.length === 0) return;
 
   if (missing.length > 0) {
-    const outcome = await requestRemesh(useViewerStore.getState, modelId, missing, 'shape');
+    const outcome = await requestRemesh(useViewerStore.getState, modelId, missing, 'shape', 'view');
     signal.throwIfAborted();
     const remeshed = new Map([...byGlobalId].filter(([, id]) => missing.includes(id)));
     const after = useViewerStore.getState().models.get(modelId)?.geometryResult?.meshes ?? [];

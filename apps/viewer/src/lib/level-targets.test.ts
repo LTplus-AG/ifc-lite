@@ -37,7 +37,7 @@ it('a model whose ids are moved in place gets lifts under its new ids', async ()
 
 it('a shape that is replaced by one other shape is seen: every replacement makes a new list', async () => {
   const { target, first } = await open(), next = wall(WALL);
-  useViewerStore.getState().replaceEntityMeshes('m', new Map([[WALL, [next]]]));
+  useViewerStore.getState().replaceEntityMeshes('m', new Map([[WALL, [next]]]), undefined, 'own');
   const { entry } = target();
   assert.notEqual(entry, first.entry);
   assert.equal(entry!.geometryRefs.get(WALL), useViewerStore.getState().models.get('m')!.geometryResult!.meshes[0]);

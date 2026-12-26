@@ -195,8 +195,8 @@ it('#14952 a wall in memory is drawn where it was moved by hand, after released 
   const h = await mount();
   await h.releaseFirst();
   await h.redrawAll();
-  act(() => state().setPendingMeshTranslations(new Map([[OTHER, [3, 0, 0]]])));
-  act(() => state().setPendingMeshTranslations(new Map([[OTHER, [2, 0, 0]]]))); // the next step of a drag
+  act(() => state().setPendingMeshTranslations(new Map([[OTHER, [3, 0, 0]]]), undefined, 'own'));
+  act(() => state().setPendingMeshTranslations(new Map([[OTHER, [2, 0, 0]]]), undefined, 'own')); // the next step of a drag
   await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
   await h.idle();
   assert.deepEqual(h.drawnBox(OTHER)?.x, [5, 6]);

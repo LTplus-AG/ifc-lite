@@ -97,14 +97,15 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     if (!bootstrapped || !current()) return;
 
     const { session, apis, rt } = bootstrapped;
+    let rejoinedExisting = false;
     if (seed) {
       // Loaded lazily so the collab feature stays code-split.
       const { parseIfcxViewerModel } = await import('@/hooks/ingest/viewerModelIngest');
       if (!current()) return;
-      await rt.runOwnerSeedPhase({
+      ({ rejoinedExisting } = await rt.runOwnerSeedPhase({
         bootstrapped, seed, roomId, token, roomModels, isCurrent: current, get, set,
         parseIfcx: (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false }),
-      });
+      }));
     } else {
       await rt.runRecipientReconstructPhase({
         bootstrapped, attempt, roomId, token, isCurrent: current, get, set,
@@ -130,6 +131,9 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       get().invalidateHistoryForEntity(modelId, entityId);
       set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
     };
+    const peerDeletedPaths = new Set<string>();
+    const ownerHiddenPaths = new Set<string>();
+    let noteRemoteRep: ((entityPath: string) => void) | null = null;
     const { attachRemoteApply, noteTheirs, watchUnsentEdits } = rt;
     const detachRemoteApply = attachRemoteApply(apis.doc, session, (path) => roomEntityTargetForPath(get(), path), noteTheirs((modelId) => roomMutationViewFor(get(), modelId) ?? null, {
       isLocallyDeleted: (modelId, entityId) => roomMutationViewFor(get(), modelId)?.isDeleted(entityId) ?? false,
@@ -137,7 +141,12 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       onEntityCreate: ({ modelId, store }, entityPath, ifcClass, attributes, sourceExpressId) => {
         const view = roomMutationViewFor(get(), modelId);
         const write = view && rt.createRemoteOverlayEntity(store, view, entityPath, ifcClass, attributes, rejectRemoteWrite, sourceExpressId);
-        return write ? () => { write(); set((s) => ({ mutationVersion: s.mutationVersion + 1 })); } : null;
+        return write ? () => {
+          write();
+          const repVal = attributes['bsi::ifc::prop::Representation'] ?? attributes['Representation'];
+          if (noteRemoteRep && repVal !== undefined && repVal !== null && repVal !== '$' && repVal !== '*') noteRemoteRep(entityPath);
+          set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
+        } : null;
       },
       onProperty: (modelId, entityId, pset, prop, value, type, dataType) => {
         const view = roomMutationViewFor(get(), modelId);
@@ -165,6 +174,11 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         if (!view || !store) return;
         const rejected = rt.applyRemoteAttribute(view, store, entityId, attrName, value);
         if (rejected) return rejectRemoteWrite(rejected);
+        if (noteRemoteRep && (attrName === 'bsi::ifc::prop::Representation' || attrName === 'Representation')
+          && value !== undefined && value !== null && value !== '$' && value !== '*') {
+          const entityPath = rt.pathForEntity(store, entityId);
+          if (entityPath) noteRemoteRep(entityPath);
+        }
         get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
@@ -172,8 +186,15 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       onEntityDelete: (modelId, entityId) => {
         const store = roomStoreFor(get(), modelId);
         if (!store) return;
-        if (!rt.deleteRemoteOverlayEntity(store, roomMutationViewFor(get(), modelId), entityId)) return;
+        const entityPath = rt.pathForEntity(store, entityId);
         const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
+        const wasOwnerHidden = get().hiddenEntities.has(globalId);
+        if (!rt.deleteRemoteOverlayEntity(store, roomMutationViewFor(get(), modelId), entityId)) return;
+        if (entityPath) {
+          if (wasOwnerHidden) ownerHiddenPaths.add(entityPath);
+          else peerDeletedPaths.add(entityPath);
+        }
+        if (seed) rt.pruneDeletedOwnerMesh(get(), modelId, entityId, globalId);
         get().hideEntities([globalId]);
         get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
@@ -181,9 +202,18 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     }));
 
     if (seed) rt.takeEarlierPlacements(get, apis, session.doc, onPlacement);
+    const ownerGeometry = seed ? rt.attachOwnerGeometrySync({
+      attempt, session, geomApi: apis.geom, placementApi: apis.placement, get,
+      notify: (message) => { if (current()) set({ collabGeometryNotice: message }); },
+      reconcile: (modelId, store, entityId, placement) => {
+        rt.reconcilePlacement(attempt, get, set, modelId, store, session.doc, entityId, placement);
+      },
+      peerDeletedPaths, ownerHiddenPaths, rejoinedExisting,
+    }) : null;
+    noteRemoteRep = ownerGeometry?.noteRemoteRepresentation ?? null;
     const detachSpatial = rt.attachRoomSpatialContextMirror(api, session);
     const stopWatch = watchUnsentEdits(api, () => toast.info(translate('notices.collab.editsNotShared')));
-    attempt.onRetire(() => { detachRemoteApply(); detachSpatial(); stopWatch(); });
+    attempt.onRetire(() => { detachRemoteApply(); ownerGeometry?.detach(); noteRemoteRep = null; peerDeletedPaths.clear(); ownerHiddenPaths.clear(); detachSpatial(); stopWatch(); });
     rt.attachCollabAnnotations(attempt, session, apis, rt, get);
 
     set({

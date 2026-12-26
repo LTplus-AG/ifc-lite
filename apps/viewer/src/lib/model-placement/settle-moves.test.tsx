@@ -65,7 +65,7 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
   const halfTurn = () => { state().setModelRotation(['ifc'], { angle: Math.PI, pivot: [0, 0, 0] }); reconcileModelRotations(state()); };
 
   it('leaves the scene ready for the recovery of a lost device, which refuses one with work waiting', () => {
-    moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+    moveElementMesh(state(), 'ifc', 1, [10, 0, 0], 'own');
     const version = state().geometryContentVersion;
     halfTurn();
     assert.ok(Math.abs(inModel()[0] + 10) < 1e-5, `${inModel()}`);
@@ -75,7 +75,7 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
   });
 
   it('is not added again by a drain that was rendered before', () => {
-    moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+    moveElementMesh(state(), 'ifc', 1, [10, 0, 0], 'own');
     const seen = state().pendingMeshTranslations!;
     halfTurn();
     const there = inScene();
@@ -92,7 +92,7 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
     adoptCompactMeshes([wall], [{ records, indices: Uint16Array.from([0, 1, 2]), table: Uint32Array.from([0, 0, 3, 0, 3, 10, 3]),
       windows: new Float64Array(3), bounds: Float64Array.from([0, 0, 0, 1, 1, 0]), cells: new Int32Array(3) }]);
     state().models.get('ifc')!.geometryResult!.meshes.push(wall);
-    moveElementMesh(state(), 'ifc', 2, [10, 0, 0]);
+    moveElementMesh(state(), 'ifc', 2, [10, 0, 0], 'own');
     assert.ok(wall.compact, 'setup: still its records');
     settleQueuedMoves('ifc');
     assert.equal(wall.positions[0], 10);
@@ -101,7 +101,7 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
 
   it('is forgotten when the element was meshed again with it, also if a re-alignment let go of it in between', () => {
     holdElementMoves();
-    moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+    moveElementMesh(state(), 'ifc', 1, [10, 0, 0], 'own');
     const meshed = movesInFile(state, 'ifc');
     releaseElementMoves(state);
     assert.equal(state().pendingElementMoves!.size, 1, 'setup: it waits to be drawn');
@@ -110,9 +110,9 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
   });
 
   it('counts once when another move joined it after the file was read for the new mesh', () => {
-    moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+    moveElementMesh(state(), 'ifc', 1, [10, 0, 0], 'own');
     const meshed = movesInFile(state, 'ifc');
-    moveElementMesh(state(), 'ifc', 1, [0, 0, 5]);
+    moveElementMesh(state(), 'ifc', 1, [0, 0, 5], 'own');
     meshed(new Set([1]));
     assert.deepEqual([...state().pendingMeshTranslations!], [[1, [0, 0, 5]]], 'only the later one is not in the mesh');
     assert.deepEqual(state().pendingElementMoves!.get(1)!.inModel, [0, 0, 5]);
@@ -120,16 +120,16 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
 
   it('counts once when both waited for the end of a re-alignment, and only one was in the file', () => {
     holdElementMoves();
-    moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+    moveElementMesh(state(), 'ifc', 1, [10, 0, 0], 'own');
     const meshed = movesInFile(state, 'ifc');
-    moveElementMesh(state(), 'ifc', 1, [0, 0, 5]);
+    moveElementMesh(state(), 'ifc', 1, [0, 0, 5], 'own');
     releaseElementMoves(state);
     meshed(new Set([1]));
     assert.deepEqual([...state().pendingMeshTranslations!], [[1, [0, 0, 5]]]);
   });
 
   it('is forgotten when the element was meshed again with it, also if its model was turned in between', () => {
-    moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+    moveElementMesh(state(), 'ifc', 1, [10, 0, 0], 'own');
     const meshed = movesInFile(state, 'ifc');
     state().setModelRotation(['ifc'], { angle: Math.PI, pivot: [0, 0, 0] });
     turnQueuedMoves('ifc');
@@ -139,16 +139,16 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
   });
 
   it('is not mistaken for one that was drawn since the file was read', () => {
-    moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+    moveElementMesh(state(), 'ifc', 1, [10, 0, 0], 'own');
     const meshed = movesInFile(state, 'ifc');
     state().clearPendingMeshTranslations(); // drawn
-    moveElementMesh(state(), 'ifc', 1, [0, 0, 5]);
+    moveElementMesh(state(), 'ifc', 1, [0, 0, 5], 'own');
     meshed(new Set([1]));
     assert.deepEqual([...state().pendingMeshTranslations!], [[1, [0, 0, 5]]]);
   });
 
   it('a turn that is in the new mesh is not added again by a drain that was rendered before (#14913)', () => {
-    const turn = (id: number, angle = 1) => state().setPendingMeshRotations(new Map([[id, { angle, pivot: [0, 0, 0] }]]));
+    const turn = (id: number, angle = 1) => state().setPendingMeshRotations(new Map([[id, { angle, pivot: [0, 0, 0] }]]), 'own');
     turn(1); turn(2);
     const meshed = movesInFile(state, 'ifc'), seen = state().pendingMeshRotations!, there = inScene();
     meshed(new Set([1]));
@@ -159,19 +159,19 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
   });
 
   it('a turn stays when it was made after the file was read for the new mesh, and goes although a storey was lifted since (#14913)', () => {
-    const turn = (angle: number) => state().setPendingMeshRotations(new Map([[1, { angle, pivot: [0, 0, 0] }]]));
+    const turn = (angle: number) => state().setPendingMeshRotations(new Map([[1, { angle, pivot: [0, 0, 0] }]]), 'own');
     const first = movesInFile(state, 'ifc');
     turn(1);
     const second = movesInFile(state, 'ifc');
     first(new Set([1]));
     assert.equal(state().pendingMeshRotations?.get(1)?.angle, 1);
-    state().setPendingMeshTranslations(new Map([[1, [0, 3.5, 0]]])); // moves the point of the waiting turn
+    state().setPendingMeshTranslations(new Map([[1, [0, 3.5, 0]]]), undefined, 'view'); // moves the point of the waiting turn
     second(new Set([1]));
     assert.equal(state().pendingMeshRotations, null);
   });
 
   it('a fresh turn queued after an earlier drain stays even at the same angle, and an added undrained turn leaves only its delta (#14913)', () => {
-    const turn = (angle: number) => state().setPendingMeshRotations(new Map([[1, { angle, pivot: [0, 0, 0] }]]));
+    const turn = (angle: number) => state().setPendingMeshRotations(new Map([[1, { angle, pivot: [0, 0, 0] }]]), 'own');
     turn(0.5);
     const meshed = movesInFile(state, 'ifc');
     state().clearPendingMeshRotations(); // drawn
@@ -189,7 +189,7 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
     state().setPendingMeshRotations(new Map([
       [1, { angle: 0.5, pivot: [0, 0, 0] }],
       [2, { angle: 0.5, pivot: [0, 0, 0] }],
-    ]));
+    ]), 'own');
     const meshed = movesInFile(state, 'ifc');
     clearPendingPlacementQueues(state(), [2]);
     meshed(new Set([1]));
@@ -198,14 +198,14 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
 
   it('stays when it was made after the file was read for the new mesh', () => {
     const meshed = movesInFile(state, 'ifc');
-    moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+    moveElementMesh(state(), 'ifc', 1, [10, 0, 0], 'own');
     meshed(new Set([1]));
     assert.deepEqual([...state().pendingMeshTranslations!], [[1, [10, 0, 0]]]);
   });
 
   it('takes the move out of the queue and leaves the storey lift in it', () => {
-    state().setPendingMeshTranslations(new Map([[1, [0, 3.5, 0]]]));
-    moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+    state().setPendingMeshTranslations(new Map([[1, [0, 3.5, 0]]]), undefined, 'view');
+    moveElementMesh(state(), 'ifc', 1, [10, 0, 0], 'own');
     halfTurn();
     assert.deepEqual([...state().pendingMeshTranslations!], [[1, [0, 3.5, 0]]]);
     assert.equal(state().pendingElementMoves, null);

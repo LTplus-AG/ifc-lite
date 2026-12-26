@@ -12,8 +12,11 @@
 
 import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import type { MeshEditSource } from './owner-local-edits';
 import type { RemoteApplyHandlers } from './mutation-bridge';
 import { attributeNamesForStore, roomAttributeEntityType } from './schema-attribute-names';
+
+export type { MeshEditSource };
 
 /** What a send put into the document. */
 export type SentPart =
@@ -76,6 +79,31 @@ export function noteOrigin(view: MutablePropertyView, ids: Iterable<string>, ori
   let notes = origins.get(view);
   if (!notes) origins.set(view, notes = new Map());
   for (const id of ids) if (!notes.has(id)) notes.set(id, origin);
+}
+
+/** Origin of the most recent recorded mutation touching any of `entityIds`, if noted (`'sent'` or `'theirs'`). */
+export function latestEditOrigin(view: MutablePropertyView | null | undefined, entityIds: Iterable<number>): EditOrigin | undefined {
+  if (!view) return undefined;
+  const notes = origins.get(view);
+  if (!notes || notes.size === 0) return undefined;
+  const targets = new Set(entityIds);
+  const all = view.getMutations();
+  for (let i = all.length - 1; i >= 0; i--) {
+    if (targets.has(all[i].entityId)) return notes.get(all[i].id);
+  }
+  return undefined;
+}
+
+/** Derive the explicit `MeshEditSource` for a `remesh-service` replacement. */
+export function remeshEditSource(
+  view: MutablePropertyView | null | undefined,
+  subgraphIds: Iterable<number>,
+  cause: string,
+  explicit?: MeshEditSource,
+): MeshEditSource {
+  if (explicit) return explicit;
+  if (cause === 'gpu-fallback') return 'view';
+  return latestEditOrigin(view, subgraphIds) === 'theirs' ? 'peer' : 'own';
 }
 
 function settle(notes: readonly SentNote[]): void {

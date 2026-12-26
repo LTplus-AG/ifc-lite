@@ -232,7 +232,7 @@ export function runMirrorEntityGeometry(params: {
     placed.yaw.set(entityId, yaw);
     attempt.apis?.placement.setPlacementBaseline(session.doc, path, { location: [0, 0, 0] }); // where it has none yet
   }
-  const superseded = attempt.sendShape(path);
+  const { superseded, finish } = attempt.beginShapeUpload(path);
   void (async () => {
     try {
       const blobStore = await attempt.blobStore();
@@ -251,6 +251,8 @@ export function runMirrorEntityGeometry(params: {
       if (!attempt.live || superseded()) return;
       console.error('[collab] mirror resize geometry failed:', err);
       setGeometryNotice(collabNotice.updatedGeometryNotShared());
+    } finally {
+      finish();
     }
   })();
 }

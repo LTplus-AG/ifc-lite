@@ -84,7 +84,7 @@ async function nativeStep(modelId: string) {
   const { models, mutationViews } = state();
   const model = models.get(modelId)?.ifcDataStore;
   assert.ok(model);
-  const { content } = await new StepExporter(model, mutationViews.get(modelId) ?? null)
+  const { content } = await new StepExporter(model, mutationViews.get(modelId))
     .exportAsync({ schema: 'IFC4', applyMutations: true });
   return typeof content === 'string' ? content : new TextDecoder().decode(content);
 }

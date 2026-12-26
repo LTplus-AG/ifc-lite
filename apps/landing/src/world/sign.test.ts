@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { Coming } from '../ui/coming.js';
 import { STOPS } from './journey.js';
 import { testPage } from './test-page.js';
-import { driver, Engine, FILES, pass, slow } from './test/slow.js';
+import { driver, Engine, FILES, GONE, pass, slow } from './test/slow.js';
 
 /** A page whose lines are never ready for a level of another shape: stop 2 is one, the others are not. */
 function start(at: number) {
@@ -149,4 +149,22 @@ test('a choice that is taken back in the last moment of the second is not announ
   assert.deepEqual([seen, said()], [[], 0]);
   close();
   await pass(frame, 60_000, undefined, 100);
+});
+
+test('of a level whose files are lost together with the card nothing is said while there is no card', async () => {
+  const { canvas, engine, card, frame, seen, said, close } = start(1);
+  await pass(frame, 5000);
+  FILES.set(STOPS[6].id, 300);
+  GONE.add(STOPS[6].id);
+  engine.setPosition(6);
+  await pass(frame, 280);
+  // The level is given up between the last picture and the loss, and no picture tells of it.
+  await pass(() => undefined, 60);
+  assert.equal(Reflect.get(engine, 'parts').streamer.isLost(6), true, 'its files are not lost yet, so this tells nothing');
+  canvas.dispatchEvent(new Event('webglcontextlost'));
+  card.forget();
+  await pass(frame, 2000);
+  assert.deepEqual([seen, said()], [[], 0]);
+  close();
+  await pass(frame, 5000);
 });

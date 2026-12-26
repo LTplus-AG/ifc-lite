@@ -270,9 +270,11 @@ export class Engine implements World {
     });
   }
 
-  /** Tells the page, unless something covers the picture. */
+  /** Tells the page how things are now, unless something covers the picture. */
   private say(): void {
-    if (this.opened && !this.covered) this.options.onFrame?.(this.state);
+    if (!this.opened || this.covered) return;
+    this.tell(this.position);
+    this.options.onFrame?.(this.state);
   }
 
   private draw(p: number, dt: number): void {
@@ -290,7 +292,6 @@ export class Engine implements World {
     };
     pipeline.render(composer.compose(view), this.moment(p));
     show(this.state, picture);
-    this.tell(p);
     this.pictured();
     // Only now is there a picture on the canvas: the page takes its poster away at the first call.
     this.opened = true;
@@ -378,9 +379,8 @@ export class Engine implements World {
 
   setCovered(covered: boolean): void {
     this.covered = covered;
-    if (covered) return;
     if (this.lost) this.say(); // No picture will.
-    this.resume();
+    if (!covered) this.resume();
   }
 
   dispose(): void {

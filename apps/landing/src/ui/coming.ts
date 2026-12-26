@@ -47,6 +47,7 @@ export class Coming {
     // It belongs to the sheet it was said of, and to a visitor who stands still there.
     if (stop !== this.stop || flying) this.end();
     this.stop = stop;
+    if (flying) return;
     if (!coming) {
       this.over();
       return;

@@ -170,9 +170,13 @@ test('a flight ends it at once, and whatever was about to be said at the stop it
   assert.deepEqual(seen, ['render', null], 'not half a second later');
   for (let i = 0; i < 20; i += 1) { pass(100); picture({ t: 0.001 }); }
   assert.deepEqual([seen, heard], [['render', null], ['render']]);
+  // Its last pictures may never come.
+  pass(600);
   picture({ flying: false });
-  pass(AFTER);
-  assert.deepEqual(seen, ['render', null, 'render'], 'a new second begins where it ends');
+  pass(AFTER - 100);
+  assert.deepEqual(seen, ['render', null], 'the second begins where it ends');
+  pass(100);
+  assert.deepEqual(seen, ['render', null, 'render']);
 });
 
 test('what the world has known since the last picture counts when the second is over', () => {

@@ -31,6 +31,9 @@ export function writeAttributeOverlay(
   if (slot !== undefined && displaced !== undefined) removePositionalAttributeOverlay(ctx, entityId, slot);
   ctx.setAttributeMutation(entityId, key, {
     attribute: attrName, value: storedValue, oldValue: storedOldValue,
+    // The writer can refuse the new spelling. Keep the array with the live
+    // row even for edits made without history or reopened from a snapshot.
+    ...(displaced === null || Array.isArray(displaced) ? { displacedList: snapshotAttributeValue(displaced) } : {}),
   });
   const id = generateMutationId();
   const timestamp = Date.now();

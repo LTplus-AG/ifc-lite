@@ -48,7 +48,11 @@ function legacyRows(
       retained = true;
       continue;
     }
-    if (namedWrite.order > slotWrite.order) positional.delete(slot);
+    if (namedWrite.order > slotWrite.order) {
+      const displaced = positional.get(slot);
+      if (displaced === null || Array.isArray(displaced)) row.displacedList = displaced;
+      positional.delete(slot);
+    }
     else remove.add(key);
   }
   return { remove, retained };

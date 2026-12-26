@@ -86,6 +86,7 @@ function attributes(value: unknown, entityId?: number): void {
   for (const item of list(value)) {
     const row = tuple(item, 3); id(row[0]); text(row[1]);
     const edit = record(row[2]); text(edit.attribute); text(edit.value); optionalText(edit.oldValue);
+    if (edit.displacedList != null) validateAttributeValue(list(edit.displacedList));
     if (edit.attribute !== row[1] || (entityId !== undefined && row[0] !== entityId)) throw new TypeError('Mismatched snapshot attribute target.');
   }
 }

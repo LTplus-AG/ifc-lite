@@ -222,17 +222,21 @@ pub(crate) fn replay(
             },
             MutationKind::UpdateAttribute => {
                 if let (Some(attr), Some(value)) = (m.attribute_name.as_deref().filter(|a| !a.is_empty()), m.new_value.as_ref()) {
-                    let index = o.positional.contains_key(&e)
+                    let text = json_to_js_string(value);
+                    let target = o.positional.contains_key(&e)
                         .then(|| base.attribute_class(&o, e))
                         .flatten()
-                        .and_then(|(kind, schema)| attr_index(&kind, attr, schema));
-                    if let (Some(index), Some(slots)) = (index, o.positional.get_mut(&e)) {
-                        slots.retain(|(slot, _)| *slot != index);
+                        .and_then(|(kind, schema)| attr_index(&kind, attr, schema).map(|i| (kind, schema, i)));
+                    if let (Some((kind, schema, index)), Some(slots)) = (target, o.positional.get_mut(&e)) {
+                        // Refusals are still queued by name for the warning, but must
+                        // leave the last positional list available to the writer.
+                        slots.retain(|(slot, prior)| *slot != index || ((prior.is_null() || prior.is_array())
+                            && matches!(super::ref_lists::named_list(&kind, index, schema, &text), Some(Err(_)))));
                         if slots.is_empty() {
                             o.positional.remove(&e);
                         }
                     }
-                    o.set_attribute(e, attr, json_to_js_string(value));
+                    o.set_attribute(e, attr, text);
                 }
             }
             MutationKind::CreatePropertySet => {

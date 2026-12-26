@@ -210,6 +210,8 @@ export interface AttributeMutation {
   value: string;
   /** Previous value (for undo) */
   oldValue?: string;
+  /** Positional list to write if the named value is refused by the STEP writer. */
+  displacedList?: IfcAttributeValue[] | null;
 }
 
 /**

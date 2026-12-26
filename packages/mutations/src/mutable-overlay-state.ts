@@ -175,7 +175,9 @@ export class MutableOverlayState extends OverlayRevisions {
     }
     const created = this.newEntities.get(entityId);
     const values: unknown[] = [...(this.positionalAttrMutations.get(entityId)?.values() ?? [])];
-    for (const key of this.attributeKeysByEntity.get(entityId) ?? []) values.push(this.attributeMutations.get(key)?.value);
+    for (const key of this.attributeKeysByEntity.get(entityId) ?? []) {
+      const edit = this.attributeMutations.get(key); values.push(edit?.value, edit?.displacedList);
+    }
     const type = this.typeMutations.get(entityId)?.newType ?? created?.type ?? '';
     const attributes = overlayReferenceCandidates(values, type.toUpperCase().startsWith('IFCREL'));
     if (created) {

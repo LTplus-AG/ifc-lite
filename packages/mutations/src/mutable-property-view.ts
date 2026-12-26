@@ -233,9 +233,9 @@ export class MutablePropertyView extends MutableOverlayState {
   /** Bind the source schema and entity index before editing attributes by both name and slot. */
   setAttributeSource(store: MutationStoreShape): void { this.attributeSource = store; }
   /** EXPRESS attribute names in argument order for the entity’s current class. */
-  getAttributeSlotNames(id: number): readonly string[] | undefined {
-    return attributeLayout(this.attributeSource, id, this.typeMutations.get(id)?.newType ?? this.getNewEntityType(id));
-  }
+  getAttributeSlotNames(id: number): readonly string[] | undefined { return attributeLayout(this.attributeSource, id, this.typeMutations.get(id)?.newType ?? this.getNewEntityType(id)); }
+  /** Previous positional list, used only if STEP export refuses the named override. */
+  getDisplacedList(id: number, name: string): IfcAttributeValue[] | null | undefined { return snapshotAttributeValue(this.attributeMutations.get(attributeKey(id, name))?.displacedList); }
   setAttribute(entityId: number, attrName: string, value: string, oldValue?: string, skipHistory: boolean = false): Mutation {
     const index = this.positionalAttrMutations.has(entityId) ? this.getAttributeSlotNames(entityId)?.indexOf(attrName) ?? -1 : -1;
     return this.write(skipHistory, entityId, ['attribute', attrName], () => batchOverlayChanges(this,

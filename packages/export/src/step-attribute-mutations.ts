@@ -18,6 +18,7 @@
 
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { frameArgs, opensStepRecord, stepRecordFrame, withFrameArgs } from './step-record-frame.js';
+import { getAggregateSlots } from './attribute-slot-types.js';
 import { getRealTypedSlots } from './attribute-real-slots.js';
 import { retypeStepLine } from './retype.js';
 import { schemaAttributeNames } from './schema-attribute-names.js';
@@ -124,6 +125,9 @@ export function applySourceLineMutations(
   // nothing — no slot resolved for any of the names, or the line does not
   // parse — so comparing is what tells the ledger whether a named attribute
   // edit was really carried, rather than merely attempted.
+  let positionals = overlayActive && typeof mutationView!.getPositionalMutationsForEntity === 'function'
+    ? mutationView!.getPositionalMutationsForEntity(expressId)
+    : null;
   let attributed = false;
   if (attributeMutations && attributeMutations.size > 0) {
     const beforeAttributes = text;
@@ -133,16 +137,21 @@ export function applySourceLineMutations(
       workingType,
       attributeMutations,
       sourceSchema,
-      onRejected,
+      (name, reason) => {
+        onRejected?.(name, reason);
+        const list = overlayActive ? mutationView?.getDisplacedList?.(expressId, name) : undefined;
+        if (list === undefined) return;
+        const index = attrIndex(workingType, name, stepSourceSchema(sourceSchema));
+        if (getAggregateSlots(workingType, sourceSchema).has(index) && !positionals?.has(index)) {
+          positionals = new Map(positionals).set(index, list);
+        }
+      },
       rounded,
       countSchema,
     );
     attributed = text !== beforeAttributes;
   }
 
-  const positionals = overlayActive && typeof mutationView!.getPositionalMutationsForEntity === 'function'
-    ? mutationView!.getPositionalMutationsForEntity(expressId)
-    : null;
   let positional = false;
   if (positionals && positionals.size > 0) {
     const beforePositionals = text;

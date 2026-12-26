@@ -11,6 +11,17 @@ use super::{guid::GuidRecord, MergedStats};
 #[cfg(test)]
 use crate::step_ids::IdAllocator;
 
+/// The prefix a merge warning gives `model`: `Model "<id>"`, or `Model <index>`
+/// when `model.id` is empty (so an unnamed model stays distinct from `id: "0"`
+/// and uses the same prefix as warnings from the mutation-log bake).
+pub(crate) fn model_warning_label(model: &super::MergedModel<'_>, index: usize) -> String {
+    if model.id.is_empty() {
+        format!("Model {index}")
+    } else {
+        format!("Model \"{}\"", model.id)
+    }
+}
+
 impl MergedStats {
     pub(super) fn new(models: usize) -> Self {
         Self {

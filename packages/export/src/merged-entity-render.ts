@@ -186,7 +186,7 @@ export function finishMergedEntityLines(
   sharedShapes: SharedProductShapes,
   guidToFinalId: MergedGuids,
   normalizeWarnings: Set<string>,
-): void {
+): string[] {
   listKeptContexts(
     allEntityLines,
     setup.firstProjectIds.length ? setup.firstProjectIds[0] + setup.firstModelOffset : undefined,
@@ -197,7 +197,7 @@ export function finishMergedEntityLines(
   for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims)) {
     normalizeWarnings.add(warning);
   }
-  const pruned = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId);
+  const { warnings: pruned, quantityWarnings } = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId);
   const retyped = applyRetypes(allEntityLines, setup.parentClaims.retyped);
   for (const warning of [
     ...movedStoreysWarning(setup.movedStoreys),
@@ -207,6 +207,7 @@ export function finishMergedEntityLines(
   ]) {
     normalizeWarnings.add(warning);
   }
+  return quantityWarnings;
 }
 
 /** Assemble the result stats, including any federation conformance warnings. */

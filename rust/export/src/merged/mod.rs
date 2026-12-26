@@ -52,6 +52,7 @@ mod type_sets;
 mod unit_values;
 mod units;
 mod warnings;
+pub(crate) use warnings::model_warning_label;
 
 pub use guid::{deterministic_global_id, extract_global_id_fast, leading_rooted_global_id};
 pub use units::UnitReconciliation;

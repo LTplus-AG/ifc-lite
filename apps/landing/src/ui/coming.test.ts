@@ -199,6 +199,16 @@ test('a click while it is there changes the word at once', () => {
   assert.deepEqual(seen, ['render', 'mesh']);
 });
 
+test('a click back to what is there ends it at once, and not after its half second', () => {
+  const { seen, picture } = page();
+  picture({ mode: 'mesh' });
+  pass(AFTER + 100);
+  picture({ mode: 'render', coming: false });
+  assert.deepEqual(seen, ['mesh', null]);
+  pass(5000);
+  assert.deepEqual(seen, ['mesh', null]);
+});
+
 test('nothing says for ever that something is coming: not for a lost level, until it is tried again, nor on a closed page', () => {
   const { seen, picture, coming } = page();
   picture();

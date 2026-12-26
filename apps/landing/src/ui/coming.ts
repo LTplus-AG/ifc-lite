@@ -9,7 +9,7 @@ import { STOPS } from '../world/journey.js';
 
 /** Milliseconds the visitor stands still, or after a click on a way of drawing, before anything is said. Most waits are over by then. */
 export const AFTER = 1000;
-/** Milliseconds it then stays at least, or it would only flash. */
+/** Milliseconds it then stays at least while nothing else is chosen, or it would only flash. */
 export const LEAST = 500;
 /** Whoever moves less than this in that time, in stops, stands still. It need not be right at a stop: a scroll ends anywhere. */
 const STEP = 0.02;
@@ -35,6 +35,7 @@ export class Coming {
 
   /**
    * `show` gets the way of drawing that is on its way, or null. `say` is for those who listen, once for each stop.
+   * What it wrote then changes and goes with the rest.
    */
   constructor(private readonly show: (mode: Mode | null) => void, private readonly say: (mode: Mode) => void) {}
 
@@ -49,7 +50,9 @@ export class Coming {
     this.stop = stop;
     if (flying) return;
     if (!coming) {
-      this.over();
+      // Of what is not chosen any more it says nothing, not even for the rest of its half second.
+      if (mode === this.mode) this.over();
+      else this.end();
       return;
     }
     const same = mode === this.mode;

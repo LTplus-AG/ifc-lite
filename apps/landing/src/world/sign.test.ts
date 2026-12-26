@@ -13,7 +13,7 @@ import { APART, drew, driver, Engine, FILES, GONE, pass, slow } from './test/slo
 
 /** A page whose lines are never ready for a level of another shape: stop 2 is one, the others are not. */
 const never = (name: string, attributes: readonly string[]): boolean => name === 'MeshBasicMaterial' && !attributes.includes('uv');
-function start(at: number, fails: Parameters<typeof slow>[1] = never, reducedMotion = false) {
+function start(at: number, fails: Parameters<typeof slow>[1] = never, reducedMotion = false, track?: HTMLElement) {
   const { canvas, renderer, frame } = testPage();
   const card = slow(renderer, fails);
   const seen: { mode: string | null; at: number; flies: boolean }[] = [];
@@ -21,7 +21,7 @@ function start(at: number, fails: Parameters<typeof slow>[1] = never, reducedMot
   let said = 0;
   /** What the page heard, each time: how the picture looks and the colour of the letters. */
   const told: string[] = [];
-  const engine = new Engine(canvas, renderer, { start: at, quality: 'high', reducedMotion, onFrame: (state) => { told.push(`${state.shown} ${state.ink}`); coming.frame(state); } });
+  const engine = new Engine(canvas, renderer, { start: at, track, quality: 'high', reducedMotion, onFrame: (state) => { told.push(`${state.shown} ${state.ink}`); coming.frame(state); } });
   return { canvas, engine, coming, card, frame, seen, said: () => said, told, close: () => { coming.end(); engine.dispose(); } };
 }
 
@@ -250,6 +250,36 @@ test('a flight, a jump and another choice change the sign at once, and not with 
     close();
     await pass(frame, 60_000, undefined, 100);
   }
+});
+
+test('a click back to what is on the screen takes the sign away at once', async () => {
+  const { engine, frame, seen, close } = start(3, (name) => name === 'MeshBasicMaterial');
+  await pass(frame, 6000);
+  engine.setMode('mesh');
+  for (let i = 0; i < 200 && seen.length === 0; i += 1) await pass(frame, 20);
+  assert.deepEqual(seen.map(({ mode }) => mode), ['mesh'], 'the sign is not there, so this tells nothing');
+  await pass(frame, 100);
+  engine.setMode('render');
+  assert.deepEqual(seen.map(({ mode }) => mode), ['mesh', null]);
+  close();
+  await pass(frame, 60_000, undefined, 100);
+});
+
+test('a flight that a key ends before its first picture is not told of for ever', async () => {
+  Object.assign(globalThis, { history: { scrollRestoration: 'auto' }, scrollY: 0, scrollTo: ({ top }: { top: number }) => Object.assign(globalThis, { scrollY: Math.round(top) }) });
+  const track = Object.assign(new EventTarget(), { style: {}, getBoundingClientRect: () => ({ top: -scrollY }) }) as unknown as HTMLElement;
+  const { engine, frame, seen, close } = start(2, (name, attributes) => never(name, attributes) && 60_000, false, track);
+  await pass(frame, 6500);
+  engine.setMode('mesh');
+  await pass(frame, 3000, undefined, 200);
+  assert.deepEqual(seen.map(({ mode }) => mode), ['mesh'], 'the sign is not there, so this tells nothing');
+  const flight = engine.flyTo(3);
+  dispatchEvent(new Event('keydown'));
+  assert.deepEqual([await flight, engine.state.flying, seen.map(({ mode }) => mode)], [false, false, ['mesh', null]]);
+  await pass(frame, 3000);
+  assert.deepEqual(seen.map(({ mode }) => mode), ['mesh', null, 'mesh']);
+  close();
+  await pass(frame, 60_000, undefined, 100);
 });
 
 test('what the visitor does is told to nobody before the first picture, under the index or on a closed page', async () => {

@@ -186,6 +186,8 @@ export async function visit(seed: number, make: (visit: Visit) => Rules, actions
     },
     fly() { void engine.flyTo(below(10), { way: one(['near', 'deeper', 'back'] as const) }); },
     * flights() { for (let i = 0; i < 4; i += 1) { void engine.flyTo((engine.state.stop + 1) % 10, { way: 'deeper' }); yield 1200 + below(1200); } },
+    // A key ends a flight, sometimes before its first picture.
+    * 'fly and stop'() { void engine.flyTo(below(10)); yield one([0, 20, 400]); dispatchEvent(new Event('keydown')); },
     jump() { engine.setPosition(below(10)); },
     * turn() { for (let i = 0; i <= below(3); i += 1) { Object.assign(canvas, { clientWidth: canvas.clientHeight, clientHeight: canvas.clientWidth }); Reflect.get(engine, 'invalidate')(); yield one([20, 200]); } },
     * mode() { for (let i = 0; i <= below(2); i += 1) { engine.setMode(one(MODES)); yield one([20, 500]); } },

@@ -7,9 +7,9 @@
  *
  * - They are there exactly when the visitor has stood still for a second, also since the last click, and the picture is
  *   not the nearest level as it was chosen, though it can be had: never sooner, never in flight or under the index, and
- *   not longer than half a second after the level is there or another way of drawing is chosen.
- * - They stay for half a second at least. Only a flight, another sheet, the index and the end of the page take them away
- *   at once.
+ *   not longer than half a second after the level is there. Never for a way of drawing that is not chosen any more.
+ * - They stay for half a second at least. Only another choice, a flight, another sheet, the index and the end of the page
+ *   take them away at once.
  * - What is read out never says something else than what is written, and is read out where it can be heard.
  * - After a long rest they are gone, whatever failed.
  * - The letters are dark where the paper of a drawing covers most of the last picture that was drawn, else light.
@@ -64,9 +64,11 @@ function rules(visit: Visit): Rules {
   const past: Moment[] = [];
   /** Since when the reason for the words is there, and since when it is gone. */
   let [opened, lacking, content] = [Infinity, Infinity, -Infinity];
+  /** When there last was a frame. A machine that is always slow has one every 300 milliseconds. */
+  let looked = 0;
   /** Another way of drawing was chosen last, though it may have been taken back before the next frame. */
   let clicked = -Infinity;
-  const { setMode, setPosition } = engine;
+  const { setMode, setPosition, flyTo } = engine;
   engine.setMode = (mode) => {
     if (mode !== chosen()) [clicked, lacking] = [driver.now, Infinity];
     setMode.call(engine, mode);
@@ -74,6 +76,11 @@ function rules(visit: Visit): Rules {
   engine.setPosition = (p) => {
     lacking = Infinity;
     setPosition.call(engine, p);
+  };
+  // A flight may be over again before the next frame, by a key. The second begins anew all the same.
+  engine.flyTo = (...to) => {
+    lacking = Infinity;
+    return flyTo.apply(engine, to);
   };
 
   const { lap } = new ScrollMap(innerHeight);
@@ -94,7 +101,7 @@ function rules(visit: Visit): Rules {
     const early = (then: Moment): boolean => then.at > driver.now - AFTER + 2 * FRAME && (then.flies || then.there || then.mode !== mode || then.stop !== stop || Math.abs(then.t - t) >= STEP || screens(then.scroll) >= SCROLL);
     if (mode && !sign && (driver.now - clicked < AFTER || past.some(early))) complain(`the sign for ${mode} comes too early`);
     if (mode && !sign) [came, sheet] = [driver.now, stop];
-    if (!mode && !ends && !flies() && stop === sheet && driver.now - came < LEAST) complain(`the sign for ${sign} goes after ${driver.now - came} milliseconds`);
+    if (!mode && !ends && !flies() && stop === sheet && sign === chosen() && driver.now - came < LEAST) complain(`the sign for ${sign} goes after ${driver.now - came} milliseconds`);
     sign = mode;
     block.waitsFor(mode);
   }, (mode) => {
@@ -132,6 +139,9 @@ function rules(visit: Visit): Rules {
     look() {
       const { stop, t } = engine.state;
       const mode = chosen();
+      // While the page is held up nothing can be seen of what happens to it: a card that comes back, a picture that breaks.
+      if (driver.now - looked > 310) lacking = Infinity;
+      looked = driver.now;
       other = sign && sign !== mode ? Math.min(other, driver.now) : Infinity;
       const { id } = STOPS[stop];
       const { streamer } = inside<Parts>('parts');
@@ -160,7 +170,7 @@ function rules(visit: Visit): Rules {
       if (!sign && driver.now - lacking > AFTER + slack) complain(`nothing says that ${mode} of ${id} is still to come`);
       if (sign && driver.now - content > LEAST + slack) complain(`the sign for ${sign} stays though it is there`);
       if (sign && flies()) complain('the sign is there in flight');
-      if (sign && driver.now - other > LEAST + 3 * FRAME) complain(`the sign for ${sign} stays though ${mode} is chosen`);
+      if (sign && driver.now - other > FRAME) complain(`the sign for ${sign} stays though ${mode} is chosen`);
       if (sign && visit.covered) complain('the sign is there under the index');
       const [seen, heard] = [element('#wait').textContent, element('#where').textContent];
       if (heard.endsWith('loading') && heard !== seen) complain(`"${heard}" is read out and "${seen}" is written`);

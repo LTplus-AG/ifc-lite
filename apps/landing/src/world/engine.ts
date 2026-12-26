@@ -79,7 +79,7 @@ export class Engine implements World {
     const sections = Array.from(options.sections ?? []);
     this.scroll = options.track
       ? new ScrollDriver(options.track, sections, start, {
-          onInput: () => this.endFlight(false),
+          onInput: () => { if (this.flight) { this.endFlight(false); this.say(); } }, // Maybe no picture follows.
           onRelocate: (laps) => this.relocate(laps),
           onScroll: () => { this.state.scrolled = wrap(this.scroll?.p ?? start); this.wake(); },
           onJump: (stop) => { if (Math.abs(stop - this.follow.value) > 0.04) void this.fly(stop, { x: 0, y: 0 }, 0.8); },

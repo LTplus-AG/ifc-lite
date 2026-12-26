@@ -254,6 +254,12 @@ export const noticesIt = {
   'notices.dxf.alignedToModel': 'È allineato alla georeferenziazione del modello.',
   'notices.dxf.assumedMillimetres': 'Il file non indica unità, quindi sono stati presunti i millimetri. L’allineamento alla georeferenziazione è disattivato, perché un’unità errata sposterebbe il disegno molto lontano; attivalo manualmente dopo aver verificato le unità.',
   // Placement and federation
+  'notices.placement.newer': 'Una versione più recente ha salvato queste posizioni. Usala per conservarle. «Scarta» elimina tutte le posizioni dei modelli salvate per quest’area del progetto e riattiva il salvataggio. L’operazione è irreversibile.',
+  'notices.placement.damaged': 'Le posizioni salvate sono danneggiate. «Scarta» elimina tutte le posizioni dei modelli salvate per quest’area del progetto e riattiva il salvataggio. L’operazione è irreversibile.',
+  'notices.placement.partial': '«Scarta» elimina solo le posizioni danneggiate dei modelli in quest’area del progetto e riattiva il salvataggio. L’operazione è irreversibile.',
+  'notices.placement.affected': { one: '{count} modello interessato.', many: '{count} modelli interessati.', other: '{count} modelli interessati.' },
+  'notices.placement.changed': 'Le posizioni salvate o l’area del progetto sono cambiate. Nessuna posizione è stata scartata. Riapri i modelli per vedere le posizioni attuali.',
+  'notices.placement.noLock': 'Il browser non può coordinare i salvataggi tra le schede. Il salvataggio delle posizioni è disattivato. Esporta le posizioni in un file per conservare le modifiche.',
   'notices.placement.notRestored': 'Impossibile ripristinare i posizionamenti salvati dei modelli. Puoi importare un manifesto di posizionamento.',
   'notices.placement.notSaved': 'Il posizionamento del modello è attivo ma non è stato salvato. Esporta un manifesto di posizionamento per conservarlo.',
   'notices.placement.notStarted': 'Impossibile avviare il riposizionamento.',

@@ -7,7 +7,7 @@ import { IfcTypeEnumToString, iterateEffectiveEntities, type IfcTypeEnum } from 
 import { composeIfcx, parseIfcxJson, type ComposedNode, type IfcxFile } from '@ifc-lite/ifcx';
 import {
   effectiveMetadataRecord, extractEntityAttributesOnDemand, getAttributeNamesAcrossSchemas,
-  getAttributeNamesForSchema, resolveEffectiveEntityRecord, type IfcDataStore,
+  getAttributeNamesForSchema, type IfcDataStore,
 } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { asMetadataReadView } from './step-overlay-property-base.js';
@@ -53,9 +53,86 @@ function decodedString(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
+function literalString(value: unknown): string | undefined {
+  return value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string'
+    ? value.literal : undefined;
+}
+
 /** Decode a raw named-attribute edit value: `'$'` is the STEP unset sentinel, matching `namedMetadataValue`. */
 function namedEditString(value: unknown): string {
+  const literal = literalString(value);
+  if (literal !== undefined) return literal;
   return typeof value === 'string' && value !== '$' ? value : '';
+}
+
+/** Created-entity text: `{literal}` keeps its string, including `'$'`; a raw `'$'` token stays unset. */
+function createdText(value: unknown): string {
+  const literal = literalString(value);
+  if (literal !== undefined) return literal;
+  return typeof value === 'string' && value !== '$' ? value : '';
+}
+
+/** Positional edit: honour `{literal}`, otherwise decode STEP-quoted tokens. */
+function positionalEditString(value: unknown): string {
+  const literal = literalString(value);
+  return literal !== undefined ? literal : text(value);
+}
+
+/** Fold created-entity edits without unwrapping literal markers, so `stepString('$')` stays distinct from `$`. */
+function createdRawRecord(
+  created: { type: string; attributes: readonly unknown[] },
+  view: MutablePropertyView,
+  id: number,
+  schemaVersion: string | undefined,
+): { type: string; names: readonly string[]; attributes: unknown[] } {
+  const type = view.getTypeMutations?.().get(id)?.newType ?? created.type;
+  const names = schemaSlots(type, schemaVersion);
+  const sourceNames = schemaSlots(created.type, schemaVersion);
+  const attributes = type.toUpperCase() !== created.type.toUpperCase() && sourceNames.length > 0
+    ? names.map((name) => created.attributes[sourceNames.indexOf(name)] ?? null)
+    : [...created.attributes];
+  for (const { name, value } of view.getAttributeMutationsForEntity?.(id) ?? []) {
+    const index = names.indexOf(name);
+    if (index >= 0) attributes[index] = value;
+  }
+  for (const [index, value] of view.getPositionalMutationsForEntity?.(id) ?? []) attributes[index] = value;
+  return { type, names, attributes };
+}
+
+function rootAttributesFromCreated(names: readonly string[], attributes: readonly unknown[]): Ifc5RootAttributes {
+  const pick = (attrName: string): string => {
+    const idx = names.indexOf(attrName);
+    return idx < 0 ? '' : createdText(attributes[idx]);
+  };
+  return {
+    description: pick('Description'),
+    objectType: pick('ObjectType'),
+    tag: pick('Tag'),
+    longName: pick('LongName'),
+  };
+}
+
+function federatedIfcxLayers(store: IfcDataStore): Array<{ buffer: ArrayBuffer }> | undefined {
+  const layers = Reflect.get(store, '_federatedBuffers');
+  if (!Array.isArray(layers) || layers.length < 2) return undefined;
+  const parsed: Array<{ buffer: ArrayBuffer }> = [];
+  for (const layer of layers) {
+    if (!layer || typeof layer !== 'object' || !('buffer' in layer) || !(layer.buffer instanceof ArrayBuffer)) return undefined;
+    parsed.push({ buffer: layer.buffer });
+  }
+  return parsed;
+}
+
+/** Compose the IFCX stack the store was opened from. Viewer `source` is layer 0 only. */
+function composeIfcxStore(store: IfcDataStore): Map<string, ComposedNode> | null {
+  if (store.schemaVersion !== 'IFC5') return null;
+  const layers = federatedIfcxLayers(store);
+  if (layers) {
+    const files = layers.map((layer) => parseIfcxJson(new TextDecoder().decode(layer.buffer)) as IfcxFile);
+    return composeIfcx({ ...files[0], data: files.flatMap((file) => file.data) });
+  }
+  if (!store.source?.byteLength) return null;
+  return composeIfcx(parseIfcxJson(store.source.decodeUtf8(0, store.source.byteLength)) as IfcxFile);
 }
 
 function schemaSlots(type: string, schemaVersion: string | undefined): readonly string[] {
@@ -88,7 +165,7 @@ function applyRootMutations(
   const values = { ...base };
   const slots = schemaSlots(type, schemaVersion);
   const set = (name: string, value: unknown, decodeQuoted: boolean): void => {
-    const val = decodeQuoted ? text(value) : namedEditString(value);
+    const val = decodeQuoted ? positionalEditString(value) : namedEditString(value);
     if (name === 'Description') values.description = val;
     else if (name === 'ObjectType') values.objectType = val;
     else if (name === 'Tag') values.tag = val;
@@ -96,6 +173,29 @@ function applyRootMutations(
   };
   for (const { name, value } of view.getAttributeMutationsForEntity?.(id) ?? []) set(name, value, false);
   for (const [slot, value] of view.getPositionalMutationsForEntity?.(id) ?? []) set(slots[slot] ?? '', value, true);
+  return values;
+}
+
+/** Projected `IFC Properties` edits of a flat root key, when the source has no own v5a key for that field. */
+function applyProjectedRootPropertyEdits(
+  base: Ifc5RootAttributes,
+  id: number,
+  view: MutablePropertyView,
+  node: ComposedNode | undefined,
+): Ifc5RootAttributes {
+  if (!node || typeof view.getPropertyMutation !== 'function') return base;
+  const values = { ...base };
+  const apply = (field: keyof Ifc5RootAttributes, name: string): void => {
+    if (node.attributes.has(`bsi::ifc::v5a::IFC Properties::${name}`)) return;
+    if (!node.attributes.has(`bsi::ifc::prop::${name}`)) return;
+    const mut = view.getPropertyMutation(id, 'IFC Properties', name);
+    if (!mut) return;
+    values[field] = mut.operation === 'DELETE' || mut.value == null ? '' : String(mut.value);
+  };
+  apply('description', 'Description');
+  apply('objectType', 'ObjectType');
+  apply('tag', 'Tag');
+  apply('longName', 'LongName');
   return values;
 }
 
@@ -123,8 +223,7 @@ export function createIfc5RootAttributeReader(
   let ifcxNodes: Map<string, ComposedNode> | null | undefined;
   const ifcxNodeOf = (id: number): ComposedNode | undefined => {
     if (ifcxNodes === undefined) {
-      ifcxNodes = store.schemaVersion === 'IFC5' && store.source?.byteLength
-        ? composeIfcx(parseIfcxJson(store.source.decodeUtf8(0, store.source.byteLength)) as IfcxFile) : null;
+      ifcxNodes = composeIfcxStore(store);
     }
     return ifcxNodes?.get(store.entities.getGlobalId(id));
   };
@@ -158,19 +257,14 @@ export function createIfc5RootAttributeReader(
     }
     const created = activeView.readNewEntity?.(id) ?? activeView.getNewEntity?.(id);
     if (created) {
-      const record = resolveEffectiveEntityRecord(
-        { type: created.type, attributes: created.attributes },
-        {
-          retype: activeView.getTypeMutations?.().get(id)?.newType,
-          named: (activeView.getAttributeMutationsForEntity?.(id) ?? []).map(({ name, value }) => [name, value] as const),
-          positional: activeView.getPositionalMutationsForEntity?.(id) ?? [],
-        },
-        store.schemaVersion,
-      );
+      const record = createdRawRecord(created, activeView, id, store.schemaVersion);
       const names = record.names.length > 0 ? record.names : schemaSlots(record.type, store.schemaVersion);
-      return rootAttributesFromRecord(names, record.attributes, true);
+      return rootAttributesFromCreated(names, record.attributes);
     }
-    return applyRootMutations(source(id), id, type, activeView, store.schemaVersion);
+    return applyProjectedRootPropertyEdits(
+      applyRootMutations(source(id), id, type, activeView, store.schemaVersion),
+      id, activeView, ifcxNodeOf(id),
+    );
   };
 
   return { source, effective, ifcxNode: ifcxNodeOf };
@@ -202,7 +296,7 @@ export function ifc5RootAttributeSchemas(
 }
 
 function createdFields(names: readonly string[], attributes: readonly unknown[]): Pick<Ifc5EntityRow, 'globalId' | 'name' | 'description'> {
-  const field = (name: string): string => text(attributes[names.indexOf(name)]);
+  const field = (name: string): string => createdText(attributes[names.indexOf(name)]);
   return { globalId: field('GlobalId'), name: field('Name'), description: field('Description') };
 }
 
@@ -216,7 +310,7 @@ function editedFields(
   const values = { ...fields };
   const slots = getAttributeNamesAcrossSchemas(type);
   const set = (name: string, value: unknown, decodeQuoted: boolean): void => {
-    const val = decodeQuoted ? text(value) : namedEditString(value);
+    const val = decodeQuoted ? positionalEditString(value) : namedEditString(value);
     if (name === 'GlobalId') values.globalId = val;
     if (name === 'Name') values.name = val;
     if (name === 'Description') values.description = val;
@@ -272,16 +366,8 @@ export function ifc5EntityRows(store: IfcDataStore, mutationView: MutablePropert
       continue;
     }
     const created = view?.readNewEntity?.(entity.expressId) ?? view?.getNewEntity(entity.expressId);
-    if (!created) continue;
-    const record = resolveEffectiveEntityRecord(
-      { type: created.type, attributes: created.attributes },
-      {
-        retype: view?.getTypeMutations?.().get(entity.expressId)?.newType,
-        named: (view?.getAttributeMutationsForEntity(entity.expressId) ?? []).map(({ name, value }) => [name, value] as const),
-        positional: view?.getPositionalMutationsForEntity(entity.expressId) ?? [],
-      },
-      store.schemaVersion,
-    );
+    if (!created || !view) continue;
+    const record = createdRawRecord(created, view, entity.expressId, store.schemaVersion);
     const names = record.names.length > 0 ? record.names : getAttributeNamesAcrossSchemas(record.type);
     result.push({ expressId: entity.expressId, type: entity.type, ...createdFields(names, record.attributes) });
   }

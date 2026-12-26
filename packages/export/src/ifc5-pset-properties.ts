@@ -191,11 +191,16 @@ export function filterProjectedIfcxRootPsets(
     }
     const kept: Array<UnitProperty & { type: PropertyValueType }> = [];
     for (const prop of pset.properties) {
+      const v5aKey = `${V5A_ATTR_PREFIX}${IFCX_PROJECTED_SET}::${prop.name}`;
+      const projectedFlat = Boolean(ifcxNode && IFCX_ROOT_PROP_NAMES.has(prop.name)
+        && !ifcxNode.attributes.has(v5aKey)
+        && (ifcxNode.attributes.has(`bsi::ifc::prop::${prop.name}`)
+          || (prop.name === 'Name' && ifcxNode.attributes.has('bsi::ifc::name'))));
+      if (projectedFlat) continue;
       if (!IFCX_ROOT_PROP_NAMES.has(prop.name) || authoredNames.has(prop.name)) {
         kept.push(prop);
         continue;
       }
-      const v5aKey = `${V5A_ATTR_PREFIX}${IFCX_PROJECTED_SET}::${prop.name}`;
       const mut = view?.getPropertyMutation?.(entityId, IFCX_PROJECTED_SET, prop.name);
       if (mut?.operation === 'SET') {
         if (ifcxNode?.attributes.has(v5aKey) && (mut.unit === undefined || mut.dataType === undefined) && typeof prop.value === 'number') {

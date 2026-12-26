@@ -17,6 +17,8 @@ import { ifc2x3Unsupported, workControlAttrs, type SchedulingContext } from './i
 import type { DefinitionContext } from './ifc-creator-definitions.js';
 import type { TerrainContext, TerrainWriter } from './ifc-creator-terrain.js';
 import { createTerrainWriter } from './ifc-creator-terrain.js';
+import type { GeotechnicalContext, GeotechnicalWriter } from './ifc-creator-geotechnical.js';
+import { createGeotechnicalWriter } from './ifc-creator-geotechnical.js';
 import { emitRelFillsElement, emitSpatialRelationships, spaceIdsOf } from './ifc-creator-relationships.js';
 import { emitStyledItems } from './ifc-creator-styles.js';
 import { buildStepHeader } from './ifc-creator-header.js';
@@ -118,6 +120,19 @@ export class IfcCreatorState {
     throw new Error('IfcCreator: could not generate a unique GlobalId after 100 attempts - the GuidSource is repeating already-used values');
   }
 
+  /** Validate and reserve an explicitly supplied GlobalId, or generate a fresh unique one. */
+  resolveGlobalId(explicit?: string): string {
+    if (explicit === undefined) return this.newGlobalId();
+    if (!isValidIfcGuid(explicit)) {
+      throw new Error(`IfcCreator: invalid explicit GlobalId '${explicit}' (must be 22 characters of the IFC base64 alphabet)`);
+    }
+    if (this.usedGlobalIds.has(explicit)) {
+      throw new Error(`IfcCreator: duplicate GlobalId '${explicit}' is already in use`);
+    }
+    this.usedGlobalIds.add(explicit);
+    return explicit;
+  }
+
   readonly emitEntity = (type: string, attrs: string): number => {
     const entityId = this.nextId++;
     this.lines.push(stepLine(entityId, type, attrs));
@@ -194,6 +209,36 @@ export class IfcCreatorState {
           throw new Error('setGeoreferencing: already called — a file has at most one IfcMapConversion for its model context');
         }
         this.georeferenced = true;
+      },
+    });
+  }
+
+  geotechnicalWriter(): GeotechnicalWriter {
+    const ctx: GeotechnicalContext = {
+      emit: this.emitEntity,
+      newGlobalId: () => this.newGlobalId(),
+      resolveGlobalId: (explicit?: string) => this.resolveGlobalId(explicit),
+      ownerRef: this.ownerRef,
+      sitePlacementId: this.worldPlacementId,
+      geometryContext: this.geometryContext(),
+      assertSchema: (feature: string) => {
+        if (this.schema !== 'IFC4X3') {
+          throw new Error(`${feature} requires the IFC4X3 schema — IfcBorehole and IfcGeotechnicalStratum do not exist in ${this.schema}`);
+        }
+      },
+    };
+    return createGeotechnicalWriter(ctx, {
+      siteId: () => this.siteId,
+      trackSiteProduct: (expressId, type, Name) => {
+        this.siteElements.push(expressId);
+        this.entities.push({ expressId, type, Name });
+      },
+      trackPartProduct: (expressId, type, Name, solids) => {
+        this.elementSolids.set(expressId, solids);
+        this.entities.push({ expressId, type, Name });
+      },
+      trackBoreholeSolids: (expressId, solids) => {
+        this.elementSolids.set(expressId, solids);
       },
     });
   }

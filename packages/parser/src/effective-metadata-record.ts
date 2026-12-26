@@ -6,7 +6,10 @@ import type { EffectiveEntityOverlay, IfcAttributeValue } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { convertedValues, resolveEffectiveEntityRecord, type EffectiveEntityRecord, type MaterializationGuard } from './effective-entity-record.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
-import { normalizeIfcTypeName } from './ifc-schema.js';
+import { normalizeIfcTypeName, resolveAttributeNamesForSchema } from './ifc-schema.js';
+import { CompactEntityIndex } from './compact-entity-index.js';
+import { isStepEntityAccessor } from './entity-source.js';
+import { isNativeSourceBytes } from './source-bytes.js';
 import { createLiveSchemaEntityNameSnapshot, type SchemaEntityNameSnapshot } from './schema-entity-name.js';
 import { getSchemaRegistryForVersion, type SchemaRegistry, type SchemaVersionWithRegistry } from './generated/schema-registry-by-version.js';
 import { namedMetadataValue, positionalMetadataValue } from './metadata-edit-value.js';
@@ -66,11 +69,18 @@ export function matchesSourceIndexScope(scope: SourceIndexScope | undefined, sto
 
 interface EffectiveMetadataMemo extends SourceIndexScope {
   revision: number;
-  rows: Map<number, EffectiveEntityRecord | null>;
+  rows: Map<number, EffectiveEntityRecord>;
   names: SchemaEntityNameSnapshot;
+  sourceScope?: MetadataSourceScope;
+  /** Only clean records read this revision can seed the next memo. */
+  sourceRows: Map<number, EffectiveEntityRecord>;
+  previousSource?: { rows: Map<number, EffectiveEntityRecord>; misses: number };
 }
 
 const records = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, EffectiveMetadataMemo>>();
+
+/** Release the previous query's rows when the new revision reads other entities. */
+const MAX_SOURCE_REUSE_MISSES = 256;
 
 const cachedSchemaNames = new Map<SchemaVersionWithRegistry, {
   registry: SchemaRegistry;
@@ -89,6 +99,43 @@ function schemaNames(schemaVersion: string | undefined): SchemaEntityNameSnapsho
   const snapshot = createLiveSchemaEntityNameSnapshot(registry);
   cachedSchemaNames.set(version, { registry, snapshot });
   return snapshot;
+}
+
+interface MetadataSourceScope {
+  byId: IfcDataStore['entityIndex']['byId'];
+  schema: IfcDataStore['schemaVersion'];
+  getEntity: IfcDataStore['getEntity'];
+  entities: IfcDataStore['entities'];
+  properties: IfcDataStore['properties'];
+  quantities: IfcDataStore['quantities'];
+  relationships: IfcDataStore['relationships'];
+  decodeUtf8: IfcDataStore['source']['decodeUtf8'];
+  byteLength: number;
+}
+
+function metadataSourceScope(store: IfcDataStore): MetadataSourceScope | undefined {
+  if (store.sourceKind !== 'step' || !store.source?.byteLength || store.relationshipsPending
+    || !isNativeSourceBytes(store.source) || !isStepEntityAccessor(store.getEntity)) return undefined;
+  // @raw-entity-enumeration-ok keeps the identity of the index, reads no entity
+  const byId = store.entityIndex.byId;
+  if (!(byId instanceof CompactEntityIndex)
+    || (store.deferredEntityIndex && !(store.deferredEntityIndex instanceof CompactEntityIndex))) return undefined;
+  return {
+    byId, schema: store.schemaVersion, getEntity: store.getEntity,
+    entities: store.entities, properties: store.properties, quantities: store.quantities,
+    relationships: store.relationships, decodeUtf8: store.source.decodeUtf8, byteLength: store.source.byteLength,
+  };
+}
+
+function matchesMetadataSource(scope: MetadataSourceScope, store: IfcDataStore): boolean {
+  if (store.sourceKind !== 'step' || store.relationshipsPending) return false;
+  // @raw-entity-enumeration-ok compares the identity of the index, reads no entity
+  const byId = store.entityIndex.byId;
+  return scope.byId === byId && scope.schema === store.schemaVersion
+    && scope.getEntity === store.getEntity && scope.entities === store.entities
+    && scope.properties === store.properties && scope.quantities === store.quantities
+    && scope.relationships === store.relationships && scope.decodeUtf8 === store.source.decodeUtf8
+    && scope.byteLength === store.source.byteLength;
 }
 
 /** Retained native indexes provide resource types absent from the entity table.
@@ -176,8 +223,9 @@ function relationshipValue(value: unknown): unknown {
   return read;
 }
 
-/** sourceRecord is the immutable source snapshot already decoded during
- * coverage accounting; applying the view must not fetch those bytes twice. */
+/** Read-only borrow of an effective record, including its names and nested
+ * attribute values. sourceRecord is the immutable source snapshot already
+ * decoded during coverage accounting, avoiding a second fetch of those bytes. */
 export function effectiveMetadataRecord(
   store: IfcDataStore,
   expressId: number,
@@ -206,13 +254,40 @@ export function guardedMetadataRecord(
     const revision = cacheableView.getMutationRevision();
     memo = modelRecords.get(cacheableView);
     if (!memo || memo.revision !== revision || !matchesSourceIndexScope(memo, store)) {
-      memo = { revision, ...sourceIndexScope(store), rows: new Map(), names: schemaNames(store.schemaVersion) };
+      const previousSourceRows = memo?.sourceScope && matchesSourceIndexScope(memo, store)
+        && matchesMetadataSource(memo.sourceScope, store) ? memo.sourceRows : undefined;
+      memo = {
+        revision, ...sourceIndexScope(store), rows: new Map(), names: schemaNames(store.schemaVersion),
+        sourceScope: metadataSourceScope(store), sourceRows: new Map(),
+        previousSource: previousSourceRows?.size ? { rows: previousSourceRows, misses: 0 } : undefined,
+      };
       modelRecords.set(cacheableView, memo);
     }
-    if (memo.rows.has(expressId)) {
-      const record = memo.rows.get(expressId) ?? null;
-      if (record && beforeMaterialize) checkCachedAggregates(record.attributes, beforeMaterialize);
+    const record = memo.sourceRows.get(expressId) ?? memo.rows.get(expressId);
+    if (record) {
+      if (beforeMaterialize) checkCachedAggregates(record.attributes, beforeMaterialize);
       return record;
+    }
+    if (memo.sourceScope && !matchesMetadataSource(memo.sourceScope, store)) {
+      memo.sourceScope = undefined;
+      memo.previousSource = undefined;
+    }
+    const previousSource = memo.previousSource;
+    const previous = previousSource?.rows.get(expressId);
+    if (previous) {
+      previousSource?.rows.delete(expressId);
+      // The first guarded read of a revision can refuse or omit an aggregate.
+      // Let it build a fresh row, including the original guard order and charges.
+      if (!sourceRecord && !beforeMaterialize && !isEditedRecord(cacheableView, expressId)) {
+        const sourceType = previous.type.toUpperCase();
+        const names = resolveAttributeNamesForSchema(sourceType, store.schemaVersion, memo.names) ?? [];
+        const carried = {
+          type: normalizeIfcTypeName(sourceType), attributes: previous.attributes,
+          names,
+        };
+        (carried.type.toUpperCase() === sourceType ? memo.sourceRows : memo.rows).set(expressId, carried);
+        return carried;
+      }
     }
   }
   const created = view && viewNewEntity(view, expressId);
@@ -234,14 +309,23 @@ export function guardedMetadataRecord(
       return kept;
     };
   });
-  const result = resolveEffectiveEntityRecord(base, {
-    retype,
-    named: view?.getAttributeMutationsForEntity(expressId).map(row => [row.name, namedMetadataValue(row.value, retype ?? base.type, row.name, store.schemaVersion)] as const) ?? [],
-    positional: [...(view?.getPositionalMutationsForEntity(expressId) ?? [])].map(([index, value]) => [index, readValue(value)] as const),
-  }, store.schemaVersion, memo?.names, guard);
+  const named = view?.getAttributeMutationsForEntity(expressId).map(row => [row.name, namedMetadataValue(row.value, retype ?? base.type, row.name, store.schemaVersion)] as const) ?? [];
+  const positionalEdits = view?.getPositionalMutationsForEntity(expressId);
+  const positional = [...(positionalEdits ?? [])].map(([index, value]) => [index, readValue(value)] as const);
+  const result = resolveEffectiveEntityRecord(base, { retype, named, positional }, store.schemaVersion, memo?.names, guard);
   const normalized = { ...result, type: normalizeIfcTypeName(result.type) };
   // A row with a skipped aggregate is one caller's view, not the shared record.
-  if (complete) memo?.rows.set(expressId, normalized);
+  if (complete && memo) {
+    const fromSource = memo.sourceScope && !created && !sourceRecord && retype === undefined
+      && named.length === 0 && !positionalEdits && normalized.type.toUpperCase() === row.type;
+    // A complete, unguarded file row could have been reused. Only its absence
+    // from the previous memo signals that the reader has shifted to other rows.
+    if (fromSource && !beforeMaterialize && memo.previousSource
+      && ++memo.previousSource.misses >= MAX_SOURCE_REUSE_MISSES) {
+      memo.previousSource = undefined;
+    }
+    (fromSource ? memo.sourceRows : memo.rows).set(expressId, normalized);
+  }
   return normalized;
 }
 

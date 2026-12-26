@@ -40,7 +40,7 @@ import { fatal } from '../output.js';
  * Exits via `fatal()` (never returns) if no storey matches at all, or if the
  * substring tier matches storeys with different Names.
  */
-export function resolveStoreyIds(bim: BimContext, storeyFilter: string): Set<number> {
+export function resolveStoreyIds(bim: Pick<BimContext, 'storeys' | 'contains'>, storeyFilter: string): Set<number> {
   const storeyIds = new Set<number>();
   for (const storey of resolveStoreys(bim, storeyFilter)) {
     for (const e of bim.contains(storey.ref)) storeyIds.add(e.ref.expressId);
@@ -53,7 +53,7 @@ export function resolveStoreyIds(bim: BimContext, storeyFilter: string): Set<num
  * by every path that takes `--storey` (`query` entity listing and `--spatial`)
  * so none of them can answer for a name that matches nothing.
  */
-export function resolveStoreys(bim: BimContext, storeyFilter: string): EntityData[] {
+export function resolveStoreys(bim: Pick<BimContext, 'storeys'>, storeyFilter: string): EntityData[] {
   const storeys = bim.storeys();
   const byExpressId = storeys.find((s) => String(s.ref.expressId) === storeyFilter);
   let matchedStoreys: EntityData[];

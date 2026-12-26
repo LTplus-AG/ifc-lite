@@ -4,9 +4,10 @@
 
 import type { StateCreator } from 'zustand';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
+import { noteEditWhileLoading } from '@/lib/remesh/edited-while-loading';
 import { pruneMeshesFromGeometry } from './data-mesh-prune.js';
 import { replaceEntityMeshesPatch, type PendingMeshEdits } from './data-mesh-replace.js';
-import { dropElementMovesPatch, queueTranslationsPatch, type ElementEdit } from './data-pending-translations.js';
+import { dropElementMovesPatch, dropTurnsPatch, queueTranslationsPatch, type ElementEdit } from './data-pending-translations.js';
 import type { PreAlignmentMeshBaseline } from './data-mesh-prealign.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryResult, CoordinateInfo, MeshData } from '@ifc-lite/geometry';
@@ -155,8 +156,10 @@ export interface DataSlice {
    * vertices + normals in place. Angles accumulate across calls (one combined
    * rotation per entity per frame); the latest pivot wins.
    */
-  pendingMeshRotations: Map<number, { angle: number; pivot: [number, number, number] }> | null;
+  pendingMeshRotations: Map<number, { angle: number; pivot: [number, number, number]; wait?: object }> | null;
   setPendingMeshRotations: (updates: Map<number, { angle: number; pivot: [number, number, number] }>) => void;
+  /** Take the turns of these elements out of the queue: their new meshes have them. */
+  dropPendingMeshRotations: (ids: Iterable<number>) => void;
   clearPendingMeshRotations: () => void;
   /** Set pending color updates for the renderer without cloning mesh data.
    *  Use this for transient overlays (lens, IDS) where the source-of-truth
@@ -293,7 +296,10 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
     set((state) => replaceEntityMeshesPatch(state, modelId, byGlobalId, preAligned)),
   clearPendingMeshEdits: () => set({ pendingMeshEdits: null }),
 
-  setPendingMeshTranslations: (updates, edit) => set((state) => queueTranslationsPatch(state, updates, edit)),
+  setPendingMeshTranslations: (updates, edit) => set((state) => {
+    if (edit) noteEditWhileLoading(state, edit.modelId, updates.keys()); // the first file: its ids are global ids
+    return queueTranslationsPatch(state, updates, edit);
+  }),
   dropPendingElementMoves: (ids) => set((state) => dropElementMovesPatch(state, ids)),
   queueLevelMoves: (moves, before) => {
     set((state) => ({ levelOffsetsBeforePending: state.levelOffsetsBeforePending ?? before }));
@@ -303,17 +309,19 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
 
   setPendingMeshRotations: (updates) => set((state) => {
     // Accumulate angles across calls (a drag may bump rotateEntity many times
-    // before the streaming hook drains); the latest pivot wins.
-    const merged = new Map<number, { angle: number; pivot: [number, number, number] }>(
+    // before the streaming hook drains); the latest pivot wins, and `wait` stays
+    // the same until the entry is drained or dropped (#14913).
+    const merged = new Map<number, { angle: number; pivot: [number, number, number]; wait?: object }>(
       state.pendingMeshRotations ?? [],
     );
     for (const [id, { angle, pivot }] of updates) {
       const existing = merged.get(id);
-      merged.set(id, { angle: (existing?.angle ?? 0) + angle, pivot });
+      merged.set(id, { angle: (existing?.angle ?? 0) + angle, pivot, wait: existing?.wait ?? {} });
     }
     return { pendingMeshRotations: merged };
   }),
 
+  dropPendingMeshRotations: (ids) => set((state) => dropTurnsPatch(state, ids)),
   clearPendingMeshRotations: () => set({ pendingMeshRotations: null }),
 
   updateCoordinateInfo: (modelId, coordinateInfo) => set((state) => {

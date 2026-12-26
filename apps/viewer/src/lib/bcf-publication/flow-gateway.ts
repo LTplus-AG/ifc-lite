@@ -14,6 +14,7 @@
 import type { BcfWriteGateway, BcfWriteIntent } from '@ifc-lite/flow-nodes';
 import { BcfApiError } from '@ifc-lite/bcf-api';
 import { digestStrings } from '../bcf-drafts/draft-footer.js';
+import { boundOutboxMessage, isValidOutboxGuid } from './outbox-codec.js';
 import { classifyWriteError } from './outbox-dispatch.js';
 import { entryDigest, normalizeServerUrl } from './outbox-plan.js';
 import { markDone, markFailed, markUncertain, replaceEntry } from './outbox-state.js';
@@ -93,7 +94,7 @@ function admitIntent(intent: BcfWriteIntent, secrets: readonly string[]): void {
     || !['createTopic', 'createComment'].includes(intent.operation)) refuse();
   const comment = intent.operation === 'createComment';
   if (intent.nodeType !== (comment ? 'bcf.addComment' : 'bcf.createTopic')
-    || (comment ? !isText(intent.topicGuid) : intent.topicGuid !== undefined)) refuse();
+    || (comment ? !isValidOutboxGuid(intent.topicGuid) : intent.topicGuid !== undefined)) refuse();
   const payload = intent.payload;
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)
     || Object.keys(payload).some(key => !(comment ? COMMENT_KEYS : TOPIC_KEYS).includes(key))
@@ -159,7 +160,7 @@ export function createViewerBcfWriteGateway(now: () => Date = () => new Date()):
         for (const field of ['guid', 'topic_guid', 'viewpoint_guid', 'reply_to_comment_guid']) {
           const value: unknown = Reflect.get(result, field);
           if (field !== 'guid' && (value === undefined || value === null)) continue;
-          if (typeof value !== 'string' || value.length === 0) throw new Error('BCF server receipt has no valid identifier.');
+          if (!isValidOutboxGuid(value)) throw new Error('BCF server receipt has no valid identifier.');
           if (representations.some(secret => value.includes(secret))) throw new Error('BCF server receipt contains a credential.');
         }
         await settle(id, entryId, entry => markDone(entry, { remoteGuid: result.guid, at: now().toISOString(), evidence: 'response' }), sensitive);
@@ -171,6 +172,7 @@ export function createViewerBcfWriteGateway(now: () => Date = () => new Date()):
             classified.failure.message = classified.failure.message.split(representation).join('[redacted]');
           }
         }
+        classified.failure.message = boundOutboxMessage(classified.failure.message);
         await settle(id, entryId, entry => classified.state === 'failed' ? markFailed(entry, classified.failure) : markUncertain(entry, classified.failure), sensitive);
         if (classified.state === 'failed') {
           if (sensitive.length === 0) throw error;

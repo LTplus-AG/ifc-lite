@@ -12,8 +12,40 @@ function supportedLocale(locale: string): string {
   }
 }
 
+/** Far more than the app's locale and option combinations, so nothing live is evicted. */
+const NUMBER_FORMATTER_LIMIT = 64;
+const numberFormatters = new Map<string, Intl.NumberFormat>();
+
+/**
+ * The formatter for a locale and its options. Constructing one costs far more
+ * than formatting with it, and a panel formats thousands of values. A
+ * formatter depends on nothing but this key, so entries never go stale; one
+ * that fails to construct is not stored and fails again on the next call.
+ * Own enumerable options are read once, for the key and the formatter alike, so
+ * pass a plain object.
+ */
+function numberFormatter(locale: string, options: Intl.NumberFormatOptions = {}): Intl.NumberFormat {
+  // Built per formatted number, so by hand: serialising the options costs more than the formatting.
+  // Each text carries its length, so no locale, option name or option value can read as another key.
+  let key = `${locale.length}:${locale}`;
+  const read = Object.entries(options);
+  for (const [name, value] of read) {
+    const text = String(value);
+    key += `|${name.length}:${name}:${typeof value}:${text.length}:${text}`;
+  }
+  const cached = numberFormatters.get(key);
+  if (cached) return cached;
+  const formatter = new Intl.NumberFormat(supportedLocale(locale), Object.fromEntries(read));
+  if (numberFormatters.size >= NUMBER_FORMATTER_LIMIT) {
+    const oldest = numberFormatters.keys().next();
+    if (!oldest.done) numberFormatters.delete(oldest.value);
+  }
+  numberFormatters.set(key, formatter);
+  return formatter;
+}
+
 export function formatLocaleNumber(locale: string, value: number, options?: Intl.NumberFormatOptions): string {
-  return new Intl.NumberFormat(supportedLocale(locale), options).format(value);
+  return numberFormatter(locale, options).format(value);
 }
 
 export function localeCount(locale: string, count: number): { count: number; countDisplay: string } {

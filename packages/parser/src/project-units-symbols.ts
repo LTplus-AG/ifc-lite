@@ -79,25 +79,19 @@ function siUnitName(name: string): SiName | undefined {
   }
 }
 
-function prefixSymbol(prefix: string): string {
-  return SI_PREFIX_SYMBOLS[prefix.replace(/\./g, '').trim().toUpperCase()] ?? '';
-}
-
-function prefixMultiplier(prefix: string): number {
-  return SI_PREFIX_MULTIPLIERS[prefix.replace(/\./g, '').trim().toUpperCase()] ?? 1.0;
-}
-
-/** Symbol + SI scale for a prefixed `IfcSIUnit`. */
-export function siUnitSymbolAndScale(name: string, prefix: string | null): { symbol: string; scale: number } | undefined {
+/**
+ * Symbol + SI scale for the `Name` and `Prefix` of an `IfcSIUnit`. `undefined` for a name or a prefix that IFC does not
+ * define (`.BANANA.`): read as the base unit, 2700 of it would pass for 2700 m. A file states no prefix as `$`.
+ */
+export function siUnitSymbolAndScale(name: string, prefix: unknown): { symbol: string; scale: number } | undefined {
   const base = siUnitName(name);
   if (!base) return undefined;
-  const cleanPrefix = prefix ? prefix.replace(/\./g, '').trim() : '';
-  const pSym = cleanPrefix ? prefixSymbol(cleanPrefix) : '';
-  const pMult = cleanPrefix ? prefixMultiplier(cleanPrefix) : 1.0;
-  return {
-    symbol: `${pSym}${base.symbol}`,
-    scale: base.baseScale * Math.pow(pMult, base.prefixPower),
-  };
+  if (prefix === null || prefix === undefined || prefix === '$' || prefix === '*') return { symbol: base.symbol, scale: base.baseScale };
+  if (typeof prefix !== 'string') return undefined;
+  const key = prefix.replace(/\./g, '').trim().toUpperCase();
+  const multiplier = SI_PREFIX_MULTIPLIERS[key];
+  if (multiplier === undefined) return undefined;
+  return { symbol: `${SI_PREFIX_SYMBOLS[key]}${base.symbol}`, scale: base.baseScale * Math.pow(multiplier, base.prefixPower) };
 }
 
 /** Friendly symbol for a common `IfcConversionBasedUnit` name. */

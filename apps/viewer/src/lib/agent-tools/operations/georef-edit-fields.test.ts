@@ -6,6 +6,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { useViewerStore } from '@/store';
+import { EMPTY_SOURCE_BYTES } from '@ifc-lite/parser';
 import { getEffectiveGeoreference } from '@/lib/geo/effective-georef';
 import { model, seed, viewerHost } from '@/test/agent-tools-fixture';
 import { georefCheckFixture } from '@/test/georef-check-fixture';
@@ -117,4 +118,25 @@ test('#13379: georeference.edit writes every field of a batch and refuses a stal
   assert.equal(useViewerStore.getState().georefMutations, georefMutations);
   assert.equal(useViewerStore.getState().undoStacks, undoStacks);
   assert.deepEqual(current(), after);
+});
+
+test('#14848: georeference.edit is refused, and writes nothing, when the file\'s own georeferencing is not known', async t => {
+  const initial = useViewerStore.getState();
+  t.after(() => useViewerStore.setState(initial));
+  // A server-processed model: no source to read, and nothing said about its georeferencing.
+  const store = { ...await georefCheckFixture('clean-lv95-mm'), source: EMPTY_SOURCE_BYTES, georeferencing: undefined };
+  seed([model('m', store)]);
+  useViewerStore.setState({ georefMutations: new Map() });
+  const host = viewerHost();
+  const target = host.models().find(candidate => candidate.id === 'm');
+  assert.ok(target);
+  const commit = <T,>(write: () => T): T => write();
+  const context: OperationExecutionContext = {
+    host, model: { ...target, store }, commit, commitAsync: async write => write(), ownGeometry: async work => work(),
+    retain: () => {}, artifacts: operationArtifacts(host, commit), canEdit: () => true,
+  };
+  await assert.rejects(georefEditOp.execute({ entity: 'mapConversion', fields: [
+    { field: 'eastings', value: 2600100, oldValue: null },
+  ] }, context), /could not be read/);
+  assert.equal(useViewerStore.getState().georefMutations.size, 0);
 });

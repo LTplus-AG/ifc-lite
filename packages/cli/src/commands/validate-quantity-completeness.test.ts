@@ -19,7 +19,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
-import { computeValidationIssues } from './validate.js';
+import { computeValidationIssues } from '@ifc-lite/sdk/headless/delivery';
 
 const IFC = [
   'ISO-10303-21;',

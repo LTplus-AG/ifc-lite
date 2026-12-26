@@ -29,6 +29,7 @@ import type { Renderer } from './renderer.js';
 import { destroyGpuResources } from './scene-geometry.js';
 import {
   boundsMap, entityBoundsMap, fragments, fragmentSet, fragmentsInclude, fragmentsWithout, sceneReplayEpoch, sceneReplayHost,
+  setEphemeralConsolidateScope,
   type BatchedFragment, type SceneReplayHost,
 } from './scene-replay-host.js';
 import { unionBox } from './released-entity-bounds.js';
@@ -59,15 +60,55 @@ class ReplayTransaction {
     }
   }
 
-  /** Complete: union the staged bounds into the scene's (nothing after a clear() or recovery reset). */
+  /** Run finalize with exact source→replacement ownership so only this replay's fragments consolidate and roll back (#15080). */
+  async finalize(run: () => Promise<void>, shouldCommit: () => boolean): Promise<void> {
+    if (this.fragments.size === 0) {
+      await run();
+      return;
+    }
+    setEphemeralConsolidateScope(this.scene, {
+      allowed: this.fragments,
+      onReplaced: (sources, replacement) => {
+        for (const source of sources) this.fragments.delete(source);
+        this.fragments.add(replacement);
+      },
+      shouldCommit,
+    });
+    try {
+      await run();
+    } finally {
+      setEphemeralConsolidateScope(this.scene, undefined);
+    }
+  }
+
+  /** Complete: union the staged bounds into the scene's, placed at each model's live translation (nothing after a clear() or recovery reset). */
   commit(): void {
     const { host } = this;
     if (this.currentEpoch() === this.epoch) {
-      for (const [id, box] of this.boxes) { const prior = boundsMap(host.boundingBoxes).get(id); boundsMap(host.boundingBoxes).set(id, prior ? unionBox(prior, box) : box); }
+      const placed = new Map<number, BoundingBox>();
       for (const [id, staged] of this.groups) {
-        const current = entityBoundsMap(host.modelTranslations.releasedEntities).get(id) ?? new Map<number, BoundingBox>();
-        for (const [index, box] of staged) { const prior = current.get(index); current.set(index, prior ? unionBox(prior, box) : box); }
+        const translations = host.modelTranslations;
+        const current = entityBoundsMap(translations.releasedEntities).get(id) ?? new Map<number, BoundingBox>();
+        let moved: BoundingBox | undefined;
+        let allMoved = true;
+        for (const [index, box] of staged) {
+          const prior = current.get(index);
+          current.set(index, prior ? unionBox(prior, box) : box);
+          const delta = translations.offset(index);
+          if (!delta) { allMoved = false; continue; }
+          const shifted: BoundingBox = {
+            min: { x: box.min.x + delta[0], y: box.min.y + delta[1], z: box.min.z + delta[2] },
+            max: { x: box.max.x + delta[0], y: box.max.y + delta[1], z: box.max.z + delta[2] },
+          };
+          moved = moved ? unionBox(moved, shifted) : shifted;
+        }
+        if (allMoved && moved) placed.set(id, moved);
         entityBoundsMap(host.modelTranslations.releasedEntities).set(id, current);
+      }
+      for (const [id, rawBox] of this.boxes) {
+        const box = placed.get(id) ?? rawBox;
+        const prior = boundsMap(host.boundingBoxes).get(id);
+        boundsMap(host.boundingBoxes).set(id, prior ? unionBox(prior, box) : box);
       }
     }
     this.fragments.clear(); this.boxes.clear(); this.groups.clear();
@@ -144,7 +185,7 @@ async function replayOwnPass(
   let stopped = reason();
   if (stopped) return { status: stopped, batches: 0, meshes: 0 };
   let ok = false, failure: { error: unknown } | undefined;
-  scene.setEphemeralStreamingMode(true);
+  scene.setEphemeralStreamingMode(true, true);
   try {
     for await (const batch of batches) {
       stopped = reason();
@@ -164,7 +205,9 @@ async function replayOwnPass(
   // draws a batch twice. Its own pass is always closed (unless a clear() or reset already did).
   if (!ok) tx.rollBack();
   try {
-    if (tx.currentEpoch() === tx.epoch && scene.isEphemeralStreaming()) await scene.finalizeStreamingAsync(device, pipeline);
+    if (tx.currentEpoch() === tx.epoch && scene.isEphemeralStreaming()) {
+      await tx.finalize(() => scene.finalizeStreamingAsync(device, pipeline), () => reason() === undefined);
+    }
   } catch (error) {
     tx.rollBack(); // a replay whose finalize failed is not complete either
     if (tx.currentEpoch() === tx.epoch) scene.setEphemeralStreamingMode(false);

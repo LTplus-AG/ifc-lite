@@ -13,6 +13,12 @@ import * as mutationsApi from './index.js';
 
 const set = (psetName: string) => ({ psetName });
 const member = (psetName: string, propName: string) => ({ psetName, propName });
+/** The key that the overlay gives this row. */
+function rowKey(id: number, psetName: string, propName: string): string {
+  const view = new MutablePropertyView(null, 'model');
+  view.setProperty(id, psetName, propName, null);
+  return [...cooperativeOverlay(view).capture().propertyMutations.keys()][0];
+}
 
 function fixture(otherMember = 'Width') {
   const view = new MutablePropertyView(null, 'model');
@@ -118,7 +124,7 @@ describe('property paths on the effective overlay', () => {
       return [[...state.propertyMutations.keys()], [...state.propertyKeysByEntity.get(1) ?? []]];
     };
     const before = order();
-    expect(before[0]).toEqual(['1:Common:Unset', '1:Common:Width']);
+    expect(before[0]).toEqual([rowKey(1, 'Common', 'Unset'), rowKey(1, 'Common', 'Width')]);
     view.renameProperty([1], set('Common'), set('Other'));
     undo(view);
     expect(order()).toEqual(before);
@@ -198,25 +204,29 @@ describe('property paths on the effective overlay', () => {
     expect(view.getMutationCount()).toBe(0);
   });
 
-  // #13362: overlay keys join names with ':'.
-  it('refuses paths whose overlay keys coincide instead of deleting both', () => {
+  // #14841: a ':' in a name parts nothing.
+  it('moves a member between two paths whose joined names are the same', () => {
     const view = new MutablePropertyView(null, 'model');
     view.setOnDemandExtractor(() => [
       { name: 'A:B', properties: [{ name: 'C', type: PropertyValueType.String, value: 'kept' }] },
       { name: 'A', properties: [{ name: 'Z', type: PropertyValueType.String, value: 'z' }] },
     ]);
-    expect(() => view.renameProperty([1], member('A:B', 'C'), member('A', 'B:C'))).toThrow(/share a storage key/);
-    expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('kept');
+    const before = snapshot(view);
+    view.renameProperty([1], member('A:B', 'C'), member('A', 'B:C'));
+    expect(view.getPropertyValue(1, 'A', 'B:C')).toBe('kept');
+    expect(view.propertyPathStatus(1, set('A:B'))).toBe('missing-property-set');
+    undo(view);
+    expect(snapshot(view)).toEqual(before);
   });
 
-  // #13362: a destination key held by an unrelated set would be overwritten.
-  it('refuses a destination key that another set already holds', () => {
+  it('moves a member beside another set whose joined name is that of the destination', () => {
     const view = new MutablePropertyView(null, 'model');
     view.setOnDemandExtractor(() => [
       { name: 'A:B', properties: [{ name: 'C', type: PropertyValueType.String, value: 'kept' }] },
       { name: 'X', properties: [{ name: 'Q', type: PropertyValueType.String, value: 'q' }] },
     ]);
-    expect(() => view.renameProperty([1], member('X', 'Q'), member('A', 'B:C'))).toThrow(/share a storage key/);
+    view.renameProperty([1], member('X', 'Q'), member('A', 'B:C'));
+    expect(view.getPropertyValue(1, 'A', 'B:C')).toBe('q');
     expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('kept');
   });
 
@@ -232,19 +242,15 @@ describe('property paths on the effective overlay', () => {
     expect(snapshot(view)).toEqual(before);
   });
 
-  // #13362: a deleted member's key still suppresses its source value.
-  it('protects tombstone keys while allowing unrelated destinations', () => {
+  it('keeps a member deleted when another one gets the same joined name', () => {
     const view = new MutablePropertyView(null, 'model');
     view.setOnDemandExtractor(() => [
       { name: 'A:B', properties: [{ name: 'C', type: PropertyValueType.String, value: 'deleted' }] },
       { name: 'X', properties: [{ name: 'Q', type: PropertyValueType.String, value: 'q' }] },
     ]);
     view.deleteProperty(1, 'A:B', 'C');
-    const before = snapshot(view);
-    expect(() => view.renameProperty([1], member('X', 'Q'), member('A', 'B:C'))).toThrow(/share a storage key/);
-    expect(snapshot(view)).toEqual(before);
-    view.renameProperty([1], member('X', 'Q'), member('A', 'R'));
-    expect(view.getPropertyValue(1, 'A', 'R')).toBe('q');
+    view.renameProperty([1], member('X', 'Q'), member('A', 'B:C'));
+    expect(view.getPropertyValue(1, 'A', 'B:C')).toBe('q');
     expect(view.getPropertyValue(1, 'A:B', 'C')).toBeNull();
   });
 
@@ -507,8 +513,8 @@ describe('property paths on the effective overlay', () => {
     expect(replayed.getPropertyValue(2, 'Dimensions', 'Width')).toBe(42);
   });
 
-  // #13362 code review G. A whole-set mask survives reuse of a member key.
-  it('reuses keys from a deleted whole set without reviving it', () => {
+  // #13362 code review G.
+  it('keeps a deleted set deleted beside a member with the same joined name', () => {
     const view = new MutablePropertyView(null, 'model');
     view.setOnDemandExtractor(() => [
       { name: 'A:B', properties: [{ name: 'C', type: PropertyValueType.String, value: 'deleted' }] },
@@ -520,7 +526,7 @@ describe('property paths on the effective overlay', () => {
     expect(view.getForEntity(1).map(s => s.name)).toEqual(['A']);
     expect(view.getForEntity(1)[0].properties.map(p => p.name)).toEqual(['Existing', 'B:C']);
     expect(view.getPropertyValue(1, 'A', 'B:C')).toBe('q');
-    expect(view.getPropertyMutation(1, 'A:B', 'C')).toBeUndefined();
+    expect(view.getPropertyMutation(1, 'A:B', 'C')).toEqual({ operation: 'DELETE' });
     expect(view.getPropertyValue(1, 'A:B', 'C')).toBeNull();
   });
 });
@@ -553,21 +559,19 @@ describe('colliding property paths', () => {
     expect(view.getPropertyValue(1, 'A:B', 'C')).toBeNull();
   });
 
-  it('refuses a member rename before overwriting another set’s edit (#13362)', () => {
+  it('leaves another set’s edit when a member is renamed (#13362, #14841)', () => {
     const view = colliding();
     view.setProperty(1, 'A', 'B:C', 'kept');
-    const before = snapshot(view);
-    expect(() => view.renameProperty([1], member('A:B', 'C'), member('Dest', 'C'))).toThrow(/share a storage key/);
-    expect(snapshot(view)).toEqual(before);
+    view.renameProperty([1], member('A:B', 'C'), member('Dest', 'C'));
+    expect(view.getPropertyValue(1, 'Dest', 'C')).toBe('second');
     expect(view.getPropertyValue(1, 'A', 'B:C')).toBe('kept');
   });
 
-  it('refuses a set rename before source tombstones overwrite another edit (#13362 finding 4)', () => {
+  it('leaves another set’s edit when a set is renamed (#13362 finding 4, #14841)', () => {
     const view = colliding();
     view.setProperty(1, 'A:B', 'C', 'kept');
-    const before = snapshot(view);
-    expect(() => view.renameProperty([1], set('A'), set('Dest'))).toThrow(/Cannot rename.*share a storage key/);
-    expect(snapshot(view)).toEqual(before);
+    view.renameProperty([1], set('A'), set('Dest'));
+    expect(view.getPropertyValue(1, 'Dest', 'B:C')).toBe('first');
     expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('kept');
   });
 
@@ -595,33 +599,32 @@ describe('colliding property paths', () => {
     expect(view.getForEntity(1)[0].properties.map(p => p.name)).toEqual(['Width', 'Unset']);
   });
 
-  it('refuses a later write over a different target’s moved property (#13362 review 4904922500)', () => {
+  it('leaves a moved property when another set writes the same joined name (#13362 review 4904922500, #14841)', () => {
     const view = colliding();
     view.deletePropertySet(1, 'A:B');
     view.deletePropertySet(1, 'A');
     view.renameProperty([1], member('X', 'y'), member('A', 'B:C'));
-    const before = snapshot(view);
     const provenance = view.getPropertyMutation(1, 'A', 'B:C')?.renamedFrom;
     expect(provenance).toMatchObject({ psetName: 'X', property: { name: 'y', value: 'third' } });
-    expect(() => view.setProperty(1, 'A:B', 'C', 'new')).toThrow(/share a storage key/);
-    expect(() => view.createPropertySet(1, 'A:B', [{ name: 'C', value: 'new' }])).toThrow(/share a storage key/);
     expect(view.deleteProperty(1, 'A:B', 'C')).toBeNull();
+    view.setProperty(1, 'A:B', 'C', 'new');
+    expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('new');
+    view.createPropertySet(1, 'A:B', [{ name: 'C', value: 'newer' }]);
+    expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('newer');
     expect(view.getPropertyMutation(1, 'A', 'B:C')?.renamedFrom).toEqual(provenance);
-    expect(snapshot(view)).toEqual(before);
     view.deletePropertySet(1, 'A:B');
     expect(view.getPropertyMutation(1, 'A', 'B:C')?.renamedFrom).toEqual(provenance);
   });
 
-  it('refuses edits and deletes that would overwrite a colliding rename removal (#13362 review 4904922500)', () => {
+  it('leaves the removal of a renamed member when another set edits the same joined name (#13362 review 4904922500, #14841)', () => {
     const view = colliding();
     view.renameProperty([1], member('A', 'B:C'), member('Dest', 'Y'));
-    const before = snapshot(view);
-    expect(() => view.setProperty(1, 'A:B', 'C', 'edited')).toThrow(/share a storage key/);
-    expect(() => view.deleteProperty(1, 'A:B', 'C')).toThrow(/share a storage key/);
-    expect(() => view.createPropertySet(1, 'A:B', [{ name: 'C', value: 'replaced' }])).toThrow(/share a storage key/);
+    view.setProperty(1, 'A:B', 'C', 'edited');
+    expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('edited');
     expect(view.propertyPathStatus(1, set('A'))).toBe('missing-property-set');
+    view.deleteProperty(1, 'A:B', 'C');
+    expect(view.getPropertyValue(1, 'A:B', 'C')).toBeNull();
     expect(view.getPropertyValue(1, 'A', 'B:C')).toBeNull();
-    expect(snapshot(view)).toEqual(before);
     view.deletePropertySet(1, 'A:B');
     expect(view.propertyPathStatus(1, set('A:B'))).toBe('missing-property-set');
     expect(view.propertyPathStatus(1, set('A'))).toBe('missing-property-set');
@@ -639,12 +642,10 @@ describe('colliding property paths', () => {
       { name: 'A:B', properties: [{ name: 'C', type: PropertyValueType.String, value: 'second' }] },
     ]);
     multi.renameProperty([1], member('A', 'B:C'), member('Dest', 'Y'));
-    const multiBefore = snapshot(multi);
-    expect(() => multi.setProperty(1, 'A:B', 'C', 'edited')).toThrow(/share a storage key/);
-    expect(() => multi.deleteProperty(1, 'A:B', 'C')).toThrow(/share a storage key/);
+    multi.setProperty(1, 'A:B', 'C', 'edited');
+    expect(multi.getPropertyValue(1, 'A:B', 'C')).toBe('edited');
     expect(multi.getPropertyValue(1, 'A', 'B:C')).toBeNull();
     expect(multi.getPropertyValue(1, 'A', 'Keep')).toBe('keep');
-    expect(snapshot(multi)).toEqual(multiBefore);
   });
 
   it('does not delete A:B.C when deleteProperty targets A.B:C (#13362 review round 8 finding 3)', () => {
@@ -661,11 +662,10 @@ describe('colliding property paths', () => {
 
     const view3 = colliding();
     view3.renameProperty([1], member('A:B', 'C'), member('Dest', 'Y'));
-    const before3 = snapshot(view3);
-    expect(() => view3.deleteProperty(1, 'A', 'B:C')).toThrow(/share a storage key/);
-    expect(view3.getPropertyValue(1, 'A', 'B:C')).toBe('first');
+    expect(view3.deleteProperty(1, 'A', 'B:C')).not.toBeNull();
+    expect(view3.getPropertyValue(1, 'A', 'B:C')).toBeNull();
     expect(view3.getPropertyValue(1, 'A:B', 'C')).toBeNull();
-    expect(snapshot(view3)).toEqual(before3);
+    expect(view3.getPropertyValue(1, 'Dest', 'Y')).toBe('second');
   });
 
   it('honors masked-owner exemption across rename, set, delete and replace (#13362 code review B1)', () => {
@@ -740,57 +740,6 @@ describe('colliding property paths', () => {
     expect(ren2.getPropertyValue(1, 'Dest2', 'B:C')).toBe('first');
     expect(ren2.propertyPathStatus(1, set('A'))).toBe('missing-property-set');
     expect(ren2.propertyPathStatus(1, set('A:B'))).toBe('missing-property-set');
-  });
-
-  it('treats rename rows without recorded target metadata as foreign (#13362 code review B4)', () => {
-    const makeUnmappedMove = (withABMemberC = false) => {
-      const view = new MutablePropertyView(null, 'model');
-      view.setOnDemandExtractor(() => [
-        { name: 'A', properties: [{ name: 'B:C', type: PropertyValueType.String, value: 'first' }] },
-        {
-          name: 'A:B',
-          properties: [{ name: withABMemberC ? 'C' : 'Other', type: PropertyValueType.String, value: withABMemberC ? 'second' : 'o' }],
-        },
-        { name: 'X', properties: [{ name: 'y', type: PropertyValueType.String, value: 'third' }] },
-        { name: 'Z', properties: [{ name: 'w', type: PropertyValueType.String, value: 'fourth' }] },
-      ]);
-      return view;
-    };
-
-    const movedIn = makeUnmappedMove(false);
-    movedIn.deletePropertySet(1, 'A');
-    movedIn.renameProperty([1], member('X', 'y'), member('A', 'B:C'));
-    cooperativeOverlay(movedIn).capture().propertyTargets.delete('1:A:B:C');
-    expect(() => movedIn.setProperty(1, 'A:B', 'C', 'new')).toThrow(/share a storage key/);
-    expect(() => movedIn.createPropertySet(1, 'A:B', [{ name: 'C', value: 'new' }])).toThrow(/share a storage key/);
-    expect(() => movedIn.deleteProperty(1, 'A:B', 'C')).toThrow(/share a storage key/);
-    expect(() => movedIn.renameProperty([1], member('Z', 'w'), member('A:B', 'C'))).toThrow(/share a storage key/);
-
-    const movedOut = makeUnmappedMove(true);
-    movedOut.renameProperty([1], member('A', 'B:C'), member('Dest', 'Y'));
-    cooperativeOverlay(movedOut).capture().propertyTargets.delete('1:A:B:C');
-    expect(() => movedOut.setProperty(1, 'A:B', 'C', 'edited')).toThrow(/share a storage key/);
-    expect(() => movedOut.createPropertySet(1, 'A:B', [{ name: 'C', value: 'edited' }])).toThrow(/share a storage key/);
-    expect(() => movedOut.renameProperty([1], member('Z', 'w'), member('A:B', 'C'))).toThrow(/share a storage key/);
-  });
-
-  it('reports the exact operation in storage-key conflict errors (#13362 code review B5)', () => {
-    const view1 = colliding();
-    view1.renameProperty([1], member('A', 'B:C'), member('Dest', 'Y'));
-    expect(() => view1.createPropertySet(1, 'A:B', [{ name: 'C', value: 'replaced' }]))
-      .toThrow(/Cannot create property set "A:B" on #1: the paths share a storage key/);
-
-    const view2 = new MutablePropertyView(null, 'model');
-    view2.setOnDemandExtractor(() => [
-      { name: 'A', properties: [{ name: 'B:C', type: PropertyValueType.String, value: 'first' }] },
-      { name: 'A:B', properties: [{ name: 'Other', type: PropertyValueType.String, value: 'o' }] },
-      { name: 'X', properties: [{ name: 'y', type: PropertyValueType.String, value: 'third' }] },
-    ]);
-    view2.deletePropertySet(1, 'A');
-    view2.renameProperty([1], member('X', 'y'), member('A', 'B:C'));
-    cooperativeOverlay(view2).capture().propertyTargets.delete('1:A:B:C');
-    expect(() => view2.renameProperty([1], member('A:B', 'C'), member('Dest2', 'Z')))
-      .toThrow(/Cannot rename "A:B" to "Dest2" on #1: the paths share a storage key/);
   });
 });
 
@@ -910,15 +859,14 @@ it('replays updates to a replacement after deleting a skipped move destination (
   expect(replay.getMutations().map(m => m.type)).toEqual(['DELETE_PROPERTY_SET', 'CREATE_PROPERTY_SET', 'UPDATE_PROPERTY']);
 });
 
-it('protects the vacated marker of an overlay-only member against a colon collision (#13362)', () => {
+it('keeps a set vacated when its member moves to the same joined name (#13362, #14841)', () => {
   const view = singleMember();
   view.deleteProperty(1, 'A', 'X');
   view.setProperty(1, 'A', 'B:C', 'added');
   view.renameProperty([1], member('A', 'B:C'), member('Tmp', 'Y'));
-  const before = snapshot(view);
-  expect(() => view.renameProperty([1], member('Tmp', 'Y'), member('A:B', 'C'))).toThrow(/storage key/);
+  view.renameProperty([1], member('Tmp', 'Y'), member('A:B', 'C'));
+  expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('added');
   expect(view.propertyPathStatus(1, set('A'))).toBe('missing-property-set');
-  expect(snapshot(view)).toEqual(before);
 });
 
 it('restores property order without rewriting unrelated owners during public undo (#13362)', () => {
@@ -960,7 +908,7 @@ it('keeps restored order across multiple undos, anchor deletion, append and insp
   expect(order(view)).toEqual(before);
   view.deleteProperty(3, 'A', 'Extra');
   view.setProperty(5, 'A', 'Extra', 'last');
-  const expected = ['1:A:Extra', '2:A:Extra', '4:A:Extra', '5:A:Extra'];
+  const expected = [1, 2, 4, 5].map(id => rowKey(id, 'A', 'Extra'));
   expect(order(view)).toEqual(expected);
   expect(order(view.snapshotForInspection())).toEqual(expected);
 });
@@ -1119,20 +1067,21 @@ it('guards OrderedOverlayMap.place and delete against absent keys (#13362 review
     return cooperativeOverlay(view).capture().propertyMutations;
   };
 
+  const [one, two, three] = ['One', 'Two', 'Three'].map(name => rowKey(1, 'A', name));
   const map1 = makeMap();
-  map1.place?.('absent', '1:A:Two');
-  expect(Array.from(map1.keys())).toEqual(['1:A:One', '1:A:Two', '1:A:Three']);
+  map1.place?.('absent', two);
+  expect(Array.from(map1.keys())).toEqual([one, two, three]);
 
   const map2 = makeMap();
-  map2.place?.('1:A:Three', 'absent-anchor');
-  map2.place?.('1:A:One', 'absent-anchor');
-  expect(Array.from(map2.keys())).toEqual(['1:A:One', '1:A:Two', '1:A:Three']);
+  map2.place?.(three, 'absent-anchor');
+  map2.place?.(one, 'absent-anchor');
+  expect(Array.from(map2.keys())).toEqual([one, two, three]);
 
-  map2.place?.('1:A:One', undefined);
-  expect(Array.from(map2.keys())).toEqual(['1:A:Two', '1:A:Three', '1:A:One']);
+  map2.place?.(one, undefined);
+  expect(Array.from(map2.keys())).toEqual([two, three, one]);
   expect(map2.delete(undefined)).toBe(false);
   expect(map2.delete('absent')).toBe(false);
-  expect(Array.from(map2.keys())).toEqual(['1:A:Two', '1:A:Three', '1:A:One']);
+  expect(Array.from(map2.keys())).toEqual([two, three, one]);
 });
 
 it('skips deleted keys and avoids revisits during OrderedOverlayMap.forEach (#13362 CodeRabbit PRRT_kwDOQ3UF-87DpItk)', () => {
@@ -1142,12 +1091,10 @@ it('skips deleted keys and avoids revisits during OrderedOverlayMap.forEach (#13
     place?(key: string, before: string | undefined): void;
     forEach(cb: (value: PropertyMutation, key: string) => void): void;
   }
+  const [a, b, c] = ['A', 'B', 'C'].map(name => rowKey(1, 'S', name));
   const makeOrdered = (entries: Array<[string, string]>, placements: Array<[string, string | undefined]>): OrderedMapWithForEach => {
     const view = new MutablePropertyView(null, 'model');
-    for (const [k, v] of entries) {
-      const [, pset, prop] = k.split(':');
-      view.setProperty(1, pset, prop, v);
-    }
+    for (const [k, v] of entries) view.setProperty(1, 'S', k === a ? 'A' : k === b ? 'B' : 'C', v);
     const map: OrderedMapWithForEach = cooperativeOverlay(view).capture().propertyMutations;
     for (const [k, before] of placements) map.place?.(k, before);
     return map;
@@ -1162,29 +1109,29 @@ it('skips deleted keys and avoids revisits during OrderedOverlayMap.forEach (#13
   };
 
   // Unedited traversal keeps [A, B, C] order.
-  const plain = makeOrdered([['1:S:B', 'b'], ['1:S:C', 'c'], ['1:S:A', 'a']], [['1:S:A', '1:S:B']]);
-  expect(collect(plain)).toEqual([['1:S:A', 'a'], ['1:S:B', 'b'], ['1:S:C', 'c']]);
+  const plain = makeOrdered([[b, 'b'], [c, 'c'], [a, 'a']], [[a, b]]);
+  expect(collect(plain)).toEqual([[a, 'a'], [b, 'b'], [c, 'c']]);
 
   // Deleting an unvisited anchor key B during A skips B and does not revisit A.
-  const delAnchor = makeOrdered([['1:S:B', 'b'], ['1:S:C', 'c'], ['1:S:A', 'a']], [['1:S:A', '1:S:B']]);
+  const delAnchor = makeOrdered([[b, 'b'], [c, 'c'], [a, 'a']], [[a, b]]);
   expect(collect(delAnchor, key => {
-    if (key === '1:S:A') delAnchor.delete('1:S:B');
-  })).toEqual([['1:S:A', 'a'], ['1:S:C', 'c']]);
+    if (key === a) delAnchor.delete(b);
+  })).toEqual([[a, 'a'], [c, 'c']]);
 
   // Deleting an unvisited displaced key B inside a run [A, B] before C skips B and visits C once.
-  const delRunMember = makeOrdered([['1:S:C', 'c'], ['1:S:A', 'a'], ['1:S:B', 'b']], [['1:S:B', '1:S:C'], ['1:S:A', '1:S:B']]);
+  const delRunMember = makeOrdered([[c, 'c'], [a, 'a'], [b, 'b']], [[b, c], [a, b]]);
   expect(collect(delRunMember, key => {
-    if (key === '1:S:A') delRunMember.delete('1:S:B');
-  })).toEqual([['1:S:A', 'a'], ['1:S:C', 'c']]);
+    if (key === a) delRunMember.delete(b);
+  })).toEqual([[a, 'a'], [c, 'c']]);
 
   // Deleting unvisited B and re-adding B during A visits B at the end, matching Map.forEach.
-  const delAndReadd = makeOrdered([['1:S:B', 'b'], ['1:S:C', 'c'], ['1:S:A', 'a']], [['1:S:A', '1:S:B']]);
+  const delAndReadd = makeOrdered([[b, 'b'], [c, 'c'], [a, 'a']], [[a, b]]);
   expect(collect(delAndReadd, key => {
-    if (key === '1:S:A') {
-      delAndReadd.delete('1:S:B');
-      delAndReadd.set('1:S:B', { operation: 'SET', value: 'b2' });
+    if (key === a) {
+      delAndReadd.delete(b);
+      delAndReadd.set(b, { operation: 'SET', value: 'b2' });
     }
-  })).toEqual([['1:S:A', 'a'], ['1:S:C', 'c'], ['1:S:B', 'b2']]);
+  })).toEqual([[a, 'a'], [c, 'c'], [b, 'b2']]);
 });
 
 it.each(['original-first', 'survivor-first'] as const)(
@@ -3194,7 +3141,7 @@ it('formats rename path identically in replayOrder and applyMutationsBatch error
   }
 });
 
-it('protects rename destinations without native provenance against colon-key collisions (#13362 CodeRabbit PRRT_kwDOQ3UF-87DpItq)', () => {
+it('keeps rename destinations without native provenance beside the same joined name (#13362 CodeRabbit PRRT_kwDOQ3UF-87DpItq, #14841)', () => {
   const makeView = () => {
     const view = new MutablePropertyView(null, 'model');
     view.setOnDemandExtractor(() => [
@@ -3210,43 +3157,35 @@ it('protects rename destinations without native provenance against colon-key col
   view.renameProperty([1], member('Tmp', 'Y'), member('A:B', 'C'));
   expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('added');
 
-  const afterMove = snapshot(view);
-  expect(() => view.setProperty(1, 'A', 'B:C', 'clobber')).toThrow(/storage key/);
-  expect(() => view.createPropertySet(1, 'A', [{ name: 'B:C', value: 'clobber' }])).toThrow(/storage key/);
-  expect(() => view.renameProperty([1], member('A', 'Other'), member('A', 'B:C'))).toThrow(/storage key/);
-  expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('added');
-  expect(snapshot(view)).toEqual(afterMove);
-
-  // Editing the destination itself still succeeds and keeps the key protected.
+  view.renameProperty([1], member('A', 'Other'), member('A', 'B:C'));
+  expect(view.getPropertyValue(1, 'A', 'B:C')).toBe('o');
   view.setProperty(1, 'A:B', 'C', 'updated');
+  view.setProperty(1, 'A', 'B:C', 'other');
   expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('updated');
-  expect(() => view.setProperty(1, 'A', 'B:C', 'clobber2')).toThrow(/storage key/);
-  expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('updated');
-
-  // Undoing that destination edit restores 'added' and keeps the key protected.
+  undo(view);
   undo(view);
   expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('added');
-  expect(() => view.setProperty(1, 'A', 'B:C', 'clobber3')).toThrow(/storage key/);
+  expect(view.getPropertyValue(1, 'A', 'B:C')).toBe('o');
 
-  // 2. Whole-set rename of an in-session set (and move into a deleted set) also protect destination keys.
+  // 2. The same for a whole-set rename of an in-session set, and for a move into a deleted set.
   const wholeSet = makeView();
   wholeSet.setProperty(1, 'Tmp2', 'C', 'in-session');
   wholeSet.renameProperty([1], set('Tmp2'), set('A:B2'));
-  expect(() => wholeSet.setProperty(1, 'A', 'B2:C', 'clobber')).toThrow(/storage key/);
+  wholeSet.setProperty(1, 'A', 'B2:C', 'other');
   expect(wholeSet.getPropertyValue(1, 'A:B2', 'C')).toBe('in-session');
 
   const wholeSetDeleted = makeView();
   wholeSetDeleted.deletePropertySet(1, 'A');
   wholeSetDeleted.setProperty(1, 'Tmp2', 'B:C', 'in-session-deleted');
   wholeSetDeleted.renameProperty([1], set('Tmp2'), set('A'));
-  expect(() => wholeSetDeleted.setProperty(1, 'A:B', 'C', 'clobber')).toThrow(/storage key/);
+  wholeSetDeleted.setProperty(1, 'A:B', 'C', 'other');
   expect(wholeSetDeleted.getPropertyValue(1, 'A', 'B:C')).toBe('in-session-deleted');
 
   const intoDeleted = makeView();
   intoDeleted.deletePropertySet(1, 'A:B');
   intoDeleted.setProperty(1, 'Tmp3', 'Y', 'moved-into-deleted');
   intoDeleted.renameProperty([1], member('Tmp3', 'Y'), member('A:B', 'C'));
-  expect(() => intoDeleted.setProperty(1, 'A', 'B:C', 'clobber')).toThrow(/storage key/);
+  intoDeleted.setProperty(1, 'A', 'B:C', 'other');
   expect(intoDeleted.getPropertyValue(1, 'A:B', 'C')).toBe('moved-into-deleted');
 });
 
@@ -3436,12 +3375,12 @@ it('rejects a recorded draft that only reorders sparse collections without writi
   const mapView = new MutablePropertyView(null, 'model');
   mapView.setProperty(1, 'A', 'X', 'x');
   mapView.setProperty(2, 'B', 'Y', 'y');
-  expect([...cooperativeOverlay(mapView).capture().propertyMutations.keys()]).toEqual(['1:A:X', '2:B:Y']);
+  expect([...cooperativeOverlay(mapView).capture().propertyMutations.keys()]).toEqual([rowKey(1, 'A', 'X'), rowKey(2, 'B', 'Y')]);
   expect(() => recordCompoundMutation(mapView, draft => {
     draft.deleteProperty(1, 'A', 'X', true);
     draft.setProperty(1, 'A', 'X', 'x', PropertyValueType.String, undefined, true);
   })).toThrow(/A compound edit must record its mutations/);
-  expect([...cooperativeOverlay(mapView).capture().propertyMutations.keys()]).toEqual(['1:A:X', '2:B:Y']);
+  expect([...cooperativeOverlay(mapView).capture().propertyMutations.keys()]).toEqual([rowKey(1, 'A', 'X'), rowKey(2, 'B', 'Y')]);
 });
 
 it('keeps a plain-deleted base property hidden after moving another property into and out of its slot (#13362 code review r15 finding 1)', () => {

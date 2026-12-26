@@ -1226,6 +1226,7 @@ ifc-lite convert old-model.ifc --schema IFC4X3 --out modern.ifc
 ifc-lite convert model.ifc --schema IFC2X3 --out legacy.ifc --json
 ifc-lite convert model.ifc --schema IFC5 --out model.ifcx
 ifc-lite convert model.ifcx --schema IFC4 --out restored.ifc
+ifc-lite convert investigation.ags --out boreholes.ifc --json
 ```
 
 Selecting the loaded STEP schema saves the original STEP bytes, including the source header, when the source has a standard STEP terminator within the tail check (otherwise it falls back to the regular writer). Unfiltered `export --format ifc` preserves those bytes under the same conditions when the schema stays the same.
@@ -1240,11 +1241,16 @@ Handles entity type mapping automatically (e.g., `IfcWallStandardCase` → `IfcW
 
 | Flag | Description |
 |------|-------------|
-| `--schema <ver>` | Target schema: `IFC2X3`, `IFC4`, `IFC4X3`, `IFC5` (required) |
+| `--schema <ver>` | Target schema: `IFC2X3`, `IFC4`, `IFC4X3`, `IFC5` (required for IFC/IFCX; optional for AGS 4 files, which default to `IFC4X3`) |
+| `--crs <name>` | AGS 4 only: override or supply `IfcProjectedCRS.Name` (e.g. `EPSG:27700`) |
+| `--diameter <m>` | AGS 4 only: default borehole diameter in metres when `HDIA` is absent (default `0.15`) |
+| `--no-rebase` | AGS 4 only: keep raw map Eastings/Northings on borehole placements instead of rebasing into `IfcMapConversion` |
 | `--out <file>` | Output file (required) |
 | `--json` | Output conversion stats as JSON |
 
-With `--json`, stdout contains `file`, `sourceSchema`, `targetSchema`, `fileSize`,
+AGS 4 ground investigation inputs (`.ags` or `"GROUP",`-prefixed text) convert directly to IFC4X3 (`IfcBorehole` contained in `IfcSite`, aggregating `IfcGeotechnicalStratum` cylinder layers with materials, property sets for location/geology/samples/tests/water levels, base quantities, and `IfcProjectedCRS` + `IfcMapConversion` when a CRS is declared or passed via `--crs`). Every AGS 4 group present in the input that is not mapped is listed in `unusedGroups` (and stderr). Input size and cardinality limits are enforced with named `Ags4Error` failures. With `--json`, an AGS 4 conversion writes `file`, `sourceFormat` (`"AGS4"`), `targetSchema` (`"IFC4X3"`), `fileSize`, `coverage`, `crs`, `unusedGroups`, and `warnings` to stdout.
+
+For IFC/IFCX conversions, `--json` writes `file`, `sourceSchema`, `targetSchema`, `fileSize`,
 and a `lossReport` array. Each entry keeps its summary fields: `type`,
 `targetType`, `kind`, `count`, `expressIds`, and `droppedAttributes`. When records
 of one type have different conversion outcomes, the entry also includes
@@ -1329,6 +1335,37 @@ See [Stable Element Identity](stable-identity.md) for the workflow end to end.
 Both `--by-entity` and `--by-content` compare every `IfcObjectDefinition` in the file — every `IfcObject` (products, but also tasks, actors, controls, resources and groups), plus `IfcTypeObject` and `IfcProject`. The other two `IfcRoot` branches are left out on purpose: an `IfcRelationship` is identified by its endpoints rather than in its own right, and a property set's contents are already part of its owner's comparison, so including it would report every edited property twice.
 
 Membership comes from the schema inheritance chain, so an entity that is not an `IfcRoot` at all — a material, a surface style, a classification, a projected CRS — is not compared under its name, and a schedule task or actor is compared even though it carries no geometry. The chain is read from every schema ifc-lite bundles (IFC2X3, IFC4 and IFC4X3), so a class that only one of them declares — `IfcMove` and `IfcSpaceProgram` in IFC2X3, `IfcRoad` and `IfcAlignment` in IFC4X3 — is classified as what it is, not as an unknown. One consequence is deliberate: a vendor-specific `IfcRoot` subtype that no IFC schema declares is not compared unless its class name ends in `Type`, because there is no chain to prove it is an object rather than a resource.
+
+---
+
+### `git-diff` & `git-setup` — Semantic IFC Diffs in Git
+
+Configure a standard Git repository so `git diff` renders element-level semantic changes (attributes, property sets, quantities, materials, type assignments, classifications, spatial containment, GlobalId content matches, and IFC Z-up geometry/placement) instead of raw STEP line churn.
+
+```bash
+# Dry-run: print .gitattributes and git config snippet without writing
+ifc-lite git-setup
+
+# Write .gitattributes (*.ifc diff=ifc) and local .git/config (diff.ifc.command)
+ifc-lite git-setup --write
+
+# Override an existing conflicting .gitattributes rule or diff.ifc.command
+ifc-lite git-setup --write --force
+
+# Run directly on two files (or automatically via `git diff` after setup)
+ifc-lite git-diff old.ifc new.ifc
+ifc-lite git-diff old.ifc new.ifc --json
+```
+
+`git-setup` installs only the read-only external diff driver (`*.ifc diff=ifc` and `diff.ifc.command`). In `--global` mode, it updates the resolved user global attributes file (`core.attributesfile` via `git config --global --includes`, or Git's default `$XDG_CONFIG_HOME/git/attributes` / `~/.config/git/attributes` without rewriting `core.attributesfile`) and refuses to modify a system-configured shared attributes file. Before writing, it refuses symlinked `.gitattributes` targets, existing conflicting Git `diff` attributes on `sample.ifc`, tracked `.ifc` files, or narrower `.ifc` globs (such as `models/*.ifc`, `**/*.ifc`, `*.[iI][fF][cC]`, macros, and subfolder `.gitattributes`), and differing `diff.ifc.command` values unless `--force` is passed. It preserves non-UTF-8 bytes when appending, shell-quotes a single `--command` executable path containing spaces or metacharacters (multi-word `--command` values such as `node /path/cli.js` must quote their own arguments), and verifies the resulting `diff` attribute with `git check-attr`.
+
+`git-diff` accepts direct two-file calls (`<old.ifc> <new.ifc>`) as well as Git's 1-argument (unmerged/conflicted path during `git diff --cached`), 7-argument, and 9-argument (rename) external diff invocations, dispatching Git's fixed-arity calls before global CLI flag parsing so tracked filenames resembling options (such as `--out=x.ifc` or `--help`) work safely. Displacements are reported in IFC Z-up coordinates (`dx`, `dy`, `dz`). Uncompressed `.ifczip` size limits (`--max-bytes`, default 256 MiB) are enforced during ZIP extraction, Latin-1 STEP files are decoded without collapsing extended characters, and terminal control characters from model strings are escaped in human-readable output.
+
+**Git workflow notes and limits:**
+- **Patches (`git diff > file.patch`)**: with an external diff driver active, `git diff` emits the human-readable semantic report rather than a Git patch (`git apply` will skip the IFC change). Use `git diff --no-ext-diff > file.patch` whenever generating patches.
+- **`git show` and `git log -p`**: Git disables external diff drivers in `show` and `log` by default; pass `--ext-diff` (`git show --ext-diff`, `git log -p --ext-diff`) to view semantic IFC diffs there.
+- **Unreadable / oversized files**: a corrupt, non-STEP, or over-limit IFC file causes `git-diff` to exit 2, which stops Git from diffing subsequent files in the same `git diff` invocation.
+- **Comparison scope & tolerances**: `git-diff` compares elements, attributes, properties, quantities, materials, type assignments, classifications, spatial containment, and geometry; other IFC data (for example presentation styles/colours, `IfcMapConversion`, `FILE_SCHEMA`/STEP headers, `OwnerHistory`, groups/systems, property/pset descriptions, wall connections (`IfcRelConnectsPathElements`), document links, material layer flags such as `IsVentilated`, and reference-typed attributes) is not compared. Every report notes this scope, and when file bytes differ with no compared change, the output states it explicitly. Geometry hashes use a 1 mm quantization tolerance and quantities are rounded in base SI. Duplicate `GlobalId`s and geometry fallback are surfaced as warnings.
 
 ---
 
@@ -2159,8 +2196,10 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `run` | Execute a script against model |
 | `schema` | Dump SDK API schema (for LLM tools) |
 | `merge` | Merge multiple IFC files |
-| `convert` | Convert between IFC schema versions |
+| `convert` | Convert between IFC schemas (--schema required for IFC/IFCX) |
 | `diff` | Compare two IFC files |
+| `git-diff` | Git external diff driver (element-level IFC semantic diff; also accepts Git's 1/7/9-arg forms) |
+| `git-setup` | Print (or with --write, apply) Git .gitattributes & diff.ifc.command setup for .ifc files |
 | `rekey` | Carry a table keyed on old element keys across a revision |
 | `validate` | Structural validation checks (--express: IFC EXPRESS schema rules) |
 | `bsdd` | buildingSMART Data Dictionary lookup |

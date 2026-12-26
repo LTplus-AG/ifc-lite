@@ -26,21 +26,59 @@
 export type Pt = { x: number; z: number };
 
 /** Dimensionless tolerance: a sine for orientation, a fraction for position. */
-const REL_EPS = 1e-12;
+export const FILL_REL_EPS = 1e-12;
+const REL_EPS = FILL_REL_EPS;
+
+/**
+ * Bounds inside which a bounding box may rule a point or an edge out before
+ * the exact test runs. Beyond them products of coordinates overflow, underflow
+ * or turn NaN, and the exact test can then answer "yes" for something far away.
+ */
+export const AABB_MAX_ABS = 1e140;
+export const AABB_MIN_SPAN = 1e-140;
+/** Box padding relative to its span. Wider than {@link FILL_REL_EPS}, so a box
+ *  never excludes what the exact test would accept. */
+export const AABB_PAD_REL = 1e-11;
+
+/** True when both coordinates are finite and small enough for box pruning. */
+export function isSafeCoord(x: number, z: number): boolean {
+  return (
+    Number.isFinite(x) &&
+    Number.isFinite(z) &&
+    Math.abs(x) <= AABB_MAX_ABS &&
+    Math.abs(z) <= AABB_MAX_ABS
+  );
+}
+
+/**
+ * Scalar coordinate form of {@link orient}: 1 left, -1 right, 0 collinear
+ * within {@link FILL_REL_EPS} of the two operands' magnitudes. Shared by
+ * `fill-ear-clip.ts` so both paths execute identical IEEE-754 operations.
+ */
+export function orientCoords(
+  px: number,
+  pz: number,
+  qx: number,
+  qz: number,
+  rx: number,
+  rz: number,
+): number {
+  const ux = qx - px;
+  const uz = qz - pz;
+  const vx = rx - px;
+  const vz = rz - pz;
+  const det = ux * vz - uz * vx;
+  const scale = Math.hypot(ux, uz) * Math.hypot(vx, vz);
+  if (Math.abs(det) <= REL_EPS * scale) return 0;
+  return det > 0 ? 1 : -1;
+}
 
 /**
  * Which side of the directed line pq the point r falls on: 1 left, -1 right,
  * 0 collinear within {@link REL_EPS} of the two operands' magnitudes.
  */
 export function orient(p: Pt, q: Pt, r: Pt): number {
-  const ux = q.x - p.x;
-  const uz = q.z - p.z;
-  const vx = r.x - p.x;
-  const vz = r.z - p.z;
-  const det = ux * vz - uz * vx;
-  const scale = Math.hypot(ux, uz) * Math.hypot(vx, vz);
-  if (Math.abs(det) <= REL_EPS * scale) return 0;
-  return det > 0 ? 1 : -1;
+  return orientCoords(p.x, p.z, q.x, q.z, r.x, r.z);
 }
 
 /** True when ab and cd cross at a point interior to BOTH segments. Shared

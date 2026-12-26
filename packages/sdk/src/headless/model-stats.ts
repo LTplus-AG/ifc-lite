@@ -4,6 +4,8 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { BimContext } from '../context.js';
+
+export type ModelStatsBim = Pick<BimContext, 'query' | 'storeys' | 'properties' | 'quantities' | 'materials' | 'related'>;
 import {
   aggregateWalls,
   computeWindowWallRatio,
@@ -32,7 +34,7 @@ export type QuantitySourceUnits = Partial<
  * cannot be read has no known scale: it is left out of every total and counted
  * in `validation.unresolvedQuantityUnits`.
  */
-export function computeModelStats(rawBim: BimContext, store: IfcDataStore, entityCount = store.entityCount) {
+export function computeModelStats(rawBim: ModelStatsBim, store: IfcDataStore, entityCount = store.entityCount) {
   const unresolved = createUnresolvedUnitCounter();
   const bim = withSiQuantities(rawBim, createProjectUnitsResolver(rawBim, store));
   // Basic model info

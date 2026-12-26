@@ -111,7 +111,7 @@ test('GanttTaskBar uses CSS custom property tokens instead of raw hex literals',
         rangeStart={RANGE_START}
         rangeEnd={RANGE_END}
         pixelWidth={600}
-        playbackTime={RANGE_START + 5 * DAY}
+        phase="done"
         isSelected={false}
         isDragging={true}
         onHover={() => {}}
@@ -126,7 +126,7 @@ test('GanttTaskBar uses CSS custom property tokens instead of raw hex literals',
         rangeStart={RANGE_START}
         rangeEnd={RANGE_END}
         pixelWidth={600}
-        playbackTime={RANGE_START + 5 * DAY}
+        phase="done"
         isSelected={true}
         isDragging={false}
         onHover={() => {}}
@@ -141,7 +141,7 @@ test('GanttTaskBar uses CSS custom property tokens instead of raw hex literals',
         rangeStart={RANGE_START}
         rangeEnd={RANGE_END}
         pixelWidth={600}
-        playbackTime={RANGE_START + 5 * DAY}
+        phase="done"
         isSelected={false}
         isDragging={false}
         onHover={() => {}}

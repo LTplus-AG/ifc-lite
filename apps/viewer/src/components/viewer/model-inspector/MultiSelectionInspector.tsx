@@ -44,9 +44,11 @@ export function MultiSelectionInspector({ onClose }: { onClose?: () => void }) {
     <div className="space-y-2 border-b border-border p-3">
       <CommitField value={common} ariaLabel={t('modelInspector.name.label')} readOnly={denied}
         onCommit={name => !denied && runInspectorEdit(items[0].modelId, tx => {
-          for (const item of items) {
-            if (!tx.store.setAttribute(item.modelId, item.expressId, 'Name', name, item.name)) throw editRefusalError('editRefusal.rename', { id: String(item.expressId) });
-          }
+          tx.store.editTogether(() => {
+            for (const item of items) {
+              if (!tx.store.setAttribute(item.modelId, item.expressId, 'Name', name, item.name)) throw editRefusalError('editRefusal.rename', { id: String(item.expressId) });
+            }
+          });
           return [];
         })} />
       {refusedSelection && <output className="block text-xs text-foreground">{t('modelInspector.multipleModels')}</output>}

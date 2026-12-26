@@ -183,7 +183,7 @@ export function quantityNotes(leftOut: readonly Ifc5LeftOutQuantity[]): string[]
  * changes-only file is laid over the source, which keeps its parametric data, so that is no loss there.
  */
 export function ifcxElementNotes(
-  { leftOutElements, parametricDataLeftOut, globalIdsLeftOut, groupMembersLeftOut, quantitiesLeftOut, georeferencingLeftOut, propertiesLeftOut }: Pick<Ifc5ExportResult['stats'], 'leftOutElements' | 'parametricDataLeftOut' | 'globalIdsLeftOut' | 'groupMembersLeftOut' | 'quantitiesLeftOut' | 'georeferencingLeftOut' | 'propertiesLeftOut'>,
+  { leftOutElements, parametricDataLeftOut, globalIdsLeftOut, groupMembersLeftOut, quantitiesLeftOut, georeferencingLeftOut, propertiesLeftOut, serverLengthUnitNote }: Pick<Ifc5ExportResult['stats'], 'leftOutElements' | 'parametricDataLeftOut' | 'globalIdsLeftOut' | 'groupMembersLeftOut' | 'quantitiesLeftOut' | 'georeferencingLeftOut' | 'propertiesLeftOut' | 'serverLengthUnitNote'>,
   changesOnly: boolean,
 ): string[] {
   const notes = [
@@ -196,7 +196,8 @@ export function ifcxElementNotes(
     ['notices.export.groupMembersLeftOut', groupMembersLeftOut],
   ] as const;
   return [...notes.flatMap(([key, elements]) => elements.length ? [translate(key, { count: elements.length, names: namesOf(elements) })] : []), ...quantityNotes(quantitiesLeftOut), ...propertyNotes(propertiesLeftOut),
-    ...ifcxGeorefNotes(georeferencingLeftOut).map((note) => translate(note))];
+    ...ifcxGeorefNotes(georeferencingLeftOut).map((note) => translate(note)),
+    ...(serverLengthUnitNote ? [translate('notices.export.serverLengthUnitNote')] : [])];
 }
 
 /** Why models have no file, for the toast that names one reason: a failed export before a deliberate omission. */
@@ -209,12 +210,28 @@ export function skipReason(skipped: readonly SkippedModel[]): string {
  * deliberate omission that `skipReason` does not name because another model failed.
  */
 export function leftOutNote(
-  files: readonly Pick<ArtifactFile, 'base' | 'skippedCount' | 'elementNotes' | 'georefLeftOut'>[], skipped: readonly SkippedModel[],
+  files: readonly Pick<ArtifactFile, 'base' | 'skippedCount' | 'elementNotes' | 'georefLeftOut' | 'scheduleLeftOut'>[],
+  skipped: readonly SkippedModel[],
+  scheduleRefused: string | null = null,
 ): string {
-  const reasons = [...files.flatMap(file => file.georefLeftOut ? [translate(file.georefLeftOut)].filter(note => !file.elementNotes.includes(note)) : []),
-    ...skipped.flatMap(model => model.deliberate ? [model.reason] : [])];
+  const shown = skipReason(skipped);
+  const reasons = [
+    ...files.flatMap(file => [file.georefLeftOut, file.scheduleLeftOut]
+      .filter((note): note is NonNullable<typeof note> => note !== null)
+      .map(note => translate(note))
+      .filter(note => !file.elementNotes.includes(note))),
+    ...skipped.flatMap(model => model.deliberate ? [model.reason] : []),
+  ];
+  if (
+    scheduleRefused
+    && skipped.some(model => model.reason.includes(scheduleRefused))
+    && !shown.includes(scheduleRefused)
+    && !reasons.some(reason => reason.includes(scheduleRefused))
+  ) {
+    reasons.push(scheduleRefused);
+  }
   return unrepresentedPsetsNote(files.reduce((n, file) => n + file.skippedCount, 0))
-    + [...new Set(reasons)].filter(reason => !skipped.length || reason !== skipReason(skipped)).map(reason => ` — ${reason}`).join('')
+    + [...new Set(reasons)].filter(reason => !skipped.length || reason !== shown).map(reason => ` — ${reason}`).join('')
     + files.flatMap(file => file.elementNotes.map(note => ` — ${files.length > 1 ? `${file.base}: ` : ''}${note}`)).join('');
 }
 

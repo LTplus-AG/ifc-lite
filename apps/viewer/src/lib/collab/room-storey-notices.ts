@@ -1,0 +1,129 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import type { CollabSession } from '@ifc-lite/collab';
+
+type Doc = CollabSession['doc'];
+export interface StoreyMove { child: string; from: string | null; to: string | null }
+interface Note {
+  child: string;
+  to: string | null;
+  author: string;
+  revision: number;
+  seen: Readonly<Record<string, number>>;
+}
+
+const authorId = /^(0|[1-9]\d{0,9})$/;
+const validRevision = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+const keyFor = (child: string, author: string) => `${child}\n${author}`;
+const saw = (observer: Note, observed: Note) => (observer.seen[observed.author] ?? 0) >= observed.revision;
+
+function readNote(key: string, value: unknown): Note | undefined {
+  if (value === null || typeof value !== 'object') return;
+  const note = value as Partial<Note>;
+  if (typeof note.child !== 'string' || typeof note.author !== 'string' || !authorId.test(note.author)
+    || key !== keyFor(note.child, note.author) || (note.to !== null && typeof note.to !== 'string')
+    || !validRevision(note.revision)
+    || !note.seen || typeof note.seen !== 'object' || Array.isArray(note.seen)) return;
+  const seen = Object.fromEntries(Object.entries(note.seen).filter(([author, revision]) => authorId.test(author) && validRevision(revision)));
+  return { child: note.child, to: note.to, author: note.author, revision: note.revision, seen };
+}
+
+const sessions = new WeakMap<Doc, ReturnType<typeof watchRoomStoreyNotices>>();
+export const roomStoreyNoticesFor = (doc: Doc) => sessions.get(doc);
+
+/** Advisory move notes for #14789. No note is a containment record or a source of placement for a reader. */
+export function watchRoomStoreyNotices(doc: Doc, {
+  isStorey, notify,
+}: {
+  isStorey: (path: string) => boolean;
+  notify: (children: readonly string[]) => void;
+}) {
+  const notes = doc.getMap<unknown>('ifclite::storeyMoveNotices');
+  const byChild = new Map<string, Map<string, Note>>();
+  const local = new Map<string, Note>();
+  const index = (key: string, value: unknown) => {
+    const split = key.lastIndexOf('\n');
+    if (split < 0) return;
+    const child = key.slice(0, split), author = key.slice(split + 1);
+    const note = readNote(key, value);
+    let group = byChild.get(child);
+    if (note) {
+      if (!group) byChild.set(child, group = new Map());
+      group.set(author, note);
+    } else if (group?.delete(author) && group.size === 0) {
+      byChild.delete(child);
+    }
+    return child;
+  };
+
+  notes.forEach((value, key) => index(key, value));
+  const onNotes: Parameters<typeof notes.observe>[0] = (event, txn) => {
+    const changed = new Set<string>();
+    for (const key of event.keysChanged) {
+      const child = index(key, notes.get(key));
+      if (child !== undefined) changed.add(child);
+    }
+    if (txn.local) return;
+    const overlaps: string[] = [];
+    for (const child of changed) {
+      const move = local.get(child);
+      if (!move) continue;
+      const group = [...byChild.get(child)?.values() ?? []];
+      const newest = group.filter(note => !group.some(other => other !== note && saw(other, note)));
+      if (!newest.some(note => note.author === move.author && note.revision === move.revision)) {
+        local.delete(child);
+        continue;
+      }
+      // Undo can write a fresh parent edge that competes with an unseen move.
+      const conflict = newest.some(note => note.author !== move.author && note.to !== move.to);
+      if (!conflict) continue;
+      overlaps.push(child);
+      local.delete(child);
+    }
+    if (overlaps.length > 0) notify(overlaps);
+  };
+  notes.observe(onNotes);
+
+  const service = {
+    isStorey,
+    record(moves: readonly StoreyMove[], sourceStoreys?: ReadonlySet<string>): () => void {
+      const author = String(doc.clientID);
+      const previous: Array<{ key: string; child: string; raw: unknown; move: Note | undefined }> = [];
+      for (const { child, from, to } of moves) {
+        if ((from === null && to === null) || (from !== null && !sourceStoreys?.has(from) && !isStorey(from))
+          || (to !== null && !isStorey(to))) continue;
+        const key = keyFor(child, author);
+        const raw = notes.get(key);
+        const mine = readNote(key, raw);
+        const group = [...byChild.get(child)?.values() ?? []];
+        const revision = (mine?.revision ?? 0) + 1;
+        if (!validRevision(revision)) continue;
+        const seen = new Map<string, number>();
+        for (const note of group) {
+          for (const [peer, count] of Object.entries(note.seen)) seen.set(peer, Math.max(count, seen.get(peer) ?? 0));
+          seen.set(note.author, Math.max(note.revision, seen.get(note.author) ?? 0));
+        }
+        const note = { child, to, author, revision, seen: Object.fromEntries(seen) };
+        previous.push({ key, child, raw, move: local.get(child) });
+        notes.set(key, note);
+        local.set(child, note);
+      }
+      return () => {
+        for (const { key, child, raw, move } of previous.reverse()) {
+          if (raw === undefined) notes.delete(key);
+          else notes.set(key, raw);
+          if (move) local.set(child, move);
+          else local.delete(child);
+        }
+      };
+    },
+    detach() {
+      notes.unobserve(onNotes);
+      sessions.delete(doc);
+    },
+  };
+  sessions.set(doc, service);
+  return service;
+}

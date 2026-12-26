@@ -33,6 +33,8 @@ export const noticesEn = {
   'notices.edit.redoNotWhole': 'Could not redo this change, and part of it could not be put back in the shared room. Reload the room to see what the others see.',
   'notices.collab.editsNotShared': 'Some of your changes are only on this device and have not been sent to the room.',
   'notices.collab.placementNotInFile': 'Someone else moved or turned “{name}”. That is shown here, but it could not be written into your file: there, the element stays at its old place.',
+  'notices.collab.concurrentStoreyMove': 'You and a collaborator changed the storey of “{element}” at the same time. Check its placement.',
+  'notices.collab.concurrentStoreyMoves': 'Collaborators also changed the storey of {count} elements you moved. Check their placement.',
   'notices.collab.editsDropped': { one: '{count} change that was not shared could not be kept after the room changed: {edits}', other: '{count} changes that were not shared could not be kept after the room changed: {edits}' },
   'notices.collab.changesNotShown': 'The latest changes in this room could not be shown: {reason}. They are tried again with the next change.',
   'notices.collab.modelNotShown': 'The model of this room could not be shown: {reason}. It is tried again with the next change in the room.',

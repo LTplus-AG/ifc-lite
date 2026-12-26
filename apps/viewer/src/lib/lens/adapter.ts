@@ -27,6 +27,7 @@ import {
 import { resolveCapturedEntityScope, resolveEntityPredefinedType } from '@ifc-lite/rules';
 import { lensMaterialNames } from '@ifc-lite/rules';
 import {
+  isTypeObjectClass,
   ownPropertySetsFor,
   typePropertySetsFor,
   quantitySetsFor,
@@ -108,6 +109,13 @@ export function createLensDataProvider(
     ? current
     : resolveGlobalId(globalId, entries, models.size > 0 ? resolveRef : undefined);
 
+  const isTypeObject = (store: IfcDataStore, id: number, mutationView: MutablePropertyView | undefined): boolean => {
+    const typeName = mutationView?.getEntityTypeMutation(id)?.newType
+      ?? mutationView?.getNewEntity(id)?.type
+      ?? store.entities?.getTypeName?.(id);
+    return typeName ? isTypeObjectClass(typeName) : false;
+  };
+
   return {
     resolveCapturedScope(scope) {
       const candidates = resolveCapturedEntityScope(scope, [...models].map(([id, model]) => ({
@@ -159,6 +167,9 @@ export function createLensDataProvider(
       if (!resolved) return undefined;
       const { ifcDataStore: store, mutationView } = resolved.entry;
       const id = resolved.expressId;
+      // Auto-colour and discovery are occurrence-only: exclude IfcTypeObject by
+      // class so counts stay identical with and without a mutation view (#15341).
+      if (isTypeObject(store, id, mutationView)) return undefined;
       const findValue = (psets: PropertySetInfo[]): unknown => {
         for (const pset of psets) {
           if (pset.name !== propertySetName) continue;
@@ -186,6 +197,7 @@ export function createLensDataProvider(
       if (!resolved) return [];
       const { ifcDataStore: store, mutationView } = resolved.entry;
       const id = resolved.expressId;
+      if (isTypeObject(store, id, mutationView)) return [];
 
       // Properties are extracted lazily — the pre-built table is empty unless
       // server-parsed, falling back to the eager table when no on-demand map

@@ -25,8 +25,8 @@ import {
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import { hasClassificationEdits } from '@/components/viewer/properties/effective-classification-systems';
 import {
-  propertyCandidates, materialMatchCandidates, ownPropertySetsFor, quantitySetsFor,
-  attributesFor, mutatedAttributeValue,
+  propertyCandidates, materialMatchCandidates, ownPropertySetsFor, ownTypeObjectPropertySetsFor,
+  quantitySetsFor, attributesFor, mutatedAttributeValue, isTypeObjectClass,
 } from '@ifc-lite/rules';
 import { resolveEntityPredefinedType } from '@ifc-lite/rules';
 import { canonicalEffectiveType, effectiveCandidateIds, effectiveStoreyOption } from './filter-schema-effective.js';
@@ -136,8 +136,18 @@ export function discoverPropertyAndQuantitySchema(
   const psetMap = new Map<string, Set<string>>();
   const qtoMap = new Map<string, Map<string, string>>();
 
-  const addPsets = (entityId: number) => {
-    for (const set of ownPropertySetsFor(store, entityId, view ?? undefined)) {
+  const entityType = (entityId: number): string =>
+    view?.getEntityTypeMutation(entityId)?.newType
+    ?? view?.getNewEntity(entityId)?.type
+    ?? store.entities.getTypeName(entityId);
+
+  const addPsets = (entityId: number, allowTypeObject = false) => {
+    const isType = isTypeObjectClass(entityType(entityId));
+    if (isType && !allowTypeObject) return;
+    const sets = isType
+      ? ownTypeObjectPropertySetsFor(store, entityId, view ?? undefined)
+      : ownPropertySetsFor(store, entityId, view ?? undefined);
+    for (const set of sets) {
       let bucket = psetMap.get(set.name);
       if (!bucket) { bucket = new Set(); psetMap.set(set.name, bucket); }
       for (const p of set.properties) bucket.add(p.name);
@@ -160,7 +170,8 @@ export function discoverPropertyAndQuantitySchema(
     ? collectTypeScopedIds(store, typeFilter, TYPE_SCOPED_CAP, view)
     : null;
   if (scopedIds) {
-    for (const id of scopedIds) { addPsets(id); addQtos(id); }
+    const allowTypeObject = typeFilter!.some(isTypeObjectClass);
+    for (const id of scopedIds) { addPsets(id, allowTypeObject); addQtos(id); }
     return finalizePsetQto(psetMap, qtoMap);
   }
 
@@ -319,6 +330,10 @@ export function discoverFilterValues(
   }
 
   for (const id of cappedKeys(store.onDemandPropertyMap, store, view, VALUE_SAMPLE_CAP)) {
+    const typeName = view?.getEntityTypeMutation(id)?.newType
+      ?? view?.getNewEntity(id)?.type
+      ?? store.entities.getTypeName(id);
+    if (isTypeObjectClass(typeName)) continue;
     for (const set of ownPropertySetsFor(store, id, view ?? undefined)) {
       for (const p of set.properties) {
         // Suggest what a rule compares: each list / table member (#5475).

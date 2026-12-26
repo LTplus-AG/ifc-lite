@@ -31,27 +31,36 @@ export interface SceneHolds {
 }
 
 /** The shapes found for the last elements asked for, per list. A replaced or removed shape makes a new list. */
-interface UndrawnShapes { shapes: MeshData[]; merged: boolean }
-const found = new WeakMap<readonly MeshData[], UndrawnShapes & { length: number; idOffset: number; ids: ReadonlySet<number>; checkedMerged: boolean }>();
+const found = new WeakMap<readonly MeshData[], { length: number; idOffset: number; ids: ReadonlySet<number>; shapes: MeshData[] }>();
 /** More elements than a drag moves are a storey switch, which is asked once: that is not kept. */
 const KEPT_IDS = 1000;
 
 /** The shapes of `ids` in the model. The steps of a drag ask for the same ones, so only the first goes through the list. */
-function shapesOf({ geometryResult, idOffset }: FederatedModel, ids: ReadonlySet<number>, checkMerged: boolean): UndrawnShapes {
+function shapesOf({ geometryResult, idOffset }: FederatedModel, ids: ReadonlySet<number>): readonly MeshData[] {
   const list = geometryResult?.meshes;
-  if (!list) return { shapes: [], merged: false };
+  if (!list) return [];
   const last = found.get(list);
-  if (last && (!checkMerged || last.checkedMerged) && last.length === list.length && last.idOffset === idOffset
-    && last.ids.size === ids.size && [...ids].every((id) => last.ids.has(id))) return last;
+  if (last && last.length === list.length && last.idOffset === idOffset && last.ids.size === ids.size && [...ids].every((id) => last.ids.has(id))) return last.shapes;
   const shapes: MeshData[] = [];
-  let merged = false;
-  for (const mesh of list) {
-    const wanted = ids.has(mesh.expressId);
-    if (wanted) shapes.push(mesh);
-    if (checkMerged && !merged && (wanted || mesh.entityIds?.some((id) => ids.has(id))) && hostsOtherEntities(mesh)) merged = true;
+  for (const mesh of list) if (ids.has(mesh.expressId)) shapes.push(mesh);
+  if (ids.size <= KEPT_IDS) found.set(list, { length: list.length, idOffset, ids, shapes });
+  return shapes;
+}
+
+const mergedByMeshList = new WeakMap<readonly MeshData[], { length: number; idOffset: number; ids: ReadonlySet<number> }>();
+
+/** Cache shared membership independently of the current selection and its dedicated arrays. */
+function mergedIds(meshes: readonly MeshData[], idOffset: number): ReadonlySet<number> {
+  const cached = mergedByMeshList.get(meshes);
+  if (cached?.length === meshes.length && cached.idOffset === idOffset) return cached.ids;
+  const ids = new Set<number>();
+  for (const mesh of meshes) {
+    if (!hostsOtherEntities(mesh)) continue;
+    ids.add(mesh.expressId);
+    for (const id of mesh.entityIds ?? []) ids.add(id);
   }
-  if (ids.size <= KEPT_IDS) found.set(list, { length: list.length, idOffset, ids, shapes, merged, checkedMerged: checkMerged });
-  return { shapes, merged };
+  mergedByMeshList.set(meshes, { length: meshes.length, idOffset, ids });
+  return ids;
 }
 
 /**
@@ -63,26 +72,31 @@ export function writeUndrawn(
   models: Models, ids: Iterable<number>, owns: (modelId: string, id: number) => boolean, scene: SceneHolds,
   beforeWrite: (mesh: MeshData) => void, write: (mesh: MeshData) => void, warnIfMerged = false,
 ): number {
-  // A moved product can have both a dedicated shape and vertices in a shared mesh.
-  // Check its shared membership even when the scene already wrote the dedicated arrays.
-  const requested = [...ids].filter((id) => warnIfMerged || scene.partial || !scene.ids.has(id));
-  if (requested.length === 0) return 0;
+  const requested = [...ids], modelIds = [...models.keys()];
+  if (warnIfMerged && requested.length) {
+    for (const [modelId, model] of models) {
+      const list = model.geometryResult?.meshes;
+      if (!list) continue;
+      const merged = mergedIds(list, model.idOffset);
+      if (requested.some((id) => merged.has(id) && (owns(modelId, id) || !modelIds.some((other) => owns(other, id))))) {
+        notice(modelId, 'remesh.refused.colourMerged');
+      }
+    }
+  }
+
+  const missed = requested.filter((id) => scene.partial || !scene.ids.has(id));
+  if (missed.length === 0) return 0;
   // An element no model knows as its own yet can be in any of them.
-  const modelIds = [...models.keys()];
-  const unowned = new Set(requested.filter((id) => !modelIds.some((modelId) => owns(modelId, id))));
+  const unowned = new Set(missed.filter((id) => !modelIds.some((modelId) => owns(modelId, id))));
   const written = new Set(scene.arrays);
   let count = 0;
   for (const [modelId, model] of models) {
     // Otherwise the scene holds all ordinary shapes of a model it shows, so an element it did not write has none.
     const drawnOtherwise = (id: number) => !scene.partial && model.visible !== false
       && (scene.instanced(id) || getGpuParametricEntityIds(modelId)?.has(id) === true);
-    const wanted = new Set(requested.filter((id) => unowned.has(id) || owns(modelId, id)));
+    const wanted = new Set(missed.filter((id) => (unowned.has(id) || owns(modelId, id)) && !drawnOtherwise(id)));
     if (wanted.size === 0) continue;
-    const { shapes, merged } = shapesOf(model, wanted, warnIfMerged);
-    if (warnIfMerged && merged) notice(modelId, 'remesh.refused.colourMerged');
-    for (const mesh of shapes) {
-      const id = mesh.expressId;
-      if ((!scene.partial && scene.ids.has(id)) || drawnOtherwise(id)) continue;
+    for (const mesh of shapesOf(model, wanted)) {
       if (hostsOtherEntities(mesh)) continue;
       materializeCompactMesh(mesh); // its records describe the place before
       if (mesh.positions.length === 0 || written.has(mesh.positions)) continue;

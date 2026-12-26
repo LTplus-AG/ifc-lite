@@ -96,6 +96,30 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
     assert.ok(getToasts().some(({ seq, message }) => seq > lastNotice && message === resolve('remesh.refused.colourMerged')), 'the user is told the shelf stayed behind');
   });
 
+  it('detects a merged shape streamed into the existing mesh list between drag steps (#14992)', async () => {
+    await seedRectangleWall(WALL_UNITS[0].unit, 1, withHostedElements(1));
+    const model = state().models.get(WALL_MODEL)!, meshes = model.geometryResult!.meshes;
+    const [wall] = meshes;
+    scene = new Scene();
+    scene.addMeshData(wall);
+    const step = () => {
+      const lastNotice = Math.max(-1, ...getToasts().map(({ seq }) => seq));
+      assert.ok(state().translateEntity(WALL_MODEL, WALL, [1, 0, 0]).ok);
+      render(<Drain pending={state().pendingMeshTranslations!} />);
+      assert.equal(state().pendingMeshTranslations, null);
+      return getToasts().some(({ seq, message }) => seq > lastNotice && message === resolve('remesh.refused.colourMerged'));
+    };
+    forgetNotices(WALL_MODEL);
+    assert.equal(step(), false, 'no shared mesh is present yet');
+    const shared = { ...wall, expressId: CHAIR, positions: wall.positions.slice(),
+      entityIds: Uint32Array.of(SHELF, SHELF, CHAIR, CHAIR) };
+    meshes.push(shared);
+    scene.addMeshData(shared);
+    assert.equal(step(), true, 'appending to the same array invalidates the membership');
+    forgetNotices(WALL_MODEL);
+    assert.equal(step(), true, 'a later step can report the skipped shape using the cached membership');
+  });
+
   it('leaves the scene ready for the recovery of a lost device, which refuses one with work waiting', () => {
     moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
     const version = state().geometryContentVersion;

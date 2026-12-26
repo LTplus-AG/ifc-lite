@@ -6,6 +6,7 @@ import { resolve as translate } from '../../i18n/registry.js';
 import { isMissingWorkerScript, recoverMissingFile } from '../missing-file.js';
 import { serializeBlocksToBuffer } from './entity-block-index.js';
 import { UnusableLengthUnitError } from './length-unit-refusal.js';
+import { loadPhase, type LoadPhase } from '../file-opening-text.js';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import type { FinalizeColdPayload } from './opfs-storage-host.js';
 import { serializeTilesMeta } from './tile-codec.js';
@@ -35,7 +36,7 @@ interface ScanOptions {
   /** Time allowed to drain pending OPFS writes and confirm invalidation. */
   rollbackTimeoutMs?: number;
   takeWindow0Blob?: () => ArrayBuffer | null;
-  onProgress?: (phase: string, percent: number) => void;
+  onProgress?: (phase: LoadPhase, percent: number) => void;
 }
 
 function exchange<T>(
@@ -132,7 +133,7 @@ function collectScan(options: ScanOptions): Promise<ScanCompletePayload> {
     const pct = Math.min(95, 5 + Math.floor(90 * bytesScanned / file.size));
     if (pct !== lastPercent) {
       lastPercent = pct;
-      onProgress?.(`Indexing ${totalEntities.toLocaleString()} entities…`, pct);
+      onProgress?.(loadPhase('unboundedIndexing', { count: totalEntities }), pct);
     }
     signal.throwIfAborted();
     inFlight++;
@@ -193,7 +194,7 @@ export async function driveFullBackgroundScan(options: ScanOptions): Promise<Sca
       worker.terminate();
     }
     signal.throwIfAborted();
-    options.onProgress?.('Merging external OPFS indices…', 96);
+    options.onProgress?.(loadPhase('unboundedMergeIndex'), 96);
     signal.throwIfAborted();
     const blob = options.takeWindow0Blob?.();
     if (blob) await opfs.writeCachedTile(0, blob);

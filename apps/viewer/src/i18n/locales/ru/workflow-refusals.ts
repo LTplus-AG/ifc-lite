@@ -139,4 +139,18 @@ export const workflowRefusalsRu = {
   'workflowRefusal.review.digest-mismatch': 'Утверждение относится к другому предложению.',
   'workflowRefusal.review.not-owner': 'Это предложение использует другая вкладка или другой запуск, либо прошло слишком много времени.',
   'workflowRefusal.review.conflict': 'Предложение постоянно менялось во время сохранения.',
+  // Why a Flow BCF write was refused or left with an unknown outcome (#14777)
+  'workflowRefusal.bcf.journalCredential': 'Публикация BCF отклонена: созданные метаданные журнала содержат учётные данные.',
+  'workflowRefusal.bcf.noSafeEntryId': 'Публикация BCF отклонена: не удалось получить идентификатор журнала без учётных данных.',
+  'workflowRefusal.bcf.invalidIntent': 'Публикация BCF отклонена: недопустимое намерение записи; учётные данные не должны попадать в постоянное хранилище.',
+  'workflowRefusal.bcf.unresolved': '{node}: результат предыдущей такой же записи на {host} неизвестен. Откройте «{dialog}» и проверьте сервер, прежде чем снова запускать этот узел.',
+  'workflowRefusal.bcf.storageRefused': '{node}: не удалось записать намерение в хранилище браузера, поэтому ничего не было отправлено.',
+  'workflowRefusal.bcf.outcomeUnknown.createTopic': '{node}: результат неизвестен — сервер мог уже создать эту тему ({detail}). Запись сохранена в «{dialog}»; сначала проверьте сервер там, прежде чем снова запускать этот узел.',
+  'workflowRefusal.bcf.outcomeUnknown.createComment': '{node}: результат неизвестен — сервер мог уже добавить этот комментарий ({detail}). Запись сохранена в «{dialog}»; сначала проверьте сервер там, прежде чем снова запускать этот узел.',
+  'workflowRefusal.bcf.partialBatch': {
+    one: 'bcf.createTopic: сбой после создания {count} темы [{guids}]: {reason}',
+    few: 'bcf.createTopic: сбой после создания {count} тем [{guids}]: {reason}',
+    many: 'bcf.createTopic: сбой после создания {count} тем [{guids}]: {reason}',
+    other: 'bcf.createTopic: сбой после создания {count} тем [{guids}]: {reason}',
+  },
 } as const;

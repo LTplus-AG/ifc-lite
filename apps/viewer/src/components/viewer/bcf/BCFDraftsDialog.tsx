@@ -118,6 +118,13 @@ export function BCFDraftsDialog({ open, onOpenChange }: { open: boolean; onOpenC
     return create ? t(`bcfDrafts.topic.publication.${create.state}`, { guid: create.receipt?.remoteGuid ?? '' }) : undefined;
   };
 
+  const hasStorageProblem = (status: typeof library.status) => status.phase === 'unavailable'
+    || Object.values(status.items).some(s => s === 'quota' || s === 'unavailable' || s === 'conflict' || s === 'invalid');
+  const showOutboxNotice = hasStorageProblem(outboxStatus) && !hasStorageProblem(library.status);
+  const displayedLibrary = showOutboxNotice ? bcfOutboxLibrary : bcfDraftLibrary;
+  const storageStatus = showOutboxNotice ? outboxStatus : library.status;
+  const retryStorage = async () => (await Promise.all([bcfDraftLibrary.retry(), bcfOutboxLibrary.retry()])).every(Boolean);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
@@ -141,10 +148,7 @@ export function BCFDraftsDialog({ open, onOpenChange }: { open: boolean; onOpenC
             <HiddenFileInput ref={fileInput} accept=".bcf,.bcfzip" aria-label={t('bcfDrafts.archive.import')}
               onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void importArchive(file); }} />
           </div>
-          <ContentStorageNotice status={library.status} retry={bcfDraftLibrary.retry} restore={bcfDraftLibrary.restore} />
-          {outboxStatus.phase === 'unavailable' && (
-            <ContentStorageNotice status={outboxStatus} retry={bcfOutboxLibrary.retry} restore={bcfOutboxLibrary.restore} />
-          )}
+          <ContentStorageNotice status={storageStatus} retry={retryStorage} restore={displayedLibrary.restore} />
           {!batch && <p className="text-xs text-muted-foreground">{t('bcfDrafts.dialog.empty')}</p>}
           {batch && batch.source.kind === 'clash' && <BCFDraftReconcile key={batch.id} batch={batch} onChange={save} />}
           {/* A disabled fieldset disables every control in every editor while an edit lands. */}

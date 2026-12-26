@@ -139,4 +139,16 @@ export const workflowRefusalsDe = {
   'workflowRefusal.review.digest-mismatch': 'Die Freigabe gehört zu einem anderen Vorschlag.',
   'workflowRefusal.review.not-owner': 'Ein anderer Tab oder eine andere Ausführung verwendet diesen Vorschlag, oder es ist zu viel Zeit vergangen.',
   'workflowRefusal.review.conflict': 'Der Vorschlag wurde beim Speichern laufend geändert.',
+  // Why a Flow BCF write was refused or left with an unknown outcome (#14777)
+  'workflowRefusal.bcf.journalCredential': 'BCF-Veröffentlichung abgelehnt: Erzeugte Protokoll-Metadaten enthalten Zugangsdaten.',
+  'workflowRefusal.bcf.noSafeEntryId': 'BCF-Veröffentlichung abgelehnt: Keine zugangsdatenfreie Protokollkennung verfügbar.',
+  'workflowRefusal.bcf.invalidIntent': 'BCF-Veröffentlichung abgelehnt: Ungültiger Schreibauftrag; Zugangsdaten dürfen nicht dauerhaft gespeichert werden.',
+  'workflowRefusal.bcf.unresolved': '{node}: Ein identischer früherer Schreibvorgang an {host} hat ein unbekanntes Ergebnis. Zuerst „{dialog}“ öffnen und auf dem Server prüfen, bevor dieser Knoten erneut ausgeführt wird.',
+  'workflowRefusal.bcf.storageRefused': '{node}: Der Schreibauftrag liess sich nicht im Browserspeicher sichern; es wurde nichts gesendet.',
+  'workflowRefusal.bcf.outcomeUnknown.createTopic': '{node}: Ergebnis unbekannt – der Server hat dieses Thema möglicherweise bereits erstellt ({detail}). Der Vorgang ist unter „{dialog}“ vermerkt; zuerst dort auf dem Server prüfen, bevor dieser Knoten erneut ausgeführt wird.',
+  'workflowRefusal.bcf.outcomeUnknown.createComment': '{node}: Ergebnis unbekannt – der Server hat diesen Kommentar möglicherweise bereits hinzugefügt ({detail}). Der Vorgang ist unter „{dialog}“ vermerkt; zuerst dort auf dem Server prüfen, bevor dieser Knoten erneut ausgeführt wird.',
+  'workflowRefusal.bcf.partialBatch': {
+    one: 'bcf.createTopic: Nach dem Erstellen von {count} Thema [{guids}] fehlgeschlagen: {reason}',
+    other: 'bcf.createTopic: Nach dem Erstellen von {count} Themen [{guids}] fehlgeschlagen: {reason}',
+  },
 } as const;

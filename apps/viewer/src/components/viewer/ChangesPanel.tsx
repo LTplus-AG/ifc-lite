@@ -85,45 +85,48 @@ export function ChangesPanel({ onClose }: { onClose?: () => void }) {
       closeLabel={t('changesPanel.close')}
     />
     {error && <p role="alert" className="px-3 pt-2 text-xs text-destructive">{t(error)}</p>}
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      {rows.length === 0
-        ? <p className="p-3 text-xs text-muted-foreground">{t('changesPanel.empty')}</p>
-        : <ol className="divide-y">{rows.map(operation => {
-          const agent = agentChangeLabelFor(agentLabels, operation.id);
-          return <li key={operation.id} className="space-y-2 p-3" data-change-author={agent ? 'agent' : undefined}>
-          <div className="flex items-center gap-2">
-            {agent && <Bot className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
-            <span className="min-w-0 flex-1 truncate text-xs font-medium">
-              {agent ? t('changesPanel.byAgent', { field: agent })
-                : reviewedTitle(operation) ?? operation.modelIds.map(id => models.get(id)?.name ?? id).join(', ')}
-            </span>
-            <span className="text-2xs text-muted-foreground">{t('changesPanel.rowCount', { count: operation.mutations.length })}</span>
-            <Button type="button" variant="outline" size="sm" onClick={() => revert(operation)}>
-              <RotateCcw className="h-3 w-3" aria-hidden="true" />{t('changesPanel.revert')}
-            </Button>
-          </div>
-          {operation.entities.length === 0 && <p className="text-xs text-muted-foreground">{
-            operation.mutations.every(mutation => mutation.attributeName?.startsWith('georef.'))
-              ? t('changesPanel.georeference') : t('changesPanel.modelMetadata')
-          }</p>}
-          <ul className="space-y-1">{operation.entities.map(({ modelId, entityId }) => {
-            const model = models.get(modelId);
-            const type = model?.ifcDataStore?.entities.getTypeName(entityId) ?? 'IFC';
-            const entity = t('changesPanel.entity', { type, id: entityId });
-            const name = model?.ifcDataStore?.entities.getName(entityId);
-            return <li key={`${modelId}:${entityId}`}>
-              <PlainButton row className="flex items-center gap-1.5 rounded px-1 py-0.5 text-xs hover:bg-accent"
-                aria-label={t('changesPanel.jump', { entity, model: model?.name ?? modelId })}
-                onClick={() => selectChangedEntity(modelId, entityId)}>
-                <Focus className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span className="truncate">{entity}{name ? ` — ${name}` : ''}</span>
-              </PlainButton>
-            </li>;
-          })}</ul>
-        </li>;
-        })}</ol>}
+    {/* The list scrolls on its own; in a panel too low for it, list and receipts scroll together (#14517). */}
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div className="min-h-24 flex-1 overflow-y-auto">
+        {rows.length === 0
+          ? <p className="p-3 text-xs text-muted-foreground">{t('changesPanel.empty')}</p>
+          : <ol className="divide-y">{rows.map(operation => {
+            const agent = agentChangeLabelFor(agentLabels, operation.id);
+            return <li key={operation.id} className="space-y-2 p-3" data-change-author={agent ? 'agent' : undefined}>
+            <div className="flex items-center gap-2">
+              {agent && <Bot className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+              <span className="min-w-0 flex-1 truncate text-xs font-medium">
+                {agent ? t('changesPanel.byAgent', { field: agent })
+                  : reviewedTitle(operation) ?? operation.modelIds.map(id => models.get(id)?.name ?? id).join(', ')}
+              </span>
+              <span className="text-2xs text-muted-foreground">{t('changesPanel.rowCount', { count: operation.mutations.length })}</span>
+              <Button type="button" variant="outline" size="sm" onClick={() => revert(operation)}>
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />{t('changesPanel.revert')}
+              </Button>
+            </div>
+            {operation.entities.length === 0 && <p className="text-xs text-muted-foreground">{
+              operation.mutations.every(mutation => mutation.attributeName?.startsWith('georef.'))
+                ? t('changesPanel.georeference') : t('changesPanel.modelMetadata')
+            }</p>}
+            <ul className="space-y-1">{operation.entities.map(({ modelId, entityId }) => {
+              const model = models.get(modelId);
+              const type = model?.ifcDataStore?.entities.getTypeName(entityId) ?? 'IFC';
+              const entity = t('changesPanel.entity', { type, id: entityId });
+              const name = model?.ifcDataStore?.entities.getName(entityId);
+              return <li key={`${modelId}:${entityId}`}>
+                <PlainButton row className="flex items-center gap-1.5 rounded px-1 py-0.5 text-xs hover:bg-accent"
+                  aria-label={t('changesPanel.jump', { entity, model: model?.name ?? modelId })}
+                  onClick={() => selectChangedEntity(modelId, entityId)}>
+                  <Focus className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{entity}{name ? ` — ${name}` : ''}</span>
+                </PlainButton>
+              </li>;
+            })}</ul>
+          </li>;
+          })}</ol>}
+      </div>
+      <div className="shrink-0"><ReceiptList /></div>
     </div>
-    <ReceiptList />
     {isFeatureEnabled('export.files') && <div className="flex flex-wrap gap-2 border-t p-3">
       <ExportChangesButton surface="changes_panel" trigger={<Button type="button" size="sm" disabled={!hasExportableChanges}>{t('exportChangesButton.buttonLabel')}</Button>} />
       <ExportDialog surface="changes_panel" initialChangesOnly trigger={<Button type="button" variant="outline" size="sm" disabled={rows.length === 0}>{deltaLabel}</Button>} />

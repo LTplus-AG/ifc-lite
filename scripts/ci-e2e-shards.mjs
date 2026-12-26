@@ -262,6 +262,66 @@ export function assertListMatchesPlan(listOutput, planned, testDir = '') {
 }
 
 /**
+ * Unmeasured specs default to UNMEASURED_S (30 s). One or two brand-new specs
+ * in a PR warn without blocking before queue timings exist; once more than
+ * MAX_UNMEASURED_SPECS accumulate (12 unmeasured specs let panel-close-in-reach
+ * at 318 s push shard 7 past its 13 m cap in b-1863), `--check-list` refuses
+ * so the table is refreshed before it costs a queue batch.
+ */
+export const MAX_UNMEASURED_SPECS = 3;
+/** Matches test.yml's 13-minute E2E test step cap (`timeout ... 13m`). */
+const SHARD_CAP_S = 13 * 60;
+/** Busy-runner variance + per-shard setup outside tests (matches ci-e2e-shards.test.mjs). */
+const BUSY_RUNNER_SLOWDOWN = 1.3;
+const SHARD_SETUP_OVERHEAD_S = 60;
+/** Hard planned-load ceiling per shard: 553 * 1.3 + 60 = 778.9 s <= 780 s. */
+const MAX_PLANNED_SHARD_S = Math.floor((SHARD_CAP_S - SHARD_SETUP_OVERHEAD_S) / BUSY_RUNNER_SLOWDOWN);
+/** Early warning threshold (~83 s of busy-runner headroom before the 13 m cap). */
+const WARN_PLANNED_SHARD_S = 490;
+
+/**
+ * Audit unmeasured specs and planned shard loads before a shard runs.
+ * Returns warning strings; throws ShardError when a hard guard trips.
+ */
+function checkPlanHealth(files, loads, timings) {
+  const warnings = [];
+  const unmeasured = files.filter((f) => !(f in timings)).sort();
+  if (unmeasured.length > MAX_UNMEASURED_SPECS) {
+    fail(
+      `${unmeasured.length} selected E2E spec(s) have no entry in TIMINGS_S ` +
+        `(max ${MAX_UNMEASURED_SPECS} allowed at ${UNMEASURED_S}s default): ${unmeasured.join(', ')}. ` +
+        'Re-measure and update scripts/lib/ci-e2e-timings.mjs before this pushes a shard past the 13-minute cap.',
+    );
+  }
+  if (unmeasured.length > 0) {
+    warnings.push(
+      `${unmeasured.length} selected E2E spec(s) have no measured timing in scripts/lib/ci-e2e-timings.mjs ` +
+        `(packed at ${UNMEASURED_S}s; limit ${MAX_UNMEASURED_SPECS}): ${unmeasured.join(', ')}`,
+    );
+  }
+  const overCap = [];
+  const nearCap = [];
+  for (let i = 0; i < loads.length; i++) {
+    if (loads[i] > MAX_PLANNED_SHARD_S) overCap.push(`shard ${i + 1}/${loads.length} (${loads[i]}s)`);
+    else if (loads[i] > WARN_PLANNED_SHARD_S) nearCap.push(`shard ${i + 1}/${loads.length} (${loads[i]}s)`);
+  }
+  if (overCap.length > 0) {
+    fail(
+      `${overCap.join(', ')} exceed(s) the safe planned ceiling of ${MAX_PLANNED_SHARD_S}s ` +
+        `(at ${BUSY_RUNNER_SLOWDOWN}x busy-runner slowdown + ${SHARD_SETUP_OVERHEAD_S}s setup vs ${SHARD_CAP_S}s cap). ` +
+        'Refresh scripts/lib/ci-e2e-timings.mjs or raise SHARD_COUNT.',
+    );
+  }
+  if (nearCap.length > 0) {
+    warnings.push(
+      `${nearCap.join(', ')} approach the ${MAX_PLANNED_SHARD_S}s planned ceiling ` +
+        `(warn > ${WARN_PLANNED_SHARD_S}s; ${SHARD_CAP_S}s step cap at ${BUSY_RUNNER_SLOWDOWN}x slowdown + ${SHARD_SETUP_OVERHEAD_S}s setup)`,
+    );
+  }
+  return warnings;
+}
+
+/**
  * `--check-list <file>` compares Playwright's --list output with the plan.
  * `--shard n/SHARD_COUNT` prints that shard's filters. `--plan` prints every shard's
  * files and predicted seconds as JSON. `--root <dir>` and `--timings <json
@@ -274,9 +334,11 @@ function main(argv) {
   try {
     const timings = opt('--timings') ? JSON.parse(readFileSync(opt('--timings'), 'utf8')) : TIMINGS_S;
     if (argv.includes('--check-list')) {
-      const { shards } = packShards(selectedFiles(root), SHARD_COUNT, timings);
+      const files = selectedFiles(root);
+      const { shards, loads } = packShards(files, SHARD_COUNT, timings);
       const testDir = configTestDir(readFileSync(join(root, 'playwright.config.ts'), 'utf8'));
       assertListMatchesPlan(readFileSync(opt('--check-list'), 'utf8'), shards.flat(), testDir);
+      for (const w of checkPlanHealth(files, loads, timings)) console.log(`::warning::ci-e2e-shards: ${w}`);
       console.log(`ci-e2e-shards: the ${SHARD_COUNT} shards cover exactly the files Playwright lists`);
       return;
     }

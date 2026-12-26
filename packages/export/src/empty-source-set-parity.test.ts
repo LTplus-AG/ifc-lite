@@ -103,6 +103,37 @@ describe('empty source set ownership (#15105)', () => {
   }
 });
 
+describe('empty source set deletion uses the written Name (#15105)', () => {
+  async function exportAfter(edit: (view: MutablePropertyView) => void): Promise<string> {
+    const input = [...fixture.header, ...fixture.sources['property single occurrence'], ...fixture.footer].join('\n');
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(input).buffer, { disableWorkerScan: true });
+    const view = new MutablePropertyView(null, 'model');
+    view.setAttributeSource(store);
+    view.setOnDemandExtractor((id, current = view, owner = id) => extractPropertiesOnDemand(store, id, current, owner));
+    edit(view);
+    return new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4' }).content);
+  }
+
+  it('keeps the set when only the lower-priority named edit matches', async () => {
+    const text = await exportAfter(view => {
+      view.setPositionalAttribute(31, 2, 'Q');
+      view.setAttribute(31, 'Name', 'P');
+      view.deletePropertySet(10, 'P');
+    });
+    const set = text.split('\n').find(line => line.startsWith('#31='));
+    expect(set && readStepSlots(set)?.slots[2]).toBe("'Q'");
+    expect(text.split('\n').some(line => line.startsWith('#32='))).toBe(true);
+  });
+
+  it.each(['#12', '*', '.FOO.'])('deletes a set renamed to the literal %s', async (name) => {
+    const text = await exportAfter(view => {
+      view.setAttribute(31, 'Name', name);
+      view.deletePropertySet(10, name);
+    });
+    expect(text.split('\n').some(line => line.startsWith('#31=') || line.startsWith('#32='))).toBe(false);
+  });
+});
+
 it('bakes a deletion of the only empty source set into a merged file (#15105)', async () => {
   const input = [...fixture.header, ...fixture.sources['property single occurrence'], ...fixture.footer].join('\n');
   const parser = new IfcParser();

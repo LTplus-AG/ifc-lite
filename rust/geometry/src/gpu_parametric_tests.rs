@@ -977,6 +977,36 @@ fn an_incomplete_cpu_cap_on_a_sanitized_ring_stays_on_cpu() {
     }
 }
 
+/// Sanitizing drops a vertex that turns by less than a millionth. Over 200 m
+/// that hides a peak of 40 micrometres, 1 % of a 4 mm strip. Both meshes are
+/// closed, so only the size of the change tells them apart. The CPU keeps it.
+#[test]
+fn a_contour_that_sanitizing_changes_visibly_stays_on_cpu_15210() {
+    let strip = |half: f64, bottom: f64, top: f64| {
+        [[-100., -half], [0., -half - bottom], [100., -half], [100., half], [0., half + top], [-100., half]]
+    };
+    for per_metre in [1., 1000.] {
+        for (half, bottom, top, on_gpu) in [
+            (0.002, 0., 0.00004, false),
+            (0.002, 0., -0.00004, false),
+            (0.002, -0.00004, 0.00004, false), // a dent and a bump: the area stays the same
+            (10., 0., 0.00004, true),          // the same peak on a 20 m wide slab
+        ] {
+            let ring = strip(half, bottom, top);
+            // The straight side's middle vertex would open the CPU cap.
+            let ring: Vec<_> = ring.into_iter().filter(|p| p[0] != 0. || p[1].abs() != half).collect();
+            let (accepted, cpu) = wall_admission(&ring, false, per_metre);
+            let what = format!("half {half}, bottom {bottom}, top {top}, {per_metre} units per metre");
+            assert!(crate::exact_topology::strict_closed_mesh(&cpu), "{what}: the closure probe must not decide this");
+            assert_eq!(accepted, on_gpu, "{what}");
+            // What the GPU would draw: the rectangle without the peaks.
+            let volume = crate::router::voids::geom::mesh_signed_volume(&cpu).abs();
+            let record = 200. * 2. * half * 3.3;
+            assert!(!accepted || (volume / record - 1.).abs() < 0.001, "{what}: CPU {volume}, GPU {record}");
+        }
+    }
+}
+
 #[test]
 fn a_product_with_several_solids_stays_on_cpu() {
     let square = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];

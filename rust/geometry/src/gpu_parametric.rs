@@ -37,7 +37,8 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use closure::{cpu_extrusion_closes, cpu_may_drop_faces, parametric_record_matches_closure, slenderness};
 use extrusion::{
     axis_aligned_rect_matches_cpu, extrusion_rounding_bound, parametric_widths, profile_widths,
-    same_sampled_contours, sampled_contour_matches_cpu, within_volume_budget,
+    same_sampled_contours, sampled_contour_matches_cpu, sanitized_area_change, within_volume_budget,
+    SANITIZED_AREA_LIMIT,
 };
 use nalgebra::{Matrix4, Point2, Translation3, Vector3};
 use profiles::extract_parametric_spec;
@@ -149,6 +150,9 @@ fn emit_extrusion(
         let Some((_, ob, sanitized)) = validate_profile_2d(region, GPU_MAX_POLY_VERTS, GPU_MAX_POLY_VERTS, true, true) else {
             return false;
         };
+        if sanitized_area_change(region, &sanitized) > SANITIZED_AREA_LIMIT {
+            return false;
+        }
         let (cx, cy) = ((ob[0] + ob[2]) * 0.5, (ob[1] + ob[3]) * 0.5);
         let Some(([width, height], clearance)) = profile_widths(&sanitized, cx, cy) else {
             return false;

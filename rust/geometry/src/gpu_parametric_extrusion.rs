@@ -56,6 +56,43 @@ pub(super) fn same_sampled_contours(cpu: &Profile2D, gpu: &Profile2D) -> bool {
         && cpu_holes.zip(&gpu.holes).all(|(cpu, gpu)| same_ring(cpu, gpu))
 }
 
+/// The share of the area that sanitizing may change. Rounding already has 0.0009
+/// of the 0.001 that the volumes of both paths may differ by.
+pub(super) const SANITIZED_AREA_LIMIT: f64 = 0.00005;
+
+/// How much of the profile's area sanitizing changed, as a share of what is
+/// left. `kept` has the rings of `raw` without some of their vertices.
+///
+/// A dropped vertex turns by less than a millionth, but on a long thin strip
+/// even that is a visible part of the width (#15210). Every triangle between a
+/// dropped run and its chord counts, so a bump and a dent do not cancel out.
+pub(super) fn sanitized_area_change(raw: &Profile2D, kept: &Profile2D) -> f64 {
+    let twice = |a: Point2<f64>, b: Point2<f64>, c: Point2<f64>| (b - a).perp(&(c - a)).abs();
+    let (mut changed, mut area) = (0.0, 0.0);
+    let raw_holes = raw.holes.iter().filter(|ring| !ring.is_empty());
+    let raws = std::iter::once(&raw.outer).chain(raw_holes);
+    for (i, (raw, kept)) in raws.zip(std::iter::once(&kept.outer).chain(&kept.holes)).enumerate() {
+        let Some(start) = raw.iter().position(|p| Some(p) == kept.first()) else { return f64::INFINITY; };
+        let mut next = kept.iter().cycle().skip(1).peekable();
+        let (mut chord, mut last) = (raw[start], raw[start]);
+        for &p in raw.iter().cycle().skip(start + 1).take(raw.len()) {
+            changed += twice(chord, last, p);
+            last = p;
+            if next.next_if_eq(&&p).is_some() {
+                chord = p;
+            }
+        }
+        let ring = twice_ring_area(kept);
+        area += if i == 0 { ring } else { -ring };
+    }
+    if area > 0.0 { changed / area } else { f64::INFINITY }
+}
+
+fn twice_ring_area(ring: &[Point2<f64>]) -> f64 {
+    let ring: Ring = ring.iter().map(|p| [p.x, p.y]).collect();
+    2.0 * crate::math::v2::polygon_area(&ring).abs()
+}
+
 /// Compare the actual rounding steps for translated, axis-aligned rectangles.
 /// The CPU may publish in a per-element local frame or round once more into the
 /// model frame. Require both answers to agree with the GPU's model-frame f32.

@@ -2156,6 +2156,85 @@ END-ISO`);
     checkWallEditable('reopened after export', reopenedId);
   });
 
+  it('splitting a moved wall or slab under a non-storey assembly preserves the assembly parent so both pieces sit at exact world coordinates live and after reopen (#15403)', async () => {
+    // Assembly #90 sits on #51 at (2,1,0) below storey #41 at (0,0,0).
+    // Plain wall #50 (4 m along +X, explicit RefDirection=(1,0,0)) and slab #92 (4x4 m polygon)
+    // are both aggregated members of #90 sharing #51.
+    const assemblyFixture = (step: string) => step.replace('ENDSEC;\nEND-ISO', [
+      "#90=IFCELEMENTASSEMBLY('9xUkl32yn9qRSPvBJVyWY1',$,'Asm',$,$,#51,$,$,$,.NOTDEFINED.);",
+      "#91=IFCRELCONTAINEDINSPATIALSTRUCTURE('9yUkl32yn9qRSPvBJVyWY2',$,$,$,(#90,#92),#40);",
+      "#92=IFCSLAB('9zUkl32yn9qRSPvBJVyWY3',$,'S1',$,$,#51,#120,$,.FLOOR.);",
+      "#93=IFCRELAGGREGATES('9AUkl32yn9qRSPvBJVyWY4',$,$,$,#90,(#50,#92));",
+      '#120=IFCPRODUCTDEFINITIONSHAPE($,$,(#121));',
+      "#121=IFCSHAPEREPRESENTATION(#20,'Body','SweptSolid',(#122));",
+      '#122=IFCEXTRUDEDAREASOLID(#123,#86,#88,0.2);',
+      "#123=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#124);",
+      '#124=IFCPOLYLINE((#125,#126,#127,#128,#125));',
+      '#125=IFCCARTESIANPOINT((0.,0.));',
+      '#126=IFCCARTESIANPOINT((4.,0.));',
+      '#127=IFCCARTESIANPOINT((4.,4.));',
+      '#128=IFCCARTESIANPOINT((0.,4.));',
+      'ENDSEC;\nEND-ISO',
+    ].join('\n'));
+    await seedRectangleWall(WALL_UNITS[0].unit, 1, assemblyFixture);
+
+    const worldSlabBBox = (store: IfcDataStore, view: MutablePropertyView | null, slabId: number) => {
+      const reader = new AnchorEntityReader(store, view);
+      const lpId = refId(reader.entity(slabId)?.attributes[5])!;
+      const frame = placementInAncestor(reader, lpId, null)!;
+      const shape = reader.entity(refId(reader.entity(slabId)?.attributes[6])!)!;
+      const rep = reader.entity(refId((shape.attributes[2] as unknown[])[0])!)!;
+      const solid = reader.entity(refId((rep.attributes[3] as unknown[])[0])!)!;
+      const prof = reader.entity(refId(solid.attributes[0])!)!;
+      const poly = reader.entity(refId(prof.attributes[2])!)!;
+      const pts = (poly.attributes[0] as unknown[]).map((r) => reader.entity(refId(r)!)!.attributes[0] as number[]);
+      const xs = pts.map(([x, y]) => frame.o[0] + frame.x[0] * x! + frame.y[0] * y!);
+      const ys = pts.map(([x, y]) => frame.o[1] + frame.x[1] * x! + frame.y[1] * y!);
+      return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+    };
+
+    // 1. Move wall #50 to (5,1,0) (hangs below #51 at local (3,0,0)), then split at 1 m.
+    assert.equal(state().setEntityPosition(WALL_MODEL, WALL, [5, 1, 0]).ok, true);
+    const wSplit = state().splitWallAtDistance(WALL_MODEL, WALL, 1);
+    assert.equal(wSplit.ok, true, wSplit.ok ? '' : wSplit.reason);
+    if (!wSplit.ok) return;
+
+    // 2. Move slab #92 to (5,1,0) (hangs below #51 at local (3,0,0)), then split along local X = 4 (1 m from slab's local origin 3 -> world X = 6).
+    assert.equal(state().setEntityPosition(WALL_MODEL, 92, [5, 1, 0]).ok, true);
+    const sSplit = state().splitSlabByLine(WALL_MODEL, 92, [4, -1], [4, 6]);
+    assert.equal(sSplit.ok, true, sSplit.ok ? '' : sSplit.reason);
+    if (!sSplit.ok) return;
+
+    const verifyPieces = (label: string, store: IfcDataStore, view: MutablePropertyView | null) => {
+      const reader = new AnchorEntityReader(store, view);
+      const wallLeftO = placementInAncestor(reader, refId(reader.entity(wSplit.left.expressId)?.attributes[5])!, null)!.o;
+      const wallRightO = placementInAncestor(reader, refId(reader.entity(wSplit.right.expressId)?.attributes[5])!, null)!.o;
+      // Left 1 m wall piece starts at world (5,1,0); right 3 m wall piece starts at world (6,1,0).
+      close(wallLeftO, [5, 1, 0], 1e-4, `${label}: wall left piece world origin`);
+      close(wallRightO, [6, 1, 0], 1e-4, `${label}: wall right piece world origin`);
+      // Both pieces hang below assembly #90's placement #51 (not storey #41!).
+      assert.equal(refId(reader.entity(refId(reader.entity(wSplit.left.expressId)?.attributes[5])!)?.attributes[0]), 51, `${label}: wall left parent is #51`);
+      assert.equal(refId(reader.entity(refId(reader.entity(wSplit.right.expressId)?.attributes[5])!)?.attributes[0]), 51, `${label}: wall right parent is #51`);
+
+      // Slab pieces cover world X [5..6] and [6..9], Y [1..5] (NOT shifted by (-2,-1,0)!).
+      const slabBoxes = [worldSlabBBox(store, view, sSplit.left.expressId), worldSlabBBox(store, view, sSplit.right.expressId)]
+        .sort((a, b) => a.minX - b.minX);
+      close([slabBoxes[0]!.minX, slabBoxes[0]!.maxX, slabBoxes[0]!.minY, slabBoxes[0]!.maxY], [5, 6, 1, 5], 1e-4, `${label}: slab piece 1 world bbox`);
+      close([slabBoxes[1]!.minX, slabBoxes[1]!.maxX, slabBoxes[1]!.minY, slabBoxes[1]!.maxY], [6, 9, 1, 5], 1e-4, `${label}: slab piece 2 world bbox`);
+      assert.equal(refId(reader.entity(refId(reader.entity(sSplit.left.expressId)?.attributes[5])!)?.attributes[0]), 51, `${label}: slab left parent is #51`);
+      assert.equal(refId(reader.entity(refId(reader.entity(sSplit.right.expressId)?.attributes[5])!)?.attributes[0]), 51, `${label}: slab right parent is #51`);
+    };
+
+    // Live check:
+    const liveStore = state().models.get(WALL_MODEL)!.ifcDataStore!;
+    const liveView = state().getMutationView(WALL_MODEL)!;
+    verifyPieces('live', liveStore, liveView);
+
+    // Export + reopen check:
+    const reopened = await parseStep(exportLiveStep(WALL_MODEL));
+    verifyPieces('reopened', reopened, null);
+  });
+
   const duplexPath = [
     process.env.IFC_LITE_MODELS_DIR ? resolve(process.env.IFC_LITE_MODELS_DIR, 'ara3d/duplex.ifc') : '',
     resolve(process.cwd(), '../../tests/models/ara3d/duplex.ifc'),

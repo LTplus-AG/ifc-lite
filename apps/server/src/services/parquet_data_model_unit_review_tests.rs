@@ -145,3 +145,102 @@ fn issue_15311_review_multiple_project_parents_are_unknown_in_both_orders() {
     assert_eq!(status_at(&quantities, height), "declared");
     assert_eq!(scale_at(&quantities, height), Some(0.001));
 }
+
+#[test]
+fn issue_15311_review_followup_derived_property_slots_are_unreadable() {
+    let direct = MIXED_UNITS_IFC.replace("IFCLENGTHMEASURE(5.),#6", "IFCLENGTHMEASURE(5.),*");
+    let enumerated = MIXED_UNITS_IFC.replace(
+        "IFCPROPERTYSINGLEVALUE('OwnMetreHeight',$,IFCLENGTHMEASURE(5.),#6)",
+        "IFCPROPERTYENUMERATEDVALUE('OwnMetreHeight',$,(IFCLENGTHMEASURE(5.)),#90)",
+    );
+    let reference = enumerated.replace("(IFCLENGTHMEASURE(5.)),#90", "(IFCLENGTHMEASURE(5.)),*");
+    let unit = append_records(
+        &enumerated,
+        "#90=IFCPROPERTYENUMERATION('HeightOptions',(IFCLENGTHMEASURE(5.)),*);",
+    );
+    let results = [direct, reference, unit].map(|ifc| {
+        let (properties, _, _) = payload_tables(&ifc);
+        let row = row_named(&properties, "property_name", "OwnMetreHeight");
+        (status_at(&properties, row), scale_at(&properties, row))
+    });
+    assert_eq!(
+        results,
+        [
+            ("unreadable".to_owned(), None),
+            ("unreadable".to_owned(), None),
+            ("unreadable".to_owned(), None),
+        ],
+    );
+}
+
+#[test]
+fn issue_15311_review_followup_derived_si_prefix_is_unreadable() {
+    let ifc = MIXED_UNITS_IFC.replace(
+        "IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)",
+        "IFCSIUNIT(*,.AREAUNIT.,*,.SQUARE_METRE.)",
+    );
+    let metadata = metadata_json(&ifc);
+    assert_eq!(metadata["area_unit_status"], "unreadable");
+    assert!(metadata["area_unit_scale"].is_null());
+}
+
+#[test]
+fn issue_15311_review_followup_derived_units_in_context_is_unreadable() {
+    let ifc = MIXED_UNITS_IFC.replace("'Pmm',$,$,$,$,#2", "'Pmm',$,$,$,$,*");
+    let metadata = metadata_json(&ifc);
+    assert_eq!(metadata["area_unit_status"], "unreadable");
+    assert!(metadata["area_unit_scale"].is_null());
+}
+
+#[test]
+fn issue_15311_review_followup_si_name_must_agree_with_the_kind() {
+    let ifc = MIXED_UNITS_IFC
+        .replace("IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)", "IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.METRE.)")
+        .replace("IFCLENGTHMEASURE(5.),#6", "IFCAREAMEASURE(5.),#4");
+    let metadata = metadata_json(&ifc);
+    let (properties, quantities, _) = payload_tables(&ifc);
+    let area = row_named(&quantities, "quantity_name", "NetArea");
+    let override_row = row_named(&properties, "property_name", "OwnMetreHeight");
+    assert_eq!(
+        (
+            metadata["area_unit_status"].as_str(),
+            status_at(&quantities, area),
+            status_at(&properties, override_row),
+        ),
+        (Some("unreadable"), "unreadable".to_owned(), "unreadable".to_owned()),
+    );
+    assert!(metadata["area_unit_scale"].is_null());
+    assert_eq!(scale_at(&quantities, area), None);
+    assert_eq!(scale_at(&properties, override_row), None);
+}
+
+#[test]
+fn issue_15311_review_followup_explicit_si_unit_needs_a_declared_kind() {
+    let ifc = MIXED_UNITS_IFC.replace(
+        "#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)",
+        "#6=IFCSIUNIT(*,$,$,.METRE.)",
+    );
+    let (properties, _, _) = payload_tables(&ifc);
+    let height = row_named(&properties, "property_name", "OwnMetreHeight");
+    assert_eq!(status_at(&properties, height), "unreadable");
+    assert_eq!(scale_at(&properties, height), None);
+}
+
+#[test]
+fn issue_15311_review_followup_conversion_factor_must_use_the_same_kind() {
+    let ifc = MIXED_UNITS_IFC.replace("IFCLENGTHMEASURE(5.),#6", "IFCLENGTHMEASURE(5.),#91");
+    let ifc = append_records(
+        &ifc,
+        "#90=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(2.),#4);\n#91=IFCCONVERSIONBASEDUNIT(*,.LENGTHUNIT.,'CustomLength',#90);",
+    );
+    let (properties, _, _) = payload_tables(&ifc);
+    let height = row_named(&properties, "property_name", "OwnMetreHeight");
+    assert_eq!(status_at(&properties, height), "unreadable");
+    assert_eq!(scale_at(&properties, height), None);
+
+    let valid = ifc.replace("IFCLENGTHMEASURE(2.),#4", "IFCLENGTHMEASURE(2.),#6");
+    let (properties, _, _) = payload_tables(&valid);
+    let height = row_named(&properties, "property_name", "OwnMetreHeight");
+    assert_eq!(status_at(&properties, height), "declared");
+    assert_eq!(scale_at(&properties, height), Some(2.0));
+}

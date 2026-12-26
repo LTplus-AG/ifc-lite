@@ -1,16 +1,17 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { useEffect } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore, type ViewerState, type FederatedModel } from '@/store';
-import { placementFor } from '@/lib/model-placement/state';
-import { equalRotation } from '@/lib/model-placement/rotation';
+import { publishPlacementBounds } from '@/lib/model-placement/bounds-revision';
+import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
+import { toRenderTranslation } from '@/lib/model-placement/translation';
+import { equalRotation, ZERO_ROTATION } from '@/lib/model-placement/rotation';
 import { modelRotationBaker, type RotationTarget } from '@/lib/model-placement/rotation-bake';
 import { dropMovesOfClosedModels, holdElementMoves, releaseElementMoves } from '@/lib/model-placement/move-element';
 import { settleQueuedMoves, turnQueuedMoves } from '@/lib/model-placement/settle-moves';
+import { instanceTurnsOwed, oweInstanceTurns, payInstanceTurns, placeInstances, turnInstances } from '@/lib/model-placement/instance-turns';
 import { modelIndices } from '@/lib/model-placement/model-indices';
-import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { invalidateSpatialIndex } from '@/utils/loadingUtils';
 import { sceneLevelY } from '@/lib/level-state';
 import { liftArrivals } from './lift-arrivals';
@@ -28,6 +29,8 @@ import { syncInstanceFrames } from '@/lib/geo/instance-alignment';
  * for `queryByBounds` / `raycast` / `queryFrustum` (#2013).
  */
 let reconciling = false;
+/** Whether the shapes are being turned right now. That writes to the store as well, and it can still fail and be taken back. */
+export const isTurningModels = (): boolean => reconciling;
 /** Depth of {@link withModelRotationsUnbaked} passes in flight. */
 let suspended = 0;
 
@@ -56,18 +59,30 @@ let suspended = 0;
 export function syncModelRotationsToRenderer(
   renderer: Renderer, state: ViewerState, indices: ReadonlyMap<string, number>, previous?: ViewerState,
 ): void {
-  // The frame comes first: a heading turns the model where the alignment put it (#14862).
-  if (state.models !== previous?.models) syncInstanceFrames(renderer, state.models, indices);
-  for (const modelId of state.models.keys()) {
-    const index = indices.get(modelId);
-    if (index === undefined) continue;
-    const rotation = placementFor(state.modelPlacement, modelId).rotation;
-    if (previous && equalRotation(rotation, placementFor(previous.modelPlacement, modelId).rotation)) continue;
-    settleQueuedMoves(modelId); // a model of repeated parts only has no vertices to rebuild, so the bake skipped it
-    const pivot = toRenderTranslation(rotation.pivot);
-    renderer.setModelRotation(index, rotation.angle, pivot);
-    turnQueuedMoves(modelId);
-  }
+  const all = instanceTurnsOwed();
+  if (all) previous = undefined; // a heading may be missing, whether it changed or not (#14787)
+  payInstanceTurns(() => {
+    // The frame comes first: a heading turns the model where the alignment put it (#14862).
+    if (state.models !== previous?.models) syncInstanceFrames(renderer, state.models, indices);
+    for (const modelId of state.models.keys()) {
+      const index = indices.get(modelId);
+      if (index === undefined) continue;
+      if (all) drawModelOffset(renderer, state, modelId, index); // one may be missing too: the pass that failed came before it
+      const rotation = placementFor(state.modelPlacement, modelId).rotation;
+      if (previous && equalRotation(rotation, placementFor(previous.modelPlacement, modelId).rotation)) continue;
+      settleQueuedMoves(modelId); // a model of repeated parts only has no vertices to rebuild, so the bake skipped it
+      turnInstances(renderer, index, rotation);
+      turnQueuedMoves(modelId);
+    }
+  });
+  if (all) publishPlacementBounds();
+}
+
+/** Draw a model, and its scan, at the offset its placement declares. */
+export function drawModelOffset(renderer: Renderer, state: ViewerState, modelId: string, index: number): void {
+  const offset = toRenderTranslation(displayedTranslation(state.modelPlacement, modelId)), cloud = state.models.get(modelId)?.pointCloudHandleId;
+  placeInstances(index, () => renderer.getScene?.()?.getModelTranslation?.(index).join(), () => renderer.setModelTranslation?.(index, offset));
+  if (cloud !== undefined) renderer.setPointCloudTranslation?.({ id: cloud }, offset);
 }
 
 /** Push angle 0 (no pivot) to every known model index, clearing the renderer's
@@ -78,7 +93,8 @@ export function syncModelRotationsToRenderer(
  * unrotated underneath them — a visible split, and a pick landing on
  * whichever half answers first disagreeing with the other. */
 function clearRendererRotations(renderer: Renderer, indices: ReadonlyMap<string, number>): void {
-  for (const index of indices.values()) renderer.setModelRotation(index, 0, [0, 0, 0]);
+  oweInstanceTurns();
+  for (const index of indices.values()) turnInstances(renderer, index, ZERO_ROTATION);
 }
 
 export function reconcileModelRotations(state: ViewerState, previous?: ViewerState): string[] {
@@ -89,7 +105,10 @@ export function reconcileModelRotations(state: ViewerState, previous?: ViewerSta
   if (reconciling || suspended > 0) return [];
   reconciling = true;
   try {
-    return bake(state, previous);
+    return modelRotationBaker.atomically(() => bake(state, previous)); // the vertices and the repeated shapes turn together, or not at all
+  } catch (error) {
+    oweInstanceTurns(); // whoever listens to the store after this did not hear of the change
+    throw error;
   } finally {
     reconciling = false;
   }
@@ -172,7 +191,8 @@ export async function withModelRotationsUnbaked<T>(run: () => Promise<T>): Promi
 }
 
 /** Keep geometry in step with declared headings on every store change that can
- * move either. Returns the unsubscribe. */
+ * move either. Returns the unsubscribe. Synchronous, like the placement sync, so
+ * a pick cannot observe the committed heading before the geometry carries it. */
 export function subscribeModelRotationSync(): () => void {
   reconcileModelRotations(useViewerStore.getState());
   return useViewerStore.subscribe((state, previous) => {
@@ -182,13 +202,4 @@ export function subscribeModelRotationSync(): () => void {
       reconcileModelRotations(state, previous);
     }
   });
-}
-
-/** Subscribed synchronously, like the placement sync beside it, so a pick
- * cannot observe the committed heading before the geometry carries it. */
-export function useModelRotationSync(): void {
-  useEffect(() => {
-    const unsubscribe = subscribeModelRotationSync();
-    return () => { unsubscribe(); };
-  }, []);
 }

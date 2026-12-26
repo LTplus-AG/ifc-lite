@@ -1580,6 +1580,18 @@ vertex/index allocation bounds and current colors. If replacement allocation
 fails, split batches remain drawable and the renderer reports a warning.
 Cohort metadata is cleared when its entities or scene are removed.
 
+## Retrying entity moves
+
+Use `Scene.demoteCompact({ ids })` to move only the selected entities off compact
+pages before editing them. Omitting the selection demotes all pages.
+
+A synchronous `Scene.withEntityMoves(save => …)` call groups translations and
+rotations with edits to meshes outside the scene. Call `save(mesh, rotates)`
+before changing each external mesh and return the number of moved entities.
+If a step throws, the scene restores the saved CPU arrays and defers GPU-only
+translations until a successful retry. Retry the same group to refresh any
+texture or instance uploads that had already reached the GPU.
+
 ## Model workspace translations
 
 `Renderer.setModelTranslation(modelIndex, [x, y, z])` sets an absolute manual

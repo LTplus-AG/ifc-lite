@@ -19,12 +19,14 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { federationRegistry } from '@ifc-lite/renderer';
 import { contactLineList } from '@/lib/clash/contact-lines';
 import type { ClashIntersectionSolidResult } from '@/lib/clash/intersection-solid';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { useViewerStore } from '@/store';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
 import { waitFor } from '@/test/render.js';
 import { addStoredModel, disk, editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '@/test/reopened-model-fixture';
+import { turnModel } from '@/test/reopened-model-control';
 import { fixtureModel } from '@/test/store-fixture';
 import { clashElementCache, clashElementIdentity } from './element-cache';
 import { resolveClashElementOnDemand } from './clash-focus-resolve';
@@ -146,27 +148,29 @@ it('#14770 clearing or switching clash focus drops an in-flight stored-shape rea
   assert.equal(useViewerStore.getState().clashSelectedId, null);
 });
 
-it('#14770 focusing a clash on a turned or unreadable reopened model keeps the overlap box and reports the refusal', async () => {
+it('#14787 focusing a clash on a turned reopened model draws the contact lines where a first opening does', async () => {
+  const linesOnceTurned = async () => {
+    await turnModel(MODEL, Math.PI / 2);
+    clashElementCache.current = new Map();
+    useViewerStore.setState({ clashContactLines: null });
+    assert.equal(makeFocus().focusClash(flatClash), true);
+    await waitFor(() => (useViewerStore.getState().clashContactLines?.vertices.length ?? 0) >= 6, 'contact lines of the turned model');
+    const lines = useViewerStore.getState().clashContactLines;
+    await waitFor(() => useViewerStore.getState().clashSolidStatus !== 'computing', 'the solid is worked out as well');
+    assert.equal(useViewerStore.getState().clashErrorKind, null);
+    return lines;
+  };
   await firstOpening();
+  const expected = await linesOnceTurned();
+  modelRotationBaker.clear();
   await reopen();
-  clashElementCache.current = new Map();
-  useViewerStore.setState({
-    modelPlacement: importPlacements(emptyPlacementState(), new Map([
-      [MODEL, { translation: [0, 0, 0], rotation: { angle: Math.PI / 2, pivot: [0, 0, 0] }, locked: false }],
-    ])),
-  });
-  const focus = makeFocus();
-  assert.equal(focus.focusClash(flatClash), true);
-  await waitFor(
-    () => useViewerStore.getState().clashSolidStatus === 'unavailable' && useViewerStore.getState().clashError !== null,
-    'displaced reopened model refuses clash focus',
-  );
-  assert.equal(useViewerStore.getState().clashContactLines, null);
-  assert.ok(useViewerStore.getState().clashOverlapBox, 'keeps overlap box fallback when stored shapes are displaced');
-  assert.match(useViewerStore.getState().clashError ?? '', /house/);
+  assert.deepEqual(await linesOnceTurned(), expected);
+});
 
-  // Unreadable stored copy also refuses cleanly instead of hanging in computing.
-  useViewerStore.setState({ modelPlacement: emptyPlacementState(), clashError: null, clashErrorKind: null });
+it('#14770 focusing a clash on an unreadable reopened model reports the refusal', async () => {
+  await firstOpening();
+  const focus = makeFocus();
+  // Refuses cleanly instead of hanging in computing.
   disk.files.set('cpu.bin', new ArrayBuffer(64));
   await reopen();
   clashElementCache.current = new Map();

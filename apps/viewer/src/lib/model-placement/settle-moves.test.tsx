@@ -7,9 +7,12 @@ import assert from 'node:assert/strict';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { adoptCompactMeshes, loadCompactGeometry } from '@ifc-lite/geometry/compact';
 import type { Renderer } from '@ifc-lite/renderer';
-import { useViewerStore, type FederatedModel } from '@/store';
+import { getViewerStoreApi, settledStoreOf, useViewerStore, type FederatedModel } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { holdSettledState } from '@/store/settled-store';
+import { device as fixtureDevice, pipeline as fixturePipeline, wall } from '@/test/reopened-model-fixture';
 import { cleanup, render } from '@/test/render';
+import { subscribeShapeMoves } from '@/lib/geometry-backing/shape-moves';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { reconcileModelRotations } from '@/components/viewer/useModelRotationSync';
 import { usePlacementMutationDrain } from '@/components/viewer/usePlacementMutationDrain';
@@ -72,6 +75,194 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
     assert.equal(state().pendingMeshTranslations, null);
     assert.ok(state().geometryContentVersion > version, 'what is drawn is uploaded again');
     assert.equal(scene.prepareDeviceRecovery().ok, true);
+  });
+
+  for (const [how, apply] of [
+    ['before a rebuild', () => settleQueuedMoves('ifc')],
+    ['with the next frame', () => { render(<Drain pending={state().pendingMeshTranslations!} />); }],
+  ] as const) {
+    it(`#14787 is made once and whole after memory ran out between two meshes of the element, ${how}`, (t) => {
+      const { meshes } = state().models.get('ifc')!.geometryResult!;
+      const second = { ...meshes[0], positions: meshes[0].positions.map((v) => v + 1), normals: meshes[0].normals.slice() };
+      meshes.push(second);
+      scene.addMeshData(second);
+      const before = inModel();
+      moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+      const full = t.mock.method(settledStoreOf(getViewerStoreApi()), 'preserveMeshBuffers', (mesh: MeshData) => {
+        if (mesh.positions === second.positions) throw new RangeError('Array buffer allocation failed');
+      });
+      assert.throws(apply, RangeError);
+      cleanup();
+      assert.deepEqual(inModel(), before, 'nothing has moved');
+      assert.equal(state().pendingElementMoves?.size, 1, 'and it still waits');
+      full.mock.restore();
+      apply();
+      assert.deepEqual(inModel(), before.map((v, i) => (i % 3 === 0 ? v + 10 : v)));
+      assert.equal(state().pendingElementMoves?.size ?? 0, 0);
+    });
+  }
+
+  it('#14787 the stored copy is told of a repeated shape\'s move once, also after memory ran out before it was made', (t) => {
+    const told: unknown[] = [];
+    t.after(subscribeShapeMoves({ instancesMoved: (moves) => told.push([...moves]), rewritten() {}, instancesLifted() {}, instancesRemoved() {}, movesOf: () => undefined }));
+    t.mock.method(scene, 'isInstancedEntity', (id: number) => id === 2);
+    t.mock.method(scene, 'translateInstancedEntity', (id: number) => id === 2);
+    for (const id of [1, 2]) state().setPendingMeshTranslations(new Map([[id, [10, 0, 0]]]), { modelId: 'ifc', move: [10, 0, 0] });
+    const full = t.mock.method(settledStoreOf(getViewerStoreApi()), 'preserveMeshBuffers', () => { throw new RangeError('Array buffer allocation failed'); });
+    assert.throws(() => settleQueuedMoves('ifc'), RangeError);
+    assert.deepEqual(told, []);
+    full.mock.restore();
+    settleQueuedMoves('ifc');
+    assert.deepEqual(told, [[[2, [10, 0, 0]]]]);
+  });
+
+  it('#14787 the stored copy is told of a move once, also after a shape could not be taken off its compact page', (t) => {
+    const told: unknown[] = [], asked: number[][] = [];
+    t.after(subscribeShapeMoves({ instancesMoved: (moves) => told.push([...moves]), rewritten() {}, instancesLifted() {}, instancesRemoved() {}, movesOf: () => undefined }));
+    t.mock.method(scene, 'isInstancedEntity', (id: number) => id === 2);
+    scene.compact = { demote: ({ ids }: { ids: Iterable<number> }) => {
+      asked.push([...ids]);
+      if (asked.length === 1) throw new RangeError('Array buffer allocation failed');
+      return false;
+    } } as unknown as NonNullable<Scene['compact']>;
+    const before = inModel();
+    for (const id of [1, 2]) state().setPendingMeshTranslations(new Map([[id, [10, 0, 0]]]), { modelId: 'ifc', move: [10, 0, 0] });
+    const drain = () => { render(<Drain pending={state().pendingMeshTranslations!} />); };
+    assert.throws(drain, RangeError);
+    cleanup();
+    assert.deepEqual([told, inModel()], [[], before]);
+    drain();
+    assert.deepEqual(told, [[[2, [10, 0, 0]]]]);
+    assert.deepEqual(inModel(), before.map((v, i) => (i % 3 === 0 ? v + 10 : v)));
+    assert.deepEqual(asked[0], [1, 2], 'only the moved elements leave their pages');
+  });
+
+  for (const kind of ['a move', 'a turn'] as const) {
+    it(`#14787 ${kind} of two elements the scene does not hold is made once and whole after memory ran out while the second was decoded`, () => {
+      const { meshes } = state().models.get('ifc')!.geometryResult!;
+      const other = { ...meshes[0], expressId: 2, positions: meshes[0].positions.slice(), normals: meshes[0].normals.slice() };
+      meshes.push(other);
+      useViewerStore.setState({ models: new Map([...state().models].map(([id, model]) => [id, { ...model, visible: false }])) });
+      scene = new Scene();
+      const before = inModel(), { positions } = other;
+      Object.defineProperty(other, 'positions', { configurable: true, enumerable: true, get() { throw new RangeError('Array buffer allocation failed'); } });
+      const apply = kind === 'a move'
+        ? () => { render(<Drain pending={state().pendingMeshTranslations!} />); }
+        : () => { render(<TurnDrain pending={state().pendingMeshRotations!} />); };
+      if (kind === 'a move') state().setPendingMeshTranslations(new Map([1, 2].map((id) => [id, [10, 0, 0]])));
+      else state().setPendingMeshRotations(new Map([1, 2].map((id) => [id, { angle: Math.PI, pivot: [0, 0, 0] }])));
+      assert.throws(apply, RangeError);
+      cleanup();
+      Object.defineProperty(other, 'positions', { configurable: true, enumerable: true, writable: true, value: positions });
+      assert.deepEqual(inModel(), before, 'nothing has moved');
+      apply();
+      inModel().forEach((v, i) => assert.ok(Math.abs(v - (kind === 'a move' ? before[i] + (i % 3 === 0 ? 10 : 0) : i % 3 === 1 ? before[i] : -before[i])) < 1e-5, `${inModel()}`));
+    });
+  }
+
+  // Fail each binary allocation, snapshot copy and GPU upload in order. Always start
+  // from a fresh scene, then retry with the actual queue left by the failed operation.
+  for (const how of ['drain', 'settle'] as const) it(`#14787 ${how} retries a mixed move exactly once at every failure point`, async () => {
+    await loadCompactGeometry();
+    Object.assign(globalThis, {
+      GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
+      GPUTextureUsage: { TEXTURE_BINDING: 4, COPY_DST: 2 },
+    });
+    const run = (fail: number) => {
+      const steps: string[] = [], stored: unknown[] = [], writes = new Map<string, number[]>();
+      let armed = false;
+      const step = (label: string) => {
+        if (!armed) return;
+        steps.push(label);
+        if (steps.length === fail) throw new RangeError('interrupted ' + label);
+      };
+      const device = Object.assign({ ...fixtureDevice }, {
+        createBuffer: (desc: GPUBufferDescriptor) => Object.assign(fixtureDevice.createBuffer(desc), {
+          label: desc.label ?? 'texture', getMappedRange: () => new ArrayBuffer(desc.size), unmap() {},
+        }),
+        createTexture: () => ({ createView: () => ({}), destroy() {} }), createSampler: () => ({}),
+        createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}), createShaderModule: () => ({}),
+        createComputePipeline: () => ({}), pushErrorScope() {}, popErrorScope: async () => null,
+        queue: { submit() {}, writeTexture() {}, writeBuffer(buffer: GPUBuffer, offset: number, data: ArrayBuffer | ArrayBufferView, start = 0, size?: number) {
+          step(buffer.label);
+          const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+          writes.set(`${buffer.label}:${offset}`, [...bytes.subarray(start, size === undefined ? undefined : start + size)]);
+        } },
+      });
+      scene = new Scene();
+      const first = wall(1, 0.125, [1, 1, 1, 1]), second = wall(1, 3, [1, 1, 1, 1]);
+      for (const mesh of [first, second]) mesh.entityIds = new Uint32Array(8).fill(1);
+      first.texture = { rgba: new Uint8Array(4), width: 1, height: 1, repeatS: true, repeatT: true };
+      first.uvs = new Float32Array(16);
+      scene.appendToBatches([first], device, new Proxy(fixturePipeline, {
+        get(target, key) { return key === 'createTexturedBindGroup' ? () => ({}) : Reflect.get(target, key); },
+      }));
+      scene.addMeshData(second);
+      const hidden = wall(4, 0, [1, 0, 0, 1]);
+      Object.assign(hidden, { compact: { batch: 0, row: 0 } });
+      adoptCompactMeshes([hidden], [{ records: new Uint8Array(36), indices: Uint16Array.of(0, 1, 2),
+        table: Uint32Array.of(0, 0, 3, 0, 3, 10, 3), windows: new Float64Array(3), bounds: new Float64Array(6), cells: new Int32Array(3) }]);
+      const meshes = [first, second, hidden];
+      const model = state().models.get('ifc')!;
+      useViewerStore.setState({ models: new Map([['ifc', { ...model, geometryResult: { ...model.geometryResult!, meshes } }]]) });
+      scene.setGpuInstancing(true, 0);
+      scene.addInstancedShard(device, { carriesItemIds: false, templates: [{ ...wall(0, 0, [1, 1, 1, 1]), origin: [0, 0, 0] }],
+        instances: [2, 2, 3].map((entityId, i) => ({ templateIndex: 0, entityId, color: [1, 1, 1, 1],
+          transform: Float32Array.of(1, 0, 0, i, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1) })) });
+      assert.ok(scene.getGpuInstancePool());
+      writes.clear();
+      const stop = subscribeShapeMoves({ instancesMoved: moves => stored.push([...moves]), rewritten() {}, instancesLifted() {}, instancesRemoved() {}, movesOf: () => undefined });
+      const settled = settledStoreOf(getViewerStoreApi());
+      const unsubscribe = settled.subscribe(() => {});
+      const release = holdSettledState();
+      useViewerStore.setState({ mutationVersion: state().mutationVersion + 1 });
+      try {
+        for (const id of [1, 2, 3, 4]) state().setPendingMeshTranslations(new Map([[id, [10, 0, 0]]]), { modelId: 'ifc', move: [10, 0, 0] });
+        const apply = () => {
+          if (how === 'settle') settleQueuedMoves('ifc');
+          else render(<Drain pending={state().pendingMeshTranslations!} />);
+        };
+        const constructors = { ArrayBuffer, DataView, Float32Array, Float64Array, Uint32Array, Uint8Array };
+        const slice = Float32Array.prototype.slice;
+        try {
+          for (const [name, ctor] of Object.entries(constructors)) {
+            Reflect.set(globalThis, name, new Proxy(ctor, { construct(target, args) {
+              step(name);
+              return Reflect.construct(target, args);
+            } }));
+          }
+          Float32Array.prototype.slice = function(this: Float32Array, start?: number, end?: number) {
+            step(this === second.positions ? 'second original' : 'slice');
+            return slice.call(this, start, end);
+          };
+          armed = true;
+          if (fail) assert.throws(apply, /interrupted/);
+          else apply();
+        } finally {
+          armed = false;
+          Object.assign(globalThis, constructors);
+          Float32Array.prototype.slice = slice;
+          cleanup();
+        }
+        if (fail) {
+          assert.deepEqual(stored, [], `step ${fail} ${steps.at(-1)}`);
+          assert.ok(state().pendingMeshTranslations);
+          apply();
+          cleanup();
+        }
+        const picture = { flat: inModel(), boxes: [1, 2, 3].map(id => scene.getEntityBoundingBox(id)),
+          occurrences: scene.getInstancedTemplates().map(gpu => [...gpu.canonicalAnchors]), writes, stored,
+          pending: state().pendingMeshTranslations, held: settled.getState().models.get('ifc')!.geometryResult!.meshes[1].positions[0] };
+        return { steps, picture };
+      } finally { release(); unsubscribe(); stop(); state().clearPendingMeshTranslations(); }
+    };
+    const { steps, picture } = run(0);
+    assert.ok(steps.includes('second original') && steps.includes('gpu-instance-pool-cull'), steps.join(','));
+    assert.equal(picture.flat[0], 10.125);
+    assert.equal(picture.held, 3);
+    assert.deepEqual(picture.stored, [[[2, [10, 0, 0]], [3, [10, 0, 0]]]]);
+    assert.equal(picture.pending, null);
+    for (const [i, name] of steps.entries()) assert.deepEqual(run(i + 1).picture, picture, `step ${i + 1} ${name}`);
   });
 
   it('is not added again by a drain that was rendered before', () => {

@@ -5,14 +5,15 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
+import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { getViewerStoreApi, settledStoreOf } from '@/store';
 import { moveShapes } from '@/lib/geometry-backing/shape-moves';
-import { bringToLevel, heldLift, noteHeldLift } from '@/lib/held-lift';
+import { bringToLevel, heldLift, missingLift, noteHeldLift } from '@/lib/held-lift';
 import { currentLevelYForModels, sceneLevelY } from '@/lib/level-state';
 import { redrawReleasedShapes, redrawReleasedShapesSoon } from '@/lib/geometry-backing/released-redraw';
 import { sceneGeometryReleased } from '@/lib/geometry-backing/scene-released';
 import { shapesWereReleased } from '@/lib/released-mesh-provenance';
-import { rotateMesh, translateMesh, writeUndrawn, type SceneHolds } from './undrawn-moves.js';
+import { rotateMesh, translateMesh, undrawnShapes, writeUndrawn, type SceneHolds } from './undrawn-moves.js';
 import { runGpuUpload } from './gpu-upload-guard.js';
 
 type Scene = ReturnType<Renderer['getScene']>;
@@ -47,6 +48,26 @@ function sceneWrites(scene: Scene, write: (mesh: MeshData) => void) {
 
 /** Whether the element is the model's, from its file or made in the session. */
 const owns = (modelId: string, id: number) => getViewerStoreApi().getState().resolveGlobalIdInModel(modelId, id) !== null;
+
+/**
+ * Decode the shapes about to be written, and take the copies of them that panels still need, before the first one moves.
+ * A move is added to what stands there: if memory runs out here, nothing has moved, and the queue brings all of it again.
+ * Reading `positions` decodes a compact shape, and its copies share and keep what was decoded.
+ */
+function takeMemoryFirst(scene: Scene, ids: Iterable<number>, lifts: boolean, preserve: (mesh: MeshData) => void): void {
+  const state = getViewerStoreApi().getState(), moving = [...ids], { holds, note } = sceneWrites(scene, preserve);
+  scene.demoteCompact?.({ ids: moving });
+  // Picking extracts a copy from every tagged mesh. Preserve the actual arrays
+  // that the renderer writes, including authored pieces tagged with one id.
+  for (const id of moving) for (const mesh of scene.getMeshDataPieceList?.(id) ?? []) {
+    if (!hostsOtherEntities({ expressId: id, entityIds: mesh.entityIds })) note(mesh);
+  }
+  const take = (mesh: MeshData) => { if (mesh.positions.length > 0) preserve(mesh); };
+  undrawnShapes(state.models, moving, owns, holds).forEach(take);
+  if (!lifts) return;
+  const now = currentLevelYForModels(state.models, state.appliedEntityLevelOffsets);
+  for (const { geometryResult } of state.models.values()) for (const mesh of geometryResult?.meshes ?? []) if (missingLift(mesh, now) !== 0) take(mesh);
+}
 
 /**
  * Move the elements in the scene, then note how much of each move was an Exploded lift; the rest was a move by
@@ -117,19 +138,30 @@ export function usePlacementMutationDrain(params: Params): void {
     if (pending !== null && (kind === 'translations' ? now.pendingMeshTranslations : now.pendingMeshRotations) !== pending) return;
 
     if (pending !== null) {
+      let moved = 0;
       if (pending.size > 0) {
         const settled = settledStoreOf(getViewerStoreApi());
         const preserve = (mesh: MeshData) => settled.preserveMeshBuffers(mesh, kind === 'rotations');
-        const moved = kind === 'translations'
-          ? moveShapes(scene, pending, preserve, (write) => translateMeshes(scene, pending, write))
-          : moveShapes(scene, null, preserve, (write) => rotateMeshes(scene, pending, write));
-        // Positions moved in place, keeping piece identity: the raycast BVH and
-        // snap caches cannot tell, so drop them (see SnapDetector's cache note).
-        if (moved > 0) renderer.clearCaches();
+        takeMemoryFirst(scene, pending.keys(), kind === 'translations' && now.levelOffsetsBeforePending !== null, preserve);
+        const lifts = new Map<Float32Array, number>();
+        const keep = (mesh: MeshData) => {
+          preserve(mesh);
+          if (now.levelOffsetsBeforePending !== null && !lifts.has(mesh.positions)) lifts.set(mesh.positions, heldLift(mesh));
+        };
+        try {
+          moved = kind === 'translations'
+            ? moveShapes(scene, pending, keep, (write) => translateMeshes(scene, pending, write))
+            : moveShapes(scene, null, keep, (write) => rotateMeshes(scene, pending, write));
+        } catch (error) {
+          for (const [positions, lift] of lifts) noteHeldLift(positions, lift);
+          throw error;
+        }
         needsGpuRetry.current = true;
       }
       // New edits must merge only unapplied deltas, even if this upload fails.
       clearPending();
+      // Raycast and snap caches cannot detect an in-place move.
+      if (moved > 0) renderer.clearCaches();
     }
     if (!needsGpuRetry.current) return;
 

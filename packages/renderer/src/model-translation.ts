@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { renderableCoordinates } from './renderable-coordinates.js';
+import type { EntityMove } from './entity-move.js';
 import type { Mesh } from './types.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import { copyMeshShell } from '@ifc-lite/geometry/compact';
@@ -38,14 +39,38 @@ function moveBounds(bounds: Bounds, delta: Offset): Bounds {
   return { min: sum(bounds.min, delta), max: sum(bounds.max, delta) };
 }
 
+/** The next place of a shape or a drawable, made but not yet taken. */
+export interface StagedMesh { target: MeshData; origin: [number, number, number]; localToWorld: MeshData['localToWorld']; geometryAabb: MeshData['geometryAabb'] }
+export interface StagedDrawable { target: Drawable; origin: [number, number, number]; bounds: Bounds | undefined; lodParts: Drawable['lodParts'] }
+/** Take a place made before. Allocates nothing; what the place does not name stays. */
+export function takeMeshPlace(place: StagedMesh): MeshData {
+  const { target } = place;
+  target.origin = place.origin;
+  if (place.localToWorld) target.localToWorld = place.localToWorld;
+  if (place.geometryAabb) target.geometryAabb = place.geometryAabb;
+  return target;
+}
+export function takeDrawablePlace(place: StagedDrawable): void {
+  const { target } = place;
+  target.origin = place.origin;
+  if (place.bounds) target.bounds = place.bounds;
+  if (place.lodParts) target.lodParts = place.lodParts;
+}
+
 interface BatchPlacement { modelIndex: number; origin: Offset; bounds: Bounds | undefined; partBounds?: Bounds[] }
 
 /** Scene-owned translations in renderer Y-up metres. Mesh vertices remain shared
  * and immutable: only double-precision local origins and batch draw origins move.
  * Every preview is evaluated against the baseline, never the previous preview. */
 export class ModelTranslations {
+  edit?: EntityMove;
   private authored = new WeakMap<Mesh, { base: number[]; written: number[]; offset: Offset; bounds?: Bounds; writtenBounds?: Bounds }>();
   private offsets = new Map<number, Offset>();
+  private unfinished = new Set<number>();
+  private pendingInstances = new Set<number>();
+  instancesPending(index: number): boolean { return this.pendingInstances.has(index); }
+  beginInstances(index: number): void { this.pendingInstances.add(index); }
+  endInstances(index: number): void { this.pendingInstances.delete(index); }
   private yaws = new Map<number, ModelYaw>();
   private meshes = new MeshPlacementCache();
   private batches = new WeakMap<Drawable, BatchPlacement>();
@@ -56,6 +81,14 @@ export class ModelTranslations {
 
   get(modelIndex = 0): Offset { return this.offsets.get(modelIndex) ?? ZERO; }
   isPlaced(modelIndex = 0): boolean { return this.yaws.has(modelIndex) || this.get(modelIndex).some((value) => value !== 0); } // moved or turned from its source frame
+
+  /**
+   * A move of a whole model rewrites many parts, and memory can run out in between. Until {@link endMove} the next move,
+   * also one to the same place, goes over all parts again. Each part must therefore be placed from its baseline.
+   */
+  isUnfinished(modelIndex: number): boolean { return this.unfinished.has(modelIndex); }
+  beginMove(modelIndex: number): void { this.unfinished.add(modelIndex); }
+  endMove(modelIndex: number): void { this.unfinished.delete(modelIndex); }
 
   set(modelIndex: number, offset: Offset): boolean {
     assertModelTranslation(modelIndex, offset);
@@ -91,22 +124,25 @@ export class ModelTranslations {
   forgetPlacements(): void { this.meshes.forgetSources(); }
 
   /** Preserve source identity and source coordinates for export and re-alignment. */
-  placeMesh(source: MeshData): MeshData {
+  placeMesh(source: MeshData): MeshData { return takeMeshPlace(this.stageMesh(source)); }
+
+  /** Where `source` stands at the model's offset, for {@link takeMeshPlace}. */
+  stageMesh(source: MeshData): StagedMesh {
     let entry = this.meshes.get(source);
     if (!entry) {
       entry = { source, placed: copyMeshShell(source) }; // a spread would decode a compact shell
       this.meshes.set(entry);
     } else if (entry.source === source) followSourceGeometry(entry.placed, source); // a held copy passed back keeps its arrays (#11368)
     const delta = this.get(entry.source.modelIndex);
-    entry.placed.origin = sum(entry.source.origin ?? ZERO, delta);
+    const next: StagedMesh = { target: entry.placed, origin: sum(entry.source.origin ?? ZERO, delta), localToWorld: undefined, geometryAabb: undefined };
     if (entry.source.localToWorld) {
-      entry.placed.localToWorld = entry.source.localToWorld.map((value, index) =>
+      next.localToWorld = entry.source.localToWorld.map((value, index) =>
         index === 3 ? value + delta[0] : index === 7 ? value + delta[1] : index === 11 ? value + delta[2] : value);
     }
     const box = entry.source.geometryAabb;
-    if (box) entry.placed.geometryAabb = { ...box,
+    if (box) next.geometryAabb = { ...box,
       min: sum(box.min, delta), max: sum(box.max, delta) };
-    return entry.placed;
+    return next;
   }
 
   /** Public non-batched meshes carry placement in their draw/pick matrix.
@@ -223,6 +259,11 @@ export class ModelTranslations {
 
   registerDrawable<T extends Drawable>(batch: T, modelIndex: number, alreadyPlaced = true): T {
     const delta = alreadyPlaced ? this.get(modelIndex) : ZERO, neg: Offset = [-delta[0], -delta[1], -delta[2]];
+    if (this.edit) {
+      const prior = this.batches.get(batch);
+      // A new batch built while demoting a page survives a failed edit.
+      if (prior) this.edit.onFailure(() => { this.batches.set(batch, prior); });
+    }
     this.batches.set(batch, { modelIndex, origin: difference(batch.origin ?? ZERO, delta), bounds: batch.bounds ? moveBounds(batch.bounds, neg) : undefined, partBounds: batch.lodParts?.map((p) => moveBounds(p.bounds, neg)) });
     if (!alreadyPlaced) this.moveDrawable(batch);
     return batch;
@@ -236,14 +277,20 @@ export class ModelTranslations {
   }
 
   moveDrawable(batch: Drawable): void {
+    const staged = this.stageDrawable(batch);
+    if (staged) takeDrawablePlace(staged);
+  }
+
+  /** Where `batch` draws at its model's offset, for {@link takeDrawablePlace}; null if it was never registered. */
+  stageDrawable(batch: Drawable): StagedDrawable | null {
     const base = this.batches.get(batch);
-    if (!base) return;
+    if (!base) return null;
     const delta = this.get(base.modelIndex);
-    batch.origin = sum(base.origin, delta);
-    if (base.bounds) batch.bounds = moveBounds(base.bounds, delta);
+    const next: StagedDrawable = { target: batch, origin: sum(base.origin, delta), bounds: base.bounds && moveBounds(base.bounds, delta), lodParts: undefined };
     if (base.partBounds && batch.lodParts?.length === base.partBounds.length) {
-      batch.lodParts = batch.lodParts.map((p, i) => ({ ...p, bounds: moveBounds(base.partBounds![i]!, delta) }));
+      next.lodParts = batch.lodParts.map((p, i) => ({ ...p, bounds: moveBounds(base.partBounds![i]!, delta) }));
     }
+    return next;
   }
 
   /** Place one occurrence buffer; the frame, the records and their baseline live in `InstancePlacements`. */
@@ -273,6 +320,8 @@ export class ModelTranslations {
 
   clear(): void {
     this.offsets.clear();
+    this.unfinished.clear();
+    this.pendingInstances.clear();
     this.yaws.clear();
     this.authored = new WeakMap();
     this.meshes = new MeshPlacementCache();

@@ -62,6 +62,30 @@ function shard(n: number, firstId: number, key?: string): DecodedInstancedShard 
 type Internals = { instancedTemplates: ({ vertexBuffer: FakeBuffer; indexBuffer: FakeBuffer; instanceBuffer: FakeBuffer; rteDeltas: { buffer: FakeBuffer } } | undefined)[] };
 
 describe('adaptive GPU instance pool', () => {
+  it('#14787 retries every pool upload even when the CPU already has the requested pose', () => {
+    function run(fail: number) {
+      const scene = new Scene(), { device: d } = device();
+      scene.setGpuInstancing(true, 0);
+      scene.addInstancedShard(d, shard(2, 10), 0);
+      scene.addInstancedShard(d, shard(2, 20), 0);
+      const writes = new Map<string, number[]>();
+      let step = 0;
+      d.queue.writeBuffer = (buffer, offset, data, start = 0, size) => {
+        if (++step === fail) throw new RangeError('upload');
+        const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+        writes.set(`${buffer.label}:${offset}`, [...bytes.subarray(start, size === undefined ? undefined : start + size)]);
+      };
+      const move = () => scene.setModelTranslation(0, [7, 0, 0]);
+      if (fail) assert.throws(move, /upload/);
+      assert.ok(move());
+      assert.equal(move(), false);
+      return { writes, boxes: [10, 11, 20, 21].map(id => scene.getEntityBoundingBox(id)) };
+    }
+    const expected = run(0);
+    assert.equal(expected.writes.size, 4);
+    for (let step = 1; step <= 4; step++) assert.deepEqual(run(step), expected, `upload ${step}`);
+  });
+
   it('stays on the per-template path below the threshold: no pool, no tables', () => {
     const scene = new Scene();
     const { device: d } = device();

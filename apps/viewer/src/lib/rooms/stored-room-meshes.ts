@@ -30,6 +30,7 @@ import {
   subscribeStoredSceneRead,
 } from '@/lib/geometry-backing/stored-scene-read';
 import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
+import { drawnInstanceRotation, drawnInstanceTranslation, instancesInPlace, instanceTurnsRevision, subscribeInstanceTurns } from '@/lib/model-placement/instance-turns';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { isZeroRotation, workspacePointToModelFrame } from '@/lib/model-placement/rotation';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
@@ -49,7 +50,8 @@ export function isRoomMeshType(ifcType: string | undefined): boolean {
 /**
  * GPU-instanced wall/space occurrences of `modelId` from the live scene,
  * returned in the model's pre-placement render frame (the frame `wallRectsFromMeshes`
- * and `spaceMeshTriangles` expect) with `ifcType` populated.
+ * and `spaceMeshTriangles` expect) with `ifcType` populated. Refuses them while
+ * the scene has not (or only halfway) put them where the model's record says.
  */
 export function instancedRoomMeshes(
   state: ViewerState,
@@ -66,8 +68,8 @@ export function instancedRoomMeshes(
   const singleModel = state.models.size <= 1;
   const view = state.mutationViews.get(modelId) ?? null;
   const placement = {
-    translation: displayedTranslation(state.modelPlacement, modelId),
-    rotation: placementFor(state.modelPlacement, modelId).rotation,
+    translation: drawnInstanceTranslation(scene, ownerIndex, displayedTranslation(state.modelPlacement, modelId)),
+    rotation: drawnInstanceRotation(scene, ownerIndex, placementFor(state.modelPlacement, modelId).rotation),
   };
   const [sx, sy, sz] = toRenderTranslation(placement.translation);
   const hasShift = sx !== 0 || sy !== 0 || sz !== 0;
@@ -84,6 +86,7 @@ export function instancedRoomMeshes(
     for (const piece of pieces) {
       const pieceOwner = piece.modelIndex ?? (singleModel ? 0 : undefined);
       if (ownerIndex !== undefined && pieceOwner !== ownerIndex) continue;
+      if (!instancesInPlace(scene, ownerIndex, model)) throw new ModelShapesChangedError(model);
       const copy = copyMeshShell(piece);
       copy.ifcType = ifcType;
       if (hasRotation) {
@@ -215,10 +218,11 @@ function notifyCache(): void {
 
 export function subscribeStoredRoomMeshes(listener: () => void): () => void {
   listeners.add(listener);
-  const unsubRead = subscribeStoredSceneRead(listener);
+  const unsubRead = subscribeStoredSceneRead(listener), unsubTurns = subscribeInstanceTurns(listener);
   return () => {
     listeners.delete(listener);
     unsubRead();
+    unsubTurns();
     // Release detached stored room meshes once the Room tool unmounts completely.
     if (listeners.size === 0) {
       cache = new WeakMap<IfcDataStore, CacheEntry>();
@@ -228,7 +232,7 @@ export function subscribeStoredRoomMeshes(listener: () => void): () => void {
 }
 
 export function storedRoomMeshesRevision(): number {
-  return cacheRevision + storedSceneReadRevision();
+  return cacheRevision + storedSceneReadRevision() + instanceTurnsRevision();
 }
 
 export function clearStoredRoomMeshesCache(): void {
@@ -253,7 +257,21 @@ export function resolveStoredRoomMeshes(state: ViewerState, modelId: string): St
   if (storedSceneReadFor(modelId) && (!model || !model.ifcDataStore || !model.geometryResult)) {
     return { status: 'loading' };
   }
-  if (!model || !keepsFlatMeshesStored(model)) return { status: 'resident' };
+  if (!model) return { status: 'resident' };
+  if (!keepsFlatMeshesStored(model)) {
+    // Repeated walls and rooms are only in the scene, also when the ordinary ones are in memory (#14787).
+    const resident = model.geometryResult?.meshes ?? [];
+    try {
+      assertModelShapesComplete(state, model, resident, resident.length);
+      // A wall can have both kinds. Only one that was just meshed again still has its old occurrences beside its new mesh.
+      const edited = state.pendingMeshEdits?.ids, meshedAgain = new Set(edited && resident.map((mesh) => mesh.expressId).filter((id) => edited.has(id)));
+      const instanced = instancedRoomMeshes(state, modelId, meshedAgain);
+      return instanced.length > 0 ? { status: 'ready', meshes: [...resident, ...instanced] } : { status: 'resident' };
+    } catch (error) {
+      if (!(error instanceof ModelShapesUnreadableError)) throw error;
+      return { status: 'unavailable', reason: error.message };
+    }
+  }
   if (storedShapesDisplaced(state, model)) {
     return { status: 'unavailable', reason: new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced').message };
   }

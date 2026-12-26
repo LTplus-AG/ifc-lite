@@ -8,6 +8,7 @@
  * scene-core.ts.
  */
 
+import { runEntityMove } from './entity-move.js';
 import { SceneOverrideLayer } from './scene-override-layer.js';
 import {
   evictHighlightMeshesIn, removeInstancedEntityIn, removeMeshesForEntitiesIn, removeMeshesForEntityIn,
@@ -66,6 +67,11 @@ export abstract class SceneEntityLayer extends SceneOverrideLayer {
     return removeMeshesForEntitiesIn(this, expressIds);
   }
 
+  /** Group scene edits and the caller's in-place edits to other meshes into one retryable move. */
+  withEntityMoves(apply: (save: (mesh: MeshData, rotates: boolean) => void) => number): number {
+    return runEntityMove(this.modelTranslations, move => apply(move.saveMesh));
+  }
+
   /**
    * Translate every mesh for `expressId` by `delta` in renderer
    * world frame (Y-up). Modifies `positions` in place and marks
@@ -88,7 +94,7 @@ export abstract class SceneEntityLayer extends SceneOverrideLayer {
    * to a full reload if needed.
    */
   translateMeshesForEntity(expressId: number, delta: [number, number, number], beforeWrite?: (mesh: MeshData) => void): boolean {
-    return translateMeshesForEntityIn(this, SceneEntityLayer.editBridge, expressId, delta, beforeWrite);
+    return runEntityMove(this.modelTranslations, () => translateMeshesForEntityIn(this, SceneEntityLayer.editBridge, expressId, delta, beforeWrite));
   }
 
   /**
@@ -109,7 +115,7 @@ export abstract class SceneEntityLayer extends SceneOverrideLayer {
    * a non-instanced id or a zero delta.
    */
   translateInstancedEntity(expressId: number, delta: [number, number, number]): boolean {
-    return translateInstancedEntityIn(this, expressId, delta);
+    return runEntityMove(this.modelTranslations, () => translateInstancedEntityIn(this, expressId, delta));
   }
 
   getInstancedEntitySource(expressId: number): [number, number, number] | null {
@@ -162,7 +168,7 @@ export abstract class SceneEntityLayer extends SceneOverrideLayer {
 
   /** Bulk variant of `translateMeshesForEntity`. */
   translateMeshesForEntities(updates: Map<number, [number, number, number]>, beforeWrite?: (mesh: MeshData) => void): number {
-    return translateMeshesForEntitiesIn(this, updates, beforeWrite);
+    return runEntityMove(this.modelTranslations, () => translateMeshesForEntitiesIn(this, updates, beforeWrite));
   }
 
   /**
@@ -181,12 +187,12 @@ export abstract class SceneEntityLayer extends SceneOverrideLayer {
    * Returns true when a mesh was modified.
    */
   rotateMeshesForEntity(expressId: number, angleRad: number, pivot: [number, number, number], beforeWrite?: (mesh: MeshData) => void): boolean {
-    return rotateMeshesForEntityIn(this, SceneEntityLayer.editBridge, expressId, angleRad, pivot, beforeWrite);
+    return runEntityMove(this.modelTranslations, () => rotateMeshesForEntityIn(this, SceneEntityLayer.editBridge, expressId, angleRad, pivot, beforeWrite));
   }
 
   /** Bulk variant of `rotateMeshesForEntity`. */
   rotateMeshesForEntities(updates: Map<number, { angle: number; pivot: [number, number, number] }>, beforeWrite?: (mesh: MeshData) => void): number {
-    return rotateMeshesForEntitiesIn(this, updates, beforeWrite);
+    return runEntityMove(this.modelTranslations, () => rotateMeshesForEntitiesIn(this, updates, beforeWrite));
   }
 
   /**

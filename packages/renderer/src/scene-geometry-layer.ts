@@ -8,6 +8,7 @@
  * is drawn in. State lives in scene-core.ts.
  */
 
+import { runEntityMove } from './entity-move.js';
 import type { CompactSceneStats } from './scene-compact.js';
 import { findTexturedDrawable, type TexturedMesh } from './textured-drawable.js';
 import { visitSceneCpuGeometry, type CpuGeometryVisitor } from './cpu-geometry-visit.js';
@@ -45,8 +46,8 @@ export abstract class SceneGeometryLayer extends SceneInstanceLayer {
     return this.meshes;
   }
 
-  /** Draw every compact mesh from buckets again (scene-compact.ts). Returns whether any moved. */
-  demoteCompact(): boolean { return this.compact?.demote() ?? false; }
+  /** Draw compact meshes from buckets again (scene-compact.ts): those `selection` names, or every one. Returns whether any moved. */
+  demoteCompact(selection?: { ids: Iterable<number> }): boolean { return this.compact?.demote(selection) ?? false; }
   /** Compact meshes drawn from pages, those a load decoded to buckets by reason, and the pages' counters (scene-compact.ts); null before the page code loaded. */
   getCompactStats(): CompactSceneStats | null {
     return this.snapshots.mergeCompactStats(this.compact && { paged: this.compact.meshCount, decodes: { ...this.compact.decodes }, pages: { ...this.compact.stats } });
@@ -62,7 +63,7 @@ export abstract class SceneGeometryLayer extends SceneInstanceLayer {
   getGpuTessellatedBatches(): readonly BatchedMesh[] { return this.gpuBatches.getBatches(); }
   getGpuTessellatedEntityIds(): number[] { return this.gpuBatches.getEntityIds(); }
   getGpuTessellatedEntityBounds(expressId: number, modelIndex?: number): BoundingBox | null { return this.gpuBatches.getEntityBoundsForModel(expressId, modelIndex); }
-  translateGpuTessellatedBatchEntity(batch: BatchedMesh, expressId: number, delta: readonly [number, number, number]): boolean { return this.gpuBatches.translateBatchEntity(batch, expressId, delta, this.modelTranslations); }
+  translateGpuTessellatedBatchEntity(batch: BatchedMesh, expressId: number, delta: readonly [number, number, number]): boolean { return runEntityMove(this.modelTranslations, () => this.gpuBatches.translateBatchEntity(batch, expressId, delta, this.modelTranslations)); }
   removeGpuTessellatedModel(modelIndex: number): boolean { if (!this.gpuBatches.removeModel(modelIndex)) return false; this.bumpPickGeometryRevision(); return true; }
   getGpuEntityModelMatches(expressId: number, matchBox: (box: { min: readonly number[]; max: readonly number[] }) => boolean): (number | undefined)[] { return this.gpuBatches.matchingModelIndices(expressId, matchBox); }
   protected removeGpuEntity(expressId: number): boolean { if (!this.gpuBatches.removeEntity(expressId, this.modelTranslations)) return false; this.bumpPickGeometryRevision(); return true; }

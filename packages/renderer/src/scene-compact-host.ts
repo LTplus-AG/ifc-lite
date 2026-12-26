@@ -10,6 +10,7 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import { compactRow, COMPACT_RECORD_BYTES, type CompactRef } from '@ifc-lite/geometry/compact';
+import type { PrecisionBucket } from './scene-bucket-routing.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { BatchedMesh } from './types.js';
 import type { ChunkAnchorSource } from './chunk-grid.js';
@@ -34,6 +35,7 @@ export interface SceneCompactHost {
   streamedBucketKeys: ReadonlySet<string>;
   meshQueue: MeshData[];
   meshDataMap: Map<number, MeshData[]>;
+  meshDataBucket: Map<MeshData, PrecisionBucket>;
   boundingBoxes?: ReadonlyMap<number, unknown>;
   flatBoundsUnfolded?: Set<number>;
   modelTranslations: { isPlaced(modelIndex: number): boolean; placeMesh(mesh: MeshData): MeshData };

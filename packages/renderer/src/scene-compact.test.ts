@@ -714,6 +714,72 @@ describe('compact meshes in the scene', () => {
     assert.deepEqual(entitiesOf(buckets(scene)), [194], 'the bucket work the throw left pending is kept');
   });
 
+  for (const where of ['queued', 'paged']) it(`#14787 keeps both ${where} meshes when decoding the second fails`, async () => {
+    const gpu = fakeGpu(), scene = await newScene();
+    upload(scene, gpu, compactBatch([{ expressId: 110, at: [4, 0, 0], size: 1, color: GREY }]));
+    scene.finalizeStreaming(gpu.device, gpu.pipeline);
+    const meshes = compactBatch([111, 112].map((expressId, i) => ({ expressId, at: [2 * i, 0, 0], size: 1, color: GREY })));
+    scene.queueMeshes(meshes);
+    if (where === 'paged') flushAll(scene, gpu);
+    const payload = meshes[1].compact!.payload;
+    void meshes[0].positions; // the first shell already decoded
+    const descriptor = Object.getOwnPropertyDescriptor(payload, 'records')!;
+    Object.defineProperty(payload, 'records', { get() { throw new RangeError('decode'); }, configurable: true });
+    const moves = new Map<number, [number, number, number]>([[111, [7, 0, 0]], [112, [7, 0, 0]]]);
+    assert.throws(() => scene.translateMeshesForEntities(moves), /decode/);
+    Object.defineProperty(payload, 'records', descriptor);
+    if (where === 'paged') for (const id of moves.keys()) assert.equal(scene.getMeshDataPieceList(id)?.length, 1);
+    assert.equal(scene.translateMeshesForEntities(moves), 2);
+    scene.rebuildPendingBatches(gpu.device, gpu.pipeline);
+    for (const [id, x] of [[111, 7], [112, 9]]) {
+      assert.equal(scene.getMeshDataPieceList(id)?.length, 1);
+      assert.equal(scene.getEntityBoundingBox(id)?.min.x, x);
+    }
+    assert.deepEqual(entitiesOf(pages(scene)), [110]);
+    assert.deepEqual(entitiesOf(buckets(scene)), [111, 112]);
+  });
+
+  it('#14787 a partial bucket append leaves one registration per paged piece on retry', async t => {
+    const gpu = fakeGpu(), scene = await newScene();
+    upload(scene, gpu, compactBatch([111, 112].map((expressId, i) => ({ expressId, at: [2 * i, 0, 0], size: 1, color: GREY }))));
+    scene.finalizeStreaming(gpu.device, gpu.pipeline);
+    const route = scene.resolveActiveBucket.bind(scene);
+    const fail = t.mock.method(scene, 'resolveActiveBucket', (...args: Parameters<typeof route>) => {
+      if (args[1].expressId === 112) throw new RangeError('routing');
+      return route(...args);
+    });
+    const moves = new Map<number, [number, number, number]>([[111, [7, 0, 0]], [112, [7, 0, 0]]]);
+    assert.throws(() => scene.translateMeshesForEntities(moves), /routing/);
+    fail.mock.restore();
+    for (const id of moves.keys()) assert.equal(scene.getMeshDataPieceList(id)?.length, 1);
+    assert.equal(scene.translateMeshesForEntities(moves), 2);
+    scene.rebuildPendingBatches(gpu.device, gpu.pipeline);
+    assert.equal(scene.getEntityBoundingBox(111)?.min.x, 7);
+    assert.deepEqual([...scene.buckets.values()].flatMap(b => b.meshData.map(m => m.expressId)).sort(), [111, 112]);
+  });
+
+  it('#14787 retries page index retirement without appending the same mesh twice', async (t) => {
+    const gpu = fakeGpu(), scene = await newScene();
+    upload(scene, gpu, compactBatch([
+      { expressId: 111, at: [0, 0, 0], size: 1, color: GREY },
+      { expressId: 112, at: [2, 0, 0], size: 1, color: GREY },
+    ]));
+    scene.finalizeStreaming(gpu.device, gpu.pipeline);
+    const buffer = pages(scene)[0].indexBuffer;
+    const write = gpu.device.queue.writeBuffer.bind(gpu.device.queue);
+    const fail = t.mock.method(gpu.device.queue, 'writeBuffer', (...args: Parameters<GPUQueue['writeBuffer']>) => {
+      if (args[0] === buffer) throw new RangeError('retire');
+      write(...args);
+    });
+    assert.throws(() => scene.translateMeshesForEntity(111, [7, 0, 0]), /retire/);
+    fail.mock.restore();
+    assert.ok(scene.translateMeshesForEntity(111, [7, 0, 0]));
+    assert.equal(scene.getMeshDataPieceList(111)?.length, 1);
+    assert.equal(scene.getEntityBoundingBox(111)?.min.x, 7);
+    assert.ok(bytesOf(buffer).subarray(0, 72).every(byte => byte === 0), 'old triangles no longer draw');
+    assert.ok(bytesOf(buffer).subarray(72).some(byte => byte !== 0), 'the neighbour still draws');
+  });
+
   it('keep drawing from pages when the bucket path refuses the meshes', async () => {
     const gpu = fakeGpu(), scene = await newScene();
     upload(scene, gpu, compactBatch([

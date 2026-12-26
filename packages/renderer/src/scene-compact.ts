@@ -24,7 +24,7 @@ import { chosenMembers, forgetRegistrations, normalize, pageMode, pageRefusal, t
 import { registerPlacedMesh } from './scene-meshdata-registry.js';
 import { CompactUploadQueue } from './compact-upload-queue.js';
 import { settlePages, type PageLodBuild } from './compact-lod.js';
-import { appendPaged, cutMoves, decodedToBuckets, MOVE_CHUNK_INDICES, SettleMoves, type MoveChunk } from './compact-moves.js';
+import { undoPartialAppend, appendPaged, cutMoves, demoteQueued, decodedToBuckets, MOVE_CHUNK_INDICES, SettleMoves, type MoveChunk } from './compact-moves.js';
 import { forgetGroups } from './compact-groups.js';
 import { pageFrame } from './compact-frames.js';
 import type { CompactSnapshotSource } from './scene-snapshot-compact-pages.js';
@@ -139,6 +139,7 @@ export class SceneCompact {
   /** Upload the queued meshes (or run a requested demotion, or a slice of the pages' LOD build). Returns whether anything changed. */
   drain(device: GPUDevice, pipeline: RenderPipeline, budgetMs = 8, deadline = Infinity): boolean {
     this.gpu = { device, pipeline };
+    this.store.finishRetirement();
     if (this.owesRebuild && this.queue.length === 0) this.trim(device, this.retired!);
     let demoted = this.lod !== null; // a slice of the LOD build (compact-lod.ts), half the budget: uploads get the rest
     if (this.lod?.step(budgetMs / 2)) { const { written } = this.lod; this.lod = null; if (written.length > 0) this.retired = this.retired === 'all' ? 'all' : new Set([...(this.retired ?? []), ...written]); }
@@ -160,6 +161,7 @@ export class SceneCompact {
     const counted = { ...this.decodes }; // retries judge every mesh again
     const { queue, placed, decoded } = this.queue.prepare(mesh => this.pageable(mesh, mode),
       this.scene.modelTranslations, this.trimAfterDrain ? Infinity : deadline);
+    for (const mesh of decoded) if (mesh.compact) void mesh.positions; // keep the prefix queued on decode failure
     if (queue.length === 0) {
       this.queue.consume(decoded.length);
       this.toBuckets(decoded); // first: a throw keeps the trim owed
@@ -264,21 +266,16 @@ export class SceneCompact {
       if (at >= 0) pieces!.splice(at, 1);
       if (pieces?.length === 0) this.byId.delete(source.expressId);
     }
-    this.store.retire(sources, this.gpu!.device);
     // Their groups' boxes and LOD shrink: a drain builds the pages holding them again (all of them, when a build was under way).
     if (this.scene.lodBuildsEnabled && !settling) this.retired = this.lod || this.retired === 'all' ? 'all' : new Set([...(this.retired ?? []), ...sources]);
     this.lod = null;
     this.scene.bumpPickGeometryRevision();
+    this.store.retire(sources, this.gpu!.device);
   }
 
-  /** Queued meshes `selection` names go to the bucket queue, decoded. Returns whether any did. */
   private demoteQueued(selection: Selection): boolean {
-    // With no device yet (a recovery's queue before its first drain) they wait for `drain` to judge them.
     if (this.queue.length === 0 || (!this.gpu && !this.streaming)) return false;
-    const decoded = this.queue.remove((mesh) => selection === undefined || ('modelIndex' in selection
-      ? (mesh.modelIndex ?? 0) === selection.modelIndex : selection.ids.has(mesh.expressId)));
-    this.toBuckets(decoded, true);
-    return decoded.length > 0;
+    return demoteQueued(this.queue, selection, this.scene, this.streaming ? null : this.gpu, this.editPieces);
   }
 
   /** A stream (or its finalize) is under way: bucket meshes join it as fragments, and its finalize merges them. */
@@ -287,8 +284,8 @@ export class SceneCompact {
     return scene.streamingFragments.length > 0 || scene.streamedBucketKeys.size > 0 || scene.finalizeInProgress;
   }
 
-  private toBuckets(meshes: MeshData[], edit = false): void {
-    decodedToBuckets(this.scene, meshes, this.streaming ? null : this.gpu, edit ? this.editPieces : null);
+  private toBuckets(meshes: MeshData[]): void {
+    decodedToBuckets(this.scene, meshes, this.streaming ? null : this.gpu, null);
   }
 
   /**
@@ -299,6 +296,7 @@ export class SceneCompact {
    * while edits of every other mesh go on working.
    */
   demote(selection?: CompactSelection): boolean {
+    this.store.finishRetirement();
     const normal = normalize(selection);
     const queued = this.demoteQueued(normal);
     return this.demoteChosen(this.chosen(normal)) || queued;
@@ -331,8 +329,8 @@ export class SceneCompact {
 
   private move(moving: ReadonlyArray<[MeshData, MeshData]>, settling: boolean): void {
     const scene = this.scene;
-    // The bucket path registers each mesh again: take the page-time registrations out first.
-    forgetRegistrations(this.scene.meshDataMap, new Set(moving.map(([, kept]) => kept)));
+    // Decode every row before detaching any shell or registration. A failed decode leaves the page intact.
+    for (const [source, kept] of moving) { void source.positions; void kept.positions; }
     const sources = moving.map(([source, kept]) => {
       materializeCompactMesh(kept);
       materializeCompactMesh(source);
@@ -345,12 +343,13 @@ export class SceneCompact {
     const appended = streaming ? sources.flatMap((source) => { const pieces = scene.splitMeshForStreaming(source); for (const piece of pieces) scene.snapshots.notePiece(piece, source); return pieces; }) : sources;
     const placed = appended.map((piece) => scene.modelTranslations.placeMesh(piece));
     if (streaming) for (const piece of placed) this.editPieces.add(piece);
+    forgetRegistrations(scene.meshDataMap, new Set(moving.map(([, kept]) => kept)));
     let failure: unknown, failed = false;
     try { appendPaged(scene, appended, this.gpu!, streaming); } catch (error) { failure = error; failed = true; }
     // The append skips none of these (`demoteChosen` judged their placed copies by its rule; a piece keeps its source's origin) and builds GPU batches last.
     // If it threw before registering them they are in no bucket: the pages still draw them, so pages and registrations stay.
     if (failed && !placed.every((piece) => scene.meshDataMap.get(piece.expressId)?.includes(piece))) {
-      for (const source of sources) scene.addMeshData(source);
+      undoPartialAppend(scene, placed, sources);
       throw failure;
     }
     // Buckets hold them now (their batches built, or pending like any bucket whose build failed): their page ranges go.
@@ -360,6 +359,7 @@ export class SceneCompact {
 
   /** Stop drawing the given entities' meshes from pages without moving them anywhere, for a removal: the caller drops their registrations. Queued ones are discarded. */
   drop(ids: Iterable<number>): void {
+    this.store.finishRetirement();
     const selection = { ids: new Set(ids) };
     this.queue.remove((mesh) => selection.ids.has(mesh.expressId)); // uploaded later, the entity would come back
     const sources = this.chosen(selection).map(([source]) => source);

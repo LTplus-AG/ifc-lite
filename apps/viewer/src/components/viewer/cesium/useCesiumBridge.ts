@@ -22,10 +22,8 @@ import { useViewerStore } from '@/store';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { createCesiumBridge, type CesiumBridge } from '@/lib/geo/cesium-bridge';
-import {
-  computeCesiumPlacement,
-  groundInModelFrame,
-} from '@/lib/geo/cesium-placement';
+import { computeCesiumPlacement } from '@/lib/geo/cesium-placement';
+import { groundInModelFrame } from '@/lib/geo/ground-in-model-frame';
 import type { GroundHeight } from '@/lib/geo/ground-height';
 import type { GroundHeightReader } from '@/lib/geo/ground-height-reader';
 import { egm96Undulation } from '@ifc-lite/geo';

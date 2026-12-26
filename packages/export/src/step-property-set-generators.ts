@@ -346,6 +346,7 @@ export function generateQuantitySetEntities(
   keptUnit?: (quantity: Quantity, ifcType: string) => number | undefined,
   target: IfcSchemaVersion = ctx.dataStore.schemaVersion,
   members?: readonly QuantitySetMember[], canReferenceSourceMember: (id: number) => boolean = willBeEmitted,
+  preserveEmptySource = false,
 ): { lines: string[]; count: number; generatedSetIds: number[]; changedValues: ChangedValue[] } {
   const lines: string[] = [];
   const changedValues: ChangedValue[] = [];
@@ -366,8 +367,8 @@ export function generateQuantitySetEntities(
       lines.push(atom.line); quantityIds.push(atom.id); count++;
     }
 
-    // `Quantities` is `SET [1:?]`: no empty set, for the reason given at `HasProperties` above (#5199).
-    if (quantityIds.length === 0) continue;
+    // Keep an explicit empty aggregate when preserving the order of existing source attachments.
+    if (quantityIds.length === 0 && !preserveEmptySource) continue;
     // Create IfcElementQuantity
     const qsetId = ctx.allocateExpressId();
     count++;

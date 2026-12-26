@@ -349,4 +349,153 @@ describe('IFCX-seeded room structured attribute overlays (#15374 follow-up)', ()
       teardown();
     }
   });
+
+  it('skips unchanged occurrence-spelled bsi::ifc::class on IFCX type nodes (hello-wall pattern) while still refusing changes, local retypes, and non-string codes', async () => {
+    const windowClass = { code: 'IfcWindow', uri: 'https://identifier.buildingsmart.org/uri/buildingsmart/ifc/5/class/IfcWindow' };
+    const helloWallTypeIfcx = {
+      header: {
+        id: 'ifcx-type-node-test',
+        ifcxVersion: 'ifcx_alpha',
+        dataVersion: '1.0.0',
+        author: 'test',
+        timestamp: '2026-12-26T00:00:00Z',
+      },
+      imports: [],
+      schemas: {},
+      data: [
+        { path: 'project', children: { storey: 'storey', winType: 'windowType' }, attributes: { 'bsi::ifc::class': { code: 'IfcProject', uri: '' } } },
+        { path: 'storey', children: { w0: 'window0' }, attributes: { 'bsi::ifc::class': { code: 'IfcBuildingStorey', uri: '' } } },
+        { path: 'windowType', attributes: { 'bsi::ifc::class': windowClass, 'bsi::ifc::prop::Name': 'Window Type A' } },
+        { path: 'window0', inherits: { windowType: 'windowType' }, attributes: { 'bsi::ifc::class': windowClass, 'bsi::ifc::prop::Name': 'Window 1' } },
+      ],
+    };
+    const text = JSON.stringify(helloWallTypeIfcx);
+    const parsed = await parseIfcxViewerModel(
+      new TextEncoder().encode(text).buffer as ArrayBuffer,
+      undefined,
+      { allowEmptyGeometry: true },
+    );
+    const own = parsed.dataStore;
+    registerStoreSlot(own, SLOT);
+    const idToPath = new Map<number, string>();
+    const pathToId = new Map<string, number>();
+    for (const [id, rawPath] of parsed.idToPath ?? []) {
+      const qualified = collab.prefixPathForSlot(SLOT, rawPath);
+      idToPath.set(id, qualified);
+      pathToId.set(qualified, id);
+    }
+    registerEntityMaps(own, idToPath, pathToId);
+
+    const owners = collab.createCollabDoc() as RoomDoc;
+    collab.createModelSlot(owners, 'm0', { name: 'hello-wall.ifcx', order: 0 });
+    collab.seedFromIfcx(owners, text, { slot: SLOT });
+
+    let session!: CollabSession;
+    hook.__collabSessionCreated = (created) => {
+      session = created;
+      roomYjs.applyUpdate(created.doc as RoomDoc, roomYjs.encodeStateAsUpdate(owners));
+    };
+    await useViewerStore.getState().startCollab({ roomId: `ifcx-type-${++rooms}`, role: 'editor' });
+    useViewerStore.setState({
+      ...fixtureModels({ ...fixtureModel('owner'), ifcDataStore: own, schemaVersion: 'IFC5' }),
+      collabRoomModels: new Map([['owner', SLOT]]),
+    });
+    modelEditTarget(useViewerStore.getState(), 'owner');
+    useViewerStore.setState({ editEnabled: true });
+    useViewerStore.getState().consumeCollabGeometryNotice();
+
+    const peerDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(session.doc));
+    const typePath = Array.from(collab.iterEntities(session.doc)).find(([p]) => p.endsWith('windowType'))?.[0];
+    assert.ok(typePath);
+    const typeId = entityForPath(own, typePath);
+    assert.ok(typeId !== null);
+    assert.equal(own.entities.getTypeName(typeId), 'IfcWindowType', 'viewer promotes inherited windowType node to IfcWindowType');
+
+    const warnings: unknown[][] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => warnings.push(args);
+    const syncFromPeer = () => roomYjs.applyUpdate(session.doc, roomYjs.encodeStateAsUpdate(peerDoc));
+    try {
+      const store = useViewerStore.getState;
+      const view = store().getMutationView('owner');
+      assert.ok(view);
+
+      store().setProperty('owner', typeId, 'Pset_WindowCommon', 'Reference', 'T-1');
+      store().setProperty('owner', typeId, 'Pset_WindowCommon', 'Reference', 'T-2');
+      store().undo('owner');
+      const versionBefore = store().mutationVersion;
+
+      // 1. Re-sending unchanged class (and ASCII uppercase variant) on IfcWindowType leaves zero trace.
+      collab.setAttribute(peerDoc, typePath, 'bsi::ifc::class', { ...windowClass });
+      syncFromPeer();
+      collab.setAttribute(peerDoc, typePath, 'bsi::ifc::class', { code: 'IFCWINDOW', uri: windowClass.uri });
+      syncFromPeer();
+      assert.equal(store().collabGeometryNotice, null, 'unchanged occurrence class on IFCX type node must not show a notice');
+      assert.deepEqual(warnings, []);
+      assert.equal(store().mutationVersion, versionBefore);
+      assert.equal(store().canUndo('owner'), true);
+      assert.equal(store().canRedo('owner'), true);
+
+      // 2. Real class change on the type node refuses with 1 notice — and repeating that mismatch
+      //    must ALSO refuse (never silently swallowed just because Yjs oldValue now holds IfcDoor).
+      collab.setAttribute(peerDoc, typePath, 'bsi::ifc::class', { code: 'IfcDoor', uri: '' });
+      syncFromPeer();
+      assert.match(store().consumeCollabGeometryNotice() ?? '', /bsi::ifc::class/);
+      assert.equal(warnings.length, 1);
+
+      collab.setAttribute(peerDoc, typePath, 'bsi::ifc::class', { code: 'IfcDoor', uri: '' });
+      syncFromPeer();
+      assert.match(store().consumeCollabGeometryNotice() ?? '', /bsi::ifc::class/, 'repeated refused class mismatch must not be silently swallowed');
+      assert.equal(warnings.length, 2);
+
+      // Repeating a refused class mismatch on a non-promoted occurrence (window0) must also refuse every time.
+      const winPath = Array.from(collab.iterEntities(session.doc)).find(([p]) => p.endsWith('window0'))?.[0];
+      assert.ok(winPath);
+      collab.setAttribute(peerDoc, winPath, 'bsi::ifc::class', { code: 'IfcDoor', uri: '' });
+      syncFromPeer();
+      assert.match(store().consumeCollabGeometryNotice() ?? '', /bsi::ifc::class/);
+      collab.setAttribute(peerDoc, winPath, 'bsi::ifc::class', { code: 'IfcDoor', uri: '' });
+      syncFromPeer();
+      assert.match(store().consumeCollabGeometryNotice() ?? '', /bsi::ifc::class/, 'repeated refused class on occurrence must not be silently swallowed');
+      assert.equal(warnings.length, 4);
+
+      // Restore original class on peerDoc before testing local retype & malformed repeat.
+      collab.setAttribute(peerDoc, typePath, 'bsi::ifc::class', { ...windowClass });
+      syncFromPeer();
+      store().consumeCollabGeometryNotice();
+      warnings.length = 0;
+
+      // 3. Malformed non-string code ({ code: 42 }) is refused on every send, even when repeated unchanged.
+      collab.setAttribute(peerDoc, typePath, 'bsi::ifc::class', { code: 42 });
+      syncFromPeer();
+      assert.match(store().consumeCollabGeometryNotice() ?? '', /bsi::ifc::class/);
+      assert.equal(warnings.length, 1);
+      collab.setAttribute(peerDoc, typePath, 'bsi::ifc::class', { code: 42 });
+      syncFromPeer();
+      assert.match(store().consumeCollabGeometryNotice() ?? '', /bsi::ifc::class/);
+      assert.equal(warnings.length, 2);
+
+      // 4. Local unsent type override on the type node is never hidden when peer repeats previous class,
+      //    and once that local type override is undone (`removeTypeMutation`), repeating the unchanged class skips again.
+      collab.setAttribute(peerDoc, typePath, 'bsi::ifc::class', { ...windowClass });
+      syncFromPeer();
+      store().consumeCollabGeometryNotice();
+      warnings.length = 0;
+      view.setEntityType(typeId, 'IfcDoorType', null, 'IfcWindowType');
+      collab.setAttribute(peerDoc, typePath, 'bsi::ifc::class', { ...windowClass });
+      syncFromPeer();
+      assert.match(store().consumeCollabGeometryNotice() ?? '', /bsi::ifc::class/);
+      assert.equal(warnings.length, 1);
+
+      view.removeTypeMutation(typeId);
+      warnings.length = 0;
+      collab.setAttribute(peerDoc, typePath, 'bsi::ifc::class', { ...windowClass });
+      syncFromPeer();
+      assert.equal(store().collabGeometryNotice, null, 'once local type override is undone, unchanged class skips again');
+      assert.deepEqual(warnings, []);
+    } finally {
+      console.warn = originalWarn;
+    }
+  });
 });

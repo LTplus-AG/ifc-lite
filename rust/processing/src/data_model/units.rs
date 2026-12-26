@@ -22,7 +22,7 @@ pub(super) fn fill_units(
     quantity_sets: &mut [QuantitySet],
 ) {
     let mut decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
-    let owners = OwnerIndex::new(&mut decoder, project_libraries, relationships);
+    let owners = OwnerIndex::build(&mut decoder, project_libraries, relationships);
     let mut ctx = FillCtx {
         decoder,
         owners,
@@ -35,7 +35,8 @@ pub(super) fn fill_units(
             let unit_type = quantity_unit_type(&quant.quantity_type);
             apply_unit(&mut ctx, qset.qset_id, &mut project, unit_type, UnitRow {
                 unit_ref: quant.unit_ref,
-                invalid_unit_ref: quant.invalid_unit_ref,
+                invalid_unit_ref: quant.invalid_unit_ref
+                    || (quant.unit_ref.is_some() && quant.quantity_type == "count"),
                 scale: &mut quant.unit_scale,
                 status: &mut quant.unit_status,
                 symbol: &mut quant.unit_symbol,
@@ -49,7 +50,8 @@ pub(super) fn fill_units(
             let unit_type = prop.data_type.as_deref().and_then(measure_unit_type);
             apply_unit(&mut ctx, pset.pset_id, &mut project, unit_type, UnitRow {
                 unit_ref: prop.unit_ref,
-                invalid_unit_ref: prop.invalid_unit_ref,
+                invalid_unit_ref: prop.invalid_unit_ref
+                    || (prop.unit_ref.is_some() && prop.data_type.as_deref().is_some_and(unitless_measure)),
                 scale: &mut prop.unit_scale,
                 status: &mut prop.unit_status,
                 symbol: &mut prop.unit_symbol,
@@ -139,6 +141,14 @@ fn quantity_unit_type(quantity_type: &str) -> Option<&'static str> {
     })
 }
 
+// Other measures without a fixed unit (e.g. IfcContextDependentMeasure)
+// can still carry an explicit unit.
+fn unitless_measure(data_type: &str) -> bool {
+    let name = data_type.trim().to_ascii_uppercase();
+    matches!(name.strip_prefix("IFC").unwrap_or(&name),
+        "RATIOMEASURE" | "POSITIVERATIOMEASURE" | "NORMALISEDRATIOMEASURE" | "COUNTMEASURE")
+}
+
 fn measure_unit_type(data_type: &str) -> Option<&'static str> {
     match measure_unit(data_type)? {
         MeasureUnit::Typed { unit_type, .. } => Some(unit_type),
@@ -161,7 +171,7 @@ struct OwnerIndex {
 }
 
 impl OwnerIndex {
-    fn new(
+    fn build(
         decoder: &mut EntityDecoder<'_>,
         project_libraries: &[u32],
         relationships: &[Relationship],
@@ -242,6 +252,12 @@ impl OwnerIndex {
         let type_occurrences = &self.type_occurrences;
         let type_projects = &mut self.type_projects;
         let projects = &mut self.projects;
+        // IfcRelDeclares may name a set directly, even without occurrences.
+        let direct = match projects.resolve(set_id) {
+            Resolved::Root(root) => Some(Some(root)),
+            Resolved::Conflict => return OwnerProject::Unknown,
+            Resolved::Unrooted => None,
+        };
         let candidates = self.set_elements.get(&set_id).into_iter().flatten().map(|&id| {
             let Some(occurrences) = type_occurrences.get(&id) else {
                 return projects.resolve(id).root();
@@ -261,7 +277,7 @@ impl OwnerIndex {
                 )
             })
         });
-        same_project(candidates).map_or(OwnerProject::Unknown, OwnerProject::Project)
+        same_project(direct.into_iter().chain(candidates)).map_or(OwnerProject::Unknown, OwnerProject::Project)
     }
 }
 

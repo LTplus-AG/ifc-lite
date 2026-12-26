@@ -62,6 +62,7 @@ import { useViewerStore } from '@/store';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { useTranslation } from '@/i18n';
 import { beginActivity, discardActivity, finishActivity, updateActivity } from '@/lib/activity/activity-journal';
+import type { ExportWarning } from '@/lib/export/shown-warning';
 import { ExportWarningDetails } from './ExportWarningDetails';
 import { CaptureExportNotice } from './CaptureExportNotice';
 
@@ -69,7 +70,7 @@ import { CaptureExportNotice } from './CaptureExportNotice';
  * `warnings` are the exporter's own diagnostics, listed beneath it so a
  * summary such as "2 warnings" never stands without its reasons (#7335).
  */
-export type ExportDialogShellResult = { message: string; warnings?: readonly string[]; warningLimit?: number } & (
+export type ExportDialogShellResult = { message: string; warnings?: readonly ExportWarning[]; warningLimit?: number } & (
   | { success: boolean; cancelled?: false }
   | { success: false; cancelled: true }
 );

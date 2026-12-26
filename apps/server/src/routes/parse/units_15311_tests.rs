@@ -84,30 +84,30 @@ async fn issue_15311_json_and_parquet_metadata_carry_the_same_unit_values() {
     assert_eq!(json_units, unit_fields(&optimized["metadata"]));
 }
 
-/// Cache numbers on origin/main when this was written: json-v14,
-/// parquet-metadata-v11, parquet-optimized-metadata-v9, datamodel-v18.
+/// Cache numbers on origin/main when this was written: json-v15,
+/// parquet-metadata-v12, parquet-optimized-metadata-v10, datamodel-v19.
 /// This change moves them one step. Geometry keys stay.
 #[test]
 fn issue_15311_unit_payload_cache_keys_are_the_next_versions() {
     let request_key = "abc-default";
-    assert_eq!(json_response_cache_key(request_key), format!("{request_key}-json-v15"));
-    assert_eq!(parquet_metadata_key(request_key), format!("{request_key}-parquet-metadata-v12"));
+    assert_eq!(json_response_cache_key(request_key), format!("{request_key}-json-v16"));
+    assert_eq!(parquet_metadata_key(request_key), format!("{request_key}-parquet-metadata-v13"));
     assert_eq!(
         parquet_optimized_metadata_cache_key(request_key),
-        format!("{request_key}-parquet-optimized-metadata-v10")
+        format!("{request_key}-parquet-optimized-metadata-v11")
     );
     assert_eq!(
         data_model_cache_key(request_key, DataModelEntities::All),
-        format!("{request_key}-datamodel-v19")
+        format!("{request_key}-datamodel-v20")
     );
     assert_eq!(
         parquet_geometry_key(request_key, ParquetLayout::Flat),
-        format!("{request_key}-parquet-v18"),
+        format!("{request_key}-parquet-v20"),
         "geometry caches stay"
     );
 }
 
-/// A JSON response cached under the previous key (`-json-v14`) must not be
+/// A JSON response cached under the previous key (`-json-v15`) must not be
 /// replayed: it has no area-unit fields.
 #[tokio::test]
 async fn issue_15311_a_json_result_cached_before_unit_fields_is_not_served() {
@@ -129,13 +129,13 @@ async fn issue_15311_a_json_result_cached_before_unit_fields_is_not_served() {
     let state = test_state("15311-json-stale").await;
     state
         .cache
-        .set_bytes(&format!("{key}-json-v14"), &stale_bytes)
+        .set_bytes(&format!("{key}-json-v15"), &stale_bytes)
         .await
         .unwrap();
     let (_, served) = parse_full_json(&state, MIXED_UNITS_IFC).await;
     assert_eq!(
         served["stats"]["from_cache"], false,
-        "a v14 entry was replayed"
+        "a v15 entry was replayed"
     );
     assert_eq!(served["metadata"]["area_unit_status"], "declared");
 }
@@ -155,7 +155,7 @@ async fn post_parquet_parts(state: &AppState, content: &str) -> (Vec<u8>, Vec<u8
     (body, metadata)
 }
 
-/// A data-model table cached under `-datamodel-v18` has no unit columns.
+/// A data-model table cached under `-datamodel-v19` has no unit columns.
 /// Serving it would hide the new fields.
 #[tokio::test]
 async fn issue_15311_a_data_model_cached_before_unit_columns_is_not_served() {
@@ -186,7 +186,7 @@ async fn issue_15311_a_data_model_cached_before_unit_columns_is_not_served() {
     // key is unused; if the bump is missing, a cache hit serves the marker.
     state
         .cache
-        .set_bytes(&format!("{key}-datamodel-v18"), b"STALE-DATAMODEL-V18")
+        .set_bytes(&format!("{key}-datamodel-v19"), b"STALE-DATAMODEL-V19")
         .await
         .unwrap();
 
@@ -199,7 +199,7 @@ async fn issue_15311_a_data_model_cached_before_unit_columns_is_not_served() {
     let response = build_router(state).oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    assert_ne!(&body[..], b"STALE-DATAMODEL-V18", "a v18 data model was served");
+    assert_ne!(&body[..], b"STALE-DATAMODEL-V19", "a v19 data model was served");
     assert!(
         body.windows(b"unit_scale".len()).any(|w| w == b"unit_scale"),
         "served data model must carry unit_scale"

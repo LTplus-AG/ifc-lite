@@ -224,6 +224,7 @@ export const pack04Fr = {
   'bcfDrafts.entry.discard': 'Conserver la version du serveur',
   'bcfDrafts.entry.check': 'Vérifier le serveur',
   'bcfDrafts.entry.connectFirst': 'Connectez-vous à {server} avec le compte qui a publié cet élément pour le vérifier.',
+  'bcfDrafts.entry.connectFirstNoHost': 'Connectez-vous au serveur BCF avec le compte qui a publié cet élément pour le vérifier.',
   'bcfDrafts.entry.sendAgain': 'Renvoyer (aucune trace trouvée)',
   'bcfDrafts.entry.releaseFlow': 'Autoriser le nœud Flow à s’exécuter à nouveau',
   'bcfDrafts.entry.thisIsOurs': 'C’est la nôtre',

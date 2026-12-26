@@ -17,6 +17,7 @@ import type { ExportScheduleState } from '@/sdk/adapters/export-schedule-splice'
 import { scheduleRefusal, type ScheduleRefusal } from '@/sdk/adapters/schedule-refusal';
 import { pendingGeoreferencing } from '@/lib/geo/georef-in-file';
 import { refusal, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
+import type { ExportWarning } from './shown-warning';
 import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
 import { sanitizeFilename, stripExtension } from './download.js';
 import { mapStepSchema, uniqueArtifactBase } from './artifact-naming.js';
@@ -85,7 +86,7 @@ export interface ChangesExportArtifact {
   ext: 'ifc' | 'ifczip' | 'ifcx';
   mime: string;
   /** Edits the format could not represent and left out, e.g. an empty pset in IFCX (#5201). */
-  skippedCount?: number; elementNotes?: readonly string[]; warnings?: readonly string[]; // elementNotes: see `ifcxElementNotes` (#14869); warnings: what the exporter could not write, e.g. a value's unit (#14672)
+  skippedCount?: number; elementNotes?: readonly string[]; warnings?: readonly ExportWarning[]; // elementNotes: see `ifcxElementNotes` (#14869); warnings: what the exporter could not write, e.g. a value's unit (#14672)
   /** Whether the exporter actually spliced a schedule into this file. */
   scheduleWritten?: boolean;
 }
@@ -142,7 +143,7 @@ export interface ArtifactFile {
   modelId: string;
   changeCount: number;
   /** See {@link ChangesExportArtifact}. */
-  skippedCount: number; elementNotes: readonly string[]; warnings: readonly string[];
+  skippedCount: number; elementNotes: readonly string[]; warnings: readonly ExportWarning[];
   georefLeftOut: TranslationKey | null;
   scheduleLeftOut: ScheduleRefusal | null;
 }

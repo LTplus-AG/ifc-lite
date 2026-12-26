@@ -46,6 +46,12 @@ async function main(): Promise<void> {
   // like an option (e.g. `--out=x.ifc`, `--help`, `--version`) is never parsed
   // as a CLI flag.
   const rawArgv = process.argv.slice(2);
+  if (rawArgv[0] === 'git-merge' && rawArgv.length === 6 && /^\d+$/.test(rawArgv[4])) {
+    activeCommand = 'git-merge';
+    routeConsoleDiagnosticsToStderr();
+    await (await import('./commands/git-merge.js')).gitMergeCommand(rawArgv.slice(1));
+    return;
+  }
   if (
     rawArgv[0] === 'git-diff' &&
     (
@@ -200,6 +206,10 @@ async function main(): Promise<void> {
       break;
     case 'git-diff':
       await (await import('./commands/git-diff.js')).gitDiffCommand(commandArgs);
+      break;
+    case 'git-merge':
+      routeConsoleDiagnosticsToStderr();
+      await (await import('./commands/git-merge.js')).gitMergeCommand(commandArgs);
       break;
     case 'git-setup':
       await (await import('./commands/git-setup.js')).gitSetupCommand(commandArgs);

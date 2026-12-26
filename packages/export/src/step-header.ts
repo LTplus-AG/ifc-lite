@@ -125,6 +125,7 @@ export function assembleExportResult(pass: ExportPass): StepExportResult {
       modifiedEntityCount,
       fileSize: content.byteLength,
       warnings: pass.warnings,
+      warningDetails: pass.warningDetails,
       georeferencingWarnings: pass.georeferencingWarnings,
       changedValues: pass.changedValues,
       unitWarnings: pass.unitWarnings,

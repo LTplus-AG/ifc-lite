@@ -35,6 +35,21 @@ function agree(a: DeclaredUnit = SI, b: DeclaredUnit = SI): boolean {
   return unitScalesEqual(a.scale, b.scale, DECLARED_SCALE_TOLERANCE);
 }
 
+/** What an undeclared area or volume unit follows: the square or cube of a project's declared length unit (#14995); unitless projects and other kinds stay SI. */
+function effectiveUnit(project: UnitSource, unitType: ValueUnit): DeclaredUnit {
+  const declared = project.units.get(unitType);
+  if (declared) return declared;
+  const length = project.units.get('LENGTHUNIT');
+  const readable = (scale: number) => (Number.isFinite(scale) && scale > 0 ? scale : Number.NaN);
+  if (length && unitType === 'AREAUNIT') {
+    return { scale: readable(length.scale ** 2), name: length.name ? `${length.name}\u00B2` : '' };
+  }
+  if (length && unitType === 'VOLUMEUNIT') {
+    return { scale: readable(length.scale ** 3), name: length.name ? `${length.name}\u00B3` : '' };
+  }
+  return SI;
+}
+
 /**
  * The compared units in which a project of the `later` model differs from `first`. Area and volume are
  * compared only between models of one length unit, since a differing length
@@ -44,7 +59,7 @@ function agree(a: DeclaredUnit = SI, b: DeclaredUnit = SI): boolean {
  */
 export function differingUnits(later: readonly UnitSource[], first: UnitSource, holds: (unitType: ValueUnit) => boolean): ComparedUnit[] {
   const differ = (project: UnitSource, unitType: ValueUnit) =>
-    !agree(project.units.get(unitType), first.units.get(unitType)) && holds(unitType);
+    !agree(effectiveUnit(project, unitType), effectiveUnit(first, unitType)) && holds(unitType);
   const sameLength = later.every(project => unitScalesEqual(project.length, first.length));
   const differing: ComparedUnit[] = [];
   if (!sameLength) differing.push('length');

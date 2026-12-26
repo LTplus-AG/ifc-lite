@@ -6,7 +6,8 @@
 
 import { useMemo } from 'react';
 import { useTranslation } from '@/i18n';
-import { buildRegionalCoverageSummary, type RegionalCoverageLayer } from '@/lib/site-context/regional-coverage';
+import type { RegionalCoverageLayer } from '@/lib/site-context/regional-coverage';
+import { regionalCoverageSummary } from '@/lib/site-context/regional-coverage-summary';
 
 const LAYER_KEY = {
   terrain: 'siteContext.category.terrain',
@@ -16,7 +17,7 @@ const LAYER_KEY = {
 
 export function RegionalCoverageSummary({ defaultOpen }: { defaultOpen: boolean }) {
   const { t } = useTranslation();
-  const entries = useMemo(() => buildRegionalCoverageSummary(), []);
+  const entries = useMemo(() => regionalCoverageSummary(), []);
 
   return (
     <details open={defaultOpen} className="space-y-1.5 border-t border-border pt-2" data-testid="regional-coverage-summary">

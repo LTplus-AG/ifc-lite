@@ -24,6 +24,7 @@ import { useGanttBarDrag } from './useGanttBarDrag';
 import { GanttTaskBar, taskPlaybackPhase } from './GanttTaskBar';
 import { GanttDependencyArrows } from './GanttDependencyArrows';
 import { GanttDragTooltip } from './GanttDragTooltip';
+import { sequencesInView, useGanttRowWindow } from './useGanttRowWindow';
 import { resolveActiveCalendar, getNonWorkingDayStarts, nextLocalDayStart } from './work-calendar';
 
 // Alias kept for local readability; binds to the shared constant so the
@@ -154,17 +155,14 @@ export const GanttTimeline = memo(function GanttTimeline({
     [playbackTime, range, pixelWidth],
   );
 
-  const handleContainerScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-    onScroll(e.currentTarget.scrollTop);
-  }, [onScroll]);
-
-  useLayoutEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    if (el.scrollTop !== scrollTop) {
-      el.scrollTop = scrollTop;
-    }
-  }, [scrollTop]);
+  // A dragged bar stays drawn when its row leaves the view.
+  const draggedRow = taskRowIndex.get(barDrag.live.taskGlobalId ?? '');
+  const pinned = useMemo(() => (draggedRow === undefined ? [] : [draggedRow]), [draggedRow]);
+  const { indices, first, last, handleScroll } = useGanttRowWindow({
+    count: rows.length, rowHeight: GANTT_ROW_HEIGHT, paneRef: containerRef, scrollTop, onScroll, pinned,
+  });
+  const sequences = useMemo(
+    () => sequencesInView(data.sequences, taskRowIndex, first, last), [data.sequences, taskRowIndex, first, last]);
 
   const handleTimelineClick = useCallback((e: React.MouseEvent<SVGSVGElement>) => {
     const target = e.currentTarget;
@@ -237,7 +235,8 @@ export const GanttTimeline = memo(function GanttTimeline({
     </>
   ), [nonWorkingDayStarts, ticks, range.start, range.end, pixelWidth, rowsHeight]);
 
-  const rowBackgroundLayer = useMemo(() => rows.map((row, i) => {
+  const rowBackgroundLayer = useMemo(() => indices.map((i) => {
+    const row = rows[i];
     const y = i * GANTT_ROW_HEIGHT;
     const isSel = selectedGlobalIds.has(row.task.globalId);
     const isHov = hoveredGlobalId === row.task.globalId;
@@ -258,13 +257,13 @@ export const GanttTimeline = memo(function GanttTimeline({
         onMouseLeave={() => onHover(null)}
       />
     );
-  }), [rows, selectedGlobalIds, hoveredGlobalId, pixelWidth, onHover]);
+  }), [rows, indices, selectedGlobalIds, hoveredGlobalId, pixelWidth, onHover]);
 
   return (
     <div
       ref={containerRef}
       className="h-full overflow-auto relative bg-gradient-to-b from-muted/10 to-transparent"
-      onScroll={handleContainerScroll}
+      onScroll={handleScroll}
       data-testid="gantt-timeline"
     >
       {/* Sticky header */}
@@ -298,6 +297,7 @@ export const GanttTimeline = memo(function GanttTimeline({
         height={rowsHeight}
         className="block cursor-crosshair"
         onClick={handleTimelineClick}
+        onMouseLeave={indices.length < rows.length ? () => onHover(null) : undefined}
         data-testid="gantt-timeline-body"
       >
         {staticGridLayer}
@@ -305,7 +305,7 @@ export const GanttTimeline = memo(function GanttTimeline({
 
         {/* Dependency arrows (drawn before bars so bars overlap) */}
         <GanttDependencyArrows
-          sequences={data.sequences}
+          sequences={sequences}
           taskRowIndex={taskRowIndex}
           taskEpochs={taskEpochs}
           rangeStart={range.start}
@@ -315,8 +315,8 @@ export const GanttTimeline = memo(function GanttTimeline({
 
         {/* Task bars — use the memoized taskEpochs map so we don't re-parse
             ISO datetimes on every playback tick. */}
-        {rows.map((row, i) => {
-          const { task } = row;
+        {indices.map((i) => {
+          const { task } = rows[i];
           const epochs = taskEpochs.get(task.globalId);
           const start = epochs?.start;
           const finish = epochs?.finish;

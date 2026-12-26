@@ -348,3 +348,52 @@ fn issue_15311_review_offset_unit_with_wrong_dimensions_is_unreadable() {
         assert_eq!(symbol_at(&properties, row), None);
     }
 }
+
+#[test]
+fn issue_15311_derived_unit_cannot_drop_an_unnamed_component() {
+    for unit in [
+        "#91=IFCCONVERSIONBASEDUNIT(#86,.THERMODYNAMICTEMPERATUREUNIT.,' ',#88);",
+        "#91=IFCCONVERSIONBASEDUNITWITHOFFSET(#86,.THERMODYNAMICTEMPERATUREUNIT.,$,#88,459.67);",
+    ] {
+        let (status, scale, symbol) = thermal_transmittance(unit);
+        assert_eq!(status, "unreadable");
+        assert_eq!(scale, None);
+        assert_eq!(symbol, None);
+    }
+}
+
+#[test]
+fn issue_15311_ratio_and_count_cannot_be_measured_in_metres() {
+    for measure in ["IFCRATIOMEASURE", "IFCPOSITIVERATIOMEASURE", "IFCNORMALISEDRATIOMEASURE", "IFCCOUNTMEASURE"] {
+        let ifc = MIXED_UNITS_IFC
+            .replace("IFCLENGTHMEASURE(5.),#6", &format!("{measure}(0.5),#6"))
+            .replace("IFCQUANTITYLENGTH('OwnMetre',$,#6,5.)", "IFCQUANTITYCOUNT('Items',$,#6,5.)");
+        let (properties, quantities, _) = payload_tables(&ifc);
+        for (table, column, name) in [
+            (&properties, "property_name", "OwnMetreHeight"),
+            (&quantities, "quantity_name", "Items"),
+        ] {
+            let row = row_named(table, column, name);
+            assert_eq!(status_at(table, row), "unreadable", "{measure} {name}");
+            assert_eq!(scale_at(table, row), None);
+            assert_eq!(symbol_at(table, row), None);
+        }
+    }
+}
+
+#[test]
+fn issue_15311_sets_declared_directly_take_their_context_units() {
+    let ifc = MIXED_UNITS_IFC.lines()
+        .filter(|line| !line.starts_with("#47=") && !line.starts_with("#48="))
+        .collect::<Vec<_>>().join("\n");
+    let ifc = append_records(&ifc, "#99=IFCRELDECLARES('Decl000000000000000001',$,$,$,#1,(#20,#30));");
+    let (properties, quantities, _) = payload_tables(&ifc);
+    for (table, column, name) in [
+        (&properties, "property_name", "ProjectHeight"),
+        (&quantities, "quantity_name", "HeightMm"),
+    ] {
+        let row = row_named(table, column, name);
+        assert_eq!(status_at(table, row), "declared");
+        assert_eq!(scale_at(table, row), Some(0.001));
+    }
+}

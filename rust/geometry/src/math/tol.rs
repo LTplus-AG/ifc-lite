@@ -38,9 +38,8 @@
 //! - [`PARAM_END_MARGIN`] is an absolute curve-parameter clamp, so a span
 //!   narrower than 1e-6 collapses to its start. C3 decides whether it
 //!   becomes relative to `t_max - t_min`.
-//! - [`PARTIAL_VOID_EPS`] is 1e-3 *model units* but is written (and was
-//!   commented) as 1 mm: a micrometre in a mm file. C3 decides whether it
-//!   takes `length_unit_scale`.
+//! - [`PARTIAL_VOID_EPS`] is 1e-3 *model units* but is written as 1 mm: a
+//!   micrometre in a mm file. C3 decides whether it takes `length_unit_scale`.
 //! - The `clash` crate keeps its own copies of [`F32_ULP_SCALE`] and
 //!   [`MIN_SIN_THETA`] (D21: clash does not depend on geometry). A test in
 //!   `tol_tests` reads clash's source and fails if either value moves.

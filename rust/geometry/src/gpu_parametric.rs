@@ -8,6 +8,8 @@
 //! Any unsupported profile, void, mapped item, boolean, texture, or limit overflow
 //! rolls back the writer checkpoint and returns `false` with zero records emitted.
 
+#[path = "gpu_parametric_closure.rs"]
+mod closure;
 #[path = "gpu_parametric_extrusion.rs"]
 mod extrusion;
 #[path = "gpu_parametric_profiles.rs"]
@@ -32,10 +34,10 @@ use crate::processors::{
 use crate::representation::{product_budget::admit_product, MAX_WALK_LEVELS};
 use crate::{GeometryRouter, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
+use closure::{cpu_extrusion_closes, cpu_may_drop_faces, parametric_record_matches_closure, slenderness};
 use extrusion::{
     axis_aligned_rect_matches_cpu, extrusion_rounding_bound, parametric_widths, profile_widths,
-    cpu_extrusion_closes, cpu_may_drop_faces, same_sampled_contours,
-    sampled_contour_matches_cpu, slenderness, within_volume_budget,
+    same_sampled_contours, sampled_contour_matches_cpu, within_volume_budget,
 };
 use nalgebra::{Matrix4, Point2, Translation3, Vector3};
 use profiles::extract_parametric_spec;
@@ -116,14 +118,7 @@ fn emit_extrusion(
             && axis_aligned_rect_matches_cpu(&item_frame, &placed, spec.hx, spec.hy, depth, router.unit_scale());
         if (within_bound || exact_rect())
             && is_placed_parametric_non_degenerate_in_f32(&aff, spec.hx, spec.hy, depth, spec.kind, &spec.params)
-            // Last, as it may mesh the extrusion on the CPU.
-            && (!cpu_may_drop_faces(
-                widths.x.min(widths.y), (spec.hx / spec.hy).max(spec.hy / spec.hx),
-                depth, local[(2, 2)], router.unit_scale(),
-            )
-                || ExtrudedAreaSolidProcessor::new(router.schema().clone())
-                    .lower(item, decoder, quality)
-                    .is_ok_and(|plan| cpu_extrusion_closes(&plan, router)))
+            && parametric_record_matches_closure(&spec, widths, local[(2, 2)], item, decoder, quality, router)
         {
             writer.push_parametric_extrusion(entity_id, color, &aff, spec.kind as u32, depth as f32, &spec.params);
             return true;

@@ -18,10 +18,15 @@ export function reviewStoreyInsertion(modelId: string, referenceId: number, fall
   const inventory = readStoreyInventory(target.dataStore, target.view);
   const home = inventory.storeys.find(storey => storey.expressId === referenceId);
   if (!home) return null;
-  const siblings = home.parentId === null ? [home] : inventory.storeys.filter(storey => storey.parentId === home.parentId);
-  const lowerRef = side === 'above' ? referenceId : siblings.filter(storey => storey.elevation < home.elevation).at(-1)?.expressId;
+  const siblings = home.parentId === null
+    ? [home]
+    : inventory.storeys
+        .filter(storey => storey.parentId === home.parentId)
+        .sort((a, b) => a.placementElevation - b.placementElevation || a.expressId - b.expressId);
+  const lowerRef = side === 'above' ? referenceId : siblings.filter(storey => storey.placementElevation < home.placementElevation).at(-1)?.expressId;
+  const lowerRecord = siblings.find(storey => storey.expressId === lowerRef);
   const lower = storeyRows(s, modelId).find(row => row.expressId === lowerRef);
-  if (!lower?.height) return null;
+  if (!lower?.height || !lowerRecord) return null;
   const lowerId = lower.expressId;
   const suggestion = storeySuggestion(s, modelId, lowerId, 'above', fallbackName);
   if (!suggestion) return null;
@@ -34,7 +39,7 @@ export function reviewStoreyInsertion(modelId: string, referenceId: number, fall
     const numbered = (n: number, width = digits.replace('-', '').length) => prefix + (n < 0 ? '-' : '') + String(Math.abs(n)).padStart(width, '0') + suffix;
     const candidates = siblings.flatMap(level => {
       const m = /^(.*?)(-?\d+)(\D*)$/.exec(level.Name.trim());
-      return level.elevation > lower.elevation && m && m[1] === prefix && m[3] === suffix && Number.isSafeInteger(Number(m[2]) + 1) && Number(m[2]) >= next
+      return level.placementElevation > lowerRecord.placementElevation && m && m[1] === prefix && m[3] === suffix && Number.isSafeInteger(Number(m[2]) + 1) && Number(m[2]) >= next
         ? [{ id: level.expressId, Name: numbered(Number(m[2]) + 1, m[2].replace('-', '').length) }] : [];
     });
     const occupied = new Set(siblings.filter(level => !candidates.some(c => c.id === level.expressId)).map(level => level.Name.toLowerCase()));
@@ -46,7 +51,8 @@ export function reviewStoreyInsertion(modelId: string, referenceId: number, fall
   }
   const plan = planStoreyLevelEdit(inventory, { kind: 'floorHeight', storeyId: lowerId, Height: lower.height * 2 });
   const params = { Name, Elevation: lower.elevation + lower.height, referenceStoreyId: lowerId };
-  const bindings = plan.refusals.length ? [] : planAttachmentBindings(inventory, params.Elevation, home.parentId).bindings;
+  const newFloorWorldZ = lowerRecord.usesPlacementElevation ? lowerRecord.placementElevation + lower.height : undefined;
+  const bindings = plan.refusals.length ? [] : planAttachmentBindings(inventory, params.Elevation, home.parentId, newFloorWorldZ).bindings;
   // Relative tops can still resize when physical floor frames differ from Elevation.
   const unchanged = new Set(bindings.filter(binding => binding.kind === 'wall' && Math.abs(binding.to - binding.from) < 1e-9).map(binding => binding.elementId));
   const reboundWallIds = plan.walls.filter(wall => wall.storeyId === lowerId && unchanged.has(wall.wallId)).map(wall => wall.wallId);

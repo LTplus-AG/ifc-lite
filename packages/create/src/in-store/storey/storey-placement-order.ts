@@ -5,15 +5,21 @@
 /**
  * Consistent vertical ordering for storeys (#15348): reuses `storeyPlanFrame`
  * to read composed placement-chain IFC Z in world-frame metres. If every
- * storey of a building carries a usable placement, that building orders and
- * measures by placement Z; if any storey in the building lacks one (unplaced,
- * tilted, cyclic, or unreadable), that whole building falls back to
- * `IfcBuildingStorey.Elevation` so the two height systems are never mixed.
+ * storey of a building carries a usable placement and no two storeys with
+ * distinct `Elevation` (> 1 mm) collapse onto one placeholder Z (< 0.1 mm),
+ * that building orders and measures by placement Z; otherwise that whole
+ * building falls back to `IfcBuildingStorey.Elevation`.
  */
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { storeyPlanFrame } from '../storey-plan-frame.js';
+import type { AnchorEntityReader } from '../resolve-anchor.js';
+import { storeyPlanFrames } from '../storey-plan-frame.js';
+import type { StoreyInventory, StoreyRecord } from './storey-model.js';
+
+/** Below `MIN_STOREY_SPACING` (1 mm) so an exact 1 mm gap is never treated as collapsed. */
+const PLACEHOLDER_Z_EPS = 1e-4;
+const DISTINCT_ELEVATION_EPS = 1e-3;
 
 export interface PlacementOrderInput {
   readonly expressId: number;
@@ -26,30 +32,54 @@ export interface PlacementOrderOutput {
   readonly usesPlacementElevation: boolean;
   /** Raw composed placement Z in world-frame metres when usable, else null. */
   readonly rawPlacement: number | null;
+  /** True when the building fell back because distinct `Elevation` levels share one placeholder Z. */
+  readonly collapsedPlaceholderZ: boolean;
 }
 
-function rawPlacementZ(
-  store: IfcDataStore,
-  view: MutablePropertyView | null | undefined,
-  storeyId: number,
-): number | null {
-  const z = storeyPlanFrame(store, storeyId, view)?.elevation;
+const placeholderRecords = new WeakSet<StoreyRecord>();
+const cachedBuildingSiblings = new WeakMap<StoreyInventory, Map<number, readonly StoreyRecord[]>>();
+
+export function markPlaceholderFallbackStorey(record: StoreyRecord, collapsed: boolean): StoreyRecord {
+  if (collapsed) placeholderRecords.add(record);
+  return record;
+}
+
+/** True when `record` belongs to a building that fell back due to collapsed placeholder placements. */
+export function isPlaceholderFallbackStorey(record: StoreyRecord): boolean {
+  return placeholderRecords.has(record);
+}
+
+function finiteElevation(z: number | undefined): number | null {
   return typeof z === 'number' && Number.isFinite(z) ? z : null;
+}
+
+function hasCollapsedPlaceholderZ(
+  items: ReadonlyArray<{ readonly row: PlacementOrderInput; readonly rawPlacement: number | null }>,
+): boolean {
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      if (Math.abs(items[i].row.elevation - items[j].row.elevation) > DISTINCT_ELEVATION_EPS
+        && Math.abs(items[i].rawPlacement! - items[j].rawPlacement!) < PLACEHOLDER_Z_EPS) return true;
+    }
+  }
+  return false;
 }
 
 /**
  * Compute consistent `placementElevation` and `usesPlacementElevation` per
- * building for a model's storeys, plus whether every storey in the model has a
- * usable placement (so cross-building ordering never mixes height systems).
+ * building for a model's storeys, plus whether every storey in the model uses
+ * placement elevations.
  */
 export function resolveStoreyPlacementHeights<T extends PlacementOrderInput>(
   store: IfcDataStore,
   view: MutablePropertyView | null | undefined,
   rows: readonly T[],
+  reader?: AnchorEntityReader,
 ): { readonly entries: Array<T & PlacementOrderOutput>; readonly allModelPlaced: boolean } {
+  const frames = storeyPlanFrames(store, rows.map((row) => row.expressId), view, reader);
   const raw = rows.map((row) => ({
     row,
-    rawPlacement: rawPlacementZ(store, view, row.expressId),
+    rawPlacement: finiteElevation(frames.get(row.expressId)?.elevation),
   }));
 
   const byBuilding = new Map<number, typeof raw>();
@@ -60,36 +90,85 @@ export function resolveStoreyPlacementHeights<T extends PlacementOrderInput>(
     const list = byBuilding.get(item.row.parentId);
     if (list) list.push(item); else byBuilding.set(item.row.parentId, [item]);
   }
-  const hasCollapsedPlaceholderZ = (items: typeof raw): boolean => {
-    for (let i = 0; i < items.length; i++) {
-      for (let j = i + 1; j < items.length; j++) {
-        if (Math.abs(items[i].row.elevation - items[j].row.elevation) > 1e-3
-          && Math.abs(items[i].rawPlacement! - items[j].rawPlacement!) <= 1e-3) return true;
-      }
-    }
-    return false;
-  };
-  const buildingUsesPlacement = new Map<number, boolean>();
+
+  const buildingState = new Map<number, { usesPlacement: boolean; collapsed: boolean }>();
   for (const [parentId, items] of byBuilding) {
-    buildingUsesPlacement.set(
-      parentId,
-      items.every((item) => item.rawPlacement !== null) && !hasCollapsedPlaceholderZ(items),
-    );
+    const allPlaced = items.every((item) => item.rawPlacement !== null);
+    const collapsed = allPlaced && hasCollapsedPlaceholderZ(items);
+    buildingState.set(parentId, { usesPlacement: allPlaced && !collapsed, collapsed });
   }
-  const allUnparentedUsable = raw.every((item) => item.rawPlacement !== null) && !hasCollapsedPlaceholderZ(raw);
+  const unparentedAllPlaced = !hasAnyBuilding && raw.every((item) => item.rawPlacement !== null);
+  const unparentedCollapsed = unparentedAllPlaced && hasCollapsedPlaceholderZ(raw);
 
   const entries = raw.map(({ row, rawPlacement }) => {
-    const usesPlacementElevation = row.parentId !== null
-      ? Boolean(buildingUsesPlacement.get(row.parentId))
-      : (hasAnyBuilding ? rawPlacement !== null : allUnparentedUsable);
+    let usesPlacementElevation: boolean;
+    let collapsedPlaceholderZ = false;
+    if (row.parentId !== null) {
+      const state = buildingState.get(row.parentId)!;
+      usesPlacementElevation = state.usesPlacement;
+      collapsedPlaceholderZ = state.collapsed;
+    } else if (hasAnyBuilding) {
+      usesPlacementElevation = rawPlacement !== null;
+    } else {
+      usesPlacementElevation = unparentedAllPlaced && !unparentedCollapsed;
+      collapsedPlaceholderZ = unparentedCollapsed;
+    }
     return {
       ...row,
       rawPlacement,
       usesPlacementElevation,
+      collapsedPlaceholderZ,
       placementElevation: usesPlacementElevation ? rawPlacement! : row.elevation,
     };
   });
   const allModelPlaced = entries.every((entry) => entry.usesPlacementElevation);
 
   return { entries, allModelPlaced };
+}
+
+/**
+ * Sort storeys bottom-to-top. When every building uses placement heights, all
+ * storeys sort globally by `placementElevation`; when any building falls back,
+ * each building still keeps its own internal `placementElevation` order so a
+ * placed building is never inverted by another building's fallback.
+ */
+export function sortStoreysConsistently<T extends Pick<StoreyRecord, 'expressId' | 'elevation' | 'placementElevation' | 'parentId'>>(
+  storeys: readonly T[],
+  allModelPlaced: boolean,
+): T[] {
+  const byPlacement = (a: T, b: T) => a.placementElevation - b.placementElevation || a.expressId - b.expressId;
+  if (allModelPlaced) return [...storeys].sort(byPlacement);
+  const groups = new Map<number | string, T[]>();
+  for (const storey of storeys) {
+    const key = storey.parentId !== null ? storey.parentId : `orphan:${storey.expressId}`;
+    const bucket = groups.get(key);
+    if (bucket) bucket.push(storey); else groups.set(key, [storey]);
+  }
+  const orderedGroups = [...groups.values()].map((bucket) => {
+    const sorted = [...bucket].sort(byPlacement);
+    let minElev = Infinity;
+    for (const s of sorted) if (s.elevation < minElev) minElev = s.elevation;
+    return { sorted, minElev, firstId: sorted[0].expressId };
+  }).sort((a, b) => a.minElev - b.minElev || a.firstId - b.firstId);
+  return orderedGroups.flatMap((group) => group.sorted);
+}
+
+/** Cached per-building sibling lists in consistent vertical order. */
+export function sortedBuildingSiblings(inventory: StoreyInventory, parentId: number): readonly StoreyRecord[] {
+  let byParent = cachedBuildingSiblings.get(inventory);
+  if (!byParent) {
+    byParent = new Map();
+    const grouped = new Map<number, StoreyRecord[]>();
+    for (const storey of inventory.storeys) {
+      if (storey.parentId === null) continue;
+      const list = grouped.get(storey.parentId);
+      if (list) list.push(storey); else grouped.set(storey.parentId, [storey]);
+    }
+    for (const [id, list] of grouped) {
+      list.sort((a, b) => a.placementElevation - b.placementElevation || a.expressId - b.expressId);
+      byParent.set(id, list);
+    }
+    cachedBuildingSiblings.set(inventory, byParent);
+  }
+  return byParent.get(parentId) ?? [];
 }

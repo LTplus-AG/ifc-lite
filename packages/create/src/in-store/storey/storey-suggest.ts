@@ -35,18 +35,19 @@ export function suggestStorey(
   const below = storeyNeighbour(inventory, storeyId, -1);
   const above = storeyNeighbour(inventory, storeyId, 1);
   const own = storeySpacingAbove(inventory, storeyId);
-  const under = below ? reference.elevation - below.elevation : null;
+  const under = below ? reference.placementElevation - below.placementElevation : null;
   const spacing = own ?? under ?? DEFAULT_STOREY_HEIGHT;
-  let elevation: number;
+  let delta: number;
   if (side === 'above') {
-    elevation = above ? reference.elevation + (above.elevation - reference.elevation) / 2 : reference.elevation + spacing;
+    delta = above ? (above.placementElevation - reference.placementElevation) / 2 : spacing;
   } else {
-    elevation = below ? reference.elevation - (reference.elevation - below.elevation) / 2 : reference.elevation - (under ?? spacing);
+    delta = below ? -(reference.placementElevation - below.placementElevation) / 2 : -(under ?? spacing);
   }
-  elevation = Math.round(elevation * 1000) / 1000;
+  const elevation = Math.round((reference.elevation + delta) * 1000) / 1000;
+  const appliedDelta = elevation - reference.elevation;
   const height = side === 'above'
-    ? (above ? above.elevation - elevation : spacing)
-    : reference.elevation - elevation;
+    ? (above ? (above.placementElevation - reference.placementElevation) - appliedDelta : spacing)
+    : -appliedDelta;
   return { Name: suggestName(inventory, reference.Name, side, fallbackName, reference.parentId), Elevation: elevation, Height: height, referenceStoreyId: storeyId };
 }
 

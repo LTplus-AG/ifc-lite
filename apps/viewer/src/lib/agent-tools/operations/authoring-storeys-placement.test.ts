@@ -12,10 +12,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { IfcParser } from '@ifc-lite/parser';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
-import { NEXT_STOREY_ABOVE, readStoreyInventory, readTopAttachment } from '@ifc-lite/create';
+import { NEXT_STOREY_ABOVE, readStoreyInventory, readTopAttachment, summarizeStoreys } from '@ifc-lite/create';
 import { createBimContext } from '@ifc-lite/sdk';
 import { useViewerStore } from '@/store';
 import { storeyAttachmentDisplay } from '@/lib/actions/storey-attachment-display';
+import { reviewStoreyInsertion } from '@/components/viewer/model/storeys/insert-storey';
+import { previewStoreyLevel, revertStoreyPreview } from '@/lib/storeys/storey-preview';
 import { LocalBackend } from '@/sdk/local-backend';
 import { loadStoreyAdapter } from '@/sdk/adapters/store-adapter-storey';
 import { createMainViewerToolHost } from '../main-viewer-host';
@@ -60,10 +62,10 @@ const STEP = [
   'END-ISO-10303-21;',
 ].join('\n');
 
-async function seedHost() {
+async function seedHost(stepText = STEP) {
   resetFeaturesForTest();
   await loadStoreyAdapter();
-  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(STEP).buffer as ArrayBuffer, { disableWorkerScan: true });
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(stepText).buffer as ArrayBuffer, { disableWorkerScan: true });
   const coord: CoordinateInfo = {
     originShift: { x: 0, y: 0, z: 0 },
     originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 10, z: 10 } },
@@ -80,12 +82,15 @@ async function seedHost() {
       collapsed: false,
       schemaVersion: 'IFC4',
       loadedAt: 0,
-      fileSize: STEP.length,
+      fileSize: stepText.length,
       idOffset: 0,
       maxExpressId: 1000,
     }]]),
     mutationViews: new Map(),
     storeEditors: new Map(),
+    undoStacks: new Map(),
+    redoStacks: new Map(),
+    mutationBatchTags: new Map(),
     editEnabled: true,
   });
   const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
@@ -143,5 +148,83 @@ describe('agent storey tools placement order (#15348 Part 2 red proofs)', () => 
     const display = storeyAttachmentDisplay(s, MODEL_ID, added.expressId, NEXT_STOREY_ABOVE);
     assert.equal(display?.from, 'Upper');
     assert.ok(display?.text.includes('Upper'), `expected Upper in display text: ${display?.text}`);
+  });
+
+  it('reviewStoreyInsertion picks physical lower storey and renumbers storeys above by placement', async () => {
+    const renamedStep = STEP.replace("'Ground'", "'Level 1'").replace("'Upper'", "'Level 2'");
+    await seedHost(renamedStep);
+    // Insert below Level 2 (#42) -> must pick physical lower storey Level 1 (#41) and renumber Level 2 -> Level 3.
+    const plan = reviewStoreyInsertion(MODEL_ID, 42, (i) => `Level ${i}`, 'below');
+    assert.ok(plan, 'expected insertion review below Level 2');
+    assert.equal(plan.params.referenceStoreyId, 41);
+    assert.equal(plan.params.Name, 'Level 2');
+    assert.deepEqual(plan.renames, [{ id: 42, Name: 'Level 3' }]);
+  });
+
+  it('buried preview cancel on 3-storey swapped Elevation restores Middle before Roof cleanly', async () => {
+    const swappedStep = [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+      "FILE_NAME('storeys.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      'DATA;',
+      "#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,(#3),#4);",
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      "#3=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#6,$);",
+      '#4=IFCUNITASSIGNMENT((#2));',
+      '#5=IFCCARTESIANPOINT((0.,0.,0.));',
+      '#6=IFCAXIS2PLACEMENT3D(#5,$,$);',
+      '#7=IFCLOCALPLACEMENT($,#6);',
+      "#8=IFCSITE('0000000000000000000002',$,'Site',$,$,#7,$,$,.ELEMENT.,$,$,$,$,$);",
+      '#10=IFCCARTESIANPOINT((0.,0.,0.));',
+      '#11=IFCAXIS2PLACEMENT3D(#10,$,$);',
+      '#12=IFCLOCALPLACEMENT(#7,#11);',
+      "#13=IFCBUILDING('0000000000000000000003',$,'Bldg',$,$,#12,$,$,.ELEMENT.,$,$,$);",
+      '#20=IFCCARTESIANPOINT((0.,0.,0.));',
+      '#21=IFCAXIS2PLACEMENT3D(#20,$,$);',
+      '#22=IFCLOCALPLACEMENT(#12,#21);',
+      "#41=IFCBUILDINGSTOREY('0000000000000000000041',$,'Ground',$,$,#22,$,$,.ELEMENT.,0.);",
+      '#30=IFCCARTESIANPOINT((0.,0.,3.));',
+      '#31=IFCAXIS2PLACEMENT3D(#30,$,$);',
+      '#32=IFCLOCALPLACEMENT(#12,#31);',
+      "#42=IFCBUILDINGSTOREY('0000000000000000000042',$,'Middle',$,$,#32,$,$,.ELEMENT.,6.);",
+      '#35=IFCCARTESIANPOINT((0.,0.,6.));',
+      '#36=IFCAXIS2PLACEMENT3D(#35,$,$);',
+      '#37=IFCLOCALPLACEMENT(#12,#36);',
+      "#43=IFCBUILDINGSTOREY('0000000000000000000043',$,'Roof',$,$,#37,$,$,.ELEMENT.,3.);",
+      "#14=IFCRELAGGREGATES('0000000000000000000004',$,$,$,#1,(#8));",
+      "#15=IFCRELAGGREGATES('0000000000000000000005',$,$,$,#8,(#13));",
+      "#16=IFCRELAGGREGATES('0000000000000000000006',$,$,$,#13,(#41,#42,#43));",
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+    ].join('\n');
+    await seedHost(swappedStep);
+    const preview = previewStoreyLevel(useViewerStore, MODEL_ID, { kind: 'floorHeight', storeyId: 41, Height: 8 });
+    assert.equal(preview.applied, true);
+    // Bury the preview with an unrelated wall add, then cancel.
+    const w = useViewerStore.getState().addWall(MODEL_ID, 41, { Start: [0, 0, 0], End: [4, 0, 0], Thickness: 0.2, Height: 2.5 });
+    assert.ok('expressId' in w, 'error' in w ? w.error : '');
+    assert.equal(revertStoreyPreview(useViewerStore), null, 'buried preview cancel must restore Middle before Roof');
+    const s = useViewerStore.getState();
+    const rows = summarizeStoreys(readStoreyInventory(s.models.get(MODEL_ID)!.ifcDataStore!, s.mutationViews.get(MODEL_ID)!));
+    assert.deepEqual(rows.map((r) => [r.Name, r.height]), [['Roof', null], ['Middle', 3], ['Ground', 3]]);
+  });
+
+  it('buried preview cancel on placeholder-Z building restores cleanly without refusal', async () => {
+    const placeholderStep = STEP
+      .replace('#30=IFCCARTESIANPOINT((0.,0.,3.5));', '#30=IFCCARTESIANPOINT((0.,0.,0.));')
+      .replace("'Ground',$,$,#22,$,$,.ELEMENT.,10.", "'L0',$,$,#22,$,$,.ELEMENT.,0.")
+      .replace("'Upper',$,$,#32,$,$,.ELEMENT.,2.", "'L1',$,$,#32,$,$,.ELEMENT.,3.");
+    await seedHost(placeholderStep);
+    const preview = previewStoreyLevel(useViewerStore, MODEL_ID, { kind: 'floorHeight', storeyId: 41, Height: 3.5 });
+    assert.equal(preview.applied, true);
+    const w = useViewerStore.getState().addWall(MODEL_ID, 41, { Start: [0, 0, 0], End: [4, 0, 0], Thickness: 0.2, Height: 2.5 });
+    assert.ok('expressId' in w, 'error' in w ? w.error : '');
+    assert.equal(revertStoreyPreview(useViewerStore), null, 'placeholder-Z buried preview cancel must succeed');
+    const s = useViewerStore.getState();
+    const rows = summarizeStoreys(readStoreyInventory(s.models.get(MODEL_ID)!.ifcDataStore!, s.mutationViews.get(MODEL_ID)!));
+    assert.deepEqual(rows.map((r) => [r.Name, r.elevation, r.height]), [['L1', 3, null], ['L0', 0, 3]]);
   });
 });

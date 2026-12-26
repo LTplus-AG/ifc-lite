@@ -25,12 +25,13 @@ import { ROOF_ATTACHMENT } from '../edit/wall-base-solid.js';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { refId } from '../host-geometry-frame.js';
+import { placementInAncestor, refId } from '../host-geometry-frame.js';
 import { storeyFloorWorld } from './storey-floor-frame.js';
 import { scaleWallQuantities, snapshotWallQuantities, wallQuantityBaseline, wallGeometry } from './wall-height-quantities.js';
+import { getModelLengthUnitScale } from '../edit/length-unit-scale.js';
 import { AnchorEntityReader } from '../resolve-anchor.js';
 import { effectiveStoreyElevation } from '../room-storey-elevation.js';
-import { resolveStoreyPlacementHeights } from './storey-placement-order.js';
+import { isPlaceholderFallbackStorey, resolveStoreyPlacementHeights } from './storey-placement-order.js';
 import { attachedKind, attachedTopWorldOrigin, levelTopFaceAbove, readAttachedTop, writeAttachedTop, MIN_ATTACHED_EXTENT } from './storey-attached.js';
 import { clearTopAttachment, homeStoreyOf, writeTopAttachment, NEXT_STOREY_ABOVE } from './storey-attachment.js';
 import { clearWallRoofClip, clipWallToRoof, roofUndersideWorld } from '../wall-roof-clip.js';
@@ -89,7 +90,9 @@ export function setTopConstraintInStore(store: IfcDataStore, editor: StoreEditor
       const storey = constraint.kind === 'storeyAbove'
         ? storeyNeighbour(inventory, home.expressId, 1)
         : inventory.storeys.find((candidate) => candidate.expressId === constraint.storeyId);
-      if (constraint.kind === 'storey' && (!storey || storey.parentId !== home.parentId || storey.placementElevation <= home.placementElevation)) {
+      if (constraint.kind === 'storey' && (!storey || storey.parentId !== home.parentId
+        || !Number.isFinite(home.placementElevation) || !Number.isFinite(storey.placementElevation)
+        || storey.placementElevation <= home.placementElevation)) {
         throw new Error(`#${constraint.storeyId} is not a storey above ${home.Name}`);
       }
       if (!storey) {
@@ -102,8 +105,11 @@ export function setTopConstraintInStore(store: IfcDataStore, editor: StoreEditor
         reach = current.world;
       } else {
         writeTopAttachment(view, elementId, storey.GlobalId, constraint.kind === 'storeyAbove' ? 'relative' : 'explicit');
-        // Storey floors in world Z: the target's floor frame where it has one.
-        reach = storeyFloorWorld(inventory, storey);
+        // Storey floors in world Z: when a building uses shared placeholder placements,
+        // offset from the home floor by the Elevation difference so the top is not collapsed to 0.
+        reach = isPlaceholderFallbackStorey(storey)
+          ? storeyFloorWorld(inventory, home) + (storey.elevation - home.elevation)
+          : storeyFloorWorld(inventory, storey);
       }
     }
     const top = topWorld(inventory, draft, elementId);
@@ -155,7 +161,7 @@ function storeyAboveOf(store: IfcDataStore, draft: StoreEditor, storeyId: number
   const siblingRows = [...storeys]
     .filter((id) => parentOf.get(id) === parent)
     .map((id) => ({ expressId: id, elevation: effectiveStoreyElevation(store, view, id), parentId: parent }));
-  const { entries } = resolveStoreyPlacementHeights(store, view, siblingRows);
+  const { entries } = resolveStoreyPlacementHeights(store, view, siblingRows, reader);
   const own = entries.find((entry) => entry.expressId === storeyId);
   if (!own) return null;
   let best: (typeof entries)[number] | null = null;
@@ -169,8 +175,24 @@ function storeyAboveOf(store: IfcDataStore, draft: StoreEditor, storeyId: number
   }
   if (!best) return null;
   const guid = reader.entity(best.expressId)?.attributes[0];
-  return typeof guid === 'string' ? { GlobalId: guid, floor: best.rawPlacement ?? best.elevation } : null;
+  let floor: number;
+  if (best.collapsedPlaceholderZ && own.rawPlacement !== null) {
+    floor = own.rawPlacement + (best.elevation - own.elevation);
+  } else if (best.rawPlacement !== null) {
+    floor = best.rawPlacement;
+  } else {
+    // Match `storeyFloorWorld` for a tilted placement where `storeyPlanFrame` returns null.
+    const placement = reader.storeyPlacementId(best.expressId);
+    const frame = placement === null ? null : placementInAncestor(reader, placement, null);
+    floor = frame ? frame.o[2] * safeScale(store) : best.elevation;
+  }
+  return typeof guid === 'string' ? { GlobalId: guid, floor } : null;
 }
+
+const safeScale = (store: IfcDataStore) => {
+  const scale = getModelLengthUnitScale(store);
+  return Number.isFinite(scale) && scale > 0 ? scale : 1;
+};
 
 /**
  * Record the authoring default on an element just drawn on `storeyId`

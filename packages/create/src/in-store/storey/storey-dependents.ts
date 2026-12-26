@@ -30,7 +30,8 @@ import { attachedKind, attachedTopDependency, attachedTopWorldOrigin, levelTopFa
 import { readTopAttachment } from './storey-attachment.js';
 import { attachedTopTarget } from './storey-attachment-target.js';
 import { wallQuantitySetCount } from './storey-level-write.js';
-import { siblingStoreys, storeyContents, storeyNeighbour, type StoreyInventory } from './storey-model.js';
+import { siblingStoreys, storeyContents, storeyNeighbour, type StoreyInventory, type StoreyRecord } from './storey-model.js';
+import { isPlaceholderFallbackStorey, sortedBuildingSiblings } from './storey-placement-order.js';
 import { storeyFloorWorld } from './storey-floor-frame.js';
 import { describeLength, storeyDeltasDiffer, type StoreyNotice, type StoreyRefusal } from './storey-validation.js';
 
@@ -284,18 +285,29 @@ export interface StoreyBinding {
 export function planAttachmentBindings(
   inventory: StoreyInventory, elevation: number, parentId: number | null, floorWorldZ?: number,
 ): { walls: WallHeightChange[]; bindings: StoreyBinding[]; unreadable: number[] } {
-  // Only storeys of the building the new storey joins.
-  const storeys = inventory.storeys.filter((storey) => storey.parentId === parentId);
-  const below = [...storeys].reverse().find((storey) => storey.elevation < elevation);
+  // Only storeys of the building the new storey joins, ordered in the same frame we compare in.
+  const rawStoreys = parentId !== null
+    ? sortedBuildingSiblings(inventory, parentId)
+    : inventory.storeys.filter((storey) => storey.parentId === parentId);
+  const usePlaced = rawStoreys.length > 0 && rawStoreys[0].usesPlacementElevation && floorWorldZ !== undefined;
+  const heightOf = (storey: StoreyRecord) => (usePlaced ? storey.placementElevation : storey.elevation);
+  const storeys = usePlaced
+    ? rawStoreys
+    : [...rawStoreys].sort((a, b) => a.elevation - b.elevation || a.expressId - b.expressId);
+  const newHeight = usePlaced ? floorWorldZ! : elevation;
+  const below = [...storeys].reverse().find((storey) => heightOf(storey) < newHeight);
   if (!below) return { walls: [], bindings: [], unreadable: [] };
-  const above = storeys.find((storey) => storey.elevation > below.elevation) ?? null;
+  const above = storeys.find((storey) => heightOf(storey) > heightOf(below)) ?? null;
   const target = editTarget(inventory);
-  const newFloor = floorWorldZ ?? storeyFloorWorld(inventory, below) + elevation - below.elevation;
+  const placeholder = isPlaceholderFallbackStorey(below);
+  const newFloor = floorWorldZ !== undefined && !placeholder
+    ? floorWorldZ
+    : storeyFloorWorld(inventory, below) + (elevation - below.elevation);
   if (!Number.isFinite(newFloor)) throw new Error('The new storey floor cannot be read');
   const bindings: StoreyBinding[] = [];
   const unreadable: number[] = [];
   // A read of the storey below; only its relatively attached elements are written.
-  for (const lower of storeys.filter(storey => storey.elevation === below.elevation)) {
+  for (const lower of storeys.filter(storey => heightOf(storey) === heightOf(below))) {
   for (const id of storeyContents(inventory, lower.expressId, Infinity)) {
     const kind = attachedKind(inventory.reader.entity(id)?.type);
     const attachment = kind ? readTopAttachment(inventory, id) : null;
@@ -307,7 +319,8 @@ export function planAttachmentBindings(
     // so later edits report it as not resized) but cannot be resized now.
     if (from === null) { unreadable.push(id); continue; }
     if (attachment.targetStoreyId !== null) {
-      bindings.push({ elementId: id, kind, storeyId: lower.expressId, previousTargetId: attachment.targetStoreyId, from, to: from + newFloor - storeyFloorWorld(inventory, above!) });
+      const aboveFloor = placeholder ? storeyFloorWorld(inventory, below) + (above!.elevation - below.elevation) : storeyFloorWorld(inventory, above!);
+      bindings.push({ elementId: id, kind, storeyId: lower.expressId, previousTargetId: attachment.targetStoreyId, from, to: from + newFloor - aboveFloor });
       continue;
     }
     if (origin === null || !Number.isFinite(origin)) { unreadable.push(id); continue; }

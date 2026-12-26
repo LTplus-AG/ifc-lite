@@ -89,20 +89,84 @@ export function storeyPlanFrame(
   if (!store.source) return null;
   const extractor = new EntityExtractor(store.source);
   const reader = view ? new AnchorEntityReader(store, view) : null;
-  const overlay: OverlayWallReader | undefined = reader ? {
-    getNewEntities: () => [], readEntity: id => {
+  const overlay = reader ? overlayFromReader(reader) : undefined;
+  let scale: number | null | undefined;
+  return readStoreyPlanFrame(
+    store,
+    extractor,
+    overlay,
+    Boolean(view),
+    storeyExpressId,
+    new Map(),
+    () => (scale === undefined ? (scale = safeLengthUnitScale(store.source, store.entityIndex, 'storeyPlanFrame')) : scale),
+  );
+}
+
+/**
+ * Batch variant of {@link storeyPlanFrame} that shares one extractor, overlay
+ * reader, entity cache, in-plan cache and length-unit scale across storeys.
+ */
+export function storeyPlanFrames(
+  store: IfcDataStore,
+  storeyExpressIds: readonly number[],
+  view?: MutablePropertyView | null,
+  existingReader?: AnchorEntityReader,
+): Map<number, StoreyPlanFrame | null> {
+  const result = new Map<number, StoreyPlanFrame | null>();
+  if (!store.source || storeyExpressIds.length === 0) {
+    for (const id of storeyExpressIds) result.set(id, null);
+    return result;
+  }
+  const extractor = new EntityExtractor(store.source);
+  const reader = view ? (existingReader ?? new AnchorEntityReader(store, view)) : null;
+  const overlay = reader ? overlayFromReader(reader, new Map()) : undefined;
+  const inPlanCache = new Map<number, boolean>();
+  let scale: number | null | undefined;
+  const getScale = () => (scale === undefined ? (scale = safeLengthUnitScale(store.source, store.entityIndex, 'storeyPlanFrame')) : scale);
+  for (const id of storeyExpressIds) {
+    result.set(id, readStoreyPlanFrame(store, extractor, overlay, Boolean(view), id, inPlanCache, getScale));
+  }
+  return result;
+}
+
+function overlayFromReader(
+  reader: AnchorEntityReader,
+  cache?: Map<number, { type: string; attributes: IfcAttributeValue[] } | null>,
+): OverlayWallReader {
+  return {
+    getNewEntities: () => [],
+    readEntity: (id) => {
+      if (cache?.has(id)) return cache.get(id)!;
       const record = reader.entity(id);
       // Native StoreEditor fields are strings/IfcAttributeValue positional values.
-      return record ? { type: record.type, attributes: record.attributes as IfcAttributeValue[] } : null;
+      const value = record ? { type: record.type, attributes: record.attributes as IfcAttributeValue[] } : null;
+      cache?.set(id, value);
+      return value;
     },
-  } : undefined;
+  };
+}
+
+function readStoreyPlanFrame(
+  store: IfcDataStore,
+  extractor: EntityExtractor,
+  overlay: OverlayWallReader | undefined,
+  hasView: boolean,
+  storeyExpressId: number,
+  inPlanCache: Map<number, boolean>,
+  getScale: () => number | null,
+): StoreyPlanFrame | null {
   const storey = readEntity(store, extractor, overlay, storeyExpressId);
-  if (!storey || (view && storey.type?.toUpperCase() !== 'IFCBUILDINGSTOREY')) return null;
+  if (!storey || (hasView && storey.type?.toUpperCase() !== 'IFCBUILDINGSTOREY')) return null;
   if (numericAttr(storey.attributes[5]) === null) return IDENTITY_FRAME; // ObjectPlacement
   const chain = storeyPlacementChain(store, extractor, overlay, storeyExpressId);
   if (!chain || chain.size === 0) return null;
   for (const placementId of chain.keys()) {
-    if (!placementIsInPlan(store, extractor, placementId, overlay)) return null;
+    let ok = inPlanCache.get(placementId);
+    if (ok === undefined) {
+      ok = placementIsInPlan(store, extractor, placementId, overlay);
+      inPlanCache.set(placementId, ok);
+    }
+    if (!ok) return null;
   }
   // `hops === chain.size` composes every link, so the result is expressed in
   // the frame the topmost link's parent would be in — the world frame, PROVIDED
@@ -119,7 +183,7 @@ export function storeyPlanFrame(
   // thousand times too far out: the origin below is a translation in file
   // units, so a millimetre model read as metres moves the room by
   // kilometres. Refuse.
-  const scale = safeLengthUnitScale(store.source, store.entityIndex, 'storeyPlanFrame');
+  const scale = getScale();
   if (scale === null) return null;
   return { origin: [frame.origin[0] * scale, frame.origin[1] * scale], axisX: frame.axisX, elevation: (frame.z ?? 0) * scale };
 }

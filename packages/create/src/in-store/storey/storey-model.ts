@@ -20,7 +20,9 @@ import { AnchorEntityReader } from '../resolve-anchor.js';
 import { refId } from '../host-geometry-frame.js';
 import { safeLengthUnitScale } from '../length-unit-scale.js';
 import { effectiveStoreyElevation } from '../room-storey-elevation.js';
-import { resolveStoreyPlacementHeights } from './storey-placement-order.js';
+import {
+  markPlaceholderFallbackStorey, resolveStoreyPlacementHeights, sortedBuildingSiblings, sortStoreysConsistently,
+} from './storey-placement-order.js';
 import type { StoreyRefusal } from './storey-validation.js';
 
 /** A mutation plan refuses a storey holding more products than this; read-only listings count past it. */
@@ -221,9 +223,11 @@ export function readStoreyInventory(store: IfcDataStore, view: MutablePropertyVi
       aggregateRelId: aggregate?.id ?? null,
     });
   }
-  const { entries, allModelPlaced } = resolveStoreyPlacementHeights(store, view, rawStoreys);
-  const storeys: StoreyRecord[] = entries.map(({ rawPlacement: _raw, ...record }) => record)
-    .sort((a, b) => (allModelPlaced ? a.placementElevation - b.placementElevation : a.elevation - b.elevation) || a.expressId - b.expressId);
+  const { entries, allModelPlaced } = resolveStoreyPlacementHeights(store, view, rawStoreys, reader);
+  const storeys: StoreyRecord[] = sortStoreysConsistently(
+    entries.map(({ rawPlacement: _raw, collapsedPlaceholderZ, ...record }) => markPlaceholderFallbackStorey(record, collapsedPlaceholderZ)),
+    allModelPlaced,
+  );
   const inventory: StoreyInventory = {
     store, view, reader, scale, schema: String(store.schemaVersion ?? 'IFC4').toUpperCase(), storeys,
     get relationships() { return full().relationships; },
@@ -251,9 +255,7 @@ export function siblingStoreys(inventory: StoreyInventory, storeyId: number): St
   // A storey no building aggregates belongs to no sequence: two such storeys
   // may stand in different buildings, so neither is the other's neighbour.
   if (record.parentId === null) return [record];
-  return inventory.storeys
-    .filter((storey) => storey.parentId === record.parentId)
-    .sort((a, b) => a.placementElevation - b.placementElevation || a.expressId - b.expressId);
+  return [...sortedBuildingSiblings(inventory, record.parentId)];
 }
 
 /** The storey directly above / below in vertical order within its building, or null. */

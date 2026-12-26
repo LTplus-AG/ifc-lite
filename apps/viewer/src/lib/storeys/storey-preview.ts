@@ -25,7 +25,7 @@
  */
 
 import { refused } from '@/lib/refusal';
-import { planStoreyLevelEdit, readStoreyInventory, type StoreyLevelEdit, type StoreyLevelPlan } from '@ifc-lite/create';
+import { planStoreyLevelEdit, readStoreyInventory, type StoreyInventory, type StoreyLevelEdit, type StoreyLevelPlan } from '@ifc-lite/create';
 import type { TransactionStore } from '@/lib/commands/modeling/transaction';
 import type { ViewerState } from '@/store';
 import { denialRefusal, transientMutationDenialReason } from '@/store/mutation-permission';
@@ -66,12 +66,13 @@ export function previewStoreyLevel(store: TransactionStore, modelId: string, edi
   const refused = revertStoreyPreview(store);
   if (refused && !refused.ok) return { plan: null, applied: false, outcome: refused };
   const target = modelEditTarget(store.getState(), modelId);
-  const plan = target ? planStoreyLevelEdit(readStoreyInventory(target.dataStore, target.view), edit) : null;
-  if (!plan || plan.refusals.length > 0 || plan.storeys.length === 0 || store.getState().collabSession) {
+  const inventory = target ? readStoreyInventory(target.dataStore, target.view) : null;
+  const plan = inventory ? planStoreyLevelEdit(inventory, edit) : null;
+  if (!plan || !inventory || plan.refusals.length > 0 || plan.storeys.length === 0 || store.getState().collabSession) {
     return { plan, applied: false, outcome: null };
   }
   const redoBefore = store.getState().redoStacks.get(modelId);
-  const inverse = inverseOf(plan);
+  const inverse = inverseOf(plan, inventory);
   const outcome = commitStoreyOp(store, modelId, { kind: 'level', edit });
   if (outcome.ok && outcome.batchId) active = { modelId, batchId: outcome.batchId, redoBefore, inverse };
   return { plan, applied: outcome.ok, outcome };
@@ -159,8 +160,14 @@ export function hasStoreyPreview(): boolean {
  * an order that never passes a neighbour: storeys returning down go lowest
  * first, storeys returning up go highest first.
  */
-function inverseOf(plan: StoreyLevelPlan): StoreyLevelEdit[] {
-  const down = plan.storeys.filter((move) => move.to > move.from).sort((a, b) => a.to - b.to);
-  const up = plan.storeys.filter((move) => move.to < move.from).sort((a, b) => b.to - a.to);
+function inverseOf(plan: StoreyLevelPlan, inventory: StoreyInventory): StoreyLevelEdit[] {
+  const heightOf = (id: number, fallback: number) =>
+    inventory.storeys.find((storey) => storey.expressId === id)?.placementElevation ?? fallback;
+  const down = plan.storeys
+    .filter((move) => move.to > move.from)
+    .sort((a, b) => heightOf(a.expressId, a.to) - heightOf(b.expressId, b.to));
+  const up = plan.storeys
+    .filter((move) => move.to < move.from)
+    .sort((a, b) => heightOf(b.expressId, b.to) - heightOf(a.expressId, a.to));
   return [...down, ...up].map((move) => ({ kind: 'elevation', storeyId: move.expressId, Elevation: move.from }));
 }

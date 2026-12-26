@@ -30,6 +30,7 @@ import { effectiveReferencers } from '@ifc-lite/export';
 import { StoreEditor } from '@ifc-lite/mutations';
 import { walkPlacementChain } from '@ifc-lite/data';
 import { refId, type Vec3 } from '../host-geometry-frame.js';
+import { isPlaceholderFallbackStorey, sortedBuildingSiblings } from './storey-placement-order.js';
 import {
   crossStoreyRefusal, siblingStoreys, walkStoreyContents, storeyNeighbour, storeyRecord, storeyTooLarge,
   STOREY_CONTENT_LIMIT, type StoreyInventory, type StoreyRecord,
@@ -122,10 +123,16 @@ function neighbourRefusals(storey: StoreyRecord, target: number, below: StoreyRe
   const check = (neighbour: StoreyRecord | null, gap: number, side: 'below' | 'above') => {
     if (!neighbour || gap >= MIN_STOREY_SPACING) return;
     const crossing = gap <= -MIN_STOREY_SPACING;
+    const physicalGap = Math.abs(neighbour.placementElevation - storey.placementElevation);
+    const elevDisagrees = storey.usesPlacementElevation
+      && Math.abs((neighbour.placementElevation - storey.placementElevation) - (neighbour.elevation - storey.elevation)) > 1e-3;
+    const crossingMessage = elevDisagrees
+      ? `${storey.Name} shifted by ${describeLength(Math.abs(delta))} would pass ${neighbour.Name} ${side} it (current gap ${describeLength(physicalGap)})`
+      : `${storey.Name} at ${describeElevation(target)} would pass ${neighbour.Name} (${describeElevation(neighbour.elevation)}) ${side} it`;
     refusals.push({
       code: crossing ? 'crossing' : 'spacing',
       message: crossing
-        ? `${storey.Name} at ${describeElevation(target)} would pass ${neighbour.Name} (${describeElevation(neighbour.elevation)}) ${side} it`
+        ? crossingMessage
         : `${storey.Name} at ${describeElevation(target)} would leave no height between it and ${neighbour.Name}`,
       params: { storey: storey.Name, neighbour: neighbour.Name, elevation: target, neighbourElevation: neighbour.elevation, side },
     });
@@ -165,9 +172,9 @@ function storeyDeltas(inventory: StoreyInventory, edit: StoreyLevelEdit): Map<nu
     }];
   }
   const delta = edit.Height - (above.placementElevation - storey.placementElevation);
-  // Every storey above in the same building; another building's storeys stay.
+  // Every strictly higher storey in the same building; equal-height peers and other buildings stay.
   const siblings = siblingStoreys(inventory, storey.expressId);
-  return new Map(siblings.slice(siblings.indexOf(storey) + 1).map((moved) => [moved.expressId, delta]));
+  return new Map(siblings.filter((moved) => moved.placementElevation > storey.placementElevation).map((moved) => [moved.expressId, delta]));
 }
 
 export interface StoreyLevelPlanOptions {
@@ -198,18 +205,25 @@ export function planStoreyLevelEdit(inventory: StoreyInventory, edit: StoreyLeve
   /** World-Z delta each product must end with, file units. */
   const intent = new Map<number, number>();
   const contents = new Map<number, Set<number>>();
+  /** Products whose storey keeps a shared placeholder placement, so they must lift directly. */
+  const placeholderContents = new Set<number>();
   for (const [storeyId, delta] of deltas) {
+    const record = storeyRecord(inventory, storeyId);
     const native = delta / scale;
-    intent.set(storeyId, native);
+    const keepPlaceholder = isPlaceholderFallbackStorey(record);
+    intent.set(storeyId, keepPlaceholder ? 0 : native);
     const walked = planning.walks.get(storeyId);
-    if (!walked || walked.contents.size > STOREY_CONTENT_LIMIT) return emptyPlan(edit, [storeyTooLarge(storeyRecord(inventory, storeyId))]);
+    if (!walked || walked.contents.size > STOREY_CONTENT_LIMIT) return emptyPlan(edit, [storeyTooLarge(record)]);
     const held = walked.contents;
     // A product another storey contains, hosted here, comes apart unless its storey moves by as much.
     const apart = new Map([...walked.foreign].filter(([, own]) => Math.abs((deltas.get(own) ?? 0) - delta) > EPS));
-    const split = crossStoreyRefusal(inventory, storeyRecord(inventory, storeyId), apart);
+    const split = crossStoreyRefusal(inventory, record, apart);
     if (split) refusals.push(split);
     contents.set(storeyId, held);
-    for (const id of held) if (!intent.has(id)) intent.set(id, native);
+    for (const id of held) {
+      if (!intent.has(id)) intent.set(id, native);
+      if (keepPlaceholder) placeholderContents.add(id);
+    }
   }
 
   const referencers = effectiveReferencers(inventory.store, inventory.view);
@@ -236,7 +250,9 @@ export function planStoreyLevelEdit(inventory: StoreyInventory, edit: StoreyLeve
     if (previous !== undefined && Math.abs(previous - target) > EPS) conflicts.add(placement);
     nodeIntent.set(placement, previous ?? target);
   };
-  for (const product of intent.keys()) if (storeyIds.has(product) || planning.index.get(product)?.exceptional !== false) claim(product);
+  for (const product of intent.keys()) {
+    if (storeyIds.has(product) || placeholderContents.has(product) || planning.index.get(product)?.exceptional !== false) claim(product);
+  }
 
   const written = new Map<number, number>();
   const solve = () => {
@@ -335,9 +351,7 @@ function spacingChanges(inventory: StoreyInventory, deltas: ReadonlyMap<number, 
   const parents = new Set(inventory.storeys.map((storey) => storey.parentId).filter((id) => id !== null));
   for (const parentId of parents) {
     // Gaps are measured between consecutive storeys of one building.
-    const storeys = inventory.storeys
-      .filter((storey) => storey.parentId === parentId)
-      .sort((a, b) => a.placementElevation - b.placementElevation || a.expressId - b.expressId);
+    const storeys = sortedBuildingSiblings(inventory, parentId);
     for (let i = 0; i + 1 < storeys.length; i++) {
       const lower = storeys[i], upper = storeys[i + 1];
       const from = upper.placementElevation - lower.placementElevation, to = at(upper) - at(lower);

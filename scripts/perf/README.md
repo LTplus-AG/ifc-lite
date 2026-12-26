@@ -1158,7 +1158,7 @@ must be checked on cold misses.
 **Shipped.** A property or quantity rule names a set, but the filter evaluator
 decoded every set of every element. It now reads the set names first and
 decodes only what a rule of the run can match (`asked-set-reads.ts` in
-`@ifc-lite/rules`, over `createNamedSetReader`). The rules that ask for absence
+`@ifc-lite/rules`, over `createSourceSetReader`). The rules that ask for absence
 gain as well: they too are decided by the rows of the named set alone.
 
 Lessons:
@@ -1166,7 +1166,7 @@ Lessons:
 - A gate on `store.getProperties` being the parser's own reader shuts out every
   model that comes from the parse worker or the cache, so a gain measured on a
   directly parsed store would not have reached the viewer. The evaluator reads
-  the file whatever is on the store, so it asks for that with `fromSource`.
+  the file whatever is on the store, so its reader does as well.
 - **Rejected: the same for a mutation view without edits.** Such a view is not
   the same as no view. It can have another reader or an element that stands for
   another, it reads a repeated relationship record in its own way, and it has

@@ -7,7 +7,7 @@ import { StepTokenizer } from '../src/tokenizer.js';
 import { ColumnarParser, extractPropertiesOnDemand, type IfcDataStore } from '../src/columnar-parser.js';
 import { COMPLEX_PROPERTY_BUDGET_MARKER, complexPropertyOutputBudget } from '../src/property-complex-value.js';
 import { complexPropertyCuts } from '../src/complex-property-store.js';
-import { createNamedSetReader } from '../src/named-set-reader.js';
+import { createNamedSetReader, createSourceSetReader } from '../src/named-set-reader.js';
 
 /**
  * #7675, #7718 round-2 review finding 2: the bulk paths (lists, IDS, compare,
@@ -89,53 +89,55 @@ describe('a complex property shared by many entities (#7675)', () => {
     }
   });
 
-  it('reads the sets whose names a function accepts, and the file where a host put other readers (#15259)', async () => {
-    const wall = (id: number) => `#${id}=IFCWALL('W${String(id).padStart(21, '0')}',$,'W',$,$,$,$,$,$);`;
+  /** Walls 1, 2, ..., each with a property set and a quantity set of every name in its list. */
+  const wallsWith = (...walls: string[][]) => parse(["#900=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);", "#901=IFCQUANTITYLENGTH('Q',$,$,1.,$);",
+    ...walls.flatMap((names, w) => [
+      `#${w + 1}=IFCWALL('W${String(w).padStart(21, '0')}',$,'W',$,$,$,$,$,$);`,
+      ...names.flatMap((name, i) => {
+        const id = 100 * (w + 1) + 4 * i;
+        return [`#${id}=IFCPROPERTYSET('P${String(id).padStart(21, '0')}',$,'${name}',$,(#900));`,
+          `#${id + 1}=IFCELEMENTQUANTITY('Q${String(id).padStart(21, '0')}',$,'${name}',$,$,(#901));`,
+          `#${id + 2}=IFCRELDEFINESBYPROPERTIES('R${String(id).padStart(21, '0')}',$,$,$,(#${w + 1}),#${id});`,
+          `#${id + 3}=IFCRELDEFINESBYPROPERTIES('S${String(id).padStart(21, '0')}',$,$,$,(#${w + 1}),#${id + 1});`];
+      }),
+    ])].join('\n'));
+
+  it('has a reader of one kind of set, by name or by a test of names, from the file whatever is on the store (#15259)', async () => {
     const names = ['Pset_WallCommon', 'Pset_DoorCommon', 'Other'];
-    const store = await parse([wall(1), "#2=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);", "#3=IFCQUANTITYLENGTH('Q',$,$,1.,$);",
-      ...names.flatMap((name, i) => [
-        `#${10 + i}=IFCPROPERTYSET('P${String(i).padStart(21, '0')}',$,'${name}',$,(#2));`,
-        `#${20 + i}=IFCELEMENTQUANTITY('Q${String(i).padStart(21, '0')}',$,'${name}',$,$,(#3));`,
-        `#${30 + i}=IFCRELDEFINESBYPROPERTIES('R${String(i).padStart(21, '0')}',$,$,$,(#1),#${10 + i});`,
-        `#${40 + i}=IFCRELDEFINESBYPROPERTIES('S${String(i).padStart(21, '0')}',$,$,$,(#1),#${20 + i});`,
-      ])].join('\n'));
-    const common = (name: string) => name.endsWith('Common');
-    const reader = createNamedSetReader(store)!;
-    expect(reader.propertySets!(1, common)).toEqual(extractPropertiesOnDemand(store, 1).slice(0, 2));
-    expect(reader.quantitySets!(1, common).map((set) => set.name)).toEqual(names.slice(0, 2));
-    expect(reader.propertySets!(1, 'Other').map((set) => set.name)).toEqual(['Other']);
-    const forgetful = createNamedSetReader(store, { keep: false })!;
-    expect(forgetful.propertySets!(1, common)).toEqual(reader.propertySets!(1, common));
-    expect(forgetful.quantitySets!(1, common)).toEqual(reader.quantitySets!(1, common));
-    expect(forgetful.quantitySets!(1, 'Other').map((set) => set.name)).toEqual(['Other']);
-
-    store.getProperties = () => [];
+    const store = await wallsWith(names);
+    store.getProperties = store.getQuantities = () => [];
     expect(createNamedSetReader(store)).toBeUndefined();
-    expect(createNamedSetReader(store, { fromSource: true })!.propertySets!(1, common)).toHaveLength(2);
+    const properties = createSourceSetReader(store, 'propertySets')!, quantities = createSourceSetReader(store, 'quantitySets')!;
+    const common = (name: string) => name.endsWith('Common');
+    // Several rounds: whether it looks at the name first depends on the sets before.
+    for (let round = 0; round < 6; round++) {
+      expect(properties(1, common)).toEqual(extractPropertiesOnDemand(store, 1).slice(0, 2));
+      expect(quantities(1, common).map((set) => set.name)).toEqual(names.slice(0, 2));
+      for (const read of [properties, quantities]) {
+        expect(read(1, 'Other').map((set) => set.name)).toEqual(['Other']);
+        expect(read(1, () => true).map((set) => set.name)).toEqual(names);
+        expect(read(1, 'Nowhere')).toEqual([]);
+        expect(read(2, 'Other')).toEqual([]);
+      }
+    }
+    // Nothing is kept.
+    expect(properties(1, 'Other')[0]).not.toBe(properties(1, 'Other')[0]);
   });
 
-  it('keeps every decoded set, however large, unless told not to (#15259)', async () => {
-    const store = await parse([10, 90_000, 90_000].flatMap((size, i) => [
-      `#${1 + i}=IFCWALL('W${String(i).padStart(21, '0')}',$,'W',$,$,$,$,$,$);`,
-      `#${10 + i}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('${'x'.repeat(size)}'),$);`,
-      `#${20 + i}=IFCPROPERTYSET('P${String(i).padStart(21, '0')}',$,'S',$,(#${10 + i}));`,
-      `#${30 + i}=IFCRELDEFINESBYPROPERTIES('R${String(i).padStart(21, '0')}',$,$,$,(#${1 + i}),#${20 + i});`,
-    ]).join('\n'));
-    const keeping = createNamedSetReader(store)!.propertySets!;
-    const first = [1, 2, 3].map((wall) => keeping(wall, 'S')[0]);
-    [1, 2, 3].forEach((wall, i) => expect(keeping(wall, 'S')[0]).toBe(first[i]));
-    const { propertySets } = createNamedSetReader(store, { keep: false })!;
-    expect(propertySets!(2, 'S')).toEqual([first[1]]);
-    expect(propertySets!(2, 'S')[0]).not.toBe(propertySets!(2, 'S')[0]);
-    expect(propertySets!(2, 'Other')).toEqual([]);
-  });
-
-  it('reads one kind of set alone, without building the map of the other', async () => {
-    const store = await parse(sharedSetFile(3));
+  it('reads one kind of set without building the map of the other', async () => {
+    const store = await wallsWith(['S']);
     Object.defineProperty(store, 'onDemandQuantityMap', { get: () => { throw new Error('built'); } });
-    const reader = Object.freeze(createNamedSetReader(store, { fromSource: true, only: 'propertySets' })!);
-    expect(reader.quantitySets).toBeUndefined();
-    expect(reader.propertySets!(100, extractPropertiesOnDemand(store, 100)[0].name)).toHaveLength(1);
-    expect(createNamedSetReader(store, { only: 'propertySets' })?.propertySets).toBeDefined();
+    expect(createSourceSetReader(store, 'propertySets')!(1, 'S')).toHaveLength(1);
+    store.onDemandPropertyMap = new Map();
+    expect(createSourceSetReader(store, 'propertySets')).toBeUndefined();
+  });
+
+  it('passes over a set whose name has a malformed escape, as the full read does', async () => {
+    const store = await wallsWith([`\\S\\${String.fromCodePoint(0x10ffff)}`, 'S'], ['S']);
+    expect(extractPropertiesOnDemand(store, 1).map((set) => set.name)).toEqual(['S']);
+    const named = createNamedSetReader(store)!;
+    for (const read of [named.propertySets!, named.quantitySets!, createSourceSetReader(store, 'propertySets')!, createSourceSetReader(store, 'quantitySets')!]) {
+      for (const wall of [1, 2, 2, 2, 1]) expect(read(wall, 'S').map((set) => set.name)).toEqual(['S']);
+    }
   });
 });

@@ -317,9 +317,7 @@ console.log(`Description: ${attrs.description}`);
 
 To look for one set on many elements, use `createNamedSetReader(store)`. It reads
 the name of a set before its members, so the other sets are not decoded. It keeps
-what it decoded: make one per search and drop it, or pass `{ keep: false }` for a
-search over a large model. In place of a name you can pass a function that tests names.
-Pass the same function for the whole search.
+what it decoded: make one per search and drop it.
 
 ```typescript
 import { createNamedSetReader } from '@ifc-lite/parser';
@@ -333,10 +331,24 @@ for (const id of wallIds) {
 ```
 
 It is `undefined` for a store that does not read its sets from STEP bytes, or
-whose `getProperties` or `getQuantities` was replaced. With
-`createNamedSetReader(store, { fromSource: true })` such a replacement does not
-count, as for `extractPropertiesOnDemand`, and `only: 'propertySets'` leaves the
-quantity sets alone. It does not see unsaved edits.
+whose `getProperties` or `getQuantities` was replaced. It does not see unsaved
+edits.
+
+`createSourceSetReader(store, 'propertySets')`, or `'quantitySets'`, reads one
+kind of set. It takes a name or a test of names, always reads the file, as
+`extractPropertiesOnDemand` does without a view, and keeps no sets between
+elements. The test must give the same answer each time for the same name, which
+a regular expression with the flag `g` or `y` does not.
+
+```typescript
+import { createSourceSetReader } from '@ifc-lite/parser';
+
+const read = createSourceSetReader(store, 'propertySets');
+for (const id of wallIds) {
+  const common = read?.(id, (name) => name.endsWith('Common')) ?? [];
+  console.log(common.map((set) => set.name));
+}
+```
 
 `extractAllEntityAttributes(store, wallId, { includeDisplaySkipped: true })`
 includes populated attributes such as `GlobalId`, `OwnerHistory`,

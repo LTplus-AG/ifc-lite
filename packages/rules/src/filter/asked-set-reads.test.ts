@@ -252,6 +252,14 @@ describe('a filter that reads sets by name, during and across runs (#15259)', ()
     }).then((found) => ({ ids: found.map((e) => e.expressId), steps }));
   };
 
+  it('passes over a set whose name has a malformed escape, in any order of elements', async () => {
+    const store = await parse([...twoWalls('x').map((record) => record.replace('(#10,#11)', '(#10)')), `#30=IFCPROPERTYSET('${guid(30)}',$,'\\S\\${String.fromCodePoint(0x10ffff)}',$,(#20));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(31)}',$,$,$,(#11),#30);`]);
+    for (const candidateExpressIds of [[10, 11], [11, 10]]) {
+      expect(evaluateFilterRules('m', store, [property('S')], 'AND', { ...ALL, candidateExpressIds }).map((e) => e.expressId)).toEqual([10]);
+    }
+  });
+
   it('sees an edit made while it pauses', async () => {
     const store = await parse(twoWalls('x'));
     const view = viewOf(store);
@@ -308,6 +316,17 @@ describe('a filter that reads sets by name, during and across runs (#15259)', ()
     host.setOnDemandExtractor((id) => id === 11 ? [{ name: 'S', globalId: guid(21), properties: [{ name: 'A', type: PropertyValueType.String, value: 'host' }] }] : []);
     expect(ids(host)).toEqual([]);
     expect(ids(host, 'host')).toEqual([11]);
+  });
+
+  it.each(['without a view', 'with a view'])('fails for a pattern the matcher refuses only where a row is compared: %s', async (label) => {
+    const store = await parse([...twoWalls('x').map((record) => record.replace('(#10,#11)', '(#10)')), `#30=IFCPROPERTYSET('${guid(30)}',$,'Empty',$,());`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(31)}',$,$,$,(#11),#30);`]);
+    // 195 characters, but 260 in the source of the expression, where each slash is escaped.
+    const refused = property('a/b'.repeat(65), 'A', { setNameKind: 'regex' });
+    const run = (rules: FilterRule[], id: number) => evaluateFilterRules('m', store, rules, 'AND', { ...ALL, candidateExpressIds: [id], ...(label === 'with a view' && { mutationView: viewOf(store) }) });
+    expect(run([property('Nowhere'), refused], 10)).toEqual([]);
+    expect(run([refused], 11)).toEqual([]);
+    expect(() => run([refused], 10)).toThrow('rejected name pattern');
   });
 
   it.each<[string, readonly FilterRule[], number]>([

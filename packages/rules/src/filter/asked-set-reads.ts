@@ -10,8 +10,8 @@
  */
 
 import {
-  createNamedSetReader,
-  type extractPropertiesOnDemand, type extractQuantitiesOnDemand, type IfcDataStore, type NamedSetReader,
+  createSourceSetReader,
+  type extractPropertiesOnDemand, type extractQuantitiesOnDemand, type IfcDataStore,
 } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { compileGuardedRegex } from '@ifc-lite/regex-guard';
@@ -43,11 +43,11 @@ type SetRule = PropertyRule | QuantityRule;
  * with slashes count as well, which costs time and changes no answer.
  */
 function mayNotCompile(name: string, kind: TextKind | undefined): boolean {
-  const end = name.lastIndexOf('/');
   if (kind === 'literal' || (kind === undefined && !name.startsWith('/'))) return false;
+  const pattern = kind === 'regex' ? `/${name}/` : name, end = pattern.lastIndexOf('/');
   try {
-    if (kind === 'regex') compileGuardedRegex(name);
-    else compileGuardedRegex(name.slice(1, end), name.slice(end + 1));
+    // The matcher checks the source of the expression, which can be longer than the name: `/` is escaped in it.
+    compileGuardedRegex(new RegExp(pattern.slice(1, end), pattern.slice(end + 1)).source);
     return false;
   } catch {
     // swallow-ok: the caller then reads all sets, and the rule itself warns or fails as it always did
@@ -61,7 +61,12 @@ function askedNames(asking: readonly SetRule[]): NameTest {
   return (setName) => {
     let asked = known.get(setName);
     if (asked === undefined) {
-      asked = asking.some((rule) => nameMatches(rule.setName, setName, rule.setNameKind, rule.kind === 'property' ? rule.nameCaseMode : undefined));
+      try {
+        asked = asking.some((rule) => nameMatches(rule.setName, setName, rule.setNameKind, rule.kind === 'property' ? rule.nameCaseMode : undefined));
+      } catch {
+        // swallow-ok: the set is then read, and the rule fails where it compares a row, or is never reached
+        asked = true;
+      }
       if (setName.length <= KNOWN_LENGTH) {
         if (known.size >= KNOWN_NAMES) known.clear();
         known.set(setName, asked);
@@ -72,10 +77,10 @@ function askedNames(asking: readonly SetRule[]): NameTest {
 }
 
 /** One kind of set of `store`, by name. Starts again when the store got another file or index. */
-function namedReads<K extends keyof NamedSetReader>(
+function namedReads<K extends 'propertySets' | 'quantitySets'>(
   store: IfcDataStore, kind: K, mapOf: () => Map<number, number[]> | undefined,
-): () => NamedSetReader[K] {
-  let read: NamedSetReader[K];
+): () => ReturnType<typeof createSourceSetReader<K>> {
+  let read: ReturnType<typeof createSourceSetReader<K>>;
   let source: unknown, index: unknown, map: unknown;
   return () => {
     const sets = mapOf();
@@ -83,7 +88,7 @@ function namedReads<K extends keyof NamedSetReader>(
     // @raw-entity-enumeration-ok compares the identity of the index, reads no entity
     const byId = store.entityIndex.byId;
     if (source !== store.source || index !== byId || map !== sets) {
-      read = createNamedSetReader(store, { fromSource: true, only: kind, keep: false })?.[kind];
+      read = createSourceSetReader(store, kind);
       source = store.source; index = byId; map = sets;
     }
     return read;

@@ -8,6 +8,7 @@
  * edit-card translations without CPU readback or re-tessellation).
  */
 
+import type { EntityMove } from './entity-move.js';
 import type { ModelTranslations } from './model-translation.js';
 import type { BoundingBox } from './scene-raycaster.js';
 import { unionOfBoxes } from './scene-geometry.js';
@@ -148,6 +149,7 @@ function translateGpuVertexSpans(
   vertexBuffer: GPUBuffer,
   spans: readonly GpuBatchSpanRange[],
   delta: readonly [number, number, number],
+  edit?: EntityMove,
 ): void {
   if (spans.length === 0 || (delta[0] === 0 && delta[1] === 0 && delta[2] === 0)) return;
   if (typeof vertexBuffer.usage === 'number' && (vertexBuffer.usage & GPU_USAGE_STORAGE) === 0) return;
@@ -192,7 +194,10 @@ function translateGpuVertexSpans(
       }
     }
     pass.end();
-    device.queue.submit([encoder.finish()]);
+    if (edit) {
+      edit.stage(device.queue, encoder.finish(), temps);
+      temps.length = 0; // owned until submission
+    } else device.queue.submit([encoder.finish()]);
   } finally {
     for (const buf of temps) buf.destroy();
   }
@@ -210,10 +215,18 @@ export function translateEntityInGpuBatch(
   if (!batch.expressIds.includes(expressId)) return false;
   const [dx, dy, dz] = delta;
   if (dx === 0 && dy === 0 && dz === 0) return true;
+  const bBoxes = batchEntityBoxes.get(batch), list = bBoxes?.get(expressId);
+  const { origin, bounds } = batch;
+  translations?.edit?.onFailure(() => {
+    batch.origin = origin;
+    batch.bounds = bounds;
+    if (list) bBoxes!.set(expressId, list);
+    cachedRaycastLayers.delete(batch);
+  });
   const meta = batchSpanMeta.get(batch);
   const spans = meta?.spans.get(expressId);
   if (meta && spans && spans.length > 0) {
-    translateGpuVertexSpans(meta.device, batch.vertexBuffer, spans, delta);
+    translateGpuVertexSpans(meta.device, batch.vertexBuffer, spans, delta, translations?.edit);
   } else if (batch.expressIds.length === 1) {
     // Single-entity batch with no registered span metadata: shift its drawable origin so GPU rendering stays in sync with bounds.
     batch.origin = batch.origin
@@ -223,8 +236,6 @@ export function translateEntityInGpuBatch(
     // Multi-entity batch without span metadata cannot move one entity's GPU vertices; refuse without mutating bounds.
     return false;
   }
-  const bBoxes = batchEntityBoxes.get(batch);
-  const list = bBoxes?.get(expressId);
   if (bBoxes && list) {
     bBoxes.set(expressId, list.map((box) => cloneBox(box, dx, dy, dz)));
     cachedRaycastLayers.delete(batch);
@@ -250,7 +261,7 @@ export function translateEntityInGpuBatch(
 const sourceBoxes = new WeakMap<BoundingBox, BoundingBox>();
 export function placedBox(source: BoundingBox, dx: number, dy: number, dz: number): BoundingBox {
   const placed = cloneBox(source, dx, dy, dz);
-  sourceBoxes.set(placed, source);
+  sourceBoxes.set(placed, cloneBox(source, 0, 0, 0));
   return placed;
 }
 

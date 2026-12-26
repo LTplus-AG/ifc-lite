@@ -281,6 +281,8 @@ export interface SceneContents {
    * first where nothing may have changed yet if memory runs out in it. Optional so other implementers keep compiling.
    */
   demoteCompact?(selection?: { ids: Iterable<number> }): boolean;
+  /** Run synchronous element moves together. Call save before writing any additional flat arrays outside the scene. */
+  withEntityMoves?(apply: (save: (mesh: MeshData, rotates: boolean) => void) => number): number;
   /** `beforeWrite` observes a flat piece immediately before its vertex buffers change. */
   translateMeshesForEntities(updates: Map<number, [number, number, number]>, beforeWrite?: (mesh: MeshData) => void): number;
   /** Move only the entity's GPU-instanced occurrences. Optional so other `SceneContents` implementers keep compiling. */

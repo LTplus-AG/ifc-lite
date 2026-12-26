@@ -9,6 +9,8 @@ import { adoptCompactMeshes, loadCompactGeometry } from '@ifc-lite/geometry/comp
 import type { Renderer } from '@ifc-lite/renderer';
 import { getViewerStoreApi, settledStoreOf, useViewerStore, type FederatedModel } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { holdSettledState } from '@/store/settled-store';
+import { device as fixtureDevice, pipeline as fixturePipeline, wall } from '@/test/reopened-model-fixture';
 import { cleanup, render } from '@/test/render';
 import { subscribeShapeMoves } from '@/lib/geometry-backing/shape-moves';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
@@ -157,6 +159,111 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
       inModel().forEach((v, i) => assert.ok(Math.abs(v - (kind === 'a move' ? before[i] + (i % 3 === 0 ? 10 : 0) : i % 3 === 1 ? before[i] : -before[i])) < 1e-5, `${inModel()}`));
     });
   }
+
+  // Fail each binary allocation, snapshot copy and GPU upload in order. Always start
+  // from a fresh scene, then retry with the actual queue left by the failed operation.
+  for (const how of ['drain', 'settle'] as const) it(`#14787 ${how} retries a mixed move exactly once at every failure point`, async () => {
+    await loadCompactGeometry();
+    Object.assign(globalThis, {
+      GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
+      GPUTextureUsage: { TEXTURE_BINDING: 4, COPY_DST: 2 },
+    });
+    const run = (fail: number) => {
+      const steps: string[] = [], stored: unknown[] = [], writes = new Map<string, number[]>();
+      let armed = false;
+      const step = (label: string) => {
+        if (!armed) return;
+        steps.push(label);
+        if (steps.length === fail) throw new RangeError('interrupted ' + label);
+      };
+      const device = Object.assign({ ...fixtureDevice }, {
+        createBuffer: (desc: GPUBufferDescriptor) => Object.assign(fixtureDevice.createBuffer(desc), {
+          label: desc.label ?? 'texture', getMappedRange: () => new ArrayBuffer(desc.size), unmap() {},
+        }),
+        createTexture: () => ({ createView: () => ({}), destroy() {} }), createSampler: () => ({}),
+        createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}), createShaderModule: () => ({}),
+        createComputePipeline: () => ({}), pushErrorScope() {}, popErrorScope: async () => null,
+        queue: { submit() {}, writeTexture() {}, writeBuffer(buffer: GPUBuffer, offset: number, data: ArrayBuffer | ArrayBufferView, start = 0, size?: number) {
+          step(buffer.label);
+          const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+          writes.set(`${buffer.label}:${offset}`, [...bytes.subarray(start, size === undefined ? undefined : start + size)]);
+        } },
+      });
+      scene = new Scene();
+      const first = wall(1, 0.125, [1, 1, 1, 1]), second = wall(1, 3, [1, 1, 1, 1]);
+      for (const mesh of [first, second]) mesh.entityIds = new Uint32Array(8).fill(1);
+      first.texture = { rgba: new Uint8Array(4), width: 1, height: 1, repeatS: true, repeatT: true };
+      first.uvs = new Float32Array(16);
+      scene.appendToBatches([first], device, new Proxy(fixturePipeline, {
+        get(target, key) { return key === 'createTexturedBindGroup' ? () => ({}) : Reflect.get(target, key); },
+      }));
+      scene.addMeshData(second);
+      const hidden = wall(4, 0, [1, 0, 0, 1]);
+      Object.assign(hidden, { compact: { batch: 0, row: 0 } });
+      adoptCompactMeshes([hidden], [{ records: new Uint8Array(36), indices: Uint16Array.of(0, 1, 2),
+        table: Uint32Array.of(0, 0, 3, 0, 3, 10, 3), windows: new Float64Array(3), bounds: new Float64Array(6), cells: new Int32Array(3) }]);
+      const meshes = [first, second, hidden];
+      const model = state().models.get('ifc')!;
+      useViewerStore.setState({ models: new Map([['ifc', { ...model, geometryResult: { ...model.geometryResult!, meshes } }]]) });
+      scene.setGpuInstancing(true, 0);
+      scene.addInstancedShard(device, { carriesItemIds: false, templates: [{ ...wall(0, 0, [1, 1, 1, 1]), origin: [0, 0, 0] }],
+        instances: [2, 2, 3].map((entityId, i) => ({ templateIndex: 0, entityId, color: [1, 1, 1, 1],
+          transform: Float32Array.of(1, 0, 0, i, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1) })) });
+      assert.ok(scene.getGpuInstancePool());
+      writes.clear();
+      const stop = subscribeShapeMoves({ instancesMoved: moves => stored.push([...moves]), rewritten() {}, instancesLifted() {}, instancesRemoved() {}, movesOf: () => undefined });
+      const settled = settledStoreOf(getViewerStoreApi());
+      const unsubscribe = settled.subscribe(() => {});
+      const release = holdSettledState();
+      useViewerStore.setState({ mutationVersion: state().mutationVersion + 1 });
+      try {
+        for (const id of [1, 2, 3, 4]) state().setPendingMeshTranslations(new Map([[id, [10, 0, 0]]]), { modelId: 'ifc', move: [10, 0, 0] });
+        const apply = () => {
+          if (how === 'settle') settleQueuedMoves('ifc');
+          else render(<Drain pending={state().pendingMeshTranslations!} />);
+        };
+        const constructors = { ArrayBuffer, DataView, Float32Array, Float64Array, Uint32Array, Uint8Array };
+        const slice = Float32Array.prototype.slice;
+        try {
+          for (const [name, ctor] of Object.entries(constructors)) {
+            Reflect.set(globalThis, name, new Proxy(ctor, { construct(target, args) {
+              step(name);
+              return Reflect.construct(target, args);
+            } }));
+          }
+          Float32Array.prototype.slice = function(this: Float32Array, start?: number, end?: number) {
+            step(this === second.positions ? 'second original' : 'slice');
+            return slice.call(this, start, end);
+          };
+          armed = true;
+          if (fail) assert.throws(apply, /interrupted/);
+          else apply();
+        } finally {
+          armed = false;
+          Object.assign(globalThis, constructors);
+          Float32Array.prototype.slice = slice;
+          cleanup();
+        }
+        if (fail) {
+          assert.deepEqual(stored, [], `step ${fail} ${steps.at(-1)}`);
+          assert.ok(state().pendingMeshTranslations);
+          apply();
+          cleanup();
+        }
+        const picture = { flat: inModel(), boxes: [1, 2, 3].map(id => scene.getEntityBoundingBox(id)),
+          occurrences: scene.getInstancedTemplates().map(gpu => [...gpu.canonicalAnchors]), writes, stored,
+          pending: state().pendingMeshTranslations, held: settled.getState().models.get('ifc')!.geometryResult!.meshes[1].positions[0] };
+        return { steps, picture };
+      } finally { release(); unsubscribe(); stop(); state().clearPendingMeshTranslations(); }
+    };
+    const { steps, picture } = run(0);
+    assert.ok(steps.includes('second original') && steps.includes('gpu-instance-pool-cull'), steps.join(','));
+    assert.equal(picture.flat[0], 10.125);
+    assert.equal(picture.held, 3);
+    assert.deepEqual(picture.stored, [[[2, [10, 0, 0]], [3, [10, 0, 0]]]]);
+    assert.equal(picture.pending, null);
+    for (const [i, name] of steps.entries()) assert.deepEqual(run(i + 1).picture, picture, `step ${i + 1} ${name}`);
+  });
 
   it('is not added again by a drain that was rendered before', () => {
     moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);

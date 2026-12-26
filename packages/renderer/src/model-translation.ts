@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { renderableCoordinates } from './renderable-coordinates.js';
+import type { EntityMove } from './entity-move.js';
 import type { Mesh } from './types.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import { copyMeshShell } from '@ifc-lite/geometry/compact';
@@ -62,6 +63,7 @@ interface BatchPlacement { modelIndex: number; origin: Offset; bounds: Bounds | 
  * and immutable: only double-precision local origins and batch draw origins move.
  * Every preview is evaluated against the baseline, never the previous preview. */
 export class ModelTranslations {
+  edit?: EntityMove;
   private authored = new WeakMap<Mesh, { base: number[]; written: number[]; offset: Offset; bounds?: Bounds; writtenBounds?: Bounds }>();
   private offsets = new Map<number, Offset>();
   private unfinished = new Set<number>();
@@ -257,6 +259,11 @@ export class ModelTranslations {
 
   registerDrawable<T extends Drawable>(batch: T, modelIndex: number, alreadyPlaced = true): T {
     const delta = alreadyPlaced ? this.get(modelIndex) : ZERO, neg: Offset = [-delta[0], -delta[1], -delta[2]];
+    if (this.edit) {
+      const prior = this.batches.get(batch);
+      // A new batch built while demoting a page survives a failed edit.
+      if (prior) this.edit.onFailure(() => { this.batches.set(batch, prior); });
+    }
     this.batches.set(batch, { modelIndex, origin: difference(batch.origin ?? ZERO, delta), bounds: batch.bounds ? moveBounds(batch.bounds, neg) : undefined, partBounds: batch.lodParts?.map((p) => moveBounds(p.bounds, neg)) });
     if (!alreadyPlaced) this.moveDrawable(batch);
     return batch;

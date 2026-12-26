@@ -63,7 +63,7 @@ export class SceneGpuBatches {
     const translationModel = rawModel ?? 0;
     const [dx, dy, dz] = translations ? translations.get(translationModel) : ([0, 0, 0] as const);
     const original = batch.bounds;
-    translations?.registerDrawable(batch, translationModel, false);
+    translations?.registerDrawable(batch, translationModel, dx === 0 && dy === 0 && dz === 0);
     this.batches.push(batch);
     this.batchSet.add(batch);
     const meta = getGpuBatchSpanMeta(batch);

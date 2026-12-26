@@ -57,7 +57,11 @@ const owns = (modelId: string, id: number) => getViewerStoreApi().getState().res
 function takeMemoryFirst(scene: Scene, ids: Iterable<number>, lifts: boolean, preserve: (mesh: MeshData) => void): void {
   const state = getViewerStoreApi().getState(), moving = [...ids], { holds, note } = sceneWrites(scene, preserve);
   scene.demoteCompact?.({ ids: moving });
-  for (const id of moving) for (const mesh of scene.getMeshDataPieces?.(id) ?? []) if (!hostsOtherEntities(mesh)) note(mesh);
+  // Picking extracts a copy from every tagged mesh. Preserve the actual arrays
+  // that the renderer writes, including authored pieces tagged with one id.
+  for (const id of moving) for (const mesh of scene.getMeshDataPieceList?.(id) ?? []) {
+    if (!hostsOtherEntities({ expressId: id, entityIds: mesh.entityIds })) note(mesh);
+  }
   const take = (mesh: MeshData) => { if (mesh.positions.length > 0) preserve(mesh); };
   undrawnShapes(state.models, moving, owns, holds).forEach(take);
   if (!lifts) return;
@@ -134,20 +138,30 @@ export function usePlacementMutationDrain(params: Params): void {
     if (pending !== null && (kind === 'translations' ? now.pendingMeshTranslations : now.pendingMeshRotations) !== pending) return;
 
     if (pending !== null) {
+      let moved = 0;
       if (pending.size > 0) {
         const settled = settledStoreOf(getViewerStoreApi());
         const preserve = (mesh: MeshData) => settled.preserveMeshBuffers(mesh, kind === 'rotations');
         takeMemoryFirst(scene, pending.keys(), kind === 'translations' && now.levelOffsetsBeforePending !== null, preserve);
-        const moved = kind === 'translations'
-          ? moveShapes(scene, pending, preserve, (write) => translateMeshes(scene, pending, write))
-          : moveShapes(scene, null, preserve, (write) => rotateMeshes(scene, pending, write));
-        // Positions moved in place, keeping piece identity: the raycast BVH and
-        // snap caches cannot tell, so drop them (see SnapDetector's cache note).
-        if (moved > 0) renderer.clearCaches();
+        const lifts = new Map<Float32Array, number>();
+        const keep = (mesh: MeshData) => {
+          preserve(mesh);
+          if (now.levelOffsetsBeforePending !== null && !lifts.has(mesh.positions)) lifts.set(mesh.positions, heldLift(mesh));
+        };
+        try {
+          moved = kind === 'translations'
+            ? moveShapes(scene, pending, keep, (write) => translateMeshes(scene, pending, write))
+            : moveShapes(scene, null, keep, (write) => rotateMeshes(scene, pending, write));
+        } catch (error) {
+          for (const [positions, lift] of lifts) noteHeldLift(positions, lift);
+          throw error;
+        }
         needsGpuRetry.current = true;
       }
       // New edits must merge only unapplied deltas, even if this upload fails.
       clearPending();
+      // Raycast and snap caches cannot detect an in-place move.
+      if (moved > 0) renderer.clearCaches();
     }
     if (!needsGpuRetry.current) return;
 

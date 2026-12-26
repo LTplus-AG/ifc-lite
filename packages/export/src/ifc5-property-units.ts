@@ -15,6 +15,7 @@ import { extractPropertiesOnDemand, extractTypeEntityOwnProperties, measureUnit,
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { Property } from '@ifc-lite/data';
 import { isTypedPropertyValue } from '@ifc-lite/ifcx';
+import { isIfcxStore } from './ifc5-ifcx-compose.js';
 import { Ifc5ProjectUnits, type ProjectUnit } from './ifc5-project-units.js';
 import { isStepTypeObject } from './ifc5-pset-properties.js';
 import { asMetadataReadView } from './step-overlay-property-base.js';
@@ -78,7 +79,7 @@ export class Ifc5PropertyUnits {
   private lastRead?: [number, SourceSet[]];
 
   constructor(private readonly store: IfcDataStore, private readonly view: MutablePropertyView | null, parentOf: ReadonlyMap<number, number>) {
-    this.fromIfcx = store.schemaVersion === 'IFC5';
+    this.fromIfcx = isIfcxStore(store);
     this.units = new Ifc5ProjectUnits(store, view, parentOf);
   }
 

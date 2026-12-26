@@ -1292,8 +1292,8 @@ Each federated parse or overlay addition captures its enabled layers before
 reporting progress. An overlay added from a progress callback belongs to the
 new result. The earlier result keeps its own tables and layer order. With all
 layers off, the viewer can still export newly created elements to JSON and
-IFCX. CSV and energy exports require STEP records, so they cannot use a
-layered model's original IFCX file.
+IFCX. CSV, energy and anonymized IFC exports require a STEP source.
+Enabling a layer in an IFCX model cannot supply those records.
 
 A store built with `parseFederatedIfcx` and `buildIfcxDataStore` keeps the
 composed layers, so export writes the strongest layer's
@@ -1305,14 +1305,15 @@ A flat root value
 that is not text, such as a numeric `Tag` or `Name`, stays a property even
 when a legacy `bsi::ifc::name` string is also present. An empty
 `Description`, `ObjectType`, `Tag`, or `LongName` already in the file stays
-written.
+written. In a STEP file, `''` means empty text and `$` means no value.
 
 By default the file has the properties and quantities the official IFC5 schema
 has a name for. `onlyKnownProperties: false` also writes the others, with their
 set, type and unit. What IFCX cannot state is left out and named in the result,
 as described below. Lengths, areas, temperatures and other measures from a STEP file
-are written in SI units, since IFCX has no project units: 3000 mm become 3 m, and
-20 °C become 293.15 K. In a file with several projects, the properties and
+are written in SI units because IFCX has no project units. This includes measures
+on types, even when the STEP header names IFC5. For example, 3000 mm become 3 m
+and 20 °C become 293.15 K. In a file with several projects, the properties and
 quantities of an element are converted with the units of the project it belongs
 to, and units changed in the session count too. A unit that is not known is never
 taken for SI: the value is left out and named. Lists and ranges are converted

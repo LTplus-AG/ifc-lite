@@ -19,6 +19,7 @@ import { QuantityType, type Quantity } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { QUANTITY_TYPE_NAMES, V5A_ATTR_PREFIX, parseV5aKey, type TypedPropertyValue } from '@ifc-lite/ifcx';
+import { isIfcxStore } from './ifc5-ifcx-compose.js';
 import { Ifc5QuantityReader, type QuantityOrigin } from './ifc5-quantity-read.js';
 import { Ifc5QuantityUnits, SI_UNITS } from './ifc5-quantity-units.js';
 
@@ -66,7 +67,7 @@ export class Ifc5QuantityWriter {
   /** `parentOf` is the tree of the export: it says which project, and so which units, an element belongs to. */
   constructor(store: IfcDataStore, view: MutablePropertyView | null, private readonly onlyKnown: boolean, parentOf: ReadonlyMap<number, number>) {
     this.reader = new Ifc5QuantityReader(store, view);
-    this.units = store.schemaVersion === 'IFC5' ? null : new Ifc5QuantityUnits(store, view, parentOf);
+    this.units = isIfcxStore(store) ? null : new Ifc5QuantityUnits(store, view, parentOf);
     this.sourcelessTabular = !store.source?.length && store.sourceKind === 'tabular';
   }
 

@@ -10,9 +10,11 @@ export const MESH_DERIVED_EXPORTS: ReadonlySet<string> = new Set(['glb', 'kmz', 
 export const EXACT_ONLY_EXPORTS: ReadonlySet<string> = new Set(['usd', '3dm', 'energy', 'ion']);
 // View captures use the displayed frame. JSON and the two IFCX entry
 // points can write effective rows, including creations with no source layers.
-const requiresLayers: ReadonlySet<ExportCommandId> = new Set([
-  'anonymized', 'glb', 'kmz', 'ion', 'usd', '3dm', 'cityjson', 'energy', 'landxml-terrain', 'csv',
+// CSV also needs STEP, but reads just the active model.
+export const STEP_MODEL_EXPORTS: ReadonlySet<ExportCommandId> = new Set([
+  'anonymized', 'usd', '3dm', 'cityjson', 'energy',
 ]);
+const requiresLayers: ReadonlySet<ExportCommandId> = new Set(['glb', 'kmz', 'ion', 'landxml-terrain']);
 export function needsEnabledLayers(command: ExportCommandId): boolean {
   return requiresLayers.has(command);
 }

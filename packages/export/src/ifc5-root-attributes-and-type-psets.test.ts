@@ -1326,6 +1326,47 @@ END-ISO-10303-21;`;
     }
   });
 
+  it.each(['IFC4', 'IFC5', 'IFC5_DEV'])('#15115 converts STEP type properties and quantities from millimetres (%s)', async schema => {
+    const step = TYPE_PSETS_STEP.replace("FILE_SCHEMA(('IFC4'))", `FILE_SCHEMA(('${schema}'))`)
+      .replace('.LENGTHUNIT.,$,.METRE.', '.LENGTHUNIT.,.MILLI.,.METRE.')
+      .replace("'FireRating',$,IFCLABEL('EI60')", "'Height',$,IFCLENGTHMEASURE(500.)")
+      .replace("'Width',$,$,0.2", "'Width',$,$,200.");
+    const store = await new IfcParser().parseColumnar(bytesOf(step), { disableWorkerScan: true });
+    const full = new Ifc5Exporter(store).export({ onlyTreeEntities: false, onlyKnownProperties: false, includeGeometry: false });
+    const attrs = nodeByPath(full.content, guid(50))?.attributes;
+    expect(attrs).toMatchObject({
+      'bsi::ifc::v5a::Pset_WallCommon::Height': { type: 'IfcLengthMeasure', value: 0.5, unit: 'm' },
+      'bsi::ifc::prop::Height': 0.5,
+      'bsi::ifc::v5a::Qto_WallBaseQuantities::Width': { type: 'IfcQuantityLength', value: 0.2, unit: 'm' },
+    });
+  });
+
+  it('#15115 preserves empty STEP root text, distinguishes $ and clears only edited fields', async () => {
+    const step = ROOT_ATTRS_STEP.replace('An external wall', '').replace('WallTypeA', '').replace('W-01', '')
+      .replace('Ground Floor', '').replace("'First floor'", '$');
+    const store = await new IfcParser().parseColumnar(bytesOf(step), { disableWorkerScan: true });
+    const options = { includeGeometry: false, onlyKnownProperties: false };
+    const view = makeView(store, '3arg');
+    const full = new Ifc5Exporter(store).export(options).content;
+    expect(nodeByPath(full, guid(20))?.attributes).toMatchObject({
+      'bsi::ifc::prop::Description': '', 'bsi::ifc::prop::ObjectType': '', 'bsi::ifc::prop::Tag': '',
+    });
+    const level = nodeByPath(full, guid(10))?.attributes;
+    expect(level?.['bsi::ifc::prop::LongName']).toBe('');
+    expect(level).not.toHaveProperty('bsi::ifc::prop::Description');
+    view.setAttribute(20, 'Description', '');
+    view.setPositionalAttribute(20, 7, '$');
+    const exporter = new Ifc5Exporter(store, null, view);
+    const edited = nodeByPath(exporter.export(options).content, guid(20))?.attributes;
+    expect(edited).not.toHaveProperty('bsi::ifc::prop::Description');
+    expect(edited).not.toHaveProperty('bsi::ifc::prop::Tag');
+    expect(edited?.['bsi::ifc::prop::ObjectType']).toBe('');
+    const delta = exporter.export({ ...options, changesOnly: true }).content;
+    expect(nodeByPath(delta, guid(20))?.attributes).toMatchObject({
+      'bsi::ifc::prop::Description': null, 'bsi::ifc::prop::Tag': null,
+    });
+  });
+
   it('converts measure properties on a type to SI via its elements project and reports unreadable units', async () => {
     const stepWithUnits = (unitLine: string): string => `ISO-10303-21;
 HEADER;
@@ -1520,7 +1561,9 @@ END-ISO-10303-21;`;
     { type: 'IfcIdentifier', value: 'W-01' },
     [['W-01']],
   ] as const)('IFCX: a flat Name that is not text keeps the edited Name in changes-only (%j)', async (flat) => {
-    const stepStore = await new IfcParser().parseColumnar(bytesOf(ROOT_ATTRS_STEP), { disableWorkerScan: true });
+    // Once the flat Name becomes non-text the wall takes its name from its parent edge.
+    const step = ROOT_ATTRS_STEP.replace('Wall 1', 'OuterWall');
+    const stepStore = await new IfcParser().parseColumnar(bytesOf(step), { disableWorkerScan: true });
     const doc = JSON.parse(new Ifc5Exporter(stepStore).export({ includeGeometry: false, onlyKnownProperties: false }).content) as IfcxFile;
     const wall = doc.data.find((node) => node.path === guid(20))!;
     wall.attributes = { ...wall.attributes, 'bsi::ifc::prop::Name': flat };
@@ -1539,9 +1582,13 @@ END-ISO-10303-21;`;
       ...(JSON.parse(source) as IfcxFile),
       data: [...(JSON.parse(source) as IfcxFile).data, ...(JSON.parse(propertyDelta) as IfcxFile).data],
     });
-    const propertyFullName = nodeByPath(propertyFull, guid(20))?.attributes?.['bsi::ifc::prop::Name'];
-    expect(propertyFullName).not.toBe('');
-    expect(propertyComposed.get(guid(20))?.attributes.get('bsi::ifc::prop::Name')).toBe(propertyFullName);
+    const fullAttrs = nodeByPath(propertyFull, guid(20))?.attributes;
+    const composedAttrs = propertyComposed.get(guid(20))?.attributes;
+    const propertyKey = 'bsi::ifc::v5a::IFC Properties::Name';
+    expect(fullAttrs?.[propertyKey]).toMatchObject({ value: 'P' });
+    expect(composedAttrs?.get(propertyKey)).toMatchObject({ value: 'P' });
+    expect(fullAttrs?.['bsi::ifc::prop::Name']).toBe('OuterWall');
+    expect(composedAttrs?.get('bsi::ifc::prop::Name')).toBe('OuterWall');
 
     const both = makeView(store, '3arg');
     both.setProperty(wallId, 'IFC Properties', 'Name', 'P', PropertyValueType.Label);

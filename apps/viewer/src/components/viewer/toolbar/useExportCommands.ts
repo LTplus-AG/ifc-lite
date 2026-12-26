@@ -21,10 +21,10 @@ import { useHasChangesToReview } from '@/hooks/useUnexportedChanges';
 import { useExtensionExporters } from '@/components/extensions/useExtensionExporters';
 import { useViewerStore } from '@/store';
 import { listIonExportModels } from '../export-model-selection';
-import { MESH_DERIVED_EXPORTS, EXACT_ONLY_EXPORTS, needsEnabledLayers } from '@/lib/export/native-policy';
+import { MESH_DERIVED_EXPORTS, EXACT_ONLY_EXPORTS, STEP_MODEL_EXPORTS, needsEnabledLayers } from '@/lib/export/native-policy';
 import { activeModelName, downloadBlob, downloadFile, downloadDataUrl, modelExportFilename } from '@/lib/export/download';
 import { LEGACY_MODEL_ID } from '@/lib/export/model-changes';
-import { hasAllFederatedLayersDisabled } from '@/lib/export/step-records-reason';
+import { hasAllFederatedLayersDisabled, isFederatedIfcxStore } from '@/lib/export/step-records-reason';
 import { capturePhotorealScreenshot, photorealActive } from '@/lib/photoreal/photoreal-host';
 import { toast } from '@/components/ui/toast';
 import { recordActivity } from '@/lib/activity/activity-journal';
@@ -111,8 +111,8 @@ export function useExportCommands(surface: ExportSurface) {
     const state = useViewerStore.getState();
     const sourceStore = state.ifcDataStore;
     if (!sourceStore || hasUnboundedStreamingModel(state.models)) return;
-    if (hasAllFederatedLayersDisabled(sourceStore)) {
-      toast.error(t('notices.export.allLayersDisabled'));
+    if (isFederatedIfcxStore(sourceStore)) {
+      toast.error(t('notices.export.noStepSource'));
       return;
     }
     if (sourceStore.source.byteLength <= 0) return;
@@ -203,10 +203,10 @@ export function useExportCommands(surface: ExportSurface) {
 
   // CSV targets the active model. Dialogs can choose another model, so
   // keep them available in mixed sessions and check the chosen source too.
-  const activeOff = !!ifcDataStore && hasAllFederatedLayersDisabled(ifcDataStore);
-  const allOff = models.size === 0 ? activeOff : [...models.values()].every(
-    model => model.ifcDataStore && hasAllFederatedLayersDisabled(model.ifcDataStore),
-  );
+  const activeLayered = !!ifcDataStore && isFederatedIfcxStore(ifcDataStore);
+  const stores = models.size === 0 ? [ifcDataStore] : Array.from(models.values(), model => model.ifcDataStore);
+  const allLayered = stores.every(store => store && isFederatedIfcxStore(store));
+  const allOff = allLayered && stores.every(store => store && hasAllFederatedLayersDisabled(store));
   const commands = useMemo<ResolvedExportCommand[]>(
     () => EXPORT_COMMANDS.filter(isExportCommandAvailable).map((command) => unboundedStreaming && command.id !== 'screenshot'
       ? { command, disabled: true, disabledReasonKey: UNBOUNDED_READ_ONLY_REASON }
@@ -214,7 +214,9 @@ export function useExportCommands(surface: ExportSurface) {
       ? { command, disabled: true, disabledReasonKey: RETAINED_SHAPE_ONLY_REASON }
       : retained && EXACT_ONLY_EXPORTS.has(command.id)
       ? { command, disabled: true, disabledReasonKey: RETAINED_EXACT_ONLY_REASON }
-      : (command.id === 'csv' ? activeOff : allOff && needsEnabledLayers(command.id))
+      : (command.id === 'csv' ? activeLayered : allLayered && STEP_MODEL_EXPORTS.has(command.id))
+      ? { command, disabled: true, disabledReasonKey: 'notices.export.noStepSource' }
+      : allOff && needsEnabledLayers(command.id)
       ? { command, disabled: true, disabledReasonKey: 'notices.export.allLayersDisabled' }
       : command.id === 'ion'
       ? { command, disabled: !hasIonModel, disabledReasonKey: hasIonModel ? undefined : 'ionUpload.noModel' }
@@ -224,7 +226,7 @@ export function useExportCommands(surface: ExportSurface) {
           : command.requires === 'changes' ? !hasChanges
           : !canExport,
       }),
-    [ifcDataStore, canExport, hasChanges, shapeOnly, retained, unboundedStreaming, hasIonModel, activeOff, allOff],
+    [ifcDataStore, canExport, hasChanges, shapeOnly, retained, unboundedStreaming, hasIonModel, activeLayered, allLayered, allOff],
   );
 
   return {

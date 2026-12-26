@@ -48,10 +48,6 @@ const EXTENSION_ROOT_ATTR_KEYS = [
   IFCX_ROOT_ATTR_KEYS.longName,
 ] as const;
 
-function decodedString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length > 0 ? value : undefined;
-}
-
 /** A flat root key is a root text only when its value is a string (#15115). A present flat value is checked on its own. */
 export function isIfcxRootText(node: ComposedNode | undefined, name: string): boolean {
   if (!node) return false;
@@ -102,11 +98,19 @@ function latestRootEdit(view: MutablePropertyView, id: number, name: string, typ
   return latest;
 }
 
-function rootAttributesFromRecord(names: readonly string[], attributes: readonly unknown[], decodeQuoted = false): Ifc5RootAttributes {
+function rootAttributesFromRecord(
+  names: readonly string[], attributes: readonly unknown[], id: number, view?: MutablePropertyView,
+): Ifc5RootAttributes {
   const pick = (attrName: string): string | undefined => {
     const idx = names.indexOf(attrName);
     if (idx < 0) return undefined;
-    return decodeQuoted ? (positionalEditString(attributes[idx]) || undefined) : decodedString(attributes[idx]);
+    const value = attributes[idx];
+    if (typeof value !== 'string') return undefined;
+    // STEP '' is present text. Only an empty session value requests a clear.
+    if (value === '' && view && (view.getNewEntity(id)
+      || view.getPositionalMutationsForEntity(id)?.has(idx)
+      || view.getAttributeMutationsForEntity(id).some(edit => edit.name === attrName))) return undefined;
+    return value;
   };
   return {
     description: pick('Description'),
@@ -213,7 +217,7 @@ export function createIfc5RootAttributeReader(
   const source = (id: number): Ifc5RootAttributes => {
     if (isStepSource) {
       const record = effectiveMetadataRecord(store, id);
-      if (record && record.names.length > 0) return rootAttributesFromRecord(record.names, record.attributes);
+      if (record && record.names.length > 0) return rootAttributesFromRecord(record.names, record.attributes, id);
       const fallback = extractEntityAttributesOnDemand(store, id);
       return {
         description: fallback.description || undefined,
@@ -240,7 +244,7 @@ export function createIfc5RootAttributeReader(
     if (!activeView) return source(id);
     if (isStepSource && metadataView) {
       const record = effectiveMetadataRecord(store, id, metadataView);
-      if (record && record.names.length > 0) return rootAttributesFromRecord(record.names, record.attributes);
+      if (record && record.names.length > 0) return rootAttributesFromRecord(record.names, record.attributes, id, activeView);
     }
     const created = activeView.readNewEntity?.(id) ?? activeView.getNewEntity?.(id);
     if (created) {

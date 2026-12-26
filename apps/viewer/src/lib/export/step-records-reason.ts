@@ -29,6 +29,11 @@ export function hasAllFederatedLayersDisabled(store: Pick<IfcDataStore, 'schemaV
   return federatedLayerCount(store) === 0;
 }
 
+/** Enabling an IFCX layer supplies JSON, never the STEP records some writers need. */
+export function isFederatedIfcxStore(store: Pick<IfcDataStore, 'schemaVersion' | 'sourceKind'>): boolean {
+  return federatedLayerCount(store) !== undefined;
+}
+
 function federatedLayerCount(store: Pick<IfcDataStore, 'schemaVersion' | 'sourceKind'>): number | undefined {
   if (store.sourceKind === 'step' || store.schemaVersion !== 'IFC5') return undefined;
   const layers = Reflect.get(store, '_federatedBuffers');
@@ -38,9 +43,7 @@ function federatedLayerCount(store: Pick<IfcDataStore, 'schemaVersion' | 'source
 /** A retained IFCX base is never the composed model or a STEP file. Even
  * with session-created rows, a STEP reader cannot write them from that base. */
 export function requireStepExportBytes(store: IfcDataStore): void {
-  const count = federatedLayerCount(store);
-  if (count === 0) throw createAllLayersDisabledError();
-  if (count !== undefined) throw new Error(t('notices.export.noStepSource'));
+  if (isFederatedIfcxStore(store)) throw new Error(t('notices.export.noStepSource'));
 }
 
 /** Refusal for exports that cannot write the model with every layer off. */

@@ -34,18 +34,19 @@ afterEach(() => {
 });
 
 const wall = '0000000000000000000020';
-async function setup(created: boolean) {
+async function setup(created: boolean, enabled = false, otherModel?: ReturnType<typeof fixtureModel>) {
   const encode = (data: object[]) => new TextEncoder().encode(JSON.stringify({
     header: { ifcxVersion: 'ifcx_alpha' }, imports: [], schemas: {}, data,
   })).buffer;
   const base = encode([{ path: 'disabled', attributes: { 'bsi::ifc::class': { code: 'IfcWall' } } }]);
-  const empty = await parseIfcx(encode([]));
-  const disabled = { ...empty, layerStack: { getEnabledLayers: () => [] } };
-  const { dataStore: store, geometryResult, schemaVersion } = ifcxViewerPayload(disabled, base, { allowEmptyGeometry: true });
+  const parsed = await parseIfcx(enabled ? base : encode([]));
+  const layered = { ...parsed, layerStack: { getEnabledLayers: () => enabled ? [{ buffer: base, name: 'base.ifcx' }] : [] } };
+  const { dataStore: store, geometryResult, schemaVersion } = ifcxViewerPayload(layered, base, { allowEmptyGeometry: true });
   const model = { ...fixtureModel('model'), name: 'model.ifcx', schemaVersion, ifcDataStore: store, geometryResult };
   const view = new MutablePropertyView(store.properties, model.id);
   if (created) new StoreEditor(store, view).addEntity('IfcWall', [wall, null, 'Created wall', null, null, null, null, 'W']);
-  useViewerStore.setState({ ...fixtureModels(model), ifcDataStore: store, mutationViews: new Map([[model.id, view]]) });
+  const models = otherModel ? fixtureModels(model, otherModel) : fixtureModels(model);
+  useViewerStore.setState({ ...models, ifcDataStore: store, mutationViews: new Map([[model.id, view]]) });
   const errors: string[] = [];
   const blobs: Blob[] = [];
   mock.method(toast, 'error', (message: string) => errors.push(message));
@@ -63,10 +64,28 @@ async function setup(created: boolean) {
 // #15115. The registry must say which commands consume the view, effective rows or source bytes.
 const expected = {
   ifc: 'rows', 'modified-ifc': 'changes', json: 'rows',
-  csv: 'refuse', energy: 'refuse', anonymized: 'refuse', glb: 'refuse', kmz: 'refuse',
-  ion: 'refuse', usd: 'refuse', '3dm': 'refuse', cityjson: 'refuse', 'landxml-terrain': 'refuse',
+  csv: 'step', energy: 'step', anonymized: 'step', glb: 'refuse', kmz: 'refuse',
+  ion: 'refuse', usd: 'step', '3dm': 'step', cityjson: 'step', 'landxml-terrain': 'refuse',
   screenshot: 'view', pdf: 'view', 'render-still': 'view', 'render-video': 'view',
 } satisfies Record<ExportCommandId, string>;
+
+it('#15115 enabling an IFCX layer does not supply STEP records for anonymized or table exports', async () => {
+  const { commands, store } = await setup(false, true);
+  for (const { command, disabled, disabledReasonKey } of commands.commands) {
+    if (expected[command.id] !== 'step') continue;
+    assert.equal(disabled, true, command.id);
+    assert.equal(disabledReasonKey, 'notices.export.noStepSource', command.id);
+  }
+  await assert.rejects(produceAnonymizedExport({ store, fileStem: 'model', includedIds: new Set([1]) }),
+    { message: resolve('notices.export.noStepSource') });
+});
+
+it('#15115 a second model keeps the anonymized dialog available while CSV targets the active IFCX model', async () => {
+  const other = fixtureModel('other', { idOffset: 1_000_000, entities: [{ expressId: 1, type: 'IfcWall' }] });
+  const { commands } = await setup(false, true, other);
+  assert.equal(commands.commands.find(row => row.command.id === 'anonymized')?.disabled, false);
+  assert.equal(commands.commands.find(row => row.command.id === 'csv')?.disabledReasonKey, 'notices.export.noStepSource');
+});
 
 for (const created of [false, true]) {
   const scenario = created ? 'with a created wall' : 'without edits';
@@ -75,22 +94,24 @@ for (const created of [false, true]) {
     assert.deepEqual(commands.commands.map(row => row.command.id), EXPORT_COMMANDS.map(row => row.id));
     for (const { command, disabled, disabledReasonKey } of commands.commands) {
       const mode = expected[command.id];
-      assert.equal(disabled, mode === 'refuse' || (mode === 'changes' && !created), command.id);
+      assert.equal(disabled, mode === 'step' || mode === 'refuse' || (mode === 'changes' && !created), command.id);
+      if (mode === 'step') assert.equal(disabledReasonKey, 'notices.export.noStepSource', command.id);
       if (mode === 'refuse') assert.equal(disabledReasonKey, 'notices.export.allLayersDisabled', command.id);
     }
   });
 
   it(`#15115 CSV and STEP consumers refuse the disabled base ${scenario}`, async () => {
     const { commands, errors, blobs, model, store, view } = await setup(created);
+    const noStep = { message: resolve('notices.export.noStepSource') };
     for (const mode of ['entities', 'properties', 'quantities', 'spatial'] as const) {
       await act(async () => { await commands.handleExportCSV(mode); });
       assert.deepEqual(downloadedNames(), [], mode);
       assert.equal(blobs.length, 0, mode);
-      assert.deepEqual(errors.splice(0), [resolve('notices.export.allLayersDisabled')], mode);
+      assert.deepEqual(errors.splice(0), [noStep.message], mode);
     }
-    assert.throws(() => editedModelBytes(store, view), /All layers/);
-    await assert.rejects(resolveStepExportSource({ ...model, sourceFile: new File([], 'stored.ifc') }, () => view), /All layers/);
-    await assert.rejects(produceAnonymizedExport({ store, fileStem: 'model', includedIds: new Set([1]) }), /All layers/);
+    assert.throws(() => editedModelBytes(store, view), noStep);
+    await assert.rejects(resolveStepExportSource({ ...model, sourceFile: new File([], 'stored.ifc') }, () => view), noStep);
+    await assert.rejects(produceAnonymizedExport({ store, fileStem: 'model', includedIds: new Set([1]) }), noStep);
     await assert.rejects(produceNativeGlb(model.id, model, {
       visibleOnly: false, includeMetadata: true, colorSource: 'rendering', lit: true,
     }), /All layers/);
@@ -98,7 +119,7 @@ for (const created of [false, true]) {
       name: model.name, dataStore: store, geometryResult: model.geometryResult, instancedModelRange: null,
     }), /All layers/);
     for (const format of ['hbjson', 'dfjson'] as const) {
-      await assert.rejects(produceNativeEnergy(model, format), /All layers/);
+      await assert.rejects(produceNativeEnergy(model, format), noStep);
     }
   });
 

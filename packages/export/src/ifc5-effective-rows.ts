@@ -3,14 +3,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** The IFC5 writer's columnar source domain, with live entity edits folded in. */
-import { IfcTypeEnumToString, iterateEffectiveEntities, type IfcTypeEnum } from '@ifc-lite/data';
-import { composeIfcx, parseIfcxJson, type ComposedNode, type IfcxFile } from '@ifc-lite/ifcx';
+import { IfcTypeEnumToString, iterateEffectiveEntities, StringTable, type IfcTypeEnum } from '@ifc-lite/data';
+import { extractProperties, V5A_ATTR_PREFIX, type ComposedNode } from '@ifc-lite/ifcx';
 import {
   effectiveMetadataRecord, extractEntityAttributesOnDemand, getAttributeNamesAcrossSchemas,
   getAttributeNamesForSchema, type IfcDataStore,
 } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { asMetadataReadView } from './step-overlay-property-base.js';
+import { composeIfcxStore } from './ifc5-ifcx-compose.js';
 
 export interface Ifc5EntityRow {
   expressId: number;
@@ -112,27 +113,26 @@ function rootAttributesFromCreated(names: readonly string[], attributes: readonl
   };
 }
 
-function federatedIfcxLayers(store: IfcDataStore): Array<{ buffer: ArrayBuffer }> | undefined {
-  const layers = Reflect.get(store, '_federatedBuffers');
-  if (!Array.isArray(layers) || layers.length < 2) return undefined;
-  const parsed: Array<{ buffer: ArrayBuffer }> = [];
-  for (const layer of layers) {
-    if (!layer || typeof layer !== 'object' || !('buffer' in layer) || !(layer.buffer instanceof ArrayBuffer)) return undefined;
-    parsed.push({ buffer: layer.buffer });
-  }
-  return parsed;
+/** A qualified `IFC Properties` key is an own property only when the reader routes it there, not to quantities. */
+export function ifcxOwnsRootProperty(node: ComposedNode, name: string): boolean {
+  const key = `${V5A_ATTR_PREFIX}IFC Properties::${name}`;
+  if (!node.attributes.has(key)) return false;
+  const probe: ComposedNode = { path: '', attributes: new Map([[key, node.attributes.get(key)]]), children: new Map() };
+  return Boolean(extractProperties(new Map([['', probe]]), new Map([['', 1]]), new StringTable()).getForEntity(1)[0]?.properties[0]);
 }
 
-/** Compose the IFCX stack the store was opened from. Viewer `source` is layer 0 only. */
-function composeIfcxStore(store: IfcDataStore): Map<string, ComposedNode> | null {
-  if (store.schemaVersion !== 'IFC5') return null;
-  const layers = federatedIfcxLayers(store);
-  if (layers) {
-    const files = layers.map((layer) => parseIfcxJson(new TextDecoder().decode(layer.buffer)) as IfcxFile);
-    return composeIfcx({ ...files[0], data: files.flatMap((file) => file.data) });
+function latestRootEdit(view: MutablePropertyView, id: number, name: string, type: string, schemaVersion: string | undefined): 'attribute' | 'property' | undefined {
+  if (typeof view.getMutationsForEntity !== 'function') return undefined;
+  const slots = schemaSlots(type, schemaVersion);
+  let latest: 'attribute' | 'property' | undefined;
+  for (const mutation of view.getMutationsForEntity(id)) {
+    if (mutation.type === 'UPDATE_ATTRIBUTE' && mutation.attributeName === name) latest = 'attribute';
+    if (mutation.type === 'UPDATE_POSITIONAL_ATTRIBUTE' && mutation.attributeName?.startsWith('@')
+      && slots[Number(mutation.attributeName.slice(1))] === name) latest = 'attribute';
+    if ((mutation.type === 'CREATE_PROPERTY' || mutation.type === 'UPDATE_PROPERTY' || mutation.type === 'DELETE_PROPERTY')
+      && mutation.psetName === 'IFC Properties' && mutation.propName === name) latest = 'property';
   }
-  if (!store.source?.byteLength) return null;
-  return composeIfcx(parseIfcxJson(store.source.decodeUtf8(0, store.source.byteLength)) as IfcxFile);
+  return latest;
 }
 
 function schemaSlots(type: string, schemaVersion: string | undefined): readonly string[] {
@@ -176,20 +176,24 @@ function applyRootMutations(
   return values;
 }
 
-/** Projected `IFC Properties` edits of a flat root key, when the source has no own v5a key for that field. */
+/** Projected `IFC Properties` edits of a flat root key, when the source has no own v5a property for that field. */
 function applyProjectedRootPropertyEdits(
   base: Ifc5RootAttributes,
   id: number,
+  type: string,
   view: MutablePropertyView,
   node: ComposedNode | undefined,
+  schemaVersion: string | undefined,
 ): Ifc5RootAttributes {
   if (!node || typeof view.getPropertyMutation !== 'function') return base;
   const values = { ...base };
   const apply = (field: keyof Ifc5RootAttributes, name: string): void => {
-    if (node.attributes.has(`bsi::ifc::v5a::IFC Properties::${name}`)) return;
-    if (!node.attributes.has(`bsi::ifc::prop::${name}`)) return;
+    if (ifcxOwnsRootProperty(node, name)) return;
+    if (!node.attributes.has(`bsi::ifc::prop::${name}`) && !(name === 'Name' && node.attributes.has('bsi::ifc::name'))) return;
+    if (latestRootEdit(view, id, name, type, schemaVersion) === 'attribute') return;
     const mut = view.getPropertyMutation(id, 'IFC Properties', name);
     if (!mut) return;
+    if (mut.operation === 'DELETE' && view.getMutationsForEntity?.(id).some((row) => row.type === 'DELETE_PROPERTY_SET' && row.psetName === 'IFC Properties')) return;
     values[field] = mut.operation === 'DELETE' || mut.value == null ? '' : String(mut.value);
   };
   apply('description', 'Description');
@@ -197,6 +201,25 @@ function applyProjectedRootPropertyEdits(
   apply('tag', 'Tag');
   apply('longName', 'LongName');
   return values;
+}
+
+/** Effective Name after attribute edits and a later projected `IFC Properties` Name edit. */
+export function effectiveIfc5Name(
+  sourceName: string,
+  id: number,
+  type: string,
+  view: MutablePropertyView | null,
+  node: ComposedNode | undefined,
+  schemaVersion: string | undefined,
+): string {
+  if (!view || !node || typeof view.getPropertyMutation !== 'function') return sourceName;
+  if (ifcxOwnsRootProperty(node, 'Name')) return sourceName;
+  if (!node.attributes.has('bsi::ifc::prop::Name') && !node.attributes.has('bsi::ifc::name')) return sourceName;
+  if (latestRootEdit(view, id, 'Name', type, schemaVersion) === 'attribute') return sourceName;
+  const mut = view.getPropertyMutation(id, 'IFC Properties', 'Name');
+  if (!mut) return sourceName;
+  if (mut.operation === 'DELETE' && view.getMutationsForEntity?.(id).some((row) => row.type === 'DELETE_PROPERTY_SET' && row.psetName === 'IFC Properties')) return sourceName;
+  return mut.operation === 'DELETE' || mut.value == null ? '' : String(mut.value);
 }
 
 export interface Ifc5RootAttributeReader {
@@ -263,7 +286,7 @@ export function createIfc5RootAttributeReader(
     }
     return applyProjectedRootPropertyEdits(
       applyRootMutations(source(id), id, type, activeView, store.schemaVersion),
-      id, activeView, ifcxNodeOf(id),
+      id, type, activeView, ifcxNodeOf(id), store.schemaVersion,
     );
   };
 

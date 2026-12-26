@@ -32,7 +32,7 @@ import { removedValues } from './ifc5-removed-values.js';
 import { addClassificationAttribute } from './ifc5-classification.js';
 import { buildIfc5TreeScope } from './ifc5-tree-scope.js';
 import {
-  createIfc5RootAttributeReader, ifc5EntityRows, ifc5RootAttributeSchemas, writeIfc5RootAttributes, type Ifc5EntityRow,
+  createIfc5RootAttributeReader, effectiveIfc5Name, ifc5EntityRows, ifc5RootAttributeSchemas, writeIfc5RootAttributes, type Ifc5EntityRow,
 } from './ifc5-effective-rows.js';
 import { ifc5ElementIds, ifc5ElementKinds, parametricDataLeftOut, type Ifc5LeftOutElement } from './ifc5-left-out.js';
 import { changedPlaces, globalIdsLeftOut, ifcxSourceTree, rowsOfSource, sourcePaths } from './ifc5-changes-only.js';
@@ -211,17 +211,16 @@ export class Ifc5Exporter {
         uri: `https://identifier.buildingsmart.org/uri/buildingsmart/ifc/5/class/${ifc5Class}`,
       };
 
-      // Name → bsi::ifc::prop::Name (IFC5 uses prop namespace, not bsi::ifc::name)
-      // Do not fall back to the unedited spatial-tree name when the session explicitly cleared Name (#15040).
-      const nameCleared = options.applyMutations !== false && Boolean(this.mutationView)
-        && Boolean(this.dataStore.entities.getName(expressId)) && !row.name;
-      const name = row.name || (nameCleared ? '' : maps.spatialNodeNames.get(expressId));
+      // Name → bsi::ifc::prop::Name. A cleared Name stays empty rather than the spatial-tree fallback (#15040).
+      const root = rootAttributes.effective(expressId, row.type);
+      const editedName = effectiveIfc5Name(row.name, expressId, row.type, options.applyMutations !== false ? this.mutationView : null, rootAttributes.ifcxNode(expressId), this.dataStore.schemaVersion);
+      const nameCleared = options.applyMutations !== false && Boolean(this.mutationView) && Boolean(this.dataStore.entities.getName(expressId)) && !editedName;
+      const name = editedName || (nameCleared ? '' : maps.spatialNodeNames.get(expressId));
       if (name) {
         attributes['bsi::ifc::prop::Name'] = name;
       }
 
       // Description, ObjectType, Tag, LongName → bsi::ifc::prop::* (#15115)
-      const root = rootAttributes.effective(expressId, row.type);
       writeIfc5RootAttributes(attributes, root);
 
       // Properties
@@ -239,7 +238,7 @@ export class Ifc5Exporter {
       }
 
       addClassificationAttribute(this.dataStore, expressId, attributes);
-      addRemovals(attributes, expressId, { name: row.name, ...root });
+      addRemovals(attributes, expressId, { name: editedName, ...root });
 
       // Build node
       const node: IfcxNodeOutput = { path };

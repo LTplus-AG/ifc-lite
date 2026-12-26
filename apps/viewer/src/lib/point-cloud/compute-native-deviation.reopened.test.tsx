@@ -46,7 +46,7 @@ import { useViewerStore } from '@/store';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
 import { advance, cleanup, click, render } from '@/test/render';
 import { addStoredModel, disk, editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, SHAPE_EDITS, SHAPELESS_EDITS, wall } from '@/test/reopened-model-fixture';
-import { holdReads, rebuildScene, turnInstancedShapes } from '@/test/reopened-model-control';
+import { holdReads, moveToSharedFrame, rebuildScene, turnInstancedShapes } from '@/test/reopened-model-control';
 import { fixtureModel } from '@/test/store-fixture';
 import { withReleasedExportGeometry } from '@/utils/instancedExport';
 import { computeNativeDeviation, NativeDeviationError } from './compute-native-deviation';
@@ -183,20 +183,29 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); });
 
-it('#14770 RTC-rebased reopened model refuses deviation cleanly', async () => {
+it('#14787 a reopened model that was moved to a shared frame is compared there, like on a first opening', async () => {
   // Only a model without instanced shapes is moved by convergeFederationRtcFrame.
   // First in this file: the store remembers which model ids ever had instanced shards.
+  const inSharedFrame = async (scene: Scene, move: () => void | Promise<void>, reopened = false) => {
+    const harness = installDeviationRenderer(scene);
+    const before = (await computeNativeDeviation(harness.renderer, 1.0)).result;
+    const annex = { ...fixtureModel('annex', { idOffset: 100 }), loadedAt: 1 };
+    const { geometryResult } = model();
+    annex.geometryResult = { ...geometryResult, meshes: [wall(101, 0, [1, 0, 0, 1])], coordinateInfo: { ...geometryResult.coordinateInfo, wasmRtcOffset: { x: 1000, y: 2000, z: 0 } } };
+    useViewerStore.setState(({ models }) => ({ models: new Map(models).set('annex', annex) }));
+    await move();
+    assert.deepEqual(model().geometryResult.coordinateInfo.wasmRtcOffset, { x: 1000, y: 2000, z: 0 }, 'the house followed annex');
+    // Of a reopened model also before the viewport draws its next frame, which the scene waits for.
+    const early = reopened && (await computeNativeDeviation(harness.renderer, 1.0)).result;
+    rebuildScene();
+    const { result } = await computeNativeDeviation(harness.renderer, 1.0);
+    if (early) assert.deepEqual([early.bvhTriangles, early.bounds], [result.bvhTriangles, result.bounds]);
+    assert.notDeepEqual(result.bounds, before.bounds);
+    return { triangles: result.bvhTriangles, bounds: result.bounds };
+  };
+  const first = await inSharedFrame(await firstOpening([]), convergeFederationRtcFrame);
   await firstOpening([]);
-  const rtcScene = await reopen();
-  const rtcHarness = installDeviationRenderer(rtcScene);
-  const annex = { ...fixtureModel('annex', { idOffset: 100 }), loadedAt: 1 };
-  const { geometryResult } = model();
-  annex.geometryResult = { ...geometryResult, meshes: [wall(101, 0, [1, 0, 0, 1])], coordinateInfo: { ...geometryResult.coordinateInfo, wasmRtcOffset: { x: 1000, y: 2000, z: 0 } } };
-  useViewerStore.setState(({ models }) => ({ models: new Map(models).set('annex', annex) }));
-  convergeFederationRtcFrame();
-  assert.deepEqual(model().geometryResult.coordinateInfo.wasmRtcOffset, { x: 1000, y: 2000, z: 0 }, 'the reopened model followed annex');
-  await assert.rejects(computeNativeDeviation(rtcHarness.renderer, 1.0), DISPLACED);
-  assert.equal(rtcHarness.dispatches, 0);
+  assert.deepEqual(await inSharedFrame(await reopen(), () => moveToSharedFrame(MODEL), true), first);
 });
 
 it('#14770 reopened model builds the exact same deviation BVH triangles and bounds as first opening without retaining meshes', async () => {

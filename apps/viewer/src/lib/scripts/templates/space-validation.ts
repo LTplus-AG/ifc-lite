@@ -82,6 +82,8 @@ function convertQuantity(
   let sourceScale: number
   if (q.explicitUnitSiScale !== undefined) {
     sourceScale = q.explicitUnitSiScale
+  } else if (q.explicitUnit !== undefined && q.explicitUnit !== '') {
+    return { ok: false }
   } else {
     const projectUnit = getModelUnits(modelId)?.[dim]
     if (!projectUnit || projectUnit.unresolved) return { ok: false }
@@ -89,6 +91,14 @@ function convertQuantity(
   }
   if (!Number.isFinite(sourceScale) || sourceScale <= 0) return { ok: false }
   return { ok: true, value: q.value * (sourceScale / targetUnits[dim].siScale) }
+}
+
+function inferUntypedDim(name: string): UnitDim | null {
+  const lower = name.toLowerCase()
+  if (lower.includes('area')) return 'area'
+  if (lower.includes('volume')) return 'volume'
+  if (lower.includes('length') || lower.includes('width') || lower.includes('height') || lower.includes('perimeter')) return 'length'
+  return null
 }
 
 interface SpaceData {
@@ -104,9 +114,8 @@ interface SpaceData {
 }
 
 const spaceData: SpaceData[] = []
-// Collect property/quantity paths for CSV export
+// Collect property paths for CSV export (quantity columns are planned on the host)
 const spacePropPaths = new Set<string>()
-const spaceQtyPaths = new Set<string>()
 let omittedUnreadableUnits = 0
 
 for (const space of spaces) {
@@ -129,24 +138,33 @@ for (const space of spaces) {
           const key = (dim ?? 'untyped') + ':' + q.name
           if (!byDimName.has(key)) byDimName.set(key, q)
         }
+        const resolvedDim = dim === 'other' ? null : (dim ?? inferUntypedDim(q.name))
+        if (resolvedDim) {
+          if (!convertQuantity(space.ref.modelId, q, resolvedDim).ok) omittedUnreadableUnits++
+        } else if (dim === 'other') {
+          const isMassOrTime = q.type === 4 || q.type === 5
+          const scaleOk = q.explicitUnitSiScale === undefined || (Number.isFinite(q.explicitUnitSiScale) && q.explicitUnitSiScale > 0)
+          const unitCertain = !q.explicitUnitUnresolved && scaleOk
+            && (!isMassOrTime || (q.explicitUnit !== undefined && q.explicitUnitSiScale !== undefined))
+          if (!unitCertain) omittedUnreadableUnits++
+        } else if (q.explicitUnitUnresolved) {
+          omittedUnreadableUnits++
+        }
       }
-      if (q.value !== null && q.value !== 0) spaceQtyPaths.add(qset.name + '.' + q.name)
     }
   }
-  const pick = (names: string[], dim: UnitDim, countUnreadable = true): number | null => {
+  const pick = (names: string[], dim: UnitDim): number | null => {
     for (const name of names) {
       const raw = byDimName.get(dim + ':' + name) ?? byDimName.get('untyped:' + name)
       if (raw === undefined) continue
       const converted = convertQuantity(space.ref.modelId, raw, dim)
-      if (converted.ok) return converted.value
-      if (countUnreadable) omittedUnreadableUnits++
-      return null
+      return converted.ok ? converted.value : null
     }
     return null
   }
   data.area = pick(['NetFloorArea', 'GrossFloorArea'], 'area')
   data.volume = pick(['NetVolume', 'GrossVolume'], 'volume')
-  data.perimeter = pick(['GrossPerimeter', 'NetPerimeter'], 'length', false)
+  data.perimeter = pick(['GrossPerimeter', 'NetPerimeter'], 'length')
   data.height = pick(['Height', 'FinishCeilingHeight'], 'length')
 
   // Extract properties
@@ -280,11 +298,25 @@ if (incomplete.length > 0) {
 }
 
 // ── 8. Export ────────────────────────────────────────────────────────────
+function countHeaderColumns(csv: string): number {
+  const nl = csv.indexOf('\n')
+  const line = nl >= 0 ? csv.slice(0, nl) : csv
+  let cols = 1
+  let inQuotes = false
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (ch === '"') inQuotes = !inQuotes
+    else if (ch === ',' && !inQuotes) cols++
+  }
+  return cols
+}
+
 const spPropCols = Array.from(spacePropPaths).sort().slice(0, 15)
-const spQtyCols = Array.from(spaceQtyPaths).sort().slice(0, 15)
-bim.export.csv(spaces, {
-  columns: ['Name', 'Type', 'GlobalId', 'Description', 'ObjectType', ...spPropCols, ...spQtyCols],
+const csv = bim.export.csv(spaces, {
+  columns: ['Name', 'Type', 'GlobalId', 'Description', 'ObjectType', ...spPropCols],
+  targetUnits,
+  quantityColumns: { maxColumns: 15 },
   filename: 'room-schedule.csv'
 })
 console.log('')
-console.log('Exported ' + spaces.length + ' spaces (' + (5 + spPropCols.length + spQtyCols.length) + ' columns) to room-schedule.csv')
+console.log('Exported ' + spaces.length + ' spaces (' + countHeaderColumns(csv) + ' columns) to room-schedule.csv')

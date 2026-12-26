@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { AutodeskProvider } from '../src/provider.js';
 import { address } from '../src/refs.js';
-import { checkedPath, type AutodeskService } from '../src/api.js';
+import { AutodeskError, checkedPath, type AutodeskService } from '../src/api.js';
 import type { PluginContext } from '@ifc-lite/plugin-api';
 
 const project = address({ kind: 'project', project: 'b.project', hub: 'b.hub', region: 'EMEA' });
@@ -167,4 +167,336 @@ it('detects current proposal changes without depending on revision-history sort 
     fileId: 'urn:adsk-forma-elements:proposal:pro_123:design', revisionId: 'urn:adsk-forma-elements:proposal:pro_123:design:old' }]);
   expect(updates.events[0].latestRevisionId).toBe('urn:adsk-forma-elements:proposal:pro_123:design:new');
   expect(h.calls[0].path).not.toContain('/revisions');
+});
+
+describe('watchRevisions site proposal caching and equivalence', () => {
+  function formaSiteHarness(
+    pagesBySite: Record<string, Array<{ results: Array<{ urn: string; properties: { name: string } }>; nextUrl?: string }>>,
+    opts?: {
+      onPath?: (path: string, region: string, signal?: AbortSignal) => unknown;
+    },
+  ) {
+    const calls: { path: string; region: string }[] = [];
+    const service: AutodeskService = {
+      imports: [],
+      identity: async () => ({ id: 'user' }),
+      startSignIn: async () => { throw new Error('unused'); },
+      signOut: async () => {},
+      request: async (path, region, signal) => {
+        signal?.throwIfAborted();
+        calls.push({ path, region });
+        if (opts?.onPath) {
+          const override = opts.onPath(path, region, signal);
+          if (override !== undefined) return override;
+        }
+        const url = new URL(path, 'https://developer.api.autodesk.com');
+        if (url.pathname === '/forma/proposal/v1alpha/proposals') {
+          const siteProject = url.searchParams.get('authcontext') ?? '';
+          const offset = Number(url.searchParams.get('offset') ?? '0');
+          const key = `${region}:${siteProject}`;
+          const pages = pagesBySite[key] ?? [];
+          const page = pages[offset] ?? { results: [] };
+          return {
+            results: page.results,
+            pagination: page.nextUrl ? { nextUrl: page.nextUrl } : {},
+          };
+        }
+        throw new Error(`Unhandled path: ${path}`);
+      },
+      downloadStorage: async () => { throw new Error('unused'); },
+      importResource: async () => { throw new Error('unused'); },
+    };
+    const ctx: PluginContext = {
+      fetch: async () => { throw new Error('unused'); },
+      fetchPublic: async () => { throw new Error('unused'); },
+      getPreference: async () => undefined,
+      storage: { get: async () => undefined, set: async () => {}, delete: async () => {}, keys: async () => [] },
+      log: { debug() {}, info() {}, warn() {}, error() {} },
+    };
+    return { provider: new AutodeskProvider({ service }), ctx, calls };
+  }
+
+  function makePages(siteProject: string, pageCount: number, perPage = 4) {
+    return Array.from({ length: pageCount }, (_, p) => ({
+      results: Array.from({ length: perPage }, (_, i) => {
+        const idx = p * perPage + i;
+        const rev = idx % 2 === 0 ? '2' : '1';
+        return {
+          urn: `urn:adsk-forma-elements:proposal:${siteProject}:p${idx}:${rev}`,
+          properties: { name: `Proposal ${idx}` },
+        };
+      }),
+      nextUrl: p + 1 < pageCount
+        ? `/forma/proposal/v1alpha/proposals?authcontext=${siteProject}&limit=100&offset=${p + 1}`
+        : undefined,
+    }));
+  }
+
+  it('reads each Forma proposal page once per watchRevisions check instead of per proposal', async () => {
+    const siteProject = 'pro_multi';
+    const site = address({ kind: 'site', project: siteProject, id: 'site-1', region: 'US' });
+    const containerId = address({ kind: 'proposals', project: siteProject, id: 'site-1', region: 'US' });
+    const h = formaSiteHarness({ [`US:${siteProject}`]: makePages(siteProject, 3, 4) });
+    const refs = [0, 3, 5, 8, 11].map((idx) => ({
+      projectId: site,
+      containerId,
+      fileId: `urn:adsk-forma-elements:proposal:${siteProject}:p${idx}`,
+      revisionId: `urn:adsk-forma-elements:proposal:${siteProject}:p${idx}:1`,
+    }));
+
+    const result = await h.provider.watchRevisions(h.ctx, refs);
+
+    expect(h.calls).toHaveLength(3);
+    expect(result.events).toEqual([
+      {
+        fileId: `urn:adsk-forma-elements:proposal:${siteProject}:p0`,
+        latestRevisionId: `urn:adsk-forma-elements:proposal:${siteProject}:p0:2`,
+        previousRevisionId: `urn:adsk-forma-elements:proposal:${siteProject}:p0:1`,
+      },
+      {
+        fileId: `urn:adsk-forma-elements:proposal:${siteProject}:p8`,
+        latestRevisionId: `urn:adsk-forma-elements:proposal:${siteProject}:p8:2`,
+        previousRevisionId: `urn:adsk-forma-elements:proposal:${siteProject}:p8:1`,
+      },
+    ]);
+  });
+
+  it('stops paging as soon as every watched proposal has been found (no regression for 1 model on page 1)', async () => {
+    const siteProject = 'pro_lazy';
+    const site = address({ kind: 'site', project: siteProject, id: 'site-1', region: 'US' });
+    const containerId = address({ kind: 'proposals', project: siteProject, id: 'site-1', region: 'US' });
+    const h = formaSiteHarness(
+      { [`US:${siteProject}`]: makePages(siteProject, 5, 4) },
+      {
+        onPath: (path) => {
+          if (path.includes('offset=1')) throw new Error('Should not read page 2');
+          return undefined;
+        },
+      },
+    );
+
+    const single = await h.provider.watchRevisions(h.ctx, [{
+      projectId: site,
+      containerId,
+      fileId: `urn:adsk-forma-elements:proposal:${siteProject}:p0`,
+      revisionId: `urn:adsk-forma-elements:proposal:${siteProject}:p0:1`,
+    }]);
+    expect(h.calls).toHaveLength(1);
+    expect(single.events).toHaveLength(1);
+
+    h.calls.length = 0;
+    const threeOnPageOne = await h.provider.watchRevisions(h.ctx, [0, 1, 2].map((idx) => ({
+      projectId: site,
+      containerId,
+      fileId: `urn:adsk-forma-elements:proposal:${siteProject}:p${idx}`,
+      revisionId: `urn:adsk-forma-elements:proposal:${siteProject}:p${idx}:1`,
+    })));
+    expect(h.calls).toHaveLength(1);
+    expect(threeOnPageOne.events).toHaveLength(2);
+  });
+
+  it('reports deleted proposals without re-reading an already exhausted site list', async () => {
+    const siteProject = 'pro_gone';
+    const site = address({ kind: 'site', project: siteProject, id: 'site-1', region: 'US' });
+    const containerId = address({ kind: 'proposals', project: siteProject, id: 'site-1', region: 'US' });
+    const h = formaSiteHarness({ [`US:${siteProject}`]: makePages(siteProject, 2, 2) });
+
+    const result = await h.provider.watchRevisions(h.ctx, [
+      { projectId: site, containerId, fileId: `urn:adsk-forma-elements:proposal:${siteProject}:gone-a`, revisionId: 'rev-a' },
+      { projectId: site, containerId, fileId: `urn:adsk-forma-elements:proposal:${siteProject}:gone-b` },
+    ]);
+
+    expect(h.calls).toHaveLength(2);
+    expect(result.events).toEqual([
+      { fileId: `urn:adsk-forma-elements:proposal:${siteProject}:gone-a`, latestRevisionId: 'rev-a', deleted: true },
+      { fileId: `urn:adsk-forma-elements:proposal:${siteProject}:gone-b`, latestRevisionId: '', deleted: true },
+    ]);
+  });
+
+  it('propagates listing failures and watch-limit errors the same way as main', async () => {
+    const siteProject = 'pro_fail';
+    const site = address({ kind: 'site', project: siteProject, id: 'site-1', region: 'US' });
+    const containerId = address({ kind: 'proposals', project: siteProject, id: 'site-1', region: 'US' });
+    const h = formaSiteHarness(
+      { [`US:${siteProject}`]: makePages(siteProject, 3, 2) },
+      {
+        onPath: (path) => {
+          if (path.includes('offset=1')) throw new Error('HTTP 500');
+          return undefined;
+        },
+      },
+    );
+
+    await expect(h.provider.watchRevisions(h.ctx, [
+      { projectId: site, containerId, fileId: `urn:adsk-forma-elements:proposal:${siteProject}:p0`, revisionId: 'old' },
+      { projectId: site, containerId, fileId: `urn:adsk-forma-elements:proposal:${siteProject}:p3`, revisionId: 'old' },
+    ])).rejects.toThrow('HTTP 500');
+
+    // Repeated cursor trips watch-limit even when multiple proposals are watched.
+    const loopHarness = formaSiteHarness({
+      [`US:${siteProject}`]: [
+        {
+          results: [{ urn: `urn:adsk-forma-elements:proposal:${siteProject}:p0:1`, properties: { name: 'P0' } }],
+          nextUrl: `/forma/proposal/v1alpha/proposals?authcontext=${siteProject}&limit=100&offset=0`,
+        },
+      ],
+    });
+    await expect(loopHarness.provider.watchRevisions(loopHarness.ctx, [
+      { projectId: site, containerId, fileId: `urn:adsk-forma-elements:proposal:${siteProject}:missing`, revisionId: 'r1' },
+    ])).rejects.toMatchObject({ code: 'watch-limit' });
+  });
+
+  it('honours cancellation even when a later proposal is already in the cached page', async () => {
+    const siteProject = 'pro_cancel';
+    const site = address({ kind: 'site', project: siteProject, id: 'site-1', region: 'US' });
+    const containerId = address({ kind: 'proposals', project: siteProject, id: 'site-1', region: 'US' });
+    const controller = new AbortController();
+    const h = formaSiteHarness(
+      { [`US:${siteProject}`]: makePages(siteProject, 2, 4) },
+      {
+        onPath: () => {
+          // Abort as soon as page 1 is served, before the second watched ref is resolved.
+          controller.abort(new DOMException('cancelled', 'AbortError'));
+          return undefined;
+        },
+      },
+    );
+
+    await expect(h.provider.watchRevisions(
+      h.ctx,
+      [
+        { projectId: site, containerId, fileId: `urn:adsk-forma-elements:proposal:${siteProject}:p0`, revisionId: 'old' },
+        { projectId: site, containerId, fileId: `urn:adsk-forma-elements:proposal:${siteProject}:p1`, revisionId: 'old' },
+      ],
+      undefined,
+      { signal: controller.signal },
+    )).rejects.toMatchObject({ name: 'AbortError' });
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it('matches reference behaviour across mixed regions, sites, ACC items, duplicates, and deleted entries', async () => {
+    const siteUs = address({ kind: 'site', project: 'pro_shared', id: 's-us', region: 'US' });
+    const siteEu = address({ kind: 'site', project: 'pro_shared', id: 's-eu', region: 'EMEA' });
+    const cUs = address({ kind: 'proposals', project: 'pro_shared', id: 's-us', region: 'US' });
+    const cEu = address({ kind: 'proposals', project: 'pro_shared', id: 's-eu', region: 'EMEA' });
+    const pagesBySite = {
+      'US:pro_shared': [
+        {
+          results: [
+            { urn: 'urn:adsk-forma-elements:proposal:pro_shared:dup:first', properties: { name: 'Dup' } },
+            { urn: 'urn:adsk-forma-elements:proposal:pro_shared:a:2', properties: { name: 'A' } },
+          ],
+          nextUrl: '/forma/proposal/v1alpha/proposals?authcontext=pro_shared&limit=100&offset=1',
+        },
+        {
+          results: [
+            { urn: 'urn:adsk-forma-elements:proposal:pro_shared:dup:second', properties: { name: 'Dup 2' } },
+            { urn: 'urn:adsk-forma-elements:proposal:pro_shared:b:1', properties: { name: 'B' } },
+          ],
+        },
+      ],
+      'EMEA:pro_shared': [
+        {
+          results: [
+            { urn: 'urn:adsk-forma-elements:proposal:pro_shared:a:9', properties: { name: 'EU A' } },
+          ],
+        },
+      ],
+    };
+
+    const accItems: Record<string, { data: typeof item; included: ReturnType<typeof version>[] } | '404'> = {
+      item: { data: item, included: [version('v2')] },
+      gone: '404',
+    };
+
+    const h = formaSiteHarness(pagesBySite, {
+      onPath: (path) => {
+        const m = /^\/data\/v1\/projects\/[^/]+\/items\/([^?]+)/.exec(path);
+        if (!m) return undefined;
+        const id = decodeURIComponent(m[1]);
+        const entry = accItems[id];
+        if (entry === '404') throw new AutodeskError('http-404', 'Not found', 404);
+        return entry;
+      },
+    });
+
+    const refs = [
+      // Duplicate ref for same US proposal with different pinned revisions
+      { projectId: siteUs, containerId: cUs, fileId: 'urn:adsk-forma-elements:proposal:pro_shared:a', revisionId: 'urn:adsk-forma-elements:proposal:pro_shared:a:1' },
+      { projectId: siteUs, containerId: cUs, fileId: 'urn:adsk-forma-elements:proposal:pro_shared:a', revisionId: 'urn:adsk-forma-elements:proposal:pro_shared:a:2' },
+      // Same project string in EMEA must NOT read the US cache
+      { projectId: siteEu, containerId: cEu, fileId: 'urn:adsk-forma-elements:proposal:pro_shared:a', revisionId: 'urn:adsk-forma-elements:proposal:pro_shared:a:1' },
+      // Duplicate ID across pages: first occurrence ('first') wins
+      { projectId: siteUs, containerId: cUs, fileId: 'urn:adsk-forma-elements:proposal:pro_shared:dup', revisionId: 'urn:adsk-forma-elements:proposal:pro_shared:dup:old' },
+      // Proposal on page 2 (triggers page 2 fetch once)
+      { projectId: siteUs, containerId: cUs, fileId: 'urn:adsk-forma-elements:proposal:pro_shared:b', revisionId: 'urn:adsk-forma-elements:proposal:pro_shared:b:0' },
+      // ACC item repeated twice (should be deduped to 1 request) and a 404 ACC item repeated twice
+      { projectId: project, containerId: folder, fileId: 'item', revisionId: 'v1' },
+      { projectId: project, containerId: folder, fileId: 'item', revisionId: 'v2' },
+      { projectId: project, containerId: folder, fileId: 'gone', revisionId: 'v1' },
+      { projectId: project, containerId: folder, fileId: 'gone' },
+      // Missing proposal in US
+      { projectId: siteUs, containerId: cUs, fileId: 'urn:adsk-forma-elements:proposal:pro_shared:missing', revisionId: 'old' },
+    ];
+
+    const result = await h.provider.watchRevisions(h.ctx, refs);
+
+    expect(result.events).toEqual([
+      {
+        fileId: 'urn:adsk-forma-elements:proposal:pro_shared:a',
+        latestRevisionId: 'urn:adsk-forma-elements:proposal:pro_shared:a:2',
+        previousRevisionId: 'urn:adsk-forma-elements:proposal:pro_shared:a:1',
+      },
+      {
+        fileId: 'urn:adsk-forma-elements:proposal:pro_shared:a',
+        latestRevisionId: 'urn:adsk-forma-elements:proposal:pro_shared:a:9',
+        previousRevisionId: 'urn:adsk-forma-elements:proposal:pro_shared:a:1',
+      },
+      {
+        fileId: 'urn:adsk-forma-elements:proposal:pro_shared:dup',
+        latestRevisionId: 'urn:adsk-forma-elements:proposal:pro_shared:dup:first',
+        previousRevisionId: 'urn:adsk-forma-elements:proposal:pro_shared:dup:old',
+      },
+      {
+        fileId: 'urn:adsk-forma-elements:proposal:pro_shared:b',
+        latestRevisionId: 'urn:adsk-forma-elements:proposal:pro_shared:b:1',
+        previousRevisionId: 'urn:adsk-forma-elements:proposal:pro_shared:b:0',
+      },
+      {
+        fileId: 'item',
+        latestRevisionId: 'v2',
+        previousRevisionId: 'v1',
+      },
+      {
+        fileId: 'gone',
+        latestRevisionId: 'v1',
+        deleted: true,
+      },
+      {
+        fileId: 'gone',
+        latestRevisionId: '',
+        deleted: true,
+      },
+      {
+        fileId: 'urn:adsk-forma-elements:proposal:pro_shared:missing',
+        latestRevisionId: 'old',
+        deleted: true,
+      },
+    ]);
+    // 2 pages for US + 1 page for EMEA + 2 distinct ACC item calls = 5 calls total
+    expect(h.calls).toHaveLength(5);
+  });
+
+  it('handles empty refs and enforces the 200-model limit', async () => {
+    const h = formaSiteHarness({});
+    expect(await h.provider.watchRevisions(h.ctx, [])).toEqual({ events: [] });
+    expect(h.calls).toHaveLength(0);
+
+    const site = address({ kind: 'site', project: 'pro_x', id: 's', region: 'US' });
+    const tooMany = Array.from({ length: 201 }, (_, i) => ({
+      projectId: site, containerId: 'c', fileId: `urn:adsk-forma-elements:proposal:pro_x:p${i}`, revisionId: '1',
+    }));
+    await expect(h.provider.watchRevisions(h.ctx, tooMany)).rejects.toMatchObject({ code: 'watch-limit' });
+    expect(h.calls).toHaveLength(0);
+  });
 });

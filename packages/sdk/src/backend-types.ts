@@ -74,6 +74,8 @@ export interface QueryBackendMethods {
   attributes(ref: EntityRef): EntityAttributeData[];
   properties(ref: EntityRef): PropertySetData[];
   quantities(ref: EntityRef): QuantitySetData[];
+  /** Optional owning-project length/area/volume units for `ref`; falls back to `model.units(ref.modelId)` when absent. */
+  entityUnits?(ref: EntityRef): ProjectUnitsData | null;
   classifications(ref: EntityRef): ClassificationData[];
   materials(ref: EntityRef): MaterialData | null;
   typeProperties(ref: EntityRef): TypePropertiesData | null;
@@ -186,6 +188,11 @@ export interface ExportBackendMethods {
    * `Room2D` plates). Optional — present only on geometry-capable backends.
    */
   dfjson?(name?: string): Promise<string>;
+  /**
+   * Export the model as a phone-ready, uncompressed 64-byte-aligned USDZ archive.
+   * Optional — present only on geometry-capable backends.
+   */
+  usdz?(options?: import('@ifc-lite/export').UsdzExportOptions): Promise<Uint8Array>;
 }
 
 export interface LensBackendMethods {

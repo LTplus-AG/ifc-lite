@@ -54,6 +54,14 @@ interface CachedEntityReader {
 }
 
 const readers = new WeakMap<EntitySourceStore, CachedEntityReader>();
+const stepEntityAccessors = new WeakSet<EntitySourceStoreAccessor>();
+
+type EntitySourceStoreAccessor = (id: number) => IfcEntity | null;
+
+/** Custom accessors may read mutable tables or include overlay state. */
+export function isStepEntityAccessor(read: EntitySourceStoreAccessor): boolean {
+  return stepEntityAccessors.has(read);
+}
 
 function isEntitySourceStore(value: unknown): value is EntitySourceStore {
   if (typeof value !== 'object' || value === null) return false;
@@ -85,7 +93,7 @@ function readerFor(store: EntitySourceStore): BufferEntitySource {
 export function entityAccessors(getStore: () => EntitySourceStore) {
   const target = (receiver: unknown): EntitySourceStore =>
     isEntitySourceStore(receiver) ? receiver : getStore();
-  return {
+  const accessors = {
     getEntity(this: unknown, expressId: number): IfcEntity | null {
       return readerFor(target(this)).getEntity(expressId);
     },
@@ -93,4 +101,6 @@ export function entityAccessors(getStore: () => EntitySourceStore) {
       return readerFor(target(this)).getEntitiesByType(typeName);
     },
   };
+  stepEntityAccessors.add(accessors.getEntity);
+  return accessors;
 }

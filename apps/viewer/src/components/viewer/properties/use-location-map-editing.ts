@@ -13,7 +13,7 @@ import { useChanged } from '@/hooks/useChanged';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { reprojectFromLatLon, type LatLon } from '@/lib/geo/reproject';
 import { queryGroundHeight, type GroundHeight } from '@/lib/geo/ground-height';
-import { groundInModelFrame } from '@/lib/geo/cesium-placement';
+import { groundInModelFrame } from '@/lib/geo/ground-in-model-frame';
 import { geocodeSearch, type GeocodeResult } from './location-map-geocode';
 import { pickedPinElement } from './location-map-ink';
 import { loadMaplibre } from './location-map-lifecycle';

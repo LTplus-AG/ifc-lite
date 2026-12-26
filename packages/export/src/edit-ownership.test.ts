@@ -300,7 +300,7 @@ it('#13360 code review round 7 finding 5 skips overridden authored slots in fall
   expect(effectiveReferencers(store, view)(namedTarget)).not.toContain(namedCleared);
   expect(effectiveReferencers(store, view)(colour)).toContain(namedCleared);
 
-  const realRejected = editor.addEntity('IfcSurfaceStyleShading', [`#${colour}`, `#${unrelated}`, '.0.']).expressId;
+  const realRejected = editor.addEntity('IfcSurfaceStyleShading', [`#${colour}`, [Number.NaN, `#${unrelated}`], '.0.']).expressId;
   editor.setAttribute(realRejected, 'Transparency', 'n/a');
   expect(() => effectiveCreatedRecord(view, realRejected, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(unrelated)).toContain(realRejected);
@@ -338,7 +338,7 @@ it('#13360 code review round 8 finding 3 serializes fallback overrides against t
   expect(view.getAttributeOverrideReferenceCandidates(target)).toContain(broken);
   expect(effectiveReferencers(store, view)(target)).not.toContain(broken);
 
-  const retyped = editor.addEntity('IfcSurfaceStyleShading', ['abc', '.0.']).expressId;
+  const retyped = editor.addEntity('IfcSurfaceStyleShading', ['abc', [Number.NaN]]).expressId;
   editor.setEntityType(retyped, 'IfcSurfaceStyleRendering');
   editor.setAttribute(retyped, 'SurfaceColour', `#${target}`);
   expect(() => effectiveCreatedRecord(view, retyped, store.schemaVersion)).toThrow();

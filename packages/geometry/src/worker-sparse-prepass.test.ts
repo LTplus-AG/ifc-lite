@@ -74,7 +74,7 @@ function makeMockApi(handlers: {
 } = {}) {
   const markedAbsent: number[][] = [];
   const installedIds: number[][] = [];
-  const stageCalls: Record<number, Array<{ slices: Uint32Array[]; scalars: Float64Array }>> = { 0: [], 1: [], 2: [], 3: [] };
+  const stageCalls: Record<number, Array<{ slices: Uint32Array[]; scalars: Float64Array }>> = { 0: [], 1: [], 2: [], 3: [], 4: [] };
   let beginHeader: Uint8Array | null = null;
   let ended = 0;
   const api = {
@@ -103,6 +103,7 @@ function makeMockApi(handlers: {
           misses: new Uint32Array(0),
         };
       }
+      if (stage === 4) return undefined;
       return handlers.stage3 ? handlers.stage3(slices, scalars) : {
         typeJobIds: new Uint32Array(0),
         omittedTypeRecords: 0,
@@ -381,6 +382,7 @@ describe('runSparsePrepass', () => {
       runSparsePrepass(mock.api, { type: 'prepass-streaming-sparse', ...retryFixture }, (evt) => evts.push(evt));
       expect(evts.map((e) => e.type)).toEqual(['sparse-facts']);
       expect(evts[0].unsupported).toContain(`Stage ${stage} exceeded retry budget`);
+      expect(mock.stageCalls[4]).toHaveLength(0);
     }
   });
 

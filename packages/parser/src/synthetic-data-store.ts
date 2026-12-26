@@ -110,6 +110,8 @@ export function createSyntheticDataStore(opts: SyntheticDataStoreOptions): IfcDa
     properties: new PropertyTableBuilder(strings).build(),
     quantities: new QuantityTableBuilder(strings).build(),
     relationships: new RelationshipGraphBuilder().build(),
+    // No IFC source, so no IFC georeferencing to read: known to have none, not unknown.
+    ...(opts.source?.length ? {} : { georeferencing: null }),
   };
 
   return attachTableDataStoreAccessors(storeData);

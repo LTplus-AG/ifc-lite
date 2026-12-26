@@ -55,7 +55,8 @@ export function GanttEmptyState({
 }: GanttEmptyStateProps) {
   const { t } = useTranslation();
   return (
-    <div className="relative h-full w-full flex flex-col items-center justify-center text-center p-8 gap-3 text-muted-foreground">
+    // `safe`: in a low strip the text starts at the top and scrolls, instead of losing both ends (#14517).
+    <div className="relative h-full w-full flex flex-col items-center justify-center-safe overflow-y-auto text-center p-8 gap-3 text-muted-foreground">
       <div className="relative">
         <Calendar className="h-12 w-12" strokeWidth={1} />
         <CalendarClock className="h-6 w-6 absolute -bottom-1 -right-1 text-primary" strokeWidth={1.5} />

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Finds level modules without naming them, so a missing or broken one never breaks another. */
-import { again } from './again.js';
+import { again, isLeft } from './again.js';
 import type { Level, LevelContext, LoadLevel } from './contract.js';
 import { STOPS } from './journey.js';
 
@@ -36,10 +36,17 @@ export async function loadLevel(index: number, context: LevelContext): Promise<L
       const { load } = await module();
       if (!load) throw new Error(`levels/${id}/index.ts does not export load`);
       return load(context);
-    }, { signal: context.signal, onFailure: (error) => console.warn(`[world] level ${id} failed, trying again`, error) });
+    }, {
+      signal: context.signal,
+      onFailure: (error) => {
+        // The page is closed: there is nobody to try again for.
+        if (isLeft(error)) throw error;
+        console.warn(`[world] level ${id} failed, trying again`, error);
+      },
+    });
     return { level };
   } catch (error) {
-    if (context.signal.aborted || !standIn) throw error;
+    if (context.signal.aborted || isLeft(error) || !standIn) throw error;
     console.error(`[world] level ${id} failed, showing a greybox`, error);
     return { level: await standIn(index, context), standIn: String(error) };
   }

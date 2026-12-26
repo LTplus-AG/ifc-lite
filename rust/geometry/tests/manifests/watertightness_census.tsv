@@ -819,12 +819,12 @@ ara3d/dental_clinic.ifc	1242	SweptSolid	0	28	0	0	0	-	0	1945789
 ara3d/dental_clinic.ifc	1252	SweptSolid	0	28	0	0	0	-	0	2018855
 ara3d/dental_clinic.ifc	1253	SweptSolid	0	28	0	0	0	-	0	2018853
 ara3d/dental_clinic.ifc	1310	SweptSolid	0	36	0	0	0	-	0	315746
-ara3d/dental_clinic.ifc	1311	Clipping	0	38	1	0	0	-	0	4383086
+ara3d/dental_clinic.ifc	1311	Clipping	0	22	0	0	0	-	0	4383086
 ara3d/dental_clinic.ifc	1314	SweptSolid	0	36	0	0	0	-	0	409703
 ara3d/dental_clinic.ifc	1331	SweptSolid	0	28	0	0	0	-	0	137144
 ara3d/dental_clinic.ifc	1643	Clipping	0	20	0	0	0	-	0	1739830
-ara3d/dental_clinic.ifc	1673	Clipping	9	32	1	0	9	0	10	-
-ara3d/dental_clinic.ifc	1757	Clipping	3	28	1	0	3	0	6	-
+ara3d/dental_clinic.ifc	1673	Clipping	0	20	0	0	0	-	0	7054892
+ara3d/dental_clinic.ifc	1757	Clipping	0	20	0	0	0	-	0	7054892
 ara3d/dental_clinic.ifc	1831	SweptSolid	0	24	0	0	0	-	0	24406
 ara3d/dental_clinic.ifc	1832	SweptSolid	0	24	0	0	0	-	0	22682
 ara3d/dental_clinic.ifc	2093	SweptSolid	0	28	0	0	0	-	0	172387
@@ -853,7 +853,7 @@ ara3d/dental_clinic.ifc	2298	SweptSolid	0	20	0	0	0	-	0	32317
 ara3d/dental_clinic.ifc	2299	SweptSolid	0	20	0	0	0	-	0	32317
 ara3d/dental_clinic.ifc	2300	SweptSolid	0	20	0	0	0	-	0	67331
 ara3d/dental_clinic.ifc	2301	SweptSolid	0	108	0	0	0	-	0	109606
-ara3d/dental_clinic.ifc	2302	SweptSolid	0	184	0	0	0	-	0	61018
+ara3d/dental_clinic.ifc	2302	SweptSolid	0	112	0	0	0	-	0	61111
 ara3d/dental_clinic.ifc	2304	SweptSolid	0	20	0	0	0	-	0	56842
 ara3d/dental_clinic.ifc	2305	SweptSolid	0	20	0	0	0	-	0	56845
 ara3d/dental_clinic.ifc	2306	SweptSolid	0	20	0	0	0	-	0	56842
@@ -1503,7 +1503,7 @@ issues/960_house_segmented_roof_clip.ifc	2797	Clipping	0	48	0	0	0	-	0	5717671
 issues/960_house_segmented_roof_clip.ifc	4148	Clipping	0	140	0	0	0	-	0	9474529
 issues/960_house_segmented_roof_clip.ifc	4374	Clipping	0	58	0	0	0	-	0	3266357
 issues/960_house_segmented_roof_clip.ifc	5904	Clipping	0	120	0	0	0	-	0	13960888
-issues/964_slab_arbitrary_profile_voids.ifc	6443	SweptSolid	0	326	0	0	0	-	0	1119619
+issues/964_slab_arbitrary_profile_voids.ifc	6443	SweptSolid	0	232	0	0	0	-	0	1119619
 modelling/saved-building.ifc	64	SweptSolid	0	28	0	0	0	-	0	5742353
 modelling/saved-building.ifc	120	SweptSolid	0	32	0	0	0	-	0	5712346
 structural/ifc_structuralanalysisview/house_basement_floor--Axis-Struc.ifc	367	unknown	0	32	0	0	0	-	0	3187166
@@ -1608,7 +1608,7 @@ various/rvt01.ifc	10191	Tessellation	0	44	0	0	0	-	0	7454
 various/rvt01.ifc	10335	Tessellation	0	20	0	0	0	-	0	28492
 various/rvt01.ifc	10526	Tessellation	0	28	0	0	0	-	0	25772
 various/rvt01.ifc	10632	Tessellation	0	44	0	0	0	-	0	35153
-various/rvt01.ifc	11110	Tessellation	0	28	0	0	0	-	0	20893
+various/rvt01.ifc	11110	Tessellation	0	32	0	0	0	-	0	20874
 various/rvt01.ifc	11168	Tessellation	0	12	0	0	0	-	0	39576
 various/rvt01.ifc	11232	Tessellation	0	20	0	0	0	-	0	39356
 various/rvt01.ifc	11304	Tessellation	0	32	1	0	0	-	0	9536

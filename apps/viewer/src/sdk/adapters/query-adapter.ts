@@ -2,19 +2,21 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type {
-  EntityRef,
-  EntityData,
-  EntityAttributeData,
-  PropertySetData,
-  QuantitySetData,
-  ClassificationData,
-  MaterialData,
-  TypePropertiesData,
-  DocumentData,
-  EntityRelationshipsData,
-  QueryDescriptor,
-  QueryBackendMethods,
+import {
+  createEntityUnitsResolver,
+  createStoreQuantityMapper,
+  type EntityRef,
+  type EntityData,
+  type EntityAttributeData,
+  type PropertySetData,
+  type QuantitySetData,
+  type ClassificationData,
+  type MaterialData,
+  type TypePropertiesData,
+  type DocumentData,
+  type EntityRelationshipsData,
+  type QueryDescriptor,
+  type QueryBackendMethods,
 } from '@ifc-lite/sdk';
 import type { StoreApi } from './types.js';
 import { EntityNode, findAllPropertiesInSets, compareFilterValue } from '@ifc-lite/query';
@@ -33,7 +35,7 @@ import {
 } from '@ifc-lite/parser';
 import { applyAttributeMutationsToEntityData, getMutationViewForModel, mergeAttributeMutations } from './mutation-view.js';
 import { effectiveMutationRelationships, foldMutationRelated } from './query-overlay-relations.js';
-import { mapQuantityData, overlayProperties, overlayQuantities } from './query-adapter-overlay.js';
+import { overlayProperties, overlayQuantities } from './query-adapter-overlay.js';
 import { foldRelationshipData } from './query-relationship-fold.js';
 import { isProductType } from './query-entity-filter.js';
 import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
@@ -123,10 +125,20 @@ export function createQueryAdapter(store: StoreApi): QueryBackendMethods {
     if (overlaid) return overlaid;
 
     const node = new EntityNode(model.ifcDataStore, ref.expressId);
+    const mapQuantity = createStoreQuantityMapper(model.ifcDataStore, null);
     return node.quantities().map(qset => ({
       name: qset.name,
-      quantities: qset.quantities.map(mapQuantityData),
+      quantities: qset.quantities.map(q => mapQuantity(q, ref.expressId, qset.name)),
     }));
+  }
+
+  function getEntityUnits(ref: EntityRef) {
+    const state = store.getState();
+    const model = getModelForRef(state, ref.modelId);
+    if (!model?.ifcDataStore) return null;
+    const view = getMutationViewForModel(store, ref.modelId);
+    if (view?.isDeleted(ref.expressId)) return null;
+    return createEntityUnitsResolver(model.ifcDataStore, view)(ref.expressId);
   }
 
   function getClassifications(ref: EntityRef): ClassificationData[] {
@@ -348,6 +360,7 @@ export function createQueryAdapter(store: StoreApi): QueryBackendMethods {
     attributes: getAttributes,
     properties: getProperties,
     quantities: getQuantities,
+    entityUnits: getEntityUnits,
     classifications: getClassifications,
     materials: getMaterials,
     typeProperties: getTypeProperties,

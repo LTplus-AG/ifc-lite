@@ -175,9 +175,11 @@ export const pack06Ru = {
   "bcfDrafts.entry.discard": "Оставить версию сервера",
   "bcfDrafts.entry.check": "Проверить сервер",
   "bcfDrafts.entry.connectFirst": "Для проверки подключитесь к {server} с учётной записью, с которой это было опубликовано.",
+  "bcfDrafts.entry.connectFirstNoHost": "Для проверки подключитесь к серверу BCF с учётной записью, с которой это было опубликовано.",
   "bcfDrafts.entry.sendAgain": "Отправить повторно (след не найден)",
   "bcfDrafts.entry.releaseFlow": "Разрешить повторный запуск узла сценария",
   "bcfDrafts.entry.thisIsOurs": "Это наше",
+  "bcfDrafts.entry.actionNotSaved": "Не удалось записать это изменение в хранилище браузера. Перезагрузите страницу или проверьте сервер перед повторной попыткой.",
   "bcfDrafts.check.committed": "Найдено на сервере.",
   "bcfDrafts.check.absent": "На сервере нет никаких следов.",
   "bcfDrafts.check.ambiguous": {

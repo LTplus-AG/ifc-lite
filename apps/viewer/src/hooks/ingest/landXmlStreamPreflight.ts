@@ -12,6 +12,7 @@ import { pipeNetworks } from './landXmlPipeWasm.js';
 import { buildLandXmlSurfaceComponents, fragmentLandXmlGeometryComponent, type LandXmlGeometryPreflight } from './landXmlIngest.js';
 import { deriveLandXmlRenderFrameFromMeasurement } from './landXmlRenderFrame.js';
 import type { LandXmlAssembledSurface } from './landXmlStreamAssembler.js';
+import { LANDXML_UTF8_DECODER } from './landXmlStreamWire.js';
 import { readLandXmlCoordinateSystem, readLandXmlTinSurface } from './landXmlWasm.js';
 import type { LandXmlTinDocument } from './landXmlSemantics.js';
 
@@ -143,7 +144,7 @@ export class LandXmlStreamPreflightReducer {
     }
   }
 
-  async onEvent(event: unknown): Promise<void> {
+  onEvent(event: unknown): void | Promise<void> {
     const envelope = record(event, 'stream event');
     if (envelope.kind !== 'metadata') return;
     const kind = envelope.metadata_kind;
@@ -160,12 +161,10 @@ export class LandXmlStreamPreflightReducer {
     }
     if (kind === 'record') {
       if (this.pending !== null) throw new Error('LandXML stream interleaved a metadata record fragment');
-      await this.pushRecord(envelope.record, envelope.value);
-      return;
+      return this.pushRecord(envelope.record, envelope.value);
     }
     if (kind === 'record_fragment') {
-      await this.pushFragment(envelope);
-      return;
+      return this.pushFragment(envelope);
     }
     if (kind !== 'end' || this.completed || this.pending !== null || this.skipped !== null || this.pendingPipeRefusals.length !== 0) {
       throw new Error('LandXML stream ended with invalid metadata state');
@@ -301,15 +300,20 @@ export class LandXmlStreamPreflightReducer {
     pending.chunks.push(chunk);
     pending.nextSequence++;
     if (envelope.continued === true) return;
-    const joined = new Uint8Array(pending.bytes);
-    let offset = 0;
-    for (const part of pending.chunks) {
-      joined.set(part, offset);
-      offset += part.byteLength;
-    }
+    const joined = pending.chunks.length === 1 && pending.chunks[0]!.byteLength === pending.bytes
+      ? pending.chunks[0]!
+      : (() => {
+        const buffer = new Uint8Array(pending.bytes);
+        let offset = 0;
+        for (const part of pending.chunks) {
+          buffer.set(part, offset);
+          offset += part.byteLength;
+        }
+        return buffer;
+      })();
     this.pending = null;
     try {
-      await this.pushRecord(recordName, JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(joined)) as unknown);
+      await this.pushRecord(recordName, JSON.parse(LANDXML_UTF8_DECODER.decode(joined)) as unknown);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(`LandXML stream emitted malformed metadata fragment JSON: ${message}`);

@@ -137,6 +137,8 @@ function resolveQuantity(modelId: string, q: RawQuantity, kind: QuantityKind): R
     let sourceScale: number
     if (q.explicitUnitSiScale !== undefined) {
       sourceScale = q.explicitUnitSiScale
+    } else if (q.explicitUnit !== undefined && q.explicitUnit !== '') {
+      return { ok: false }
     } else {
       const projectUnit = getModelUnits(modelId)?.[kind]
       if (!projectUnit || projectUnit.unresolved) return { ok: false }
@@ -154,9 +156,23 @@ function resolveQuantity(modelId: string, q: RawQuantity, kind: QuantityKind): R
   if (q.explicitUnitSiScale !== undefined && (!Number.isFinite(q.explicitUnitSiScale) || q.explicitUnitSiScale <= 0)) {
     return { ok: false }
   }
+  // Mass and time are not in `bim.model.units()`, so they require a resolved
+  // unit (either own `Unit` or the owning project's MASSUNIT/TIMEUNIT); never
+  // export or sum an unlabelled mass/time quantity across models.
+  if (kind === 'weight' || kind === 'time') {
+    if (q.explicitUnit === undefined || q.explicitUnitSiScale === undefined) {
+      return { ok: false }
+    }
+    return {
+      ok: true,
+      bucketKey: kind + ':' + q.name + ':u:' + q.explicitUnit + ':' + q.explicitUnitSiScale,
+      label: q.name + ' (' + kind + ')',
+      value: q.value,
+      unit: q.explicitUnit,
+    }
+  }
   // Keep each non-L/A/V kind on its own row, and never combine values whose
-  // unit differs (different explicit units, explicit vs project unit, or
-  // project-unit weights/times from different models).
+  // unit differs (different explicit units vs dimensionless count/number).
   const hasExplicit = q.explicitUnit !== undefined || q.explicitUnitSiScale !== undefined
   const unitKey = hasExplicit
     ? 'u:' + (q.explicitUnit ?? '') + ':' + (q.explicitUnitSiScale ?? '')
@@ -171,8 +187,6 @@ function resolveQuantity(modelId: string, q: RawQuantity, kind: QuantityKind): R
 }
 
 const takeoffs: TypeTakeoff[] = []
-// Collect all unique Qto set+quantity paths for CSV export columns
-const quantityColumns = new Set<string>()
 let omittedUnreadableUnits = 0
 
 for (const [type, entities] of byClass) {
@@ -212,7 +226,6 @@ for (const [type, entities] of byClass) {
           const dimSlot = kind + ':' + q.name
           if (!byDimName.has(dimSlot)) byDimName.set(dimSlot, resolved.value)
         }
-        quantityColumns.add(qset.name + '.' + q.name)
       }
     }
     const volume = VOLUME_PRIORITY.map(n => byDimName.get('volume:' + n)).find(v => v !== undefined)
@@ -292,12 +305,26 @@ if (activeFilter) {
   allElements = allElements.filter(e => keep.has(e.ref.modelId + ':' + e.ref.expressId))
   console.log('Active filter applied: ' + allElements.length + ' of ' + before + ' elements')
 }
+function countHeaderColumns(csv: string): number {
+  const nl = csv.indexOf('\n')
+  const line = nl >= 0 ? csv.slice(0, nl) : csv
+  let cols = 1
+  let inQuotes = false
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (ch === '"') inQuotes = !inQuotes
+    else if (ch === ',' && !inQuotes) cols++
+  }
+  return cols
+}
+
 if (allElements.length > 0) {
-  const qtyCols = Array.from(quantityColumns).sort()
-  bim.export.csv(allElements, {
-    columns: ['Name', 'Type', 'ObjectType', 'GlobalId', ...qtyCols],
+  const csv = bim.export.csv(allElements, {
+    columns: ['Name', 'Type', 'ObjectType', 'GlobalId'],
+    targetUnits,
+    quantityColumns: { nameIncludes: QTY_KEYS, includeOpeningDimensions: true },
     filename: 'quantity-takeoff.csv'
   })
   console.log('')
-  console.log('Exported ' + allElements.length + ' elements (' + (4 + qtyCols.length) + ' columns) to quantity-takeoff.csv')
+  console.log('Exported ' + allElements.length + ' elements (' + countHeaderColumns(csv) + ' columns) to quantity-takeoff.csv')
 }

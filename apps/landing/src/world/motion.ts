@@ -6,9 +6,17 @@
 
 const smoother = (u: number): number => u * u * u * (u * (u * 6 - 15) + 10);
 
+/** In stops, about four pixels. Browsers round the scroll offset to the pixels of the screen, so a flight ends a little before or behind its stop. */
+const ROUNDING = 5e-4;
+
 /** Follows a target without overshoot. A wheel arrives in steps; this turns them into one movement. */
 export class Follow {
   speed = 0;
+  /** Which way the visitor goes: 1 deeper, -1 back. */
+  heading = 1;
+  /** How far in one direction so far. */
+  private way = 0;
+
   constructor(public value: number, private readonly omega: number) {}
 
   step(target: number, dt: number): boolean {
@@ -28,6 +36,12 @@ export class Follow {
   jump(to: number): void {
     this.value = to;
     this.speed = 0;
+  }
+
+  /** Takes note of a movement that was the visitor's. The heading turns once it is more than rounding. */
+  went(change: number): void {
+    this.way = change * this.way < 0 ? change : this.way + change;
+    if (Math.abs(this.way) > ROUNDING) this.heading = Math.sign(this.way);
   }
 }
 

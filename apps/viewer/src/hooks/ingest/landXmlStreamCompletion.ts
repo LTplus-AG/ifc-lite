@@ -11,6 +11,7 @@ import { sourceCoordinateInfo } from './landXmlSourceFrame.js';
 import type { LandXmlTinDocument } from './landXmlSemantics.js';
 import { buildLandXmlPipeComponents } from './landXmlPipeGeometry.js';
 import { pipeRefusalWarnings } from './landXmlPipeWarnings.js';
+import { surfaceWarnings, type LandXmlWarning } from './landXmlWarnings.js';
 import { fragmentLandXmlGeometryComponent } from './landXmlComponentFragmentation.js';
 import type { LandXmlGeometryPayload, LandXmlGeometryPreflight } from './landXmlIngest.js';
 
@@ -43,7 +44,7 @@ export interface LandXmlStreamedSurfaceDiagnostics {
 export interface LandXmlStreamedPipeComponents {
   slots: Array<{ component: LandXmlStreamedComponent } | { skipped: LandXmlStreamedSkippedComponent }>;
   /** Canonical pipe-builder warnings retained on the semantic-document owner. */
-  warnings: string[];
+  warnings: LandXmlWarning[];
   /** Included in the one aggregate frozen-frame warning at completion. */
   droppedComponentCount: number;
 }
@@ -64,11 +65,11 @@ export function completeLandXmlStreamedGeometry(
   preflight: LandXmlGeometryPreflight,
   diagnostics: ReadonlyMap<string, LandXmlStreamedSurfaceDiagnostics> = new Map(),
   skippedComponents: readonly LandXmlStreamedSkippedComponent[] = [],
-  pipeWarnings: readonly string[] = [],
+  pipeWarnings: readonly LandXmlWarning[] = [],
   droppedPrimaryComponents = 0,
 ): LandXmlGeometryPayload {
   const meshes = components.map((component) => component.mesh);
-  const warnings = [...parsed.warnings, ...pipeRefusalWarnings(parsed), ...pipeWarnings];
+  const warnings: LandXmlWarning[] = [...parsed.warnings, ...pipeRefusalWarnings(parsed), ...pipeWarnings];
   if (droppedPrimaryComponents > 0) warnings.push(landXmlRenderFrameWarning(droppedPrimaryComponents));
   const bounds = createEmptyBounds();
   const originShift = preflight.frame?.originShift ?? { x: 0, y: 0, z: 0 };
@@ -89,27 +90,35 @@ export function completeLandXmlStreamedGeometry(
     renderedFaceSourceIds: component.renderedFaceSourceIds,
     ...(component.pipeSourceId ? { pipeSourceId: component.pipeSourceId } : {}),
   }));
+  const renderedFacesBySurface = new Map<string, number>();
+  for (const component of components) {
+    if (component.surfaceSourceId !== null) {
+      renderedFacesBySurface.set(
+        component.surfaceSourceId,
+        (renderedFacesBySurface.get(component.surfaceSourceId) ?? 0) + component.renderedFaceSourceIds.length,
+      );
+    }
+  }
+  const skippedFacesBySurface = new Map<string, number>();
+  for (const component of skippedComponents) {
+    if (component.surfaceSourceId !== undefined && component.surfaceSourceId !== null) {
+      skippedFacesBySurface.set(
+        component.surfaceSourceId,
+        (skippedFacesBySurface.get(component.surfaceSourceId) ?? 0) + (component.renderedFaceSourceIds?.length ?? 0),
+      );
+    }
+  }
   const surfaceCounts = parsed.surfaces.map((surface) => {
-    const surfaceComponents = components.filter((component) => component.surfaceSourceId === surface.sourceId);
-    const skippedFaces = skippedComponents
-      .filter((component) => component.surfaceSourceId === surface.sourceId)
-      .reduce((count, component) => count + (component.renderedFaceSourceIds?.length ?? 0), 0);
+    const skippedFaces = skippedFacesBySurface.get(surface.sourceId) ?? 0;
     const diagnostic = diagnostics.get(surface.sourceId);
     if (diagnostic !== undefined) {
-      if (diagnostic.droppedDegenerateFaces > 0) {
-        warnings.push(`Skipped ${diagnostic.droppedDegenerateFaces} degenerate face(s) in surface "${diagnostic.surfaceName}"`);
-      }
-      if (diagnostic.droppedPrecisionFaces > 0) {
-        warnings.push(`Skipped ${diagnostic.droppedPrecisionFaces} face(s) in surface "${diagnostic.surfaceName}" because their coordinate span exceeds render precision`);
-      }
-      if (diagnostic.hasNoRenderableFaces) {
-        warnings.push(`Skipped surface "${diagnostic.surfaceName}" because it has no non-degenerate faces`);
-      }
+      warnings.push(...surfaceWarnings(diagnostic.surfaceName, diagnostic.droppedDegenerateFaces,
+        diagnostic.droppedPrecisionFaces, diagnostic.hasNoRenderableFaces));
     }
     return {
       surfaceSourceId: surface.sourceId, sourcePoints: surface.points.length, sourceFaces: surface.faces.length,
       hiddenFaces: surface.hiddenFaceCount,
-      renderedFaces: surfaceComponents.reduce((count, component) => count + component.renderedFaceSourceIds.length, 0),
+      renderedFaces: renderedFacesBySurface.get(surface.sourceId) ?? 0,
       droppedDegenerateFaces: diagnostic?.droppedDegenerateFaces ?? 0,
       droppedPrecisionFaces: diagnostic?.droppedPrecisionFaces ?? 0,
       droppedReframeFaces: skippedFaces,

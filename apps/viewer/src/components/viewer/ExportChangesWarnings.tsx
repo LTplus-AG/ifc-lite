@@ -22,7 +22,7 @@ export function reportChangesExport(
   files: readonly ArtifactFile[], skipped: readonly SkippedModel[], changes: number, t: UseTranslationResult['t'],
   scheduleRefused: string | null = null,
 ): void {
-  const leftOut = leftOutNote(files, skipped);
+  const leftOut = leftOutNote(files, skipped, scheduleRefused);
   const warned = files.filter((file) => file.warnings.length > 0)
     .map((file) => ({ modelId: file.modelId, filename: `${file.base}.${file.ext}`, warnings: file.warnings }));
   // The note rides along: a skipped model must not hide it (#5201).

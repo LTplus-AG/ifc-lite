@@ -27,7 +27,7 @@ describe('bounded sandbox decoding (#11600)', () => {
         console.log(options);
         ({ toJSON() { reads++; return { reads, options }; } });
       `, { typescript: false });
-      expect(received).toEqual([[[{ modelId: 'm', expressId: 7 }], { columns: ['Name'] }]]);
+      expect(received).toEqual([[[{ modelId: 'm', expressId: 7 }], { columns: ['Name'], onWarnings: expect.any(Function) }]]);
       expect(result.logs[0]?.args).toEqual([{ columns: ['Name'] }]);
       expect(result.value).toEqual({ reads: 4, options: { columns: ['Name'] } });
       expect((await sandbox.eval('reads', { typescript: false })).value).toBe(5);
@@ -42,14 +42,14 @@ describe('bounded sandbox decoding (#11600)', () => {
     try {
       const result = await sandbox.eval(`
         let reads = 0;
-        const value = { get toJSON() { return ++reads; } };
+        const value = { columns: [], get toJSON() { return ++reads; } };
         bim.export.csv([], value);
         console.log(value);
         value;
       `, { typescript: false });
-      expect(received).toEqual([[[], { toJSON: 1 }]]);
-      expect(result.logs[0]?.args).toEqual([{ toJSON: 2 }]);
-      expect(result.value).toEqual({ toJSON: 3 });
+      expect(received).toEqual([[[], { columns: [], toJSON: 1, onWarnings: expect.any(Function) }]]);
+      expect(result.logs[0]?.args).toEqual([{ columns: [], toJSON: 2 }]);
+      expect(result.value).toEqual({ columns: [], toJSON: 3 });
       expect((await sandbox.eval('reads', { typescript: false })).value).toBe(3);
     } finally {
       sandbox.dispose();
@@ -153,7 +153,7 @@ describe('bounded sandbox decoding (#11600)', () => {
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
     try {
       const result = sandbox.eval(`({ get leaf() {
-        bim.export.csv([], {});
+        bim.export.csv([], { columns: [] });
         ${throws ? 'throw new Error("example");' : 'return 1;'}
       } })`, { typescript: false });
       if (throws) {

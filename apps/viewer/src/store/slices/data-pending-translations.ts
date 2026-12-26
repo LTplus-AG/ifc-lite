@@ -26,7 +26,10 @@ export function queueTranslationsPatch(state: Queues & Partial<Turns>, updates: 
   const merged = new Map(state.pendingMeshTranslations ?? []);
   for (const [id, delta] of updates) merged.set(id, sum(merged.get(id), delta));
   const turns = new Map(state.pendingMeshRotations ?? []), turned = [...updates].filter(([id]) => turns.has(id));
-  for (const [id, delta] of turned) turns.set(id, { angle: turns.get(id)!.angle, pivot: sum(turns.get(id)!.pivot, delta) });
+  for (const [id, delta] of turned) {
+    const turn = turns.get(id)!;
+    turns.set(id, { ...turn, pivot: sum(turn.pivot, delta) });
+  }
   const patch = { pendingMeshTranslations: merged, ...(turned.length > 0 ? { pendingMeshRotations: turns } : {}) };
   if (!edit) return patch;
   const moves = new Map(state.pendingElementMoves ?? []);
@@ -50,6 +53,13 @@ export function dropElementMovesPatch(state: Queues, ids: Iterable<number>): Dro
   }
   return { pendingMeshTranslations: queue.size > 0 ? queue : null, pendingElementMoves: moves.size > 0 ? moves : null,
     ...(queue.size > 0 ? {} : { levelOffsetsBeforePending: null }) };
+}
+
+/** Take the turns of these elements out of the queue. */
+export function dropTurnsPatch(state: Turns, ids: Iterable<number>): Turns {
+  const turns = new Map(state.pendingMeshRotations ?? []);
+  for (const id of ids) turns.delete(id);
+  return { pendingMeshRotations: turns.size > 0 ? turns : null };
 }
 
 const sum = (a: Delta | undefined, b: ElementEdit['move']): Delta => a ? [a[0] + b[0], a[1] + b[1], a[2] + b[2]] : [...b];

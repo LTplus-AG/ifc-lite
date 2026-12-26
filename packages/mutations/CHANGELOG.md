@@ -1,5 +1,132 @@
 # @ifc-lite/mutations
 
+## 6.0.0
+
+### Major Changes
+
+- [#15077](https://github.com/LTplus-AG/ifc-lite/pull/15077) [`d0dabad`](https://github.com/LTplus-AG/ifc-lite/commit/d0dabadc69cf3b1d8376878723e054ae8d2fa128) Thanks [@louistrue](https://github.com/louistrue)! - Undoing an edit of a quantity that has its own unit in the file keeps that unit. Before, Undo removed it: 30 mm in a metre project was saved as `30.` without a unit and read as 30 m.
+  
+  History records have the new optional fields `oldUnitFromFile`, `unitFromFile`, `oldUnitSiScale` and `unitSiScale`, and the new `MutablePropertyView.setQuantityInFileUnit` writes a value in the unit of the file.
+  
+  **Breaking change.** `replayQuantityMutation` now throws before writing a quantity if the target cannot preserve the unit recorded with a new edit. Records from 5.4.0 and earlier lack the new unit metadata and replay as before.
+  
+  Pass the view directly or forward its `setQuantityInFileUnit` method through your wrapper. Handle a refusal by reporting the affected quantity and leaving the edit unapplied.
+
+- [#15146](https://github.com/LTplus-AG/ifc-lite/pull/15146) [`8160a2d`](https://github.com/LTplus-AG/ifc-lite/commit/8160a2d80eafbc9e155ac67734747dc65a50e08f) Thanks [@louistrue](https://github.com/louistrue)! - **Breaking change for quantity replay ([#15116](https://github.com/LTplus-AG/ifc-lite/issues/15116)).** When a target lacks `setQuantityInFileUnit`, `replayQuantityMutation` now throws before writing a quantity if its unit symbol would change the recorded size. For example, a file may define `ft` as 0.3 m while a write-only target interprets it as 0.3048 m. Existing callers can encounter this after recording a new edit.
+  
+  If you wrap a `MutablePropertyView`, forward `setQuantityInFileUnit` to the same view. Otherwise, handle the exception and report the refused edit. Retrying with the bare symbol can change the measurement.
+  
+  **Other fixes**
+  
+  - A copy of a quantity no longer takes another unit of the same name when its own unit was deleted. It is saved without a unit, and the export warns.
+  - Resetting the unit of a renamed property no longer shows that of a predefined set with the name of its source.
+  - After `restoreSetOverlay`, edits of single members that the snapshot does not have are marked `undone`, so an exported journal leaves them out.
+
+### Minor Changes
+
+- [#15124](https://github.com/LTplus-AG/ifc-lite/pull/15124) [`51c7e9f`](https://github.com/LTplus-AG/ifc-lite/commit/51c7e9f2ec56b1acdaa722bc6c384894fed1a44e) Thanks [@louistrue](https://github.com/louistrue)! - The result of a CSV import has an optional `failures` list: for each entry of `errors`, what was thrown and whether the import stopped or the host's `onApplied` callback failed. `errors` does not change.
+
+- [#15373](https://github.com/LTplus-AG/ifc-lite/pull/15373) [`585a218`](https://github.com/LTplus-AG/ifc-lite/commit/585a218f5e222faa76812e835555912444fb1067) Thanks [@louistrue](https://github.com/louistrue)! - Filters and rules by a property stay fast on a STEP model after an element was selected or edited. `MutablePropertyView.getForEntity` takes a test of set names as the option `asked` and returns only the sets it accepts, with all edits applied. An on-demand property reader registered with `setOnDemandExtractor(extractor, { readsByName: true })` gets the test and need not read the others; the type for it is `NamedPropertyExtractor`. Any other reader is called as before. `extractPropertiesOnDemand` in `@ifc-lite/parser` takes the same option after the occurrence and does not decode the members of sets it refuses. `ownPropertySetsFor` in `@ifc-lite/rules` takes it as well and hands it to the view, if there is one. Without the test both work as before. Sets inherited from a type are still decoded in full.
+
+- [#15037](https://github.com/LTplus-AG/ifc-lite/pull/15037) [`2221947`](https://github.com/LTplus-AG/ifc-lite/commit/2221947e014c798534558c4c40fe6ed7b8ad1c7e) Thanks [@louistrue](https://github.com/louistrue)! - CSV import and bulk edit now look up attribute positions of overlay-created entities (`GlobalId`, `Name`, `Tag`) using the model's declared schema (`schemaVersion`) and effective entity layout instead of always reading the newest bundled schema ([#14984](https://github.com/LTplus-AG/ifc-lite/issues/14984)):
+  
+  - `createdEntityStringAttribute` resolves attributes in export order: effective class after retype first, then positional attribute overrides (including `null` clears), then queued named edits, then the authored payload re-laid out by name.
+  - `CsvConnector` and `buildMatchContext` accept an optional trailing `schemaVersion` argument (matching `BulkQueryEngine`), and the viewer's Data Connector passes the active model's `schemaVersion` so created IFC2X3 records such as `IfcApproval` match by their actual `Name` attribute rather than a different slot.
+  - `CsvConnector` matching on `Name` and `GlobalId` now also applies pending named attribute edits on parsed source entities, matching `Tag` and `BulkQueryEngine`.
+
+- [#15002](https://github.com/LTplus-AG/ifc-lite/pull/15002) [`43be9b6`](https://github.com/LTplus-AG/ifc-lite/commit/43be9b6ddcce68b4236f74f1e796736ca3ef6bf5) Thanks [@louistrue](https://github.com/louistrue)! - The IFCX export writes every element of the model, wherever it hangs, except openings; type objects are not written either. It left out, without a word, what hangs directly on the project or on a bridge of an IFCX file, and in any file what has no container or parent: walls without relations, doors that only fill an opening, groups, and the parts of an assembly outside the building. Such an element is now written at the top of the file, next to the project, and gets no storey or building it does not have. What the file says bounds a space is written as such, and no longer moves a wall out of its storey. Elements in a loop of relations and elements that share a GlobalId are written too.
+  
+  `Ifc5Exporter` names what it does not write: `stats.leftOutElements` lists the openings and the type objects that the session changed. `stats.parametricDataLeftOut` lists the elements that lose the parametric data of their IFCX source. `ifc-lite convert --schema IFC5` prints the openings as a warning.
+  
+  The new option `changesOnly` writes a file that is laid over its source: it changes the place of an element in the tree only if the session created or moved it. An element of the source keeps its GlobalId there, and `stats.globalIdsLeftOut` names those whose edited GlobalId is not in the file. `changesOnly` cannot be combined with `preserveStep`.
+  
+  An element below an IFCX node without a class, such as a plain transform, now has a parent in the relationships of the parsed file. `DerivedEntities.parametric` lists the entities of an IFCX file that have parametric data, their own or their type's.
+  
+  `MutablePropertyView.getEditedEntityIds()` lists the entities that a session's edits name.
+
+- [#15077](https://github.com/LTplus-AG/ifc-lite/pull/15077) [`d0dabad`](https://github.com/LTplus-AG/ifc-lite/commit/d0dabadc69cf3b1d8376878723e054ae8d2fa128) Thanks [@louistrue](https://github.com/louistrue)! - Replaying an edit journal no longer applies edits that were undone ([#14640](https://github.com/LTplus-AG/ifc-lite/issues/14640)). An undone edit now has `undone: true` in `getMutations()` until it is redone; `exportMutations()` leaves it out and `applyMutations()` skips it. The new `recordsInEffect(records)` lists the records that still count, and `replayRecord` lets a host name the record that its writes undo or redo. Earlier journals still import, but edits undone before an earlier version exported a journal cannot be recognised in it.
+  
+  A replayed deletion of an ordinary set named `IfcxParam_Values` no longer hides the inputs of a parametric object ([#14963](https://github.com/LTplus-AG/ifc-lite/issues/14963)). `replayQuantityMutation` now deletes a quantity again when it undoes a value that was set after the deletion. `removeQuantityMutation(id, 'Q')` no longer removes the edits of a set named `Q:…`.
+
+- [#15166](https://github.com/LTplus-AG/ifc-lite/pull/15166) [`56bb5ed`](https://github.com/LTplus-AG/ifc-lite/commit/56bb5ed989d262d5ddc771d118588e80532648be) Thanks [@louistrue](https://github.com/louistrue)! - Verify deferred quantity file-unit constraints (unreadable units and non-standard SI scales) atomically when `setQuantityExtractor` connects a source or when a base provider is passed to `getQuantitiesForEntity`, preventing a journal loaded before the file from silently inheriting another file's unit. Adds optional `pendingUnit` and `unitSiScale` fields to `QuantityMutation` to track deferred unit checks and retain recorded SI scales across settlement, export/re-import, and undo.
+
+- [#15085](https://github.com/LTplus-AG/ifc-lite/pull/15085) [`4fd67d7`](https://github.com/LTplus-AG/ifc-lite/commit/4fd67d703c3baaefc5536a92c2c4628ecca67d83) Thanks [@louistrue](https://github.com/louistrue)! - A positional attribute mutation has `oldValueCleared: true` when the slot had been set to `null` before. Its `oldValue` is `null` in that case and also when the slot was never edited, so an undo could not tell the two apart.
+
+- [#15085](https://github.com/LTplus-AG/ifc-lite/pull/15085) [`4fd67d7`](https://github.com/LTplus-AG/ifc-lite/commit/4fd67d703c3baaefc5536a92c2c4628ecca67d83) Thanks [@louistrue](https://github.com/louistrue)! - `reserveExpressIds(store, highest)` keeps ids up to `highest` out of those given to new entities, for a store whose earlier versions used ids it no longer has. `configureExpressIdAllocator` takes a third argument, `limit`, whose `mayGive` says whether an id is the model's to give and whose `onDraftRefused` reports an edit refused in a draft. `runAtomic` and `prepareAtomic` take a second argument, `'edit'` or `'trial'`, which says whether a draft is a real edit: a trial, such as a preview, is refused the same and reports nothing (the default of `prepareAtomic`). With such a limit, creating an entity past the last one throws the new `ExpressIdsExhaustedError` and changes nothing.
+
+- [#15077](https://github.com/LTplus-AG/ifc-lite/pull/15077) [`d0dabad`](https://github.com/LTplus-AG/ifc-lite/commit/d0dabadc69cf3b1d8376878723e054ae8d2fa128) Thanks [@louistrue](https://github.com/louistrue)! - Deleting an ordinary property set by name no longer hides a predefined set of the same name, such as `IfcDoorLiningProperties`.
+  
+  Copying or splitting an element no longer fails when it has a predefined set and an ordinary set of the same name, and the last property of the ordinary set was deleted.
+  
+  `deletePropertySet(entityId, name, { besidePredefined: true })` deletes the ordinary sets of a name that a predefined set also has. Without the option, such a deletion is still refused.
+
+- [#15202](https://github.com/LTplus-AG/ifc-lite/pull/15202) [`b3a4cdf`](https://github.com/LTplus-AG/ifc-lite/commit/b3a4cdf4c7c5bd0cc9f4ea8cef9d00d2710157c6) Thanks [@louistrue](https://github.com/louistrue)! - A replayed detach that names a predefined property set, such as `IfcDoorLiningProperties`, is no longer counted as a change. Such a set stays on its element, but `getEffectiveChanges()` listed it as deleted on ordinary elements, and `hasPendingChanges()`, `hasChanges()` and `getPendingWriteGroupCount()` counted it everywhere. A detach of an ordinary set is still reported, also where no reader lists that set. What a set is now decides, also when the session changed its class.
+  
+  `extractPredefinedPropertySetRefs` in `@ifc-lite/parser` returns the GlobalId and record number of each predefined set beside its name. A lookup for `MutablePropertyView.setPredefinedSetNames` may now return these instead of names. With names only, a detach on an ordinary element is still counted, because a name does not say which set is meant.
+
+- [#15077](https://github.com/LTplus-AG/ifc-lite/pull/15077) [`d0dabad`](https://github.com/LTplus-AG/ifc-lite/commit/d0dabadc69cf3b1d8376878723e054ae8d2fa128) Thanks [@louistrue](https://github.com/louistrue)! - Undoing a property edit restores its type and unit as well as its value ([#14668](https://github.com/LTplus-AG/ifc-lite/issues/14668)). Before, a whole number changed to text and undone was saved as the text `'5'`, a range or list came back as plain text or empty, and an undone deletion could lose its unit.
+  
+  New in `@ifc-lite/mutations`: `replayPropertyMutation`, `MutablePropertyView.removePropertyMutation`, and the optional record fields `oldFromFile` and `oldValueType`. `setProperty` accepts `null` as the unit to drop one set in the session.
+  
+  The MCP tool `mutation_undo` can now also undo an edit that changed the type after the overlay was saved and restored.
+
+### Patch Changes
+
+- [#15137](https://github.com/LTplus-AG/ifc-lite/pull/15137) [`9a6894c`](https://github.com/LTplus-AG/ifc-lite/commit/9a6894c5d801618bd8509c6d2a415d6cd21cecc1) Thanks [@louistrue](https://github.com/louistrue)! - An exported journal no longer lists an edit that was undone and then abandoned, for example after delete, undo, edit, delete and two undos ([#15136](https://github.com/LTplus-AG/ifc-lite/issues/15136)). `restoreSetOverlay` with the `before` or `after` that a record stores now undoes or redoes that record, without comparing values.
+
+- [#14999](https://github.com/LTplus-AG/ifc-lite/pull/14999) [`91abf09`](https://github.com/LTplus-AG/ifc-lite/commit/91abf09a707f30f6f4370313000728d7721e1d41) Thanks [@louistrue](https://github.com/louistrue)! - Undoing an edit that gave an added record another class puts the record back at its old place in the list of its class. Before, `getNewEntitiesOfType` listed it last.
+
+- [#15078](https://github.com/LTplus-AG/ifc-lite/pull/15078) [`d8f61cf`](https://github.com/LTplus-AG/ifc-lite/commit/d8f61cf6d048996427e35553ebb2cc9ceced1f98) Thanks [@louistrue](https://github.com/louistrue)! - An IFCX export writes the quantities as the session shows them. New elements now have their quantities in the file. A value edited on the quantity's own record, or an edited project unit, counts; before, the file kept the value from before that edit. This also holds for the quantity sets a type names itself, and for a session that reads only the file.
+  
+  What cannot be written is named, and nothing else is lost with it. A quantity without a value is left out and named; before, the file said 0. An unreadable quantity set costs only its own quantities. After an edit of a project unit, only the quantities that depend on this unit can be left out. `readCurrentProjectUnits`, asked for some unit types only, no longer fails because a unit of another type was deleted.
+  
+  `Ifc5ExportResult.stats.quantitiesLeftOut` also names each `IfcPhysicalComplexQuantity`, which IFCX has no form for, and has two new reasons: `grouped` and `unreadable`. The viewer's export messages and the agent operation `exports.changedModels` say why a quantity could not be written.
+  
+  A quantity that the session measured again after an edit of the shape keeps its size, also where its number equals the one of the file or the user typed over it. `QuantityBaseRevision` therefore has two new optional fields, which `refreshedBaseQuantitySets` fills: `globalId` of the set, and `measured`, the names of the quantities measured from the shape. Where it stays open which values were measured, a quantity is named instead of written with a guessed size.
+  
+  SDK, CLI and MCP sessions read an edited quantity record too, for elements and types. `bim.quantities()` returned the value of the file before.
+
+- [#14999](https://github.com/LTplus-AG/ifc-lite/pull/14999) [`91abf09`](https://github.com/LTplus-AG/ifc-lite/commit/91abf09a707f30f6f4370313000728d7721e1d41) Thanks [@louistrue](https://github.com/louistrue)! - After `prepareMutationViewMerge`, one undo step reverts a whole compound edit of the second view, and an undo no longer drops edits that the other view made to the same element. A merge now throws if a compound edit of the second view overlaps an edit of the preferred view, because it could no longer be undone as one step, or if undoing a compound edit of the preferred view would overwrite an edit of the second view. A merge also throws if undoing a compound edit would bring back an edit that conflicts with the other view, such as the deletion of an element that the other view edited. Undo puts earlier journal rows back by time among the rows of the other view. Merging the same view again works.
+
+- [#15324](https://github.com/LTplus-AG/ifc-lite/pull/15324) [`e54311a`](https://github.com/LTplus-AG/ifc-lite/commit/e54311a4feb9927c533b359fc09626910470020e) Thanks [@louistrue](https://github.com/louistrue)! - Re-export `PARAMETER_VALUES_SET` from `@ifc-lite/data` while keeping the `@ifc-lite/mutations` export unchanged.
+
+- [#15241](https://github.com/LTplus-AG/ifc-lite/pull/15241) [`3da1bf3`](https://github.com/LTplus-AG/ifc-lite/commit/3da1bf3531d3ba8c956a7c3cb041b5d5c09f35e1) Thanks [@louistrue](https://github.com/louistrue)! - `overlayRestoreCount` now also changes when a `prepareAtomic` draft that restored an overlay is committed, and can decrease back to its earlier value when that transaction is rolled back.
+  
+  `validate()`, `commit()` and `rollback()` of a prepared transaction now also throw when `restoreOverlay` replaced the overlay in between with identical content. Before, they threw only when the content differed. The errors are the same; prepare the transaction again.
+
+- [#14999](https://github.com/LTplus-AG/ifc-lite/pull/14999) [`91abf09`](https://github.com/LTplus-AG/ifc-lite/commit/91abf09a707f30f6f4370313000728d7721e1d41) Thanks [@louistrue](https://github.com/louistrue)! - Redoing a replayed deletion of a quantity set or of one quantity keeps the deletion, also when the view gets its quantity reader only afterwards. Before, the deletion was lost on redo, and the set came back once the reader was installed. Undoing or redoing such a deletion also keeps the quantities that the view itself had added to the set.
+
+- [#15173](https://github.com/LTplus-AG/ifc-lite/pull/15173) [`c840877`](https://github.com/LTplus-AG/ifc-lite/commit/c840877bd2897968801e161c0f5c828b703a0221) Thanks [@louistrue](https://github.com/louistrue)! - Reopened models served from the browser's stored copy now work in room detection, and label edits on session-created elements are tracked accurately:
+  
+  - **Rooms (assistant and Room tool):** room detection reads stored wall and space shapes plus instanced walls on demand instead of reporting that walls cannot be read, refuses turned/moved or unreadable stored copies cleanly, and leaves flat meshes out of memory.
+  - **Label edits on session-created elements:** editing raw `Name` or `Description` positions (`2` or `3`) on an `IfcRoot` element created in the session no longer forces an in-progress export or view PDF to be refused, while edits to positions `2` or `3` on records without a `GlobalId` remain shape-changing.
+
+- [#15241](https://github.com/LTplus-AG/ifc-lite/pull/15241) [`3da1bf3`](https://github.com/LTplus-AG/ifc-lite/commit/3da1bf3531d3ba8c956a7c3cb041b5d5c09f35e1) Thanks [@louistrue](https://github.com/louistrue)! - Undo no longer brings back a value from a property or quantity set that was already replaced ([#14667](https://github.com/LTplus-AG/ifc-lite/issues/14667)). When `createPropertySet` or `createQuantitySet` replaces a set added in the same session, the edits of the old members are now dropped with it. Undoing the replacement still restores the old set.
+
+- [#15355](https://github.com/LTplus-AG/ifc-lite/pull/15355) [`0678e1a`](https://github.com/LTplus-AG/ifc-lite/commit/0678e1a4611eb97f3fa516ce07f1b5ebee78543c) Thanks [@louistrue](https://github.com/louistrue)! - Scope legacy saved-session row migration in `settleStoredRows` to the exact entity, kind, set, and row value dropped from an unmarked pre-`ownRows` whole-set record, and ignore undone writes when reassigning live rows.
+
+- [#15322](https://github.com/LTplus-AG/ifc-lite/pull/15322) [`e6631c0`](https://github.com/LTplus-AG/ifc-lite/commit/e6631c0433f63ddcd031911d3ad43bdc4b3da29a) Thanks [@louistrue](https://github.com/louistrue)! - A property or quantity set `Q:X` with the member `A` and a set `Q` with the member `X:A` no longer share one value ([#14841](https://github.com/LTplus-AG/ifc-lite/issues/14841)). Before, an edit, an undo or a deletion of one could change or remove the other, and `Q` could list a quantity of `Q:X`. This holds for every character in a name. Renames that were refused with "the paths share a storage key" now work.
+  
+  Records in `setOverlay` keep their format and get the mark `ownRows: true`: all their rows belong to the set they name. Saved sessions and journals of earlier versions still open, and their journal decides which set each stored row belongs to. Earlier versions can show, change or lose values of two such sets in a session or journal saved by this version, sometimes without a message. Open such work with this version or a later one.
+  
+  An imported deletion of a quantity that the view does not show yet is undone with the rows of that view.
+  
+  A copied element also keeps the data type of a property when a deleted property of another set has the same joined name.
+  
+  The properties panel marks only the edited one as edited, and the bSDD card offers a member that only the other set has.
+
+- [#15084](https://github.com/LTplus-AG/ifc-lite/pull/15084) [`a5a04ba`](https://github.com/LTplus-AG/ifc-lite/commit/a5a04bab03c9ccbf5ca9b39d5d4069990a8993e3) Thanks [@louistrue](https://github.com/louistrue)! - Resolve parsed source entity attributes (`GlobalId`, `Name`, `Tag`) in export precedence during CSV matching and bulk selection: effective class after retype, positional overrides (including explicit `null` clears), queued named edits, then the base table column.
+
+- [#15157](https://github.com/LTplus-AG/ifc-lite/pull/15157) [`660691c`](https://github.com/LTplus-AG/ifc-lite/commit/660691c7eae62aa37b6aebf006eee7c0fb322b17) Thanks [@louistrue](https://github.com/louistrue)! - Undo and redo of many edits no longer repeat work that only one of them needs ([#15033](https://github.com/LTplus-AG/ifc-lite/issues/15033)). `replayRecord` asks for the state of the overlay only when an earlier edit may show again, an unrecorded write is compared with the edits of its own property or quantity instead of all of the element, and it reads that one quantity instead of the whole set.
+
+- [#15241](https://github.com/LTplus-AG/ifc-lite/pull/15241) [`3da1bf3`](https://github.com/LTplus-AG/ifc-lite/commit/3da1bf3531d3ba8c956a7c3cb041b5d5c09f35e1) Thanks [@louistrue](https://github.com/louistrue)! - Undo works for a quantity that was deleted and then written again ([#14666](https://github.com/LTplus-AG/ifc-lite/issues/14666)). Before, the undo step was used up but the new value stayed, in the properties and in the saved file.
+  
+  Such an edit is now recorded as `CREATE_QUANTITY` instead of `UPDATE_QUANTITY` without an old value. `replayQuantityMutation` can also undo a `CREATE_QUANTITY`, and it handles the records of earlier versions.
+
+- [#15133](https://github.com/LTplus-AG/ifc-lite/pull/15133) [`0411e5a`](https://github.com/LTplus-AG/ifc-lite/commit/0411e5a21c1014af70bf78f7fb9f9653e7932a2e) Thanks [@louistrue](https://github.com/louistrue)! - Distinguish known zero-attribute IFC entity classes (such as `IfcVertex`) from unknown classes and EXPRESS non-entity types on retype across attribute matching (`@ifc-lite/mutations`) and effective entity record resolution (`@ifc-lite/parser`), backed by shared schema attribute-name and non-entity lookups in `@ifc-lite/data` (`getNonEntityTypeNamesUpper`, `schemaEntityAttributeNames`, `resolveSchemaEntityAttributeNames`).
+- Updated dependencies [[`8dc85ec`](https://github.com/LTplus-AG/ifc-lite/commit/8dc85ecc8138d5b57b471331b8762b4091e63f67), [`e54311a`](https://github.com/LTplus-AG/ifc-lite/commit/e54311a4feb9927c533b359fc09626910470020e), [`43be9b6`](https://github.com/LTplus-AG/ifc-lite/commit/43be9b6ddcce68b4236f74f1e796736ca3ef6bf5), [`7204068`](https://github.com/LTplus-AG/ifc-lite/commit/720406841cea4ed3728ee479889bc15a1ebde17a), [`6b8a864`](https://github.com/LTplus-AG/ifc-lite/commit/6b8a8640ef28133cd4543821271fdb7b0ec40832), [`0411e5a`](https://github.com/LTplus-AG/ifc-lite/commit/0411e5a21c1014af70bf78f7fb9f9653e7932a2e)]:
+  - @ifc-lite/data@7.5.0
+
 ## 5.4.0
 
 ### Minor Changes

@@ -2748,6 +2748,7 @@ jobs:
             scripts/fixtures/fetch-fixtures.test.mjs \
             scripts/generate-coverage-ledger.test.mjs \
             scripts/lib/coderabbit-review-state.test.mjs \
+            scripts/lib/changeset-code-refs.test.mjs \
             scripts/lib/count-ratchet.test.mjs \
             scripts/lib/diff-derived-geometry.test.mjs \
             scripts/lib/crates-io.test.mjs \

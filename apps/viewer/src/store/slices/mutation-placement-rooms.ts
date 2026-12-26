@@ -32,8 +32,8 @@ export function notifySkippedRoomRotation(store: ModellingStore, modelId: string
 function withGeneratedRooms<T>(
   store: ModellingStore, modelId: string, expressId: number,
   edit: (editor: StoreEditor, data: IfcDataStore) => T,
-  continuingBatch?: string, remeshProduct = false,
-): { result: T; mutation: Mutation | null; batch: string } | null {
+  continuingBatch?: string, remeshRooms = true,
+): { result: T; mutation: Mutation | null; batch: string; rooms: number[] } | null {
   const target = generatedRoomTarget(store, modelId, expressId);
   if (!target) return null;
   const storeyId = effectiveStoreyId(target.dataStore, target.view, expressId);
@@ -47,9 +47,8 @@ function withGeneratedRooms<T>(
     const mutation = view.getMutations(cursor).at(-1) ?? null;
     return { result, mutation, rooms: mutation ? update() : [] };
   }), batch);
-  if (committed.rooms.length) remeshAfterCommit(store.getState, modelId, batch,
-    remeshProduct ? [expressId, ...committed.rooms] : committed.rooms, remeshProduct ? 'hostsChanged' : 'shape');
-  return { result: committed.result, mutation: committed.mutation, batch };
+  if (remeshRooms && committed.rooms.length) remeshAfterCommit(store.getState, modelId, batch, committed.rooms, 'shape');
+  return { result: committed.result, mutation: committed.mutation, batch, rooms: committed.rooms };
 }
 
 /** Room regeneration for a wall that bounds generated rooms, prepared inside the caller's draft before its edit. */
@@ -76,5 +75,5 @@ export function rotateWithGeneratedRooms(store: ModellingStore, modelId: string,
   // An unresolved STEP placement still belongs to the existing collab path.
   if (!target || !resolveRotationState(target.dataStore, target.view, target.editor, expressId)) return null;
   return withGeneratedRooms(store, modelId, expressId,
-    (editor, data) => rotateProductYaw(data, editor.getMutationView(), editor, expressId, angle), undefined, true);
+    (editor, data) => rotateProductYaw(data, editor.getMutationView(), editor, expressId, angle), undefined, false);
 }

@@ -2559,7 +2559,7 @@ declare const bim: {
   /** Data export */
   export: {
     /** Export entities to CSV string */
-    csv(entities: BimEntity[], options: { columns: string[]; filename?: string; separator?: string }): string;
+    csv(entities: BimEntity[], options: { columns: string[]; filename?: string; separator?: string; targetUnits?: { length: { symbol: string; siScale: number }; area: { symbol: string; siScale: number }; volume: { symbol: string; siScale: number } }; quantityColumns?: { nameIncludes?: string[]; maxColumns?: number; includeOpeningDimensions?: boolean } }): string;
     /** Export entities to JSON array */
     json(entities: BimEntity[], columns: string[]): Record<string, unknown>[];
     /** Export entities to IFC STEP text. Omit `entities` for the whole model; an empty list is a filter that matched nothing and is refused. Pass filename to auto-download a valid .ifc file */

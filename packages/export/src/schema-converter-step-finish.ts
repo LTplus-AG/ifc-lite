@@ -3,6 +3,7 @@
 import { outputRecordId, pruneUpgradeFromSource, removesObsoleteResources } from './schema-converter-unrooted-upgrade.js';
 import { isOmittedQuantityNumber, retypedToQuantityNumber } from './quantity-number-omission.js';
 import { warnAboutRecords } from './record-warnings.js';
+import { pruneUnusedMembersForOmittedOwners } from './step-shared-atom-retention.js';
 import type { ExportPass } from './step-export-types.js';
 
 /** Finish conversions on the emitted DATA before writing the STEP header. */
@@ -14,6 +15,8 @@ export function finishStepConversion(
   retypes?: ReadonlyMap<number, { readonly newType: string }>,
 ): number {
   const { entities, enums } = pass;
+  // The export dialog lists only the first warnings, and one record can bring many.
+  pass.warnings.unshift(...enums.legacyLossWarnings());
   enums.forms.durations.finish(entities);
   const next = enums.typedProperties.finish(entities, pass.ifc4Slots, nextExpressId, enums.structural);
   const varyingStart = entities.length;
@@ -32,6 +35,7 @@ export function finishStepConversion(
   }
   if (!omitted.size && !removesObsoleteResources(pass.sourceSchema, pass.schema)) {
     enums.forms.dates.finish(entities);
+    pruneUnusedMembersForOmittedOwners(pass);
     return next;
   }
 
@@ -46,5 +50,6 @@ export function finishStepConversion(
     if (countedIds.delete(id)) pass.newEntityCount--;
   }, omitted.size > pass.omittedTypeAssignments.size ? 14882 : 11500);
   for (const { message, recordIds } of pruned) warnAboutRecords(pass, recordIds, message);
+  pruneUnusedMembersForOmittedOwners(pass);
   return next;
 }

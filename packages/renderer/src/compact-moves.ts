@@ -16,7 +16,8 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { compactRow, materializeCompactMesh } from '@ifc-lite/geometry/compact';
 import type { PageLodBuild } from './compact-lod.js';
 import type { RenderPipeline } from './pipeline.js';
-import type { SceneCompactHost } from './scene-compact-host.js';
+import type { CompactUploadQueue } from './compact-upload-queue.js';
+import type { SceneCompactHost, Selection } from './scene-compact-host.js';
 
 export type MoveReason = 'exact' | 'shared';
 export interface MoveChunk { reason: MoveReason; meshes: MeshData[] }
@@ -90,6 +91,33 @@ export class SettleMoves {
   }
 }
 
+/** Keep ownership until the next queue or the buckets accept each mesh. The GPU build may throw after registration. */
+export function demoteQueued(
+  queue: CompactUploadQueue, selection: Selection, scene: SceneCompactHost,
+  gpu: { device: GPUDevice; pipeline: RenderPipeline } | null, edits: WeakSet<MeshData>,
+): boolean {
+  const chosen = new Set<MeshData>();
+  for (const mesh of queue) {
+    if (selection && ('modelIndex' in selection ? (mesh.modelIndex ?? 0) !== selection.modelIndex : !selection.ids.has(mesh.expressId))) continue;
+    void mesh.positions; // hydrate before any shell loses its compact row
+    chosen.add(mesh);
+  }
+  if (!chosen.size) return false;
+  const placed = new Map<MeshData, MeshData>();
+  if (gpu) for (const mesh of chosen) placed.set(mesh, scene.modelTranslations.placeMesh(mesh));
+  try {
+    decodedToBuckets(scene, [...chosen], gpu, edits);
+  } catch (error) {
+    queue.remove(mesh => {
+      const piece = placed.get(mesh);
+      return !!piece && !!scene.meshDataMap.get(mesh.expressId)?.includes(piece);
+    });
+    throw error;
+  }
+  queue.remove(mesh => chosen.has(mesh));
+  return true;
+}
+
 /**
  * Decoded queued meshes onto the bucket path. During a stream they join its queue; outside one (`gpu`) they are
  * appended at once, since a streaming fragment would wait for a finalize that never comes (a device
@@ -102,14 +130,16 @@ export function decodedToBuckets(
   if (meshes.length === 0) return;
   for (const mesh of meshes) materializeCompactMesh(mesh);
   const now = new Set(gpu ? meshes.filter((mesh) => !scene.refusesBucketPath(scene.modelTranslations.placeMesh(mesh))) : []);
-  if (now.size > 0) scene.appendToBatches([...now], gpu!.device, gpu!.pipeline, false, false);
+  const waiting: MeshData[] = [];
   for (const mesh of meshes) {
     if (now.has(mesh)) continue;
     const pieces = scene.splitMeshForStreaming(mesh);
     if (edits) for (const piece of pieces) edits.add(scene.modelTranslations.placeMesh(piece));
     for (const piece of pieces) scene.snapshots.notePiece(piece, mesh); // a finished-scene capture counts them as queued pieces
-    scene.meshQueue.push(...pieces);
+    for (const piece of pieces) waiting.push(piece);
   }
+  if (now.size > 0) scene.appendToBatches([...now], gpu!.device, gpu!.pipeline, false, false);
+  for (const piece of waiting) scene.meshQueue.push(piece);
 }
 
 /**

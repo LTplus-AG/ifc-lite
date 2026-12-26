@@ -29,6 +29,11 @@ export interface WorldState {
    * It will be, though: false for a level that could not be had, until it is tried again.
    */
   coming: boolean;
+  /**
+   * Where the page is scrolled to, counted like `p`. The picture follows a little later, or much later where something
+   * holds it up; this is also right when no picture came. Laps the world takes back by itself do not change it.
+   */
+  scrolled: number;
   /** On the way to a stop by itself, not by the visitor's hand. */
   flying: boolean;
   /** Share of the first stop's files that have arrived, 0 to 1. For the opening only. */

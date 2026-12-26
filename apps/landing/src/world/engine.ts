@@ -81,7 +81,7 @@ export class Engine implements World {
       ? new ScrollDriver(options.track, sections, start, {
           onInput: () => this.endFlight(false),
           onRelocate: (laps) => this.relocate(laps),
-          onScroll: () => this.wake(),
+          onScroll: () => { this.state.scrolled = wrap(this.scroll?.p ?? start); this.wake(); },
           onJump: (stop) => { if (Math.abs(stop - this.follow.value) > 0.04) void this.fly(stop, { x: 0, y: 0 }, 0.8); },
         })
       : null;

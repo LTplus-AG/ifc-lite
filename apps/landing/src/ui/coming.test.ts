@@ -7,7 +7,6 @@ import { beforeEach, mock, test } from 'node:test';
 import { AFTER, Coming, LEAST, type Waiting } from './coming.ts';
 
 let now = 0;
-let scrolled = 0;
 /** What waits for the browser's next frame. While `held`, new shaders keep it from coming. */
 let frames = new Map<number, () => void>();
 let held = false;
@@ -19,7 +18,6 @@ Object.assign(globalThis, {
 });
 beforeEach(() => {
   now = 5000;
-  scrolled = 0;
   frames = new Map();
   held = false;
   mock.timers.reset();
@@ -30,10 +28,10 @@ const pass = (ms: number): void => { for (let gone = 0; gone < ms; gone += 10) {
 
 /** A visitor at a stop whose level is not there, and what the page shows and says. */
 function page() {
-  const at: Waiting = { stop: 2, t: 0, mode: 'render', coming: true, flying: false };
+  const at: Waiting = { stop: 2, t: 0, scrolled: 2, mode: 'render', coming: true, flying: false };
   const seen: (string | null)[] = [];
   const heard: string[] = [];
-  const coming = new Coming((mode) => seen.push(mode), (mode) => heard.push(mode), () => scrolled);
+  const coming = new Coming((mode) => seen.push(mode), (mode) => heard.push(mode));
   const picture = (change: Partial<Waiting> = {}): void => coming.frame(Object.assign(at, change));
   return { at, seen, heard, coming, picture };
 }
@@ -89,15 +87,24 @@ test('a small scroll at the same sheet leaves it there', () => {
 });
 
 test('a page that is held up while its visitor scrolls says nothing, though no picture tells that they move', () => {
-  const { seen, picture } = page();
+  const { at, seen, picture } = page();
   picture();
   held = true;
-  for (let i = 0; i < 25; i += 1) { scrolled += 0.09; pass(100); }
+  for (let i = 0; i < 25; i += 1) { at.scrolled += 0.012; pass(100); }
   assert.deepEqual(seen, []);
   held = false;
   pass(AFTER);
   assert.deepEqual(seen, [], 'the second begins again');
   pass(20);
+  assert.deepEqual(seen, ['render']);
+});
+
+test('laps that the page takes back by itself are no scrolling, nor is the last bit over the end of a lap', () => {
+  const { at, seen, picture } = page();
+  picture({ stop: 0, scrolled: 9.998 });
+  pass(300);
+  at.scrolled = 0.002;
+  pass(AFTER - 300);
   assert.deepEqual(seen, ['render']);
 });
 

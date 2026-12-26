@@ -15,7 +15,7 @@ function start(at: number) {
   const { canvas, renderer, frame } = testPage();
   const card = slow(renderer, (name, attributes) => name === 'MeshBasicMaterial' && !attributes.includes('uv'));
   const seen: { mode: string | null; at: number; flies: boolean }[] = [];
-  const coming = new Coming((mode) => seen.push({ mode, at: driver.now, flies: Reflect.get(engine, 'flight') !== null }), () => { said += 1; }, () => 0);
+  const coming = new Coming((mode) => seen.push({ mode, at: driver.now, flies: Reflect.get(engine, 'flight') !== null }), () => { said += 1; });
   let said = 0;
   const engine = new Engine(canvas, renderer, { start: at, quality: 'high', onFrame: (state) => coming.frame(state) });
   return { engine, coming, card, frame, seen, said: () => said, close: () => { coming.end(); engine.dispose(); } };
@@ -77,4 +77,19 @@ test('under the index nothing is said, and it is still said once the picture is 
   assert.deepEqual([seen.map(({ mode }) => mode), said()], [['render'], 1]);
   close();
   await pass(frame, 5000);
+});
+
+test('a flight that begins in the last moment of the second is asked about, though no picture has told of it', async () => {
+  const { engine, coming, frame, seen, said, close } = start(2);
+  await pass(frame, 6000);
+  // The lines never come, so the engine sleeps until somebody does something.
+  engine.setMode('mesh');
+  const due = (): boolean => Reflect.get(coming, 'look') !== undefined;
+  while (!due()) await pass(() => { if (!due()) frame(); }, 20);
+  assert.equal(Reflect.get(engine, 'queued'), 0, 'the engine is awake, so this tells nothing');
+  void engine.flyTo(3);
+  await pass(frame, 500);
+  assert.deepEqual([seen, said()], [[], 0]);
+  close();
+  await pass(frame, 60_000, undefined, 100);
 });

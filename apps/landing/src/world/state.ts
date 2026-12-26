@@ -10,7 +10,7 @@ import { COUNT, poseIn, wrap } from './route.js';
 import { halfHeight } from './scene.js';
 
 export const opening = (start: number, quality: Quality): WorldState => ({
-  p: wrap(start), stop: wrap(Math.round(start)), t: 0, lap: 0, metresPerPixel: 1, scaleDenominator: 1, ink: 'light',
+  p: wrap(start), scrolled: wrap(start), stop: wrap(Math.round(start)), t: 0, lap: 0, metresPerPixel: 1, scaleDenominator: 1, ink: 'light',
   luminance: 0, ready: false, coming: true, flying: false, progress: 0, resting: false, mode: 'render', shown: 'render', live: null, quality,
 });
 

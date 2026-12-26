@@ -14,6 +14,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
+import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import { encodeContextSnapshotGlb, encodeSiteContextGlb, type ContextSnapshot, type SiteContextDocument } from '@ifc-lite/site-context';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { fixtureModel } from '@/test/store-fixture';
@@ -22,6 +23,8 @@ import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
 import { __setSiteContextWorkerFactoryForTest, type SiteContextWorkerLike } from '@/lib/site-context/site-context-client';
 import type { SiteContextWorkerRequest, SiteContextWorkerResponse } from '@/lib/site-context/site-context-job';
 import { loadSiteContext } from '@/lib/site-context/site-context-fetch';
+import { modelProjectedCentre } from '@/lib/site-context/site-context-anchor';
+import { convergeFederationRtcFrame } from './federationRtcRebase';
 import type { ModelLoadOptions } from '../modelLoadOptions.js';
 import { loadSiteContextModel } from './siteContextLoad';
 import { expectSceneMatchesCategories } from '@/test/site-context-scene';
@@ -219,6 +222,38 @@ test('complete Swiss terrain stays when a reload of the same area comes back inc
     assert.deepEqual([category()?.status, category()?.modelId], ['done', again], by);
     assert.equal(useViewerStore.getState().siteContextAbort, null, 'the run is over');
   }
+});
+
+test('a new render frame for the model during a load is no move (#15385)', async () => {
+  const box = { min: { x: 0, y: 0, z: 0 }, max: { x: 20, y: 12, z: 20 } };
+  const info = () => ({ shiftedBounds: structuredClone(box), originalBounds: structuredClone(box), originShift: { x: 0, y: 0, z: 0 }, hasLargeCoordinates: false });
+  const spatialReference = spatialReferenceFromIfc({
+    coordinateInfo: info(), lengthUnitScale: 1, projectedCRS: { id: 3, name: 'EPSG:2056', mapUnitScale: 1 },
+    mapConversion: { id: 1, sourceCRS: 2, targetCRS: 3, eastings: 2_600_000, northings: 1_200_000, orthogonalHeight: 500, xAxisAbscissa: 1, xAxisOrdinate: 0, scale: 1 },
+  });
+  assert.ok(spatialReference);
+  const mesh = (): MeshData => ({ expressId: 1, positions: new Float32Array(9), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1], origin: [0, 0, 0] });
+  const geometry = (coordinateInfo: CoordinateInfo) => ({ meshes: [mesh()], totalVertices: 3, totalTriangles: 1, coordinateInfo });
+  // Aligned to a reference in the same system; the model added below brings the first RTC offset.
+  const anchor = { ...fixtureModel('anchor'), loadState: 'complete', loadedAt: 1, geometryResult: geometry(info()),
+    spatialReference, alignmentReference: { spatialReference, coordinateInfo: info() } } as FederatedModel;
+  const far = { ...fixtureModel('far'), ifcDataStore: null, loadState: 'complete', loadedAt: 2,
+    geometryResult: geometry({ ...info(), wasmRtcOffset: { x: 500, y: -300, z: 20 } }) } as FederatedModel;
+  useViewerStore.setState({ models: new Map([['anchor', anchor]]) });
+  const before = modelProjectedCentre('anchor');
+  const runs: Array<AbortController | null> = [];
+  const loaded = await loadFromPanel('terrain', 'anchor', { whileLoading: () => {
+    runs.push(useViewerStore.getState().siteContextAbort);
+    useViewerStore.setState(s => ({ models: new Map([...s.models, ['far', far]]) }));
+    convergeFederationRtcFrame();
+    const { shiftedBounds, wasmRtcOffset } = useViewerStore.getState().models.get('anchor')!.geometryResult!.coordinateInfo;
+    assert.deepEqual(wasmRtcOffset, { x: 500, y: -300, z: 20 }, 'the frame has changed');
+    assert.equal(shiftedBounds.min.x, -500);
+    assert.deepEqual(modelProjectedCentre('anchor'), before, 'and the place has not');
+  } });
+  assert.deepEqual(runs.map(run => run?.signal.aborted), [false]);
+  assert.deepEqual(terrains(), [loaded]);
+  assert.equal(category()?.status, 'done');
 });
 
 test('only the arriving kind is replaced: a loaded parcel stays when terrain arrives', async () => {

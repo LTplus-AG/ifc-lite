@@ -24,7 +24,7 @@ import { refusal, refusalFrom } from '../refusal';
 import { viewerIssue } from './shown-issue';
 import { siteContextFileName } from './site-context-glb';
 import { siteContextModelName } from './site-context-model';
-import { declaredPlacement, placementInputsChanged, watchModelPlace } from './worldwide-context-lifetime';
+import { declaredPlacement, watchModelPlace } from './worldwide-context-lifetime';
 
 export type SiteContextAddModel = (file: File, options: { name: string; siteContextArrival: SiteContextArrival; onError: (message: string) => void }) => Promise<string | null>;
 
@@ -67,11 +67,12 @@ export async function loadSiteContext(options: LoadSiteContextOptions): Promise<
   // A run detached by the slice (its anchor model removed, all models cleared) is aborted
   // here, by the run itself: a teardown only drops the handle, since it may not act (#10481 review).
   let settled = false;
-  const hasMoved = watchModelPlace(options.anchorModelId);
+  const place = watchModelPlace(options.anchorModelId);
   const unsubscribe = useViewerStore.subscribe((state, previous) => {
     if (settled || abort.signal.aborted) return;
     // What is on its way belongs to the place the model had: once it moves, none of it may come in.
-    if (state.siteContextAbort !== abort || (placementInputsChanged(state, previous) && hasMoved())) abort.abort();
+    if (state.siteContextAbort !== abort) abort.abort();
+    else place.follow(state, previous, () => { if (!settled) abort.abort(); });
   });
   const started = performance.now();
   const fetchedArea = swissContextArea(options);
@@ -82,8 +83,7 @@ export async function loadSiteContext(options: LoadSiteContextOptions): Promise<
   // cancelled, replaced or detached run never touches a newer run's state (#10481 review).
   const current = (): boolean => {
     if (abort.signal.aborted || !store().isSiteContextRunCurrent(abort)) return false;
-    // A turn rewrites the bounds in place, which publishes nothing.
-    if (!settled && hasMoved()) abort.abort();
+    if (!settled && place.hasMoved()) abort.abort();
     return !abort.signal.aborted;
   };
 

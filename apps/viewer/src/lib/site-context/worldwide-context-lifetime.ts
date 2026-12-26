@@ -40,25 +40,35 @@ const MOVED_METRES = 1;
  * Tells whether the model has left the place it has now: by its georeference, by being moved or turned in the
  * workspace, or by its geometry alone. A move still being dragged does not count, nor does one straight up.
  */
-export function watchModelPlace(modelId: string): () => boolean {
+export function watchModelPlace(modelId: string) {
   const workspace = () => {
     const { translation, rotation } = placementFor(useViewerStore.getState().modelPlacement, modelId);
     return { x: translation[0], y: translation[1], angle: rotation.angle };
   };
   const declared = declaredPlacement(modelId), centre = modelProjectedCentre(modelId), start = workspace();
-  return () => {
+  const wasEdited = () => {
     const now = workspace();
-    if (now.angle !== start.angle || Math.hypot(now.x - start.x, now.y - start.y) > MOVED_METRES) return true;
-    if (declaredPlacement(modelId) !== declared) return true;
+    return now.angle !== start.angle || Math.hypot(now.x - start.x, now.y - start.y) > MOVED_METRES || declaredPlacement(modelId) !== declared;
+  };
+  const hasMoved = () => {
+    if (wasEdited()) return true;
     const at = modelProjectedCentre(modelId);
     return centre && at ? Math.hypot(at[0] - centre[0], at[1] - centre[1]) > MOVED_METRES : centre !== at;
   };
+  return {
+    /** For an arrival. The bounds that a turn rewrites in place publish nothing, so `follow` does not see them. */
+    hasMoved,
+    /** For a store subscription: calls `onMoved` once a change has moved the model. */
+    follow(state: ViewerState, previous: ViewerState, onMoved: () => void): void {
+      if (state.models === previous.models && state.georefMutations === previous.georefMutations
+        && state.modelPlacement === previous.modelPlacement && state.anchorModelIdOverride === previous.anchorModelIdOverride) return;
+      if (wasEdited()) return onMoved();
+      // A new render frame shifts the bounds first and the model's reference last, publishing in between
+      // (`convergeFederationRtcFrame`). The centre means something only when that has run to its end.
+      queueMicrotask(() => { if (hasMoved()) onMoved(); });
+    },
+  };
 }
-
-/** Whether a store change can have moved a model. The bounds that a turn rewrites in place are not in the store. */
-export const placementInputsChanged = (state: ViewerState, previous: ViewerState): boolean =>
-  state.models !== previous.models || state.georefMutations !== previous.georefMutations
-  || state.modelPlacement !== previous.modelPlacement || state.anchorModelIdOverride !== previous.anchorModelIdOverride;
 
 let watching = false;
 export function watchWorldwideContextPlacement(): void {

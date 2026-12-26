@@ -20,16 +20,23 @@ const RETRY = 15_000;
 /** The browser asks to save data. Then the small stills have to do, and at rest the live picture stays. */
 const savesData = (): boolean => (navigator as { connection?: { saveData?: boolean } }).connection?.saveData === true;
 
+/** One still that was asked for. It is in the list for as long as somebody has a use for it, and let go of with its place there. */
+interface Still {
+  index: number;
+  /** One of these takes as much memory as all the small ones together. */
+  large: boolean;
+  abort: AbortController;
+  texture: Texture | null;
+  /** It did not come: when it may be asked for again. */
+  again: number | null;
+}
+
 const shapeOf = ({ image }: Texture): number => (image as ImageBitmap).width / (image as ImageBitmap).height;
 
 export class Plates {
-  private readonly textures = new Map<string, Texture | null>();
+  /** By the address of the file. On a slow machine the large still is the small one, and there only once. */
+  private readonly stills = new Map<string, Still>();
   private readonly camera = new PerspectiveCamera();
-  /** Large stills on their way, and for which stop. Whoever leaves that stop has no use for its still any more. */
-  private readonly coming = new Map<string, { index: number; abort: AbortController }>();
-  /** Stills that did not come. They are asked for again after a while. */
-  private readonly failed = new Set<string>();
-  private loading = 0;
   private closed = false;
   /** Stops whose level last showed something else than its plate. */
   private readonly outdated = new Set<number>();
@@ -49,11 +56,14 @@ export class Plates {
     return this.aspect >= UPRIGHT || !STOPS[index].upright || path.endsWith('-p.avif');
   }
 
+  private url(index: number, size: Size): string {
+    return assetUrl(this.path(index), size === 'small' ? 'low' : this.quality);
+  }
+
   /** A loaded still, if it reaches both sides of the screen at full height. Wide ones do: the view narrows for them. */
   private loaded(index: number, size: Size): Texture | null {
-    const path = this.path(index);
-    if (this.outdated.has(index) || !this.fits(index, path)) return null;
-    const texture = this.textures.get(`${size} ${path}`);
+    if (this.outdated.has(index) || !this.fits(index, this.path(index))) return null;
+    const texture = this.stills.get(this.url(index, size))?.texture;
     return texture && shapeOf(texture) >= Math.min(this.aspect, PLATE_ASPECT) * 0.995 ? texture : null;
   }
 
@@ -66,46 +76,50 @@ export class Plates {
     return this.loaded(index, 'full') !== null;
   }
 
-  /** Starts loading unless it is here, on its way or known to be missing. One at a time per size. */
-  want(index: number, size: Size): void {
+  /** Starts loading unless it is here, on its way or known to be missing. Two small ones at a time. */
+  private want(index: number, size: Size): void {
     const path = this.path(index);
-    const key = `${size} ${path}`;
-    if (this.textures.has(key) || !hasAsset(path) || !this.fits(index, path) || (size === 'small' ? this.loading > 1 : savesData())) return;
-    const abort = new AbortController();
-    if (size === 'full') this.coming.set(key, { index, abort });
-    this.textures.set(key, null);
-    this.loading += 1;
-    this.load(assetUrl(path, size === 'small' ? 'low' : this.quality), abort.signal)
+    const url = this.url(index, size);
+    const known = this.stills.get(url);
+    const missing = known?.again ?? Infinity;
+    if ((known && performance.now() < missing) || this.closed || !hasAsset(path) || !this.fits(index, path) || (size === 'small' ? this.loading > 1 : savesData())) return;
+    const still: Still = { index, large: url !== this.url(index, 'small'), abort: new AbortController(), texture: null, again: null };
+    this.stills.set(url, still);
+    this.load(url, still.abort.signal)
       .then((texture) => {
-        if (this.closed || abort.signal.aborted) texture.dispose();
-        else this.textures.set(key, texture);
+        still.texture = texture;
         this.invalidate();
-      }, (error: unknown) => {
-        if (abort.signal.aborted) return;
-        console.warn(`[world] no ${size} plate for ${STOPS[index].id}`, error);
-        this.failed.add(key);
-        setTimeout(() => { if (this.failed.delete(key)) this.textures.delete(key); }, RETRY);
       })
-      .finally(() => {
-        this.loading -= 1;
-        if (this.coming.get(key)?.abort === abort) this.coming.delete(key);
+      .catch((error: unknown) => {
+        if (still.abort.signal.aborted) return;
+        console.warn(`[world] no ${size} plate for ${STOPS[index].id}`, error);
+        still.again = performance.now() + RETRY;
       });
+  }
+
+  /** How many are on their way. */
+  private get loading(): number {
+    return [...this.stills.values()].filter(({ texture, again }) => !texture && again === null).length;
   }
 
   /** The network is back: stills that did not come may be asked for at once. */
   forgive(): void {
-    for (const key of this.failed) this.textures.delete(key);
-    this.failed.clear();
+    for (const [url, { again }] of this.stills) if (again !== null) this.stills.delete(url);
   }
 
-  /** Lets go of the large stills that are on their way to anywhere but these stops. */
-  private leave(...stops: number[]): void {
-    for (const [key, { index, abort }] of this.coming) {
-      if (stops.includes(index)) continue;
-      abort.abort();
-      this.coming.delete(key);
-      this.textures.delete(key);
-    }
+  /** The only way out of the list: it is freed if it is here, and called off if it is still on its way. */
+  private drop(url: string, { abort, texture }: Still): void {
+    this.stills.delete(url);
+    abort.abort();
+    if (!texture) return;
+    texture.dispose();
+    (texture.image as ImageBitmap).close();
+  }
+
+  /** Lets go of every large still but those of these stops, as the screen is held now. So there is one at rest, and two in flight. */
+  private keep(...stops: number[]): void {
+    const kept = stops.map((index) => this.url(index, 'full'));
+    for (const [url, still] of this.stills) if (still.large && !kept.includes(url)) this.drop(url, still);
   }
 
   /**
@@ -115,7 +129,7 @@ export class Plates {
   plan(p: number, streamer: Streamer, settle: number, goal: number | null = null): void {
     const near = Math.round(p);
     const place = goal === null ? near : Math.round(goal);
-    this.leave(wrap(near), wrap(place));
+    this.keep(wrap(near), wrap(place));
     for (const k of [near - 1, near, near + 1]) {
       if (!streamer.isReal(k)) continue;
       if (streamer.layer(k)?.level.still === false) this.outdated.add(wrap(k));
@@ -126,28 +140,17 @@ export class Plates {
     // the large still makes good use of that time. On a slow machine it is the small one again.
     if ((goal !== null || settle > 0) && !streamer.isReal(place) && streamer.hasFiles(place) && this.quality !== 'low') {
       this.want(wrap(place), 'full');
-      if (settle > 0.5) this.keepFull(wrap(place));
     }
     // The real level comes first, unless there is none to wait for.
     if (!streamer.isReal(near) && !streamer.isLost(near)) return;
     if (settle > 0.2) this.want(wrap(near), 'full');
-    if (settle > 0.5) {
-      this.keepFull(wrap(near));
-      for (let i = 1; i < COUNT; i += 1) this.want(wrap(near + i), 'small');
-    }
-  }
-
-  /** Frees every full-size still but this one. The small ones stay: ten of them weigh less than one large. */
-  keepFull(index: number): void {
-    for (const [key, texture] of this.textures) {
-      if (!key.startsWith('full') || key === `full ${this.path(index)}`) continue;
-      texture?.dispose();
-      this.textures.delete(key);
-    }
+    if (settle > 0.5) for (let i = 1; i < COUNT; i += 1) this.want(wrap(near + i), 'small');
   }
 
   private async load(url: string, signal: AbortSignal): Promise<Texture> {
     const image = await createImageBitmap(await fetchFile(url, { signal }), { colorSpaceConversion: 'none' });
+    if (signal.aborted) image.close();
+    signal.throwIfAborted();
     const texture = new Texture(image);
     texture.flipY = false;
     // Mixed in after tone mapping, so the values stay as the file has them.
@@ -186,8 +189,6 @@ export class Plates {
 
   dispose(): void {
     this.closed = true;
-    this.leave();
-    for (const texture of this.textures.values()) texture?.dispose();
-    this.textures.clear();
+    for (const [url, still] of this.stills) this.drop(url, still);
   }
 }

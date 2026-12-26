@@ -4,7 +4,8 @@
 
 /** The large still of a stop comes as soon as the files of its level are here, and not only when the level is. */
 import assert from 'node:assert/strict';
-import { afterEach, test } from 'node:test';
+import { afterEach, mock, test } from 'node:test';
+import { Texture } from 'three';
 import type { Quality } from './contract.js';
 import { STOPS } from './journey.js';
 import { testPage } from './test-page.js';
@@ -157,11 +158,13 @@ test('a phone that is turned while it is on its way gets the other one, and the 
   plates.aspect = 1.6;
   await at(1);
   assert.deepEqual(of(1).map(({ file }) => file), ['plate-p.avif', 'plate.avif']);
-  await at(6);
-  assert.deepEqual(of(1).map(({ signal }) => signal?.aborted), [true, true]);
   plates.aspect = 0.5;
   await at(1);
-  assert.equal(of(1).length, 3, 'the one that was given up is never asked for again');
+  assert.deepEqual(of(1).map(({ file, signal }) => [file, signal?.aborted]), [['plate-p.avif', true], ['plate.avif', true], ['plate-p.avif', false]]);
+  await at(6);
+  assert.deepEqual(of(1).map(({ signal }) => signal?.aborted), [true, true, true], 'one goes on for nobody');
+  await at(1);
+  assert.equal(of(1).length, 4, 'the one that was given up is never asked for again');
   plates.dispose();
 });
 
@@ -174,4 +177,54 @@ test('one large still is kept, also from stops whose levels never came', async (
   await at(4);
   assert.deepEqual([plates.hasFull(1), plates.hasFull(4)], [false, true]);
   plates.dispose();
+});
+
+test('nine flights in a row, none of which lets the picture come to rest, leave one large still and never more than two', async () => {
+  const held = new Set<Texture>();
+  const free = Texture.prototype.dispose;
+  mock.method(Texture.prototype, 'dispose', function dispose(this: Texture) { held.delete(this); free.call(this); });
+  const { engine, frame, large, until } = start(0);
+  const plates = (): InstanceType<typeof Plates> => Reflect.get(engine, 'parts').plates;
+  let most = 0;
+  const count = (): void => {
+    for (let stop = 0; stop < STOPS.length; stop += 1) if (plates().hasFull(stop)) held.add(plates().get(stop) as Texture);
+    most = Math.max(most, held.size);
+  };
+  await until(() => engine.state.resting);
+  driver.takes = 3500;
+  for (let stop = 1; stop <= 9; stop += 1) {
+    void engine.flyTo(stop, { way: 'deeper' });
+    await pass(() => { frame(); count(); }, 2100);
+  }
+  assert.ok(large.length > 5, 'the flights asked for too few to tell');
+  assert.deepEqual([held.size <= 1, most <= 2], [true, true], `${held.size} are left, and there were ${most} at once`);
+  engine.dispose();
+  await pass(frame, 5000);
+  assert.equal(held.size, 0, 'some are never freed');
+});
+
+test('a still that could not be had is asked for again after a quarter of a minute, and not before', async () => {
+  testPage();
+  const at: number[] = [];
+  globalThis.fetch = async (url) => {
+    if (!String(url).endsWith('/plate.avif')) return new Response('a still');
+    at.push(driver.now);
+    return new Response('', { status: at.length === 1 ? 404 : 200 });
+  };
+  const plates = new Plates('high', () => undefined);
+  const streamer = { isReal: () => true, isLost: () => false, layer: () => null, hasFiles: () => true } as unknown as Streamer;
+  await pass(() => plates.plan(1, streamer, 1), 20_000);
+  assert.equal(at.length, 2);
+  assert.ok(at[1] - at[0] >= 15_000, `again after ${at[1] - at[0]} milliseconds`);
+  assert.ok(plates.hasFull(1));
+  plates.dispose();
+});
+
+test('on a slow machine the one file that serves as both is asked for once', async () => {
+  const { engine, frame, large, small, until } = start(1, { quality: 'low' });
+  await until(() => engine.state.resting);
+  await pass(frame, 10_000);
+  assert.deepEqual([large.length, small.length], [0, STOPS.length]);
+  assert.equal(new Set(small).size, small.length, small.join());
+  engine.dispose();
 });

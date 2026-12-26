@@ -16,7 +16,7 @@ const original: {
   sources: Record<string, string[]>;
   cases: { name: string; source: string; edits: Partial<Mutation>[]; occurrence: string[]; ownerType: string[]; ownerTypeSlot?: string; keepGuids: string[]; keepRecords?: string[];
     noPropertyBase?: boolean; isolatedOccurrence?: boolean; restoreWithoutCreationToken?: boolean; replaySavedPayload?: boolean; visibilityRoots?: number[]; newEntities?: NewEntity[];
-    expectedPeer?: string[]; ownedSourceAtoms?: string[]; expectedSession?: { owner: number; ownerKind: 'type' | 'occurrence'; sets: Record<string, string>[] } }[];
+    expectedPeer?: string[]; ownedSourceAtoms?: string[]; sdkMemberDelete?: boolean; expectedSession?: { owner: number; ownerKind: 'type' | 'occurrence'; sets: Record<string, string>[]; setNames?: string[] } }[];
 } = JSON.parse(readFileSync(new URL('../../../rust/export/tests/fixtures/empty_source_set_ownership.json', import.meta.url), 'utf8'));
 
 const chronological: Pick<typeof original, 'sources' | 'cases'> =
@@ -43,7 +43,11 @@ describe('empty source set ownership (#15105)', () => {
       function makeView(): MutablePropertyView {
         const view = new MutablePropertyView(null, 'model');
         view.setAttributeSource(store);
-        if (!test.noPropertyBase) view.setOnDemandExtractor((id, current = view, owner = id) => extractPropertiesOnDemand(store, id, current, owner));
+        if (!test.noPropertyBase) {
+          view.setOnDemandExtractor((id, current = view, owner = id) =>
+            test.sdkMemberDelete && test.expectedSession?.ownerKind === 'type'
+              ? extractTypeEntityOwnProperties(store, id, current) : extractPropertiesOnDemand(store, id, current, owner));
+        }
         view.setQuantityExtractor(id => extractQuantitiesOnDemand(store, id));
         return view;
       }
@@ -70,20 +74,24 @@ describe('empty source set ownership (#15105)', () => {
         ? { visibleOnly: true, hiddenEntityIds: new Set<number>(), isolatedEntityIds: new Set(test.visibilityRoots) } : {};
       const exportStep = (edited: MutablePropertyView) => new TextDecoder().decode(new StepExporter(store, edited)
         .export({ schema: 'IFC4', timeStamp: '2020-01-01T00:00:00', ...visibility }).content);
-      if (test.expectedSession) {
+      if (test.sdkMemberDelete) {
+        expect.soft(view.getMutations().some(row => row.type === 'DELETE_PROPERTY' && row.propName === 'Reference'),
+          'SDK recorded the restored member deletion').toBe(true);
+      }
+      if (test.expectedSession && !test.sdkMemberDelete) {
         // The ownership model exercises the original journal, including explicit member deletes.
         // The current view can otherwise discard a delete of a member hidden by its name mask.
         view.getMutations = (since = 0) => mutations.slice(since) as Mutation[];
       }
       const text = exportStep(view);
       if (test.expectedSession) {
-        const { owner, ownerKind, sets } = test.expectedSession;
-        const expected = sets.map(members => JSON.stringify(Object.entries(members)
-          .sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) => [name, value, null]))).sort();
+        const { owner, ownerKind, sets, setNames } = test.expectedSession;
+        const expected = sets.map((members, index) => JSON.stringify([setNames?.[index] ?? 'P', Object.entries(members)
+          .sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) => [name, value, null])])).sort();
         const signature = (properties: ReadonlyArray<{ name: string; properties: ReadonlyArray<{ name: string; value: unknown; unit?: string }> }>) => properties
-          .filter(set => set.name === 'P')
-          .map(set => JSON.stringify([...set.properties].sort((a, b) => a.name.localeCompare(b.name))
-            .map(property => [property.name, property.value, property.unit ?? null]))).sort();
+          .filter(set => setNames || set.name === 'P')
+          .map(set => JSON.stringify([set.name, [...set.properties].sort((a, b) => a.name.localeCompare(b.name))
+            .map(property => [property.name, property.value, property.unit ?? null])])).sort();
         // The live view still has a name-wide delete mask. This checks the writer's saved result.
         const reopened = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
         const readProperties = ownerKind === 'type' ? extractTypeEntityOwnProperties : extractPropertiesOnDemand;
@@ -148,7 +156,7 @@ describe('empty source set ownership (#15105)', () => {
       }
       const journal = view.exportMutations();
       reopened.importMutations(journal);
-      if (test.expectedSession) reopened.getMutations = view.getMutations;
+      if (test.expectedSession && !test.sdkMemberDelete) reopened.getMutations = view.getMutations;
       const lastAuthoredId = Math.max(sourceMax, ...created.map(entity => entity.expressId));
       const originalGuids = new Set([...input.matchAll(/'([0-9A-Za-z_$]{22})'/g)].map(match => match[1]));
       const normalise = (output: string) => output.replace(

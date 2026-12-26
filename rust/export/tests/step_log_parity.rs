@@ -749,6 +749,25 @@ fn empty_source_set_ownership_15105() {
         let sorted = |values: &[String]| { let mut copy = values.to_vec(); copy.sort(); copy };
         let got = (members_of(&occurrence), members_of(&owner_type));
         let want = (sorted(&case.occurrence), sorted(&case.owner_type));
+        if let Some(names) = case.expected_session.as_ref().and_then(|s| s["setNames"].as_array()) {
+            let (sets, values) = if case.expected_session.as_ref().is_some_and(|s| s["ownerKind"] == "type") {
+                (&owner_type, &case.owner_type)
+            } else {
+                (&occurrence, &case.occurrence)
+            };
+            let mut named = sets.iter().filter_map(|id| {
+                let (_, slots) = rows.get(id)?;
+                Some((slots[2].to_string(), members_of(&[*id]).join("")))
+            }).collect::<Vec<_>>();
+            let mut expected = names.iter().zip(values).map(|(name, value)| {
+                (format!("'{}'", name.as_str().expect("set name")), value.clone())
+            }).collect::<Vec<_>>();
+            named.sort();
+            expected.sort();
+            if named != expected {
+                failures.push(format!("{}: named set contents {named:?}, expected {expected:?}", case.name));
+            }
+        }
         let unique = |sets: &[&str]| sets.iter().collect::<std::collections::HashSet<_>>().len() == sets.len();
         let separated = !case.isolated_occurrence || {
             let peer = sets_of("#11");

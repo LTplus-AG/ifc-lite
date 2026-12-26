@@ -37,7 +37,8 @@ def make_source(kind, initial):
 
 def run_case(kind, initial, sequence):
     owner = 50 if kind == 'type' else 10
-    sets = {set_id: dict(MEMBERS[set_id].values()) for set_id in initial}
+    available = {set_id: dict(members.values()) for set_id, members in MEMBERS.items()}
+    sets = {set_id: available[set_id] for set_id in initial}
     pending = {}
     edits = []
 
@@ -53,6 +54,7 @@ def run_case(kind, initial, sequence):
         if action == 'delete':
             row = dict(type='DELETE_PROPERTY_SET', entityId=owner, psetName='P')
             if not undone:
+                available = {set_id: dict(members.values()) for set_id, members in MEMBERS.items()}
                 sets.clear()
                 pending.clear()
         elif action in ('attach', 'detach'):
@@ -68,7 +70,7 @@ def run_case(kind, initial, sequence):
                 related = ['#10', '#11'] if action == 'attach' else ['#11']
                 row = dict(type='UPDATE_POSITIONAL_ATTRIBUTE', entityId=RELATIONS[payload], attributeName='@4', newValue=related)
             if not undone and action == 'attach':
-                sets.setdefault(payload, dict(MEMBERS[payload].values()))
+                sets.setdefault(payload, available[payload])
                 for name, value in pending.items():
                     member_set(name, False)[name] = value
                 pending.clear()
@@ -137,6 +139,139 @@ for kind in ('type', 'occurrence'):
             sequences.append(seq)
         for index, sequence in enumerate(sequences):
             cases.append(dict(name=f'{source}, sequence {index + 1} (#15365)', source=source, **run_case(kind, initial, sequence)))
+
+def run_extended_case(kind, sequence):
+    owner = 50 if kind == 'type' else 10
+    order = (44, 46, 41, 54)
+    names = {41: 'P', 44: 'P', 46: 'Q', 54: 'P'}
+    current = {key: dict(members.values()) for key, members in MEMBERS.items()}
+    current[54] = {'Reference': 'Authored'}
+    attached = {41, 46}
+    replacements = {}
+    edits = []
+    authored = []
+
+    def attach_row(set_id):
+        if kind == 'type':
+            ids = ','.join(f'#{key}' for key in order if key in attached)
+            return dict(type='UPDATE_ATTRIBUTE', entityId=owner, attributeName='HasPropertySets', newValue=f'({ids})')
+        return dict(type='UPDATE_POSITIONAL_ATTRIBUTE', entityId=RELATIONS[set_id], attributeName='@4',
+                    newValue=['#10', '#11'] if set_id in attached else ['#11'])
+
+    def creation(entity_id, entity_type, attributes):
+        authored.append(dict(expressId=entity_id, type=entity_type, attributes=attributes))
+        edits.append(dict(type='CREATE_ENTITY', entityId=entity_id, attributeName=entity_type))
+
+    for action, payload in sequence:
+        if action in ('delete', 'replace'):
+            attached.difference_update([key for key in attached if names[key] == payload])
+            replacements.pop(payload, None)
+            row = dict(type='DELETE_PROPERTY_SET', entityId=owner, psetName=payload)
+            if action == 'replace':
+                replacements[payload] = {'Replacement': 'New'}
+                row.update(type='CREATE_PROPERTY_SET', newValue=[dict(name='Replacement', value='New', type=0)])
+        elif action == 'rename':
+            set_id, name = payload
+            names[set_id] = name
+            row = dict(type='UPDATE_ATTRIBUTE', entityId=set_id, attributeName='Name', newValue=name)
+        elif action == 'author':
+            creation(53, 'IFCPROPERTYSINGLEVALUE', ['Reference', None, dict(typed=dict(type='IFCLABEL', value='Authored')), None])
+            creation(54, 'IFCPROPERTYSET', [guid(54), None, 'P', None, ['#53']])
+            attached.add(54)
+            if kind == 'occurrence':
+                creation(55, 'IFCRELDEFINESBYPROPERTIES', [guid(55), None, None, None, ['#10'], '#54'])
+                continue
+            row = attach_row(54)
+        elif action in ('attach', 'detach'):
+            if action == 'attach':
+                attached.add(payload)
+            else:
+                attached.discard(payload)
+            row = attach_row(payload)
+        elif action == 'retype':
+            row = dict(type='UPDATE_ENTITY_TYPE', entityId=32, entityType=payload)
+        else:
+            name, member, value = payload
+            ids = [key for key in order if key in attached and names[key] == name]
+            candidates = [key for key in ids if member in current[key]]
+            row = dict(type='DELETE_PROPERTY' if action == 'remove' else 'UPDATE_PROPERTY',
+                       entityId=owner, psetName=name, propName=member)
+            if action == 'remove':
+                if candidates:
+                    current[candidates[0]].pop(member)
+            else:
+                row.update(newValue=value, valueType=0)
+                if ids:
+                    current[(candidates or ids)[0]][member] = value
+                else:
+                    replacements.setdefault(name, {})[member] = value
+        edits.append(row)
+
+    expected = [(names[key], current[key]) for key in order if key in attached]
+    expected.extend(replacements.items())
+
+    def tokens(sets):
+        return [', '.join(f"'{name}'=IFCLABEL('{value}')" for name, value in sorted(members.items()))
+                if members else 'empty' for members in sets]
+
+    case = dict(
+        edits=edits, keepGuids=[],
+        occurrence=tokens(members for _, members in expected) if kind == 'occurrence' else [],
+        ownerType=tokens(members for _, members in expected) if kind == 'type' else [],
+        expectedSession=dict(owner=owner, ownerKind=kind, sets=[members for _, members in expected],
+                             setNames=[name for name, _ in expected]),
+    )
+    if authored:
+        case['newEntities'] = authored
+    if kind == 'occurrence':
+        case['expectedPeer'] = tokens(dict(members.values()) for members in MEMBERS.values())
+    return case
+
+
+extended = [
+    ('attaches an authored set after deletion', [('delete', 'P'), ('author', None)]),
+    ('keeps a member edit when the restored set is renamed',
+     [('delete', 'P'), ('attach', 41), ('edit', ('P', 'Reference', 'Changed')), ('rename', (41, 'Z'))]),
+    ('restores the source set beside an explicitly created replacement',
+     [('delete', 'P'), ('replace', 'P'), ('attach', 41)]),
+    ('keeps a second set renamed into the restored name',
+     [('delete', 'P'), ('attach', 41), ('rename', (46, 'P'))]),
+    ('keeps the edit when its source set is detached and attached again',
+     [('delete', 'P'), ('attach', 41), ('edit', ('P', 'Reference', 'Changed')), ('detach', 41), ('attach', 41)]),
+    ('keeps source order when a later relationship edit adds a member',
+     [('delete', 'P'), ('attach', 41), ('attach', 44), ('attach', 44), ('edit', ('P', 'Reference', 'First'))]),
+]
+
+for kind in ('type', 'occurrence'):
+    source = f'chronology {kind} with multiple names'
+    lines = make_source(kind, [46, 41])
+    lines = [line.replace(",'P',$,", ",'Q',$,") if line.startswith('#46=') else line for line in lines]
+    if kind == 'occurrence':
+        # Place higher EXPRESS IDs first to distinguish file order from numeric order.
+        source_relations = [line for line in lines if 'IFCRELDEFINESBYPROPERTIES' in line]
+        lines = [line for line in lines if line not in source_relations] + [
+            source_relations[1], source_relations[2], source_relations[0],
+        ]
+    sources[source] = lines
+    sequences = list(extended)
+    if kind == 'occurrence':
+        sequences.append(('restores ownership after a relationship is retyped back',
+                          [('delete', 'P'), ('attach', 41), ('retype', 'IFCRELASSIGNSTOGROUP'),
+                           ('retype', 'IFCRELDEFINESBYPROPERTIES')]))
+    for i in range(4):
+        other = rng.choice((41, 44))
+        sequence = [('delete', 'P'), ('replace', 'P'), ('attach', other),
+                    ('rename', (other, 'Z')), ('edit', ('Q', 'ThirdOnly', 'Edited'))]
+        if i % 2 == 0:
+            sequence.extend([('detach', other), ('attach', other)])
+        sequences.append((f'extended sequence {i + 1}', sequence))
+    for name, sequence in sequences:
+        case = run_extended_case(kind, sequence)
+        cases.append(dict(name=f'{source} {name} (#15365)', source=source, **case))
+    case = run_extended_case(kind, [('delete', 'P'), ('attach', 41), ('remove', ('P', 'Reference', None))])
+    cases.append(dict(name=f'{source} deletes a member through the live SDK (#15365)',
+                      source=source, sdkMemberDelete=True, **case))
+
 
 for kind in ('type', 'occurrence'):
     source = f'chronology {kind} with native members'

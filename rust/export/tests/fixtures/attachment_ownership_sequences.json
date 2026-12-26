@@ -8,6 +8,8 @@
   "chronology occurrence 1 initial sets": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10,#11),#41);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#33=IFCRELDEFINESBYPROPERTIES('1A00000000000000000033',$,$,$,(#11),#44);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#34=IFCRELDEFINESBYPROPERTIES('1A00000000000000000034',$,$,$,(#11),#46);"],
   "chronology occurrence 2 initial sets": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10,#11),#41);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#33=IFCRELDEFINESBYPROPERTIES('1A00000000000000000033',$,$,$,(#10,#11),#44);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#34=IFCRELDEFINESBYPROPERTIES('1A00000000000000000034',$,$,$,(#11),#46);"],
   "chronology occurrence 3 initial sets": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10,#11),#41);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#33=IFCRELDEFINESBYPROPERTIES('1A00000000000000000033',$,$,$,(#10,#11),#44);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#34=IFCRELDEFINESBYPROPERTIES('1A00000000000000000034',$,$,$,(#10,#11),#46);"],
+  "chronology type with multiple names": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'Q',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#46,#41),$,$,$,.STANDARD.);"],
+  "chronology occurrence with multiple names": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'Q',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#33=IFCRELDEFINESBYPROPERTIES('1A00000000000000000033',$,$,$,(#11),#44);", "#34=IFCRELDEFINESBYPROPERTIES('1A00000000000000000034',$,$,$,(#10,#11),#46);", "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10,#11),#41);"],
   "chronology type with native members": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#53,#54,#55));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#41),$,$,$,.STANDARD.);", "#53=IFCPROPERTYENUMERATEDVALUE('Choice',$,(IFCLABEL('E1')),#56);", "#54=IFCCOMPLEXPROPERTY('Nested',$,'Usage',(#57));", "#55=IFCPROPERTYSINGLEVALUE('Length',$,IFCLENGTHMEASURE(2.),#60);", "#56=IFCPROPERTYENUMERATION('Choices',(IFCLABEL('E1'),IFCLABEL('E2')),$);", "#57=IFCPROPERTYSINGLEVALUE('Sub',$,IFCLABEL('S'),$);", "#60=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);"],
   "chronology occurrence with native members": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10,#11),#41);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#53,#54,#55));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#33=IFCRELDEFINESBYPROPERTIES('1A00000000000000000033',$,$,$,(#11),#44);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#34=IFCRELDEFINESBYPROPERTIES('1A00000000000000000034',$,$,$,(#11),#46);", "#53=IFCPROPERTYENUMERATEDVALUE('Choice',$,(IFCLABEL('E1')),#56);", "#54=IFCCOMPLEXPROPERTY('Nested',$,'Usage',(#57));", "#55=IFCPROPERTYSINGLEVALUE('Length',$,IFCLENGTHMEASURE(2.),#60);", "#56=IFCPROPERTYENUMERATION('Choices',(IFCLABEL('E1'),IFCLABEL('E2')),$);", "#57=IFCPROPERTYSINGLEVALUE('Sub',$,IFCLABEL('S'),$);", "#60=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);"]
  },
@@ -866,6 +868,358 @@
     {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
     {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 34, "attributeName": "@4", "newValue": ["#10", "#11"], "undone": true},
     {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology type with multiple names attaches an authored set after deletion (#15365)",
+   "source": "chronology type with multiple names",
+   "keepGuids": [],
+   "occurrence": [],
+   "ownerType": ["'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')", "'Reference'=IFCLABEL('Authored')"],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Third", "ThirdOnly": "C"}, {"Reference": "Authored"}], "setNames": ["Q", "P"]},
+   "newEntities": [{"expressId": 53, "type": "IFCPROPERTYSINGLEVALUE", "attributes": ["Reference", null, {"typed": {"type": "IFCLABEL", "value": "Authored"}}, null]}, {"expressId": 54, "type": "IFCPROPERTYSET", "attributes": ["1A00000000000000000054", null, "P", null, ["#53"]]}],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "CREATE_ENTITY", "entityId": 53, "attributeName": "IFCPROPERTYSINGLEVALUE"},
+    {"type": "CREATE_ENTITY", "entityId": 54, "attributeName": "IFCPROPERTYSET"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#46,#54)"}
+   ]
+  },
+  {
+   "name": "chronology type with multiple names keeps a member edit when the restored set is renamed (#15365)",
+   "source": "chronology type with multiple names",
+   "keepGuids": [],
+   "occurrence": [],
+   "ownerType": ["'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')", "'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Changed')"],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Third", "ThirdOnly": "C"}, {"Reference": "Changed", "OriginalOnly": "A"}], "setNames": ["Q", "Z"]},
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#46,#41)"},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Changed", "valueType": 0},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 41, "attributeName": "Name", "newValue": "Z"}
+   ]
+  },
+  {
+   "name": "chronology type with multiple names restores the source set beside an explicitly created replacement (#15365)",
+   "source": "chronology type with multiple names",
+   "keepGuids": [],
+   "occurrence": [],
+   "ownerType": ["'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')", "'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'Replacement'=IFCLABEL('New')"],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Third", "ThirdOnly": "C"}, {"Reference": "Original", "OriginalOnly": "A"}, {"Replacement": "New"}], "setNames": ["Q", "P", "P"]},
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "CREATE_PROPERTY_SET", "entityId": 50, "psetName": "P", "newValue": [{"name": "Replacement", "value": "New", "type": 0}]},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#46,#41)"}
+   ]
+  },
+  {
+   "name": "chronology type with multiple names keeps a second set renamed into the restored name (#15365)",
+   "source": "chronology type with multiple names",
+   "keepGuids": [],
+   "occurrence": [],
+   "ownerType": ["'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')", "'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')"],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Third", "ThirdOnly": "C"}, {"Reference": "Original", "OriginalOnly": "A"}], "setNames": ["P", "P"]},
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#46,#41)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 46, "attributeName": "Name", "newValue": "P"}
+   ]
+  },
+  {
+   "name": "chronology type with multiple names keeps the edit when its source set is detached and attached again (#15365)",
+   "source": "chronology type with multiple names",
+   "keepGuids": [],
+   "occurrence": [],
+   "ownerType": ["'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')", "'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Changed')"],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Third", "ThirdOnly": "C"}, {"Reference": "Changed", "OriginalOnly": "A"}], "setNames": ["Q", "P"]},
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#46,#41)"},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Changed", "valueType": 0},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#46)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#46,#41)"}
+   ]
+  },
+  {
+   "name": "chronology type with multiple names keeps source order when a later relationship edit adds a member (#15365)",
+   "source": "chronology type with multiple names",
+   "keepGuids": [],
+   "occurrence": [],
+   "ownerType": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('First')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')", "'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')"],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "First", "AlternateOnly": "B"}, {"Reference": "Third", "ThirdOnly": "C"}, {"Reference": "Original", "OriginalOnly": "A"}], "setNames": ["P", "Q", "P"]},
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#46,#41)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44,#46,#41)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44,#46,#41)"},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "First", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology type with multiple names extended sequence 1 (#15365)",
+   "source": "chronology type with multiple names",
+   "keepGuids": [],
+   "occurrence": [],
+   "ownerType": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('Edited')", "'Replacement'=IFCLABEL('New')"],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Alternate", "AlternateOnly": "B"}, {"Reference": "Third", "ThirdOnly": "Edited"}, {"Replacement": "New"}], "setNames": ["Z", "Q", "P"]},
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "CREATE_PROPERTY_SET", "entityId": 50, "psetName": "P", "newValue": [{"name": "Replacement", "value": "New", "type": 0}]},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44,#46)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 44, "attributeName": "Name", "newValue": "Z"},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "Q", "propName": "ThirdOnly", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#46)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44,#46)"}
+   ]
+  },
+  {
+   "name": "chronology type with multiple names extended sequence 2 (#15365)",
+   "source": "chronology type with multiple names",
+   "keepGuids": [],
+   "occurrence": [],
+   "ownerType": ["'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('Edited')", "'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'Replacement'=IFCLABEL('New')"],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Third", "ThirdOnly": "Edited"}, {"Reference": "Original", "OriginalOnly": "A"}, {"Replacement": "New"}], "setNames": ["Q", "Z", "P"]},
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "CREATE_PROPERTY_SET", "entityId": 50, "psetName": "P", "newValue": [{"name": "Replacement", "value": "New", "type": 0}]},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#46,#41)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 41, "attributeName": "Name", "newValue": "Z"},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "Q", "propName": "ThirdOnly", "newValue": "Edited", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology type with multiple names extended sequence 3 (#15365)",
+   "source": "chronology type with multiple names",
+   "keepGuids": [],
+   "occurrence": [],
+   "ownerType": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('Edited')", "'Replacement'=IFCLABEL('New')"],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Alternate", "AlternateOnly": "B"}, {"Reference": "Third", "ThirdOnly": "Edited"}, {"Replacement": "New"}], "setNames": ["Z", "Q", "P"]},
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "CREATE_PROPERTY_SET", "entityId": 50, "psetName": "P", "newValue": [{"name": "Replacement", "value": "New", "type": 0}]},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44,#46)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 44, "attributeName": "Name", "newValue": "Z"},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "Q", "propName": "ThirdOnly", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#46)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44,#46)"}
+   ]
+  },
+  {
+   "name": "chronology type with multiple names extended sequence 4 (#15365)",
+   "source": "chronology type with multiple names",
+   "keepGuids": [],
+   "occurrence": [],
+   "ownerType": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('Edited')", "'Replacement'=IFCLABEL('New')"],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Alternate", "AlternateOnly": "B"}, {"Reference": "Third", "ThirdOnly": "Edited"}, {"Replacement": "New"}], "setNames": ["Z", "Q", "P"]},
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "CREATE_PROPERTY_SET", "entityId": 50, "psetName": "P", "newValue": [{"name": "Replacement", "value": "New", "type": 0}]},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44,#46)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 44, "attributeName": "Name", "newValue": "Z"},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "Q", "propName": "ThirdOnly", "newValue": "Edited", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology type with multiple names deletes a member through the live SDK (#15365)",
+   "source": "chronology type with multiple names",
+   "sdkMemberDelete": true,
+   "keepGuids": [],
+   "occurrence": [],
+   "ownerType": ["'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')", "'OriginalOnly'=IFCLABEL('A')"],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Third", "ThirdOnly": "C"}, {"OriginalOnly": "A"}], "setNames": ["Q", "P"]},
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#46,#41)"},
+    {"type": "DELETE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference"}
+   ]
+  },
+  {
+   "name": "chronology occurrence with multiple names attaches an authored set after deletion (#15365)",
+   "source": "chronology occurrence with multiple names",
+   "keepGuids": [],
+   "occurrence": ["'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')", "'Reference'=IFCLABEL('Authored')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Third", "ThirdOnly": "C"}, {"Reference": "Authored"}], "setNames": ["Q", "P"]},
+   "newEntities": [{"expressId": 53, "type": "IFCPROPERTYSINGLEVALUE", "attributes": ["Reference", null, {"typed": {"type": "IFCLABEL", "value": "Authored"}}, null]}, {"expressId": 54, "type": "IFCPROPERTYSET", "attributes": ["1A00000000000000000054", null, "P", null, ["#53"]]}, {"expressId": 55, "type": "IFCRELDEFINESBYPROPERTIES", "attributes": ["1A00000000000000000055", null, null, null, ["#10"], "#54"]}],
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "CREATE_ENTITY", "entityId": 53, "attributeName": "IFCPROPERTYSINGLEVALUE"},
+    {"type": "CREATE_ENTITY", "entityId": 54, "attributeName": "IFCPROPERTYSET"},
+    {"type": "CREATE_ENTITY", "entityId": 55, "attributeName": "IFCRELDEFINESBYPROPERTIES"}
+   ]
+  },
+  {
+   "name": "chronology occurrence with multiple names keeps a member edit when the restored set is renamed (#15365)",
+   "source": "chronology occurrence with multiple names",
+   "keepGuids": [],
+   "occurrence": ["'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')", "'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Changed')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Third", "ThirdOnly": "C"}, {"Reference": "Changed", "OriginalOnly": "A"}], "setNames": ["Q", "Z"]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Changed", "valueType": 0},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 41, "attributeName": "Name", "newValue": "Z"}
+   ]
+  },
+  {
+   "name": "chronology occurrence with multiple names restores the source set beside an explicitly created replacement (#15365)",
+   "source": "chronology occurrence with multiple names",
+   "keepGuids": [],
+   "occurrence": ["'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')", "'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'Replacement'=IFCLABEL('New')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Third", "ThirdOnly": "C"}, {"Reference": "Original", "OriginalOnly": "A"}, {"Replacement": "New"}], "setNames": ["Q", "P", "P"]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "CREATE_PROPERTY_SET", "entityId": 10, "psetName": "P", "newValue": [{"name": "Replacement", "value": "New", "type": 0}]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]}
+   ]
+  },
+  {
+   "name": "chronology occurrence with multiple names keeps a second set renamed into the restored name (#15365)",
+   "source": "chronology occurrence with multiple names",
+   "keepGuids": [],
+   "occurrence": ["'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')", "'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Third", "ThirdOnly": "C"}, {"Reference": "Original", "OriginalOnly": "A"}], "setNames": ["P", "P"]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 46, "attributeName": "Name", "newValue": "P"}
+   ]
+  },
+  {
+   "name": "chronology occurrence with multiple names keeps the edit when its source set is detached and attached again (#15365)",
+   "source": "chronology occurrence with multiple names",
+   "keepGuids": [],
+   "occurrence": ["'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')", "'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Changed')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Third", "ThirdOnly": "C"}, {"Reference": "Changed", "OriginalOnly": "A"}], "setNames": ["Q", "P"]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Changed", "valueType": 0},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#11"]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]}
+   ]
+  },
+  {
+   "name": "chronology occurrence with multiple names keeps source order when a later relationship edit adds a member (#15365)",
+   "source": "chronology occurrence with multiple names",
+   "keepGuids": [],
+   "occurrence": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('First')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')", "'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "First", "AlternateOnly": "B"}, {"Reference": "Third", "ThirdOnly": "C"}, {"Reference": "Original", "OriginalOnly": "A"}], "setNames": ["P", "Q", "P"]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "First", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology occurrence with multiple names restores ownership after a relationship is retyped back (#15365)",
+   "source": "chronology occurrence with multiple names",
+   "keepGuids": [],
+   "occurrence": ["'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')", "'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Third", "ThirdOnly": "C"}, {"Reference": "Original", "OriginalOnly": "A"}], "setNames": ["Q", "P"]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_ENTITY_TYPE", "entityId": 32, "entityType": "IFCRELASSIGNSTOGROUP"},
+    {"type": "UPDATE_ENTITY_TYPE", "entityId": 32, "entityType": "IFCRELDEFINESBYPROPERTIES"}
+   ]
+  },
+  {
+   "name": "chronology occurrence with multiple names extended sequence 1 (#15365)",
+   "source": "chronology occurrence with multiple names",
+   "keepGuids": [],
+   "occurrence": ["'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('Edited')", "'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'Replacement'=IFCLABEL('New')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Third", "ThirdOnly": "Edited"}, {"Reference": "Original", "OriginalOnly": "A"}, {"Replacement": "New"}], "setNames": ["Q", "Z", "P"]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "CREATE_PROPERTY_SET", "entityId": 10, "psetName": "P", "newValue": [{"name": "Replacement", "value": "New", "type": 0}]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 41, "attributeName": "Name", "newValue": "Z"},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "Q", "propName": "ThirdOnly", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#11"]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]}
+   ]
+  },
+  {
+   "name": "chronology occurrence with multiple names extended sequence 2 (#15365)",
+   "source": "chronology occurrence with multiple names",
+   "keepGuids": [],
+   "occurrence": ["'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('Edited')", "'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'Replacement'=IFCLABEL('New')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Third", "ThirdOnly": "Edited"}, {"Reference": "Original", "OriginalOnly": "A"}, {"Replacement": "New"}], "setNames": ["Q", "Z", "P"]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "CREATE_PROPERTY_SET", "entityId": 10, "psetName": "P", "newValue": [{"name": "Replacement", "value": "New", "type": 0}]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 41, "attributeName": "Name", "newValue": "Z"},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "Q", "propName": "ThirdOnly", "newValue": "Edited", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology occurrence with multiple names extended sequence 3 (#15365)",
+   "source": "chronology occurrence with multiple names",
+   "keepGuids": [],
+   "occurrence": ["'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('Edited')", "'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'Replacement'=IFCLABEL('New')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Third", "ThirdOnly": "Edited"}, {"Reference": "Original", "OriginalOnly": "A"}, {"Replacement": "New"}], "setNames": ["Q", "Z", "P"]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "CREATE_PROPERTY_SET", "entityId": 10, "psetName": "P", "newValue": [{"name": "Replacement", "value": "New", "type": 0}]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 41, "attributeName": "Name", "newValue": "Z"},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "Q", "propName": "ThirdOnly", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#11"]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]}
+   ]
+  },
+  {
+   "name": "chronology occurrence with multiple names extended sequence 4 (#15365)",
+   "source": "chronology occurrence with multiple names",
+   "keepGuids": [],
+   "occurrence": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('Edited')", "'Replacement'=IFCLABEL('New')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Alternate", "AlternateOnly": "B"}, {"Reference": "Third", "ThirdOnly": "Edited"}, {"Replacement": "New"}], "setNames": ["Z", "Q", "P"]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "CREATE_PROPERTY_SET", "entityId": 10, "psetName": "P", "newValue": [{"name": "Replacement", "value": "New", "type": 0}]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 44, "attributeName": "Name", "newValue": "Z"},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "Q", "propName": "ThirdOnly", "newValue": "Edited", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology occurrence with multiple names deletes a member through the live SDK (#15365)",
+   "source": "chronology occurrence with multiple names",
+   "sdkMemberDelete": true,
+   "keepGuids": [],
+   "occurrence": ["'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')", "'OriginalOnly'=IFCLABEL('A')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Third", "ThirdOnly": "C"}, {"OriginalOnly": "A"}], "setNames": ["Q", "P"]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference"}
    ]
   },
   {

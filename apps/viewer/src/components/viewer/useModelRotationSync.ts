@@ -8,7 +8,7 @@ import { equalRotation } from '@/lib/model-placement/rotation';
 import { modelRotationBaker, type RotationTarget } from '@/lib/model-placement/rotation-bake';
 import { dropMovesOfClosedModels, holdElementMoves, releaseElementMoves } from '@/lib/model-placement/move-element';
 import { settleQueuedMoves, turnQueuedMoves } from '@/lib/model-placement/settle-moves';
-import { setInstanceTurnsTakenOut } from '@/lib/model-placement/instance-turns';
+import { instanceTurnsTakenOut, setInstanceTurnsTakenOut } from '@/lib/model-placement/instance-turns';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { invalidateSpatialIndex } from '@/utils/loadingUtils';
@@ -58,6 +58,7 @@ let suspended = 0;
 export function syncModelRotationsToRenderer(
   renderer: Renderer, state: ViewerState, indices: ReadonlyMap<string, number>, previous?: ViewerState,
 ): void {
+  if (instanceTurnsTakenOut()) previous = undefined; // no heading is applied, whether it changed or not (#14787)
   // The frame comes first: a heading turns the model where the alignment put it (#14862).
   if (state.models !== previous?.models) syncInstanceFrames(renderer, state.models, indices);
   for (const modelId of state.models.keys()) {
@@ -70,6 +71,7 @@ export function syncModelRotationsToRenderer(
     renderer.setModelRotation(index, rotation.angle, pivot);
     turnQueuedMoves(modelId);
   }
+  setInstanceTurnsTakenOut(false);
 }
 
 /** Push angle 0 (no pivot) to every known model index, clearing the renderer's
@@ -80,6 +82,7 @@ export function syncModelRotationsToRenderer(
  * unrotated underneath them — a visible split, and a pick landing on
  * whichever half answers first disagreeing with the other. */
 function clearRendererRotations(renderer: Renderer, indices: ReadonlyMap<string, number>): void {
+  setInstanceTurnsTakenOut(true);
   for (const index of indices.values()) renderer.setModelRotation(index, 0, [0, 0, 0]);
 }
 
@@ -153,7 +156,6 @@ export async function withModelRotationsUnbaked<T>(run: () => Promise<T>): Promi
     // halves together once the operation has finished writing.
     const renderer = getGlobalRenderer();
     if (renderer) clearRendererRotations(renderer, modelIndices(state.models));
-    setInstanceTurnsTakenOut(true);
     for (const modelId of state.models.keys()) turnQueuedMoves(modelId, false);
     // A stored copy that is being written would get these vertices under the old heading (#14908): it starts again.
     if (unbaked.length > 0) state.bumpGeometryContentVersion(true);
@@ -164,7 +166,6 @@ export async function withModelRotationsUnbaked<T>(run: () => Promise<T>): Promi
     // on its final geometry. Also on a throw: the models must not be left
     // un-rotated under a placement that still declares a heading.
     if (suspended === 0) {
-      setInstanceTurnsTakenOut(false);
       try {
         reconcileModelRotations(useViewerStore.getState());
       } finally {

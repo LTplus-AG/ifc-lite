@@ -21,7 +21,7 @@ import { Scene } from '../../../../packages/renderer/src/scene.js';
 import { sceneSnapshotKey } from '../components/viewer/sceneSnapshotOwnership.js';
 import { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
 import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
-import { withModelRotationsUnbaked } from '../components/viewer/useModelRotationSync.js';
+import { subscribeModelRotationSync, withModelRotationsUnbaked } from '../components/viewer/useModelRotationSync.js';
 import { buildGeometryCacheKey, buildOpfsOptionsKey } from './geometryCacheKey.js';
 import { tryOpfsFastReopen } from './opfsReopen.js';
 import { setGlobalRendererRef } from './useBCF.js';
@@ -47,7 +47,7 @@ import { resolveLoadTessellationTier } from '../store/constants.js';
 import { useViewerStore } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
 import { BOX, corners, ensureRoomWasm, wallMesh } from '../test/room-walls-fixture.js';
-import { turnModel } from '../test/reopened-model-control.js';
+import { shapes, turnModel } from '../test/reopened-model-control.js';
 import { fixtureModel, fixtureModels } from '../test/store-fixture.js';
 import { configureMutationView } from '../utils/configureMutationView.js';
 
@@ -627,6 +627,37 @@ it('#14787 repeated walls of a turned model give the same room while the models 
   assert.deepEqual(await found(), before, 'afterwards');
   await assert.rejects(withModelRotationsUnbaked(() => Promise.reject(new Error('no coordinate system'))), /no coordinate system/);
   assert.deepEqual(await found(), before, 'after one that failed');
+});
+
+it('#14787 memory that runs out at the end of a re-align does not displace a room, and the repeated walls are turned again with the next change', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  await ensureSpaceWasm();
+  await openFirstTime(); // three ordinary walls and a repeated one
+  await reopenFromOpfs();
+  await turnModel(MODEL, Math.PI / 2, [2, 1, 0]);
+  const plane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+  assert.ok(!('refused' in plane));
+  const room = () => {
+    clearStoreyRoomsCache();
+    const rooms = storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane);
+    assert.equal(rooms.status, 'ready');
+    return [rooms.walls, ...rooms.rooms.map(({ inner }) => corners(inner))];
+  };
+  const before = room(), drawn = await shapes();
+  assert.equal(before.length, 2, 'one room');
+  const stop = subscribeModelRotationSync(), clone = globalThis.structuredClone;
+  const failing = t.mock.method(globalThis, 'structuredClone', (value: unknown) => clone(value));
+  try {
+    await assert.rejects(withModelRotationsUnbaked(async () => {
+      failing.mock.mockImplementation(() => { throw new RangeError('Array buffer allocation failed'); });
+    }), RangeError);
+    assert.notDeepEqual(await shapes(), drawn, 'the model stands unturned');
+    assert.deepEqual(room(), before);
+    failing.mock.restore();
+    useViewerStore.getState().updateModel(MODEL, {});
+    assert.deepEqual(await shapes(), drawn, 'all walls are turned again');
+    assert.deepEqual(room(), before);
+  } finally { failing.mock.restore(); stop(); }
 });
 
 it('#14770 reassigning a stored flat proxy to IfcWall refreshes the cached room subset without remeshing', async (t) => {

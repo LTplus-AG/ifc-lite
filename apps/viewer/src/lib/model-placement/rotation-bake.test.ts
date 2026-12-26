@@ -102,6 +102,20 @@ describe('ModelRotationBaker', () => {
     assert.deepEqual(value.meshes.map((mesh) => [...mesh.positions]), [...direct.meshes, ...direct.meshes].map((mesh) => [...mesh.positions]));
   });
 
+  it('#14787 turns every model whole again after memory ran out while the turns were taken off', () => {
+    const two = () => { const value = geometry(); value.meshes.push(...geometry().meshes); return value; };
+    const baker = new ModelRotationBaker(), first = two(), second = two(), models = new Map([['a', first], ['b', second]]);
+    const turned = new Map([...models].map(([id, value]) => [id, { geometry: value, rotation: ROTATION }]));
+    baker.reconcile(turned);
+    const before = structuredClone([first, second]), { normals } = second.meshes[1];
+    Object.defineProperty(second.meshes[1], 'normals', { configurable: true, enumerable: true, get: () => normals, set() { throw new RangeError('Array buffer allocation failed'); } });
+    assert.throws(() => baker.unbake((id) => models.get(id)), RangeError);
+    assert.notDeepEqual(first.meshes, before[0].meshes, 'setup: the first one is unturned');
+    Object.defineProperty(second.meshes[1], 'normals', { configurable: true, enumerable: true, writable: true, value: normals });
+    assert.deepEqual(baker.reconcile(turned), ['a', 'b']);
+    assert.deepEqual([first, second], before);
+  });
+
   it('restores the pristine geometry when the rotation returns to zero', () => {
     const baker = new ModelRotationBaker(), value = geometry();
     const before = snapshot(value);

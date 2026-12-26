@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { adoptCompactMeshes, loadCompactGeometry } from '@ifc-lite/geometry/compact';
 import type { Renderer } from '@ifc-lite/renderer';
-import { useViewerStore, type FederatedModel } from '@/store';
+import { getViewerStoreApi, settledStoreOf, useViewerStore, type FederatedModel } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { cleanup, render } from '@/test/render';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
@@ -73,6 +73,31 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
     assert.ok(state().geometryContentVersion > version, 'what is drawn is uploaded again');
     assert.equal(scene.prepareDeviceRecovery().ok, true);
   });
+
+  for (const [how, apply] of [
+    ['before a rebuild', () => settleQueuedMoves('ifc')],
+    ['with the next frame', () => { render(<Drain pending={state().pendingMeshTranslations!} />); }],
+  ] as const) {
+    it(`#14787 is made once and whole after memory ran out between two meshes of the element, ${how}`, (t) => {
+      const { meshes } = state().models.get('ifc')!.geometryResult!;
+      const second = { ...meshes[0], positions: meshes[0].positions.map((v) => v + 1), normals: meshes[0].normals.slice() };
+      meshes.push(second);
+      scene.addMeshData(second);
+      const before = inModel();
+      moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+      const full = t.mock.method(settledStoreOf(getViewerStoreApi()), 'preserveMeshBuffers', (mesh: MeshData) => {
+        if (mesh === second) throw new RangeError('Array buffer allocation failed');
+      });
+      assert.throws(apply, RangeError);
+      cleanup();
+      assert.deepEqual(inModel(), before, 'nothing has moved');
+      assert.equal(state().pendingElementMoves?.size, 1, 'and it still waits');
+      full.mock.restore();
+      apply();
+      assert.deepEqual(inModel(), before.map((v, i) => (i % 3 === 0 ? v + 10 : v)));
+      assert.equal(state().pendingElementMoves?.size ?? 0, 0);
+    });
+  }
 
   it('is not added again by a drain that was rendered before', () => {
     moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);

@@ -3,12 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore, type ViewerState, type FederatedModel } from '@/store';
-import { placementFor } from '@/lib/model-placement/state';
+import { publishPlacementBounds } from '@/lib/model-placement/bounds-revision';
+import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
+import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { equalRotation, ZERO_ROTATION } from '@/lib/model-placement/rotation';
 import { modelRotationBaker, type RotationTarget } from '@/lib/model-placement/rotation-bake';
 import { dropMovesOfClosedModels, holdElementMoves, releaseElementMoves } from '@/lib/model-placement/move-element';
 import { settleQueuedMoves, turnQueuedMoves } from '@/lib/model-placement/settle-moves';
-import { instanceTurnsOwed, oweInstanceTurns, payInstanceTurns, turnInstances } from '@/lib/model-placement/instance-turns';
+import { instanceTurnsOwed, oweInstanceTurns, payInstanceTurns, placeInstances, turnInstances } from '@/lib/model-placement/instance-turns';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { invalidateSpatialIndex } from '@/utils/loadingUtils';
 import { sceneLevelY } from '@/lib/level-state';
@@ -57,13 +59,15 @@ let suspended = 0;
 export function syncModelRotationsToRenderer(
   renderer: Renderer, state: ViewerState, indices: ReadonlyMap<string, number>, previous?: ViewerState,
 ): void {
-  if (instanceTurnsOwed()) previous = undefined; // a heading may be missing, whether it changed or not (#14787)
+  const all = instanceTurnsOwed();
+  if (all) previous = undefined; // a heading may be missing, whether it changed or not (#14787)
   payInstanceTurns(() => {
     // The frame comes first: a heading turns the model where the alignment put it (#14862).
     if (state.models !== previous?.models) syncInstanceFrames(renderer, state.models, indices);
     for (const modelId of state.models.keys()) {
       const index = indices.get(modelId);
       if (index === undefined) continue;
+      if (all) drawModelOffset(renderer, state, modelId, index); // one may be missing too: the pass that failed came before it
       const rotation = placementFor(state.modelPlacement, modelId).rotation;
       if (previous && equalRotation(rotation, placementFor(previous.modelPlacement, modelId).rotation)) continue;
       settleQueuedMoves(modelId); // a model of repeated parts only has no vertices to rebuild, so the bake skipped it
@@ -71,6 +75,14 @@ export function syncModelRotationsToRenderer(
       turnQueuedMoves(modelId);
     }
   });
+  if (all) publishPlacementBounds();
+}
+
+/** Draw a model, and its scan, at the offset its placement declares. */
+export function drawModelOffset(renderer: Renderer, state: ViewerState, modelId: string, index: number): void {
+  const offset = toRenderTranslation(displayedTranslation(state.modelPlacement, modelId)), cloud = state.models.get(modelId)?.pointCloudHandleId;
+  placeInstances(index, () => renderer.getScene?.()?.getModelTranslation?.(index).join(), () => renderer.setModelTranslation?.(index, offset));
+  if (cloud !== undefined) renderer.setPointCloudTranslation?.({ id: cloud }, offset);
 }
 
 /** Push angle 0 (no pivot) to every known model index, clearing the renderer's
@@ -94,6 +106,9 @@ export function reconcileModelRotations(state: ViewerState, previous?: ViewerSta
   reconciling = true;
   try {
     return modelRotationBaker.atomically(() => bake(state, previous)); // the vertices and the repeated shapes turn together, or not at all
+  } catch (error) {
+    oweInstanceTurns(); // whoever listens to the store after this did not hear of the change
+    throw error;
   } finally {
     reconciling = false;
   }

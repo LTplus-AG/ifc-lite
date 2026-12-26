@@ -271,6 +271,7 @@ beforeEach(() => {
   clearModelLayouts(MODEL);
   clearStoreyRoomsCache();
   setRemeshClientFactory(null);
+  useViewerStore.setState({ appliedEntityLevelOffsets: new Map() });
 });
 
 it('#14770 assistant rooms find the same room on a reopened model without remeshing or keeping flat meshes in memory', async (t) => {
@@ -668,7 +669,7 @@ async function twoTurnedModels() {
   const other = { ...fixtureModel(OTHER, { idOffset }), ifcDataStore: { ...first.ifcDataStore! }, maxExpressId: 25,
     geometryResult: { meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: 0 } };
   useViewerStore.setState({ models: new Map(models).set(OTHER, other) });
-  scene.addInstancedShard(device, decodeInstancedShard(repeatedWalls(allWalls(), idOffset)), 1);
+  scene.addInstancedShard(device, decodeInstancedShard(repeatedWalls(allWalls(), idOffset)), modelIndices(useViewerStore.getState().models).get(OTHER)!);
   await turnModel(MODEL, Math.PI / 2, [2, 1, 0]);
   await turnModel(OTHER, Math.PI / 6, [1, 3, 0]);
   const planes = new Map([MODEL, OTHER].map((id) => [id, buildStoreyWorkplane(useViewerStore.getState(), id, STOREY, 0)]));
@@ -679,8 +680,9 @@ async function twoTurnedModels() {
     const found = storeyRooms(useViewerStore.getState(), id, STOREY, plane);
     return found.status === 'ready' ? { walls: found.walls, rooms: found.rooms.map(({ inner }) => corners(inner)) } : found.status;
   };
-  const headings = () => [0, 1].map((index) => scene.getModelRotation(index));
-  return { scene, room, headings, planes };
+  const indices = [MODEL, OTHER].map((id) => modelIndices(useViewerStore.getState().models).get(id)!);
+  const headings = () => indices.map((index) => scene.getModelRotation(index));
+  return { scene, indices, room, headings, planes };
 }
 
 for (const [when, fail] of [
@@ -691,7 +693,7 @@ for (const [when, fail] of [
     it(`#14787 memory that runs out ${halfway ? 'within' : 'before'} the second of two models at the end of ${when} displaces no room, then or later`, async (t) => {
       if (!ensureRoomWasm(t)) return;
       await ensureSpaceWasm();
-      const { scene, room, headings } = await twoTurnedModels();
+      const { scene, indices, room, headings } = await twoTurnedModels();
       const before = room(MODEL, true);
       assert.ok(typeof before !== 'string');
       assert.deepEqual([before.walls, before.rooms.length], [4, 1]);
@@ -701,7 +703,7 @@ for (const [when, fail] of [
       const place = placed.placeInstances.bind(placed);
       let full = false, shapesTurned = 0;
       t.mock.method(scene, 'setModelRotation', (...args: Parameters<Scene['setModelRotation']>) => {
-        full = args[0] === 1 && args[1] !== 0;
+        full = args[0] === indices[1] && args[1] !== 0;
         shapesTurned = 0;
         if (full && !halfway) throw new RangeError('Array buffer allocation failed');
         return turn(...args);
@@ -755,10 +757,18 @@ it('#14787 a turn that is taken back only in part when memory runs out is taken 
 });
 
 const moved: InstanceAlignment = { frame: { map: (x, y, z) => [x + 100, y, z] }, oversized: new Set() };
+/** Exploded view lifts the storey by half a metre: in the scene, and in the record of what the scene holds. */
+function liftStorey(): void {
+  const scene = getGlobalRenderer()?.getScene(), walls = [21, 22, 23, 24];
+  for (const id of walls) assert.ok(scene?.translateInstancedEntity?.(id, [0, 0.5, 0]));
+  useViewerStore.setState({ appliedEntityLevelOffsets: new Map([[MODEL, { store: useViewerStore.getState().models.get(MODEL)!.ifcDataStore!,
+    offsets: new Map(walls.map((id) => [id, 0.5])), geometryRefs: new Map() }]]) });
+}
 const aligned = (instanceAlignment: InstanceAlignment | undefined) => () => useViewerStore.getState().updateModel(MODEL, { instanceAlignment });
 for (const [what, before, change] of [
   ['the frame of another reference model', () => {}, aligned(moved)],
   ['its own frame again', aligned(moved), aligned(undefined)],
+  ['the frame of another reference model, with its storey lifted in Exploded view,', liftStorey, aligned(moved)],
   ['another place', () => {}, () => useViewerStore.setState(({ modelPlacement }) => ({ modelPlacement: { ...modelPlacement, revision: modelPlacement.revision + 1,
     placements: new Map([[MODEL, { ...placementFor(modelPlacement, MODEL), translation: [30, 0, 0] as [number, number, number] }]]) } }))],
 ] as const) {
@@ -810,6 +820,70 @@ for (const [what, before, change] of [
     const expected = await run(false);
     assert.equal(expected.kept.length, 4);
     assert.deepEqual(await run(true), expected);
+  });
+}
+
+for (const [what, fail] of [
+  ['before the first of two models is moved', 'offset before'],
+  ['while the first of two models is moved', 'offset halfway'],
+  ['while they are turned in the same step, and again with the next move', 'turn'],
+] as const) {
+  it(`#14787 memory that runs out ${what} leaves no model at an old place after the next change`, async (t) => {
+    if (!ensureRoomWasm(t)) return;
+    await ensureSpaceWasm();
+    const { scene, indices } = await twoTurnedModels(), renderer = getGlobalRenderer();
+    assert.ok(renderer);
+    const move = scene.setModelTranslation.bind(scene), turn = scene.setModelRotation.bind(scene);
+    let full = false;
+    Object.assign(renderer, { setModelTranslation: (...args: Parameters<Scene['setModelTranslation']>) => {
+      if (full && fail !== 'offset halfway') throw new RangeError('Array buffer allocation failed');
+      return move(...args);
+    } });
+    const placed = (scene as unknown as { modelTranslations: { placeInstances(...args: unknown[]): boolean } }).modelTranslations;
+    const place = placed.placeInstances.bind(placed);
+    let placings = 0;
+    t.mock.method(placed, 'placeInstances', (...args: unknown[]) => {
+      if (full && fail === 'offset halfway' && ++placings === 3) throw new RangeError('Array buffer allocation failed');
+      return place(...args);
+    });
+    t.mock.method(scene, 'setModelRotation', (...args: Parameters<Scene['setModelRotation']>) => {
+      if (full && fail === 'turn') throw new RangeError('Array buffer allocation failed');
+      return turn(...args);
+    });
+    const stopTurns = subscribeModelRotationSync();
+    const stopMoves = useViewerStore.subscribe((state, previous) => {
+      if (state.modelPlacement !== previous.modelPlacement) syncModelPlacements(renderer, state, modelIndices(state.models), previous);
+    });
+    const change = (x: number, angle?: number) => useViewerStore.setState(({ modelPlacement }) => ({ modelPlacement: { ...modelPlacement, revision: modelPlacement.revision + 1,
+      placements: new Map([MODEL, OTHER].map((id) => {
+        const now = placementFor(modelPlacement, id);
+        return [id, { ...now, translation: [x, 0, 0] as [number, number, number], rotation: angle === undefined ? now.rotation : { ...now.rotation, angle } }];
+      })) } }));
+    try {
+      full = true;
+      assert.throws(() => change(30, fail === 'turn' ? 1 : undefined), RangeError);
+      if (fail === 'turn') assert.throws(() => change(35), RangeError); // not told of the first offset, and now this one
+      full = false;
+      useViewerStore.getState().updateModel(OTHER, {}); // no move: the offsets are made good all the same
+      const { placements } = useViewerStore.getState().modelPlacement;
+      for (const [i, id] of [MODEL, OTHER].entries()) {
+        const { translation, rotation } = placements.get(id)!;
+        assert.deepEqual(scene.getModelTranslation(indices[i]).map((v) => v || 0), toRenderTranslation(translation).map((v) => v || 0), `${id} is drawn at its place`);
+        assert.equal(scene.getModelRotation(indices[i])?.angle, rotation.angle);
+      }
+      const drawn = await shapes();
+      stopMoves();
+      stopTurns();
+      // The same end without a failure, in a new scene.
+      const { modelPlacement } = useViewerStore.getState();
+      t.mock.restoreAll();
+      const other = await twoTurnedModels();
+      const again = getGlobalRenderer()!;
+      Object.assign(again, { setModelTranslation: other.scene.setModelTranslation.bind(other.scene) });
+      useViewerStore.setState({ modelPlacement });
+      syncModelPlacements(again, useViewerStore.getState(), modelIndices(useViewerStore.getState().models));
+      assert.deepEqual(drawn, await shapes());
+    } finally { full = false; t.mock.restoreAll(); stopMoves(); stopTurns(); }
   });
 }
 

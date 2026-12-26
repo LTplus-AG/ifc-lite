@@ -9,25 +9,24 @@ import { displayedTranslation } from '@/lib/model-placement/state';
 import { createPlacementIndexSync } from '@/lib/model-placement/spatial-index';
 import { subscribeInstancedShards } from '@/store/instancedShardQueue';
 import { subscribeGpuParametricBlobs } from '@/store/gpuParametricQueue';
-import { placeInstances } from '@/lib/model-placement/instance-turns';
+import { oweInstanceTurns } from '@/lib/model-placement/instance-turns';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { placementMoved, staleMeasurementIds } from '@/lib/model-placement/spatial-invalidation';
-import { equalTranslation, toRenderTranslation } from '@/lib/model-placement/translation';
+import { equalTranslation } from '@/lib/model-placement/translation';
 import { createPreviewAnalysis } from '@/lib/model-placement/preview-analysis';
 import { publishPlacementBounds } from '@/lib/model-placement/bounds-revision';
-import { syncModelRotationsToRenderer } from './useModelRotationSync';
+import { drawModelOffset, syncModelRotationsToRenderer } from './useModelRotationSync';
 
 /** The same model index map as mesh/instance upload, never a second allocator. */
 export function syncModelPlacements(renderer: Renderer, state: ViewerState, indices?: ReadonlyMap<string, number>, previous?: ViewerState): void {
-  for (const [id, model] of state.models) {
-    const displayed = displayedTranslation(state.modelPlacement, id);
-    if (previous && equalTranslation(displayed, displayedTranslation(previous.modelPlacement, id))) continue;
-    const translation = toRenderTranslation(displayed);
-    const index = indices?.get(id) ?? 0;
-    placeInstances(index, () => renderer.getScene?.()?.getModelTranslation?.(index).join(), () => renderer.setModelTranslation(index, translation));
-    if (model.pointCloudHandleId !== undefined) {
-      renderer.setPointCloudTranslation({ id: model.pointCloudHandleId }, translation);
+  try {
+    for (const id of state.models.keys()) {
+      if (previous && equalTranslation(displayedTranslation(state.modelPlacement, id), displayedTranslation(previous.modelPlacement, id))) continue;
+      drawModelOffset(renderer, state, id, indices?.get(id) ?? 0);
     }
+  } catch (error) {
+    oweInstanceTurns(); // the models after this one did not get theirs: all do with the next change (#14787)
+    throw error;
   }
   // Only on the INITIAL pass (no `previous`): `useModelRotationSync`'s own
   // subscription already pushes every heading change from here on, but it can

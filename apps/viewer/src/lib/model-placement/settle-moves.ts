@@ -36,11 +36,14 @@ export function settleQueuedMoves(modelId: string): void {
   moveShapes(scene ?? {}, deltas, (mesh) => settled.preserveMeshBuffers(mesh, false), (beforeWrite) => {
     // Written here and not through the scene, whose batches are uploaded again
     // anyway; while a device is being recovered it must not be given work.
+    // Everything that takes memory comes first: a move is added to what stands there, so one made in part could not be made again.
+    for (const mesh of own) if (deltas.has(mesh.expressId)) {
+      materializeCompactMesh(mesh); // its records describe the place before
+      beforeWrite(mesh);
+    }
     for (const mesh of own) {
       const delta = deltas.get(mesh.expressId);
       if (!delta) continue;
-      materializeCompactMesh(mesh); // its records describe the place before
-      beforeWrite(mesh);
       for (let i = 0; i < mesh.positions.length; i++) mesh.positions[i] += delta[i % 3];
       done.add(mesh.expressId);
       redraw = true;

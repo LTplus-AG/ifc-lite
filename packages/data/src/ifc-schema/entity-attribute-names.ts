@@ -21,7 +21,7 @@ import type { IfcEntityInfo } from './types.js';
 
 type BundledSchema = Exclude<IfcStoreBase['schemaVersion'], 'IFC5'>;
 
-/** Newest first. `IFC5` models follow the `IFC4X3` layout. */
+/** Newest first for classes without a layout in the requested registry. */
 const TABLES: ReadonlyArray<readonly [BundledSchema, () => readonly IfcEntityInfo[]]> = [
   ['IFC4X3', getEntitiesIfc4x3],
   ['IFC4', getEntitiesIfc4Express],
@@ -89,7 +89,11 @@ export function schemaEntityAttributeNames(
   schema: IfcStoreBase['schemaVersion'],
   type: string,
 ): readonly string[] | undefined {
-  return bySchema().get(schema === 'IFC5' ? 'IFC4X3' : schema)?.get(type.toUpperCase());
+  const names = bySchema(), upper = type.toUpperCase();
+  if (schema !== 'IFC5') return names.get(schema)?.get(upper);
+  // IFCX has no EXPRESS registry. Match the pinned parser and STEP replay:
+  // use IFC4 for known classes and add infrastructure and legacy classes.
+  return names.get('IFC4')?.get(upper) ?? names.get('IFC4X3')?.get(upper) ?? names.get('IFC2X3')?.get(upper);
 }
 
 /**

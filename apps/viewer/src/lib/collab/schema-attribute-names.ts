@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { stepString } from '@ifc-lite/data';
+import { resolveSchemaEntityAttributeNames, stepString } from '@ifc-lite/data';
 import { serializeStepValue } from '@ifc-lite/export';
 import {
   getAttributeNamesAcrossSchemas,
@@ -27,7 +27,7 @@ function perClass<T>(find: (store: IfcDataStore, type: string) => T): (store: If
 
 /** Resolve positional attributes against the model's actual IFC schema. */
 export const attributeNamesForStore = perClass((store, type): readonly string[] => {
-  if (store.schemaVersion === 'IFC5') return getAttributeNamesAcrossSchemas(type);
+  if (store.schemaVersion === 'IFC5') return resolveSchemaEntityAttributeNames(type, 'IFC5') ?? [];
   const registry = getSchemaRegistryForVersion(store.schemaVersion as SchemaVersionWithRegistry);
   const upper = type.toUpperCase();
   const entity = Object.values(registry.entities).find(candidate => candidate.name.toUpperCase() === upper);

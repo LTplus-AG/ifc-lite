@@ -7,6 +7,7 @@ import { withoutEntityExposure } from './entity-read-barrier.js';
 import { encodeNonFiniteNumbers, decodeNonFiniteNumbers } from './nonfinite-json.js';
 import { countOverlayRestores } from './overlay-restores.js';
 import { restoreRows, snapshotRows } from './overlay-snapshot-state.js';
+import { settleSnapshotAttributes } from './overlay-snapshot-attributes.js';
 import { settleStoredRows } from './stored-set-rows.js';
 import { record, validateSnapshot, validateJsonGraph, validateHistory } from './overlay-snapshot-validate.js';
 import type { OverlayRestoreOptions, OverlayRestoreResult, OverlaySnapshotOptions, OverlaySnapshotV1 } from './overlay-snapshot-types.js';
@@ -77,8 +78,14 @@ export function restoreOverlay(view: MutablePropertyView, json: string, options:
   settleStoredRows(parsed);
   const empty = cooperativeOverlay(new MutablePropertyView(null, access.modelId)).capture();
   empty.nextAllocatedId = original.nextAllocatedId;
-  const restored = access.rebuild(restoreRows(parsed, empty));
+  const restored = restoreRows(parsed, empty);
+  const attributeHistoryError = settleSnapshotAttributes(restored, () => access.draft(restored, 'trial'), parsed.source.schema, result.history);
+  if (attributeHistoryError) {
+    delete result.history;
+    result.historyDroppedReason = attributeHistoryError;
+  }
+  const rebuilt = access.rebuild(restored);
   countOverlayRestores(view);
-  access.publish(restored);
+  access.publish(rebuilt);
   return result;
 }

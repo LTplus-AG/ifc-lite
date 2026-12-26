@@ -112,8 +112,13 @@ function publishStep(state: ViewerState, modelId: string, mutation: Mutation, ed
       if (mutation.newValue !== undefined) state.mirrorAttributeEdit(modelId, entityId, attributeName, mutation.newValue === null ? '$' : String(mutation.newValue));
       return true;
     }
-    // An undo restores the prior value only when the forward caller recorded it: it is not known here for a created
-    // entity's payload, a select or a reference slot. An unset prior publishes `$`, as clearing the attribute does.
+    // Undo restores the same positional value that the local history applied.
+    // The canonical room key keeps a typed literal or a real/reference value intact.
+    const displaced = mutation.displacedAttribute;
+    if (displaced && 'index' in displaced) {
+      return state.mirrorAttributeEdit(modelId, entityId, `bsi::ifc::prop::${attributeName}`, displaced.value) !== false;
+    }
+    // Otherwise an undefined prior was never recorded. An unset prior publishes the clear sentinel.
     if (edit.attributePrior === undefined) return false;
     state.mirrorAttributeEdit(modelId, entityId, attributeName, edit.attributePrior ?? '$');
     return true;

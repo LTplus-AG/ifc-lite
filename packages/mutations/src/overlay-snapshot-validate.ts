@@ -58,7 +58,7 @@ function historyRow(value: unknown): void {
   if (origin.sourceId !== undefined) id(origin.sourceId);
   text(property.name); optionalEnum(property.type); optionalText(property.unit); optionalText(property.dataType); propertyValue(property.value);
 }
-function attributeValue(value: unknown): void {
+export function validateAttributeValue(value: unknown): void {
   const pending = [value];
   while (pending.length) {
     const item = pending.pop();
@@ -73,7 +73,7 @@ function attributeValue(value: unknown): void {
     else if (!['string', 'number', 'boolean'].includes(typeof typed.value)) throw new TypeError('Invalid typed value.');
   }
 }
-function entity(value: unknown): void { const row = record(value); id(row.expressId); text(row.type); for (const item of list(row.attributes)) attributeValue(item); }
+function entity(value: unknown): void { const row = record(value); id(row.expressId); text(row.type); for (const item of list(row.attributes)) validateAttributeValue(item); }
 function sets(value: unknown, kind: 'property' | 'quantity'): void {
   const row = record(value); text(row.name); optionalText(row.globalId);
   for (const item of list(row[kind === 'property' ? 'properties' : 'quantities'])) {
@@ -183,7 +183,7 @@ export function validateSnapshot(value: unknown): asserts value is OverlaySnapsh
   id(dto.nextExpressId); journal(dto.journal);
   const state = record(dto.state);
   members(state.properties); members(state.quantities, undefined, true); attributes(state.attributes);
-  for (const item of list(state.positional)) { const row = tuple(item, 3); id(row[0]); id(row[1], 0); attributeValue(row[2]); }
+  for (const item of list(state.positional)) { const row = tuple(item, 3); id(row[0]); id(row[1], 0); validateAttributeValue(row[2]); }
   for (const item of list(state.retypes)) { const row = tuple(item, 2); id(row[0]); text(record(row[1]).newType); }
   const created = record(state.createdSets), deleted = record(state.deletedSets);
   for (const kind of ['property', 'quantity'] as const) {
@@ -199,7 +199,7 @@ export function validateSnapshot(value: unknown): asserts value is OverlaySnapsh
     if (forgotten.rows === null) continue;
     const rows = record(forgotten.rows), target = forgotten.expressId as number;
     members(rows.properties, target); members(rows.quantities, target, true); attributes(rows.attributes, target);
-    for (const item of list(rows.positional)) { const row = tuple(item, 2); id(row[0], 0); attributeValue(row[1]); }
+    for (const item of list(rows.positional)) { const row = tuple(item, 2); id(row[0], 0); validateAttributeValue(row[1]); }
     if (rows.retype !== null) text(record(rows.retype).newType);
     const created = record(rows.createdSets), deleted = record(rows.deletedSets);
     for (const kind of ['property', 'quantity'] as const) {

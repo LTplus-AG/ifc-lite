@@ -2,18 +2,24 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/test/setup-dom.js';
+import 'fake-indexeddb/auto';
+import * as collab from '@ifc-lite/collab';
 import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
 import { Ifc5Exporter, MergedExporter, StepExporter } from '@ifc-lite/export';
-import { MutablePropertyView } from '@ifc-lite/mutations';
+import { MutablePropertyView, restoreOverlay, snapshotOverlay, type OverlaySnapshotV1 } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { mergeAttributeMutations } from '@/components/viewer/properties/overlayAttributes';
 import { createElementFieldReader } from '@/lib/charts/element-field-reader';
 import { applyRemoteAttribute } from '@/lib/collab/mutation-bridge';
+import { exportModelStep } from '@/lib/export/model-step-export';
 import { effectiveListStringAttribute } from '@/lib/lists/effective-provider-entities';
 import { changeOperations } from '@/lib/changes/change-operations';
 import { revertChangeOperation } from '@/lib/changes/revert-change-operation';
 import { useViewerStore } from '@/store';
+import { roomYjs } from '@/test/collab-room-harness';
+import { joinRoom, leaveRoom, roomPath } from '@/test/room-viewer-harness';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { configureMutationView } from '@/utils/configureMutationView';
 
@@ -161,4 +167,103 @@ it('shows the positional value of an initially unset numeric attribute in Proper
   view.setPositionalAttribute(60, 7, 3.5);
   assert.deepEqual(mergeAttributeMutations([], view, 60, 'IfcMapConversion', store.schemaVersion), [{ name: 'Scale', value: 3.5 }]);
   assert.equal(slot(saved(store, view), 60, 7), '3.5');
+});
+
+for (const oldValue of ['$', undefined]) {
+  it(`room Undo restores a typed dollar when the named prior is ${oldValue === undefined ? 'omitted' : 'flattened'} (#15337)`, async () => {
+    const { doc, modelId, late } = await joinRoom(source, { owner: true });
+    try {
+      const path = roomPath('0Wall00000000000000050');
+      const key = 'bsi::ifc::prop::Description';
+      const peer = collab.createCollabDoc();
+      roomYjs.applyUpdate(peer, roomYjs.encodeStateAsUpdate(doc));
+      collab.setAttribute(peer, path, key, { literal: '$' });
+      roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(peer));
+      const state = useViewerStore.getState;
+      const store = state().models.get(modelId)!.ifcDataStore!, view = state().getMutationView(modelId)!;
+      assert.equal(slot(saved(store, view), 50, 3), "'$'", 'the live owner received literal text');
+      assert.ok(state().setAttribute(modelId, 50, 'Description', 'New', oldValue));
+      state().undo(modelId);
+      assert.equal(slot(saved(store, view), 50, 3), "'$'", 'the owner restored the literal');
+      assert.deepEqual(collab.getAttribute(doc, path, key), { literal: '$' }, 'the room restored the literal');
+      const joined = await late();
+      const { content } = await exportModelStep({ modelId, dataStore: joined, options: { schema: 'IFC4' }, scheduleState: null });
+      assert.equal(slot(typeof content === 'string' ? content : new TextDecoder().decode(content), 50, 3), "'$'", 'the portable export kept the quoted text');
+    } finally {
+      leaveRoom();
+    }
+  });
+}
+
+it('uses the IFC4 Location slot for IfcClassification in an IFC5 room (#15337)', async () => {
+  const step = source.replace('ENDSEC;\nEND-ISO', "#70=IFCCLASSIFICATION($,$,$,'Classification',$,'Old',$);\nENDSEC;\nEND-ISO");
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer, { disableWorkerScan: true });
+  store.schemaVersion = 'IFC5';
+  const view = new MutablePropertyView(null, 'm');
+  configureMutationView(view, store);
+  assert.equal(applyRemoteAttribute(view, store, 70, 'bsi::ifc::prop::Location', 'Peer'), null);
+  assert.equal(view.getPositionalMutationsForEntity(70)?.get(5), 'Peer');
+  view.setAttribute(70, 'Location', 'New');
+  assert.equal(view.getPositionalMutationsForEntity(70)?.has(5) ?? false, false, 'the named edit replaced slot 5');
+  assert.equal(slot(saved(store, view), 70, 5), "'New'");
+});
+
+const snapshotSource = { sourceContentHash: 'a'.repeat(64), schema: 'IFC4' };
+
+for (const namedLast of [true, false]) {
+  it(`restores the newest ${namedLast ? 'named' : 'positional'} edit from a V1 snapshot containing both overrides (#15337)`, async () => {
+    const store = await parse(), from = new MutablePropertyView(null, 'm'), restored = new MutablePropertyView(null, 'm');
+    for (const view of [from, restored]) configureMutationView(view, store);
+    const named = () => from.setAttribute(50, 'Description', 'Named');
+    const positional = () => from.setPositionalAttribute(50, 3, 'Positional');
+    (namedLast ? [positional, named] : [named, positional]).forEach(write => write());
+    const dto = JSON.parse(snapshotOverlay(from, snapshotSource)) as OverlaySnapshotV1;
+    // Older writers retained the independent losing override in addition to the newest.
+    if (namedLast) dto.state.positional.push([50, 3, 'Positional']);
+    else dto.state.attributes.push([50, 'Description', { attribute: 'Description', value: 'Named' }]);
+    restoreOverlay(restored, JSON.stringify(dto), snapshotSource);
+    assert.equal(slot(saved(store, restored), 50, 3), namedLast ? "'Named'" : "'Positional'", 'the snapshot and journal choose the same edit');
+    assert.equal(restored.getPositionalMutationsForEntity(50)?.has(3) ?? false, !namedLast);
+    assert.equal(restored.getAttributeMutationsForEntity(50).length, namedLast ? 1 : 0);
+  });
+}
+
+it('refuses a V1 collision whose effective edit has no verifiable journal order (#15337)', async () => {
+  const store = await parse(), from = new MutablePropertyView(null, 'm'), restored = new MutablePropertyView(null, 'm');
+  for (const view of [from, restored]) configureMutationView(view, store);
+  from.setPositionalAttribute(50, 3, 'Peer');
+  from.setAttribute(50, 'Description', 'New');
+  const dto = JSON.parse(snapshotOverlay(from, snapshotSource)) as OverlaySnapshotV1;
+  dto.state.positional.push([50, 3, 'Unrecorded']);
+  assert.throws(() => restoreOverlay(restored, JSON.stringify(dto), snapshotSource), /Ambiguous named and positional attribute/);
+  assert.equal(slot(saved(store, restored), 50, 3), "'As drawn'", 'restore leaves the destination intact');
+});
+
+it('validates snapshot Undo against the bound layout before restoring displaced attributes (#15337)', async () => {
+  const store = await parse(), from = new MutablePropertyView(null, 'm');
+  configureMutationView(from, store);
+  from.setPositionalAttribute(50, 3, 'Peer');
+  const named = from.setAttribute(50, 'Description', 'New');
+  const history = { undo: [named.id], redo: [], groups: [], parked: [] };
+  const valid = snapshotOverlay(from, { ...snapshotSource, history });
+  const restore = (json: string) => {
+    const restored = new MutablePropertyView(null, 'm');
+    configureMutationView(restored, store);
+    const result = restoreOverlay(restored, json, snapshotSource);
+    assert.equal(slot(saved(store, restored), 50, 2), "'Wall'");
+    assert.equal(slot(saved(store, restored), 50, 3), "'New'");
+    return result;
+  };
+  assert.deepEqual(restore(valid).history, history, 'a matching positional inverse survives restore');
+  for (const displacedAttribute of [
+    { index: 2, value: 'Wrong slot' },
+    { index: 3, value: { unexpected: true } },
+    { name: 'Description', value: 'Wrong spelling' },
+  ]) {
+    const dto = JSON.parse(valid) as OverlaySnapshotV1;
+    Object.assign(dto.journal.find((row) => row.id === named.id)!, { displacedAttribute });
+    const result = restore(JSON.stringify(dto));
+    assert.equal(result.history, undefined, 'an invalid inverse is not restored');
+    assert.match(result.historyDroppedReason ?? '', /displaced attribute/i);
+  }
 });

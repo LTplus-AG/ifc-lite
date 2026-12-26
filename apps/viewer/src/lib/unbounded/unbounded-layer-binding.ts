@@ -6,6 +6,7 @@ import type { Renderer } from '@ifc-lite/renderer';
 import type { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import type { UnboundedStorageCheckResult } from './opfs-quota-guard.js';
 import { RefusalError, type Refusal } from '../refusal.js';
+import type { LoadPhase } from '../file-opening-text.js';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { isStorageLost } from './opfs-storage-error.js';
 import { decodeTilePayload } from './tile-codec.js';
@@ -36,7 +37,7 @@ export interface SessionCallbacks {
   /** Only now may the loader replace a displayed model. */
   onAdmitted: () => void;
   onReady: (info: Bounds & Pick<TileFrame, 'rtcZup' | 'needsShift'> & { warmHit: boolean; dataStore: UnboundedDataStore; hasPreview: boolean }) => void;
-  onProgress: (phase: string, percent: number) => void;
+  onProgress: (phase: LoadPhase, percent: number) => void;
   /** Which objects can't be shown, whenever that changes. Nothing is reported while there are none. */
   onUnshown?: (counts: UnshownCounts) => void;
   onIndexComplete: (info: Summary & Bounds & {

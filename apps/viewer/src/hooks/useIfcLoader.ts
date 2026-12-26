@@ -55,7 +55,8 @@ import { classifyLoadError } from '../lib/load-errors.js';
 import { formatLoadError } from '../lib/load-error-message.js';
 import { beginResumableLoad } from '@/lib/reload-resume'; import { planReplacedSceneRestore } from './ingest/primaryReplacement.js';
 import { localStreamingMode } from './ingest/unboundedEligibility.js';
-import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REFUSAL_MESSAGE } from '../store/unboundedStreaming.js';
+import { resolve as translate } from '@/i18n/registry';
+import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REASON } from '../store/unboundedStreaming.js';
 
 function hydrateMutations(): void {
   void ensureMutationAuthoringRuntime().catch((error: unknown) => console.warn('[useIfcLoader] mutation runtime:', error));
@@ -184,7 +185,7 @@ export function useIfcLoader() {
     /** Nothing joins a streamed model, whose elements keep their own ids. An add refused late ends as a cancelled one does: its format takes back what it drew (#14656). */
     const refusedBesideStreamed = (): boolean => {
       if (target.kind !== 'federated' || !hasUnboundedStreamingModel(useViewerStore.getState().models)) return false;
-      showLoadError(UNBOUNDED_FEDERATION_REFUSAL_MESSAGE, 'unbounded_federation_unsupported', null); settleLoadUi(); cancelled = true;
+      showLoadError(translate(UNBOUNDED_FEDERATION_REASON), 'unbounded_federation_unsupported', null); settleLoadUi(); cancelled = true;
       return true;
     };
     if (refusedBesideStreamed()) return;

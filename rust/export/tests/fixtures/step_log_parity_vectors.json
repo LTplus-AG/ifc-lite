@@ -1464,6 +1464,21 @@
    "#35=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA035',$,$,$,(#11),#34);",
    "ENDSEC;",
    "END-ISO-10303-21;"
+  ],
+  "non-real-xsd-slots": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('non-real-xsd-slots.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+   "FILE_SCHEMA(('IFC4X3'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'Project',$,$,$,$,$,$);",
+   "#2=IFCCARTESIANPOINT((0.,0.,0.));",
+   "#3=IFCOFFSETCURVEBYDISTANCES(#2,(#2),$);",
+   "#4=IFCIMAGETEXTURE(.T.,.T.,'DIFFUSE',$,('u'),'a.png');",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
   ]
  },
  "cases": [
@@ -16855,6 +16870,575 @@
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
+  },
+  {
+   "name": "positional-and-created-text-in-number-attributes-is-refused",
+   "why": "#15069: non-numeric values (including null, $ and * inside numeric lists) keep their old value on positional edits, write $ on creation, and warn; whole-slot $, * and null keep working.",
+   "source": "whole-numbers",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 5,
+      "attributeName": "@7",
+      "newValue": "many",
+      "oldValue": null
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 17,
+      "attributeName": "@9",
+      "newValue": "high",
+      "oldValue": null
+     },
+     {
+      "id": "m3",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 10,
+      "attributeName": "@0",
+      "newValue": [
+       "high",
+       0,
+       0
+      ],
+      "oldValue": null
+     },
+     {
+      "id": "m4",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 15,
+      "attributeName": "@9",
+      "newValue": [
+       47,
+       2.5,
+       "many"
+      ],
+      "oldValue": null
+     },
+     {
+      "id": "m5",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 21,
+      "attributeName": "@8",
+      "newValue": " 9 ",
+      "oldValue": null
+     },
+     {
+      "id": "m6",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 21,
+      "attributeName": "@9",
+      "newValue": "$",
+      "oldValue": null
+     },
+     {
+      "id": "m7",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 21,
+      "attributeName": "@10",
+      "newValue": "3",
+      "oldValue": null
+     },
+     {
+      "id": "m8",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 25,
+      "attributeName": "@6",
+      "newValue": "*",
+      "oldValue": null
+     },
+     {
+      "id": "m9",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 31,
+      "attributeName": "IfcOwnerHistory"
+     },
+     {
+      "id": "m10",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 32,
+      "attributeName": "IfcBuildingStorey"
+     },
+     {
+      "id": "m11",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 33,
+      "attributeName": "IfcStairFlight"
+     },
+     {
+      "id": "m12",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 33,
+      "attributeName": "@8",
+      "newValue": "many",
+      "oldValue": null
+     },
+     {
+      "id": "m13",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 33,
+      "attributeName": "@10",
+      "newValue": "high",
+      "oldValue": null
+     },
+     {
+      "id": "m14",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 17,
+      "attributeName": "@2",
+      "newValue": {
+       "literal": "#12"
+      },
+      "oldValue": null
+     },
+     {
+      "id": "m15",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 21,
+      "attributeName": "@11",
+      "newValue": {
+       "literal": "high"
+      },
+      "oldValue": null
+     },
+     {
+      "id": "m16",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 34,
+      "attributeName": "IfcCartesianPoint"
+     },
+     {
+      "id": "m17",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 35,
+      "attributeName": "IfcCartesianPoint"
+     },
+     {
+      "id": "m18",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 36,
+      "attributeName": "IfcCartesianPoint"
+     },
+     {
+      "id": "m19",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 37,
+      "attributeName": "IfcCartesianPoint"
+     },
+     {
+      "id": "m20",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 38,
+      "attributeName": "IfcCartesianPoint"
+     },
+     {
+      "id": "m21",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 38,
+      "attributeName": "@0",
+      "newValue": [
+       1,
+       null,
+       3
+      ],
+      "oldValue": null
+     },
+     {
+      "id": "m22",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 39,
+      "attributeName": "IfcCartesianPoint"
+     },
+     {
+      "id": "m23",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 40,
+      "attributeName": "IfcSite"
+     },
+     {
+      "id": "m24",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 40,
+      "attributeName": "@9",
+      "newValue": [
+       47,
+       2.5,
+       "*"
+      ],
+      "oldValue": null
+     }
+    ],
+    "exportedAt": 0,
+    "newEntities": [
+     {
+      "expressId": 31,
+      "type": "IfcOwnerHistory",
+      "attributes": [
+       null,
+       null,
+       null,
+       null,
+       "many",
+       null,
+       null,
+       "3"
+      ]
+     },
+     {
+      "expressId": 32,
+      "type": "IfcBuildingStorey",
+      "attributes": [
+       "2Aa3Bb4Cc5Dd6Ee7Ff8Gg2",
+       "#5",
+       {
+        "literal": "$name"
+       },
+       null,
+       null,
+       null,
+       null,
+       null,
+       ".ELEMENT.",
+       "high"
+      ]
+     },
+     {
+      "expressId": 33,
+      "type": "IfcStairFlight",
+      "attributes": [
+       "2Aa3Bb4Cc5Dd6Ee7Ff8Gg3",
+       "#5",
+       "F",
+       null,
+       null,
+       null,
+       null,
+       null,
+       5,
+       4,
+       0.17,
+       0.28,
+       null
+      ]
+     },
+     {
+      "expressId": 34,
+      "type": "IfcCartesianPoint",
+      "attributes": [
+       [
+        {
+         "literal": "high"
+        },
+        0,
+        0
+       ]
+      ]
+     },
+     {
+      "expressId": 35,
+      "type": "IfcCartesianPoint",
+      "attributes": [
+       [
+        1,
+        null,
+        3
+       ]
+      ]
+     },
+     {
+      "expressId": 36,
+      "type": "IfcCartesianPoint",
+      "attributes": [
+       [
+        1,
+        "$",
+        3
+       ]
+      ]
+     },
+     {
+      "expressId": 37,
+      "type": "IfcCartesianPoint",
+      "attributes": [
+       [
+        1,
+        "*",
+        3
+       ]
+      ]
+     },
+     {
+      "expressId": 38,
+      "type": "IfcCartesianPoint",
+      "attributes": [
+       [
+        1,
+        2,
+        3
+       ]
+      ]
+     },
+     {
+      "expressId": 39,
+      "type": "IfcCartesianPoint",
+      "attributes": [
+       null
+      ]
+     },
+     {
+      "expressId": 40,
+      "type": "IfcSite",
+      "attributes": [
+       "2Aa3Bb4Cc5Dd6Ee7Ff8Gg4",
+       "#5",
+       "S",
+       null,
+       null,
+       null,
+       null,
+       null,
+       ".ELEMENT.",
+       [
+        47,
+        22,
+        8
+       ]
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 13 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(47,22,3,0),$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'#12',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,9,$,3.,0.28,$);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$,.STANDARD.);",
+    "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+    "#24=IFCMATERIAL('Brick',$,$);",
+    "#25=IFCMATERIALLAYER(#24,200.,$,$,$,$,*);",
+    "#26=IFCMATERIALLAYERSET((#25),$,$);",
+    "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+    "#28=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(4),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#29);",
+    "#31=IFCOWNERHISTORY($,$,$,$,$,$,$,3);",
+    "#32=IFCBUILDINGSTOREY('<GUID>',#5,'$name',$,$,$,$,$,.ELEMENT.,$);",
+    "#33=IFCSTAIRFLIGHT('<GUID>',#5,'F',$,$,$,$,$,5,4,0.17,0.28,$);",
+    "#34=IFCCARTESIANPOINT($);",
+    "#35=IFCCARTESIANPOINT($);",
+    "#36=IFCCARTESIANPOINT($);",
+    "#37=IFCCARTESIANPOINT($);",
+    "#38=IFCCARTESIANPOINT((1.,2.,3.));",
+    "#39=IFCCARTESIANPOINT($);",
+    "#40=IFCSITE('<GUID>',#5,'S',$,$,$,$,$,.ELEMENT.,(47,22,8));",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "warnings": [
+    "entity #10: attribute Coordinates not written - \"high\" is not a number and the slot is REAL-typed",
+    "entity #15: attribute RefLatitude not written - \"many\" is not a number and the slot holds numbers only",
+    "entity #17: attribute Elevation not written - \"high\" is not a number and the slot is REAL-typed",
+    "entity #21: attribute TreadLength not written - \"high\" is not a number and the slot is REAL-typed",
+    "entity #31: attribute LastModifiedDate not written - \"many\" is not a number and the slot holds numbers only",
+    "entity #32: attribute Elevation not written - \"high\" is not a number and the slot is REAL-typed",
+    "entity #33: attribute NumberOfRisers not written - \"many\" is not a number and the slot holds numbers only",
+    "entity #33: attribute RiserHeight not written - \"high\" is not a number and the slot is REAL-typed",
+    "entity #34: attribute Coordinates not written - \"high\" is not a number and the slot is REAL-typed",
+    "entity #35: attribute Coordinates not written - null is not a number and the slot is REAL-typed",
+    "entity #36: attribute Coordinates not written - \"$\" is not a number and the slot is REAL-typed",
+    "entity #37: attribute Coordinates not written - \"*\" is not a number and the slot is REAL-typed",
+    "entity #38: attribute Coordinates not written - null is not a number and the slot is REAL-typed",
+    "entity #40: attribute RefLatitude not written - \"*\" is not a number and the slot holds numbers only",
+    "entity #5: attribute CreationDate not written - \"many\" is not a number and the slot holds numbers only"
+   ]
+  },
+  {
+   "name": "non-real-xsd-slots-keep-refs-and-identifiers",
+   "why": "#15069: non-REAL attributes whose XSD lists xs:double (IfcOffsetCurveByDistances.OffsetValues, IfcImageTexture.Parameter) accept valid refs and identifiers by position and on creation, while named OffsetValues edits stay refused.",
+   "source": "non-real-xsd-slots",
+   "schema": "IFC4X3",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 3,
+      "attributeName": "@1",
+      "newValue": [
+       "#12",
+       "#13"
+      ],
+      "oldValue": null
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 4,
+      "attributeName": "@4",
+      "newValue": [
+       "a",
+       "b"
+      ],
+      "oldValue": null
+     },
+     {
+      "id": "m3",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 5,
+      "attributeName": "IfcOffsetCurveByDistances"
+     },
+     {
+      "id": "m4",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 5,
+      "attributeName": "OffsetValues",
+      "newValue": "#7",
+      "oldValue": null
+     },
+     {
+      "id": "m5",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 6,
+      "attributeName": "IfcImageTexture"
+     }
+    ],
+    "exportedAt": 0,
+    "newEntities": [
+     {
+      "expressId": 5,
+      "type": "IfcOffsetCurveByDistances",
+      "attributes": [
+       "#2",
+       [
+        "#12",
+        "#13"
+       ],
+       null
+      ]
+     },
+     {
+      "expressId": 6,
+      "type": "IfcImageTexture",
+      "attributes": [
+       true,
+       true,
+       "DIFFUSE",
+       null,
+       [
+        "a",
+        "b"
+       ],
+       "b.png"
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 4 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4X3'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'Project',$,$,$,$,$,$);",
+    "#2=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#3=IFCOFFSETCURVEBYDISTANCES(#2,(#12,#13),$);",
+    "#4=IFCIMAGETEXTURE(.T.,.T.,'DIFFUSE',$,('a','b'),'a.png');",
+    "#5=IFCOFFSETCURVEBYDISTANCES(#2,(#12,#13),$);",
+    "#6=IFCIMAGETEXTURE(.T.,.T.,'DIFFUSE',$,('a','b'),'b.png');",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "warnings": [
+    "entity #5: attribute OffsetValues not written - \"#7\" is not a number and the slot is REAL-typed"
+   ]
   }
  ],
  "mergedCases": [
@@ -18615,6 +19199,148 @@
    ],
    "warnings": [
     "m1: entity #21: attribute NumberOfRisers not written - \"many\" is not a number and the slot holds numbers only"
+   ]
+  },
+  {
+   "name": "merged-positional-and-created-text-in-number-attributes-is-refused",
+   "why": "#15069: positional and creation numeric-slot text refusals and valid numeric controls behave the same in a merge and name the model in warnings.",
+   "models": [
+    {
+     "source": "whole-numbers",
+     "log": {
+      "modelId": "model",
+      "mutations": [],
+      "exportedAt": 0
+     }
+    },
+    {
+     "source": "whole-numbers",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+        "entityId": 5,
+        "attributeName": "@7",
+        "newValue": "many",
+        "oldValue": null
+       },
+       {
+        "id": "m2",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+        "entityId": 17,
+        "attributeName": "@9",
+        "newValue": "high",
+        "oldValue": null
+       },
+       {
+        "id": "m3",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+        "entityId": 21,
+        "attributeName": "@8",
+        "newValue": " 9 ",
+        "oldValue": null
+       },
+       {
+        "id": "m4",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+        "entityId": 21,
+        "attributeName": "@10",
+        "newValue": "3",
+        "oldValue": null
+       },
+       {
+        "id": "m5",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "CREATE_ENTITY",
+        "entityId": 31,
+        "attributeName": "IfcOwnerHistory"
+       }
+      ],
+      "exportedAt": 0,
+      "newEntities": [
+       {
+        "expressId": 31,
+        "type": "IfcOwnerHistory",
+        "attributes": [
+         null,
+         null,
+         null,
+         null,
+         "many",
+         null,
+         null,
+         "3"
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "expected": [
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(47,22,3,0),$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,12,11,0.17,0.28,$);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$,.STANDARD.);",
+    "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+    "#24=IFCMATERIAL('Brick',$,$);",
+    "#25=IFCMATERIALLAYER(#24,200.,$,$,$,$,50);",
+    "#26=IFCMATERIALLAYERSET((#25),$,$);",
+    "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+    "#28=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(4),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#29);",
+    "#31=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#32=IFCORGANIZATION($,'Org',$,$,$);",
+    "#33=IFCPERSONANDORGANIZATION(#31,#32,$);",
+    "#35=IFCOWNERHISTORY(#33,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#36=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#37=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#38=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#51=IFCSTAIRFLIGHT('<GUID>',#35,'Flight',$,$,$,$,$,9,11,3.,0.28,$);",
+    "#53=IFCRELCONTAINEDINSPATIALSTRUCTURE('<GUID>',#35,$,$,(#51),#17);",
+    "#54=IFCMATERIAL('Brick',$,$);",
+    "#55=IFCMATERIALLAYER(#54,200.,$,$,$,$,50);",
+    "#56=IFCMATERIALLAYERSET((#55),$,$);",
+    "#57=IFCRELASSOCIATESMATERIAL('<GUID>',#35,$,$,(#22),#56);",
+    "#60=IFCRELDEFINESBYPROPERTIES('<GUID>',#35,$,$,(#22),#29);",
+    "#61=IFCOWNERHISTORY($,$,$,$,$,$,$,3);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "warnings": [
+    "m1: entity #17: attribute Elevation not written - \"high\" is not a number and the slot is REAL-typed",
+    "m1: entity #31: attribute LastModifiedDate not written - \"many\" is not a number and the slot holds numbers only",
+    "m1: entity #5: attribute CreationDate not written - \"many\" is not a number and the slot holds numbers only"
    ]
   }
  ],

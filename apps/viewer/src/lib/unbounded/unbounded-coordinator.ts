@@ -7,6 +7,7 @@ import { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import { attachStreamingProbe } from './unbounded-probe.js';
 import { EntityBlockIndex } from './entity-block-index.js';
 import { requestPersistentStorage, storageWorkerRefusal } from './opfs-quota-guard.js';
+import { loadPhase } from '../file-opening-text.js';
 import { RefusalError } from '../refusal.js';
 import { browserStorageRefusal, browserStorageRefusalError } from '../storage/storage-refusals.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
@@ -162,7 +163,7 @@ export class UnboundedSessionCoordinator {
     callbacks: SessionCallbacks, fingerprint: string, opfs: OpfsStorageClient, started: number,
   ): Promise<UnboundedDataStore> {
     const { file, signal } = this;
-    callbacks.onProgress('Reading the IFC header and first products…', 1);
+    callbacks.onProgress(loadPhase('unboundedHeader'), 1);
     const { worker, promise } = runHeadTailScout(file, null, signal);
     const scout = await promise;
     let handedOff = false;

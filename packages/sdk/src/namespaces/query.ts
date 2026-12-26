@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { compileNameMatcher } from '@ifc-lite/lists';
 import { selectorToQueryDescriptor } from '@ifc-lite/query';
 import type {
   BimBackend,
@@ -29,9 +28,11 @@ import type {
  */
 export class QueryBuilder {
   private descriptor: QueryDescriptor = {};
-  private backend: BimBackend;
+  private backend: Pick<BimBackend, 'query'>;
 
-  constructor(backend: BimBackend) {
+  constructor(backend: Pick<BimBackend, 'query'>);
+  constructor(backend: BimBackend);
+  constructor(backend: Pick<BimBackend, 'query'>) {
     this.backend = backend;
   }
 
@@ -134,9 +135,12 @@ export class QueryBuilder {
   }
 }
 
-/** bim.query — Chainable entity queries + entity data access */
-export class QueryNamespace {
-  constructor(private backend: BimBackend) {}
+/**
+ * Everything of `bim.query` but the two readers that take name patterns: those
+ * need `@ifc-lite/lists`, which a read-only command should not have to load.
+ */
+export class QueryReader {
+  constructor(protected readonly backend: Pick<BimBackend, 'query'>) {}
 
   /** Start a new query chain */
   create(): QueryBuilder {
@@ -164,24 +168,6 @@ export class QueryNamespace {
   /** Get all property sets for an entity */
   properties(ref: EntityRef): PropertySetData[] {
     return this.backend.query.properties(ref);
-  }
-
-  /**
-   * Get a single property value. `psetName` / `propName` accept Bonsai-style
-   * `/regex/` patterns (e.g. `/Pset_.*Common/`), so one call can read across
-   * several matching property sets; a plain name is an exact match. Returns the
-   * first match in set/property order.
-   */
-  property(ref: EntityRef, psetName: string, propName: string): string | number | boolean | null {
-    const psets = this.properties(ref);
-    const matchSet = compileNameMatcher(psetName);
-    const matchProp = compileNameMatcher(propName);
-    for (const pset of psets) {
-      if (!matchSet(pset.name)) continue;
-      const prop = pset.properties.find(p => matchProp(p.name));
-      if (prop) return prop.value ?? null;
-    }
-    return null;
   }
 
   /** Get all quantity sets for an entity */
@@ -212,35 +198,6 @@ export class QueryNamespace {
   /** Get structural relationship summary for an entity */
   relationships(ref: EntityRef): EntityRelationshipsData {
     return this.backend.query.relationships(ref);
-  }
-
-  /**
-   * Get a single quantity value. Supports 2-arg (ref, quantityName) or 3-arg
-   * (ref, qsetName, quantityName). Qset / quantity names accept Bonsai-style
-   * `/regex/` patterns (e.g. `/Qto_.*BaseQuantities/`), so one call can read a
-   * quantity across several matching sets; a plain name is an exact match.
-   * Returns the first match in set/quantity order.
-   */
-  quantity(ref: EntityRef, qsetNameOrQuantityName: string, quantityName?: string): number | null {
-    const qsets = this.quantities(ref);
-    if (quantityName !== undefined) {
-      // 3-arg: (ref, qsetName, quantityName)
-      const matchSet = compileNameMatcher(qsetNameOrQuantityName);
-      const matchQuant = compileNameMatcher(quantityName);
-      for (const qset of qsets) {
-        if (!matchSet(qset.name)) continue;
-        const qty = qset.quantities.find(q => matchQuant(q.name));
-        if (qty != null) return qty.value ?? null;
-      }
-      return null;
-    }
-    // 2-arg: (ref, quantityName) — search all qsets
-    const matchQuant = compileNameMatcher(qsetNameOrQuantityName);
-    for (const qset of qsets) {
-      const qty = qset.quantities.find(q => matchQuant(q.name));
-      if (qty != null) return qty.value ?? null;
-    }
-    return null;
   }
 
   /** Get related entities by IFC relationship type */

@@ -40,7 +40,7 @@ describe('#13091 regional provider admission', () => {
     expect(assembled.transform).toEqual(raw.metadata.transform);
     expect(assembled.type).toBe('CityJSON'); expect(assembled.version).toBe('2.0');
     expect(requests).toHaveLength(1);
-    expect(requests[0].input).toBe(`https://api.3dbag.nl/collections/pand/items/${BAG}`);
+    expect(requests[0].input).toBe(`https://archive.3dbag.nl/v20250903/api/features/collections/pand/items/${BAG}`);
     expect(requests[0].init).toMatchObject({redirect:'error',credentials:'omit',referrerPolicy:'no-referrer'});
     expect(result.source).toMatchObject({providerId:'3dbag',release:null});
     expect(result.source.rights.offline).toBe('allow');

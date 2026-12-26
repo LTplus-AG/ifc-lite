@@ -10,6 +10,7 @@ import type { LandXmlGeometryComponent } from './landXmlComponentPlacement.js';
 /** Keep room for envelope fields and provenance below the 512 KiB credit. */
 export const MAX_LANDXML_COMPONENT_TRANSFER_BYTES = 384 * 1024;
 export const MAX_LANDXML_COMPONENT_MESSAGE_BYTES = 448 * 1024;
+const UTF8_ENCODER = new TextEncoder();
 
 function meshTransferBytes(mesh: MeshData): number {
   return mesh.positions.byteLength + mesh.normals.byteLength + mesh.indices.byteLength;
@@ -56,7 +57,7 @@ function chunkMesh(
     const source = [mesh.indices[triangle * 3]!, mesh.indices[triangle * 3 + 1]!, mesh.indices[triangle * 3 + 2]!];
     const newVertices = source.filter((index) => !remap.has(index));
     const sourceId = faceSourceIds[triangle];
-    const sourceIdBytes = sourceId === undefined ? 0 : new TextEncoder().encode(sourceId).byteLength;
+    const sourceIdBytes = sourceId === undefined ? 0 : UTF8_ENCODER.encode(sourceId).byteLength;
     const nextMeshBytes = (positions.length + newVertices.length * 3) * Float32Array.BYTES_PER_ELEMENT
       + (normals.length + newVertices.length * 3) * Float32Array.BYTES_PER_ELEMENT
       + (indices.length + 3) * Uint32Array.BYTES_PER_ELEMENT;

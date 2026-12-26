@@ -159,6 +159,15 @@ describe('space-validation', () => {
     assert.ok(row, 'no schedule row for the space');
     assert.equal(Number(row.split('|')[2].trim()), SPACE_NET_VOLUME);
   });
+
+  // The values are in the project's units, and a script cannot read which those are (#14947).
+  it('names no unit for the values, and says whose units they are', async () => {
+    const lines = await runTemplate('Space & room validation');
+    const heading = lines.find((line) => line.startsWith('Name '));
+    assert.deepEqual(heading?.split('|').map((cell) => cell.trim()), ['Name', 'Area', 'Volume', 'Height', 'Status']);
+    assert.ok(lines.some((line) => line.includes('Room Schedule (in the units of the file)')));
+    assert.deepEqual(lines.filter((line) => /m[²³]/.test(line)), []);
+  });
 });
 
 describe('the module-boundary line users see is stripped', () => {

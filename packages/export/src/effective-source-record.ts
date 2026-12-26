@@ -97,22 +97,23 @@ export function effectiveCreatedRecord(
   const type = retype?.newType ?? created.type;
   let args: string;
   let rounded: RoundedSlots = new Map();
+  const notWritten: string[] = [];
+  const reportRejected = (name: string, reason: string): void => { notWritten.push(`${name} = ${reason}`); };
   if (retype) {
     // Match writeOverlayCreatedEntities: serialize each slot against the authored
     // class before retypeArgTokens so discarded excess tokens do not break scanning.
     const slots = created.attributes.map(
-      (value, i) => noteSlot(rounded, i, (note) => serializeAttributeSlot(created.type, i, value, schema, note)),
+      (value, i) => noteSlot(rounded, i, (note) => serializeAttributeSlot(created.type, i, value, schema, note, undefined, reportRejected)),
     );
     args = retypeArgTokens(slots, created.type, type, retype.predefinedType, schema).tokens.join(',');
     rounded = retypeRoundedSlots(rounded, created.type, type, schema);
   } else {
-    args = serializeEntityArgs(created.type, created.attributes, schema, rounded);
+    args = serializeEntityArgs(created.type, created.attributes, schema, rounded, undefined, reportRejected);
   }
-  const notWritten: string[] = [];
   if (named.size > 0 || (positional && positional.size > 0)) {
     args = applyOverlayEntityOverrides(
       args, type, named, positional, schema,
-      (name, reason) => notWritten.push(`${name} = ${reason}`),
+      reportRejected,
       rounded,
     );
   }

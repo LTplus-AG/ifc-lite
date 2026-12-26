@@ -2,10 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { resolve as translate } from '../../i18n/registry.js';
+import { registerEnglish, resolve as translate } from '../../i18n/registry.js';
+import { unboundedStreamingEn } from '../../i18n/catalogues/unbounded-streaming.en.js';
 import { isMissingWorkerScript, recoverMissingFile } from '../missing-file.js';
 import { serializeBlocksToBuffer } from './entity-block-index.js';
 import { UnusableLengthUnitError } from './length-unit-refusal.js';
+import { loadPhase, type LoadPhase } from '../file-opening-text.js';
+import { refusal } from '../refusal.js';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { OpfsSilenceError } from './opfs-storage-error.js';
 import { STEP_LIMIT_MS, type FinalizeColdPayload } from './opfs-storage-host.js';
@@ -15,6 +18,8 @@ import {
 } from './unbounded-scan-protocol.js';
 import { expectedStripeCount } from './unbounded-stripe-hash.js';
 import { serializeSpatialTree } from './unbounded-spatial-tree.js';
+
+registerEnglish(unboundedStreamingEn);
 
 export type { ScanCompletePayload, ScoutResult } from './unbounded-scan-protocol.js';
 
@@ -36,7 +41,7 @@ interface ScanOptions {
   /** Time allowed to drain pending OPFS writes and confirm invalidation. */
   rollbackTimeoutMs?: number;
   takeWindow0Blob?: () => ArrayBuffer | null;
-  onProgress?: (phase: string, percent: number) => void;
+  onProgress?: (phase: LoadPhase, percent: number) => void;
 }
 
 function exchange<T>(
@@ -164,8 +169,11 @@ function collectScan(options: ScanOptions, folder?: string): Promise<ScanComplet
     const pct = Math.min(95, 5 + Math.floor(90 * bytesScanned / file.size));
     if (pct !== lastPercent) {
       lastPercent = pct;
-      onProgress?.(replaying ? translate('unboundedStreaming.progress.replay')
-        : `Indexing ${totalEntities.toLocaleString()} entities…`, pct);
+      const replay = replaying ? refusal('unboundedStreaming.progress.replay') : undefined;
+      onProgress?.(
+        replay ? { phase: replay.reason, message: replay.message } : loadPhase('unboundedIndexing', { count: totalEntities }),
+        pct,
+      );
     }
     signal.throwIfAborted();
     inFlight++;
@@ -229,7 +237,7 @@ export async function driveFullBackgroundScan(options: ScanOptions): Promise<Sca
       worker.terminate();
     }
     signal.throwIfAborted();
-    options.onProgress?.('Merging external OPFS indices…', 96);
+    options.onProgress?.(loadPhase('unboundedMergeIndex'), 96);
     signal.throwIfAborted();
     const blob = result.shadowedRecords ? null : options.takeWindow0Blob?.();
     if (blob) await opfs.writeCachedTile(0, blob);

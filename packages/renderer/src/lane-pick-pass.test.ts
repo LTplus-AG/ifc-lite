@@ -103,7 +103,7 @@ function harness(alignment = 256, maxBufferSize = 268435456) {
   const pass: Partial<GPURenderPassEncoder> = {
     setPipeline() {},
     setBindGroup(
-      index: number, group: GPUBindGroup | null | undefined, offsets?: Iterable<number>, start = 0, length?: number,
+      index: number, group: GPUBindGroup | null | undefined, offsets?: Iterable<number>, start: number = 0, length?: number,
     ): undefined {
       if (index !== 0) return;
       assert.ok(group);

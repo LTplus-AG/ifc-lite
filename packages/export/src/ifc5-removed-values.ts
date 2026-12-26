@@ -13,7 +13,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { getEffectiveEntityIndex } from './effective-index.js';
 import {
-  createIfc5RootAttributeReader, IFCX_ROOT_ATTR_KEYS, type Ifc5RootAttributeReader, type Ifc5RootAttributes,
+  createIfc5RootAttributeReader, IFCX_ROOT_ATTR_KEYS, isIfcxRootText, type Ifc5RootAttributeReader, type Ifc5RootAttributes,
 } from './ifc5-effective-rows.js';
 import { IFC5_KNOWN_PROP_NAMES } from './ifc5-export-helpers.js';
 import { projectsAsOpened } from './ifc5-project-units.js';
@@ -152,7 +152,7 @@ export function removedValues(
         const baseQuantities = [...new Set(quantitiesBefore.read(id).map(({ setName }) => setName))].filter((name) => BASE_QUANTITIES.test(name));
         const edited = source.editedIn(current);
         if (edited.members.size > 0 || !current.hasAll(source)) for (const [key, value] of node.attributes) {
-          if (ROOT_ATTR_KEYS.has(key)) continue;
+          if (ROOT_ATTR_KEYS.has(key) && isIfcxRootText(node, key === NAME || key === LEGACY_NAME ? 'Name' : key.slice('bsi::ifc::prop::'.length))) continue;
           const { members: stated, repeats } = statedBy(key, value, source, baseQuantities);
           // Where the file does not hold the new value under this key, the old one must not stay. Names it never holds are not its concern.
           const outdated = !Object.hasOwn(attributes, key) && (stated.some(([set, name]) => edited.members.has(JSON.stringify([set, name])) && (!onlyKnown || IFC5_KNOWN_PROP_NAMES.has(name)))

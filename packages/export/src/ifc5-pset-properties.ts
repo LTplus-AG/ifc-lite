@@ -45,7 +45,7 @@ import {
 } from '@ifc-lite/ifcx';
 import type { Ifc5LeftOutProperty, Ifc5PropertyUnits, UnitProperty } from './ifc5-property-units.js';
 import { IFC5_KNOWN_PROP_NAMES, recordIfEmptyPset, type UnrepresentedPropertySet } from './ifc5-export-helpers.js';
-import { ifcxOwnsRootProperty } from './ifc5-effective-rows.js';
+import { ifcxOwnsRootProperty, isIfcxRootText } from './ifc5-effective-rows.js';
 import { asMetadataReadView, copySetIdentity } from './step-overlay-property-base.js';
 import { unroundedPropertyValue } from './unrounded-property-value.js';
 
@@ -195,8 +195,7 @@ export function filterProjectedIfcxRootPsets(
       const v5aKey = `${V5A_ATTR_PREFIX}${IFCX_PROJECTED_SET}::${prop.name}`;
       const projectedFlat = Boolean(ifcxNode && IFCX_ROOT_PROP_NAMES.has(prop.name)
         && !ifcxOwnsRootProperty(ifcxNode, prop.name)
-        && (ifcxNode.attributes.has(`bsi::ifc::prop::${prop.name}`)
-          || (prop.name === 'Name' && ifcxNode.attributes.has('bsi::ifc::name'))));
+        && isIfcxRootText(ifcxNode, prop.name));
       if (projectedFlat) continue;
       if (!IFCX_ROOT_PROP_NAMES.has(prop.name) || authoredNames.has(prop.name)) {
         kept.push(prop);
@@ -224,8 +223,7 @@ export function filterProjectedIfcxRootPsets(
           if (qualified) kept.push(qualified);
           continue;
         }
-        if (ifcxNode.attributes.has(`bsi::ifc::prop::${prop.name}`)
-          || (prop.name === 'Name' && ifcxNode.attributes.has('bsi::ifc::name'))) {
+        if (isIfcxRootText(ifcxNode, prop.name)) {
           continue;
         }
         kept.push(prop);

@@ -1272,6 +1272,13 @@ own `HasPropertySets` property and quantity sets are omitted unless
 `onlyTreeEntities: false` is set (edited or explicitly isolated types are
 reported in `result.stats.leftOutElements`).
 
+A store opened from several IFCX layers with `parseFederatedIfcx` and
+`buildIfcxDataStore` keeps those layers, so export writes the strongest layer's
+root values, including a null that clears one. A Name the session clears is
+written as an empty string, so a reader does not take the old name from the
+tree. A flat root value that is not text, such as a numeric `Tag`, stays a
+property.
+
 By default the file has the properties and quantities the official IFC5 schema
 has a name for. `onlyKnownProperties: false` also writes the others, with their
 set, type and unit. What IFCX cannot state is left out and named in the result,

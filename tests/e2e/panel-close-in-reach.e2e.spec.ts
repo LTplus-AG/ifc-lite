@@ -601,6 +601,11 @@ test.describe('narrowest sidebar', () => {
       problems.push(...await controlProblems(page, 'validation, long checklist'));
 
       // 6b. Properties: georeferenced model with globe enabled shows WorldViewSettings + GlobePlacementControl (#15240).
+      // Return HTTP 404 with CORS for external terrain tiles so GroundHeightReader settles once as final `no-data` without retrying.
+      await page.route('https://tiles.mapterhorn.com/**', (route) => route.fulfill({
+        status: 404,
+        headers: { 'access-control-allow-origin': '*' },
+      }));
       await page.evaluate(() => {
         const store = globalThis.__ifc_lite_viewer_store__.getState();
         const modelId = [...store.models.keys()][0];
@@ -646,9 +651,22 @@ test.describe('narrowest sidebar', () => {
       }
       if (locale === 'de') {
         // 800 px window (112 px pane): OrthogonalHeight button/checkbox and stacked inspector rows stay readable inside the pane.
+        // Wait for the terrain query to settle as a final (non-retrying) source before seeding 9.5 so nothing can overwrite it later.
+        await page.waitForFunction(() => {
+          const src = globalThis.__ifc_lite_viewer_store__.getState().cesiumTerrainSource;
+          return src !== null && (src.ok || src.reason !== 'unavailable');
+        }, null, { timeout: 15_000 });
+        await page.evaluate(() => {
+          const store = globalThis.__ifc_lite_viewer_store__.getState();
+          if (store.cesiumTerrainHeight === null) store.setCesiumTerrainHeight(9.5);
+          if (store.cesiumTerrainSaveHeight === null) store.setCesiumTerrainSaveHeight(9.5);
+        });
         await page.setViewportSize({ width: 800, height: 800 });
         await expect.poll(() => page.locator('[data-detach-root]').first().evaluate((el) => el.getBoundingClientRect().width)).toBeLessThan(120);
+        const orthoButton = page.locator('[data-detach-root] button').filter({ hasText: 'OrthogonalHeight' });
+        await expect(orthoButton).toBeVisible({ timeout: 5_000 });
         problems.push(...await controlProblems(page, 'properties, globe placement 800px'));
+        await expect(orthoButton).toBeVisible({ timeout: 5_000 });
         const narrowKvProblems = await page.locator('[data-detach-root] .inspector-kv').evaluateAll((rows) =>
           rows.flatMap((row) => {
             const key = row.children[0] as HTMLElement | undefined;

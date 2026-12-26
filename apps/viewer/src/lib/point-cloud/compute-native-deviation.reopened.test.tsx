@@ -22,6 +22,7 @@ import type { DeviationDistances, Renderer } from '@ifc-lite/renderer';
 import { DeviationComputer, type DeviationComputeContext, type DeviationComputeOptions } from '../../../../../packages/renderer/src/deviation/deviation-computer.js';
 import type { Scene } from '../../../../../packages/renderer/src/scene.js';
 import { DeviationPanel } from '@/components/viewer/DeviationPanel';
+import { subscribeModelRotationSync } from '@/components/viewer/useModelRotationSync';
 import { tellPartMissing } from '@/components/viewer/tell-part-missing';
 import { createCopcLodSink } from '@/hooks/ingest/copc/copcLodSink';
 import { convergeFederationRtcFrame } from '@/hooks/ingest/federationRtcRebase';
@@ -33,6 +34,7 @@ import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-
 import { geometryBackingCommand } from '@/lib/geometry-backing/backing-debug-hook';
 import type { TapState } from '@/lib/geometry-backing/store-backing-tap';
 import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { withStoredModelsInMemory } from '@/lib/geometry-backing/stored-model-residency';
 import { storedSceneDrawn } from '@/lib/geometry-backing/stored-scene-read';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
@@ -44,6 +46,7 @@ import { useViewerStore } from '@/store';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
 import { advance, cleanup, click, render } from '@/test/render';
 import { addStoredModel, disk, editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, SHAPE_EDITS, SHAPELESS_EDITS, wall } from '@/test/reopened-model-fixture';
+import { holdReads, rebuildScene, turnInstancedShapes } from '@/test/reopened-model-control';
 import { fixtureModel } from '@/test/store-fixture';
 import { withReleasedExportGeometry } from '@/utils/instancedExport';
 import { computeNativeDeviation, NativeDeviationError } from './compute-native-deviation';
@@ -1792,4 +1795,37 @@ it('#14770 COPC tile settling during a retry after a failed GPU run is coloured 
     'tile settling during retry after GPU failure must refresh once retry publishes',
   );
   assert.deepEqual(covered.at(-1), ['base', 'tile-during-retry'], 'tile-during-retry is coloured after retry settles');
+});
+
+it('#14787 a comparison started while a reopened model is being turned waits, and takes the model where it stands then', async () => {
+  const turn = () => { void state().setModelRotation([MODEL], { angle: Math.PI / 2, pivot: [4, 0, 0] }); };
+  const stopSync = subscribeModelRotationSync();
+  try {
+    const first = installDeviationRenderer(await firstOpening());
+    turnInstancedShapes();
+    const straight = await computeNativeDeviation(first.renderer, 1.0);
+    turn();
+    rebuildScene(); // as the viewport does with its next frame
+    const turned = await computeNativeDeviation(first.renderer, 1.0);
+    assert.notDeepEqual(turned.result.bounds, straight.result.bounds);
+    modelRotationBaker.clear();
+    useViewerStore.setState({ modelPlacement: emptyPlacementState() });
+
+    const harness = installDeviationRenderer(await reopen());
+    turnInstancedShapes();
+    const read = holdReads(MODEL);
+    const turning = withStoredModelsInMemory(useViewerStore, { modelIds: [MODEL], rewrites: [MODEL], commit: turn });
+    assert.ok(turning, 'the turn waits for the shapes');
+    const stop = new AbortController();
+    const stopped = assert.rejects(computeNativeDeviation(harness.renderer, 1.0, undefined, { signal: stop.signal }), { name: 'AbortError' });
+    const running = computeNativeDeviation(harness.renderer, 1.0);
+    stop.abort();
+    await stopped; // at once, not only after the read
+    assert.equal(harness.dispatches, 0);
+    read.release();
+    await turning;
+    const { result } = await running;
+    assert.equal(result.bvhTriangles, turned.result.bvhTriangles);
+    assert.deepEqual(result.bounds, turned.result.bounds);
+  } finally { stopSync(); }
 });

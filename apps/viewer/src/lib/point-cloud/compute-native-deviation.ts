@@ -9,6 +9,7 @@ import {
   ModelShapesChangedError,
   ModelShapesUnreadableError,
 } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedModelChangesSettled } from '@/lib/geometry-backing/stored-model-residency';
 import { awaitStoredSceneRead, storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
 import { useViewerStore, type ViewerState } from '@/store';
@@ -158,6 +159,9 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
   const signal = options?.signal;
   signal?.throwIfAborted();
   if (storedSceneRead()) await awaitStoredSceneRead(signal);
+  // Before anything is fixed: a reopened model that is being turned is compared where it will stand (#14787).
+  const turning = storedModelChangesSettled(undefined, signal);
+  if (turning) (await turning)();
   signal?.throwIfAborted();
   const initialState = useViewerStore.getState();
   const stamp = captureAnalysisStamp(true);
@@ -173,7 +177,8 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
   const pendingBeforeToken = identityToken(initialState.pendingMeshTranslations);
   const contentBefore = initialState.geometryContentVersion;
   const hasStoredModels = owners.some(keepsFlatMeshesStored);
-  const needsReadback = hasStoredModels || geometryReleased();
+  // After a wait the scene draws the shapes that came in only with its next frame, so they are taken from the store.
+  const needsReadback = hasStoredModels || turning !== undefined || geometryReleased();
   const hasDeletedEntities = owners.some(
     (owner) => (initialState.getMutationView(owner.id)?.getTombstones().size ?? 0) > 0,
   );

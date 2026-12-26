@@ -116,6 +116,9 @@ impl Execution {
     /// only touches genuinely OVERLAPPING clusters. Any cluster that fails a guard
     /// or self-check is left fully unconsumed for the sequential exact path, so
     /// the emitted mesh is never worse than exact.
+    ///
+    /// `unsplit_triangles` is the host's count before `refine_dense_host`, which
+    /// the first cut is judged by.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn coaxial_union_prepass(
         &self,
@@ -123,6 +126,7 @@ impl Execution {
         all_openings: &[&CutterKind],
         consumed: &mut [bool],
         host_mutated: &mut bool,
+        unsplit_triangles: usize,
         clipper: &ClippingProcessor,
     ) {
         if !enabled() || all_openings.len() < 2 {
@@ -204,7 +208,8 @@ impl Execution {
             if members.len() < 2 {
                 continue; // disjoint singleton → disjoint batching / sequential
             }
-            self.cut_overlapping_cluster(result, &cands, members, consumed, host_mutated, clipper);
+            let tri_before = if *host_mutated { result.triangle_count() } else { unsplit_triangles };
+            self.cut_overlapping_cluster(result, &cands, members, consumed, host_mutated, tri_before, clipper);
         }
     }
 
@@ -219,6 +224,7 @@ impl Execution {
         members: &[usize],
         consumed: &mut [bool],
         host_mutated: &mut bool,
+        tri_before: usize,
         clipper: &ClippingProcessor,
     ) {
         // Coaxial? Every member's axis NEAR-EXACTLY parallel to the reference. The
@@ -242,7 +248,7 @@ impl Execution {
             if let Some((prisms, multi_slab, contributors, max_removed)) =
                 self.build_coaxial_prisms(result, cands, members, &ref_dir)
             {
-                if union3d::rolled_back(clipper, || self.subtract_prisms(result, &prisms, multi_slab, max_removed, clipper)) {
+                if union3d::rolled_back(clipper, || self.subtract_prisms(result, &prisms, multi_slab, tri_before, max_removed, clipper)) {
                     // Consume ONLY cutters that fed an emitted slab prism; one whose
                     // band below the geometry epsilon spans no slab (removed nothing) and
                     // stays for the exact path rather than being silently dropped.
@@ -260,7 +266,7 @@ impl Execution {
         // cutter through the host, union them in ONE N-ary arrangement, then
         // subtract the single union mesh. On failure the cluster is left unconsumed
         // for the sequential exact path.
-        if union3d::subtract(result, cands, members, clipper) {
+        if union3d::subtract(result, cands, members, tri_before, clipper) {
             for &m in members {
                 consumed[cands[m].idx] = true;
             }
@@ -282,6 +288,7 @@ impl Execution {
         result: &mut Mesh,
         prisms: &[Mesh],
         multi_slab: bool,
+        tri_before: usize,
         max_removed: f64,
         clipper: &ClippingProcessor,
     ) -> bool {
@@ -304,7 +311,7 @@ impl Execution {
         let Some(cut) = mesh_to_keep(outcome, result) else {
             return false;
         };
-        accept_cut(result, cut, max_removed)
+        accept_cut(result, cut, tri_before, max_removed)
     }
 }
 

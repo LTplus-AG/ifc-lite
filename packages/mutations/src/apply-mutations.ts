@@ -10,7 +10,6 @@
 
 import { detachSet, type DetachContext } from './detached-sets.js';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
-import { overlayRowKey } from './overlay-row-key.js';
 import type { QuantityType } from '@ifc-lite/data';
 import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
@@ -19,7 +18,7 @@ import { historyRow } from './indexed-mutation-history.js';
 import { recordedSetOverlay, replaySetOverlay, type SetReplayTarget } from './set-overlay-replay.js';
 import { propertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
-import type { IfcAttributeValue, PropertyValue, PropertyPath, Mutation, NewEntity } from './types.js';
+import { quantityKey, type IfcAttributeValue, type PropertyValue, type PropertyPath, type Mutation, type NewEntity } from './types.js';
 
 /**
  * The subset of `MutablePropertyView`'s public API `applyMutationsBatch`
@@ -247,7 +246,7 @@ export function applyMutationsBatch(
           );
           const after = recordedAfter(applied); // The no-op path records the marker itself.
           if (after?.kind === 'quantity') {
-            const key = overlayRowKey(mutation.entityId, mutation.psetName, mutation.propName);
+            const key = quantityKey(mutation.entityId, mutation.psetName, mutation.propName);
             after.entries = [...after.entries.filter(([name]) => name !== key), [key, { operation: 'DELETE' }]];
           }
         }

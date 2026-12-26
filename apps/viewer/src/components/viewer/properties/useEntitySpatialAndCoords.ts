@@ -3,10 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useMemo } from 'react';
-import { isSpatialStructureTypeName, isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
+import { QuantityType, isSpatialStructureTypeName, isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
 import type { GeometryResult } from '@ifc-lite/geometry';
-import { extractGeoreferencingOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { extractGeoreferencingOnDemand, fileUnitByName, measureUnit, type IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
+import { normalizeMutationModelId } from '@/sdk/adapters/model-compat';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import type { EntityRef, FederatedModel } from '@/store/types';
 import { useRenderFrameOffsets } from '@/hooks/useRenderFrameOffsets';
@@ -20,6 +21,7 @@ import { getEffectiveGeoreference, getIfcLengthUnitScale } from '@/lib/geo/effec
 import { displayStoreyElevationMeters } from '@/lib/geo/storey-elevation';
 import type { ZoneSet } from '@/lib/zones';
 import { renderToWorldViewer } from '../tools/measure-modes/coordinates';
+import { effectiveQuantitySets } from './effectiveSets';
 
 export interface ZoneMembershipRow {
   setId: string;
@@ -44,6 +46,52 @@ export interface EntitySpatialAndCoords {
   lengthUnitScale: number;
   spatialContainment: SpatialContainmentStat[] | null;
   zoneMembership: ZoneMembershipRow[] | null;
+}
+
+const LENGTH_SI_PREFIXES: Readonly<Record<string, number>> = {
+  '': 1, a: 1e-18, f: 1e-15, p: 1e-12, n: 1e-9, µ: 1e-6, m: 1e-3, c: 1e-2, d: 1e-1,
+  da: 1e1, h: 1e2, k: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15, E: 1e18,
+};
+const LENGTH_FIXED_UNITS: Readonly<Record<string, number>> = {
+  in: 0.0254, ft: 0.3048, yd: 0.9144, mi: 1609.344, 'US SURVEY FOOT': 1200 / 3937,
+  METRE: 1, MILLIMETRE: 1e-3, CENTIMETRE: 1e-2, DECIMETRE: 1e-1, KILOMETRE: 1e3,
+  INCH: 0.0254, FOOT: 0.3048, YARD: 0.9144, MILE: 1609.344,
+};
+
+function fixedLengthUnitScale(symbol: string): number | undefined {
+  const trimmed = symbol.trim();
+  const normalized = trimmed.toUpperCase().replace(/[ _.-]+/g, ' ');
+  if (Object.hasOwn(LENGTH_FIXED_UNITS, trimmed)) return LENGTH_FIXED_UNITS[trimmed];
+  if (Object.hasOwn(LENGTH_FIXED_UNITS, normalized)) return LENGTH_FIXED_UNITS[normalized];
+  if (trimmed.endsWith('m')) {
+    const prefix = trimmed.slice(0, -1);
+    if (Object.hasOwn(LENGTH_SI_PREFIXES, prefix)) return LENGTH_SI_PREFIXES[prefix];
+  }
+  return undefined;
+}
+
+function resolveLengthUnitSymbol(store: IfcDataStore, symbol: string): number | undefined {
+  const fixedScale = fixedLengthUnitScale(symbol);
+  if (fixedScale === undefined) return undefined;
+  const fromFile = fileUnitByName(store, symbol);
+  if (fromFile && !fromFile.siOffset && Number.isFinite(fromFile.siScale) && fromFile.siScale > 0) {
+    return fromFile.siScale;
+  }
+  return fixedScale;
+}
+
+/** Convert a storey height property/quantity into metres (matching SpatialLocationBadge). */
+function storeyHeightScale(
+  store: IfcDataStore,
+  item: { unit?: string; unitSiScale?: number; explicitUnitSiScale?: number; explicitUnitUnresolved?: boolean },
+): number | undefined {
+  if (item.explicitUnitUnresolved) return undefined;
+  const ownScale = item.explicitUnitSiScale ?? item.unitSiScale;
+  if (ownScale !== undefined) return Number.isFinite(ownScale) && ownScale > 0 ? ownScale : undefined;
+  if (item.unit) return resolveLengthUnitSymbol(store, item.unit);
+  if (store.lengthUnitUnknown) return undefined;
+  const scale = getIfcLengthUnitScale(store);
+  return Number.isFinite(scale) && scale > 0 ? scale : undefined;
 }
 
 /**
@@ -72,6 +120,8 @@ export function useEntitySpatialAndCoords({
   const zoneSets = useViewerStore((s) => s.zoneSets);
   const zoneAssignments = useViewerStore((s) => s.zoneAssignments);
   const georefMutations = useViewerStore((s) => s.georefMutations);
+  const modelId = model?.id ?? selectedEntity?.modelId;
+  const mutationView = useViewerStore((s) => modelId ? s.getMutationView(normalizeMutationModelId(s, modelId)) : null);
   const renderFrame = useRenderFrameOffsets();
   const releasedRevision = useReleasedGeometryRevision();
   // The stored box of a reopened model is withheld while the model is turned (#14770). The angle, not the whole placement: a drag must not read every mesh again.
@@ -86,24 +136,48 @@ export function useEntitySpatialAndCoords({
     if (!storeyId) return null;
 
     let height = hierarchy.storeyHeights?.get(storeyId);
-    if (height === undefined && activeDataStore.properties) {
-      for (const pset of activeDataStore.properties.getForEntity(storeyId)) {
+    if (height === undefined) {
+      const storeyProps = mutationView && mutationVersion >= 0
+        ? mutationView.getForEntity(storeyId)
+        : (typeof activeDataStore.getProperties === 'function'
+          ? activeDataStore.getProperties(storeyId)
+          : activeDataStore.properties?.getForEntity(storeyId) ?? []);
+      for (const pset of storeyProps) {
         for (const prop of pset.properties) {
           if (['grossheight', 'netheight', 'height'].includes(prop.name.toLowerCase())) {
-            const val = parseFloat(String(prop.value));
-            if (!isNaN(val) && val > 0) { height = val; break; }
+            // An SI factor gives the size of a unit, not its dimension. Untyped
+            // numeric heights may inherit project length units or name a known length.
+            const measure = prop.dataType ? measureUnit(prop.dataType) : undefined;
+            if (prop.dataTypeMixed || (measure && (measure.kind !== 'typed' || measure.unitType !== 'LENGTHUNIT'))) continue;
+            if (!measure && prop.unit && fixedLengthUnitScale(prop.unit) === undefined) continue;
+            // Only a complete numeric label can inherit the project's length unit.
+            if (typeof prop.value !== 'number' && typeof prop.value !== 'string') continue;
+            const val = Number(prop.value);
+            const scale = storeyHeightScale(activeDataStore, prop);
+            if (Number.isFinite(val) && val > 0 && scale !== undefined) { height = val * scale; break; }
           }
         }
         if (height !== undefined) break;
       }
     }
 
-    if (height === undefined && activeDataStore.quantities) {
-      for (const qto of activeDataStore.quantities.getForEntity(storeyId)) {
+    if (height === undefined) {
+      const storeyQtos = effectiveQuantitySets(
+        mutationVersion >= 0 ? mutationView : null,
+        storeyId,
+        (id) => (typeof activeDataStore.getQuantities === 'function'
+          ? activeDataStore.getQuantities(id)
+          : activeDataStore.quantities?.getForEntity(id) ?? []),
+      );
+      for (const qto of storeyQtos) {
         for (const qty of qto.quantities) {
+          if (qty.type !== QuantityType.Length) continue;
           if (['grossheight', 'netheight', 'height'].includes(qty.name.toLowerCase()) && typeof qty.value === 'number' && qty.value > 0) {
-            height = qty.value;
-            break;
+            const scale = storeyHeightScale(activeDataStore, qty);
+            if (scale !== undefined) {
+              height = qty.value * scale;
+              break;
+            }
           }
         }
         if (height !== undefined) break;
@@ -129,7 +203,7 @@ export function useEntitySpatialAndCoords({
       elevation: hierarchy.storeyElevations.get(storeyId),
       height,
     };
-  }, [selectedEntity, activeDataStore]);
+  }, [selectedEntity, activeDataStore, mutationView, mutationVersion]);
 
   const entityCoordinates = useMemo(() => {
     if (!selectedEntity) return null;

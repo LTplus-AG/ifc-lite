@@ -95,19 +95,22 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
     const globalId = dataStore.entities.getGlobalId(projectId);
     const description = dataStore.entities.getDescription(projectId);
 
-    // Get project properties
+    // Get project properties (through mutation view or on-demand accessor, #15360)
     const properties: PropertySet[] = [];
-    if (dataStore.properties) {
-      for (const pset of dataStore.properties.getForEntity(projectId)) {
-        properties.push({
-          name: pset.name,
-          properties: pset.properties.map(p => ({ name: p.name, value: p.value })),
-        });
-      }
+    const psets = mutationView && mutationVersion >= 0
+      ? mutationView.getForEntity(projectId)
+      : (typeof dataStore.getProperties === 'function'
+        ? dataStore.getProperties(projectId)
+        : dataStore.properties?.getForEntity(projectId) ?? []);
+    for (const pset of psets) {
+      properties.push({
+        name: pset.name,
+        properties: pset.properties.map(p => ({ name: p.name, value: p.value })),
+      });
     }
 
     return { name, globalId, description, properties };
-  }, [dataStore, spatialHierarchy]);
+  }, [dataStore, spatialHierarchy, mutationView, mutationVersion]);
 
   // Membership changes with source/overlay edits, not with each streamed
   // geometry batch. Keep it stable while the shaped count catches up.

@@ -9,7 +9,7 @@
  * data. Nothing is fetched before the user chooses to load.
  */
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { Mountain } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
@@ -40,14 +40,15 @@ const importContextLoader: SwissContextLoader = () => import('@/lib/site-context
  * out is tried again whenever the projection engine starts over.
  */
 export function useSiteContextAnchor(modelId: string): SiteContextAnchor | null {
-  const models = useViewerStore((s) => s.models);
-  const mutations = useViewerStore((s) => s.georefMutations);
+  // Subscribe to potential changes, but restart only for effective inputs.
+  // An unrelated edit may also create the model's first mutation view.
+  useViewerStore((s) => s.models);
+  useViewerStore((s) => s.georefMutations);
   const placementKey = useViewerStore((s) => siteContextPlacementKey(s, modelId));
-  const shapeRevision = useViewerStore((s) => {
-    void s.mutationVersion;
-    return s.getMutationView(modelId)?.getShapeRevision() ?? 0;
-  });
-  const override = useViewerStore((s) => s.anchorModelIdOverride);
+  const view = useViewerStore((s) => s.getMutationView(modelId));
+  const subscribe = useCallback((notify: () => void) => view?.subscribeOverlayChanges(notify) ?? (() => {}), [view]);
+  useSyncExternalStore(subscribe, () => view?.getMutationRevision() ?? 0);
+  useViewerStore((s) => s.anchorModelIdOverride);
   const inputs = captureSiteContextAnchorInputs(modelId);
   const starts = useSyncExternalStore(subscribeCrsNetworkStarts, crsNetworkStarts);
   const [result, setResult] = useState<{ inputs: typeof inputs; starts: number; anchor: SiteContextAnchor | null } | null>(null);
@@ -59,7 +60,8 @@ export function useSiteContextAnchor(modelId: string): SiteContextAnchor | null 
       (error: unknown) => { console.warn('[site-context] anchor resolution failed:', error); if (live) setResult({ inputs: captured, starts, anchor: null }); },
     );
     return () => { live = false; };
-  }, [modelId, models, mutations, placementKey, shapeRevision, override, inputs.placement, starts]);
+  }, [modelId, placementKey, inputs.placement, inputs.hasModel, inputs.geometry, inputs.data,
+    inputs.shapeView, inputs.shapeRevision, inputs.egid, starts]);
   if (!result || result.inputs.modelId !== modelId || !siteContextAnchorInputsCurrent(result.inputs)) return null;
   const retrying = result.starts !== starts && result.anchor?.ok === false && result.anchor.reason === 'position-unknown';
   return retrying ? { ok: false, reason: 'loading' } : result.anchor;

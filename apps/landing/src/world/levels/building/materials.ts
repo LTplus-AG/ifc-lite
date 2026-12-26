@@ -5,6 +5,9 @@
 /**
  * Shaders for surfaces whose finished light is baked: they look it up and add what depends on the eye (reflections
  * in glass, haze). Everything that leaves the ground when the storeys part shares one displacement, `raise()`.
+ *
+ * What tells one mesh from the next is a value here, never a define: each define makes a program of its own, and the more
+ * of them there are to build, the later the next level comes. `building` and `storey` share six; ../programs.test.ts counts them.
  */
 import anchors from '../../../../world/anchors.json';
 import { DIRECTIONS } from '../../shaders/common.js';
@@ -45,9 +48,10 @@ export const makeMotion = (): Motion => ({ lift: { value: 0 }, whole: { value: 0
 
 const VERTEX = /* glsl */ `
 uniform float lift, sink, base;
-#ifdef PARTED
+/** 0 for meshes without _part: what a shader reads there is left over from others. */
+uniform float parted;
 attribute float _part;
-#endif
+float ownPart() { return parted > 0.5 ? _part : 0.0; }
 varying vec3 vWorld;
 varying float vSolid, vSunk;
 /**
@@ -76,14 +80,12 @@ ${DIRECTIONS}
 uniform vec3 hazeColor;
 varying vec3 vWorld;
 varying float vSolid, vSunk;
-#ifdef SPREADS
 uniform float spread;
 uniform vec3 middle;
 /** 1 where this level has taken over, falling to 0 at the ring; merge.ts then leaves the parent's own light there. */
 float shown() { return spread > 9e5 ? 1.0 : 1.0 - smoothstep(0.45, 1.0, distance(vWorld.xz, middle.xz) / spread); }
-#else
-float shown() { return 1.0; }
-#endif
+/** Each 1 or 0: rises above the ground of the garden; fades into the haze. */
+uniform float stands, haze;
 uniform float cut, there, base;
 uniform vec2 indoors;
 uniform vec3 origin;
@@ -99,18 +101,13 @@ float staying(float lowest) {
 }
 void thin() {
   if (vSolid < 0.5 || vWorld.y > cut || held() <= 0.0) discard;
-#ifdef STANDS
   // What stands up must not hide the house before its turn comes.
-  if (shown() < 0.5) discard;
-#endif
+  if (stands > 0.5 && shown() < 0.5) discard;
 }
 vec3 veil(vec3 light) {
-#ifdef FAR
+  if (haze < 0.5) return light;
   float share = 0.85 * (1.0 - exp(-max(0.0, distance(cameraPosition, vWorld) - 45.0) / 2500.0));
   return mix(light, hazeColor, share);
-#else
-  return light;
-#endif
 }
 /** Light in the rooms of the storey that is cut open: inside its glass, from its floor to just under the red cut faces. */
 vec3 inRooms(vec3 light) {
@@ -136,31 +133,29 @@ export interface Options {
 }
 
 export function make(name: string, motion: Motion, uniforms: Record<string, { value: unknown }>, vertex: string, fragment: string, options: Options): ShaderMaterial {
-  const defines: Record<string, string> = {};
-  if (options.parted) defines.PARTED = '';
-  if (options.far) defines.FAR = '';
   const { building, room } = anchors;
-  Object.assign(defines, {
-    ROOMS_X: (building.footprint.x[1] - building.facadeInset.eastWest).toFixed(3), ROOMS_Z: (building.footprint.y[1] - building.facadeInset.southNorth).toFixed(3),
-    ROOMS_FLOOR: (room.floor - 0.03).toFixed(3), ROOMS_TOP: (building.section - 0.01).toFixed(3),
-  });
-  const { spread } = options;
-  if (spread) defines.SPREADS = '';
-  if (spread?.stands) defines.STANDS = '';
+  const { parted = false, far = false, spread } = options;
   return new ShaderMaterial({
-    name, defines, side: DoubleSide,
-    uniforms: { lift: motion.lift, cut: motion.cut, there: motion.there, base: motion.base, sink: motion.sink, indoors: motion.indoors, origin: motion.origin, hazeColor: motion.hazeColor, ...(spread ? { spread: spread.ring, middle: { value: spread.middle } } : {}), ...uniforms },
+    name, side: DoubleSide,
+    defines: {
+      ROOMS_X: (building.footprint.x[1] - building.facadeInset.eastWest).toFixed(3), ROOMS_Z: (building.footprint.y[1] - building.facadeInset.southNorth).toFixed(3),
+      ROOMS_FLOOR: (room.floor - 0.03).toFixed(3), ROOMS_TOP: (building.section - 0.01).toFixed(3),
+    },
+    uniforms: {
+      lift: motion.lift, cut: motion.cut, there: motion.there, base: motion.base, sink: motion.sink, indoors: motion.indoors, origin: motion.origin, hazeColor: motion.hazeColor,
+      parted: { value: Number(parted) }, haze: { value: Number(far) },
+      spread: spread?.ring ?? { value: EVERYWHERE }, middle: { value: spread?.middle ?? new Vector3() }, stands: { value: Number(spread?.stands ?? false) },
+      ...uniforms,
+    },
     vertexShader: VERTEX + vertex, fragmentShader: FRAGMENT + fragment,
   });
 }
-
-const part = (options: Options): string => (options.parted ? '_part' : '0.0');
 
 /** Light and colour from an atlas. */
 export function atlasMaterial(motion: Motion, atlas: Texture, scale: number, options: Options = {}): ShaderMaterial {
   return make('baked atlas', motion, { atlas: { value: atlas }, scale: { value: scale } }, /* glsl */ `
 varying vec2 vUv;
-void main() { vUv = uv; place(position, ${part(options)}); }`, /* glsl */ `
+void main() { vUv = uv; place(position, ownPart()); }`, /* glsl */ `
 uniform sampler2D atlas;
 uniform float scale;
 varying vec2 vUv;
@@ -197,7 +192,7 @@ export function vertexMaterial(motion: Motion, scale: number, options: Options =
   return make('baked vertices', motion, { scale: { value: scale } }, /* glsl */ `
 attribute vec3 _light;
 varying vec3 vLight;
-void main() { vLight = _light; place(position, ${part(options)}); }`, /* glsl */ `
+void main() { vLight = _light; place(position, ownPart()); }`, /* glsl */ `
 uniform float scale;
 varying vec3 vLight;
 void main() {
@@ -220,7 +215,7 @@ export function leafMaterial(motion: Motion, cutout: Texture, scale: number, glo
 attribute vec3 _light;
 varying vec3 vLight;
 varying vec2 vUv;
-void main() { vLight = _light; vUv = uv; place(position, ${part(options)}); }`, /* glsl */ `
+void main() { vLight = _light; vUv = uv; place(position, ownPart()); }`, /* glsl */ `
 uniform sampler2D cutout;
 uniform float scale, dense, above;
 uniform vec3 glow;
@@ -246,7 +241,7 @@ export function paneMaterial(motion: Motion, mirror: Texture, scale: number, cen
   const material = make('glass', motion, { mirror: { value: mirror }, scale: { value: scale }, centre: { value: centre } }, /* glsl */ `
 attribute float _pane;
 varying float vPane;
-void main() { vPane = _pane; place(position, ${part(options)}); }`, /* glsl */ `
+void main() { vPane = _pane; place(position, ownPart()); }`, /* glsl */ `
 uniform sampler2D mirror;
 uniform float scale;
 uniform vec3 centre;

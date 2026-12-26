@@ -141,13 +141,14 @@ it('#14787 closing the added model ends its wait at once: the reopened one is no
     await settle();
     const turning = turned ? state().setModelRotation([MODEL], { angle: Math.PI / 2, pivot: [4, 0, 0] }) : undefined;
     turning?.catch(() => {}); // the workspace frame went with the added model
+    const job = useActivityJournal.getState().jobs.find((entry) => entry.outcome === 'running');
+    assert.ok(job, 'the read is shown');
     state().removeModel('far');
     const outcome = await Promise.race([adding, new Promise((resolve) => setTimeout(resolve, 500, 'still waiting'))]);
-    const job = useActivityJournal.getState().jobs.find((entry) => entry.outcome === 'running');
     read.release();
     await settle();
     assert.equal(outcome, null);
-    assert.equal(useActivityJournal.getState().jobs.find(({ id }) => id === job?.id)?.outcome, turned ? 'completed' : 'cancelled', 'the read goes on only for the turn');
+    assert.equal(useActivityJournal.getState().jobs.find(({ id }) => id === job.id)?.outcome, turned ? 'completed' : 'cancelled', 'the read goes on only for the turn');
     assert.ok(keepsFlatMeshesStored(modelNamed(MODEL)), 'nothing was brought into memory');
     assert.equal(modelNamed(MODEL).geometryResult?.coordinateInfo.wasmRtcOffset, undefined);
   }

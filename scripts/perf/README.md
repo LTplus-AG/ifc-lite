@@ -751,6 +751,13 @@ unavailable, so these results cannot predict its load time.
 
 Lesson: exact output parity does not require giving up asymptotic speed — remembering which reflex vertex blocked a corner lets a linked-list clipper reproduce the exact first-in-ring-order triangulation, and bounding AABB/grid pruning to finite non-overflow/non-underflow coordinates keeps NaN, huge, and subnormal inputs bit-exact without a persistent cache.
 
+## Hidden-line depth raster (`perf/drawing-cut`)
+
+**Shipped: one transform per vertex, inlined weights, rows narrowed within a proven bound, and early exit for pixels that would keep nothing.**
+Hidden-line removal in `packages/drawing-2d` was the largest part of a section cut with construction lines. `hidden-line-raster.ts` transformed every vertex again for each triangle corner and ran the barycentric test over each triangle's whole box. It now transforms a mesh's vertices once (or only the named corners, when a chunk indexes a few vertices of a large shared array), skips a mesh with no vertex in the window, and scans only the columns of a row that can pass. The exact test still decides every scanned pixel, with the same float operations in the same order, so all four buffers are identical. Two smaller exact savings came with it: `Math.hypot` only decides points within a hair of the tolerance in `cut-face-occlusion.ts`, and a triangle that needs no clipping is not copied in `outline-depth.ts`.
+
+Lesson: a narrowed scan needs its rounding bound derived, not guessed. A test with no slack fails only on needles, edge-on triangles and corners on pixel centres, which real models rarely show. What remains of a cut is spread over the WASM outlines, line clipping and garbage collection, with no single large part left.
+
 ## Swept-disk miter joints
 
 | Change | Models | Measured | Result |
@@ -914,6 +921,11 @@ publication than it saved. Cutting what each render does inside the panel
 leaves the subscriptions and the store's publication unchanged. Check a
 "hidden" panel experiment against a fiber census: collapsing the left panel
 keeps the hierarchy mounted and rendering, so it bounds nothing.
+
+## Hierarchy rebuilds with pending property edits (#15259)
+
+Restrict relationship resolution to edited relationship candidates before reading base values.
+Check candidates for net changes and keep source-id order so undo and member ordering survive the faster rebuild.
 
 ## Post-cut sliver bisection removed (#10511)
 
@@ -7675,6 +7687,14 @@ approximations and refused fallback geometry, and charge failed frames to the
 model sampling budget. Per-axis output limits alone do not bound model-wide
 sampling work or diagnostic output.
 
+## Material views after an edit (#15259)
+
+The material tree and the material totals read a copy of the model with the pending edits written in: a STEP export plus a parse on the main thread, again after every edit. Most edits are properties, which neither view reads. `editsCanReachMaterials` lets those keep the store of the file; quantities, classes, types, relationships, materials, added and deleted elements still take the copy.
+
+Quantities are compared as read, not through `getEffectiveChanges()`, which leaves out an edit that keeps the number and changes the kind or unit.
+
+**Lesson:** ask what a derived copy is read for before making it cheaper to build. The other callers of `materializeEffectiveIfcStore` (compare, checks) do read properties and keep it.
+
 ## Opt-in alignment section worker (#6603)
 
 The retained WASM axis handle and dedicated evaluator worker are opened only by
@@ -9446,6 +9466,12 @@ remain release gates; native decode timing is not a substitute.
 ## EXPRESS string width counting (#14268)
 
 The FZK-Haus `validateStepText` comparison kept identical reports after excluding elapsed time. Ten alternating warm runs showed similar timings. The change removes the temporary array used to count code points; the end-to-end measurement does not establish a speedup.
+
+## CSV export of a large model runs in a worker (#15259)
+
+**Measured win for the longest main-thread stop, in Node with the real worker script; no browser run.** The export is one synchronous wasm call, so the page stood still for all of it. It now runs in a worker that is ended after the job (`apps/viewer/src/lib/export/csv.ts`). A first export takes about as long as before. A repeated one takes longer: every new worker starts its engine and runs it unoptimised at first, while the main thread kept its warm engine and the wasm memory.
+
+**Lesson:** the worker gets a copy of an `ArrayBuffer` source, never the source. `materialize()` can return the buffer the loaded model reads from, and the fallback on the main thread needs the bytes again. The copy costs a few milliseconds. A `SharedArrayBuffer` source is not copied: posting it takes nothing away from the page, and both sides only read it. Let the worker decode the text: the page takes over a finished string faster than it decodes the bytes. Small files stay on the main thread, because the engine start costs more than their export.
 
 ## Elements chart of an edited model (#15259)
 

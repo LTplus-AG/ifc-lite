@@ -32,11 +32,22 @@ import { remoteEntityDefinition } from './remote-entity-definition';
 import { roomAttributeEntityType, roomSlotAttributeValue } from './schema-attribute-names';
 import { decodeRoomSlotValue } from './entity-reference-wire';
 import { roomAttributeEdit } from './attribute-edit-wire';
-import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
 import { applyCreatedEntityData } from './remote-create-data';
-import { isSameIfcClassAttribute, isUnchangedRemoteStructuredAttribute, resolveRemoteAttributeSlot, type RemoteAttributePrevious } from './remote-structured-noop';
-export { isUnchangedRemoteAttribute, isUnchangedRemoteClassAttribute, isUnchangedRemoteStructuredAttribute, type RemoteAttributePrevious } from './remote-structured-noop';
-
+import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
+import {
+  isSameIfcClassAttribute,
+  isUnchangedRemoteAttribute,
+  isUnchangedRemoteClassAttribute,
+  isUnchangedRemoteStructuredAttribute,
+  resolveRemoteAttributeSlot,
+  type RemoteAttributePrevious,
+} from './remote-structured-noop';
+export {
+  isUnchangedRemoteAttribute,
+  isUnchangedRemoteClassAttribute,
+  isUnchangedRemoteStructuredAttribute,
+  type RemoteAttributePrevious,
+};
 /** The slice of the collab runtime this bridge needs (injected, never eager-imported). */
 export interface CollabDocApi {
   hasEntity(doc: CollabSession['doc'], path: string): boolean;

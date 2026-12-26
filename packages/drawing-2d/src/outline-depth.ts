@@ -52,7 +52,10 @@ const F32_EPS = 2 ** -23;
 
 function clipPolygonHalfPlane(poly: PolyVertex[], evalFn: (v: PolyVertex) => number): PolyVertex[] {
   const n = poly.length;
-  if (n === 0) return [];
+  // Most triangles lie wholly on the kept side: nothing to clip.
+  let kept = 0;
+  while (kept < n && evalFn(poly[kept]) >= 0) kept++;
+  if (kept === n) return poly;
   const out: PolyVertex[] = [];
   let prev = poly[n - 1];
   let prevVal = evalFn(prev);

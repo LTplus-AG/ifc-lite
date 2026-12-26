@@ -19,6 +19,7 @@ import { PropertyValueType, RelationshipType, recordSchemaOf, roundedPropertyVal
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { findPropertyInSets, legacyQuantitySetName } from '@ifc-lite/query';
 import { MAX_NAMED_SET_READ_NAMES } from '@ifc-lite/lists';
+import { isTypeObjectClass } from '@ifc-lite/rules';
 import { createListDataProvider } from '@/lib/lists/adapter';
 import { createNamedSourceSetReader } from '../named-source-sets.js';
 import { createElementAttributeSchema } from './element-field-schema';
@@ -87,9 +88,13 @@ export function createElementFieldReader(
     if (field.kind === 'property') propertyNames.add(field.psetName);
     if (field.kind === 'quantity') quantityNames.add(field.qsetName);
   }
-  const readProperties = named && limitNamedReads((id, name) => named.propertySets?.(id, name), propertyNames);
+  const readProperties = named && limitNamedReads(
+    (id, name) => (isTypeObjectClass(typeFor(id)) ? undefined : named.propertySets?.(id, name)),
+    propertyNames,
+  );
   const quantityQueries = new Map<string, string | ((setName: string) => boolean)>();
   const readQuantities = named && limitNamedReads((id, name) => {
+    if (isTypeObjectClass(typeFor(id))) return undefined;
     let query = quantityQueries.get(name);
     if (query === undefined) {
       const legacy = legacyQuantitySetName(name);

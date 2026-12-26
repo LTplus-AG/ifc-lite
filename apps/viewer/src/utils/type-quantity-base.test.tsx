@@ -193,10 +193,14 @@ describe('every reader shows each set of a type once (#15006)', () => {
       const lens = createLensDataProvider(models, null, mutationViews);
       return { got: [list(lens.getQuantitySets!(WALL) as Sets), lens.getQuantityValue!(WALL, 'Qto_Type', 'Width')], want: [[wall, own, related], 30] };
     },
-    'the fields of the search': (store) => ({
-      got: discoverPropertyAndQuantitySchema(store, undefined, useViewerStore.getState().mutationViews.get('m')).qtos.map(([name, fields]) => `${name} ${fields.length}`).sort(),
-      want: ['Qto_Own 1', 'Qto_Related 1', 'Qto_Type 2'],
-    }),
+    'the fields of the search': (store) => {
+      const view = useViewerStore.getState().mutationViews.get('m');
+      const names = (types?: readonly string[]) => discoverPropertyAndQuantitySchema(store, types, view).qtos.map(([name, fields]) => `${name} ${fields.length}`).sort();
+      return {
+        got: { whole: names(), wallType: names(['IfcWallType']) },
+        want: { whole: ['Qto_Own 1'], wallType: ['Qto_Related 1', 'Qto_Type 2'] },
+      };
+    },
     'the card of the selected type': (_, now) => {
       const text = panel(TYPE);
       return { got: ['Qto_Type', 'Qto_Related', 'NetVolume', now === own ? '30' : '35'].map(word => text.split(word).length - 1), want: [1, 1, 1, 1] };

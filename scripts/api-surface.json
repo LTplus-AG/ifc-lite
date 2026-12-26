@@ -8881,6 +8881,7 @@
     "MutationGuardError: class",
     "MutationStoreShape: interface",
     "MutationType: type",
+    "NamedPropertyExtractor: type",
     "NewEntity: interface",
     "OVERLAY_BYTE_OFFSET: const",
     "OverlayRestoreOptions: interface",

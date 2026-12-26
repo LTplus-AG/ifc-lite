@@ -131,6 +131,7 @@ export const noticesDe = {
   'notices.export.noChanges': 'Keine Änderungen zum Exportieren',
   'notices.export.noStepSource': 'Das Modell hat keine IFC-STEP-Quelle, in die sich Änderungen exportieren lassen',
   'notices.export.noIfcData': 'Keine IFC-Daten zum Exportieren vorhanden',
+  'notices.export.allLayersDisabled': 'Alle Ebenen sind ausgeschaltet. Mindestens eine Ebene einschalten, um zu exportieren.',
   'notices.export.someSkipped': '{exported} von {total} Modellen exportiert – {skipped} übersprungen ({reason})',
   'notices.export.file': { one: '{file} exportiert ({count} Änderung)', other: '{file} exportiert ({count} Änderungen)' },
   'notices.export.models': { one: '{models} Modelle exportiert ({count} Änderung)', other: '{models} Modelle exportiert ({count} Änderungen)' },

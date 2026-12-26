@@ -3,9 +3,19 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** The IFC5 writer's columnar source domain, with live entity edits folded in. */
-import { IfcTypeEnumToString, iterateEffectiveEntities, type IfcTypeEnum } from '@ifc-lite/data';
-import { getAttributeNamesAcrossSchemas, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
+import { StringTable } from '@ifc-lite/data';
+import { extractProperties, V5A_ATTR_PREFIX, type ComposedNode } from '@ifc-lite/ifcx';
+import {
+  effectiveMetadataRecord, extractEntityAttributesOnDemand, type IfcDataStore,
+} from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { asMetadataReadView } from './step-overlay-property-base.js';
+import { composeIfcxStore, isStepBackedStore } from './ifc5-ifcx-compose.js';
+import {
+  createdRawRecord, createdText, ifc5EntityRows, namedEditString, positionalEditString, schemaSlots,
+} from './ifc5-entity-rows.js';
+
+export { ifc5EntityRows };
 
 export interface Ifc5EntityRow {
   expressId: number;
@@ -15,94 +25,263 @@ export interface Ifc5EntityRow {
   description: string;
 }
 
-function text(value: unknown): string {
-  if (typeof value !== 'string' || value === '$') return '';
-  return value.startsWith("'") && value.endsWith("'")
-    ? value.slice(1, -1).replaceAll("''", "'") : value;
+/** Root-level string attributes carried on IFCX nodes beyond `Name` (#15115). `undefined` marks absent/cleared; `''` keeps an explicit empty source value. */
+export interface Ifc5RootAttributes {
+  description: string | undefined;
+  objectType: string | undefined;
+  tag: string | undefined;
+  longName: string | undefined;
 }
 
-function createdFields(names: readonly string[], attributes: readonly unknown[]): Pick<Ifc5EntityRow, 'globalId' | 'name' | 'description'> {
-  const field = (name: string): string => text(attributes[names.indexOf(name)]);
-  return { globalId: field('GlobalId'), name: field('Name'), description: field('Description') };
+/** IFCX attribute keys for root attributes outside `Name`. */
+export const IFCX_ROOT_ATTR_KEYS = {
+  description: 'bsi::ifc::prop::Description',
+  objectType: 'bsi::ifc::prop::ObjectType',
+  tag: 'bsi::ifc::prop::Tag',
+  longName: 'bsi::ifc::prop::LongName',
+} as const;
+
+/** Root attribute keys not declared in buildingSMART's official `prop@v5a.ifcx` schema. */
+const EXTENSION_ROOT_ATTR_KEYS = [
+  IFCX_ROOT_ATTR_KEYS.objectType,
+  IFCX_ROOT_ATTR_KEYS.tag,
+  IFCX_ROOT_ATTR_KEYS.longName,
+] as const;
+
+/** A flat root key is a root text only when its value is a string (#15115). A present flat value is checked on its own. */
+export function isIfcxRootText(node: ComposedNode | undefined, name: string): boolean {
+  if (!node) return false;
+  const flat = node.attributes.get(`bsi::ifc::prop::${name}`);
+  if (flat !== undefined) return typeof flat === 'string';
+  return name === 'Name' && typeof node.attributes.get('bsi::ifc::name') === 'string';
 }
 
-function editedFields(
+function rootAttributesFromCreated(names: readonly string[], attributes: readonly unknown[]): Ifc5RootAttributes {
+  const pick = (attrName: string): string | undefined => {
+    const idx = names.indexOf(attrName);
+    return idx < 0 ? undefined : (createdText(attributes[idx]) || undefined);
+  };
+  return {
+    description: pick('Description'),
+    objectType: pick('ObjectType'),
+    tag: pick('Tag'),
+    longName: pick('LongName'),
+  };
+}
+
+/** A qualified `IFC Properties` key is an own property only when the reader routes it there, not to quantities. */
+export function ifcxOwnsRootProperty(node: ComposedNode, name: string): boolean {
+  const key = `${V5A_ATTR_PREFIX}IFC Properties::${name}`;
+  if (!node.attributes.has(key)) return false;
+  const probe: ComposedNode = { path: '', attributes: new Map([[key, node.attributes.get(key)]]), children: new Map() };
+  return Boolean(extractProperties(new Map([['', probe]]), new Map([['', 1]]), new StringTable()).getForEntity(1)[0]?.properties[0]);
+}
+
+function latestRootEdit(view: MutablePropertyView, id: number, name: string, type: string, schemaVersion: string | undefined): 'attribute' | 'property' | undefined {
+  if (typeof view.getMutationsForEntity !== 'function') return undefined;
+  const slots = schemaSlots(type, schemaVersion);
+  let latest: 'attribute' | 'property' | undefined;
+  for (const mutation of view.getMutationsForEntity(id)) {
+    if (mutation.undone) continue;
+    if (mutation.type === 'UPDATE_ATTRIBUTE' && mutation.attributeName === name) latest = 'attribute';
+    if (mutation.type === 'UPDATE_POSITIONAL_ATTRIBUTE' && mutation.attributeName?.startsWith('@')
+      && slots[Number(mutation.attributeName.slice(1))] === name) latest = 'attribute';
+    if ((mutation.type === 'CREATE_PROPERTY' || mutation.type === 'UPDATE_PROPERTY' || mutation.type === 'DELETE_PROPERTY')
+      && mutation.psetName === 'IFC Properties' && mutation.propName === name) latest = 'property';
+    if (mutation.type === 'CREATE_PROPERTY_SET' && mutation.psetName === 'IFC Properties'
+      && Array.isArray(mutation.newValue)
+      && mutation.newValue.some((row) => Boolean(row) && typeof row === 'object' && (row as { name?: unknown }).name === name)) {
+      latest = 'property';
+    }
+    if (mutation.type === 'DELETE_PROPERTY_SET' && mutation.psetName === 'IFC Properties') latest = 'property';
+  }
+  return latest;
+}
+
+function rootAttributesFromRecord(
+  names: readonly string[], attributes: readonly unknown[], id: number, view?: MutablePropertyView,
+): Ifc5RootAttributes {
+  const pick = (attrName: string): string | undefined => {
+    const idx = names.indexOf(attrName);
+    if (idx < 0) return undefined;
+    const value = attributes[idx];
+    if (typeof value !== 'string') return undefined;
+    // STEP '' is present text. Only an empty session value requests a clear.
+    if (value === '' && view && (view.getNewEntity(id)
+      || view.getPositionalMutationsForEntity(id)?.has(idx)
+      || view.getAttributeMutationsForEntity(id).some(edit => edit.name === attrName))) return undefined;
+    return value;
+  };
+  return {
+    description: pick('Description'),
+    objectType: pick('ObjectType'),
+    tag: pick('Tag'),
+    longName: pick('LongName'),
+  };
+}
+
+function applyRootMutations(
+  base: Ifc5RootAttributes,
   id: number,
   type: string,
-  fields: Pick<Ifc5EntityRow, 'globalId' | 'name' | 'description'>,
-  view: MutablePropertyView | null,
-): typeof fields {
-  if (!view) return fields;
-  const values = { ...fields };
-  const slots = getAttributeNamesAcrossSchemas(type);
-  const set = (name: string, value: unknown): void => {
-    if (name === 'GlobalId') values.globalId = text(value);
-    if (name === 'Name') values.name = text(value);
-    if (name === 'Description') values.description = text(value);
+  view: MutablePropertyView,
+  schemaVersion: string | undefined,
+): Ifc5RootAttributes {
+  const values = { ...base };
+  const slots = schemaSlots(type, schemaVersion);
+  const set = (name: string, value: unknown, decodeQuoted: boolean): void => {
+    const val = (decodeQuoted ? positionalEditString(value) : namedEditString(value)) || undefined;
+    if (name === 'Description') values.description = val;
+    else if (name === 'ObjectType') values.objectType = val;
+    else if (name === 'Tag') values.tag = val;
+    else if (name === 'LongName') values.longName = val;
   };
-  for (const { name, value } of view.getAttributeMutationsForEntity(id)) set(name, value);
-  for (const [slot, value] of view.getPositionalMutationsForEntity(id) ?? []) set(slots[slot] ?? '', value);
+  for (const { name, value } of view.getAttributeMutationsForEntity?.(id) ?? []) set(name, value, false);
+  for (const [slot, value] of view.getPositionalMutationsForEntity?.(id) ?? []) set(slots[slot] ?? '', value, true);
   return values;
 }
 
-/**
- * Preserve the parsed EntityTable as the source domain: it intentionally omits
- * low-level geometry atoms. The shared iterator adds live creates and removes
- * tombstones while applying retypes to both halves of the domain.
- */
-export function ifc5EntityRows(store: IfcDataStore, mutationView: MutablePropertyView | null, applyMutations: boolean): Ifc5EntityRow[] {
-  const { entities, strings } = store;
-  // Older integrations can supply property-only view shims. Keep their
-  // property reads in the exporter, while treating membership as source-only.
-  const view = applyMutations && mutationView
-    && typeof mutationView.getNewEntities === 'function'
-    && typeof mutationView.getNewEntity === 'function'
-    && typeof mutationView.isDeleted === 'function'
-      ? mutationView : null;
-  const sourceIds: number[] = [];
-  const sourceRows = new Map<number, number>();
-  const byId = new Map<number, { type: string }>();
-  // @raw-entity-enumeration-ok map the columnar source domain for the canonical effective iterator below
-  for (let i = 0; i < entities.count; i++) {
-    const id = entities.expressId[i];
-    // Written as the file states it: a derived row (a material from a class-less node) is not written, and a
-    // reclassified one (a window type the file calls IfcWindow) keeps the file's class.
-    if (store.derivedEntities?.added.has(id)) continue;
-    const fromEnum = IfcTypeEnumToString(entities.typeEnum[i] as IfcTypeEnum);
-    const type = store.derivedEntities?.retyped.get(id) ?? (fromEnum !== 'Unknown' ? fromEnum : entities.getTypeName(id));
-    sourceIds.push(id);
-    sourceRows.set(id, i);
-    byId.set(id, { type: type === 'Unknown' ? 'IFCUNCLASSIFIED' : type });
-  }
+/** Projected `IFC Properties` edits of a flat root key, when the source has no own v5a property for that field. */
+function applyProjectedRootPropertyEdits(
+  base: Ifc5RootAttributes,
+  id: number,
+  type: string,
+  view: MutablePropertyView,
+  node: ComposedNode | undefined,
+  schemaVersion: string | undefined,
+): Ifc5RootAttributes {
+  if (!node || typeof view.getPropertyMutation !== 'function') return base;
+  const values = { ...base };
+  const apply = (field: keyof Ifc5RootAttributes, name: string): void => {
+    if (ifcxOwnsRootProperty(node, name)) return;
+    if (!isIfcxRootText(node, name)) return;
+    if (latestRootEdit(view, id, name, type, schemaVersion) === 'attribute') return;
+    const mut = view.getPropertyMutation(id, 'IFC Properties', name);
+    if (!mut) return;
+    values[field] = mut.operation === 'DELETE' || mut.value == null ? undefined : (String(mut.value) || undefined);
+  };
+  apply('description', 'Description');
+  apply('objectType', 'ObjectType');
+  apply('tag', 'Tag');
+  apply('longName', 'LongName');
+  return values;
+}
 
-  const result: Ifc5EntityRow[] = [];
-  for (const entity of iterateEffectiveEntities({ entityIndex: { byType: new Map(), byId } }, view, undefined, sourceIds)) {
-    const row = sourceRows.get(entity.expressId);
-    if (row !== undefined) {
-      const fields = editedFields(entity.expressId, entity.type, {
-        globalId: strings.get(entities.globalId[row]) || '',
-        name: strings.get(entities.name[row]) || '',
-        description: strings.get(entities.description[row]) || '',
-      }, view);
-      result.push({
-        expressId: entity.expressId, type: entity.type,
-        ...fields,
-      });
-      continue;
+/** Effective Name after attribute edits and a later projected `IFC Properties` Name edit. */
+export function effectiveIfc5Name(
+  sourceName: string,
+  id: number,
+  type: string,
+  view: MutablePropertyView | null,
+  node: ComposedNode | undefined,
+  schemaVersion: string | undefined,
+): string {
+  if (!view || !node || typeof view.getPropertyMutation !== 'function') return sourceName;
+  if (ifcxOwnsRootProperty(node, 'Name')) return sourceName;
+  if (!isIfcxRootText(node, 'Name')) return sourceName;
+  if (latestRootEdit(view, id, 'Name', type, schemaVersion) === 'attribute') return sourceName;
+  const mut = view.getPropertyMutation(id, 'IFC Properties', 'Name');
+  if (!mut) return sourceName;
+  return mut.operation === 'DELETE' || mut.value == null ? '' : String(mut.value);
+}
+
+export interface Ifc5RootAttributeReader {
+  /** Source values from the file before session edits. */
+  source(id: number): Ifc5RootAttributes;
+  /** Effective values for an emitted node, including session edits and created entities. */
+  effective(id: number, type: string): Ifc5RootAttributes;
+  /** Composed source IFCX node for `id` (decoded/composed at most once per export); undefined for STEP sources. */
+  ifcxNode(id: number): ComposedNode | undefined;
+}
+
+/**
+ * Reads `Description`, `ObjectType`, `Tag`, and `LongName` on demand for emitted nodes
+ * and changes-only removal checks, avoiding extra parsing for omitted entities (#15115).
+ */
+export function createIfc5RootAttributeReader(
+  store: IfcDataStore,
+  mutationView: MutablePropertyView | null,
+  applyMutations: boolean,
+): Ifc5RootAttributeReader {
+  const activeView = applyMutations ? mutationView : null;
+  const metadataView = asMetadataReadView(activeView);
+  const isStepSource = isStepBackedStore(store) && typeof store.getEntity === 'function';
+  let ifcxNodes: Map<string, ComposedNode> | null | undefined;
+  const ifcxNodeOf = (id: number): ComposedNode | undefined => {
+    if (ifcxNodes === undefined) {
+      ifcxNodes = composeIfcxStore(store);
     }
-    const created = view?.readNewEntity?.(entity.expressId) ?? view?.getNewEntity(entity.expressId);
-    if (!created) continue;
-    const record = resolveEffectiveEntityRecord(
-      { type: created.type, attributes: created.attributes },
-      {
-        retype: view?.getTypeMutations?.().get(entity.expressId)?.newType,
-        named: (view?.getAttributeMutationsForEntity(entity.expressId) ?? []).map(({ name, value }) => [name, value] as const),
-        positional: view?.getPositionalMutationsForEntity(entity.expressId) ?? [],
-      },
-      store.schemaVersion,
+    return ifcxNodes?.get(store.entities.getGlobalId(id));
+  };
+
+  const source = (id: number): Ifc5RootAttributes => {
+    if (isStepSource) {
+      const record = effectiveMetadataRecord(store, id);
+      if (record && record.names.length > 0) return rootAttributesFromRecord(record.names, record.attributes, id);
+      const fallback = extractEntityAttributesOnDemand(store, id);
+      return {
+        description: fallback.description || undefined,
+        objectType: fallback.objectType || undefined,
+        tag: fallback.tag || undefined,
+        longName: fallback.longName || undefined,
+      };
+    }
+    const node = ifcxNodeOf(id);
+    const ifcxText = (key: string, fallback: string): string | undefined => {
+      const raw = node?.attributes.get(key);
+      if (typeof raw === 'string') return raw;
+      return fallback || undefined;
+    };
+    return {
+      description: ifcxText(IFCX_ROOT_ATTR_KEYS.description, store.entities.getDescription(id) || ''),
+      objectType: ifcxText(IFCX_ROOT_ATTR_KEYS.objectType, store.entities.getObjectType(id) || ''),
+      tag: ifcxText(IFCX_ROOT_ATTR_KEYS.tag, ''),
+      longName: ifcxText(IFCX_ROOT_ATTR_KEYS.longName, ''),
+    };
+  };
+
+  const effective = (id: number, type: string): Ifc5RootAttributes => {
+    if (!activeView) return source(id);
+    if (isStepSource && metadataView) {
+      const record = effectiveMetadataRecord(store, id, metadataView);
+      if (record && record.names.length > 0) return rootAttributesFromRecord(record.names, record.attributes, id, activeView);
+    }
+    const created = activeView.readNewEntity?.(id) ?? activeView.getNewEntity?.(id);
+    if (created) {
+      const record = createdRawRecord(created, activeView, id, store.schemaVersion);
+      const names = record.names.length > 0 ? record.names : schemaSlots(record.type, store.schemaVersion);
+      return rootAttributesFromCreated(names, record.attributes);
+    }
+    return applyProjectedRootPropertyEdits(
+      applyRootMutations(source(id), id, type, activeView, store.schemaVersion),
+      id, type, activeView, ifcxNodeOf(id), store.schemaVersion,
     );
-    const names = record.names.length > 0 ? record.names : getAttributeNamesAcrossSchemas(record.type);
-    result.push({ expressId: entity.expressId, type: entity.type, ...createdFields(names, record.attributes) });
+  };
+
+  return { source, effective, ifcxNode: ifcxNodeOf };
+}
+
+/** Write root attributes onto an IFCX node attribute map. */
+export function writeIfc5RootAttributes(attributes: Record<string, unknown>, root: Ifc5RootAttributes): void {
+  if (root.description !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.description] = root.description;
+  if (root.objectType !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.objectType] = root.objectType;
+  if (root.tag !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.tag] = root.tag;
+  if (root.longName !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.longName] = root.longName;
+}
+
+/**
+ * Inline IFCX schema entries for emitted root attributes that buildingSMART's
+ * `prop@v5a.ifcx` does not declare (`ObjectType`, `Tag`, `LongName`), so output
+ * files stay schema-valid without adding unused schema noise (#15115).
+ */
+export function ifc5RootAttributeSchemas(
+  nodes: ReadonlyArray<{ attributes?: Record<string, unknown> }>,
+): Record<string, { value: { dataType: 'String'; optional: true } }> {
+  const schemas: Record<string, { value: { dataType: 'String'; optional: true } }> = {};
+  for (const key of EXTENSION_ROOT_ATTR_KEYS) {
+    if (nodes.some((node) => node.attributes !== undefined && Object.hasOwn(node.attributes, key))) {
+      schemas[key] = { value: { dataType: 'String', optional: true } };
+    }
   }
-  return result;
+  return schemas;
 }

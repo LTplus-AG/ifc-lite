@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { requireStepExportBytes } from '@/lib/export/step-records-reason';
 import { GeometryProcessor } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import type { SchemaVersion } from '@/store/types';
@@ -22,6 +23,7 @@ export async function produceNativeEnergy(selectedModel: { id: string; name: str
       if (!exportDataStore) {
         throw new Error(t('geometryExport.energy.modelDataUnavailableError'));
       }
+      requireStepExportBytes(exportDataStore);
       // Serialize the CURRENT model (with mutations applied) to IFC bytes so
       // in-app edits — e.g. spaces created by the Room tool — are in
       // the export; reading the retained source bytes alone would miss them.

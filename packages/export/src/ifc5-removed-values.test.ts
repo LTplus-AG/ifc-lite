@@ -134,16 +134,19 @@ describe('a changes-only file over its source has what a full export has (#15040
       const view = viewOf(store);
       cases[name](view, wallOf(store), pset);
       const full = walls(await readIfcx(new Ifc5Exporter(store, null, view).export(ALL).content));
-      if (name === 'the name') {
-        // A full export has no name then, and a reader takes one from its tree. The session has an empty one, which
-        // the reader lists among the properties too, unless the source has a property of that name.
-        const wall = full[guid(20)] as { name: string; values: string[] };
-        wall.name = '';
-        if (from === 'STEP') wall.values.unshift('IFC Properties.Name = ');
-      }
       const changesContent = changesOf(store, view).content;
       const composed = await laidOver(text, changesContent);
       expect(composed).toEqual(full);
+      if (name === 'the name' || (name === 'a set of properties' && pset === 'IFC Properties')) {
+        const fullWall = full[guid(20)] as { name: string; values: string[] };
+        const composedWall = composed[guid(20)] as { name: string; values: string[] };
+        expect(fullWall.name).toBe('');
+        expect(composedWall.name).toBe('');
+        if (pset === 'IFC Properties') {
+          expect(fullWall.values).toContain('IFC Properties.Name = ');
+          expect(composedWall.values).toContain('IFC Properties.Name = ');
+        }
+      }
       // Independent payload assertions for property/set deletions so the test does not rely solely on the full-export oracle.
       if (name === 'a property' || name === 'a set of properties' || name === 'a property is removed and another one edited') {
         const w20 = composed[guid(20)] as { values: string[] };

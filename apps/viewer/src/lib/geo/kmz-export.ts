@@ -22,6 +22,7 @@ import { reprojectToLatLon } from './reproject';
 import { buildKmz, type KmzAltitudeMode, type KmzProcessor } from './kmz-exporter';
 import { suggestAbsoluteAltitudeForKmz } from './kmz-altitude-hint';
 import { totalYupOffset } from './coordinate-frame';
+import { createAllLayersDisabledError, hasAllFederatedLayersDisabled } from '@/lib/export/step-records-reason';
 import { sanitizeFilename, stripExtension } from '@/lib/export/download';
 
 /** The KMZ document's name: the model's file name without its extension. Every KMZ export names it this way (#12221). */
@@ -268,6 +269,7 @@ export async function buildKmzForModel(
   // report "no geometry" for a model that exports fine — the same
   // flat-list-is-not-the-model mistake this function was fixed for (#2577).
   // `buildKmzForResolvedGeoref` makes that call against the COMPLETE set.
+  if (hasAllFederatedLayersDisabled(input.dataStore)) throw createAllLayersDisabledError();
   const resolved = resolveKmzGeoreference(input.dataStore, input.mutations);
   if (!resolved) return 'not-georeferenced';
   const { conversion, crs, scale } = resolved;

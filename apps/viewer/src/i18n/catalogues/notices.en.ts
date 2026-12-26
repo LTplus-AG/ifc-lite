@@ -130,6 +130,7 @@ export const noticesEn = {
   'notices.export.noChanges': 'No changes to export',
   'notices.export.noStepSource': 'Model has no IFC STEP source to export changes into',
   'notices.export.noIfcData': 'No IFC data available for export',
+  'notices.export.allLayersDisabled': 'All layers are switched off. Switch on at least one layer to export.',
   'notices.export.someSkipped': 'Exported {exported} of {total} models — {skipped} skipped ({reason})',
   'notices.export.file': { one: 'Exported {file} ({count} change)', other: 'Exported {file} ({count} changes)' },
   'notices.export.models': { one: 'Exported {models} models ({count} change)', other: 'Exported {models} models ({count} changes)' },

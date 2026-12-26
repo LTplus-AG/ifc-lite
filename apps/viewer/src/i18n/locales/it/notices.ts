@@ -131,6 +131,7 @@ export const noticesIt = {
   'notices.export.noChanges': 'Nessuna modifica da esportare',
   'notices.export.noStepSource': 'Il modello non ha un file sorgente IFC STEP in cui esportare le modifiche',
   'notices.export.noIfcData': 'Nessun dato IFC disponibile per l’esportazione',
+  'notices.export.allLayersDisabled': 'Tutti i layer sono disattivati. Attiva almeno un layer per esportare.',
   'notices.export.someSkipped': 'Modelli esportati: {exported} di {total}; ignorati: {skipped} ({reason})',
   'notices.export.file': { one: '{file} esportato ({count} modifica)', many: '{file} esportato ({count} modifiche)', other: '{file} esportato ({count} modifiche)' },
   'notices.export.models': { one: '{models} modelli esportati ({count} modifica)', many: '{models} modelli esportati ({count} modifiche)', other: '{models} modelli esportati ({count} modifiche)' },

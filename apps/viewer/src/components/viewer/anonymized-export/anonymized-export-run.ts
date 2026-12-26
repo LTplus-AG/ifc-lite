@@ -10,6 +10,7 @@
  * testable without mounting React.
  */
 
+import { requireStepExportBytes } from '@/lib/export/step-records-reason';
 import type { AnonymizeOptions, AnonymizeResult } from '@ifc-lite/export';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { downloadFile, sanitizeFilename, stripExtension } from '@/lib/export/download';
@@ -52,6 +53,7 @@ export async function runAnonymizedExport(args: RunAnonymizedExportArgs): Promis
 
 /** Same native anonymizer without a browser download side effect. */
 export async function produceAnonymizedExport(args: RunAnonymizedExportArgs) {
+  requireStepExportBytes(args.store);
   const { exportAnonymizedSubset } = await import('@/lib/export/step-export-runtime');
   return { result: exportAnonymizedSubset(args.store, args.includedIds, args.options), filename: `${anonymizedStem(args.fileStem)}.ifc` };
 }

@@ -9,6 +9,7 @@
  * directions refuse alike, and the package is silent unless asked to talk.
  */
 
+import proj4 from 'proj4';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeArrayBuffer } from 'geotiff';
@@ -66,7 +67,7 @@ describe('engines keep what they resolved to themselves', () => {
     assert.deepEqual(asked, ['999992']);
   });
 
-  it('keeps a grid an engine loaded out of the default engine, and out of proj4\'s shared name', async () => {
+  it('keeps a grid an engine loaded out of the default engine, and out of proj4\'s shared name', async (t) => {
     let requests = 0;
     const gridFile: GridFileLoader = async () => { requests++; return zeroGrid(); };
     const engine = createCrsEngine({ loaders: { gridFile } });
@@ -83,6 +84,12 @@ describe('engines keep what they resolved to themselves', () => {
     // The engine keeps its grid: a second resolution makes no request.
     assert.equal((await engine.resolveCrs({ name: 'RD New' }))?.datumShift, 'as-defined');
     assert.equal(requests, 1);
+
+    // The package's own grid does not change, so a run over points compiles once: two lookups.
+    const expected = proj4(withGrid.definition, 'WGS84', [155000, 463000]);
+    const lookups = t.mock.method(proj4.Proj.projections, 'get');
+    for (let i = 0; i < 20; i += 1) assert.deepEqual(withGrid.toWgs84([155000, 463000]), expected);
+    assert.equal(lookups.mock.callCount(), 2);
   });
 });
 

@@ -24,99 +24,109 @@ const SLOWDOWN = 1.3;
 const STEP_OVERHEAD_S = 60;
 
 /**
- * Rounded median seconds per file measured across the 4 all-green queue runs
- * (48793154658, 48792468048, 48791588244, 48785996287) plus post-#12980
- * `cold-load-scene-snapshot.e2e.spec.ts` shard 7/8 completions (b-0722
- * 48792468048, b-0724 150022864541, b-0730 150052840013) for issue #13306.
+ * Rounded median seconds per file, from the same runs as TIMINGS_S (see there).
  * Scoring the current shard plan against these values catches stale-timing
  * regressions that still look balanced under outdated TIMINGS_S weights.
  */
 const MEASURED_REFERENCE_S = Object.freeze({
-  'tests/e2e/viewport-hud.e2e.spec.ts': 380,
-  'tests/e2e/cold-load-scene-snapshot.e2e.spec.ts': 358,
-  'tests/e2e/document-text.e2e.spec.ts': 334,
-  'tests/e2e/validation-colors.e2e.spec.ts': 258,
-  'tests/e2e/ortho-depth-nudge.e2e.spec.ts': 208,
-  'tests/e2e/viewer-smoke.e2e.spec.ts': 173,
-  'tests/e2e/command-palette-access.e2e.spec.ts': 162,
-  'tests/e2e/camera-orbit-zoom.e2e.spec.ts': 127,
-  'tests/e2e/rhino-import.e2e.spec.ts': 127,
-  'tests/e2e/saved-clash-reports-6947.e2e.spec.ts': 102,
-  'tests/e2e/ribbon-band-overflow.e2e.spec.ts': 94,
+  'tests/e2e/document-text.e2e.spec.ts': 337,
+  'tests/e2e/panel-close-in-reach.e2e.spec.ts': 317,
+  'tests/e2e/viewport-hud.e2e.spec.ts': 299,
+  'tests/e2e/cold-load-scene-snapshot.e2e.spec.ts': 287,
+  'tests/e2e/validation-colors.e2e.spec.ts': 242,
+  'tests/e2e/ortho-depth-nudge.e2e.spec.ts': 227,
+  'tests/e2e/command-palette-access.e2e.spec.ts': 216,
+  'tests/e2e/viewer-smoke.e2e.spec.ts': 182,
+  'tests/e2e/compare-impact-6921.e2e.spec.ts': 132,
+  'tests/e2e/rhino-import.e2e.spec.ts': 114,
+  'tests/e2e/camera-orbit-zoom.e2e.spec.ts': 113,
+  'tests/e2e/ribbon-band-overflow.e2e.spec.ts': 112,
+  'tests/e2e/saved-clash-reports-6947.e2e.spec.ts': 95,
+  'tests/e2e/opfs-instant-reopen.e2e.spec.ts': 88,
   'tests/e2e/assistant-check-authoring.e2e.spec.ts': 87,
-  'tests/e2e/compare-impact-6921.e2e.spec.ts': 84,
-  'tests/e2e/semantic-assist.e2e.spec.ts': 84,
-  'tests/e2e/entity-context-menu.e2e.spec.ts': 80,
-  'tests/e2e/command-palette-ux.e2e.spec.ts': 71,
-  'tests/e2e/model-reposition.e2e.spec.ts': 70,
-  'tests/e2e/flow-ai-review.e2e.spec.ts': 68,
-  'tests/e2e/landxml-units-smoke.e2e.spec.ts': 67,
-  'tests/e2e/ortho-axis-views-9501.e2e.spec.ts': 55,
-  'tests/e2e/command-palette-access-extension.e2e.spec.ts': 54,
-  'tests/e2e/gaussian-browser-journey.e2e.spec.ts': 54,
-  'tests/e2e/assistant-report-claims.e2e.spec.ts': 52,
-  'tests/e2e/assistant-context.e2e.spec.ts': 51,
-  'tests/e2e/lists-value-rules.e2e.spec.ts': 51,
-  'tests/e2e/flow-assistant-context.e2e.spec.ts': 50,
-  'tests/e2e/semantic-linked-records.e2e.spec.ts': 49,
-  'tests/e2e/assistant-artifacts.e2e.spec.ts': 47,
-  'tests/e2e/ids-bcf-export.e2e.spec.ts': 47,
-  'tests/e2e/small-file-fast-path.e2e.spec.ts': 47,
-  'tests/e2e/content-storage.e2e.spec.ts': 45,
-  'tests/e2e/retained-browser-never-fetch.e2e.spec.ts': 43,
-  'tests/e2e/rhino-export.e2e.spec.ts': 41,
-  'tests/e2e/visibility-scenarios.e2e.spec.ts': 41,
+  'tests/e2e/semantic-assist.e2e.spec.ts': 87,
+  'tests/e2e/ortho-axis-views-9501.e2e.spec.ts': 71,
+  'tests/e2e/entity-context-menu.e2e.spec.ts': 68,
+  'tests/e2e/landxml-units-smoke.e2e.spec.ts': 68,
+  'tests/e2e/model-reposition.e2e.spec.ts': 65,
+  'tests/e2e/command-palette-ux.e2e.spec.ts': 60,
+  'tests/e2e/flow-ai-review.e2e.spec.ts': 56,
+  'tests/e2e/assistant-report-claims.e2e.spec.ts': 55,
+  'tests/e2e/semantic-linked-records.e2e.spec.ts': 54,
+  'tests/e2e/flow-assistant-context.e2e.spec.ts': 51,
+  'tests/e2e/lists-value-rules.e2e.spec.ts': 50,
+  'tests/e2e/assistant-context.e2e.spec.ts': 47,
+  'tests/e2e/assistant-artifacts.e2e.spec.ts': 46,
+  'tests/e2e/command-palette-access-extension.e2e.spec.ts': 46,
+  'tests/e2e/ribbon-reachability-5874.e2e.spec.ts': 46,
+  'tests/e2e/ids-bcf-export.e2e.spec.ts': 45,
+  'tests/e2e/rhino-export.e2e.spec.ts': 44,
+  'tests/e2e/visibility-scenarios.e2e.spec.ts': 44,
+  'tests/e2e/gaussian-browser-journey.e2e.spec.ts': 43,
+  'tests/e2e/small-file-fast-path.e2e.spec.ts': 42,
+  'tests/e2e/document-chart-source-6629.e2e.spec.ts': 40,
+  'tests/e2e/retained-browser-never-fetch.e2e.spec.ts': 40,
   'tests/e2e/review-workspace.e2e.spec.ts': 40,
-  'tests/e2e/ribbon-reachability-5874.e2e.spec.ts': 35,
-  'tests/e2e/document-chart-source-6629.e2e.spec.ts': 34,
-  'tests/e2e/reopen-held-pick.e2e.spec.ts': 34,
-  'tests/e2e/mobile-form-factor.e2e.spec.ts': 33,
-  'tests/e2e/target-size-focus-5826.e2e.spec.ts': 33,
-  'tests/e2e/hierarchy-row-selection.e2e.spec.ts': 32,
-  'tests/e2e/section-measure-lasting-5893.e2e.spec.ts': 31,
-  'tests/e2e/camera-adaptive-pan.e2e.spec.ts': 28,
-  'tests/e2e/mobile-journey.e2e.spec.ts': 28,
-  'tests/e2e/update-edited-quantities.e2e.spec.ts': 25,
-  'tests/e2e/swept-disk-centreline.e2e.spec.ts': 24,
-  'tests/e2e/swept-disk-inspection.e2e.spec.ts': 24,
-  'tests/e2e/visibility-chips.e2e.spec.ts': 22,
-  'tests/e2e/hierarchy-names.e2e.spec.ts': 21,
-  'tests/e2e/deviation-attribution.e2e.spec.ts': 20,
-  'tests/e2e/keyboard-dispatcher.e2e.spec.ts': 20,
+  'tests/e2e/update-edited-quantities.e2e.spec.ts': 40,
+  'tests/e2e/reopen-held-pick.e2e.spec.ts': 38,
+  'tests/e2e/target-size-focus-5826.e2e.spec.ts': 36,
+  'tests/e2e/added-model-frame.e2e.spec.ts': 32,
+  'tests/e2e/content-storage.e2e.spec.ts': 32,
+  'tests/e2e/mobile-journey.e2e.spec.ts': 30,
+  'tests/e2e/hierarchy-row-selection.e2e.spec.ts': 29,
+  'tests/e2e/narrow-sidebar-labels.e2e.spec.ts': 27,
+  'tests/e2e/script-panel-height.e2e.spec.ts': 27,
+  'tests/e2e/mobile-form-factor.e2e.spec.ts': 26,
+  'tests/e2e/swept-disk-inspection.e2e.spec.ts': 26,
+  'tests/e2e/bulk-target-sources.e2e.spec.ts': 25,
+  'tests/e2e/location-button-narrow.e2e.spec.ts': 25,
+  'tests/e2e/section-extra-planes.e2e.spec.ts': 25,
+  'tests/e2e/camera-adaptive-pan.e2e.spec.ts': 24,
+  'tests/e2e/swept-disk-centreline.e2e.spec.ts': 23,
+  'tests/e2e/raster-reflections.e2e.spec.ts': 21,
+  'tests/e2e/pop-out-keeps-panels.e2e.spec.ts': 20,
   'tests/e2e/selective-clipping.e2e.spec.ts': 20,
-  'tests/e2e/section-extra-planes.e2e.spec.ts': 18,
-  'tests/e2e/wheel-zoom-easing.e2e.spec.ts': 18,
-  'tests/e2e/selection-mask-depth.e2e.spec.ts': 17,
+  'tests/e2e/wheel-zoom-easing.e2e.spec.ts': 20,
+  'tests/e2e/keyboard-dispatcher.e2e.spec.ts': 19,
+  'tests/e2e/section-measure-lasting-5893.e2e.spec.ts': 19,
+  'tests/e2e/selection-mask-depth.e2e.spec.ts': 19,
+  'tests/e2e/schedule-toolbar-phone.e2e.spec.ts': 16,
   'tests/e2e/swept-disk-source-snap.e2e.spec.ts': 16,
   'tests/e2e/symbolic-parse-outcomes.e2e.spec.ts': 16,
-  'tests/e2e/visibility-empty-result.e2e.spec.ts': 15,
-  'tests/e2e/bulk-filter-groups.e2e.spec.ts': 14,
-  'tests/e2e/copc-deviation.e2e.spec.ts': 14,
+  'tests/e2e/visibility-chips.e2e.spec.ts': 16,
+  'tests/e2e/edge-line-continuity.e2e.spec.ts': 14,
+  'tests/e2e/federation-control-triplet.e2e.spec.ts': 14,
+  'tests/e2e/hierarchy-names.e2e.spec.ts': 14,
   'tests/e2e/panel-groups-5873.e2e.spec.ts': 14,
-  'tests/e2e/federation-control-triplet.e2e.spec.ts': 13,
-  'tests/e2e/bulk-target-sources.e2e.spec.ts': 12,
-  'tests/e2e/edge-line-continuity.e2e.spec.ts': 10,
-  'tests/e2e/omitted-type-records-8341.e2e.spec.ts': 9,
-  'tests/e2e/projection-texture.e2e.spec.ts': 9,
-  'tests/e2e/navigation-presets.e2e.spec.ts': 8,
-  'tests/e2e/unbounded-pick-section-exempt.e2e.spec.ts': 8,
-  'tests/e2e/dialog-notices.e2e.spec.ts': 7,
-  'tests/e2e/sticky-overrides.e2e.spec.ts': 7,
-  'tests/e2e/command-palette-entry.e2e.spec.ts': 6,
+  'tests/e2e/visibility-empty-result.e2e.spec.ts': 14,
+  'tests/e2e/deviation-attribution.e2e.spec.ts': 13,
+  'tests/e2e/ids-correction-list.e2e.spec.ts': 13,
+  'tests/e2e/copc-deviation.e2e.spec.ts': 12,
+  'tests/e2e/bulk-filter-groups.e2e.spec.ts': 11,
+  'tests/e2e/export-dialog-footer.e2e.spec.ts': 11,
+  'tests/e2e/omitted-type-records-8341.e2e.spec.ts': 11,
+  'tests/e2e/navigation-presets.e2e.spec.ts': 9,
+  'tests/e2e/projection-texture.e2e.spec.ts': 8,
+  'tests/e2e/ribbon-entity-actions.e2e.spec.ts': 8,
+  'tests/e2e/geometry-backing-idb.e2e.spec.ts': 7,
+  'tests/e2e/mobile-long-press.e2e.spec.ts': 7,
+  'tests/e2e/unbounded-pick-section-exempt.e2e.spec.ts': 7,
+  'tests/e2e/dialog-notices.e2e.spec.ts': 6,
   'tests/e2e/document-block-jump-8227.e2e.spec.ts': 6,
   'tests/e2e/lens-filter-groups.e2e.spec.ts': 6,
-  'tests/e2e/ribbon-entity-actions.e2e.spec.ts': 6,
   'tests/e2e/ribbon-labels.e2e.spec.ts': 6,
+  'tests/e2e/mobile-panels.e2e.spec.ts': 5,
+  'tests/e2e/sticky-overrides.e2e.spec.ts': 5,
+  'tests/e2e/command-palette-entry.e2e.spec.ts': 4,
   'tests/e2e/copc-lod.e2e.spec.ts': 4,
-  'tests/e2e/mobile-long-press.e2e.spec.ts': 4,
-  'tests/e2e/mobile-panels.e2e.spec.ts': 4,
-  'tests/e2e/geometry-backing-idb.e2e.spec.ts': 3,
-  'tests/e2e/mobile-page-zoom.e2e.spec.ts': 2,
+  'tests/e2e/gpu-revolved-equivalence.e2e.spec.ts': 2,
+  'tests/e2e/raster-diffuse-ibl.e2e.spec.ts': 2,
   'tests/e2e/raster-resolve-reference.e2e.spec.ts': 2,
   'tests/e2e/raster-taa-stationary-hide.e2e.spec.ts': 2,
   'tests/e2e/ribbon-classic-migration.e2e.spec.ts': 2,
   'tests/e2e/usd-export.e2e.spec.ts': 2,
-  'tests/e2e/laz-wasm.e2e.spec.ts': 0,
+  'tests/e2e/laz-wasm.e2e.spec.ts': 1,
+  'tests/e2e/mobile-page-zoom.e2e.spec.ts': 1,
   'tests/e2e/perspective-distance-depth.e2e.spec.ts': 0,
   'tests/e2e/projection-depth.e2e.spec.ts': 0,
   'tests/e2e/reporter-6729.e2e.spec.ts': 0,
@@ -147,8 +157,8 @@ test('issue #13172: underestimated specs reflect current durations and viewer-sm
     `viewer-smoke.e2e.spec.ts should be >= 150s, got ${TIMINGS_S['tests/e2e/viewer-smoke.e2e.spec.ts']}`,
   );
   assert.ok(
-    TIMINGS_S['tests/e2e/flow-ai-review.e2e.spec.ts'] >= 60,
-    `flow-ai-review.e2e.spec.ts should be >= 60s, got ${TIMINGS_S['tests/e2e/flow-ai-review.e2e.spec.ts']}`,
+    TIMINGS_S['tests/e2e/flow-ai-review.e2e.spec.ts'] >= 45,
+    `flow-ai-review.e2e.spec.ts should be >= 45s, got ${TIMINGS_S['tests/e2e/flow-ai-review.e2e.spec.ts']}`,
   );
 
   const { shards } = packShards(selectedFiles(REPO_ROOT), SHARD_COUNT, TIMINGS_S);
@@ -280,4 +290,117 @@ test('#12921: the name check leaves any testMatch shape but plain names alone, a
       assert.ok(selectedFiles(root).includes('tests/e2e/beta.e2e.spec.ts'), shape);
     });
   }
+});
+
+function runCheckListFixture(specNames, timingsObj) {
+  const root = mkdtempSync(join(tmpdir(), 'ci-e2e-guard-'));
+  try {
+    mkdirSync(join(root, 'tests/e2e'), { recursive: true });
+    for (const name of specNames) writeFileSync(join(root, `tests/e2e/${name}.e2e.spec.ts`), '');
+    writeFileSync(
+      join(root, 'playwright.config.ts'),
+      `testDir: './tests',\nprojects: [{\n  name: 'viewer-e2e-ci',\n  testMatch: /(${specNames.join('|')})\\.e2e\\.spec\\.ts/,\n}]\n`,
+    );
+    const listFile = join(root, 'list.txt');
+    writeFileSync(
+      listFile,
+      specNames.map((name) => `  [viewer-e2e-ci] › e2e/${name}.e2e.spec.ts:1:1 › smoke`).join('\n') + '\n',
+    );
+    const timingsFile = join(root, 'timings.json');
+    writeFileSync(timingsFile, JSON.stringify(timingsObj));
+    const res = spawnSync(
+      process.execPath,
+      [join(REPO_ROOT, 'scripts/ci-e2e-shards.mjs'), '--check-list', listFile, '--root', root, '--timings', timingsFile],
+      { encoding: 'utf8' },
+    );
+    return { status: res.status, output: `${res.stdout}${res.stderr}` };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('guard: real repo stays within unmeasured E2E spec limit and passes --check-list without warnings', () => {
+  const files = selectedFiles(REPO_ROOT);
+  const unmeasured = files.filter((f) => !(f in TIMINGS_S));
+  assert.ok(
+    unmeasured.length <= 3,
+    `${unmeasured.length} unmeasured E2E spec(s) missing from scripts/lib/ci-e2e-timings.mjs (max 3): ${unmeasured.join(', ')}`,
+  );
+  const listDir = mkdtempSync(join(tmpdir(), 'ci-e2e-real-list-'));
+  try {
+    const listFile = join(listDir, 'list.txt');
+    writeFileSync(
+      listFile,
+      files.map((f) => `  [viewer-e2e-ci] › ${f.replace(/^tests\//, '')}:1:1 › smoke`).join('\n') + '\n',
+    );
+    const res = spawnSync(
+      process.execPath,
+      [join(REPO_ROOT, 'scripts/ci-e2e-shards.mjs'), '--check-list', listFile],
+      { encoding: 'utf8' },
+    );
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    assert.doesNotMatch(res.stdout + res.stderr, /::warning::/);
+  } finally {
+    rmSync(listDir, { recursive: true, force: true });
+  }
+});
+
+test('guard: --check-list warns on 1-3 unmeasured specs and refuses 4+ unmeasured specs', () => {
+  const names = ['s1', 's2', 's3', 's4', 's5'];
+  const twoMissing = runCheckListFixture(names, {
+    'tests/e2e/s1.e2e.spec.ts': 50,
+    'tests/e2e/s2.e2e.spec.ts': 50,
+    'tests/e2e/s3.e2e.spec.ts': 50,
+  });
+  assert.equal(twoMissing.status, 0, twoMissing.output);
+  assert.match(twoMissing.output, /::warning::ci-e2e-shards: 2 selected E2E spec\(s\) have no measured timing/);
+  assert.match(twoMissing.output, /tests\/e2e\/s4\.e2e\.spec\.ts/);
+  assert.match(twoMissing.output, /tests\/e2e\/s5\.e2e\.spec\.ts/);
+
+  const threeMissing = runCheckListFixture(names, {
+    'tests/e2e/s1.e2e.spec.ts': 50,
+    'tests/e2e/s2.e2e.spec.ts': 50,
+  });
+  assert.equal(threeMissing.status, 0, threeMissing.output);
+  assert.match(threeMissing.output, /::warning::ci-e2e-shards: 3 selected E2E spec\(s\) have no measured timing/);
+  assert.doesNotMatch(threeMissing.output, /::error::/);
+
+  const fourMissing = runCheckListFixture(names, {
+    'tests/e2e/s1.e2e.spec.ts': 50,
+  });
+  assert.equal(fourMissing.status, 1, fourMissing.output);
+  assert.match(fourMissing.output, /::error::ci-e2e-shards: 4 selected E2E spec\(s\) have no entry in TIMINGS_S/);
+});
+
+test('guard: --check-list warns when a shard nears the 13m cap and refuses when it exceeds the safe ceiling', () => {
+  const atWarnLimit = runCheckListFixture(['heavy', 'light'], {
+    'tests/e2e/heavy.e2e.spec.ts': 490,
+    'tests/e2e/light.e2e.spec.ts': 20,
+  });
+  assert.equal(atWarnLimit.status, 0, atWarnLimit.output);
+  assert.doesNotMatch(atWarnLimit.output, /::warning::/);
+  assert.doesNotMatch(atWarnLimit.output, /::error::/);
+
+  const justOverWarn = runCheckListFixture(['heavy', 'light'], {
+    'tests/e2e/heavy.e2e.spec.ts': 491,
+    'tests/e2e/light.e2e.spec.ts': 20,
+  });
+  assert.equal(justOverWarn.status, 0, justOverWarn.output);
+  assert.match(justOverWarn.output, /::warning::ci-e2e-shards: shard 1\/12 \(491s\) approach the 553s planned ceiling/);
+  assert.doesNotMatch(justOverWarn.output, /::error::/);
+
+  const atFailLimit = runCheckListFixture(['heavy', 'light'], {
+    'tests/e2e/heavy.e2e.spec.ts': 553,
+    'tests/e2e/light.e2e.spec.ts': 20,
+  });
+  assert.equal(atFailLimit.status, 0, atFailLimit.output);
+  assert.match(atFailLimit.output, /::warning::ci-e2e-shards: shard 1\/12 \(553s\) approach the 553s planned ceiling/);
+  assert.doesNotMatch(atFailLimit.output, /::error::/);
+
+  const justOverFail = runCheckListFixture(['heavy', 'light'], {
+    'tests/e2e/heavy.e2e.spec.ts': 554,
+    'tests/e2e/light.e2e.spec.ts': 20,
+  });
+  assert.equal(justOverFail.status, 1, justOverFail.output);
+  assert.match(justOverFail.output, /::error::ci-e2e-shards: shard 1\/12 \(554s\) exceed\(s\) the safe planned ceiling of 553s/);
 });

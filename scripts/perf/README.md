@@ -135,6 +135,15 @@ removes the work, where slicing the hydration would only have moved it. An
 earlier attempt that sent the unchanged hierarchy once instead of twice cut
 unpack time a little and left the worst gap alone, because a larger pause hid it.
 
+## Compiled per-transformer point projection (`@ifc-lite/geo`)
+
+**Shipped: each `CrsTransformer` compiles its `proj4` converter lazily once and reuses it across `toWgs84`, `fromWgs84`, and `gridFactors`; `computeGridPointFactors` compiles once instead of four times.**
+Previously every point call re-ran `isGeographicProj4`, `projectedDefinitionInMetres`, and `proj4(from, to, coords)`, re-parsing the PROJ definition and constructing new `Projection` objects per vertex. The compiled converter lives on the `CrsTransformer` instance (no global cache) and only until the running synchronous code ends; until then every call compares the `proj4.defs` references. A definition that names a datum grid the package did not load itself is compiled for every point, because proj4 does not tell when such a grid is loaded or replaced. Functions for a single point keep nothing. A failed compile is never kept, so broken definitions report the same error on every call. Output is bit-identical across projected, geographic, foot, and bounded-WKT CRSs.
+
+Rejected: keeping the converter for the life of the transformer. A datum grid that is loaded late or replaced, or a definition changed in place, was then ignored.
+
+Lesson: a cache over a library with hidden mutable registries can live for one synchronous loop, which is where the repeated work is. Keep input validation ahead of lazy compilation so invalid coordinates on broken definitions stay silent.
+
 ## Thin wall containment after translation (#14414)
 
 A centroid-directed inset can advance too little along a thin panel's depth to
@@ -832,6 +841,12 @@ phase was below timer resolution. Mesh fingerprints matched in every round.
 USD requests finishes from the existing native scan and keys its materials
 by finish as well as colour, so per-occurrence styles can share geometry.
 
+## Long lists of failing elements mount only the rows in view (validation results)
+
+**Shipped: a requirement with more than 50 failing elements, or a set check with more than 50 members, uses the list component that the list by element beside it already uses.** Up to 50 rows the markup is unchanged.
+
+Lesson: mounting fewer rows can drop the row that has the keyboard focus. Keep that row, found by its key, and its two neighbours mounted while the focus is in the list, and test with real Tab presses after the row has scrolled away.
+
 ## Renderer-first edits: panels settle after the edit (#10535)
 
 **Maintainer decision, measured locally; the qualified Pop number is pending.**
@@ -868,6 +883,13 @@ pressed click does not, since its `pointerdown` already did, so an edit a
 drag tool commits on `pointerup` stays held. Each new edit restarts the
 close, so it gets its own drain and frames; the first edit's cap still
 bounds the window.
+
+## Playback in the Gantt panel (#15259)
+
+**Shipped: a task bar gets its phase (not started, running, done) instead of the playback time, the layers that do not depend on the time are memoised, and the panel hands stable callbacks to the task tree.**
+Every playback step used to render every row, bar and grid line again. The memo around the bars and around the task tree could never hold: the bars got the time itself, and the panel made new callbacks on each step. Opening a large schedule still mounts every row and bar.
+
+**Lesson:** a `memo` only pays off if everything passed in stays the same. Count renders per step in a test, because nothing else shows that a memo stopped working.
 
 ## Hierarchy rows survive a loaded-tower edit (#10535, part)
 
@@ -1151,6 +1173,15 @@ Open: `commitModelChanges` checks all rows again before it writes. That check is
 
 Lesson: a profile category matched by stack ("anything with zustand in the stack") counts selector evaluation inside React's render and mount together with notification fan-out. Here the selectors run by the shell's own mount were most of it. Separate the two before sizing a change: count the store writes and their subscriber callbacks (a store-update log), and read the listener loop's self time, not the category total.
 
+## Extension action and audit log at startup (#15259)
+
+**Shipped: `ActionLog.hydrate` and `AuditLog.hydrate` walk back from the newest stored row and stop at the limit.**
+Both used to copy, freeze and measure every stored row and then trim the excess one row at a time from the front of a large array, which is quadratic. Stored rows are only removed by a manual clear, so this grew with the age of the profile. The kept rows, their order, the byte size and the next sequence number are unchanged.
+
+**Tried, not shipped: reading only the newest rows from IndexedDB.** It gained much less than the change above, needed a reader of its own with a fallback for unusual keys, and changed what the pattern miner receives at startup (it gets every stored row, not only the kept ones). A reverse `openCursor` row by row was slower than one `getAll()`.
+
+**Lesson:** look at how a capped log trims itself before looking at how it is read.
+
 ## After-load jobs wait for the load window (#9915, closed)
 
 **Rejected: gating the after-load queue (snapshot write, overlay parse, source compaction, tier-1 search) on #9855's load window does not move a Holter reopen.**
@@ -1262,11 +1293,17 @@ Lessons:
   model that comes from the parse worker or the cache, so a gain measured on a
   directly parsed store would not have reached the viewer. The evaluator reads
   the file whatever is on the store, so its reader does as well.
-- **Rejected: the same for a mutation view without edits.** Such a view is not
-  the same as no view. It can have another reader or an element that stands for
-  another, it reads a repeated relationship record in its own way, and it has
-  limits of its own. With a view all sets are read, through the view. The viewer
-  makes one when an element is selected, so the gain ends there.
+- **Rejected: the file reader for a mutation view without edits.** Such a view is
+  not the same as no view. It can have another reader or an element that stands
+  for another, it reads a repeated relationship record in its own way, and it has
+  limits of its own. Instead the view itself takes the name test: it finds the
+  sets as before and only passes over the members of those with another current
+  name. The viewer makes a view when an element is selected, so without this the
+  gain ends at the first click.
+- The first filter through a view costs several times a repeated one, because the
+  view keeps each decoded record until the next edit. Measure both.
+- Quantities through a view are still all read. The view refuses an element whose
+  quantity sets are unreadable or too many, which takes reading them.
 - **Rejected: a reader that remembers decoded sets across elements, for filters.**
   Unbounded it held hundreds of MB for a small file with long values. Bounded and
   cleared as a whole, it made SDK queries over cyclically shared sets several
@@ -1417,6 +1454,27 @@ Lessons:
   1.79 MB on FZK). Recovery and release now clear them, and a finalize after a loss rebuilds from CPU.
 - **What still falls back.** Buckets whose fragments are f32, mostly thin members that fail the #9068 collapse
   check (skolebygg: 105 of 426). They would need a per-entity collapse verdict carried with each fragment.
+
+## Run-scoped rule-engine applicability and entity read cache (#15259)
+
+**Shipped win, identical validation output.** Above a small rule-count threshold
+when at least one applicability block repeats (and no target model carries a
+live `mutationView`), `runRuleSet` keeps a single-run cache of repeated
+applicability results (skipping host-callback and non-serializable blocks,
+replaying exact progress events, and yielding on multi-chunk hits so timer
+cancellation stays responsive) and per-entity on-demand reads (merged property
+sets, type-level quantities, attributes, materials, and classifications), keyed
+per `IfcDataStore` and discarded when the run ends. Type property sets and own
+quantities were dropped after ablation showed no net gain. Failed reads are
+never stored, so repeated failing rules report the same errors. Property sets are
+the largest reads and grow with the model, so the run keeps at most a
+fixed number of properties and list entries and reads the rest per rule, as before.
+
+Lesson: caching extracted per-entity object graphs unconditionally slows down
+small or non-overlapping rule sets through extra old-space GC promotion;
+requiring both a small rule-count threshold and at least one repeated
+applicability block keeps non-overlapping runs on the exact uncached path while
+capturing the full speedup on repeated packs without a separate planner.
 
 ## LOD1 cell table on typed arrays (#9685)
 
@@ -1975,6 +2033,17 @@ include absent records and effective class discovery, and must be checked agains
 live overlay revisions rather than journal length. Read-only creation snapshots
 also avoid exposing mutable rows to the next atomic transaction's guard.
 
+## Named set reads in lenses, lists and charts (#15259)
+
+Exact-name reads skip unrelated STEP properties and quantities and release decoded
+sets after each element. Multiple fields of one set reuse the decoded records
+within the row, including Lists conditions and Lens provider callbacks. Worker
+and cache stores use the same source maps.
+Wide lists and charts can spend more checking each set against many names, so
+they read each entity's sets in one pass. Selecting an element in the Properties
+panel can create a live view, whose reads keep their existing limits. Models with
+complex properties keep the full read so the walk-budget diagnostic still appears.
+
 ## Raycast keeps one index across visibility changes (#9504)
 
 **Shipped.** `collectVisibleMeshData` rebuilt its list on every ray, and the BVH was
@@ -2368,6 +2437,14 @@ the one the viewer shows at spatial-ready time has typing edges but no definitio
 and the panel reads synchronously in render, so a first click there read every definition
 relationship from source (Holter 1.6 s, slower than base's refusal). Past 65,536 rows that
 store now refuses as still loading without reading a relationship; the full store answers.
+
+## Records of the file survive an edit (#15259)
+
+**Measured win on loaded models, Node, no browser run.** `effectiveMetadataRecord` keeps decoded records per view and edit revision, so one renamed element made the next filter, lens, list or chart decode every record of the model again. Records that come only from the file now move into the memo of the next revision, one by one as they are read. A large read followed by an edit and a few small reads can keep the earlier heap level until another edit and read. This extends the lifetime of those rows while keeping the measured session peak near main.
+
+**Lesson:** a cache keyed by revision throws away what the edit never touched. Before it may be kept, list all inputs of a record: source, indexes, schema, accessor, tables and the edits of that entity. A guarded read may leave out a nested list, so the first one of a revision still builds its record. Without a limit on misses, the records of the last search stay in memory beside those of the next one, which searches something else. Count only file rows that could have been reused. Edited and guarded reads need fresh work even when the search stays the same.
+
+**Rejected:** a small cache that drops most records. It holds far less memory, but a repeated filter gets several times slower.
 
 ## Right-sized in-circle scratch restores the large instruction ceiling (#9016)
 

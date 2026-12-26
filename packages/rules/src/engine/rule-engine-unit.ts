@@ -18,7 +18,8 @@
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EntityResult, FailureReasonCode } from '@ifc-lite/ids';
 import type { FilteredElement } from '../filter/filter-evaluate.js';
-import { readSubject } from '../filter/read-subject.js';
+import { readSubjectWithCache } from '../filter/read-subject.js';
+import type { RunCache } from './run-cache.js';
 import type { UnitRequirement } from '../rule-set/rule-set.js';
 import { baseRow, describeSubject } from './rule-engine-sets.js';
 import { maybeYieldChunk, finalProgress, type RuleEngineProgress } from './rule-engine-chunk.js';
@@ -43,6 +44,7 @@ export async function checkUnit(
   ruleIndex: number,
   signal: AbortSignal | undefined,
   onProgress: ((p: RuleEngineProgress) => void) | undefined,
+  runCache?: RunCache,
 ): Promise<{ entityResults: EntityResult[] }> {
   const wanted = normalizeUnitSymbol(requirement.unit);
   // A blank unit is an unfinished rule, not a check every element fails:
@@ -56,7 +58,7 @@ export async function checkUnit(
     const el = applicable[i];
     const store = storesById.get(el.modelId);
     if (!store) { await maybeYieldChunk(i + 1, applicable.length, ruleIndex, signal, onProgress); continue; }
-    const subject = readSubject(requirement.subject, { store, expressId: el.expressId });
+    const subject = readSubjectWithCache(requirement.subject, { store, expressId: el.expressId }, runCache);
 
     let passed = false;
     let reason: FailureReasonCode | undefined;

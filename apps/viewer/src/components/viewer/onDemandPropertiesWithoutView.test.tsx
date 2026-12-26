@@ -35,6 +35,13 @@ const WALL_2_ID = 51;
 const WALL_3_ID = 52;
 const WALL_TYPE_ID = 55;
 
+const WALL_TYPE_RECORDS = [
+  // Type property set on IfcWallType via HasPropertySets
+  "#63=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCREAL(0.24),$);",
+  "#64=IFCPROPERTYSET('0pset20000000000000000',$,'Pset_WallTypeOwn',$,(#63));",
+  `#${WALL_TYPE_ID}=IFCWALLTYPE('0wtype0000000000000000',$,'Wall Type A',$,$,(#64),$,$,$,.SOLIDWALL.);`,
+];
+
 const STEP = [
   'ISO-10303-21;', 'HEADER;',
   "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
@@ -62,10 +69,7 @@ const STEP = [
   "#78=IFCPROPERTYSINGLEVALUE('AcousticRating',$,IFCLABEL('Rw55'),$);",
   "#79=IFCPROPERTYSET('0psetw3000000000000000',$,'Pset_WallExtra3',$,(#78));",
   `#80=IFCRELDEFINESBYPROPERTIES('0rdbpw3000000000000000',$,$,$,(#${WALL_3_ID}),#79);`,
-  // Type property set on IfcWallType via HasPropertySets
-  "#63=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCREAL(0.24),$);",
-  "#64=IFCPROPERTYSET('0pset20000000000000000',$,'Pset_WallTypeOwn',$,(#63));",
-  `#${WALL_TYPE_ID}=IFCWALLTYPE('0wtype0000000000000000',$,'Wall Type A',$,$,(#64),$,$,$,.SOLIDWALL.);`,
+  ...WALL_TYPE_RECORDS,
   `#65=IFCRELDEFINESBYTYPE('0rdbt10000000000000000',$,$,$,(#${WALL_ID},#${WALL_2_ID}),#${WALL_TYPE_ID});`,
   // Building EGID property set
   "#66=IFCPROPERTYSINGLEVALUE('EGID',$,IFCLABEL('190012345'),$);",
@@ -79,6 +83,15 @@ const STEP = [
   "#72=IFCPROPERTYSINGLEVALUE('GrossHeight',$,IFCLENGTHMEASURE(3.25),$);",
   "#73=IFCPROPERTYSET('0psets0000000000000000',$,'Pset_BuildingStoreyCommon',$,(#72));",
   "#74=IFCRELDEFINESBYPROPERTIES('0rdbps0000000000000000',$,$,$,(#30),#73);",
+  'ENDSEC;', 'END-ISO-10303-21;',
+].join('\n');
+
+// No IfcRelDefinesByProperties: the ordinary occurrence map is empty.
+const STEP_TYPE_ONLY = [
+  STEP.slice(0, STEP.indexOf('#60=')),
+  ...WALL_TYPE_RECORDS,
+  "#56=IFCDOORTYPE('2Yv7qL0sH4bN9mK3jP1xR8',$,'DT',$,$,(#57),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);",
+  "#57=IFCDOORLININGPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU1',$,'Door Lining',$,100.,50.,$,$,$,$,$,$,$,$,$,$,$);",
   'ENDSEC;', 'END-ISO-10303-21;',
 ].join('\n');
 
@@ -97,6 +110,23 @@ function answer<T>(result: AgentToolResult): T {
   const value = (result.structured as { result: { native_json?: string } }).result;
   return (value?.native_json === undefined || Object.keys(value).length > 1 ? value : JSON.parse(value.native_json)) as T;
 }
+
+function* readStates(store: IfcDataStore) {
+  const model = { ...fixtureModel(MODEL_ID), ifcDataStore: store, maxExpressId: 80, loadedAt: 0, fileSize: store.source.length };
+  const view = new MutablePropertyView(store.properties, MODEL_ID);
+  configureMutationView(view, store);
+  for (const stage of ['no view', 'empty view', 'unrelated edit'] as const) {
+    if (stage === 'unrelated edit') view.setProperty(WALL_3_ID, 'Pset_Unrelated', 'Note', 'edited', PropertyValueType.Label);
+    const active = stage === 'no view' ? null : view;
+    useViewerStore.setState({
+      ...fixtureModels(model), ifcDataStore: store, storeEditors: new Map(),
+      mutationViews: active ? new Map([[MODEL_ID, active]]) : new Map(), mutationVersion: view.getMutationRevision(),
+    });
+    yield { model, stage, view: active };
+  }
+}
+
+type ListedSet = { name: string; predefined?: true; properties: Array<{ name: string; value: unknown }> };
 
 describe('#15360 Seam 1: viewer readers read on-demand STEP properties/quantities before first edit', () => {
   it('buildCommandPaletteJsonEntities exports shared on-demand occurrence properties without a mutation view (matching untouched view)', async () => {
@@ -121,11 +151,12 @@ describe('#15360 Seam 1: viewer readers read on-demand STEP properties/quantitie
       [WALL_ID, ['Pset_WallCommon']],
       [WALL_2_ID, ['Pset_WallCommon', 'Pset_WallExtra2']],
       [WALL_3_ID, ['Pset_WallCommon', 'Pset_WallExtra3']],
+      [WALL_TYPE_ID, ['Pset_WallTypeOwn']],
     ] as const) {
       const a = rowsWithoutView.find((r) => r.expressId === id) as { properties: Array<{ name: string; properties: Array<{ name: string; value: unknown }> }> };
       const b = rowsWithView.find((r) => r.expressId === id) as { properties: Array<{ name: string; properties: Array<{ name: string; value: unknown }> }> };
       assert.deepEqual(a.properties.map((p) => p.name), [...expectedPsets]);
-      assert.equal(a.properties[0].properties.find((p) => p.name === 'FireRating')?.value, 'EI60');
+      if (id !== WALL_TYPE_ID) assert.equal(a.properties[0].properties.find((p) => p.name === 'FireRating')?.value, 'EI60');
       assert.deepEqual(
         a.properties.map((p) => [p.name, p.properties.map((x) => [x.name, x.value])]),
         b.properties.map((p) => [p.name, p.properties.map((x) => [x.name, x.value])]),
@@ -133,23 +164,36 @@ describe('#15360 Seam 1: viewer readers read on-demand STEP properties/quantitie
     }
   });
 
-  it('agent properties.inherited.read returns occurrence properties before first edit', async () => {
-    const store = await parseStep(STEP);
-    const model = { ...fixtureModel(MODEL_ID), ifcDataStore: store, maxExpressId: 74 } as unknown as FederatedModel;
-    useViewerStore.setState({ ...fixtureModels(model), ifcDataStore: store, mutationViews: new Map(), storeEditors: new Map(), mutationVersion: 0 });
-    assert.equal(useViewerStore.getState().getMutationView(MODEL_ID), null);
-
-    const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
-    const res = await dispatchMainViewerTool(host, 'viewer_operation_inspect', {
-      model_id: MODEL_ID,
-      operation_id: 'properties.inherited.read',
-      input: { express_id: WALL_ID },
-    }, { canEdit: () => true });
-    const data = answer<{ properties: Array<{ name: string; properties: Array<{ name: string; value: unknown }> }>; inherited: { psets: Array<{ name: string }> } | null }>(res);
-    assert.deepEqual(data.properties.map((p) => p.name), ['Pset_WallCommon']);
-    assert.equal(data.properties[0].properties.find((p) => p.name === 'FireRating')?.value, 'EI60');
-    assert.deepEqual(data.inherited?.psets.map((p) => p.name), ['Pset_WallTypeOwn']);
-  });
+  const wallType = [WALL_TYPE_ID, 'Pset_WallTypeOwn', 'ThermalTransmittance', 0.24] as const;
+  for (const [label, step, cases] of [
+    ['mixed', STEP, [[WALL_ID, 'Pset_WallCommon', 'FireRating', 'EI60'], wallType]],
+    ['types only', STEP_TYPE_ONLY, [[56, 'Door Lining', 'LiningDepth', 100], wallType]],
+  ] as const) {
+    it(`JSON export and properties.inherited.read agree across view states (${label})`, async () => {
+      const store = await parseStep(step);
+      if (step === STEP_TYPE_ONLY) assert.equal(store.onDemandPropertyMap?.size ?? 0, 0);
+      for (const { stage, view } of readStates(store)) {
+        const rows = buildCommandPaletteJsonEntities(store, view);
+        const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
+        for (const [id, setName, member, value] of cases) {
+          const exported = rows.find(row => row.expressId === id);
+          assert.ok(exported);
+          const data = answer<{ properties: ListedSet[]; inherited: { psets: ListedSet[] } | null }>(
+            await dispatchMainViewerTool(host, 'viewer_operation_inspect', {
+              model_id: MODEL_ID, operation_id: 'properties.inherited.read', input: { express_id: id },
+            }, { canEdit: () => true }),
+          );
+          const read = (sets: ListedSet[]) => sets.map(set => [
+            set.name, !!set.predefined, set.properties.find(p => p.name === member)?.value,
+          ]);
+          const expected = [[setName, id === 56, value]];
+          assert.deepEqual({ json: read(exported.properties as ListedSet[]), agent: read(data.properties) },
+            { json: expected, agent: expected }, `${stage}, #${id}`);
+          if (id === WALL_ID) assert.deepEqual(data.inherited?.psets.map(p => p.name), ['Pset_WallTypeOwn']);
+        }
+      }
+    });
+  }
 
   it('modelEgid reads EGID from IfcBuilding and decodes shared non-EGID building sets once', async () => {
     const store = await parseStep(STEP);
@@ -192,21 +236,15 @@ describe('#15360 Seam 1: viewer readers read on-demand STEP properties/quantitie
     assert.equal(modelEgid(multiStore, multiView), '390011111');
   });
 
-  it('ModelMetadataPanel renders IfcProject properties on on-demand STEP store before first edit', async () => {
-    const store = await parseStep(STEP);
-    const model = { ...fixtureModel('m-meta'), ifcDataStore: store, fileSize: 1024, loadedAt: 0 } as unknown as FederatedModel;
-    useViewerStore.setState({ ...fixtureModels(model), ifcDataStore: store, mutationViews: new Map() });
-    const root = render(<ModelMetadataPanel model={model} />);
-    assert.match(root.textContent ?? '', /DesignPhase/);
-  });
-
-  const renderHeight = (store: IfcDataStore) => {
-    const model = { ...fixtureModel('m-storey'), ifcDataStore: store } as unknown as FederatedModel;
-    useViewerStore.setState({ ...fixtureModels(model), ifcDataStore: store, mutationViews: new Map() });
+  const renderHeight = (store: IfcDataStore, selectedModel?: FederatedModel | null, mutationVersion = 0) => {
+    const model = selectedModel === undefined ? { ...fixtureModel('m-storey'), ifcDataStore: store } : selectedModel;
+    if (selectedModel === undefined && model) {
+      useViewerStore.setState({ ...fixtureModels(model), ifcDataStore: store, mutationViews: new Map() });
+    }
     const Probe = () => {
       const { spatialInfo } = useEntitySpatialAndCoords({
-        selectedEntity: { modelId: 'm-storey', expressId: WALL_ID }, selectedEntityId: WALL_ID,
-        activeDataStore: store, model, ifcDataStore: store, geometryResult: null, models: useViewerStore.getState().models, mutationVersion: 0,
+        selectedEntity: { modelId: model?.id ?? 'legacy', expressId: WALL_ID }, selectedEntityId: WALL_ID,
+        activeDataStore: store, model, ifcDataStore: store, geometryResult: null, models: useViewerStore.getState().models, mutationVersion,
       });
       return <output>{String(spatialInfo?.height ?? 'missing')}</output>;
     };
@@ -214,6 +252,36 @@ describe('#15360 Seam 1: viewer readers read on-demand STEP properties/quantitie
     cleanup();
     return out;
   };
+
+  it('keeps project metadata, EGID and storey height across view states', async () => {
+    for (const [input, height] of [[STEP, '3.25'], [STEP_QTY_ONLY, '3.75']] as const) {
+      const store = await parseStep(input);
+      for (const { model, stage, view } of readStates(store)) {
+        assert.equal(modelEgid(store, view), '190012345', stage);
+        const root = render(<ModelMetadataPanel model={model} />);
+        assert.match(root.textContent ?? '', /DesignPhase/, stage);
+        cleanup();
+        assert.equal(renderHeight(store, model, view?.getMutationRevision()), height, stage);
+      }
+    }
+  });
+
+  it('uses legacy single-model storey edits and respects deletion', async () => {
+    const store = await parseStep(STEP);
+    const view = new MutablePropertyView(store.properties, '__legacy__');
+    configureMutationView(view, store);
+    useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore: store, mutationViews: new Map([['__legacy__', view]]) });
+    view.setProperty(30, 'Pset_BuildingStoreyCommon', 'GrossHeight', 4.5, PropertyValueType.Real);
+    assert.equal(renderHeight(store, null, 1), '4.5');
+    view.deleteProperty(30, 'Pset_BuildingStoreyCommon', 'GrossHeight');
+    assert.equal(renderHeight(store, null, 2), 'missing');
+  });
+
+  it('does not apply the project unit to a height label with a unit suffix', async () => {
+    const mm = STEP.replace('.LENGTHUNIT.,$,.METRE.', '.LENGTHUNIT.,.MILLI.,.METRE.');
+    assert.equal(renderHeight(await parseStep(mm.replace('IFCLENGTHMEASURE(3.25)', "IFCLABEL('3.25 ft')"))), 'missing');
+    assert.equal(renderHeight(await parseStep(mm.replace('IFCLENGTHMEASURE(3.25)', "IFCLABEL('3250')"))), '3.25');
+  });
 
   it('does not display an area as a storey height with either explicit or project units (#15360)', async () => {
     const areaUnit = '#81=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);';
@@ -321,18 +389,6 @@ describe('#15360 Seam 1: viewer readers read on-demand STEP properties/quantitie
     cleanup();
 
     // 5. useEntitySpatialAndCoords: edited storey height wins; deleting hides file height (and same for quantities)
-    const renderHeight = (s: IfcDataStore, m: FederatedModel, ver: number) => {
-      const Probe = () => {
-        const { spatialInfo } = useEntitySpatialAndCoords({
-          selectedEntity: { modelId: m.id, expressId: WALL_ID }, selectedEntityId: WALL_ID,
-          activeDataStore: s, model: m, ifcDataStore: s, geometryResult: null, models: useViewerStore.getState().models, mutationVersion: ver,
-        });
-        return <output>{String(spatialInfo?.height ?? 'missing')}</output>;
-      };
-      const out = render(<Probe />).textContent;
-      cleanup();
-      return out;
-    };
     assert.equal(renderHeight(store, model, 2), '4.5');
     view.deleteProperty(30, 'Pset_BuildingStoreyCommon', 'GrossHeight');
     assert.equal(renderHeight(store, model, 3), 'missing');

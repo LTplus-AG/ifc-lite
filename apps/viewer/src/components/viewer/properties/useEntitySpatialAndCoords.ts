@@ -7,6 +7,7 @@ import { QuantityType, isSpatialStructureTypeName, isStoreyLikeSpatialTypeName }
 import type { GeometryResult } from '@ifc-lite/geometry';
 import { extractGeoreferencingOnDemand, fileUnitByName, measureUnit, type IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
+import { normalizeMutationModelId } from '@/sdk/adapters/model-compat';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import type { EntityRef, FederatedModel } from '@/store/types';
 import { useRenderFrameOffsets } from '@/hooks/useRenderFrameOffsets';
@@ -119,7 +120,8 @@ export function useEntitySpatialAndCoords({
   const zoneSets = useViewerStore((s) => s.zoneSets);
   const zoneAssignments = useViewerStore((s) => s.zoneAssignments);
   const georefMutations = useViewerStore((s) => s.georefMutations);
-  const mutationView = useViewerStore((s) => (model ? s.mutationViews.get(model.id) : undefined));
+  const modelId = model?.id ?? selectedEntity?.modelId;
+  const mutationView = useViewerStore((s) => modelId ? s.getMutationView(normalizeMutationModelId(s, modelId)) : null);
   const renderFrame = useRenderFrameOffsets();
   const releasedRevision = useReleasedGeometryRevision();
   // The stored box of a reopened model is withheld while the model is turned (#14770). The angle, not the whole placement: a drag must not read every mesh again.
@@ -148,9 +150,11 @@ export function useEntitySpatialAndCoords({
             const measure = prop.dataType ? measureUnit(prop.dataType) : undefined;
             if (prop.dataTypeMixed || (measure && (measure.kind !== 'typed' || measure.unitType !== 'LENGTHUNIT'))) continue;
             if (!measure && prop.unit && fixedLengthUnitScale(prop.unit) === undefined) continue;
-            const val = parseFloat(String(prop.value));
+            // Only a complete numeric label can inherit the project's length unit.
+            if (typeof prop.value !== 'number' && typeof prop.value !== 'string') continue;
+            const val = Number(prop.value);
             const scale = storeyHeightScale(activeDataStore, prop);
-            if (!isNaN(val) && val > 0 && scale !== undefined) { height = val * scale; break; }
+            if (Number.isFinite(val) && val > 0 && scale !== undefined) { height = val * scale; break; }
           }
         }
         if (height !== undefined) break;

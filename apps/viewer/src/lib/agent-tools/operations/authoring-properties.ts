@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useViewerStore } from '@/store';
+import { createPerPsetPropertyReader } from '@/lib/onDemandPsetReader';
 import { operation, type OperationContext } from './contract';
 import { resolveRef } from '../refs';
 import { assertToolActive } from '../cancellation';
@@ -19,9 +20,8 @@ const meta = (id: string, description: string, write = false) => ({ id, owner: '
 async function inspect(c: OperationContext, id: number) {
   resolveRef(c.model, { express_id: id });
   const { effectiveTypeProperties } = await import('@/components/viewer/properties/effectiveTypeProperties'); assertToolActive(c);
-  const s = useViewerStore.getState(), view = s.mutationViews.get(c.model.id);
-  const properties = view ? view.getForEntity(id)
-    : (typeof c.model.store.getProperties === 'function' ? c.model.store.getProperties(id) : c.model.store.properties.getForEntity(id));
+  const view = useViewerStore.getState().getMutationView(c.model.id);
+  const properties = createPerPsetPropertyReader(c.model.store, view)(id);
   const inherited = effectiveTypeProperties(c.model.store, id, view);
   const entity = c.model.bim.entity({ modelId: c.model.id, expressId: id }); if (!entity) throw stale('Native entity is no longer available.');
   return { properties, inherited, IfcClass: entity.type };

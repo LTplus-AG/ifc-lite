@@ -54,9 +54,9 @@ export function buildCommandPaletteJsonEntities(
 ): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
   const source = { entityIndex: TABLE_ROWS };
-  const readViewless = view ? null : createPerPsetPropertyReader(d);
+  const readProperties = createPerPsetPropertyReader(d, view);
   for (const { expressId: id, overlayCreated } of iterateEffectiveEntityIds(source, view, undefined, d.entities.expressId)) {
-    const properties = view ? view.getForEntity(id) : readViewless!(id);
+    const properties = readProperties(id);
     const created = overlayCreated ? view?.getNewEntity(id) : null;
     if (created && view) {
       // Effective class and name-relaid attributes, exactly as export writes them.

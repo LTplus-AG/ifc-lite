@@ -278,11 +278,10 @@ export function extractTypePropertiesOnDemand(
     const ownPsetIds = new Set<number>();
 
     // Source 1: HasPropertySets attribute on the type entity (index 5 for IfcTypeObject subtypes)
-    // Works for both IFC2X3 and IFC4
+    // Works for both IFC2X3 and IFC4; reads raw STEP references so quoted strings and typed payloads are rejected (#15341).
     if (typeEntity) {
-        const hasPropertySets = typeEntity.attributes?.[5];
-        if (Array.isArray(hasPropertySets)) {
-            for (const id of hasPropertySets) if (typeof id === 'number') ownPsetIds.add(id);
+        for (const id of extractor.referencesInList(typeRef, 5)) if (id > 0) ownPsetIds.add(id);
+        if (ownPsetIds.size > 0) {
             for (const pset of extractPsetsFromIds(store, extractor, [...ownPsetIds], undefined, includePredefined)) {
                 seenPsetKeys.add(setIdentityKey(pset));
                 allPsets.push(pset);
@@ -334,10 +333,9 @@ export function extractTypeEntityOwnProperties(
     const seenPsetKeys = new Set<string>();
     const ownPsetIds = new Set<number>();
 
-    // Source 1: HasPropertySets attribute (index 5 for IfcTypeObject subtypes)
-    const hasPropertySets = typeEntity.attributes?.[5];
-    if (Array.isArray(hasPropertySets)) {
-        for (const id of hasPropertySets) if (typeof id === 'number') ownPsetIds.add(id);
+    // Source 1: HasPropertySets attribute (index 5 for IfcTypeObject subtypes), reading raw STEP references (#15341).
+    for (const id of extractor.referencesInList(ref, 5)) if (id > 0) ownPsetIds.add(id);
+    if (ownPsetIds.size > 0) {
         for (const pset of extractPsetsFromIds(store, extractor, [...ownPsetIds], undefined, includePredefined)) {
             seenPsetKeys.add(setIdentityKey(pset));
             allPsets.push(pset);

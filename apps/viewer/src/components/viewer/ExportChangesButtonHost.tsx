@@ -10,8 +10,7 @@
 
 import { Suspense } from 'react';
 import type { ExportSurface } from '@/lib/analytics-export-events';
-import { useChangedModels } from '@/hooks/useUnexportedChanges';
-import { totalChangeCount } from '@/lib/export/model-changes';
+import { useHasChangesToReview } from '@/hooks/useUnexportedChanges';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useLatch } from '@/lib/use-latch';
 
@@ -25,8 +24,7 @@ export interface ExportChangesButtonHostProps {
 }
 
 export function ExportChangesButtonHost({ surface, className }: ExportChangesButtonHostProps) {
-  const totalCount = totalChangeCount(useChangedModels());
-  const activated = useLatch(totalCount > 0);
+  const activated = useLatch(useHasChangesToReview());
 
   if (!activated) return null;
 

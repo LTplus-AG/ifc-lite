@@ -99,6 +99,11 @@ export class SortedGuidTable {
   private readonly pageScratch = new Uint32Array(SortedGuidTable.RECORDS_PER_PAGE * 3);
   private readonly pageScratchBytes = new Uint8Array(this.pageScratch.buffer);
 
+  discardPending(): void {
+    this.runHandle?.truncate(0);
+    this.runs.length = this.bufCount = this.runWritePos = 0;
+  }
+
   constructor(
     private readonly runHandle: SyncAccessHandleLike | null,
     private readonly sstHandle: SyncAccessHandleLike,

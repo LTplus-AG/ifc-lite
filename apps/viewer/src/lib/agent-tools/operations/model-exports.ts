@@ -3,11 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useViewerStore } from '@/store';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
-import { resolve as t } from '@/i18n/registry';
+import { resolveEnglish as t } from '@/i18n/registry';
 import { isFeatureEnabled } from '@/lib/features';
 import { buildChangedArtifacts, collectExportableModels, exportableChangeCount } from '@/lib/export/changed-artifacts';
 import { defaultBuildArtifactsDeps } from '@/lib/export/changed-model-export';
 import { zipArtifacts } from '@/lib/export/artifact-bundle';
+import { englishWarning } from '@/lib/export/shown-warning';
 import { viewerOperation, emptySchema } from './contract';
 import { disabled, internal, stale, unavailable } from './refusals';
 const artifact = { type: 'object', properties: {
@@ -41,19 +42,21 @@ export const modelExportOperations = [
     };
     const changed = collectExportableModels(state).models;
     if (!changed.some(model => exportableChangeCount(model) > 0)) {
-      throw unavailable(`No models have pending exportable changes.${[...new Set(changed.flatMap(model => model.georefLeftOut ?? []))].map(note => ` ${t(note)}`).join('')}`);
+      const notes = [...new Set(changed.flatMap(model => [model.georefLeftOut, model.scheduleLeftOut].filter((note): note is NonNullable<typeof note> => note !== null)))];
+      throw unavailable(`No models have pending exportable changes.${notes.map(note => ` ${t(note)}`).join('')}`);
     }
     const result = await buildChangedArtifacts(state, defaultBuildArtifactsDeps);
     current();
-    if (!result.files.length && result.skipped.every(item => item.deliberate)) throw unavailable([...new Set(result.skipped.map(item => item.reason))].join(' '));
-    if (!result.files.length) throw internal(`Native exporter produced no files: ${result.skipped.map(item => `${item.name}: ${item.reason}`).join('; ')}`);
+    const skipped = result.skipped.map(({ name, reason, english = reason, deliberate }) => ({ name, reason: english, deliberate }));
+    if (!result.files.length && skipped.every(item => item.deliberate)) throw unavailable([...new Set(skipped.map(item => item.reason))].join(' '));
+    if (!result.files.length) throw internal(`Native exporter produced no files: ${skipped.map(item => `${item.name}: ${item.reason}`).join('; ')}`);
     const first = result.files[0];
     const single = result.files.length === 1;
     const data = single ? first.content : await zipArtifacts(result.files);
     current();
     const saved = await c.artifacts.create({ filename: single ? `${first.base}.${first.ext}` : 'ifc-lite-changes.zip',
       mimeType: single ? first.mime : 'application/zip', data });
-    return { artifact: saved, files: result.files.map(file => ({ filename: single ? saved.filename : `${file.base}.${file.ext}`, model_id: file.modelId, changes: file.changeCount, skipped_psets: file.skippedCount, warnings: file.warnings, georeferencing_left_out: file.georefLeftOut !== null, elements_left_out: [...file.elementNotes] })),
-      skipped: result.skipped.map(({ name, reason }) => ({ name, reason })), schedule_spliced: result.scheduleSpliced, schedule_refused: result.scheduleRefused };
+    return { artifact: saved, files: result.files.map(file => ({ filename: single ? saved.filename : `${file.base}.${file.ext}`, model_id: file.modelId, changes: file.changeCount, skipped_psets: file.skippedCount, warnings: file.warnings.map(englishWarning), georeferencing_left_out: file.georefLeftOut !== null, elements_left_out: [...file.elementNotes] })),
+      skipped: skipped.map(({ name, reason }) => ({ name, reason })), schedule_spliced: result.scheduleSpliced, schedule_refused: result.scheduleRefusedEnglish };
   }),
 ];

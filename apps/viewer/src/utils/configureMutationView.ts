@@ -4,6 +4,7 @@
 
 import { configureAuthoredQuantityReader, refreshedBaseQuantitySets, withRefreshedBaseQuantities } from '@ifc-lite/create';
 import { isEditedQuantityRefreshEnabled } from '@/lib/quantities/edited-quantity-refresh';
+import { isUnboundedStreamingStore } from '@/store/unboundedStreaming';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { typeQuantityReader } from './type-quantity-base.js';
 import {
@@ -103,6 +104,12 @@ export function configureMutationView(
     });
     // The export writes a refreshed set as it writes an edited one, so the file says what the tab does.
     mutationView.setQuantityBaseRevisions((view) => (isEditedQuantityRefreshEnabled() ? refreshedBaseQuantitySets(dataStore, view) : []));
+  } else if (!isUnboundedStreamingStore(dataStore) && typeof dataStore.quantities?.getForEntity === 'function') {
+    // Server-parsed and other sourceless table-backed stores have no STEP source
+    // bytes, so wire their quantity table directly (#14667). Streamed models
+    // (`UnboundedDataStore`) hold only a bounded LRU cache in `quantities` and
+    // must keep `hasQuantityBase() === false`.
+    mutationView.setQuantityExtractor((entityId) => dataStore.quantities.getForEntity(entityId));
   }
 
   mutationView.setAttributeExtractor((entityId: number, attrName: string) =>

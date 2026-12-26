@@ -11,10 +11,12 @@
  *
  * Properties always have a base under a viewer view (the on-demand extractor
  * `configureMutationView` installs, or the constructor's property table).
- * Quantities only do when the store has an on-demand quantity map
- * (`hasQuantityBase`); without one the caller's source sets are handed to the
- * view as its base provider, keyed by the base id the view resolves (a
- * duplicate reads its source), so deletions and edits still apply on top.
+ * Quantities also have one under `configureMutationView` for source-backed and
+ * table-backed (server-parsed) stores (`hasQuantityBase`); views without one
+ * (such as streamed `UnboundedDataStore` models or standalone views) receive
+ * the caller's source sets as their base provider, keyed by the base id the
+ * view resolves (a duplicate reads its source), so deletions and edits still
+ * apply on top.
  */
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';

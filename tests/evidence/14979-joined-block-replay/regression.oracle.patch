@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/lib/unbounded/unbounded-duplicate-replay.ts b/apps/viewer/src/lib/unbounded/unbounded-duplicate-replay.ts
+--- a/apps/viewer/src/lib/unbounded/unbounded-duplicate-replay.ts
++++ b/apps/viewer/src/lib/unbounded/unbounded-duplicate-replay.ts
+@@ -21,7 +21,7 @@
+   const projectIds = new Set<number>();
+   let first: ScanCompletePayload | undefined = await consume(scanFile(file, frame, maxBlocks, undefined, projectIds));
+   let shadowedRecords: File | undefined;
+-  if (!first.blocks.disjoint) {
++  if (!first.blocks.disjoint || first.joinedBlocks) {
+     const read = fileReader(file, onDuplicateRead);
+     let dir: OpfsDirLike;
+     try {

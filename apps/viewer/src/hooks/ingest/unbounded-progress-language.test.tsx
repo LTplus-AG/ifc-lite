@@ -158,7 +158,7 @@ it('#14777 background scan indexing and OPFS merge phases translate across local
   };
   const opfs: Options['opfs'] = {
     deferAbortForRollback() { return undefined; },
-    async beginCold() {},
+    async beginCold() { return { folder: 'm_i18n-test' }; },
     appendScan() {
       return new Promise<void>((ack) => { acks.push(ack); });
     },

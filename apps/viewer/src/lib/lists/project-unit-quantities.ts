@@ -21,11 +21,13 @@
 
 import { ProjectUnits, extractProjectUnits, quantitySiScale } from '@ifc-lite/parser';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { Quantity, QuantitySet } from '@ifc-lite/data';
+import { exactTypeName, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import type { ListDataProvider } from '@ifc-lite/lists';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { isTypeObjectClass } from '@ifc-lite/rules';
 import { createNamedSourceSetReader } from '../named-source-sets.js';
 import { createListDataProvider, type ZoneListContext } from './adapter.js';
+import { effectiveListTypeName } from './effective-provider-entities.js';
 
 const unitsByStore = new WeakMap<IfcDataStore, ProjectUnits>();
 
@@ -83,20 +85,40 @@ export function createProjectUnitListDataProvider(
   };
 }
 
-/** Attach a source-only reader for one list run. The provider can outlive it. */
-export function withNamedListSetReads(provider: ListDataProvider, store: IfcDataStore): ListDataProvider {
-  const named = createNamedSourceSetReader(store);
-  if (!named) return provider;
-  return {
-    ...provider,
+export type NamedListSetReads = Pick<ListDataProvider, 'getPropertySetsByName' | 'getQuantitySetsByName'>;
+
+/**
+ * Named reads for one list run, or undefined when the provider's own set
+ * methods do not read this store. A host can replace those methods while the
+ * run waits, so every read asks `isNative` and otherwise leaves the answer to
+ * the provider.
+ */
+export function namedListSetReads(
+  provider: ListDataProvider,
+  isNative: () => boolean,
+  store: IfcDataStore,
+  view?: MutablePropertyView,
+): NamedListSetReads | undefined {
+  const named = isNative() ? createNamedSourceSetReader(store, view) : undefined;
+  if (!named) return undefined;
+  // The provider reads the sets a type owns in its own way (#15341).
+  const isTypeObject = (id: number) => isTypeObjectClass(view ? effectiveListTypeName(store, view, id) : exactTypeName(store.entities, id));
+  const reads: NamedListSetReads = {
     getPropertySetsByName: (id, name) => {
+      if (!isNative()) return provider.getPropertySetsByName?.(id, name);
+      // A deleted parent can still be reached by an inherited condition, and the view keeps its added sets.
+      if (view?.isDeleted(id)) return [];
+      if (isTypeObject(id)) return undefined;
       named.forElement(id);
       return named.propertySets?.(id, name);
     },
-    getQuantitySetsByName: (id, name) => {
-      named.forElement(id);
-      const sets = named.quantitySets?.(id, name);
-      return sets && quantitySetsInProjectUnits(store, sets);
-    },
   };
+  if (!view) reads.getQuantitySetsByName = (id, name) => {
+    if (!isNative()) return provider.getQuantitySetsByName?.(id, name);
+    if (isTypeObject(id)) return undefined;
+    named.forElement(id);
+    const sets = named.quantitySets?.(id, name);
+    return sets && quantitySetsInProjectUnits(store, sets);
+  };
+  return reads;
 }

@@ -49,6 +49,14 @@ describe('native export registry automation (#10525)', () => {
     for (const id of EXPORT_COMMAND_IDS) { const row = nativeExportRegistryInventory.find(row => row.registry_id === id); assert.ok(row, id); assert.ok(row.operations.length || 'classification' in row, id); }
     for (const op of entries) assert.ok(nativeExportRegistryInventory.some(row => (row.operations as readonly string[]).includes(op.id)), op.id);
   });
+  it('exports.csv starts no export once the call is cancelled (#15259)', async (t) => {
+    const cancel = new AbortController(); c.signal = cancel.signal;
+    t.mock.method(GeometryProcessor.prototype, 'init', async () => cancel.abort());
+    t.mock.method(GeometryProcessor.prototype, 'ensureExtras', async () => {});
+    const produce = t.mock.method(GeometryProcessor.prototype, 'exportCsv', () => new Uint8Array());
+    await assert.rejects(run('exports.csv', { target_model_id: 'A', table: 'entities' }), { name: 'AbortError' });
+    assert.equal(produce.mock.callCount(), 0);
+  });
   it('exports.cityjson refuses unknown models and models without a retained IFC source before loading the writer', async (t) => {
     const load = t.mock.method(cityJsonEngine, 'load');
     await assert.rejects(run('exports.cityjson', { target_model_id: 'missing', sequence: false }), /existing exportable model/);

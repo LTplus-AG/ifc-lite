@@ -12,10 +12,11 @@ import type { QuantityType } from '@ifc-lite/data';
 import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
 import { recordsInEffect } from './settled-journal.js';
+import { historyRow } from './indexed-mutation-history.js';
 import { recordedSetOverlay, replaySetOverlay, type SetReplayTarget } from './set-overlay-replay.js';
 import { propertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
-import { quantityKey, type IfcAttributeValue, type PropertyValue, type PropertyPath, type Mutation } from './types.js';
+import { quantityKey, type IfcAttributeValue, type PropertyValue, type PropertyPath, type Mutation, type NewEntity } from './types.js';
 
 /**
  * The subset of `MutablePropertyView`'s public API `applyMutationsBatch`
@@ -92,6 +93,7 @@ export function applyMutationsBatch(
     retainHistory: boolean,
   ) => void,
   detach?: (id: number, kind: 'property' | 'quantity', name: string, guid: string, record?: number) => void,
+  recordCreation?: (mutation: Mutation) => boolean,
 ): void {
   mutations = recordsInEffect(mutations); // getMutations() also lists undone ones, an exported journal none (#14640).
   // A legacy two-argument delete method silently ignores extra arguments.
@@ -106,33 +108,17 @@ export function applyMutationsBatch(
       }
     } else if (row.setGlobalId !== undefined || row.setExpressId !== undefined) throw new Error('Unexpected GlobalId on a non-detach mutation.');
   }
-  // CREATE_ENTITY records are skipped (callers must restore the
-  // payload via restoreNewEntity). Track the ids we've skipped so a
-  // matching DELETE_ENTITY in the same batch doesn't tombstone an
-  // entity that never made it into this view — that stale tombstone
-  // would later suppress a freshly-allocated overlay entity reusing
-  // the same expressId.
-  // Pass 1: collect every CREATE_ENTITY id up front, over the whole
-  // array, before applying anything. CREATE_ENTITY is unconditionally
-  // skipped below (every id it's called for lands here) — but a caller
-  // supplying an arbitrary (e.g. imported/merged) Mutation[] may not have
-  // its CREATE_ENTITY appear before the mutations that depend on it. A
-  // single incremental forward pass would only "see" a create once the
-  // loop reaches it, so a dependent mutation earlier in the array would
-  // replay before its own entity's creation was known to be skipped —
-  // reproducing the orphaned-pset bug via ordering instead of via the
-  // original bug shape. Doing the full collection first makes the result
-  // order-independent.
-  const skippedCreateIds = new Set<number>();
+  // Collect creation IDs first: earlier dependent edits must also be skipped
+  // when the importer did not restore the entity payload. A skipped delete
+  // cannot leave a tombstone on an express ID a later creation might reuse.
+  const creationIds = new Set<number>();
   for (const mutation of mutations) {
     if (mutation.type === 'CREATE_ENTITY') {
-      skippedCreateIds.add(mutation.entityId);
+      creationIds.add(mutation.entityId);
     }
   }
 
-  // Dependent edits on a skipped CREATE_ENTITY are skipped unless the caller
-  // restored its payload via restoreNewEntity before replaying the batch.
-  const orphaned = (id: number) => skippedCreateIds.has(id) && !hasNewEntity(id);
+  const orphaned = (id: number) => creationIds.has(id) && !hasNewEntity(id);
 
   if (!target.renameProperty) {
     const renameMutation = mutations.find(
@@ -342,17 +328,9 @@ export function applyMutationsBatch(
         break;
 
       case 'CREATE_ENTITY': {
-        // Replay creates rely on the importer providing the entity body
-        // via `restoreNewEntity` separately. The history record alone
-        // doesn't carry the type+attributes payload — applying a bare
-        // CREATE_ENTITY would lose the entity. We log and skip rather
-        // than silently dropping it, so callers see they need to
-        // restore the payload through the dedicated path. Unless the
-        // caller already restored it, every other mutation recorded
-        // against this id in this batch is dropped too (see the guard
-        // above this switch) — otherwise the entity is gone but its edits
-        // survive as an orphan. (skippedCreateIds was already fully
-        // populated in pass 1, above.)
+        if (recordCreation?.(mutation)) break;
+        // A journal row carries no body. Only a separately restored body can
+        // supply a record, and only a matching one supplies its chronology.
         console.warn(
           `applyMutations: CREATE_ENTITY for #${mutation.entityId} requires a NewEntity payload — ` +
             `restore via restoreNewEntity(). Skipping the record; dependent mutations recorded against ` +
@@ -374,4 +352,14 @@ export function applyMutationsBatch(
         break;
     }
   }
+}
+
+/** Put a restored entity's creation at its journal position without writing the entity again. */
+export function recordRestoredCreation(history: Mutation[], mutation: Mutation, entity: NewEntity | undefined, modelId: string): boolean {
+  if (!entity?.creationId || entity.creationId !== mutation.id) return false;
+  if (!historyRow(history, mutation.id)) {
+    history.push({ id: mutation.id, type: 'CREATE_ENTITY', timestamp: mutation.timestamp, modelId,
+      entityId: entity.expressId, attributeName: entity.type });
+  }
+  return true;
 }

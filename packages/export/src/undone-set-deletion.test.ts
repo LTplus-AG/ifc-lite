@@ -108,6 +108,16 @@ describe.each(SCHEMAS)('saving after an undone edit in %s (#15105)', (schema) =>
     expect(saved.join('\n')).toContain("IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('B'),$)");
     expect(saved.join('\n')).not.toContain("IFCLABEL('A')");
     expect(records(saved, ...OTHER)).toEqual(records(untouched, ...OTHER));
+    expect(records(saved, 31, 32)).toEqual(records(untouched, 31, 32));
+  });
+
+  it('removes the empty source namesake when the set is renamed', async () => {
+    const { view, save } = await open(schema);
+    view.renameProperty([1], { psetName: 'P' }, { psetName: 'Renamed' });
+    const saved = save();
+    expect(records(saved, 11, 12, 31, 32)).toEqual([]);
+    expect(saved.filter(line => line.includes('=IFCPROPERTYSET(') && line.includes("'Renamed'"))).toHaveLength(1);
+    expect(values(saved)).toContain('Reference=A');
   });
 
   it('writes an edit made before the undone deletion', async () => {

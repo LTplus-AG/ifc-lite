@@ -227,6 +227,7 @@ impl SourceParts {
                 output.push(Mesh::new());
             }
             for SourcePart { mut mesh, bounds } in self.parts {
+                mesh.drop_duplicate_restored_needles();
                 mesh.local_bounds = bounds;
                 output.push(mesh);
             }
@@ -239,6 +240,7 @@ impl SourceParts {
             .parts
             .into_iter()
             .map(|SourcePart { mut mesh, bounds }| {
+                mesh.drop_duplicate_restored_needles();
                 mesh.local_bounds = bounds;
                 mesh
             })
@@ -271,6 +273,7 @@ impl GeometryRouter {
         };
         for (mut part, bounds) in far_parts.into_parts() {
             part.local_bounds = bounds;
+            part.drop_duplicate_restored_needles();
             hygiene.for_router(self).apply(&mut part);
             self.place_mesh(&mut part, placement);
             if accounted {
@@ -281,6 +284,7 @@ impl GeometryRouter {
         if rebased.positions.is_empty() {
             return Ok(parts);
         }
+        rebased.drop_duplicate_restored_needles();
         hygiene.for_router(self).apply(&mut rebased);
         self.place_mesh(&mut rebased, placement);
         // Mesh::merge accounts for each mesh's f64 origin. Keep the local
@@ -298,6 +302,7 @@ impl GeometryRouter {
                 } else {
                     part.merge(&rebased);
                 }
+                part.drop_duplicate_restored_needles();
                 if let Some(bounds) = rebased_bounds {
                     union_bounds(&mut part.local_bounds, bounds);
                 }

@@ -12,7 +12,8 @@ import { extractClassificationsOnDemand, extractAllMaterialsOnDemand, type IfcDa
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import {
   propertyCandidates, materialMatchCandidates, ownPropertySetsFor, quantitySetsFor, attributesFor,
-  mutatedAttributeValue, resolveEntityPredefinedType,
+  mutatedAttributeValue, resolveEntityPredefinedType, isTypeObjectClass,
+  ownTypeObjectPropertySetsFor, ownTypeObjectQuantitySetsFor,
 } from '@ifc-lite/rules';
 import type { PsetQtoSchema } from './filter-schema.js';
 
@@ -67,19 +68,35 @@ export function addClassifications(
 /** A property or quantity set as the name lists see it. */
 export interface NamedSet { name: string; members: ReadonlyArray<{ name: string }> }
 
-export function propertySetNames(store: IfcDataStore, id: number, view: View): NamedSet[] {
-  return ownPropertySetsFor(store, id, view ?? undefined).map((set) => ({ name: set.name, members: set.properties }));
+const occurrenceSets = { properties: ownPropertySetsFor, quantities: quantitySetsFor };
+const typeSets = { properties: ownTypeObjectPropertySetsFor, quantities: ownTypeObjectQuantitySetsFor };
+
+// Decide after sampling so a type object still occupies its place in the sample (#15341).
+function setReaders(store: IfcDataStore, id: number, view: View, allowTypeObject: boolean) {
+  const type = view?.getEntityTypeMutation(id)?.newType
+    ?? view?.getNewEntity(id)?.type
+    ?? store.entities.getTypeName(id);
+  if (!isTypeObjectClass(type)) return occurrenceSets;
+  return allowTypeObject ? typeSets : undefined;
 }
 
-export function quantitySetNames(store: IfcDataStore, id: number, view: View): NamedSet[] {
-  return quantitySetsFor(store, id, view ?? undefined).map((set) => ({ name: set.name, members: set.quantities }));
+export function propertySetNames(store: IfcDataStore, id: number, view: View, allowTypeObject = false): NamedSet[] {
+  const sets = setReaders(store, id, view, allowTypeObject)?.properties(store, id, view ?? undefined);
+  return sets?.map((set) => ({ name: set.name, members: set.properties })) ?? [];
+}
+
+export function quantitySetNames(store: IfcDataStore, id: number, view: View, allowTypeObject = false): NamedSet[] {
+  const sets = setReaders(store, id, view, allowTypeObject)?.quantities(store, id, view ?? undefined);
+  return sets?.map((set) => ({ name: set.name, members: set.quantities })) ?? [];
 }
 
 /** Every suggested value of the element's own properties, in reading order. */
 export function eachPropertyValue(
   store: IfcDataStore, id: number, view: View, visit: (key: string, value: string) => void,
 ): void {
-  for (const set of ownPropertySetsFor(store, id, view ?? undefined)) {
+  const readers = setReaders(store, id, view, false);
+  if (!readers) return;
+  for (const set of readers.properties(store, id, view ?? undefined)) {
     for (const p of set.properties) {
       // Suggest what a rule compares: each list / table member (#5475).
       for (const candidate of propertyCandidates(p)) {

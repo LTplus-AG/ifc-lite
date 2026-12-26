@@ -54,7 +54,8 @@ function guardedBackend(backend: HeadlessBackend, modelId: string, assertOpen: (
   const optionalExports = {
     hbjson: unsupportedOperation('export.hbjson', 'Energy export is not configured'),
     dfjson: unsupportedOperation('export.dfjson', 'Energy export is not configured'),
-  } satisfies Pick<ExportBackendMethods, 'hbjson' | 'dfjson'>;
+    usdz: unsupportedOperation('export.usdz', 'USDZ export is not configured'),
+  } satisfies Pick<ExportBackendMethods, 'hbjson' | 'dfjson' | 'usdz'>;
   const cache = new WeakMap<object, object>();
   const guard = <T extends object>(value: T, prefix = ''): T => {
     const cached = cache.get(value);

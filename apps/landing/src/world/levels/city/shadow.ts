@@ -6,7 +6,7 @@
 import {
   type Camera, Color, DoubleSide, Matrix4, NearestFilter, type Object3D, OrthographicCamera, Scene, ShaderMaterial, type Texture, Vector3, type WebGLRenderer, WebGLRenderTarget,
 } from 'three';
-import { build } from '../../building.js';
+import { build, type Turn } from '../../building.js';
 
 /** Needs `sunMap`, `sunMatrix`, `sunTexel` and metres. Returns 1 in the sun, 0 in shade. */
 export const SHADOW_GLSL = /* glsl */ `
@@ -83,8 +83,8 @@ void main() {
   }
 
   /** Builds the shaders of everything that casts in the background. The streamer builds those of the level's own scene only. */
-  prepare(renderer: WebGLRenderer): Promise<unknown> {
-    return build(renderer, this.scene, this.camera, this.target);
+  prepare(renderer: WebGLRenderer, turn?: Turn): Promise<unknown> {
+    return build(renderer, this.scene, this.camera, this.target, turn);
   }
 
   /** `half` is the half width in metres to cover around the origin, `moved` says that something that casts has changed. */

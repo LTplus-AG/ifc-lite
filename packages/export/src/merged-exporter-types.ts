@@ -9,6 +9,7 @@
 import type { IfcDataStore, IfcSourceBytes, ProjectUnits } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { CompleteEntityIndex, ExportEntityRef } from './entity-iteration.js';
+import type { ExportWarningDetail } from './export-warning-details.js';
 import type { StepGeoreferencingOptions } from './step-coordinate-options.js';
 import type { InheritedUnits } from './merged-inherited-units.js';
 import type { DeclaredUnits } from './merged-declared-units.js';
@@ -188,6 +189,8 @@ export interface MergeExportResult {
     droppedContainerCount: number;
     /** Also the only place a merge lists the whole numbers it wrote rounded (#14819): it has no `changedValues`, as an id alone does not say which model it is from. */
     warnings: string[];
+    /** As in `StepExportResult`: which warning a line is and the values in it (#14777). */
+    warningDetails?: ExportWarningDetail[];
   };
 }
 

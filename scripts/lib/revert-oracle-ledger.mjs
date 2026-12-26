@@ -66,8 +66,16 @@ export function buildExecutionLedger({ plans, gaps = [], support = [], deferred 
   }));
   for (const gap of gaps) entries.push({ file: gap.file, role: 'capability-gap', reason: gap.reason });
   for (const file of support) entries.push({ file, role: 'support', reason: 'test support/fixture; executed through an entrypoint, not independently attributable' });
-  // #6267: a browser spec not run because a cheaper changed test already observed the revert.
-  for (const plan of deferred) entries.push({ file: plan.file, role: 'deferred', reason: 'Playwright spec not run: another changed test already observed the revert' });
+  // #6267 / #15376: a browser spec or remaining reverted plan not run because
+  // an earlier changed test already observed the revert.
+  for (const plan of deferred) entries.push({
+    file: plan.file,
+    role: 'deferred',
+    ...(plan.browser ? {} : { runKey: plan.key, features: plan.features ?? [] }),
+    reason: plan.browser
+      ? 'Playwright spec not run: another changed test already observed the revert'
+      : 'reverted run skipped: another changed test already observed the revert',
+  });
   return entries;
 }
 

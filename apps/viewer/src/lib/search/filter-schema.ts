@@ -19,6 +19,7 @@
 
 import { extractClassificationsOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
+import { isTypeObjectClass } from '@ifc-lite/rules';
 import { hasClassificationEdits } from '@/components/viewer/properties/effective-classification-systems';
 import { canonicalEffectiveType, cappedKeys, effectiveCandidateIds, effectiveStoreyOption } from './filter-schema-effective.js';
 import {
@@ -129,15 +130,15 @@ export function discoverPropertyAndQuantitySchema(
   const psetMap = new Map<string, Set<string>>();
   const qtoMap = new Map<string, Map<string, string>>();
 
-  const addPsets = (entityId: number) => {
-    for (const set of propertySetNames(store, entityId, view)) {
+  const addPsets = (entityId: number, allowTypeObject = false) => {
+    for (const set of propertySetNames(store, entityId, view, allowTypeObject)) {
       let bucket = psetMap.get(set.name);
       if (!bucket) { bucket = new Set(); psetMap.set(set.name, bucket); }
       for (const p of set.members) bucket.add(p.name);
     }
   };
-  const addQtos = (entityId: number) => {
-    for (const set of quantitySetNames(store, entityId, view)) {
+  const addQtos = (entityId: number, allowTypeObject = false) => {
+    for (const set of quantitySetNames(store, entityId, view, allowTypeObject)) {
       let bucket = qtoMap.get(set.name);
       if (!bucket) { bucket = new Map(); qtoMap.set(set.name, bucket); }
       // Unit isn't carried in the on-demand quantity row today - emit "" so the
@@ -153,7 +154,8 @@ export function discoverPropertyAndQuantitySchema(
     ? collectTypeScopedIds(store, typeFilter, TYPE_SCOPED_CAP, view)
     : null;
   if (scopedIds) {
-    for (const id of scopedIds) { addPsets(id); addQtos(id); }
+    const allowTypeObject = typeFilter!.some(isTypeObjectClass);
+    for (const id of scopedIds) { addPsets(id, allowTypeObject); addQtos(id, allowTypeObject); }
     return finalizePsetQto(psetMap, qtoMap);
   }
 

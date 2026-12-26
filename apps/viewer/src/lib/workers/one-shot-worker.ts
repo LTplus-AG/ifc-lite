@@ -31,6 +31,8 @@ export interface OneShotWorkerOptions<
   TResult,
 > {
   createWorker: () => TWorker;
+  /** The caller does the job another way when the worker fails, so a missing worker script needs no notice to the user. */
+  hasFallback?: boolean;
   signal?: AbortSignal;
   timeoutMs?: number;
   registerCancel?: (cancel: () => void) => void;
@@ -116,7 +118,7 @@ export function oneShotWorkerRun<
     worker.onerror = (event) => settle(() => {
       // The caller shows the text.
       const missing = isMissingWorkerScript(event);
-      if (missing) void recoverMissingFile({ shownByCaller: true });
+      if (missing && !options.hasFallback) void recoverMissingFile({ shownByCaller: true });
       reject(options.createCrashError({ message: missing ? translate('viewerShell.missingFile.message') : event.message }));
     });
     if (options.createMessageError) {

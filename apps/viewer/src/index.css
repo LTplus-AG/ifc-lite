@@ -443,6 +443,13 @@
     border-color: var(--color-border);
   }
 
+  /* Browsers never make a fieldset narrower than its content, so one long
+     `truncate` line pushed a whole group past the edge of its panel. `auto`
+     gives it the same rules as any other box. */
+  fieldset {
+    min-width: auto;
+  }
+
   /* The focus ring's colour, width and offset, held at all times by every
      element that can take keyboard focus (the rules below repeat them under
      :focus-visible to win over components). Focusing then only flips
@@ -1046,6 +1053,26 @@ body {
    structure readouts). */
 .inspector-kv-sub {
   grid-template-columns: minmax(var(--inspector-key-min), 2fr) minmax(0, 3fr);
+}
+
+/* Stack key above value below 160 px (e.g. 800 px window) so neither the key
+   label nor the trailing copy/chevron slot is squeezed or clipped (#15240). */
+@container panel (width < 160px) {
+  .inspector-kv {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0.125rem;
+    padding-block: 0.25rem;
+  }
+
+  .inspector-kv > :first-child {
+    grid-column: 1 / -1;
+    min-width: 0;
+    padding-block: 0;
+  }
+
+  .inspector-kv-sub {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* Disclosure chevron of inspector sections and grouping headers. */

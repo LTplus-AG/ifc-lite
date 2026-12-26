@@ -13,6 +13,7 @@ import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-
 import { replayQuantityMutation } from './quantity-replay.js';
 import { recordsInEffect } from './settled-journal.js';
 import { historyRow } from './indexed-mutation-history.js';
+import { deletePropertySetOverlay, type PropertyOverlayContext } from './property-overlay-ops.js';
 import { recordedSetOverlay, replaySetOverlay, type SetReplayTarget } from './set-overlay-replay.js';
 import { propertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
@@ -75,6 +76,11 @@ export interface MutationApplyTarget extends SetReplayTarget {
 /** The state after a whole-set edit that the target just recorded; a redo restores it. */
 const recordedAfter = (written: unknown) => (written as Mutation | null | undefined)?.setOverlay?.after;
 
+interface JournalReplay {
+  recordCreation(mutation: Mutation): boolean;
+  deletePropertySet(mutation: Mutation, name: string): Mutation | null;
+}
+
 /**
  * Apply a batch of mutations (e.g., from imported change set) against
  * `target`. The callbacks give this function the narrow pieces of the view's
@@ -93,7 +99,7 @@ export function applyMutationsBatch(
     retainHistory: boolean,
   ) => void,
   detach?: (id: number, kind: 'property' | 'quantity', name: string, guid: string, record?: number) => void,
-  recordCreation?: (mutation: Mutation) => boolean,
+  journal?: JournalReplay,
 ): void {
   mutations = recordsInEffect(mutations); // getMutations() also lists undone ones, an exported journal none (#14640).
   // A legacy two-argument delete method silently ignores extra arguments.
@@ -207,8 +213,11 @@ export function applyMutationsBatch(
         if (mutation.psetName) {
           const { entityId, psetName } = mutation;
           // The session chose to delete beside a predefined set. Without that mark the name is refused (#14924).
-          replaySetOverlay(target, mutation, recordedSetOverlay(mutation, 'property'), () => mutation.besidePredefined === true
-            ? target.deletePropertySet(entityId, psetName, { besidePredefined: true }) : target.deletePropertySet(entityId, psetName));
+          replaySetOverlay(target, mutation, recordedSetOverlay(mutation, 'property'), () => {
+            if (journal) return journal.deletePropertySet(mutation, psetName);
+            return mutation.besidePredefined === true
+              ? target.deletePropertySet(entityId, psetName, { besidePredefined: true }) : target.deletePropertySet(entityId, psetName);
+          });
         }
         break;
 
@@ -328,7 +337,7 @@ export function applyMutationsBatch(
         break;
 
       case 'CREATE_ENTITY': {
-        if (recordCreation?.(mutation)) break;
+        if (journal?.recordCreation(mutation)) break;
         // A journal row carries no body. Only a separately restored body can
         // supply a record, and only a matching one supplies its chronology.
         console.warn(
@@ -354,12 +363,28 @@ export function applyMutationsBatch(
   }
 }
 
-/** Put a restored entity's creation at its journal position without writing the entity again. */
-export function recordRestoredCreation(history: Mutation[], mutation: Mutation, entity: NewEntity | undefined, modelId: string): boolean {
-  if (!entity?.creationId || entity.creationId !== mutation.id) return false;
-  if (!historyRow(history, mutation.id)) {
-    history.push({ id: mutation.id, type: 'CREATE_ENTITY', timestamp: mutation.timestamp, modelId,
-      entityId: entity.expressId, attributeName: entity.type });
-  }
-  return true;
+/** Preserve the order of restored creations and whole-property-set deletions on import and retry. */
+export function mutationJournalReplay(history: Mutation[], context: () => PropertyOverlayContext,
+  restoredEntity: (id: number) => NewEntity | undefined): JournalReplay {
+  return {
+    recordCreation(mutation) {
+      const entity = restoredEntity(mutation.entityId);
+      if (!entity?.creationId || entity.creationId !== mutation.id) return false;
+      if (!historyRow(history, mutation.id)) {
+        history.push({ id: mutation.id, type: 'CREATE_ENTITY', timestamp: mutation.timestamp, modelId: context().modelId,
+          entityId: entity.expressId, attributeName: entity.type });
+      }
+      return true;
+    },
+    deletePropertySet(mutation, name) {
+      const { id, entityId, besidePredefined } = mutation;
+      const incomingId = typeof id === 'string' && id.trim() ? id : undefined;
+      const previous = incomingId === undefined ? undefined : historyRow(history, incomingId);
+      if (previous?.type === 'DELETE_PROPERTY_SET' && previous.entityId === entityId
+        && previous.psetName === name && previous.besidePredefined === besidePredefined) return null;
+      // Keep the incoming identity when possible. An unrelated local row may
+      // already use it in a handwritten or legacy log.
+      return deletePropertySetOverlay(context(), entityId, name, besidePredefined, previous ? undefined : incomingId);
+    },
+  };
 }

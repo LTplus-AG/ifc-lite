@@ -35,3 +35,25 @@ it.each([undefined, 'different-creation'])('does not take chronology from a diff
     warn.mockRestore();
   }
 });
+
+it('retries an imported set deletion in place and keeps a distinct later delete (#15105)', () => {
+  const source = new MutablePropertyView(null, 'source');
+  source.setExpressIdWatermark(10);
+  const earlier = source.deletePropertySet(10, 'P');
+  const created = source.createEntity('IfcRelDefinesByProperties', ['1A00000000000000000011', null, null, null, ['#10'], '#31']);
+  const firstJournal = source.exportMutations();
+
+  const received = new MutablePropertyView(null, 'received');
+  received.restoreNewEntity(created);
+  received.importMutations(firstJournal);
+  received.importMutations(firstJournal);
+  expect(received.getMutations().map(row => row.id)).toEqual([earlier.id, created.creationId]);
+
+  const later = source.deletePropertySet(10, 'P');
+  received.importMutations(source.exportMutations());
+  expect(received.getMutations().map(row => [row.type, row.id])).toEqual([
+    ['DELETE_PROPERTY_SET', earlier.id],
+    ['CREATE_ENTITY', created.creationId],
+    ['DELETE_PROPERTY_SET', later.id],
+  ]);
+});

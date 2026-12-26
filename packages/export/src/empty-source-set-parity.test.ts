@@ -21,11 +21,8 @@ const fixture: {
 const refs = (slot: string) => Array.from(slot.matchAll(/#\d+/g), match => match[0]);
 
 describe('empty source set ownership (#15105)', () => {
-  const cases = fixture.cases.flatMap(test => test.newEntities
-    ? [{ test, reopen: false }, { test, reopen: true }]
-    : [{ test, reopen: false }]);
-  for (const { test, reopen } of cases) {
-    it(reopen ? `${test.name} (reopened)` : test.name, async () => {
+  for (const test of fixture.cases) {
+    it(test.name, async () => {
       const input = [...fixture.header, ...fixture.sources[test.source], ...fixture.footer].join('\n');
       const store = await new IfcParser().parseColumnar(new TextEncoder().encode(input).buffer, { disableWorkerScan: true });
       function makeView(): MutablePropertyView {
@@ -36,10 +33,8 @@ describe('empty source set ownership (#15105)', () => {
       }
       const view = makeView();
       const mutations = test.edits.map((edit, timestamp) => ({ id: String(timestamp), timestamp, modelId: 'model', ...edit }));
-      if (test.newEntities) {
-        const sourceMax = Math.max(...store.entityIndex.byId.keys());
-        view.setExpressIdWatermark(sourceMax);
-      }
+      const sourceMax = Math.max(...store.entityIndex.byId.keys());
+      if (test.newEntities) view.setExpressIdWatermark(sourceMax);
       let from = 0;
       for (const [index, row] of mutations.entries()) {
         if (row.type !== 'CREATE_ENTITY') continue;
@@ -50,12 +45,9 @@ describe('empty source set ownership (#15105)', () => {
         from = index + 1;
       }
       view.importMutations(JSON.stringify({ modelId: 'model', mutations: mutations.slice(from) }));
-      const savedView = reopen ? makeView() : view;
-      if (reopen) {
-        for (const entity of view.getNewEntities()) savedView.restoreNewEntity(entity);
-        savedView.importMutations(view.exportMutations());
-      }
-      const text = new TextDecoder().decode(new StepExporter(store, savedView).export({ schema: 'IFC4' }).content);
+      const exportStep = (edited: MutablePropertyView) => new TextDecoder().decode(new StepExporter(store, edited)
+        .export({ schema: 'IFC4', timeStamp: '2020-01-01T00:00:00' }).content);
+      const text = exportStep(view);
 
       const rows = new Map(text.split('\n').flatMap(line => {
         const id = /^#\d+/.exec(line)?.[0];
@@ -88,6 +80,23 @@ describe('empty source set ownership (#15105)', () => {
       }
       for (const guid of test.keepGuids) expect(text.split("'" + guid + "'")).toHaveLength(2);
       for (const record of test.keepRecords ?? []) expect(rows.has(record.slice(0, -1))).toBe(true);
+
+      const reopened = makeView();
+      const created = view.getNewEntities();
+      for (const entity of created) reopened.restoreNewEntity(entity);
+      const journal = view.exportMutations();
+      reopened.importMutations(journal);
+      const lastAuthoredId = Math.max(sourceMax, ...created.map(entity => entity.expressId));
+      const originalGuids = new Set([...input.matchAll(/'([0-9A-Za-z_$]{22})'/g)].map(match => match[1]));
+      const normalise = (output: string) => output.replace(
+        /^#(\d+)=(?:IFCPROPERTYSET|IFCELEMENTQUANTITY|IFCRELDEFINESBYPROPERTIES)\('([0-9A-Za-z_$]{22})'/gm,
+        (head, id: string, guid: string) => Number(id) > lastAuthoredId && !originalGuids.has(guid) ? head.replace(guid, '<GUID>') : head,
+      );
+      expect(normalise(exportStep(reopened)), 'reopened STEP').toBe(normalise(text));
+      if (created.length) {
+        reopened.importMutations(journal);
+        expect(normalise(exportStep(reopened)), 'STEP after retrying the import').toBe(normalise(text));
+      }
     });
   }
 });

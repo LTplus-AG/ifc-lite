@@ -23,6 +23,13 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI_ENTRY = resolve(__dirname, 'index.ts');
 
+// Each test spawns a fresh Node process with --experimental-transform-types and
+// a module-load hook. Under heavy CPU contention on a busy runner, a single
+// startup (especially `validate` on a structural model loading @ifc-lite/create)
+// can exceed Vitest's 5 s default (~5.6–8.5 s measured on 4 contended cores).
+// Give every single-command test one explicit per-file timeout with headroom.
+const CLI_SUBPROCESS_TIMEOUT_MS = 20_000;
+
 const HOOK_SOURCE = `
 import { registerHooks } from 'node:module';
 import { existsSync, writeSync } from 'node:fs';
@@ -253,7 +260,7 @@ afterAll(async () => {
   if (workDir) await rm(workDir, { recursive: true, force: true });
 });
 
-describe('CLI startup module budget (clock-free)', () => {
+describe('CLI startup module budget (clock-free)', { timeout: CLI_SUBPROCESS_TIMEOUT_MS }, () => {
   it('info on a plain IFC does not load heavy packages or sdk', () => {
     const res = runTraced(['info', basePath, '--json']);
     expect(res.status).toBe(0);
@@ -295,22 +302,28 @@ describe('CLI startup module budget (clock-free)', () => {
     expect(res.roots.has('sdk')).toBe(false);
   });
 
-  it('query avoids heavy packages and sdk root with --type, --where and --sum', () => {
+  it('query avoids heavy packages and sdk root with --type and --where', () => {
     const res = runTraced(['query', basePath, '--type', 'IfcWall', '--where', 'Pset_WallCommon.FireRating=REI60', '--json']);
     expect(res.status).toBe(0);
     const rows = JSON.parse(res.stdout);
     expect(rows).toHaveLength(1);
     expect(rows[0].name).toBe('Wall A');
+
+    for (const pkg of FORBIDDEN_PACKAGES) {
+      expect(res.packages.has(pkg), `query unexpectedly loaded @ifc-lite/${pkg}`).toBe(false);
+    }
+    expect(res.roots.has('sdk')).toBe(false);
+  });
+
+  it('query avoids heavy packages and sdk root with --type and --sum', () => {
     const sum = runTraced(['query', basePath, '--type', 'IfcWall', '--sum', 'GrossVolume', '--json']);
     expect(sum.status).toBe(0);
     expect(JSON.parse(sum.stdout).total).toBe(2.5);
 
-    for (const run of [res, sum]) {
-      for (const pkg of FORBIDDEN_PACKAGES) {
-        expect(run.packages.has(pkg), `query unexpectedly loaded @ifc-lite/${pkg}`).toBe(false);
-      }
-      expect(run.roots.has('sdk')).toBe(false);
+    for (const pkg of FORBIDDEN_PACKAGES) {
+      expect(sum.packages.has(pkg), `query unexpectedly loaded @ifc-lite/${pkg}`).toBe(false);
     }
+    expect(sum.roots.has('sdk')).toBe(false);
   });
 
   it('ask avoids heavy packages and sdk root while answering a question', () => {
@@ -354,7 +367,7 @@ describe('CLI startup module budget (clock-free)', () => {
   });
 });
 
-describe('CLI edge-case and error equivalence', () => {
+describe('CLI edge-case and error equivalence', { timeout: CLI_SUBPROCESS_TIMEOUT_MS }, () => {
   it('info names a CRS that has neither a name nor a conversion', () => {
     const res = runTraced(['info', unnamedCrsPath]);
     expect(res.status).toBe(0);
@@ -381,26 +394,27 @@ describe('CLI edge-case and error equivalence', () => {
     expect(res.packages.has('create')).toBe(true);
   });
 
-  it('rejects empty, damaged, and missing files with exit 1 and error on stderr', () => {
-    for (const cmd of [['info', emptyPath], ['info', damagedPath], ['info', join(workDir, 'missing.ifc')], ['props', damagedPath, '--id', '1'], ['validate', emptyPath]]) {
-      const res = runTraced(cmd);
-      expect(res.status, `expected exit 1 for ${cmd.join(' ')}`).toBe(1);
-      expect(res.stdout).toBe('');
-      expect(res.stderr).toContain('Error');
-    }
+  it.each([
+    ['info on empty file', () => ['info', emptyPath]],
+    ['info on damaged file', () => ['info', damagedPath]],
+    ['info on missing file', () => ['info', join(workDir, 'missing.ifc')]],
+    ['props on damaged file', () => ['props', damagedPath, '--id', '1']],
+    ['validate on empty file', () => ['validate', emptyPath]],
+  ] as const)('rejects %s with exit 1 and error on stderr', (_label, buildCmd) => {
+    const cmd = buildCmd();
+    const res = runTraced(cmd);
+    expect(res.status, `expected exit 1 for ${cmd.join(' ')}`).toBe(1);
+    expect(res.stdout).toBe('');
+    expect(res.stderr).toContain('Error');
   });
 
-  it('rejects unknown command and bad flags with exit 1', () => {
-    const unknown = runTraced(['no-such-cmd']);
-    expect(unknown.status).toBe(1);
-    expect(unknown.stderr).toContain('Unknown command: no-such-cmd');
-
-    const badId = runTraced(['props', basePath, '--id', 'not-an-id']);
-    expect(badId.status).toBe(1);
-    expect(badId.stderr).toContain('--id must be an express ID');
-
-    const badFormat = runTraced(['export', basePath, '--format', 'bogus']);
-    expect(badFormat.status).toBe(1);
-    expect(badFormat.stderr).toContain('Unknown format: bogus');
+  it.each([
+    ['unknown command', () => ['no-such-cmd'], 'Unknown command: no-such-cmd'],
+    ['non-numeric props --id', () => ['props', basePath, '--id', 'not-an-id'], '--id must be an express ID'],
+    ['unknown export --format', () => ['export', basePath, '--format', 'bogus'], 'Unknown format: bogus'],
+  ] as const)('rejects %s with exit 1', (_label, buildCmd, expectedStderr) => {
+    const res = runTraced(buildCmd());
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain(expectedStderr);
   });
 });

@@ -9,6 +9,8 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { reshapeSceneKeepingPresentInstanced } from '../components/viewer/geometry-rebuild.js';
 import { subscribeModelRotationSync } from '../components/viewer/useModelRotationSync.js';
 import { getGlobalRenderer } from '../lib/renderer-ref.js';
+import { withStoredModelsInMemory } from '../lib/geometry-backing/stored-model-residency.js';
+import { convergeFederationRtcFrame } from '../hooks/ingest/federationRtcRebase.js';
 import { gatherClashElements } from '../lib/clash/gather-elements.js';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '../services/opfs-cache/opfs-analysis-backing.js';
 import { useViewerStore, type FederatedModel } from '../store/index.js';
@@ -72,3 +74,11 @@ export function rebuildScene(): Array<[number, number]> {
   scene.flushPending(device, pipeline, 1000);
   return [...scene.getTriangleCounts?.() ?? []].sort(([a], [b]) => a - b);
 }
+
+/** Read the shapes of `modelId` into memory, as a change that rewrites them does first. */
+export async function bringIntoMemory(modelId: string, commit = () => {}): Promise<void> {
+  await withStoredModelsInMemory(useViewerStore, { modelIds: [modelId], rewrites: [modelId], commit });
+}
+
+/** Move `modelId` to the frame it shares with the others, as adding a second model does. */
+export const moveToSharedFrame = (modelId: string): Promise<void> => bringIntoMemory(modelId, convergeFederationRtcFrame);

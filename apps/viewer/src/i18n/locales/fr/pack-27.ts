@@ -127,6 +127,7 @@ export const pack27Fr = {
   "modelLoad.storedUnreadable": "« {model} » reste à sa place, car certaines de ses formes n’ont pas pu être lues. Si un aperçu d’apparence est ouvert, appliquez-le ou annulez-le d’abord. Sinon, rouvrez le fichier.",
   "modelLoad.storedTooLarge": "« {model} » reste à sa place, car la mémoire ne suffit pas pour ses formes. Fermez d’autres modèles et onglets, puis réessayez.",
   "modelLoad.placementChanged": "Rien n’a été déplacé, car la position des modèles a changé entre-temps. Veuillez réessayer.",
+  "modelLoad.replayedMeanwhile": "Rien n’a été déplacé, car vous avez utilisé Annuler ou Rétablir entre-temps. Veuillez réessayer.",
   "modelLoad.addedModelRemoved": "« {added} » a été refermé, car il n’a pas pu être placé dans une position commune avec les autres modèles. {reason}",
   "modelLoad.savedPositionHeldBack": "« {model} » a été ouvert sans sa position enregistrée, car l’onglet s’est fermé la dernière fois qu’elle était appliquée. La position est toujours enregistrée.",
   "modelLoad.savedPositionApply": "Appliquer la position enregistrée",

@@ -22,6 +22,8 @@ function onlyRebased(then: ModelPlacement, now: ModelPlacement, state: Placement
     state.undo.length === previous.undo.length && state.undo.at(-1)?.id === previous.undo.at(-1)?.id;
 }
 
+const noTurns = () => () => {};
+
 /** The place of a model that stands as it was opened, because its saved heading is not in effect. Nothing is saved for it. */
 const asOpened = (unread: 'loading' | 'failed'): ModelPlacement => ({ translation: ZERO_TRANSLATION, rotation: ZERO_ROTATION, locked: false, unread });
 
@@ -38,7 +40,12 @@ function savedWithoutHeading(id: string): boolean {
   }
 }
 
-export function useModelPlacementPersistence(): void {
+/**
+ * Restores and saves the places of the models. `subscribeTurns` turns their shapes on a change of the store. It comes
+ * between the two parts of this: the heading of a loading model has to follow the model's frame before the shapes are
+ * turned, and a turn that memory does not suffice for is taken back, so nothing is saved before it (#14787).
+ */
+export function useModelPlacementPersistence(subscribeTurns: () => () => void = noTurns): void {
   // Object identity distinguishes an automatic restore from a later explicit
   // move, lock, reset or import, including an edit subsequently undone.
   const automatic = useRef(new Map<string, ModelPlacement>());
@@ -99,7 +106,8 @@ export function useModelPlacementPersistence(): void {
         finally { restoring.current = false; }
         return true;
       };
-      void Promise.resolve(withStoredModelsInMemory(useViewerStore, { modelIds: [id], rewrites: [id], commit: () => {
+      // In a promise from the start: shapes that are in memory meanwhile are turned at once, and that can fail as well.
+      void new Promise<void>((resolve) => resolve(withStoredModelsInMemory(useViewerStore, { modelIds: [id], rewrites: [id], commit: () => {
         if (!replaceWaiting()) return;
         restore(true);
         const { models, modelPlacement } = useViewerStore.getState();
@@ -107,13 +115,15 @@ export function useModelPlacementPersistence(): void {
         if (lastFrameKey.current === foundIn || !hash || !alone || modelPlacement.placements.has(id)) return;
         // Not `restoring`: it is saved for the new frame. A stored model is moved to no frame before this read, so its pivot holds.
         useViewerStore.setState({ modelPlacement: { ...modelPlacement, placements: new Map(modelPlacement.placements).set(id, found), revision: modelPlacement.revision + 1 } });
-      } })).then(() => endNote?.(true), (error: unknown) => {
+      } }))).then(() => endNote?.(true), (error: unknown) => {
         endNote?.();
         // In the frame of now, a place without a heading may be saved for it: that one needs no shapes.
         if (lastFrameKey.current !== foundIn && savedWithoutHeading(id)) { if (replaceWaiting()) restore(); return; }
         const failed = asOpened('failed');
-        loading.current.delete(id); // looked up again within the commit that was taken back
-        if (replaceWaiting(failed)) automatic.current.set(id, failed);
+        if (replaceWaiting(failed)) {
+          automatic.current.set(id, failed);
+          loading.current.delete(id); // looked up again within the commit that was taken back
+        }
         if (error instanceof StoredModelChangeRefused && error.reason === 'closed') return;
         console.warn('[Reposition] The shapes of a model with a saved heading were not read:', error);
         toast.error(error instanceof StoredModelChangeRefused ? error.message : translate('notices.placement.notRestored'));
@@ -202,7 +212,6 @@ export function useModelPlacementPersistence(): void {
       toast.error(translate('notices.placement.notRestored'));
     }
   }, [enterFrame, save]);
-  useEffect(() => restore(), [models, anchor, restore]);
 
   /** Keeps the headings of loading models where they belong. Whether one is to be saved, see `followLoadingPivots`. */
   const follow = useCallback((ended?: string): boolean => {
@@ -226,16 +235,25 @@ export function useModelPlacementPersistence(): void {
       if (model && isLoading(model)) ended.current.set(id, model.loadedAt);
       if (loading.current.has(id)) follow(id);
     });
-    const stopStore = useViewerStore.subscribe((changed, previous) => {
+    let readElsewhere = false;
+    const stopFollowing = useViewerStore.subscribe((changed, previous) => {
       for (const id of ended.current.keys()) if (!changed.models.has(id)) ended.current.delete(id);
       // Restoration must not rewrite the saved source record (especially while
       // duplicate instances make automatic binding ambiguous).
       if (restoring.current) return;
       // Before anything is saved, and in the same step as the load that made a model's frame known: by the model's record,
       // or by geometry that is shown before its record has it.
-      const readElsewhere = loading.current.size > 0
-        && (changed.models !== previous.models || changed.geometryResult !== previous.geometryResult) && follow();
-      const state = useViewerStore.getState();
+      if (loading.current.size > 0 && (changed.models !== previous.models || changed.geometryResult !== previous.geometryResult) && follow()) readElsewhere = true;
+    });
+    const stopTurns = subscribeTurns();
+    // Not the state the store hands over: a turn changes the store again before this hears of the first change, and by the
+    // state in between, a heading set by the user would look like one that only followed its frame.
+    let seen = useViewerStore.getState();
+    const stopSaving = useViewerStore.subscribe(() => {
+      const state = useViewerStore.getState(), previous = seen, readOtherwise = readElsewhere;
+      seen = state;
+      if (restoring.current) return;
+      readElsewhere = false;
       for (const [id, placement] of automatic.current) {
         const now = state.modelPlacement.placements.get(id);
         if (now === placement) continue;
@@ -256,7 +274,7 @@ export function useModelPlacementPersistence(): void {
       // `models` guard otherwise stays, so a plain model load (no identity
       // change) does not write until the restore effect has run.
       const frameChanged = enterFrame(state);
-      if (!readElsewhere && (frameChanged
+      if (!readOtherwise && (frameChanged
         ? !state.modelPlacement.placements.size && state.modelPlacement.realignedFrameKey === previous.modelPlacement.realignedFrameKey
         : state.models !== previous.models ||
           (state.modelPlacement.placements === previous.modelPlacement.placements &&
@@ -267,6 +285,8 @@ export function useModelPlacementPersistence(): void {
         toast.error(translate('notices.placement.notSaved'));
       }
     });
-    return () => { stopNotice(); stopEnded(); stopStore(); };
-  }, [follow, enterFrame, save]);
+    return () => { stopNotice(); stopEnded(); stopFollowing(); stopTurns(); stopSaving(); };
+  }, [follow, enterFrame, save, subscribeTurns]);
+  // After the subscriptions, so that the shapes are turned within the commit that sets a saved heading.
+  useEffect(() => restore(), [models, anchor, restore]);
 }

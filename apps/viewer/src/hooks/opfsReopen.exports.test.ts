@@ -38,10 +38,9 @@ import type { CompareResult } from '../store/slices/compareSlice.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
 import { cleanup, render } from '../test/render.js';
 import { addStoredModel, disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, wall } from '../test/reopened-model-fixture.js';
-import { rebuildScene } from '../test/reopened-model-control.js';
+import { bringIntoMemory, moveToSharedFrame, rebuildScene } from '../test/reopened-model-control.js';
 import { fixtureModel } from '../test/store-fixture.js';
 import { instancedModelRangeOf, withInstancedMeshes, withReleasedExportGeometry } from '../utils/instancedExport.js';
-import { bringInStoredModelsToRealign, convergeAfterAdd, endAdd, hideUntilConverged } from './ingest/federationStoredModels.js';
 import { realignFederationModels, type RealignableModel } from './ingest/federationRealign.js';
 import { gatherProvedVolumes } from './useZoneApportionment.js';
 
@@ -170,9 +169,7 @@ const PLACES: Record<string, () => Promise<void>> = {
   // Only a model without instanced shapes is moved. First in this file: the store remembers for good which model ids had any.
   'moved to the frame of a second model': async () => {
     addAnnex(1000);
-    const added = hideUntilConverged('annex');
-    assert.equal(await convergeAfterAdd(added), true);
-    endAdd(added);
+    await moveToSharedFrame(MODEL);
   },
   turned: async () => { await turn(Math.PI / 2); rebuildScene(); }, // as the viewport does after a turn
   'aligned to a second model': async () => {
@@ -182,7 +179,7 @@ const PLACES: Record<string, () => Promise<void>> = {
       const mapConversion: MapConversion = { id: 1, sourceCRS: 2, targetCRS: 3, eastings, northings: 0, orthogonalHeight: 0, xAxisAbscissa: 1, xAxisOrdinate: 0, scale: 1 };
       return spatialReferenceFromIfc({ mapConversion, projectedCRS, lengthUnitScale: 1 });
     };
-    assert.notEqual(await bringInStoredModelsToRealign('annex'), 'refused');
+    await bringIntoMemory(MODEL);
     const result = await realignFederationModels<RealignableModel>({
       models: [...state().models], anchorModelId: 'annex', anchorModel: annex,
       resolveGeoref: (id, { geometryResult }) => ({ spatialReference: placed(id === MODEL ? 0 : 500), coordinateInfo: geometryResult?.coordinateInfo }),

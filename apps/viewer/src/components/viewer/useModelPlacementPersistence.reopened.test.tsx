@@ -11,7 +11,7 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, it, mock } from 'node:test';
-import { act } from 'react';
+import { act, createElement } from 'react';
 import { getToasts } from '@/components/ui/toast-store';
 import { cancelActivity, useActivityJournal } from '@/lib/activity/activity-journal';
 import { keepsFlatMeshesStored } from '@/lib/geometry-backing/stored-flat-meshes';
@@ -22,9 +22,10 @@ import { useViewerStore } from '@/store';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
 import { resolve as t } from '@/i18n/registry';
 import { cleanup, render } from '@/test/render';
-import { holdReads, modelNamed, shapes, turnInstancedShapes } from '@/test/reopened-model-control';
+import { bringIntoMemory, holdReads, modelNamed, shapes, turnInstancedShapes } from '@/test/reopened-model-control';
 import { firstOpening, installBrowser, MODEL, reopen, restoreBrowser } from '@/test/reopened-model-fixture';
 import { fixtureModel } from '@/test/store-fixture';
+import { useModelAssetsSync } from './useModelAssetsSync';
 import { useModelPlacementPersistence } from './useModelPlacementPersistence';
 import { subscribeModelRotationSync } from './useModelRotationSync';
 
@@ -33,6 +34,7 @@ const state = () => useViewerStore.getState();
 const heading = () => placementFor(state().modelPlacement, MODEL).rotation.angle;
 const savedHeading = () => restoreWorkspacePlacements(localStorage, { ...state(), modelPlacement: emptyPlacementState() }).get(MODEL)?.rotation.angle;
 function Harness() { useModelPlacementPersistence(); return null; }
+let harness: () => null = Harness;
 
 let unsubscribe = () => {};
 before(() => { installBrowser(); unsubscribe = subscribeModelRotationSync(); });
@@ -49,7 +51,7 @@ async function open(how: typeof firstOpening | typeof reopen) {
   useViewerStore.setState({ modelPlacement: emptyPlacementState() });
   await how();
   turnInstancedShapes();
-  render(<Harness />);
+  render(createElement(harness));
 }
 const identify = () => act(() => state().updateModel(MODEL, { sourceContentHash: 'same-source' }));
 const settled = (condition: () => boolean) => act(async () => {
@@ -147,13 +149,13 @@ for (const [how, opening] of [['reopened', reopen], ['first opened', firstOpenin
   });
 }
 
-for (const end of ['complete', 'error'] as const) {
-  it(`#14787 a saved heading that memory did not suffice for while the model was loading is still saved after a move (load ends: ${end})`, async () => {
+for (const end of ['complete', 'error'] as const) for (const [how, opening] of [['reopened', reopen], ['first opened', firstOpening]] as const) {
+  it(`#14787 a saved heading that memory did not suffice for while a ${how} model was loading is still saved after a move (load ends: ${end})`, async () => {
     const turned = await saveHeading();
-    await open(firstOpening);
+    await open(opening);
     act(() => state().updateModel(MODEL, { loadState: 'streaming-geometry' }));
-    await withoutMemoryToTurn(async () => { identify(); });
     const unread = () => placementFor(state().modelPlacement, MODEL).unread;
+    await withoutMemoryToTurn(async () => { identify(); await settled(() => unread() === 'failed'); });
     assert.deepEqual([heading(), unread()], [0, 'failed']);
     act(() => state().updateModel(MODEL, { loadState: end }));
     assert.deepEqual([heading(), unread()], [0, 'failed'], 'the end of the load does not make it an ordinary place');
@@ -166,6 +168,48 @@ for (const end of ['complete', 'error'] as const) {
     assert.deepEqual(await shapes(), turned, 'the next opening applies it');
   });
 }
+
+/** Everything the app hangs onto the models, in its order; the tests above turn and save in an order of their own. */
+function AppHarness() {
+  useModelAssetsSync({ rendererRef: { current: null }, isInitialized: false, gpuRecoveryEpoch: 0, pointClouds: null, hasMeshes: true, geometry: null });
+  return null;
+}
+async function inTheApp(run: () => Promise<void>): Promise<void> {
+  unsubscribe();
+  harness = AppHarness;
+  try { await run(); } finally { cleanup(); harness = Harness; unsubscribe = subscribeModelRotationSync(); }
+}
+const applyTurn = async (rotation = QUARTER) => { await act(async () => { await state().setModelRotation([MODEL], rotation); }); };
+
+it('#14787 a turn that memory does not suffice for is not saved, and is not there at the next opening', () => inTheApp(async () => {
+  await open(firstOpening);
+  identify();
+  const unturned = await shapes();
+  await withoutMemoryToTurn(() => assert.rejects(applyTurn(), RangeError));
+  assert.deepEqual([heading(), savedHeading()], [0, undefined]);
+  await open(firstOpening);
+  identify();
+  assert.equal(heading(), 0);
+  assert.deepEqual(await shapes(), unturned);
+  await applyTurn();
+  assert.equal(savedHeading(), QUARTER.angle, 'one that is carried out is saved');
+}));
+
+it('#14787 a turn that memory does not suffice for leaves the saved heading saved', () => inTheApp(async () => {
+  await saveHeading();
+  await open(firstOpening);
+  await withoutMemoryToTurn(async () => { identify(); await assert.rejects(applyTurn({ ...QUARTER, angle: 1 }), RangeError); });
+  assert.deepEqual([heading(), savedHeading()], [0, QUARTER.angle]);
+}));
+
+it('#14787 a restored heading that the user gives another centre is saved with it', () => inTheApp(async () => {
+  await saveHeading();
+  await open(firstOpening);
+  identify();
+  assert.equal(heading(), QUARTER.angle);
+  await applyTurn({ ...QUARTER, pivot: [1, 0, 0] });
+  assert.deepEqual(restoreWorkspacePlacements(localStorage, { ...state(), modelPlacement: emptyPlacementState() }).get(MODEL)?.rotation, { ...QUARTER, pivot: [1, 0, 0] });
+}));
 const heldBack = () => getToasts().find(({ message }) => message === t('modelLoad.savedPositionHeldBack', { model: 'house' }));
 /** What is left in the browser when the tab is lost while the saved heading is applied. */
 async function loseTab(): Promise<string> {
@@ -180,6 +224,39 @@ async function loseTab(): Promise<string> {
   localStorage.setItem(NOTE, note);
   return note;
 }
+
+it('#14787 a held-back heading whose shapes came into memory meanwhile, and that memory does not suffice for, stays saved', async () => {
+  const turned = await saveHeading();
+  await loseTab();
+  await open(reopen);
+  identify();
+  const action = heldBack()?.action;
+  assert.ok(action && !Array.isArray(action));
+  await act(async () => { await bringIntoMemory(MODEL); }); // as re-meshing or an appearance edit does
+  await withoutMemoryToTurn(async () => {
+    act(() => action.onClick());
+    await settled(() => placementFor(state().modelPlacement, MODEL).unread === 'failed');
+  });
+  assert.deepEqual([heading(), savedHeading(), localStorage.getItem(NOTE)], [0, QUARTER.angle, null]);
+  await open(reopen);
+  identify();
+  await settled(() => heading() === QUARTER.angle);
+  assert.deepEqual(await shapes(), turned, 'the next opening applies it');
+});
+
+it('#14787 the end of one tab’s attempt leaves the note of another tab', async () => {
+  await saveHeading();
+  await open(reopen);
+  const read = holdReads(MODEL);
+  identify();
+  const own = localStorage.getItem(NOTE);
+  assert.ok(own);
+  const other = `${own}-other-tab`;
+  localStorage.setItem(NOTE, other);
+  window.dispatchEvent(new window.Event('pagehide'));
+  assert.equal(localStorage.getItem(NOTE), other);
+  await act(async () => { state().removeModel(MODEL); read.release(); });
+});
 
 it('#14787 when the tab was lost while a saved heading was applied, the model opens without it, and the user can still apply it', async () => {
   const turned = await saveHeading();

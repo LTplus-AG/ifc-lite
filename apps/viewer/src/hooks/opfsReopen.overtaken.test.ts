@@ -11,6 +11,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, it } from 'node:test';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { initSync } from '@ifc-lite/wasm';
 import { subscribeModelRotationSync } from '../components/viewer/useModelRotationSync.js';
 import { cancelActivity, useActivityJournal } from '../lib/activity/activity-journal.js';
@@ -25,6 +26,7 @@ import { emptyPlacementState, placementFor, type ModelPlacement } from '../lib/m
 import { modelRotationBaker } from '../lib/model-placement/rotation-bake.js';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '../services/opfs-cache/opfs-analysis-backing.js';
 import { useViewerStore } from '../store/index.js';
+import { ensureMutationAuthoringRuntime } from '../store/slices/mutationSlice.lazy.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
 import { resolve as t } from '../i18n/registry.js';
 import { holdReads, modelNamed, shapes, turnInstancedShapes } from '../test/reopened-model-control.js';
@@ -46,7 +48,8 @@ const refusedAs = (reason: StoredModelChangeRefused['reason'], message?: string)
 const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 let unsubscribe = () => {};
-before(() => {
+before(async () => {
+  await ensureMutationAuthoringRuntime();
   initSync({ module: readFileSync(new URL('../../../../packages/wasm/pkg/ifc-lite_bg.wasm', import.meta.url)) }); // assembles the GLB
   installBrowser();
   unsubscribe = subscribeModelRotationSync();
@@ -181,6 +184,58 @@ for (const [command, expected, act] of [
     assert.equal(at('other')[0], 5, 'and the way back is open');
   });
 }
+
+/** An edit of another model and a drawing reference, each with what takes it back or does it again. */
+const HISTORIES = {
+  'an edit of another model': {
+    make() {
+      useViewerStore.setState({ editEnabled: true, mutationViews: new Map([['other', new MutablePropertyView(null, 'other')]]) });
+      state().setProperty('other', 1, 'Pset_WallCommon', 'FireRating', 'EI60');
+    },
+    replay: (direction: 'undo' | 'redo') => state()[direction]('other'),
+    left: (direction: 'undo' | 'redo') => (direction === 'undo' ? state().undoStacks : state().redoStacks).get('other')?.length ?? 0,
+  },
+  'a drawing reference': {
+    make() { useViewerStore.setState({ referenceUndo: [{ id: 'reference', timestamp: 1, before: new Map(), after: new Map() }] }); },
+    replay: (direction: 'undo' | 'redo') => state().replayAppearanceReference(direction),
+    left: (direction: 'undo' | 'redo') => (direction === 'undo' ? state().referenceUndo : state().referenceRedo).length,
+  },
+};
+for (const [what, { make, replay, left }] of Object.entries(HISTORIES)) for (const direction of ['undo', 'redo'] as const) {
+  it(`#14787 ${direction} of ${what} while turns wait refuses them, and can itself be taken back`, async () => {
+    const refusal = refusedAs('moved', t('modelLoad.replayedMeanwhile'));
+    try {
+      make();
+      assert.equal(left('undo'), 1);
+      if (direction === 'redo') replay('undo');
+      const read = holdReads(MODEL);
+      const first = assert.rejects(importing({ [MODEL]: { rotation: QUARTER }, other: {} }), refusal);
+      const second = assert.rejects(importing({ other: { translation: [2, 0, 0] } }), refusal); // waits only behind the first
+      replay(direction);
+      read.release();
+      await Promise.all([first, second]);
+      await pause();
+      assert.deepEqual([at(), at('other'), isStored()], [[0, 0, false], [0, 0, false], true]);
+      const back = direction === 'undo' ? 'redo' : 'undo';
+      assert.equal(left(back), 1, 'still there');
+      replay(back);
+      assert.equal(left(direction), 1);
+      const again = turn();
+      await again;
+      assert.equal(at()[1], QUARTER.angle, 'a turn asked for after it is carried out');
+    } finally { useViewerStore.setState({ editEnabled: false, undoStacks: new Map(), redoStacks: new Map(), referenceUndo: [], referenceRedo: [] }); }
+  });
+}
+
+it('#14787 an edit made while a turn waits does not refuse it', async () => {
+  try {
+    const read = holdReads(MODEL), turning = turn();
+    HISTORIES['an edit of another model'].make();
+    read.release();
+    await turning;
+    assert.equal(at()[1], QUARTER.angle);
+  } finally { useViewerStore.setState({ editEnabled: false, undoStacks: new Map(), redoStacks: new Map() }); }
+});
 
 it('#14787 undo with nothing to undo leaves the waiting turn alone', async () => {
   const read = holdReads(MODEL), turning = turn();

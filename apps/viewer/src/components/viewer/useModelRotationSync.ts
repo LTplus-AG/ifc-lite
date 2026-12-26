@@ -1,7 +1,6 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { useEffect } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore, type ViewerState, type FederatedModel } from '@/store';
 import { placementFor } from '@/lib/model-placement/state';
@@ -172,7 +171,8 @@ export async function withModelRotationsUnbaked<T>(run: () => Promise<T>): Promi
 }
 
 /** Keep geometry in step with declared headings on every store change that can
- * move either. Returns the unsubscribe. */
+ * move either. Returns the unsubscribe. Synchronous, like the placement sync, so
+ * a pick cannot observe the committed heading before the geometry carries it. */
 export function subscribeModelRotationSync(): () => void {
   reconcileModelRotations(useViewerStore.getState());
   return useViewerStore.subscribe((state, previous) => {
@@ -182,13 +182,4 @@ export function subscribeModelRotationSync(): () => void {
       reconcileModelRotations(state, previous);
     }
   });
-}
-
-/** Subscribed synchronously, like the placement sync beside it, so a pick
- * cannot observe the committed heading before the geometry carries it. */
-export function useModelRotationSync(): void {
-  useEffect(() => {
-    const unsubscribe = subscribeModelRotationSync();
-    return () => { unsubscribe(); };
-  }, []);
 }

@@ -32,10 +32,9 @@ import { createSpatialAdapter } from '../sdk/adapters/spatial-adapter.js';
 import { useViewerStore } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
 import { fixtureModel } from '../test/store-fixture.js';
-import { rebuildScene } from '../test/reopened-model-control.js';
+import { moveToSharedFrame, rebuildScene } from '../test/reopened-model-control.js';
 import { editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, SHAPE_EDITS, SHAPELESS_EDITS, wall, withReleasedScene } from '../test/reopened-model-fixture.js';
 import { instancedModelRangeOf, withInstancedMeshes, withReleasedExportGeometry } from '../utils/instancedExport.js';
-import { convergeAfterAdd, endAdd, hideUntilConverged } from './ingest/federationStoredModels.js';
 import { runIdsBcfExport } from './ids/idsBcfExport.js';
 import { setGlobalRendererRef } from './useBCF.js';
 
@@ -91,9 +90,7 @@ it('#14787 the pictures of a report are aimed at a reopened model where the fram
   const annex = { ...fixtureModel('annex', { idOffset: 100 }), loadedAt: 1 }, { geometryResult } = model();
   annex.geometryResult = { meshes: [wall(101, 0, [1, 0, 0, 1])], totalVertices: 8, totalTriangles: 12, coordinateInfo: { ...geometryResult.coordinateInfo, wasmRtcOffset: { x: 1000, y: 2000, z: 0 } } };
   useViewerStore.setState(({ models }) => ({ models: new Map(models).set('annex', annex) }));
-  const added = hideUntilConverged('annex');
-  assert.equal(await convergeAfterAdd(added), true);
-  endAdd(added);
+  await moveToSharedFrame(MODEL);
   for (const ids of [[1], [1, 101], [101]]) assert.ok(await snapshots.capture(ids));
   assert.deepEqual(framed.slice(1), [[-1000, -999], [-1000, 1], [0, 1]], 'moved to the shared frame');
   stop();

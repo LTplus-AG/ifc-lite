@@ -112,13 +112,14 @@ function commitTurn(
     !equalRotation(placementFor(asked.modelPlacement, id).rotation, placementFor(first, id).rotation));
   let waited = false, frame = '';
   const compute = () => {
-    if (turn.refused) throw placementMovedMeanwhile();
+    if (turn.refused) throw turn.refused;
     const state = api.getState();
+    if (replayedSince(asked, state)) throw replayedMeanwhile();
     if (!waited) { waited = true; frame = placementFrameKey(state); } // asked for the first time: about to wait
     else if (placementFrameKey(state) !== frame || pendingMoveOtherThan(asked.modelPlacement.preview, state)) throw placementMovedMeanwhile();
     return next(state, waited);
   };
-  const overtaken = new AbortController(), turn: WaitingTurn = { ids: new Set(ids), replaces, overtaken, refused: false };
+  const overtaken = new AbortController(), turn: WaitingTurn = { asked, ids: new Set(ids), replaces, overtaken };
   const signal = guard?.signal ? AbortSignal.any([guard.signal, overtaken.signal]) : overtaken.signal;
   const done = withStoredModelsInMemory(api, { modelIds: turn.ids, rewrites: turned, guard: { ...guard, signal }, check: () => { compute(); }, commit: () => {
     const state = api.getState();
@@ -127,24 +128,27 @@ function commitTurn(
   } });
   if (!done) return undefined;
   waiting.add(turn);
-  return done.finally(() => { waiting.delete(turn); });
+  const unwatch = api.subscribe(() => { const now = api.getState(); overtake(waiting, (one) => replayedSince(one.asked, now), replayedMeanwhile); });
+  return done.finally(() => { waiting.delete(turn); unwatch(); });
 }
 
 /** A command that waits for the shapes of a reopened model. */
 interface WaitingTurn {
+  /** The state it was asked for in. */
+  asked: ViewerState;
   ids: ReadonlySet<string>;
   /** It sets the whole place of its models, so it would wipe a move made while it waits. */
   replaces: boolean;
   overtaken: AbortController;
-  /** Overtaken, but perhaps not taken out of the queue yet. */
-  refused: boolean;
+  /** Why it was overtaken. It may not be out of the queue yet. */
+  refused?: Error;
 }
 /** Refuse the waiting commands that would undo what the user did since. Call directly before that is carried out. */
-function overtake(waiting: ReadonlySet<WaitingTurn>, by: (turn: WaitingTurn) => boolean): void {
+function overtake(waiting: ReadonlySet<WaitingTurn>, by: (turn: WaitingTurn) => boolean, reason = placementMovedMeanwhile): void {
   const turns = [...waiting].filter(by);
   // All before the first is taken out: that lets the next one in the queue commit at once.
-  for (const turn of turns) turn.refused = true;
-  for (const turn of turns) turn.overtaken.abort(placementMovedMeanwhile());
+  for (const turn of turns) turn.refused = reason();
+  for (const turn of turns) turn.overtaken.abort(turn.refused);
 }
 /** Those that would wipe a move, or a lock, of one of `ids`. */
 const wipes = (ids: readonly string[]) => (turn: WaitingTurn) => turn.replaces && ids.some((id) => turn.ids.has(id));
@@ -155,6 +159,18 @@ function pendingMoveOtherThan(asked: PlacementState['preview'], { modelPlacement
   if (asked && preview.modelIds === asked.modelIds && preview.source === asked.source && preview.target === asked.target && equalTranslation(preview.delta, asked.delta)) return false;
   return Boolean(preview.source || preview.target || !equalTranslation(preview.delta, ZERO_TRANSLATION));
 }
+/**
+ * Whether the user took back or did again a command of any kind since `then`: an edit, a reference or a move. The command
+ * that waited would come on top of that as a new one, and clear what can be redone.
+ */
+function replayedSince(then: ViewerState, now: ViewerState): boolean {
+  if (then.redoStacks === now.redoStacks && then.referenceRedo === now.referenceRedo && then.modelPlacement.redo === now.modelPlacement.redo) return false;
+  const redoable = (state: ViewerState): unknown[] => [...state.modelPlacement.redo, ...(state.referenceRedo ?? []), ...[...state.redoStacks.values()].flat()];
+  const before = new Set(redoable(then));
+  if (redoable(now).some((command) => !before.has(command))) return true;
+  return before.size > 0 && [...now.modelPlacement.undo, ...(now.referenceUndo ?? []), ...[...now.undoStacks.values()].flat()].some((command) => before.has(command));
+}
+const replayedMeanwhile = () => new StoredModelChangeRefused(t('modelLoad.replayedMeanwhile'), 'moved');
 const placementMovedMeanwhile = () => new StoredModelChangeRefused(t('modelLoad.placementChanged'), 'moved');
 
 export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelPlacementSlice> = (set, get, api) => {

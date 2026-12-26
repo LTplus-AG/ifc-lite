@@ -32,11 +32,11 @@ import { collectSources } from '../lib/solar-analysis/geometry.js';
 import { readModelBounds } from '../sdk/adapters/model-bounds.js';
 import { useViewerStore } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
+import { bringIntoMemory, moveToSharedFrame } from '../test/reopened-model-control.js';
 import { fixtureModel } from '../test/store-fixture.js';
 import { disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, wall } from '../test/reopened-model-fixture.js';
 import { withReleasedExportGeometry } from '../utils/instancedExport.js';
 import { realignFederationModels, type RealignableModel } from './ingest/federationRealign.js';
-import { bringInStoredModelsToRealign, convergeAfterAdd, endAdd, hideUntilConverged } from './ingest/federationStoredModels.js';
 
 let unsubscribe = () => {};
 before(() => {
@@ -118,9 +118,8 @@ it('#14787 a reopened model moved to the frame of a second model is whole and in
     annex.ifcDataStore = { ...model().ifcDataStore };
     annex.geometryResult = { meshes: [wall(idOffset + 1, 0, [1, 0, 0, 1])], totalVertices: 8, totalTriangles: 12, coordinateInfo: { ...coordinateInfo, wasmRtcOffset: { x: 1000, y: 2000, z: 0 } } };
     useViewerStore.setState(({ models }) => ({ models: new Map(models).set('annex', annex) }));
-    const before = await analyses(), added = hideUntilConverged('annex');
-    assert.equal(await convergeAfterAdd(added), true);
-    endAdd(added);
+    const before = await analyses();
+    await moveToSharedFrame(MODEL);
     assert.deepEqual(model().geometryResult.coordinateInfo.wasmRtcOffset, { x: 1000, y: 2000, z: 0 }, 'the house follows the second model');
     await readAll('moved');
     const after = await analyses();
@@ -188,7 +187,7 @@ it('#14787 a reopened model aligned to another model is whole and in place for e
     annex.geometryResult = { meshes: [wall(idOffset + 1, 0, [1, 0, 0, 1])], totalVertices: 8, totalTriangles: 12, coordinateInfo: structuredClone(coordinateInfo) };
       useViewerStore.setState(({ models }) => ({ models: new Map(models).set('annex', annex) }));
       const apart = await analyses();
-      assert.notEqual(await bringInStoredModelsToRealign('annex'), 'refused', 'its shapes are read first');
+      await bringIntoMemory(MODEL); // its shapes are read first
       const result = await realignFederationModels<RealignableModel>({
         models: [...state().models], anchorModelId: 'annex', anchorModel: annex,
         resolveGeoref: (id, { geometryResult }) => ({ spatialReference: places[id], coordinateInfo: geometryResult?.coordinateInfo }),

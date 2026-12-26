@@ -4,12 +4,12 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
-import { georefRefusal, leftOutDetail } from './export-warning-details.js';
+import { georefRefusal, leftOutDetail, warningDetail } from './export-warning-details.js';
 import { MergedExporter } from './merged-exporter.js';
 import type { MergeModelInput } from './merged-exporter-types.js';
 import { StepExporter, type StepExportOptions } from './step-exporter.js';
 
-const model = (extra: readonly string[] = [], schema = 'IFC4') => new IfcParser().parseColumnar(new TextEncoder().encode(`ISO-10303-21;
+const model = (extra: readonly string[] = [], schema = 'IFC4', prefix = '$') => new IfcParser().parseColumnar(new TextEncoder().encode(`ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
 FILE_NAME('m.ifc','',(''),(''),'','','');
@@ -17,7 +17,7 @@ FILE_SCHEMA(('${schema}'));
 ENDSEC;
 DATA;
 #1=IFCPROJECT('0ProjectM000000000000m',$,'M',$,$,$,$,(#14),#9);
-#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.);
 #9=IFCUNITASSIGNMENT((#2));
 #10=IFCCARTESIANPOINT((0.,0.,0.));
 #13=IFCAXIS2PLACEMENT3D(#10,$,$);
@@ -78,5 +78,31 @@ describe('stats.warningDetails (#14777)', () => {
 
     const ifc2x3 = await new MergedExporter(inputs.slice(0, 1)).exportAsync({ schema: 'IFC2X3' });
     expect(ifc2x3.stats.warningDetails).toMatchObject([{ code: 'georefIfc2x3', editsLeftOut: true, model: 'North: wing' }]);
+  });
+
+  it('a merge that converts models to one length unit says which model each advisory is about', async () => {
+    // Millimetre models, the second with a Scale that the viewer cannot keep in metres.
+    const conversion = (scale: string) => [CRS, `#41=IFCMAPCONVERSION(#14,#40,1.,2.,3.,1.,0.,${scale});`];
+    const inputs: MergeModelInput[] = [
+      { id: 'p', name: 'Primary', dataStore: await model() },
+      { id: 'a', name: 'Same', dataStore: await model(conversion('1.'), 'IFC4', '.MILLI.') },
+      { id: 'b', name: 'Same', dataStore: await model(conversion('0.001'), 'IFC4', '.MILLI.') },
+      { id: 'c', name: 'Rail', dataStore: await model([], 'IFC4X3', '.MILLI.') },
+    ];
+    const kept = (name: string) => `Model "${name}" carries georeferencing, whose offsets normalize leaves in the CRS unit (a CRS without one is written in metres). If the model was georeferenced in its own unit, review the merged georeference.`;
+    const scale = 'The viewer cannot show its map conversion #41 (an id in "Same (b)") at its own scale in the merged unit, so its Scale is written as the IFC specification reads it.';
+    const options = { schema: 'IFC4', unitReconciliation: 'normalize' } as const;
+    const merger = new MergedExporter(inputs);
+    for (const { stats } of [merger.export(options), await merger.exportAsync(options)]) {
+      expect(stats.warningDetails).toEqual([
+        { code: 'mergeGeorefKept', params: { model: 'Same (a)' }, message: kept('Same (a)') },
+        { code: 'mergeGeorefKept', params: { model: 'Same (b)' }, message: `${kept('Same (b)')} ${scale}`,
+          also: [{ code: 'mergeConversionScale', params: { ids: '#41', model: 'Same (b)' }, message: scale }] },
+        { code: 'mergeUncoveredSchema', params: { model: 'Rail', schema: 'IFC4X3' }, message: 'Model "Rail" (IFC4X3) was normalized using the IFC4 length-attribute schema; length values on IFC4X3-specific entities (e.g. alignment / linear-referencing segment lengths and radii) may not have been rescaled. Verify infrastructure geometry.' },
+      ]);
+      for (const { message } of stats.warningDetails ?? []) expect(stats.warnings).toContain(message);
+    }
+    expect(warningDetail('mergeConversionScale', { ids: '#1, #2', model: 'b' }).message)
+      .toBe('The viewer cannot show its map conversions #1, #2 (ids in "b") at their own scale in the merged unit, so their Scale is written as the IFC specification reads it.');
   });
 });

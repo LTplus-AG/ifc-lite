@@ -5,6 +5,7 @@
 /** Russian texts of the exporter's warnings (#14777). */
 export const exportWarningsRu = {
   'exportWarning.ofModel': '{model}: {warning}',
+  'exportWarning.andAlso': '{line} {next}',
   'exportWarning.editsLeftOut': 'Изменения геопривязки не записаны. {reason}',
   'exportWarning.notExported': 'Геопривязка не экспортирована: {reason}',
   'exportWarning.sessionLeftOut': 'Изменения геопривязки из этого сеанса не записаны. При экспорте используется геопривязка файла или локальные координаты.',
@@ -24,4 +25,9 @@ export const exportWarningsRu = {
   'exportWarning.mapUnitsUnknownUnit': 'Не удалось перевести в метры единицы карты IfcProjectedCRS #{id}: нужная единица длины отсутствует, неоднозначна или не поддерживается. Единицы карты и операции с координатами не изменены.',
   'exportWarning.mapUnitsOtherOperation': 'Не удалось перевести в метры единицы карты IfcProjectedCRS #{id}: операция с координатами из файла не является IfcMapConversion. Единицы карты и операции с координатами не изменены.',
   'exportWarning.mapUnitsInvalidOperation': 'Не удалось перевести в метры единицы карты IfcProjectedCRS #{id}: у операции с координатами недопустимые смещения или масштаб. Единицы карты и операции с координатами не изменены.',
+  'exportWarning.mergeUncoveredSchema': 'Модель «{model}» ({schema}) переведена в общую единицу длины по атрибутам длины IFC4. Длины в классах, которые есть только в {schema} (например, длины и радиусы сегментов трассы), могли остаться без пересчёта. Проверьте геометрию инфраструктуры.',
+  'exportWarning.mergeGeorefKept': 'Модель «{model}» имеет геопривязку. При переводе в общую единицу длины смещения остаются в единице CRS (CRS без единицы записывается в метрах). Если модель была привязана в собственной единице, проверьте геопривязку объединённого файла.',
+  'exportWarning.mergeConversionScale': 'Просмотрщик не может показать картографические преобразования модели «{model}» в их масштабе в общей единице. Поэтому их Scale записан так, как его понимает спецификация IFC: {ids}.',
+  'exportWarning.mergeImplicitMapUnit': 'Единица карты ePSet_MapConversion в модели «{model}» остаётся неуказанной: нет ePSet_ProjectedCRS или не удалось записать MapUnit. Просмотрщик считает её метрами: {ids}.',
+  'exportWarning.mergeScaleLeft': 'Свойство Scale набора ePSet_MapConversion в модели «{model}» не удалось пересчитать. Поэтому просмотрщик показывает модель в общей единице в другом масштабе: {ids}.',
 } as const;

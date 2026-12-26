@@ -3,11 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * English texts of the exporter's warnings (#14777). Each `ExportWarningCode` of `@ifc-lite/export` has one, worded as the package words it.
+ * English texts of the exporter's warnings (#14777). Each `ExportWarningCode` of `@ifc-lite/export` has one, in the words of the package. Only the lines with a list of `ids` are worded for one record or more.
  * Registered by `lib/export/export-warnings.ts`; loads with an export.
  */
 export const exportWarningsEn = {
   'exportWarning.ofModel': '{model}: {warning}',
+  'exportWarning.andAlso': '{line} {next}',
   'exportWarning.editsLeftOut': 'Georeferencing edits were not written. {reason}',
   'exportWarning.notExported': 'Georeferencing was not exported: {reason}',
   'exportWarning.sessionLeftOut': 'Session georeferencing edits were not written; the export uses the file\'s own georeferencing or local coordinates.',
@@ -27,4 +28,9 @@ export const exportWarningsEn = {
   'exportWarning.mapUnitsUnknownUnit': 'Cannot normalize IfcProjectedCRS #{id} map units to metres: the applicable length unit is missing, ambiguous, or unsupported. Its map units and coordinate operations were preserved.',
   'exportWarning.mapUnitsOtherOperation': 'Cannot normalize IfcProjectedCRS #{id} map units to metres: a retained coordinate operation is not an IfcMapConversion. Its map units and coordinate operations were preserved.',
   'exportWarning.mapUnitsInvalidOperation': 'Cannot normalize IfcProjectedCRS #{id} map units to metres: a coordinate operation has invalid offsets or scale. Its map units and coordinate operations were preserved.',
+  'exportWarning.mergeUncoveredSchema': 'Model "{model}" ({schema}) was normalized using the IFC4 length-attribute schema; length values on {schema}-specific entities (e.g. alignment / linear-referencing segment lengths and radii) may not have been rescaled. Verify infrastructure geometry.',
+  'exportWarning.mergeGeorefKept': 'Model "{model}" carries georeferencing, whose offsets normalize leaves in the CRS unit (a CRS without one is written in metres). If the model was georeferenced in its own unit, review the merged georeference.',
+  'exportWarning.mergeConversionScale': 'The viewer cannot show map conversions of "{model}" at their own scale in the merged unit, so their Scale is written as the IFC specification reads it: {ids}.',
+  'exportWarning.mergeImplicitMapUnit': 'The map unit of ePSet_MapConversion in "{model}" stays implicit, with no ePSet_ProjectedCRS or no MapUnit normalize could write; the viewer reads it as metres: {ids}.',
+  'exportWarning.mergeScaleLeft': 'Normalize could not rewrite the Scale property of ePSet_MapConversion in "{model}", so the viewer shows it at another scale in the merged unit: {ids}.',
 } as const;

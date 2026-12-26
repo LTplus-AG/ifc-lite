@@ -9,6 +9,7 @@ type Key = keyof typeof exportWarningsEn extends `exportWarning.${infer Tail}` ?
 /** Startup validation metadata for the lazy texts of export warnings (#14777); checked against the catalogue in tests. */
 const shape = {
   'ofModel': ['model', 'warning'],
+  'andAlso': ['line', 'next'],
   'editsLeftOut': ['reason'],
   'notExported': ['reason'],
   'sessionLeftOut': [],
@@ -28,6 +29,11 @@ const shape = {
   'mapUnitsUnknownUnit': ['id'],
   'mapUnitsOtherOperation': ['id'],
   'mapUnitsInvalidOperation': ['id'],
+  'mergeUncoveredSchema': ['model', 'schema'],
+  'mergeGeorefKept': ['model'],
+  'mergeConversionScale': ['ids', 'model'],
+  'mergeImplicitMapUnit': ['ids', 'model'],
+  'mergeScaleLeft': ['ids', 'model'],
 } as const satisfies Record<Key, readonly string[]>;
 
 export function exportWarningMessageParameters(tail: string): readonly string[] | null {

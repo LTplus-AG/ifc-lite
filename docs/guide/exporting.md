@@ -785,8 +785,11 @@ warning a line is, so that an application can write it in its own language. Each
 entry has the line as `message`, a `code`, and the values in it as `params`, such as
 `{ code: 'georefMapUnit', params: { unit: 'YARD' } }`. `editsLeftOut` means that the
 georeferencing edits were not written, for the reason in `code`. In a merged export,
-`model` is the name in front of the line. So far only warnings about georeferencing
-and map units have an entry. Show the English line for the others.
+`model` is the name in front of the line. A line of several sentences has the first
+as `code` and `params`, and the others in `also`, each with its own `code` and `params`.
+So far only warnings about georeferencing, map units and the conversion of merged models
+to one length unit have an entry. The reasons why `normalizeMapGeometry` left a model as
+it is have none. Show the English line for the others.
 
 #### Save with source bytes preserved
 

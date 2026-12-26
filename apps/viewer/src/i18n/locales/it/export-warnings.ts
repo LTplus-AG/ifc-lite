@@ -5,6 +5,7 @@
 /** Italian texts of the exporter's warnings (#14777). */
 export const exportWarningsIt = {
   'exportWarning.ofModel': '{model}: {warning}',
+  'exportWarning.andAlso': '{line} {next}',
   'exportWarning.editsLeftOut': 'Le modifiche alla georeferenziazione non sono state scritte. {reason}',
   'exportWarning.notExported': 'La georeferenziazione non è stata esportata: {reason}',
   'exportWarning.sessionLeftOut': 'Le modifiche alla georeferenziazione di questa sessione non sono state scritte. L’esportazione usa la georeferenziazione del file o coordinate locali.',
@@ -24,4 +25,9 @@ export const exportWarningsIt = {
   'exportWarning.mapUnitsUnknownUnit': 'Impossibile convertire in metri le unità di mappa di IfcProjectedCRS #{id}: l’unità di lunghezza applicabile manca, è ambigua o non è supportata. Le unità di mappa e le operazioni sulle coordinate sono rimaste invariate.',
   'exportWarning.mapUnitsOtherOperation': 'Impossibile convertire in metri le unità di mappa di IfcProjectedCRS #{id}: un’operazione sulle coordinate del file non è un IfcMapConversion. Le unità di mappa e le operazioni sulle coordinate sono rimaste invariate.',
   'exportWarning.mapUnitsInvalidOperation': 'Impossibile convertire in metri le unità di mappa di IfcProjectedCRS #{id}: un’operazione sulle coordinate ha spostamenti o una scala non validi. Le unità di mappa e le operazioni sulle coordinate sono rimaste invariate.',
+  'exportWarning.mergeUncoveredSchema': 'Il modello «{model}» ({schema}) è stato convertito nell’unità di lunghezza comune in base agli attributi di lunghezza di IFC4. Le lunghezze delle classi presenti solo in {schema} (ad esempio lunghezze e raggi dei segmenti di tracciato) potrebbero non essere state convertite. Verificare la geometria delle infrastrutture.',
+  'exportWarning.mergeGeorefKept': 'Il modello «{model}» è georeferenziato. Nella conversione all’unità di lunghezza comune gli spostamenti restano nell’unità del CRS (un CRS senza unità viene scritto in metri). Se il modello è stato georeferenziato nella propria unità, verificare la georeferenziazione del file unito.',
+  'exportWarning.mergeConversionScale': 'Il visualizzatore non può mostrare conversioni cartografiche di «{model}» alla loro scala nell’unità comune. Il loro Scale viene quindi scritto secondo la specifica IFC: {ids}.',
+  'exportWarning.mergeImplicitMapUnit': 'L’unità di mappa di ePSet_MapConversion in «{model}» resta non indicata, perché ePSet_ProjectedCRS manca o non è stato possibile scrivere MapUnit. Il visualizzatore la legge come metri: {ids}.',
+  'exportWarning.mergeScaleLeft': 'Non è stato possibile convertire la proprietà Scale di ePSet_MapConversion in «{model}». Il visualizzatore mostra quindi il modello a un’altra scala nell’unità comune: {ids}.',
 } as const;

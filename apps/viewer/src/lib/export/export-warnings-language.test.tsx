@@ -25,7 +25,7 @@ const TAGS = ['de', 'fr', 'it', 'ru'] as const;
 before(async () => { for (const tag of TAGS) registerLocale(tag, (await import(`../../i18n/locales/${tag}.ts`)).default); });
 afterEach(() => { cleanup(); act(() => setLocale('en')); });
 
-const store = () => parseStep(new TextEncoder().encode(`ISO-10303-21;
+const store = (prefix = '$', records = '') => parseStep(new TextEncoder().encode(`ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
 FILE_NAME('m.ifc','',(''),(''),'','','');
@@ -33,11 +33,12 @@ FILE_SCHEMA(('IFC4'));
 ENDSEC;
 DATA;
 #1=IFCPROJECT('0ProjectM000000000000m',$,'M',$,$,$,$,(#14),#9);
-#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.);
 #9=IFCUNITASSIGNMENT((#2));
 #10=IFCCARTESIANPOINT((0.,0.,0.));
 #13=IFCAXIS2PLACEMENT3D(#10,$,$);
 #14=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#13,$);
+${records}
 ENDSEC;
 END-ISO-10303-21;
 `));
@@ -97,6 +98,25 @@ test('#14777 a merge names the model in front of the translated warning, cropped
     assert.deepEqual(shown.map((warning) => shownWarning(warning)).filter((line) => german.includes(line)), german);
   }
   assert.ok(cropped.warnings.includes(`Nord: Haus: ${YARD_EN}`), 'scripts read English');
+});
+
+test('#14777 a merge into one length unit names the model and every sentence in the language', async () => {
+  const inputs: MergeModelInput[] = [
+    { id: 'a', name: 'Haupt', dataStore: await store() },
+    { id: 'b', name: 'Nord', dataStore: await store('.MILLI.', "#40=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#2);\n#41=IFCMAPCONVERSION(#14,#40,1.,2.,3.,1.,0.,0.001);") },
+  ];
+  const { stats } = await new MergedExporter(inputs).exportAsync({ schema: 'IFC4', unitReconciliation: 'normalize' });
+  const shown = exportWarnings(stats);
+  assert.deepEqual(shown.map(englishWarning), stats.warnings);
+  setLocale('de');
+  const line = shown.map((warning) => shownWarning(warning)).find((text) => text.includes('Nord')) ?? '';
+  assert.match(line, /^Das Modell „Nord“ ist georeferenziert\. .* Der Viewer kann Kartenumrechnungen aus „Nord“ .* versteht: #41\.$/);
+  for (const tag of ['fr', 'it', 'ru']) {
+    setLocale(tag);
+    const text = shown.map((warning) => shownWarning(warning)).find((each) => each.includes('#41')) ?? '';
+    assert.doesNotMatch(text, /carries georeferencing|cannot show|exportWarning/, tag);
+    assert.match(text, /Nord.*Nord.*#41\.$/, tag);
+  }
 });
 
 test('#14777 an export through STEP bytes says in the language what happened to the georeferencing edits', async () => {

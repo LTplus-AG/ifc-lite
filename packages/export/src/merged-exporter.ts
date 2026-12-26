@@ -109,7 +109,7 @@ export class MergedExporter {
     let isFirstModel = true;
     const unitWarnings = new UnitWarnings();
     let normalizedModelCount = 0;
-    const normalizeWarnings = new Set<string>(repeatedIds);
+    const normalizeWarnings = new Set<string>(repeatedIds), warningDetails: ExportWarningDetail[] = [];
     const [slotFill, ifc4Slots, enums] = [new Ifc2x3SlotFill(), new Ifc4SlotCheck(), mergedEnums(schema)];
 
     for (const [modelIndex, model] of models.entries()) {
@@ -125,7 +125,7 @@ export class MergedExporter {
       if (!isFirstModel) unitWarnings.note(mode);
       if (mode.normalized) {
         normalizedModelCount++;
-        collectNormalizeCaveats(model, this.models, normalizeWarnings, mode.georef);
+        collectNormalizeCaveats(model, this.models, normalizeWarnings, warningDetails, mode.georef);
       }
 
       const plan = planMergedModel(
@@ -178,7 +178,7 @@ export class MergedExporter {
       content,
       stats: buildMergeStats(
         this.models.length, allEntityLines.length, content.byteLength,
-        unitWarnings, normalizedModelCount, normalizeWarnings, containerDrops?.count ?? 0,
+        unitWarnings, normalizedModelCount, normalizeWarnings, containerDrops?.count ?? 0, [], warningDetails,
       ),
     };
   }
@@ -268,7 +268,7 @@ export class MergedExporter {
       if (!isFirstModel) unitWarnings.note(mode);
       if (mode.normalized) {
         normalizedModelCount++;
-        collectNormalizeCaveats(model, this.models, normalizeWarnings, mode.georef);
+        collectNormalizeCaveats(model, this.models, normalizeWarnings, baked.warningDetails, mode.georef);
       }
 
       const plan = planMergedModel(

@@ -32,7 +32,23 @@ const TEXT = {
   mapUnitsUnknownUnit: ({ id }: { id: number }) => mapUnitsKept(id, 'the applicable length unit is missing, ambiguous, or unsupported'),
   mapUnitsOtherOperation: ({ id }: { id: number }) => mapUnitsKept(id, 'a retained coordinate operation is not an IfcMapConversion'),
   mapUnitsInvalidOperation: ({ id }: { id: number }) => mapUnitsKept(id, 'a coordinate operation has invalid offsets or scale'),
+  // A merged model that was converted to the length unit of the first one
+  mergeUncoveredSchema: ({ model, schema }: { model: string; schema: string }) => `Model "${model}" (${schema}) was normalized using the IFC4 length-attribute schema; length values on ${schema}-specific entities (e.g. alignment / linear-referencing segment lengths and radii) may not have been rescaled. Verify infrastructure geometry.`,
+  mergeGeorefKept: ({ model }: { model: string }) => `Model "${model}" carries georeferencing, whose offsets normalize leaves in the CRS unit (a CRS without one is written in metres). If the model was georeferenced in its own unit, review the merged georeference.`,
+  // Sentences that can follow `mergeGeorefKept`, see `also`
+  mergeConversionScale: (at: IdsInModel) => at.ids.includes(',')
+    ? `The viewer cannot show its map conversions ${idsInModel(at)} at their own scale in the merged unit, so their Scale is written as the IFC specification reads it.`
+    : `The viewer cannot show its map conversion ${idsInModel(at)} at its own scale in the merged unit, so its Scale is written as the IFC specification reads it.`,
+  mergeImplicitMapUnit: (at: IdsInModel) => `The map unit of ePSet_MapConversion ${idsInModel(at)} stays implicit, with no ePSet_ProjectedCRS or no MapUnit normalize could write; the viewer reads it as metres.`,
+  mergeScaleLeft: (at: IdsInModel) => `Normalize could not rewrite the Scale property of ePSet_MapConversion ${idsInModel(at)}, so the viewer shows it at another scale in the merged unit.`,
 };
+
+/** Records of one model of a merge: `ids` as `#1, #2`, which are ids in that model and not in the merged file. */
+interface IdsInModel { ids: string; model: string }
+
+function idsInModel({ ids, model }: IdsInModel): string {
+  return `${ids} (${ids.includes(',') ? 'ids' : 'an id'} in "${model}")`;
+}
 
 function mapUnitsKept(id: number, reason: string): string {
   return `Cannot normalize IfcProjectedCRS #${id} map units to metres: ${reason}. Its map units and coordinate operations were preserved.`;
@@ -51,6 +67,8 @@ export interface ExportWarningDetail {
   editsLeftOut?: true;
   /** In a merge: the name the line gives the model it is about. */
   model?: string;
+  /** Further sentences of the same line, in their order. `code` and `params` are those of the first. */
+  also?: readonly ExportWarningDetail[];
 }
 
 /** The two lists of a pass such a warning goes to. */
@@ -63,6 +81,11 @@ export function warningDetail<C extends ExportWarningCode>(code: C, ...args: Par
   const params = (args as readonly unknown[])[0] as ExportWarningDetail['params'];
   const text = TEXT[code] as (values: ExportWarningDetail['params']) => string;
   return { message: text(params), code, ...(params && { params }) };
+}
+
+/** One line of several sentences: `first`, then `also`. */
+export function withMoreSentences(first: ExportWarningDetail, also: readonly ExportWarningDetail[]): ExportWarningDetail {
+  return also.length === 0 ? first : { ...first, message: [first, ...also].map(({ message }) => message).join(' '), also };
 }
 
 /** Adds the warning to the pass and to the console. */

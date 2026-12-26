@@ -22,9 +22,12 @@ export function warningOfModel(model: string, warning: ExportWarning): ExportWar
   return { reason: `${model}: ${warning.reason}`, message: { labelKey: 'exportWarning.ofModel', params: { model, warning } } };
 }
 
-function fromDetail({ message, code, params, editsLeftOut, model }: ExportWarningDetail): ExportWarning {
+function fromDetail({ message, code, params, editsLeftOut, model, also = [] }: ExportWarningDetail): ExportWarning {
   const reason = model === undefined ? message : message.slice(model.length + 2);
-  const line: Refusal = { reason, message: { labelKey: `exportWarning.${code}`, params } };
+  const first: Refusal = { reason, message: { labelKey: `exportWarning.${code}`, params } };
+  const line = also.reduce<Refusal>((before, next) => ({ reason, message: { labelKey: 'exportWarning.andAlso', params: {
+    line: before, next: { reason: next.message, message: { labelKey: `exportWarning.${next.code}`, params: next.params } },
+  } } }), first);
   const whole: Refusal = editsLeftOut ? { reason, message: { labelKey: 'exportWarning.editsLeftOut', params: { reason: line } } } : line;
   return model === undefined ? whole : warningOfModel(model, whole);
 }

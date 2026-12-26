@@ -16,11 +16,12 @@ import { commitStoreyOp } from '@/store/slices/mutation-storey.js';
 import { recordModellingCommit } from '@/store/slices/mutation-modelling-records.js';
 import { fakeSession, joiner, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { joinRoom, leaveRoom, roomPath, stepFile } from '@/test/room-viewer-harness.js';
-import { entityForPath, registerEntityMaps, registerStoreSlot } from './entity-paths.js';
+import { entityForPath, registerEntityMaps, registerEntityPath, registerStoreSlot } from './entity-paths.js';
 import { hydrateStructuredEntityAttributes } from './room-structured-attributes.js';
 import { roomSlotRef } from './model-slot-ref.js';
 import { applyRemoteAttribute, attachRemoteApply } from './mutation-bridge.js';
 import { createRemoteOverlayEntity, deleteRemoteOverlayEntity } from './remote-entity-create.js';
+import { treeBefore } from './tree-relations.js';
 
 const UPPER_GUID = '1storey000000000000000';
 const STEP = stepFile([
@@ -48,9 +49,9 @@ const parse = (text: string | Uint8Array) => new IfcParser().parseColumnar(
 
 afterEach(leaveRoom);
 
-async function nativePeer(authorDoc: RoomDoc) {
+async function nativePeer(authorDoc: RoomDoc, file = STEP) {
   const peer = collab.createCollabDoc();
-  const source = await parse(STEP);
+  const source = await parse(file);
   const view = new MutablePropertyView(source.properties, 'peer');
   const rejected: string[] = [];
   const sync = () => roomYjs.applyUpdate(peer, roomYjs.encodeStateAsUpdate(authorDoc));
@@ -74,11 +75,12 @@ async function nativePeer(authorDoc: RoomDoc) {
       },
     },
   );
-  const download = async () => parse((await exportModelStep({
+  const downloadStep = async () => (await exportModelStep({
     dataStore: source, modelId: 'peer', mutationView: view, options: { schema: 'IFC4', applyMutations: true }, scheduleState: null,
-  })).content);
+  })).content;
+  const download = async () => parse(await downloadStep());
 
-  return { peer, source, view, rejected, sync, detach, download };
+  return { peer, source, view, rejected, sync, detach, download, downloadStep };
 }
 
 it('#15350 a STEP peer receives a wall move, a storey elevation change and Undo', async () => {
@@ -279,6 +281,69 @@ it('#15350 a room rebuild carries an unsent placement helper reference to the ne
   assert.deepEqual(dropped, []);
   assert.equal(useViewerStore.getState().getMutationView(modelId)?.getPositionalMutationsForEntity(122)?.get(1), '#106');
 });
+
+for (const kind of ['IfcRelAggregates', 'IfcRelNests'] as const) {
+  it(`#15350 a STEP owner and joined editor agree on the last child of ${kind}`, async (t) => {
+    const relationId = 73;
+    const relationPath = roomPath('ifc-lite-ref-73');
+    const wallPath = roomPath('0wall00000000000000000');
+    const lowerPath = roomPath('0storey000000000000000');
+    const file = STEP.replace('(#50,#51),#30', '(#51),#30')
+      .replace('ENDSEC;\nEND-ISO-10303-21;',
+        `#73=${kind.toUpperCase()}('0rellink00000000000000',$,$,$,#30,(#50));\nENDSEC;\nEND-ISO-10303-21;`);
+    const joined = await joinRoom(file, {
+      beforeJoin(doc) {
+        collab.setChild(doc, lowerPath, wallPath, wallPath);
+        collab.createEntity(doc, relationPath, {
+          ifcClass: kind,
+          attributes: {
+            'bsi::ifc::prop::RelatingObject': { 'ifc-lite::entityPath': lowerPath },
+            'bsi::ifc::prop::RelatedObjects': [{ 'ifc-lite::entityPath': wallPath }],
+          },
+        });
+      },
+    });
+    const owner = await nativePeer(joined.doc, file);
+    registerEntityPath(owner.source, relationId, relationPath);
+    const present = joined.person();
+    const assertMembership = async (linked: boolean) => {
+      owner.sync();
+      assert.deepEqual(owner.rejected, []);
+      const relation = treeBefore(owner.source, owner.view, [relationId]).relations.get(relationId);
+      assert.equal(relation?.children.has(50), linked, 'STEP peer sees the effective relationship');
+      const reconstructed = await present.now();
+      const wallId = entityForPath(reconstructed, wallPath);
+      const storeyId = entityForPath(reconstructed, lowerPath);
+      assert.ok(wallId && storeyId);
+      assert.equal(reconstructed.spatialHierarchy?.elementToStorey.get(wallId), linked ? storeyId : undefined,
+        'the joined viewer agrees with the STEP peer');
+    };
+    try {
+      const joinedStore = useViewerStore.getState().models.get(joined.modelId)?.ifcDataStore;
+      assert.ok(joinedStore);
+      const joinedRelationId = entityForPath(joinedStore, relationPath);
+      assert.ok(joinedRelationId);
+      await assertMembership(true);
+
+      recordModellingCommit(useViewerStore, joined.modelId, editor => editor.setPositionalAttribute(joinedRelationId, 5, []));
+      owner.sync();
+      const content = await owner.downloadStep();
+      const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
+      t.diagnostic(`UNLINK_EXPORT ${kind} ${text.split(/\r?\n/).find(line => /^#73\s*=/.test(line)) ?? 'omitted'}`);
+      const saved = await parse(content);
+      assert.deepEqual(saved.getEntity(relationId)?.attributes[5], [], 'the STEP writer retains the empty relationship list');
+      await assertMembership(false);
+
+      useViewerStore.getState().undo(joined.modelId);
+      await assertMembership(true);
+      useViewerStore.getState().redo(joined.modelId);
+      await assertMembership(false);
+    } finally {
+      owner.detach();
+      owner.peer.destroy();
+    }
+  });
+}
 
 it('#15350 Download IFC quotes token-looking text in a STEP helper Name slot', async () => {
   const source = await parse(STEP);

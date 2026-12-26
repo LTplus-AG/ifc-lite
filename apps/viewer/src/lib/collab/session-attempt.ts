@@ -129,6 +129,8 @@ export interface FilePlacement {
   turnCount?: number;
   /** Sum of ancestor `turnCount` values when this entity was last synced into the owner's file (#14913). */
   ancestorTurnCount?: number;
+  /** Yjs `xformClock` of the last `placementMoveFrame` note whose state this file entry already incorporated (#14913). */
+  seenNoteClock?: readonly [number, number];
 }
 
 /**

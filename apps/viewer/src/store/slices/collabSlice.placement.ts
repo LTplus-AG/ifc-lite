@@ -134,6 +134,10 @@ export function invalidateHistoryPreservingLeftOutNotice(
   }
 }
 
+function sameClock(a?: readonly [number, number], b?: readonly [number, number]): boolean {
+  return Boolean(a && b && a[0] === b[0] && a[1] === b[1]);
+}
+
 /**
  * True only when the owner's `file` already holds the exact state recorded by
  * an invalidated `'turned'` note (`plainMove` matches `note.location - baseline`
@@ -204,8 +208,12 @@ function reconcileFile(
   const moved = move.some((value) => Math.abs(value) >= PLACEMENT_EPS), turned = Math.abs(yaw) >= YAW_EPS;
   const change = moved || turned ? { target, targetYaw, move: moved ? move : ([0, 0, 0] as Vec3), yaw: turned ? yaw : 0 } : null;
   const invalidFrame = !useFrame ? (placementApi.placementMoveFrameInvalid?.(doc, path) ?? false) : false;
-  const unseenTurnedNote = invalidFrame === 'turned'
-    && !ownerHasNoteState(has, baseline, placementApi.getPlacementMoveFrame?.(doc, path, { includeInvalid: true }) ?? null);
+  const staleNote = !useFrame && invalidFrame === 'turned'
+    ? (placementApi.getPlacementMoveFrame?.(doc, path, { includeInvalid: true }) ?? null)
+    : null;
+  const sawTurnedNote = staleNote !== null
+    && (sameClock(has?.seenNoteClock, staleNote.xformClock) || ownerHasNoteState(has, baseline, staleNote));
+  const unseenTurnedNote = invalidFrame === 'turned' && !sawTurnedNote;
   const frameUnknown = moveFrame?.framedMove === null
     || invalidFrame === 'unknown'
     || unseenTurnedNote
@@ -222,6 +230,9 @@ function reconcileFile(
   const written = change && !fileCarrier?.omittedAncestor && !ambiguousOrder ? placementIntoFile(get, modelId, entityId, change.move, change.yaw) : null;
   const priorLeftOutNotice = placementLeftOut.size > 0 ? leftOutNotice(placementLeftOut) : null;
   const clearedLeftOut = ((!change && !ambiguousOrder) || Boolean(written)) && placementLeftOut.delete(globalId);
+  const nextSeenNoteClock = useFrame
+    ? moveFrame.xformClock
+    : (sawTurnedNote ? staleNote.xformClock : has?.seenNoteClock);
   if (written && change) {
     // Undoing an older edit of these records would take this move out of the file, or move only the picture.
     for (const id of written) invalidateHistoryPreservingLeftOutNotice(get, set, modelId, id, placementLeftOut, priorLeftOutNotice);
@@ -232,6 +243,7 @@ function reconcileFile(
       carrierYaw: fileYawNow,
       turnCount: turned ? (has?.turnCount ?? 0) + 1 : (has?.turnCount ?? 0),
       ancestorTurnCount: ancestorTurnCountNow,
+      seenNoteClock: nextSeenNoteClock,
     });
   } else if (!change && !ambiguousOrder) {
     if (has || rawTarget.some((v) => Math.abs(v) >= PLACEMENT_EPS) || target.some((v) => Math.abs(v) >= PLACEMENT_EPS) || Math.abs(targetYaw) >= YAW_EPS) {
@@ -242,6 +254,7 @@ function reconcileFile(
         carrierYaw: fileYawNow,
         turnCount: has?.turnCount ?? 0,
         ancestorTurnCount: ancestorTurnCountNow,
+        seenNoteClock: nextSeenNoteClock,
       });
     }
   } else if (!placementLeftOut.has(globalId)) {

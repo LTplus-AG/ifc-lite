@@ -1219,6 +1219,62 @@ END-ISO-10303-21;`;
     nearVec([off2Pose.origin[0], off2Pose.origin[1]], [5, 3], 'owner STEP stays at (5, 3)');
   });
 
+  it('L3-R8-1: live owner accepts a second old-viewer nudge and no-op takeEarlierPlacements over an already-seen turned note without false notice', async () => {
+    const s = () => useViewerStore.getState();
+
+    // Case A: live owner, Wall1 +90°, peer Win1 +1 X, old viewer sets [1.5, 0, 0], then old viewer sets [2, 0, 0]
+    // -> second nudge MUST ALSO write cleanly with 0 owner notices; wall -90° ends at exact (5, 1)!
+    const roomA = await startOwnerRoom();
+    const peerA = collab.createCollabDoc();
+    roomYjs.applyUpdate(peerA, roomYjs.encodeStateAsUpdate(roomA.doc));
+    peerRotate(peerA, roomA.store, WALL, Math.PI / 2);
+    roomYjs.applyUpdate(roomA.doc, roomYjs.encodeStateAsUpdate(peerA));
+    peerTranslate(peerA, roomA.store, WINDOW, [1, 0, 0]);
+    roomYjs.applyUpdate(roomA.doc, roomYjs.encodeStateAsUpdate(peerA));
+    collab.setEntityPlacement(peerA, roomA.pathOf(WINDOW), { location: [1.5, 0, 0] });
+    roomYjs.applyUpdate(roomA.doc, roomYjs.encodeStateAsUpdate(peerA));
+    assert.equal(roomA.attempt.placementLeftOut.size, 0);
+    assert.equal(s().collabGeometryNotice, null);
+    // Second live nudge by old viewer over the same already-seen turned note
+    collab.setEntityPlacement(peerA, roomA.pathOf(WINDOW), { location: [2, 0, 0] });
+    roomYjs.applyUpdate(roomA.doc, roomYjs.encodeStateAsUpdate(peerA));
+    assert.equal(roomA.attempt.placementLeftOut.size, 0, 'second live old-viewer nudge must not enter placementLeftOut');
+    assert.equal(s().collabGeometryNotice, null, 'second live old-viewer nudge must not show a false notice');
+    peerRotate(peerA, roomA.store, WALL, -Math.PI / 2);
+    roomYjs.applyUpdate(roomA.doc, roomYjs.encodeStateAsUpdate(peerA));
+    const poseA = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+    nearVec([poseA.origin[0], poseA.origin[1]], [5, 1], 'owner STEP after two live old-viewer nudges + wall back to 0° is exact at (5, 1)');
+    s().stopCollab();
+
+    // Case B: live owner, Wall1 +90°, peer Win1 +1 X, old viewer sets [1.5, 0, 0], then takeEarlierPlacements re-reads room
+    // with nothing new -> must NOT enter placementLeftOut or show a false notice, and a later live nudge [2, 0, 0] still works!
+    const roomB = await startOwnerRoom();
+    const peerB = collab.createCollabDoc();
+    roomYjs.applyUpdate(peerB, roomYjs.encodeStateAsUpdate(roomB.doc));
+    peerRotate(peerB, roomB.store, WALL, Math.PI / 2);
+    roomYjs.applyUpdate(roomB.doc, roomYjs.encodeStateAsUpdate(peerB));
+    peerTranslate(peerB, roomB.store, WINDOW, [1, 0, 0]);
+    roomYjs.applyUpdate(roomB.doc, roomYjs.encodeStateAsUpdate(peerB));
+    collab.setEntityPlacement(peerB, roomB.pathOf(WINDOW), { location: [1.5, 0, 0] });
+    roomYjs.applyUpdate(roomB.doc, roomYjs.encodeStateAsUpdate(peerB));
+    takeEarlierPlacements(
+      () => useViewerStore.getState(),
+      roomB.attempt.apis!,
+      roomB.doc,
+      (mid, eid, p) => reconcilePlacement(roomB.attempt, () => useViewerStore.getState(), useViewerStore.setState, mid, roomB.store, roomB.doc, eid, p),
+      roomB.attempt,
+    );
+    assert.equal(roomB.attempt.placementLeftOut.size, 0, 'no-op takeEarlierPlacements must not add already-synced Win1 to placementLeftOut');
+    assert.equal(s().collabGeometryNotice, null, 'no-op takeEarlierPlacements must not show false placementNotInFile notice');
+    // Subsequent live old-viewer nudge still writes cleanly
+    collab.setEntityPlacement(peerB, roomB.pathOf(WINDOW), { location: [2, 0, 0] });
+    roomYjs.applyUpdate(roomB.doc, roomYjs.encodeStateAsUpdate(peerB));
+    assert.equal(roomB.attempt.placementLeftOut.size, 0, 'follow-up nudge after takeEarlierPlacements stays accepted');
+    assert.equal(s().collabGeometryNotice, null, 'follow-up nudge after takeEarlierPlacements shows no notice');
+    const poseB = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+    nearVec([poseB.origin[0], poseB.origin[1]], [5, 5], 'owner STEP at wall +90° after [2, 0, 0] is exact at (5, 5)');
+  });
+
   it('reference-oracle random test (ARMY LEAD): 2-3 editors, nested storey/wall/window, tiny moves/turns, single & batched undo, return to 0°, old client, save/reopen', async () => {
     let seed = Number(process.env.IFC_MOVE_ORDER_SEED ?? 0x14913b);
     const rand = () => {

@@ -155,6 +155,10 @@ export function applyMirroredPlacementEdit(params: {
     const by: Vec3 = [deltaIfc[0], deltaIfc[2], -deltaIfc[1]];
     const prevTurnCount = prevFile.turnCount ?? 0;
     const ancestorTurnCount = fileCarrier?.ancestorTurnCount ?? (prevFile.ancestorTurnCount ?? 0);
+    const writtenFrame = placementApi.getPlacementMoveFrame?.(session.doc, path) ?? null;
+    const seenNoteClock = writtenFrame && writtenFrame.framedMove !== null
+      ? writtenFrame.xformClock
+      : prevFile.seenNoteClock;
     file.set(entityId, {
       move: [rotatedPrev[0] + by[0], rotatedPrev[1] + by[1], rotatedPrev[2] + by[2]],
       plainMove: [prevPlain[0] + by[0], prevPlain[1] + by[1], prevPlain[2] + by[2]],
@@ -162,6 +166,7 @@ export function applyMirroredPlacementEdit(params: {
       carrierYaw: carrierYawNow,
       turnCount: Math.abs(deltaYaw) > FRAME_YAW_EPS ? prevTurnCount + 1 : prevTurnCount,
       ancestorTurnCount,
+      seenNoteClock,
     });
   }
   return true;

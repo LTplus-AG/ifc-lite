@@ -88,6 +88,9 @@ export function configureMutationView(
   if (dataStore.source?.length > 0) {
     mutationView.setOnDemandExtractor((id, current = mutationView, occurrenceId = id, options) => extractPropertiesOnDemand(dataStore, id, current, occurrenceId, options), { readsByName: true });
     mutationView.setPredefinedSetNames((id, occurrenceId, current = mutationView) => extractPredefinedPropertySetRefs(dataStore, id, current, occurrenceId));
+  } else if (dataStore.sourceKind === 'tabular' && dataStore.properties) {
+    // The table is all there is, also when it is empty: without a reader the view would take an empty one for a file it cannot see.
+    mutationView.setOnDemandExtractor((id) => dataStore.properties.getForEntity(id));
   }
 
   if (dataStore.source?.length > 0) {
@@ -102,6 +105,9 @@ export function configureMutationView(
     });
     // The export writes a refreshed set as it writes an edited one, so the file says what the tab does.
     mutationView.setQuantityBaseRevisions((view) => (isEditedQuantityRefreshEnabled() ? refreshedBaseQuantitySets(dataStore, view) : []));
+  } else if (dataStore.sourceKind === 'tabular' && dataStore.quantities) {
+    // Same as properties above: a tabular model's quantity table is complete (even when empty).
+    mutationView.setQuantityExtractor((id) => dataStore.quantities.getForEntity(id));
   }
 
   mutationView.setAttributeExtractor((entityId: number, attrName: string) =>

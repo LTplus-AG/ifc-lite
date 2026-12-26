@@ -26,7 +26,8 @@ import type { workflowRefusalsEn } from './catalogues/workflow-refusals.en';
 import type { readingRefusalsEn } from './catalogues/reading-refusals.en';
 import type { panelHintsEn } from './catalogues/panel-hints.en';
 import type { terrainRefusalsEn } from './catalogues/terrain-refusals.en';
+import type { exportWarningsEn } from './catalogues/export-warnings.en';
 import type { fileOpeningEn } from './catalogues/file-opening.en';
 
-export type LazyTranslationKey = keyof typeof flowReviewEn | keyof typeof retainedGeometryEn | keyof typeof registryEn | keyof typeof structuralGlyphsEn | keyof typeof structuralDeriveEn | keyof typeof agentBridgeEn | keyof typeof a2uiEn | keyof typeof paramDefinitionEn | keyof typeof editRefusalsEn | keyof typeof featureRefusalsEn | keyof typeof startupRefusalsEn | keyof typeof storageRefusalsEn | keyof typeof workflowRefusalsEn | keyof typeof readingRefusalsEn | keyof typeof panelHintsEn | keyof typeof terrainRefusalsEn | keyof typeof fileOpeningEn;
+export type LazyTranslationKey = keyof typeof flowReviewEn | keyof typeof retainedGeometryEn | keyof typeof registryEn | keyof typeof structuralGlyphsEn | keyof typeof structuralDeriveEn | keyof typeof agentBridgeEn | keyof typeof a2uiEn | keyof typeof paramDefinitionEn | keyof typeof editRefusalsEn | keyof typeof featureRefusalsEn | keyof typeof startupRefusalsEn | keyof typeof storageRefusalsEn | keyof typeof workflowRefusalsEn | keyof typeof readingRefusalsEn | keyof typeof panelHintsEn | keyof typeof terrainRefusalsEn | keyof typeof exportWarningsEn | keyof typeof fileOpeningEn;
 

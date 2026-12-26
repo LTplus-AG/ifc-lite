@@ -14,6 +14,7 @@ import { workflowRefusalsDe } from './de/workflow-refusals';
 import { readingRefusalsDe } from './de/reading-refusals';
 import { panelHintsDe } from './de/panel-hints';
 import { terrainRefusalsDe } from './de/terrain-refusals';
+import { exportWarningsDe } from './de/export-warnings';
 import { fileOpeningDe } from './de/file-opening';
 import { productEditorDe } from './de/product-editor';
 import { ifcrenderDe } from './de/ifcrender';
@@ -132,5 +133,6 @@ export default {
   ...readingRefusalsDe,
   ...panelHintsDe,
   ...terrainRefusalsDe,
+  ...exportWarningsDe,
   ...fileOpeningDe,
 } satisfies Catalogue;

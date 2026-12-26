@@ -1,0 +1,64 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * The exporter's warnings in the language of the viewer (#14777). Loads with
+ * an export: its catalogue must stay out of the startup code, so import only
+ * from code that is itself loaded on use, or with `import()`.
+ */
+
+import { leftOutDetail, type ExportWarningDetail } from '@ifc-lite/export';
+import { exportWarningsEn } from '@/i18n/catalogues/export-warnings.en';
+import { registerEnglish } from '@/i18n/registry';
+import { refusal, RefusalError, type Refusal } from '../refusal';
+import type { ExportWarning } from './shown-warning';
+
+registerEnglish(exportWarningsEn);
+
+/** `warning` as a line about one model of a merge, named as the merge names it. */
+export function warningOfModel(model: string, warning: ExportWarning): ExportWarning {
+  if (typeof warning === 'string') return `${model}: ${warning}`;
+  return { reason: `${model}: ${warning.reason}`, message: { labelKey: 'exportWarning.ofModel', params: { model, warning } } };
+}
+
+function fromDetail({ message, code, params, editsLeftOut, model }: ExportWarningDetail): ExportWarning {
+  const reason = model === undefined ? message : message.slice(model.length + 2);
+  const line: Refusal = { reason, message: { labelKey: `exportWarning.${code}`, params } };
+  const whole: Refusal = editsLeftOut ? { reason, message: { labelKey: 'exportWarning.editsLeftOut', params: { reason: line } } } : line;
+  return model === undefined ? whole : warningOfModel(model, whole);
+}
+
+/** The lines of `stats.warnings` in their order. A line without a code stays the exporter's English. */
+export function exportWarnings(stats: { warnings: readonly string[]; warningDetails?: readonly ExportWarningDetail[] }): ExportWarning[] {
+  const details = new Map(stats.warningDetails?.map((detail) => [detail.message, detail]));
+  return stats.warnings.map((line) => {
+    const detail = details.get(line);
+    return detail ? fromDetail(detail) : line;
+  });
+}
+
+/** `line` says that the georeferencing edits were left out because the exporter threw `error`. */
+export const editsLeftOut = (line: string, error: unknown): ExportWarning =>
+  exportWarnings({ warnings: [line], warningDetails: leftOutDetail(line, error) })[0];
+
+/** The session's georeferencing edits are not in the bytes another format is made from; `why` when the exporter refused them. */
+export function sessionGeorefLeftOut(why?: Error): Refusal {
+  const alone = refusal('exportWarning.sessionLeftOut');
+  if (!why) return alone;
+  const [detail] = leftOutDetail(why.message, why);
+  const reason: Refusal = { reason: why.message, ...(detail && { message: { labelKey: `exportWarning.${detail.code}`, params: detail.params } }) };
+  return refusal('exportWarning.sessionLeftOutWhy', { reason });
+}
+
+/** `error` as thrown, or the exporter's refusal of georeferencing edits as one the viewer can say in its language. */
+export function exportRefusalError(error: unknown): unknown {
+  if (!(error instanceof Error)) return error;
+  const [detail] = leftOutDetail(error.message, error);
+  if (!detail) return error;
+  const said = new RefusalError({ reason: error.message, message: { labelKey: 'exportWarning.notExported', params: { reason: {
+    reason: error.message, message: { labelKey: `exportWarning.${detail.code}`, params: detail.params },
+  } } } });
+  said.name = 'Error';
+  return said;
+}

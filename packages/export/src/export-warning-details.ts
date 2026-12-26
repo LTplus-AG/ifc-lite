@@ -1,0 +1,95 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Which warning a line of `stats.warnings` is, as data (#14777). The lines are
+ * English, for scripts and logs. An interface in another language needs to know
+ * which warning it shows and the values in it, which cannot be read back from
+ * the text: a unit or model name from the user can hold anything.
+ */
+
+const FACTORS_NOT_WRITTEN = 'The factors were not written.';
+
+/** The English line of each warning, by its code. */
+const TEXT = {
+  // Georeferencing edits the export refused or wrote only in part
+  georefNoContext: () => 'Cannot create IfcMapConversion: no IfcGeometricRepresentationContext is available to reference as SourceCRS. The IfcProjectedCRS is unaffected.',
+  // Worded for a file without an IfcProjectedCRS; `georefNoContext` is for one that has it, but no context.
+  georefNoCrs: () => 'Cannot create IfcMapConversion: no IfcProjectedCRS was requested and none exists in the file to reference as TargetCRS. Nothing was written.',
+  georefPartialPosition: () => 'Cannot create IfcMapConversion from a partial edit: Eastings, Northings and OrthogonalHeight are all required.',
+  georefNoPosition: () => 'no position was given for the new IfcProjectedCRS.',
+  georefIfc2x3: () => 'Georeferencing creation and editing requires IFC4 or newer. IFC2X3 does not support IfcProjectedCRS or IfcMapConversion.',
+  // IfcMapConversionScaled declares all three factors as mandatory.
+  georefPartialFactors: () => `Cannot write IfcMapConversionScaled: FactorX, FactorY and FactorZ are all mandatory and must be finite numbers, and the triple given was not. ${FACTORS_NOT_WRITTEN}`,
+  georefFactorsOnUnscaled: () => `Cannot write FactorX/FactorY/FactorZ onto an existing IfcMapConversion: they exist only on IfcMapConversionScaled, and this edit does not change the class. ${FACTORS_NOT_WRITTEN}`,
+  georefScaledUndeclared: ({ schema }: { schema: string }) => `Cannot write IfcMapConversionScaled into a file declaring FILE_SCHEMA ${schema}: that schema does not declare it (only IFC4X3 / IFC4X3_ADD2 do). FactorX/FactorY/FactorZ were not written, and the IfcMapConversion was written without them.`,
+  georefMapUnit: ({ unit }: { unit: string }) => `Cannot express map unit ${JSON.stringify(unit)} as an IfcNamedUnit: only metres (with any SI prefix), FOOT and US SURVEY FOOT are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.`,
+  // Map units that `normalizeMapUnitsToMetres` left as they are
+  mapUnitsTargetNotCrs: ({ id }: { id: number }) => mapUnitsKept(id, 'the target is not a retained IfcProjectedCRS'),
+  mapUnitsUnreadableOperation: ({ id }: { id: number }) => mapUnitsKept(id, 'a retained coordinate operation cannot be parsed safely'),
+  mapUnitsWkt: ({ id }: { id: number }) => mapUnitsKept(id, 'a retained WKT definition may declare its own coordinate units'),
+  mapUnitsUnknownUnit: ({ id }: { id: number }) => mapUnitsKept(id, 'the applicable length unit is missing, ambiguous, or unsupported'),
+  mapUnitsOtherOperation: ({ id }: { id: number }) => mapUnitsKept(id, 'a retained coordinate operation is not an IfcMapConversion'),
+  mapUnitsInvalidOperation: ({ id }: { id: number }) => mapUnitsKept(id, 'a coordinate operation has invalid offsets or scale'),
+};
+
+function mapUnitsKept(id: number, reason: string): string {
+  return `Cannot normalize IfcProjectedCRS #${id} map units to metres: ${reason}. Its map units and coordinate operations were preserved.`;
+}
+
+export type ExportWarningCode = keyof typeof TEXT;
+type ParamsOf<C extends ExportWarningCode> = Parameters<(typeof TEXT)[C]>;
+
+export interface ExportWarningDetail {
+  /** The line exactly as in `stats.warnings`. */
+  message: string;
+  code: ExportWarningCode;
+  /** The values in the line, such as `schema`, `unit` or the record `id`. */
+  params?: Readonly<Record<string, string | number>>;
+  /** The line says that the georeferencing edits were not written, and then this reason. */
+  editsLeftOut?: true;
+  /** In a merge: the name the line gives the model it is about. */
+  model?: string;
+}
+
+/** The two lists of a pass such a warning goes to. */
+export interface WarningDetailSink {
+  readonly warnings: string[];
+  readonly warningDetails: ExportWarningDetail[];
+}
+
+export function warningDetail<C extends ExportWarningCode>(code: C, ...args: ParamsOf<C>): ExportWarningDetail {
+  const params = (args as readonly unknown[])[0] as ExportWarningDetail['params'];
+  const text = TEXT[code] as (values: ExportWarningDetail['params']) => string;
+  return { message: text(params), code, ...(params && { params }) };
+}
+
+/** Adds the warning to the pass and to the console. */
+export function reportWarning<C extends ExportWarningCode>(sink: WarningDetailSink, code: C, ...args: ParamsOf<C>): void {
+  const detail = warningDetail(code, ...args);
+  sink.warnings.push(detail.message);
+  sink.warningDetails.push(detail);
+  console.warn(`[StepExporter] ${detail.message}`);
+}
+
+/** Thrown for georeferencing edits an export cannot write. */
+class GeorefRefusalError extends Error {
+  constructor(message: string, readonly detail: ExportWarningDetail) { super(message); }
+}
+
+/** A refusal of all georeferencing edits, for the reason `code`. `message` starts with "Georeferencing ", see `isGeorefRefusal`. */
+export function georefRefusal(code: ExportWarningCode & `georef${string}`): Error {
+  const detail = warningDetail(code as 'georefNoCrs');
+  return new GeorefRefusalError(code === 'georefIfc2x3' ? detail.message : `Georeferencing was not exported: ${detail.message}`, detail);
+}
+
+/** The line for georeferencing edits left out because of `error`, which {@link georefRefusal} made; `line` ends with its message. */
+export function leftOutDetail(line: string, error: unknown): ExportWarningDetail[] {
+  return error instanceof GeorefRefusalError ? [{ ...error.detail, message: line, editsLeftOut: true }] : [];
+}
+
+/** `details` for the lines of one model of a merge, each written as `<label>: <line>`. */
+export function modelWarningDetails(label: string, details: readonly ExportWarningDetail[] = []): ExportWarningDetail[] {
+  return details.map((detail) => ({ ...detail, message: `${label}: ${detail.message}`, model: label }));
+}

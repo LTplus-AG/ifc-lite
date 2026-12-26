@@ -21,28 +21,8 @@ import type { LocalPlacement } from '@ifc-lite/collab';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { FlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
 import type { RoomSymbolicSource } from '@/lib/collab/room-symbolic-source';
-import {
-  asRef,
-  attributesOf,
-  axisPlacementMatrix,
-  entityOf,
-  multiply,
-  type PlacementMutationOverlay,
-} from '@/lib/compare/worldPlacementAxis';
-import {
-  applyPlanTransforms,
-  collectOwnersAndBounds,
-  composePlanTransform2D,
-  IDENTITY_PLAN,
-  invertRigid4x4,
-  isFinitePlan,
-  isIdentityPlan,
-  mergeBounds,
-  planTransformToIfcDelta,
-  rotationTransform2D,
-  shiftTranslation,
-  type PlanTransform2D,
-} from './plan-transform-2d';
+import { asRef, attributesOf, axisPlacementMatrix, entityOf, multiply, type PlacementMutationOverlay } from '@/lib/compare/worldPlacementAxis';
+import { applyPlanTransforms, collectOwnersAndBounds, composePlanTransform2D, IDENTITY_PLAN, invertRigid4x4, isFinitePlan, isIdentityPlan, mergeBounds, planTransformToIfcDelta, rotationTransform2D, shiftTranslation, type PlanTransform2D } from './plan-transform-2d';
 
 export type WorldPlacementCache = Map<number, readonly number[] | null>;
 
@@ -187,9 +167,11 @@ function buildRoomChainContext(source: RoomSymbolicSource): RoomChainContext | n
   for (const [owner, current] of source.placements) {
     const baseline = source.baselines.get(owner);
     if (!baseline || !source.ownerIds.has(owner)) continue;
-    const x = current.location[0] - baseline.location[0];
-    const y = -(current.location[1] - baseline.location[1]);
-    const worldY = current.location[2] - baseline.location[2];
+    const mf = source.moveFrames?.get(owner);
+    const fm = mf?.framedMove;
+    const x = fm ? fm[0] : current.location[0] - baseline.location[0];
+    const y = fm ? -fm[1] : -(current.location[1] - baseline.location[1]);
+    const worldY = fm ? fm[2] : current.location[2] - baseline.location[2];
     const angle = yawOf(current) - yawOf(baseline);
     if (Math.abs(x) <= EPS && Math.abs(y) <= EPS && Math.abs(worldY) <= EPS && Math.abs(angle) <= EPS) continue;
     activeByOwner.set(owner, { x, y, worldY, angle });
@@ -258,6 +240,13 @@ function carrierChainOf(
   return chain;
 }
 
+function isAxisTilted(store: IfcDataStore, pid: number | undefined): boolean {
+  const axId = pid !== undefined ? asRef(entityOf(store, pid)?.attributes[1]) : undefined;
+  const dirId = axId !== undefined ? asRef(entityOf(store, axId)?.attributes[1]) : undefined;
+  const r = dirId !== undefined ? entityOf(store, dirId)?.attributes[0] : undefined;
+  return Array.isArray(r) && Math.hypot(Number(r[0]) || 0, Number(r[1]) || 0) > EPS;
+}
+
 function composeRoomOwnerTransform(
   owner: number,
   source: RoomSymbolicSource,
@@ -293,10 +282,15 @@ function composeRoomOwnerTransform(
     }
     let mx = carrier.delta.x, my = carrier.delta.y;
     const mf = source.moveFrames?.get(carrier.owner);
-    if (mf && (Math.abs(mx) > EPS || Math.abs(my) > EPS)) {
-      let ancestorsYaw = 0;
-      for (let j = i + 1; j < chain.length; j++) ancestorsYaw += chain[j]!.delta.angle;
-      const dy = ancestorsYaw - mf.carrierYaw;
+    if (mf?.framedMove && (Math.abs(mx) > EPS || Math.abs(my) > EPS)) {
+      let ancestorsYaw = 0, tilted = false;
+      for (let j = i + 1; j < chain.length; j++) {
+        const anc = chain[j]!;
+        if (Math.abs(anc.delta.angle) <= EPS) continue;
+        if (isAxisTilted(source.dataStore, anc.placementId)) { tilted = true; break; }
+        ancestorsYaw += anc.delta.angle;
+      }
+      const dy = tilted ? 0 : ancestorsYaw - mf.carrierYaw;
       if (Math.abs(dy) > EPS) { const c = Math.cos(dy), s = Math.sin(dy); [mx, my] = [mx * c + my * s, -mx * s + my * c]; }
     }
     moveX += mx;

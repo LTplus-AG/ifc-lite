@@ -17,7 +17,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { deletedRoomEntity } from '@/lib/collab/deleted-room-entities';
 import { collabNotice } from '@/lib/collab/collab-notices';
 import { pathForEntity } from '@/lib/collab/entity-paths';
-import { ancestorCarrierYawInDoc, composeMoveAtCarrierYaw, rotateYupXZ } from '@/lib/collab/placement-move-frame';
+import { ancestorCarrierYawInDoc, ancestorCarrierYawInFile, composeMoveAtCarrierYaw, rotateYupXZ } from '@/lib/collab/placement-move-frame';
 import type { BakedFilePlacement, CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import { hasOwnFile } from '@/lib/collab/placement-into-file';
 import { placementPoints, type Vec3 } from '@/lib/collab/placement-point';
@@ -67,6 +67,7 @@ export function applyMirroredPlacementEdit(params: {
   apis: CollabAttemptApis;
   rt: CollabSessionRuntime;
   models: Map<string, FederatedModel>;
+  modelPlacement?: ViewerState['modelPlacement'];
   modelId: string;
   entityId: number;
   deltaIfc: [number, number, number];
@@ -74,7 +75,7 @@ export function applyMirroredPlacementEdit(params: {
   mutationView?: MutablePropertyView;
   setNotice?: (message: string) => void;
 }): boolean {
-  const { session, store, attempt, apis, rt, models, modelId, entityId, deltaIfc, deltaYaw, mutationView, setNotice } = params;
+  const { session, store, attempt, apis, rt, models, modelPlacement, modelId, entityId, deltaIfc, deltaYaw, mutationView, setNotice } = params;
   const { doc: docApi, placement: placementApi } = apis;
   const path = pathForEntity(store, entityId);
   if (!path) {
@@ -85,18 +86,28 @@ export function applyMirroredPlacementEdit(params: {
   const prev = placementToMoveFrom(placementApi, session, path);
   const baseline = placementApi.getPlacementBaseline(session.doc, path);
   const prevFrame = placementApi.getPlacementMoveFrame?.(session.doc, path) ?? null;
+  const invalidFrame = placementApi.placementMoveFrameInvalid?.(session.doc, path) ?? false;
   const currentCarrierYaw = hasMove
     ? ancestorCarrierYawInDoc(store, mutationView, session.doc, placementApi, entityId)
     : null;
   const movePlan = hasMove
-    ? composeMoveAtCarrierYaw(prev, baseline, prevFrame, currentCarrierYaw, deltaIfc)
+    ? composeMoveAtCarrierYaw(prev, baseline, prevFrame, currentCarrierYaw, deltaIfc, invalidFrame)
     : null;
   const baseForTurn: LocalPlacement = movePlan ? { ...prev, location: movePlan.nextLocation } : prev;
   const next = composePlacement(baseForTurn, [0, 0, 0], deltaYaw);
   const own = hasOwnFile(store);
-  const missingPoint = own && deltaYaw !== 0 && !placementApi.getPlacementPoint(session.doc, path)
-    ? placementPoints({ models, mutationViews: mutationView ? new Map([[modelId, mutationView]]) : new Map() }, modelId)(entityId)
-    : null;
+  let missingPoint: Vec3 | null = null;
+  if (own && deltaYaw !== 0 && !placementApi.getPlacementPoint(session.doc, path)) {
+    const at = placementPoints({ models, mutationViews: mutationView ? new Map([[modelId, mutationView]]) : new Map() }, modelId)(entityId);
+    if (at) {
+      const prevEntry = attempt.placementsFor(store).file.get(entityId);
+      const beforePlain = prevEntry?.plainMove ?? prevEntry?.move ?? ([0, 0, 0] as Vec3);
+      const shownBefore = modelPlacement
+        ? displayedMove({ models, modelPlacement }, modelId, beforePlain, null)
+        : beforePlain;
+      missingPoint = [at[0] - shownBefore[0], at[1] - shownBefore[1], at[2] - shownBefore[2]];
+    }
+  }
   let sent = false;
   runTx(session, () => {
     if (missingPoint) placementApi.setPlacementPoint(session.doc, path, missingPoint);
@@ -104,12 +115,12 @@ export function applyMirroredPlacementEdit(params: {
     if (!sent) return;
     if (movePlan) {
       if (movePlan.frameAction === 'set' && movePlan.carrierYaw !== undefined) {
-        placementApi.setPlacementMoveFrame?.(session.doc, path, movePlan.carrierYaw);
+        placementApi.setPlacementMoveFrame?.(session.doc, path, movePlan.carrierYaw, movePlan.framedMove);
       } else {
         placementApi.clearPlacementMoveFrame?.(session.doc, path);
       }
     } else if (prevFrame) {
-      placementApi.setPlacementMoveFrame?.(session.doc, path, prevFrame.carrierYaw);
+      placementApi.setPlacementMoveFrame?.(session.doc, path, prevFrame.carrierYaw, prevFrame.framedMove);
     }
   });
   if (!sent) {
@@ -121,15 +132,21 @@ export function applyMirroredPlacementEdit(params: {
   // edit (and so a remote edit computes the correct incremental).
   const globalId = toGlobalIdFromModels(models, modelId, entityId);
   noteAppliedPlacement(attempt, store, rt, entityId, globalId, baseline, next);
-  if (hasOwnFile(store)) {
+  if (own) {
     // The own edit alone went into the file, whatever else the room holds.
     const { file } = attempt.placementsFor(store);
-    const prevFile = file.get(entityId) ?? { move: [0, 0, 0] as Vec3, yaw: 0, carrierYaw: 0 };
-    const carrierYawNow = currentCarrierYaw ?? prevFile.carrierYaw ?? 0;
+    const prevFile = file.get(entityId) ?? { move: [0, 0, 0] as Vec3, plainMove: [0, 0, 0] as Vec3, yaw: 0, carrierYaw: 0 };
+    const prevPlain = prevFile.plainMove ?? prevFile.move;
+    const fileCarrier = ancestorCarrierYawInFile(
+      store, mutationView, file, attempt.placementLeftOut,
+      (localId) => toGlobalIdFromModels(models, modelId, localId), session.doc, placementApi, entityId,
+    );
+    const carrierYawNow = fileCarrier?.yaw ?? (prevFile.carrierYaw ?? 0);
     const rotatedPrev = rotateYupXZ(prevFile.move, carrierYawNow - (prevFile.carrierYaw ?? 0));
     const by: Vec3 = [deltaIfc[0], deltaIfc[2], -deltaIfc[1]];
     file.set(entityId, {
       move: [rotatedPrev[0] + by[0], rotatedPrev[1] + by[1], rotatedPrev[2] + by[2]],
+      plainMove: [prevPlain[0] + by[0], prevPlain[1] + by[1], prevPlain[2] + by[2]],
       yaw: prevFile.yaw + deltaYaw,
       carrierYaw: carrierYawNow,
     });
@@ -177,8 +194,9 @@ export function applyCollabTranslateEntity(params: {
   const prev = placementToMoveFrom(placementApi, session, path);
   const baseline = placementApi.getPlacementBaseline(session.doc, path);
   const prevFrame = placementApi.getPlacementMoveFrame?.(session.doc, path) ?? null;
+  const invalidFrame = placementApi.placementMoveFrameInvalid?.(session.doc, path) ?? false;
   const currentCarrierYaw = ancestorCarrierYawInDoc(store, null, session.doc, placementApi, entityId);
-  const movePlan = composeMoveAtCarrierYaw(prev, baseline, prevFrame, currentCarrierYaw, deltaIfc);
+  const movePlan = composeMoveAtCarrierYaw(prev, baseline, prevFrame, currentCarrierYaw, deltaIfc, invalidFrame);
   const next: LocalPlacement = {
     location: movePlan.nextLocation,
     axis: prev.axis,
@@ -187,7 +205,7 @@ export function applyCollabTranslateEntity(params: {
   runTx(session, () => {
     if (!rt.mirrorPlacement(docApi, session, store, entityId, next)) return;
     if (movePlan.frameAction === 'set' && movePlan.carrierYaw !== undefined) {
-      placementApi.setPlacementMoveFrame?.(session.doc, path, movePlan.carrierYaw);
+      placementApi.setPlacementMoveFrame?.(session.doc, path, movePlan.carrierYaw, movePlan.framedMove);
     } else {
       placementApi.clearPlacementMoveFrame?.(session.doc, path);
     }
@@ -214,7 +232,7 @@ export function applyCollabRotateEntity(params: {
   const next = composePlacement(prev, [0, 0, 0], deltaYaw);
   runTx(session, () => {
     if (!rt.mirrorPlacement(docApi, session, store, entityId, next)) return;
-    if (prevFrame) placementApi.setPlacementMoveFrame?.(session.doc, path, prevFrame.carrierYaw);
+    if (prevFrame) placementApi.setPlacementMoveFrame?.(session.doc, path, prevFrame.carrierYaw, prevFrame.framedMove);
   });
   reconcile(next);
   return true;
@@ -269,20 +287,24 @@ export function runMirrorEntityGeometry(params: {
     attempt.placementAppliedLoc.delete(globalId);
     attempt.placementAppliedYaw.delete(globalId);
   } else {
-    // It has the moves that were in the file when it was meshed. Everyone applies all of them on top of the shape in the room (#14949).
+    // It has the moves that were in the file when it was meshed. Everyone applies the plain room sum on top of the shape (#14949, #14913).
     const placed = attempt.placementsFor(store);
-    const live = placed.file.get(entityId) ?? { move: [0, 0, 0], yaw: 0 };
-    const { move, yaw } = bakedPlacement ? bakedPlacement(attempt.roomId, entityId) : live;
+    const live = placed.file.get(entityId) ?? { move: [0, 0, 0], plainMove: [0, 0, 0], yaw: 0 };
+    const baked = bakedPlacement ? bakedPlacement(attempt.roomId, entityId) : live;
+    const bakedPlain = baked.plainMove ?? baked.move;
     const at = standsAt(state, modelId, globalId);
-    const from: Vec3 | null = at && [at[0] - move[0], at[1] - move[1], at[2] - move[2]];
-    const shown = displayedMove(state, modelId, move, from);
-    const driftInModel: Vec3 = [live.move[0] - move[0], live.move[1] - move[1], live.move[2] - move[2]];
+    const from: Vec3 | null = at && [at[0] - bakedPlain[0], at[1] - bakedPlain[1], at[2] - bakedPlain[2]];
+    const shown = displayedMove(state, modelId, bakedPlain, from);
+    // Drift is the real file distance written while the remesh ran (framed in the same file yaw).
+    const liveYaw = live.carrierYaw ?? 0;
+    const bakedAtLive = rotateYupXZ(baked.move, liveYaw - (baked.carrierYaw ?? 0));
+    const driftInModel: Vec3 = [live.move[0] - bakedAtLive[0], live.move[1] - bakedAtLive[1], live.move[2] - bakedAtLive[2]];
     const drift = driftInModel.some((v) => v !== 0) ? displayedMove(state, modelId, driftInModel, at) : [0, 0, 0] as const;
     const meshPoint: Vec3 | null = point && [point[0] - drift[0], point[1] - drift[1], point[2] - drift[2]];
-    shape = withoutPlacement(meshes, shown, yaw, meshPoint);
+    shape = withoutPlacement(meshes, shown, baked.yaw, meshPoint);
     start = meshPoint && [meshPoint[0] - shown[0], meshPoint[1] - shown[1], meshPoint[2] - shown[2]];
-    placed.loc.set(entityId, move);
-    placed.yaw.set(entityId, yaw);
+    placed.loc.set(entityId, bakedPlain);
+    placed.yaw.set(entityId, baked.yaw);
     attempt.apis?.placement.setPlacementBaseline(session.doc, path, { location: [0, 0, 0] }); // where it has none yet
   }
   const superseded = attempt.sendShape(path);

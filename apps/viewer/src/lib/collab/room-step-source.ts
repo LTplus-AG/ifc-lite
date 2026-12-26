@@ -54,7 +54,7 @@ async function fetchSource(store: BlobStore, hash: string): Promise<Uint8Array> 
 
 export type ParsedRoomStepSource = Omit<RoomSymbolicSource, 'ownerIds' | 'current' | 'quantityNotes' | keyof RoomNow>;
 
-type RoomNow = Pick<RoomSymbolicSource, 'placements' | 'baselines' | 'points' | 'moveFrames' | 'structuredPsets' | 'structuredQuantities' | 'structuredAttributes'>;
+type RoomNow = Pick<RoomSymbolicSource, 'placements' | 'baselines' | 'points' | 'moveFrames' | 'invalidMoveFrames' | 'structuredPsets' | 'structuredQuantities' | 'structuredAttributes'>;
 
 interface StructuredEntityState {
   attributes: Record<string, unknown>;
@@ -109,6 +109,7 @@ export interface RoomEntityReads {
   baselineForPath?: (path: string) => LocalPlacement | null | undefined;
   pointForPath?: (path: string) => [number, number, number] | null | undefined;
   moveFrameForPath?: (path: string) => PlacementMoveFrame | null | undefined;
+  invalidMoveFrameForPath?: (path: string) => 'turned' | 'plain' | false | undefined;
   structuredForPath?: (path: string) => StructuredEntityState | null | undefined;
   /** Every note on what a quantity measures. */
   declaredQuantities?: () => readonly DeclaredQuantity[];
@@ -121,7 +122,7 @@ export function bindRoomStepSource(
   parsed: ParsedRoomStepSource,
   slot: ModelSlotRef & { movesAlong?: 'model' },
   roomPathToId: ReadonlyMap<string, number>,
-  { placementForPath, baselineForPath, pointForPath, moveFrameForPath, structuredForPath, declaredQuantities, sameEntities }: RoomEntityReads = {},
+  { placementForPath, baselineForPath, pointForPath, moveFrameForPath, invalidMoveFrameForPath, structuredForPath, declaredQuantities, sameEntities }: RoomEntityReads = {},
 ): RoomSymbolicSource {
   const ownerIds = new Map<number, number>(), paths = new Map<number, string>();
   for (const expressId of parsed.seededIds) {
@@ -134,16 +135,18 @@ export function bindRoomStepSource(
     const placements = new Map<number, LocalPlacement>(), baselines = new Map<number, LocalPlacement>();
     const points = new Map<number, [number, number, number]>();
     const moveFrames = new Map<number, PlacementMoveFrame>();
+    const invalidMoveFrames = new Map<number, 'turned' | 'plain'>();
     const structuredPsets = new Map<number, StructuredEntityState['psets']>();
     const structuredQuantities = new Map<number, StructuredEntityState['quantities']>();
     const structuredAttributes = new Map<number, StructuredEntityState['attributes']>();
     for (const [expressId, path] of paths) {
       const placement = placementForPath?.(path), baseline = baselineForPath?.(path), point = pointForPath?.(path);
-      const moveFrame = moveFrameForPath?.(path);
+      const moveFrame = moveFrameForPath?.(path), invalidMoveFrame = invalidMoveFrameForPath?.(path);
       if (placement) placements.set(expressId, placement);
       if (baseline) baselines.set(expressId, baseline);
       if (point) points.set(expressId, point);
       if (moveFrame) moveFrames.set(expressId, moveFrame);
+      if (invalidMoveFrame) invalidMoveFrames.set(expressId, invalidMoveFrame);
       const structured = structuredForPath?.(path);
       if (structured) {
         structuredPsets.set(expressId, structured.psets);
@@ -151,7 +154,7 @@ export function bindRoomStepSource(
         structuredAttributes.set(expressId, structured.attributes);
       }
     }
-    return { placements, baselines, points, moveFrames, structuredPsets, structuredQuantities, structuredAttributes };
+    return { placements, baselines, points, moveFrames, invalidMoveFrames, structuredPsets, structuredQuantities, structuredAttributes };
   };
   const source: RoomSymbolicSource = { ...parsed, ownerIds, movesAlongModel: slot.movesAlong === 'model', ...readRoom() };
   source.current = () => sameEntities?.() === false ? null

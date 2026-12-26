@@ -38,7 +38,8 @@ export interface PlacementApi {
   getPlacementPoint: (doc: CollabDoc, path: string) => [number, number, number] | null;
   setPlacementPoint: (doc: CollabDoc, path: string, point: readonly [number, number, number]) => void;
   getPlacementMoveFrame?: (doc: CollabDoc, path: string) => PlacementMoveFrame | null;
-  setPlacementMoveFrame?: (doc: CollabDoc, path: string, carrierYaw: number) => boolean;
+  placementMoveFrameInvalid?: (doc: CollabDoc, path: string) => 'turned' | 'plain' | false;
+  setPlacementMoveFrame?: (doc: CollabDoc, path: string, carrierYaw: number, framedMove?: readonly [number, number, number] | null) => boolean;
   clearPlacementMoveFrame?: (doc: CollabDoc, path: string) => void;
 }
 
@@ -85,6 +86,7 @@ export function collabAttemptApis(collab: CollabModule): CollabAttemptApis {
       getPlacementPoint: collab.getPlacementPoint,
       setPlacementPoint: collab.setPlacementPoint,
       getPlacementMoveFrame: collab.getPlacementMoveFrame,
+      placementMoveFrameInvalid: collab.placementMoveFrameInvalid,
       setPlacementMoveFrame: collab.setPlacementMoveFrame,
       clearPlacementMoveFrame: collab.clearPlacementMoveFrame,
     },
@@ -116,9 +118,12 @@ function runCleanup(cleanup: () => void): void {
 
 /** Cumulative room placement applied to a model's own IFC file (model axes, Y-up). */
 export interface FilePlacement {
+  /** Framed total currently in the IFC file at `carrierYaw` (model axes, Y-up). */
   move: [number, number, number];
+  /** Plain unrotated room total corresponding to what is in the file (model axes, Y-up). */
+  plainMove?: [number, number, number];
   yaw: number;
-  /** Ancestor carrier yaw (radians, model +Z CCW) when `move` was recorded (#14913). */
+  /** Ancestor carrier yaw (radians, model +Z CCW) in the file when `move` was written (#14913). */
   carrierYaw?: number;
 }
 
@@ -144,25 +149,34 @@ const rememberedByStore = new WeakMap<IfcDataStore, Map<string, StoreRoomPlaceme
  * a remesh worker finishing later strips only the moves actually serialized
  * into its input, not peer moves that arrived while it ran (#14949).
  */
+function cloneFilePlacement(entry: FilePlacement): FilePlacement {
+  return {
+    move: [...entry.move],
+    ...(entry.plainMove ? { plainMove: [...entry.plainMove] } : {}),
+    yaw: entry.yaw,
+    ...(entry.carrierYaw !== undefined ? { carrierYaw: entry.carrierYaw } : {}),
+  };
+}
+
 export function snapshotFilePlacements(
   store: IfcDataStore,
   entityIds: Iterable<number>,
 ): BakedFilePlacement {
   const rooms = rememberedByStore.get(store);
-  if (!rooms || rooms.size === 0) return () => ({ move: [0, 0, 0], yaw: 0 });
+  if (!rooms || rooms.size === 0) return () => ({ move: [0, 0, 0], plainMove: [0, 0, 0], yaw: 0 });
   const ids = [...entityIds];
   const captured = new Map<string, Map<number, FilePlacement>>();
   for (const [roomId, entry] of rooms) {
     const map = new Map<number, FilePlacement>();
     for (const id of ids) {
       const current = entry.file.get(id);
-      if (current) map.set(id, { move: [...current.move], yaw: current.yaw, ...(current.carrierYaw !== undefined ? { carrierYaw: current.carrierYaw } : {}) });
+      if (current) map.set(id, cloneFilePlacement(current));
     }
     if (map.size > 0) captured.set(roomId, map);
   }
   return (roomId, entityId) => {
     const found = captured.get(roomId)?.get(entityId);
-    return found ? { move: [...found.move], yaw: found.yaw } : { move: [...ZERO_FILE_PLACEMENT.move], yaw: 0 };
+    return found ? cloneFilePlacement(found) : { move: [...ZERO_FILE_PLACEMENT.move], plainMove: [0, 0, 0], yaw: 0 };
   };
 }
 

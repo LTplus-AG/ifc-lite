@@ -15,6 +15,7 @@ import {
   getPlacementMoveFrame,
   getPlacementPoint,
   matrixToPlacement,
+  placementMoveFrameInvalid,
   placementToMatrix,
   setEntityPlacement,
   setPlacementMoveFrame,
@@ -143,28 +144,44 @@ describe('placement on the Y.Doc', () => {
     expect(getPlacementMoveFrame(doc, '/win-1')).toBeNull();
     expect(setPlacementMoveFrame(doc, '/win-1', 0)).toBe(false);
 
-    // 1. Round-trip at national coordinates (exact ===) and never emitted to IFCX.
+    // 1. Round-trip at national coordinates (exact ===) with explicit framedMove and never emitted to IFCX.
     doc.transact(() => {
       setEntityPlacement(doc, '/win-1', { location: [2_600_001, 1_200_000, 0] });
-      expect(setPlacementMoveFrame(doc, '/win-1', Math.PI / 4)).toBe(true);
+      expect(setPlacementMoveFrame(doc, '/win-1', Math.PI / 4, [1, 2, 0])).toBe(true);
     });
     const frame = getPlacementMoveFrame(doc, '/win-1');
     expect(frame).not.toBeNull();
     expect(frame!.location).toEqual([2_600_001, 1_200_000, 0]);
+    expect(frame!.framedMove).toEqual([1, 2, 0]);
     expect(frame!.carrierYaw).toBe(Math.PI / 4);
     expect(JSON.stringify(snapshotToIfcx(doc))).not.toContain(PLACEMENT_MOVE_FRAME_META);
+
+    // 1b. Sticky unknown sentinel (`framedMove: null`) round-trips cleanly and stays out of IFCX.
+    doc.transact(() => {
+      setEntityPlacement(doc, '/win-1', { location: [2_600_001, 1_200_000, 0] });
+      expect(setPlacementMoveFrame(doc, '/win-1', Math.PI / 4, null)).toBe(true);
+    });
+    expect(getPlacementMoveFrame(doc, '/win-1')?.framedMove).toBeNull();
+    expect(JSON.stringify(snapshotToIfcx(doc))).not.toContain('framedMove');
+
+    // Restore framedMove for reload/copy checks.
+    doc.transact(() => {
+      setEntityPlacement(doc, '/win-1', { location: [2_600_001, 1_200_000, 0] });
+      expect(setPlacementMoveFrame(doc, '/win-1', Math.PI / 4, [1, 2, 0])).toBe(true);
+    });
+    const frame2 = getPlacementMoveFrame(doc, '/win-1')!;
 
     // 2. Saved and reloaded via Yjs update keeps the valid note verbatim.
     const reloaded = createCollabDoc();
     Y.applyUpdate(reloaded, Y.encodeStateAsUpdate(doc));
-    expect(getPlacementMoveFrame(reloaded, '/win-1')).toEqual(frame);
+    expect(getPlacementMoveFrame(reloaded, '/win-1')).toEqual(frame2);
 
     // 3. Rebuilt / copied into a fresh Y.Doc changes item [client, clock] -> note counts as absent.
     const copied = createCollabDoc();
     createEntity(copied, '/win-1', { ifcClass: 'IfcWindow' });
     setEntityPlacement(copied, '/win-1', { location: [2_600_001, 1_200_000, 0] });
     const copiedMeta = (copied.getMap('entities').get('/win-1') as Y.Map<unknown>).get('meta') as Y.Map<unknown>;
-    copiedMeta.set(PLACEMENT_MOVE_FRAME_META, { ...frame });
+    copiedMeta.set(PLACEMENT_MOVE_FRAME_META, { ...frame2 });
     expect(getPlacementMoveFrame(copied, '/win-1')).toBeNull();
 
     // 4. Plain move in a new viewer refreshes cleanly; clearing removes it cleanly.
@@ -178,12 +195,15 @@ describe('placement on the Y.Doc', () => {
     setEntityPlacement(doc, '/win-1', { location: [2_600_009, 1_200_000, 0] });
     setEntityPlacement(doc, '/win-1', { location: [2_600_002, 1_200_000, 0] });
     expect(getPlacementMoveFrame(doc, '/win-1')).toBeNull();
+    expect(placementMoveFrameInvalid(doc, '/win-1')).toBe('turned');
 
     // Re-stamp and clear.
     setPlacementMoveFrame(doc, '/win-1', 0);
     expect(getPlacementMoveFrame(doc, '/win-1')).not.toBeNull();
+    expect(placementMoveFrameInvalid(doc, '/win-1')).toBe(false);
     clearPlacementMoveFrame(doc, '/win-1');
     expect(getPlacementMoveFrame(doc, '/win-1')).toBeNull();
+    expect(placementMoveFrameInvalid(doc, '/win-1')).toBe(false);
   });
 
   it('concurrent moves from two peers always yield matching note+location or null (#14913)', () => {

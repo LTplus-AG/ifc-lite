@@ -62,6 +62,7 @@ export const sweepApi: PlacementSweepApi = {
   getPlacementBaseline: (doc, path) => collab.getPlacementBaseline(doc, path),
   getPlacementPoint: (doc, path) => collab.getPlacementPoint(doc, path),
   getPlacementMoveFrame: (doc, path) => collab.getPlacementMoveFrame(doc, path),
+  placementMoveFrameInvalid: (doc, path) => collab.placementMoveFrameInvalid(doc, path),
 };
 
 export function fakeSession(doc: RoomDoc): CollabSession {

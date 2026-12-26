@@ -172,28 +172,39 @@ export function placementIntoSource(
   /** Ancestor placements turned in this room, whose order relative to a child's edit is unknown without `moveFrame`. */ turnedAncestors?: ReadonlySet<number>,
   /** Validated carrier move frame for `placement`, when present (#14913). */ moveFrame?: PlacementMoveFrame | null,
   /** Total turned-ancestor yaw (model +Z CCW) for `entityId`, or null when tilted/cyclic (#14913). */ ancestorYaw?: number | null,
+  /** Whether a prior `placementMoveFrame` was invalidated (`'turned'` or `'plain'`) by a foreign write (#14913). */ invalidMoveFrame?: 'turned' | 'plain' | false,
 ): boolean {
   const change = placementChange(start ?? null, placement);
   // A shared file starts at zero. An older version took the first move of a part without a mesh for the start.
   const clear = !start || (start.location.every((value) => value === 0) && yawOf(start) === 0);
-  if (!change || !clear) return clear;
-  let move = change.move;
-  const hasMove = move.some((value) => value !== 0);
-  if (turnedAncestors && hasAncestorPlacement(store, view, editor, entityId, turnedAncestors)) {
+  if (!clear) return false;
+  // Sticky unknown sentinel or invalidated turned-carrier note: always fail closed with warning.
+  if ((moveFrame && moveFrame.framedMove === null) || invalidMoveFrame === 'turned') return false;
+  const framedYup: Vec3 | null = moveFrame?.framedMove
+    ? [moveFrame.framedMove[0], moveFrame.framedMove[2], -moveFrame.framedMove[1]]
+    : null;
+  let move: Vec3 = framedYup ?? change?.move ?? [0, 0, 0];
+  const hasMove = move.some((value) => Math.abs(value) >= 1e-6);
+  const yaw = change?.yaw ?? 0;
+  const underTurned = Boolean(turnedAncestors && hasAncestorPlacement(store, view, editor, entityId, turnedAncestors));
+  // Even if an old viewer's move landed back on plain zero, an invalidated note under a turned parent is ambiguous.
+  if (underTurned && invalidMoveFrame) return false;
+  if (!hasMove && yaw === 0) return true;
+  if (underTurned) {
     if (ancestorYaw === null) return false;
     if (hasMove) {
-      if (!moveFrame || ancestorYaw === undefined) return false;
+      if (!moveFrame || !moveFrame.framedMove || ancestorYaw === undefined) return false;
       move = rotateYupXZ(move, ancestorYaw - moveFrame.carrierYaw);
     }
-  } else if (hasMove && moveFrame && ancestorYaw !== null && ancestorYaw !== undefined && Math.abs(ancestorYaw - moveFrame.carrierYaw) > 1e-9) {
+  } else if (hasMove && moveFrame?.framedMove && ancestorYaw !== null && ancestorYaw !== undefined && Math.abs(ancestorYaw - moveFrame.carrierYaw) > 1e-9) {
     // Ancestor was turned when the move was recorded and later turned back (e.g. undo): rotate into current ancestor yaw.
     move = rotateYupXZ(move, ancestorYaw - moveFrame.carrierYaw);
   }
   // Shown turned about its middle then, by everyone. Without a shape in the room nothing is shown.
-  if (change.yaw !== 0 && start && !hasPoint) return false;
+  if (yaw !== 0 && start && !hasPoint) return false;
   // Shared by an older version, its owner's moves are along the element's own axes and those of the others along the model's.
   if (hasMove && !movesAlongModel && ownAxes(store, view, entityId).some((axis, i) => Math.hypot(...axis.map((value, j) => value - UPRIGHT[i][j])) > 1e-9)) return false;
-  return writePlacement(store, view, editor, entityId, move, change.yaw) !== null;
+  return writePlacement(store, view, editor, entityId, move, yaw) !== null;
 }
 /** The axes of an IFC file, Z-up, in the model's. */
 const UPRIGHT = [[1, 0, 0], [0, 0, -1], [0, 1, 0]] as const;

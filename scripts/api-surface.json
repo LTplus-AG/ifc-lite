@@ -4495,6 +4495,7 @@
     "passThroughResolver: const",
     "pathInSlot: function",
     "peerVisuals: function",
+    "placementMoveFrameInvalid: function",
     "placementToMatrix: function",
     "planBlobSweep: function",
     "prefixPathForSlot: function",

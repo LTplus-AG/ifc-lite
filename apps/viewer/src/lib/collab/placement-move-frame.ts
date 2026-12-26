@@ -5,13 +5,12 @@
 /**
  * Ancestor carrier-yaw frame helpers for shared-room placement order (#14913).
  *
- * A room stores each element's net translation in model axes (`usd::xformop`)
- * alongside an optional room-only `meta.placementMoveFrame` recording the total
- * ancestor carrier yaw in effect when that translation was written. Any client
- * derives the current model-axis move by rotating the stored move by
- * `carrierYawNow - frame.carrierYaw`, so parent turns remain one CRDT write and
- * move-then-turn / turn-then-move / undo-redo all agree across owner STEP,
- * guest 2D plans, and joiner STEP exports.
+ * `usd::xformop.location` always holds the plain unrotated sum so 3D shapes,
+ * `setEntityPosition`, and old viewers never jump. Room-only
+ * `meta.placementMoveFrame` carries `{ location, framedMove, carrierYaw, xformClock }`
+ * (with `framedMove: null` as a sticky unknown sentinel once an unframed foreign
+ * edit occurs under a turned carrier) so STEP export, 2D plans, and owner STEP
+ * reconciliation agree across arbitrary move/turn/undo/event-arrival orders.
  */
 
 import type { CollabSession, LocalPlacement, PlacementMoveFrame } from '@ifc-lite/collab';
@@ -23,7 +22,7 @@ import { asRef, attributesOf, entityOf, type PlacementMutationOverlay } from '@/
 import { pathForEntity } from './entity-paths';
 import { yawOf } from './placement-sweep';
 import { roomSymbolicSource } from './room-symbolic-source';
-import type { PlacementApi } from './session-attempt';
+import type { FilePlacement, PlacementApi } from './session-attempt';
 
 export type Vec3 = [number, number, number];
 const EPS = 1e-9;
@@ -61,59 +60,74 @@ function placementOwnersOf(store: IfcDataStore): Map<number, number[]> {
     if (!ref || ref.byteLength <= 0 || ref.byteOffset < 0) continue;
     const pid = asRef(extractor.extractEntity(ref)?.attributes?.[5]);
     if (pid === undefined) continue;
-    let list = index.get(pid);
-    if (!list) { list = []; index.set(pid, list); }
-    list.push(id);
+    const list = index.get(pid);
+    if (list) list.push(id); else index.set(pid, [id]);
   }
   sourcePlacementOwners.set(store, index);
   return index;
 }
 
-function ownersAtPlacement(
-  store: IfcDataStore,
-  pid: number,
-  view?: MutablePropertyView | null,
-): number[] {
-  const base = placementOwnersOf(store).get(pid) ?? [];
-  if (!view || !view.hasPendingChanges()) return base;
-  const out = new Set<number>();
-  for (const id of base) {
-    if (view.isDeleted(id)) continue;
-    const livePid = asRef(attributesOf(store, id, view)?.[5]);
-    if (livePid === pid) out.add(id);
+interface ViewPlacementIndex { readonly count: number; readonly added: Map<number, number[]>; readonly relinked: Map<number, number | undefined> }
+const viewPlacementCache = new WeakMap<MutablePropertyView, ViewPlacementIndex>();
+
+/** O(1) cached index of live `@5` relinks and newly created entities per mutation count. */
+function overlayPlacementIndex(view: MutablePropertyView): ViewPlacementIndex {
+  const count = view.getMutationCount(), cached = viewPlacementCache.get(view);
+  if (cached && cached.count === count) return cached;
+  const added = new Map<number, number[]>(), relinked = new Map<number, number | undefined>();
+  const push = (pid: number, owner: number) => {
+    const list = added.get(pid);
+    if (list) { if (!list.includes(owner)) list.push(owner); } else added.set(pid, [owner]);
+  };
+  for (const mut of view.getMutations()) {
+    if (mut.undone) continue;
+    if ((mut.type === 'UPDATE_POSITIONAL_ATTRIBUTE' && mut.attributeName === '@5')
+      || (mut.type === 'UPDATE_ATTRIBUTE' && mut.attributeName === 'ObjectPlacement')) {
+      relinked.set(mut.entityId, asRef(mut.newValue));
+    }
   }
-  for (const m of view.getMutations()) {
-    if (m.undone) continue;
-    if (m.attributeName !== '@5' && m.attributeName !== 'ObjectPlacement' && m.type !== 'CREATE_ENTITY') continue;
-    if (view.isDeleted(m.entityId)) continue;
-    if (asRef(attributesOf(store, m.entityId, view)?.[5]) === pid) out.add(m.entityId);
+  for (const [owner, pid] of relinked) {
+    if (!view.isDeleted(owner) && pid !== undefined) push(pid, owner);
   }
-  return [...out];
+  for (const created of view.getNewEntities()) {
+    if (view.isDeleted(created.expressId) || relinked.has(created.expressId)) continue;
+    const pid = asRef(created.attributes[5]);
+    if (pid !== undefined) push(pid, created.expressId);
+  }
+  const built: ViewPlacementIndex = { count, added, relinked };
+  viewPlacementCache.set(view, built);
+  return built;
 }
 
-function isPlacementAxisTilted(
-  store: IfcDataStore,
-  pid: number,
-  view?: PlacementMutationOverlay | null,
-): boolean {
-  const lp = entityOf(store, pid, view);
-  const axisPlacementId = lp && lp.type.toUpperCase() === 'IFCLOCALPLACEMENT' ? asRef(lp.attributes[1]) : undefined;
-  if (axisPlacementId === undefined) return false;
-  const ap = entityOf(store, axisPlacementId, view);
-  const axisId = ap ? asRef(ap.attributes[1]) : undefined;
-  if (axisId === undefined) return false;
-  const dir = entityOf(store, axisId, view);
-  const ratios = Array.isArray(dir?.attributes[0]) ? dir.attributes[0] : null;
-  if (!ratios || ratios.length < 2) return false;
-  const ax = Number(ratios[0] ?? 0), ay = Number(ratios[1] ?? 0);
-  return Math.hypot(ax, ay) > EPS;
+function ownersAtPlacement(store: IfcDataStore, pid: number, view?: MutablePropertyView | null): number[] {
+  const base = placementOwnersOf(store).get(pid) ?? [];
+  if (!view) return base;
+  const overlay = overlayPlacementIndex(view), extra = overlay.added.get(pid);
+  if (!extra && overlay.relinked.size === 0 && view.getMutationCount() === 0) return base;
+  const out: number[] = [];
+  for (const id of base) {
+    if (view.isDeleted(id)) continue;
+    if (overlay.relinked.has(id) && overlay.relinked.get(id) !== pid) continue;
+    out.push(id);
+  }
+  if (extra) for (const id of extra) if (!out.includes(id)) out.push(id);
+  return out;
+}
+
+/** True when `placementId`'s `IfcAxis2Placement3D.Axis` is tilted away from vertical `±Z`. */
+export function isPlacementAxisTilted(store: IfcDataStore, placementId: number, view?: PlacementMutationOverlay | null): boolean {
+  const rel = entityOf(store, placementId, view);
+  const axis3Id = rel?.type.toUpperCase() === 'IFCLOCALPLACEMENT' ? asRef(rel.attributes[1]) : undefined;
+  const axis3 = axis3Id !== undefined ? entityOf(store, axis3Id, view) : undefined;
+  const dirId = axis3?.type.toUpperCase() === 'IFCAXIS2PLACEMENT3D' ? asRef(axis3.attributes[1]) : undefined;
+  const ratios = dirId !== undefined ? entityOf(store, dirId, view)?.attributes[0] : undefined;
+  return Array.isArray(ratios) && ratios.length >= 2 && Math.hypot(Number(ratios[0]) || 0, Number(ratios[1]) || 0) > EPS;
 }
 
 /**
  * Total ancestor carrier yaw delta (radians, model `+Z` CCW) currently in the
  * room document for `entityId` (in `store`'s id space), or `null` when the
- * placement chain is unavailable (IFCX / missing portable STEP source) or an
- * ancestor placement has a tilted axis.
+ * placement chain is unavailable or a turned ancestor is tilted/cyclic.
  */
 export function ancestorCarrierYawInDoc(
   store: IfcDataStore,
@@ -146,6 +160,7 @@ export function ancestorCarrierYawInDoc(
     return entity && entity.type.toUpperCase() === 'IFCLOCALPLACEMENT' ? asRef(entity.attributes[0]) : undefined;
   });
   if (walked.end === 'cycle') return null;
+  if (walked.ids.length <= 1) return 0;
 
   let totalYaw = 0;
   for (let i = 1; i < walked.ids.length; i++) {
@@ -170,10 +185,67 @@ export function ancestorCarrierYawInDoc(
   return totalYaw;
 }
 
+export interface FileCarrierState {
+  /** Total yaw delta (radians, model `+Z` CCW) of ancestors currently written in the file. */
+  readonly yaw: number;
+  /** True when an ancestor has a room turn that the file refused (`placementLeftOut`). */
+  readonly omittedAncestor: boolean;
+}
+
+/**
+ * Total ancestor carrier yaw currently written into the owner's IFC file
+ * (`filePlacements`), independent of whether sibling room events arrived out
+ * of order, plus whether any turned ancestor was refused into `placementLeftOut`.
+ */
+export function ancestorCarrierYawInFile(
+  store: IfcDataStore,
+  view: MutablePropertyView | null | undefined,
+  filePlacements: ReadonlyMap<number, FilePlacement>,
+  placementLeftOut: ReadonlyMap<number, string>,
+  toGlobalId: (localId: number) => number,
+  doc: CollabSession['doc'],
+  placementApi: Pick<PlacementApi, 'getEntityPlacement' | 'getPlacementBaseline'>,
+  entityId: number,
+): FileCarrierState | null {
+  if (!store.entityIndex?.byId) return null;
+  const ownPid = asRef(attributesOf(store, entityId, view)?.[5]);
+  if (ownPid === undefined) return { yaw: 0, omittedAncestor: false };
+  const walked = walkPlacementChain(ownPid, (id) => {
+    const entity = entityOf(store, id, view);
+    return entity && entity.type.toUpperCase() === 'IFCLOCALPLACEMENT' ? asRef(entity.attributes[0]) : undefined;
+  });
+  if (walked.end === 'cycle') return null;
+  if (walked.ids.length <= 1) return { yaw: 0, omittedAncestor: false };
+
+  let totalYaw = 0;
+  let omittedAncestor = false;
+  for (let i = 1; i < walked.ids.length; i++) {
+    const pid = walked.ids[i]!;
+    const owners = ownersAtPlacement(store, pid, view);
+    let appliedHere = false;
+    for (const ancestorId of owners) {
+      if (placementLeftOut.has(toGlobalId(ancestorId))) {
+        const path = pathForEntity(store, ancestorId);
+        const curr = path ? placementApi.getEntityPlacement(doc, path) : null;
+        const base = path ? placementApi.getPlacementBaseline(doc, path) : null;
+        if (curr && Math.abs(yawOf(curr) - yawOf(base)) > EPS) omittedAncestor = true;
+      }
+      if (appliedHere) continue;
+      const dyaw = filePlacements.get(ancestorId)?.yaw ?? 0;
+      if (Math.abs(dyaw) > EPS) {
+        if (isPlacementAxisTilted(store, pid, view)) return null;
+        totalYaw += dyaw;
+        appliedHere = true;
+      }
+    }
+  }
+  return { yaw: totalYaw, omittedAncestor };
+}
+
 /**
  * Total turned-ancestor yaw (radians, model `+Z` CCW) for `sourceId` in a
- * portable STEP source, or `null` if any turned ancestor is tilted or a cycle
- * is encountered.
+ * portable STEP source, or `null` if any turned ancestor is tilted, cyclic, or
+ * omitted during export.
  */
 export function ancestorCarrierYawInSource(
   store: IfcDataStore,
@@ -202,16 +274,20 @@ export function ancestorCarrierYawInSource(
 }
 
 export interface ComposedMovePlan {
+  /** Always the plain unrotated sum `prev.location + deltaIfc` (for 3D, `setEntityPosition`, and old viewers). */
   readonly nextLocation: Vec3;
   readonly frameAction: 'set' | 'clear';
   readonly carrierYaw?: number;
+  /** Framed net move relative to baseline in `carrierYaw` frame, or `null` for sticky unknown sentinel. */
+  readonly framedMove?: Vec3 | null;
 }
 
 /**
- * Compose a new model-axis move `deltaIfc` onto `prev` (relative to `baseline`)
- * under `currentCarrierYaw`. When a prior move has a valid `prevFrame` at a
- * different carrier yaw, rotates that prior net move into `currentCarrierYaw`
- * before adding `deltaIfc`.
+ * Plan a model-axis move `deltaIfc` onto `prev` (relative to `baseline`) under
+ * `currentCarrierYaw`. Keeps `nextLocation` as the plain sum and records the
+ * framed net move (or sticky `null` when prior frame is unknown) in
+ * `meta.placementMoveFrame`. Clears the note only when both plain and framed
+ * totals are zero.
  */
 export function composeMoveAtCarrierYaw(
   prev: LocalPlacement,
@@ -219,43 +295,37 @@ export function composeMoveAtCarrierYaw(
   prevFrame: PlacementMoveFrame | null,
   currentCarrierYaw: number | null,
   deltaIfc: readonly [number, number, number],
+  invalidFrame: 'turned' | 'plain' | false = false,
 ): ComposedMovePlan {
-  const bx = baseline?.location[0] ?? 0;
-  const by = baseline?.location[1] ?? 0;
-  const bz = baseline?.location[2] ?? 0;
-  const rawPrevNet: Vec3 = [prev.location[0] - bx, prev.location[1] - by, prev.location[2] - bz];
-  const hasPrevNet = rawPrevNet.some((v) => Math.abs(v) > EPS);
+  const bx = baseline?.location[0] ?? 0, by = baseline?.location[1] ?? 0, bz = baseline?.location[2] ?? 0;
+  const rawPlainNet: Vec3 = [prev.location[0] - bx, prev.location[1] - by, prev.location[2] - bz];
+  const hasPlainNet = rawPlainNet.some((v) => Math.abs(v) > EPS);
+  const nextPlainNet: Vec3 = [rawPlainNet[0] + deltaIfc[0], rawPlainNet[1] + deltaIfc[1], rawPlainNet[2] + deltaIfc[2]];
+  const plainZero = nextPlainNet.every((v) => Math.abs(v) <= EPS);
+  const nextLocation: Vec3 = plainZero ? [bx, by, bz] : [bx + nextPlainNet[0], by + nextPlainNet[1], bz + nextPlainNet[2]];
 
-  if (currentCarrierYaw === null) {
-    return {
-      nextLocation: [prev.location[0] + deltaIfc[0], prev.location[1] + deltaIfc[1], prev.location[2] + deltaIfc[2]],
-      frameAction: 'clear',
-    };
+  // Sticky unknown sentinel: once an unframed foreign edit happens under a turned parent (or invalidated a turned note),
+  // keep `framedMove: null` across subsequent moves (even back to plain zero) so STEP warns instead of guessing.
+  if (
+    prevFrame?.framedMove === null
+    || invalidFrame === 'turned'
+    || currentCarrierYaw === null
+    || (!prevFrame && (hasPlainNet || invalidFrame === 'plain') && Math.abs(currentCarrierYaw) > EPS)
+  ) {
+    return { nextLocation, frameAction: 'set', carrierYaw: currentCarrierYaw ?? 0, framedMove: null };
   }
-  if (hasPrevNet && !prevFrame && Math.abs(currentCarrierYaw) > EPS) {
-    return {
-      nextLocation: [prev.location[0] + deltaIfc[0], prev.location[1] + deltaIfc[1], prev.location[2] + deltaIfc[2]],
-      frameAction: 'clear',
-    };
-  }
-  const baseNet = hasPrevNet && prevFrame
-    ? rotateIfcXY(rawPrevNet, currentCarrierYaw - prevFrame.carrierYaw)
-    : rawPrevNet;
-  const nextNet: Vec3 = [baseNet[0] + deltaIfc[0], baseNet[1] + deltaIfc[1], baseNet[2] + deltaIfc[2]];
-  if (nextNet.every((v) => Math.abs(v) <= EPS)) {
-    return { nextLocation: [bx, by, bz], frameAction: 'clear' };
-  }
-  return {
-    nextLocation: [bx + nextNet[0], by + nextNet[1], bz + nextNet[2]],
-    frameAction: 'set',
-    carrierYaw: currentCarrierYaw,
-  };
+
+  const prevFramed: Vec3 = prevFrame
+    ? rotateIfcXY(prevFrame.framedMove, currentCarrierYaw - prevFrame.carrierYaw)
+    : rawPlainNet;
+  const nextFramed: Vec3 = [prevFramed[0] + deltaIfc[0], prevFramed[1] + deltaIfc[1], prevFramed[2] + deltaIfc[2]];
+  const framedZero = nextFramed.every((v) => Math.abs(v) <= EPS);
+  if (plainZero && framedZero) return { nextLocation: [bx, by, bz], frameAction: 'clear' };
+  return { nextLocation, frameAction: 'set', carrierYaw: currentCarrierYaw, framedMove: framedZero ? [0, 0, 0] : nextFramed };
 }
 
 /**
- * Order `sourceIds` strictly parents-before-children along `IfcLocalPlacement.PlacementRelTo`
- * so `room-step-export` and `takeEarlierPlacements` write ancestor turns before projecting
- * child moves into parent axes.
+ * Order `sourceIds` strictly parents-before-children along `IfcLocalPlacement.PlacementRelTo`.
  */
 export function topologicalPlacementOrder(
   store: IfcDataStore,
@@ -263,7 +333,7 @@ export function topologicalPlacementOrder(
   sourceIds: Iterable<number>,
 ): number[] {
   const ids = [...sourceIds];
-  if (!store.entityIndex?.byId) return ids;
+  if (ids.length <= 1 || !store.entityIndex?.byId) return ids;
   const ownerByPlacement = new Map<number, number[]>();
   const placementOf = new Map<number, number>();
   for (const id of ids) {
@@ -295,4 +365,23 @@ export function topologicalPlacementOrder(
   };
   for (const id of ids) visit(id);
   return ordered;
+}
+
+/** Order live placement events from one CRDT transaction parents-before-children per STEP model. */
+export function orderPlacementEvents<T extends { modelId: string; store: IfcDataStore; entityId: number }>(
+  events: readonly T[],
+): T[] {
+  if (events.length <= 1) return [...events];
+  const byModel = new Map<string, { store: IfcDataStore; byId: Map<number, T> }>();
+  for (const ev of events) {
+    let group = byModel.get(ev.modelId);
+    if (!group) { group = { store: ev.store, byId: new Map() }; byModel.set(ev.modelId, group); }
+    group.byId.set(ev.entityId, ev);
+  }
+  const out: T[] = [];
+  for (const { store, byId } of byModel.values()) {
+    const ordered = hasOwnStepFile(store) ? topologicalPlacementOrder(store, null, byId.keys()) : [...byId.keys()];
+    for (const id of ordered) out.push(byId.get(id)!);
+  }
+  return out;
 }

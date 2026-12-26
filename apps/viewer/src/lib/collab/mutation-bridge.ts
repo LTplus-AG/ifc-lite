@@ -33,6 +33,7 @@ import { attributeNamesForStore } from './schema-attribute-names';
 import { decodeRoomAttributeValue } from './entity-reference-wire';
 import { roomAttributeEdit } from './attribute-edit-wire';
 import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
+import { orderPlacementEvents } from './placement-move-frame';
 
 /** The slice of the collab runtime this bridge needs (injected, never eager-imported). */
 export interface CollabDocApi {
@@ -299,6 +300,7 @@ export function attachRemoteApply(
 
   const observer: DeepObserver = (events, txn) => {
     if (txn.local) return; // ignore our own writes (seed + outbound mirror)
+    const pendingPlacements: Array<{ modelId: string; store: IfcDataStore; entityId: number; placement: LocalPlacement }> = [];
     for (const ev of events.length > 1 ? [...events.filter((e) => e.path.length === 0), ...events.filter((e) => e.path.length > 0)] : events) {
       const path = ev.path;
       // Handle top-level entity adds (two-pass so sibling refs resolve) and deletes on the `entities` root.
@@ -335,15 +337,11 @@ export function attachRemoteApply(
       if (path[1] === 'attributes' && path.length === 2) {
         for (const [attrName, change] of ev.changes.keys) {
           if (change.action === 'delete') continue;
-          // Placement (`usd::xformop`) is a structured matrix, not a scalar
-          // attribute — route it to the dedicated placement handler so the
-          // mesh moves, and skip the generic stringifying attribute path.
           if (attrName === api.XFORMOP_KEY) {
             const placement = api.placementFromXformOp(target.get(attrName));
-            if (placement && handlers.onPlacement) handlers.onPlacement(modelId, entityId, placement);
+            if (placement && handlers.onPlacement) pendingPlacements.push({ modelId, store, entityId, placement });
             continue;
           }
-          // Preserve structured IFC values; the mutation view validates them against the schema.
           handlers.onAttribute(modelId, entityId, attrName, target.get(attrName));
         }
       } else if (path[1] === 'psets' && path.length === 3 && typeof path[2] === 'string') {
@@ -388,6 +386,9 @@ export function attachRemoteApply(
           });
         }
       }
+    }
+    if (pendingPlacements.length > 0 && handlers.onPlacement) {
+      for (const p of orderPlacementEvents(pendingPlacements)) handlers.onPlacement(p.modelId, p.entityId, p.placement);
     }
   };
 

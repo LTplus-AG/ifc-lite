@@ -8,7 +8,7 @@ import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import { hasOwnFile, placementIntoFile } from '@/lib/collab/placement-into-file';
-import { ancestorCarrierYawInDoc, rotateYupXZ, topologicalPlacementOrder } from '@/lib/collab/placement-move-frame';
+import { ancestorCarrierYawInFile, rotateYupXZ, topologicalPlacementOrder } from '@/lib/collab/placement-move-frame';
 import { placementPoints, turnedWithModel, type Vec3 } from '@/lib/collab/placement-point';
 import { PLACEMENT_EPS, placementChange, rendererDeltaForPlacement, YAW_EPS, yawOf } from '@/lib/collab/placement-sweep';
 import { roomEntityTargetForPath, roomMeshesFor } from '@/lib/collab/room-model-target';
@@ -48,6 +48,7 @@ export function reconcilePlacement(
   doc: CollabSession['doc'],
   entityId: number,
   placement: LocalPlacement,
+  isRetry = false,
 ): void {
   const placementApi = attempt.apis?.placement;
   if (!placementApi) return;
@@ -65,7 +66,8 @@ export function reconcilePlacement(
   const appliedKey = own ? entityId : globalId;
   const appliedLoc = placed ? placed.loc : attempt.placementAppliedLoc;
   const appliedYaw = placed ? placed.yaw : attempt.placementAppliedYaw;
-  const { move: before } = placed?.file.get(entityId) ?? { move: [0, 0, 0] };
+  const beforeEntry = placed?.file.get(entityId);
+  const before = beforeEntry?.plainMove ?? beforeEntry?.move ?? ([0, 0, 0] as Vec3);
   if (own && !placementApi.getPlacementPoint(doc, path)) { // shared by an older version
     const state = get(), at = placementPoints(state, modelId)(entityId);
     const here = standsAt(state, modelId, globalId);
@@ -73,7 +75,7 @@ export function reconcilePlacement(
     if (at) placementApi.setPlacementPoint(doc, path, [at[0] - shownBefore[0], at[1] - shownBefore[1], at[2] - shownBefore[2]]);
   }
 
-  if (own) reconcileFile(attempt, get, set, modelId, store, doc, path, placementApi, entityId, globalId, baseline, placement);
+  if (own) reconcileFile(attempt, get, set, modelId, store, doc, path, placementApi, entityId, globalId, baseline, placement, isRetry);
 
   const change = placementChange(baseline, placement, appliedLoc.get(appliedKey), appliedYaw.get(appliedKey));
   if (!change) return;
@@ -99,7 +101,9 @@ function turnPoint(
   start: Vec3 | null, target: Vec3,
 ): Vec3 | null {
   if (!hasOwnFile(store)) return start && turnedWithModel(modelId, [start[0] + target[0], start[1] + target[1], start[2] + target[2]]);
-  const at = placementPoints(state, modelId)(entityId), { move } = attempt.placementsFor(store).file.get(entityId) ?? { move: [0, 0, 0] };
+  const at = placementPoints(state, modelId)(entityId);
+  const entry = attempt.placementsFor(store).file.get(entityId);
+  const move = entry?.plainMove ?? entry?.move ?? ([0, 0, 0] as Vec3);
   if (!at) return null;
   const [x, y, z] = displayedMove(state, modelId, [target[0] - move[0], target[1] - move[1], target[2] - move[2]], standsAt(state, modelId, globalId)); // not in the file
   return [at[0] + x, at[1] + y, at[2] + z];
@@ -109,34 +113,47 @@ function turnPoint(
 function reconcileFile(
   attempt: CollabAttempt, get: () => ViewerState, set: (partial: Partial<ViewerState>) => void,
   modelId: string, store: IfcDataStore, doc: CollabSession['doc'], path: string, placementApi: CollabAttemptApis['placement'],
-  entityId: number, globalId: number, baseline: LocalPlacement, placement: LocalPlacement,
+  entityId: number, globalId: number, baseline: LocalPlacement, placement: LocalPlacement, isRetry: boolean,
 ): void {
   const { file } = attempt.placementsFor(store), { placementLeftOut } = attempt;
   const has = file.get(entityId);
-  const carrierYawNow = ancestorCarrierYawInDoc(store, get().mutationViews.get(modelId), doc, placementApi, entityId);
+  const view = get().mutationViews.get(modelId);
+  const fileCarrier = ancestorCarrierYawInFile(
+    store, view, file, placementLeftOut,
+    (localId) => toGlobalIdFromModels(get().models, modelId, localId), doc, placementApi, entityId,
+  );
   const moveFrame = placementApi.getPlacementMoveFrame?.(doc, path) ?? null;
-  const useFrame = moveFrame !== null && carrierYawNow !== null;
   const rawTarget = rendererDeltaForPlacement(baseline, placement);
-  const target: Vec3 = useFrame && Math.abs(carrierYawNow - moveFrame.carrierYaw) > YAW_EPS
-    ? rotateYupXZ(rawTarget, carrierYawNow - moveFrame.carrierYaw)
-    : rawTarget;
-  const hasMove: Vec3 = has
-    ? (useFrame && Math.abs(carrierYawNow - (has.carrierYaw ?? 0)) > YAW_EPS
-      ? rotateYupXZ(has.move, carrierYawNow - (has.carrierYaw ?? 0))
+  const fileYawNow = fileCarrier?.yaw ?? (has?.carrierYaw ?? 0);
+  const hasMoveAtNow: Vec3 = has
+    ? (Math.abs(fileYawNow - (has.carrierYaw ?? 0)) > YAW_EPS
+      ? rotateYupXZ(has.move, fileYawNow - (has.carrierYaw ?? 0))
       : has.move)
     : [0, 0, 0];
-  const move: Vec3 = [target[0] - hasMove[0], target[1] - hasMove[1], target[2] - hasMove[2]];
+  const useFrame = moveFrame !== null && moveFrame.framedMove !== null && fileCarrier !== null && !fileCarrier.omittedAncestor;
+  let target: Vec3, move: Vec3;
+  if (useFrame) {
+    const framedYup: Vec3 = [moveFrame.framedMove![0], moveFrame.framedMove![2], -moveFrame.framedMove![1]];
+    target = Math.abs(fileYawNow - moveFrame.carrierYaw) > YAW_EPS
+      ? rotateYupXZ(framedYup, fileYawNow - moveFrame.carrierYaw)
+      : framedYup;
+    move = [target[0] - hasMoveAtNow[0], target[1] - hasMoveAtNow[1], target[2] - hasMoveAtNow[2]];
+  } else {
+    const prevPlain = has?.plainMove ?? has?.move ?? ([0, 0, 0] as Vec3);
+    move = [rawTarget[0] - prevPlain[0], rawTarget[1] - prevPlain[1], rawTarget[2] - prevPlain[2]];
+    target = [hasMoveAtNow[0] + move[0], hasMoveAtNow[1] + move[1], hasMoveAtNow[2] + move[2]];
+  }
   const targetYaw = yawOf(placement) - yawOf(baseline);
   const byYaw = targetYaw - (has?.yaw ?? 0);
   const yaw = byYaw - 2 * Math.PI * Math.round(byYaw / (2 * Math.PI));
   const moved = move.some((value) => Math.abs(value) >= PLACEMENT_EPS), turned = Math.abs(yaw) >= YAW_EPS;
   const change = moved || turned ? { target, targetYaw, move: moved ? move : ([0, 0, 0] as Vec3), yaw: turned ? yaw : 0 } : null;
-  const written = change && placementIntoFile(get, modelId, entityId, change.move, change.yaw);
-  if (!change || written) placementLeftOut.delete(globalId);
-  if (written) {
+  const written = change && !fileCarrier?.omittedAncestor ? placementIntoFile(get, modelId, entityId, change.move, change.yaw) : null;
+  const clearedLeftOut = (!change || Boolean(written)) && placementLeftOut.delete(globalId);
+  if (written && change) {
     // Undoing an older edit of these records would take this move out of the file, or move only the picture.
     for (const id of written) get().invalidateHistoryForEntity(modelId, id);
-    file.set(entityId, { move: change.target, yaw: change.targetYaw, carrierYaw: useFrame ? carrierYawNow : (has?.carrierYaw ?? 0) });
+    file.set(entityId, { move: change.target, plainMove: rawTarget, yaw: change.targetYaw, carrierYaw: fileYawNow });
   } else if (change && !placementLeftOut.has(globalId)) {
     const name = get().getMutationView(modelId)?.getAttributeMutationsForEntity(entityId).find((edit) => edit.name === 'Name')?.value || store.entities.getName(entityId);
     placementLeftOut.set(globalId, name || `${store.entities.getTypeName(entityId)} #${entityId}`);
@@ -144,12 +161,27 @@ function reconcileFile(
     const names = [...placementLeftOut.values()];
     set({ collabGeometryNotice: translate('notices.collab.placementNotInFile', { name: names.slice(-5).join(', ') + (names.length > 5 ? ', …' : '') }) });
   }
+  if (!isRetry && clearedLeftOut && placementLeftOut.size > 0) {
+    const idOffset = get().models.get(modelId)?.idOffset ?? 0;
+    const retries = new Map<number, LocalPlacement>();
+    for (const otherGlobalId of placementLeftOut.keys()) {
+      const otherLocal = otherGlobalId - idOffset;
+      if (otherLocal === entityId) continue;
+      const otherPath = pathForEntity(store, otherLocal);
+      const otherPlacement = otherPath ? placementApi.getEntityPlacement(doc, otherPath) : null;
+      if (otherPlacement) retries.set(otherLocal, otherPlacement);
+    }
+    for (const otherId of topologicalPlacementOrder(store, view, retries.keys())) {
+      reconcilePlacement(attempt, get, set, modelId, store, doc, otherId, retries.get(otherId)!, true);
+    }
+  }
 }
 
 /** The person who shares follows the room only once it is filled. Take what others moved until then. */
 export function takeEarlierPlacements(
   get: () => ViewerState, apis: CollabAttemptApis, doc: CollabSession['doc'],
   take: (modelId: string, entityId: number, placement: LocalPlacement) => void,
+  attempt?: CollabAttempt | null,
 ): void {
   const byModel = new Map<string, { store: IfcDataStore; items: Map<number, LocalPlacement> }>();
   for (const [path] of apis.geom.iterEntities(doc)) {
@@ -158,8 +190,11 @@ export function takeEarlierPlacements(
     const target = roomEntityTargetForPath(get(), path), entityId = target && entityForPath(target.store, path);
     if (!target || entityId === null || get().getMutationView(target.modelId)?.isDeleted(entityId)) continue;
     const start = apis.placement.getPlacementBaseline(doc, path);
-    // An IFCX file gives every element a placement. Only one that differs from the start is a move.
-    if (start ? placementChange(start, placement) : hasOwnFile(target.store)) {
+    const own = hasOwnFile(target.store);
+    const hasFileMove = Boolean(own && attempt?.placementsFor(target.store).file.has(entityId));
+    const hasMoveFrame = Boolean(apis.placement.getPlacementMoveFrame?.(doc, path));
+    // An IFCX file gives every element a placement. Also take elements whose plain sum returned to start when the file or moveFrame still holds a move.
+    if (start ? (Boolean(placementChange(start, placement)) || hasFileMove || hasMoveFrame) : own) {
       let entry = byModel.get(target.modelId);
       if (!entry) { entry = { store: target.store, items: new Map() }; byModel.set(target.modelId, entry); }
       entry.items.set(entityId, placement);

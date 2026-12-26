@@ -203,10 +203,13 @@ export function getPlacementPoint(doc: Y.Doc, path: string): [number, number, nu
 }
 
 /**
- * `meta.placementMoveFrame` key — the total ancestor carrier yaw (radians,
- * model `+Z` CCW) in effect when an entity's `usd::xformop` translation was
- * recorded, bound to both the exact `location` and the Yjs write clock
- * (`[client, clock]`) of `usd::xformop`. Room-only (`meta` is never emitted by
+ * `meta.placementMoveFrame` key — records the framed net move (`framedMove`,
+ * relative to baseline in IFC metres, or `null` when an earlier foreign edit
+ * under a turned carrier made the frame permanently unknown) alongside the
+ * total ancestor `carrierYaw` (radians, model `+Z` CCW) in effect when that
+ * move was written. Bound to `usd::xformop` (which always holds the plain sum
+ * for 3D, old viewers, and typed positions) by exact `location` and the Yjs
+ * write clock (`[client, clock]`). Room-only (`meta` is never emitted by
  * `snapshotToIfcx`), so it never appears on the IFCX wire (#14913).
  */
 export const PLACEMENT_MOVE_FRAME_META = 'placementMoveFrame';
@@ -214,6 +217,8 @@ export const PLACEMENT_MOVE_FRAME_META = 'placementMoveFrame';
 /** Carrier frame bound to one `usd::xformop` translation write. */
 export interface PlacementMoveFrame {
   readonly location: readonly [number, number, number];
+  /** Framed net move in `carrierYaw` frame (IFC metres), or `null` when unknown must stay unknown. */
+  readonly framedMove: readonly [number, number, number] | null;
   readonly carrierYaw: number;
   readonly xformClock: readonly [number, number];
 }
@@ -224,13 +229,23 @@ function xformClockOf(attrs: Y.Map<unknown>): [number, number] | null {
   return [item.id.client, item.id.clock];
 }
 
+function isFiniteVec3(v: unknown): v is readonly [number, number, number] {
+  return Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
+}
+
 /**
- * Record the ancestor `carrierYaw` for the entity's current `usd::xformop`
- * write. Must be called in the same `Y.Doc` transaction after
- * `setEntityPlacement`. Returns false when the entity or `usd::xformop` is
- * absent or `carrierYaw` is not finite.
+ * Record the ancestor `carrierYaw` and `framedMove` (or `null` for the sticky
+ * unknown sentinel) for the entity's current `usd::xformop` write. When
+ * `framedMove` is omitted, defaults to the plain net move relative to
+ * `placementBaseline`. Must be called in the same `Y.Doc` transaction after
+ * `setEntityPlacement`.
  */
-export function setPlacementMoveFrame(doc: Y.Doc, path: string, carrierYaw: number): boolean {
+export function setPlacementMoveFrame(
+  doc: Y.Doc,
+  path: string,
+  carrierYaw: number,
+  framedMove?: readonly [number, number, number] | null,
+): boolean {
   if (!Number.isFinite(carrierYaw)) return false;
   const entity = getEntity(doc, path);
   if (!entity) return false;
@@ -240,8 +255,23 @@ export function setPlacementMoveFrame(doc: Y.Doc, path: string, carrierYaw: numb
   const placement = getEntityPlacement(doc, path);
   const clock = xformClockOf(attrs);
   if (!placement || !clock || !placement.location.every(Number.isFinite)) return false;
+  let resolvedFramed: [number, number, number] | null;
+  if (framedMove === null) {
+    resolvedFramed = null;
+  } else if (framedMove !== undefined) {
+    if (!isFiniteVec3(framedMove)) return false;
+    resolvedFramed = [framedMove[0], framedMove[1], framedMove[2]];
+  } else {
+    const base = getPlacementBaseline(doc, path)?.location ?? [0, 0, 0];
+    resolvedFramed = [
+      placement.location[0] - base[0],
+      placement.location[1] - base[1],
+      placement.location[2] - base[2],
+    ];
+  }
   meta.set(PLACEMENT_MOVE_FRAME_META, {
     location: [...placement.location],
+    framedMove: resolvedFramed,
     carrierYaw,
     xformClock: clock,
   });
@@ -268,8 +298,9 @@ export function getPlacementMoveFrame(doc: Y.Doc, path: string): PlacementMoveFr
   if (!attrs || !meta) return null;
   const raw = meta.get(PLACEMENT_MOVE_FRAME_META) as Partial<PlacementMoveFrame> | undefined;
   if (!raw || typeof raw.carrierYaw !== 'number' || !Number.isFinite(raw.carrierYaw)) return null;
-  if (!Array.isArray(raw.location) || raw.location.length !== 3 || !raw.location.every(Number.isFinite)) return null;
-  if (!Array.isArray(raw.xformClock) || raw.xformClock.length !== 2 || !raw.xformClock.every(Number.isFinite)) return null;
+  if (!isFiniteVec3(raw.location)) return null;
+  if (raw.framedMove !== null && !isFiniteVec3(raw.framedMove)) return null;
+  if (!Array.isArray(raw.xformClock) || raw.xformClock.length !== 2 || !raw.xformClock.every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
   const placement = getEntityPlacement(doc, path);
   const clock = xformClockOf(attrs);
   if (!placement || !clock) return null;
@@ -281,7 +312,26 @@ export function getPlacementMoveFrame(doc: Y.Doc, path: string): PlacementMoveFr
   if (raw.xformClock[0] !== clock[0] || raw.xformClock[1] !== clock[1]) return null;
   return {
     location: [raw.location[0], raw.location[1], raw.location[2]],
+    framedMove: raw.framedMove === null ? null : [raw.framedMove[0], raw.framedMove[1], raw.framedMove[2]],
     carrierYaw: raw.carrierYaw,
     xformClock: [raw.xformClock[0], raw.xformClock[1]],
   };
+}
+
+/**
+ * Reports whether `path` holds a `meta.placementMoveFrame` note that was
+ * invalidated by a foreign/old overwrite, split write, or copied `Y.Doc`:
+ * - `false`: absent or valid.
+ * - `'turned'`: invalidated note that recorded a nonzero `carrierYaw` or sticky `framedMove: null`.
+ * - `'plain'`: invalidated note that recorded `carrierYaw === 0`.
+ */
+export function placementMoveFrameInvalid(doc: Y.Doc, path: string): 'turned' | 'plain' | false {
+  const meta = getEntity(doc, path)?.get(ENTITY_KEY.META) as Y.Map<unknown> | undefined;
+  if (!meta?.has(PLACEMENT_MOVE_FRAME_META)) return false;
+  if (getPlacementMoveFrame(doc, path) !== null) return false;
+  const raw = meta.get(PLACEMENT_MOVE_FRAME_META) as Partial<PlacementMoveFrame> | undefined;
+  if (!raw || raw.framedMove === null || (typeof raw.carrierYaw === 'number' && Math.abs(raw.carrierYaw) > 1e-9)) {
+    return 'turned';
+  }
+  return 'plain';
 }

@@ -114,8 +114,9 @@ function snapshotView(
     const placement = portable.placements.get(sourceId);
     if (!placement) continue;
     const moveFrame = portable.moveFrames?.get(sourceId) ?? null;
+    const invalidMoveFrame = portable.invalidMoveFrames?.get(sourceId) ?? false;
     const ancestorYaw = ancestorCarrierYawInSource(portable.dataStore, sourceId, turnedYaws, omittedTurned);
-    if (!placementIntoSource(portable, view, editor, sourceId, placement, portable.baselines.get(sourceId), portable.points?.has(sourceId) === true, turnedAncestors, moveFrame, ancestorYaw)) {
+    if (!placementIntoSource(portable, view, editor, sourceId, placement, portable.baselines.get(sourceId), portable.points?.has(sourceId) === true, turnedAncestors, moveFrame, ancestorYaw, invalidMoveFrame)) {
       const ownPid = asExpressIdRef(readPlacementAttributes(portable.dataStore, view, editor, sourceId)?.[5]);
       if (ownPid !== null && turnedYaws.has(ownPid)) omittedTurned.add(ownPid);
       const roomAttributes = portable.structuredAttributes.get(sourceId) ?? {};

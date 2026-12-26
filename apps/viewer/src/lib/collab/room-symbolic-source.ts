@@ -24,6 +24,8 @@ export interface RoomSymbolicSource {
   points?: ReadonlyMap<number, readonly [number, number, number]>;
   /** Validated carrier move frames keyed in portable STEP id space (#14913). */
   moveFrames?: ReadonlyMap<number, PlacementMoveFrame>;
+  /** Invalidated carrier move frames (`'turned'` or `'plain'`) keyed in portable STEP id space (#14913). */
+  invalidMoveFrames?: ReadonlyMap<number, 'turned' | 'plain'>;
   /** Every move is along the model's axes. Otherwise some may be along those of the element's parent placement. */
   movesAlongModel?: boolean;
   /** Canonical CRDT property groups, separate from IFCX display projections. */

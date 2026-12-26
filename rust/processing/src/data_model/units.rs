@@ -153,6 +153,7 @@ struct OwnerIndex {
     projects: ProjectParents,
     set_elements: HashMap<u32, Vec<u32>>,
     type_occurrences: HashMap<u32, Vec<u32>>,
+    type_projects: HashMap<u32, Option<u32>>,
 }
 
 impl OwnerIndex {
@@ -165,6 +166,7 @@ impl OwnerIndex {
             },
             set_elements: HashMap::new(),
             type_occurrences: HashMap::new(),
+            type_projects: HashMap::new(),
         };
         for rel in relationships {
             let kind = rel.rel_type.as_str();
@@ -185,12 +187,16 @@ impl OwnerIndex {
     }
 
     fn project_for_set(&mut self, set_id: u32) -> OwnerProject {
-        let elements = self.set_elements.get(&set_id).into_iter().flatten().flat_map(|id| {
-            self.type_occurrences.get(id).map_or(std::slice::from_ref(id), Vec::as_slice)
-        });
+        let type_occurrences = &self.type_occurrences;
+        let type_projects = &mut self.type_projects;
         let projects = &mut self.projects;
-        same_project(elements.map(|&id| projects.project_of(id)))
-            .map_or(OwnerProject::Unknown, OwnerProject::Project)
+        let candidates = self.set_elements.get(&set_id).into_iter().flatten().map(|&id| {
+            let Some(occurrences) = type_occurrences.get(&id) else { return projects.project_of(id) };
+            *type_projects.entry(id).or_insert_with(|| {
+                same_project(occurrences.iter().map(|&occurrence| projects.project_of(occurrence)))
+            })
+        });
+        same_project(candidates).map_or(OwnerProject::Unknown, OwnerProject::Project)
     }
 }
 
@@ -204,6 +210,9 @@ impl ProjectParents {
     /// Resolve parent branches in post-order. Shared paths are memoized across
     /// sets, and a cycle or an unresolved branch makes the owner unknown.
     fn project_of(&mut self, entity_id: u32) -> Option<u32> {
+        if let Some(&project) = self.resolved.get(&entity_id) {
+            return project;
+        }
         let mut active = HashSet::new();
         let mut stack = vec![(entity_id, false)];
         while let Some((id, parents_done)) = stack.pop() {

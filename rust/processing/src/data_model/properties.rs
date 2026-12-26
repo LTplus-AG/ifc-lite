@@ -350,7 +350,7 @@ fn property_unit_reference(
             let Some(reference) = entity.attr(slot::IfcPropertyEnumeratedValue::ENUMERATION_REFERENCE) else {
                 return (None, false);
             };
-            if reference.is_null() {
+            if matches!(reference, AttributeValue::Null) {
                 return (None, false);
             }
             let Some(enumeration) = reference.as_entity_ref().and_then(|id| decoder.decode_by_id(id).ok())
@@ -366,7 +366,7 @@ fn property_unit_reference(
 }
 
 fn read_unit_reference(value: Option<&AttributeValue>) -> (Option<u32>, bool) {
-    let Some(value) = value.filter(|value| !value.is_null()) else { return (None, false) };
+    let Some(value) = value.filter(|value| !matches!(value, AttributeValue::Null)) else { return (None, false) };
     let reference = value.as_entity_ref();
     (reference, reference.is_none())
 }

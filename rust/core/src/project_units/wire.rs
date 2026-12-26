@@ -5,12 +5,12 @@
 //! Wire status for a unit the file names: a declared SI scale, an offset
 //! unit that a scale cannot convert, or a unit whose scale is unreadable.
 
-use super::symbols::{conversion_unit_symbol, si_unit_symbol_and_scale};
+use super::symbols::{conversion_unit_symbol, si_unit_kind, si_unit_symbol_and_scale};
 use super::{resolve_declared_unit_with_walk, str_token, UnitWalk};
 use crate::decoder::EntityDecoder;
 use crate::slot;
 use crate::unit_labels::si_prefix_ignore_ascii_case;
-use crate::{DecodedEntity, IfcType};
+use crate::{AttributeValue, DecodedEntity, IfcType};
 
 /// How a unit is sent on the server wire.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,10 +35,9 @@ pub fn resolve_unit_wire(
     let Ok(entity) = decoder.decode_by_id(unit_ref) else {
         return UNREADABLE;
     };
-    if let (Some(expected), Some(kind)) = (expected_kind, declared_kind(&entity)) {
-        if kind != "USERDEFINED" && kind != expected {
-            return UNREADABLE;
-        }
+    let Some(kind) = declared_kind(&entity) else { return UNREADABLE };
+    if expected_kind.is_some_and(|expected| kinds_conflict(&kind, expected)) {
+        return UNREADABLE;
     }
     resolve_decoded_unit_wire(decoder, unit_ref, &entity)
 }
@@ -49,13 +48,10 @@ fn resolve_decoded_unit_wire(
     entity: &DecodedEntity,
 ) -> UnitWire {
     match entity.ifc_type {
-        IfcType::IfcSIUnit => {
-            let Some(name) = entity.enum_at(slot::IfcSIUnit::NAME) else { return UNREADABLE };
-            if is_celsius(name) {
-                return read_si_prefix(entity)
-                    .and_then(|prefix| si_unit_symbol_and_scale(name, prefix))
-                    .map_or(UNREADABLE, |(symbol, _)| UnitWire::NotConvertible { symbol });
-            }
+        IfcType::IfcSIUnit if entity.enum_at(slot::IfcSIUnit::NAME).is_some_and(is_celsius) => {
+            return read_si_unit(entity)
+                .and_then(|(name, prefix)| si_unit_symbol_and_scale(name, prefix))
+                .map_or(UNREADABLE, |(symbol, _)| UnitWire::NotConvertible { symbol });
         }
         IfcType::IfcConversionBasedUnitWithOffset => {
             let name = entity.string_at(slot::IfcConversionBasedUnitWithOffset::NAME).unwrap_or("");
@@ -80,16 +76,26 @@ pub(super) fn is_celsius(name: &str) -> bool {
     name.trim().trim_matches('.').eq_ignore_ascii_case("DEGREE_CELSIUS")
 }
 
-/// A null prefix is valid, but the wire cannot use a scale guessed from an
-/// invalid attribute or an enum outside IfcSIPrefix.
-pub(super) fn read_si_prefix(entity: &DecodedEntity) -> Option<Option<&str>> {
-    let value = entity.attr(slot::IfcSIUnit::PREFIX)?;
-    if value.is_null() {
-        return Some(None);
+/// The SI unit's named dimension must agree with the declared unit kind.
+/// Only the omitted prefix ($) represents the unprefixed unit.
+pub(super) fn read_si_unit(entity: &DecodedEntity) -> Option<(&str, Option<&str>)> {
+    let name = entity.enum_at(slot::IfcSIUnit::NAME)?;
+    let kind = entity.enum_at(slot::IfcNamedUnit::UNIT_TYPE)?.trim().trim_matches('.');
+    if !kind.eq_ignore_ascii_case(si_unit_kind(name)?) {
+        return None;
     }
-    let prefix = value.as_enum()?;
-    si_prefix_ignore_ascii_case(prefix.trim().trim_matches('.'))?;
-    Some(Some(prefix))
+    match entity.attr(slot::IfcSIUnit::PREFIX)? {
+        AttributeValue::Null => Some((name, None)),
+        value => {
+            let prefix = value.as_enum()?;
+            si_prefix_ignore_ascii_case(prefix.trim().trim_matches('.'))?;
+            Some((name, Some(prefix)))
+        }
+    }
+}
+
+pub(super) fn kinds_conflict(actual: &str, expected: &str) -> bool {
+    actual != expected && actual != "USERDEFINED" && expected != "USERDEFINED"
 }
 
 fn declared_kind(entity: &DecodedEntity) -> Option<String> {
@@ -115,7 +121,7 @@ pub fn project_unit_declaration(
         return Some(UNREADABLE);
     }
     let Some(attribute) = project.attr(slot::IfcProject::UNITS_IN_CONTEXT) else { return Some(UNREADABLE) };
-    if attribute.is_null() {
+    if matches!(attribute, AttributeValue::Null) {
         return None;
     }
     let Some(assignment) = attribute.as_entity_ref().and_then(|id| decoder.decode_by_id(id).ok()) else {
@@ -139,6 +145,12 @@ pub fn project_unit_declaration(
         };
         match declared_kind(&unit) {
             Some(kind) if kind == unit_type => return Some(resolve_decoded_unit_wire(decoder, id, &unit)),
+            Some(_) if unit.ifc_type == IfcType::IfcSIUnit
+                && unit.enum_at(slot::IfcSIUnit::NAME).and_then(si_unit_kind) == Some(unit_type) =>
+            {
+                // UnitType and Name disagree. Neither meaning should fall back to an SI default.
+                unreadable = true;
+            }
             None => unreadable = true,
             Some(_) => {}
         }

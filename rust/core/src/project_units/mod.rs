@@ -205,14 +205,17 @@ fn resolve_unit_entity(
         "IFCSIUNIT" => {
             // [1]=UnitType, [2]=Prefix, [3]=Name
             let unit_type = entity.enum_at(slot::IfcNamedUnit::UNIT_TYPE).map(str_token);
-            let name = entity.enum_at(slot::IfcSIUnit::NAME)?;
-            let prefix = if walk.wire {
+            let (name, prefix) = if walk.wire {
+                let (name, prefix) = wire::read_si_unit(&entity)?;
                 if wire::is_celsius(name) {
                     return Some((unit_type, None, false));
                 }
-                wire::read_si_prefix(&entity)?
+                (name, prefix)
             } else {
-                entity.attr(slot::IfcSIUnit::PREFIX).and_then(|a| a.as_enum())
+                (
+                    entity.enum_at(slot::IfcSIUnit::NAME)?,
+                    entity.attr(slot::IfcSIUnit::PREFIX).and_then(|a| a.as_enum()),
+                )
             };
             let (symbol, scale) = si_unit_symbol_and_scale(name, prefix)?;
             Some((unit_type, Some(ResolvedUnit::new(symbol, scale)), false))
@@ -220,6 +223,9 @@ fn resolve_unit_entity(
         "IFCCONVERSIONBASEDUNIT" => {
             // [1]=UnitType, [2]=Name, [3]=ConversionFactor (IFCMEASUREWITHUNIT)
             let unit_type = entity.enum_at(slot::IfcNamedUnit::UNIT_TYPE).map(str_token);
+            if walk.wire && unit_type.is_none() {
+                return None;
+            }
             let name = entity.string_at(slot::IfcConversionBasedUnit::NAME).unwrap_or("");
             // A factor the file does not resolve falls back to the name's known
             // factor, from the linear table the geometry length scale reads, so
@@ -227,7 +233,7 @@ fn resolve_unit_entity(
             // than guessed at 1.0 (#4690).
             let scale = entity
                 .ref_at(slot::IfcConversionBasedUnit::CONVERSION_FACTOR)
-                .and_then(|r| conversion_factor_scale(decoder, r, walk))
+                .and_then(|r| conversion_factor_scale(decoder, r, walk, unit_type.as_deref()))
                 .or_else(|| {
                     (!walk.wire && unit_type.as_deref() == Some("LENGTHUNIT"))
                         .then(|| crate::unit_labels::get_conversion_based_unit_factor(name))
@@ -239,6 +245,9 @@ fn resolve_unit_entity(
         "IFCDERIVEDUNIT" => {
             // [0]=Elements (list of IFCDERIVEDUNITELEMENT), [1]=UnitType
             let unit_type = entity.enum_at(slot::IfcDerivedUnit::UNIT_TYPE).map(str_token);
+            if walk.wire && unit_type.is_none() {
+                return None;
+            }
             let elem_refs: Vec<Option<u32>> = entity
                 .attr(slot::IfcDerivedUnit::ELEMENTS)
                 .and_then(|a| a.as_list())
@@ -322,6 +331,7 @@ fn conversion_factor_scale(
     decoder: &mut EntityDecoder,
     measure_ref: u32,
     walk: &mut UnitWalk,
+    expected_kind: Option<&str>,
 ) -> Option<f64> {
     if !walk.charge() {
         return None;
@@ -336,8 +346,15 @@ fn conversion_factor_scale(
         return None;
     }
     // An unresolved UnitComponent (#4690) or a product out of range (#14048) leaves the factor unknown.
-    let component = resolve_unit_by_ref_walk(decoder, measure.ref_at(slot::IfcMeasureWithUnit::UNIT_COMPONENT)?, walk)?.1?;
-    Some(value * component.si_scale).filter(|scale| scale.is_finite() && *scale > 0.0)
+    let (kind, component, monetary) =
+        resolve_unit_by_ref_walk(decoder, measure.ref_at(slot::IfcMeasureWithUnit::UNIT_COMPONENT)?, walk)?;
+    if walk.wire {
+        let actual = kind.as_deref().or(monetary.then_some("MONETARYUNIT"));
+        if actual.zip(expected_kind).is_some_and(|(actual, expected)| wire::kinds_conflict(actual, expected)) {
+            return None;
+        }
+    }
+    Some(value * component?.si_scale).filter(|scale| scale.is_finite() && *scale > 0.0)
 }
 
 /// Normalise a STEP enum token (`.LENGTHUNIT.`) to a bare uppercase token.

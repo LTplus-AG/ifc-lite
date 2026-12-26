@@ -223,10 +223,8 @@ pub(crate) fn pset_lines(
         let guid = set_global_id(pass, claimed, kept, Part::Set, host, set_id);
         lines.push(set_record(set_id, &guid, &owner, "IFCPROPERTYSET", &pset.name, "$", &refs));
         if type_owned.contains(&pset.name) {
-            match owned_ids.iter_mut().find(|(n, _)| *n == pset.name) {
-                Some(entry) => entry.1 = set_id,
-                None => owned_ids.push((pset.name.clone(), set_id)),
-            }
+            // Each same-named instance needs its own replacement in HasPropertySets.
+            owned_ids.push((pset.name.clone(), set_id));
         } else {
             let rel_id = pass.allocate()?;
             let guid = set_global_id(pass, claimed, kept, Part::Rel, host, rel_id);

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Generate STEP attachment cases checked by both exporters and the session view."""
 
+from itertools import permutations
 import json
 from pathlib import Path
 import random
@@ -16,6 +17,10 @@ RELATIONS = {41: 32, 44: 33, 46: 34}
 
 def guid(entity):
     return f'1A{entity:020d}'
+
+
+def member_tokens(members):
+    return ', '.join(f"'{name}'=IFCLABEL('{value}')" for name, value in sorted(members.items())) if members else 'empty'
 
 
 def make_source(kind, initial):
@@ -97,8 +102,7 @@ def run_case(kind, initial, sequence):
     expected = [sets[set_id] for set_id in sorted(sets)]
     if pending:
         expected.append(pending)
-    tokens = [', '.join(f"'{name}'=IFCLABEL('{value}')" for name, value in sorted(members.items()))
-              if members else 'empty' for members in expected]
+    tokens = [member_tokens(members) for members in expected]
     return dict(
         edits=edits,
         occurrence=tokens if kind == 'occurrence' else [],
@@ -106,7 +110,7 @@ def run_case(kind, initial, sequence):
         keepGuids=[],
         expectedSession=dict(owner=owner, ownerKind=kind, sets=[members for members in expected if members]),
         expectedPeer=[
-            ', '.join(f"'{name}'=IFCLABEL('{value}')" for name, value in sorted(members.values()))
+            member_tokens(dict(members.values()))
             for members in MEMBERS.values()
         ] if kind == 'occurrence' else [],
     )
@@ -121,8 +125,10 @@ controls = [
     [('edit', ('Reference', 'Changed'), False), ('delete', None, True)],
     [('delete', None, False), ('attach', 44, False), ('attach', 46, True), ('edit', ('Reference', 'Changed'), False)],
 ]
-rng = random.Random(15365)
+SEED = 15365
+rng = random.Random(SEED)
 cases = []
+additional_cases = []
 sources = {}
 for kind in ('type', 'occurrence'):
     for count in range(4):
@@ -210,21 +216,17 @@ def run_extended_case(kind, sequence):
     expected = [(names[key], current[key]) for key in order if key in attached]
     expected.extend(replacements.items())
 
-    def tokens(sets):
-        return [', '.join(f"'{name}'=IFCLABEL('{value}')" for name, value in sorted(members.items()))
-                if members else 'empty' for members in sets]
-
     case = dict(
         edits=edits, keepGuids=[],
-        occurrence=tokens(members for _, members in expected) if kind == 'occurrence' else [],
-        ownerType=tokens(members for _, members in expected) if kind == 'type' else [],
+        occurrence=[member_tokens(members) for _, members in expected] if kind == 'occurrence' else [],
+        ownerType=[member_tokens(members) for _, members in expected] if kind == 'type' else [],
         expectedSession=dict(owner=owner, ownerKind=kind, sets=[members for _, members in expected],
                              setNames=[name for name, _ in expected]),
     )
     if authored:
         case['newEntities'] = authored
     if kind == 'occurrence':
-        case['expectedPeer'] = tokens(dict(members.values()) for members in MEMBERS.values())
+        case['expectedPeer'] = [member_tokens(dict(members.values())) for members in MEMBERS.values()]
     return case
 
 
@@ -270,6 +272,21 @@ for kind in ('type', 'occurrence'):
         if i % 2 == 0:
             sequence.extend([('detach', other), ('attach', other)])
         sequences.append((f'extended sequence {i + 1}', sequence))
+    # Enumerate the journal order while keeping the source entities fixed.
+    # Renaming Q leaves the P operations free to run before or after each
+    # other. Also move an explicitly attached P into Z in every order
+    # relative to attaching its siblings.
+    operations = [('delete', 'P'), ('replace', 'P'), ('attach', 44), ('rename', (46, 'Z'))]
+    chronologies = list(permutations(operations))
+    random.Random(SEED).shuffle(chronologies)
+    for index, sequence in enumerate(chronologies, 1):
+        actions = ', '.join(action for action, _ in sequence)
+        additional_cases.append(dict(name=f'{source} order {index}: {actions} (#15365)',
+                                     source=source, **run_extended_case(kind, sequence)))
+    for index, sequence in enumerate(permutations([('attach', 41), ('attach', 44), ('rename', (44, 'Z'))]), 1):
+        chronology = [('delete', 'P'), ('replace', 'P'), *sequence]
+        additional_cases.append(dict(name=f'{source} attachment and rename order {index} (#15365)',
+                                     source=source, **run_extended_case(kind, chronology)))
     for name, sequence in sequences:
         case = run_extended_case(kind, sequence)
         if name == 'writes edited sets of different names in stable order':
@@ -282,25 +299,48 @@ for kind in ('type', 'occurrence'):
                       source=source, sdkMemberDelete=True, checkLiveSession=True, **case))
 
 
-source = 'chronology type with initially empty definitions'
-sources[source] = make_source('type', [])
-create = dict(type='CREATE_PROPERTY_SET', entityId=50, psetName='P',
-              newValue=[dict(name='Fresh', value='F', type=0)])
-for suffix, ids, create_first in (
-    ('before attaching two same-named source sets', (44, 46), True),
-    ('after attaching a same-named source set', (46,), False),
-):
-    slot = '(' + ','.join(f'#{key}' for key in ids) + ')'
-    attach = dict(type='UPDATE_ATTRIBUTE', entityId=50, attributeName='HasPropertySets', newValue=slot)
-    sets = [dict(MEMBERS[set_id].values()) for set_id in ids]
-    sets[0]['Fresh'] = 'F'
-    cases.append(dict(
-        name=f'{source} keeps created members {suffix} (#15365)', source=source,
-        edits=[create, attach] if create_first else [attach, create], keepGuids=[], occurrence=[],
-        ownerType=[', '.join(f"'{name}'=IFCLABEL('{value}')" for name, value in sorted(members.items())) for members in sets],
-        expectedSession=dict(owner=50, ownerKind='type', sets=sets, setNames=['P'] * len(sets)),
-        checkLiveSession=True, sdkJournal=True,
-    ))
+for kind in ('type', 'occurrence'):
+    source = f'chronology {kind} with initially empty definitions'
+    sources[source] = make_source(kind, [])
+    owner = 50 if kind == 'type' else 10
+    create = dict(type='CREATE_PROPERTY_SET', entityId=owner, psetName='P',
+                  newValue=[dict(name='Fresh', value='F', type=0)])
+    for ids in ((44, 46), (46,), (46, 44), (46, 41, 44)):
+        slot = '(' + ','.join(f'#{key}' for key in ids) + ')'
+        if kind == 'type':
+            attachments = [dict(type='UPDATE_ATTRIBUTE', entityId=owner, attributeName='HasPropertySets',
+                                newValue=slot)]
+            source_order = ids
+        else:
+            attachments = [
+                dict(type='UPDATE_POSITIONAL_ATTRIBUTE', entityId=RELATIONS[set_id], attributeName='@4',
+                     newValue=['#10', '#11'])
+                for set_id in ids
+            ]
+            # Related objects are found in file order, independent of edit order.
+            source_order = tuple(sorted(ids))
+        sets = [dict(MEMBERS[set_id].values()) for set_id in source_order]
+        sets[0]['Fresh'] = 'F'
+        tokens = [member_tokens(members) for members in sets]
+        for index in range(len(attachments) + 1):
+            if ids == (44, 46) and index == 0:
+                suffix = 'before attaching two same-named source sets'
+            elif ids == (46,) and index == 1:
+                suffix = 'after attaching a same-named source set'
+            else:
+                suffix = f'at journal position {index + 1} for {slot}'
+            case = dict(
+                name=f'{source} keeps created members {suffix} (#15365)', source=source,
+                edits=[*attachments[:index], create, *attachments[index:]], keepGuids=[],
+                occurrence=tokens if kind == 'occurrence' else [],
+                ownerType=tokens if kind == 'type' else [],
+                expectedSession=dict(owner=owner, ownerKind=kind, sets=sets, setNames=['P'] * len(sets)),
+                checkLiveSession=True, sdkJournal=True,
+            )
+            if kind == 'occurrence':
+                case['expectedPeer'] = [member_tokens(dict(members.values())) for members in MEMBERS.values()]
+            existing_case = kind == 'type' and ((ids == (44, 46) and index == 0) or (ids == (46,) and index == 1))
+            (cases if existing_case else additional_cases).append(case)
 
 
 for kind in ('type', 'occurrence'):
@@ -333,7 +373,7 @@ with path.open('w') as fixture:
     fixture.write('{\n "sources": {\n')
     fixture.write(',\n'.join(f'  {json.dumps(name)}: {json.dumps(lines)}' for name, lines in sources.items()))
     fixture.write('\n },\n "cases": [\n')
-    for index, case in enumerate(cases):
+    for index, case in enumerate(cases + additional_cases):
         if index:
             fixture.write(',\n')
         fields = [f'   {json.dumps(key)}: {json.dumps(value)}' for key, value in case.items() if key != 'edits']

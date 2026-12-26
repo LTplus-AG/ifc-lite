@@ -255,7 +255,10 @@ impl BaseSets<'_, '_> {
                 to.attached.insert(set, attachment);
             }
             for edge in edges {
-                if (edge.0 == set && untracked) || (edge.0 != set && seed) {
+                let is_destination_sibling = seed
+                    && edge.0 != set
+                    && self.ownership_set_name(o, edge.0).as_deref() == Some(after.as_str());
+                if (edge.0 == set && untracked) || is_destination_sibling {
                     self.restore_pset_attachment(o, owner, edge);
                 }
             }

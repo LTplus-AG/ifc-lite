@@ -54,11 +54,11 @@ const countsByStore = new WeakMap<IfcDataStore, ModelCounts>();
 /** Everything a read depends on. A host may replace any of it in place. */
 function partsOf(store: IfcDataStore): unknown[] {
   const maps = [store.onDemandPropertyMap, store.onDemandQuantityMap, store.onDemandMaterialMap, store.onDemandClassificationMap];
+  // @raw-entity-enumeration-ok compares the identity of the indexes, reads no entity
+  const indexes = [store.entityIndex.byId, store.entityIndex.byType, store.deferredEntityIndex];
   return [
     store.source, store.source.byteLength, store.schemaVersion, store.getEntity, store.entities, store.relationships,
-    // @raw-entity-enumeration-ok compares the identity of the indexes, reads no entity
-    store.properties, store.quantities, store.entityIndex, store.entityIndex.byId, store.entityIndex.byType,
-    store.deferredEntityIndex, ...maps, ...maps.map((map) => map?.size),
+    store.properties, store.quantities, store.entityIndex, ...indexes, ...maps, ...maps.map((map) => map?.size),
   ];
 }
 

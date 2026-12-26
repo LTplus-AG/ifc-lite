@@ -150,7 +150,14 @@ export async function finalizeFederatedResult(
   }
   if (options.retainOpinions) attributeOpinions ??= new Map();
 
-  return {
+  // Snapshot the enabled layers that produced these tables (weakest first) so
+  // `buildIfcxDataStore` stays aligned with this result even if `layerStack` is
+  // toggled later without recomposing (#15115).
+  const composedLayers = [...layerStack.getEnabledLayers()]
+    .reverse()
+    .map(({ buffer, name }) => ({ buffer, name }));
+
+  const result: FederatedIfcxParseResult = {
     ...core,
     // Measured after pathToLayers and attributeOpinions, so it covers the federated fields.
     parseTime: performance.now() - startTime,
@@ -164,6 +171,11 @@ export async function finalizeFederatedResult(
     pathToLayers,
     ...(attributeOpinions ? { attributeOpinions } : {}),
   };
+  Object.defineProperty(result, Symbol.for('ifc-lite.ifcx.composedLayers'), {
+    value: composedLayers,
+    enumerable: false,
+  });
+  return result;
 }
 
 /**

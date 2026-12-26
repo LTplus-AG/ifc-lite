@@ -131,6 +131,7 @@ export const noticesRu = {
   'notices.export.noChanges': 'Нет изменений для экспорта',
   'notices.export.noStepSource': 'У модели нет исходного файла IFC STEP, в который можно экспортировать изменения',
   'notices.export.noIfcData': 'Нет данных IFC для экспорта',
+  'notices.export.allLayersDisabled': 'Все слои отключены. Включите хотя бы один слой для экспорта.',
   'notices.export.someSkipped': 'Экспортировано моделей: {exported} из {total} — пропущено: {skipped} ({reason})',
   'notices.export.file': { one: 'Файл {file} экспортирован ({count} изменение)', few: 'Файл {file} экспортирован ({count} изменения)', many: 'Файл {file} экспортирован ({count} изменений)', other: 'Файл {file} экспортирован ({count} изменения)' },
   'notices.export.models': { one: 'Экспортировано моделей: {models} ({count} изменение)', few: 'Экспортировано моделей: {models} ({count} изменения)', many: 'Экспортировано моделей: {models} ({count} изменений)', other: 'Экспортировано моделей: {models} ({count} изменения)' },

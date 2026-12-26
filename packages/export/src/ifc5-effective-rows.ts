@@ -25,12 +25,12 @@ export interface Ifc5EntityRow {
   description: string;
 }
 
-/** Root-level string attributes carried on IFCX nodes beyond `Name` (#15115). */
+/** Root-level string attributes carried on IFCX nodes beyond `Name` (#15115). `undefined` marks absent/cleared; `''` keeps an explicit empty source value. */
 export interface Ifc5RootAttributes {
-  description: string;
-  objectType: string;
-  tag: string;
-  longName: string;
+  description: string | undefined;
+  objectType: string | undefined;
+  tag: string | undefined;
+  longName: string | undefined;
 }
 
 /** IFCX attribute keys for root attributes outside `Name`. */
@@ -48,8 +48,8 @@ const EXTENSION_ROOT_ATTR_KEYS = [
   IFCX_ROOT_ATTR_KEYS.longName,
 ] as const;
 
-function decodedString(value: unknown): string {
-  return typeof value === 'string' ? value : '';
+function decodedString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
 /** A flat root key is a root text only when its value is a string (#15115). A present flat value is checked on its own. */
@@ -61,9 +61,9 @@ export function isIfcxRootText(node: ComposedNode | undefined, name: string): bo
 }
 
 function rootAttributesFromCreated(names: readonly string[], attributes: readonly unknown[]): Ifc5RootAttributes {
-  const pick = (attrName: string): string => {
+  const pick = (attrName: string): string | undefined => {
     const idx = names.indexOf(attrName);
-    return idx < 0 ? '' : createdText(attributes[idx]);
+    return idx < 0 ? undefined : (createdText(attributes[idx]) || undefined);
   };
   return {
     description: pick('Description'),
@@ -103,10 +103,10 @@ function latestRootEdit(view: MutablePropertyView, id: number, name: string, typ
 }
 
 function rootAttributesFromRecord(names: readonly string[], attributes: readonly unknown[], decodeQuoted = false): Ifc5RootAttributes {
-  const pick = (attrName: string): string => {
+  const pick = (attrName: string): string | undefined => {
     const idx = names.indexOf(attrName);
-    if (idx < 0) return '';
-    return decodeQuoted ? positionalEditString(attributes[idx]) : decodedString(attributes[idx]);
+    if (idx < 0) return undefined;
+    return decodeQuoted ? (positionalEditString(attributes[idx]) || undefined) : decodedString(attributes[idx]);
   };
   return {
     description: pick('Description'),
@@ -126,7 +126,7 @@ function applyRootMutations(
   const values = { ...base };
   const slots = schemaSlots(type, schemaVersion);
   const set = (name: string, value: unknown, decodeQuoted: boolean): void => {
-    const val = decodeQuoted ? positionalEditString(value) : namedEditString(value);
+    const val = (decodeQuoted ? positionalEditString(value) : namedEditString(value)) || undefined;
     if (name === 'Description') values.description = val;
     else if (name === 'ObjectType') values.objectType = val;
     else if (name === 'Tag') values.tag = val;
@@ -154,7 +154,7 @@ function applyProjectedRootPropertyEdits(
     if (latestRootEdit(view, id, name, type, schemaVersion) === 'attribute') return;
     const mut = view.getPropertyMutation(id, 'IFC Properties', name);
     if (!mut) return;
-    values[field] = mut.operation === 'DELETE' || mut.value == null ? '' : String(mut.value);
+    values[field] = mut.operation === 'DELETE' || mut.value == null ? undefined : (String(mut.value) || undefined);
   };
   apply('description', 'Description');
   apply('objectType', 'ObjectType');
@@ -216,18 +216,23 @@ export function createIfc5RootAttributeReader(
       if (record && record.names.length > 0) return rootAttributesFromRecord(record.names, record.attributes);
       const fallback = extractEntityAttributesOnDemand(store, id);
       return {
-        description: fallback.description,
-        objectType: fallback.objectType,
-        tag: fallback.tag,
-        longName: fallback.longName,
+        description: fallback.description || undefined,
+        objectType: fallback.objectType || undefined,
+        tag: fallback.tag || undefined,
+        longName: fallback.longName || undefined,
       };
     }
     const node = ifcxNodeOf(id);
+    const ifcxText = (key: string, fallback: string): string | undefined => {
+      const raw = node?.attributes.get(key);
+      if (typeof raw === 'string') return raw;
+      return fallback || undefined;
+    };
     return {
-      description: store.entities.getDescription(id) || '',
-      objectType: store.entities.getObjectType(id) || '',
-      tag: decodedString(node?.attributes.get(IFCX_ROOT_ATTR_KEYS.tag)),
-      longName: decodedString(node?.attributes.get(IFCX_ROOT_ATTR_KEYS.longName)),
+      description: ifcxText(IFCX_ROOT_ATTR_KEYS.description, store.entities.getDescription(id) || ''),
+      objectType: ifcxText(IFCX_ROOT_ATTR_KEYS.objectType, store.entities.getObjectType(id) || ''),
+      tag: ifcxText(IFCX_ROOT_ATTR_KEYS.tag, ''),
+      longName: ifcxText(IFCX_ROOT_ATTR_KEYS.longName, ''),
     };
   };
 
@@ -252,16 +257,12 @@ export function createIfc5RootAttributeReader(
   return { source, effective, ifcxNode: ifcxNodeOf };
 }
 
-/** Write root attributes onto an IFCX node attribute map. An empty string stays when the source node already states it. */
-export function writeIfc5RootAttributes(attributes: Record<string, unknown>, root: Ifc5RootAttributes, source?: ComposedNode): void {
-  const write = (value: string, key: string): void => {
-    if (value) attributes[key] = value;
-    else if (source?.attributes.get(key) === '') attributes[key] = '';
-  };
-  write(root.description, IFCX_ROOT_ATTR_KEYS.description);
-  write(root.objectType, IFCX_ROOT_ATTR_KEYS.objectType);
-  write(root.tag, IFCX_ROOT_ATTR_KEYS.tag);
-  write(root.longName, IFCX_ROOT_ATTR_KEYS.longName);
+/** Write root attributes onto an IFCX node attribute map. */
+export function writeIfc5RootAttributes(attributes: Record<string, unknown>, root: Ifc5RootAttributes): void {
+  if (root.description !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.description] = root.description;
+  if (root.objectType !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.objectType] = root.objectType;
+  if (root.tag !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.tag] = root.tag;
+  if (root.longName !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.longName] = root.longName;
 }
 
 /**

@@ -4,7 +4,7 @@
 
 /**
  * #15259: a rule reads the property and quantity sets it names, not all sets
- * of every element. The first half counts decoded records and fails where all
+ * of every element. The first half counts decoded members and fails where all
  * sets are read. The second half compares random models and rules with a slow
  * reference that reads every set.
  */
@@ -40,7 +40,7 @@ const property = (setName: string, propertyName = 'A', more: Partial<PropertyRul
 const quantity = (setName: string, quantityName = 'Q', more: Partial<QuantityRule> = {}): QuantityRule =>
   ({ kind: 'quantity', setName, quantityName, op: 'gte', value: 0, ...more });
 
-// ── Decoded records ──────────────────────────────────────────────────────────
+// ── Decoded members ──────────────────────────────────────────────────────────
 
 const WALLS = 30, SETS = 8, MEMBERS = 5;
 
@@ -64,26 +64,28 @@ function manySets(): string[] {
   return out;
 }
 
-describe('records a filter decodes (#15259)', () => {
+/** Properties and quantities that `run` decodes. The record of a set is read for its name, at most `readsOfSet` times. */
+function decodedBy(run: () => unknown[], matches: number, readsOfSet = 1): number {
+  const spy = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+  expect(run()).toHaveLength(matches);
+  const types = spy.mock.calls.map(([ref]) => ref.type.toUpperCase());
+  spy.mockRestore();
+  const members = types.filter((type) => type === 'IFCPROPERTYSINGLEVALUE' || type === 'IFCQUANTITYLENGTH').length;
+  expect(types.length - members).toBeLessThanOrEqual(readsOfSet * (SETS + 1) * WALLS);
+  return members;
+}
+
+describe('members a filter decodes (#15259)', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
-  function decodedBy(run: () => unknown[], matches: number): number {
-    const spy = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
-    expect(run()).toHaveLength(matches);
-    const calls = spy.mock.calls.length;
-    spy.mockRestore();
-    return calls;
-  }
-  const PER_PSET = 1 + MEMBERS;
-
   it.each<[string, readonly FilterRule[], Combinator, number, number]>([
-    ['one property', [property('Pset_WallCommon')], 'AND', WALLS, PER_PSET],
-    ['another case', [property('pset_wallcommon')], 'AND', WALLS, PER_PSET],
-    ['a pattern', [property('/Pset_.*Common/')], 'AND', WALLS, PER_PSET],
-    ['absence, which only the project has', [property('Pset_WallCommon', 'A', { op: 'isNotSet' })], 'AND', 1, PER_PSET],
-    ['several names', [property('Pset_X'), property('Other_1'), property('Pset_WallCommon')], 'OR', WALLS, 2 * PER_PSET],
+    ['one property', [property('Pset_WallCommon')], 'AND', WALLS, MEMBERS],
+    ['another case', [property('pset_wallcommon')], 'AND', WALLS, MEMBERS],
+    ['a pattern', [property('/Pset_.*Common/')], 'AND', WALLS, MEMBERS],
+    ['absence, which only the project has', [property('Pset_WallCommon', 'A', { op: 'isNotSet' })], 'AND', 1, MEMBERS],
+    ['several names', [property('Pset_X'), property('Other_1'), property('Pset_WallCommon')], 'OR', WALLS, 2 * MEMBERS],
     ['no such set', [property('Pset_X')], 'AND', 0, 0],
-    ['one quantity', [quantity('Qto_Wall')], 'AND', WALLS, 2],
+    ['one quantity', [quantity('Qto_Wall')], 'AND', WALLS, 1],
     ['no such quantity set', [quantity('Qto_X')], 'AND', 0, 0],
   ])('reads only the sets asked for: %s', async (_label, rules, combinator, matches, perWall) => {
     const store = await parse(manySets());
@@ -92,17 +94,7 @@ describe('records a filter decodes (#15259)', () => {
 
   it('does the same for a model that came from the worker or the cache', async () => {
     const store = attachDataStoreAccessors(await parse(manySets()));
-    expect(decodedBy(() => evaluateFilterRules('m', store, [property('Pset_WallCommon')], 'AND', ALL), WALLS)).toBeLessThanOrEqual(PER_PSET * WALLS);
-  });
-
-  it('decodes a set that many elements share a few times, not once per element', async () => {
-    const walls = Array.from({ length: 5_000 }, (_, i) => 100 + i);
-    const store = await parse([
-      ...walls.map((id) => `#${id}=IFCWALL('${guid(id)}',$,$,$,$,$,$,$,$);`),
-      `#10=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('v'),$);`, `#11=IFCPROPERTYSET('${guid(11)}',$,'S',$,(#10));`,
-      `#12=IFCRELDEFINESBYPROPERTIES('${guid(12)}',$,$,$,(${walls.map((id) => `#${id}`).join(',')}),#11);`,
-    ]);
-    expect(decodedBy(() => evaluateFilterRules('m', store, [property('S')], 'AND', ALL), walls.length)).toBeLessThan(20);
+    expect(decodedBy(() => evaluateFilterRules('m', store, [property('Pset_WallCommon')], 'AND', ALL), WALLS)).toBeLessThanOrEqual(MEMBERS * WALLS);
   });
 });
 
@@ -288,13 +280,9 @@ describe('a filter that reads sets by name, during and across runs (#15259)', ()
       { name: 'none', enabled: true, filter: [{ combinator: 'AND' as const, rules: [property('Pset_X')] }] },
       { name: 'common', enabled: true, filter: [{ combinator: 'AND' as const, rules: [property('Pset_WallCommon', 'B'), quantity('Qto_Wall')] }] },
     ] }];
-    const spy = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
-    const found = evaluateFilterRules('m', store, [property('Other_1'), Rule.customGrouping({ name: 'G' }, 'in', ['common'])], 'AND', { ...ALL, customGroupings });
-    const calls = spy.mock.calls.length;
-    spy.mockRestore();
-    expect(found).toHaveLength(WALLS);
-    // Two property sets of six records and a quantity set of two per wall.
-    expect(calls).toBeLessThanOrEqual(14 * WALLS);
+    const run = () => evaluateFilterRules('m', store, [property('Other_1'), Rule.customGrouping({ name: 'G' }, 'in', ['common'])], 'AND', { ...ALL, customGroupings });
+    // Two property sets and a quantity set of one member per wall. The rule and each of the two members read for themselves.
+    expect(decodedBy(run, WALLS, 4)).toBeLessThanOrEqual((2 * MEMBERS + 1) * WALLS);
   });
 
   it('leaves the quantity sets of a model from the cache alone when no rule asks for them', async () => {

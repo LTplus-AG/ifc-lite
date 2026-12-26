@@ -23,7 +23,8 @@ type PsetSets = ReturnType<typeof extractPropertiesOnDemand>;
 type QtySets = ReturnType<typeof extractQuantitiesOnDemand>;
 type NameTest = (setName: string) => boolean;
 
-const KNOWN_NAMES = 256;
+/** Names whose test is remembered: this many, and none longer than this. */
+const KNOWN_NAMES = 256, KNOWN_LENGTH = 64;
 
 export interface AskedSetReads {
   /** The element's own property sets that a rule can match, or `undefined` where all of them have to be read. */
@@ -60,9 +61,11 @@ function askedNames(asking: readonly SetRule[]): NameTest {
   return (setName) => {
     let asked = known.get(setName);
     if (asked === undefined) {
-      if (known.size >= KNOWN_NAMES) known.clear();
       asked = asking.some((rule) => nameMatches(rule.setName, setName, rule.setNameKind, rule.kind === 'property' ? rule.nameCaseMode : undefined));
-      known.set(setName, asked);
+      if (setName.length <= KNOWN_LENGTH) {
+        if (known.size >= KNOWN_NAMES) known.clear();
+        known.set(setName, asked);
+      }
     }
     return asked;
   };
@@ -80,7 +83,7 @@ function namedReads<K extends keyof NamedSetReader>(
     // @raw-entity-enumeration-ok compares the identity of the index, reads no entity
     const byId = store.entityIndex.byId;
     if (source !== store.source || index !== byId || map !== sets) {
-      read = createNamedSetReader(store, { fromSource: true })?.[kind];
+      read = createNamedSetReader(store, { fromSource: true, only: kind, keep: false })?.[kind];
       source = store.source; index = byId; map = sets;
     }
     return read;

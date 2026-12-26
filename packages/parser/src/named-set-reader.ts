@@ -11,22 +11,13 @@ import { extractPsetsFromIds } from './on-demand-extractors.js';
 /** A set name, or a test of set names. What the reader learned is kept per value: pass the same function for a whole search. */
 type SetNameQuery = string | ((setName: string) => boolean);
 
-/**
- * How much a reader keeps before it forgets and starts again: characters of
- * decoded names and values, and sets passed over. A decoded character can take
- * 32 bytes, so the first is at most about 2 MB besides one set.
- */
-const KEPT_CHARACTERS = 65_536;
-const KEPT_DECISIONS = 16_384;
-
-/** The size of a decoded set, in characters. A member and a number count as some. */
-function sizeOf(members: ReadonlyArray<{ name: string; value: unknown; values?: readonly string[] }>): number {
-  let size = 16;
-  for (const { name, value, values } of members) {
-    size += 16 + name.length + (typeof value === 'string' ? value.length : 0);
-    if (values) for (const each of values) size += each.length;
-  }
-  return size;
+interface NamedSetReaderOptions {
+  /** Read the file even where other readers were put on the store, as `extractPropertiesOnDemand` and `extractQuantitiesOnDemand` do. */
+  fromSource?: boolean;
+  /** The one kind of set that is wanted. A model from the cache builds the map of a kind when it is first read, so the other one is left alone. */
+  only?: 'propertySets' | 'quantitySets';
+  /** `false`: keep nothing between elements, for a search that must not hold the sets of a large model. A set that elements share is then decoded for each. */
+  keep?: boolean;
 }
 
 /**
@@ -35,28 +26,27 @@ function sizeOf(members: ReadonlyArray<{ name: string; value: unknown; values?: 
  * without decoding them. The caller compares the names again.
  */
 export interface NamedSetReader {
-  /** Absent when the store has no property sets to read on demand. */
+  /** Absent when the store has no property sets to read on demand, or `only` asks for the others. */
   propertySets?: (expressId: number, setName: SetNameQuery) => PropertySet[];
-  /** Absent when the store has no quantity sets to read on demand. */
+  /** Absent when the store has no quantity sets to read on demand, or `only` asks for the others. */
   quantitySets?: (expressId: number, setName: SetNameQuery) => QuantitySet[];
 }
 
 /**
  * A reader for one query over many elements. It reads the name of a set
- * before its members, and keeps some of what it decoded for the elements that
- * share a set. Use one per call and drop it.
+ * before its members and decodes each set once. It keeps what it decoded, so
+ * use one per call and drop it, or pass `keep: false`.
  *
  * `undefined` when the sets have to come from `store.getProperties` and
  * `store.getQuantities`: other readers were put there, or the store does
- * not have the bytes of the file. With `fromSource` the other readers do not
- * count: the sets are those of `extractPropertiesOnDemand` and
- * `extractQuantitiesOnDemand`, which read the file whatever is on the store.
+ * not have the bytes of the file. With `fromSource` other readers do not count.
  */
-export function createNamedSetReader(store: IfcDataStore, options?: { fromSource?: boolean }): NamedSetReader | undefined {
+export function createNamedSetReader(store: IfcDataStore, options: NamedSetReaderOptions = {}): NamedSetReader | undefined {
+  const { fromSource = false, only, keep = true } = options;
   if (!store.source?.length) return undefined;
-  if (!options?.fromSource) {
-    if (!isParserReaderOf(store.getProperties, store.onDemandPropertyMap)) return undefined;
-    if (!isParserReaderOf(store.getQuantities, store.onDemandQuantityMap)) return undefined;
+  if (!fromSource) {
+    if (only !== 'quantitySets' && !isParserReaderOf(store.getProperties, store.onDemandPropertyMap)) return undefined;
+    if (only !== 'propertySets' && !isParserReaderOf(store.getQuantities, store.onDemandQuantityMap)) return undefined;
   }
   const extractor = new EntityExtractor(store.source);
 
@@ -69,62 +59,45 @@ export function createNamedSetReader(store: IfcDataStore, options?: { fromSource
     return typeof name === 'string' && !(typeof asked === 'string' ? name === asked : asked(name));
   };
 
-  const reader = <T>(sets: Map<number, number[]> | undefined, decode: (setId: number) => T[], size: (set: T) => number) => {
-    if (!sets?.size) return undefined;
+  /** Reads each set for itself and remembers it. */
+  const remembering = <T>(sets: Map<number, number[]>, decode: (setId: number) => T[]) => {
     const decoded = new Map<number, T[]>();
-    let characters = 0;
     /** Per asked name or test, the sets already found to have another. The names themselves are not kept: they can be long. */
     const others = new Map<SetNameQuery, Map<number, boolean>>();
-    let decisions = 0;
-
-    const isOther = (setId: number, setName: SetNameQuery): boolean => {
-      let other = others.get(setName);
-      let skip = other?.get(setId);
-      if (skip !== undefined) return skip;
-      skip = hasOtherName(setId, setName);
-      if (++decisions > KEPT_DECISIONS) {
-        others.clear();
-        decisions = 1;
-        other = undefined;
-      }
-      if (!other) others.set(setName, (other = new Map()));
-      other.set(setId, skip);
-      return skip;
-    };
-    const rowsOf = (setId: number): T[] => {
-      let found = decoded.get(setId);
-      if (found === undefined) {
-        found = decode(setId);
-        const more = found.reduce((sum, set) => sum + size(set), 0);
-        // The newest set stays whatever its size: the next elements may share it.
-        if ((characters += more) > KEPT_CHARACTERS) {
-          decoded.clear();
-          characters = more;
-        }
-        decoded.set(setId, found);
-      }
-      return found;
-    };
     return (expressId: number, setName: SetNameQuery): T[] => {
+      let other = others.get(setName);
+      if (!other) others.set(setName, (other = new Map()));
       const out: T[] = [];
-      for (const setId of new Set(sets.get(expressId))) if (!isOther(setId, setName)) out.push(...rowsOf(setId));
+      for (const setId of new Set(sets.get(expressId))) {
+        let skip = other.get(setId);
+        if (skip === undefined) other.set(setId, (skip = hasOtherName(setId, setName)));
+        if (skip) continue;
+        let found = decoded.get(setId);
+        if (found === undefined) decoded.set(setId, (found = decode(setId)));
+        out.push(...found);
+      }
       return out;
     };
   };
 
-  // Made when first asked for: the maps of a model from the cache are built when they are first read.
-  const lazily = <K extends keyof NamedSetReader>(kind: K, make: () => NamedSetReader[K]): void => {
-    const set = (value: NamedSetReader[K]): void => {
-      Object.defineProperty(named, kind, { value, writable: true, enumerable: true, configurable: true });
+  const reader = <T>(sets: Map<number, number[]> | undefined, decode: (setIds: number[], asked?: (setName: string) => boolean) => T[]) => {
+    if (!sets?.size) return undefined;
+    if (keep) return remembering(sets, (setId) => decode([setId]));
+    // A look at the name alone is cheaper than the whole record, but comes on top of it for a set
+    // that is asked for. So look first only while most of the last sets were passed over.
+    let passedOver = 0;
+    const count = (asked: boolean) => { passedOver = asked ? Math.max(passedOver - 1, -8) : Math.min(passedOver + 1, 8); return asked; };
+    return (expressId: number, setName: SetNameQuery): T[] => {
+      let setIds = sets.get(expressId) ?? [];
+      if (passedOver >= 0) setIds = setIds.filter((setId) => !hasOtherName(setId, setName) || count(false));
+      return setIds.length ? decode(setIds, (name) => count(typeof setName === 'string' ? name === setName : setName(name))) : [];
     };
-    Object.defineProperty(named, kind, {
-      get: () => { const made = make(); set(made); return made; }, set, enumerable: true, configurable: true,
-    });
   };
-  const named: NamedSetReader = {};
-  lazily('propertySets', () => reader(
-    store.onDemandPropertyMap, (id) => extractPsetsFromIds(store, extractor, [id]) as PropertySet[], (set) => sizeOf(set.properties)));
-  lazily('quantitySets', () => reader(
-    store.onDemandQuantityMap, (id) => readOccurrenceQuantities(store, [id]) as QuantitySet[], (set) => sizeOf(set.quantities)));
-  return named;
+
+  return {
+    propertySets: only === 'quantitySets' ? undefined
+      : reader(store.onDemandPropertyMap, (ids, asked) => extractPsetsFromIds(store, extractor, ids, undefined, true, asked) as PropertySet[]),
+    quantitySets: only === 'propertySets' ? undefined
+      : reader(store.onDemandQuantityMap, (ids, asked) => readOccurrenceQuantities(store, ids, undefined, undefined, undefined, undefined, undefined, false, asked) as QuantitySet[]),
+  };
 }

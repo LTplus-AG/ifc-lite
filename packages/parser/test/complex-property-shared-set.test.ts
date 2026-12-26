@@ -104,39 +104,38 @@ describe('a complex property shared by many entities (#7675)', () => {
     expect(reader.propertySets!(1, common)).toEqual(extractPropertiesOnDemand(store, 1).slice(0, 2));
     expect(reader.quantitySets!(1, common).map((set) => set.name)).toEqual(names.slice(0, 2));
     expect(reader.propertySets!(1, 'Other').map((set) => set.name)).toEqual(['Other']);
+    const forgetful = createNamedSetReader(store, { keep: false })!;
+    expect(forgetful.propertySets!(1, common)).toEqual(reader.propertySets!(1, common));
+    expect(forgetful.quantitySets!(1, common)).toEqual(reader.quantitySets!(1, common));
+    expect(forgetful.quantitySets!(1, 'Other').map((set) => set.name)).toEqual(['Other']);
 
     store.getProperties = () => [];
     expect(createNamedSetReader(store)).toBeUndefined();
     expect(createNamedSetReader(store, { fromSource: true })!.propertySets!(1, common)).toHaveLength(2);
   });
 
-  it('forgets decoded sets beyond a size, but keeps one that the next elements share (#15259)', async () => {
-    // Set 1 is small, sets 2 to 4 hold 30,000 characters each and set 5 holds 90,000. Wall n has set n.
-    const sizes = [10, 30_000, 30_000, 30_000, 90_000];
-    const store = await parse(sizes.flatMap((size, i) => [
+  it('keeps every decoded set, however large, unless told not to (#15259)', async () => {
+    const store = await parse([10, 90_000, 90_000].flatMap((size, i) => [
       `#${1 + i}=IFCWALL('W${String(i).padStart(21, '0')}',$,'W',$,$,$,$,$,$);`,
       `#${10 + i}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('${'x'.repeat(size)}'),$);`,
       `#${20 + i}=IFCPROPERTYSET('P${String(i).padStart(21, '0')}',$,'S',$,(#${10 + i}));`,
       `#${30 + i}=IFCRELDEFINESBYPROPERTIES('R${String(i).padStart(21, '0')}',$,$,$,(#${1 + i}),#${20 + i});`,
     ]).join('\n'));
-    const read = (wall: number) => reader.propertySets!(wall, 'S')[0];
-    const reader = createNamedSetReader(store)!;
-    const small = read(1);
-    const large = read(2);
-    expect(read(3)).toBe(read(3));
-    expect(read(1)).toBe(small);
-    read(4);
-    expect(read(2)).not.toBe(large);
-    expect(read(2)).toEqual(large);
-    expect(read(5)).toBe(read(5));
+    const keeping = createNamedSetReader(store)!.propertySets!;
+    const first = [1, 2, 3].map((wall) => keeping(wall, 'S')[0]);
+    [1, 2, 3].forEach((wall, i) => expect(keeping(wall, 'S')[0]).toBe(first[i]));
+    const { propertySets } = createNamedSetReader(store, { keep: false })!;
+    expect(propertySets!(2, 'S')).toEqual([first[1]]);
+    expect(propertySets!(2, 'S')[0]).not.toBe(propertySets!(2, 'S')[0]);
+    expect(propertySets!(2, 'Other')).toEqual([]);
   });
 
-  it('lets a caller replace a reader, as an ordinary object does', async () => {
-    const reader = createNamedSetReader(await parse(sharedSetFile(3)))!;
-    expect(Object.keys(reader)).toEqual(['propertySets', 'quantitySets']);
-    const own = () => [];
-    reader.propertySets = own;
-    reader.quantitySets = own;
-    expect(reader).toEqual({ propertySets: own, quantitySets: own });
+  it('reads one kind of set alone, without building the map of the other', async () => {
+    const store = await parse(sharedSetFile(3));
+    Object.defineProperty(store, 'onDemandQuantityMap', { get: () => { throw new Error('built'); } });
+    const reader = Object.freeze(createNamedSetReader(store, { fromSource: true, only: 'propertySets' })!);
+    expect(reader.quantitySets).toBeUndefined();
+    expect(reader.propertySets!(100, extractPropertiesOnDemand(store, 100)[0].name)).toHaveLength(1);
+    expect(createNamedSetReader(store, { only: 'propertySets' })?.propertySets).toBeDefined();
   });
 });

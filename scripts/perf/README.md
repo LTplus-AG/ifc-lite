@@ -1172,8 +1172,17 @@ Lessons:
   another, it reads a repeated relationship record in its own way, and it has
   limits of its own. With a view all sets are read, through the view. The viewer
   makes one when an element is selected, so the gain ends there.
-- Bound what a reader keeps by the size of the decoded data, not by a number of
-  elements. A few elements with long values were enough for hundreds of MB.
+- **Rejected: a reader that remembers decoded sets across elements, for filters.**
+  Unbounded it held hundreds of MB for a small file with long values. Bounded and
+  cleared as a whole, it made SDK queries over cyclically shared sets several
+  times slower. Filters never kept anything, and they gain as much without it.
+  SDK queries keep their unbounded cache. A benchmark that visits the elements in
+  the order of the relationship map does not show the cyclic case.
+- A look at the name alone comes on top of the full read where a set is asked for.
+  Without a cache that made a filter slower than before on a model where every
+  set is asked for. Testing the name on the decoded record instead gave away half
+  the gain where most sets are passed over. The reader does the first or the
+  second by what the last sets needed.
 - A `WeakMap` entry for each element costs more than the work it saves. The
   sets of a type are cached by their list, and an element without a type brings
   a new empty list each time.

@@ -32,7 +32,7 @@ export class Parts {
   constructor(renderer: WebGLRenderer, { quality, files, calm, invalidate, onLost, onStuck }: Making) {
     this.pipeline = new Pipeline(renderer, quality, invalidate, calm, onStuck);
     this.streamer = new Streamer(renderer, this.pipeline.levelTarget, files, invalidate, onLost);
-    this.plates = new Plates(quality, invalidate);
+    this.plates = new Plates(quality, invalidate, (texture) => this.pipeline.holds(texture));
     this.composer = new Composer(this.streamer, this.plates, this.pipeline);
     this.steps = this.pipeline.prepare();
   }

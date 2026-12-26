@@ -228,3 +228,46 @@ test('on a slow machine the one file that serves as both is asked for once', asy
   assert.equal(new Set(small).size, small.length, small.join());
   engine.dispose();
 });
+
+test('a still that is on screen stays until another picture is drawn, also when only what lies over it is drawn anew', async () => {
+  for (const { id } of STOPS) if (id !== STOPS[2].id) FILES.set(id, 20_000);
+  const { canvas, renderer, frame } = testPage();
+  slow(renderer);
+  let slowly = false;
+  globalThis.fetch = async (url) => {
+    if (slowly || !String(url).includes(`/${STOPS[2].id}/`)) await new Promise((resolve) => { setTimeout(resolve, 9000); });
+    return new Response('a still');
+  };
+  const gone = new Set<unknown>();
+  const free = Texture.prototype.dispose;
+  mock.method(Texture.prototype, 'dispose', function dispose(this: Texture) { gone.add(this); free.call(this); });
+  let [drawn, bad] = [0, 0];
+  const draw = renderer.render.bind(renderer);
+  renderer.render = (scene, camera) => {
+    scene.traverse((object) => {
+      for (const { value } of Object.values(Reflect.get(Reflect.get(object, 'material') ?? {}, 'uniforms') ?? {}) as { value: unknown }[]) {
+        if (!(value instanceof Texture)) continue;
+        drawn += 1;
+        if (gone.has(value)) bad += 1;
+      }
+    });
+    draw(scene, camera);
+  };
+  const engine = new Engine(canvas, renderer, { start: 2, quality: 'high' });
+  const plates = Reflect.get(engine, 'parts').plates as InstanceType<typeof Plates>;
+  await pass(frame, 7000);
+  assert.equal(engine.state.resting, true);
+  const still = plates.get(2);
+  slowly = true;
+  // Nothing of that place is here yet, so the last picture stays on the canvas, and with it that still.
+  engine.setPosition(6);
+  drawn = 0;
+  await pass(frame, 3000);
+  assert.ok(drawn > 0, 'nothing was drawn anew, so this tells nothing');
+  assert.equal(bad, 0, 'a still that was freed is drawn again');
+  await pass(frame, 30_000);
+  assert.equal(engine.state.resting, true);
+  assert.deepEqual([gone.has(still), plates.hasFull(6), bad], [true, true, 0], 'it is let go of once the next picture is there');
+  engine.dispose();
+  await pass(frame, 5000);
+});

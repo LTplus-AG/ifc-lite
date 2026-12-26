@@ -37,13 +37,15 @@ export class Plates {
   /** By the address of the file. On a slow machine the large still is the small one, and there only once. */
   private readonly stills = new Map<string, Still>();
   private readonly camera = new PerspectiveCamera();
-  private closed = false;
+  /** The stops whose large stills are kept. */
+  private kept: readonly number[] = [];
   /** Stops whose level last showed something else than its plate. */
   private readonly outdated = new Set<number>();
   /** Width by height of the screen, set before every use. */
   aspect = PLATE_ASPECT;
 
-  constructor(private readonly quality: Quality, private readonly invalidate: () => void) {}
+  /** `drawn` tells whether the last picture has this texture in it. It may be drawn again at any time, without a new one. */
+  constructor(private readonly quality: Quality, private readonly invalidate: () => void, private readonly drawn: (texture: Texture) => boolean = () => false) {}
 
   /** The still that suits the screen. A stop with an upright one never shows its wide one on an upright screen. */
   private path(index: number): string {
@@ -82,7 +84,7 @@ export class Plates {
     const url = this.url(index, size);
     const known = this.stills.get(url);
     const missing = known?.again ?? Infinity;
-    if ((known && performance.now() < missing) || this.closed || !hasAsset(path) || !this.fits(index, path) || (size === 'small' ? this.loading > 1 : savesData())) return;
+    if ((known && performance.now() < missing) || !hasAsset(path) || !this.fits(index, path) || (size === 'small' ? this.loading > 1 : savesData())) return;
     const still: Still = { index, large: url !== this.url(index, 'small'), abort: new AbortController(), texture: null, again: null };
     this.stills.set(url, still);
     this.load(url, still.abort.signal)
@@ -111,15 +113,18 @@ export class Plates {
   private drop(url: string, { abort, texture }: Still): void {
     this.stills.delete(url);
     abort.abort();
-    if (!texture) return;
-    texture.dispose();
-    (texture.image as ImageBitmap).close();
+    texture?.dispose();
   }
 
-  /** Lets go of every large still but those of these stops, as the screen is held now. So there is one at rest, and two in flight. */
-  private keep(...stops: number[]): void {
-    const kept = stops.map((index) => this.url(index, 'full'));
-    for (const [url, still] of this.stills) if (still.large && !kept.includes(url)) this.drop(url, still);
+  /**
+   * Lets go of every large still but those that are kept, as the screen is held now, and but the one on screen: that goes
+   * once there is another picture. So there is one at rest, and two in flight. To be called after each picture.
+   */
+  tidy(): void {
+    const kept = this.kept.map((index) => this.url(index, 'full'));
+    for (const [url, still] of this.stills) {
+      if (still.large && !kept.includes(url) && !(still.texture && this.drawn(still.texture))) this.drop(url, still);
+    }
   }
 
   /**
@@ -129,7 +134,8 @@ export class Plates {
   plan(p: number, streamer: Streamer, settle: number, goal: number | null = null): void {
     const near = Math.round(p);
     const place = goal === null ? near : Math.round(goal);
-    this.keep(wrap(near), wrap(place));
+    this.kept = [wrap(near), wrap(place)];
+    this.tidy();
     for (const k of [near - 1, near, near + 1]) {
       if (!streamer.isReal(k)) continue;
       if (streamer.layer(k)?.level.still === false) this.outdated.add(wrap(k));
@@ -149,7 +155,6 @@ export class Plates {
 
   private async load(url: string, signal: AbortSignal): Promise<Texture> {
     const image = await createImageBitmap(await fetchFile(url, { signal }), { colorSpaceConversion: 'none' });
-    if (signal.aborted) image.close();
     signal.throwIfAborted();
     const texture = new Texture(image);
     texture.flipY = false;
@@ -188,7 +193,6 @@ export class Plates {
   }
 
   dispose(): void {
-    this.closed = true;
     for (const [url, still] of this.stills) this.drop(url, still);
   }
 }

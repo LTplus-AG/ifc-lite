@@ -39,7 +39,7 @@ export interface OwnerElementState {
 export interface OwnerGeometryDecision {
   mesh: 'noop' | 'record-seed' | 'record-unchecked' | 'hydrate' | 'clear' | 'prune-deleted';
   clearUndo: boolean;
-  warning: 'none' | 'local-conflict' | 'reopened-not-synced' | 'away-missed' | 'shape-not-in-file';
+  warning: 'none' | 'local-conflict' | 'local-unsynced' | 'reopened-not-synced' | 'away-missed' | 'shape-not-in-file';
   updateBaseline: 'keep' | 'set-synced' | 'set-unchecked' | 'delete-synced';
 }
 
@@ -69,7 +69,7 @@ export function decideOwnerGeometry(
   lastCommon: SyncedBaseline,
 ): OwnerGeometryDecision {
   if (owner.phase === 'live') {
-    if (owner.ownerEdited) return NOOP;
+    if (owner.ownerEdited) return { mesh: 'noop', clearUndo: false, warning: 'local-conflict', updateBaseline: 'keep' };
     if (peer.kind === 'deleted') {
       return { mesh: 'prune-deleted', clearUndo: true, warning: 'none', updateBaseline: 'delete-synced' };
     }
@@ -115,7 +115,7 @@ export function decideOwnerGeometry(
   // Rejoin with the same open store: check owner's edit ledger FIRST across present, clear, and delete.
   const peerChanged = peerChangedSince(peer, lastCommon);
   if (owner.ownerEdited) {
-    return { mesh: 'noop', clearUndo: false, warning: peerChanged ? 'local-conflict' : 'none', updateBaseline: 'keep' };
+    return { mesh: 'noop', clearUndo: false, warning: peerChanged ? 'local-conflict' : 'local-unsynced', updateBaseline: 'keep' };
   }
 
   if (peer.kind === 'deleted') {

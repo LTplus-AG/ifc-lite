@@ -24,7 +24,7 @@ import {
   type RepFreshnessTracker,
   type ScreenShapeSnapshot,
 } from './owner-geometry-reconcile';
-import { captureRoomEditMark } from './owner-local-edits';
+import { captureRoomEditMark, hasOwnEditForRoom, noteRoomPeerConflict } from './owner-local-edits';
 import { hasOwnFile } from './placement-into-file';
 import { clearPendingPlacementQueues } from './placement-sweep';
 import { roomMutationViewFor } from './room-model-target';
@@ -64,6 +64,17 @@ export function pruneDeletedOwnerMesh(state: ViewerState, modelId: string, entit
   if (colourMergedAmong(model, new Set([globalId])).size > 0) return;
   if (!model.geometryResult.meshes.some((mesh) => mesh.expressId === globalId)) return;
   state.replaceEntityMeshes(modelId, new Map([[globalId, []]]), undefined, 'peer');
+}
+
+/** If the owner holds un-shared local work on `entityPath`, record the peer-delete conflict and return the warning. */
+export function keepLocalEditOnPeerDelete(
+  state: ViewerState, store: IfcDataStore, roomId: string, modelId: string, entityPath: string, entityId: number,
+): string | null {
+  if (!hasOwnEditForRoom(state, store, roomId, modelId, entityPath, entityId)) return null;
+  noteRoomPeerConflict(state, store, roomId, modelId, entityPath, entityId);
+  return translate('notices.collab.reconnectLocalConflict', {
+    name: elementDisplayName(store, roomMutationViewFor(state, modelId), entityId),
+  });
 }
 
 export interface ReadyBatchEntry {
@@ -206,6 +217,7 @@ export function applyOwnerMeshBatches(
   } = deps;
   let warnedMerged = false;
   let addedShapeLeftOut = false;
+  const localConflicts: string[] = [];
   let clearedHistoryNotice: string | null = extractPendingUndoNotice(get().collabGeometryNotice);
 
   for (const [modelId, entries] of byModel) {
@@ -229,7 +241,9 @@ export function applyOwnerMeshBatches(
 
     for (const [globalId, entry] of entries) {
       if (view?.isDeleted(entry.entityId)) continue;
-      const repRevisionMatched = entry.meshes.length > 0
+      const ownerEdited = Boolean(keptOfflinePaths?.has(entry.entityPath))
+        || hasOwnEditForRoom(state, entry.store, attempt.roomId, modelId, entry.entityPath, entry.entityId);
+      const repRevisionMatched = !ownerEdited && entry.meshes.length > 0
         && repFreshness.consumeForHashes(entry.entityPath, entry.expectedHashesKey)
         && hasRoomStepRepresentation(view, entry.entityId);
       const decision = decideOwnerGeometry(
@@ -240,7 +254,7 @@ export function applyOwnerMeshBatches(
           hasLocalEntity: true,
           hasOwnFile: hasOwnFile(entry.store),
           hasLocalMesh: true,
-          ownerEdited: false,
+          ownerEdited,
           screenHashesKey: null,
         },
         entry.meshes.length > 0
@@ -248,6 +262,15 @@ export function applyOwnerMeshBatches(
           : { kind: 'cleared' },
         { kind: 'none' },
       );
+
+      if (decision.mesh === 'noop') {
+        if (decision.warning === 'local-conflict') {
+          keptOfflinePaths?.add(entry.entityPath);
+          noteRoomPeerConflict(state, entry.store, attempt.roomId, modelId, entry.entityPath, entry.entityId);
+          localConflicts.push(elementDisplayName(entry.store, view, entry.entityId));
+        }
+        continue;
+      }
 
       byGlobalId.set(globalId, entry.meshes);
       if (decision.clearUndo) toClearUndo.push(entry);
@@ -315,6 +338,9 @@ export function applyOwnerMeshBatches(
   }
 
   const notices: string[] = [];
+  if (localConflicts.length > 0) {
+    notices.push(translate('notices.collab.reconnectLocalConflict', { name: formatNames(localConflicts) }));
+  }
   if (warnedMerged) notices.push(translate('remesh.refused.colourMerged'));
   if (addedShapeLeftOut && shapeLeftOut.size > 0) {
     notices.push(translate('notices.collab.shapeNotInFile', { name: formatNames([...shapeLeftOut.values()]) }));

@@ -120,6 +120,7 @@ export interface DataSlice {
     byGlobalId: ReadonlyMap<number, readonly MeshData[]>,
     preAligned: ReadonlyMap<number, readonly PreAlignmentMeshBaseline[]> | undefined,
     source: MeshEditSource,
+    causeId?: string,
   ) => void;
   pendingMeshEdits: PendingMeshEdits | null;
   clearPendingMeshEdits: () => void;
@@ -294,9 +295,9 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
 
   clearPendingMeshRemovals: () => set({ pendingMeshRemovals: null }),
   pruneGeometryMeshes: (ids) => set((state) => pruneMeshesFromGeometry(state, ids)),
-  replaceEntityMeshes: (modelId, byGlobalId, preAligned, source) =>
+  replaceEntityMeshes: (modelId, byGlobalId, preAligned, source, causeId) =>
     set((state) => {
-      recordMeshReplaceEdit(state, modelId, byGlobalId.keys(), source);
+      recordMeshReplaceEdit(state, modelId, byGlobalId.keys(), source, causeId);
       return replaceEntityMeshesPatch(state, modelId, byGlobalId, preAligned);
     }),
   clearPendingMeshEdits: () => set({ pendingMeshEdits: null }),

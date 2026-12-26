@@ -65,6 +65,7 @@ export const noticesEn = {
   'notices.collab.reconnectReopenedNotSynced': 'You rejoined an existing room after reopening the file. Shapes changed while you were away may be missing here and in your IFC download.',
   'notices.collab.reconnectAwayChangesMissed': 'You rejoined an existing room. Elements added or removed while you were away may not match your local model or IFC download.',
   'notices.collab.reconnectLocalConflict': 'You rejoined an existing room, but “{name}” was changed both here and in the room while you were away. Your local shape was kept unchanged.',
+  'notices.collab.reconnectLocalUnsynced': 'You rejoined the room, and your local shape changes to “{name}” were kept here, but they are not shared in the room yet.',
   'notices.collab.textureTooLarge': 'Texture dimensions must fit 8192 pixels per side and 16,777,216 pixels total. Resize the source image, reload the IFCZIP, and share again.',
   'notices.collab.textureSurfacesNotShared': '{message} {count} surface(s) were not shared.',
   'notices.collab.seedPartialFailed': 'Shared, but {failed} of {attempted} geometry uploads failed. People joining this link will be missing some elements.',

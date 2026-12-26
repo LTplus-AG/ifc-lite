@@ -6,16 +6,16 @@
  * Deterministic seeded fuzz verification for the record-based owner-side 3D
  * edit ledger (#14903).
  *
- * Drives randomized sequences of:
- *   own remesh / own move (far coords up to 5,000,000 m, tiny 2 mm moves) /
- *   own turn / manual net-zero move / Undo / Undo -> different edit at same
- *   depth / peer reshape, clear, delete / disconnect / second room visit
- *   (plain seed & live peer edit) / Exploded 300 m & 700 m / whole-model turn /
- *   RTC convergence / CPU buffer release / pre-join edits
- * and enforces the three invariants on every seed:
- *   1. No own work lost (own edit never silently overwritten by peer)
- *   2. No false conflict (view-only ops or undone edits never block peer)
- *   3. No peer shape missing (unchanged owner always hydrates peer changes)
+ * Test 1 runs end-to-end multi-step randomized sequences through real
+ * `startCollab`, real `requestRemesh`, scripted pending/failing blob uploads,
+ * offline & connected edits, renames vs reshapes, fast A->B remesh + Undo B,
+ * live peer reshape/clear/delete/late-entry over kept offline work, and view
+ * transforms (Exploded 300/700 m, whole-model rotation).
+ *
+ * Test 2 runs 2,000 fast state-machine sequences over the full reconciliation
+ * and edit-ledger surface (including far coords up to 5,000,000 m, Room 2
+ * visits, RTC convergence, CPU buffer release, renames, pending/failed uploads,
+ * live peer updates over kept work, and fast A->B Undo).
  */
 
 import '@/test/setup-dom.js';
@@ -32,14 +32,17 @@ import { bringToLevel } from '@/lib/held-lift.js';
 import { moveElementMesh } from '@/lib/model-placement/move-element.js';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake.js';
 import { ZERO_ROTATION } from '@/lib/model-placement/rotation.js';
+import { requestRemesh, setRemeshClientFactory, type RemeshClientLike } from '@/lib/remesh/remesh-service.js';
 import { useViewerStore } from '@/store';
 import { fixtureModel } from '@/test/store-fixture.js';
+import { roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { registerEntityPath } from './entity-paths.js';
 import { encodeMesh } from './mesh-codec.js';
-import { beginCollabAttempt } from './session-attempt.js';
+import { beginCollabAttempt, liveCollabAttempt } from './session-attempt.js';
 
 const MODEL = 'owner-fuzz-model';
 const WALL_PATH = '/m0/0existingwall000000000';
+const WALL2_PATH = '/m0/0secondwall00000000000';
 const MINIMAL_IFC = [
   'ISO-10303-21;',
   'HEADER;',
@@ -60,9 +63,10 @@ const MINIMAL_IFC = [
   "#40=IFCBUILDING('0bldg00000000000000000',$,'B',$,$,#12,$,$,.ELEMENT.,$,$,$);",
   "#41=IFCBUILDINGSTOREY('0storey000000000000000',$,'S0',$,$,#12,$,$,.ELEMENT.,0.);",
   "#45=IFCWALL('0existingwall000000000',$,'Existing',$,$,#12,$,$,$);",
+  "#60=IFCWALL('0secondwall00000000000',$,'Second',$,$,#12,$,$,$);",
   "#50=IFCRELAGGREGATES('0relagg000000000000000',$,$,$,#1,(#40));",
   "#51=IFCRELAGGREGATES('1relagg000000000000000',$,$,$,#40,(#41));",
-  "#52=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relcon000000000000000',$,$,$,(#45),#41);",
+  "#52=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relcon000000000000000',$,$,$,(#45,#60),#41);",
   'ENDSEC;',
   'END-ISO-10303-21;',
 ].join('\n');
@@ -78,7 +82,7 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function makeMesh(tris: number, x0 = 0, y0 = 0.1234567, originX?: number): MeshData {
+function makeMesh(tris: number, x0 = 0, y0 = 0.1234567, originX?: number, expressId = 45): MeshData {
   const positions = new Float32Array(tris * 9);
   const normals = new Float32Array(tris * 9);
   const indices = new Uint32Array(tris * 3);
@@ -90,7 +94,7 @@ function makeMesh(tris: number, x0 = 0, y0 = 0.1234567, originX?: number): MeshD
     indices[t * 3] = t * 3; indices[t * 3 + 1] = t * 3 + 1; indices[t * 3 + 2] = t * 3 + 2;
   }
   return {
-    expressId: 45, ifcType: 'IfcWall', positions, normals, indices, color: [0.8, 0.8, 0.8, 1],
+    expressId, ifcType: 'IfcWall', positions, normals, indices, color: [0.8, 0.8, 0.8, 1],
     ...(originX !== undefined ? { origin: [originX, 0, 0] as [number, number, number] } : {}),
   };
 }
@@ -119,37 +123,77 @@ const placementApi = {
   setPlacementPoint: collab.setPlacementPoint,
 };
 
+const emptyWire = {
+  styleIds: new Uint32Array(),
+  styleColors: new Uint8Array(),
+  materialElementIds: new Uint32Array(),
+  materialColorCounts: new Uint32Array(),
+  materialColors: new Uint8Array(),
+};
+
+async function waitFor(predicate: () => boolean, label: string, timeoutMs = 1000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  assert.ok(predicate(), `timed out waiting for: ${label}`);
+}
+
 const initialState = useViewerStore.getState();
 
 describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
   afterEach(() => {
+    setRemeshClientFactory(null);
     useViewerStore.getState().stopCollab();
     modelRotationBaker.clear();
     useViewerStore.setState(initialState, true);
   });
 
-  it('satisfies all three invariants end-to-end through startCollab across randomized room, view, and edit sequences', async () => {
+  it('satisfies both product rules end-to-end across connected/offline edits, pending/failed uploads, renames, fast A->B remesh+undo, and live peer updates', async () => {
     const blobStore = await collab.createIndexedDbBlobStore();
-    const { hash: peerHash } = await blobStore.put(encodeMesh(makeMesh(4, 0, 8)));
+    const peerHash4 = (await blobStore.put(encodeMesh(makeMesh(4, 0, 8)))).hash;
+    const peerHash5 = (await blobStore.put(encodeMesh(makeMesh(5, 0, 11)))).hash;
 
-    for (let seed = 1; seed <= 12; seed++) {
-      const rng = mulberry32(seed * 97 + 13);
+    const e2eFailures: string[] = [];
+    const scenarios = [
+      'offline-reshape-unchanged-then-live-peer',
+      'offline-reshape-conflict-then-live-peer',
+      'offline-reshape-then-live-clear',
+      'offline-reshape-then-live-delete',
+      'offline-reshape-then-late-geom-entry',
+      'connected-upload-hangs-leave-peer-rejoin',
+      'connected-upload-fails-leave-peer-rejoin',
+      'connected-upload-done-leave-peer-rejoin',
+      'offline-rename-only-vs-peer-reshape',
+      'offline-fast-A-B-real-remesh-undo-B-vs-peer',
+      'offline-undo-only-edit-double-remesh-vs-peer',
+      'restored-session-real-remesh-vs-peer',
+      'offline-move-then-live-peer',
+      'view-exploded-and-turn-only-vs-peer',
+    ] as const;
+
+    for (let idx = 0; idx < scenarios.length; idx++) {
+      const scenario = scenarios[idx];
+      const rng = mulberry32(idx * 131 + 7);
       const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(rng() * arr.length)];
+      setRemeshClientFactory(null);
       useViewerStore.getState().stopCollab();
       modelRotationBaker.clear();
 
       const store = await cloneStore();
-      const startCoord = pick([0, 1500, 3000]);
-      const startOrigin = pick([undefined, 3000, 5_000_000]);
-      const initMesh = makeMesh(1, startCoord, 0.1234567, startOrigin);
+      const startCoord = pick([0, 1500]);
+      const initMesh = makeMesh(1, startCoord, 0.1234567, undefined, 45);
+      const secondMesh = makeMesh(1, 0, 2, undefined, 60);
       const geom = {
-        meshes: [initMesh],
-        totalTriangles: 1,
-        totalVertices: 3,
+        meshes: [initMesh, secondMesh],
+        totalTriangles: 2,
+        totalVertices: 6,
         coordinateInfo: {
           originShift: { x: 0, y: 0, z: 0 },
-          originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 3, z: 1 } },
-          shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 3, z: 1 } },
+          wasmRtcFrame: { x: 0, y: 0, z: 0, needsShift: false },
+          originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 2, y: 3, z: 1 } },
+          shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 2, y: 3, z: 1 } },
           hasLargeCoordinates: false,
         },
       };
@@ -159,6 +203,7 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
         ifcDataStore: store,
         geometryResult: geom,
         mutationViews: new Map([[MODEL, new MutablePropertyView(store.properties, MODEL)]]),
+        editEnabled: true,
         undoStacks: new Map(),
         redoStacks: new Map(),
         mutationBatchTags: new Map(),
@@ -166,7 +211,7 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
         collabGeometryNotice: null,
       });
 
-      const roomId = `e2e-fuzz-${seed}-${Date.now()}`;
+      const roomId = `e2e-l5-${idx}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const seedOf = () => ({
         models: [{
           modelId: MODEL, name: 'owner.ifc', store, isIfcx: false,
@@ -175,55 +220,230 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
         }],
       });
       await useViewerStore.getState().startCollab({ roomId, role: 'admin', seed: seedOf() });
-      await new Promise((r) => setTimeout(r, 30));
-      useViewerStore.getState().stopCollab();
-
-      // Apply a random mix of view-only operations and optional own edit.
-      const doOwnEdit = seed % 2 === 0;
-      const curGeom = useViewerStore.getState().models.get(MODEL)!.geometryResult!;
-      const curMesh = curGeom.meshes[0];
-      if (pick([true, false])) bringToLevel([curMesh], new Map([[45, pick([300, 700])]]));
-      if (pick([true, false])) modelRotationBaker.reconcile(new Map([[MODEL, { geometry: curGeom, rotation: { angle: 0.5, pivot: [0, 0, 0] } }]]));
-      if (doOwnEdit) {
-        if (seed % 4 === 0) {
-          useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[45, [makeMesh(3, startCoord, 5, startOrigin)]]]), undefined, 'own');
-        } else {
-          moveElementMesh(useViewerStore.getState(), MODEL, 45, [pick([0.002, 0.005, 3]), 0, 0], 'own');
-        }
-      }
-
-      const peerSession = await collab.createCollabSession({
-        roomId,
-        user: { id: `e2e-peer-${seed}`, name: 'Peer', color: '#00aa88' },
-        provider: 'indexeddb',
-      });
-      await peerSession.whenSynced;
-      peerSession.doc.transact(() => {
-        collab.createGeometry(peerSession.doc, peerHash, { type: 'mesh', source: 'mesh-blob', blobHash: peerHash });
-        collab.setGeometryRef(peerSession.doc, WALL_PATH, { geomIds: [peerHash] });
-      });
       await new Promise((r) => setTimeout(r, 40));
-      peerSession.dispose();
 
-      useViewerStore.setState({ collabGeometryNotice: null });
-      await useViewerStore.getState().startCollab({ roomId, role: 'admin', seed: seedOf() });
-      const deadline = Date.now() + 800;
-      if (!doOwnEdit) {
-        while (Date.now() < deadline) {
-          const m = useViewerStore.getState().models.get(MODEL)!.geometryResult!.meshes.find((x) => x.expressId === 45);
-          if (m?.indices.length === 12) break;
-          await new Promise((r) => setTimeout(r, 15));
+      const wall45 = () => useViewerStore.getState().models.get(MODEL)!.geometryResult!.meshes.find((m) => m.expressId === 45);
+      const peerEditAway = async (mode: 'reshape4' | 'clear') => {
+        const ps = await collab.createCollabSession({
+          roomId,
+          user: { id: `peer-away-${idx}`, name: 'Peer', color: '#00aa88' },
+          provider: 'indexeddb',
+        });
+        await ps.whenSynced;
+        ps.doc.transact(() => {
+          if (mode === 'reshape4') {
+            collab.createGeometry(ps.doc, peerHash4, { type: 'mesh', source: 'mesh-blob', blobHash: peerHash4 });
+            collab.setGeometryRef(ps.doc, WALL_PATH, { geomIds: [peerHash4] });
+          } else {
+            collab.setGeometryRef(ps.doc, WALL_PATH, { geomIds: [] });
+          }
+        });
+        await new Promise((r) => setTimeout(r, 50));
+        ps.dispose();
+      };
+      const sendLivePeer = (fn: (peerDoc: RoomDoc) => void) => {
+        const doc = useViewerStore.getState().collabSession!.doc as RoomDoc;
+        const peerDoc = collab.createCollabDoc();
+        roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(doc));
+        peerDoc.transact(() => fn(peerDoc));
+        roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(peerDoc));
+      };
+
+      try {
+        if (scenario === 'offline-reshape-unchanged-then-live-peer' || scenario === 'offline-reshape-conflict-then-live-peer'
+          || scenario === 'offline-reshape-then-live-clear' || scenario === 'offline-reshape-then-live-delete'
+          || scenario === 'offline-reshape-then-late-geom-entry') {
+          useViewerStore.getState().stopCollab();
+          useViewerStore.getState().setPositionalAttribute(MODEL, 10, 0, [1, 0, 0]);
+          useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[45, [makeMesh(3, startCoord, 5)]]]), undefined, 'own');
+          if (scenario === 'offline-reshape-conflict-then-live-peer') await peerEditAway('reshape4');
+
+          useViewerStore.setState({ collabGeometryNotice: null });
+          await useViewerStore.getState().startCollab({ roomId, role: 'admin', seed: seedOf() });
+          await new Promise((r) => setTimeout(r, 80));
+
+          const rejoinNotice = useViewerStore.getState().collabGeometryNotice ?? '';
+          if (wall45()?.indices.length !== 9) e2eFailures.push(`${scenario}: lost own 3-tri on rejoin (${wall45()?.indices.length})`);
+          if (!/Existing/i.test(rejoinNotice)) e2eFailures.push(`${scenario}: missing element notice on rejoin (notice=${JSON.stringify(rejoinNotice)})`);
+
+          // Now a live peer update arrives while the kept offline edit is still un-shared.
+          useViewerStore.setState({ collabGeometryNotice: null });
+          if (scenario === 'offline-reshape-then-live-clear') {
+            sendLivePeer((pd) => collab.setGeometryRef(pd, WALL_PATH, { geomIds: [] }));
+          } else if (scenario === 'offline-reshape-then-live-delete') {
+            sendLivePeer((pd) => collab.deleteEntity(pd, WALL_PATH));
+          } else if (scenario === 'offline-reshape-then-late-geom-entry') {
+            sendLivePeer((pd) => collab.setGeometryRef(pd, WALL_PATH, { geomIds: ['g-late'] }));
+            await new Promise((r) => setTimeout(r, 25));
+            sendLivePeer((pd) => collab.createGeometry(pd, 'g-late', { type: 'mesh', source: 'mesh-blob', blobHash: peerHash5 }));
+          } else {
+            sendLivePeer((pd) => {
+              collab.createGeometry(pd, peerHash5, { type: 'mesh', source: 'mesh-blob', blobHash: peerHash5 });
+              collab.setGeometryRef(pd, WALL_PATH, { geomIds: [peerHash5] });
+            });
+          }
+          await new Promise((r) => setTimeout(r, 120));
+          const liveNotice = useViewerStore.getState().collabGeometryNotice ?? '';
+          if (wall45()?.indices.length !== 9) e2eFailures.push(`${scenario}: live peer overwrote kept 3-tri (${wall45()?.indices.length})`);
+          if (!useViewerStore.getState().canUndo(MODEL)) e2eFailures.push(`${scenario}: live peer cleared Undo of kept work`);
+          if (!/Existing/i.test(liveNotice)) e2eFailures.push(`${scenario}: live peer over kept work lacked notice (${JSON.stringify(liveNotice)})`);
+        } else if (scenario === 'connected-upload-hangs-leave-peer-rejoin' || scenario === 'connected-upload-fails-leave-peer-rejoin'
+          || scenario === 'connected-upload-done-leave-peer-rejoin') {
+          const attempt = liveCollabAttempt()!;
+          const realBlobs = await attempt.blobStore();
+          let releasePut: () => void = () => {};
+          if (scenario === 'connected-upload-hangs-leave-peer-rejoin') {
+            const gate = new Promise<void>((resolve) => { releasePut = resolve; });
+            attempt.setBlobStoreFactory(async () => ({
+              ...realBlobs,
+              get: (h: string) => realBlobs.get(h),
+              put: async (data: Uint8Array) => { await gate; return realBlobs.put(data); },
+            }));
+          } else if (scenario === 'connected-upload-fails-leave-peer-rejoin') {
+            attempt.setBlobStoreFactory(async () => ({
+              ...realBlobs,
+              get: (h: string) => realBlobs.get(h),
+              put: async () => { throw new Error('upload failed'); },
+            }));
+          }
+          const ownMesh = makeMesh(3, startCoord, 5);
+          useViewerStore.getState().setPositionalAttribute(MODEL, 10, 0, [2, 0, 0]);
+          useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[45, [ownMesh]]]), undefined, 'own');
+          useViewerStore.getState().mirrorEntityGeometry(MODEL, 45, [ownMesh]);
+          await new Promise((r) => setTimeout(r, scenario === 'connected-upload-done-leave-peer-rejoin' ? 80 : 40));
+
+          useViewerStore.getState().stopCollab();
+          releasePut();
+          await peerEditAway('reshape4');
+
+          useViewerStore.setState({ collabGeometryNotice: null });
+          await useViewerStore.getState().startCollab({ roomId, role: 'admin', seed: seedOf() });
+          if (scenario === 'connected-upload-done-leave-peer-rejoin') {
+            await waitFor(() => wall45()?.indices.length === 12, 'uploaded shape replaced by newer peer shape');
+          } else {
+            await new Promise((r) => setTimeout(r, 120));
+            if (wall45()?.indices.length !== 9) e2eFailures.push(`${scenario}: un-uploaded 3-tri lost on rejoin (${wall45()?.indices.length})`);
+            if (!useViewerStore.getState().canUndo(MODEL)) e2eFailures.push(`${scenario}: Undo cleared for un-uploaded edit`);
+            if (!/Existing/i.test(useViewerStore.getState().collabGeometryNotice ?? '')) e2eFailures.push(`${scenario}: missing conflict notice`);
+          }
+        } else if (scenario === 'offline-rename-only-vs-peer-reshape') {
+          useViewerStore.getState().stopCollab();
+          useViewerStore.getState().setAttribute(MODEL, 45, 'Name', 'RenamedOnly');
+          await peerEditAway('reshape4');
+          useViewerStore.setState({ collabGeometryNotice: null });
+          await useViewerStore.getState().startCollab({ roomId, role: 'admin', seed: seedOf() });
+          const deadline = Date.now() + 300;
+          while (Date.now() < deadline && wall45()?.indices.length !== 12) await new Promise((r) => setTimeout(r, 15));
+          if (wall45()?.indices.length !== 12) e2eFailures.push(`${scenario}: offline rename falsely blocked peer 4-tri (${wall45()?.indices.length})`);
+          if (/changed both here and in the room/i.test(useViewerStore.getState().collabGeometryNotice ?? '')) {
+            e2eFailures.push(`${scenario}: offline rename showed false conflict notice`);
+          }
+        } else if (scenario === 'offline-fast-A-B-real-remesh-undo-B-vs-peer') {
+          useViewerStore.getState().stopCollab();
+          let releaseA!: () => void;
+          const gateA = new Promise<void>((resolve) => { releaseA = resolve; });
+          let calls = 0;
+          setRemeshClientFactory(async (): Promise<RemeshClientLike> => ({
+            alive: true, setConfig() {}, dispose() {},
+            styleWire: async () => emptyWire,
+            remesh: async () => {
+              const n = ++calls;
+              if (n === 1) await gateA;
+              return { meshes: [makeMesh(n === 1 ? 2 : 3, startCoord, n === 1 ? 4 : 6)], csgFailures: 0, ms: { prepass: 0, produce: 0 } };
+            },
+          }));
+          // Edit A on wall #45 (real requestRemesh held mid-flight), then fast Edit B on wall #60
+          // BEFORE A's mesh arrives -> A's replace sees B at top of undoStack, then Undo B pops B
+          // while Edit A is still active on wall #45!
+          useViewerStore.getState().setPositionalAttribute(MODEL, 10, 0, [1, 0, 0]);
+          const remeshA = requestRemesh(useViewerStore.getState, MODEL, [45], 'shape');
+          useViewerStore.getState().setAttribute(MODEL, 60, 'Name', 'FastEditB');
+          releaseA();
+          const outA = await remeshA;
+          assert.equal(outA.status, 'applied');
+          // Undo B (pops #60 rename, leaving #10 Edit A intact on wall #45!).
+          useViewerStore.getState().undo(MODEL);
+          setRemeshClientFactory(null);
+
+          await peerEditAway('reshape4');
+          useViewerStore.setState({ collabGeometryNotice: null });
+          await useViewerStore.getState().startCollab({ roomId, role: 'admin', seed: seedOf() });
+          await new Promise((r) => setTimeout(r, 120));
+          if (wall45()?.indices.length === 12) e2eFailures.push(`${scenario}: Edit A overwritten by peer after Undo B`);
+          if (!/Existing/i.test(useViewerStore.getState().collabGeometryNotice ?? '')) e2eFailures.push(`${scenario}: Edit A missing conflict notice after Undo B`);
+        } else if (scenario === 'offline-undo-only-edit-double-remesh-vs-peer') {
+          useViewerStore.getState().stopCollab();
+          setRemeshClientFactory(async (): Promise<RemeshClientLike> => ({
+            alive: true, setConfig() {}, dispose() {},
+            styleWire: async () => emptyWire,
+            remesh: async () => ({ meshes: [makeMesh(1, startCoord, 0.1234567)], csgFailures: 0, ms: { prepass: 0, produce: 0 } }),
+          }));
+          useViewerStore.getState().setPositionalAttribute(MODEL, 10, 0, [1, 0, 0]);
+          await requestRemesh(useViewerStore.getState, MODEL, [45], 'shape');
+          useViewerStore.getState().undo(MODEL);
+          // Two own remesh arrivals after undoing the only edit must never bump directToken.
+          await requestRemesh(useViewerStore.getState, MODEL, [45], 'shape');
+          await requestRemesh(useViewerStore.getState, MODEL, [45], 'hostsChanged');
+          setRemeshClientFactory(null);
+          await peerEditAway('reshape4');
+          useViewerStore.setState({ collabGeometryNotice: null });
+          await useViewerStore.getState().startCollab({ roomId, role: 'admin', seed: seedOf() });
+          await waitFor(() => wall45()?.indices.length === 12, 'peer 4-tri applied after undo + double remesh');
+          if (/changed both here and in the room/i.test(useViewerStore.getState().collabGeometryNotice ?? '')) {
+            e2eFailures.push(`${scenario}: false conflict after undo + double remesh`);
+          }
+        } else if (scenario === 'restored-session-real-remesh-vs-peer') {
+          useViewerStore.getState().stopCollab();
+          setRemeshClientFactory(async (): Promise<RemeshClientLike> => ({
+            alive: true, setConfig() {}, dispose() {},
+            styleWire: async () => emptyWire,
+            remesh: async () => ({ meshes: [makeMesh(3, startCoord, 5)], csgFailures: 0, ms: { prepass: 0, produce: 0 } }),
+          }));
+          // Restored session: empty undo/redo stacks, mutation already in view, modelFinalize calls requestRemesh.
+          useViewerStore.getState().mutationViews.get(MODEL)!.setPositionalAttribute(10, 0, [2, 0, 0]);
+          const out = await requestRemesh(useViewerStore.getState, MODEL, [45], 'hostsChanged');
+          assert.equal(out.status, 'applied');
+          setRemeshClientFactory(null);
+          await peerEditAway('reshape4');
+          useViewerStore.setState({ collabGeometryNotice: null });
+          await useViewerStore.getState().startCollab({ roomId, role: 'admin', seed: seedOf() });
+          await new Promise((r) => setTimeout(r, 120));
+          if (wall45()?.indices.length !== 9) e2eFailures.push(`${scenario}: restored edit remesh overwritten by peer (${wall45()?.indices.length})`);
+          if (!/Existing/i.test(useViewerStore.getState().collabGeometryNotice ?? '')) e2eFailures.push(`${scenario}: restored edit missing conflict notice`);
+        } else if (scenario === 'offline-move-then-live-peer') {
+          useViewerStore.getState().stopCollab();
+          moveElementMesh(useViewerStore.getState(), MODEL, 45, [3, 0, 0], 'own');
+          useViewerStore.setState({ collabGeometryNotice: null });
+          await useViewerStore.getState().startCollab({ roomId, role: 'admin', seed: seedOf() });
+          await new Promise((r) => setTimeout(r, 60));
+          useViewerStore.setState({ collabGeometryNotice: null });
+          sendLivePeer((pd) => {
+            collab.createGeometry(pd, peerHash5, { type: 'mesh', source: 'mesh-blob', blobHash: peerHash5 });
+            collab.setGeometryRef(pd, WALL_PATH, { geomIds: [peerHash5] });
+          });
+          await new Promise((r) => setTimeout(r, 120));
+          if (wall45()?.indices.length !== 3 || !useViewerStore.getState().pendingElementMoves?.has(45)) {
+            e2eFailures.push(`${scenario}: live peer dropped offline pending move (indices=${wall45()?.indices.length}, pending=${Boolean(useViewerStore.getState().pendingElementMoves?.has(45))})`);
+          }
+        } else if (scenario === 'view-exploded-and-turn-only-vs-peer') {
+          useViewerStore.getState().stopCollab();
+          const curGeom = useViewerStore.getState().models.get(MODEL)!.geometryResult!;
+          bringToLevel([curGeom.meshes[0]], new Map([[45, 700]]));
+          modelRotationBaker.reconcile(new Map([[MODEL, { geometry: curGeom, rotation: { angle: 0.5, pivot: [0, 0, 0] } }]]));
+          await peerEditAway('reshape4');
+          useViewerStore.setState({ collabGeometryNotice: null });
+          await useViewerStore.getState().startCollab({ roomId, role: 'admin', seed: seedOf() });
+          await waitFor(() => wall45()?.indices.length === 12, 'view-only ops hydrated peer 4-tri');
+          if (/changed both here and in the room/i.test(useViewerStore.getState().collabGeometryNotice ?? '')) {
+            e2eFailures.push(`${scenario}: false conflict on view-only ops`);
+          }
         }
-        const after = useViewerStore.getState().models.get(MODEL)!.geometryResult!.meshes.find((x) => x.expressId === 45)!;
-        assert.equal(after.indices.length, 12, `seed=${seed}: peer 4-triangle shape must hydrate when owner made no edit`);
-        assert.doesNotMatch(useViewerStore.getState().collabGeometryNotice ?? '', /changed both here and in the room/i, `seed=${seed}: no false conflict`);
-      } else {
-        await new Promise((r) => setTimeout(r, 80));
-        const after = useViewerStore.getState().models.get(MODEL)!.geometryResult!.meshes.find((x) => x.expressId === 45)!;
-        assert.notEqual(after.indices.length, 12, `seed=${seed}: own edit must never be silently overwritten by peer`);
-        assert.match(useViewerStore.getState().collabGeometryNotice ?? '', /changed both here and in the room/i, `seed=${seed}: conflict notice shown`);
+      } finally {
+        setRemeshClientFactory(null);
       }
     }
+
+    assert.deepEqual(e2eFailures, [], `end-to-end invariant failures:\n${e2eFailures.join('\n')}`);
   });
 
   it('has 0 lost own work, 0 false conflicts, and 0 missing peer shapes across 2,000 randomized sequences', async () => {
@@ -234,6 +454,7 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
     let lostOwnWork = 0;
     let falseConflict = 0;
     let missingPeerShape = 0;
+    let missingUnsyncedNotice = 0;
     const failures: string[] = [];
 
     const SEEDS = 2000;
@@ -243,6 +464,7 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
       modelRotationBaker.clear();
       const store = await cloneStore();
       registerEntityPath(store, 45, WALL_PATH);
+      registerEntityPath(store, 60, WALL2_PATH);
 
       const startCoord = pick([0, 1500, 3000]);
       const startOrigin = pick([undefined, 10, 3000, 5_000_000]);
@@ -270,6 +492,7 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
         pendingElementMoves: null,
         pendingMeshRotations: null,
         mutationViews: new Map([[MODEL, view]]),
+        editEnabled: true,
         undoStacks: new Map(),
         redoStacks: new Map(),
         mutationBatchTags: new Map(),
@@ -299,14 +522,13 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
           keptOfflinePaths,
           rejoinedExisting,
         });
-        return { attempt, enqueued, keptOfflinePaths, lastNotice };
+        return { attempt, enqueued, keptOfflinePaths, lastNotice: lastNotice as string | null };
       };
 
       const r1Init = runScan(r1Id, doc1, false);
       snapshotRoomMarksOnLeave(useViewerStore.getState(), r1Id, r1Init.keptOfflinePaths);
       r1Init.attempt.retire();
 
-      // Exact oracle model of own-edit state relative to Room 1.
       let directEditActive = false;
       let historyEditDepth = 0;
       let netMoveX = 0;
@@ -322,6 +544,7 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
         const op = pick([
           'own-remesh-direct',
           'own-remesh-history',
+          'own-rename-only',
           'own-undo-last',
           'own-undo-then-other',
           'own-move',
@@ -348,23 +571,31 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
           directEditActive = true;
           screenHash = 'own-direct';
         } else if (op === 'own-remesh-history') {
-          useViewerStore.getState().setAttribute(MODEL, 45, 'Name', `Edit-${s}`);
+          useViewerStore.getState().setPositionalAttribute(MODEL, 10, 0, [s + 1, 0, 0]);
           const m = makeMesh(3, startCoord, 0.1234567, startOrigin);
           useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[45, [m]]]), undefined, 'own');
           historyEditDepth++;
           screenHash = `own-hist-${s}`;
+        } else if (op === 'own-rename-only') {
+          // Pure rename (Name attribute only, NO shape change!) must never count as a shape edit.
+          useViewerStore.getState().setAttribute(MODEL, 45, 'Name', `Renamed-${s}`);
         } else if (op === 'own-undo-last') {
           if (historyEditDepth > 0 && useViewerStore.getState().canUndo(MODEL)) {
-            useViewerStore.getState().undo(MODEL);
-            const m = makeMesh(1, startCoord, 0.1234567, startOrigin);
-            useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[45, [m]]]), undefined, 'own');
-            historyEditDepth--;
-            if (!ownEditActive()) screenHash = 'h-init';
+            // Only undo if the top undo step is one of our history reshapes (#10), not a rename (#45).
+            const stack = useViewerStore.getState().undoStacks.get(MODEL) ?? [];
+            if (stack[stack.length - 1]?.entityId === 10) {
+              useViewerStore.getState().undo(MODEL);
+              const m = makeMesh(1, startCoord, 0.1234567, startOrigin);
+              useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[45, [m]]]), undefined, 'own');
+              historyEditDepth--;
+              if (!ownEditActive()) screenHash = 'h-init';
+            }
           }
         } else if (op === 'own-undo-then-other') {
-          if (historyEditDepth > 0 && useViewerStore.getState().canUndo(MODEL)) {
+          const stack = useViewerStore.getState().undoStacks.get(MODEL) ?? [];
+          if (historyEditDepth > 0 && stack[stack.length - 1]?.entityId === 10) {
             useViewerStore.getState().undo(MODEL);
-            useViewerStore.getState().setAttribute(MODEL, 45, 'Name', `Other-${s}`);
+            useViewerStore.getState().setPositionalAttribute(MODEL, 10, 0, [s + 10, 0, 0]);
             const m = makeMesh(2, startCoord, 0.1234567, startOrigin);
             useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[45, [m]]]), undefined, 'own');
             screenHash = `own-other-${s}`;
@@ -397,6 +628,7 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
         } else if (op === 'view-cpu-release') {
           if (curMesh && curMesh.positions.length > 0) releaseCpuMeshBuffers([curMesh]);
         } else if (op === 'visit-r2-plain' || op === 'visit-r2-peer') {
+          const visitRoomId = `${r2Id}-${s}`;
           const doc2 = collab.createCollabDoc();
           const hR2Seed = ownEditActive() ? 'h-own-r2' : screenHash;
           doc2.transact(() => {
@@ -404,7 +636,7 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
             collab.createGeometry(doc2, hR2Seed, { type: 'mesh', source: 'mesh-blob', blobHash: hR2Seed });
             collab.setGeometryRef(doc2, WALL_PATH, { geomIds: [hR2Seed] });
           });
-          const r2 = runScan(r2Id, doc2, false);
+          const r2 = runScan(visitRoomId, doc2, false);
           if (op === 'visit-r2-peer') {
             const peerMeshR2 = makeMesh(4, 0, 2);
             applyOwnerMeshBatches(
@@ -424,7 +656,7 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
             netMoveX = 0;
             screenHash = 'h-peer-r2';
           }
-          snapshotRoomMarksOnLeave(useViewerStore.getState(), r2Id, r2.keptOfflinePaths);
+          snapshotRoomMarksOnLeave(useViewerStore.getState(), visitRoomId, r2.keptOfflinePaths);
           r2.attempt.retire();
         } else if (op === 'peer-change-r1') {
           peerHashR1 = `h-peer-r1-${s}`;
@@ -440,11 +672,15 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
       res.attempt.retire();
       const hydrated = res.enqueued.includes(WALL_PATH);
       const conflicted = /changed both here and in the room/i.test(res.lastNotice ?? '');
+      const hasNotice = Boolean(res.lastNotice && res.lastNotice.length > 0);
       const ownActive = ownEditActive();
 
       if (ownActive && hydrated) {
         lostOwnWork++;
         if (failures.length < 5) failures.push(`seed=${seed} LOST_OWN_WORK ops=${seq.join(',')}`);
+      } else if (ownActive && !hasNotice) {
+        missingUnsyncedNotice++;
+        if (failures.length < 5) failures.push(`seed=${seed} MISSING_UNSYNCED_NOTICE ops=${seq.join(',')}`);
       } else if (!ownActive && conflicted) {
         falseConflict++;
         if (failures.length < 5) failures.push(`seed=${seed} FALSE_CONFLICT ops=${seq.join(',')}`);
@@ -455,8 +691,8 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
     }
 
     assert.deepEqual(
-      { lostOwnWork, falseConflict, missingPeerShape, failures },
-      { lostOwnWork: 0, falseConflict: 0, missingPeerShape: 0, failures: [] },
+      { lostOwnWork, falseConflict, missingPeerShape, missingUnsyncedNotice, failures },
+      { lostOwnWork: 0, falseConflict: 0, missingPeerShape: 0, missingUnsyncedNotice: 0, failures: [] },
     );
   });
 });

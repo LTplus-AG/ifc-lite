@@ -2343,11 +2343,11 @@ describe('owner-side 3D mesh hydration for remote peer geometry (#14903)', () =>
         expected: { mesh: 'hydrate', clearUndo: true, warning: 'none', updateBaseline: 'set-synced' },
       },
       {
-        name: 'live replace blocked by owner edit',
+        name: 'live replace blocked by owner edit warns conflict',
         owner: { ...baseLive, ownerEdited: true },
         peer: { kind: 'present', hashesKey: 'h2', ready: true, repRevisionMatched: false },
         lastCommon: { kind: 'synced', hashesKey: 'h1' },
-        expected: { mesh: 'noop', clearUndo: false, warning: 'none', updateBaseline: 'keep' },
+        expected: { mesh: 'noop', clearUndo: false, warning: 'local-conflict', updateBaseline: 'keep' },
       },
       {
         name: 'live clear without owner edit',
@@ -2379,11 +2379,11 @@ describe('owner-side 3D mesh hydration for remote peer geometry (#14903)', () =>
         expected: { mesh: 'noop', clearUndo: false, warning: 'none', updateBaseline: 'keep' },
       },
       {
-        name: 'rejoin unchanged with owner offline edit keeps owner edit silently',
+        name: 'rejoin unchanged with owner offline edit keeps owner edit and warns not shared yet',
         owner: { ...baseRejoin, ownerEdited: true },
         peer: { kind: 'present', hashesKey: 'h1', ready: true, repRevisionMatched: false },
         lastCommon: { kind: 'synced', hashesKey: 'h1' },
-        expected: { mesh: 'noop', clearUndo: false, warning: 'none', updateBaseline: 'keep' },
+        expected: { mesh: 'noop', clearUndo: false, warning: 'local-unsynced', updateBaseline: 'keep' },
       },
       {
         name: 'rejoin replace without owner edit',
@@ -3184,7 +3184,8 @@ describe('owner-side 3D mesh hydration for remote peer geometry (#14903)', () =>
       if (r1PeerChanged) {
         assert.match(useViewerStore.getState().collabGeometryNotice ?? '', /changed both here and in the room/i, 'conflict shown when R1 peer also changed');
       } else {
-        assert.equal(useViewerStore.getState().collabGeometryNotice, null, 'no false "someone else changed" notice when R1 was unchanged');
+        assert.match(useViewerStore.getState().collabGeometryNotice ?? '', /not shared in the room yet/i, 'warns kept local shape is not shared in R1 yet');
+        assert.doesNotMatch(useViewerStore.getState().collabGeometryNotice ?? '', /someone else/i, 'no false "someone else changed" notice when R1 was unchanged');
       }
     }
   });
@@ -3766,15 +3767,23 @@ describe('owner-side 3D mesh hydration for remote peer geometry (#14903)', () =>
     const { registerEntityPath } = await import('./entity-paths.js');
     registerEntityPath(store, 10, pointPath);
 
-    const peerDoc = makePeerDoc(doc);
-    peerDoc.transact(() => {
-      collab.createEntity(peerDoc, pointPath, {
+    doc.transact(() => {
+      collab.createEntity(doc, pointPath, {
         ifcClass: 'IfcCartesianPoint',
         attributes: { 'bsi::ifc::class': { code: 'IfcCartesianPoint' } },
       });
+    });
+
+    const peerDoc = makePeerDoc(doc);
+    peerDoc.transact(() => {
       collab.setAttribute(peerDoc, pointPath, 'bsi::ifc::prop::Coordinates', [0, 0, 7]);
     });
     syncFromPeer(peerDoc, doc);
+    assert.deepEqual(
+      useViewerStore.getState().mutationViews.get(MODEL)?.getPositionalMutationsForEntity(10)?.get(0),
+      [0, 0, 7],
+      '#15374 applied peer Coordinates update to unpacked IfcCartesianPoint #10',
+    );
 
     const model = useViewerStore.getState().models.get(MODEL)!;
     useViewerStore.setState({

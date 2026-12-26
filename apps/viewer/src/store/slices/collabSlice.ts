@@ -187,6 +187,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         const store = roomStoreFor(get(), modelId);
         if (!store) return;
         const entityPath = rt.pathForEntity(store, entityId);
+        const keptNotice = seed && entityPath && rt.keepLocalEditOnPeerDelete(get(), store, roomId, modelId, entityPath, entityId);
+        if (keptNotice) { set({ collabGeometryNotice: keptNotice }); return; }
         const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
         const wasOwnerHidden = get().hiddenEntities.has(globalId);
         if (!rt.deleteRemoteOverlayEntity(store, roomMutationViewFor(get(), modelId), entityId)) return;

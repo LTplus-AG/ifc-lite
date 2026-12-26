@@ -36,7 +36,7 @@ export { mirrorPropertySet } from './property-set-send';
 export { createRemoteOverlayEntity, deleteRemoteOverlayEntity } from './remote-entity-create';
 export { seedGeometryToRoom } from './geometry-sync';
 export { pathForEntity } from './entity-paths';
-export { pruneDeletedOwnerMesh } from './owner-geometry-apply';
+export { keepLocalEditOnPeerDelete, pruneDeletedOwnerMesh } from './owner-geometry-apply';
 export { attachOwnerGeometrySync } from './owner-geometry-sync';
 export { runOwnerSeed } from './owner-seed';
 export { buildOwnerSeedDeps } from './owner-seed-deps';

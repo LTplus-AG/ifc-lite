@@ -99,7 +99,17 @@ function resolveEntity(
   return { modelId: resolvedModelId, store, entityId };
 }
 
-/** Never-reused `Mutation.id` signatures on `undoStacks` for `entityId`, split into non-move vs move steps. */
+/** Whether a mutation on `entityId` itself touches geometry/placement/lifecycle (never plain Name/Description/Tag renames). */
+function isShapeOrPlacementMutation(m: { type: string; attributeName?: string }): boolean {
+  if (m.type === 'CREATE_ENTITY' || m.type === 'DELETE_ENTITY') return true;
+  if (m.type !== 'UPDATE_ATTRIBUTE' && m.type !== 'UPDATE_POSITIONAL_ATTRIBUTE') return false;
+  const attr = m.attributeName;
+  return attr === 'ObjectPlacement' || attr === 'Representation'
+    || attr === 'bsi::ifc::prop::ObjectPlacement' || attr === 'bsi::ifc::prop::Representation'
+    || attr === '@5' || attr === '@6';
+}
+
+/** Never-reused `Mutation.id` signatures on `undoStacks` for `entityId`, split into shape/placement vs move steps. */
 function entityUndoSignatures(
   state: LedgerState,
   modelId: string,
@@ -117,7 +127,7 @@ function entityUndoSignatures(
     const movedMatch = meshMove !== undefined && resolveEntity(state, modelId, meshMove.globalId)?.entityId === entityId;
     if (m.entityId !== entityId && !movedMatch) continue;
     if (meshMove !== undefined) moveIds.push(m.id);
-    else nonMoveIds.push(m.id);
+    else if (isShapeOrPlacementMutation(m)) nonMoveIds.push(m.id);
   }
   return { nonMove: nonMoveIds.join(','), move: moveIds.join(','), stackTopId: stack[stack.length - 1].id, stackIds };
 }
@@ -160,6 +170,7 @@ export function recordMeshReplaceEdit(
   modelId: string,
   globalIds: Iterable<number>,
   source: MeshEditSource,
+  causeId?: string,
 ): void {
   if (source === 'view') return;
   for (const globalId of globalIds) {
@@ -171,7 +182,14 @@ export function recordMeshReplaceEdit(
       resetPeerEpoch(ledger, nonMove, stackTopId, stackIds);
       continue;
     }
-    if (stackTopId && !ledger.knownStackIds.has(stackTopId)) {
+    if (causeId !== undefined) {
+      // Explicit cause captured synchronously when the remesh was requested (empty/known id = Undo/Redo replay).
+      if (causeId && !ledger.knownStackIds.has(causeId)) {
+        ledger.replaceCauseIds.add(causeId);
+        ledger.replaceCauseIdsSincePeer.add(causeId);
+      }
+      if (causeId) ledger.knownStackIds.add(causeId);
+    } else if (stackTopId && !ledger.knownStackIds.has(stackTopId)) {
       ledger.replaceCauseIds.add(stackTopId);
       ledger.replaceCauseIdsSincePeer.add(stackTopId);
     } else if (stackTopId === ledger.lastStackTopId) {
@@ -280,6 +298,33 @@ export function noteRoomPeerConflict(
   const { nonMove, move, stackIds } = entityUndoSignatures(state, modelId, entityId);
   mark.hadPeerConflict = true;
   mark.conflictUndoSig = `${activeReplaceCausesSig(ledger.replaceCauseIds, stackIds)}|${nonMove}|${move}`;
+}
+
+/** Whether the entity has an own shape/representation edit that was never confirmed in `roomId` by `noteLocalGeometryWrite`. */
+export function hasUnuploadedShapeEdit(
+  state: LedgerState,
+  store: IfcDataStore,
+  roomId: string,
+  modelId: string,
+  entityPath: string,
+  entityId: number,
+): boolean {
+  const ledger = ledgersByStore.get(store)?.get(entityId);
+  const { nonMove, stackIds } = entityUndoSignatures(state, modelId, entityId);
+  const mark = roomMarksByStore.get(store)?.get(roomId)?.get(entityPath);
+  if (!mark) {
+    if (!ledger) return nonMove.length > 0;
+    return nonMove.length > 0 || ledger.directToken > 0 || activeReplaceCausesSig(ledger.replaceCauseIds, stackIds).length > 0;
+  }
+  if (!ledger) return nonMove !== mark.nonMoveUndoSig;
+  if (ledger.peerEpoch !== mark.peerEpoch) {
+    return ledger.directTokenSincePeer > 0
+      || activeReplaceCausesSig(ledger.replaceCauseIdsSincePeer, stackIds).length > 0
+      || nonMove !== ledger.peerNonMoveUndoSig;
+  }
+  return ledger.directToken !== mark.directToken
+    || activeReplaceCausesSig(ledger.replaceCauseIds, stackIds) !== mark.replaceCausesSig
+    || nonMove !== mark.nonMoveUndoSig;
 }
 
 /** Whether the owner has an un-reverted own edit on `(store, entityId)` relative to `roomId`. */

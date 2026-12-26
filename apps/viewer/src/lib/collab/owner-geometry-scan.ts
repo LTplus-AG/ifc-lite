@@ -35,6 +35,7 @@ import {
   captureRoomEditMark,
   deleteRoomEditMark,
   hasOwnEditForRoom,
+  hasUnuploadedShapeEdit,
   noteRoomPeerConflict,
 } from './owner-local-edits';
 import { hasOwnFile } from './placement-into-file';
@@ -50,6 +51,7 @@ export function snapshotRoomMarksOnLeave(
   state: ViewerState,
   roomId: string,
   keptOfflinePaths: ReadonlySet<string>,
+  isUploadingShape?: (entityPath: string) => boolean,
 ): void {
   for (const [modelId] of state.collabRoomModels) {
     const store = state.models.get(modelId)?.ifcDataStore;
@@ -57,9 +59,10 @@ export function snapshotRoomMarksOnLeave(
     const rec = shapesForStore(store, roomId);
     if (!rec.existed || (rec.synced.size === 0 && rec.unchecked.size === 0)) continue;
     const refresh = (entityPath: string): void => {
-      if (keptOfflinePaths.has(entityPath)) return;
+      if (keptOfflinePaths.has(entityPath) || isUploadingShape?.(entityPath)) return;
       const entityId = entityForPath(store, entityPath);
       if (entityId === null) return;
+      if (hasUnuploadedShapeEdit(state, store, roomId, modelId, entityPath, entityId)) return;
       captureRoomEditMark(state, store, roomId, modelId, entityPath, entityId);
     };
     for (const entityPath of rec.synced.keys()) refresh(entityPath);
@@ -102,6 +105,7 @@ export function scanInitialOwnerGeometry(params: {
   let reopenedUnchecked = false;
   let awayMissed = false;
   const localConflicts: string[] = [];
+  const localUnsynced: string[] = [];
   let clearedHistoryNotice: string | null = null;
 
   const reconcileOne = (modelId: string, store: IfcDataStore, entityPath: string, peer: PeerElementState): void => {
@@ -140,6 +144,8 @@ export function scanInitialOwnerGeometry(params: {
     if (decision.warning === 'local-conflict' && entityId !== null) {
       localConflicts.push(elementDisplayName(store, view, entityId));
       noteRoomPeerConflict(initialState, store, attempt.roomId, modelId, entityPath, entityId);
+    } else if (decision.warning === 'local-unsynced' && entityId !== null) {
+      localUnsynced.push(elementDisplayName(store, view, entityId));
     } else if (decision.warning === 'away-missed') {
       awayMissed = true;
     } else if (decision.warning === 'reopened-not-synced') {
@@ -203,6 +209,9 @@ export function scanInitialOwnerGeometry(params: {
   const notices: string[] = [];
   if (localConflicts.length > 0) {
     notices.push(translate('notices.collab.reconnectLocalConflict', { name: formatNames(localConflicts) }));
+  }
+  if (localUnsynced.length > 0) {
+    notices.push(translate('notices.collab.reconnectLocalUnsynced', { name: formatNames(localUnsynced) }));
   }
   if (awayMissed) notices.push(translate('notices.collab.reconnectAwayChangesMissed'));
   else if (reopenedUnchecked && notices.length === 0) notices.push(translate('notices.collab.reconnectReopenedNotSynced'));

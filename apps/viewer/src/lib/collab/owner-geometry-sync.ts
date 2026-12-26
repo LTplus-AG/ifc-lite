@@ -25,6 +25,7 @@ import {
   applyOwnerMeshBatches,
   fetchDecodedOwnerBlobs,
   hasRoomStepRepresentation,
+  keepLocalEditOnPeerDelete,
   pruneOwnerGeomCache,
   resolveEntityBlobHashes,
   screenShapesForStore,
@@ -265,7 +266,7 @@ export function attachOwnerGeometrySync(deps: OwnerGeometrySyncDeps): OwnerGeome
     }
   };
 
-  const resetEntity = (entityPath: string): void => {
+  const resetEntity = (entityPath: string, isLocal: boolean): void => {
     appliedSignature.delete(entityPath);
     geomIndex.deletePath(entityPath);
     dropPending(entityPath);
@@ -274,16 +275,19 @@ export function attachOwnerGeometrySync(deps: OwnerGeometrySyncDeps): OwnerGeome
     repFreshness.delete(entityPath);
     clearFailureState(entityPath);
     latestSeq.set(entityPath, (latestSeq.get(entityPath) ?? 0) + 1);
-    const target = roomEntityTargetForPath(get(), entityPath);
-    if (target) {
-      const rec = shapesForStore(target.store, attempt.roomId);
-      rec.synced.delete(entityPath);
-      rec.unchecked.delete(entityPath);
-      deleteRoomEditMark(target.store, attempt.roomId, entityPath);
-      keptOfflinePaths.delete(entityPath);
-      const entityId = entityForPath(target.store, entityPath);
-      if (entityId !== null) screenShapesForStore(target.store).delete(entityId);
+    const state = get(), target = roomEntityTargetForPath(state, entityPath);
+    if (!target) return;
+    const entityId = entityForPath(target.store, entityPath);
+    if (!isLocal && entityId !== null) {
+      const keptNotice = keepLocalEditOnPeerDelete(state, target.store, attempt.roomId, target.modelId, entityPath, entityId);
+      if (keptNotice) { keptOfflinePaths.add(entityPath); notify(keptNotice); return; }
     }
+    const rec = shapesForStore(target.store, attempt.roomId);
+    rec.synced.delete(entityPath);
+    rec.unchecked.delete(entityPath);
+    deleteRoomEditMark(target.store, attempt.roomId, entityPath);
+    keptOfflinePaths.delete(entityPath);
+    if (entityId !== null) screenShapesForStore(target.store).delete(entityId);
   };
 
   const noteRemoteRepresentation = (entityPath: string): void => {
@@ -313,7 +317,7 @@ export function attachOwnerGeometrySync(deps: OwnerGeometrySyncDeps): OwnerGeome
       const path = ev.path;
       if (path.length === 0) {
         for (const [entityPath, change] of ev.changes.keys) {
-          if (change.action === 'delete') { resetEntity(entityPath); sawDelete = true; continue; }
+          if (change.action === 'delete') { resetEntity(entityPath, txn.local); sawDelete = true; continue; }
           if (txn.local) { noteLocalGeometryWrite(entityPath); continue; }
           if (geomApi.getGeometryRef(doc, entityPath)?.geomIds.length) touched.add(entityPath);
         }
@@ -371,7 +375,7 @@ export function attachOwnerGeometrySync(deps: OwnerGeometrySyncDeps): OwnerGeome
   return {
     noteRemoteRepresentation,
     detach: () => {
-      snapshotRoomMarksOnLeave(get(), attempt.roomId, keptOfflinePaths);
+      snapshotRoomMarksOnLeave(get(), attempt.roomId, keptOfflinePaths, (path) => attempt.isUploadingShape(path));
       detached = true;
       if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null; }
       detachUploadListener();

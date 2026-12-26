@@ -751,6 +751,13 @@ unavailable, so these results cannot predict its load time.
 
 Lesson: exact output parity does not require giving up asymptotic speed — remembering which reflex vertex blocked a corner lets a linked-list clipper reproduce the exact first-in-ring-order triangulation, and bounding AABB/grid pruning to finite non-overflow/non-underflow coordinates keeps NaN, huge, and subnormal inputs bit-exact without a persistent cache.
 
+## Hidden-line depth raster (`perf/drawing-cut`)
+
+**Shipped: one transform per vertex, inlined weights, rows narrowed within a proven bound, and early exit for pixels that would keep nothing.**
+Hidden-line removal in `packages/drawing-2d` was the largest part of a section cut with construction lines. `hidden-line-raster.ts` transformed every vertex again for each triangle corner and ran the barycentric test over each triangle's whole box. It now transforms a mesh's vertices once (or only the named corners, when a chunk indexes a few vertices of a large shared array), skips a mesh with no vertex in the window, and scans only the columns of a row that can pass. The exact test still decides every scanned pixel, with the same float operations in the same order, so all four buffers are identical. Two smaller exact savings came with it: `Math.hypot` only decides points within a hair of the tolerance in `cut-face-occlusion.ts`, and a triangle that needs no clipping is not copied in `outline-depth.ts`.
+
+Lesson: a narrowed scan needs its rounding bound derived, not guessed. A test with no slack fails only on needles, edge-on triangles and corners on pixel centres, which real models rarely show. What remains of a cut is spread over the WASM outlines, line clipping and garbage collection, with no single large part left.
+
 ## Swept-disk miter joints
 
 | Change | Models | Measured | Result |

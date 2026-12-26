@@ -16,6 +16,7 @@ import { act } from 'react';
 import type { Drawing2D } from '@ifc-lite/drawing-2d';
 import { GEOM_CLASS_INSTANCED_TYPE } from '@ifc-lite/geometry/geometry-class';
 import { ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
+import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { rotatePlacements, placementFor } from '@/lib/model-placement/state';
 import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import type { Workplane } from '@/lib/commands/modeling/types';
@@ -24,7 +25,7 @@ import type { Zone, ZoneSet } from '@/lib/zones';
 import { zoneEvaluationIsCurrent } from '@/lib/zones/evaluation-owner';
 import { ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { storedSceneDrawn } from '@/lib/geometry-backing/stored-scene-read';
-import { getGlobalRenderer, setGlobalRenderer } from '@/lib/renderer-ref';
+import { getGlobalRenderer, setGlobalRendererRef } from '@/lib/renderer-ref';
 import { selectModelMeshes } from '@/lib/type-view-visibility';
 import { runZoneSplitBatch } from '@/workers/zoneSplit.worker';
 import { usePlanCut, usePlanCutDrawing, type PlanCutResult } from '@/components/viewer/plan/usePlanCut';
@@ -2228,6 +2229,15 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     const clearAllToasts = () => { for (const item of getToasts()) dismiss(item.id); };
 
     // Part 1: renderer lost while storedSceneRead settles must refuse and NOT sweep existing emitted spatial zones.
+    const existingView = new MutablePropertyView(reopenedModelB.ifcDataStore!.properties, MODEL);
+    const existingEditor = new StoreEditor(reopenedModelB.ifcDataStore!, existingView);
+    existingEditor.addEntity(
+      'IfcSpatialZone',
+      ['gid-zone-1', null, 'Zone A', null, null, null, null, ZONE_SET.name, null],
+    );
+    const zoneCount = () => existingView.getNewEntities().filter((e) => e.type === 'IfcSpatialZone').length;
+    assert.equal(zoneCount(), 1, 'prior emitted IfcSpatialZone exists in overlay');
+
     useViewerStore.setState({
       editEnabled: true,
       models: new Map([[MODEL, reopenedModelB]]),
@@ -2236,8 +2246,8 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
       zoneSets: [ZONE_SET],
       zoneAssignments: new Map(),
       zoneApportionment: new Map(),
-      mutationViews: new Map(),
-      storeEditors: new Map(),
+      mutationViews: new Map([[MODEL, existingView]]),
+      storeEditors: new Map([[MODEL, existingEditor]]),
     });
     recomputeZoneAssignmentsNow();
     clearAllToasts();
@@ -2245,16 +2255,10 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     try {
       const emitBtn = [...rendered.querySelectorAll('button')].find((b) => /write zones to ifc/i.test(b.textContent ?? ''));
       assert.ok(emitBtn, 'Write zones to IFC button rendered');
-      act(() => { emitBtn.click(); });
-      await waitFor(() => getToasts().length > 0, 'initial spatial-zone emission completes');
-      const emittedBefore = useViewerStore.getState().mutationViews.get(MODEL)?.getMutations().length ?? 0;
-      assert.ok(emittedBefore > 0, 'initial spatial zones emitted');
-
-      clearAllToasts();
       const endLost = storedSceneDrawn({ id: MODEL, name: MODEL });
       try {
         act(() => { emitBtn.click(); });
-        setGlobalRenderer(null);
+        setGlobalRendererRef(null);
         act(() => { endLost(true); });
         await waitFor(() => getToasts().length > 0, 'emission settles when renderer lost during wait');
         assert.ok(
@@ -2262,12 +2266,12 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
           'losing renderer while storedSceneRead settles must refuse with an error toast',
         );
         assert.equal(
-          useViewerStore.getState().mutationViews.get(MODEL)?.getMutations().length ?? 0,
-          emittedBefore,
+          zoneCount(),
+          1,
           'losing renderer must not sweep previously emitted spatial zones',
         );
       } finally {
-        setGlobalRenderer(origRenderer);
+        setGlobalRendererRef({ current: origRenderer });
         endLost(true);
       }
     } finally {

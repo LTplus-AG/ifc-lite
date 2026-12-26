@@ -207,8 +207,10 @@ describe('mergeWarningLabel (#10669)', () => {
     expect(labels([{ id: 'a', name: '' }, { id: 'b', name: 'a (a)' }])).toEqual(['a', 'a (a) (b)']);
   });
 
-  it('uses the model position when both the model name and id are empty (#15066)', () => {
+  it('uses the model position when both the model name and id are blank (#15066)', () => {
     expect(labels([{ id: '', name: ' ' }])).toEqual(['Model 0']);
+    expect(labels([{ id: '  ', name: ' ' }])).toEqual(['Model 0']);
+    expect(labels([{ id: ' a ', name: ' ' }])).toEqual([' a ']);
     expect(labels([{ id: 'a', name: 'A' }, { id: '', name: '' }])).toEqual(['A', 'Model 1']);
     expect(labels([{ id: '', name: '' }, { id: 'b', name: 'Model 0' }])).toEqual(['Model 0 ()', 'Model 0 (b)']);
   });

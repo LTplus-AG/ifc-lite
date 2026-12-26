@@ -34,7 +34,7 @@ import { doorAttributeTail, type DoorInStoreParams } from './door.js';
 import { windowAttributeTail, type WindowInStoreParams } from './window.js';
 
 interface HostedPlacementParams {
-  /** Distance along the host wall's local X from its placement origin to the filling's centre (metres). */
+  /** Projection of the filling centre onto the wall tangent from the host origin (metres). */
   Offset: number;
   /** Host-local pick in metres, to distinguish returns and the sides of curved walls. */
   WallFace?: import('./wall-face-frame.js').WallFace;

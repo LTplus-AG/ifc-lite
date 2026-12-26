@@ -52,7 +52,7 @@ interface OpeningCommonParams {
 
 /** Opening in a wall, in the wall's own placement frame. */
 export interface WallOpeningInStoreParams extends OpeningCommonParams {
-  /** Distance along the wall's local X axis from its placement origin to the opening centre (metres). */
+  /** Projection of the opening centre onto the wall tangent from the host origin (metres). */
   Offset: number;
   /** Host-local pick in metres, to distinguish returns and the sides of curved walls. */
   WallFace?: import('./wall-face-frame.js').WallFace;

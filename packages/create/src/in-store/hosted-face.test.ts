@@ -89,6 +89,7 @@ it('a window slides around a curve and keeps its new tangent under a rotated cop
     Width: .9, Height: 1.2, Sill: .9, Offset: 0, WallFace: { point: arc(5)[15] },
   } });
   const moved = editHostedElementInStore(store, editor, placed.expressId, { WallFace: { point: arc(5)[30] } });
+  editHostedElementInStore(store, editor, placed.expressId, { OverallWidth: 1.1, Sill: .8 });
   const [copy] = copyBatchInStore(store, editor, [WALL], [{ turn: .37, offset: [10, 0, 0] }]);
   const reader = new AnchorEntityReader(store, view);
   const placement = (id: number) => refId(reader.entity(id)!.attributes[5])!;
@@ -97,7 +98,40 @@ it('a window slides around a curve and keeps its new tangent under a rotated cop
     const frame = placementInAncestor(reader, placement(id), placement(host))!;
     expect(frame.x[0]).toBeCloseTo(Math.sqrt(3) / 2, 7);
     expect(frame.x[1]).toBeCloseTo(-.5, 7);
-    expect(frame.o[2]).toBeCloseTo(.9, 7);
+    expect(frame.o[2]).toBeCloseTo(.8, 7);
     expect(Math.hypot(frame.o[0], frame.o[1])).toBeCloseTo(5.05, 6);
+  }
+});
+
+it('keeps a mirrored mesh cut aligned through site, building, storey and wall turns (#15254)', async () => {
+  const a = .31, c = Math.cos(a), s = Math.sin(a);
+  const xy = (x: number, y: number): Point => [x * c - y * s, x * s + y * c];
+  const ring = [xy(0, 0), xy(6, 0), xy(6, .2), xy(0, .2)];
+  const { store, editor, view } = await meshWallSession('tri', prismMesh(ring, 0, 3, 'tri'), {
+    mappedMirror: true,
+    extraStep: step => [51, 57, 63].reduce((text, id, i) => {
+      const angle = (i + 1) * .11;
+      return text.replace(new RegExp('^#' + id + '=.*$', 'm'), `#${id}=IFCDIRECTION((${Math.cos(angle)},${Math.sin(angle)},0.));`);
+    }, step),
+  });
+  const door = addHostedElementInStore(store, editor, WALL, { kind: 'door', params: {
+    Width: .9, Height: 2, Offset: 3, WallFace: { point: [3 * c, -3 * s] },
+  } });
+  for (const angle of [0, .45]) {
+    if (angle) {
+      editor.setPositionalAttribute(1233, 0, [Math.cos(angle), Math.sin(angle), 0]);
+      editor.setPositionalAttribute(1231, 0, [10, 3, 0]);
+    }
+    const reader = new AnchorEntityReader(store, view);
+    for (const id of [door.expressId, door.openingId]) {
+      const frame = placementInAncestor(reader, refId(reader.entity(id)!.attributes[5])!, null)!;
+      const turn = .66 + angle - a;
+      expect(frame.x[0]).toBeCloseTo(Math.cos(turn), 7);
+      expect(frame.x[1]).toBeCloseTo(Math.sin(turn), 7);
+      const x = frame.o[0] - (angle ? 10 * Math.cos(.66) - 3 * Math.sin(.66) : 0);
+      const y = frame.o[1] - (angle ? 10 * Math.sin(.66) + 3 * Math.cos(.66) : 0);
+      expect(x * Math.cos(turn) + y * Math.sin(turn)).toBeCloseTo(3, 7);
+      expect(y * Math.cos(turn) - x * Math.sin(turn)).toBeCloseTo(id === door.expressId ? -.1 : .05, 7);
+    }
   }
 });

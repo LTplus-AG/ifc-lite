@@ -36,9 +36,9 @@ export function editOnFace(
   const shift = (patch.Offset ?? read.offset) - read.offset;
   const point = [centre[0] * k + shift * old.x[0], centre[1] * k + shift * old.x[1]] as const;
   const frame = wallFaceFrame(host, {
-    WallFace: patch.WallFace ?? { point, normal: [old.z[0], old.z[1]] },
+    WallFace: patch.WallFace ?? { point },
     Width: width * k, Height: height * k, Sill: sill,
-  });
+  }, !patch.WallFace && shift === 0 ? [old.x[0], old.x[1]] : undefined);
   if (!frame) return null;
   if (frame === 'outside') throw new Error(outsideWall);
   const newDepth = Math.max(depth, frame.thickness + 0.1 / k);

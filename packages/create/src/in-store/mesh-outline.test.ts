@@ -29,8 +29,8 @@ const STEP_RING: P2[] = [[0, 0], [10, 0], [10, 0.4], [6, 0.4], [6, 0.2], [0, 0.2
 const MITRED_RING: P2[] = [[0, 0], [10, 0], [9.8, 0.2], [0.2, 0.2]];
 
 type Session = Awaited<ReturnType<typeof meshWallSession>>;
-const place = ({ store, editor }: Session, kind: 'door' | 'window' | 'opening', Offset: number, more = {}) =>
-  addHostedElementInStore(store, editor, WALL, { kind, params: { Offset, Sill: 0, Width: 0.9, Height: 2, ...more } } as never);
+const place = ({ store, editor }: Session, kind: 'door' | 'window' | 'opening', Offset: number, more: { Width?: number } = {}) =>
+  addHostedElementInStore(store, editor, WALL, { kind, params: { Offset, Sill: 0, Width: 0.9, Height: 2, ...more } });
 
 describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
   for (const kind of ['tri', 'poly'] as const) {
@@ -342,11 +342,11 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
     const extStore = await new IfcParser().parseColumnar(new TextEncoder().encode(extStep).buffer as ArrayBuffer, { disableWorkerScan: true });
     const extView = new MutablePropertyView(null, 'm');
     const extEditor = new StoreEditor(extStore, extView);
-    const extPlaced = addHostedElementInStore(extStore, extEditor, WALL, { kind: 'door', params: { Offset: 1.25, Sill: 0, Width: 0.9, Height: 2 } } as never);
+    const extPlaced = addHostedElementInStore(extStore, extEditor, WALL, { kind: 'door', params: { Offset: 1.25, Sill: 0, Width: 0.9, Height: 2 } });
     const extCut = placedBodyExtent(extStore, extPlaced.openingId, extView)!;
     expect(extCut.min[1]).toBeCloseTo(-0.05, 5);
     expect(extCut.max[1]).toBeCloseTo(0.25, 5);
-    expect(() => addHostedElementInStore(extStore, extEditor, WALL, { kind: 'opening', params: { Offset: 0.1, Sill: 0, Width: 0.1, Height: 2 } } as never)).toThrow(SECTION_REFUSAL.uneven);
+    expect(() => addHostedElementInStore(extStore, extEditor, WALL, { kind: 'opening', params: { Offset: 0.1, Sill: 0, Width: 0.1, Height: 2 } })).toThrow(SECTION_REFUSAL.uneven);
 
     // 2. Long 45° leg (~10 m) joined to a 2 m straight X leg (0.2 m thick): door in the straight leg is accepted.
     const d = 0.2 * Math.SQRT1_2; // offset perpendicular to 45° leg
@@ -400,13 +400,13 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
 
 
     const ext45 = await extrudedSession(rotate(PLAIN, 45));
-    expect(() => addHostedElementInStore(ext45.store, ext45.editor, WALL, { kind: 'door', params: { Offset: 3.5, Sill: 0, Width: 0.9, Height: 2 } } as never))
+    expect(() => addHostedElementInStore(ext45.store, ext45.editor, WALL, { kind: 'door', params: { Offset: 3.5, Sill: 0, Width: 0.9, Height: 2 } }))
       .not.toThrow();
 
     const ext90 = await extrudedSession([[0, 0], [0.2, 0], [0.2, 10], [0, 10]]);
-    expect(() => addHostedElementInStore(ext90.store, ext90.editor, WALL, { kind: 'door', params: { Offset: 0.1, Sill: 0, Width: 0.9, Height: 2 } } as never))
+    expect(() => addHostedElementInStore(ext90.store, ext90.editor, WALL, { kind: 'door', params: { Offset: 0.1, Sill: 0, Width: 0.9, Height: 2 } }))
       .toThrow(/doesn't fit/);
-    expect(() => addHostedElementInStore(ext90.store, ext90.editor, WALL, { kind: 'opening', params: { Offset: 0.1, Sill: 0, Width: 0.15, Height: 2 } } as never))
+    expect(() => addHostedElementInStore(ext90.store, ext90.editor, WALL, { kind: 'opening', params: { Offset: 0.1, Sill: 0, Width: 0.15, Height: 2 } }))
       .not.toThrow();
 
     // 90° short stub (0.2 m × 0.6 m, below 4:1): single leaf stays fit-refused for 0.9 m door and accepted for 0.15 m opening (same as main).
@@ -416,9 +416,9 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
     expect(placedBodyExtent(stub90Mesh.store, placedStub90.openingId, stub90Mesh.view)).not.toBeNull();
 
     const stub90Ext = await extrudedSession([[0, 0], [0.2, 0], [0.2, 0.6], [0, 0.6]]);
-    expect(() => addHostedElementInStore(stub90Ext.store, stub90Ext.editor, WALL, { kind: 'door', params: { Offset: 0.1, Sill: 0, Width: 0.9, Height: 2 } } as never))
+    expect(() => addHostedElementInStore(stub90Ext.store, stub90Ext.editor, WALL, { kind: 'door', params: { Offset: 0.1, Sill: 0, Width: 0.9, Height: 2 } }))
       .toThrow(/doesn't fit/);
-    const placedStub90Ext = addHostedElementInStore(stub90Ext.store, stub90Ext.editor, WALL, { kind: 'opening', params: { Offset: 0.1, Sill: 0, Width: 0.15, Height: 2 } } as never);
+    const placedStub90Ext = addHostedElementInStore(stub90Ext.store, stub90Ext.editor, WALL, { kind: 'opening', params: { Offset: 0.1, Sill: 0, Width: 0.15, Height: 2 } });
     expect(placedBodyExtent(stub90Ext.store, placedStub90Ext.openingId, stub90Ext.view)).not.toBeNull();
 
     // 90° short cavity stub (two 0.08 × 0.6 m leaves with 0.04 m cavity along Y; 7.5:1 leaves).
@@ -463,7 +463,7 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
     const placedSingle = addHostedElementInStore(sBoards.store, sBoards.editor, WALL, {
       kind: 'door',
       params: { Offset: 1.0, Sill: 0, Width: 0.9, Height: 2 },
-    } as never);
+    });
     const cutSingle = placedBodyExtent(sBoards.store, placedSingle.openingId, sBoards.view)!;
     expect(cutSingle.min[1]).toBeCloseTo(-0.05, 5);
     expect(cutSingle.max[1]).toBeCloseTo(0.25, 5);
@@ -479,7 +479,7 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
     const placedCav = addHostedElementInStore(sCavBoards.store, sCavBoards.editor, WALL, {
       kind: 'door',
       params: { Offset: 1.0, Sill: 0, Width: 0.9, Height: 2 },
-    } as never);
+    });
     const cutCav = placedBodyExtent(sCavBoards.store, placedCav.openingId, sCavBoards.view)!;
     expect(cutCav.min[1]).toBeCloseTo(-0.05, 5);
     expect(cutCav.max[1]).toBeCloseTo(0.30, 5);
@@ -493,9 +493,9 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
     expect(() => addHostedElementInStore(sBoards90.store, sBoards90.editor, WALL, {
       kind: 'door',
       params: { Offset: 0.1, Sill: 0, Width: 0.9, Height: 2 },
-    } as never)).toThrow(/doesn't fit/);
+    })).toThrow(/doesn't fit/);
 
-    // 4. 45° and 90° extruded cavity walls still refuse as angled.
+    // 4. 45° and 90° extruded cavity walls follow the run of both leaves.
     const rotate = (ring: readonly P2[], deg: number): P2[] => {
       const r = (deg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
       return ring.map(([x, y]): P2 => [x * c - y * s, x * s + y * c]);
@@ -507,7 +507,7 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
     expect(() => addHostedElementInStore(extCav45.store, extCav45.editor, WALL, {
       kind: 'door',
       params: { Offset: 3.5, Sill: 0, Width: 0.9, Height: 2 },
-    } as never)).not.toThrow();
+    })).not.toThrow();
 
     const extCav90 = await multiExtrudedSession([
       [[0, 0], [0.1, 0], [0.1, 10], [0, 10]],
@@ -516,7 +516,7 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
     expect(() => addHostedElementInStore(extCav90.store, extCav90.editor, WALL, {
       kind: 'opening',
       params: { Offset: 0.125, Sill: 0, Width: 0.15, Height: 2 },
-    } as never)).not.toThrow();
+    })).not.toThrow();
   });
 
   it('refused mesh with valid PnIndex keeps only its picked bounds, matching localBodyExtent', async () => {
@@ -622,8 +622,8 @@ describe('mesh wall plan outlines in @ifc-lite/create (#15254)', () => {
 
     // Edit the wall's mesh to an L-shape via StoreEditor; outline must update immediately.
     const lMesh = prismMesh(L_RING, 0, 3, 'tri');
-    s.editor.setPositionalAttribute(s.pointListId, 0, lMesh.coords as never);
-    s.editor.setPositionalAttribute(s.faceSetId, 3, lMesh.faces as never);
+    s.editor.setPositionalAttribute(s.pointListId, 0, lMesh.coords);
+    s.editor.setPositionalAttribute(s.faceSetId, 3, lMesh.faces);
 
     const edited = resolveHostAnchor(s.store, WALL, s.view);
     expect(faceSetReads).toBeGreaterThan(0);

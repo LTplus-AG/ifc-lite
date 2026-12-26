@@ -106,13 +106,16 @@ function section(rings: Rings, origin: XY, u: XY, half: number, metre: number): 
 /** Shared by the ghost, the opening writer and hosted edits. Null selects
  * the original host-X builder for an ordinary axis wall or an unknown body.
  * 'outside' means the chosen face stops inside the proposed cut. */
-export function wallFaceFrame(host: HostAnchor, request: FaceRequest): WallFrame | 'outside' | null {
+export function wallFaceFrame(host: HostAnchor, request: FaceRequest, retainedAxis?: XY): WallFrame | 'outside' | null {
   const mesh = host.wallMesh;
   if (!mesh && (!host.hostOutlines || host.hostOutlines.length > 2 || host.hostOutlines.some(r => r.length !== 4))) return null;
   const native = (v: number) => toNativeLength(host, v);
   const metre = native(1), tiny = NOISE * metre;
   const sill = native(request.Sill ?? 0), height = native(request.Height), half = native(request.Width) / 2;
   const pick = request.WallFace;
+  if (pick && (!pick.point.every(Number.isFinite) || (pick.normal && !pick.normal.every(Number.isFinite)))) {
+    throw new Error('Wall face point and normal must be finite');
+  }
   const point: XY | undefined = pick && [native(pick.point[0]), native(pick.point[1])];
   const base = mesh?.rings ?? host.hostOutlines ?? [];
   const levels: Rings[] = [];
@@ -137,7 +140,9 @@ export function wallFaceFrame(host: HostAnchor, request: FaceRequest): WallFrame
     const longest = lengths.reduce((a, b) => Math.hypot(...a) >= Math.hypot(...b) ? a : b);
     if (Math.abs(longest[1]) <= tiny && Math.hypot(...longest) > 2 * Math.min(...lengths.map(d => Math.hypot(...d)))) return null;
   }
-  const u = direction(levels[0], point, pick?.normal, tiny);
+  // A resize has no new pick. The cut centre on a curve is between the
+  // faces, where the nearest facet may differ from the originally picked one.
+  const u = retainedAxis ?? direction(levels[0], point, pick?.normal, tiny);
   if (!u) return null;
   if (!mesh?.meshes.length && Math.abs(u[1]) < 1e-12) {
     if (!point || !mesh || base.every(r => r.length === 4)) return null;

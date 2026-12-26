@@ -566,9 +566,9 @@ describe('mesh wall host selection and door placement (#15254)', () => {
     const lSpec = prismSpec(WALL_L, 2.5, 'poly');
     const view = s().mutationViews.get(MODEL_ID)!;
     const editor = new StoreEditor(store, view);
-    const newFaceIds = lSpec.faces.map((loop) => editor.addEntity('IfcIndexedPolygonalFace', [loop] as never).expressId);
-    editor.setPositionalAttribute(pointListId, 0, lSpec.coords as never);
-    editor.setPositionalAttribute(faceSetId, 2, newFaceIds.map((id) => `#${id}`) as never);
+    const newFaceIds = lSpec.faces.map((loop) => editor.addEntity('IfcIndexedPolygonalFace', [loop]).expressId);
+    editor.setPositionalAttribute(pointListId, 0, lSpec.coords);
+    editor.setPositionalAttribute(faceSetId, 2, newFaceIds.map((id) => `#${id}`));
     useViewerStore.setState({ mutationVersion: s().mutationVersion + 1 });
 
     assert.equal(planHost([0.8, MIDDLE], 0.01), WALL);

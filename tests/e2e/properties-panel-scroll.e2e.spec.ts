@@ -94,13 +94,18 @@ for (const { name, viewport, entity, split, nameStays } of [
 test('a resize past the height where the name stops staying keeps the reading position', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await openPanel(page, WALL, false);
-  await expectPropertySetReachable(page);
+  // Placed by script: a wheel step can still arrive after the position is read.
+  const before = await page.locator('.properties-tabs-list').evaluate((tabs) => {
+    let el = tabs.parentElement;
+    while (el && !(/auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight)) el = el.parentElement;
+    el?.scrollTo({ top: 60, behavior: 'instant' });
+    return el?.scrollTop ?? 0;
+  });
+  expect(before).toBeGreaterThan(0);
   const scrollTop = () => page.locator('.properties-tabs-list').evaluate((tabs) => {
     for (let el = tabs.parentElement; el; el = el.parentElement) if (el.scrollTop > 0) return el.scrollTop;
     return 0;
   });
-  const before = await scrollTop();
-  expect(before).toBeGreaterThan(0);
   const title = page.locator('[data-detach-root]').getByRole('heading', { level: 2 });
   await expect(title).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 1280, height: 480 });

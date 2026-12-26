@@ -254,6 +254,11 @@ export const noticesFr = {
   'notices.dxf.alignedToModel': 'Il est aligné sur le géoréférencement du modèle.',
   'notices.dxf.assumedMillimetres': 'Le fichier n’indique aucune unité ; le millimètre a donc été supposé. L’alignement sur le géoréférencement est désactivé, car une unité erronée placerait le dessin très loin ; activez-le manuellement une fois les unités confirmées.',
   // Placement and federation
+  'notices.placement.newer': 'Ces positions proviennent d’une version plus récente. Utilisez-la pour les garder. « Abandonner » efface toutes les positions de ce repère et réactive l’enregistrement.',
+  'notices.placement.damaged': 'Les positions sont endommagées. « Abandonner » efface toutes les positions de ce repère et réactive l’enregistrement.',
+  'notices.placement.partial': 'Certaines positions sont endommagées. « Abandonner » efface uniquement ces positions et réactive l’enregistrement.',
+  'notices.placement.affected': { one: '{count} modèle concerné.', many: '{count} modèles concernés.', other: '{count} modèles concernés.' },
+  'notices.placement.changed': 'Les positions ou le repère ont changé. Rien n’a été effacé. Rouvrez les modèles pour voir les positions actuelles.',
   'notices.placement.notRestored': 'Les placements de modèles enregistrés n’ont pas pu être restaurés. Vous pouvez importer un manifeste de placement.',
   'notices.placement.notSaved': 'Le placement du modèle est actif mais n’a pas pu être enregistré. Exportez un manifeste de placement pour le conserver.',
   'notices.placement.notStarted': 'Impossible de démarrer le repositionnement.',

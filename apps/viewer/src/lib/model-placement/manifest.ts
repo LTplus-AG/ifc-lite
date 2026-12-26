@@ -7,6 +7,8 @@ import { addTranslation, equalTranslation, finiteTranslation, assertRenderableTr
 import { finiteRotation, normalizeAngle, ZERO_ROTATION, type ModelRotation } from './rotation.js';
 import type { ModelPlacement } from './state.js';
 
+export const MAX_MANIFEST_LENGTH = 2_000_000;
+
 export interface PlacementManifestEntry {
   instanceId: string;
   sourceContentHash: string | null;
@@ -56,39 +58,49 @@ export function pivotFrameOffset(model: PlacementSource | undefined): Translatio
  * itself: two entries may have the same id there, when a model was refreshed from a changed file (#14889). They are told
  * apart by their contents. In a file the id says which model is meant.
  */
-export function parsePlacementManifest(text: string, stored = false): PlacementManifest {
-  if (text.length > 2_000_000) throw new Error('Placement manifest exceeds 2 MB.');
+export function parsePlacementManifest(text: string, stored = false, onInvalidStoredEntry?: () => void): PlacementManifest {
+  if (text.length > MAX_MANIFEST_LENGTH) throw new Error('Placement manifest exceeds 2 MB.');
   const value: unknown = JSON.parse(text);
   if (!record(value) || value.version !== 1 || value.units !== 'm' || value.axes !== 'engineering-z-up' ||
     !shortString(value.frameKey) || !Array.isArray(value.models) || value.models.length > 1000) {
     throw new Error('Unsupported placement manifest. Expected version 1, metres, and engineering Z-up axes.');
   }
   const seen = new Set<string>();
-  const models: PlacementManifestEntry[] = value.models.map((entry: unknown) => {
-    if (!record(entry) || !shortString(entry.instanceId) ||
-      !(entry.sourceContentHash === null || shortString(entry.sourceContentHash)) ||
-      !finiteTranslation(entry.translation) || typeof entry.locked !== 'boolean' || (!stored && seen.has(entry.instanceId))) {
-      throw new Error('Invalid or duplicate model placement entry.');
+  const models: PlacementManifestEntry[] = [];
+  for (const entry of value.models) {
+    try { models.push(readEntry(entry, seen, stored)); }
+    catch (error) {
+      // Only browser storage can be recovered in part. A file import remains all or nothing.
+      if (!stored || !onInvalidStoredEntry) throw error;
+      onInvalidStoredEntry();
     }
-    // Absent is the pre-rotation shape and reads as no rotation. PRESENT and
-    // malformed is still rejected: a record that claims a heading it cannot
-    // express must not be silently downgraded to zero.
-    if (entry.rotation !== undefined && !finiteRotation(entry.rotation)) {
-      throw new Error('Invalid model rotation entry.');
-    }
-    if (entry.pivotOffset !== undefined && !finiteTranslation(entry.pivotOffset)) {
-      throw new Error('Invalid model rotation pivot offset.');
-    }
-    assertRenderableTranslation(entry.translation);
-    const rotation: ModelRotation = entry.rotation
-      ? { angle: normalizeAngle(entry.rotation.angle), pivot: [...entry.rotation.pivot] } : ZERO_ROTATION;
-    assertRenderableTranslation(rotation.pivot);
-    seen.add(entry.instanceId);
-    return { instanceId: entry.instanceId, sourceContentHash: entry.sourceContentHash,
-      translation: [...entry.translation], rotation, locked: entry.locked,
-      ...(entry.pivotOffset ? { pivotOffset: [...entry.pivotOffset] as const } : {}) };
-  });
+  }
   return { version: 1, units: 'm', axes: 'engineering-z-up', frameKey: value.frameKey, models };
+}
+
+function readEntry(entry: unknown, seen: Set<string>, stored: boolean): PlacementManifestEntry {
+  if (!record(entry) || !shortString(entry.instanceId) ||
+    !(entry.sourceContentHash === null || shortString(entry.sourceContentHash)) ||
+    !finiteTranslation(entry.translation) || typeof entry.locked !== 'boolean' || (!stored && seen.has(entry.instanceId))) {
+    throw new Error('Invalid or duplicate model placement entry.');
+  }
+  // Absent is the pre-rotation shape and reads as no rotation. PRESENT and
+  // malformed is still rejected: a record that claims a heading it cannot
+  // express must not be silently downgraded to zero.
+  if (entry.rotation !== undefined && !finiteRotation(entry.rotation)) {
+    throw new Error('Invalid model rotation entry.');
+  }
+  if (entry.pivotOffset !== undefined && !finiteTranslation(entry.pivotOffset)) {
+    throw new Error('Invalid model rotation pivot offset.');
+  }
+  assertRenderableTranslation(entry.translation);
+  const rotation: ModelRotation = entry.rotation
+    ? { angle: normalizeAngle(entry.rotation.angle), pivot: [...entry.rotation.pivot] } : ZERO_ROTATION;
+  assertRenderableTranslation(rotation.pivot);
+  seen.add(entry.instanceId);
+  return { instanceId: entry.instanceId, sourceContentHash: entry.sourceContentHash,
+    translation: [...entry.translation], rotation, locked: entry.locked,
+    ...(entry.pivotOffset ? { pivotOffset: [...entry.pivotOffset] as const } : {}) };
 }
 
 export function makePlacementManifest(

@@ -899,7 +899,8 @@ it('#14889 nothing is written over records that cannot be read, and the user is 
   state().setModelPositionLocked('far', true);
   await wait();
   assert.equal(localStorage.getItem(key()), damaged);
-  assert.ok(getToasts().some(({ message }) => message === translate('notices.placement.notSaved')));
+  assert.ok(getToasts().some(({ message, action }) => action && message ===
+    translate('notices.placement.affected', { count: 1 }) + ' ' + translate('notices.placement.partial')));
 });
 
 for (const [name, id, end, hashLater] of [
@@ -969,7 +970,8 @@ for (const [name, damage] of [['of another version', (text: string) => text.repl
     await open('house', 'far');
     assert.equal(key(), place);
     assert.deepEqual([corners(), heading().angle, localStorage.getItem(place)], [PLAIN, 0, damaged]);
-    assert.ok(getToasts().some(({ message }) => message === translate('notices.placement.notRestored')));
+    const reason = name === 'no JSON' ? 'notices.placement.damaged' : 'notices.placement.newer';
+    assert.ok(getToasts().some(({ message, action }) => action && message.includes(translate(reason))));
   });
 }
 

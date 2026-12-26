@@ -6,6 +6,8 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useViewerStore, type ViewerState } from '@/store';
 import { toast } from '@/components/ui/toast';
 import { followLoadingPivots, restoreWorkspacePlacements, saveWorkspacePlacements, placementFrameKey, type LoadingPivot } from '@/lib/model-placement/persistence';
+import { UnreadablePlacements } from '@/lib/model-placement/saved-placements';
+import { clearPlacementRecovery, showPlacementRecovery } from './placementRecovery';
 import { isLoading } from '@/lib/model-placement/old-records';
 import type { ModelPlacement, PlacementState } from '@/lib/model-placement/state';
 import { equalTranslation } from '@/lib/model-placement/translation';
@@ -22,6 +24,8 @@ export function useModelPlacementPersistence(): void {
   // Object identity distinguishes an automatic restore from a later explicit
   // move, lock, reset or import, including an edit subsequently undone.
   const automatic = useRef(new Map<string, ModelPlacement>());
+  // A missing position in this same frame may have been discarded elsewhere. A new frame still needs its own copy.
+  const restoredHere = useRef(new Set<string>());
   // The places this session has written for the frame it stands in, each with its record. Only a place that is neither one
   // of these nor `automatic` replaces what is saved: another tab, or this model in this frame, may have saved another
   // (#14889). One whose pivot `followed` the frame since replaces the record it was written as, and no other.
@@ -43,20 +47,28 @@ export function useModelPlacementPersistence(): void {
   const enterFrame = useCallback((state: ViewerState): boolean => {
     const frame = placementFrameKey(state), changed = frame !== lastFrameKey.current;
     lastFrameKey.current = frame;
-    if (changed) written.current.clear();
+    if (changed) {
+      written.current.clear();
+      restoredHere.current.clear();
+      clearPlacementRecovery();
+    }
     return changed;
   }, []);
   const save = useCallback((state: ViewerState) => {
     const { placements } = state.modelPlacement;
-    const asSaved = (id: string, record: string) => {
+    const asSaved = (id: string, record?: string) => {
       const own = written.current.get(id);
+      if (!record && !own && !restoredHere.current.has(id)) return false;
       return (own ? own.place : automatic.current.get(id)) === placements.get(id) && !(own?.followed && own.record === record);
     };
-    for (const [id, record] of saveWorkspacePlacements(localStorage, state, asSaved)) {
+    const saved = saveWorkspacePlacements(localStorage, state, asSaved);
+    if (saved.size) clearPlacementRecovery();
+    for (const [id, record] of saved) {
       const place = placements.get(id);
       if (place) written.current.set(id, { place, record });
     }
   }, []);
+  const recover = useCallback((problem: UnreadablePlacements) => showPlacementRecovery(problem, save), [save]);
   useEffect(() => {
     try {
       const state = useViewerStore.getState();
@@ -74,14 +86,16 @@ export function useModelPlacementPersistence(): void {
         if (state.modelPlacement.placements.get(id) !== placement || !fingerprint) automatic.current.delete(id);
         else if (counts.get(fingerprint) !== 1) { revoked.add(id); automatic.current.delete(id); }
       }
-      const restored = restoreWorkspacePlacements(localStorage, state, loading.current, ended.current);
+      for (const id of restoredHere.current) if (!state.models.has(id)) restoredHere.current.delete(id);
+      if (!state.models.size) { clearPlacementRecovery(); return; }
+      const restored = restoreWorkspacePlacements(localStorage, state, loading.current, ended.current, recover);
       if (restored.size === 0 && revoked.size === 0) {
         if (identityCompleted) save(state);
         return;
       }
       const placements = new Map([...state.modelPlacement.placements, ...restored]);
       for (const id of revoked) placements.delete(id);
-      for (const [id, placement] of restored) { automatic.current.set(id, placement); written.current.delete(id); }
+      for (const [id, placement] of restored) { automatic.current.set(id, placement); restoredHere.current.add(id); written.current.delete(id); }
       const preview = state.modelPlacement.preview;
       // A move begun before starts from the place the model had then: applied, it would wipe the turn and the lock found here.
       const cancelPreview = preview && [...preview.modelIds, preview.source?.modelId, preview.target?.modelId]
@@ -97,10 +111,11 @@ export function useModelPlacementPersistence(): void {
       } finally { restoring.current = false; }
       if (identityCompleted) save(useViewerStore.getState());
     } catch (error) {
+      if (error instanceof UnreadablePlacements) return recover(error);
       console.warn('[Reposition] Placement restore failed:', error);
       toast.error(translate('notices.placement.notRestored'));
     }
-  }, [models, anchor, enterFrame, save]);
+  }, [models, anchor, enterFrame, save, recover]);
 
   /** Keeps the headings of loading models where they belong. Whether one is to be saved, see `followLoadingPivots`. */
   const follow = useCallback((ended?: string): boolean => {
@@ -161,10 +176,11 @@ export function useModelPlacementPersistence(): void {
             state.modelPlacement.realignedFrameKey === previous.modelPlacement.realignedFrameKey))) return;
       try { save(state); }
       catch (error) {
+        if (error instanceof UnreadablePlacements) return recover(error);
         console.warn('[Reposition] Placement persistence failed:', error);
         toast.error(translate('notices.placement.notSaved'));
       }
     });
-    return () => { stopNotice(); stopEnded(); stopStore(); };
-  }, [follow, enterFrame, save]);
+    return () => { stopNotice(); stopEnded(); stopStore(); clearPlacementRecovery(); };
+  }, [follow, enterFrame, save, recover]);
 }

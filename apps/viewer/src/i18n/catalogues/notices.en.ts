@@ -251,6 +251,11 @@ export const noticesEn = {
   'notices.dxf.alignedToModel': 'It is aligned to the model georeference.',
   'notices.dxf.assumedMillimetres': 'The file states no units, so millimetres were assumed. Georeference alignment is off, because a wrong unit guess would misplace the drawing far away; enable it manually once the units are confirmed.',
   // Placement and federation
+  'notices.placement.newer': 'A newer viewer saved these positions. Open them there to keep them. Discard clears all positions in this frame and resumes saving.',
+  'notices.placement.damaged': 'Saved positions are damaged. Discard clears all positions in this frame and resumes saving.',
+  'notices.placement.partial': 'Some positions are damaged. Discard clears only those positions and resumes saving.',
+  'notices.placement.affected': { one: '{count} model affected.', other: '{count} models affected.' },
+  'notices.placement.changed': 'The saved positions or coordinate frame changed. Nothing was discarded. Reopen the models to see the latest positions.',
   'notices.placement.notRestored': 'Saved model placements could not be restored. You can import a placement manifest.',
   'notices.placement.notSaved': 'Model placement is active but could not be saved. Export a placement manifest to keep it.',
   'notices.placement.notStarted': 'Could not start repositioning.',

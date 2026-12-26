@@ -254,6 +254,11 @@ export const noticesIt = {
   'notices.dxf.alignedToModel': 'È allineato alla georeferenziazione del modello.',
   'notices.dxf.assumedMillimetres': 'Il file non indica unità, quindi sono stati presunti i millimetri. L’allineamento alla georeferenziazione è disattivato, perché un’unità errata sposterebbe il disegno molto lontano; attivalo manualmente dopo aver verificato le unità.',
   // Placement and federation
+  'notices.placement.newer': 'Una versione più recente ha salvato le posizioni. Usala per conservarle. «Scarta» elimina tutte le posizioni di questo sistema di riferimento e riattiva il salvataggio.',
+  'notices.placement.damaged': 'Le posizioni sono danneggiate. «Scarta» elimina tutte le posizioni di questo sistema di riferimento e riattiva il salvataggio.',
+  'notices.placement.partial': 'Alcune posizioni sono danneggiate. «Scarta» elimina solo queste posizioni e riattiva il salvataggio.',
+  'notices.placement.affected': { one: '{count} modello interessato.', many: '{count} modelli interessati.', other: '{count} modelli interessati.' },
+  'notices.placement.changed': 'Le posizioni o il sistema di riferimento sono cambiati. Nessuna posizione è stata scartata. Riapri i modelli per vedere le posizioni attuali.',
   'notices.placement.notRestored': 'Impossibile ripristinare i posizionamenti salvati dei modelli. Puoi importare un manifesto di posizionamento.',
   'notices.placement.notSaved': 'Il posizionamento del modello è attivo ma non è stato salvato. Esporta un manifesto di posizionamento per conservarlo.',
   'notices.placement.notStarted': 'Impossibile avviare il riposizionamento.',

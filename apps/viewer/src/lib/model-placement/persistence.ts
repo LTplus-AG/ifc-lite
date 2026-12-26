@@ -8,7 +8,8 @@ import type { ModelSpatialPlacement } from '@/hooks/ingest/federationAlign';
 import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
 import type { FederatedModel, ViewerState } from '@/store';
 import { selectAnchorGeoref } from '@/lib/geo/select-anchor-georef';
-import { makePlacementManifest, parsePlacementManifest, pivotFrameOffset, pivotFrom, resolvePlacementManifest, type PlacementManifest, type PlacementManifestEntry, type PlacementSource } from './manifest.js';
+import { makePlacementManifest, pivotFrameOffset, pivotFrom, resolvePlacementManifest, type PlacementManifest, type PlacementManifestEntry, type PlacementSource } from './manifest.js';
+import { readSavedPlacements, type SavedPlacements, type UnreadablePlacements } from './saved-placements.js';
 import { frameUnknown, isLoading, withPivotOffset, type RecordFrames } from './old-records.js';
 import { placementFor, rebasePlacementPivots, type ModelPlacement, type PlacementState } from './state.js';
 import { equalTranslation, subtractTranslation, ZERO_TRANSLATION, type Translation } from './translation.js';
@@ -221,30 +222,25 @@ const recordText = ({ translation, rotation, pivotOffset, locked }: PlacementMan
  * records stay as they are, or a place would be lost that this session has not read, or that was saved since (#14889).
  * That goes for a model that
  *  - has no place: it was never moved, turned, locked or restored (undo and reset leave a zero place);
- *  - `asSaved` says so of, given what is saved: its place was only read or is saved already. It is not asked when nothing is
- *    saved for this frame, and the place is written;
+ *  - `asSaved` says so of, given what is saved: its place was only read or is saved already. A missing record can mean another
+ *    tab discarded the position, so ask even then;
  *  - was read from a record that can be from either of two frames, until a new rotation is set;
  *  - is one of several copies of its source, which cannot be told apart.
  * Throws, and writes nothing, when what is saved is no record this viewer can read.
  */
-export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setItem'>, state: ViewerState, asSaved: (id: string, record: string) => boolean = () => false): ReadonlyMap<string, string> {
+export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setItem'>, state: ViewerState, asSaved: (id: string, record?: string) => boolean = () => false): ReadonlyMap<string, string> {
   const frame = placementFrameKey(state), hashes = [...state.models.values()].map((model) => model.sourceContentHash), { placements } = state.modelPlacement;
   const placed = [...state.models].filter(([id, { sourceContentHash: hash }]) => {
     const placement = placements.get(id);
     return placement && !placement.unread && hash && hashes.indexOf(hash) === hashes.lastIndexOf(hash);
   });
   if (placed.length === 0) return new Map();
-  const previous = savedManifest(storage, state)?.text;
-  let old: PlacementManifestEntry[] = [];
-  try { if (previous) old = parsePlacementManifest(previous, true).models; }
-  catch (error) {
-    if (!(error instanceof Error && error.name === 'SyntaxError')) throw error;
-    console.warn('[Reposition] Replacing invalid saved placements:', error); // not even JSON: there is nothing to keep
-  }
+  const previous = savedManifest(storage, state);
+  const old = previous ? readSavedPlacements(previous).models : [];
   const stored = new Map(old.map((entry) => [entry.sourceContentHash, entry]));
   const written = new Map(placed.filter(([id, model]) => {
     const entry = stored.get(model.sourceContentHash ?? null);
-    return !entry || !(asSaved(id, recordText(entry)) || (placements.get(id)?.frameUnknown && entry.rotation?.angle && !entry.pivotOffset));
+    return !(asSaved(id, entry && recordText(entry)) || (placements.get(id)?.frameUnknown && entry?.rotation?.angle && !entry.pivotOffset));
   }));
   if (written.size === 0) return new Map();
   const manifest = workspacePlacementManifest({ ...state, models: written }, frame, state);
@@ -330,9 +326,9 @@ export function followLoadingPivots(loading: Map<string, LoadingPivot>, state: V
 }
 
 /** What is saved for the workspace's frame, and the key it was saved for. */
-function savedManifest(storage: Pick<Storage, 'getItem'>, state: ViewerState): { text: string; frame: string } | undefined {
+function savedManifest(storage: Pick<Storage, 'getItem'>, state: ViewerState): SavedPlacements | undefined {
   const frame = placementFrameKey(state), text = storage.getItem(PREFIX + frame);
-  if (text) return { text, frame };
+  if (text !== null) return { text, frame };
   // Nothing under the current key: try the pre-#4936 georeferenced key
   // format once, so a real placement saved under viewer 1.47.x is not silently
   // dropped (see `legacyGeoreferencedFrameKey`). `frame` is then the
@@ -344,15 +340,25 @@ function savedManifest(storage: Pick<Storage, 'getItem'>, state: ViewerState): {
   // different CRS than the pinned one (#4936 round 6 review).
   const legacy = state.modelPlacement.realignedFrameKey ? undefined : legacyGeoreferencedFrameKey(state);
   const old = legacy && legacy !== frame ? storage.getItem(PREFIX + legacy) : null;
-  return legacy && old ? { text: old, frame: legacy } : undefined;
+  return legacy && old !== null ? { text: old, frame: legacy } : undefined;
+}
+
+// Re-read both current and legacy keys. A stale action must never replace a different tab's work.
+// An empty record keeps the legacy fallback from reviving positions the user discarded.
+export function discardUnreadablePlacements(storage: Pick<Storage, 'getItem' | 'setItem'>, state: ViewerState, problem: UnreadablePlacements): boolean {
+  const current = savedManifest(storage, state);
+  if (!current || current.frame !== problem.saved.frame || current.text !== problem.saved.text) return false;
+  const empty = makePlacementManifest(new Map(), new Map(), current.frame);
+  storage.setItem(PREFIX + current.frame, problem.remaining ?? JSON.stringify(empty));
+  return true;
 }
 
 /** The saved places of the models that have none yet. Headings of models that are still loading are put into `loading`, for {@link followLoadingPivots}.
  * `ended` names the models whose load is over whatever their state says, with their `loadedAt`. */
-export function restoreWorkspacePlacements(storage: Pick<Storage, 'getItem'>, state: ViewerState, loading?: Map<string, LoadingPivot>, ended?: ReadonlyMap<string, number>): Map<string, ModelPlacement> {
+export function restoreWorkspacePlacements(storage: Pick<Storage, 'getItem'>, state: ViewerState, loading?: Map<string, LoadingPivot>, ended?: ReadonlyMap<string, number>, notify?: (problem: UnreadablePlacements) => void): Map<string, ModelPlacement> {
   const saved = savedManifest(storage, state);
   if (!saved) return new Map();
-  const manifest = parsePlacementManifest(saved.text, true), frames = recordFrames(state), marks = new Map<string, Pick<ModelPlacement, 'unread' | 'frameUnknown'>>();
+  const manifest = readSavedPlacements(saved, notify), frames = recordFrames(state), marks = new Map<string, Pick<ModelPlacement, 'unread' | 'frameUnknown'>>();
   manifest.models = manifest.models.flatMap((record) => {
     const models = [...state.models].filter(([, model]) => model.sourceContentHash === record.sourceContentHash);
     if (record.sourceContentHash === null || models.length !== 1) return [];

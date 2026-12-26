@@ -164,6 +164,8 @@ describe('wallSectionAcross (#15251)', () => {
     ...[[0, 1], [1, 0]].map((order): [string, P[][], number, number, unknown] => [`two layers on a mitre that fits only the second one's slant, in the order ${order}`,
       order.map((i) => ([[[0, 0], [5, 0], [5, 0.4], [0.4, 0.4]], [[1.03, 0.8], [5, 0.8], [5, 1.4], [1.84, 1.4]]] as P[][])[i]), 0.55, 0.85, [0, 1.4]]),
     ['a leg that is exactly half of the wall', [[[0, 0], [0.8, 0], [0.8, 0.1], [0.4, 0.1], [0.4, 1], [0, 1]]], 0.1, 0.3, [0, 1]],
+    ['a short wall whose two leaves are nowhere side by side in full', [[[0.409, 0], [1.172, 0], [0.922, 0.25], [0.409, 0.25]], [[0, 0.55], [0.723, 0.55], [0.371, 0.8], [0, 0.8]]], 1.137, 1.437, [0, 0.25]],
+    ['a chamfered end whose other face comes in by exactly a twentieth of it', [[[0, 0.1], [0.05, 0], [6.15, 0], [6.15, 0.35], [5.5, 0.35], [5.5, 0.3], [0.5, 0.3], [0, 0.35]]], 0, 0.9, [0, 0.35]],
     ['a taper of 3 m at the end of a wall, longer than a mitre', [[[0, 0], [10, 0], [10, 0.3], [3, 0.3]]], 1.9, 2.1, [0, 0.21]],
     ['an outline with its first point again at the end', [[...L, L[0]]], 2, 3, [0, 0.2]],
     // One solid whose two arms lie in line, with or without something in the air between them.

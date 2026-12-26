@@ -144,7 +144,7 @@ function endOfWall(stretches: readonly Stretch[], metre: number): number {
       if (out - Math.max(0, air[0] - airBefore) > step) end = stretch.x[0] + 2 * NOISE * metre;
     } else [base, hollow] = [from, air[0]];
     const [out, back] = growth(from, to);
-    if (back > Math.max(step, out / 20)) break; // the other face of a mitred wall may taper a little
+    if (back > Math.max(step, out / 20 + NOISE * metre)) break; // the other face of a mitred wall may taper a little
     if (out > step) {
       const heading = directions(stretch, metre);
       // A point or a thin layer at the very tip does not change where the mitre starts.
@@ -322,6 +322,9 @@ function ordinary(rings: readonly PlanRing[], metre: number): Interval | null {
   if (layers.length === 1) return y;
   const tiny = NOISE * metre;
   if (layers.some((layer) => depth(layer.x) < depth(layer.y) - tiny)) return null;
+  // Somewhere all of them stand side by side, or the wall is nowhere as deep as its bounds.
+  const faces = layers.flatMap((layer) => layer.faces);
+  if (Math.max(...faces.map(([from]) => from)) >= Math.min(...faces.map(([, to]) => to)) - tiny) return null;
   const left = endsTogether(layers, 0, metre), right = endsTogether(layers, 1, metre);
   // A layer that ends earlier than the others still runs along most of the wall.
   const along = (l: number[], r: number[]) => layers.every(({ x }, i) => Math.max(l[i], r[i]) <= REBATE * metre || l[i] + r[i] <= depth(x) + tiny);

@@ -129,12 +129,12 @@ interface OpeningGeometry {
 function resolveCutDepth(host: HostAnchor, thickness: number | null, requested: number | undefined, op: string): number {
   if (requested !== undefined) {
     assertPositiveFinite([requested], `${op}: CutDepth must be positive`);
-    const cut = toNativeLength(host, requested);
-    // The caller's depth is rounded to the file's unit, the thickness is not: one that is meant to be the thickness is.
-    if (thickness !== null && cut < thickness - NOISE * toNativeLength(host, 1)) {
+    // Both in metres: the caller's depth is rounded to the file's unit, the thickness is not. One that is meant to be the thickness is.
+    const scale = host.lengthUnitScale || 1, rounding = 1e-9 * Math.max(1, scale);
+    if (thickness !== null && requested < thickness * scale - NOISE - rounding) {
       throw new Error(`${op}: CutDepth ${requested} is shallower than the host #${host.hostId} body; the opening would not cut through`);
     }
-    return Math.max(cut, thickness ?? 0);
+    return Math.max(toNativeLength(host, requested), thickness ?? 0);
   }
   if (thickness === null) {
     throw new Error(`${op}: cannot read the thickness of host #${host.hostId} from its Body geometry; pass CutDepth`);

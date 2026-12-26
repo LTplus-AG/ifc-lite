@@ -34,6 +34,10 @@ const DEEP_LAYERS = [box(0, 0, 10, 0.115), box(0.115, 0.115, 10, 0.275), box(0.2
 const APART: P[][] = [box(0, 0, 10, 0.1), [[0, 0.2], [10, 1], [10, 1.1], [0, 0.3]]];
 /** One solid of 0.4 m with a slit in it from the right, 1.9 mm wide at the end and on average less than a step. */
 const SLIT: P[][] = [[[0, 0], [10, 0], [10, 0.2], [0.1, 0.2], [10, 0.2019], [10, 0.4], [0, 0.4]]];
+const TWO_MITRES: P[] = [[0, 0], [1, 0], [0.55, 0.45], [0.45, 0.45]];
+const CAVITY = [box(0, 0, 10, 0.12), box(0.2, 0.27, 10, 0.45)];
+const ARMS: P[] = [[0, 0], [10, 0], [10, 0.2], [0.2, 0.2], [0.2, 0.4], [9, 0.4], [9, 0.6], [0, 0.6]];
+const CROSSING: P[][] = [[[0, 0], [10, 0.4], [10, 0.5], [0, 0.1]], [[0, 0.4], [10, 0], [10, 0.1], [0, 0.5]], box(0, 0.9, 10, 1)];
 const LAYERS = [box(0, 0, 10, 0.1), box(0, 0.15, 10, 0.3)];
 
 describe('wallSectionAcross (#15251)', () => {
@@ -103,7 +107,7 @@ describe('wallSectionAcross (#15251)', () => {
     ['three layers, an opening before the second', [box(0, 0, 10, 0.1), box(0.3, 0.1, 10, 0.2), box(0.45, 0.2, 10, 0.3)], 0.02, 0.28, [0, 0.3]],
     ['a pillar on a thickening near the end, an opening before both', [box(0, 0, 10, 0.2), box(0.4, 0.2, 0.7, 0.4), box(0.45, 0.4, 0.7, 2)], 0.05, 0.25, [0, 0.2]],
     ['a long mitre into a thinner wall, an opening within the mitre', [[[0, 0], [10, 0], [10, 0.17], [1.33, 0.17], [1.32, 0.44], [1.27, 0.44]]], 0.3, 0.9, [0, 0.311811]],
-    ['later layers that add more than 0.3 m, across where they begin', DEEP_LAYERS, 0.2, 1.2, 'uneven'],
+    ['later layers that add more than 0.3 m, across where they begin', DEEP_LAYERS, 0.2, 1.2, [0, 0.475]],
     ['later layers that add more than 0.3 m, clear of where they begin', DEEP_LAYERS, 0.28, 1.2, [0, 0.475]],
     ['a wall that is a wedge from end to end', [[[0, 0], [10, 0], [10, 0.4]]], 2, 3, [0, 0.12]],
     // Two parts that move apart: together where they are close, two walls where they are not.
@@ -113,6 +117,26 @@ describe('wallSectionAcross (#15251)', () => {
     ['parts that come together, where they are far apart', APART.map((ring) => ring.map(([x, y]): P => [10 - x, y])), 0.1, 1, 'split'],
     ['a slit that opens slowly, where it is open', SLIT, 7, 8, 'split'],
     ['a slit that opens slowly, where it is closed', SLIT, 1, 2, [0, 0.4]],
+    // A short wall with two mitred ends, and a cavity wall whose second leaf starts later: as deep as anywhere.
+    ['two mitred ends that leave 0.1 m between them, on the flat part', [TWO_MITRES], 0.46, 0.54, [0, 0.45]],
+    ['two mitred ends that leave 0.1 m between them, over both', [TWO_MITRES], 0.1, 0.9, [0, 0.45]],
+    ['a cavity wall, where its second leaf begins', CAVITY, 0.05, 0.95, [0, 0.45]],
+    ['a cavity wall, before its second leaf', CAVITY, 0.02, 0.18, [0, 0.45]],
+    ['a cavity wall with a pilaster, where its second leaf begins', [...CAVITY, box(6, 0.45, 6.4, 0.8)], 0.05, 0.95, [0, 0.45]],
+    ['a cavity wall with a pilaster, across the pilaster', [...CAVITY, box(6, 0.45, 6.4, 0.8)], 5.8, 6.6, 'uneven'],
+    // Solids of a wall that is no ordinary one, although each of them is plain.
+    ['a short L of two solids, on the leg', [box(0, 0, 0.7, 0.2), box(0, 0.2, 0.2, 2)], 0.15, 0.65, 'uneven'],
+    ['a stepped wall of two solids, short, on the thin part', [box(0, 0, 3, 0.2), box(1.4, 0.2, 3, 1.6)], 0.2, 1.1, [0, 0.2]],
+    ['a thick layered wall whose last layer ends 4 m before it, beyond that layer', [box(0, 0, 8, 0.4), box(0, 0.4, 8, 2.4), box(0, 2.4, 4, 2.6)], 5, 6, [0, 2.4]],
+    ['an L with a 5 mm notch, across the notch', [[[0, 0], [5, 0], [5, 0.005], [5.1, 0.005], [5.1, 0], [10, 0], [10, 0.2], [0.2, 0.2], [0.2, 2], [0, 2]]], 4.6, 5.5, [0, 0.2]],
+    ['an L whose face climbs in steps of 5 mm', [[[0, 0], [10, 0], ...Array.from({ length: 20 }, (_, i): P[] => [[6 - i * 0.05, 0.3 - i * 0.005], [5.95 - i * 0.05, 0.3 - i * 0.005]]).flat(), [0.2, 0.2], [0.2, 2], [0, 2]]], 5, 5.9, 'uneven'],
+    // One solid whose two arms lie in line, with or without something in the air between them.
+    ['two arms of one solid with air between them', [ARMS], 3, 4, 'split'],
+    ['two arms of one solid with a layer in the air between them', [ARMS, box(0.2, 0.2, 9, 0.25)], 3, 4, 'split'],
+    ['two arms of one solid with the air between them filled', [ARMS, box(0.2, 0.2, 9, 0.4)], 3, 4, [0, 0.6]],
+    // The upper of two strips that cross is another one on either side.
+    ['two strips that cross below a wall too far off', CROSSING, 4.5, 5.5, 'split'],
+    ['two strips that cross', CROSSING.slice(0, 2), 4.5, 5.5, [0.18, 0.32]],
     ['nothing beside the wall', [PLAIN], 12, 13, null],
     ['no outline', [], 2, 3, null],
   ];
@@ -144,6 +168,13 @@ describe('wallSectionAcross (#15251)', () => {
     reads = 0;
     expect(wallSectionAcross(rings, 3, 4, 1)).toEqual([0, 0.2]);
     expect(reads).toBe(0);
+  });
+
+  it('outlines that cross hundreds of times are left to the bounds', () => {
+    const strips = Array.from({ length: 100 }, (_, i): P[] => [[0, i / 100], [10, 1 - i / 100], [10, 1.1 - i / 100], [0, 0.1 + i / 100]]);
+    // Each two cross at a place of their own.
+    const bent = strips.map((ring, i) => ring.map(([x, y]): P => [x, y + (x ? 0.3 * Math.sin(i * i) : 0)]));
+    expect(wallSectionAcross(bent, 2, 3, 1)).toBeNull();
   });
 
   it('an outline of thousands of points is left to the bounds', () => {
@@ -314,6 +345,15 @@ describe('doors, windows and openings in walls that are not a box (#15251)', () 
     const section = hostSection(host, 4.55, 5.45) as readonly [number, number];
     expect(section[0]).toBeCloseTo(face(4.55), 3);
     expect(section[1]).toBeCloseTo(RISE + 0.2, 5);
+  });
+
+  it('has no outline for a segment that names more points than an outline has, and does not fail', async () => {
+    for (const segments of [`IFCLINEINDEX((${'1,2,3,4,'.repeat(50_000)}1))`, 'IFCLINEINDEX((1,2,3,4,1)),'.repeat(20_000).slice(0, -1)]) {
+      const s = await session(PLAIN, (step) => step.replace(POLYCURVE, `#1253=IFCINDEXEDPOLYCURVE(#1252,(${segments}),.F.);`));
+      const host = resolveHostAnchor(s.store, WALL, s.view);
+      expect(host.hostOutlines).toBeUndefined();
+      expect(host.hostBounds!.max[1]).toBeCloseTo(0.2, 9);
+    }
   });
 
   it('has no outline for an arc on a circle of thousands of kilometres that runs the long way round', async () => {

@@ -214,4 +214,20 @@ describe('schema and unit handling', () => {
     expect(() => addOpeningToStore(editor, host, { Offset: 1, Width: 1, Height: 1 })).toThrow(/pass CutDepth/);
     expect(addOpeningToStore(editor, host, { Offset: 1, Width: 1, Height: 1, CutDepth: 0.4 }).cutDepth).toBe(0.4);
   });
+
+  // 0.2 m thick; in feet neither that nor the caller's depth is a round number.
+  for (const [unit, scale] of [['m', 1], ['mm', 0.001], ['ft', 0.3048], ['in', 0.0254]] as const) for (const hostKind of ['wall', 'slab'] as const) {
+    it(`judges the CutDepth of a ${hostKind} alike in every unit (${unit})`, () => {
+      const native = (x: number) => x / scale;
+      const max = hostKind === 'wall' ? [native(5), native(0.2), native(3)] : [native(5), native(5), native(0.2)];
+      const { editor, view, host } = syntheticHost({ hostKind, lengthUnitScale: scale, hostBounds: { min: [0, 0, 0], max: max as [number, number, number] } });
+      const cut = (CutDepth: number) => addOpeningToStore(editor, host, (hostKind === 'wall'
+        ? { Offset: 1, Width: 0.9, Height: 2, CutDepth } : { Position: [1, 1, 0], Width: 0.9, Depth: 0.9, CutDepth }) as never).cutDepth;
+      for (const depth of [0.2, 0.199999]) expect(cut(depth)).toBeGreaterThanOrEqual(native(0.2));
+      expect(cut(0.3) * scale).toBeCloseTo(0.3, 9);
+      const before = view.getNewEntities().length;
+      expect(() => cut(0.199998)).toThrow(/shallower/);
+      expect(view.getNewEntities()).toHaveLength(before);
+    });
+  }
 });

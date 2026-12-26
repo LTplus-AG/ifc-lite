@@ -4,11 +4,11 @@
 "@ifc-lite/viewer": patch
 ---
 
-A door, window or opening placed in an L-shaped, T-shaped, stepped or curved wall now goes into the wall at that spot. Before, the middle and the thickness of the box around the whole wall were used: the door stood beside the wall, and its opening was cut as deep as the box. The preview in the Model workspace follows the same rule. Plain, mitred and layered walls keep their results, with two exceptions: near the end of a layered wall whose later layers add more than 0.3 m of thickness, and in a wall so short that its mitres or layers take up most of it. There an opening can be refused, or be cut only as deep as the wall is at that place.
+A door, window or opening placed in an L-shaped, T-shaped, stepped or curved wall now goes into the wall at that spot. Before, the middle and the thickness of the box around the whole wall were used: the door stood beside the wall, and its opening was cut as deep as the box. The preview in the Model workspace follows the same rule. Plain, mitred and layered walls keep their results along their whole length, also with cavities of up to 0.5 m. Solids further apart than that count as two walls, and an opening through both is refused.
 
 Breaking are these refusals of `addOpeningToStore`, `addHostedDoorToStore`, `addHostedWindowToStore` and `addHostedElementInStore`, which now throw:
 
-- The opening lies on a corner, leg or step of the wall, where the wall has no single thickness.
+- The opening lies on a corner, a leg or a step of more than 1 cm in the wall, where the wall has no single thickness.
 - Another part of the same wall lies in line with the opening, as in a C-shaped wall, so the cut would have to stop between the two.
 
 `editHostedElementInStore` refuses to move or widen an opening to such a place, if the opening cut its wall cleanly before. As an opening keeps its depth, it also refuses a place where the opening would no longer cut through, such as a thicker part or further along a curved wall.

@@ -20,6 +20,8 @@ export interface PlanOutlines { rings: Point2[][]; complete: boolean }
 const ARC_STEP = Math.PI / 36, ARC_SAG = 1e-4;
 /** An arc that needs more points than this is not one a building has. */
 const MAX_ARC_POINTS = 2000;
+/** No outline is read further than this, however often its segments name a point. */
+const MAX_RING_POINTS = 50_000;
 
 /**
  * Points after `a` up to `c` along the circle through `a`, `b` and `c`, or null for a circle beyond reason. They run on
@@ -64,7 +66,7 @@ function alongSegments(points: readonly Point2[], segments: readonly unknown[], 
     // Read from a file as [type, indices], written in this session as { typed: { type, value } }.
     const typed = (segment as { typed?: { type?: unknown; value?: unknown } } | null)?.typed;
     const [name, indices] = Array.isArray(segment) ? segment : [typed?.type, typed?.value];
-    if (typeof name !== 'string' || !Array.isArray(indices)) return null;
+    if (typeof name !== 'string' || !Array.isArray(indices) || ring.length + indices.length > MAX_RING_POINTS) return null;
     const type = name.toUpperCase();
     const at = indices.map((index) => { const i = num(index); return i === null ? undefined : points[i - 1]; });
     if (at.length < 2 || at.some((p) => p === undefined)) return null;
@@ -72,11 +74,11 @@ function alongSegments(points: readonly Point2[], segments: readonly unknown[], 
     const last = ring.at(-1);
     if (!last) ring.push(own[0]);
     else if (last[0] !== own[0][0] || last[1] !== own[0][1]) return null; // not one curve
-    if (type === 'IFCLINEINDEX') ring.push(...own.slice(1));
+    if (type === 'IFCLINEINDEX') for (let i = 1; i < own.length; i++) ring.push(own[i]);
     else if (type === 'IFCARCINDEX' && own.length === 3) {
       const arc = arcPoints(own[0], own[1], own[2], turn);
       if (!arc) return null;
-      ring.push(...arc);
+      for (const p of arc) ring.push(p);
     } else return null;
   }
   return ring.length >= 3 ? ring : null;

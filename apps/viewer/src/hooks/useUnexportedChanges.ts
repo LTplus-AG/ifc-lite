@@ -12,7 +12,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { subscribeToasts } from '@/components/ui/toast-store';
 import { useViewerStore } from '@/store';
 import { useModelRoster } from './useModelRoster';
-import { collectChangedModels, type ChangedModelsResult } from '@/lib/export/model-changes';
+import { collectChangedModels, hasChangesToReview, type ChangedModelsResult } from '@/lib/export/model-changes';
 import { unexportedEdits } from '@/lib/export/unexported-edits';
 import { modelsAwaitingRefreshRetry } from '@/lib/refresh-retry';
 
@@ -39,6 +39,15 @@ export function useChangedModels(): ChangedModelsResult {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [models, mutationVersion, georefMutations, scheduleData, scheduleIsEdited, scheduleSourceModelId, legacyIfcDataStore],
   );
+}
+
+/**
+ * Whether Export modified IFC has edits to export or a left-out IFCX schedule
+ * to explain (#14804). Subscribes via {@link useChangedModels}.
+ */
+export function useHasChangesToReview(): boolean {
+  const changed = useChangedModels();
+  return hasChangesToReview(changed, useViewerStore.getState());
 }
 
 /**

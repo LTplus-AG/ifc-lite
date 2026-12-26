@@ -46,6 +46,7 @@ export function testCard(onWork: (work: Work, count: number) => void = () => und
     autoClear: true,
     capabilities: { isWebGL2: true, reversedDepthBuffer: false },
     extensions: { has: () => true },
+    shadowMap: { autoUpdate: true, needsUpdate: false },
     getRenderTarget: () => target,
     setRenderTarget(next: WebGLRenderTarget | null) {
       target = next;

@@ -11,7 +11,7 @@
  * highlight. The 4D animator runs completely uninterrupted either way.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { extractScheduleOnDemand } from '@ifc-lite/parser';
 import { createEffectiveRecordOverlay } from '@ifc-lite/sdk';
@@ -192,8 +192,11 @@ export function GanttPanel() {
   );
   const generateBlockedMessage = !canGenerate && !streamed ? geometryAvailability.unavailableReason : undefined;
 
-  const handleSelect = (globalId: string, multi: boolean) => {
-    const current = new Set(selectedTaskGlobalIds);
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+
+  const handleSelect = useCallback((globalId: string, multi: boolean) => {
+    const current = new Set(useViewerStore.getState().selectedTaskGlobalIds);
     if (multi) {
       // Ctrl/Shift-click — toggle membership of the clicked row.
       if (current.has(globalId)) current.delete(globalId);
@@ -212,7 +215,7 @@ export function GanttPanel() {
       }
     }
     setSelectedTaskGlobalIds(Array.from(current));
-  };
+  }, [setSelectedTaskGlobalIds]);
 
   /**
    * Empty-space click (task-tree background, timeline background) clears
@@ -220,9 +223,23 @@ export function GanttPanel() {
    * other list widget and gives the user a predictable "out" that doesn't
    * require hunting the same row again.
    */
-  const handleBackgroundClick = () => {
-    if (selectedTaskGlobalIds.size > 0) setSelectedTaskGlobalIds([]);
-  };
+  const handleBackgroundClick = useCallback(() => {
+    if (useViewerStore.getState().selectedTaskGlobalIds.size > 0) setSelectedTaskGlobalIds([]);
+  }, [setSelectedTaskGlobalIds]);
+
+  const handleReorder = useCallback((sourceGid: string, targetIdx: number) => {
+    // The target index is the flattened-rows position of the
+    // drop target. Map to the underlying tasks-array position
+    // via the row's globalId. With a single-level tree this
+    // is 1:1; nested children align because `rows` is a flat
+    // pre-order traversal.
+    const targetGid = rowsRef.current[targetIdx]?.task.globalId;
+    if (!targetGid) return;
+    const store = useViewerStore.getState();
+    const allTasks = store.scheduleData?.tasks ?? [];
+    const newIdx = allTasks.findIndex(t => t.globalId === targetGid);
+    if (newIdx >= 0) store.moveTask(sourceGid, newIdx);
+  }, []);
 
   const showEmpty = !scheduleData || !scheduleRange || rows.length === 0;
   const hasWorkPlans = scheduleData?.workSchedules.some(item => item.kind === 'WorkPlan') ?? false;
@@ -346,19 +363,7 @@ export function GanttPanel() {
               onToggleExpand={toggleTaskExpanded}
               onSelect={handleSelect}
               onBackgroundClick={handleBackgroundClick}
-              onReorder={(sourceGid, targetIdx) => {
-                // The target index is the flattened-rows position of the
-                // drop target. Map to the underlying tasks-array position
-                // via the row's globalId. With a single-level tree this
-                // is 1:1; nested children align because `rows` is a flat
-                // pre-order traversal.
-                const targetGid = rows[targetIdx]?.task.globalId;
-                if (!targetGid) return;
-                const store = useViewerStore.getState();
-                const allTasks = store.scheduleData?.tasks ?? [];
-                const newIdx = allTasks.findIndex(t => t.globalId === targetGid);
-                if (newIdx >= 0) store.moveTask(sourceGid, newIdx);
-              }}
+              onReorder={handleReorder}
               onHover={setHoveredTaskGlobalId}
               calendarNamesByGlobalId={calendarNamesByGlobalId}
               scrollTop={scrollTop}

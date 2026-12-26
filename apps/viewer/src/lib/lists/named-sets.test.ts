@@ -111,8 +111,8 @@ function lists(store: IfcDataStore, view?: MutablePropertyView, full = false) {
   };
   const prepared = prepareListProviders(state, {}).pairs;
   const pairs = full ? prepared.map(({ modelId, store, provider, mutationView }) => ({ modelId, store, provider, mutationView })) : prepared;
-  return (columns: ColumnDefinition[], groups: ListDefinition['groups'] = []) => runListFederated({
-    id: 'x', name: 'Wall quantities', createdAt: 0, updatedAt: 0, columns, entityTypes: [IfcTypeEnum.IfcWall], groups,
+  return (columns: ColumnDefinition[], groups: ListDefinition['groups'] = [], entityTypes = [IfcTypeEnum.IfcWall]) => runListFederated({
+    id: 'x', name: 'Wall quantities', createdAt: 0, updatedAt: 0, columns, entityTypes, groups,
   }, pairs, state);
 }
 
@@ -312,13 +312,14 @@ test('#15259 a named Lists condition still rejects an unreadable quantity unit',
   await assert.rejects(lists(store)([], groups), /cannot be checked for Wall: the unit of .* in the model cannot be read/);
 });
 
-test('#15259 a clean view still reads type-owned properties', async () => {
+test('#15259 lens excludes type objects and chart field reader matches with and without a view (#15341)', async () => {
   const store = await parse();
   const view = createModelMutationView(store, 'm');
   assert.equal(view.hasChanges(), false);
-  assert.equal(lens(store, view).getPropertyValue(82, propertySet, 'Inherited'), 'By type');
-  assert.equal(chartValue(store, property(propertySet, 'Inherited'), 82, view).value, 'By type');
+  assert.equal(lens(store, view).getPropertyValue(82, propertySet, 'Inherited'), undefined);
   assert.equal(lens(store).getPropertyValue(82, propertySet, 'Inherited'), undefined);
+  assert.equal(chartValue(store, property(propertySet, 'Inherited'), 82, view).value, 'By type');
+  assert.equal(chartValue(store, property(propertySet, 'Inherited'), 82).value, 'By type');
 });
 
 function wideQuantities(count: number, members: number): string[] {
@@ -651,6 +652,52 @@ test('#15259 Lists use provider methods replaced after the run started', async (
     assert.deepEqual(await run(provider => { provider.getEntityName = () => 'Wrapped wall'; }), ['Wrapped wall', second, length]);
     const frozen = await run(() => {}, provider => Object.freeze({ ...provider, getPropertySetsByName: undefined }));
     assert.deepEqual(frozen, [name, second, length]);
+  }
+});
+
+test('#15259 only a set condition of a list pays for the named reads', async (t) => {
+  const store = await repeatedFieldsStore();
+  const state = {
+    ...useViewerStore.getState(),
+    ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+    mutationViews: new Map(),
+  };
+  const { pairs } = prepareListProviders(state, {});
+  const { provider } = pairs[0];
+  const readName = provider.getEntityName;
+  // Going through the named reads binds a new function for every element.
+  const bound = t.mock.fn(() => readName);
+  provider.getEntityName = Object.assign((id: number) => readName.call(provider, id), { bind: bound });
+  const result = await runListFederated({
+    id: 'x', name: 'By name', createdAt: 0, updatedAt: 0, entityTypes: [IfcTypeEnum.IfcWall], columns: [property()],
+    groups: [{ combinator: 'AND', rules: [Rule.listCondition({
+      source: 'attribute', propertyName: 'Name', operator: 'exists', value: '',
+    })] }],
+  }, pairs, state);
+  assert.deepEqual(result.rows.map(row => row.entityId), [wall, secondWall]);
+  assert.equal(bound.mock.callCount(), 0);
+});
+
+test('#15259 a list of types reads the sets the types own, named and in full', async () => {
+  const columns = [property(), property(propertySet, 'Inherited'), property('Added'), quantity()];
+  const groups: ListDefinition['groups'] = [{ combinator: 'AND', rules: [Rule.listCondition({
+    source: 'property', psetName: propertySet, propertyName: 'Inherited', operator: 'equals', value: 'By type',
+  })] }];
+  for (const change of ['no view', 'clean view', 'edited type', 'wall made a type', 'type made a wall', 'deleted type'] as const) {
+    const store = await parse(withoutComplex);
+    const view = change === 'no view' ? undefined : createModelMutationView(store, 'm');
+    if (change === 'edited type') view?.setProperty(82, 'Added', 'Value', 'on the type', PropertyValueType.String);
+    if (change === 'wall made a type') view?.setEntityType(wall, 'IfcWallType');
+    if (change === 'type made a wall') view?.setEntityType(82, 'IfcWall');
+    if (change === 'deleted type') view?.deleteEntity(82);
+    const run = (full: boolean, scope: ListDefinition['groups']) =>
+      lists(store, view, full)(columns, scope, [IfcTypeEnum.IfcWallType, IfcTypeEnum.IfcWall]);
+    // Quantities of a type made a wall cannot be read: then with the same error.
+    const outcome = (full: boolean, scope: ListDefinition['groups']) => run(full, scope).then(payload, String);
+    for (const scope of [[], groups]) assert.deepEqual(await outcome(false, scope), await outcome(true, scope), change);
+    if (change === 'no view' || change === 'clean view') {
+      assert.deepEqual((await run(false, [])).rows.find(row => row.entityId === 82)?.values, ['Second', 'By type', null, 11], change);
+    }
   }
 });
 

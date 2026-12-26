@@ -50,7 +50,7 @@ import { varyingActionTail, type StructuralVaryingActionParams } from './_struct
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { SpatialAnchor } from './anchor.js';
-import { ownerHistoryRef, productGuid } from './_emit-helpers.js';
+import { ownerHistoryRef, productGuid, stepText } from './_emit-helpers.js';
 
 export type StructuralGlobalOrLocal = 'GLOBAL_COORDS' | 'LOCAL_COORDS';
 
@@ -108,7 +108,7 @@ export function addStructuralPointActionToStore(
     params.MomentX, params.MomentY, params.MomentZ,
   ]);
   const loadId = editor.addEntity('IfcStructuralLoadSingleForce', [
-    params.LoadName ?? null,
+    stepText(params.LoadName),
     params.ForceX ?? null,
     params.ForceY ?? null,
     params.ForceZ ?? null,
@@ -120,9 +120,9 @@ export function addStructuralPointActionToStore(
   const activityId = editor.addEntity('IfcStructuralPointAction', [
     productGuid(params, anchor.guidRandom),
     ownerHistoryRef(anchor.ownerHistoryId),
-    params.Name ?? 'Point Action',
-    params.Description ?? null,
-    params.ObjectType ?? null,
+    stepText(params.Name ?? 'Point Action'),
+    stepText(params.Description),
+    stepText(params.ObjectType),
     null, // ObjectPlacement — see module doc
     null, // Representation
     `#${loadId}`,
@@ -175,7 +175,7 @@ export function addStructuralLinearActionToStore(
     params.LinearMomentX, params.LinearMomentY, params.LinearMomentZ,
   ]);
   const loadId = editor.addEntity('IfcStructuralLoadLinearForce', [
-    params.LoadName ?? null,
+    stepText(params.LoadName),
     params.LinearForceX ?? null,
     params.LinearForceY ?? null,
     params.LinearForceZ ?? null,
@@ -187,9 +187,9 @@ export function addStructuralLinearActionToStore(
   const attrs: Parameters<StoreEditor['addEntity']>[1] = [
     productGuid(params, anchor.guidRandom),
     ownerHistoryRef(anchor.ownerHistoryId),
-    params.Name ?? 'Linear Action',
-    params.Description ?? null,
-    params.ObjectType ?? null,
+    stepText(params.Name ?? 'Linear Action'),
+    stepText(params.Description),
+    stepText(params.ObjectType),
     null, // ObjectPlacement — see module doc
     null, // Representation
     `#${loadId}`,

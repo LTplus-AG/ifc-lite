@@ -8,7 +8,7 @@ import { prepareThicknessAspect } from './_structural-thickness-aspect.js';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { Point3D } from '../types.js';
 import { toNativeLength, type SpatialAnchor } from './anchor.js';
-import { assertPositiveFinite, ownerHistoryRef, productGuid } from './_emit-helpers.js';
+import { assertPositiveFinite, ownerHistoryRef, productGuid, stepText } from './_emit-helpers.js';
 import { prepareStructuralFace, emitStructuralFace, type StructuralFaceIds } from './_structural-face.js';
 import { assertStructuralBuilderSchema } from './_structural-stiffness.js';
 
@@ -49,8 +49,8 @@ export function addStructuralSurfaceMemberToStore(editor: StoreEditor, anchor: S
   const result = emitStructuralFace(editor, anchor, face);
   const aspectId = copyAspect?.(result.productShapeId);
   const attrs: Parameters<StoreEditor['addEntity']>[1] = [
-    globalId, ownerHistoryRef(anchor.ownerHistoryId), params.Name ?? 'Structural Surface Member',
-    params.Description ?? null, params.ObjectType ?? null, `#${result.placementId}`, `#${result.productShapeId}`, `.${type}.`, thickness,
+    globalId, ownerHistoryRef(anchor.ownerHistoryId), stepText(params.Name ?? 'Structural Surface Member'),
+    stepText(params.Description), stepText(params.ObjectType), `#${result.placementId}`, `#${result.productShapeId}`, `.${type}.`, thickness,
     ...(varying && anchor.schema === 'IFC2X3' ? [params.SubsequentThickness!.map(v => ({ real: toNativeLength(anchor, v) })), `#${aspectId}`] : []),
   ];
   const memberId = params.Type === 'IfcStructuralSurfaceMemberVarying'

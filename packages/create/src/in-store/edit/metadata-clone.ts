@@ -37,6 +37,7 @@
  * relationships — that's a valid case.
  */
 
+import { stepText } from '../_emit-helpers.js';
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import { propertyDefinitionRefsOfValue, type IfcDataStore } from '@ifc-lite/parser';
 import { type IfcAttributeValue, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
@@ -196,7 +197,7 @@ export function cloneElementMetadata(
         const owner = asRef(attrs[1]), sets = setIds.map(refToken);
         editor.addEntity('IfcRelDefinesByProperties', [
           generateIfcGuid(guidRandom), owner === null ? null : refToken(owner),
-          typeof attrs[2] === 'string' ? attrs[2] : null, typeof attrs[3] === 'string' ? attrs[3] : null,
+          stepText(attrs[2]), stepText(attrs[3]),
           targets.map(refToken), sets.length === 1 ? sets[0] : sets,
         ]);
       }

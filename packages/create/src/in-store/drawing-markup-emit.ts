@@ -10,7 +10,7 @@
 
 import { generateIfcGuid } from '@ifc-lite/encoding';
 import type { StoreEditor } from '@ifc-lite/mutations';
-import { ownerHistoryRef } from './_emit-helpers.js';
+import { ownerHistoryRef, stepText } from './_emit-helpers.js';
 import type { MarkupAnchor, MarkupPoint2D } from './drawing-markup.js';
 
 /**
@@ -58,7 +58,7 @@ export function emitAnnotation(
   return editor.addEntity('IfcAnnotation', [
     generateIfcGuid(anchor.guidRandom),
     ownerHistoryRef(anchor.ownerHistoryId),
-    name,
+    stepText(name),
     null,
     objectType,
     `#${placementId}`,

@@ -11,6 +11,7 @@
  * file would grow it for callers that never touch markup.
  */
 
+import { stepText } from './_emit-helpers.js';
 import type { StoreEditor } from '@ifc-lite/mutations';
 
 const POINT_EPSILON = 1e-6;
@@ -80,7 +81,7 @@ export function emitMarkupSubContext(
   contextIdentifier = 'Annotation',
 ): number {
   return editor.addEntity('IfcGeometricRepresentationSubContext', [
-    contextIdentifier,
+    stepText(contextIdentifier),
     'Model',
     '*',
     '*',
@@ -108,7 +109,7 @@ export function emitMarkupRepresentation(
   const shapeRepId = editor.addEntity('IfcShapeRepresentation', [
     `#${contextId}`,
     'Annotation',
-    representationType,
+    stepText(representationType),
     items,
   ]).expressId;
   const productShapeId = editor.addEntity('IfcProductDefinitionShape', [

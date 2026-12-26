@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { copiedAttributes } from './schema-attributes.js';
 import { generateIfcGuid } from '@ifc-lite/encoding';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { relatingValue, type IfcDataStore } from '@ifc-lite/parser';
@@ -47,7 +48,7 @@ export function mirrorDoorHandedness(
       const nameSlot = type.names.indexOf('Name');
       if (nameSlot >= 0 && typeof attributes[nameSlot] === 'string') attributes[nameSlot] += ' (mirrored)';
       attributes[slot] = operation;
-      clone = editor.addEntity(type.type, attributes as Parameters<StoreEditor['addEntity']>[1]).expressId;
+      clone = editor.addEntity(type.type, copiedAttributes(type.type, attributes, store.schemaVersion)).expressId;
       clones.set(typeId, clone);
     }
     const remaining = related.filter(value => !doors.has(refId(value) ?? -1)).map(value => `#${refId(value)}`);
@@ -57,7 +58,7 @@ export function mirrorDoorHandedness(
     attributes[rel.names.indexOf('GlobalId')] = generateIfcGuid(options.guidRandom);
     attributes[4] = selected.map(value => refToken(refId(value)));
     attributes[5] = `#${clone}`;
-    editor.addEntity(rel.type, attributes as Parameters<StoreEditor['addEntity']>[1]);
+    editor.addEntity(rel.type, copiedAttributes(rel.type, attributes, store.schemaVersion));
   }
   carryTypeAssociations(store, editor, reader, clones, referencing);
 }

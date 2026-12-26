@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { copiedAttributes } from './schema-attributes.js';
 import { generateIfcGuid } from '@ifc-lite/encoding';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -52,7 +53,7 @@ export function reassignElementsToStoreyInStore(
       if (store.schemaVersion === 'IFC2X3' && attributes[1] == null) attributes[1] = ref(ownerHistory!);
       attributes[membership.parentIndex] = ref(destinationStoreyId);
       attributes[membership.listIndex] = membership.children.filter(id => moved.has(id)).map(ref);
-      draft.addEntity(membership.type, attributes);
+      draft.addEntity(membership.type, copiedAttributes(membership.type, attributes, store.schemaVersion));
     }
     return plan;
   });

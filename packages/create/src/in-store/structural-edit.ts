@@ -2,8 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { stepText } from './_emit-helpers.js';
 import type { IfcAttributeValue, StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { expressPrimitive } from './schema-attributes.js';
 import { structuralReader } from './_structural-graph.js';
 
 /** Exact EXPRESS attribute names in the model's schema. Geometry and owned
@@ -60,8 +62,8 @@ export function editStructuralEntityInStore(store: IfcDataStore, editor: StoreEd
       }
       encoded = [...value];
     } else {
-      const underlying = graph.registry.types[attr.type] ?? attr.type;
-      if (/^(REAL|NUMBER|INTEGER)|Measure$/.test(underlying) || attr.type.endsWith('Measure')) {
+      const underlying = expressPrimitive(graph.registry, attr.type);
+      if (/^(REAL|NUMBER|INTEGER)/.test(underlying) || attr.type.endsWith('Measure')) {
         if (typeof value !== 'number' || !Number.isFinite(value) || (name === 'Thickness' && value <= 0)) {
           throw new Error(`editStructuralEntity: ${name} requires a finite${name === 'Thickness' ? ' positive' : ''} number`);
         }
@@ -70,11 +72,8 @@ export function editStructuralEntityInStore(store: IfcDataStore, editor: StoreEd
         if (typeof value !== 'boolean') throw new Error(`editStructuralEntity: ${name} requires a boolean`);
         encoded = value;
       } else {
-        if (typeof value !== 'string') throw new Error(`editStructuralEntity: ${name} requires a string`);
-        if (/^#\d+$|^\.[A-Za-z_]+\.$|^'.*'$/s.test(value)) {
-          throw new Error(`editStructuralEntity: ${name} must be plain text, not a STEP token`);
-        }
-        encoded = value;
+        if (!/^STRING\b/.test(underlying) || typeof value !== 'string') throw new Error(`editStructuralEntity: ${name} requires a string`);
+        encoded = stepText(value);
       }
     }
     effective[index] = encoded;

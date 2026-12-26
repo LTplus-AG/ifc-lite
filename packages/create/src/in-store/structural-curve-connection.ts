@@ -6,7 +6,7 @@ import type { StoreEditor } from '@ifc-lite/mutations';
 import { assertFinitePoint3, vecCross, vecLen, vecNorm } from '../ifc-creator-math.js';
 import type { Point3D } from '../types.js';
 import { toNativePoint3, type SpatialAnchor } from './anchor.js';
-import { emitLocalPlacement, ownerHistoryRef, productGuid } from './_emit-helpers.js';
+import { emitLocalPlacement, ownerHistoryRef, productGuid, stepText } from './_emit-helpers.js';
 import { assertStructuralBuilderSchema, structuralStiffness } from './_structural-stiffness.js';
 
 export interface StructuralBoundaryEdgeConditionParams {
@@ -100,13 +100,13 @@ export function addStructuralCurveConnectionToStore(
   const topologyRepId = editor.addEntity('IfcTopologyRepresentation', [`#${anchor.axisContextId}`, 'Axis', 'Edge', [`#${edgeId}`]]).expressId;
   const productShapeId = editor.addEntity('IfcProductDefinitionShape', [null, null, [`#${topologyRepId}`]]).expressId;
 
-  const boundaryConditionId = bc ? editor.addEntity('IfcBoundaryEdgeCondition', [bc.Name ?? null, ...stiffness]).expressId : undefined;
+  const boundaryConditionId = bc ? editor.addEntity('IfcBoundaryEdgeCondition', [stepText(bc.Name), ...stiffness]).expressId : undefined;
   const connectionId = editor.addEntity('IfcStructuralCurveConnection', [
     globalId,
     ownerHistoryRef(anchor.ownerHistoryId),
-    params.Name ?? 'Structural Curve Connection',
-    params.Description ?? null,
-    params.ObjectType ?? null,
+    stepText(params.Name ?? 'Structural Curve Connection'),
+    stepText(params.Description),
+    stepText(params.ObjectType),
     `#${placementId}`,
     `#${productShapeId}`,
     boundaryConditionId === undefined ? null : `#${boundaryConditionId}`,

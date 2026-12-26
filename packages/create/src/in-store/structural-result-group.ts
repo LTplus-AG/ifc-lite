@@ -4,7 +4,7 @@
 
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { assertActivitySchema, assertEnum, assertBoolean, type ActivityAnchor } from './_structural-activity.js';
-import { ownerHistoryRef, productGuid } from './_emit-helpers.js';
+import { ownerHistoryRef, productGuid, stepText } from './_emit-helpers.js';
 import { assignToStructuralGroupInStore } from './structural-relationships.js';
 
 export interface StructuralResultGroupInStoreParams {
@@ -38,7 +38,7 @@ export function addStructuralResultGroupToStore(editor: StoreEditor, anchor: Act
     throw new Error(`${builder}: ReactionIds must reference structural reactions`);
   }
   const resultGroupId = editor.addEntity('IfcStructuralResultGroup', [productGuid(params, anchor.guidRandom),
-    ownerHistoryRef(anchor.ownerHistoryId), params.Name ?? 'Result Group', params.Description ?? null, params.ObjectType ?? null,
+    ownerHistoryRef(anchor.ownerHistoryId), stepText(params.Name ?? 'Result Group'), stepText(params.Description), stepText(params.ObjectType),
     `.${params.TheoryType}.`, `#${params.ResultForLoadGroup}`, params.IsLinear]).expressId;
   const assignmentId = assignToStructuralGroupInStore(editor, anchor.ownerHistoryId, resultGroupId, params.ReactionIds, anchor.guidRandom);
   return { resultGroupId, assignmentId };

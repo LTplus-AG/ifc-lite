@@ -27,7 +27,7 @@ import { effectiveReferencers } from '@ifc-lite/export';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { toNativeLength, type AuthoringGuidOptions, type SpatialAnchor } from './anchor.js';
-import { emitExtrudedSolid, emitPolygonProfile } from './_emit-helpers.js';
+import { emitExtrudedSolid, emitPolygonProfile, stepText } from './_emit-helpers.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { refId } from './host-geometry-frame.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
@@ -178,7 +178,7 @@ function carryPlaneStyles(store: IfcDataStore, draft: StoreEditor, replacements:
       const previous = written.get(item);
       if (previous !== undefined && previous !== style.key) throw new Error('Cannot merge roof planes with different styles');
       if (previous === undefined) {
-        draft.addEntity('IfcStyledItem', [`#${item}`, style.styles, style.name]);
+        draft.addEntity('IfcStyledItem', [`#${item}`, style.styles, stepText(style.name)]);
         written.set(item, style.key);
       }
     }

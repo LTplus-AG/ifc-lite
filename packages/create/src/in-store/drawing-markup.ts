@@ -34,7 +34,7 @@ import type { RandomSource } from '@ifc-lite/encoding';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { SpatialAnchorSchema } from './anchor.js';
 import { toNativeLength } from './anchor.js';
-import { emitLocalPlacement } from './_emit-helpers.js';
+import { emitLocalPlacement, stepText } from './_emit-helpers.js';
 import {
   emitMarkupPolyline,
   emitMarkupPoint2DPlacement,
@@ -231,11 +231,11 @@ export function addTextMarkupToStore(
   const textPlacementId = emitMarkupPoint2DPlacement(editor, [n(params.position.x), n(params.position.y)]);
   const extentId = editor.addEntity('IfcPlanarExtent', [n(extent.sizeX), n(extent.sizeY)]).expressId;
   const textLiteralId = editor.addEntity('IfcTextLiteralWithExtent', [
-    params.text,
+    stepText(params.text),
     `#${textPlacementId}`,
     '.RIGHT.',
     `#${extentId}`,
-    params.boxAlignment ?? 'top-left',
+    stepText(params.boxAlignment ?? 'top-left'),
   ]).expressId;
   const { shapeRepId, productShapeId } = emitMarkupRepresentation(editor, contextId, 'Annotation2D', textLiteralId);
   const annotationId = emitAnnotation(

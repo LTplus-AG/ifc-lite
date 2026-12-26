@@ -19,6 +19,7 @@ import {
   emitRectangleProfile,
   emitRelContainedInSpatialStructure,
   ifcElementHeader,
+  stepText,
 } from './_emit-helpers.js';
 
 /**
@@ -130,6 +131,6 @@ export function windowAttributeTail(
   const userDefined = partitioningType === 'USERDEFINED'
     ? (isKnownEnum ? params.UserDefinedPartitioningType ?? null : requested)
     : null;
-  tail.push(`.${params.PredefinedType ?? 'NOTDEFINED'}.`, `.${partitioningType}.`, userDefined);
+  tail.push(`.${params.PredefinedType ?? 'NOTDEFINED'}.`, `.${partitioningType}.`, stepText(userDefined));
   return tail;
 }

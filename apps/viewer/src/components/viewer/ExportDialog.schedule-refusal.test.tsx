@@ -50,7 +50,7 @@ async function parseIfcxFixtureModel(): Promise<{ ifcDataStore: IfcDataStore; wa
     ],
   })).buffer as ArrayBuffer;
   const ifcDataStore = buildIfcxDataStore(await parseIfcx(ifcxBuf), ifcxBuf);
-  const wallId = (ifcDataStore.entityIndex.byType.get('IFCWALL') ?? [])[0];
+  const wallId = ifcDataStore.getEntitiesByType?.('IfcWall')[0]?.expressId;
   assert.ok(wallId !== undefined, 'IFCX fixture wall exists');
   return { ifcDataStore, wallId };
 }

@@ -13,7 +13,8 @@
 import type { NoteWhole } from './rounded-records.js';
 import { IFC_ENTITY_NAMES, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
-import { getEnumTypedSlots, getStringTypedSlots, serializeEnumToken, serializeStringSlot } from './attribute-slot-types.js';
+import { getEnumTypedSlots, getStepSlotShapes, getStringTypedSlots, serializeEnumToken, serializeStringSlot } from './attribute-slot-types.js';
+import { serializeShapedSlotValue, slotShapeMismatchReason } from './step-slot-value-guard.js';
 import { getWholeTypedSlots, isLiteralMarker, isTypedMarker, notANumberReason, typeRegistry } from './attribute-real-slots.js';
 import { serializeNamedSelectSlot, serializeQualifiedSelectSlot } from './select-qualification.js';
 import {
@@ -72,6 +73,15 @@ export function serializeNamedAttribute(
 ): string | null {
   if (getEnumTypedSlots(entityType, schemaVersion).has(index)) return serializeEnumToken(value);
   if (getStringTypedSlots(entityType, schemaVersion).has(index)) return serializeStringSlot(value);
+  const shape = getStepSlotShapes(entityType, schemaVersion).get(index);
+  if (shape?.kind === 'reference' && shape.depth === 0) {
+    const trimmed = value.trim();
+    if (trimmed === '' || trimmed === '$') return '$';
+    if (trimmed === '*') return '*';
+    if (/^#\d+$/.test(trimmed)) return trimmed.replace(/^#0+(?=\d)/, '#');
+    onReason?.(slotShapeMismatchReason(shape));
+    return null;
+  }
   const selectResult = serializeNamedSelectSlot(entityType, index, value, {
     note,
     registry: typeRegistry(schemaVersion, countSchema),
@@ -146,25 +156,30 @@ export function serializePositionalOverride(
   schemaVersion: IfcSchemaVersion,
   note?: NoteWhole,
   countSchema?: IfcSchemaVersion,
-  onRejected?: (value: unknown) => void,
+  onRejected?: (value: unknown, reason?: string) => void,
 ): string | null {
-  const form = { note, registry: typeRegistry(schemaVersion, countSchema) };
-  if (isTypedMarker(value) && !isLiteralMarker(value)) return serializeSlotValue(value, form);
-  const qualified = serializeQualifiedSelectSlot(entityType, index, value, form);
-  if (qualified !== null) return qualified;
-  const whole = getWholeTypedSlots(entityType, schemaVersion, countSchema).has(index);
-  const real = !whole && (realSlots.has(index) || tokenIsRealLiteral(currentToken));
-  const number = !whole && !real && getWholeTypedSlots(entityType, schemaVersion, 'IFC4X3').has(index);
-  let rejected: { value: unknown } | undefined;
-  const token = serializeSlotValue(value, {
-    ...form,
-    real,
-    whole,
-    number,
-    reject: (bad) => { if (!rejected) rejected = { value: bad }; },
-  });
+  let rejected: { value: unknown; reason?: string } | undefined;
+  const form = {
+    note,
+    registry: typeRegistry(schemaVersion, countSchema),
+    reject: (bad: unknown, reason?: string) => { if (!rejected) rejected = { value: bad, reason }; },
+  };
+  const shape = getStepSlotShapes(entityType, schemaVersion).get(index);
+  let token: string;
+  if (shape) {
+    token = serializeShapedSlotValue(value, shape, form);
+  } else if (isTypedMarker(value) && !isLiteralMarker(value)) {
+    token = serializeSlotValue(value, form);
+  } else {
+    const qualified = serializeQualifiedSelectSlot(entityType, index, value, form);
+    if (qualified !== null) return qualified;
+    const whole = getWholeTypedSlots(entityType, schemaVersion, countSchema).has(index);
+    const real = !whole && (realSlots.has(index) || tokenIsRealLiteral(currentToken));
+    const number = !whole && !real && getWholeTypedSlots(entityType, schemaVersion, 'IFC4X3').has(index);
+    token = serializeSlotValue(value, { ...form, real, whole, number });
+  }
   if (rejected) {
-    onRejected?.(rejected.value);
+    onRejected?.(rejected.value, rejected.reason);
     return null;
   }
   return token;

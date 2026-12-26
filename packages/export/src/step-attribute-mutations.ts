@@ -347,13 +347,13 @@ function applyPositionalMutations(
   let changed = false;
   for (const [index, value] of positionals) {
     if (index < 0 || index >= args.length) continue;
-    let rejected: { value: unknown } | undefined;
+    let rejected: { value: unknown; reason?: string } | undefined;
     const serialized = noteSlot(rounded, index, (note) =>
-      serializePositionalOverride(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema, (bad) => { rejected = { value: bad }; }));
+      serializePositionalOverride(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema, (bad, reason) => { rejected = { value: bad, reason }; }));
     if (serialized === null) {
       if (rejected) {
         names ??= schemaAttributeNames(entityType, schemaVersion);
-        onRejected?.(names[index] ?? String(index), notANumber(rejected.value, realSlots.has(index)));
+        onRejected?.(names[index] ?? String(index), rejected.reason ?? notANumber(rejected.value, realSlots.has(index)));
       }
       continue;
     }

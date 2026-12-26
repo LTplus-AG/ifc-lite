@@ -61,24 +61,16 @@ function canonicalTypeName(typeName: string, types: SchemaRegistry['types']): st
 }
 
 /**
- * Resolve an IFC defined type (`IfcLengthMeasure`, `IfcPositiveLengthMeasure`,
- * `IfcBoolean`, …) to its underlying EXPRESS primitive (`REAL`, `BOOLEAN`, …)
- * by walking the schema registry's `types` alias chain. Returns `null` for a
- * type the registry doesn't know or one that bottoms out in an entity/select.
- * The name is matched case-insensitively, with the `Ifc` prefix optional
- * (#8312). `registry` defaults to the parser's IFC4 pin.
+ * Resolve an IFC defined type to its underlying EXPRESS primitive by walking
+ * the schema registry's `types` alias chain (`null` if unknown or entity/select).
+ * Case-insensitive, `Ifc` prefix optional (#8312). Defaults to the IFC4 pin.
  */
 export function resolveExpressBase(typeName: string, registry: SchemaRegistry = ifc4Registry()): string | null {
   let cursor: string | undefined = canonicalTypeName(typeName, registry.types);
   const seen = new Set<string>();
   while (cursor && !seen.has(cursor)) {
     seen.add(cursor);
-    // Own-property, not bare bracket access: SCHEMA_REGISTRY.types is a plain
-    // object literal, so `types['constructor']` reaches Object.prototype and
-    // hands back the Object CONSTRUCTOR. That is truthy, so the `!underlying`
-    // check below passes it through and `.replace()` on the next line throws
-    // `TypeError: underlying.replace is not a function` from a function whose
-    // contract is to return null for a type it does not know. Sibling of #3063.
+    // Own-property check avoids Object.prototype hits like `constructor` (#3063).
     const underlying: string | undefined = Object.prototype.hasOwnProperty.call(registry.types, cursor)
       ? registry.types[cursor]
       : undefined;
@@ -91,14 +83,10 @@ export function resolveExpressBase(typeName: string, registry: SchemaRegistry = 
   return null;
 }
 
-/**
- * Interpret a `{ typed }` marker's boolean/logical inner value. The marker
- * accepts `string | number | boolean`, so a caller may copy a value straight
- * from the parser as a STEP token string (`'.T.'`/`'.F.'`/`'.U.'`) or a word
- * (`'true'`). A plain JS truthiness test would corrupt these — `'.F.'` is a
- * truthy string — so normalize to a tri-state: `true` / `false` / `null`
- * (unknown, valid only for LOGICAL).
- */
+/** Reason reported when an unsupported JS object is given for a STEP attribute (#15350). */
+export const UNSUPPORTED_STEP_VALUE_REASON = 'this object is not a supported STEP attribute value';
+
+/** Resolve a typed BOOLEAN or LOGICAL token without treating '.F.' as truthy. */
 function coerceLogical(value: string | number | boolean): boolean | null {
   if (typeof value === 'boolean') return value;
   if (typeof value === 'number') return value !== 0;
@@ -155,7 +143,14 @@ function serializeInnerByBase(value: string | number | boolean, base: string | n
  * `IFCLENGTHMEASURE(3.)`). `type` is the IFC type name (`'IfcBoolean'`); the
  * inner value is serialized to match that type's underlying primitive.
  */
+function refuseStepValue(value: unknown, form: SlotForm): '$' {
+  if (!form.reject) throw new Error('Unsupported STEP attribute value');
+  form.reject(value, UNSUPPORTED_STEP_VALUE_REASON);
+  return '$';
+}
+
 export function serializeTypedMarker(type: string, value: string | number | boolean | number[], form: SlotForm = {}): string {
+  if (typeof type !== 'string') return refuseStepValue(type, form);
   let token = type.toUpperCase();
   if (!token.startsWith('IFC')) token = `IFC${token}`;
   // The token is written bare, outside any string quotes: a `(`, `;` or newline
@@ -173,6 +168,7 @@ export function serializeTypedMarker(type: string, value: string | number | bool
     }
     return `${token}((${value.join(',')}))`;
   }
+  if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') return refuseStepValue(value, form);
   const base = (form.registry && resolveExpressBase(type, form.registry)) ?? resolveExpressBase(type);
   return `${token}(${serializeInnerByBase(value, base, form.note)})`;
 }
@@ -305,29 +301,15 @@ export function serializeAttributeValue(value: string, currentToken: string, not
 }
 
 /**
- * Serialize a single STEP attribute value to its on-disk token.
- *
- * - `null` / `undefined` → `$`
- * - booleans → `.T.` / `.F.`
- * - numbers → STEP integer or REAL literal
- * - strings starting with `#`, `.ENUM.`, `$`, `*` pass through unchanged
- *   (callers tag references as the string `"#42"` or via `entityRef(42)`)
- * - other strings are emitted as quoted STEP strings
- * - arrays are emitted as STEP lists `(a,b,c)`, recursing on each element
- *
- * `forceReal` makes whole numbers serialize as REAL literals (`450.`, not
- * `450`) and propagates into nested lists — used by the schema-aware export
- * path for attribute slots statically known to be REAL-backed (coordinates,
- * `IfcLengthMeasure` dimensions, …), where a bare INTEGER literal is an ISO
- * 10303-21 type violation strict validators reject (LTplus-AG/ifc-lite#1839).
- * It never overrides the explicit `{ real }` marker, which is always REAL.
+ * Serialize a STEP attribute. Use `entityRef` for references and `stepString`
+ * for literal text that resembles a token. `forceReal` also applies to list members.
  */
 export function serializeStepValue(value: IfcAttributeValue, forceReal = false): string {
   return serializeSlotValue(value, { real: forceReal });
 }
 
-/** How a slot is written: REAL, whole, or count numbers; `reject` is told of a non-number in a numeric slot (#15069). */
-export interface SlotForm { real?: boolean; whole?: boolean; number?: boolean; note?: NoteWhole; registry?: SchemaRegistry; reject?: (value: unknown) => void }
+/** Numeric forms for a slot. The optional `reject` callback reports an unwritable value. */
+export interface SlotForm { real?: boolean; whole?: boolean; number?: boolean; note?: NoteWhole; registry?: SchemaRegistry; reject?: (value: unknown, reason?: string) => void }
 
 /** Serialize one STEP value; non-finite numbers become `$` at top level and throw in lists (#5217). */
 export function serializeSlotValue(value: IfcAttributeValue, form: SlotForm, inList = false): string {
@@ -353,19 +335,33 @@ export function serializeSlotValue(value: IfcAttributeValue, form: SlotForm, inL
     const parts: string[] = [];
     for (const v of value) {
       let bad = false;
-      const part = serializeSlotValue(v, numeric ? { ...form, reject: (x) => { bad = true; form.reject?.(x); } } : form, true);
+      const part = serializeSlotValue(
+        v,
+        form.reject ? { ...form, reject: (x, r) => { bad = true; form.reject?.(x, r); } } : form,
+        true,
+      );
       if (bad) return '$';
       parts.push(part);
     }
     return `(${parts.join(',')})`;
   }
-  if (typeof value === 'object' && 'real' in value) return toStepReal(value.real);
-  if (typeof value === 'object' && 'typed' in value) return serializeTypedMarker(value.typed.type, value.typed.value, form);
-  if (typeof value === 'object' && 'literal' in value) {
-    if (numeric) { form.reject?.(value.literal); return '$'; }
-    return serializeValue(value);
+  if (typeof value === 'object') {
+    if ((value as unknown) instanceof TextEditValue) {
+      if (numeric) { form.reject?.(value.toString()); return '$'; }
+      return `'${escapeStepString(value.toString())}'`;
+    }
+    const real = 'real' in value, typed = 'typed' in value, literal = 'literal' in value;
+    if (Number(real) + Number(typed) + Number(literal) !== 1) return refuseStepValue(value, form);
+    if (real && typeof value.real === 'number') return toStepReal(value.real);
+    if (typed && value.typed && typeof value.typed === 'object') return serializeTypedMarker(value.typed.type, value.typed.value, form);
+    if (literal && typeof value.literal === 'string') {
+      if (numeric) { form.reject?.(value.literal); return '$'; }
+      return serializeValue(value);
+    }
+    return refuseStepValue(value, form);
   }
-  const trimmed = String(value).trim();
+  if (typeof value !== 'string') return refuseStepValue(value, form);
+  const trimmed = value.trim();
   if ((trimmed === '$' || trimmed === '*') && !(numeric && inList)) return trimmed;
   if (numeric) {
     if (isCompleteStepNumericLiteral(trimmed)) {
@@ -375,12 +371,12 @@ export function serializeSlotValue(value: IfcAttributeValue, form: SlotForm, inL
       const n = Number(trimmed);
       if (Number.isFinite(n)) return toStepReal(n);
     }
-    form.reject?.(typeof value === 'string' ? value : String(value));
+    form.reject?.(value);
     return '$';
   }
   if (/^#\d+$/.test(trimmed)) return trimmed.replace(/^#0+(?=\d)/, '#');
   if (/^\.[A-Z0-9_]+\.$/i.test(trimmed)) return trimmed.toUpperCase();
-  return `'${escapeStepString(String(value))}'`;
+  return `'${escapeStepString(value)}'`;
 }
 
 /** Tag a number as a STEP entity reference (`#N`) for `serializeStepValue`. */

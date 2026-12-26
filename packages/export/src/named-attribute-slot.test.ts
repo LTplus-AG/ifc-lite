@@ -35,7 +35,7 @@ function casesOf(schema: Schema): Case[] {
     return attributes.map((attribute, index) => {
       const base = resolveExpressBase(attribute.type, registry);
       const [value, token] = registry.enums[attribute.type] ? ['ABC', '.ABC.']
-        : base === 'STRING' ? ['#7', "'#7'"]
+        : base === 'STRING' || attribute.type === 'STRING' ? ['#7', "'#7'"]
         : base === 'INTEGER' && !attribute.isList && !attribute.isSet && !attribute.isArray ? ['7', '7']
         : ['#7', '#7'];
       return { type, name: attribute.name, index, arity: attributes.length, value, token };

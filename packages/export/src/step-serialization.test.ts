@@ -3,13 +3,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { PropertyValueType, stepString, serializeValue } from '@ifc-lite/data';
+import { PropertyValueType, stepString, serializeValue, type IfcAttributeValue } from '@ifc-lite/data';
 import {
   serializeAttributeValue,
+  serializeSlotValue,
   serializeStepValue,
   serializeTypedMarker,
   resolveExpressBase,
   tokenIsRealLiteral,
+  textEdit,
   toStepReal,
   toStepInteger,
   escapeStepString,
@@ -24,6 +26,35 @@ describe('literal authoring strings (#9876)', () => {
     expect(serializeStepValue([stepString(value)])).toBe(`(${serializeValue(stepString(value))})`);
     expect(serializeStepValue('$')).toBe('$');
     expect(serializeStepValue('*')).toBe('*');
+  });
+});
+
+describe('#15350 unsupported objects in STEP attributes', () => {
+  const roomRef = { 'ifc-lite::entityPath': '/m0/point' } as unknown as IfcAttributeValue;
+
+  it('refuses raw room references rather than stringifying them', () => {
+    expect(() => serializeStepValue(roomRef)).toThrow('Unsupported STEP attribute value');
+    expect(() => serializeStepValue(['#12', roomRef])).toThrow('Unsupported STEP attribute value');
+    const rejected: unknown[] = [];
+    serializeSlotValue(roomRef, { reject: (value) => rejected.push(value) });
+    expect(rejected).toEqual([roomRef]);
+  });
+
+  it('refuses ambiguous markers and invalid typed payloads', () => {
+    for (const value of [
+      { typed: { type: 'IfcLabel', value: roomRef } },
+      { typed: { type: 'IfcLabel', value: 'text' }, literal: 'other text' },
+    ] as unknown as IfcAttributeValue[]) {
+      expect(() => serializeStepValue(value)).toThrow('Unsupported STEP attribute value');
+      const rejected: unknown[] = [];
+      serializeSlotValue([value], { reject: (rejectedValue) => rejected.push(rejectedValue) });
+      expect(rejected).toHaveLength(1);
+    }
+  });
+
+  it('writes recognized markers and literal text in lists', () => {
+    expect(serializeStepValue([{ real: 7 }, { typed: { type: 'IfcBoolean', value: true } }, stepString('#13'), textEdit('$')]))
+      .toBe("(7.,IFCBOOLEAN(.T.),'#13','$')");
   });
 });
 

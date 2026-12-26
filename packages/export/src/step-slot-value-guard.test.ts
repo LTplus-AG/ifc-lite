@@ -1,0 +1,326 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Schema-shaped STEP writer guards (#15350 PR 2):
+ *  - unsupported objects and non-scalar `{ typed }` payloads refused with warning;
+ *  - declared text slots (scalar + 40 text-list slots + IFC2X3 IfcTable.Name) quote token-like strings;
+ *  - declared reference slots (scalar, 1,247 1D ref lists, 6 2D B-spline ControlPointsList) enforce exact depth
+ *    and refuse null/$/star inside lists;
+ *  - scalar named-ref edits refuse non-reference text with old token kept + warning;
+ *  - all-slots schema sweep across IFC2X3/IFC4/IFC4X3 + public fixture round-trip with zero false refusals.
+ */
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { stepString, type IfcAttributeValue } from '@ifc-lite/data';
+import { decodeIfcString } from '@ifc-lite/encoding';
+import { getSchemaRegistryForVersion, StepTokenizer } from '@ifc-lite/parser';
+import { getRealTypedSlots, serializeAttributeSlot } from './attribute-real-slots.js';
+import { getStringTypedSlots } from './attribute-slot-types.js';
+import { serializeNamedAttribute, serializePositionalOverride } from './step-attribute-serializers.js';
+import { applySourceLineMutations } from './step-attribute-mutations.js';
+import { applyOverlayEntityOverrides } from './step-overlay-attribute-overrides.js';
+import { splitTopLevelListItems, splitTopLevelStepArguments } from './step-argument-parser.js';
+import { frameArgs, stepRecordFrame } from './step-record-frame.js';
+import { textEdit } from './step-serialization.js';
+import type { IfcSchemaVersion } from './schema-converter.js';
+
+const REPO_ROOT = join(import.meta.dirname, '..', '..', '..');
+const ROOM_REF = { 'ifc-lite::entityPath': '/m0/point' } as unknown as IfcAttributeValue;
+
+describe('#15350 PR 2: declared text, reference, and object guards', () => {
+  it('quotes text-list slots (e.g. TagList, MiddleNames) and refuses wrong depth or non-text leaves', () => {
+    const warnings: string[] = [];
+    const created = serializeAttributeSlot(
+      'IfcCartesianPointList3D',
+      1,
+      ['#12', '.T.', '*', '$', "O'x"],
+      'IFC4X3',
+      undefined,
+      undefined,
+      (name, reason) => warnings.push(`${name}: ${reason}`),
+    );
+    expect(created).toBe("('#12','.T.','*','$','O''x')");
+    expect(warnings).toEqual([]);
+
+    const edited = serializePositionalOverride(
+      'IfcPerson',
+      3,
+      ['#12', '.USERDEFINED.', '*'],
+      "('Old')",
+      getRealTypedSlots('IfcPerson', 'IFC4'),
+      'IFC4',
+      undefined,
+      undefined,
+      (_v, reason) => warnings.push(reason ?? 'bad'),
+    );
+    expect(edited).toBe("('#12','.USERDEFINED.','*')");
+    expect(warnings).toEqual([]);
+
+    for (const bad of ['#12', [['#12']], [12], ['#12', null]] as unknown as IfcAttributeValue[]) {
+      const rej: string[] = [];
+      expect(serializeAttributeSlot('IfcCartesianPointList3D', 1, bad, 'IFC4X3', undefined, undefined, (_n, r) => rej.push(r))).toBe('$');
+      expect(rej).toEqual(['expected a STEP text list']);
+
+      const editRej: string[] = [];
+      expect(serializePositionalOverride('IfcCartesianPointList3D', 1, bad, "('A')", new Set(), 'IFC4X3', undefined, undefined, (_v, r) => editRej.push(r ?? ''))).toBeNull();
+      expect(editRej).toEqual(['expected a STEP text list']);
+    }
+  });
+
+  it('enforces exact list depth and valid leaves on reference lists (e.g. IfcRelAggregates.RelatedObjects)', () => {
+    const warnings: string[] = [];
+    expect(serializeAttributeSlot('IfcRelAggregates', 5, ['#012', '#13'], 'IFC4', undefined, undefined, (_n, r) => warnings.push(r)))
+      .toBe('(#12,#13)');
+    expect(serializeAttributeSlot('IfcRelAggregates', 5, [], 'IFC4', undefined, undefined, (_n, r) => warnings.push(r)))
+      .toBe('()');
+    expect(warnings).toEqual([]);
+
+    for (const bad of [
+      '#12',
+      [['#12']],
+      [[['#12']]],
+      ['#12', ['#13']],
+      ['#12', null],
+      ['#12', '$'],
+      ['#12', '*'],
+      ['#12', 'not-a-ref'],
+    ] as unknown as IfcAttributeValue[]) {
+      const rej: string[] = [];
+      expect(serializeAttributeSlot('IfcRelAggregates', 5, bad, 'IFC4', undefined, undefined, (_n, r) => rej.push(r))).toBe('$');
+      expect(rej).toEqual(['expected a STEP reference list']);
+
+      const editRej: string[] = [];
+      expect(serializePositionalOverride('IfcRelAggregates', 5, bad, '(#12)', new Set(), 'IFC4', undefined, undefined, (_v, r) => editRej.push(r ?? ''))).toBeNull();
+      expect(editRej).toEqual(['expected a STEP reference list']);
+    }
+  });
+
+  it('recognizes B-spline 2D ControlPointsList in IFC4 and IFC4X3 and enforces depth 2', () => {
+    for (const version of ['IFC4', 'IFC4X3'] as const) {
+      for (const cls of ['IfcBSplineSurface', 'IfcBSplineSurfaceWithKnots', 'IfcRationalBSplineSurfaceWithKnots']) {
+        const okWarnings: string[] = [];
+        expect(serializeAttributeSlot(cls, 2, [['#012', '#13'], ['#14', '#15']], version, undefined, undefined, (_n, r) => okWarnings.push(r)))
+          .toBe('((#12,#13),(#14,#15))');
+        expect(okWarnings).toEqual([]);
+
+        for (const bad of ['#12', ['#12'], [[['#12']]], [['#12'], '#13'], [['#12', null]]] as unknown as IfcAttributeValue[]) {
+          const rej: string[] = [];
+          expect(serializeAttributeSlot(cls, 2, bad, version, undefined, undefined, (_n, r) => rej.push(r))).toBe('$');
+          expect(rej).toEqual(['expected a STEP reference nested list']);
+        }
+      }
+    }
+  });
+
+  it('quotes IfcTable.Name in IFC2X3 across named, positional, and creation paths', () => {
+    expect(getStringTypedSlots('IfcTable', 'IFC2X3').has(0)).toBe(true);
+    expect(serializeNamedAttribute('IfcTable', 0, '#12', '$', new Set(), 'IFC2X3')).toBe("'#12'");
+    expect(serializeAttributeSlot('IfcTable', 0, '#12', 'IFC2X3')).toBe("'#12'");
+    expect(serializeAttributeSlot('IfcTable', 0, '*', 'IFC2X3')).toBe("'*'");
+    expect(serializeAttributeSlot('IfcTable', 0, ' $ ', 'IFC2X3')).toBe("' $ '");
+    expect(serializeAttributeSlot('IfcTable', 0, '$', 'IFC2X3')).toBe('$');
+    expect(serializePositionalOverride('IfcTable', 0, '.T.', '$', new Set(), 'IFC2X3')).toBe("'.T.'");
+  });
+
+  it('keeps whole-slot $ and * allowed wherever main allows them, and refuses unsupported objects with warning', () => {
+    expect(serializeAttributeSlot('IfcRelAggregates', 5, '$', 'IFC4')).toBe('$');
+    expect(serializeAttributeSlot('IfcRelAggregates', 5, '*', 'IFC4')).toBe('*');
+    expect(serializeAttributeSlot('IfcRelAggregates', 5, null, 'IFC4')).toBe('$');
+    expect(serializeAttributeSlot('IfcCartesianPointList3D', 1, '$', 'IFC4X3')).toBe('$');
+    expect(serializeAttributeSlot('IfcCartesianPointList3D', 1, '*', 'IFC4X3')).toBe('*');
+    expect(serializeAttributeSlot('IfcWall', 2, textEdit('$'), 'IFC4')).toBe("'$'");
+    expect(serializeAttributeSlot('IfcWall', 2, stepString('#12'), 'IFC4')).toBe("'#12'");
+
+    const rejCreate: string[] = [];
+    expect(serializeAttributeSlot('IfcRelAggregates', 5, ['#12', ROOM_REF], 'IFC4', undefined, undefined, (n, r) => rejCreate.push(`${n}: ${r}`)))
+      .toBe('$');
+    expect(rejCreate).toEqual(['RelatedObjects: this object is not a supported STEP attribute value']);
+
+    const rejSource: string[] = [];
+    const orig = "#10=IFCRELAGGREGATES('g',$,$,$,#1,(#2));";
+    const mutated = applySourceLineMutations(
+      { getPositionalMutationsForEntity: () => new Map([[5, [['#3']]]]) } as unknown as Parameters<typeof applySourceLineMutations>[0],
+      10,
+      orig,
+      'IFCRELAGGREGATES',
+      undefined,
+      'IFC4',
+      true,
+      (attr, reason) => rejSource.push(`${attr}: ${reason}`),
+    );
+    expect(mutated.text).toBe(orig);
+    expect(mutated.positional).toBe(false);
+    expect(rejSource).toEqual(['RelatedObjects: expected a STEP reference list']);
+  });
+
+  it('refuses non-reference text in scalar named reference edits while preserving the old token', () => {
+    const warnings: string[] = [];
+    const orig = "#5=IFCWALL('g',#2,'W',$,$,#3,#4,$,.STANDARD.);";
+    const mutated = applySourceLineMutations(
+      null,
+      5,
+      orig,
+      'IFCWALL',
+      new Map([['OwnerHistory', '[object Object]']]),
+      'IFC4',
+      false,
+      (attr, reason) => warnings.push(`${attr}: ${reason}`),
+    );
+    expect(mutated.text).toBe(orig);
+    expect(mutated.attributed).toBe(false);
+    expect(warnings).toEqual(['OwnerHistory: expected a STEP reference value']);
+
+    const overlayWarnings: string[] = [];
+    const overlayArgs = applyOverlayEntityOverrides(
+      "'g',#2,'W',$,$,#3,#4,$,.STANDARD.",
+      'IfcWall',
+      new Map([['OwnerHistory', 'not-a-ref']]),
+      null,
+      'IFC4',
+      (attr, reason) => overlayWarnings.push(`${attr}: ${reason}`),
+    );
+    expect(overlayArgs).toBe("'g',#2,'W',$,$,#3,#4,$,.STANDARD.");
+    expect(overlayWarnings).toEqual(['OwnerHistory: expected a STEP reference value']);
+  });
+
+  it('all-slots sweep across IFC2X3, IFC4, and IFC4X3: every text and reference slot at every depth', () => {
+    const TEXTS = ['#12', '#012', '.T.', '.U.', '.USERDEFINED.', '*', '12', '1.5', '(#1)', "IFCLABEL('x')", '[object Object]', ' #12 ', "O'x"];
+    const q = (t: string) => `'${t.replace(/'/g, "''")}'`;
+    const faults: string[] = [];
+    let checks = 0;
+
+    for (const v of ['IFC2X3', 'IFC4', 'IFC4X3'] as const) {
+      const r = getSchemaRegistryForVersion(v);
+      const kind = (t: string, seen = new Set<string>()): { base: string; depth: number } => {
+        const depth = (t.match(/\[\]/g) ?? []).length;
+        const name = t.replace(/\[\]/g, '');
+        if (Object.prototype.hasOwnProperty.call(r.entities, name)) return { base: 'ref', depth };
+        if (Object.prototype.hasOwnProperty.call(r.enums, name)) return { base: 'enum', depth };
+        if (seen.has(name)) return { base: 'other', depth };
+        seen.add(name);
+        const members = Object.prototype.hasOwnProperty.call(r.selects, name) ? r.selects[name] : undefined;
+        if (members?.length) {
+          const kinds = members.map((m) => kind(m, new Set(seen)));
+          return { base: kinds.every((k) => k.base === 'ref' && k.depth === 0) ? 'ref' : 'select', depth };
+        }
+        const alias = Object.prototype.hasOwnProperty.call(r.types, name) ? r.types[name] : name;
+        const agg = /^(?:LIST|SET|ARRAY|BAG)\s*\[[^\]]*\]\s*OF\s+(?:UNIQUE\s+)?(\w+)/i.exec(alias);
+        if (agg) { const inner = kind(agg[1], seen); return { base: inner.base, depth: depth + 1 + inner.depth }; }
+        if (/^ENUMERATION\b/i.test(alias)) return { base: 'enum', depth };
+        if (/^STRING\b/i.test(alias)) return { base: 'string', depth };
+        const next = /^\w+$/.exec(alias)?.[0];
+        if (next && next !== name) { const k = kind(next, seen); return { base: k.base, depth: depth + k.depth }; }
+        return { base: 'other', depth };
+      };
+
+      for (const e of Object.values(r.entities)) {
+        (e.allAttributes ?? []).forEach((at, i) => {
+          const k = kind(at.type);
+          const depth = k.depth + (at.isArray || at.isList || at.isSet ? 1 : 0);
+          const nest = (x: unknown, d = depth): IfcAttributeValue => {
+            let o: unknown = x;
+            for (let j = 0; j < d; j++) o = [o];
+            return o as IfcAttributeValue;
+          };
+          const step = (x: string) => '('.repeat(depth) + x + ')'.repeat(depth);
+          if (k.base === 'string') {
+            for (const text of TEXTS) {
+              checks += 2;
+              const gotCreate = serializeAttributeSlot(e.name, i, nest(text), v, undefined, undefined, () => {});
+              const gotEdit = serializePositionalOverride(e.name, i, nest(text), '$', getRealTypedSlots(e.name, v), v, undefined, undefined, () => {});
+              if (gotCreate !== step(q(text))) faults.push(`create ${v} ${e.name}.${at.name} (${text}) => ${gotCreate}`);
+              if (gotEdit !== step(q(text))) faults.push(`edit ${v} ${e.name}.${at.name} (${text}) => ${gotEdit}`);
+            }
+          }
+          if (k.base === 'ref') {
+            checks += 2;
+            const gotCreate = serializeAttributeSlot(e.name, i, nest('#12'), v, undefined, undefined, () => {});
+            const gotEdit = serializePositionalOverride(e.name, i, nest('#12'), '$', getRealTypedSlots(e.name, v), v, undefined, undefined, () => {});
+            if (gotCreate !== step('#12')) faults.push(`create ${v} ${e.name}.${at.name} => ${gotCreate}`);
+            if (gotEdit !== step('#12')) faults.push(`edit ${v} ${e.name}.${at.name} => ${gotEdit}`);
+            // Wrong depth (+1) must be refused on both paths.
+            const rejCreate: string[] = [];
+            const rejEdit: string[] = [];
+            serializeAttributeSlot(e.name, i, nest('#12', depth + 1), v, undefined, undefined, (_n, reason) => rejCreate.push(reason));
+            serializePositionalOverride(e.name, i, nest('#12', depth + 1), '$', getRealTypedSlots(e.name, v), v, undefined, undefined, (_val, reason) => rejEdit.push(reason ?? ''));
+            if (rejCreate.length !== 1 || rejEdit.length !== 1) faults.push(`depth+1 not refused on ${v} ${e.name}.${at.name}`);
+          }
+        });
+      }
+    }
+
+    expect(checks).toBeGreaterThan(200_000);
+    expect(faults).toEqual([]);
+  }, 30_000);
+
+  it('refuses zero valid attribute values across real public IFC fixtures', () => {
+    const parseStepToken = (raw: string): IfcAttributeValue => {
+      const t = raw.trim();
+      if (t === '$') return null;
+      if (t === '*') return '*';
+      if (t === '.T.') return true;
+      if (t === '.F.') return false;
+      if (t.startsWith("'") && t.endsWith("'") && t.length >= 2) {
+        return decodeIfcString(t.slice(1, -1).replace(/''/g, "'"));
+      }
+      if (/^#\d+$/.test(t) || /^\.[A-Z0-9_]+\.$/i.test(t)) return t;
+      if (t.startsWith('(') && t.endsWith(')')) {
+        const inner = t.slice(1, -1).trim();
+        if (inner === '') return [];
+        const items = splitTopLevelListItems(inner);
+        return items ? items.map(parseStepToken) : null;
+      }
+      const typed = /^([A-Z][A-Z0-9_]*)\(([\s\S]*)\)$/i.exec(t);
+      if (typed) return { typed: { type: typed[1], value: parseStepToken(typed[2]) as string | number | boolean } };
+      if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(t)) {
+        const n = Number(t);
+        if (Number.isFinite(n)) return n;
+      }
+      return t;
+    };
+
+    const fixtures = [
+      'apps/landing/samples/hello-wall.ifc',
+      'apps/landing/public/world/model/terrace.ifc',
+      'apps/viewer/public/samples/building-architecture.ifc',
+      'apps/viewer/public/samples/infra-bridge.ifc',
+      'apps/viewer/public/_fixtures/AC20-FZK-Haus.ifc',
+    ];
+    let totalAttrs = 0;
+    const refusals: string[] = [];
+
+    const decoder = new TextDecoder();
+    for (const rel of fixtures) {
+      const bytes = new Uint8Array(readFileSync(join(REPO_ROOT, rel)));
+      const text = decoder.decode(bytes);
+      const m = /FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'/i.exec(text);
+      const s = (m?.[1] ?? 'IFC4').toUpperCase();
+      const schema: IfcSchemaVersion = s.includes('2X3') ? 'IFC2X3' : s.includes('4X3') ? 'IFC4X3' : 'IFC4';
+      for (const ref of new StepTokenizer(bytes).scanEntitiesFast()) {
+        const line = decoder.decode(bytes.subarray(ref.offset, ref.offset + ref.length));
+        const frame = stepRecordFrame(line);
+        if (!frame) continue;
+        const rawArgs = splitTopLevelStepArguments(frameArgs(line, frame));
+        if (!rawArgs) continue;
+        const realSlots = getRealTypedSlots(ref.type, schema);
+        for (let i = 0; i < rawArgs.length; i++) {
+          const val = parseStepToken(rawArgs[i]);
+          totalAttrs++;
+          serializeAttributeSlot(ref.type, i, val, schema, undefined, undefined, (n, r) => {
+            refusals.push(`${rel} create ${ref.type}.${n}: ${r} (raw=${rawArgs[i]})`);
+          });
+          serializePositionalOverride(ref.type, i, val, rawArgs[i], realSlots, schema, undefined, undefined, (_v, r) => {
+            refusals.push(`${rel} edit ${ref.type}[${i}]: ${r ?? 'not-a-number'} (raw=${rawArgs[i]})`);
+          });
+        }
+      }
+    }
+
+    expect(totalAttrs).toBeGreaterThan(95_000);
+    expect(refusals).toEqual([]);
+  }, 30_000);
+});

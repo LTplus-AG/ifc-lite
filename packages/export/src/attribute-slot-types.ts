@@ -54,7 +54,7 @@ import {
 import { IFC_ENTITY_NAMES, getEntitiesIfc2x3, getEntitiesIfc4Express, getEntitiesIfc4x3, type IfcEntityInfo } from '@ifc-lite/data';
 import { ifc4Registry } from './ifc4-registry.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { escapeStepString, resolveExpressBase, TextEditValue } from './step-serialization.js';
+import { escapeStepString, TextEditValue } from './step-serialization.js';
 
 /** Union of every bundled schema, later schemas winning — mirrors the fallback
  *  inside `getAttributeNamesAcrossSchemas` so the two agree on indices. */
@@ -71,27 +71,33 @@ function getUnionByUpper(): Map<string, IfcEntityInfo> {
   return unionByUpper;
 }
 
+/** Leaf kind of a text or reference STEP slot (#15350; enums belong to #14996). */
+export type StepSlotKind = 'text' | 'reference';
+
+/** Declared leaf kind and exact aggregate depth (0 = scalar, 1 = list, 2 = nested list). */
+export interface StepSlotShape {
+  readonly kind: StepSlotKind;
+  readonly depth: number;
+}
+
 /** The declared-type classification of one class's positional slots. */
 interface SlotTypes {
-  /** Slots whose declared type is an EXPRESS ENUMERATION. */
+  /** Slots whose declared type is a scalar EXPRESS ENUMERATION. */
   readonly enums: ReadonlySet<number>;
-  /** Slots whose declared type bottoms out in EXPRESS STRING. */
+  /** Slots whose declared type is a scalar EXPRESS STRING. */
   readonly strings: ReadonlySet<number>;
+  /** Per-slot leaf kind and exact aggregate depth for text and reference slots. */
+  readonly shapes: ReadonlyMap<number, StepSlotShape>;
 }
 
 const slotTypeCache = new Map<string, SlotTypes>();
 
-/**
- * Declared attribute types of the nearest ancestor the pinned registry DOES
- * carry, as a name → EXPRESS type map, for a class it does not.
- *
- * The union data set records attribute names but no per-attribute type, so the
- * types of a leaf's INHERITED attributes have to come from an ancestor. Walks
- * the union's `parent` chain because the pin cannot see the intermediate
- * classes either (IfcRoad → IfcFacility → IfcSpatialStructureElement: only the
- * last is pinned).
- */
-function pinnedAncestorAttributeTypes(info: IfcEntityInfo): Map<string, string> | null {
+interface DeclaredAttrMeta {
+  readonly type: string;
+  readonly isAggregate: boolean;
+}
+
+function pinnedAncestorAttributeMeta(info: IfcEntityInfo): Map<string, DeclaredAttrMeta> | null {
   const seen = new Set<string>();
   let cursor: IfcEntityInfo | undefined = info.parent
     ? getUnionByUpper().get(info.parent.toUpperCase())
@@ -100,20 +106,72 @@ function pinnedAncestorAttributeTypes(info: IfcEntityInfo): Map<string, string> 
     seen.add(cursor.name);
     const attributes = getAllAttributesForEntity(cursor.name);
     if (attributes.length > 0) {
-      return new Map(attributes.map((a) => [a.name, a.type]));
+      return new Map(attributes.map((a) => [a.name, { type: a.type, isAggregate: Boolean(a.isArray || a.isList || a.isSet) }]));
     }
     cursor = cursor.parent ? getUnionByUpper().get(cursor.parent.toUpperCase()) : undefined;
   }
   return null;
 }
 
-/** Classify one slot by its declared EXPRESS type. */
-function classify(declaredType: string, index: number, enums: Set<number>, strings: Set<number>, registry: SchemaRegistry = ifc4Registry()): void {
-  if (registry.enums[declaredType]) {
-    enums.add(index);
-  } else if (resolveExpressBase(declaredType, registry) === 'STRING') {
-    strings.add(index);
+/** Classify a declared EXPRESS attribute type into its leaf kind and aggregate depth. */
+function classifyDeclaredShape(
+  declaredType: string,
+  isAggregate: boolean,
+  registry: SchemaRegistry = ifc4Registry(),
+  seen = new Set<string>(),
+): { kind: StepSlotKind | 'enum'; depth: number } | null {
+  const extra = isAggregate ? 1 : 0;
+  const bracketDepth = (declaredType.match(/\[\]/g) ?? []).length;
+  const name = declaredType.replace(/\[\]/g, '');
+  if (Object.prototype.hasOwnProperty.call(registry.entities, name)) {
+    return { kind: 'reference', depth: bracketDepth + extra };
   }
+  if (Object.prototype.hasOwnProperty.call(registry.enums, name)) {
+    return { kind: 'enum', depth: bracketDepth + extra };
+  }
+  if (seen.has(name)) return null;
+  seen.add(name);
+  const members = Object.prototype.hasOwnProperty.call(registry.selects, name) ? registry.selects[name] : undefined;
+  if (members?.length) {
+    const resolved = members.map((m) => classifyDeclaredShape(m, false, registry, new Set(seen)));
+    return resolved.every((k) => k !== null && k.kind === 'reference' && k.depth === 0)
+      ? { kind: 'reference', depth: bracketDepth + extra }
+      : null;
+  }
+  const alias = Object.prototype.hasOwnProperty.call(registry.types, name) ? registry.types[name] : name;
+  const agg = /^(?:LIST|SET|ARRAY|BAG)\s*\[[^\]]*\]\s*OF\s+(?:UNIQUE\s+)?(\w+)/i.exec(alias);
+  if (agg) {
+    const inner = classifyDeclaredShape(agg[1], false, registry, seen);
+    return inner ? { kind: inner.kind, depth: bracketDepth + extra + 1 + inner.depth } : null;
+  }
+  if (/^ENUMERATION\b/i.test(alias)) return { kind: 'enum', depth: bracketDepth + extra };
+  if (/^STRING\b/i.test(alias)) return { kind: 'text', depth: bracketDepth + extra };
+  const next = /^\w+$/.exec(alias)?.[0];
+  if (next && next !== name) {
+    const inner = classifyDeclaredShape(next, false, registry, seen);
+    return inner ? { kind: inner.kind, depth: bracketDepth + extra + inner.depth } : null;
+  }
+  return null;
+}
+
+/** Record one slot's shape and its scalar enum/string classification. */
+function classify(
+  declaredType: string,
+  isAggregate: boolean,
+  index: number,
+  enums: Set<number>,
+  strings: Set<number>,
+  shapes: Map<number, StepSlotShape>,
+  registry: SchemaRegistry = ifc4Registry(),
+): void {
+  const shape = classifyDeclaredShape(declaredType, isAggregate, registry);
+  if (!shape) return;
+  if (shape.kind === 'enum') {
+    if (shape.depth === 0) enums.add(index);
+    return;
+  }
+  shapes.set(index, { kind: shape.kind, depth: shape.depth });
+  if (shape.kind === 'text') strings.add(index);
 }
 
 /**
@@ -139,37 +197,29 @@ function getSlotTypes(entityType: string, version?: IfcSchemaVersion): SlotTypes
 
   const enums = new Set<number>();
   const strings = new Set<number>();
+  const shapes = new Map<number, StepSlotShape>();
   const registry = own && getSchemaRegistryForVersion(own);
   const declared = registry?.entities[IFC_ENTITY_NAMES[upper] ?? canonical]?.allAttributes;
   const pinned = getAllAttributesForEntity(canonical);
   if (declared) {
-    declared.forEach(({ type }, i) => classify(type, i, enums, strings, registry));
+    declared.forEach(({ type, isArray, isList, isSet }, i) =>
+      classify(type, Boolean(isArray || isList || isSet), i, enums, strings, shapes, registry));
   } else if (pinned.length > 0) {
-    for (let i = 0; i < pinned.length; i++) classify(pinned[i].type, i, enums, strings);
+    for (let i = 0; i < pinned.length; i++) {
+      const a = pinned[i];
+      classify(a.type, Boolean(a.isArray || a.isList || a.isSet), i, enums, strings, shapes);
+    }
   } else {
     const info = getUnionByUpper().get(upper);
     if (info) {
-      // Inherited slots: take the declared type from the nearest pinned
-      // ancestor, matched BY NAME against this class's own attribute list.
-      //
-      // Not by index. The ancestor's list is not always a prefix of the leaf's
-      // (measured: 30 of the 169 classes with a pinned ancestor), and reusing
-      // its indices would classify the wrong slot — e.g. on
-      // IfcStructuralLinearActionVarying index 10 is `ProjectedOrTrue` in the
-      // ancestor and `CausedBy` in the leaf, so an edit to a reference slot
-      // would be written as `.SOMETHING.`. Name matching places
-      // `ProjectedOrTrue` at the leaf's index 11, where it belongs.
       const names = getAttributeNamesAcrossSchemas(canonical);
-      const ancestorTypes = pinnedAncestorAttributeTypes(info);
-      if (ancestorTypes) {
+      const ancestorMeta = pinnedAncestorAttributeMeta(info);
+      if (ancestorMeta) {
         for (let i = 0; i < names.length; i++) {
-          const declared = ancestorTypes.get(names[i]);
-          if (declared) classify(declared, i, enums, strings);
+          const meta = ancestorMeta.get(names[i]);
+          if (meta) classify(meta.type, meta.isAggregate, i, enums, strings, shapes);
         }
       }
-      // Leaf-declared PredefinedType: no ancestor declares it, and its enum
-      // type name is not in the union data — but a non-empty domain says the
-      // slot is an enumeration, which is all this needs to know.
       if (info.predefinedTypes.length > 0) {
         const index = names.indexOf('PredefinedType');
         if (index >= 0) enums.add(index);
@@ -177,7 +227,7 @@ function getSlotTypes(entityType: string, version?: IfcSchemaVersion): SlotTypes
     }
   }
 
-  const resolved: SlotTypes = { enums, strings };
+  const resolved: SlotTypes = { enums, strings, shapes };
   slotTypeCache.set(key, resolved);
   return resolved;
 }
@@ -201,6 +251,14 @@ export function getEnumTypedSlots(entityType: string, version?: IfcSchemaVersion
  */
 export function getStringTypedSlots(entityType: string, version?: IfcSchemaVersion): ReadonlySet<number> {
   return getSlotTypes(entityType, version).strings;
+}
+
+/**
+ * Per-slot leaf kind (`text`, `reference`) and exact aggregate depth
+ * (0 = scalar, 1 = list, 2 = nested list) for `entityType` in `version` (#15350).
+ */
+export function getStepSlotShapes(entityType: string, version?: IfcSchemaVersion): ReadonlyMap<number, StepSlotShape> {
+  return getSlotTypes(entityType, version).shapes;
 }
 
 /**

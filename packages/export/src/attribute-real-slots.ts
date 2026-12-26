@@ -25,8 +25,10 @@ import { getAttributeNamesForSchema, getSchemaRegistryForVersion } from '@ifc-li
 import { IFC_ENTITY_NAMES, getAttributeXsdTypes } from '@ifc-lite/data';
 import { schemaAttributeNames } from './schema-attribute-names.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { resolveExpressBase, serializeSlotValue } from './step-serialization.js';
+import { resolveExpressBase, serializeSlotValue, UNSUPPORTED_STEP_VALUE_REASON } from './step-serialization.js';
 import { noteSlot, type NoteWhole, type RoundedSlots } from './rounded-records.js';
+import { getStepSlotShapes } from './attribute-slot-types.js';
+import { serializeShapedSlotValue } from './step-slot-value-guard.js';
 import { serializeQualifiedSelectSlot } from './select-qualification.js';
 
 /** Told of an attribute edit or creation slot that was not written, and why. */
@@ -34,6 +36,9 @@ export type OnSlotRejected = (attrName: string, reason: string) => void;
 
 /** The reason a numeric slot refuses a non-numeric value (#15053, #15069). */
 export function notANumberReason(value: unknown, real: boolean): string {
+  if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+    return UNSUPPORTED_STEP_VALUE_REASON;
+  }
   return `${JSON.stringify(value)} is not a number and the slot ${real ? 'is REAL-typed' : 'holds numbers only'}`;
 }
 
@@ -74,14 +79,33 @@ export function serializeAttributeSlot(
   onRejected?: OnSlotRejected,
 ): string {
   const form = { note, registry: typeRegistry(version, countSchema) };
-  if (isTypedMarker(value) && !isLiteralMarker(value)) return serializeSlotValue(value, form);
+  const shape = getStepSlotShapes(entityType, version).get(index);
+  let rejected: { value: unknown; reason?: string } | undefined;
+  const reject = (bad: unknown, reason?: string): void => { if (!rejected) rejected = { value: bad, reason }; };
+  if (shape) {
+    const token = serializeShapedSlotValue(value, shape, { ...form, reject });
+    if (rejected) {
+      const name = schemaAttributeNames(entityType, version)[index] ?? String(index);
+      onRejected?.(name, rejected.reason ?? notANumberReason(rejected.value, false));
+      return '$';
+    }
+    return token;
+  }
+  if (isTypedMarker(value) && !isLiteralMarker(value)) {
+    const token = serializeSlotValue(value, { ...form, reject });
+    if (rejected) {
+      const name = schemaAttributeNames(entityType, version)[index] ?? String(index);
+      onRejected?.(name, rejected.reason ?? notANumberReason(rejected.value, false));
+      return '$';
+    }
+    return token;
+  }
   const qualified = serializeQualifiedSelectSlot(entityType, index, value, form);
   if (qualified !== null) return qualified;
   const real = getRealTypedSlots(entityType, version).has(index);
   const whole = getWholeTypedSlots(entityType, version, countSchema).has(index);
   const number = !whole && !real && getWholeTypedSlots(entityType, version, 'IFC4X3').has(index);
   const pending: Array<[unknown, string | null]> = [];
-  let rejected: { value: unknown } | undefined;
   try {
     const token = serializeSlotValue(value, {
       ...form,
@@ -89,11 +113,11 @@ export function serializeAttributeSlot(
       real,
       whole,
       number,
-      reject: (bad) => { if (!rejected) rejected = { value: bad }; },
+      reject,
     });
     if (rejected) {
       const name = schemaAttributeNames(entityType, version)[index] ?? String(index);
-      onRejected?.(name, notANumberReason(rejected.value, real));
+      onRejected?.(name, rejected.reason ?? notANumberReason(rejected.value, real));
       return '$';
     }
     for (const [given, digits] of pending) note?.(given, digits);

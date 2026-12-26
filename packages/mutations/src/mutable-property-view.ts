@@ -327,7 +327,7 @@ export class MutablePropertyView extends MutableOverlayState {
   getEffectiveChanges(entityId?: number): EffectiveChange[] {
     const state = { ...this.overlayState(), detachedSets: this.effectiveDetaches(entityId) };
     return collectEffectiveChanges(entityId === undefined ? state : changesForEntity(state, entityId, this.attributeKeysByEntity.get(entityId) ?? []), {
-      attributeExtractor: this.attributeExtractor, hasPropertyBase: () => this.hasPropertyBase(), hasQuantityBase: () => this.hasQuantityBase(),
+      attributeExtractor: this.attributeExtractor, hasPropertyBase: () => this.hasPropertyBase(), hasQuantityBase: () => this.quantityExtractor !== null,
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),

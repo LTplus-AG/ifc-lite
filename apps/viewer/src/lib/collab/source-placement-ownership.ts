@@ -12,6 +12,11 @@ function sourcePlacements(store: IfcDataStore): SourcePlacements {
   const known = placedAt.get(store);
   if (known) return known;
   const counts = new Map<number, number>(), byProduct = new Map<number, number>(), slots = new Map<string, number>();
+  if (store.source.length === 0) {
+    const empty = { counts, byProduct };
+    placedAt.set(store, empty);
+    return empty;
+  }
   const extractor = new EntityExtractor(store.source);
   // @raw-entity-enumeration-ok count the references in the immutable source file, before room edits.
   for (const id of store.entities.expressId) {

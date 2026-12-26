@@ -150,6 +150,39 @@ it('a room keeps the other products still when the portable file cannot move a s
   }
 });
 
+it('refuses local moves and turns on a shared IfcLocalPlacement so owner and guest stay aligned (#14992)', async () => {
+  state().stopCollab();
+  await shareWall((step) => withHostedElements(1)(step).replace("'Shelf',$,$,#131,", "'Shelf',$,$,#51,"));
+  const doc = room(), roomId = `shared-owner-${crypto.randomUUID()}`;
+  const recipient = recipientState(roomId), attempt = new CollabAttempt(roomId);
+  attempt.apis = collabAttemptApis(collab);
+  const guest = joiner(doc, await liveCollabAttempt()!.blobStore(), roomId, {
+    store: recipient,
+    applied: () => ({ loc: attempt.placementAppliedLoc, yaw: attempt.placementAppliedYaw }),
+    reconcile: (modelId, store, entityId, placement) =>
+      reconcilePlacement(attempt, () => recipient.get() as unknown as ViewerState, () => undefined, modelId, store, doc, entityId, placement),
+  });
+  try {
+    const moved = state().translateEntity(WALL_MODEL, WALL, [1, 0, 0]);
+    assert.equal(moved.ok, false, 'translateEntity refuses a shared source IfcLocalPlacement');
+    assert.match(moved.reason, /shares its IfcLocalPlacement/i);
+    const placed = state().setEntityPosition(WALL_MODEL, WALL, [1, 0, 0]);
+    assert.equal(placed.ok, false, 'setEntityPosition refuses a shared source IfcLocalPlacement');
+    const turned = state().rotateEntity(WALL_MODEL, WALL, Math.PI / 2);
+    assert.equal(turned.ok, false, 'rotateEntity refuses a shared source IfcLocalPlacement');
+
+    await bothShow(new Map());
+    await guest.reconstructor.reconstruct();
+    const { models, pendingMeshTranslations } = recipient.get(), joined = [...models.values()][0];
+    const guestMove = (id: number) => pendingMeshTranslations?.get(toGlobalIdFromModels(models, joined.id, localIdOf(joined, pathOf(id)))) ?? [0, 0, 0];
+    for (const id of [WALL, SHELF, WINDOW, HANDLE]) {
+      assert.deepEqual(round(guestMove(id)), [0, 0, 0], `guest keeps ${NAMES.get(id)} at its original position`);
+    }
+  } finally {
+    guest.reconstructor.teardown();
+  }
+});
+
 for (const textSlot of ['LongName', 'ObjectPlacement'] as const) {
   it(`a STEP string in ${textSlot} does not make a wall placement shared (#14992)`, async () => {
     state().stopCollab();

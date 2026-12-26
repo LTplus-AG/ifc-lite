@@ -9,7 +9,10 @@
  * when the store has no STEP placement chain (a recipient's IFCX store).
  */
 
-import { refused, refusal } from '@/lib/refusal';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import { refused, refusal, type Refused } from '@/lib/refusal';
+import { isSharedSourcePlacement } from '@/lib/collab/source-placement-ownership';
 import { moveWithGeneratedRooms, notifySkippedRoomRotation, rotateWithGeneratedRooms } from './mutation-placement-rooms.js';
 import { moveAttachedTargetIn } from './mutation-attached-target-move.js';
 import { toGlobalIdFromModels } from '../globalId.js';
@@ -58,6 +61,8 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       }
       return refused(refusal('notices.edit.placementChain'));
     }
+    const shared = sharedSourcePlacementRefusal(dataStore, view, chain.localPlacementId);
+    if (shared) return shared;
     // `delta` is metres; the point holds the file's native unit (#6233).
     const [x, y, z] = chain.coordinates;
     const [nx, ny, nz] = pointToNative(dataStore, delta);
@@ -114,6 +119,8 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       }
       return refused(refusal('notices.edit.placementChain'));
     }
+    const shared = sharedSourcePlacementRefusal(dataStore, view, chain.localPlacementId);
+    if (shared) return shared;
     // Push the IFC → renderer delta for the rendered mesh, converted
     // as in `translateEntity` above. `position` is
     // metres; the point holds the file's native unit (#6233).
@@ -144,15 +151,20 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
   rotateEntity: (modelId, expressId, deltaYaw) => {
     const denial = mutationRefusal(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
     if (denial) return refused(denial);
+    const view = writeView(get, modelId);
+    const dataStore = get().models.get(modelId)?.ifcDataStore;
+    const editor = view && dataStore ? getOrCreateStoreEditor(get, set, modelId) : null;
+    const chain = view && dataStore && editor ? resolvePlacementChain(dataStore, view, editor, expressId) : null;
+    if (view && dataStore && chain) {
+      const shared = sharedSourcePlacementRefusal(dataStore, view, chain.localPlacementId);
+      if (shared) return shared;
+    }
     const updated = rotateWithGeneratedRooms(api, modelId, expressId, deltaYaw);
     if (updated) {
       if (updated.result.ok) presentEntityRotation(get, modelId, expressId, deltaYaw, updated.mutation, updated);
       return updated.result;
     }
-    const view = writeView(get, modelId);
-    const dataStore = get().models.get(modelId)?.ifcDataStore;
     if (view && dataStore) {
-      const editor = getOrCreateStoreEditor(get, set, modelId);
       // An implicit RefDirection (`$`) is materialised from the frame the
       // renderer draws, then turned, as one undo step (#8446).
       const state = editor ? resolveRotationState(dataStore, view, editor, expressId) : null;
@@ -230,6 +242,15 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     return get().readCollabPlacement(modelId, expressId)?.location ?? null;
   },
 });
+
+/** Refuse mutating a source IfcLocalPlacement shared by multiple products. */
+function sharedSourcePlacementRefusal(
+  dataStore: IfcDataStore, view: MutablePropertyView, localPlacementId: number,
+): Refused | null {
+  return !view.getNewEntity(localPlacementId) && isSharedSourcePlacement(dataStore, localPlacementId)
+    ? refused(refusal('notices.edit.sharedPlacement'))
+    : null;
+}
 
 /** Save the exact displayed targets for history. Only the root owns an IFC write. */
 function presentPlacementMove(

@@ -91,6 +91,7 @@ export const noticesFr = {
   'notices.edit.reopenForGeometry': 'Rouvrez ce fichier IFC avec le mode Édition activé pour charger une géométrie modifiable.',
   'notices.edit.hostedSchema': 'Les ouvertures, les portes et les fenêtres ne sont possibles que dans les modèles IFC2X3, IFC4 et IFC4X3',
   'notices.edit.placementChain': 'Le placement de l’entité n’est pas une simple chaîne IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint',
+  'notices.edit.sharedPlacement': 'Impossible de déplacer ou de pivoter cet élément car il partage son IfcLocalPlacement avec un autre élément',
   'notices.edit.rotationChain': 'Le placement de l’entité n’est pas une simple chaîne IfcLocalPlacement → IfcAxis2Placement3D',
   'notices.edit.rotationVertical': 'Rotation autour de Z impossible : la RefDirection du placement est verticale, la rotation ne changerait donc rien',
   'notices.split.wall': 'Mur scindé — {shortcut} pour annuler',

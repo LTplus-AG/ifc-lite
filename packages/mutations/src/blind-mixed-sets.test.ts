@@ -49,6 +49,27 @@ describe('mixed edits before properties and quantities load (#14977)', () => {
         v.setOnDemandExtractor(base);
         v.setPredefinedSetNames(() => ['Lining']);
       };
+      for (const when of ['before restore', 'after restore', 'before attach'] as const) {
+        for (const edit of ['update', 'delete', 'move', 'rename set'] as const) {
+          it(`#${id} visible=${visible} ${edit} ordinary Lining.B ${when}`, () => {
+            const original = new MutablePropertyView(null, 'm');
+            attach(original);
+            original.createPropertySet(id, 'Lining', [{ name: 'B', value: 'b' }], true);
+            const view = when === 'before restore' ? original : reopen(original);
+            if (edit === 'update') view.setProperty(id, 'Lining', 'B', 'b2');
+            if (edit === 'delete') view.deleteProperty(id, 'Lining', 'B');
+            if (edit === 'move') view.renameProperty([id], { psetName: 'Lining', propName: 'B' }, { psetName: 'Other', propName: 'C' });
+            if (edit === 'rename set') view.renameProperty([id], { psetName: 'Lining' }, { psetName: 'Other' });
+            const current = when === 'before restore' ? reopen(view) : view;
+            if (when === 'before attach') attach(current);
+            expect(() => current.refuseBlindEdits(id, when === 'before attach' ? base : base(), ['Lining'])).not.toThrow();
+            const sets = current.getForEntity(id, base);
+            expect(sets.filter(s => s.predefined)).toEqual(base());
+            const members = sets.filter(s => !s.predefined).flatMap(s => s.properties.map(p => [s.name, p.name, p.value]));
+            expect(members).toEqual(edit === 'delete' ? [] : [[edit === 'update' ? 'Lining' : 'Other', edit === 'move' ? 'C' : 'B', edit === 'update' ? 'b2' : 'b']]);
+          });
+        }
+      }
       for (const beside of ['none', 'create', 'delete'] as const) {
         for (const late of [false, true]) {
           for (const edit of ['quantity', 'delete quantity', 'other property', 'both', 'predefined', 'unrecorded'] as const) {

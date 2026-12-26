@@ -8,6 +8,7 @@ import { afterEach, it } from 'node:test';
 import { GeometryProcessor, type GeometryResult, isNoRenderGeometryError, type MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { clashWorkerWasmBuilt, installClashWorker } from '@/test/clash-worker-fixture';
 import { produceNativeGlb } from './native-glb';
 
@@ -124,6 +125,48 @@ for (const fault of ['blocked', 'post', 'crash', 'engine', 'unreadable', 'timeou
     await produceNativeGlb('a', model, options);
     assert.equal(write.mock.callCount(), 1);
     assert.equal(ended, fault === 'blocked' ? 0 : 1);
+  });
+}
+
+for (const wait of ['worker', 'engine'] as const) {
+  it(`writes every element when the model's CPU geometry is freed during the wait for the ${wait}`, async (t) => {
+    if (!clashWorkerWasmBuilt()) { t.skip('wasm not built: run pnpm build:wasm:fetch'); return; }
+    const model = source(new Uint8Array());
+    const triangle = (expressId: number, length: number): MeshData => {
+      const positions = new Float32Array(length), normals = new Float32Array(length);
+      positions.set([0, 0, 0, expressId, 0, 0, 0, 1, 0]);
+      normals.set([0, 0, 1, 0, 0, 1, 0, 0, 1]);
+      return { expressId, positions, normals, indices: Uint32Array.of(0, 1, 2), color: [1, 0, 0, 1] };
+    };
+    // Large enough for the worker, or small enough to stay on the page.
+    const freed = triangle(7, wait === 'worker' ? 1_200_000 : 9), kept = triangle(8, 9);
+    model.geometryResult.meshes = [freed, kept];
+    const gp = new GeometryProcessor();
+    let expected: Uint8Array | null;
+    try {
+      await gp.init();
+      await gp.ensureExtras();
+      expected = gp.exportGlbFromMeshes([freed, kept], true, true, false);
+    } finally { gp.dispose(); }
+    assert.ok(expected);
+    let posts = 0;
+    worker(class {
+      onerror?: (event: Event) => void;
+      terminate() {}
+      postMessage() {
+        posts++;
+        setTimeout(() => { releaseCpuMeshBuffers([freed]); this.onerror?.(new Event('error')); });
+      }
+    });
+    t.mock.method(console, 'warn', () => {});
+    if (wait === 'engine') {
+      const init = GeometryProcessor.prototype.init;
+      t.mock.method(GeometryProcessor.prototype, 'init', async function (this: GeometryProcessor) { await init.call(this); releaseCpuMeshBuffers([freed]); });
+    }
+    const { blob } = await produceNativeGlb('a', model, { ...options, lit: true, colorSource: 'shading' });
+    assert.equal(posts, wait === 'worker' ? 1 : 0);
+    assert.deepEqual([freed.positions.length, kept.positions.length], [0, 9], 'only the first mesh was freed');
+    assert.ok(Buffer.from(await blob.arrayBuffer()).equals(expected));
   });
 }
 

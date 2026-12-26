@@ -3,11 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Resolve a `HostAnchor` — everything an opening or a hosted door/window needs
- * to know about the wall or slab it is cut into — from a parsed store plus the
- * live mutation overlay, so a host authored earlier in the same session works
- * exactly like one read from the file.
- *
  * The in-store builders stay pure: this is the only place that walks the host
  * graph. It reads the host's placement, its containing storey (via
  * IfcRelContainedInSpatialStructure) and the bounds of its Body geometry, from
@@ -71,7 +66,7 @@ export function resolveHostAnchor(
   const shapeId = plan !== undefined ? null : refId(named(host, 'Representation', 6));
   const hostBounds = plan !== undefined ? (plan?.bounds ?? null) : shapeId === null ? null : bodyBounds(reader, shapeId);
   const hostOutlines = plan?.outlines ?? undefined;
-  return { ...anchor, hostId: hostExpressId, hostKind, hostPlacementId, hostBounds, ...(hostOutlines && { hostOutlines }), ...(roofId === undefined ? {} : { roofId }) };
+  return { ...anchor, hostId: hostExpressId, hostKind, hostPlacementId, hostBounds, ...(hostOutlines && { hostOutlines }), ...(plan?.wallMesh && { wallMesh: plan.wallMesh }), ...(roofId === undefined ? {} : { roofId }) };
 }
 
 /**
@@ -112,6 +107,7 @@ export function localBodyExtent(store: IfcDataStore, productId: number, view?: M
 export interface LocalBodyPlan {
   readonly points: readonly Vec3[];
   readonly bounds: HostBounds;
+  readonly wallMesh?: HostAnchor['wallMesh'];
   readonly outlines: readonly (readonly Point2[])[] | null;
 }
 
@@ -139,10 +135,11 @@ export function localBodyPlan(store: IfcDataStore, productId: number, view?: Mut
   const reader = new AnchorEntityReader(store, view);
   const product = reader.entity(productId);
   const shapeId = product ? refId(named(product, 'Representation', 6)) : null;
-  const outlines: PlanOutlines = { rings: [], complete: true };
+  const outlines: PlanOutlines = { rings: [], complete: true, hasMesh: false, meshes: [] };
   const points = shapeId === null ? null : bodyPoints(reader, shapeId, outlines);
   const result: LocalBodyPlan | null = points
-    ? { points, bounds: boundsOf(points), outlines: outlines.complete && outlines.rings.length > 0 ? outlines.rings : null }
+    ? { points, bounds: boundsOf(points), outlines: outlines.complete && !outlines.meshes.length && outlines.rings.length ? outlines.rings : null,
+        wallMesh: outlines.complete && outlines.hasMesh ? { rings: outlines.rings, meshes: outlines.meshes } : undefined }
     : null;
   cache?.set(productId, result);
   return result;
@@ -263,7 +260,9 @@ function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3
       const faceSet = readFaceSetPlan(reader, item, task.frame);
       if (!faceSet || faceSet.points.length === 0 || out.length + faceSet.points.length > 100_000) return false;
       for (const p of faceSet.points) out.push(p);
-      if (faceSet.rings) outlines.rings.push(...faceSet.rings);
+      outlines.hasMesh = true;
+      if (faceSet.mesh) outlines.meshes.push(faceSet.mesh);
+      else if (faceSet.rings) outlines.rings.push(...faceSet.rings);
       else outlines.complete = false;
       continue;
     }

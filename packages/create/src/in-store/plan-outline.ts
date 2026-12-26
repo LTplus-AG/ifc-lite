@@ -9,12 +9,13 @@
  * certain there is no outline, and only the bounds are known.
  */
 
+import type { WallMesh } from './wall-slice.js';
 import { num, refId, type GeometryEntityReader, type Vec3 } from './host-geometry-frame.js';
 
 export type Point2 = [number, number];
 
 /** The outlines met while reading a body; not `complete` once a part of it has none. */
-export interface PlanOutlines { rings: Point2[][]; complete: boolean }
+export interface PlanOutlines { rings: Point2[][]; complete: boolean; meshes: WallMesh[]; hasMesh: boolean }
 
 /** The most an arc turns between two points of its outline, and leaves their chord, as a part of its size. */
 const ARC_STEP = Math.PI / 36, ARC_SAG = 1e-4;

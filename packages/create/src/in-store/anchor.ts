@@ -151,9 +151,9 @@ export interface HostAnchor extends SpatialAnchor {
   /** `null` when the host's Body is not a shape the resolver can bound. */
   hostBounds: HostBounds | null;
   /**
-   * The Body's outlines in plan, one per extruded solid, in the frame and unit
-   * of `hostBounds`. Missing when a part of the Body is not extruded upwards
-   * (a mesh, a profile drawn in elevation): then only the bounds are known.
+   * Constant Body outlines in the frame and unit of `hostBounds`.
    */
+  /** Closed mesh walls can also require height-specific sections. */
+  wallMesh?: { rings: readonly import('./wall-profile.js').PlanRing[]; meshes: readonly import('./wall-slice.js').WallMesh[] };
   hostOutlines?: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
 }

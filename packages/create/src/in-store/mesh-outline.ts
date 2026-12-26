@@ -13,6 +13,7 @@
  */
 
 import { applyFrame, refId, vec3, type Frame3, type GeometryEntityReader, type Vec3 } from './host-geometry-frame.js';
+import type { WallMesh } from './wall-slice.js';
 import type { Point2 } from './plan-outline.js';
 import {
   extractBoundaryLoops,
@@ -36,6 +37,7 @@ export interface FaceSetPlanResult {
   readonly points: Vec3[];
   /** Verified counter-clockwise plan rings in the host frame, or null when refused. */
   readonly rings: Point2[][] | null;
+  readonly mesh?: WallMesh;
 }
 
 function isExplicitlyOpen(value: unknown): boolean {
@@ -77,6 +79,7 @@ function readFaceLoops(
   attrs: readonly unknown[],
   coordCount: number,
   pnIndex: readonly number[] | null,
+  holes: Map<number, number[][]>,
 ): number[][] | null {
   const faces: number[][] = [];
   let totalCorners = 0;
@@ -104,7 +107,20 @@ function readFaceLoops(
     const faceType = face.type.toUpperCase();
     if (faceType === 'IFCINDEXEDPOLYGONALFACEWITHVOIDS') {
       const inner = face.attributes[1];
-      if (Array.isArray(inner) && inner.length > 0) return null;
+      if (Array.isArray(inner) && inner.length > 0) {
+        const loops: number[][] = [];
+        for (const hole of inner) {
+          if (!Array.isArray(hole) || hole.length < 3 || (totalCorners += hole.length) > MAX_CORNERS) return null;
+          const loop: number[] = [];
+          for (const entry of hole) {
+            const index = resolveCorner(entry, coordCount, pnIndex);
+            if (index === null) return null;
+            loop.push(index);
+          }
+          loops.push(loop);
+        }
+        holes.set(faces.length, loops);
+      }
       if (inner !== null && inner !== undefined && !Array.isArray(inner)) return null;
     } else if (faceType !== 'IFCINDEXEDPOLYGONALFACE') {
       return null;
@@ -148,7 +164,8 @@ export function readFaceSetPlan(
   }
 
   let fallbackPoints = placedAll;
-  const refuse = (): FaceSetPlanResult => ({ points: fallbackPoints, rings: null });
+  let mesh: WallMesh | undefined;
+  const refuse = (): FaceSetPlanResult => ({ points: fallbackPoints, rings: null, mesh });
   const type = item.type.toUpperCase();
   const closedAttr = type === 'IFCTRIANGULATEDFACESET' ? item.attributes[2] : item.attributes[1];
   const pnAttr = type === 'IFCTRIANGULATEDFACESET' ? item.attributes[4] : item.attributes[3];
@@ -162,11 +179,13 @@ export function readFaceSetPlan(
   }
   if (isExplicitlyOpen(closedAttr)) return refuse();
 
-  const rawFaces = readFaceLoops(reader, type, item.attributes, placedAll.length, pnIndex);
+  const holes = new Map<number, number[][]>();
+  const rawFaces = readFaceLoops(reader, type, item.attributes, placedAll.length, pnIndex, holes);
   if (!rawFaces || rawFaces.length === 0) return refuse();
 
   const usedSet = new Set<number>();
   for (const f of rawFaces) for (const idx of f) usedSet.add(idx);
+  for (const loops of holes.values()) for (const loop of loops) for (const idx of loop) usedSet.add(idx);
   const usedIndices = [...usedSet];
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -180,28 +199,6 @@ export function readFaceSetPlan(
   const spanZ = maxZ - minZ;
   const span = Math.max(spanXY, spanZ);
   if (!(spanXY > 0) || !(spanZ > 0)) return refuse();
-
-  // Cheap linear pre-check on raw faces before welding or topology work: refuse slanted faces
-  // and oversized horizontal polygons immediately without allocating weld/half-edge tables.
-  for (const f of rawFaces) {
-    let nx = 0, ny = 0, nz = 0;
-    for (let i = 0; i < f.length; i++) {
-      const a = placedAll[f[i]!]!, b = placedAll[f[(i + 1) % f.length]!]!;
-      const ax = a[0] - minX, ay = a[1] - minY, az = a[2] - minZ;
-      const bx = b[0] - minX, by = b[1] - minY, bz = b[2] - minZ;
-      nx += (ay - by) * (az + bz);
-      ny += (az - bz) * (ax + bx);
-      nz += (ax - bx) * (ay + by);
-    }
-    const nLen = Math.hypot(nx, ny, nz);
-    if (!(nLen > 1e-12 * span * span)) return refuse();
-    const nXY = Math.hypot(nx, ny), absNZ = Math.abs(nz);
-    if (nXY <= SLANT_SIN * absNZ) {
-      if (f.length > MAX_OUTLINE_POINTS) return refuse();
-    } else if (absNZ > SLANT_SIN * nXY) {
-      return refuse();
-    }
-  }
 
   const weldEps = 1e-6 * span;
   const zEps = Math.max(1e-5 * spanZ, 1e-6 * span);
@@ -224,11 +221,11 @@ export function readFaceSetPlan(
     faces.push(cleaned);
   }
 
+  for (const [index, loops] of holes) holes.set(index, loops.map(loop => loop.map(id => weldMap.get(id)!)));
   // Strict 3D closed manifold & consistent orientation check via directed half-edges.
   const edgeToFace = new Map<number, number>();
   for (let fi = 0; fi < faces.length; fi++) {
-    const f = faces[fi]!;
-    for (let i = 0; i < f.length; i++) {
+    for (const f of [faces[fi]!, ...(holes.get(fi) ?? [])]) for (let i = 0; i < f.length; i++) {
       const key = f[i]! * nVerts + f[(i + 1) % f.length]!;
       if (edgeToFace.has(key)) return refuse();
       edgeToFace.set(key, fi);
@@ -239,6 +236,11 @@ export function readFaceSetPlan(
     const b = key - a * nVerts;
     if (!edgeToFace.has(b * nVerts + a)) return refuse();
   }
+
+  // An opening already in the shell, a sloped face or a return at another
+  // height can prevent one constant footprint. Retain the closed surface for slicing.
+  mesh = { vertices: welded, faces, holes };
+  if (holes.size) return refuse();
 
   const visitedFace = new Uint8Array(faces.length);
   const rings: Point2[][] = [];

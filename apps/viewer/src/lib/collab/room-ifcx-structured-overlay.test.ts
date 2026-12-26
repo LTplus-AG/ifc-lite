@@ -459,7 +459,8 @@ describe('IFCX-seeded room structured attribute overlays (#15374 follow-up)', ()
       assert.match(store().consumeCollabGeometryNotice() ?? '', /bsi::ifc::class/);
       assert.equal(warnings.length, 2);
 
-      // 4. Local unsent type override on the type node is never hidden when peer repeats previous class.
+      // 4. Local unsent type override on the type node is never hidden when peer repeats previous class,
+      //    and once that local type override is undone (`removeTypeMutation`), repeating the unchanged class skips again.
       collab.setAttribute(peerDoc, typePath, 'bsi::ifc::class', { ...windowClass });
       syncFromPeer();
       store().consumeCollabGeometryNotice();
@@ -469,6 +470,13 @@ describe('IFCX-seeded room structured attribute overlays (#15374 follow-up)', ()
       syncFromPeer();
       assert.match(store().consumeCollabGeometryNotice() ?? '', /bsi::ifc::class/);
       assert.equal(warnings.length, 1);
+
+      view.removeTypeMutation(typeId);
+      warnings.length = 0;
+      collab.setAttribute(peerDoc, typePath, 'bsi::ifc::class', { ...windowClass });
+      syncFromPeer();
+      assert.equal(store().collabGeometryNotice, null, 'once local type override is undone, unchanged class skips again');
+      assert.deepEqual(warnings, []);
     } finally {
       console.warn = originalWarn;
     }

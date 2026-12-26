@@ -91,7 +91,7 @@ export function isUnchangedRemoteClassAttribute(
   if (attrName !== 'bsi::ifc::class' || !isValidIfcClassAttribute(value)) return false;
   if (isSameIfcClassAttribute(value, roomAttributeEntityType(store, view, entityId))) return true;
   if (!previous || !isValidIfcClassAttribute(previous.value)) return false;
-  if (view.getEntityTypeMutation(entityId) !== undefined) return false;
+  if (view.getEntityTypeMutation(entityId)) return false;
   if (view.getAttributeMutationsForEntity(entityId).some(({ name }) => name === 'bsi::ifc::class')) return false;
   return previous.value.code.toUpperCase() === value.code.toUpperCase()
     && (value.uri === undefined || previous.value.uri === value.uri);

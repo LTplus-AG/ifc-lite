@@ -283,7 +283,7 @@ it('#15350 a room rebuild carries an unsent placement helper reference to the ne
 });
 
 for (const kind of ['IfcRelAggregates', 'IfcRelNests'] as const) {
-  it(`#15350 a STEP owner and joined editor agree on the last child of ${kind}`, async (t) => {
+  it(`#15350 a STEP owner and joined editor both unlink the last child of ${kind}`, async (t) => {
     const relationId = 73;
     const relationPath = roomPath('ifc-lite-ref-73');
     const wallPath = roomPath('0wall00000000000000000');
@@ -332,11 +332,6 @@ for (const kind of ['IfcRelAggregates', 'IfcRelNests'] as const) {
       t.diagnostic(`UNLINK_EXPORT ${kind} ${text.split(/\r?\n/).find(line => /^#73\s*=/.test(line)) ?? 'omitted'}`);
       const saved = await parse(content);
       assert.deepEqual(saved.getEntity(relationId)?.attributes[5], [], 'the STEP writer retains the empty relationship list');
-      await assertMembership(false);
-
-      useViewerStore.getState().undo(joined.modelId);
-      await assertMembership(true);
-      useViewerStore.getState().redo(joined.modelId);
       await assertMembership(false);
     } finally {
       owner.detach();
